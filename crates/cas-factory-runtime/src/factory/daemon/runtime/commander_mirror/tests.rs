@@ -244,6 +244,77 @@ pub fn completed_factory_turns_write_quality_events_without_commander_mirroring(
     }
 }
 
+/// cas-6a7a: crisp-merlin-46 was respawned four times under one name. Each
+/// incarnation bound the newest rollout holding an envelope to that name, its
+/// predecessor's: its own turns were never read while it ran, and the
+/// predecessor's landed under its id. Whichever incarnation a daemon scans
+/// first, each records only the turns of the rollout it launched: live, and
+/// again after a daemon restart.
+// app-test #[test]
+pub fn a_respawned_codex_worker_records_only_its_own_rollout_cas_6a7a() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    for retired_id in ["codex-turn-worker-a", "codex-turn-worker-c"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join(".cas");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("config.toml"), "[factory]\ncommander_mirror_enabled = false\n").unwrap();
+        let queue = SqlitePromptQueueStore::open(&root).unwrap();
+        queue.init().unwrap();
+        let account = temp.path().join("account");
+        let cwd = root.join("worktrees/turn-worker");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let now = Utc::now();
+        let incarnation = |id: &str, registered: DateTime<Utc>| {
+            let mut agent = Agent::new_with_role(id.into(), "turn-worker".into(), AgentRole::Worker);
+            agent.cc_session_id = Some(id.into());
+            agent.factory_session = Some("factory-1".into());
+            agent.registered_at = registered;
+            agent.metadata.insert("worker_cli".into(), "codex".into());
+            agent.metadata.insert("worker_account_dir".into(), account.to_string_lossy().into_owned());
+            agent.metadata.insert("clone_path".into(), cwd.to_string_lossy().into_owned());
+            agent
+        };
+        let mut retired = incarnation(retired_id, now - chrono::Duration::hours(2));
+        retired.status = cas_types::AgentStatus::Shutdown;
+        let agents = vec![retired, incarnation("codex-turn-worker-b", now - chrono::Duration::hours(1))];
+        let sessions = account.join("sessions/2026/12/16");
+        std::fs::create_dir_all(&sessions).unwrap();
+        // Codex stamps session_meta about 0.2 s before its worker registers.
+        let rollout = |agent: &Agent| {
+            let path = sessions.join(format!("rollout-{}.jsonl", agent.id));
+            let started = (agent.registered_at - chrono::Duration::milliseconds(200)).to_rfc3339();
+            let meta = serde_json::json!({"type":"session_meta","payload":{"id":agent.id,"cwd":cwd,"source":"cli","timestamp":started}});
+            std::fs::write(&path, format!("{meta}\n")).unwrap();
+            path
+        };
+        let append_turn = |path: &std::path::Path, turn: &str, at: DateTime<Utc>| {
+            use std::io::Write;
+            let wake = queue.enqueue_urgent_with_outcome("director", "turn-worker", "Review the task", Some("factory-1"),
+                None, None, false, Some(&cas_store::QueueOrigin::Daemon)).unwrap().id();
+            let prompt = format!("Message from director: [cas #{wake} agent-authored 0s first]\nReview the task");
+            let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+            for row in codex_turn_at(turn, &prompt, "Done.", at) { writeln!(file, "{row}").unwrap(); }
+        };
+        let actors = || cas_store::quality_events_after(&root, 0, 20).unwrap().into_iter()
+            .filter(|event| event.payload.kind() == "turn")
+            .map(|event| event.actor.unwrap()).collect::<Vec<_>>();
+        let (old, new) = (rollout(&agents[0]), rollout(&agents[1]));
+        append_turn(&old, "old-turn", agents[0].registered_at + chrono::Duration::minutes(5));
+        // The successor has launched; no envelope has reached its rollout yet.
+        let mut state = MirrorScanState::default();
+        scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &agents, &mut state);
+        assert_eq!(actors(), [retired_id], "{retired_id}: the predecessor's turn stays its own");
+        append_turn(&new, "new-turn", agents[1].registered_at + chrono::Duration::minutes(5));
+        state.turns.expire_misses();
+        scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &agents, &mut state);
+        assert_eq!(actors(), [retired_id, "codex-turn-worker-b"], "{retired_id}: the successor's turn is read live");
+        append_turn(&new, "later-turn", agents[1].registered_at + chrono::Duration::minutes(10));
+        scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &agents, &mut MirrorScanState::default());
+        assert_eq!(actors(), [retired_id, "codex-turn-worker-b", "codex-turn-worker-b"],
+            "{retired_id}: a restarted daemon never hands the successor's rollout to its predecessor");
+    }
+}
+
 struct TurnFixture {
     temp: tempfile::TempDir,
     root: PathBuf,

@@ -31,6 +31,11 @@ fn a_replay_names_the_checkpoint_wake_of_an_unregistered_worker_cas_95f6() {
 }
 
 #[test]
+fn a_respawned_codex_worker_records_only_its_own_rollout_cas_6a7a() {
+    real::a_respawned_codex_worker_records_only_its_own_rollout_cas_6a7a();
+}
+
+#[test]
 fn a_store_that_refuses_writes_still_fails_the_replay_cas_418f() {
     real::a_store_that_refuses_writes_still_fails_the_replay_cas_418f();
 }

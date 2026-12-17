@@ -1131,13 +1131,51 @@ pub fn resolve_worker_transcript_path_for_account(
     ))
 }
 
-/// The Codex thread a factory pane's own hook recorded for Cassy session
-/// `session` in the account it runs under (cas-8681a). The pane is registered
-/// under a `codex-<name>-<uuid>` session that names no rollout, and its peers
-/// share its working directory, so this pairing is the only exact link.
-pub fn recorded_codex_thread(session: &str, account_dir: Option<&str>) -> Option<String> {
-    let sessions = transcript_roots_for_worker(cas_mux::SupervisorCli::Codex, account_dir).pop()?;
-    cas_pty::codex_thread_in(sessions.parent()?, session)
+/// The rollout of Cassy session `session`'s own Codex thread in the account it
+/// runs under, by exact identity regardless of age (cas-8681a). A factory pane
+/// is registered under a `codex-<name>-<uuid>` session that names no rollout,
+/// so the thread is the one its own hook recorded; outside a factory the
+/// session is the thread. The file name must end in `-<thread>.jsonl` and its
+/// `session_meta` must name the same thread. A disagreeing file proves
+/// nothing, and two proven files are refused.
+pub fn resolve_codex_session_rollout(
+    session: &str,
+    account_dir: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    let mut dirs = transcript_roots_for_worker(cas_mux::SupervisorCli::Codex, account_dir);
+    let thread = cas_pty::codex_thread_in(dirs.first()?.parent()?, session)
+        .unwrap_or_else(|| session.to_owned());
+    let suffix = format!("-{thread}.jsonl");
+    let mut found = None;
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let (path, kind) = (entry.path(), entry.file_type());
+            if kind.as_ref().is_ok_and(std::fs::FileType::is_dir) {
+                dirs.push(path);
+            } else if kind.is_ok_and(|kind| kind.is_file())
+                && entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with("rollout-") && name.ends_with(&suffix))
+                && codex_session_meta_id(&path).as_deref() == Some(thread.as_str())
+                && found.replace(path).is_some()
+            {
+                return None;
+            }
+        }
+    }
+    found
+}
+
+/// The thread a Codex rollout's first line, its `session_meta`, names.
+fn codex_session_meta_id(path: &std::path::Path) -> Option<String> {
+    let mut reader = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut reader, &mut line).ok()?;
+    let value = serde_json::from_str::<serde_json::Value>(&line).ok()?;
+    (value["type"] == "session_meta")
+        .then(|| value["payload"]["id"].as_str().map(str::to_owned))
+        .flatten()
 }
 
 /// Find a pane's own rollout (never exec or a native subagent child) in this

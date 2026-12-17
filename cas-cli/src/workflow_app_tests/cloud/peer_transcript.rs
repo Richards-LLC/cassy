@@ -93,8 +93,10 @@ fn a_supervisor_reads_its_own_worker_only() {
     agent("cas-wrk-1", "mine", AgentRole::Worker, "fs-1", "agy");
     agent("cas-wrk-2", "theirs", AgentRole::Worker, "fs-2", "agy");
     // cas-8681a: a factory Codex worker is registered under a synthetic
-    // session, runs under a named CODEX_HOME and shares its cwd with a
-    // newer foreign thread. Codex names rollouts by its own UUIDv7 thread.
+    // session and runs under a named CODEX_HOME. Codex names each rollout by
+    // its own UUIDv7 thread. The worker's thread is older than the 200 newest
+    // rollouts, all foreign threads sharing its cwd, and a newer file carries
+    // its thread's name over another thread's metadata.
     let codex = "codex-golden-sparrow-18-6f1c2d3e-5b4a-4c3d-9e8f-7a6b5c4d3e2f";
     agent(codex, "codex", AgentRole::Worker, "fs-1", "codex");
     let named_home = env.home().join("codex-named");
@@ -105,16 +107,12 @@ fn a_supervisor_reads_its_own_worker_only() {
         named_home.to_string_lossy().into_owned(),
     );
     store.register(&row).unwrap();
-    let rollouts = named_home.join("sessions/2026/12/16");
-    std::fs::create_dir_all(&rollouts).unwrap();
-    let thread = "019f84af-3121-7950-ba14-b01db2dad6c7";
-    let foreign = "019f84b0-1d2e-7f00-8a3b-5c6d7e8f9a0b";
-    for (at, id, marker) in [
-        ("01-00-00", thread, "OWN_THREAD_MARKER"),
-        ("01-05-00", foreign, "OTHER_SESSION_MARKER"),
-    ] {
+    let rollout = |day: &str, name: &str, id: &str, marker: &str| {
+        let dir = named_home.join("sessions").join(day);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("rollout-2026-12-16T01-00-00-{name}.jsonl"));
         std::fs::write(
-            rollouts.join(format!("rollout-2026-12-16T{at}-{id}.jsonl")),
+            &path,
             format!(
                 "{}\n{}\n",
                 serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":clone,"source":"cli"}}),
@@ -122,7 +120,22 @@ fn a_supervisor_reads_its_own_worker_only() {
             ),
         )
         .unwrap();
+        path
+    };
+    let thread = "019f84af-3121-7950-ba14-b01db2dad6c7";
+    let own = rollout("2026/12/15", thread, thread, "OWN_THREAD_MARKER");
+    std::fs::File::options()
+        .write(true)
+        .open(&own)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400))
+        .unwrap();
+    for index in 0..=200 {
+        let foreign = format!("019f84b0-1d2e-7f00-8a3b-{index:012}");
+        rollout("2026/12/16", &foreign, &foreign, "OTHER_SESSION_MARKER");
     }
+    let other = "019f84b2-0000-7000-8000-000000000001";
+    rollout("2026/12/17", thread, other, "MISLEADING_NAME_MARKER");
 
     let Ok(reply) = request(&root, "cas-sup-1", "mine", "current", "widget", 0) else {
         panic!("own worker is read in place");
@@ -149,4 +162,5 @@ fn a_supervisor_reads_its_own_worker_only() {
     let text = reply.into_text();
     assert!(text.contains("OWN_THREAD_MARKER"), "{text}");
     assert!(!text.contains("OTHER_SESSION_MARKER"), "{text}");
+    assert!(!text.contains("MISLEADING_NAME_MARKER"), "{text}");
 }

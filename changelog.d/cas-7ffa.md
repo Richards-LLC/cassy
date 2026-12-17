@@ -1,7 +1,6 @@
 ### Fixed — Factory
 
-- **Codex's config no longer keeps trust and hook state for every worker** —
-  Was: each Codex worker launch added its worktree to `[projects]` and about
+- **Codex's config no longer keeps entries for removed workers** — Was: each Codex worker launch added its worktree to `[projects]` and about
   five `[hooks.state]` entries to the Codex `config.toml`, and nothing removed
   them, so one shared config reached 481 KB, mostly entries for removed
   worktrees, and Codex parsed all of it on every launch. Now: each Codex

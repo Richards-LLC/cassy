@@ -695,7 +695,7 @@ fn root_managed_projections_stay_synced_and_project_skills_stay_ignored() {
     let init = Command::new(cas::test_paths::cas_binary())
         .current_dir(&project)
         .args(["--json", "init", "--yes", "--no-integrations"])
-        .env("HOME", &home)
+        .env("HOME", &home).env_remove("CODEX_HOME")
         .env("XDG_CONFIG_HOME", &xdg)
         .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
         .env("CAS_SKIP_FACTORY_TOOLING", "1")

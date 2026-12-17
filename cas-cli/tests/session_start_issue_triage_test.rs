@@ -32,7 +32,7 @@ fn cas_cmd(project: &TempDir) -> Command {
         }
     }
     cmd.current_dir(project.path())
-        .env("HOME", home)
+        .env("HOME", home).env_remove("CODEX_HOME")
         .env("XDG_CONFIG_HOME", xdg)
         .env_remove("CAS_ROOT")
         .env("CAS_SKIP_FACTORY_TOOLING", "1");

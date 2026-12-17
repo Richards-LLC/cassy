@@ -478,6 +478,12 @@ pub fn install_retires_worktree_config_extension_and_keeps_running_guards() {
     git(repo, &["config", "extensions.worktreeConfig", "true"]);
     git(&running, &["config", "--worktree", "core.hooksPath", &running_hooks]);
 
+    // Negative control: an owner's own per-worktree setting keeps the extension.
+    git(&running, &["config", "--worktree", "user.name", "Owner"]);
+    TeamsManager::install_worker_pre_commit_hook(&fresh).unwrap();
+    assert_eq!(git(repo, &["config", "--local", "extensions.worktreeConfig"]), "true");
+    git(&running, &["config", "--worktree", "--unset", "user.name"]);
+
     TeamsManager::install_worker_pre_commit_hook(&fresh).unwrap();
 
     assert_eq!(git(repo, &["config", "--list", "--local"]).matches("extensions.").count(), 0);

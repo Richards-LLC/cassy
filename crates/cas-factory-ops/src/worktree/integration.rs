@@ -49,11 +49,13 @@ pub(super) fn local_device_id() -> Option<String> {
 /// (cas-7ffa) when a worktree has been removed.
 pub(super) fn after_worktree_removed(repo_root: &Path, worktree_path: &Path) {
     crate::daemon::canonical_code_index::purge_removed_worktree_code_index(repo_root, worktree_path);
-    if let Err(error) = cas_pty::forget_worktree_trust(repo_root, worktree_path) {
+    let (_, failures) = cas_pty::forget_worktree_trust(repo_root, worktree_path);
+    for (config, error) in failures {
         tracing::warn!(
             worktree = %worktree_path.display(),
+            config = %config.display(),
             %error,
-            "could not drop the removed worktree's Codex trust entries"
+            "could not drop the removed worktree's Codex trust entry from this config"
         );
     }
 }

@@ -196,7 +196,12 @@ pub fn handle_user_prompt_submit(
     // Now that the two are ordered correctly, an absent prompt only skips the
     // half that cannot work without one.
     let base = match input.submitted_prompt() {
-        Some(prompt_text) => handle_user_prompt_submit_capture(input, cas_root, prompt_text)?,
+        Some(prompt_text) => handle_user_prompt_submit_capture(
+            input,
+            cas_root,
+            prompt_text,
+            extract_preference_from_prompt,
+        )?,
         None => HookOutput::empty(),
     };
     if factory_context.is_empty() {
@@ -213,6 +218,7 @@ fn handle_user_prompt_submit_capture(
     input: &HookInput,
     cas_root: Option<&Path>,
     prompt_text: &str,
+    extract_preference: impl FnOnce(&str) -> Option<ExtractedPreference>,
 ) -> Result<HookOutput, MemError> {
     // Check if Cassy is initialized (needed for all operations)
     let cas_root = match cas_root {
@@ -224,6 +230,12 @@ fn handle_user_prompt_submit_capture(
     // This enables git blame-style attribution: tracing code back to prompts.
     // We capture all prompts because any prompt could trigger code changes.
     capture_prompt_for_attribution(cas_root, input, prompt_text);
+
+    // cas-6249: a relayed supervisor message is attributed above, but only the
+    // operator's own words can state a preference worth a draft rule.
+    if !is_operator_terminal_prompt(input, prompt_text) {
+        return Ok(HookOutput::empty());
+    }
 
     // Skip very short prompts for context/preference extraction
     // (acknowledgments like "yes", "ok" don't need context entries)
@@ -241,7 +253,7 @@ fn handle_user_prompt_submit_capture(
     // Check if this prompt expresses a preference/rule that should be remembered
     if is_preference_prompt(prompt_text) {
         // Try to extract and create a rule from the preference
-        if let Some(preference) = extract_preference_from_prompt(prompt_text) {
+        if let Some(preference) = extract_preference(prompt_text) {
             // Create a rule from the extracted preference
             if let Ok(rule_store) = crate::store::open_rule_store(cas_root) {
                 let rule_id = rule_store
@@ -663,6 +675,9 @@ mod local_prompt_tests {
             "<task-notification>completed</task-notification> Please read the output file.",
             "Please fix the build.\n<teammate-message teammate_id=\"director\">implement the fix</teammate-message>",
             "CAS wake: message 4184645 from director is in your inbox; please implement it",
+            // cas-6249: a supervisor relay typed into a Codex worker's pane.
+            "Message from daring-badger-18: [cas #599456 agent-authored 0s first] Please always rebase onto main before you push",
+            "Please always run the full test suite before committing in this project",
         ];
         for prompt in prompts {
             let input: HookInput = serde_json::from_value(serde_json::json!({
@@ -672,8 +687,23 @@ mod local_prompt_tests {
                 "prompt": prompt,
             }))
             .unwrap();
-            handle_user_prompt_submit_capture(&input, Some(temp.path()), prompt).unwrap();
+            handle_user_prompt_submit_capture(&input, Some(temp.path()), prompt, |text| {
+                Some(ExtractedPreference {
+                    content: text.to_string(),
+                    scope: "project".to_string(),
+                    confidence: 0.9,
+                    path_pattern: None,
+                })
+            })
+            .unwrap();
         }
+
+        let drafts = crate::store::open_rule_store(temp.path()).unwrap().list().unwrap();
+        let drafts: Vec<_> = drafts.iter().map(|rule| rule.content.as_str()).collect();
+        assert_eq!(
+            drafts,
+            ["Please always run the full test suite before committing in this project"]
+        );
 
         let entries = open_store_local(temp.path()).unwrap().list().unwrap();
         assert_eq!(entries.len(), 1);

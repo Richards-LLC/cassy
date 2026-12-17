@@ -124,3 +124,44 @@ pub(crate) fn merge_outcome(settled: Settled) -> MergeOutcome {
         Settled::Refused { message, ci_red } => MergeOutcome::Refused { detail: message, ci_red },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp::tools::service::merge_response::{Joined, PRODUCTION_BATCH_QA_REQUIRED, settle};
+    use serde_json::json;
+
+    fn refused(message: &str, data: Option<serde_json::Value>) -> Joined {
+        Ok(Err(rmcp::ErrorData::invalid_params(message.to_string(), data)))
+    }
+
+    /// cas-38c3 repair 5: the daemon re-entry classifies from structured
+    /// reasons and gate codes only. Every hold it cannot continue is named;
+    /// a verdict hold with a production batch QA ask keeps that staffing ask.
+    #[test]
+    fn a_reentry_names_every_hold_it_cannot_continue_cas_38c3() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        let outcome = |joined: Joined| merge_outcome(settle(&core, Some("cas-x"), false, &joined, ()));
+        let held = |hold: &str, detail: &str| move |outcome: MergeOutcome| matches!(&outcome,
+            MergeOutcome::HeldNeedsAction { hold: named, detail: text } if named == hold && text.contains(detail));
+
+        let batch = outcome(refused("verifier scheduled", Some(json!({"reason":"automatic_verifier_scheduled",
+            "dispatch_id":"d-batch", "production_batch_qa":"PRODUCTION_BATCH_QA_REQUIRED candidate_sha=abc"}))));
+        assert!(held(PRODUCTION_BATCH_QA_REQUIRED, "candidate_sha=abc")(batch), "the staffing ask survives");
+        assert!(root.join("verification-queued-merges/d-batch").exists(), "the verdict still continues the merge");
+        assert_eq!(outcome(refused("verifier pending", Some(json!({"reason":"manual_verifier_pending","dispatch_id":"d-quiet"})))),
+            MergeOutcome::HeldQuiet);
+        let project = crate::gates::tag("G-92", "Project hold: Review plan");
+        assert!(held("G-92", "Review plan")(outcome(refused(&project, None))));
+        assert!(held(PRODUCTION_BATCH_QA_REQUIRED, "candidate_sha=abc")(outcome(refused(
+            "PRODUCTION_BATCH_QA_REQUIRED candidate_sha=abc", Some(json!({"reason": PRODUCTION_BATCH_QA_REQUIRED}))))));
+        assert!(held("review_recheck_failed", "recheck")(outcome(refused("recheck", Some(json!({"reason":"review_recheck_failed"}))))));
+        assert_eq!(outcome(refused("CI red", Some(json!({"reason":"ci_red","sha":"abc"})))),
+            MergeOutcome::Refused { detail: "merge admission refused: CI red".into(), ci_red: Some("abc".into()) });
+        assert_eq!(outcome(refused("queued", Some(json!({"reason": cas_types::TARGET_LOCK_QUEUED_RETRY})))), MergeOutcome::Pending);
+        // An untagged mention is text, not a hold.
+        assert!(matches!(outcome(refused("see the G-92 runbook", None)), MergeOutcome::Refused { ci_red: None, .. }));
+    }
+}

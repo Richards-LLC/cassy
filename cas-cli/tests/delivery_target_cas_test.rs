@@ -1904,10 +1904,14 @@ async fn retry_pending_on_fresh_ci(home: &std::path::Path, root: &std::path::Pat
 /// admission, so plain, fast-lane and LocalMerge deliveries all land, a hold
 /// gives up the place quietly, pending CI is bounded from the turn, and a
 /// dead session's entry never blocks the target.
+/// Repair 5: a verdict hold at the turn records its queued-merge marker (and
+/// allow_trunk), so the approval lands it; a hold only a person clears sends
+/// one notice naming it; red CI wakes once under the CI watcher's key.
 #[tokio::test]
 async fn a_queued_merge_lands_from_the_daemon_through_ordinary_admission_cas_38c3() {
     use cas::worktree::target_lock::{LockHolder, QueueTurn, TargetLockWait, lock_delivery_target_for, queue_turn};
-    for variant in ["plain", "fast-lane", "local-merge", "verifier-hold", "ci-pending", "dead-session"] {
+    for variant in ["plain", "fast-lane", "local-merge", "verifier-hold", "ci-pending", "dead-session",
+        "verifier-approved", "verifier-approved-trunk", "project-hold", "ci-red"] {
         let home = TempDir::new().unwrap();
         let fake_bin = TempDir::new().unwrap();
         let gh = fake_bin.path().join("gh");
@@ -1940,6 +1944,9 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         assert!(saved["target_queue"].is_object(), "{variant}: {saved}");
         // The holder outlasted the 600 s wait and the entry the 2 h retry bound.
         saved["armed_at"] = serde_json::json!("2000-01-01T00:00:00Z");
+        if variant == "verifier-approved" {
+            saved["allow_trunk"] = serde_json::json!(false);
+        }
         std::fs::write(&intent, serde_json::to_vec(&saved).unwrap()).unwrap();
         assert_eq!(queue_turn(&fixture.cas_root, &fixture.task_id), QueueTurn::Waiting, "{variant}");
 
@@ -1958,13 +1965,22 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 // path read origin and refused it as moved.
                 run_git(&["push", "origin", "--delete", &fixture.receipt.source_branch], &fixture.repo.root);
             }
-            "verifier-hold" => {
+            "verifier-hold" | "verifier-approved" | "verifier-approved-trunk" => {
                 cas_store::create_verification_dispatch_bound(
                     &fixture.cas_root, &fixture.task_id, &fixture.supervisor_id,
                     &fixture.supervisor_id, &cas_types::VerificationProofBoundary::task(),
                     chrono::Utc::now() + chrono::Duration::minutes(10), false,
                 ).unwrap();
             }
+            "project-hold" => {
+                std::fs::create_dir_all(fixture.cas_root.join("operator")).unwrap();
+                std::fs::write(fixture.cas_root.join(cas_store::project_hold::STATE_FILE), serde_json::json!({
+                    "active": {"reason": "Review plan", "operator": "fixture", "set_at": "2026-11-03T14:00:00Z"},
+                    "history": []
+                }).to_string()).unwrap();
+            }
+            "ci-red" => std::fs::write(&response,
+                r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#).unwrap(),
             "ci-pending" => std::fs::write(&response,
                 r#"{"check_runs":[{"name":"Fast Validation","status":"in_progress","conclusion":null}]}"#).unwrap(),
             "dead-session" => open_agent_store(&fixture.cas_root).unwrap().unregister(&fixture.supervisor_id).unwrap(),
@@ -1972,8 +1988,9 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         }
         drop(release_assembly);
         retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, &session).await;
-        let notices = || cas::store::open_prompt_queue_store(&fixture.cas_root).unwrap().peek_all(100).unwrap()
-            .into_iter().filter(|p| p.source.starts_with("lifecycle-wake:merge-ci-retry:")).count();
+        let prompts = |prefix: &str| cas::store::open_prompt_queue_store(&fixture.cas_root).unwrap().peek_all(100).unwrap()
+            .into_iter().filter(|p| p.source.starts_with(prefix)).collect::<Vec<_>>();
+        let notices = || prompts("lifecycle-wake:merge-ci-retry:").len();
         let later = LockHolder { pid: std::process::id(), task_id: Some("cas-later".into()),
             source: "factory/later".into(), ..LockHolder::default() };
         let later_merge_proceeds = || matches!(lock_delivery_target_for(&fixture.cas_root, &canonical, "main",
@@ -2008,11 +2025,193 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                     "an entry its session cannot drain gives up its place");
                 assert!(later_merge_proceeds(), "a dead session's entry never blocks the target");
             }
+            "verifier-approved" | "verifier-approved-trunk" => {
+                // B3/M2: the verdict hold at the turn recorded what the
+                // tool handler records, so the approval itself lands it.
+                assert!(!intent.exists(), "{variant}: a verdict hold retires the entry");
+                assert_eq!(queue_turn(&fixture.cas_root, &fixture.task_id), QueueTurn::NotQueued, "{variant}");
+                let dispatch = cas_store::get_latest_verification_dispatch(&fixture.cas_root, &fixture.task_id)
+                    .unwrap().unwrap();
+                assert!(fixture.cas_root.join("verification-queued-merges").join(&dispatch.id).exists(),
+                    "{variant}: the queued-merge marker binds the merge to its verdict");
+                assert_eq!(fixture.cas_root.join("verification-held-allow-trunk").join(&fixture.task_id).exists(),
+                    variant == "verifier-approved-trunk", "{variant}: the held merge's allow_trunk is replayed");
+                delivery_service(&fixture.cas_root, &fixture.supervisor_id)
+                    .verification(Parameters(verification_req(serde_json::json!({
+                        "action": "add", "task_id": fixture.task_id, "status": "approved",
+                        "summary": "queued delivery approved", "confidence": 1.0, "dispatch_id": dispatch.id,
+                    })))).await.expect("verification add");
+                assert!(cas_git_is_ancestor(&fixture.repo.root, &fixture.receipt.commit_sha, "refs/remotes/origin/main"),
+                    "{variant}: the approval lands the queued merge");
+                let retry_asks: Vec<_> = prompts("").into_iter()
+                    .filter(|p| p.prompt.contains("Retry this delivery's worktree_merge")).collect();
+                assert!(retry_asks.is_empty(), "{variant}: no manual retry is asked: {retry_asks:?}");
+                assert_eq!(notices(), 0, "{variant}");
+            }
+            "project-hold" => {
+                // M3/M4: a hold only a person clears frees the target and
+                // says so once, naming the hold.
+                assert!(!intent.exists(), "a held entry retires");
+                assert_eq!(queue_turn(&fixture.cas_root, &fixture.task_id), QueueTurn::NotQueued);
+                assert!(later_merge_proceeds(), "the next merge proceeds past a held entry");
+                let held = prompts("lifecycle-wake:merge-held:");
+                assert_eq!(held.len(), 1, "one hold notice: {held:?}");
+                assert!(held[0].prompt.contains("G-92"), "the notice names the hold: {}", held[0].prompt);
+                assert!(!held[0].prompt.contains("Automatic merge stopped"), "{}", held[0].prompt);
+                assert_eq!(notices(), 0, "a hold is not a stopped merge");
+            }
+            "ci-red" => {
+                // M5: one wake, under the CI watcher's red-run key.
+                assert!(!intent.exists(), "red CI ends the entry");
+                assert_eq!(prompts("lifecycle-wake:ci-red-run:").len(), 1, "red CI wakes once");
+                assert_eq!(notices(), 0, "red CI is not reported under the retry key");
+                assert!(later_merge_proceeds(), "a red entry never blocks the target");
+            }
             _ => unreachable!(),
         }
         assert_eq!(git_stdout(&fixture.repo.root, &["rev-parse", "main"]) == fixture.receipt.target_sha,
-            matches!(variant, "verifier-hold" | "ci-pending" | "dead-session"), "{variant}");
+            matches!(variant, "verifier-hold" | "ci-pending" | "dead-session" | "project-hold" | "ci-red"), "{variant}");
     }
+}
+
+/// cas-38c3 repair 5 (B1): a daemon re-entry checks the delivery's identity
+/// before anything persists. A moved source is refused and its queued intent
+/// keeps the authorized SHA, even while another merge holds the target lock.
+#[tokio::test]
+async fn a_moved_queued_merge_is_refused_before_its_intent_changes_cas_38c3() {
+    use cas::worktree::target_lock::{LockHolder, TargetLockWait, lock_delivery_target_for};
+    let home = TempDir::new().unwrap();
+    let fake_bin = TempDir::new().unwrap();
+    let gh = fake_bin.path().join("gh");
+    cas::test_paths::warm_stub(&gh, r#"#!/bin/sh
+if [ "$1 $2" = 'repo view' ]; then printf '{"nameWithOwner":"%s"}\n' "$3"; exit 0; fi
+if [ "$1 $2" = 'api graphql' ]; then printf '%s\n' '{"data":{"repository":{"mergeQueue":null}}}'; exit 0; fi
+printf '%s\n' '{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"success"}]}'
+"#);
+    let mut env = TestEnvGuard::new();
+    env.set("HOME", home.path());
+    env.set(cas::github_issue_attach::GH_BIN_ENV, &gh);
+    env.set("CAS_TEST_DELIVERY_LOCK_WAIT_MS", "1500");
+    let slug = "lockmoved";
+    let fixture = arm_delivery_with_selector(slug, slug, &mut env,
+        &format!("project:github.com/org/{slug}"), false, false).await;
+    run_git(&["push", "origin", "--all"], &fixture.repo.root);
+    let canonical = cas::worktree::GitOperations::new(fixture.repo.root.clone()).canonical_repo_key().unwrap();
+    let other = LockHolder { pid: std::process::id(), task_id: Some("cas-other-merge".into()),
+        source: "factory/other".into(), ..LockHolder::default() };
+    let TargetLockWait::Acquired(_held) = lock_delivery_target_for(&fixture.cas_root, &canonical, "main",
+        &other, std::time::Duration::ZERO, |_, _| {}).unwrap() else { panic!("the other merge takes the free lock") };
+
+    let stopped = run_merge(&fixture).await;
+    assert!(stopped.contains("target_lock_queued"), "{stopped}");
+    let intent = fixture.cas_root.join("merge-ci-retries").join(format!("{}.json", fixture.task_id));
+    let authorized: cas::factory_ci_retry::Retry = serde_json::from_slice(&std::fs::read(&intent).unwrap()).unwrap();
+    assert_eq!(authorized.sha, fixture.receipt.commit_sha);
+
+    // The lane moves to B and is parked there after the merge was authorized at A.
+    let worker = fixture.cas_root.join("worktrees").join(slug);
+    std::fs::write(worker.join("new-work.txt"), "unreviewed work\n").unwrap();
+    run_git(&["add", "new-work.txt"], &worker);
+    run_git(&["commit", "-m", "new worker tip"], &worker);
+    run_git(&["push", "origin", &fixture.receipt.source_branch], &worker);
+    let moved = git_stdout(&worker, &["rev-parse", "HEAD"]);
+    let tasks = open_task_store(&fixture.cas_root).unwrap();
+    let mut task = tasks.get(&fixture.task_id).unwrap();
+    task.deliverables.factory_branch_anchor = Some(moved.clone());
+    tasks.update(&task).unwrap();
+
+    let core = CasCore::with_daemon(fixture.cas_root.clone(), None, None);
+    core.bind_agent_identity(fixture.supervisor_id.clone(), cas::mcp::AgentIdentitySource::ServerInternal).unwrap();
+    let refused = core.worktree_merge_checked(&authorized.worktree, authorized.force, authorized.task_id(),
+        authorized.allow_trunk, authorized.cleanup, Some(&authorized), None, false).await
+        .expect_err("a moved source must be refused");
+    assert!(refused.message.contains("CI RETRY SOURCE MOVED"), "{refused:?}");
+    let after: cas::factory_ci_retry::Retry = serde_json::from_slice(&std::fs::read(&intent).unwrap()).unwrap();
+    assert_eq!(after, authorized, "the intent still names the authorized SHA, not {moved}");
+}
+
+/// cas-38c3 repair 5 (B2, M6): a gate-held merge that names no task keeps one
+/// durable key, `merge-<sha>`. Its re-entry behind a held target lock queues
+/// on that key instead of timing out, converts in place (withdrawable by the
+/// same key) without a notice, and lands on its turn.
+#[tokio::test]
+async fn a_gate_held_taskless_merge_queues_on_its_merge_key_cas_38c3() {
+    use cas::worktree::target_lock::{QueueTurn, queue_turn};
+    let home = TempDir::new().unwrap();
+    let fake_bin = TempDir::new().unwrap();
+    let gh = fake_bin.path().join("gh");
+    let green = fake_bin.path().join("green");
+    cas::test_paths::warm_stub(&gh, r##"#!/bin/sh
+if [ "$1 $2" = 'repo view' ]; then printf '{"nameWithOwner":"%s"}\n' "$3"; exit 0; fi
+if [ "$1 $2" = 'api graphql' ]; then printf '%s\n' '{"data":{"repository":{"mergeQueue":null}}}'; exit 0; fi
+if [ "$1 $2 $5 $6" = 'pr list --head epic/gate' ]; then
+  printf '[{"url":"https://github.com/org/gatekey/pull/7","headRefOid":"%s"}]\n' "$(git ls-remote origin refs/heads/epic/gate | cut -f1)"
+  exit 0
+fi
+if [ "$1 $2" = 'pr list' ]; then echo '[]'; exit 0; fi
+sha=$(printf '%s' "$4" | sed -n 's#.*/commits/\([0-9a-f]*\)/check-runs$#\1#p')
+if [ -n "$sha" ] && ! grep -qx -e all -e "$sha" "$CAS_GATE_HOLD_GREEN"; then
+  printf '%s\n' '{"check_runs":[{"name":"Fast Validation","status":"in_progress","conclusion":null}]}'
+else
+  printf '%s\n' '{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"success"}]}'
+fi
+"##);
+    let mut env = TestEnvGuard::new();
+    env.set("HOME", home.path());
+    env.set(cas::github_issue_attach::GH_BIN_ENV, &gh);
+    env.set("CAS_GATE_HOLD_GREEN", &green);
+    let selector = "project:github.com/org/gatekey";
+    let (repo, cas_root, supervisor_id) = delivery_repo("gatekey", "gatekey", &mut env, selector, false);
+    run_git(&["branch", "epic/gate"], &repo.root);
+    run_git(&["push", "origin", "main", "epic/gate"], &repo.root);
+    let loose = cas_root.join("worktrees").join("loose");
+    run_git(&["worktree", "add", "-b", "factory/loose", loose.to_str().unwrap(), "epic/gate"], &repo.root);
+    std::fs::write(loose.join("loose.txt"), "taskless change\n").unwrap();
+    run_git(&["add", "loose.txt"], &loose);
+    run_git(&["commit", "-m", "taskless delivery commit"], &loose);
+    run_git(&["push", "origin", "factory/loose"], &repo.root);
+    register_delivery_agent(&cas_root, "loose-worker-session", "loose", AgentRole::Worker, "gatekey-factory");
+    let sha = git_stdout(&repo.root, &["rev-parse", "factory/loose"]);
+    std::fs::write(&green, format!("{sha}\n")).unwrap();
+    let origin = repo.root.join(".git/test-origin.git");
+    let origin_tip = || git_stdout(&origin, &["rev-parse", "refs/heads/epic/gate"]);
+    let head = origin_tip();
+
+    let mut merge = coord_req("worktree_merge");
+    merge.id = Some("factory/loose".into());
+    merge.cleanup = Some(false);
+    let queued = delivery_service(&cas_root, &supervisor_id).factory(Parameters(merge)).await.unwrap_err();
+    assert_eq!(queued.data.as_ref().and_then(|data| data["reason"].as_str()), Some("gate_hold_queued"), "{queued:?}");
+    let key = format!("merge-{sha}");
+    let intent = cas_root.join("merge-ci-retries").join(format!("{key}.json"));
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&intent).unwrap()).unwrap();
+    assert_eq!(saved["gate_hold"], head, "{saved}");
+
+    // The gate run ends while another merge of the target holds its lock.
+    let canonical = cas::worktree::GitOperations::new(repo.root.clone()).canonical_repo_key().unwrap();
+    let held = cas::worktree::target_lock::lock_delivery_target(&cas_root, &canonical, "epic/gate").unwrap();
+    std::fs::write(&green, "all\n").unwrap();
+    let session = "gatekey-factory";
+    cas::factory_ci_retry::retry_pending(&cas_root, session).await.unwrap();
+    let converted: serde_json::Value = serde_json::from_slice(&std::fs::read(&intent)
+        .unwrap_or_else(|error| panic!("the taskless intent survives the held lock: {error}"))).unwrap();
+    assert!(converted["target_queue"].is_object() && converted["gate_hold"].is_null(), "{converted}");
+    assert_eq!(queue_turn(&cas_root, &key), QueueTurn::Waiting, "the ticket keeps its place under its key");
+    let prompts = cas::store::open_prompt_queue_store(&cas_root).unwrap().peek_all(100).unwrap();
+    assert!(prompts.iter().all(|p| !p.source.starts_with("lifecycle-wake:merge-ci-retry:")), "{prompts:?}");
+    assert_eq!(origin_tip(), head);
+    // M6: a merge that takes the lock withdraws the converted record by its key.
+    let other = TempDir::new().unwrap();
+    let copy = other.path().join("merge-ci-retries").join(format!("{key}.json"));
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::copy(&intent, &copy).unwrap();
+    cas::factory_ci_retry::withdraw_queued(other.path(), &key, &sha);
+    assert!(!copy.exists(), "withdraw_queued finds the converted gate-held record");
+
+    drop(held);
+    cas::factory_ci_retry::retry_pending(&cas_root, session).await.unwrap();
+    assert!(!intent.exists(), "a landed taskless entry is consumed");
+    assert!(cas_git_is_ancestor(&origin, &sha, &origin_tip()), "the taskless merge lands on its turn");
 }
 
 /// Drive real admission, persistence and daemon retry with a Git/SQLite fixture.

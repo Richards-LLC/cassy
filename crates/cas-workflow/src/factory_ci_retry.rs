@@ -33,6 +33,7 @@ pub type MergeFuture<'a> =
 
 /// cas-38c3: how one daemon re-entry settled, mapped directly from the merge
 /// handler's one post-processor (`merge_response::settle`).
+#[derive(Debug, PartialEq, Eq)]
 pub enum MergeOutcome {
     /// CI, this delivery's own merge or the target lock still pending. The
     /// intent keeps its place.

@@ -1238,10 +1238,15 @@ esac
         installed = self.install_hooks()
         self.assertEqual(installed.returncode, 0, installed.stderr)
         self.assertEqual(private_config.read_bytes(), private_before)
-        self.assertEqual((self.repo / ".git/config").read_bytes(), shared_before)
-        config = (self.repo / ".git/config.worktree").read_bytes()
+        # cas-31d0: the main checkout's .githooks is scoped by an include in the
+        # shared config, which wins over the stale shared value; the worker
+        # keeps its own override.
+        self.assertNotEqual((self.repo / ".git/config").read_bytes(), shared_before)
+        self.assertEqual(command(self.repo, "git", "config", "core.hooksPath").stdout.strip(), ".githooks")
+        self.assertEqual(command(worker, "git", "config", "core.hooksPath").stdout.strip(), "private-worker-hooks")
+        config = (self.repo / ".git/config").read_bytes()
         self.assertEqual(self.install_hooks().returncode, 0)
-        self.assertEqual((self.repo / ".git/config.worktree").read_bytes(), config)
+        self.assertEqual((self.repo / ".git/config").read_bytes(), config)
         self.write("cas-cli/tests/sample.rs", "// fixed in 9.99.8\n" * 40)
         self.write("cas-cli/Makefile", "test-ci-tiers:\n\tcd .. && python3 scripts/test-example.py\n")
         self.write("scripts/test-example.py", "raise SystemExit('fixture diagnostic: prebuild poll expired')\n")
@@ -1309,6 +1314,35 @@ esac
         self.assertNotEqual(later, logs)
         # pin: retaining evidence means its bytes survive later attempts unchanged.
         self.assertEqual(row_log.read_text(), original_log, "later pushes retain the original failure")
+
+    def test_hook_installer_scopes_main_without_worktree_config_cas_31d0(self):
+        # Cassy never enables extensions.worktreeConfig (go-git rejects it). The
+        # installer scopes .githooks to the main checkout with an include whose
+        # gitdir condition escapes glob characters in the path.
+        self.copy_hook_installer()
+        self.commit()
+        odd = Path(self.scratch.name) / "a[b]*?" / "repo"
+        cloned = command(self.repo, "git", "clone", "-q", str(self.repo), str(odd))
+        self.assertEqual(cloned.returncode, 0, cloned.stderr)
+        worker = Path(self.scratch.name) / "worker"
+        self.assertEqual(command(odd, "git", "worktree", "add", "-q", "-b", "factory/w", str(worker)).returncode, 0)
+        env = {key: value for key, value in os.environ.items() if not key.startswith(("CAS_", "GIT_"))}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        for _ in range(2):
+            installed = command(odd, "bash", "scripts/install-git-hooks.sh", env=env)
+            self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertEqual(command(odd, "git", "config", "core.hooksPath").stdout.strip(), ".githooks")
+        self.assertEqual(command(worker, "git", "config", "core.hooksPath").stdout.strip(), "")
+        config = (odd / ".git/config").read_text()
+        self.assertNotIn("worktreeconfig", config.lower())
+        self.assertEqual(config.count("main-hooks.config"), 1, config)
+        # An owner's main-hooks.config is never written over.
+        owner = odd / ".git/main-hooks.config"
+        owner.write_text("[core]\n\thooksPath = /owner/hooks\n")
+        before = owner.read_bytes()
+        refused = command(odd, "bash", "scripts/install-git-hooks.sh", env=env)
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        self.assertEqual(owner.read_bytes(), before)
 
     def test_hook_installer_preserves_existing_authority_and_refuses_workers_cas_edb0(self):
         self.copy_hook_installer()

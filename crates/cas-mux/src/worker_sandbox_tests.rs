@@ -61,6 +61,7 @@ fn generated_profile_never_allowlists_the_shared_git_dir() {
         for (protected, always) in [
             (common.join("config"), true),
             (common.join("hooks/pre-push"), true),
+            (common.join("worktrees/wt/cas-guard.config"), linked),
             (common.join("refs/heads/main"), linked),
         ] {
             if !always {

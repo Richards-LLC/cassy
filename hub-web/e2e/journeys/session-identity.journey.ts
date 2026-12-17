@@ -66,8 +66,8 @@ for (const identity of ["resume", "replacement", "unknown"] as const) {
   });
 }
 
-for (const order of ["catalog-first", "journal-first"] as const) {
-test(`HUB-J14 a stopped catalog ${order === "catalog-first" ? "before" : "after"} journal restoration still exposes the saved message`, journeyPart, async ({ page, journey }) => {
+for (const [evidence, order] of [["stopped", "catalog-first"], ["stopped", "journal-first"], ["worker host", "catalog-first"]] as const) {
+test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "after"} journal restoration still exposes the saved message`, journeyPart, async ({ page, journey }) => {
   const machine: Machine = { id: "atlas", label: "Atlas", sessions: [{ name: "restore-test", project_dir: "/projects/cas-src", supervisor: "supervisor", workers: [], liveness: "live", started_at: journeyStamp(-60000) }] };
   const hub = await journey.hub({ machines: [machine], paired: [machine.id], multiplex: true });
   await journey.open(); await showConversationList(page); await projectRows(page, "cas-src").click();
@@ -77,7 +77,10 @@ test(`HUB-J14 a stopped catalog ${order === "catalog-first" ? "before" : "after"
   await composer(page).fill("Restore before retiring my words");
   await page.getByRole("button", { name: /^Send to the .+ supervisor$/ }).click();
   await expect(heldLine(page)).toHaveCount(1);
-  machine.sessions[0]!.liveness = "stale_metadata";
+  if (evidence === "worker host") {
+    await composer(page).fill("Draft for the former supervisor");
+    machine.sessions[0]!.worker_host = { machine: "boreal", session: "restore-test", name: "supervisor" };
+  } else machine.sessions[0]!.liveness = "stale_metadata";
   await page.addInitScript((order) => {
     // A cold catalog makes the initial empty list observable before the reply.
     if (order === "catalog-first") localStorage.removeItem("cas-commander-conversation:catalog:v1");
@@ -124,8 +127,11 @@ test(`HUB-J14 a stopped catalog ${order === "catalog-first" ? "before" : "after"
   await journey.stage("Saved words survive both catalog and journal arrival orders", async () => {
     const saved = page.getByRole("region", { name: "Saved messages" });
     await expect(saved).toBeVisible();
-    await saved.getByText("Details", { exact: true }).click();
+    const details = saved.getByText("Details", { exact: true });
+    await expect(details).toHaveCount(evidence === "worker host" ? 2 : 1);
+    for (const summary of await details.all()) await summary.click();
     await expect(saved).toContainText("Restore before retiring my words");
+    if (evidence === "worker host") await expect(saved).toContainText("Draft for the former supervisor");
     expect(hub.sends).toHaveLength(0);
   });
 });

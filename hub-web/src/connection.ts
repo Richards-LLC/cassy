@@ -768,13 +768,14 @@ export class HubConnectionSupervisor {
       const response = await this.request<{ sessions: HubSession[]; worker_hosts?: HubSession[]; freshness_threshold_secs?: number; stopped_sessions?: HubSession[] }>("GET", sessionsPath(revealDormant()), undefined, signal);
       signal.throwIfAborted();
       const stopped = (response.stopped_sessions ?? []).filter(sessionStopped);
-      for (const session of [...stopped, ...response.sessions]) {
+      const listed = [...response.sessions, ...(response.worker_hosts ?? [])];
+      for (const session of [...stopped, ...listed]) {
         const previous = this.sessionBirths.get(session.name);
-        if (sessionStopped(session) || (previous && session.started_at && previous !== session.started_at)) this.setSessionEnded(session.name, true);
+        if (session.worker_host || sessionStopped(session) || (previous && session.started_at && previous !== session.started_at)) this.setSessionEnded(session.name, true);
       }
       // Let the owner archive the old birth's words before any attach can
       // announce Live and flush. Missing rows never retire stream demand.
-      this.callbacks.onSessions([...response.sessions, ...(response.worker_hosts ?? [])], response.freshness_threshold_secs, stopped);
+      this.callbacks.onSessions(listed, response.freshness_threshold_secs, stopped);
       for (const session of response.sessions.filter(sessionRunning)) {
         if (session.started_at) this.sessionBirths.set(session.name, session.started_at);
         this.setSessionEnded(session.name, false);
@@ -1521,7 +1522,11 @@ export class HubConnectionSupervisor {
     else await installationLock(this.machine.id, rotate);
   }
 
-  /** A confirmed stop or catalog removal fences retries; transport closure alone does not. */
+  isSessionEnded(session: string): boolean {
+    return this.endedSessions.has(session);
+  }
+
+  /** A confirmed stop or worker-host replacement fences retries; omission alone does not. */
   setSessionEnded(session: string, ended: boolean): void {
     if (!ended) {
       if (this.endedSessions.delete(session) && this.endedAttachRequests.delete(session)) {

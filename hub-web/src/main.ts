@@ -4536,9 +4536,13 @@ function settleSendsForPairingLoss(machine: StoredMachine): void {
 function settleSendsForStoppedSessions(machine: StoredMachine, listed: readonly HubSession[]): void {
   const destinations = new Map(listed.map(item => [item.name, item]));
   const retired = (key: string, birth?: string) => {
-    const destination = destinations.get(key.slice(machine.id.length + 1));
-    return destination !== undefined && (sessionStopped(destination)
-      || (destination.started_at !== undefined && birth !== undefined && birth !== destination.started_at));
+    const name = key.slice(machine.id.length + 1);
+    const destination = destinations.get(name);
+    // A worker host retires the previous supervisor without leaving a row.
+    // The connection remembers this even if the journal restores after a later poll.
+    if (!destination) return connections.get(machine.id)?.isSessionEnded(name) ?? false;
+    return sessionStopped(destination)
+      || (destination.started_at !== undefined && birth !== undefined && birth !== destination.started_at);
   };
   // Capture the focused composer before the catalog removes its destination;
   // inactive conversations and drafts restored after reload need the same path.

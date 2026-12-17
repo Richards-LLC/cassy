@@ -1376,15 +1376,17 @@ impl Scanner {
                             Some(cwd),
                             source.account_dir.as_deref(),
                             &|path| {
-                                codex_rollout_owns_recipient(
-                                    path,
-                                    queue,
-                                    session,
-                                    &source.agent_name,
-                                    startup_id,
-                                    agent.role == AgentRole::Supervisor,
-                                    &self.ownership,
-                                )
+                                (agent.role == AgentRole::Worker
+                                    && codex_rollout_launched_as(path, &source.harness_session))
+                                    || codex_rollout_owns_recipient(
+                                        path,
+                                        queue,
+                                        session,
+                                        &source.agent_name,
+                                        startup_id,
+                                        agent.role == AgentRole::Supervisor,
+                                        &self.ownership,
+                                    )
                             },
                         )
                     })
@@ -1445,6 +1447,31 @@ impl Scanner {
             }
         }
     }
+}
+
+/// cas-59c2: a Codex worker launched by Cassy opens its rollout with the
+/// startup brief, whose file name carries the launch's Cassy session. A worker
+/// refused on that first turn has had no queued envelope, so the brief is the
+/// only proof the rollout is its own. Only the first input that is not harness
+/// context counts.
+fn codex_rollout_launched_as(path: &Path, harness_session: &str) -> bool {
+    let Ok(file) = std::fs::File::open(path) else { return false };
+    for line in BufReader::new(file).lines().take(64) {
+        let Ok(line) = line else { return false };
+        if !line.contains("\"user\"") { continue; }
+        let Ok(value) = serde_json::from_str::<Value>(&line) else { continue };
+        if value.get("type").and_then(Value::as_str) != Some("response_item")
+            || value.pointer("/payload/type").and_then(Value::as_str) != Some("message")
+            || value.pointer("/payload/role").and_then(Value::as_str) != Some("user")
+        {
+            continue;
+        }
+        let prompt = value.pointer("/payload/content").map(text).unwrap_or_default();
+        if !launch_context(&prompt) {
+            return cas_pty::worker_startup_brief_names_session(&prompt, harness_session);
+        }
+    }
+    false
 }
 
 /// An actor unregistered since its wake is gone from the agent store, but its

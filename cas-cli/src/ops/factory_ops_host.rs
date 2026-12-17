@@ -225,18 +225,6 @@ impl FactoryOpsHost for CasCliFactoryOpsHost {
             .collect()
     }
 
-    fn codex_homes(&self) -> Vec<PathBuf> {
-        let accounts = dirs::home_dir()
-            .and_then(|home| {
-                crate::accounts::discover(crate::accounts::Provider::Codex, &home).ok()
-            })
-            .unwrap_or_default();
-        cas_pty::codex_home()
-            .into_iter()
-            .chain(accounts.into_iter().map(|account| account.path))
-            .collect()
-    }
-
     fn build_identity(&self) -> (&'static str, &'static str) {
         (
             option_env!("CAS_GIT_HASH").unwrap_or("unknown"),

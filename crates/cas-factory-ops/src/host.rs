@@ -147,9 +147,6 @@ pub trait FactoryOpsHost: Send + Sync {
     ) -> (RouteIdentity, CapabilityEvidence);
     /// Signed-in, non-retiring Codex account directories under `home`.
     fn codex_account_dirs(&self, home: &Path) -> Vec<String>;
-    /// Every Codex home Cassy may launch a worker with: the default home and
-    /// each discovered account, whatever its login state (cas-7ffa).
-    fn codex_homes(&self) -> Vec<PathBuf>;
     /// The running binary's Git hash and build date, each `unknown` when unset.
     fn build_identity(&self) -> (&'static str, &'static str);
     /// A repository probe sharing one collection deadline.
@@ -357,9 +354,6 @@ impl FactoryOpsHost for UnitTestHost {
     }
     fn codex_account_dirs(&self, _: &Path) -> Vec<String> {
         needs_application("codex_account_dirs")
-    }
-    fn codex_homes(&self) -> Vec<PathBuf> {
-        Vec::new()
     }
     fn build_identity(&self) -> (&'static str, &'static str) {
         ("unknown", "unknown")

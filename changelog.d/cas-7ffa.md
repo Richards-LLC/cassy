@@ -1,14 +1,14 @@
 ### Fixed — Factory
 
-- **Codex's config no longer keeps a trust entry for every worker** — Was:
-  each Codex worker launch added its worktree to `[projects]` in the Codex
-  `config.toml` and nothing removed it, so one shared config held 1,800
-  entries (1,674 for worktrees) at 480 KB, and Codex parsed all of it on every
-  launch. Now: removing a worktree drops its entry from the default Codex home
-  and every configured Codex account, each on its own, so one unreadable
-  config no longer stops the others. Each Codex launch also drops entries for
-  Cassy worktrees (`.cas/worktrees/...`) that no longer exist. Only the exact
-  two lines of a table holding just `trust_level = "trusted"` are cut, and
-  every other byte of the file is kept; other projects, including ones on an
-  unmounted volume, and entries with another trust level, extra keys or
+- **Codex's config no longer keeps trust and hook state for every worker** —
+  Was: each Codex worker launch added its worktree to `[projects]` and about
+  five `[hooks.state]` entries to the Codex `config.toml`, and nothing removed
+  them, so one shared config reached 481 KB, mostly entries for removed
+  worktrees, and Codex parsed all of it on every launch. Now: each Codex
+  launch, inside the same locked write that trusts its own worktree, cuts the
+  project-trust and hook-state tables of Cassy worktrees that no longer exist,
+  so every Codex home Cassy writes to is cleaned by its own next launch. Only
+  the exact lines of those tables are cut and every other byte is kept;
+  entries for other projects, for a worktree whose repository root is gone
+  (an unmounted volume or a moved repo), and entries with other keys or
   comments are kept.

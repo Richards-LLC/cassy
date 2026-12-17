@@ -193,12 +193,11 @@ pub async fn codex_and_agy_workers_spawn_handoff_and_resume_brief_wait_for_their
             at.is_some()
         };
         let pending = |row: i64| -> Option<String> {
-            conn.query_row("SELECT last_pending_detail FROM prompt_queue WHERE id = ?", [row], |r| r.get(0)).unwrap()
+            conn.query_row("SELECT last_pending_reason FROM prompt_queue WHERE id = ?", [row], |r| r.get(0)).unwrap()
         };
         for (name, row) in rows {
             assert!(!transported(row), "{harness:?} {name} waits for the worker's tools");
-            assert!(pending(row).is_some_and(|detail| detail.contains("Cassy tools are not listed yet") && detail.contains("cas factory doctor")),
-                "{harness:?} {name} names the missing tools and the check to run: {:?}", pending(row));
+            assert_eq!(pending(row).as_deref(), Some("gated_not_ready"), "{harness:?} {name}");
         }
 
         let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[

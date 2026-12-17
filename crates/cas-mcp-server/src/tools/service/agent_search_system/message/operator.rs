@@ -210,7 +210,8 @@ impl CasService {
             Self::error(
                 ErrorCode::INVALID_PARAMS,
                 format!(
-                    "invalid operator kind '{kind}'; expected answer, status, receipt, ask, blocker, or secret"
+                    "invalid operator kind '{kind}'; expected {}",
+                    super::OPERATOR_MESSAGE_KINDS.join("|"),
                 ),
             )
         })?;

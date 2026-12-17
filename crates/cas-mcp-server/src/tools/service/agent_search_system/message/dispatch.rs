@@ -219,8 +219,6 @@ impl CasService {
             )
         })?;
         message = crate::prompt_revalidation::strip_assignment_envelopes(&message).to_owned();
-        // Reply IDs and CAS envelopes are transport metadata, not a new ask.
-        let blocker_question = req.blocker.unwrap_or(false).then(|| message.trim().to_owned());
         let summary = req
             .summary
             .take()
@@ -252,18 +250,6 @@ impl CasService {
             .get_agent_id()
             .unwrap_or_else(|_| "unknown".to_string());
         let config = self.inner.load_config();
-        // cas-6ee6 (GH #1006 item 1): an over-cap body is refused below unless
-        // a supervisor sends it to a factory agent, in which case it spills
-        // to an artifact. Identity resolution in between is read-only.
-        let over_cap_refusal = crate::tools::traffic_limits::validate_message_body(
-            &source,
-            &message,
-            &config,
-            req.blocker.unwrap_or(false),
-            req.merge_request.unwrap_or(false),
-            req.task_id.as_deref().unwrap_or("<task-id>"),
-        )
-        .err();
         // When agent ID lookup fails but CAS_AGENT_NAME is set (factory mode),
         // resolve display_name from the env var so messages show the correct sender.
         let env_agent_name = std::env::var("CAS_AGENT_NAME").ok();
@@ -297,6 +283,26 @@ impl CasService {
             return Err(Self::error(ErrorCode::INVALID_REQUEST,
                 "kind=respawn requires a registered worker messaging its same-session supervisor"));
         }
+        // cas-e06d: the schema publishes kind=blocker to workers; it is the
+        // blocker=true flag, so it gets the blocker cap, envelope and wake.
+        if role == "worker" && req.kind.as_deref() == Some("blocker") {
+            req.kind = None;
+            req.blocker = Some(true);
+        }
+        // Reply IDs and CAS envelopes are transport metadata, not a new ask.
+        let blocker_question = req.blocker.unwrap_or(false).then(|| message.trim().to_owned());
+        // cas-6ee6 (GH #1006 item 1): an over-cap body is refused below unless
+        // a supervisor sends it to a factory agent, in which case it spills
+        // to an artifact.
+        let over_cap_refusal = crate::tools::traffic_limits::validate_message_body(
+            &source,
+            &message,
+            &config,
+            req.blocker.unwrap_or(false),
+            req.merge_request.unwrap_or(false),
+            req.task_id.as_deref().unwrap_or("<task-id>"),
+        )
+        .err();
         // Persist this message's classification before folding adds labels
         // and other bodies that no longer look like a pure acknowledgement.
         let quiet_message = req.wake == Some(false)
@@ -719,6 +725,11 @@ impl CasService {
         // own supervisor as an action wake. Ordinary worker messages remain
         // inbox-only, and the registered same-session endpoints are required
         // before CAS attaches the marker consumed by the wake gate.
+        if role == "worker"
+            && let Some(refusal) = req.kind.as_deref().and_then(super::worker_kind_refusal)
+        {
+            return Err(Self::error(ErrorCode::INVALID_PARAMS, refusal));
+        }
         let worker_action_kind = if role == "worker" {
             match req.kind.as_deref() {
                 Some("status" | "ready" | "respawn") => {
@@ -774,16 +785,7 @@ impl CasService {
                         },
                     }
                 }
-                Some("receipt" | "answer" | "ask") => None,
-                Some(other) => {
-                    return Err(Self::error(
-                        ErrorCode::INVALID_PARAMS,
-                        format!(
-                            "worker messages support status, ready, respawn, receipt, answer or ask; status/ready/respawn require the same-session supervisor, not '{other}'"
-                        ),
-                    ));
-                }
-                None => None,
+                Some(_) | None => None,
             }
         } else {
             None

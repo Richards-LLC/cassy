@@ -11,6 +11,10 @@ use std::{
 const TAG: &str = "<cas-peer-transcript v=\"1\"/>\n";
 const SCAN_BYTES: u64 = 1024 * 1024;
 const REPLY_BYTES: usize = 8192;
+/// Longest `peer_transcript` regex, in bytes; the coordination schema publishes it.
+pub const PATTERN_MAX_BYTES: usize = 512;
+/// Most context lines a `peer_transcript` request may ask for.
+pub const CONTEXT_MAX_LINES: usize = 10;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,8 +35,13 @@ impl Query {
         {
             return Err("session must be current or a registered supervisor session ID".into());
         }
-        if self.pattern.is_empty() || self.pattern.len() > 512 || self.context > 10 {
-            return Err("pattern must be 1..512 bytes and context 0..10 lines".into());
+        if self.pattern.is_empty()
+            || self.pattern.len() > PATTERN_MAX_BYTES
+            || self.context > CONTEXT_MAX_LINES
+        {
+            return Err(format!(
+                "pattern must be 1..{PATTERN_MAX_BYTES} bytes and context 0..{CONTEXT_MAX_LINES} lines"
+            ));
         }
         regex::RegexBuilder::new(&self.pattern)
             .size_limit(64 * 1024)

@@ -1128,6 +1128,8 @@ pub(super) struct ScriptBindings {
     /// No statement can change a name the script does not spell: a name it
     /// never mentions keeps its inherited value.
     pub(super) stable: bool,
+    /// A background job runs somewhere in the script.
+    pub(super) background: bool,
 }
 
 /// cas-9bae: the one binding source for write, delete, link, executable and
@@ -1138,8 +1140,10 @@ pub(super) struct ScriptBindings {
 /// defines each bound name nowhere else. Every later statement is then checked
 /// on its resolved words: a builtin that assigns or hides names, a command word
 /// that does not resolve to a path, a background job or a protected name leaves
-/// no binding. An unmodified safe `HOME` stays bound; the initial `PWD` binds
-/// only inside the run, before any directory change.
+/// no binding. With a background job only `;` or newline joins the run, so no
+/// run assignment is itself backgrounded. An unmodified safe `HOME` stays bound
+/// without a background job; the initial `PWD` binds only inside the run,
+/// before any directory change.
 fn literal_prefix(script: &str, source: &str, lexed: &ShellLexed, home: Option<String>, pwd: Option<String>)
     -> ScriptBindings
 {
@@ -1150,6 +1154,8 @@ fn literal_prefix(script: &str, source: &str, lexed: &ShellLexed, home: Option<S
             _ => None,
         }).collect()
     };
+    let background = (0..tokens.len()).any(|at| lone_operator(tokens, source, &lexed.ends, at) == Some('&'));
+    let home = home.filter(|_| !background);
     let safe = |value: &String| value.starts_with('/') && value.chars().all(safe_character);
     let mut bindings: HashMap<String, String> = [("HOME", home), ("PWD", pwd)].into_iter()
         .filter_map(|(name, value)| Some((name.to_string(), value.filter(safe)?)))
@@ -1159,7 +1165,8 @@ fn literal_prefix(script: &str, source: &str, lexed: &ShellLexed, home: Option<S
         let end = (start..tokens.len()).find(|at| matches!(tokens[*at], ShellToken::Operator(_))).unwrap_or(tokens.len());
         let next = match (tokens.get(end), tokens.get(end + 1)) {
             (None | Some(ShellToken::Operator(';')), _) => end + 1,
-            (Some(ShellToken::Operator('&')), Some(ShellToken::Operator('&'))) => end + 2,
+            // A trailing `&` would background the whole `&&` list.
+            (Some(ShellToken::Operator('&')), Some(ShellToken::Operator('&'))) if !background => end + 2,
             _ => break,
         };
         let mut staged = bindings.clone();
@@ -1208,8 +1215,7 @@ fn literal_prefix(script: &str, source: &str, lexed: &ShellLexed, home: Option<S
     bindings.remove("PWD");
     // Text the lexer cannot settle, or arithmetic, may assign anything.
     let mut opaque = ["$'", "\\\n", "\r", "((", "$["].iter().any(|text| script.contains(text));
-    let mut assigning = PROTECTED_NAMES.iter().any(|name| definitions(script, name) > 0)
-        || (0..tokens.len()).any(|at| lone_operator(tokens, source, &lexed.ends, at) == Some('&'));
+    let mut assigning = PROTECTED_NAMES.iter().any(|name| definitions(script, name) > 0);
     // Each statement on its resolved words, redirect targets excluded.
     let mut start = 0;
     for end in 0..=tokens.len() {
@@ -1253,11 +1259,18 @@ fn literal_prefix(script: &str, source: &str, lexed: &ShellLexed, home: Option<S
         if OPAQUE_BUILTINS.contains(&command) {
             opaque = true;
         } else if matches!(command, "printf" | "wait") {
+            // Options, including the name `-v` or `-p` takes, come before the
+            // first operand (printf's format); no later word is an option.
             let option = if command == "printf" { 'v' } else { 'p' };
-            if args.iter().any(|(_, literal, _)| !literal) {
-                opaque = true;
-            } else if args.iter().any(|(arg, ..)| arg.starts_with('-') && arg.contains(option)) {
-                assigning = true;
+            for (arg, literal, _) in args {
+                if !literal {
+                    opaque = true;
+                    break;
+                }
+                if arg == "--" || arg == "-" || !arg.starts_with('-') {
+                    break;
+                }
+                assigning |= arg.contains(option);
             }
         } else if ASSIGNING_BUILTINS.contains(&command) {
             assigning = true;
@@ -1271,7 +1284,7 @@ fn literal_prefix(script: &str, source: &str, lexed: &ShellLexed, home: Option<S
             };
         }
     }
-    ScriptBindings { bindings: (!opaque && !assigning).then_some(bindings), stable: !opaque }
+    ScriptBindings { bindings: (!opaque && !assigning).then_some(bindings), stable: !opaque, background }
 }
 
 pub(super) fn array_elements(tokens: &[ShellToken]) -> Vec<String> {
@@ -1560,7 +1573,7 @@ fn collect_script(
     let read_mode = effects.read_contexts.is_some();
     let mentions = mentioned_names(script);
     let proof = match read_mode {
-        true => ScriptBindings { bindings: None, stable: true },
+        true => ScriptBindings { bindings: None, stable: true, background: false },
         // Only the outermost script knows its environment and initial cwd.
         false => literal_prefix(script, &projected, &lexed,
             std::env::var("HOME").ok().filter(|_| depth == 0),
@@ -1570,12 +1583,14 @@ fn collect_script(
             }),
     };
     let bindings_known = !read_mode && trust.bindings && proof.bindings.is_some();
+    let proof_background = proof.background;
     let stable = read_mode || (trust.directories && proof.stable);
     // A directory variable keeps the directory model's value only while it is
     // proven unchanged: the script never names it and nothing could rename it.
     let unmodified = |name: &str| read_mode || (stable && !mentions.contains(name));
     let bindings = proof.bindings.filter(|_| bindings_known).unwrap_or_default();
-    let nested_trust = Trust { bindings: bindings_known, directories: stable };
+    // A child or substitution binds only under a script without background jobs.
+    let nested_trust = Trust { bindings: bindings_known && !proof_background, directories: stable };
     // The outer environment still names an executable the script never mentions.
     let unbound: HashMap<String, Vec<String>> = mentions.iter()
         .filter(|name| is_shell_variable_name(name))
@@ -1754,7 +1769,7 @@ fn collect_script(
                 visible[skipped_keywords..].iter().map(|&index| literal_words[index]).collect();
             // `cd` also takes the directory model's single current value of
             // an unmodified directory variable it expands.
-            let changes_directory = bindings_known && !continuation && {
+            let changes_directory = bindings_known && !proof_background && !continuation && {
                 let redirects = redirect_words(&statement);
                 let words: Vec<String> = statement.iter().enumerate().filter_map(|(at, token)| match token {
                     ShellToken::Word(word) if !redirects[at] => Some(word.clone()),

@@ -350,13 +350,16 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
         "cd src; D=../../..; D=. true; printf x > \"$D/config.toml\"".to_string(),
         "cd src; D=.; read -r D <<< ../../..; printf x > \"$D/config.toml\"".to_string(),
         "cd src; D=\"x ../../../config.toml\"; touch $D".to_string(),
-        // R1: a background job leaves no write binding.
-        format!("D={scratch}; true & printf x > \"$D/x\""),
+        // R1: with a background job, an `&&`-joined or backgrounded
+        // assignment binds nothing in the parent.
+        format!("D={scratch} && true & printf x > \"$D/x\""),
+        format!("D={scratch} & printf x > \"$D/x\""),
         // R2: a dynamic command word must resolve to a path, and printf or
-        // wait with an unresolved argument or a variable option may rebind.
+        // wait with an unresolved option word or a variable option may rebind.
         format!("D={scratch}; C=read; $C D <<< {outside}; printf x > \"$D/x\""),
         format!("D={scratch}; O=-v; printf $O D {outside}; printf x > \"$D/x\""),
         format!("D={scratch}; W=-p; wait $W D; printf x > \"$D/x\""),
+        format!("D={scratch}; printf \"$F\" D x; printf x > \"$D/x\""),
         // R3: builtins that change names, aliases or command lookup.
         format!("D={scratch}; shopt -s expand_aliases; printf x > \"$D/x\""),
         format!("D={scratch}; alias ll=ls; printf x > \"$D/x\""),
@@ -381,9 +384,12 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
             mismatches.push(format!("allowed, expected refused: {command}"));
         }
     }
-    // Retained: literal links, absolute executables, ordinary bare cd, and a
-    // sanctioned static prefix with an inline dynamic suffix after cd.
+    // Retained: literal links, absolute executables, ordinary bare cd, a
+    // foreground prefix beside a background job, printf data after its
+    // format, and a sanctioned static prefix with an inline dynamic suffix.
     for command in [
+        format!("D={scratch}; true & printf x > \"$D/x\""),
+        format!("D={scratch}\nnohup true > \"$D/log\" 2>&1 & printf '%s\\n' \"$!\" > \"$D/pid\""),
         format!("X=\"{scratch}\"; ln -s a \"$X/b\""),
         "A=\"/usr/bin/true\"; \"$A\" --help".to_string(),
         "cd src && ln -s . local && printf x > local/new.rs".to_string(),

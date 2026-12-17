@@ -303,20 +303,23 @@ async fn worker_reads_only_its_own_supervisors_transcript_cas_0fec() {
     let records: Vec<_> = records.iter().map(Value::to_string).collect();
     std::fs::write(transcript, records.join("\n") + "\n").unwrap();
     // Native layouts: Codex rollouts are named by the thread id and open with
-    // the cwd; Grok keeps one directory per session id under the cwd.
-    let meta = json!({"type":"session_meta", "payload":{"cwd":dir.path()}}).to_string();
+    // that thread's id and the cwd; Grok keeps one directory per session id
+    // under the cwd.
+    let meta = |thread: &str| {
+        json!({"type":"session_meta", "payload":{"id":thread, "cwd":dir.path()}}).to_string()
+    };
     let body = records.join("\n") + "\n";
     let rollouts = env.home().join(".codex/sessions/2026/12/07");
     std::fs::create_dir_all(&rollouts).unwrap();
     std::fs::write(
         rollouts.join("rollout-2026-12-07T00-00-00-0198a000-cx.jsonl"),
-        format!("{meta}\n{body}"),
+        format!("{}\n{body}", meta("0198a000-cx")),
     )
     .unwrap();
     // Same cwd, other session: a cwd match alone must not disclose this one.
     std::fs::write(
         rollouts.join("rollout-2026-12-07T00-00-01-0198c000-other.jsonl"),
-        format!("{meta}\n{body}"),
+        format!("{}\n{body}", meta("0198c000-other")),
     )
     .unwrap();
     let grok = env

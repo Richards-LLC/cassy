@@ -100,6 +100,50 @@ pub enum HookCommand {
     },
 }
 
+/// The exact, canonical Cassy session this factory hook's harness owns. A
+/// nested harness, a padded ID or an unreadable agent store owns none.
+fn owned_factory_session(cas_root: Option<&Path>) -> Option<String> {
+    use crate::hooks::FactoryOwnership;
+    match crate::hooks::factory_ownership(cas_root) {
+        FactoryOwnership::Owned(session) => Some(session).filter(|id| id.trim() == id),
+        FactoryOwnership::Foreign(error) => {
+            tracing::debug!(%error, "not recording a nested harness's native session");
+            None
+        }
+        FactoryOwnership::NotFactory | FactoryOwnership::Unverified => None,
+    }
+}
+
+/// cas-8681a: a Codex factory pane's hook `session_id` is its native thread,
+/// which the hook handlers swap for the Cassy session. Keep the pairing in this
+/// pane's own `CODEX_HOME`, so `peer_transcript` reads exactly this thread's
+/// rollout and never a same-cwd guess. Every session and turn start records
+/// it, so a new thread replaces the old one. A failure is only logged.
+pub(crate) fn record_codex_thread(event: &str, raw: &str, cas_root: Option<&Path>) {
+    let codex = std::env::var("CAS_HOOK_HARNESS").is_ok_and(|h| h.eq_ignore_ascii_case("codex"));
+    if !codex || !matches!(event, "SessionStart" | "UserPromptSubmit") {
+        return;
+    }
+    let Ok(payload) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return;
+    };
+    let Some(thread) = payload
+        .get("session_id")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return;
+    };
+    let Some(home) = cas_pty::codex_trust::codex_home() else {
+        return;
+    };
+    let Some(session) = owned_factory_session(cas_root) else {
+        return;
+    };
+    if let Err(error) = cas_pty::record_codex_thread_in(&home, &session, thread) {
+        tracing::debug!(%error, "could not record the Codex thread for this session");
+    }
+}
+
 pub(crate) fn is_agy_factory_hook() -> bool {
     agy_adapter::is_agy()
         && cas_core::env_overlay::var("CAS_FACTORY_MODE").as_deref() == Ok("1")
@@ -397,6 +441,7 @@ fn handle_event_input<'a>(
         }
         agy_adapter::to_claude_input(&text)?
     } else {
+        record_codex_thread(event, &text, root);
         text
     };
     let mut input: HookInput = serde_json::from_str(&text)

@@ -11,8 +11,8 @@ async fn a_codex_workers_first_wake_waits_for_its_cassy_tools_gh_2128() {
 }
 
 #[tokio::test]
-async fn a_codex_workers_spawn_handoff_and_resume_brief_wait_for_its_cassy_tools_gh_2128() {
-    real::a_codex_workers_spawn_handoff_and_resume_brief_wait_for_its_cassy_tools_gh_2128().await;
+async fn codex_and_agy_workers_spawn_handoff_and_resume_brief_wait_for_their_cassy_tools() {
+    real::codex_and_agy_workers_spawn_handoff_and_resume_brief_wait_for_their_cassy_tools().await;
 }
 
 #[tokio::test]

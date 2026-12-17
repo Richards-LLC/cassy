@@ -1550,7 +1550,7 @@ impl FactoryDaemon {
                     );
                     continue;
                 }
-                // GH #2128: a Codex worker's first wake can arrive before its Cassy MCP
+                // GH #2128, cas-6527: a Codex or agy worker's first wake can arrive before its Cassy MCP
                 // server has listed its tools, so `task` and `coordination` do not exist
                 // yet. Hold the row until the worker's server reports it listed them.
                 if self.worker_awaits_cassy_tools(pane_target) {
@@ -1642,7 +1642,7 @@ impl FactoryDaemon {
                         tally.notes.push(format!("{name}: pane not ready"));
                         continue;
                     }
-                    // GH #2128: the broadcast waits for a Codex worker's tools like a wake does.
+                    // GH #2128: the broadcast waits for a Codex or agy worker's tools like a wake does.
                     if self.worker_awaits_cassy_tools(name) {
                         tally.failed += 1;
                         tally.notes.push(format!("{name}: Cassy tools not listed yet"));

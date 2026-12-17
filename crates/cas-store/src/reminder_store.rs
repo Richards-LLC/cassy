@@ -279,6 +279,51 @@ const MIGRATION_CROSS_SESSION: &str =
 const MIGRATION_TASK_ID: &str = "ALTER TABLE reminders ADD COLUMN task_id TEXT";
 /// Migration: when a worker hold suspended the reminder (cas-73b89).
 const MIGRATION_SUSPENDED_AT: &str = "ALTER TABLE reminders ADD COLUMN suspended_at TEXT";
+/// Migrations: the live supervisor registration that set the reminder in its
+/// registered factory `session_id`, by machine, registration epoch and name
+/// (cas-157e). NULL leaves the row unscoped.
+const MIGRATION_SUPERVISOR_SCOPE: [(&str, &str); 3] = [
+    ("supervisor_scope_machine", "ALTER TABLE reminders ADD COLUMN supervisor_scope_machine TEXT"),
+    ("supervisor_scope_epoch", "ALTER TABLE reminders ADD COLUMN supervisor_scope_epoch TEXT"),
+    ("supervisor_scope_name", "ALTER TABLE reminders ADD COLUMN supervisor_scope_name TEXT"),
+];
+
+const RECORD_SUPERVISOR_SCOPE_SQL: &str = "
+UPDATE reminders
+SET (supervisor_scope_machine, supervisor_scope_epoch, supervisor_scope_name) = (
+    SELECT a.machine_id, a.registered_at, a.name FROM agents a
+    WHERE a.id = reminders.supervisor_id AND a.role = 'supervisor'
+      AND a.status IN ('active', 'idle') AND a.factory_session = reminders.session_id
+      AND trim(coalesce(a.machine_id, '')) != '')
+WHERE id = ?1";
+
+const AGENT_MAY_CANCEL_SQL: &str = "
+WITH RECURSIVE
+  r AS (SELECT supervisor_id, session_id, supervisor_scope_machine AS machine,
+               supervisor_scope_epoch AS epoch, supervisor_scope_name AS name
+        FROM reminders WHERE id = ?1 AND status IN ('pending', 'suspended')),
+  chain(agent_id, epoch) AS (
+    SELECT supervisor_id, epoch FROM r WHERE machine IS NOT NULL
+    UNION
+    SELECT e.claimed_by, e.claimed_epoch
+    FROM agent_session_ends e JOIN chain c ON e.agent_id = c.agent_id AND e.registered_at = c.epoch, r
+    WHERE e.role = 'supervisor' AND e.machine_id = r.machine
+      AND json_extract(e.payload, '$.factory_session') = r.session_id
+      AND json_extract(e.payload, '$.name') = r.name)
+SELECT EXISTS(SELECT 1 FROM r WHERE machine IS NULL AND supervisor_id = ?2)
+    OR EXISTS(SELECT 1 FROM r, chain, agents a
+              WHERE a.id = ?2 AND a.role = 'supervisor' AND a.status IN ('active', 'idle')
+                AND a.factory_session = r.session_id AND a.machine_id = r.machine
+                AND chain.agent_id = a.id AND chain.epoch = a.registered_at
+                AND (a.name = r.name OR (a.id = r.supervisor_id AND a.registered_at = r.epoch)))";
+
+fn has_agents_table(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agents')",
+        [],
+        |row| row.get(0),
+    )?)
+}
 
 /// Trait for reminder storage operations
 #[allow(clippy::too_many_arguments)]
@@ -353,8 +398,18 @@ pub trait ReminderStore: Send + Sync {
     /// Mark a reminder as fired, optionally recording the triggering event
     fn mark_fired(&self, id: i64, fired_event: Option<&serde_json::Value>) -> Result<()>;
 
-    /// Cancel a reminder (must belong to the given owner)
+    /// Cancel a reminder by its recorded owner ID, for daemon and lifecycle
+    /// paths. An agent's own request uses [`Self::cancel_for_agent`].
     fn cancel(&self, id: i64, owner_id: &str) -> Result<()>;
+
+    /// Cancel at an agent's request (cas-157e). A reminder set by a live
+    /// supervisor in its factory stays bound to that registration, factory,
+    /// machine and the supervisor name it had then. A live supervisor there
+    /// may cancel it when it is that registration, or when it has that name
+    /// and reaches the registration through recorded handoff claims whose
+    /// every session end has the same factory, machine and name. An unscoped
+    /// reminder needs its exact owner.
+    fn cancel_for_agent(&self, id: i64, agent_id: &str) -> Result<()>;
 
     /// Suspend every pending reminder that targets an agent (worker hold).
     ///
@@ -594,6 +649,15 @@ impl SqliteReminderStore {
             conn.execute_batch(MIGRATION_SUSPENDED_AT)?;
         }
 
+        for (column, migration) in MIGRATION_SUPERVISOR_SCOPE {
+            if conn
+                .prepare(&format!("SELECT {column} FROM reminders LIMIT 0"))
+                .is_err()
+            {
+                conn.execute_batch(migration)?;
+            }
+        }
+
         Ok(())
     }
 
@@ -756,7 +820,11 @@ impl ReminderStore for SqliteReminderStore {
                     task_id,
                 ],
             )?;
-            Ok(tx.last_insert_rowid())
+            let id = tx.last_insert_rowid();
+            if has_agents_table(tx)? {
+                tx.execute(RECORD_SUPERVISOR_SCOPE_SQL, [id])?;
+            }
+            Ok(id)
         })
     }
 
@@ -899,6 +967,25 @@ impl ReminderStore for SqliteReminderStore {
         }
 
         Ok(())
+    }
+
+    fn cancel_for_agent(&self, id: i64, agent_id: &str) -> Result<()> {
+        crate::shared_db::with_immediate_write_txn_pooled(&self.conn, |tx| {
+            let allowed: bool =
+                tx.query_row(AGENT_MAY_CANCEL_SQL, params![id, agent_id], |row| row.get(0))?;
+            if !allowed
+                || tx.execute(
+                    "UPDATE reminders SET status = 'cancelled', cancelled_at = ?1 \
+                     WHERE id = ?2 AND status IN ('pending', 'suspended')",
+                    params![Utc::now().to_rfc3339(), id],
+                )? == 0
+            {
+                return Err(StoreError::NotFound(format!(
+                    "Reminder not found, not pending, or not cancellable by this agent: {id}"
+                )));
+            }
+            Ok(())
+        })
     }
 
     fn suspend_pending_for_target(&self, target_id: &str) -> Result<usize> {
@@ -1527,6 +1614,76 @@ mod tests {
 
         // Double-cancel should fail
         assert!(store.cancel(id, "supervisor-1").is_err());
+
+        use crate::AgentStore;
+        use cas_types::{Agent, AgentRole};
+        let (supervisor, gopher) = (AgentRole::Supervisor, "golden-gopher-64");
+        for first_claimer in [Some(("other-factory", "other-supervisor")), Some(("factory", "renamed")), None] {
+            let (temp, store) = create_test_store();
+            let agents = crate::SqliteAgentStore::open(temp.path()).unwrap();
+            agents.init().unwrap();
+            let register = |id: &str, name: &str, role: AgentRole, factory: &str, machine: &str| {
+                let mut agent = Agent::new_with_role(id.into(), name.into(), role);
+                agent.machine_id = Some(machine.into());
+                agent.factory_session = Some(factory.into());
+                agents.register(&agent).unwrap();
+                agent
+            };
+            let due = |owner: &str, factory: Option<&str>| {
+                store
+                    .create_with_scope(owner, None, "stale wake", ReminderTriggerType::Time,
+                        Some(Utc::now() - chrono::Duration::minutes(1)), None, None, 3600,
+                        factory, Some(owner), false, None)
+                    .unwrap()
+            };
+            let fires = |id| store.get_due_time_reminders().unwrap().iter().any(|r| r.id == id);
+            register("incumbent", "incumbent", supervisor, "factory", "host");
+            register("session-a", gopher, supervisor, "factory", "host");
+            let (scoped, chained, legacy, own) = (due("session-a", Some("factory")),
+                due("session-a", Some("factory")), due("session-a", None), due("session-a", Some("factory")));
+            store.cancel_for_agent(own, "session-a").unwrap();
+            agents.graceful_shutdown("session-a").unwrap();
+            assert!(store.cancel_for_agent(scoped, "incumbent").is_err(), "an older incumbent outlives A");
+            if let Some((factory, name)) = first_claimer {
+                let claimer = register("claimer", name, supervisor, factory, "host");
+                for handoff in agents.claim_supervisor_handoffs(&claimer).unwrap() {
+                    agents.mark_supervisor_handoff_queued(&handoff.id, &claimer).unwrap();
+                }
+                let unlinked = register("session-b", gopher, supervisor, "factory", "host");
+                assert!(agents.claim_supervisor_handoffs(&unlinked).unwrap().is_empty());
+                for caller in ["claimer", "session-b"] {
+                    assert!(store.cancel_for_agent(scoped, caller).is_err(), "{caller} after {name} claimed A");
+                }
+                assert!(fires(scoped));
+                continue;
+            }
+            register("elsewhere", gopher, supervisor, "factory", "other-host");
+            register("worker", "worker", AgentRole::Worker, "factory", "host");
+            for caller in ["elsewhere", "worker"] {
+                assert!(store.cancel_for_agent(scoped, caller).is_err(), "{caller}");
+            }
+            for factory in ["other-factory", "factory"] {
+                let mut reused = Agent::new_with_role("session-a".into(), "reused-id".into(), supervisor);
+                (reused.machine_id, reused.factory_session) = (Some("host".into()), Some(factory.into()));
+                reused.cc_session_id = Some(format!("harness-{factory}"));
+                agents.register(&reused).unwrap();
+                assert!(store.cancel_for_agent(scoped, "session-a").is_err(), "reused ID in {factory}");
+            }
+            let successor = register("session-b", gopher, supervisor, "factory", "host");
+            let claimed = agents.claim_supervisor_handoffs(&successor).unwrap();
+            assert_eq!(claimed.len(), 1);
+            assert!(store.cancel_for_agent(legacy, "session-b").is_err(), "an unscoped row has no successor");
+            assert!(fires(scoped));
+            store.cancel_for_agent(scoped, "session-b").unwrap();
+            assert!(!fires(scoped), "a cancelled reminder never fires");
+            agents.mark_supervisor_handoff_queued(&claimed[0].id, &successor).unwrap();
+            agents.graceful_shutdown("session-b").unwrap();
+            let next = register("session-c", gopher, supervisor, "factory", "host");
+            assert_eq!(agents.claim_supervisor_handoffs(&next).unwrap().len(), 1);
+            store.cancel_for_agent(chained, "session-c").unwrap();
+            assert!(!fires(chained));
+            store.cancel(legacy, "session-a").unwrap();
+        }
     }
 
     #[test]

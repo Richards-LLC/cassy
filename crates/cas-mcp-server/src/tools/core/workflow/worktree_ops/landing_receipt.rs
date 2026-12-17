@@ -18,7 +18,6 @@ use super::*;
 pub(super) const POLICY_PATH: &str = ".github/landing-receipt.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Policy {
     pub(super) version: u32,
     /// Target branches that land only on a receipt.
@@ -32,19 +31,39 @@ pub(super) struct Policy {
     pub(super) landing_proof: Option<String>,
 }
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub(super) enum PolicyError {
+    #[error("{0}")]
+    Invalid(String),
+    #[error("landing policy version {version} needs a newer Cassy (this reader supports through version 1); run cas update")]
+    UpgradeRequired { version: u32 },
+}
+
 /// The policy at `tip` (the target's tip) when it governs branch `target`. A
 /// policy that is present but unreadable refuses rather than silently admitting.
-pub(super) fn policy_for(cwd: &Path, target: &str, tip: &str) -> Result<Option<Policy>, String> {
+pub(super) fn policy_for(cwd: &Path, target: &str, tip: &str) -> Result<Option<Policy>, PolicyError> {
     let deadline = crate::bounded_process::Deadline::after(BRANCH_CI_LOOKUP_TIMEOUT);
     let spec = format!("{tip}:{POLICY_PATH}");
     if ci_git(cwd, &["cat-file", "-e", &spec], deadline).is_err() {
         return Ok(None);
     }
-    let raw = ci_git(cwd, &["show", &spec], deadline)?;
+    let raw = ci_git(cwd, &["show", &spec], deadline).map_err(PolicyError::Invalid)?;
+    // Read the version before the rest: a future schema may change required
+    // fields, but its refusal must still explain how to upgrade the reader.
+    #[derive(serde::Deserialize)]
+    struct Version {
+        version: u32,
+    }
+    let version: Version = serde_json::from_slice(&raw)
+        .map_err(|error| PolicyError::Invalid(format!("{POLICY_PATH} on {target} is unreadable: {error}")))?;
+    if version.version > 1 {
+        return Err(PolicyError::UpgradeRequired { version: version.version });
+    }
+    // Additive fields within a supported version must not brick installed gates.
     let policy: Policy = serde_json::from_slice(&raw)
-        .map_err(|error| format!("{POLICY_PATH} on {target} is unreadable: {error}"))?;
-    if policy.version != 1 || policy.required_jobs.is_empty() {
-        return Err(format!("{POLICY_PATH} on {target} needs version 1 and at least one required job"));
+        .map_err(|error| PolicyError::Invalid(format!("{POLICY_PATH} on {target} is unreadable: {error}")))?;
+    if policy.required_jobs.is_empty() {
+        return Err(PolicyError::Invalid(format!("{POLICY_PATH} on {target} needs at least one required job")));
     }
     Ok(policy.branches.iter().any(|branch| branch == target).then_some(policy))
 }
@@ -387,6 +406,79 @@ mod tests {
 
     /// The shipped policy, so these tests pin what cas-src main enforces.
     const SHIPPED_POLICY: &str = include_str!("../../../../../../../.github/landing-receipt.json");
+
+    #[test]
+    fn shipped_policy_keeps_released_v530_schema() {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct ReleasedV530 {
+            version: u32,
+            branches: Vec<String>,
+            workflow: String,
+            required_jobs: Vec<String>,
+            #[serde(default)]
+            landing_proof: Option<String>,
+        }
+        let released: ReleasedV530 = serde_json::from_str(SHIPPED_POLICY).unwrap();
+        assert_eq!(released.version, 1, "policy upgrades require a released-reader compatibility decision");
+        let fixture = Fixture::new();
+        let policy = policy_for(fixture.path(), "main", "main").unwrap().unwrap();
+        assert_eq!((policy.branches, policy.workflow, policy.required_jobs, policy.landing_proof),
+            (released.branches, released.workflow, released.required_jobs, released.landing_proof));
+
+        let mut additive: serde_json::Value = serde_json::from_str(SHIPPED_POLICY).unwrap();
+        additive["future_hint"] = true.into();
+        let raw = additive.to_string();
+        assert!(serde_json::from_str::<ReleasedV530>(&raw).is_err());
+        std::fs::write(fixture.path().join(POLICY_PATH), raw).unwrap();
+        fixture.commit("policy accepted only by the new reader", "base.rs");
+        assert!(policy_for(fixture.path(), "main", "main").unwrap().is_some());
+
+        additive.as_object_mut().unwrap().remove("future_hint");
+        additive.as_object_mut().unwrap().remove("landing_proof");
+        assert!(serde_json::from_value::<ReleasedV530>(additive.clone()).is_ok());
+        additive["landing_proof"] = true.into();
+        assert!(serde_json::from_value::<ReleasedV530>(additive).is_err());
+    }
+
+    #[test]
+    fn supported_policy_ignores_additions_but_requires_valid_fields() {
+        let fixture = Fixture::new();
+        let mut policy: serde_json::Value = serde_json::from_str(SHIPPED_POLICY).unwrap();
+        policy["future_hint"] = serde_json::json!({"enabled": true});
+        for version in [0, 1] {
+            policy["version"] = version.into();
+            std::fs::write(fixture.path().join(POLICY_PATH), policy.to_string()).unwrap();
+            fixture.commit("additive policy", "base.rs");
+            assert!(policy_for(fixture.path(), "main", "main").unwrap().is_some());
+        }
+        for field in ["version", "branches", "workflow", "required_jobs"] {
+            for malformed in [None, Some(serde_json::Value::Bool(true))] {
+                let mut invalid = policy.clone();
+                match malformed {
+                    None => { invalid.as_object_mut().unwrap().remove(field); }
+                    Some(value) => { invalid[field] = value; }
+                }
+                std::fs::write(fixture.path().join(POLICY_PATH), invalid.to_string()).unwrap();
+                fixture.commit("invalid required field", "base.rs");
+                assert!(policy_for(fixture.path(), "main", "main").is_err(), "{field}: {invalid}");
+            }
+        }
+        policy["required_jobs"] = serde_json::json!([]);
+        std::fs::write(fixture.path().join(POLICY_PATH), policy.to_string()).unwrap();
+        fixture.commit("empty required jobs", "base.rs");
+        assert!(policy_for(fixture.path(), "main", "main").is_err());
+    }
+
+    #[test]
+    fn newer_policy_version_requires_upgrade_even_with_changed_schema() {
+        let fixture = Fixture::new();
+        // A future version can replace today's required fields entirely.
+        std::fs::write(fixture.path().join(POLICY_PATH), r#"{"version":2,"new_schema":true}"#).unwrap();
+        fixture.commit("future policy", "base.rs");
+        assert!(matches!(policy_for(fixture.path(), "main", "main"),
+            Err(PolicyError::UpgradeRequired { version: 2 })));
+    }
 
     struct Fixture {
         repo: TempDir,

@@ -15,6 +15,11 @@ release_test_env_scrub() {
         # Preserve toolchain locations while tests see a clean CI-like HOME.
         export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
         export HOME="$release_test_home"
+        # CODEX_HOME takes precedence over HOME, including through the shared
+        # account config symlink. Suite children must never inherit that target.
+        export CODEX_HOME="$release_test_home/.codex"
+        # HOME and row TMPDIR are siblings beneath this disposable gate root.
+        export CAS_TEST_CODEX_CONFIG_ROOT="$(dirname "$release_test_home")"
     fi
     export GIT_CONFIG_GLOBAL=/dev/null
     for release_env_key in CAS_FACTORY_SESSION CAS_AGENT_ROLE CAS_AGENT_NAME \

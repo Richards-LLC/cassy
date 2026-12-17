@@ -172,7 +172,7 @@ impl BackgroundIndexer {
 #[cfg(test)]
 mod tests {
     use crate::hybrid_search::background::*;
-    use crate::hybrid_search::{HybridSearch, SearchOptions};
+    use crate::hybrid_search::{DocType, HybridSearch, SearchOptions};
     use crate::store::mock::MockStore;
     use crate::store::open_store;
     use std::time::Instant;
@@ -220,23 +220,43 @@ mod tests {
         assert!(result.errors.is_empty());
     }
 
+    /// A daemon batch publishes every entry and catches a regression to one
+    /// commit per entry. Each commit adds at most one segment per writer thread,
+    /// three at the 50 MB writer budget, and the merge policy leaves fewer than
+    /// eight segments alone, so seven per-entry commits leave seven segments.
     #[test]
     fn test_process_batch_entries() {
+        let entries: Vec<Entry> = (0..7)
+            .map(|i| Entry::new(format!("test-{i:03}"), format!("Batch test entry {i}")))
+            .collect();
         let indexer = BackgroundIndexer::in_memory().unwrap();
         let store = MockStore::new();
-
-        // Add some entries
-        let entry1 = Entry::new("test-001".to_string(), "First test entry".to_string());
-        let entry2 = Entry::new("test-002".to_string(), "Second test entry".to_string());
-        store.add(&entry1).unwrap();
-        store.add(&entry2).unwrap();
+        for entry in &entries {
+            store.add(entry).unwrap();
+        }
 
         let config = IndexingConfig::default();
         let result = indexer.process_pending(&store, &config).unwrap();
 
         // MockStore returns all entries as pending (no updated_at tracking)
-        assert_eq!(result.indexed, 2);
+        assert_eq!(result.indexed, entries.len());
         assert!(result.errors.is_empty());
+        assert_eq!(
+            indexer.index.count_documents(DocType::Entry).unwrap(),
+            entries.len() as u64
+        );
+
+        let per_entry = BackgroundIndexer::in_memory().unwrap();
+        for entry in &entries {
+            per_entry.index.index_entry(entry).unwrap();
+        }
+        assert_eq!(per_entry.index.segment_count().unwrap(), entries.len());
+        let batch_segments = indexer.index.segment_count().unwrap();
+        assert!(
+            batch_segments < entries.len(),
+            "{batch_segments} segments for {} batched entries: the batch committed per entry",
+            entries.len()
+        );
     }
 
     #[test]
@@ -496,7 +516,7 @@ mod tests {
         assert_eq!(count, 100);
 
         // Keep a generous bound for loaded CI runners.
-        // A stricter performance comparison is covered by `test_batch_vs_sequential_performance`.
+        // `test_process_batch_entries` catches per-entry commits without a clock.
         assert!(
             elapsed.as_millis() < 1_000,
             "Batch indexing 100 documents took {}ms, expected <1000ms",
@@ -509,44 +529,6 @@ mod tests {
             count,
             elapsed,
             elapsed.as_secs_f64() * 1000.0 / count as f64
-        );
-    }
-
-    /// Test that batch indexing is significantly faster than sequential
-    #[test]
-    fn test_batch_vs_sequential_performance() {
-        // Create entries for comparison
-        let entries: Vec<Entry> = (0..50)
-            .map(|i| {
-                Entry::new(
-                    format!("compare-{i:03}"),
-                    format!("Comparison test entry {i} with content"),
-                )
-            })
-            .collect();
-
-        // Test batch indexing
-        let batch_indexer = BackgroundIndexer::in_memory().unwrap();
-        let batch_start = Instant::now();
-        batch_indexer.index.index_entries_batch(&entries).unwrap();
-        let batch_elapsed = batch_start.elapsed();
-
-        // Test sequential indexing (each with its own commit)
-        let seq_indexer = BackgroundIndexer::in_memory().unwrap();
-        let seq_start = Instant::now();
-        for entry in &entries {
-            seq_indexer.index.index_entry(entry).unwrap();
-        }
-        let seq_elapsed = seq_start.elapsed();
-
-        // Batch should be at least 5x faster (typically 10-100x)
-        let speedup = seq_elapsed.as_secs_f64() / batch_elapsed.as_secs_f64();
-        eprintln!("Batch: {batch_elapsed:?}, Sequential: {seq_elapsed:?}, Speedup: {speedup:.1}x");
-
-        assert!(
-            speedup >= 2.0,
-            "Batch indexing should be at least 2x faster than sequential. \
-             Batch: {batch_elapsed:?}, Sequential: {seq_elapsed:?}, Speedup: {speedup:.1}x"
         );
     }
 }

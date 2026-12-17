@@ -18,7 +18,7 @@ fn cas_cmd(dir: &TempDir) -> Command {
     if let Some(host_home) = std::env::var_os("HOME") {
         cmd.env("CAS_TEST_PROTECTED_HOME", host_home);
     }
-    cmd.env("HOME", home).env("XDG_CONFIG_HOME", xdg);
+    cmd.env("HOME", home).env_remove("CODEX_HOME").env("XDG_CONFIG_HOME", xdg);
     cmd.current_dir(dir.path());
     for key in [
         "CAS_ROOT",

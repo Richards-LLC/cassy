@@ -147,6 +147,12 @@ impl CasSandbox {
             .map(|value| value.to_os_string())
             .or_else(|| std::env::var_os(INIT_TIMEOUT_SECS_ENV));
 
+        let codex_config_root = cmd
+            .get_envs()
+            .find_map(|(key, value)| (key == "CAS_TEST_CODEX_CONFIG_ROOT").then_some(value).flatten())
+            .map(|value| value.to_os_string())
+            .or_else(|| std::env::var_os("CAS_TEST_CODEX_CONFIG_ROOT"));
+
         let cas_keys: Vec<OsString> = std::env::vars_os()
             .map(|(key, _)| key)
             .chain(cmd.get_envs().map(|(key, _)| key.to_os_string()))
@@ -162,9 +168,13 @@ impl CasSandbox {
         if let Some(init_timeout_secs) = init_timeout_secs {
             cmd.env(INIT_TIMEOUT_SECS_ENV, init_timeout_secs);
         }
+        if let Some(root) = codex_config_root {
+            cmd.env("CAS_TEST_CODEX_CONFIG_ROOT", root);
+        }
 
         cmd.current_dir(self.path())
             .env("HOME", &self.home_dir)
+            .env_remove("CODEX_HOME")
             .env("CLAUDE_CONFIG_DIR", self.home_dir.join(".claude"))
             .env("XDG_CONFIG_HOME", &self.xdg_config_home)
             .env_remove("CLAUDE_PROJECT_DIR")

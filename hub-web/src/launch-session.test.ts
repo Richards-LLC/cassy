@@ -770,7 +770,7 @@ describe("accounts (cas-9666)", () => {
     await vi.waitFor(() => expect(calls.launches).toHaveLength(1));
     await vi.waitFor(() => expect(machineState(dialog())).toBe("refused"));
     pick(dialog(), 'input[name="launch-project"][value="p-first"]');
-    expect(machineState(dialog()), "another project drops the last one's refusal").toBe("ok");
+    expect(machineState(dialog()), "another project starts with a clear machine line").toBe("ok");
     await flush();
     fail = true;
     s.accountsChanged("atlas");

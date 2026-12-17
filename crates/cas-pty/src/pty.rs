@@ -2975,6 +2975,7 @@ impl Pty {
         // token the child holds is this one, and no config, argv or log ever
         // carries it.
         cmd.env_remove(crate::gateway_key::GATEWAY_KEY_FILE_ENV);
+        cmd.env_remove(crate::gateway_key::SUPERVISOR_ROUTE_ENV);
         if let Some(path) = config.env.iter().rev().find_map(|(key, value)| {
             (key == crate::gateway_key::GATEWAY_KEY_FILE_ENV).then_some(value)
         }) {

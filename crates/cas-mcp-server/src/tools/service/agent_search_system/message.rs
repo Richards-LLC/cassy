@@ -12,6 +12,27 @@ pub use operator::{commander_reply_framing};
 pub(crate) use operator::{COMMANDER_SOURCE_PREFIX, OperatorClass, operator_class};
 pub(crate) use routing::{resolve_worker_supervisor_target, target_is_reserved_source};
 
+/// Message `kind`s a worker may send (cas-e06d). `message_send` refuses any
+/// other, and the coordination schema publishes this list, so the two agree.
+/// status, ready and respawn go to the same-session supervisor only; blocker
+/// is the `blocker=true` flag.
+pub const WORKER_MESSAGE_KINDS: &[&str] =
+    &["status", "ready", "respawn", "receipt", "answer", "ask", "blocker"];
+
+/// The refusal for a worker message `kind` outside [`WORKER_MESSAGE_KINDS`].
+pub(crate) fn worker_kind_refusal(kind: &str) -> Option<String> {
+    (!WORKER_MESSAGE_KINDS.contains(&kind)).then(|| {
+        format!(
+            "worker messages support kind {}; status/ready/respawn require the same-session supervisor, not '{kind}'",
+            WORKER_MESSAGE_KINDS.join("|")
+        )
+    })
+}
+
+/// Message `kind`s a supervisor may send to `operator` or `commander:<label>`.
+pub const OPERATOR_MESSAGE_KINDS: &[&str] =
+    &["answer", "status", "receipt", "ask", "blocker", "secret"];
+
 /// Marker prefixed to any inbox row this poll is handing over for a second
 /// time (cas-99d2, GH #127).
 ///

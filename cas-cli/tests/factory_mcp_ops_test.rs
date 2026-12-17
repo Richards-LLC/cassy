@@ -2802,6 +2802,23 @@ async fn test_shutdown_workers_rejects_unsupported_known_param_without_queueing(
         env.spawn_queue().peek(10).expect("peek").is_empty(),
         "a rejected destructive request must queue nothing"
     );
+
+    // cas-07f4: the read-only claim_status lookup still rejects task_id, but
+    // names its request_id key instead of reusing the destructive label.
+    let (destructive_label, _) = err.message.split_once('`').expect("refusal quotes the action");
+    let mut lookup = coord_req("claim_status");
+    lookup.task_id = Some("cas-c9b8".to_string());
+    let lookup_err = env
+        .service
+        .factory(Parameters(lookup))
+        .await
+        .expect_err("claim_status keeps rejecting task_id");
+    assert!(
+        lookup_err.message.contains("task_id")
+            && lookup_err.message.contains("request_id")
+            && !lookup_err.message.starts_with(destructive_label),
+        "unexpected error: {lookup_err:?}"
+    );
 }
 
 #[tokio::test]

@@ -48,6 +48,19 @@ pub fn resolve_for_project(
     profile: Option<&str>,
     cas_root: Option<&Path>,
 ) -> Result<LaunchEnvironment, LaunchError> {
+    resolve_for_launch(cli, profile, cas_root, false)
+}
+
+/// `gateway`: Commander routes this supervisor's model traffic through the
+/// project's ready home gateway. The profile is still resolved and validated
+/// for its hooks, MCP and sessions, but needs no direct sign-in, and the
+/// daemon is told to route its supervisor ([`cas_mux::gateway::SUPERVISOR_ROUTE_ENV`]).
+pub fn resolve_for_launch(
+    cli: SupervisorCli,
+    profile: Option<&str>,
+    cas_root: Option<&Path>,
+    gateway: bool,
+) -> Result<LaunchEnvironment, LaunchError> {
     let name = match cli {
         SupervisorCli::Claude => "claude",
         SupervisorCli::Codex => "codex",
@@ -188,7 +201,9 @@ pub fn resolve_for_project(
             _ => {}
         }
     }
-    if matches!(cli, SupervisorCli::Claude | SupervisorCli::Codex) {
+    if gateway {
+        set.push((cas_mux::gateway::SUPERVISOR_ROUTE_ENV.into(), "gateway".into()));
+    } else if matches!(cli, SupervisorCli::Claude | SupervisorCli::Codex) {
         if !probe_login(cli, &executable, &set, &remove)? {
             return Err(LaunchError::NotLoggedIn {
                 cli: name,

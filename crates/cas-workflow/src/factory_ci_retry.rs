@@ -163,17 +163,21 @@ fn git(repo: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
-fn has_factory_lane_ci(repo: &Path, sha: &str) -> bool {
-    git(repo, &["show", &format!("{sha}:.github/workflows/lane.yml")])
-        .ok()
-        .and_then(|workflow| serde_yaml::from_str::<serde_yaml::Value>(&workflow).ok())
-        .is_some_and(|workflow| {
-            let push = &workflow["on"]["push"];
-            push.as_mapping().is_some_and(|filters| filters.len() == 1)
-                && push["branches"].as_sequence().is_some_and(|branches| {
-                    branches.len() == 1 && branches[0].as_str() == Some("factory/**")
-                })
-        })
+/// Whether a `factory/candidate/<worker>/<sha>` push runs CI at `sha`:
+/// candidate.yml runs on exactly those refs (cas-46b9, which excludes them
+/// from lane.yml), or a legacy lane.yml runs on every `factory/**` push.
+fn has_candidate_ci(repo: &Path, sha: &str) -> bool {
+    let push_branches = |workflow: &str| -> Option<Vec<String>> {
+        let text = git(repo, &["show", &format!("{sha}:.github/workflows/{workflow}")]).ok()?;
+        let parsed: serde_yaml::Value = serde_yaml::from_str(&text).ok()?;
+        let push = &parsed["on"]["push"];
+        if push.as_mapping()?.len() != 1 {
+            return None;
+        }
+        push["branches"].as_sequence()?.iter().map(|branch| branch.as_str().map(str::to_owned)).collect()
+    };
+    push_branches("candidate.yml").is_some_and(|branches| branches == ["factory/candidate/**"])
+        || push_branches("lane.yml").is_some_and(|branches| branches == ["factory/**"])
 }
 
 fn candidate_branch_prefix(worker: &str) -> Option<String> {
@@ -224,7 +228,7 @@ pub fn sweep_candidate_ci(repo: &Path, worker: &str, delete: impl Fn(&str) -> bo
 
 pub fn clean_landed_candidate_ci(repo: &Path, branch: &str, source: &str) {
     let Some(worker) = branch.strip_prefix("factory/") else { return; };
-    if !has_factory_lane_ci(repo, source) {
+    if !has_candidate_ci(repo, source) {
         return;
     }
     let git = crate::worktree::GitOperations::new(repo.to_path_buf());
@@ -672,7 +676,7 @@ async fn attempt(
                     .and_then(|_| request.branch.strip_prefix("factory/"));
                 if let Some(worker) = worker
                     && let Some(prefix) = candidate_branch_prefix(worker)
-                    && has_factory_lane_ci(&request.repo, &sha)
+                    && has_candidate_ci(&request.repo, &sha)
                 {
                     source?;
                     use crate::worktree::git::{GitOperations, TargetPushOutcome};

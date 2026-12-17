@@ -251,14 +251,14 @@ pub struct SystemRequest {
     // ========== Bug Reporting Fields (report_cas_bug) ==========
     /// Bug title (for report_cas_bug)
     #[schemars(
-        description = "Anonymized bug title"
+        description = "report_cas_bug (required): anonymized bug title"
     )]
     #[serde(default)]
     pub title: Option<String>,
 
     /// Bug description (for report_cas_bug)
     #[schemars(
-        description = "Reproduction steps. Anonymize paths; omit credentials and proprietary code."
+        description = "report_cas_bug (optional): reproduction steps. Anonymize paths; omit credentials and proprietary code."
     )]
     #[serde(default)]
     pub description: Option<String>,
@@ -269,7 +269,7 @@ pub struct SystemRequest {
     pub expected: Option<String>,
 
     /// Actual behavior (for report_cas_bug)
-    #[schemars(description = "Verbatim refusal first, then what happened; anonymize")]
+    #[schemars(description = "report_cas_bug (required): verbatim refusal first, then what happened; anonymize")]
     #[serde(default)]
     pub actual: Option<String>,
 

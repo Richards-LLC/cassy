@@ -1413,16 +1413,23 @@ fn default_supervisor_message_wakes_per_hour() -> u64 { 6 }
 pub const DEFAULT_SUPERVISOR_WAKE_INPUT_BUDGET: u64 = 300_000;
 pub const DEFAULT_SUPERVISOR_CONTEXT_BUDGET_PERCENT: u8 = 80;
 
+/// Default agent message body cap; the coordination schema publishes it.
+pub const DEFAULT_MESSAGE_MAX_CHARS: usize = 1200;
+/// Default cap for blocker and merge-request message bodies.
+pub const DEFAULT_MESSAGE_MAX_CHARS_ESCALATION: usize = 2500;
+/// Default cap for one appended task note; the task schema publishes it.
+pub const DEFAULT_NOTE_MAX_CHARS: usize = 1500;
+
 fn default_message_max_chars() -> usize {
-    1200
+    DEFAULT_MESSAGE_MAX_CHARS
 }
 
 fn default_message_max_chars_escalation() -> usize {
-    2500
+    DEFAULT_MESSAGE_MAX_CHARS_ESCALATION
 }
 
 fn default_note_max_chars() -> usize {
-    1500
+    DEFAULT_NOTE_MAX_CHARS
 }
 
 fn default_stall_threshold_secs() -> u64 {

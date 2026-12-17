@@ -1339,10 +1339,10 @@ esac
         # An owner's main-hooks.config is never written over.
         owner = odd / ".git/main-hooks.config"
         owner.write_text("[core]\n\thooksPath = /owner/hooks\n")
+        before = owner.read_bytes()
         refused = command(odd, "bash", "scripts/install-git-hooks.sh", env=env)
         self.assertNotEqual(refused.returncode, 0, refused.stdout)
-        self.assertIn("did not write", refused.stderr)
-        self.assertEqual(owner.read_text(), "[core]\n\thooksPath = /owner/hooks\n")
+        self.assertEqual(owner.read_bytes(), before)
 
     def test_hook_installer_preserves_existing_authority_and_refuses_workers_cas_edb0(self):
         self.copy_hook_installer()

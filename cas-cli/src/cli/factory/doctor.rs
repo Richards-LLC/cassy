@@ -84,13 +84,14 @@ pub(super) fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&Path>) ->
         .collect::<BTreeMap<_, _>>();
     let receipts = harness_conformance_receipts().unwrap_or_default();
     let capability_snapshot = collect_capability_snapshot(&catalog, &probes, &receipts);
-    let report = collect_report(
+    let mut report = collect_report(
         &project_root,
         &required,
         &probes,
         &capability_snapshot,
         cas_mcp_registration(&project_root, cas_root),
     );
+    report.rows.extend(worktree_config_row(&project_root));
 
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -519,6 +520,24 @@ fn cas_mcp_row(project_root: &Path, required: bool, registered: bool) -> DoctorR
             remediation: Some("Run `cas update --sync` in a project with a `.codex/` directory (or register the project-local `cs` MCP server) and rerun `cas factory doctor`.".to_string()),
         }
     }
+}
+
+/// cas-31d0: an `extensions.worktreeConfig` Cassy must leave on, because the
+/// owner keeps other per-worktree settings, stops Antigravity watching git.
+fn worktree_config_row(project_root: &Path) -> Option<DoctorRow> {
+    let (detail, step) =
+        crate::ui::factory::daemon::runtime::teams::TeamsManager::worktree_config_extension_finding(project_root)?;
+    Some(DoctorRow {
+        name: "Git watch",
+        state: DoctorState::Warn,
+        required: false,
+        capability: CapabilityAvailability::Unknown,
+        capability_stale: false,
+        capability_observed_at_ms: None,
+        capability_expires_at_ms: None,
+        detail,
+        remediation: Some(step),
+    })
 }
 
 fn probe_cli(program: &str) -> CliProbe {

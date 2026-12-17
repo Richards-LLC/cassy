@@ -6,6 +6,16 @@ pub use cas_factory_runtime::factory::daemon::runtime::teams::worker_hooks::test
 use cas_factory_runtime::factory::daemon::runtime::teams::worker_hooks::tests as real;
 
 #[test]
+fn install_leaves_an_owner_worktree_config_extension_and_doctor_reports_it() {
+    real::install_leaves_an_owner_worktree_config_extension_and_doctor_reports_it();
+}
+
+#[test]
+fn install_removes_a_false_worktree_config_extension_and_nothing_else() {
+    real::install_removes_a_false_worktree_config_extension_and_nothing_else();
+}
+
+#[test]
 fn install_retires_worktree_config_extension_and_keeps_running_guards() {
     real::install_retires_worktree_config_extension_and_keeps_running_guards();
 }

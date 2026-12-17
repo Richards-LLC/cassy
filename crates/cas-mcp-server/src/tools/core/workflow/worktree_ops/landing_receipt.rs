@@ -409,7 +409,6 @@ mod tests {
 
     #[test]
     fn shipped_policy_keeps_released_v530_schema() {
-        // cas-af85: schema frozen from v5.3.0's landing_receipt::Policy.
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct ReleasedV530 {

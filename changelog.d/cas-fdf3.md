@@ -1,3 +1,3 @@
-### Keep test Codex trust out of operator accounts
+### Fixed — Test account isolation
 
-Tests and release-gate suites now isolate `CODEX_HOME`, including integration subprocesses. A transaction tripwire rejects test writes outside temporary storage and follows config symlinks before checking the destination.
+- **Codex trust isolation** — Tests and release-gate suites now isolate `CODEX_HOME`, including integration subprocesses. A transaction tripwire rejects test writes outside temporary storage and follows config symlinks before checking the destination.

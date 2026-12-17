@@ -397,7 +397,7 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
     // R8: after a directory change the effect keeps an unresolved root
     // rather than joining the new directory onto it.
     let effects = shell_effects::collect("cd src; printf x > \"$D/x\"", &worktree).expect("collects");
-    if !effects.writes.iter().any(|(path, _)| path == "$D/x") {
+    if effects.writes.is_empty() || !effects.writes.iter().all(|(path, _)| path == "$D/x") {
         mismatches.push(format!("unresolved root joined to the cwd: {:?}", effects.writes));
     }
     assert!(mismatches.is_empty(), "{mismatches:#?}");

@@ -7,6 +7,60 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-17
+
+### Fixed — Reminders
+
+- **A restarted supervisor can cancel reminders its earlier session set** — Was:
+  a supervisor that came back under a new agent ID got "not owned by this
+  agent" from `remind_cancel` for its previous session's reminders, and the
+  stale reminder still woke it. Now: a reminder a supervisor sets in its
+  factory records that registration, factory, machine and supervisor name.
+  `remind_cancel` accepts that registration, or a live supervisor with the
+  same name in the same factory and machine whose recorded handoff claims
+  lead back to it. A cancelled reminder never fires. Another factory or
+  name that claimed the handoff, an older supervisor that outlived the
+  owner, other machines, workers and a reused owner ID are refused.
+  Reminders set before this change still need their exact owner.
+
+### Tests — Search
+
+- **Search batch indexing test no longer fails on slow runners** — Was: a
+  test required one batch commit of 50 search entries to run at least twice
+  as fast as 50 single commits, and a loaded runner measured 1.7x and failed
+  unrelated deliveries. Now: the test checks that a daemon batch publishes
+  every entry and counts index segments, which catches a batch that commits
+  once per entry, with no clock involved.
+
+### Fixed — Factory
+
+- **Literal shell variables resolve in the workspace contract** — Was:
+  `X="/allowed/dir"; ln -s a "$X/b"` was refused as a link with an unresolved
+  shell variable, and `A="/path/tool"; "$A" --help` as an unresolved shell
+  executable. Writes, deletes, links, executables and `cd` also trusted values
+  that a later reassignment, a conditional, an assignment-like argument, a
+  command-local prefix, `read`, field splitting, a background job, a
+  `${NAME:=...}` default or a builtin such as `printf -v`, `alias` or `shopt`
+  could change, and a credential read missed the value before a command-local
+  prefix. Now: those decisions use one binding source. A leading run of
+  `NAME=value` statements binds a literal value, which may name an earlier
+  one, when the script defines that name nowhere else and every statement is
+  in the supported grammar. Beside a background job only a `;`- or
+  newline-terminated assignment binds. A variable command word must resolve
+  to a path, and the test commands `[` and `[[` keep the binding. An unchanged `$HOME` binds, `$PWD` binds inside that run, and
+  `cd "$OLDPWD"` uses the known previous directory. Assigning a name bash
+  sets or reads, or an unclean child shell invocation, leaves the script
+  unbound, and an unresolved `$` root stays unresolved after `cd`.
+  Credential reads keep both values around a command-local prefix.
+
+### Fixed — Landing policy compatibility
+
+- **Keep installed gates compatible** — Landing-policy readers accept additional fields within supported schema versions while still refusing missing or malformed required fields. A newer schema version now names the required upgrade and directs the supervisor to `cas update`. CI pins the checked-in policy's version 1 contract.
+
+### Fixed — Test account isolation
+
+- **Codex trust isolation** — Tests and release-gate suites now isolate `CODEX_HOME`, including integration subprocesses. A transaction tripwire rejects test writes outside temporary storage and follows config symlinks before checking the destination.
+
 ## [5.3.0] - 2026-12-17
 
 ### Fixed — Factory

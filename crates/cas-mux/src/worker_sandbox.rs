@@ -223,9 +223,10 @@ pub fn git_paths_for(git_dir: &Path, common: &Path) -> GitPaths {
     allow.extend(create.iter().cloned());
     let mut deny = vec![common.join("config"), common.join("hooks")];
     if git_dir != common {
-        // Worktree config can set core.hooksPath or fsmonitor; the Cassy push
-        // guard hooks live beside it.
+        // Worktree config can set core.hooksPath or fsmonitor; the Cassy
+        // guard's hooksPath include and hooks live beside it.
         deny.push(git_dir.join("config.worktree"));
+        deny.push(git_dir.join("cas-guard.config"));
         deny.push(git_dir.join("hooks-cas-guard"));
     }
     GitPaths { allow, deny, create }

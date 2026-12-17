@@ -433,6 +433,7 @@ pub struct ServingState {
     pub front_build: Option<String>,
     pub backend_version: String,
     pub deferred: Option<String>,
+    pub harness_starttime: u64,
     pub front_starttime: u64,
     pub backend_starttime: u64,
 }
@@ -445,7 +446,11 @@ pub(super) fn reported_state(root: &std::path::Path, front_pid: u32) -> Option<S
 
 pub fn serving_state(root: &std::path::Path, front_pid: u32) -> Option<ServingState> {
     let state = reported_state(root, front_pid)?;
-    (crate::agent_id::get_parent_of_pid(front_pid) == Some(state.harness_pid)
+    let launcher = crate::agent_id::get_parent_of_pid(front_pid)?;
+    #[cfg(unix)]
+    let launcher = crate::agent_id::mcp_front_harness(launcher);
+    (launcher == state.harness_pid
+        && crate::daemon::pid_matches_fingerprint(state.harness_pid, state.harness_starttime)
         && crate::agent_id::get_parent_of_pid(state.backend_pid) == Some(front_pid)
         && crate::daemon::pid_matches_fingerprint(front_pid, state.front_starttime)
         && crate::daemon::pid_matches_fingerprint(state.backend_pid, state.backend_starttime))
@@ -543,7 +548,7 @@ pub(super) async fn run(
     classify_parent: fn(u32) -> super::parent_watchdog::ParentState,
 ) -> Result<()> {
     let root = super::runtime::resolve_mcp_serve_root()?;
-    let harness_pid = std::os::unix::process::parent_id();
+    let harness_pid = crate::agent_id::mcp_front_harness(std::os::unix::process::parent_id());
     let harness_starttime = crate::daemon::read_pid_starttime(harness_pid);
     let watchdog = super::parent_watchdog::spawn(classify_parent);
     let input = super::pre_initialize_guard::spawn(tokio::io::stdin(), tokio::io::stdout());
@@ -586,7 +591,7 @@ pub(super) async fn run(
                     let (hash, _) = cas_factory_ops::host::host().build_identity();
                     state = Some(ServingState { front_pid: pid,
                         front_build: Some(hash.to_owned()),
-                        harness_pid, backend_pid,
+                        harness_pid, harness_starttime: harness_starttime.unwrap_or(0), backend_pid,
                         front_version: cas_types::CAS_VERSION.into(), backend_version: version, deferred: None,
                         front_starttime: crate::daemon::read_pid_starttime(pid).unwrap_or(0),
                         backend_starttime: crate::daemon::read_pid_starttime(backend_pid).unwrap_or(0) });

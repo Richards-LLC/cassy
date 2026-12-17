@@ -130,8 +130,8 @@ fn control_socket(fd: i32) -> Result<tokio::net::UnixStream> {
     if !is_front_process(&executable, &std::env::current_exe()?, &command) {
         bail!("private MCP backend parent is not a stable cas serve front");
     }
-    let harness = crate::agent_id::get_parent_of_pid(parent).context("owning front's harness is unavailable")?;
-    crate::agent_id::bind_mcp_front_harness(harness)?;
+    let launcher = crate::agent_id::get_parent_of_pid(parent).context("owning front's harness is unavailable")?;
+    crate::agent_id::bind_mcp_front_harness(crate::agent_id::mcp_front_harness(launcher))?;
     Ok(stream)
 }
 

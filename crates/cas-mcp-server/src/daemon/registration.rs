@@ -178,7 +178,7 @@ pub(crate) fn same_factory_session(factory: Option<&str>) -> bool {
 /// never the incoming hook up to a potentially shared ancestor.
 #[cfg(unix)]
 fn agy_owns_mcp(registered: u32, recorded_parent: Option<u32>, harness: u32) -> bool {
-    use crate::agent_id::{get_parent_of_pid, harness_above_agy_wrappers, is_cas_serve, process_commandline};
+    use crate::agent_id::{get_parent_of_pid, agy_harness_above_wrappers, is_cas_serve, process_commandline};
     let is_mcp = |pid| process_commandline(pid).is_some_and(|raw| is_cas_serve(&raw));
     let Some(parent) = get_parent_of_pid(registered) else { return false };
     if !is_mcp(registered) {
@@ -193,11 +193,7 @@ fn agy_owns_mcp(registered: u32, recorded_parent: Option<u32>, harness: u32) -> 
     // The backend's control socket records the front's launcher, which
     // may itself be a shell between agy and the front.
     recorded_parent.is_none_or(|pid| pid == harness || pid == parent || pid == launcher)
-        && harness_above_agy_wrappers(launcher) == harness
-        && process_commandline(harness).is_some_and(|raw| {
-            let argv0 = raw.split(|b| *b == 0).next().unwrap_or_default();
-            argv0.rsplit(|b| *b == b'/').next() == Some(b"agy".as_slice())
-        })
+        && agy_harness_above_wrappers(launcher) == Some(harness)
 }
 
 /// Inherited factory environment identifies a pane, not a nested harness.
@@ -263,14 +259,17 @@ pub fn ensure_factory_process_owner(
         )));
     }
     #[cfg(unix)]
-    if incoming_ppid.is_none()
-        && prior.role == AgentRole::Supervisor
+    if prior.role == AgentRole::Supervisor
         && prior.is_alive()
         && verified
         && !prior.metadata.contains_key(PPID_STARTTIME_KEY)
         && prior.factory_session.as_deref().is_some_and(|s| !s.is_empty())
         && same_factory_session(prior.factory_session.as_deref())
-        && let (Some(registered), Some(harness)) = (owner_pid, incoming_pid)
+        && (!reconnect || (prior.machine_id.is_some()
+            && incoming_pid == Some(std::process::id())
+            && std::env::var("CAS_SESSION_ID").is_ok_and(|session| session == id)
+            && incoming_ppid == Some(crate::agent_id::get_cc_pid_for_mcp())))
+        && let (Some(registered), Some(harness)) = (owner_pid, incoming_ppid.or(incoming_pid))
         && agy_owns_mcp(registered, prior.ppid, harness)
     {
         return Ok(());
@@ -298,7 +297,7 @@ pub fn ensure_factory_process_owner(
         let front = std::os::unix::process::parent_id();
         if front > 1
             && crate::agent_id::get_parent_of_pid(cc_pid) == Some(front)
-            && crate::agent_id::get_parent_of_pid(front) == Some(harness)
+            && crate::agent_id::get_parent_of_pid(front).map(crate::agent_id::mcp_front_harness) == Some(harness)
         {
             return Ok(());
         }

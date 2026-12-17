@@ -304,7 +304,8 @@ pub fn factory_ownership(cas_root: Option<&Path>) -> FactoryOwnership {
 fn hook_harness_pid() -> u32 {
     #[cfg(unix)]
     if is_agy_hook() {
-        return agent_id::harness_above_agy_wrappers(std::os::unix::process::parent_id());
+        let parent = std::os::unix::process::parent_id();
+        return agent_id::agy_harness_above_wrappers(parent).unwrap_or(parent);
     }
     agent_id::get_cc_pid_for_hook()
 }
@@ -400,7 +401,7 @@ mod internal_llm_tests {
         let mut pid = || lines.next().unwrap().unwrap().parse::<u32>().unwrap();
         let nested = pid();
         let wrapper = pid();
-        let owner = agent_id::harness_above_agy_wrappers(wrapper);
+        let owner = agent_id::agy_harness_above_wrappers(wrapper).unwrap();
         drop(child.stdin.take());
         child.wait().unwrap();
         assert_eq!(owner, nested);

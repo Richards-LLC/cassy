@@ -172,11 +172,35 @@ async fn nested_harness_cannot_take_over_live_factory_identity_cas_b815() {
 #[cfg(target_os = "linux")]
 #[test]
 fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3() {
-    use crate::agent_id::harness_pid_for_hook_parent;
+    use crate::agent_id::{agy_harness_above_wrappers, get_parent_of_pid, mcp_front_harness};
     use crate::bounded_process::Command;
     use crate::mcp::daemon::{ensure_factory_process_owner, stamp_harness_parent_fingerprint};
     use std::io::BufRead;
     use std::process::Stdio;
+
+    // Each private backend binds its front once per process.
+    const TEST: &str = "mcp_app_tests::daemon_session_identity::agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3";
+    if let Ok(stage) = std::env::var("CAS_AGY_BACKEND_TEST") {
+        let front = std::os::unix::process::parent_id();
+        let launcher = get_parent_of_pid(front).unwrap();
+        let harness = mcp_front_harness(launcher);
+        assert_eq!(Some(harness), get_parent_of_pid(launcher));
+        crate::agent_id::bind_mcp_front_harness(harness).unwrap();
+        let root = std::path::PathBuf::from(std::env::var_os("CAS_ROOT").unwrap());
+        let agents = crate::store::open_agent_store(&root).unwrap();
+        let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+        let id = "wrapped-supervisor";
+        if stage == "eager" {
+            assert_eq!(core.get_agent_id().unwrap(), id);
+            assert_eq!(agents.get(id).unwrap().ppid, Some(harness));
+            register_session_start_agent(&root, agents.as_ref(), id, Some("wrapped"),
+                Some("supervisor"), harness, None).unwrap();
+        }
+        assert_eq!(agents.get(id).unwrap().pid, Some(harness));
+        assert_eq!(core.get_registered_agent_id_read_only().unwrap(), id);
+        assert_eq!(core.get_agent_id().unwrap(), id);
+        return;
+    }
 
     struct Live(std::process::Child);
     impl Drop for Live {
@@ -212,8 +236,30 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     let agents = crate::store::open_agent_store(&root).unwrap();
     let (agy_owner, shell, front, backend) = agy();
     let harness = agy_owner.0.id();
-    let hook_pid = harness_pid_for_hook_parent(shell);
+    let hook_pid = agy_harness_above_wrappers(shell).unwrap();
     assert_eq!(hook_pid, harness, "the launcher belongs to agy");
+
+    for name in ["claude", "codex", "grok"] {
+        let program = bin.join(name);
+        std::os::unix::fs::symlink("/bin/sh", &program).unwrap();
+        let direct = Live(Command::new(program).args(["-c", "read x"])
+            .stdin(Stdio::piped()).spawn().unwrap());
+        assert_eq!(agy_harness_above_wrappers(direct.0.id()), None);
+        assert_eq!(mcp_front_harness(direct.0.id()), direct.0.id());
+    }
+    let output = Command::new(bin.join("agy"))
+        .env("CAS_ROOT", &root).env("CAS_AGENT_NAME", "wrapped")
+        .env("CAS_FACTORY_MODE", "1").env("CAS_AGENT_ROLE", "supervisor")
+        .env("CAS_SESSION_ID", "wrapped-supervisor")
+        .env("TEST", TEST).env("EXE", std::env::current_exe().unwrap())
+        .env("MCP", bin.join("cas"))
+        .env("FRONT", r#"for stage in eager replacement; do CAS_AGY_BACKEND_TEST=$stage "$EXE" --exact "$TEST" --nocapture || exit 1; done"#)
+        .env("LAUNCHER", r#""$MCP" -c "$FRONT" serve; exit $?"#)
+        .args(["-c", r#"/bin/sh -c "$LAUNCHER"; exit $?"#])
+        .output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout.matches("1 passed").count(), 2, "{stdout}");
 
     let (mut row, _) = register_session_start_agent(
         &root, agents.as_ref(), "agy-supervisor", Some("kind-heron-37"), Some("supervisor"),

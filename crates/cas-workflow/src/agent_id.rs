@@ -313,11 +313,13 @@ pub fn harness_pid_for_hook_parent(ppid: u32) -> u32 {
 /// Stop at the nearest harness or unknown executable. Only agy's known
 /// shell and timeout wrappers are transparent to lifecycle ownership.
 #[cfg(unix)]
-pub fn harness_above_agy_wrappers(parent: u32) -> u32 {
+pub fn agy_harness_above_wrappers(parent: u32) -> Option<u32> {
     let mut pid = parent;
     for _ in 0..8 {
         if is_harness_process(pid) {
-            return pid;
+            let raw = process_commandline(pid)?;
+            let name = raw.split(|b| *b == 0).next()?.rsplit(|b| *b == b'/').next()?;
+            return name.eq_ignore_ascii_case(b"agy").then_some(pid);
         }
         let executable = process_executable(pid);
         if !matches!(executable.as_deref().and_then(Path::file_name).and_then(|s| s.to_str()),
@@ -328,7 +330,13 @@ pub fn harness_above_agy_wrappers(parent: u32) -> u32 {
         let Some(next) = get_parent_of_pid(pid).filter(|p| *p > 1) else { break };
         pid = next;
     }
-    parent
+    None
+}
+
+/// Keep the direct launcher for every harness except wrapped agy.
+#[cfg(unix)]
+pub fn mcp_front_harness(launcher: u32) -> u32 {
+    agy_harness_above_wrappers(launcher).unwrap_or(launcher)
 }
 
 /// Recognize an MCP server in the OS's NUL-separated argument vector.

@@ -1,12 +1,13 @@
 use crate::tools::core::imports::*;
-use cas_types::{FindingReach, FindingSeverity, IssueSeverity, review_issue_blocks_today as blocks_today};
+use cas_types::{FindingReach, FindingSeverity, IssueSeverity, VerificationDispatch, review_issue_blocks_today as blocks_today,
+    review_issue_is_known_limit};
 
 /// Structured task label marking an Open task that was reopened by a rejected
 /// supervisor review and therefore needs a supervisor recovery decision.
 pub const VERIFICATION_REJECTED_REOPEN_LABEL: &str = "verification-rejected-reopen";
 
 const MAX_VERIFICATION_ISSUES_BYTES: usize = 512 * 1024;
-const VERIFICATION_ISSUE_FIELDS: &str = "each issue requires string fields `category` and `problem` (`description` or `message` may replace `problem`); optional fields are `file` (omit it for a finding about the whole delivery), `line`, `severity`, `impact` (correctness, safety, signal, user_experience, improvement), `code`, and `suggestion` (`fix` may replace `suggestion`)";
+const VERIFICATION_ISSUE_FIELDS: &str = "each issue requires string fields `category` and `problem` (`description` or `message` may replace `problem`); optional fields are `file` (omit it for a finding about the whole delivery), `line`, `severity`, `impact` (correctness, safety, signal, user_experience, improvement), `triage` (severity, reach, journey, repro, likelihood: common_path, needs_concurrency or needs_outage, regression), `code`, and `suggestion` (`fix` may replace `suggestion`)";
 
 /// Opens every refusal of malformed issues, so a caller can tell it from other errors.
 pub const INVALID_VERIFICATION_ISSUES: &str = "Invalid verification issues";
@@ -195,19 +196,19 @@ fn marks_criterion_not_verified(summary: &str) -> bool {
     })
 }
 
-/// `declared_main[i]` says whether issue `i` names a declared main journey.
-fn apply_review_policy(status: VerificationStatus, content: &mut Verification, declared_main: &[bool]) -> VerificationStatus {
+/// `declared_main[i]` says whether issue `i` names a declared main journey;
+/// `may_block[i]` whether a repair review may block on it (cas-aa157).
+fn apply_review_policy(status: VerificationStatus, content: &mut Verification, declared_main: &[bool], may_block: &[bool]) -> VerificationStatus {
     if !matches!(status, VerificationStatus::Approved | VerificationStatus::Rejected) {
         return status;
     }
     let theoretical = |issue: &VerificationIssue| issue.triage.reach == FindingReach::Theoretical;
-    for issue in &mut content.issues {
-        if let Some(impact) = issue.impact {
-            issue.severity = if impact.blocks() && !theoretical(issue) {
-                IssueSeverity::Blocking
-            } else {
-                IssueSeverity::Warning
-            };
+    for (issue, &may_block) in content.issues.iter_mut().zip(may_block) {
+        if issue.impact.is_some() {
+            issue.severity = IssueSeverity::Blocking;
+            if !may_block || !blocks_today(issue) {
+                issue.severity = IssueSeverity::Warning;
+            }
         }
     }
     let issues = &content.issues;
@@ -340,7 +341,28 @@ fn held_epic_review(
     Ok(Some(format!("{OWED_EPIC_EVIDENCE}: {reason}. {fresh}")))
 }
 
-pub(crate) fn review_content(core: &CasCore, req: &VerificationAddRequest) -> Result<Verification, String> {
+/// Per issue, whether this review may block on it. Every finding may when no
+/// dispatch is resolved yet; a scope that cannot be read keeps them all
+/// (cas-aa157).
+fn repair_may_block(core: &CasCore, req: &VerificationAddRequest, dispatch: Option<&VerificationDispatch>,
+    issues: &[VerificationIssue]) -> Vec<bool>
+{
+    let scope = || -> Result<Vec<bool>, String> {
+        let Some(dispatch) = dispatch else { return Ok(vec![true; issues.len()]) };
+        let task = core.open_task_store().map_err(|e| e.message.to_string())?.get(&req.task_id).map_err(|e| e.to_string())?;
+        crate::tools::core::workflow::premerge_verification::review_scope::repair_may_block(core, &task, dispatch, issues)
+    };
+    scope().unwrap_or_else(|error| {
+        tracing::warn!(task_id = %req.task_id, %error, "repair review scope unreadable; every finding may block");
+        vec![true; issues.len()]
+    })
+}
+
+/// Validate and judge a submission. `dispatch` is the exact dispatch the
+/// verdict resolves; the repair scope is judged against it (cas-aa157).
+pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Option<&VerificationDispatch>)
+    -> Result<Verification, String>
+{
     let mut issues: Vec<VerificationIssue> = if let Some(issues_json) = &req.issues {
         parse_verification_issues(issues_json)?
     } else {
@@ -367,10 +389,18 @@ pub(crate) fn review_content(core: &CasCore, req: &VerificationAddRequest) -> Re
     // Judge the complete submission: sanitizing first can redact a NOT
     // VERIFIED line or truncate away the finding that holds a rejection.
     let submitted = VerificationStatus::from_storage(&req.status, None);
-    let review_status = apply_review_policy(submitted, &mut authored_content, &declared_main);
+    let may_block = repair_may_block(core, req, dispatch, &authored_content.issues);
+    let review_status = apply_review_policy(submitted, &mut authored_content, &declared_main, &may_block);
+    let known_limits = authored_content.issues.iter().filter(|issue| review_issue_is_known_limit(issue)).count();
     authored_content.sanitize_verifier_authored_content();
     if review_status != submitted {
         authored_content.summary = format!("{review_status} (finding impact policy).\n{}", authored_content.summary);
+    }
+    if known_limits > 0 {
+        authored_content.summary = format!("Known limits: {known_limits} finding(s) recorded without blocking \
+            (a narrow tail, or outside the lines a repair changed).\n{}", authored_content.summary);
+    }
+    if review_status != submitted || known_limits > 0 {
         authored_content.sanitize_verifier_authored_content();
     }
 
@@ -493,7 +523,8 @@ impl CasCore {
             content.sanitize_verifier_authored_content();
             content.summary
         };
-        let authored_content = review_content(self, &req).map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
+        // The repair scope is judged once the exact dispatch is resolved below.
+        let authored_content = review_content(self, &req, None).map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
         let review_status = authored_content.status;
 
         let verification_store = self.open_verification_store()?;
@@ -540,8 +571,8 @@ impl CasCore {
                 && let Some(existing) = cas_store::get_verification_for_dispatch(&self.cas_root, dispatch_id)
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
             {
-                let mut candidate = authored_content.clone();
-                candidate.status = review_status;
+                let mut candidate = review_content(self, &req, Some(&dispatch))
+                    .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
                 candidate.set_agent(caller_id.clone());
                 candidate.provenance = cas_types::VerificationProvenance::SupervisorDirect;
                 candidate.dispatch_id = Some(dispatch_id.to_string());
@@ -982,6 +1013,10 @@ impl CasCore {
                     data: None,
                 },
             )?;
+        // cas-aa157: judge the repair scope against the dispatch this verdict resolves.
+        let authored_content = review_content(self, &req, Some(&proof_dispatch))
+            .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
+        let status = authored_content.status;
         let proof_receipt = proof_dispatch.receipt()
             .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
         // cas-5c33: the boundary that matters is the delivered commit

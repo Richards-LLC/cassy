@@ -927,6 +927,17 @@ pub enum FindingReach {
     Theoretical,
 }
 
+/// What real use needs before the failure happens (cas-aa157). Only a
+/// common-path finding blocks a merge; a narrow tail is a known limit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingLikelihood {
+    #[default]
+    CommonPath,
+    NeedsConcurrency,
+    NeedsOutage,
+}
+
 /// A missing runtime reproduction is theoretical, including old verdicts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -935,9 +946,23 @@ pub struct FindingTriage {
     pub reach: FindingReach,
     pub journey: Option<String>,
     pub repro: Option<String>,
+    #[serde(skip_serializing_if = "is_common_path")]
+    pub likelihood: FindingLikelihood,
+    /// Evidence that a repair round's own change caused this finding.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regression: Option<String>,
+}
+
+fn is_common_path(likelihood: &FindingLikelihood) -> bool {
+    *likelihood == FindingLikelihood::CommonPath
 }
 
 impl FindingTriage {
+    /// A repair-round finding outside the repaired code needs this evidence.
+    pub fn is_regression(&self) -> bool {
+        self.regression.as_deref().is_some_and(|text| !text.trim().is_empty())
+    }
+
     /// A reproduced finding on an undeclared journey cannot claim main reach;
     /// it stays secondary (docs/qa/triage.md).
     pub fn normalize(&mut self, declared_main: bool) {
@@ -1101,6 +1126,16 @@ pub fn review_issue_blocks_today(issue: &VerificationIssue) -> bool {
     issue.is_blocking()
         && issue.impact.is_some_and(ReviewImpact::blocks)
         && issue.triage.reach != FindingReach::Theoretical
+        && issue.triage.likelihood == FindingLikelihood::CommonPath
+}
+
+/// cas-aa157: a reproduced correctness or safety finding recorded without
+/// blocking (a narrow tail, or outside the lines a repair changed). The gate
+/// counts these and the next review receives them as `review.known_limits`.
+pub fn review_issue_is_known_limit(issue: &VerificationIssue) -> bool {
+    issue.impact.is_some_and(ReviewImpact::blocks)
+        && issue.triage.reach != FindingReach::Theoretical
+        && !review_issue_blocks_today(issue)
 }
 
 /// A task verification result
@@ -1360,6 +1395,8 @@ impl Verification {
                 .map(|value| sanitize_verifier_text(value, VERIFIER_ISSUE_TEXT_MAX_BYTES));
             issue.triage.journey = issue.triage.journey.as_deref()
                 .map(|value| sanitize_verifier_text(value, VERIFIER_ISSUE_CATEGORY_MAX_BYTES));
+            issue.triage.regression = issue.triage.regression.as_deref()
+                .map(|value| sanitize_verifier_text(value, VERIFIER_ISSUE_TEXT_MAX_BYTES));
             issue.file = sanitize_verifier_text(&issue.file, VERIFIER_ISSUE_FILE_MAX_BYTES);
             issue.category =
                 sanitize_verifier_text(&issue.category, VERIFIER_ISSUE_CATEGORY_MAX_BYTES);

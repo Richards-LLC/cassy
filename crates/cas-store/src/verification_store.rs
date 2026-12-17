@@ -4969,6 +4969,7 @@ mod tests {
             reach: cas_types::FindingReach::Main,
             journey: Some("save".into()),
             repro: Some("Saving an idea charged twice".into()),
+            ..Default::default()
         };
         let expected = issues[0].triage.clone();
         issues[0].impact = Some(cas_types::ReviewImpact::Correctness);

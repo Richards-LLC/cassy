@@ -55,5 +55,6 @@ behavior is advice naming the posture. `test-first` needs no failing-first run.
 Categories describe the defect, not whether it blocks: `correctness`, `stub`,
 `placeholder`, `temporal_shortcut`, `incomplete_close_reason`, `missing_validation`,
 `missing_edge_case`, `error_handling`, `security`, `resource_leak`. Every finding
-that rejects carries `impact=correctness|safety`, a concrete `triage.repro` and
-`triage.reach` `main` or `secondary`; any other finding never rejects.
+that rejects carries `impact=correctness|safety`, a concrete `triage.repro`,
+`triage.reach` `main` or `secondary` and `triage.likelihood` `common_path`; any
+other finding never rejects.

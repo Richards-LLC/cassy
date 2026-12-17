@@ -41,24 +41,28 @@ fn changed_paths(repository: &Path, from: &str, to: &str) -> Result<Vec<Option<S
         .map(|path| String::from_utf8(path.to_vec()).ok()).collect())
 }
 
-pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &VerificationDispatch) -> Result<serde_json::Value, String> {
+/// Capture this dispatch's scope and keep it, so a later repair review can
+/// compare against it whichever route reviewed this one (cas-aa157).
+fn record(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &VerificationDispatch) -> Result<Option<Scope>, String> {
     let current = capture(core, task, parent, dispatch)?;
     if let Some(current) = &current {
         let scope_path = path(&core.cas_root, &dispatch.id);
         std::fs::create_dir_all(scope_path.parent().unwrap()).map_err(|e| e.to_string())?;
         write_once(&scope_path, current)?;
     }
-    let mut history = core.open_verification_store().map_err(|e| e.to_string())?
-        .get_for_task(&task.id).map_err(|e| e.to_string())?;
-    history.sort_by_key(|verdict| std::cmp::Reverse(verdict.created_at));
-    let prior = history.iter().find(|verdict| matches!(verdict.status, VerificationStatus::Approved | VerificationStatus::Rejected)
-        && verdict.dispatch_id.as_deref() != Some(&dispatch.id))
-        .filter(|_| task.notes.contains(cas_store::REQUEST_CHANGES_AUDIT_PREFIX));
+    Ok(current)
+}
+
+pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &VerificationDispatch) -> Result<serde_json::Value, String> {
+    let current = record(core, task, parent, dispatch)?;
+    let history = reviewed_history(core, task, &dispatch.id)?;
+    let prior = history.first().filter(|_| task.notes.contains(cas_store::REQUEST_CHANGES_AUDIT_PREFIX));
     let blocking = prior.map(|prior| prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect::<Vec<_>>())
         .unwrap_or_default();
+    let known_limits = known_limits(&history);
     let full = |reason: &str| match prior {
         Some(prior) => serde_json::json!({"mode":"full", "reason":reason,
-            "prior_verdict":prior.summary, "prior_blocking_findings":blocking}),
+            "prior_verdict":prior.summary, "prior_blocking_findings":blocking, "known_limits":known_limits}),
         None => serde_json::json!({"mode":"full", "reason":reason}),
     };
     let Some(current) = current else { return Ok(full("no_source_boundary")); };
@@ -129,10 +133,160 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
     let (consumers, consumer_search_complete) = find_consumers(&current, &symbols, &changed)?;
     Ok(serde_json::json!({
         "mode":"delta", "prior_reviewed_sha":previous.head, "head":current.head,
-        "prior_blocking_findings":blocking,
+        "prior_blocking_findings":blocking, "known_limits":known_limits,
         "prior_verdict":prior.summary, "diff":diff, "consumer_candidates":consumers,
         "consumer_symbols":symbols, "consumer_search_complete":consumer_search_complete,
     }))
+}
+
+/// Approved and rejected verdicts of earlier dispatches, newest first.
+fn reviewed_history(core: &CasCore, task: &Task, dispatch: &str) -> Result<Vec<Verification>, String> {
+    let mut history: Vec<_> = core.open_verification_store().map_err(|e| e.to_string())?
+        .get_for_task(&task.id).map_err(|e| e.to_string())?.into_iter()
+        .filter(|verdict| matches!(verdict.status, VerificationStatus::Approved | VerificationStatus::Rejected)
+            && verdict.dispatch_id.as_deref() != Some(dispatch))
+        .collect();
+    history.sort_by_key(|verdict| std::cmp::Reverse(verdict.created_at));
+    Ok(history)
+}
+
+/// cas-aa157: recorded findings that did not block (`review_issue_is_known_limit`,
+/// the same rule the gate counts). The next review sees them so it does not
+/// raise them again; each occurrence is kept apart by its line.
+fn known_limits(history: &[Verification]) -> Vec<&VerificationIssue> {
+    let mut seen = std::collections::BTreeSet::new();
+    history.iter().flat_map(|verdict| verdict.issues.iter())
+        .filter(|issue| cas_types::review_issue_is_known_limit(issue))
+        .filter(|issue| seen.insert((issue.file_label(), issue.line, issue.category.as_str(), issue.problem.as_str())))
+        .collect()
+}
+
+/// Where a line of the prior reviewed commit sits in the current one.
+#[derive(Debug, PartialEq)]
+enum Moved {
+    To(usize),
+    /// The line was rewritten; these are its replacement lines (none when deleted).
+    Rewritten(usize, usize),
+}
+
+/// The `(start, count)` of both sides of a zero-context hunk header.
+fn hunk_sides(header: &str) -> Option<((usize, usize), (usize, usize))> {
+    let mut sides = header.strip_prefix("@@ -")?.split(' ');
+    let side = |text: &str| -> Option<(usize, usize)> {
+        let (start, count) = text.split_once(',').unwrap_or((text, "1"));
+        Some((start.parse().ok()?, count.parse().ok()?))
+    };
+    Some((side(sides.next()?)?, side(sides.next()?.strip_prefix('+')?)?))
+}
+
+/// Map `line` through zero-context hunks from the old side to the new side.
+fn move_line(hunks: &[((usize, usize), (usize, usize))], line: usize) -> Moved {
+    let mut shift = 0isize;
+    for &((old, old_count), (new, new_count)) in hunks {
+        if old_count == 0 {
+            // A pure insertion after old line `old`.
+            if line > old { shift += new_count as isize; continue; }
+            break;
+        }
+        if line < old { break; }
+        if line < old + old_count {
+            return Moved::Rewritten(new, new + new_count);
+        }
+        shift += new_count as isize - old_count as isize;
+    }
+    Moved::To((line as isize + shift).max(0) as usize)
+}
+
+fn normalized(file: &str) -> &str {
+    file.trim().trim_start_matches("./")
+}
+
+/// cas-aa157: on a repair review, whether each finding may block. Lines are
+/// in the coordinates of the commit each review read (the bound candidate).
+/// A finding may block when:
+/// - its line was written by a repair commit since the prior reviewed head
+///   (blame of the current candidate; target commits merged in do not count);
+/// - it restates an unresolved prior blocker: same file, category and problem
+///   text, at that blocker's line carried into the current candidate;
+/// - or it carries `triage.regression` evidence.
+/// Every other finding, including one without a line, is a known limit. The
+/// scope is recorded on every route, so the next repair can be judged. A
+/// first review, a rewritten history or a missing prior scope keeps every
+/// finding.
+pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, issues: &[VerificationIssue])
+    -> Result<Vec<bool>, String>
+{
+    let parent = core.open_task_store().map_err(|e| e.message.to_string())?
+        .get_parent_epic(&task.id).map_err(|e| e.to_string())?;
+    let current = record(core, task, parent.as_ref(), dispatch)?;
+    let all = Ok(vec![true; issues.len()]);
+    if !task.notes.contains(cas_store::REQUEST_CHANGES_AUDIT_PREFIX) { return all; }
+    let history = reviewed_history(core, task, &dispatch.id)?;
+    let Some(prior) = history.first() else { return all; };
+    let Some(prior_dispatch) = prior.dispatch_id.as_deref() else { return all; };
+    let previous: Scope = match std::fs::read(path(&core.cas_root, prior_dispatch)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return all,
+        Err(error) => return Err(error.to_string()),
+    };
+    let Some(current) = current else { return all; };
+    let earlier = cas_store::get_verification_dispatch(&core.cas_root, prior_dispatch).map_err(|e| e.to_string())?;
+    let (Some(was), Some(now)) = (earlier.repository.as_ref(), dispatch.repository.as_ref()) else { return all; };
+    let (was, now) = (was.head_commit.as_str(), now.head_commit.as_str());
+    let repo = &current.repository;
+    if git(repo, &["merge-base", "--is-ancestor", &previous.head, &current.head]).is_err() { return all; }
+    let repairs: std::collections::BTreeSet<String> = git(repo, &["rev-list", current.head.as_str(),
+        &format!("^{}", previous.head), &format!("^{}", current.base)])?.lines().map(str::to_owned).collect();
+    let owned: std::collections::BTreeSet<&str> =
+        previous.files.iter().chain(&current.files).map(String::as_str).collect();
+    let files: Vec<String> = changed_paths(repo, &previous.head, &current.head)?.into_iter().flatten()
+        .filter(|file| owned.contains(file.as_str())).collect();
+    // Lines of the current candidate written by a repair commit.
+    let mut repaired = std::collections::BTreeMap::<&str, std::collections::BTreeSet<usize>>::new();
+    if !repairs.is_empty() && !files.is_empty() {
+        let mut args = vec!["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", now, "--"];
+        args.extend(files.iter().map(String::as_str));
+        let present = git_bytes(repo, &args)?;
+        for name in present.split(|byte| *byte == 0).filter(|name| !name.is_empty()) {
+            let Some(file) = files.iter().find(|file| file.as_bytes() == name) else { continue };
+            let blame = git(repo, &["--literal-pathspecs", "-c", "blame.ignoreRevsFile=", "blame", "--porcelain",
+                now, "--", file.as_str()])?;
+            let lines = repaired.entry(file.as_str()).or_default();
+            for header in blame.lines().filter(|line| !line.starts_with('\t')) {
+                let mut fields = header.split(' ');
+                let (Some(commit), Some(_), Some(Ok(line))) =
+                    (fields.next(), fields.next(), fields.next().map(str::parse::<usize>)) else { continue };
+                if repairs.contains(commit) { lines.insert(line); }
+            }
+        }
+    }
+    // Each prior blocker's line carried into the current candidate.
+    let mut moved = std::collections::BTreeMap::<&str, Vec<((usize, usize), (usize, usize))>>::new();
+    let blockers: Vec<&VerificationIssue> = prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect();
+    for issue in &blockers {
+        let file = normalized(&issue.file);
+        if file.is_empty() || issue.line.is_none() || moved.contains_key(file) { continue; }
+        let hunks = git(repo, &["--literal-pathspecs", "diff", "-U0", "--inter-hunk-context=0", "--no-color",
+            "--no-renames", "--no-ext-diff", "--no-textconv", was, now, "--", file])?;
+        moved.insert(file, hunks.lines().filter_map(hunk_sides).collect());
+    }
+    Ok(issues.iter().map(|issue| {
+        let file = normalized(&issue.file);
+        let restates = |earlier: &&VerificationIssue| normalized(&earlier.file) == file
+            && earlier.category == issue.category
+            && earlier.problem.split_whitespace().eq(issue.problem.split_whitespace())
+            && match (earlier.line, issue.line) {
+                (None, None) => true,
+                (Some(was), Some(now)) => match move_line(moved.get(file).map_or(&[][..], Vec::as_slice), was as usize) {
+                    Moved::To(line) => line == now as usize,
+                    Moved::Rewritten(start, end) => (start..end).contains(&(now as usize)),
+                },
+                _ => false,
+            };
+        issue.triage.is_regression()
+            || blockers.iter().any(restates)
+            || issue.line.zip(repaired.get(file)).is_some_and(|(line, lines)| lines.contains(&(line as usize)))
+    }).collect())
 }
 
 /// The inclusive lines of a zero-context hunk side `start[,count]`; `None`

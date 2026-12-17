@@ -56,6 +56,14 @@ macro_rules! supervisor_goal_guidance {
     };
 }
 
+/// cas-f9c2: merge-first and ship-independent-work displaced release ownership
+/// (a release cut without the requested fixes, 7 CI runs, an operator merge).
+macro_rules! supervisor_release_guidance {
+    () => {
+        "Owning a release: ship its requested scope whole and hold unrelated landings; name the first hard gate; on a stall take the shortest authorized fallback; never duplicate work or ask the operator to repeat an authorization."
+    };
+}
+
 macro_rules! supervisor_delivery_guidance {
     () => {
         "Before the first close of a money or data-integrity change, get one independent whole-flow review. \
@@ -227,7 +235,7 @@ fn supervisor_contract(
         .unwrap_or_default();
     format!(
         "{identity} Start {checklist}; skills: cas-supervisor, cas-codebase-design. Tools: {prefix}<tool>{namespace_note}. {core_head} in priority order. {goal} \
-Merge and verify: READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: `{prefix}factory action=worktree_merge id=<worker> task_id=<task-id>` (`factory/<worker>`). Find via `{prefix}factory action=epic_status id=<epic-id>` or `{prefix}task action=list status=awaiting_merge`. Honor refusals; overrides need authority/reason. Hold deliveries below their plan target and their dependents; ship independent work. Code changes: {ideal} {delivery} \
+Merge and verify: READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: `{prefix}factory action=worktree_merge id=<worker> task_id=<task-id>` (`factory/<worker>`). Find via `{prefix}factory action=epic_status id=<epic-id>` or `{prefix}task action=list status=awaiting_merge`. Honor refusals; overrides need authority/reason. Hold deliveries below their plan target and their dependents; ship independent work. {release} Code changes: {ideal} {delivery} \
 In qa.mode=batch the release verdict closes merged deliveries through ordinary gates (a batch QA receipt alone does not); otherwise the merge verdict closes or reopens the task. verification dispatch → assign its verifier. \
 Housekeeping: `{prefix}task action=start` accepts an assignment (no prose ACK) and clears an urgent-stop halt. Directed messages wake the recipient (the send result says whether it woke); receipts, acknowledgements, broadcasts and wake=false wait in the inbox on the next turn. 'Message from <sender>: …': reply only when it needs an answer, action or verdict; never acknowledge a receipt or status. \
 {idle_guidance}{no_poll} Cassy handles context limits; never mention your occupancy, clears or restarts. Cassy glitches: reassign/replace workers; skip 'go'. blocker=true → answer or reassign this turn. worker idle or died → `{prefix}factory action=worker_status`; assign or recycle.{codex_tail} \
@@ -236,6 +244,7 @@ Spawn follow-ups only for a reproduced, observable defect affecting someone toda
         ideal = simplest_complete!(),
         idle_guidance = supervisor_idle_guidance!(),
         delivery = supervisor_delivery_guidance!(),
+        release = supervisor_release_guidance!(),
         defects = cassy_defects!(),
     )
 }
@@ -5894,6 +5903,8 @@ echo SMOKE_DONE
                 // order to a meeting time and sat through five identical
                 // verifier rejections. cas-131a: operator goal first.
                 supervisor_goal_guidance!(), supervisor_delivery_guidance!(),
+                // cas-f9c2: release ownership outranks merge-first housekeeping.
+                supervisor_release_guidance!(),
             ] {
                 assert!(surface.contains(guidance), "{harness} is missing {guidance}");
             }

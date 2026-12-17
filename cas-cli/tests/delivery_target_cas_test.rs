@@ -2034,7 +2034,8 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 let dispatch = cas_store::get_latest_verification_dispatch(&fixture.cas_root, &fixture.task_id)
                     .unwrap().unwrap();
                 assert!(fixture.cas_root.join("verification-queued-merges").join(&dispatch.id).exists(),
-                    "{variant}: the queued-merge marker binds the merge to its verdict");
+                    "{variant}: the queued-merge marker binds the merge to its verdict: {:?}",
+                    prompts("").iter().map(|p| (&p.source, &p.prompt)).collect::<Vec<_>>());
                 assert_eq!(fixture.cas_root.join("verification-held-allow-trunk").join(&fixture.task_id).exists(),
                     variant == "verifier-approved-trunk", "{variant}: the held merge's allow_trunk is replayed");
                 delivery_service(&fixture.cas_root, &fixture.supervisor_id)
@@ -2079,7 +2080,6 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
 /// keeps the authorized SHA, even while another merge holds the target lock.
 #[tokio::test]
 async fn a_moved_queued_merge_is_refused_before_its_intent_changes_cas_38c3() {
-    use cas::worktree::target_lock::{LockHolder, TargetLockWait, lock_delivery_target_for};
     let home = TempDir::new().unwrap();
     let fake_bin = TempDir::new().unwrap();
     let gh = fake_bin.path().join("gh");
@@ -2097,10 +2097,8 @@ printf '%s\n' '{"check_runs":[{"name":"Fast Validation","status":"completed","co
         &format!("project:github.com/org/{slug}"), false, false).await;
     run_git(&["push", "origin", "--all"], &fixture.repo.root);
     let canonical = cas::worktree::GitOperations::new(fixture.repo.root.clone()).canonical_repo_key().unwrap();
-    let other = LockHolder { pid: std::process::id(), task_id: Some("cas-other-merge".into()),
-        source: "factory/other".into(), ..LockHolder::default() };
-    let TargetLockWait::Acquired(_held) = lock_delivery_target_for(&fixture.cas_root, &canonical, "main",
-        &other, std::time::Duration::ZERO, |_, _| {}).unwrap() else { panic!("the other merge takes the free lock") };
+    // Another live holder (release assembly) keeps the target lock throughout.
+    let _held = cas::worktree::target_lock::lock_delivery_target(&fixture.cas_root, &canonical, "main").unwrap();
 
     let stopped = run_merge(&fixture).await;
     assert!(stopped.contains("target_lock_queued"), "{stopped}");
@@ -2164,21 +2162,27 @@ fi
     let (repo, cas_root, supervisor_id) = delivery_repo("gatekey", "gatekey", &mut env, selector, false);
     run_git(&["branch", "epic/gate"], &repo.root);
     run_git(&["push", "origin", "main", "epic/gate"], &repo.root);
+    // A tracked epic worktree merges without a task: its queue key is `merge-<sha>`.
+    let config = std::fs::read_to_string(cas_root.join("config.toml")).unwrap()
+        .replace("[worktrees]\nenabled = false", "[worktrees]\nenabled = true");
+    std::fs::write(cas_root.join("config.toml"), config).unwrap();
     let loose = cas_root.join("worktrees").join("loose");
-    run_git(&["worktree", "add", "-b", "factory/loose", loose.to_str().unwrap(), "epic/gate"], &repo.root);
+    run_git(&["worktree", "add", "-b", "feature/loose", loose.to_str().unwrap(), "epic/gate"], &repo.root);
     std::fs::write(loose.join("loose.txt"), "taskless change\n").unwrap();
     run_git(&["add", "loose.txt"], &loose);
     run_git(&["commit", "-m", "taskless delivery commit"], &loose);
-    run_git(&["push", "origin", "factory/loose"], &repo.root);
-    register_delivery_agent(&cas_root, "loose-worker-session", "loose", AgentRole::Worker, "gatekey-factory");
-    let sha = git_stdout(&repo.root, &["rev-parse", "factory/loose"]);
+    run_git(&["push", "origin", "feature/loose"], &repo.root);
+    let mut row = cas::types::Worktree::new("loose".into(), "feature/loose".into(), "epic/gate".into(), loose.clone());
+    row.epic_id = Some("cas-gatekey-epic".into());
+    cas::store::open_worktree_store(&cas_root).unwrap().add(&row).unwrap();
+    let sha = git_stdout(&repo.root, &["rev-parse", "feature/loose"]);
     std::fs::write(&green, format!("{sha}\n")).unwrap();
     let origin = repo.root.join(".git/test-origin.git");
     let origin_tip = || git_stdout(&origin, &["rev-parse", "refs/heads/epic/gate"]);
     let head = origin_tip();
 
     let mut merge = coord_req("worktree_merge");
-    merge.id = Some("factory/loose".into());
+    merge.id = Some("loose".into());
     merge.cleanup = Some(false);
     let queued = delivery_service(&cas_root, &supervisor_id).factory(Parameters(merge)).await.unwrap_err();
     assert_eq!(queued.data.as_ref().and_then(|data| data["reason"].as_str()), Some("gate_hold_queued"), "{queued:?}");

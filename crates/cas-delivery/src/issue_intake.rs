@@ -173,6 +173,33 @@ mod tests {
         assert!(!parse.matches(missing));
     }
 
+    /// An agent ran its own narrative on after the G-55 refusal on one line, so
+    /// six reports of one refusal each counted as the first.
+    #[test]
+    fn one_refusal_with_different_trailing_narratives_counts_as_recurrences() {
+        let ledger = tempfile::tempdir().unwrap();
+        let now = chrono::Utc::now();
+        let refusal = "CLOSE GATE TIMED OUT: Delivery merged into its target before close for task cas-1 on main exhausted the remaining delivery proof budget. No close or park was authorized. Retry close.";
+        // A row recorded before this fix keyed on the whole line, narrative included.
+        let old_key = "G-55|close gate timed out delivery merged into its target before close for task # on main exhausted the remaining delivery proof budget no close or park was authorized retry close seen twice since standup";
+        std::fs::write(
+            ledger.path().join(super::REPORT_LEDGER),
+            format!("{}\n", serde_json::json!({ "at": now, "key": old_key })),
+        )
+        .unwrap();
+        let count = |actual: &str| {
+            let key = RefusalFingerprint::of(actual).unwrap();
+            super::record_report(ledger.path(), &key, "agile-dragon-9", "unassigned", "t", now).unwrap()
+        };
+
+        let first = format!("{refusal} Timing inclusive: occurred 3 consecutive times, once during batch_receipt. [G-55]");
+        let second = format!("{refusal} It recurred on an idle host with nothing else running. [G-55]");
+        // A different refusal under the same gate keeps its own count.
+        let other = "DELIVERY CONTENT CHECK TIMED OUT: proving task cas-1's delivery abc1234 on main exhausted the remaining delivery proof budget (9 ms in this check). No close or park was authorized. [G-55]";
+
+        assert_eq!((count(&first), count(&second), count(other)), (2, 3, 1));
+    }
+
     #[test]
     fn path_heavy_headlines_are_not_distinctive() {
         for path in ["apps/backend/src/items/service", "comment-analytics.service.ts", "`/tmp/service`:"] {

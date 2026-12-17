@@ -271,6 +271,9 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
     for command in [
         format!("X=\"{scratch}\"; ln -s a \"$X/b\""),
         "A=\"/usr/bin/true\"; \"$A\" --help; while false; do \"$A\" x; done".to_string(),
+        // The test commands spelled `[` and `[[` are not glob brackets.
+        "T=/usr/bin/true; [ -x \"$T\" ] && \"$T\" arg".to_string(),
+        "T=/usr/bin/true; [[ -x \"$T\" ]] && \"$T\" arg".to_string(),
         format!("AB_DIR=\"{scratch}\"; AB=\"$AB_DIR/node_modules/.bin/agent-browser\"; \"$AB\" --help"),
         format!("D={scratch} && cd \"$D\" && printf x > out"),
         format!("D='{scratch}'; printf x > \"${{D}}/out\""),
@@ -364,6 +367,10 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
         format!("D={scratch}; O=-v; printf $O D {outside}; printf x > \"$D/x\""),
         format!("D={scratch}; W=-p; wait $W D; printf x > \"$D/x\""),
         format!("D={scratch}; printf \"$F\" D x; printf x > \"$D/x\""),
+        // Only `[` and `[[` spelled as the command word are test commands; a
+        // variable holding a bracket or a bracket glob stays unresolved.
+        format!("D={scratch}; B=[; $B -x x ]; printf x > \"$D/x\""),
+        format!("D={scratch}; [a] x; printf x > \"$D/x\""),
         // R3: builtins that change names, aliases or command lookup.
         format!("D={scratch}; shopt -s expand_aliases; printf x > \"$D/x\""),
         format!("D={scratch}; alias ll=ls; printf x > \"$D/x\""),

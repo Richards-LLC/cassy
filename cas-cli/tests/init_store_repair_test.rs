@@ -16,6 +16,7 @@ fn cas_init_in(home: &Path, cwd: &Path, extra: &[&str]) -> Output {
     Command::new(cas::test_paths::cas_binary())
         .current_dir(cwd)
         .env("HOME", home)
+        .env_remove("CODEX_HOME")
         .env_remove("CAS_ROOT")
         .args(["init", "--yes", "--no-integrations"])
         .args(extra)

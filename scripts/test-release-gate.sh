@@ -383,6 +383,22 @@ printf 'CAS_FACTORY_SESSION=%s CAS_AGENT_ROLE=%s CAS_AGENT_NAME=%s CAS_SUPERVISO
   "${CAS_FACTORY_SESSION:-unset}" "${CAS_AGENT_ROLE:-unset}" "${CAS_AGENT_NAME:-unset}" \
   "${CAS_SUPERVISOR_NAME:-unset}" "${CAS_AGENT_ID:-unset}" "$*" \
   >>"${GATE_FIXTURE_FACTORY_ENV_LOG:-/dev/null}"
+# Replay a trust mutation at every real suite boundary. Without the scrub,
+# this would append to the sentinel account inherited by the gate fixture.
+if [[ "${GATE_FIXTURE_EXPECT_CLEAN:-}" == 1 ]]; then
+    [[ -n "${CAS_TEST_CODEX_CONFIG_ROOT:-}" && "$CODEX_HOME" != "$GATE_FIXTURE_OPERATOR_CODEX_HOME" ]] || {
+        echo 'suite child did not isolate Codex trust' >&2; exit 1;
+    }
+    python3 - <<'PY'
+import os
+from pathlib import Path
+config = Path(os.environ["CODEX_HOME"]).resolve()
+roots = [Path(os.environ[key]).resolve() for key in ("TMPDIR", "CAS_TEST_CODEX_CONFIG_ROOT")]
+assert any(config.is_relative_to(root) for root in roots), "suite guard excludes its own Codex home"
+PY
+    mkdir -p "$CODEX_HOME"
+    printf '\n[projects."fixture-%s"]\ntrust_level="trusted"\n' "$BASHPID" >>"$CODEX_HOME/config.toml"
+fi
 if [[ "$*" == 'zigbuild --version' ]]; then echo fixture-zigbuild-1.0; fi
 if [[ "$*" == 'tree --locked -p cas --target x86_64-unknown-linux-gnu --edges normal,build,features' ]]; then
   printf '%s\n' 'rustls feature "ring"' 'blake3 feature "no_avx512"' 'blake3 v1.8.6 (/repo/vendor/blake3-1.8.6)'
@@ -588,6 +604,11 @@ test_child_environment() (
     local key repo output row
     export CAS_RELEASE_TRAIN_FUTURE_CONTROL=fixture CAS_RELEASE_GATE_FUTURE_CONTROL=fixture
     repo="$(new_fixture train-child-env)"
+    export CODEX_HOME="$tmp/operator-codex"
+    export GATE_FIXTURE_OPERATOR_CODEX_HOME="$CODEX_HOME"
+    mkdir -p "$CODEX_HOME"
+    printf 'model="operator-model"\n' >"$CODEX_HOME/config.toml"
+    cp "$CODEX_HOME/config.toml" "$tmp/operator-config-before"
     printf '%s\n' '{"name":"env-fixture","private":true}' >"$repo/hub-web/package.json"
     cat >"$repo/scripts/npm-env-stub" <<'EOF'
 #!/usr/bin/env bash
@@ -595,7 +616,7 @@ python3 -c 'import os; assert not [k for k in os.environ if k.startswith(("CAS_R
 EOF
     chmod +x "$repo/scripts/npm-env-stub"
     local failed=0
-    for row in ci-script-tests nextest doctests archive-mode snapshot-portability builtin-projections hub-web-tests; do
+    for row in ci-script-tests fixture-paths nextest doctests archive-mode snapshot-portability builtin-projections hub-web-tests; do
         # Suite-only diagnostics need no branch discovery; pass every train
         # variable through, including BRANCH which run_gate normally removes.
         output="$(cd "$repo" && env -u ZIG \
@@ -610,6 +631,10 @@ EOF
             failed=$((failed + 1))
         fi
     done
+    if ! cmp -s "$CODEX_HOME/config.toml" "$tmp/operator-config-before"; then
+        printf 'FAIL suite children changed the inherited Codex config\n'
+        failed=$((failed + 1))
+    fi
     [[ "$failed" == 0 ]]
 )
 if [[ "${1:-}" == --test-child-env-only ]]; then

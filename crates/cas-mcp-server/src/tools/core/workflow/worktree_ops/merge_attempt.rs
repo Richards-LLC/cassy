@@ -765,7 +765,7 @@ impl CasCore {
             let landing_target = fetched_target_tip.as_deref().unwrap_or(worktree.parent_branch.as_str());
             match landing_receipt::policy_for(&cwd, &worktree.parent_branch, landing_target) {
                 Err(message) => {
-                    landing_refusal = Some(crate::gates::tag("G-108", format!("LANDING POLICY UNREADABLE: {message}. No merge was attempted.")));
+                    landing_refusal = Some(crate::gates::tag("G-108", format!("LANDING POLICY REFUSED: {message}. No merge was attempted.")));
                     None
                 }
                 Ok(None) => None,

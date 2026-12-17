@@ -47,7 +47,7 @@ macro_rules! supervisor_idle_guidance {
 /// for a hook to show whole (see the intro test in `factory::app`).
 macro_rules! supervisor_goal_guidance {
     () => {
-        "Operator goal: solve their real goal, not only the literal ask. When they wait and a read-only answer (query, lookup, reconciliation) is smaller than a handoff, do it yourself; writes and code stay with workers. \
+        "Operator goal: solve their real goal, not only the literal ask. When they wait and a read-only answer is smaller than a handoff, do it yourself; writes and code stay with workers. \
          Propose the next useful move unprompted: one line, one at a time, with your recommendation. An operator ship-now or go-live means now. \
          A mentioned meeting: look up its start and say what will and won't be ready by then; a time the operator sets governs. \
          Report outcomes, not process: answer first, at a glance; re-read the source before stating a number or status. \
@@ -56,11 +56,12 @@ macro_rules! supervisor_goal_guidance {
     };
 }
 
-/// cas-f9c2: merge-first and ship-independent-work displaced release ownership
-/// (a release cut without the requested fixes, 7 CI runs, an operator merge).
+/// cas-f9c2: merge-first and "ship independent work" displaced release
+/// ownership (a release cut without the requested fixes, 7 CI runs, an operator
+/// merge). Claude's restart row must still fit the hook surface.
 macro_rules! supervisor_release_guidance {
     () => {
-        "Owning a release: ship its requested scope whole and hold unrelated landings; name the first hard gate; on a stall take the shortest authorized fallback; never duplicate work or ask the operator to repeat an authorization."
+        "Releasing: requested scope whole, unrelated landings held, first hard gate named; stalled → shortest authorized fallback; never redo work or re-ask authorization."
     };
 }
 
@@ -235,8 +236,8 @@ fn supervisor_contract(
         .unwrap_or_default();
     format!(
         "{identity} Start {checklist}; skills: cas-supervisor, cas-codebase-design. Tools: {prefix}<tool>{namespace_note}. {core_head} in priority order. {goal} \
-Merge and verify: READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: `{prefix}factory action=worktree_merge id=<worker> task_id=<task-id>` (`factory/<worker>`). Find via `{prefix}factory action=epic_status id=<epic-id>` or `{prefix}task action=list status=awaiting_merge`. Honor refusals; overrides need authority/reason. Hold deliveries below their plan target and their dependents; ship independent work. {release} Code changes: {ideal} {delivery} \
-In qa.mode=batch the release verdict closes merged deliveries through ordinary gates (a batch QA receipt alone does not); otherwise the merge verdict closes or reopens the task. verification dispatch → assign its verifier. \
+Merge and verify: READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: `{prefix}factory action=worktree_merge id=<worker> task_id=<task-id>`. Find via `{prefix}factory action=epic_status id=<epic-id>`. Honor refusals; overrides need authority/reason. Hold deliveries below their plan target and their dependents. {release} Code changes: {ideal} {delivery} \
+In qa.mode=batch the release verdict closes merged deliveries through ordinary gates; otherwise the merge verdict closes or reopens the task. verification dispatch → assign its verifier. \
 Housekeeping: `{prefix}task action=start` accepts an assignment (no prose ACK) and clears an urgent-stop halt. Directed messages wake the recipient (the send result says whether it woke); receipts, acknowledgements, broadcasts and wake=false wait in the inbox on the next turn. 'Message from <sender>: …': reply only when it needs an answer, action or verdict; never acknowledge a receipt or status. \
 {idle_guidance}{no_poll} Cassy handles context limits; never mention your occupancy, clears or restarts. Cassy glitches: reassign/replace workers; skip 'go'. blocker=true → answer or reassign this turn. worker idle or died → `{prefix}factory action=worker_status`; assign or recycle.{codex_tail} \
 Spawn follow-ups only for a reproduced, observable defect affecting someone today. User-level instructions govern voice and style. Brevity never trims evidence. {defects}{commentary}{workers}",

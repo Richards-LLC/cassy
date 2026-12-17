@@ -79,25 +79,58 @@ pub(crate) const COORDINATION_FIELDS: &[&str] = &[
     "peer",
 ];
 
-/// Caller guidance for coordination's own actions.
-pub(crate) const COORDINATION_DESCRIPTIONS: &[(&str, &str)] = &[
-    ("action", "`inbox` is an alias of `inbox_poll`. interrupt sets urgent"),
-    ("agent_type", "primary|sub_agent|worker|ci"),
-    ("target", "agent|supervisor|all_workers|operator|commander:<label>; remind=self"),
-    (
-        "message",
-        "Needs summary. Caps 1200/2500 blocker or merge/1500 notes. wake=false inbox only; urgent discards in-flight work.",
-    ),
-    ("kind", "answer|status|receipt|ask|blocker|secret|respawn (recycle; 10m limit)"),
-    ("options", "Operator label returns with in_reply_to"),
-    ("peer", "Own-account name@machine; message regex <=512 B; limit 0..10 (default 2)"),
-    ("scope", "peers all=own account"),
-    (
-        "remind_event",
-        "Events (remind_filter JSON keys): task_* (task_id), worker_idle, epic_completed, epic_split_decided (split_id), branch_contained_in (commit,target_branch), tag_exists (tag), ci_completed (40-hex sha, optional workflow name/file/ID). Last 3 need cross_session=true.",
-    ),
-    ("remind_ttl_secs", "3600 default, 0 task-bound, 604800 external; 0=never"),
-];
+/// Caller guidance for coordination's own actions. Limits and kind lists
+/// are formatted from the values `message_send` and `peer_transcript`
+/// enforce (cas-e06d), so a strict-schema agent is never refused for a value
+/// the schema offered.
+pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
+    use crate::cloud::peer_mailbox::transcript::{CONTEXT_MAX_LINES, PATTERN_MAX_BYTES};
+    use crate::config::{
+        DEFAULT_MESSAGE_MAX_CHARS, DEFAULT_MESSAGE_MAX_CHARS_ESCALATION,
+    };
+    use crate::tools::service::agent_search_system::message::{
+        OPERATOR_MESSAGE_KINDS, WORKER_MESSAGE_KINDS,
+    };
+    let fixed = [
+        ("action", "`inbox` is an alias of `inbox_poll`. interrupt sets urgent"),
+        ("agent_type", "primary|sub_agent|worker|ci"),
+        ("target", "agent|supervisor|all_workers|operator|commander:<label>; remind=self"),
+        ("options", "Operator label returns with in_reply_to"),
+        ("scope", "peers all=own account"),
+        (
+            "remind_event",
+            "Events (remind_filter JSON keys): task_* (task_id), worker_idle, epic_completed, epic_split_decided (split_id), branch_contained_in (commit,target_branch), tag_exists (tag), ci_completed (40-hex sha, optional workflow name/file/ID). Last 3 need cross_session=true.",
+        ),
+        ("remind_ttl_secs", "3600 default, 0 task-bound, 604800 external; 0=never"),
+    ];
+    let mut descriptions: Vec<(&'static str, String)> = fixed
+        .into_iter()
+        .map(|(name, description)| (name, description.to_string()))
+        .collect();
+    descriptions.extend([
+        (
+            "message",
+            format!(
+                "Needs summary. Caps {DEFAULT_MESSAGE_MAX_CHARS}/{DEFAULT_MESSAGE_MAX_CHARS_ESCALATION} blocker or merge. wake=false inbox only; urgent discards in-flight work. peer_transcript: required regex <={PATTERN_MAX_BYTES} B."
+            ),
+        ),
+        (
+            "kind",
+            format!(
+                "Worker: {}. Operator: {}. respawn: 10m limit.",
+                WORKER_MESSAGE_KINDS.join("|"),
+                OPERATOR_MESSAGE_KINDS.join("|"),
+            ),
+        ),
+        (
+            "peer",
+            format!(
+                "Own-account name@machine; limit 0..{CONTEXT_MAX_LINES} (default 2)"
+            ),
+        ),
+    ]);
+    descriptions
+}
 
 /// Messaging and reminder parameters the supervisor `factory` tool does not
 /// publish: they belong to `coordination`.
@@ -154,14 +187,21 @@ fn narrow_split_tool(tool_name: &str, schema: &mut JsonObject) {
         for property in properties.values_mut().filter_map(Value::as_object_mut) {
             property.remove("description");
         }
-        for (name, description) in COORDINATION_DESCRIPTIONS {
-            if let Some(Value::Object(property)) = properties.get_mut(*name) {
-                property.insert(
-                    "description".to_string(),
-                    Value::String((*description).to_string()),
-                );
+        for (name, description) in coordination_descriptions() {
+            if let Some(Value::Object(property)) = properties.get_mut(name) {
+                property.insert("description".to_string(), Value::String(description));
             }
         }
+    }
+    if tool_name == "factory" {
+        append_description(
+            properties,
+            "spawn_brief",
+            &format!(
+                "Max {} characters.",
+                crate::tools::service::factory_ops::SPAWN_BRIEF_MAX_CHARS
+            ),
+        );
     }
     if tool_name == "factory"
         && let Some(Value::Object(reason)) = properties.get_mut("reason")
@@ -192,10 +232,33 @@ fn narrow_split_tool(tool_name: &str, schema: &mut JsonObject) {
     }
 }
 
+/// Append an enforced limit to a property's description (cas-e06d).
+fn append_description(properties: &mut JsonObject, name: &str, limit: &str) {
+    if let Some(Value::Object(property)) = properties.get_mut(name) {
+        let description = match property.get("description").and_then(Value::as_str) {
+            Some(existing) => format!("{existing} {limit}"),
+            None => limit.to_string(),
+        };
+        property.insert("description".to_string(), Value::String(description));
+    }
+}
+
 /// Return `tool` with a compact input schema.
 pub(crate) fn compact_tool(mut tool: Tool) -> Tool {
     let mut schema = fold_null_types(tool.input_schema.as_ref().clone());
     narrow_split_tool(tool.name.as_ref(), &mut schema);
+    if tool.name == "task"
+        && let Some(Value::Object(properties)) = schema.get_mut("properties")
+    {
+        append_description(
+            properties,
+            "notes",
+            &format!(
+                "Max {} characters per note.",
+                crate::config::DEFAULT_NOTE_MAX_CHARS
+            ),
+        );
+    }
     for keyword in ["$schema", "title", "description"] {
         schema.remove(keyword);
     }
@@ -413,6 +476,50 @@ mod tests {
                 "factory still publishes {messaging}"
             );
         }
+    }
+
+    /// cas-e06d: Codex and agy read only the schema. Every kind it offers a
+    /// worker passes the worker check `message_send` runs; a kind that check
+    /// refuses is published only for operator turns; and each enforced cap or
+    /// required field is stated on the field it applies to.
+    #[test]
+    fn published_kinds_and_limits_match_what_the_server_enforces() {
+        use crate::tools::service::agent_search_system::message::{
+            OPERATOR_MESSAGE_KINDS, worker_kind_refusal,
+        };
+        let tools = crate::tools::CasService::tool_definitions_for_build();
+        let description = |tool: &str, field: &str| -> String {
+            let tool = tools.iter().find(|candidate| candidate.name == tool).expect(tool);
+            tool.input_schema["properties"][field]["description"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{field} has no description"))
+                .to_string()
+        };
+        let listed = |text: &str, label: &str, end: char| -> Vec<String> {
+            let tail = text.split_once(label).unwrap_or_else(|| panic!("{label} in {text}")).1;
+            tail[..tail.find(end).unwrap()].split('|').map(str::to_string).collect()
+        };
+
+        let kind = description("coordination", "kind");
+        let worker = listed(&kind, "Worker: ", '.');
+        let operator = listed(&kind, "Operator: ", '.');
+        assert!(worker.iter().any(|kind| kind == "blocker"), "{kind}");
+        for published in &worker {
+            assert_eq!(worker_kind_refusal(published), None, "worker offered refused kind {published}");
+        }
+        assert_eq!(operator, OPERATOR_MESSAGE_KINDS);
+        // Negative control: the operator-only kind is refused to a worker.
+        assert!(worker_kind_refusal("secret").is_some());
+        assert!(!worker.iter().any(|kind| kind == "secret"));
+
+        let spawn_brief = crate::tools::service::factory_ops::SPAWN_BRIEF_MAX_CHARS;
+        assert!(description("factory", "spawn_brief").contains(&format!("Max {spawn_brief} characters")));
+        let notes = crate::config::DEFAULT_NOTE_MAX_CHARS;
+        assert!(description("task", "notes").contains(&format!("Max {notes} characters per note")));
+        assert!(description("coordination", "message").contains("peer_transcript: required regex"));
+        assert!(description("system", "title").starts_with("report_cas_bug (required)"));
+        assert!(description("system", "actual").starts_with("report_cas_bug (required)"));
+        assert!(description("system", "description").starts_with("report_cas_bug (optional)"));
     }
 
     /// cas-2c0f: a worker's four core tools publish `anthropic/alwaysLoad` so

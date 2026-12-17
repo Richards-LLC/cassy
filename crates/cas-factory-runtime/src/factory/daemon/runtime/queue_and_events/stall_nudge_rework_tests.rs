@@ -165,43 +165,54 @@ pub async fn a_codex_workers_first_wake_waits_for_its_cassy_tools_gh_2128() {
 
 /// GH #2128: the other ways an actionable prompt reaches a Codex worker (its spawn
 /// handoff and the respawn resume brief) wait for its tools like a wake.
+/// cas-6527: an agy worker's launch turn ran on agy's built-in tools alone, so it
+/// takes the same gated route; Claude keeps its launch argument.
 // app-test #[tokio::test]
-pub async fn a_codex_workers_spawn_handoff_and_resume_brief_wait_for_its_cassy_tools_gh_2128() {
-    let (_root, cas_dir, _worker, _nudge) = fixture(false);
-    let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
-    make_worker_ready(&mut daemon).await;
-    crate::factory_tools_ready::await_listing(&cas_dir, &daemon.session_name, "worker-a");
-    let queue = open_prompt_queue_store(&cas_dir).unwrap();
-    let spawn = crate::task_assignment::enqueue_spawn_message(&cas_dir, &daemon.session_name, "worker-a", "cas-1234", "your first instruction").unwrap();
-    let resume = crate::factory::enqueue_context_resume_brief(&cas_dir, "supervisor", Some(&daemon.session_name), "worker-a").unwrap()
-        .expect("the fixture worker holds a task, so a resume brief is queued");
-    let rows = [("spawn handoff", spawn), ("resume brief", resume)];
+pub async fn codex_and_agy_workers_spawn_handoff_and_resume_brief_wait_for_their_cassy_tools() {
+    use crate::factory::app::render_and_ops::epic_workers::{StartupHandoff, startup_handoff};
+    assert_eq!(startup_handoff(cas_mux::SupervisorCli::Claude), StartupHandoff::LaunchArgument);
+    for harness in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Agy] {
+        assert_eq!(startup_handoff(harness), StartupHandoff::GatedQueue, "{harness:?} launches with no actionable prompt");
+        let (_root, cas_dir, _worker, _nudge) = fixture(false);
+        let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
+        make_worker_ready_for(&mut daemon, harness).await;
+        crate::factory_tools_ready::await_listing(&cas_dir, &daemon.session_name, "worker-a");
+        let queue = open_prompt_queue_store(&cas_dir).unwrap();
+        let spawn = crate::task_assignment::enqueue_spawn_message(&cas_dir, &daemon.session_name, "worker-a", "cas-1234", "your first instruction").unwrap();
+        let resume = crate::factory::enqueue_context_resume_brief(&cas_dir, "supervisor", Some(&daemon.session_name), "worker-a").unwrap()
+            .expect("the fixture worker holds a task, so a resume brief is queued");
+        let rows = [("spawn handoff", spawn), ("resume brief", resume)];
 
-    for _ in 0..4 {
-        daemon.process_prompt_queue().await.unwrap();
-        super::super::supervisor_single_turn_tests::settle_injected_writes(&mut daemon).await;
-    }
-    let conn = rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap();
-    let transported = |row: i64| -> bool {
-        let at: Option<String> = conn.query_row("SELECT transport_delivered_at FROM prompt_queue WHERE id = ?", [row], |r| r.get(0)).unwrap();
-        at.is_some()
-    };
-    for (name, row) in rows {
-        assert!(!transported(row), "{name} waits for the worker's tools");
-    }
+        for _ in 0..4 {
+            daemon.process_prompt_queue().await.unwrap();
+            super::super::supervisor_single_turn_tests::settle_injected_writes(&mut daemon).await;
+        }
+        let conn = rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap();
+        let transported = |row: i64| -> bool {
+            let at: Option<String> = conn.query_row("SELECT transport_delivered_at FROM prompt_queue WHERE id = ?", [row], |r| r.get(0)).unwrap();
+            at.is_some()
+        };
+        let pending = |row: i64| -> Option<String> {
+            conn.query_row("SELECT last_pending_reason FROM prompt_queue WHERE id = ?", [row], |r| r.get(0)).unwrap()
+        };
+        for (name, row) in rows {
+            assert!(!transported(row), "{harness:?} {name} waits for the worker's tools");
+            assert_eq!(pending(row).as_deref(), Some("gated_not_ready"), "{harness:?} {name}");
+        }
 
-    let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
-        ("CAS_AGENT_ROLE", "worker"),
-        ("CAS_FACTORY_SESSION", daemon.session_name.as_str()),
-        ("CAS_AGENT_NAME", "worker-a"),
-    ]);
-    crate::factory_tools_ready::note_tools_listed(&cas_dir, "1");
-    for _ in 0..6 {
-        daemon.process_prompt_queue().await.unwrap();
-        super::super::supervisor_single_turn_tests::settle_injected_writes(&mut daemon).await;
-    }
-    for (name, row) in rows {
-        assert!(transported(row), "{name} goes out once the tools are listed");
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
+            ("CAS_AGENT_ROLE", "worker"),
+            ("CAS_FACTORY_SESSION", daemon.session_name.as_str()),
+            ("CAS_AGENT_NAME", "worker-a"),
+        ]);
+        crate::factory_tools_ready::note_tools_listed(&cas_dir, "1");
+        for _ in 0..6 {
+            daemon.process_prompt_queue().await.unwrap();
+            super::super::supervisor_single_turn_tests::settle_injected_writes(&mut daemon).await;
+        }
+        for (name, row) in rows {
+            assert!(transported(row), "{harness:?} {name} goes out once the tools are listed");
+        }
     }
 }
 

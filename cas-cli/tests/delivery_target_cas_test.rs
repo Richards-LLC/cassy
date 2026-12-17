@@ -223,10 +223,15 @@ async fn arm_delivery_with_selector(
 ) -> DeliveryFixture {
     let (repo, cas_root, supervisor_id) = delivery_repo(slug, repo_host, env, repo_selector, fast_lane);
     if candidate_ci {
-        let workflow = ".github/workflows/lane.yml";
+        // The real worker and candidate workflows (cas-46b9 split them).
         std::fs::create_dir_all(repo.root.join(".github/workflows")).unwrap();
-        std::fs::write(repo.root.join(workflow), include_str!("../../.github/workflows/lane.yml")).unwrap();
-        run_git(&["add", workflow], &repo.root);
+        for (workflow, text) in [
+            (".github/workflows/lane.yml", include_str!("../../.github/workflows/lane.yml")),
+            (".github/workflows/candidate.yml", include_str!("../../.github/workflows/candidate.yml")),
+        ] {
+            std::fs::write(repo.root.join(workflow), text).unwrap();
+            run_git(&["add", workflow], &repo.root);
+        }
         run_git(&["commit", "-m", "install factory CI"], &repo.root);
     }
     let (task_id, receipt) = park_delivery(

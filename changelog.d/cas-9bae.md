@@ -2,12 +2,14 @@
 
 - **Literal shell variables resolve in the workspace contract** — Was:
   `X="/allowed/dir"; ln -s a "$X/b"` was refused as a link with an unresolved
-  shell variable, and `A="/path/tool"; "$A" --help` was refused as an
-  unresolved shell executable whenever the command also held an `if`, `for`,
-  `while`, `until` or `case`. An `env` or command prefix assignment, or one
-  in a piped `{ }` group, also replaced the value the guard used afterwards,
-  and after `X=` a `${X:=value}` default could send a write or executable
-  somewhere the guard never judged. Now: a literal that a plain top-level
-  assignment alone binds is judged at its real path, for links and
-  executables, also beside a loop or conditional. A command-local, piped,
-  quoted, defaulted or rebound value stays unresolved and refused.
+  shell variable, and `A="/path/tool"; "$A" --help` as an unresolved shell
+  executable. Writes, deletes, links, executables and `cd` also trusted values
+  that a later reassignment, a conditional, an assignment-like argument, a
+  command-local prefix, `read` or field splitting could change. Now: those
+  decisions use one binding source. A leading run of `NAME=value` statements
+  binds a literal value, which may name an earlier one, when the script
+  defines that name nowhere else. An unchanged `$HOME` binds, `$PWD` binds
+  inside that run, and `cd "$OLDPWD"` uses the known previous directory.
+  `eval`, `source`, `export`, `read`, `for`, arithmetic, special-variable
+  assignments and similar constructs leave the script unbound, so a variable
+  write there is refused as unresolved. Credential-read checks are unchanged.

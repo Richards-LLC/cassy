@@ -1135,6 +1135,7 @@ impl Mux {
             launch.effort.as_deref(),
             launch.teams.as_ref(),
         );
+        crate::gateway::ensure_served(&config, launch.cli.backend().name())?;
         let command = config.effective_command();
         if !command_resolves(command) {
             return Err(Error::pty(format!(

@@ -414,6 +414,17 @@ impl SessionManager {
         write_end_receipt(&self.sessions_dir, &EndedSession { metadata, ended })
     }
 
+    /// A daemon that never came up saved no metadata, so its receipt carries the start's own.
+    pub fn record_failed_start(&self, metadata: SessionMetadata, reason: String) -> std::io::Result<()> {
+        write_end_receipt(&self.sessions_dir, &EndedSession {
+            metadata,
+            ended: SessionEndOutcome {
+                at: Utc::now().to_rfc3339(), reason,
+                workers_stopped: Vec::new(), worker_states: Vec::new(), orphans: Vec::new(), unverified: Vec::new(),
+            },
+        })
+    }
+
     /// The one recorded birth that owns a name, without creating session
     /// state: its end receipt, or the active metadata a crashed daemon leaves.
     /// A newer active birth owns the name over an older end receipt.

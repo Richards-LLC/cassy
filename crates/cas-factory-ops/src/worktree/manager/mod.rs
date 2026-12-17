@@ -695,6 +695,29 @@ impl WorktreeManager {
         }
     }
 
+    /// cas-8ac3: land a proven candidate, a commit on the target's tip that
+    /// already merges `source`. The target fast-forwards to it; nothing is
+    /// merged here and the source worktree is never touched.
+    pub fn land_proven_candidate(
+        &self,
+        worktree: &mut Worktree,
+        source: &str,
+        candidate: &str,
+        publication: &mut crate::worktree::git::MergePublication<'_>,
+    ) -> WorktreeResult<Option<String>> {
+        let refuse = |detail: &str| WorktreeError::Git(GitError::CommandFailed(format!(
+            "Cannot land candidate {candidate}: {detail}. No merge was attempted"
+        )));
+        let target = self.git.resolve_commit(&worktree.parent_branch)
+            .ok_or_else(|| refuse("the target does not resolve"))?;
+        if !self.git.is_ancestor(&target, candidate) || !self.git.is_ancestor(source, candidate) {
+            return Err(refuse("it does not contain the target tip and the delivery"));
+        }
+        let commit = self.git.land_commit_with_publication(&worktree.parent_branch, candidate, publication)?;
+        worktree.mark_merged(commit.clone());
+        Ok(commit)
+    }
+
     /// Remove a successfully merged worktree after any caller-owned durable
     /// state has been committed.
     ///

@@ -33,6 +33,9 @@ pub type MergeFuture<'a> =
 
 pub enum MergeOutcome {
     Pending,
+    /// The merge is held on this delivery's own review, whose approval
+    /// continues it; the retry has nothing left to wait for.
+    Reviewing,
     Held(String),
     Refused(String),
     Accepted { queued: bool, close_held: bool },
@@ -223,6 +226,15 @@ pub fn sweep_candidate_ci(repo: &Path, worker: &str, delete: impl Fn(&str) -> bo
     });
     if let Err(error) = result {
         tracing::warn!(%worker, %error, "candidate CI ref cleanup deferred");
+    }
+}
+
+/// cas-8ac3: delete the ref of a landing candidate that left its queue
+/// (landed, rebuilt or red), only while it still names that commit.
+pub fn retire_candidate_ci(repo: &Path, reference: &str, sha: &str) {
+    if !crate::worktree::GitOperations::new(repo.to_path_buf()).has_origin_remote() { return; }
+    if let Err(error) = delete_candidate_ci_refs(repo, &[(format!("refs/heads/{reference}"), sha.to_owned())]) {
+        tracing::warn!(%reference, %error, "landing candidate ref cleanup deferred");
     }
 }
 
@@ -741,6 +753,7 @@ async fn attempt(
     match Application.merge_checked(root, request, &supervisor, gate_released).await? {
         // CI can change between the poll and admission. Keep the exact-SHA retry queued.
         MergeOutcome::Pending => Ok(false),
+        MergeOutcome::Reviewing => Ok(true),
         MergeOutcome::Held(message) => {
             hold_notice(root, request, session, &message)?;
             Ok(false)

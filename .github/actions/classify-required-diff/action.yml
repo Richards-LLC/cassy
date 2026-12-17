@@ -58,6 +58,7 @@ runs:
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         FULL_VALIDATION: ${{ startsWith(github.ref, 'refs/heads/precheck/') }}
+        LANDING_CANDIDATE: ${{ startsWith(github.ref, 'refs/heads/factory/candidate/') }}
         BASE_SHA: ${{ inputs.base-sha }}
         ZERO_BASE_REF: ${{ inputs.zero-base-ref }}
       run: |
@@ -108,7 +109,10 @@ runs:
             ;;
         esac
 
-        if [[ "${FULL_SET:-false}" == true ]]; then
+        # cas-8ac3: a landing candidate is the proof its deliveries land on,
+        # so it runs the whole Rust tier whatever its diff. A docs-only
+        # delivery has no other way to a landing receipt.
+        if [[ "${FULL_SET:-false}" == true || "${LANDING_CANDIDATE:-false}" == true ]]; then
           class=rust-touched
           rust_unaffected=false
         fi

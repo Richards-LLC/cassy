@@ -9,6 +9,9 @@
 //! shard, a missing receipt, a moved base or a different tree all refuse.
 //! Optional jobs are never read, so a cancelled optional job cannot refuse
 //! (cas-f0b3). Projects without the policy file keep lane-CI admission.
+//!
+//! Phase 2 (cas-8ac3): the tip is a landing candidate's head, the merge of the
+//! parked deliveries onto the target ([`super::landing_candidate`]).
 
 use super::*;
 
@@ -68,7 +71,7 @@ pub(super) enum Refusal {
 
 /// The required jobs of one run, judged together.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Jobs {
+pub(super) enum Jobs {
     Complete { run: String, jobs: Vec<String> },
     Pending { url: Option<String> },
     Red { job: String, url: Option<String> },
@@ -187,7 +190,7 @@ fn judge_suite(policy: &Policy, runs: &[&serde_json::Value]) -> Jobs {
 /// Judge every workflow run (check suite) at one commit. A complete run is the
 /// receipt unless a newer run at the same commit went red. Without one, the
 /// most actionable verdict refuses, the newest run first on a tie.
-fn judge(policy: &Policy, runs: &[serde_json::Value]) -> Jobs {
+pub(super) fn judge(policy: &Policy, runs: &[serde_json::Value]) -> Jobs {
     let suite = |run: &serde_json::Value| run.pointer("/check_suite/id").and_then(serde_json::Value::as_u64).unwrap_or(0);
     let mut suites: Vec<u64> = runs.iter().map(suite).collect();
     suites.sort_unstable();
@@ -203,42 +206,41 @@ fn judge(policy: &Policy, runs: &[serde_json::Value]) -> Jobs {
     judged.into_iter().min_by_key(rank).unwrap_or(Jobs::NoRuns)
 }
 
-fn git_line(cwd: &Path, args: &[&str]) -> Result<String, String> {
+/// Whether a run's first required job passed and none failed. On cas-src that
+/// job is the suite archive build: the tree compiles, so a review of it is
+/// worth starting while the shards run.
+pub(super) fn build_green(policy: &Policy, runs: &[serde_json::Value]) -> bool {
+    let required = |run: &&serde_json::Value| text(run, "name").map(job_name)
+        .is_some_and(|job| policy.required_jobs.iter().any(|pattern| matches(pattern, job)));
+    !matches!(judge(policy, runs), Jobs::Red { .. })
+        && runs.iter().filter(required).any(|run| text(run, "conclusion") == Some("success"))
+}
+
+pub(super) fn git_line(cwd: &Path, args: &[&str]) -> Result<String, String> {
     let deadline = crate::bounded_process::Deadline::after(BRANCH_CI_LOOKUP_TIMEOUT);
     Ok(String::from_utf8_lossy(&ci_git(cwd, args, deadline)?).trim().to_string())
 }
 
-fn no_receipt(tip: &str, reason: impl std::fmt::Display) -> Refusal {
+pub(super) fn no_receipt(tip: &str, reason: impl std::fmt::Display) -> Refusal {
     Refusal::Ci(BranchCiState::UnvalidatedCode {
         sha: tip.to_string(),
         reason: format!("no landing receipt: {reason}"),
     })
 }
 
-/// The receipt for the delivery at `source` (a branch or commit), read from
-/// its tip's check runs on `repo` (`None` when the repository is unresolved).
-/// `target` is the target tip the merge lands on: the origin tip it fetched,
-/// never a stale local ref, or publication would see the base move.
-pub(super) fn admit(
-    policy: &Policy,
-    cwd: &Path,
-    source: &str,
-    target: &str,
-    repo: Option<&str>,
-) -> Result<Receipt, Refusal> {
-    let tip = git_line(cwd, &["rev-parse", "--verify", &format!("{source}^{{commit}}")])
-        .map_err(|reason| no_receipt(source, reason))?;
-    let runs = repo.and_then(|repo| {
-        let output = fetch_branch_ci(&tip, cwd, repo, &crate::github_repo::gh_binary());
-        let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).ok().filter(|_| output.success)?;
-        parsed.get("check_runs")?.as_array().cloned()
-    });
-    gate(policy, cwd, &tip, target, runs.as_deref())
+/// The check runs at `sha` on `repo`; `None` when the repository is unresolved
+/// or GitHub could not be read.
+pub(super) fn check_runs(cwd: &Path, sha: &str, repo: Option<&str>) -> Option<Vec<serde_json::Value>> {
+    let output = fetch_branch_ci(sha, cwd, repo?, &crate::github_repo::gh_binary());
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).ok().filter(|_| output.success)?;
+    parsed.get("check_runs")?.as_array().cloned()
 }
 
 /// Build the receipt for `tip` from its check runs (`None` when GitHub could
 /// not be read) and check that `target` still sits on the receipt's base.
-fn gate(
+/// `target` is the target tip the merge lands on: the origin tip it fetched,
+/// never a stale local ref, or publication would see the base move.
+pub(super) fn gate(
     policy: &Policy,
     cwd: &Path,
     tip: &str,
@@ -338,12 +340,12 @@ impl Receipt {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use tempfile::TempDir;
 
     /// The shipped policy, so these tests pin what cas-src main enforces.
-    const SHIPPED_POLICY: &str = include_str!("../../../../../../../.github/landing-receipt.json");
+    pub(in super::super) const SHIPPED_POLICY: &str = include_str!("../../../../../../../.github/landing-receipt.json");
 
     struct Fixture {
         repo: TempDir,
@@ -408,7 +410,8 @@ mod tests {
         /// Admit factory/fixture onto the target tip `target`.
         fn admit_onto(&self, target: &str) -> Result<Receipt, Refusal> {
             let policy = policy_for(self.path(), "main", target).unwrap().expect("main is a receipt branch");
-            admit(&policy, self.path(), "factory/fixture", target, Some("acme/cas"))
+            let tip = self.git(&["rev-parse", "factory/fixture"]);
+            gate(&policy, self.path(), &tip, target, super::check_runs(self.path(), &tip, Some("acme/cas")).as_deref())
         }
 
         /// worktree_merge's admission refuses the delivery.
@@ -425,7 +428,7 @@ mod tests {
     const RUN: &str = "https://github.com/acme/cas/actions/runs/700";
 
     /// GitHub check runs: `(name, conclusion)`, `None` while running.
-    fn check_runs(runs: &[(&str, Option<&str>)]) -> Vec<serde_json::Value> {
+    pub(in super::super) fn check_runs(runs: &[(&str, Option<&str>)]) -> Vec<serde_json::Value> {
         runs.iter().enumerate().map(|(id, (name, conclusion))| serde_json::json!({
             "id": id + 1, "name": name, "check_suite": {"id": 7},
             "status": if conclusion.is_some() { "completed" } else { "in_progress" },
@@ -436,7 +439,7 @@ mod tests {
 
     /// A full lane run: required fan-in, archive build and shards 1..3 green.
     /// The optional heavy-slot archive was cancelled (cas-f0b3) and is ignored.
-    fn complete() -> Vec<(&'static str, Option<&'static str>)> {
+    pub(in super::super) fn complete() -> Vec<(&'static str, Option<&'static str>)> {
         vec![
             ("Docs Lint", Some("success")),
             ("Full lane / Fast Validation — suite archive build (heavy slot)", Some("cancelled")),
@@ -449,7 +452,7 @@ mod tests {
     }
 
     /// A full run whose job ending in `job` concluded `conclusion` instead.
-    fn complete_except(job: &str, conclusion: Option<&'static str>) -> Vec<(&'static str, Option<&'static str>)> {
+    pub(in super::super) fn complete_except(job: &str, conclusion: Option<&'static str>) -> Vec<(&'static str, Option<&'static str>)> {
         complete().into_iter().map(|(name, own)| (name, if name.ends_with(job) { conclusion } else { own })).collect()
     }
 
@@ -502,7 +505,7 @@ mod tests {
             }
         }
         assert!(matches!(
-            admit(&policy, fixture.path(), "factory/fixture", "main", None),
+            gate(&policy, fixture.path(), &fixture.tip, "main", super::check_runs(fixture.path(), &fixture.tip, None).as_deref()),
             Err(Refusal::Ci(BranchCiState::UnvalidatedCode { sha, .. })) if sha == fixture.tip
         ));
     }

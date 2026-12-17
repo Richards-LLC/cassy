@@ -1759,6 +1759,19 @@ impl GitOperations {
         }, Some(publication))
     }
 
+    /// cas-8ac3: advance `target_branch` to `commit`, a proven landing
+    /// candidate that already merges the delivery, with the same publication
+    /// and compare-and-swap guarantees as a merge. No merge runs here, so the
+    /// tree that lands is exactly the tree that was proven.
+    pub fn land_commit_with_publication(
+        &self,
+        target_branch: &str,
+        commit: &str,
+        publication: &mut MergePublication<'_>,
+    ) -> Result<Option<String>> {
+        self.advance_via_temp_worktree(target_branch, |_| Ok(Some(commit.to_string())), Some(publication))
+    }
+
     /// cas-dcc9: revert merge commits (`-m 1`, their mainline parent) on
     /// `target_branch`, one new commit each in the given order, with the same
     /// detached-worktree and compare-and-swap guarantees as a merge. All land

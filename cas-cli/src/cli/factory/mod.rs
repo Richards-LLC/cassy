@@ -3040,6 +3040,16 @@ mod workflow_bindings {
             close_ops::parked_push::pushed_continuation(project, task)
         }
 
+        fn stage_landing_candidates(
+            &self,
+            root: &Path,
+            project: &Path,
+            target: &str,
+            parked: &[(String, String, String)],
+        ) -> Result<(), String> {
+            crate::mcp::tools::core::workflow::stage_parked(root, project, target, parked)
+        }
+
         fn close_approved(
             &self,
             root: &Path,

@@ -1549,6 +1549,15 @@ impl Approval {
         }
         Ok(())
     }
+    /// cas-8ac3: record this delivery's own commit in a published batch as
+    /// its landing; the batch head above it is later target progress.
+    pub(crate) fn promote_batch_landing(&self, landed: &str) -> Result<(), String> {
+        if self.promotion()?.is_none() {
+            self.promote(landed)?;
+        }
+        Ok(())
+    }
+
     /// Persist only a confirmed landing. An unconfirmed first publication
     /// restores our own target ref, so another lane cannot ship a held source.
     pub(crate) fn finish_publication(

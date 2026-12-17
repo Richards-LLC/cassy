@@ -308,11 +308,26 @@ if GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/fixture/merge \
     GITHUB_OUTPUT="$bridge_untouched_output" \
     bash < <(python3 "$policy_parser" action-run .github/actions/classify-required-diff/action.yml); then
     require_text "$(<"$bridge_untouched_output")" 'bridge-check-needed=false' 'a diff that leaves slack-bridge alone skips the bridge checks'
+    require_text "$(<"$bridge_untouched_output")" 'rust-unaffected=true' 'a Rust-unaffected diff skips the Rust tier'
 else
     printf 'FAIL unchanged slack-bridge runs the shared classifier action\n'
     fail=$((fail + 1))
 fi
 rm -f "$bridge_untouched_output"
+
+# cas-8ac3: the same Rust-unaffected diff on a landing candidate ref.
+landing_candidate_output="$(mktemp "${TMPDIR:-/tmp}/executable-contracts.XXXXXX")"
+if GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/fixture/merge \
+    BASE_SHA="HEAD" LANDING_CANDIDATE=true \
+    GITHUB_OUTPUT="$landing_candidate_output" \
+    bash < <(python3 "$policy_parser" action-run .github/actions/classify-required-diff/action.yml); then
+    require_text "$(<"$landing_candidate_output")" 'class=rust-touched' 'a landing candidate classifies as the Rust tier whatever its diff'
+    require_text "$(<"$landing_candidate_output")" 'rust-unaffected=false' 'a landing candidate never skips the Rust tier'
+else
+    printf 'FAIL landing candidate runs the shared classifier action\n'
+    fail=$((fail + 1))
+fi
+rm -f "$landing_candidate_output"
 
 required_pr_jobs=(fast-validation)
 

@@ -10,7 +10,55 @@ use super::*;
 /// as an approval that still stands.
 pub(super) const APPROVAL_CHANGED_UNDER_LOCK: &str = "approval_changed_under_lock";
 
+/// Save a pending-CI merge retry. Returns its notice and, once armed, the
+/// reason the refusal carries.
+fn arm_pending_ci_retry(root: &Path, request: &crate::factory_ci_retry::Retry) -> (String, Option<serde_json::Value>) {
+    match crate::factory_ci_retry::arm(root, request) {
+        Ok(()) => (
+            format!("\nAutomatic retry armed for {}; green CI retries this merge, red CI or a moved lane sends one notice.", request.sha),
+            Some(serde_json::json!({"reason": crate::factory_ci_retry::CI_PENDING_RETRY_ARMED})),
+        ),
+        Err(error) => (format!("\nAutomatic retry could not be saved: {error}. Retry this merge manually."), None),
+    }
+}
+
 impl CasCore {
+    /// The pending-CI retry of a parked delivery whose merge a live
+    /// supervisor with a factory session requested; `None` for any other merge.
+    #[allow(clippy::too_many_arguments)]
+    fn pending_ci_retry(
+        &self,
+        task: Option<&cas_types::Task>,
+        worktree: &str,
+        branch: &str,
+        target: &str,
+        repo: &Path,
+        source_sha: Option<&str>,
+        ci_sha: &str,
+        force: bool,
+        allow_trunk: bool,
+        cleanup: Option<bool>,
+        fast_lane: bool,
+    ) -> Option<crate::factory_ci_retry::Retry> {
+        let task = task.filter(|task| task.status == cas_types::TaskStatus::AwaitingMerge)?;
+        let source_sha = source_sha?;
+        let supervisor = self.resolve_live_supervisor_authority().ok()
+            .filter(|supervisor| self.has_server_internal_identity(&supervisor.id))?;
+        Some(crate::factory_ci_retry::Retry {
+            task: task.id.clone(), worktree: worktree.to_string(),
+            branch: branch.to_string(), sha: source_sha.to_string(),
+            ci_sha: ci_sha.to_string(),
+            target: target.to_string(), repo: repo.to_path_buf(),
+            session: supervisor.factory_session.clone()?, supervisor: supervisor.id.clone(),
+            force, allow_trunk, cleanup,
+            armed_at: Some(chrono::Utc::now()),
+            ci_rerun: Vec::new(),
+            fast_lane,
+            gate_hold: None,
+            unparked: None,
+        })
+    }
+
     // gate-audit[force]: bypass G-138 Accepts dirty source handling while preserving shared-target safety.
     // gate-audit[dirty_override]: selector Derived accepted dirty handling; external force owns G-138.
     // gate-audit[allow_trunk]: input Passed to the G-140 resolver, which owns the bypass; read here only to name the trunk notice's authorization (cas-7305).
@@ -530,7 +578,21 @@ impl CasCore {
         } else {
             None
         };
-        let premerge_approval = if deferred_contained_review {
+        // cas-8ac3: on a receipt target the delivery first joins its landing
+        // candidate, and its review waits for that candidate's build.
+        let landing_member = remote_source.as_ref().map(|source| source.anchor.clone())
+            .or_else(|| manager.git().resolve_commit(&worktree.branch))
+            .filter(|_| !scoped_task.as_deref().is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge))
+            .map(|sha| landing_candidate::Member {
+                task: task_id.map_or_else(|| format!("merge-{sha}"), str::to_string),
+                branch: worktree.branch.clone(),
+                parked: scoped_task.as_deref().is_some_and(|task| task.status == cas_types::TaskStatus::AwaitingMerge),
+                sha,
+            });
+        let review_deferred = !deferred_contained_review && landing_member.as_ref().is_some_and(|member| {
+            landing_candidate::stage_delivery(&cas_root, &cwd, &worktree.parent_branch, member) == Some(false)
+        });
+        let premerge_approval = if deferred_contained_review || review_deferred {
             None
         } else if let Some(task) = scoped_task.as_deref() {
             self.prepare_premerge_verification(task, &cwd, &worktree.branch, &worktree.parent_branch)?
@@ -769,26 +831,38 @@ impl CasCore {
                     None
                 }
                 Ok(None) => None,
-                Ok(Some(policy)) => {
-                    let repo = branch_ci_lookup.repo.as_deref();
-                    match landing_receipt::admit(&policy, &cwd, ci_source, landing_target, repo) {
-                        Ok(receipt) => {
+                // cas-8ac3: the receipt is the landing candidate's, the merge
+                // of this delivery onto the fetched target, never its own tip's.
+                Ok(Some(policy)) => match manager.git().resolve_commit(landing_target).zip(landing_member.clone()) {
+                    None => {
+                        landing_refusal = Some(crate::gates::tag("G-108", format!(
+                            "LANDING SOURCE UNRESOLVED: {} or {} does not resolve to a commit. No merge was attempted.",
+                            worktree.branch, worktree.parent_branch,
+                        )));
+                        None
+                    }
+                    Some((tip, member)) => match landing_candidate::admit(
+                        &cas_root, &cwd, &worktree.parent_branch, policy, branch_ci_lookup.repo.as_deref(),
+                        &tip, member, !review_deferred,
+                    ) {
+                        Ok(landing) => {
+                            let receipt = &landing.proven.receipt;
                             ci_prefix.push_str(&receipt.describe());
                             branch_ci_state = BranchCiState::Green {
                                 sha: receipt.head.clone(), url: Some(receipt.run.clone()), test_checks: receipt.jobs.clone(),
                             };
-                            Some(receipt)
+                            Some(landing)
                         }
-                        Err(landing_receipt::Refusal::Ci(state)) => {
-                            branch_ci_state = state;
+                        Err(hold) => {
+                            ci_prefix.push_str(&hold.note);
+                            match hold.refusal {
+                                landing_receipt::Refusal::Ci(state) => branch_ci_state = state,
+                                landing_receipt::Refusal::Landing(message) => landing_refusal = Some(message),
+                            }
                             None
                         }
-                        Err(landing_receipt::Refusal::Landing(message)) => {
-                            landing_refusal = Some(message);
-                            None
-                        }
-                    }
-                }
+                    },
+                },
             }
         } else {
             None
@@ -798,7 +872,8 @@ impl CasCore {
         let branch_ci_admission = admit_branch_ci(&branch_ci_state)
             .and_then(|()| landing_refusal.map_or(Ok(()), Err))
             .and_then(|()| {
-            if let Some(approval) = premerge_approval.as_ref().filter(|approval| approval.target_catch_up)
+            if let Some(approval) = premerge_approval.as_ref()
+                .filter(|approval| approval.target_catch_up && proven_landing.is_none())
                 && !matches!(&branch_ci_state, BranchCiState::Green { sha, .. } if sha == &approval.candidate.source_sha)
             {
                 return Err(crate::gates::tag("G-108", format!(
@@ -834,33 +909,12 @@ impl CasCore {
             if expected_delivery.is_some() && matches!(branch_ci_state, BranchCiState::CodePending { .. }) {
                 data = Some(serde_json::json!({ "reason": crate::factory_ci_retry::CI_PENDING_RETRY_ARMED }));
             } else if matches!(branch_ci_state, BranchCiState::CodePending { .. })
-                && let Some(task) = scoped_task.as_deref()
-                && task.status == cas_types::TaskStatus::AwaitingMerge
-                && let Some(source_sha) = parked_source_tip.as_deref()
-                && let Ok(supervisor) = self.resolve_live_supervisor_authority()
-                && self.has_server_internal_identity(&supervisor.id)
-                && let Some(session) = supervisor.factory_session.as_deref()
+                && let Some(request) = self.pending_ci_retry(
+                    scoped_task.as_deref(), id, &worktree.branch, &worktree.parent_branch, &cwd,
+                    parked_source_tip.as_deref(), branch_ci_state.sha(), force, allow_trunk, cleanup, fast_lane_head.is_some(),
+                )
             {
-                let request = crate::factory_ci_retry::Retry {
-                    task: task.id.clone(), worktree: id.to_string(),
-                    branch: worktree.branch.clone(), sha: source_sha.to_string(),
-                    ci_sha: branch_ci_state.sha().to_string(),
-                    target: worktree.parent_branch.clone(), repo: cwd.clone(),
-                    supervisor: supervisor.id.clone(), session: session.to_string(),
-                    force, allow_trunk, cleanup,
-                    armed_at: Some(chrono::Utc::now()),
-                    ci_rerun: Vec::new(),
-                    fast_lane: fast_lane_head.is_some(),
-                    gate_hold: None,
-                    unparked: None,
-                };
-                match crate::factory_ci_retry::arm(&cas_root, &request) {
-                    Ok(()) => {
-                        retry_notice = format!("\nAutomatic retry armed for {source_sha}; green CI retries this merge, red CI or a moved lane sends one notice.");
-                        data = Some(serde_json::json!({"reason": crate::factory_ci_retry::CI_PENDING_RETRY_ARMED}));
-                    }
-                    Err(error) => retry_notice = format!("\nAutomatic retry could not be saved: {error}. Retry this merge manually."),
-                }
+                (retry_notice, data) = arm_pending_ci_retry(&cas_root, &request);
             }
             if let Some(task_id) = task_id {
                 cas_store::note_delivery_reason(
@@ -1286,6 +1340,43 @@ impl CasCore {
                 crate::worktree::SourceProof::PushedRef => "pushed ref origin/",
                 crate::worktree::SourceProof::LocalAnchor => "local ref ",
             };
+            // cas-8ac3: this delivery passed every gate of its own merge. Its
+            // candidate lands once each delivery in it has; until then it waits.
+            if let Some(landing) = proven_landing.as_ref() {
+                let covers = if !landing.proven.batch {
+                    Ok(())
+                } else if production_batch.is_some() {
+                    Err("its production QA batch is bound to the target tip".to_string())
+                } else {
+                    premerge_approval.as_ref().map_or(Ok(()), |approval| approval.candidate.verify_landing(&landing.proven.commit))
+                };
+                let review = premerge_approval.as_ref().map(|approval| (approval.dispatch_id.clone(), approval.verdict_id.clone()));
+                if let Err(hold) = landing.confirm(&cas_root, &cwd, &worktree.parent_branch, review, covers) {
+                    let (state, message) = match hold.refusal {
+                        landing_receipt::Refusal::Ci(state) => (Some(state), hold.note),
+                        landing_receipt::Refusal::Landing(message) => (None, message),
+                    };
+                    let (mut retry_notice, mut data) = (String::new(), None);
+                    if let Some(state) = state.as_ref() {
+                        data = Some(serde_json::json!({"reason": crate::factory_ci_retry::CI_PENDING}));
+                        if expected_delivery.is_some() {
+                            data = Some(serde_json::json!({"reason": crate::factory_ci_retry::CI_PENDING_RETRY_ARMED}));
+                        } else if let Some(request) = self.pending_ci_retry(
+                            scoped_task.as_deref(), id, &worktree.branch, &worktree.parent_branch, &cwd,
+                            parked_source_tip.as_deref(), state.sha(), force, allow_trunk, cleanup, fast_lane_head.is_some(),
+                        ) {
+                            let armed = arm_pending_ci_retry(&cas_root, &request);
+                            retry_notice = armed.0;
+                            data = armed.1.or(data);
+                        }
+                    }
+                    return Err(McpError {
+                        code: ErrorCode::INVALID_PARAMS,
+                        message: Cow::from(format!("{ci_prefix}{} No merge was attempted.{retry_notice}", message.trim_end())),
+                        data,
+                    });
+                }
+            }
             let attempted_target_tip = manager.git().resolve_commit(&worktree.parent_branch);
             unpublished_merge_base = attempted_target_tip.clone();
             let merge_result = if publish_before_ref || production_batch.is_some() {
@@ -1297,7 +1388,7 @@ impl CasCore {
                 let delivery_checkout = source_worktree_live.then(|| worktree.path.clone());
                 let mut publish = |head: &str, base: &str| {
                     // cas-46b9: publish only the exact tree the receipt proved, on its base.
-                    if let Some(receipt) = proven_landing.as_ref() {
+                    if let Some(receipt) = proven_landing.as_ref().map(|landing| &landing.proven.receipt) {
                         receipt.admit_landing(&cwd, head, base)
                             .map_err(|mismatch| crate::worktree::GitError::CommandFailed(receipt.explain(&mismatch)))?;
                     }
@@ -1310,7 +1401,10 @@ impl CasCore {
                     }
 
                     if let Some(approval) = premerge_approval.as_ref() {
-                        approval.verify_landing(head).map_err(crate::worktree::GitError::CommandFailed)?;
+                        // cas-8ac3: in a candidate the reviewed landing is this
+                        // delivery's own commit, which a batch keeps below the head.
+                        let landed = proven_landing.as_ref().map_or(head, |landing| landing.proven.commit.as_str());
+                        approval.verify_landing(landed).map_err(crate::worktree::GitError::CommandFailed)?;
                     }
                     // Run detached landing validation first: it must preserve
                     // concurrent writers even when the local target is ahead.
@@ -1319,8 +1413,9 @@ impl CasCore {
                     ) {
                         return Err(crate::worktree::GitError::CommandFailed(crate::gates::tag("G-110", message)));
                     }
+                    // A peer reconciliation merge would publish a tree no receipt proved.
                     let outcome = manager.git().publish_merge_candidate(
-                        &branch, head, premerge_approval.is_none() && production_batch.is_none(),
+                        &branch, head, premerge_approval.is_none() && production_batch.is_none() && proven_landing.is_none(),
                         delivery_checkout.as_deref(),
                     );
                     let published = match &outcome {
@@ -1340,7 +1435,10 @@ impl CasCore {
                         Err(crate::worktree::GitError::CommandFailed(message))
                     }
                 };
-                if let Some(anchor) = pushed_anchor {
+                if let Some(landing) = proven_landing.as_ref() {
+                    // cas-8ac3: the target fast-forwards to the proven candidate.
+                    manager.land_proven_candidate(&mut worktree, &publication_source, &landing.proven.receipt.head, &mut publish)
+                } else if let Some(anchor) = pushed_anchor {
                     let result = manager.merge_parked_delivery_preserving_worktree(&mut worktree, anchor, source_proof, Some(&mut publish));
                     if result.is_ok() {
                         pushed_source_note = format!(
@@ -1501,6 +1599,13 @@ impl CasCore {
             | crate::worktree::git::TargetPushOutcome::AlreadyCurrent { sha: landed } = &push_outcome
         {
             crate::factory_ci_retry::clean_landed_candidate_ci(&cwd, &worktree.branch, landed);
+        }
+        if let (Some(approval), Some(landing)) = (premerge_approval.as_ref(), proven_landing.as_ref())
+            && landing.proven.batch && push_outcome.is_published()
+        {
+            // cas-8ac3: a batch keeps this delivery's reviewed landing below the published head.
+            approval.promote_batch_landing(&landing.proven.commit)
+                .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
         }
         if let (Some(approval), Some(attempted)) = (premerge_approval.as_ref(), reviewed_attempt.as_deref()) {
             if let Some(held) = approval.finish_publication(manager.git(), &push_outcome, attempted)

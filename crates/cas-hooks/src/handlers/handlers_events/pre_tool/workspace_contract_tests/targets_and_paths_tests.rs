@@ -282,9 +282,11 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
         let violation = decide(&command).expect("the resolved path outside the roots stays guarded");
         assert_eq!((violation.resolved_path, violation.matched_rule), (landing, "none"), "{command}");
     }
-    // A loop pass or default expansion may rebind the name: still refused.
+    // A loop pass or default expansion may rebind the name, and a piped
+    // group never binds this shell: still refused.
     for command in [
         "A=/usr/bin/true; for t in a b; do \"$A\" ../x; A=/usr/bin/touch; done",
+        "{ A=/usr/bin/true; } | cat; if true; then \"$A\" ../x; fi",
         "A=; : \"${A:=/usr/bin/touch}\"; \"$A\" ../x",
         "X=; : \"${X:=../}\"; printf x > \"${X}x\"",
         "X=; : \"${X:=../}\"; ln -s a \"${X}x\"",

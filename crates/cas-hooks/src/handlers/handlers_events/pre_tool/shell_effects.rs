@@ -1926,9 +1926,11 @@ fn collect_script(
             for name in rebound.into_iter().chain(unknown).filter(|name| is_shell_variable_name(name)).collect::<Vec<_>>() {
                 directory_values.insert(name.into(), vec![format!("${name}")]);
             }
-            // A prefix assignment binds only its command, and a pipeline or
-            // background element only its own process.
+            // Only a top-level assignment or export binds this shell: not a
+            // prefix assignment, a pipeline or background element, or one
+            // inside a compound command that may itself be piped.
             let persists = (index.is_none() || name == Some("export"))
+                && open_blocks.is_empty() && skipped_keywords == 0
                 && lone_operator(&tokens, &projected, &source_ends, end).is_none();
             for word in assignments.iter().filter(|word| substituted != Some(*word)) {
                 if let Some((name, value)) = word.split_once('=')

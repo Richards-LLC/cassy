@@ -208,6 +208,8 @@ impl GitOperations {
 
     /// The same cached local/origin comparison used by legacy spawn preparation.
     /// Fetch is owned by the observation, so retries here add no network work.
+    /// With origin configured only its tracking ref is shared; a local-only
+    /// parent is used only in a repository without origin.
     pub fn shared_parent_ref(&self, branch: &str) -> Result<Option<String>, String> {
         let branch_label = Self::visible_git_label(branch);
         if branch.starts_with("origin/") {
@@ -219,7 +221,7 @@ impl GitOperations {
             branch.strip_prefix("refs/heads/").unwrap_or(branch)
         );
         let Some(remote) = self.resolve_commit(&remote_ref) else {
-            return Ok(local.map(|_| branch.into()));
+            return Ok(local.filter(|_| !self.has_origin_remote()).map(|_| branch.into()));
         };
         let Some(local) = local else {
             return Ok(Some(remote_ref));

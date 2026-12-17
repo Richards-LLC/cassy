@@ -58,16 +58,9 @@ pub(super) fn enqueue_worker_attention_relay_for_episode(
             page_operator_for_idle_supervisor(cas_dir, next_step, *episode);
         }
         // gate[W-47 watchdog]: Merged-close-blocked relay (merged_close_blocked)
-        if next_step.merged_close_blocked_relay_key().is_some() {
+        if let Some(tasks) = next_step.merged_close_blocked_tasks().filter(|tasks| !tasks.is_empty()) {
             // Each delivery owns one durable notice, even when the mixed queue
             // gains another task or the supervisor/daemon starts a new turn.
-            let tasks = match next_step {
-                crate::factory::director::SupervisorActionableState::MergeCloseBlocked { tasks }
-                | crate::factory::director::SupervisorActionableState::MergeQueue {
-                    merged_close_blocked: tasks, ..
-                } => tasks,
-                _ => unreachable!("merged relay key requires merged tasks"),
-            };
             let mut merged = WorkerAttentionRelayOutcome::Pending;
             let mut pending = false;
             for task in tasks {
@@ -230,6 +223,17 @@ pub(in super::super) fn enqueue_usage_limit_relay(
 ) -> WorkerAttentionRelayOutcome {
     enqueue_worker_attention_relay_inner(cas_dir, "worker_unavailable", worker, None, None,
         |_| detail.to_owned(), occurrence, None, &[], true).0
+}
+
+/// cas-2589: occurrences of a worker turn the provider refused. The worker
+/// sits idle until its supervisor acts, so the wake carries a blocker.
+const TURN_REFUSED_OCCURRENCE: &str = "turn-refused:";
+
+pub(in super::super) fn enqueue_worker_turn_refused_relay(
+    cas_dir: &std::path::Path, worker: &str, task_id: Option<&str>, turn: &str, detail: &str,
+) -> WorkerAttentionRelayOutcome {
+    enqueue_worker_attention_relay_inner(cas_dir, "worker_unavailable", worker, task_id, None,
+        |_| detail.to_owned(), &format!("{TURN_REFUSED_OCCURRENCE}{turn}"), None, &[], true).0
 }
 
 pub(in super::super) fn enqueue_worker_mcp_disconnect_relay(
@@ -799,6 +803,8 @@ fn enqueue_worker_attention_relay_inner(
         body = crate::prompt_revalidation::attach_blocker_envelope(&body, "no factory progress", task_id);
     } else if kind == "pty_write_stalled" {
         body = crate::prompt_revalidation::attach_blocker_envelope(&body, "PTY write blocked", task_id);
+    } else if kind == "worker_unavailable" && occurrence.starts_with(TURN_REFUSED_OCCURRENCE) {
+        body = crate::prompt_revalidation::attach_blocker_envelope(&body, worker, task_id);
     }
     if supervisor.id == "operator" {
         body = match crate::supervisor_notices::operator_prompt(&body, kind) {

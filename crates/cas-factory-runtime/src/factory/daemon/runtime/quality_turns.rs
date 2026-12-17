@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use cas_store::{
     NewQualityEvent, PromptQueueStore, QualityEvent, QualityPayload, QueueOrigin, TurnAction,
-    TurnSpend, WakeChannel,
+    TurnFailure, TurnSpend, WakeChannel,
 };
 use cas_types::{Agent, AgentRole};
 use chrono::{DateTime, Utc};
@@ -20,6 +20,8 @@ use serde_json::Value;
 
 use crate::factory::daemon::hooks;
 use super::commander_mirror::{RolloutOwnership, codex_rollout_owns_recipient, no_action_reply};
+use super::provider_refusal::Refusal;
+use cas_delivery::provider_refusal::is_provider_policy_refusal;
 use super::work_events::{
     SupervisorSource, WorkEventScope, codex_call, published_success, result_facts,
 };
@@ -53,7 +55,9 @@ struct Cursor {
     /// Lane the worker was spawned under (agent metadata `worker_lane`).
     lane: Option<String>,
     worker_name: Option<String>,
-    outbox: VecDeque<(NewQualityEvent, Vec<String>)>,
+    /// Each recorded turn, its legacy aliases and, for a refused turn, what
+    /// its alert needs.
+    outbox: VecDeque<(NewQualityEvent, Vec<String>, Option<Refusal>)>,
     legacy_actors: Vec<String>,
     native_session: Option<String>,
     applied_settings: Option<(String, Option<String>)>,
@@ -62,6 +66,13 @@ struct Cursor {
     context_exhausted: bool,
     clear_boundary: Option<DateTime<Utc>>,
     caught_up: bool,
+    /// cas-2589: refused turns in a row, in transcript order, and the turn
+    /// that opened the run. Any other completed turn ends it.
+    refusal_streak: Option<(u32, String)>,
+    /// Refusals this live scanner read, in transcript order, until alerted.
+    /// A later turn does not cancel them; the alerts' keyed writes make a
+    /// re-read repeat nothing.
+    refused: VecDeque<Refusal>,
     #[cfg(any(test, feature = "test-support"))]
     before_read: Option<Box<dyn FnOnce(&Path) + Send>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -88,6 +99,8 @@ struct Pending {
     model: Option<String>,
     effort: Option<String>,
     reply: String,
+    /// The provider's message when its safety filter refused the turn.
+    refusal: Option<String>,
 }
 
 #[derive(Default)]
@@ -149,11 +162,11 @@ fn slug(value: &str) -> Option<String> {
     cas_store::is_slug(value).then(|| value.to_owned())
 }
 
-/// The one task a worker holds, by name or id, or none when it holds several or none.
-fn active_task(root: &Path, worker: &[&str]) -> Option<String> {
+/// The one task in `status` a worker holds, by name or id, or none when it holds several or none.
+fn assigned_task(root: &Path, worker: &[&str], status: crate::types::TaskStatus) -> Option<String> {
     let tasks = crate::store::open_task_store_local(root).ok()?;
     let mut ids = tasks
-        .ids_by_assignees_and_statuses(worker, &[crate::types::TaskStatus::InProgress])
+        .ids_by_assignees_and_statuses(worker, &[status])
         .ok()?;
     (ids.len() == 1).then(|| ids.remove(0))
 }
@@ -512,6 +525,7 @@ impl Pending {
             model: None,
             effort: None,
             reply: String::new(),
+            refusal: None,
         }
     }
 
@@ -599,6 +613,8 @@ impl Cursor {
             context_exhausted: false,
             clear_boundary: None,
             caught_up: false,
+            refusal_streak: None,
+            refused: VecDeque::new(),
             #[cfg(any(test, feature = "test-support"))]
             before_read: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -644,6 +660,7 @@ impl Cursor {
                 None
             },
         };
+        let failure = turn.refusal.is_some().then_some(TurnFailure::ProviderPolicy);
         let mut event = NewQualityEvent::new(
             format!(
                 "turn|{}|{}|{}",
@@ -651,7 +668,8 @@ impl Cursor {
             ),
             QualityPayload::Turn { supersedes: None, notice_kind: turn.notice_kind,
                 woken_by: turn.wake.unwrap_or(WakeChannel::Unknown),
-                no_op: turn.actions.is_empty(),
+                no_op: turn.actions.is_empty() && failure.is_none(),
+                failure,
                 actions: turn.actions.into_iter().collect(),
                 input_tokens: usage.map(|u| u.0),
                 output_tokens: usage.map(|u| u.1),
@@ -666,10 +684,29 @@ impl Cursor {
         event.actor = Some(self.source.agent_id.clone());
         // A replayed history cannot say which task a worker held then.
         if self.since.is_none() && let Some(worker) = &self.worker_name {
-            event.task_id = active_task(root, &[worker, &self.source.agent_id]);
+            event.task_id = assigned_task(root, &[worker, &self.source.agent_id], crate::types::TaskStatus::InProgress);
         }
         let aliases = self.legacy_actors.iter().map(|actor| format!("turn|{actor}|{}|{}", self.source.harness_session, turn.id)).collect();
-        self.outbox.push_back((event, aliases));
+        let refusal = match turn.refusal {
+            Some(message) => {
+                let (streak, first) = self.refusal_streak.take().unwrap_or_else(|| (0, turn.id.clone()));
+                self.refusal_streak = Some((streak + 1, first.clone()));
+                // The alert names the task the worker holds: working on it,
+                // blocked on a decision, or preassigned before its start.
+                let task = event.task_id.clone().or_else(|| {
+                    self.worker_name.as_deref().filter(|_| self.since.is_none()).and_then(|worker| {
+                        [crate::types::TaskStatus::Blocked, crate::types::TaskStatus::Open].into_iter()
+                            .find_map(|status| assigned_task(root, &[worker, &self.source.agent_id], status))
+                    })
+                });
+                Some(Refusal { transcript: self.path.display().to_string(), turn: turn.id, at, message, task, streak: streak + 1, first })
+            }
+            None => {
+                self.refusal_streak = None;
+                None
+            }
+        };
+        self.outbox.push_back((event, aliases, refusal));
         self.flush(root);
     }
 
@@ -677,11 +714,17 @@ impl Cursor {
         if self.retry_at.is_some_and(|next| Instant::now() < next) {
             return;
         }
-        while let Some((event, aliases)) = self.outbox.front() {
+        while let Some((event, aliases, _)) = self.outbox.front() {
             match crate::quality_ledger::emit_turn_checked(root, event, aliases) {
                 Ok((inserted, _)) => {
                     self.inserted += usize::from(inserted);
-                    self.outbox.pop_front();
+                    // Whether an alert went out is its own keyed writes' fact,
+                    // not this insert's: a turn a backfill (or a daemon that
+                    // stopped before alerting) recorded first is still alerted,
+                    // and an alerted one repeats nothing. A replay never alerts.
+                    if let Some((_, _, Some(refusal))) = self.outbox.pop_front() && self.since.is_none() {
+                        self.refused.push_back(refusal);
+                    }
                 }
                 Err(error) => {
                     tracing::warn!(%error, "turn ledger write deferred; retaining event");
@@ -887,9 +930,14 @@ impl Cursor {
                     }
                 }
                 "task_complete" | "turn_complete" | "turn_completed" | "turn_aborted" => {
-                    if self.pending.as_ref().is_some_and(|turn| {
-                        payload["turn_id"].as_str().is_none_or(|id| id == turn.id)
-                    }) {
+                    if let Some(turn) = &mut self.pending
+                        && payload["turn_id"].as_str().is_none_or(|id| id == turn.id)
+                    {
+                        // cas-2589: the provider's refusal ends the turn with
+                        // its message in place of the model's reply.
+                        turn.refusal = payload["error"]["message"].as_str()
+                            .filter(|message| is_provider_policy_refusal(message))
+                            .map(str::to_owned);
                         self.complete(at, root);
                     }
                 }
@@ -1081,6 +1129,8 @@ impl Cursor {
             self.context_exhausted = false;
             self.clear_boundary = None;
             self.applied_settings = None;
+            self.refusal_streak = None;
+            self.refused.clear();
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(hook) = self.before_read.take() {
@@ -1308,6 +1358,15 @@ impl Scanner {
                 }
                 if self.since.is_none() && agent.role == AgentRole::Supervisor && agent.is_alive() {
                     auto_clear(root, session, queue, agent, cursor);
+                }
+                // Alert in transcript order once every read turn is recorded;
+                // a failed write keeps that refusal and the ones after it.
+                if self.since.is_none() && agent.is_alive() && cursor.caught_up && cursor.outbox.is_empty() {
+                    while cursor.refused.front()
+                        .is_some_and(|refusal| super::provider_refusal::alert(root, session, agent, refusal))
+                    {
+                        cursor.refused.pop_front();
+                    }
                 }
             }
         }

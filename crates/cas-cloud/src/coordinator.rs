@@ -884,6 +884,23 @@ impl CloudCoordinator {
     /// [`MAX_AGENT_PAGES`]. The timeout bounds the entire paginated read,
     /// rather than restarting for each page (cas-50713).
     pub fn list_agent_infos(&self) -> Result<Vec<AgentInfo>, CasError> {
+        self.agent_pages().map(|(agents, _)| agents)
+    }
+
+    /// [`Self::list_agent_infos`], refused when the page bound left agents
+    /// unread: a caller that reads an agent's absence as proof it is gone
+    /// needs the whole list (cas-25ad).
+    pub fn list_all_agent_infos(&self) -> Result<Vec<AgentInfo>, CasError> {
+        match self.agent_pages()? {
+            (agents, true) => Ok(agents),
+            (_, false) => Err(CasError::Other(format!(
+                "List agents stopped after {MAX_AGENT_PAGES} pages with more to read"
+            ))),
+        }
+    }
+
+    /// The agents read and whether the listing was read to its end.
+    fn agent_pages(&self) -> Result<(Vec<AgentInfo>, bool), CasError> {
         let mut agents = Vec::new();
         let mut cursor: Option<(String, String, Option<String>)> = None;
         let deadline = Instant::now() + self.timeout;
@@ -931,10 +948,10 @@ impl CloudCoordinator {
             agents.extend(page.agents);
             match (page.next_cursor, page.next_cursor_id) {
                 (Some(at), Some(id)) => cursor = Some((at, id, page.next_sort_cursor)),
-                _ => return Ok(agents),
+                _ => return Ok((agents, true)),
             }
         }
-        Ok(agents)
+        Ok((agents, false))
     }
 }
 

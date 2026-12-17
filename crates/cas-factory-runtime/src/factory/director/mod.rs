@@ -32,7 +32,7 @@ pub use events::{
 // idle-nudge decision (queue_and_events.rs) so the "is this worker really
 // idle, not just between turns" heuristic has one definition.
 pub use events::{
-    blocker_note_after_park, delivery_marked_ready, effective_stall_threshold_secs, hold_decision_after_park,
+    beside_crown, blocker_note_after_park, delivery_marked_ready, effective_stall_threshold_secs, hold_decision_after_park,
     notes_await_decision, merge_target_for_task,
     supervisor_actionable_state_with_classifiers, task_delivery_ref, DeliveryHold,
     FRESH_HEARTBEAT_SECS, RECENT_ACTIVITY_SECS,

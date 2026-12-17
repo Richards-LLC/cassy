@@ -1434,6 +1434,32 @@ impl GitOperations {
         ])
     }
 
+    /// cas-35b30: true when `commit` has exactly two parents and its tree is
+    /// their clean merge, recomputed as [`Self::commit_merge_without_ref`]
+    /// computes it. Message and author are never consulted, so an edited tree
+    /// or a conflict resolution never qualifies.
+    pub fn is_clean_merge_commit(&self, commit: &str) -> bool {
+        let (Some(target), Some(source), None) = (
+            self.resolve_commit(&format!("{commit}^1")),
+            self.resolve_commit(&format!("{commit}^2")),
+            self.resolve_commit(&format!("{commit}^3")),
+        ) else {
+            return false;
+        };
+        ensure_merge_drivers(&self.repo_root, &[target.as_str(), source.as_str()]);
+        let tree = |args: &[&str]| {
+            Command::new("git")
+                .args(args)
+                .current_dir(&self.repo_root)
+                .output()
+                .ok()
+                .filter(|output| output.status.success())
+                .and_then(|output| String::from_utf8_lossy(&output.stdout).lines().next().map(str::to_owned))
+        };
+        tree(&["merge-tree", "--write-tree", &target, &source])
+            .is_some_and(|merged| Some(merged) == tree(&["rev-parse", "--verify", &format!("{commit}^{{tree}}")]))
+    }
+
     /// Merge `source_branch` into `target_branch` in the main checkout.
     ///
     /// Git's merge command always writes implicit HEAD. Validate the live

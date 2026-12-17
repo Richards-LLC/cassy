@@ -210,6 +210,10 @@ pub struct SessionProgressRead {
     /// cas-2f10: the other supervisor (`name@machine`) holding the live crown,
     /// whom the idle staffing nudge sends this one to for a share of the work.
     pub crown_peer: Option<String>,
+    /// cas-25ad: parked deliveries whose effective target is their
+    /// repository's default branch, by task id, with that branch. Read only
+    /// beside a crown peer: merging there is lead-only, so they are the peer's.
+    pub crown_merges: std::collections::HashMap<String, String>,
     /// The idle-factory wake could not land right now: the project is held or
     /// no worker slot is free (cas-979c). Read with the delivery, never the
     /// snapshot, so it costs a machine census only when a wake is due.
@@ -235,6 +239,7 @@ pub fn session_progress_named(session: &str) -> SessionProgressRead {
         held_workers: Some(metadata.held_workers.into_iter().collect()),
         awaiting_operator: false,
         crown_peer: None,
+        crown_merges: std::collections::HashMap::new(),
         idle_wake_blocked: false,
         assembled_epic: None,
     }
@@ -254,6 +259,20 @@ pub(super) fn stall_session_progress_named(
                     .is_some_and(|supervisor| crown.holder.agent_id != supervisor)
         })
         .map(|crown| format!("{}@{}", crown.holder.name, crown.holder.machine));
+    if progress.crown_peer.is_some()
+        && let Ok(tasks) = crate::store::open_task_store(cas_dir)
+    {
+        use cas_store::TaskStore as _;
+        progress.crown_merges = tasks
+            .list(Some(cas_types::TaskStatus::AwaitingMerge))
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|task| {
+                crate::factory_delivery_wake::crown_merge(cas_dir, task)
+                    .map(|(_, trunk)| (task.id.clone(), trunk))
+            })
+            .collect();
+    }
     progress.assembled_epic = focused_epic
         .and_then(|epic| {
             use cas_store::TaskStore as _;

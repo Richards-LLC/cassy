@@ -104,3 +104,8 @@ fn supervisor_hold_decision_counts_only_after_the_latest_park_cas_58d3() {
 fn supervisor_tool_activity_resets_actionable_idle_clock() {
     real::supervisor_tool_activity_resets_actionable_idle_clock();
 }
+
+#[test]
+fn trunk_merges_beside_a_crown_holder_name_the_holder_cas_25ad() {
+    real::trunk_merges_beside_a_crown_holder_name_the_holder_cas_25ad();
+}

@@ -1575,6 +1575,7 @@ impl FactoryDaemon {
                     crate::theme::register_agent_color(&tc.agent_name, &tc.agent_color);
                 }
                 let result = async {
+                    self.app.refuse_expired_cleanup_hold(&name)?;
                     let spec = spec.ok_or_else(|| {
                         anyhow::anyhow!(
                             "Recycle request {request_id} for {name} has no valid worker recipe"

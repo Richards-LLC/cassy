@@ -271,6 +271,22 @@ pub fn read_row_facts(
     {
         facts.director_ready = Some(Ok(None));
     }
+    if facts.director_ready.is_some()
+        && let Some(alert) = super::super::delivery::parse_merge_ready_prompt(&row.target, &row.prompt)
+            .or_else(|| super::super::delivery::parse_director_prompt(&row.target, &row.prompt))
+            .filter(|prompt| prompt.is_merge_ready())
+            .and_then(|prompt| prompt.merge_alert)
+        && let Some(task) = tasks.and_then(|tasks| tasks.get(&alert.task_id).ok())
+        && let Some((holder, _)) = crate::factory_delivery_wake::crown_merge(cas_dir, &task)
+        // cas-25ad: the row names a supervisor and the crown names an agent.
+        // As the merge relay does, the holder is the row's recipient only when
+        // this registry has it under that name.
+        && holder.agent_id != row.target
+        && crate::store::open_agent_store(cas_dir).is_ok_and(|agents|
+            agents.get(&holder.agent_id).ok().is_none_or(|agent| agent.name != row.target))
+    {
+        facts.director_ready = Some(Ok(None));
+    }
     if row.kind.as_deref() == Some("worker_stall_nudge")
         && row.origin == Some(cas_store::QueueOrigin::Daemon)
     {

@@ -1778,12 +1778,30 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
     scan(&mut MirrorScanState::default());
     assert_eq!(bound(), [Some(first)], "a daemon restart must not mirror it again");
 
+    // cas-461f: each agy turn is one turn row: its planner responses' usage,
+    // model and settled tool calls. A failed call is no action.
+    let turns = || cas_store::quality_events_after(&root, 0, 20).unwrap().into_iter()
+        .map(|row| serde_json::to_value(row.payload).unwrap()).collect::<Vec<_>>();
+    let recorded = turns();
+    assert_eq!(recorded.len(), 2, "boot and operator turns, once across a restart: {recorded:#?}");
+    let (boot, answer) = (&recorded[0], &recorded[1]);
+    assert_eq!(boot["spend"]["harness"], "agy");
+    assert_eq!(boot["spend"]["model"], "gemini-4-neon-xhigh");
+    assert_eq!((boot["input_tokens"].as_u64(), boot["output_tokens"].as_u64()),
+        (Some(8_612 + 10_537 + 14_559 + 2_591 + 155_867), Some(664 + 322 + 151)));
+    assert_eq!(boot["spend"]["cached_input_tokens"], 14_559 + 155_867);
+    assert_eq!(boot["actions"], serde_json::json!(["task_mutation"]));
+    assert_eq!(boot["minutes"], 90.0 / 60.0);
+    assert_eq!((answer["woken_by"].as_str(), answer["no_op"].as_bool()), (Some("operator"), Some(false)));
+    assert_eq!((answer["input_tokens"].as_u64(), answer["output_tokens"].as_u64()), (Some(3_345 + 152_524), Some(1_076)));
+
     // `/clear`: a new conversation under the same Cassy session, with the
     // same step indexes and stamps: its answer is still its own turn.
     let second = send();
     converse("conv-2", second);
     scan(&mut state);
     assert_eq!(bound(), [Some(first), Some(second)]);
+    assert_eq!(turns().len(), 4, "the new conversation's turns are their own rows");
 }
 
 // app-test #[test]

@@ -427,22 +427,40 @@ fn candidate(name: &str, input: &Value) -> Option<(TurnAction, bool)> {
     }
     if matches!(
         short,
-        "Edit" | "Write" | "MultiEdit" | "apply_patch" | "search_replace" | "write_file"
+        "Edit" | "Write" | "MultiEdit" | "apply_patch" | "search_replace" | "write_file" | "edit_file"
     ) {
         return Some((TurnAction::FileEdit, false));
     }
     if matches!(
         short,
-        "Bash" | "exec_command" | "shell" | "shell_command" | "run_terminal_command"
+        "Bash" | "exec_command" | "shell" | "shell_command" | "run_terminal_command" | "run_command"
     ) {
         let command = input
             .get("cmd")
             .or_else(|| input.get("command"))
+            .or_else(|| input.get("CommandLine"))
             .and_then(Value::as_str)
             .unwrap_or("");
         return shell_action(command).map(|action| (action, true));
     }
     None
+}
+
+/// cas-461f: agy logs each tool argument JSON-encoded, and runs every MCP tool
+/// as `call_mcp_tool{ServerName, ToolName, Arguments}`: the call is the
+/// `mcp__<server>__<tool>` call it dispatches, with its own arguments.
+fn agy_call(call: &Value) -> (String, Value) {
+    let args = call["args"].as_object().into_iter().flatten().map(|(key, value)| {
+        let decoded = value.as_str().and_then(|raw| serde_json::from_str(raw).ok());
+        (key.clone(), decoded.unwrap_or_else(|| value.clone()))
+    }).collect::<serde_json::Map<_, _>>();
+    let name = call["name"].as_str().unwrap_or("");
+    if name == "call_mcp_tool"
+        && let (Some(server), Some(tool)) = (args.get("ServerName").and_then(Value::as_str), args.get("ToolName").and_then(Value::as_str))
+    {
+        return (format!("mcp__{server}__{tool}"), args.get("Arguments").cloned().unwrap_or(Value::Null));
+    }
+    (name.to_owned(), Value::Object(args))
 }
 
 fn shell_action(command: &str) -> Option<TurnAction> {
@@ -587,6 +605,11 @@ impl Pending {
 
 impl Cursor {
     fn new(source: SupervisorSource, path: PathBuf) -> Self {
+        // agy mints a conversation per `/clear` under one Cassy session:
+        // `brain/<conversation>/.system_generated/logs/transcript.jsonl`.
+        let native_session = (source.cli == cas_mux::SupervisorCli::Agy)
+            .then(|| path.ancestors().nth(3)?.file_name()?.to_str().map(str::to_owned))
+            .flatten();
         Self {
             inserted: 0,
             since: None,
@@ -606,7 +629,7 @@ impl Cursor {
             worker_name: None,
             outbox: VecDeque::new(),
             legacy_actors: Vec::new(),
-            native_session: None,
+            native_session,
             applied_settings: None,
             retry_at: None,
             context_usage: None,
@@ -628,9 +651,7 @@ impl Cursor {
             return;
         };
         self.clear_boundary = Some(at);
-        if self.source.cli == cas_mux::SupervisorCli::Agy
-            || self.since.is_some_and(|since| at < since)
-        {
+        if self.since.is_some_and(|since| at < since) {
             return;
         }
         let usage = if turn.messages.is_empty() {
@@ -686,7 +707,9 @@ impl Cursor {
         if self.since.is_none() && let Some(worker) = &self.worker_name {
             event.task_id = assigned_task(root, &[worker, &self.source.agent_id], crate::types::TaskStatus::InProgress);
         }
-        let aliases = self.legacy_actors.iter().map(|actor| format!("turn|{actor}|{}|{}", self.source.harness_session, turn.id)).collect();
+        // agy turns were never recorded under an actor key, and its step
+        // indexes restart in every conversation of one Cassy session.
+        let aliases = self.legacy_actors.iter().filter(|_| self.source.cli != cas_mux::SupervisorCli::Agy).map(|actor| format!("turn|{actor}|{}|{}", self.source.harness_session, turn.id)).collect();
         let refusal = match turn.refusal {
             Some(message) => {
                 let (streak, first) = self.refusal_streak.take().unwrap_or_else(|| (0, turn.id.clone()));
@@ -880,14 +903,7 @@ impl Cursor {
             return;
         }
         if self.source.cli == cas_mux::SupervisorCli::Agy {
-            match mcp().agy_step(value) {
-                AgyStep::TurnStart => {
-                    let id = value["step_index"].as_u64().unwrap_or_default().to_string();
-                    self.pending = Some(Pending::new(&id, at, self.usage));
-                }
-                AgyStep::TurnEnd => self.complete(at, root),
-                _ => {}
-            }
+            self.agy(value, at, root, agent, session, queue, agents);
             return;
         }
         if self.source.cli != cas_mux::SupervisorCli::Codex {
@@ -978,6 +994,61 @@ impl Cursor {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// cas-461f: an agy turn runs from a prompt step to the planner response
+    /// that makes no tool call. Each planner response reports its own usage.
+    /// A tool call has no id, but the result of a response's `n`th call is
+    /// the step `n + 1` after it, so that step index is its id.
+    #[allow(clippy::too_many_arguments)]
+    fn agy(
+        &mut self,
+        value: &Value,
+        at: Option<DateTime<Utc>>,
+        root: &Path,
+        agent: &Agent,
+        session: &str,
+        queue: &dyn PromptQueueStore,
+        agents: &[Agent],
+    ) {
+        let step = mcp().agy_step(value);
+        let index = value["step_index"].as_u64();
+        if step == AgyStep::TurnStart {
+            let mut turn = Pending::new(&index.unwrap_or_default().to_string(), at, self.usage);
+            // A system message re-invokes the model with a finished background task.
+            let origin = (value["type"] == "SYSTEM_MESSAGE").then_some("task-notification");
+            turn.attribute(root, &text(&value["content"]), origin, agent, session, queue, agents);
+            self.pending = Some(turn);
+            return;
+        }
+        let Some(turn) = &mut self.pending else { return };
+        let Some(index) = index else { return };
+        match value["type"].as_str() {
+            Some("PLANNER_RESPONSE") => {
+                if let (Some(input), Some(output)) = (value["input_tokens"].as_u64(), value["output_tokens"].as_u64()) {
+                    // Cached input is also model input, reported separately.
+                    let cached = value["cache_read_tokens"].as_u64().unwrap_or(0);
+                    turn.messages.insert(index.to_string(), (input.saturating_add(cached), output));
+                    turn.cached.insert(index.to_string(), cached);
+                }
+                if let Some(model) = value["model"].as_str() {
+                    turn.model = Some(model.to_owned());
+                }
+                for (n, call) in value["tool_calls"].as_array().into_iter().flatten().enumerate() {
+                    let (name, input) = agy_call(call);
+                    turn.call(&(index + 1 + n as u64).to_string(), &name, &input);
+                }
+            }
+            Some("GENERIC") if value["status"] == "DONE" => turn.settle(&index.to_string(), value, true),
+            Some("GENERIC") => {
+                turn.calls.remove(&index.to_string());
+            }
+            _ => {}
+        }
+        if step == AgyStep::TurnEnd {
+            turn.reply(&value["content"]);
+            self.complete(at, root);
         }
     }
 
@@ -1317,7 +1388,10 @@ impl Scanner {
                             },
                         )
                     })
-                } else if let Some(account) = source.account_dir.as_deref() {
+                } else if let Some(account) = source.account_dir.as_deref()
+                    // agy keeps one state directory; only its hooks' record names the conversation.
+                    .filter(|_| source.cli != cas_mux::SupervisorCli::Agy)
+                {
                     // The generic worker resolver honors named accounts only
                     // for Codex. Bind this scanner to every explicit account.
                     let directory = if source.cli == cas_mux::SupervisorCli::Claude {

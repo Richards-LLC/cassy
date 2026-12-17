@@ -611,6 +611,8 @@ impl CasCore {
         // origin containment, or the existing fallback when origin is absent.
         // gate[G-110 merge-admission integrity]: Fresh target from the merge's one origin read (containment, prepare, diverged)
         let mut target_fetched = false;
+        // cas-46b9: the origin tip this merge fetched; local target may lag it.
+        let fetched_target_tip: Option<String>;
         {
             let refreshed = if scoped_task.as_deref()
                 .is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge)
@@ -619,6 +621,7 @@ impl CasCore {
                 manager.git().fetch_merge_target(&worktree.parent_branch)
             };
             target_fetched = matches!(refreshed, Ok(Some(_)));
+            fetched_target_tip = refreshed.as_ref().ok().cloned().flatten();
             match contained_merge_receipt(manager.git(), &worktree.branch, &worktree.parent_branch, refreshed) {
                 Containment::Contained { receipt, origin_verified, target_tip } => {
                     if origin_verified {
@@ -755,7 +758,10 @@ impl CasCore {
         let mut landing_refusal = None;
         let proven_landing = if publish_before_ref {
             let _phase = crate::tools::service::mutation_receipt::phase("landing_receipt");
-            match landing_receipt::policy_for(&cwd, &worktree.parent_branch) {
+            // Reconcile fast-forwards the local target to this tip before the
+            // merge, so it is the base publication will see.
+            let landing_target = fetched_target_tip.as_deref().unwrap_or(worktree.parent_branch.as_str());
+            match landing_receipt::policy_for(&cwd, &worktree.parent_branch, landing_target) {
                 Err(message) => {
                     landing_refusal = Some(crate::gates::tag("G-108", format!("LANDING POLICY UNREADABLE: {message}. No merge was attempted.")));
                     None
@@ -763,7 +769,7 @@ impl CasCore {
                 Ok(None) => None,
                 Ok(Some(policy)) => {
                     let repo = branch_ci_lookup.repo.as_deref();
-                    match landing_receipt::admit(&policy, &cwd, ci_source, &worktree.parent_branch, repo) {
+                    match landing_receipt::admit(&policy, &cwd, ci_source, landing_target, repo) {
                         Ok(receipt) => {
                             ci_prefix.push_str(&receipt.describe());
                             branch_ci_state = BranchCiState::Green {

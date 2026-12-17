@@ -28,11 +28,11 @@ pub(super) struct Policy {
     pub(super) required_jobs: Vec<String>,
 }
 
-/// The policy at the target's tip when it governs that target. A policy that
-/// is present but unreadable refuses rather than silently admitting.
-pub(super) fn policy_for(cwd: &Path, target: &str) -> Result<Option<Policy>, String> {
+/// The policy at `tip` (the target's tip) when it governs branch `target`. A
+/// policy that is present but unreadable refuses rather than silently admitting.
+pub(super) fn policy_for(cwd: &Path, target: &str, tip: &str) -> Result<Option<Policy>, String> {
     let deadline = crate::bounded_process::Deadline::after(BRANCH_CI_LOOKUP_TIMEOUT);
-    let spec = format!("{target}:{POLICY_PATH}");
+    let spec = format!("{tip}:{POLICY_PATH}");
     if ci_git(cwd, &["cat-file", "-e", &spec], deadline).is_err() {
         return Ok(None);
     }
@@ -217,6 +217,8 @@ fn no_receipt(tip: &str, reason: impl std::fmt::Display) -> Refusal {
 
 /// The receipt for the delivery at `source` (a branch or commit), read from
 /// its tip's check runs on `repo` (`None` when the repository is unresolved).
+/// `target` is the target tip the merge lands on: the origin tip it fetched,
+/// never a stale local ref, or publication would see the base move.
 pub(super) fn admit(
     policy: &Policy,
     cwd: &Path,
@@ -250,10 +252,12 @@ fn gate(
         Jobs::Complete { run, jobs } => (run, jobs),
         Jobs::Pending { url } => return Err(Refusal::Ci(BranchCiState::CodePending { sha: tip.to_string(), url, waiting_for_rerun: false })),
         Jobs::Red { job, url } => return Err(Refusal::Ci(BranchCiState::Red { sha: tip.to_string(), url, job: Some(job) })),
-        Jobs::Cancelled { job, url } => return Err(no_receipt(tip, format!(
-            "required job `{job}` was cancelled ({}); rerun it",
-            url.as_deref().unwrap_or("run URL unavailable"),
-        ))),
+        // Pending, not refused outright: the armed retry reruns the job or
+        // republishes candidate CI, then lands on the new complete suite.
+        Jobs::Cancelled { job, url } => {
+            tracing::info!(%tip, %job, "required landing job cancelled; waiting for its rerun");
+            return Err(Refusal::Ci(BranchCiState::CodePending { sha: tip.to_string(), url, waiting_for_rerun: true }));
+        }
         Jobs::Skipped { job } => return Err(no_receipt(tip, format!(
             "required job `{job}` was skipped (a lint-only or docs-only run proves no code)",
         ))),
@@ -361,7 +365,7 @@ mod tests {
             fixture.git(&["switch", "-q", "main"]);
             let gh = fixture.path().join("gh-fixture");
             crate::test_paths::warm_stub(&gh, &format!(
-                "#!/bin/sh\ncase \"$4\" in\n*/{tip}/check-runs) cat '{}' ;;\n*) exit 97 ;;\nesac\n",
+                "#!/bin/sh\ncase \"$4\" in\n*/check-runs) cat '{}' ;;\n*) exit 97 ;;\nesac\n",
                 fixture.path().join(".git/checks.json").display(),
             ));
             let mut fixture = Fixture { tip, ..fixture };
@@ -398,8 +402,13 @@ mod tests {
         }
 
         fn admit(&self) -> Result<Receipt, Refusal> {
-            let policy = policy_for(self.path(), "main").unwrap().expect("main is a receipt branch");
-            admit(&policy, self.path(), "factory/fixture", "main", Some("acme/cas"))
+            self.admit_onto("main")
+        }
+
+        /// Admit factory/fixture onto the target tip `target`.
+        fn admit_onto(&self, target: &str) -> Result<Receipt, Refusal> {
+            let policy = policy_for(self.path(), "main", target).unwrap().expect("main is a receipt branch");
+            admit(&policy, self.path(), "factory/fixture", target, Some("acme/cas"))
         }
 
         /// worktree_merge's admission refuses the delivery.
@@ -460,14 +469,15 @@ mod tests {
         fixture.git(&["merge", "-q", "--no-ff", "-m", "land", "factory/fixture"]);
         let head = fixture.git(&["rev-parse", "HEAD"]);
         assert_eq!(receipt.admit_landing(fixture.path(), &head, &base), Ok(()));
-        assert_eq!(policy_for(fixture.path(), "epic/other"), Ok(None), "other targets keep lane-CI admission");
+        fixture.git(&["branch", "epic/other", "main"]);
+        assert_eq!(policy_for(fixture.path(), "epic/other", "epic/other"), Ok(None), "other targets keep lane-CI admission");
     }
 
     /// cas-46b9: every incomplete receipt refuses landing, each for its own cause.
     #[test]
     fn incomplete_receipts_refuse_landing() {
         let fixture = Fixture::new();
-        let policy = policy_for(fixture.path(), "main").unwrap().unwrap();
+        let policy = policy_for(fixture.path(), "main", "main").unwrap().unwrap();
         let shard = |k: u32| format!("Fast Validation — suite shard {k}/3");
         let url = Some(RUN.to_string());
         let cases = vec![
@@ -486,6 +496,10 @@ mod tests {
             assert_eq!(judge(&policy, &check_runs(&runs)), verdict);
             fixture.checks(&runs);
             assert!(fixture.refused(), "{verdict:?}");
+            if let Jobs::Cancelled { .. } = verdict {
+                // Pending arms the automatic retry, which recovers the run.
+                assert!(matches!(fixture.admit(), Err(Refusal::Ci(BranchCiState::CodePending { waiting_for_rerun: true, .. }))));
+            }
         }
         assert!(matches!(
             admit(&policy, fixture.path(), "factory/fixture", "main", None),
@@ -510,5 +524,26 @@ mod tests {
         let untested = fixture.git(&["rev-parse", "HEAD"]);
         let tree = fixture.git(&["rev-parse", "HEAD^{tree}"]);
         assert_eq!(receipt.admit_landing(fixture.path(), &untested, &proven_base), Err(Mismatch::TreeDiffers { tree, contains: true }));
+    }
+
+    /// cas-46b9 review: a delivery that contains the origin tip the merge
+    /// fetched lands on it, even while the local target ref is stale.
+    #[test]
+    fn receipt_base_is_the_fetched_target_tip() {
+        let fixture = Fixture::new();
+        fixture.checks(&complete());
+        let stale = fixture.git(&["rev-parse", "main"]);
+        let fetched = fixture.commit("landed outside this machine", "elsewhere.rs");
+        fixture.git(&["switch", "-q", "factory/fixture"]);
+        fixture.git(&["merge", "-q", "--no-ff", "-m", "catch up", "main"]);
+        fixture.git(&["switch", "-q", "main"]);
+        fixture.git(&["reset", "-q", "--hard", &stale]);
+        let receipt = fixture.admit_onto(&fetched).expect("the delivery contains the fetched tip");
+        assert_eq!(receipt.base, fetched);
+        // Publication reconciles main to the fetched tip, then merges.
+        fixture.git(&["reset", "-q", "--hard", &fetched]);
+        fixture.git(&["merge", "-q", "--no-ff", "-m", "land", "factory/fixture"]);
+        let head = fixture.git(&["rev-parse", "HEAD"]);
+        assert_eq!(receipt.admit_landing(fixture.path(), &head, &fetched), Ok(()));
     }
 }

@@ -251,6 +251,36 @@ pub(crate) fn is_harness_session_scratchpad(path: &std::path::Path, session_id: 
     components.all(|component| matches!(component, Component::Normal(_)))
 }
 
+/// cas-cbb4: the scratch root of a Codex or agy session, neither of which gets
+/// Claude Code's scratchpad. Codex has no scratch directory of its own, so the
+/// session gets `/tmp/codex-<uid>/<session>/scratchpad` and creates it; agy
+/// keeps `brain/<conversation>/scratch` beside the transcript its hook names.
+/// Only the base is canonicalized, so a symlink at or below the root cannot
+/// widen it. `None` for any other harness.
+pub(super) fn native_session_scratch_root(input: &HookInput) -> Option<std::path::PathBuf> {
+    use std::path::{Component, Path};
+    let harness = cas_core::env_overlay::var("CAS_HOOK_HARNESS").ok()?;
+    if harness.eq_ignore_ascii_case("codex") {
+        let mut session = Path::new(&input.session_id).components();
+        let (Some(Component::Normal(session)), None) = (session.next(), session.next()) else {
+            return None;
+        };
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        let tmp = Path::new("/tmp").canonicalize().ok()?;
+        return Some(tmp.join(format!("codex-{uid}")).join(session).join("scratchpad"));
+    }
+    if !harness.eq_ignore_ascii_case("agy") {
+        return None;
+    }
+    let brain = cas_pty::agy_state_dir()?.join("brain");
+    let transcript = Path::new(input.transcript_path.as_deref()?);
+    let Some(Component::Normal(conversation)) = transcript.strip_prefix(&brain).ok()?.components().next() else {
+        return None;
+    };
+    Some(brain.canonicalize().ok()?.join(conversation).join("scratch"))
+}
+
 #[cfg(test)]
 pub(super) fn factory_unsanctioned_write_path(
     input: &HookInput,
@@ -1515,7 +1545,10 @@ pub(super) fn factory_workspace_contract_denial_with_roots(
             .filter(|root| !root.trim().is_empty())
             .map(|root| format!("scratch `{root}/`")),
     );
-    roots.push(format!("session scratchpad `/{}`", harness_session_scratchpad_pattern(&input.session_id).join("/")));
+    roots.push(match native_session_scratch_root(input) {
+        Some(root) => format!("session scratch `{}/`", root.display()),
+        None => format!("session scratchpad `/{}`", harness_session_scratchpad_pattern(&input.session_id).join("/")),
+    });
     roots.extend(policy.describe(task_ids).into_iter().map(|root| format!("operator root {root}")));
     format!("{WORKSPACE_CONTRACT_DENIAL}: refused {refused}.\nAllowed write roots: {}.", roots.join("; "))
 }
@@ -1643,6 +1676,7 @@ pub(super) fn unsanctioned_factory_path_with_worktree(
             .is_some_and(|root| resolved_path.starts_with(root))
     });
     if is_harness_session_scratchpad(&resolved_path, &input.session_id)
+        || native_session_scratch_root(input).is_some_and(|root| resolved_path.starts_with(root))
         || (is_supervisor
             && is_harness_file_memory_path(&resolved_path, home.as_deref(), &project_root))
         || is_explicitly_sanctioned

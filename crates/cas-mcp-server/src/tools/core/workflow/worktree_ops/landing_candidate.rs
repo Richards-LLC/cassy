@@ -264,6 +264,21 @@ fn namespace(member: &Member) -> String {
         .collect()
 }
 
+/// The paths on which merging `source` onto `head` conflicts. `None` when Git
+/// measured no conflict: the merge is clean, or Git itself failed.
+fn conflicts(repo: &Path, head: &str, source: &str) -> Option<Vec<String>> {
+    let output = crate::bounded_process::Command::new("git")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["merge-tree", "--write-tree", "--name-only", "--no-messages", head, source])
+        .current_dir(repo)
+        .output()
+        .ok()?;
+    // Exit 1 is a conflicted merge; its tree comes first, then the paths.
+    let paths: Vec<String> = String::from_utf8_lossy(&output.stdout).lines().skip(1)
+        .map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
+    (output.status.code() == Some(1) && !paths.is_empty()).then_some(paths)
+}
+
 /// Whether a queued delivery is still the one that was staged: its task
 /// parked (or its branch) at the same commit, for the same declared repository
 /// and target. `None` when the task store could not say.
@@ -426,7 +441,7 @@ impl Engine<'_> {
             };
             // Only a measured conflict is a conflict; anything else is the
             // regeneration step or Git failing, and is reported as that.
-            let conflict = git.preflight_merge_conflicts(&head, &member.sha).ok().filter(|paths| !paths.is_empty());
+            let conflict = conflicts(self.repo, &head, &member.sha);
             tracing::info!(task = %member.task, %error, conflict = conflict.is_some(), "delivery left out of the landing candidate");
             match (conflict, head == tip) {
                 (Some(paths), true) => state.unbuilt.push(unbuilt(member, Cause::Conflict, format!("it conflicts with {} in {}", self.target, paths.join(", ")))),
@@ -1123,9 +1138,10 @@ mod tests {
         }
 
         /// `worktree_merge` of `member` with every other gate passing: stage,
-        /// admit, confirm, then the manager's merge of a parked delivery,
-        /// which lands the candidate through the publication check. Returns
-        /// the landed commit.
+        /// admit, confirm, then the Git step the manager takes for an admitted
+        /// candidate, through the publication check. Returns the landed
+        /// commit. The manager's own checks need the application host and are
+        /// tested beside it.
         fn merge(&self, member: &Member) -> Result<String, Hold> {
             self.stage(std::slice::from_ref(member));
             let landing = self.admit(member)?;
@@ -1139,12 +1155,8 @@ mod tests {
                 self.git(&["push", "-q", "origin", &format!("{head}:refs/heads/main")]);
                 Ok(head.to_string())
             };
-            let config = crate::worktree::WorktreeConfig { auto_merge: true, ..Default::default() };
-            let mut worktree = cas_types::Worktree::new("wt".into(), member.branch.clone(), "main".into(), self.repo.clone());
-            let landed = crate::worktree::WorktreeManager::new(&self.repo, config).unwrap()
-                .merge_parked_delivery_preserving_worktree(
-                    &mut worktree, &member.sha, crate::worktree::SourceProof::LocalAnchor, Some(&mut publish), Some(&receipt.head),
-                ).unwrap().unwrap();
+            let landed = GitOperations::new(self.repo.clone())
+                .land_commit_with_publication("main", &member.sha, &receipt.head, &mut publish).unwrap().unwrap();
             landing.observe_others(self.root(), &self.repo, "main", &landed, "supervisor").unwrap();
             Ok(landed)
         }

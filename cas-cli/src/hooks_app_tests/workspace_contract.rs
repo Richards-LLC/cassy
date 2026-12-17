@@ -1576,7 +1576,7 @@ fn cas_e460_real_pre_tool_resolves_effective_cwd_and_nested_shell_writes() {
         // cas-9bae: a proven literal resolves, a loop elsewhere included;
         // an env operand never rebinds this shell.
         ("A=/usr/bin/true; \"$A\" --help; for t in a b; do \"$A\" \"$t\"; done", false),
-        ("D=src; ln -s . \"$D/local\"; for t in a; do :; done", false),
+        ("D=src; ln -s new.rs \"$D/link\"; for t in a; do :; done", false),
         ("D=../..; ln -s a \"$D/config.toml\"", true),
         ("A=/usr/bin/touch; env A=/usr/bin/true; \"$A\" ../../config.toml", true),
         ("cmp file <(git show HEAD:file)", false),

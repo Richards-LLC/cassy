@@ -781,7 +781,7 @@ async fn attempt(
     // cas-38c3: a queued entry is identity plus a queue place. At its turn,
     // ordinary admission alone judges CI, source, fast lane and delivery mode.
     let queued = request.target_queue.is_some();
-    if true {
+    if !queued {
         if expired(request) {
             notice(
                 "the two-hour CI wait expired (or its start time is unknown); inspect CI and request the exact merge again",

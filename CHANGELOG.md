@@ -7,6 +7,349 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-17
+
+### Changed — Skills
+
+- **`cas-ci-audit` walks a supervisor through its own pipeline** — Was: the
+  skill said to run `cas ci audit`, confirm findings and file tasks. Now: two
+  references give runnable `gh api`, `gh run` and `cas ci audit --json` checks
+  for queue vs run time, peak jobs against the plan limit, runs per landed
+  change, self-hosted capacity and waste, and a red triage that classifies
+  infra vs code by failing step, judges required checks one by one, calls a
+  test flaky only against a baseline, proves landings at the exact SHA and
+  holds merges on a deterministic red.
+
+### Fixed — Factory
+
+- **claim_status argument errors describe a lookup** — Was: `factory
+  action=claim_status task_id=...` was refused as an "unsupported parameter
+  for destructive action", although the call only reads a claim, and the error
+  did not say which field it needed. Now: the refusal calls claim_status a
+  read-only lookup and says to pass the claim's original `request_id`.
+  Unsupported fields are still rejected, and mutating actions keep their
+  existing message.
+- **A leftover MCP panel no longer blocks supervisor messages** — Was: when a
+  Reload Cassy walk on an Antigravity or Grok supervisor was cancelled with the
+  MCP panel still open, nothing closed the panel, and every wake, worker
+  blocker and Commander message waited under "operator has an unsubmitted
+  draft" until someone pressed Interrupt; an "MCP Servers" line in ordinary
+  Antigravity output held them the same way. Now: once nobody has typed for 30
+  seconds and no message or turn is in the pane, the daemon closes the panel
+  with Escape, and only the live panel with its key footer holds messages,
+  even when a narrow pane wraps that footer.
+- **Navigation keys in the terminal view are not a draft** — Was: Shift+Up,
+  Home, End, Delete or an F key pressed in the terminal factory view reached
+  the supervisor as an Escape followed by typed characters, so an empty
+  composer counted as an unsent draft and held messages, and a real draft
+  could be forgotten. Now: each key reaches the pane whole, even when it
+  arrives across two reads, and only real typing holds messages.
+- **Antigravity clear keys and split terminal replies are understood** — Was:
+  Antigravity turns on enhanced keyboard reporting, so Esc, Ctrl+C, Ctrl+U and
+  keypad Enter from an attached terminal or browser arrived encoded and left an
+  erased draft protected; a terminal reply split across two packets counted as
+  typed text. Now: encoded clear keys clear the draft, encoded yank and paste
+  keys still protect it, and a reply is recognised however it is split.
+- **Focus changes and empty pastes leave a draft as it was** — Was: switching
+  window focus or answering a terminal query while typing made the draft's
+  length unknown, so erasing it still held every message; an empty paste
+  counted as a draft; and a sequence cut short swallowed the Enter, Ctrl+U or
+  next character that followed it. Now: focus and query reports change
+  nothing, an empty paste adds nothing, and Enter, a clear or a delivered
+  message ends any unfinished sequence, so the next character typed is
+  protected.
+- **Scrolling, split input and restarts keep the draft honest** — Was:
+  scrolling the Antigravity transcript with the mouse wheel or Shift+Up/Down
+  left an erased draft protected; input split right after its Escape dropped a
+  real draft's protection, and it or a factory scroll or resize message split
+  between reads could type stray characters into the supervisor; an Interrupt
+  during a paste left the next typed character unprotected, and a daemon
+  restart during a paste could drop protection for the pasted text; a paste
+  read just after a key could reach the supervisor after a message was typed,
+  and keys or a paste sent just before detaching were dropped. Now: transcript
+  scrolling changes nothing, cursor movement still protects the draft, split
+  input is read whole, and everything an attached terminal sent reaches the
+  supervisor in order before a message is typed or the terminal is let go. On
+  every input route a lone Escape is the Escape key once 25 ms pass with
+  nothing after it, or as soon as a paste or a command's own Cancel shows it
+  whole; the draft stays protected while it waits, an Escape just before a
+  paste reaches the supervisor first, and text typed right after it is a
+  protected draft. Interrupt, delivered messages and daemon restarts keep
+  paste tracking in step.
+- **Alt keys, disconnects and half-read input keep a draft safe** — Was: an
+  Antigravity panel check matched "esc" inside words like "Description", so
+  transcript text could hold messages and draw a stray Escape; Alt+letter from
+  the terminal view counted as an erasable character; an Escape pressed just
+  before the terminal closed or detached never reached the supervisor; and a
+  message could be typed while the rest of a paste was still arriving. Now:
+  only the live panel, with its selected row and exact key footer, holds the
+  pane; Alt+letter keeps the draft protected; a closing terminal delivers its
+  last Escape; and the supervisor is held until a half-read key or paste
+  arrives.
+- **Large pastes arrive whole, and a broken one cannot stall messages** — Was:
+  the terminal view wrote to the factory without waiting, so a large paste sent
+  while the connection was full lost its end, keys typed next were read as part
+  of it, and the supervisor stayed held while it never finished; a half-read key
+  from any attached terminal, even a view-only one, held whichever pane was
+  focused. Now: the terminal view sends everything in order, waiting for room;
+  only the pane a terminal that can type was typing into is held while its input
+  arrives; and a paste still unfinished after 10 seconds disconnects that
+  terminal without typing any of it, while the factory keeps running.
+- **Trunk merges go to a live crown holder** — Was: with two supervisors on
+  one repository, the one without the crown was woken 24 times in a day to
+  merge deliveries into the default branch and refused each time as
+  lead-only (G-177). A crown holder that had stopped heartbeating kept
+  refusing trunk merges until its 15-minute lease ran out, and Bestow could
+  call a supervisor "not online" while its Commander card offered it. Spawns
+  were routed to, and refused for, a peer last seen over three hours
+  earlier. Now: the supervisor beside a live crown holder is told which
+  deliveries are the holder's to merge and how to ask, never to merge them,
+  next to any merge that is still its own. A delivery counts as a trunk
+  merge exactly when `worktree_merge` would treat it as one: the same
+  target (an epic child follows the epic's lane), in the same repository,
+  against the same default branch. Every wake, readiness relay, director
+  notice and crown watch asks that one question, and a queued merge prompt
+  is withdrawn when the crown has moved to another supervisor. A live
+  supervisor takes the crown from a holder with no live presence (no
+  heartbeat within 300 s, read from a complete Cloud listing)
+  when it merges into trunk or renews its claims (every two minutes), and
+  the merge receipt, including an automatic merge after approval, says
+  whose crown it took and why. Bestow uses the same online test as the
+  Commander card, and leaving the crown where it is keeps the takeover
+  receipt. Build and spawn routing skips a peer that is not live, and an
+  unsent build-route ask to a peer that has left, or whose last observation
+  is over 90 s old while the peer directory cannot be read, is retired so
+  local admission decides.
+- **Workers start on a diverged epic's parent sync** — Was: when an epic had
+  fallen behind the branch it was cut from, Cassy cut the new worker from its
+  own clean merge of the two, then task start refused that merge as
+  unattributed work (G-10) and the worker could not begin. Now: task start
+  accepts that merge when it sits directly on the epic's current tip, its
+  second parent is the exact current tip of the epic's parent branch and its
+  tree equals the recomputed clean merge. With origin configured, spawn and
+  start use only the published parent (`origin/<parent>`); a local-only
+  parent counts only in a repository without origin, so spawn neither merges
+  nor fast-forwards from an unpublished parent. An older commit in the
+  parent's history does not qualify, for example main when the parent is a
+  staging branch that also carries later fixes. A worker that restarts after
+  the epic or its parent has moved keeps the merge its recorded start was cut
+  from. Only that verified import's history is treated as upstream. A sync
+  onto the merge needs a clean merge tree, and other work above it needs
+  Cassy's own record of the task; a commit message naming the task is not
+  enough there. The epic branch and the task's target stay unchanged. A
+  commit message that names the task counts only for a commit built on the
+  lane or the target, never for one already on the epic's parent branch, and
+  never lets a merge bring in another branch's work. Both sides of a merge
+  must already be on the target or be Cassy's own record (recorded task
+  commits, grants and the verified spawn merge), so a branch that only names
+  the task cannot receive the target or be merged in. Only those records on
+  the lane itself, or a start recorded on that lane, let a restart keep
+  uncommitted edits; a task mention, or an anchor reached only through the
+  target, does not. A merge of an older epic tip or of another branch, under
+  either parent order and whatever the branch is called, an edited merge and
+  a foreign commit above it are still refused, with the branch and
+  uncommitted edits left as they were. A fresh worker on that merge must also
+  have a clean tree, even when the epic's history already names the task.
+- **A Codex worker refused on its very first turn now reaches the supervisor** — Was:
+  a freshly launched Codex worker whose startup turn the model provider
+  refused left no turn record and no supervisor alert, because Cassy could
+  only match a Codex worker's transcript once a queued message had reached it.
+  Now: the Codex worker startup turn ends with a line naming the launch's
+  Cassy session, so the transcript is matched from its first turn. That
+  refusal is recorded as a failed turn and wakes the supervisor with a
+  blocker, as later refusals did.
+- **An Antigravity worker gets its task once its Cassy tools exist** — Was: an agy worker spawned for a task got its brief as the launch prompt, so its first turn could run before agy had loaded the `cas` MCP server; the worker saw only agy's built-in tools, could not start the task or message its supervisor, and the stall surfaced minutes later. Now: an agy worker launches with no task prompt and its brief, resume brief and broadcasts wait, like a Codex worker's, until its Cassy server has listed its tools; while held, the message is marked not ready with a pending detail that names the missing tools and `cas factory doctor`.
+- **A respawned Codex worker's turns are recorded live under its own id** — Was:
+  every respawn of a Codex worker keeps the worker's name, and the turn ledger
+  bound each new incarnation to the newest rollout holding a message addressed
+  to that name, which was its predecessor's. The new worker's turns were never
+  read while it ran, so its refusal, context and idle sensors stayed blind, and
+  its predecessor's turns were recorded under its id. Now: a worker rollout
+  belongs to the latest registration of that worker made within 10 seconds
+  after the rollout started, so each incarnation records only the turns of the
+  session it launched, also after a daemon restart.
+- **Antigravity workers on the Home gateway keep their requested tier** — Was:
+  agy discovered the hub's whole listing (96 models today, in no fixed order)
+  and keeps at most 32 models outside its built-in catalogue, so a requested id
+  such as `gemini-4-neon-xhigh` could be dropped; agy then rejected the override
+  and ran Gemini 4 Neon at its default tier. Now: Cassy pins agy's gateway
+  catalogue (`AGY_LLM_GATEWAY_MODELS`) to the requested model followed by the
+  hub's Gemini models, at most 32, so the requested tier is always selectable.
+- **`cas update` no longer reports a live daemon as needing relaunch on a busy host** — Was:
+  the per-session update timeout started before the session listing and the
+  daemon's Welcome, so on a loaded machine it could run out before the
+  re-exec request was even sent, and a current daemon was reported as
+  `relaunch_required`. Now: the timeout bounds only the wait for the daemon's
+  answer and starts once the request is written; the listing, the Welcome and
+  the request write share a separate 60-second handshake bound.
+- **Automatic verifier tries other Codex accounts first** — Was: when the
+  chosen Codex account's model catalogue listed none of the verifier's
+  models, the review left Codex at once, even with a second logged-in Codex
+  account that could run it. Now: that account is skipped for this review and
+  the next eligible Codex account runs it, on its own catalogue's model; the
+  review moves to Claude only once no Codex account can.
+
+### Fixed — Scorecard
+
+- **Antigravity supervisor turns are recorded** — Was: every agy supervisor
+  turn was read and then dropped, so the scorecard had no agy row in Spend by
+  harness and agy no-op wakes, actions and wake starts were unmeasured while
+  `turn_spend` still reported OK. Now: each agy turn is one turn row with
+  harness `agy`, its model, input (including cached) and output tokens from
+  every planner response, and the CAS, shell and file-edit actions whose tool
+  steps finished. Each `/clear` conversation keeps its own turns.
+
+### Changed — Factory
+
+- **Main lands only on a full CI receipt** — Was: a delivery could land on
+  main on a lint-only green, a run with a cancelled shard, a CI reading that
+  timed out (recorded as "advisory"), or a branch tested on an older main.
+  Now: a repository that ships `.github/landing-receipt.json` lands on main
+  only when one CI run at the delivery tip passed every required job, every
+  suite shard included, and the merge publishes exactly that tested tree on
+  the same main. Anything else is refused with the reason. A cancelled
+  required job waits for its rerun or candidate CI, then lands automatically;
+  a cancelled optional job no longer blocks. Main's own CI skips its suite only for a
+  tree that a factory branch proved in full. `factory/candidate/**` refs now
+  run their own full CI workflow.
+- **Supervisors own a release they were asked to ship** — Was: the merge-first
+  rule and "ship independent work" let a supervisor cut a release without the
+  fixes the operator asked for, spend 7 CI runs on intermediate commits and
+  leave the operator to merge by hand. Now: every harness's supervisor
+  contract drops "ship independent work" and says a release keeps its
+  requested scope whole, holds unrelated landings, names its first hard gate,
+  takes the shortest authorized fallback when it stalls, and never redoes work
+  or asks the operator to repeat an authorization. Claude's restart row still
+  fits the hook surface: three clauses another surface already carries were cut.
+
+### Fixed — Hooks
+
+- **Relayed messages no longer become draft rules** — Was: a supervisor message
+  relayed into a worker's pane could be auto-extracted into a draft project rule
+  as if the operator had stated a preference. Now: relayed text is still recorded
+  for attribution, but only the operator's own words can create a preference draft.
+
+### Fixed — Accounts
+
+- **Antigravity usage no longer launches agy every minute** — Was: while an
+  agy-supervised factory session was running, the hub ran `agy usage --json`
+  about once a minute, all day. Each run started a full agy language server
+  and left a log file (about 55 an hour, measured on one Mac). Each run also
+  failed to start Cassy's MCP server, because the hub's service PATH has no
+  `cas`. Now: a usage reading is reused for five minutes, the age Cassy
+  already accepts for a Claude reading, and overlapping reads wait for the one
+  probe in flight. When PATH has no `cas` this user can run, the probe adds the
+  folder of the running `cas`, so agy can start the MCP server.
+
+### Fixed — Commander
+
+- **Home gateway carries the supervisor** — Was: with a project's Home gateway
+  on and ready, New session still required a signed-in local account for the
+  supervisor and only routed workers, so a machine whose accounts read signed
+  out could not start a session, and the route choice appeared only after
+  adding a worker. Now: the route shows in the supervisor step with zero
+  workers, and a Claude or Codex supervisor goes through the ready gateway
+  from startup, including Start on the project step, with no local sign-in;
+  it keeps that route when it restarts, and its conversation row says Home
+  gateway. Direct still needs a signed-in account, and a chosen gateway that
+  isn't running is refused instead of starting direct. Older hubs keep the
+  supervisor direct.
+- **Gateway refusals keep the operator informed** — Was: restarting a
+  gateway-routed supervisor while its gateway was down stopped the running
+  supervisor before the replacement was refused, and a gateway that went down
+  between Start and supervisor startup left New session waiting until a
+  generic "taking longer" timeout. Now: the restart is refused and the running
+  supervisor keeps going, and New session says the machine stopped the
+  session before it came up, shows the reason, and offers Try again.
+- **New session starts what you chose** — Was: picking another project while
+  Start was still loading accounts could launch the first project, a route
+  chosen for one project carried to the next, a failed account refresh could
+  drop the gateway choice and start direct, and a machine with only named
+  accounts could default to its signed-out main account. Now: Start launches
+  the project on screen, each project keeps its own route, a failed refresh
+  keeps that project's last route, a project whose route couldn't be read
+  starts nothing and offers Try again, and the default is a signed-in account
+  or a named one.
+
+### Fixed — Verification
+
+- **An approved merge survives a supervisor respawn** — Was: when a context
+  respawn retired the supervisor that requested a pre-merge review, the
+  approved automatic merge still ran as the retired supervisor, so a train
+  merge was refused with "Train actions require a live registered supervisor
+  [G-113]" while the respawned supervisor was live, and the operator merged
+  by hand. Now: each review records its supervisor's factory session and
+  machine when it is dispatched (or when a successor adopts it). The approved
+  merge runs as that supervisor while it is live there, else as the newest
+  live supervisor of exactly that session on that machine, whether the
+  retired supervisor's registration was kept, deleted, gone stale or reused
+  by another factory session. With none live, it is refused with G-113 before
+  any crown holder is asked. The crown holder is asked once per approval,
+  even when a respawned supervisor replays it; only an abandoned ask is sent
+  again, never one still being sent. The approval receipts name the
+  supervisor that requested the review, the one that handed it to the crown
+  holder, and the one that ran the merge; a hand-off followed by a local
+  merge keeps both.
+- **A repair round no longer rejects on a new edge case in code it did not change** — Was:
+  every pre-merge review could reject for any reproduced correctness finding,
+  so each repair round raised a fresh, smaller edge case (a dependency outage,
+  two servers racing at the same instant) and one delivery bounced up to ten
+  times. Non-blocking findings were dropped between rounds, so a later review
+  could raise them again. Now: findings carry `triage.likelihood`
+  (`common_path`, `needs_concurrency` or `needs_outage`), and only a common-path
+  correctness or safety finding blocks. On a repair review a finding blocks only
+  when a repair commit wrote its line in the reviewed candidate (target-branch
+  changes merged in do not count), it restates an unresolved prior blocker
+  (same file, category and problem, at that blocker's line carried into the
+  candidate), or it carries `triage.regression` evidence; every other finding,
+  including one without a line or another occurrence of the same problem, is
+  recorded as a known limit, and the summary says how many. The next
+  review receives `review.known_limits` and is told not to raise them again.
+  The first review is still one whole-flow pass, and NOT VERIFIED criteria still
+  reject.
+
+### Fixed — Bug reports
+
+- **A refusal an agent reports with its own notes on the same line now counts toward filing** — Was:
+  `report_cas_bug` keyed a report on the whole first line of `actual`, so an
+  agent that ran its own notes on after the verbatim refusal gave every
+  report a new key; six reports of one close-gate timeout each counted as
+  "report 1 of 5" and never reached the filing threshold. Now: a report keys
+  on its gate codes and the refusal head, which ends at the first sentence
+  end or gate tag such as `[G-61]` that leaves a distinctive refusal. A ledger
+  row counts only when it has the same gate codes and starts with that
+  refusal, so rows recorded before this fix still count, while a report that
+  merely mentions the refusal after another one does not. Different
+  refusals under one gate keep separate counts; the threshold and window
+  are unchanged.
+
+### Added — CI
+
+- **`cas ledger ci` measures the CI baseline for a window** — Was: the cost
+  and speed of landing a delivery were measured by hand from a capped
+  `gh run list`, and the scorecard's park sensor counted only merges this
+  machine recorded. Now: `cas ledger ci --since <time> --until <time>`
+  (default: the last seven days) prints three numbers. They are the p50 and
+  p90 minutes from first park to landing on main for Rust deliveries, the
+  GitHub-hosted runner-minutes of lane and main push runs per landed delivery,
+  and the count of red main CI runs. Landings come from main's first-parent
+  merges, so another machine's merges count too. Rust uses CI's own
+  `scripts/classify-ci-diff.sh`. Runs are read with paginated Actions queries,
+  and jobs once per lane or main push run. `--json` gives every delivery and
+  the minutes by workflow.
+
+### Fixed — MCP
+
+- **Tool schemas now state the limits and kinds the server enforces** — Was:
+  a worker sending `kind=blocker`, which the coordination schema listed, was
+  refused; the `spawn_brief` 2,000-character cap, the 1,500-character task note
+  cap and the `peer_transcript` required `message` regex were not in the
+  schema; `report_cas_bug` refused a report without `description`. Now:
+  `kind=blocker` from a worker is the `blocker=true` flag, the coordination
+  schema lists each sender's kinds from the lists the server checks, the caps
+  are published from the constants that enforce them, and `description` is
+  optional (`title` and `actual` are marked required).
+
 ## [5.1.0] - 2026-12-16
 
 ### Changed — Factory supervisor

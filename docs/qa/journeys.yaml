@@ -3850,6 +3850,13 @@ bug_families:
     tasks: [cas-682f]
     invariants: [HUB-J22-GOAL, HUB-J4-GOAL]
     journeys: [HUB-J22, HUB-J4]
+  home-gateway-supervisor-route:
+    title: An enabled Home gateway must carry a supported Commander supervisor without a local sign-in
+    statement: New session shows the route with the supervisor at any worker count. A Claude or Codex supervisor the hub lists in supervisor_clients starts through the ready gateway, from the project step too, with no local sign-in, its daemon keeps that route across a supervisor restart, and the session catalog reports it so its conversation row says Home gateway. Direct still requires a signed-in account, an unready chosen gateway is refused rather than started direct, and a hub without supervisor_clients keeps the supervisor direct.
+    found: 2026-12-16
+    tasks: [cas-8604]
+    invariants: [HUB-J13-GATEWAY-ROUTE]
+    journeys: [HUB-J13]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

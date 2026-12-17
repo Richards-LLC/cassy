@@ -509,7 +509,8 @@ const GREEN_UNMERGED_MINUTES: i64 = 5;
 /// cas-30c2: wake the supervisor once for a parked delivery whose tip's lane CI
 /// went green more than [`GREEN_UNMERGED_MINUTES`] ago with no merge attempt
 /// since (no pre-merge review requested, no merge retry armed, and, cas-38c3,
-/// no merge queued on or holding the target lock). `runs` is the poll's
+/// no merge of this tip queued on or holding a target lock, now or since green).
+/// `runs` is the poll's
 /// completed-run read, so this adds no GitHub request.
 pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidence]) -> Result<()> {
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
@@ -537,8 +538,11 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
         let attempted = root.join("merge-ci-retries").join(format!("{}.json", task.id)).exists()
             || cas_store::get_latest_verification_dispatch(root, &task.id)?
                 .is_some_and(|dispatch| dispatch.requested_at >= green_at)
+            || crate::worktree::target_lock::delivery_merge_active(root, &task.id)
             || cas_store::delivery_reasons_for_task(root, &task.id)?.iter().any(|row| row.at >= green_at
-                && cas_store::DeliveryReason::parse(&row.reason).is_some_and(|reason| reason.is_merge_attempt()));
+                && cas_store::DeliveryReason::parse(&row.reason).is_some_and(|reason| reason.is_merge_attempt()
+                    && (matches!(reason, cas_store::DeliveryReason::Merged | cas_store::DeliveryReason::Landed)
+                        || row.detail.as_deref() == Some(tip.as_str()))));
         if attempted || !owned_by(root, &task, &supervisor) { continue }
         let prefix = Application.supervisor_prefix();
         crate::supervisor_notices::enqueue_once(

@@ -76,29 +76,34 @@ pub enum TargetLockWait {
     Acquired(DeliveryTargetLock),
     /// A merge of this same delivery already holds the lock.
     SameDelivery { holder: LockHolder, path: PathBuf },
-    /// The queue made no progress (same holder, nobody ahead left) for the
-    /// whole wait bound. `ahead` counts live waiters queued before this one.
+    /// The queue made no progress for the whole wait bound, or the outer
+    /// bound passed. `ahead` counts live waiters queued before this one.
     Expired { holder: Option<LockHolder>, path: PathBuf, waited: Duration, ahead: usize },
 }
 
-/// How long a delivery merge waits without queue progress (cas-38c3: the
-/// holder changing or a waiter ahead leaving) before refusing with the
-/// holder's identity. A moving queue is waited out, in arrival order.
+/// How long a delivery merge waits without queue progress before refusing
+/// with the holder's identity (cas-38c3). Progress is a new holder, a waiter
+/// ahead leaving, or a live recorded holder still working: a merge never
+/// gives up its place behind a live merge, only behind an unrecorded or
+/// vanished holder. A moving queue is waited out, in arrival order.
 pub const DELIVERY_LOCK_WAIT: Duration = Duration::from_secs(10 * 60);
+/// Outer bound on one queued wait, even behind a live holder; it matches the
+/// two-hour bound of an armed merge retry.
+pub const DELIVERY_LOCK_MAX_WAIT: Duration = Duration::from_secs(2 * 60 * 60);
 const DELIVERY_LOCK_POLL: Duration = Duration::from_millis(250);
-/// A waiter refreshes its ticket this often; a ticket older than
-/// [`TICKET_STALE`] belongs to a waiter that stopped (pid reuse included).
-const TICKET_HEARTBEAT: Duration = Duration::from_secs(5);
-const TICKET_STALE: Duration = Duration::from_secs(60);
+/// How often a waiter behind a live holder reports that it is still queued.
+const QUEUED_REPORT: Duration = Duration::from_secs(60);
 static TICKET_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// cas-38c3: one waiter's place in a target's FIFO queue. Only the oldest live
 /// ticket may take the lock, so approved merges land in arrival order instead
-/// of racing every 250 ms. Dropping the ticket leaves the queue.
+/// of racing every 250 ms. The waiter holds an exclusive OS lock on its ticket
+/// for as long as it waits, so a ticket is abandoned exactly when no process
+/// holds it: a paused waiter keeps its place, and a crashed one (or a reused
+/// pid) frees it. Dropping the ticket leaves the queue.
 struct Ticket {
-    file: File,
+    _file: File,
     path: PathBuf,
-    touched: Instant,
 }
 
 impl Drop for Ticket {
@@ -116,40 +121,78 @@ impl Ticket {
             .map_or(0, |elapsed| elapsed.as_nanos());
         let seq = TICKET_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = dir.join(format!("{nanos:024}-{:010}-{seq:08}.ticket", holder.pid));
-        let mut file = OpenOptions::new().create_new(true).write(true).open(&path)
-            .map_err(|error| path_error(&path, error))?;
-        // Diagnostics only: who is queued. Order comes from the name.
+        Self::claim(path, holder)
+    }
+
+    /// Lock before publishing the name, so no reader ever sees it unowned.
+    fn claim(path: PathBuf, holder: &LockHolder) -> std::io::Result<Self> {
+        let pending = path.with_extension("claiming");
+        let mut file = OpenOptions::new().create(true).truncate(true).write(true).open(&pending)
+            .map_err(|error| path_error(&pending, error))?;
+        file.lock_exclusive().map_err(|error| path_error(&pending, error))?;
+        // Who is queued: read by `delivery_merge_active`. Order comes from the name.
         let _ = serde_json::to_writer(&mut file, holder);
-        Ok(Self { file, path, touched: Instant::now() })
+        std::fs::rename(&pending, &path).map_err(|error| path_error(&path, error))?;
+        Ok(Self { _file: file, path })
     }
 
-    fn heartbeat(&mut self) {
-        if self.touched.elapsed() >= TICKET_HEARTBEAT {
-            let _ = self.file.set_modified(std::time::SystemTime::now());
-            self.touched = Instant::now();
+    /// A waiter whose ticket vanished re-claims the same name, so it never
+    /// competes for the lock outside the queue.
+    fn ensure(&mut self, holder: &LockHolder) -> std::io::Result<()> {
+        if !self.path.exists() {
+            let path = std::mem::take(&mut self.path);
+            *self = Self::claim(path, holder)?;
         }
+        Ok(())
     }
 
-    /// Live tickets queued before this one. Stale tickets are removed.
+    /// Live tickets queued before this one. Abandoned tickets are removed.
     fn ahead(&self) -> usize {
         let (Some(dir), Some(ours)) = (self.path.parent(), self.path.file_name()) else { return 0 };
-        let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
-        entries.flatten().filter(|entry| {
-            let name = entry.file_name();
-            if name.as_os_str() >= ours || !name.to_string_lossy().ends_with(".ticket") {
-                return false;
-            }
-            let pid = name.to_string_lossy().split('-').nth(1).and_then(|pid| pid.parse::<u32>().ok());
-            let fresh = entry.metadata().and_then(|meta| meta.modified()).ok()
-                .and_then(|modified| modified.elapsed().ok())
-                .is_some_and(|age| age < TICKET_STALE);
-            let live = fresh && pid.is_some_and(cas_runtime::server_signals::pid_alive);
-            if !live {
-                let _ = std::fs::remove_file(entry.path());
-            }
-            live
-        }).count()
+        live_tickets(dir).into_iter().filter(|(name, _)| name.as_os_str() < ours).count()
     }
+}
+
+/// Live tickets in a queue directory with their holders, removing abandoned ones.
+fn live_tickets(dir: &Path) -> Vec<(std::ffi::OsString, Option<LockHolder>)> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries.flatten().filter_map(|entry| {
+        let name = entry.file_name();
+        if !name.to_string_lossy().ends_with(".ticket") {
+            return None;
+        }
+        let mut file = File::open(entry.path()).ok()?;
+        match file.try_lock_shared() {
+            Ok(()) => {
+                let _ = std::fs::remove_file(entry.path());
+                None
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                let mut text = String::new();
+                let holder = file.read_to_string(&mut text).ok()
+                    .and_then(|_| serde_json::from_str(&text).ok());
+                Some((name, holder))
+            }
+            Err(_) => None,
+        }
+    }).collect()
+}
+
+/// cas-38c3: whether a merge of `task_id` holds, or is queued for, any
+/// delivery-target lock under `cas_root`. Reads only; takes no lock.
+pub fn delivery_merge_active(cas_root: &Path, task_id: &str) -> bool {
+    let dir = cas_root.join("locks").join("delivery-target");
+    let Ok(entries) = std::fs::read_dir(&dir) else { return false };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        match path.extension().and_then(|extension| extension.to_str()) {
+            // A released lock is truncated and a crashed holder's pid is dead.
+            Some("lock") => read_holder(&path).is_some_and(|holder| holder.task_id.as_deref() == Some(task_id)),
+            Some("queue") => live_tickets(&path).iter()
+                .any(|(_, holder)| holder.as_ref().and_then(|holder| holder.task_id.as_deref()) == Some(task_id)),
+            _ => false,
+        }
+    })
 }
 
 fn laps() -> &'static Mutex<HashMap<String, u32>> {
@@ -256,9 +299,10 @@ pub fn lock_delivery_target(
 /// Acquire for one delivery merge, recording `holder` while held.
 /// A merge of the same task already holding the lock answers at once. Other
 /// merges queue FIFO (cas-38c3): only the oldest live waiter tries the lock,
-/// and the wait is refused only after `wait` without progress. `on_wait` runs
-/// when the first attempt finds the lock held or the queue non-empty, and
-/// again on each progress, when the no-progress deadline restarts.
+/// and the wait is refused only after `wait` without progress (see
+/// [`DELIVERY_LOCK_WAIT`]). `on_wait` runs when the first attempt finds the
+/// lock held or the queue non-empty, on each queue move, and at least once a
+/// minute while waiting, so callers can refresh their wait deadline.
 pub fn lock_delivery_target_for(
     cas_root: &Path,
     canonical_repo: &Path,
@@ -271,8 +315,10 @@ pub fn lock_delivery_target_for(
     let mut ticket = Ticket::take(&lock.path, holder)?;
     let started = Instant::now();
     let mut progress_at = started;
+    let mut reported_at = started;
     let mut seen: Option<(Option<LockHolder>, usize)> = None;
     loop {
+        ticket.ensure(holder)?;
         let ahead = ticket.ahead();
         if ahead == 0 {
             match lock._file.try_lock_exclusive() {
@@ -292,22 +338,23 @@ pub fn lock_delivery_target_for(
         {
             return Ok(TargetLockWait::SameDelivery { holder: current.clone(), path: lock.path.clone() });
         }
-        // Progress is a new holder or a waiter ahead leaving; a stuck holder is not.
+        // Progress: a new holder, a waiter ahead leaving, or a live recorded
+        // holder still at work. Only an unrecorded or vanished holder stalls.
         let state = (current.clone(), ahead);
-        let progressed = seen.as_ref().is_some_and(|(previous, before)| previous != &state.0 || ahead < *before);
-        if progressed {
+        let moved = seen.as_ref().is_some_and(|(previous, before)| previous != &state.0 || ahead < *before);
+        if moved || current.is_some() {
             progress_at = Instant::now();
         }
-        if seen.is_none() || progressed {
+        if seen.is_none() || moved || reported_at.elapsed() >= QUEUED_REPORT {
+            reported_at = Instant::now();
             on_wait(&lock.path, current.as_ref());
         }
         seen = Some(state);
-        if progress_at.elapsed() >= wait {
+        if progress_at.elapsed() >= wait || started.elapsed() >= DELIVERY_LOCK_MAX_WAIT {
             return Ok(TargetLockWait::Expired {
                 holder: current, path: lock.path.clone(), waited: started.elapsed(), ahead,
             });
         }
-        ticket.heartbeat();
         std::thread::sleep(DELIVERY_LOCK_POLL.min(wait.saturating_sub(progress_at.elapsed())));
     }
 }
@@ -603,6 +650,10 @@ mod tests {
         let repo = PathBuf::from("/repos/alpha/.git");
         let path = open_delivery_lock(temp.path(), &repo, "main").unwrap().path.clone();
         let earlier = Ticket::take(&path, &holder("cas-9cfc")).unwrap();
+        // A waiter paused for minutes (suspended, swapped out) keeps its place.
+        let paused = std::time::SystemTime::now() - Duration::from_secs(600);
+        File::open(&earlier.path).unwrap().set_modified(paused).unwrap();
+        assert!(delivery_merge_active(temp.path(), "cas-9cfc"), "a queued merge is an active attempt");
         // The lock is free, but an earlier live waiter goes first.
         let jumped = queue(&temp, &repo, "cas-46b9", Duration::from_millis(400));
         assert!(matches!(jumped, TargetLockWait::Expired { ahead: 1, .. }), "a later waiter must not jump the queue");
@@ -612,6 +663,25 @@ mod tests {
         drop(earlier);
         assert!(matches!(queue(&temp, &repo, "cas-46b9", Duration::from_millis(400)), TargetLockWait::Acquired(_)));
         assert!(!dead.exists(), "a dead waiter's ticket is removed");
+        assert!(!delivery_merge_active(temp.path(), "cas-9cfc"), "a merge that left the queue is not active");
+    }
+
+    /// cas-38c3 review: one approved merge behind a single live holder that
+    /// outlasts the wait bound (cas-8604 held main ~12 minutes) still lands.
+    #[test]
+    fn a_waiter_behind_one_long_live_holder_lands_instead_of_expiring_cas_38c3() {
+        let temp = TempDir::new().unwrap();
+        let repo = PathBuf::from("/repos/alpha/.git");
+        let TargetLockWait::Acquired(first) = queue(&temp, &repo, "cas-8604", Duration::ZERO) else { panic!("first") };
+        assert!(delivery_merge_active(temp.path(), "cas-8604"), "the holder is an active attempt");
+        let waiter = std::thread::spawn({
+            let (root, repo) = (temp.path().to_path_buf(), repo.clone());
+            move || lock_delivery_target_for(&root, &repo, "main", &holder("cas-6527"),
+                Duration::from_millis(500), |_, _| {}).unwrap()
+        });
+        std::thread::sleep(Duration::from_millis(1500));
+        drop(first);
+        assert!(matches!(waiter.join().unwrap(), TargetLockWait::Acquired(_)));
     }
 
     #[test]

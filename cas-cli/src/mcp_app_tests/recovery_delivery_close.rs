@@ -407,7 +407,11 @@ async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30
     // target lock were reported as "no merge was attempted". Queuing is one.
     let queued = commit_file(&f.worker_path, "queued.py", "fix(cas-other): queued work");
     git(repo, &["update-ref", &format!("refs/remotes/origin/{BRANCH}"), &queued]);
-    cas_store::note_delivery_reason(&root, TASK,
-        &cas_store::DeliveryReason::held(cas_store::TARGET_LOCK_QUEUED), None, "supervisor");
-    assert_eq!(sweep(&queued, 10), 2, "a merge queued on the target lock is an attempt");
+    let queue_reason = cas_store::DeliveryReason::held(cas_store::TARGET_LOCK_QUEUED);
+    cas_store::note_delivery_reason(&root, TASK, &queue_reason, Some(&refused), "supervisor");
+    assert_eq!(sweep(&queued, 10), 3, "a queued merge of an earlier tip says nothing of this one");
+    let next = commit_file(&f.worker_path, "next.py", "fix(cas-other): next queued work");
+    git(repo, &["update-ref", &format!("refs/remotes/origin/{BRANCH}"), &next]);
+    cas_store::note_delivery_reason(&root, TASK, &queue_reason, Some(&next), "supervisor");
+    assert_eq!(sweep(&next, 10), 3, "a merge of this tip queued on the target lock is an attempt");
 }

@@ -557,6 +557,8 @@ impl CasCore {
         // A queued merge is a merge attempt (cas-38c3): the green-unmerged
         // notice reads this reason instead of claiming none was made.
         let queued_task = task_id.map(str::to_string);
+        let queued_tip = remote_source.as_ref().map(|source| source.anchor.clone())
+            .or_else(|| manager.git().resolve_commit(&worktree.branch));
         let queued_actor = self.get_agent_id().unwrap_or_else(|_| "cassy".into());
         let acquired = tokio::task::spawn_blocking(move || {
             let waited = std::cell::Cell::new(false);
@@ -566,7 +568,8 @@ impl CasCore {
                         && let Some(task) = queued_task.as_deref()
                     {
                         cas_store::note_delivery_reason(&lock_root, task,
-                            &cas_store::DeliveryReason::held(cas_store::TARGET_LOCK_QUEUED), None, &queued_actor);
+                            &cas_store::DeliveryReason::held(cas_store::TARGET_LOCK_QUEUED),
+                            queued_tip.as_deref(), &queued_actor);
                     }
                     // Each queue move restarts the no-progress deadline.
                     let deadline = chrono::Utc::now() + chrono::Duration::seconds(wait.as_secs() as i64);
@@ -597,10 +600,12 @@ impl CasCore {
                 return Err(McpError {
                     code: ErrorCode::INVALID_REQUEST,
                     message: Cow::from(format!(
-                        "TARGET LOCK BUSY: {holder_text} held the target lock {} and the merge queue \
-                         ({ahead} waiting ahead) did not move for {}s (waited {}s in all). \
-                         This request attempted nothing. Retry after that merge reports its outcome.",
-                        path.display(), wait.as_secs(), waited.as_secs(),
+                        "TARGET LOCK BUSY: {holder_text} held the target lock {} ({ahead} waiting ahead). \
+                         This merge waited {}s: either no live recorded merge held the lock for {}s, or \
+                         the {}s queue bound passed. This request attempted nothing. Retry after that \
+                         holder reports its outcome or releases the lock.",
+                        path.display(), waited.as_secs(), wait.as_secs(),
+                        crate::worktree::target_lock::DELIVERY_LOCK_MAX_WAIT.as_secs(),
                     )),
                     data: Some(serde_json::json!({"reason": "target_lock_wait_expired",
                         "lock_path": path, "holder": holder, "ahead": ahead})),

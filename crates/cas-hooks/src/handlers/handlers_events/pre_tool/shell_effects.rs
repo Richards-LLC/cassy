@@ -247,21 +247,10 @@ fn numeric_arithmetic(expression: &str) -> Result<(), &'static str> {
     }
 }
 
-/// The name a `${NAME=word}` or `${NAME:=word}` parameter body assigns.
-fn default_assigned_name(body: &str) -> Option<&str> {
-    let name = &body[..body.find(|ch: char| ch != '_' && !ch.is_ascii_alphanumeric()).unwrap_or(body.len())];
-    let mut rest = &body[name.len()..];
-    while let Some(subscript) = rest.strip_prefix('[') {
-        rest = &subscript[subscript.find(']')? + 1..];
-    }
-    (is_shell_variable_name(name) && (rest.starts_with('=') || rest.starts_with(":="))).then_some(name)
-}
-
 /// Names whose every assignment in this script is numeric source: a number,
-/// `$?` or inert arithmetic (GH #1866), then names exactly one assignment word
-/// binds (cas-9bae). A name any builtin can rebind, or a script that can
-/// rebind names indirectly, keeps every name unknown.
-fn stable_names(tokens: &[ShellToken], defaulted: &HashSet<String>) -> (HashSet<String>, HashSet<String>) {
+/// `$?` or inert arithmetic (GH #1866). A name any builtin can rebind, or a
+/// script that can rebind names indirectly, keeps every name unknown.
+fn numeric_names(tokens: &[ShellToken]) -> HashSet<String> {
     let words: Vec<&str> = tokens.iter().filter_map(|token| match token {
         ShellToken::Word(word) => Some(word.as_str()),
         _ => None,
@@ -272,18 +261,17 @@ fn stable_names(tokens: &[ShellToken], defaulted: &HashSet<String>) -> (HashSet<
         | "function" | "coproc"))
         || tokens.windows(2).any(|pair| pair == [ShellToken::Operator('('), ShellToken::Operator(')')])
     {
-        return (HashSet::new(), HashSet::new());
+        return HashSet::new();
     }
     let assignments: Vec<(&str, &str)> = words.iter()
         .filter_map(|word| word.split_once('='))
         .filter(|(name, _)| is_shell_variable_name(name))
         .collect();
-    let rebindable: HashSet<String> = assignments.iter()
+    let mut names: HashSet<String> = assignments.iter()
         .map(|(name, _)| name.to_string())
         .filter(|name| !words.iter().any(|word| word == name || *word == format!("-v{name}")
             || word.starts_with(&format!("{name}+=")) || word.starts_with(&format!("{name}["))))
         .collect();
-    let mut names = rebindable.clone();
     loop {
         let known = names.clone();
         names.retain(|name| assignments.iter().filter(|(assigned, _)| assigned == name).all(|(_, value)| {
@@ -291,37 +279,9 @@ fn stable_names(tokens: &[ShellToken], defaulted: &HashSet<String>) -> (HashSet<
             *value == "$?" || (!value.is_empty() && inert_arithmetic(expression.unwrap_or(value), &known, None).is_ok())
         }));
         if names.len() == known.len() {
-            break;
+            return names;
         }
     }
-    // A trap, alias or loaded builtin can rebind any name, as can a builtin
-    // whose target is an expansion.
-    let dynamic = |word: &str| word.contains(['$', '`']);
-    let indirect = tokens.split(|token| matches!(token, ShellToken::Operator(_))).any(|segment| {
-        let words: Vec<&str> = segment.iter().filter_map(|token| match token {
-            ShellToken::Word(word) => Some(word.as_str()),
-            _ => None,
-        }).collect();
-        let runs = |builtins: &[&str]| words.iter().any(|word| builtins.contains(word));
-        runs(&["trap", "alias", "enable"])
-            || (runs(&["read", "readarray", "mapfile", "getopts", "unset", "wait", "compgen"])
-                && words.iter().any(|word| dynamic(word)))
-            || (runs(&["printf"]) && words.iter().enumerate().any(|(at, word)| word.starts_with("-v")
-                && (dynamic(word) || (*word == "-v" && words.get(at + 1).is_some_and(|name| dynamic(name))))))
-            || (runs(&["export"]) && words.iter().any(|word| word.split('=').next().is_some_and(dynamic)))
-    });
-    // Arithmetic may assign a numeric name, a default expansion an empty one,
-    // an fd redirection its `{NAME}`, and the shell its own variables.
-    let single = rebindable.into_iter()
-        .filter(|name| !indirect && !names.contains(name) && !defaulted.contains(name))
-        .filter(|name| !words.contains(&format!("{{{name}}}").as_str()))
-        .filter(|name| !matches!(name.as_str(), "_" | "PWD" | "OLDPWD" | "REPLY" | "OPTARG" | "OPTIND"
-            | "MAPFILE" | "DIRSTACK" | "RANDOM" | "SRANDOM" | "SECONDS" | "LINENO" | "HISTCMD" | "EPOCHSECONDS"
-            | "EPOCHREALTIME" | "GROUPS" | "FUNCNAME" | "PPID" | "UID" | "EUID" | "SHELLOPTS" | "PIPESTATUS"
-            | "COPROC") && !["BASH", "COMP_", "READLINE_"].iter().any(|prefix| name.starts_with(prefix)))
-        .filter(|name| assignments.iter().filter(|(assigned, _)| assigned == name).count() == 1)
-        .collect();
-    (names, single)
 }
 
 fn inert_arithmetic(
@@ -1329,12 +1289,6 @@ fn collect_script(
     }
     arithmetic_commands(&projected, &mut lexed)?;
     let case_tokens = case_syntax(&projected, &lexed)?;
-    // A default expansion assigns only an unset or empty name, so any value
-    // the script gives such a name is uncertain afterwards.
-    let defaulted: HashSet<String> = lexed.parameters.iter()
-        .filter_map(|&(start, end)| default_assigned_name(projected.get(start..end)?))
-        .map(String::from)
-        .collect();
     let (tokens, literal_words, source_ends) = (lexed.tokens, lexed.literals, lexed.ends);
     let captured_status: HashSet<String> = tokens
         .iter()
@@ -1346,22 +1300,12 @@ fn collect_script(
             _ => None,
         })
         .collect();
-    let (numeric, single) = stable_names(&tokens, &defaulted);
-    // cas-9bae: literal values that standalone top-level statements bind,
-    // shared by executables and link operands. Link operands also need the
-    // default word splitting, which holds while the script never names IFS.
-    let mut proven: HashMap<String, Vec<String>> = HashMap::new();
-    let default_splitting = !inherited.contains_key("IFS")
-        && !tokens.iter().any(|token| matches!(token, ShellToken::Word(word) if word.contains("IFS")));
+    let numeric = numeric_names(&tokens);
     let mut values = inherited.clone();
     values.extend(factory_shell_variable_values(&tokens));
-    values.retain(|name, _| !defaulted.contains(name));
     // Directory operands use only bindings visible before that cd. The
     // legacy file-target expander above also collects finite loop values.
     let mut directory_values = inherited.clone();
-    for name in &defaulted {
-        directory_values.insert(name.clone(), vec![format!("${name}")]);
-    }
     for name in ENVIRONMENT_DIRECTORIES {
         if let Ok(value) = std::env::var(name) {
             directory_values
@@ -1494,29 +1438,6 @@ fn collect_script(
             statement = &statement[1..];
             skipped_keywords += 1;
         }
-        // cas-9bae: only a statement of assignment words binds this shell;
-        // any other assignment word is local to its command. A compound
-        // command or pipeline element may run in a subshell.
-        let standalone = !continuation && !statement.is_empty() && statement.iter().all(|token| matches!(token,
-            ShellToken::Word(word) if word.split_once('=').is_some_and(|(name, _)| is_shell_variable_name(name))));
-        let in_block = skipped_keywords > 0 || !open_blocks.is_empty();
-        let piped = lone_operator(&tokens, &projected, &source_ends, end).is_some();
-        // Unconditional at top level, it proves each literal value only it
-        // binds. Splitting, globbing, braces, a tilde or an expansion could
-        // change any other value.
-        let mut proven_here = HashSet::new();
-        if standalone && !in_block && !piped && !after_operator && scopes.is_empty() {
-            for (token, &at) in statement.iter().zip(&visible) {
-                if let ShellToken::Word(word) = token
-                    && let Some((name, value)) = word.split_once('=')
-                    && single.contains(name) && literal_words[at] && !value.is_empty()
-                    && !value.contains(|ch: char| ch.is_whitespace() || "$`\\*?[{}~".contains(ch))
-                {
-                    proven.insert(name.to_string(), vec![value.to_string()]);
-                    proven_here.insert(name.to_string());
-                }
-            }
-        }
         let substitution_scope = separator == Some('(')
             && matches!(statement.last(), Some(ShellToken::Word(word)) if word.ends_with('$'));
         // `NAME=(...)` assigns an array: its words are data, not a subshell.
@@ -1552,7 +1473,6 @@ fn collect_script(
                 // reclassified as executables or filesystem commands.
                 command = format!("true {command}");
             }
-            let heredoc_at = command.len();
             // The existing script-write recognizer needs the body attached to
             // its receiving command, rather than interpreted as shell words.
             let mut expanding_bodies = Vec::new();
@@ -1728,30 +1648,6 @@ fn collect_script(
                 .into_iter()
                 .flat_map(|word| expand_factory_shell_word(word, &values))
                 .collect();
-            // cas-9bae: a link operand takes proven values, unless quoting or
-            // escaping made one of its `$` data. A result that splitting,
-            // globbing, braces or a tilde could change stays unexpanded.
-            let link_command = match name {
-                Some("ln" | "link" | "cp") if default_splitting && statement.len() + skipped_keywords == visible.len() => {
-                    let operands: Vec<ShellToken> = statement.iter().zip(&statement_literals).zip(&visible[skipped_keywords..])
-                        .map(|((token, literal), &at)| {
-                            let ShellToken::Word(word) = token else { return token.clone() };
-                            let span = at.checked_sub(1).map_or(0, |before| source_ends[before])..source_ends[at];
-                            match expand_factory_shell_word(word, &proven).as_slice() {
-                                [value] if !literal && !lexed.inert_dollars.iter().any(|dollar| span.contains(dollar))
-                                    && !value.starts_with('~')
-                                    && !value.contains(|ch: char| ch.is_whitespace() || "$`\\*?[{}".contains(ch)) =>
-                                {
-                                    ShellToken::Word(value.clone())
-                                }
-                                _ => token.clone(),
-                            }
-                        })
-                        .collect();
-                    render(&operands) + &command[heredoc_at..]
-                }
-                _ => command.clone(),
-            };
             for directory in &statement_dirs {
                 let base = directory.as_deref();
                 for raw in bash_write_targets(&command) {
@@ -1780,7 +1676,7 @@ fn collect_script(
                 if matches!(name, Some("ln" | "link" | "cp")) {
                     let base =
                         base.ok_or("a link with an unresolved effective working directory")?;
-                    for link in bash_link_creations(&link_command, base) {
+                    for link in bash_link_creations(&command, base) {
                         effects.links.push((link, base.to_path_buf()));
                     }
                 }
@@ -1975,21 +1871,12 @@ fn collect_script(
             for name in rebound.into_iter().chain(unknown).filter(|name| is_shell_variable_name(name)).collect::<Vec<_>>() {
                 directory_values.insert(name.into(), vec![format!("${name}")]);
             }
-            // The command sees a local assignment; afterwards the parent
-            // keeps either value.
-            let local = name != Some("export") && !standalone;
-            let mut restore = Vec::new();
             for word in assignments.iter().filter(|word| substituted != Some(*word)) {
                 if let Some((name, value)) = word.split_once('=')
                     && is_shell_variable_name(name)
-                    && !defaulted.contains(name)
                 {
                     let expanded = expand_factory_shell_word(value, &directory_values);
-                    let may_skip = !proven_here.contains(name) && (in_block || piped
-                        || if numeric.contains(name) { numeric_may_skip } else { assignment_may_skip });
-                    if local {
-                        restore.push((name.to_string(), directory_values.get(name).cloned()));
-                    }
+                    let may_skip = if numeric.contains(name) { numeric_may_skip } else { assignment_may_skip };
                     bind_alternatives(&mut directory_values, name, expanded, may_skip);
                 }
             }
@@ -2090,13 +1977,6 @@ fn collect_script(
                     }
                 }
             }
-            for (name, prior) in restore {
-                let local_values = directory_values.remove(&name).unwrap_or_default();
-                if let Some(prior) = prior {
-                    directory_values.insert(name.clone(), prior);
-                }
-                bind_alternatives(&mut directory_values, &name, local_values, true);
-            }
         }
         match syntax {
             CaseSyntax::FirstArm => case_entries.push(dirs.clone()),
@@ -2112,7 +1992,7 @@ fn collect_script(
                 if scopes.len() >= 8 {
                     return Err("a shell payload beyond the resolution limit");
                 }
-                if let Some(name) = array_name.as_ref().filter(|name| !defaulted.contains(*name)) {
+                if let Some(name) = &array_name {
                     let elements = array_elements(&tokens[end + 1..]).iter()
                         .flat_map(|element| expand_factory_shell_word(element, &directory_values))
                         .collect();

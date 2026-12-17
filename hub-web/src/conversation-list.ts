@@ -95,6 +95,7 @@ export interface ConversationRow {
    * marked, so the others never read as copies of it.
    */
   group?: { key: string; label: string; size: number; first: boolean; active: boolean };
+  birth?: string;
   finish?: (row: ConversationRow) => void;
   finishReceipt?: CommandReceipt;
   /** This device may end the session (factory-manage). */
@@ -781,8 +782,13 @@ export class ConversationList {
    * the confirmation's own button ends anything.
    */
   private renderEnd(control: HTMLElement, row: ConversationRow, end?: (row: ConversationRow) => Promise<void>): void {
+    // A replacement with the same name needs a new confirmation.
+    if (control.dataset.birth !== (row.birth ?? "")) {
+      this.ending.delete(row.key);
+      control.dataset.birth = row.birth ?? "";
+    }
     const state = end ? this.ending.get(row.key) : undefined;
-    const signature = JSON.stringify([row.supervisor, row.host, row.startedAt, !!row.finish, !!end, state]);
+    const signature = JSON.stringify([row.supervisor, row.host, row.birth, !!row.finish, !!end, state]);
     if (control.dataset.signature === signature) return;
     control.dataset.signature = signature;
     control.dataset.state = state === undefined ? "idle" : typeof state === "object" ? "error" : state;

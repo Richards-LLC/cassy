@@ -493,6 +493,11 @@ export class SupervisorCommandSession {
     }
   }
   readonly receipts = new Map<string, CommandReceipt>();
+  private lastFinish?: { ref: string; birth?: string };
+  get finishReceipt(): CommandReceipt | undefined {
+    const last = this.lastFinish;
+    return last && last.birth === this.options.birth?.() ? this.receipts.get(last.ref) : undefined;
+  }
   private readonly dismissed = new Set<string>();
   private readonly cancelling = new Set<string>();
   get visibleReceipts(): CommandReceipt[] { return [...this.receipts.values()].filter(receipt => !this.dismissed.has(receipt.client_ref)); }
@@ -556,6 +561,7 @@ export class SupervisorCommandSession {
     }
     this.clearRefusals(command, false);
     for (const [other, card] of this.receipts) if (card.command === command && card.phase === "rejected") this.receipts.delete(other);
+    if (command === "finish") this.lastFinish = { ref, birth: this.options.birth?.() };
     if (command === "exit") this.exitSentAt.set(ref, Date.now());
     this.options.changed(); this.poll(ref);
   }

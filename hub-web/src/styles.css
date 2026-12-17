@@ -3371,12 +3371,12 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
   --actions-width: calc(var(--session-action) + var(--space-3));
   padding-right: var(--actions-width);
 }
-.project-card .conversation-row.endable.finishable { --actions-width: calc(2 * var(--session-action) + calc(var(--space-3) + var(--space-2))); }
-.project-card .conversation-row.bestowable:is(.endable, .finishable) { padding-right: calc(var(--actions-width) + calc(2 * var(--space-8))); }
+.project-card .conversation-row.endable.finishable { --actions-width: calc(2 * var(--session-action) + var(--space-3) + var(--space-2)); }
+.project-card .conversation-row.bestowable:is(.endable, .finishable) { padding-right: calc(var(--actions-width) + var(--space-16)); }
 .conversation-row:is(.endable, .finishable) + .conversation-bestow[data-state="idle"] .conversation-bestow-ask { right: calc(var(--session-action) + var(--space-3)); }
-.conversation-row.endable.finishable + .conversation-bestow[data-state="idle"] .conversation-bestow-ask { right: calc(2 * var(--session-action) + calc(var(--space-3) + var(--space-2))); }
+.conversation-row.endable.finishable + .conversation-bestow[data-state="idle"] .conversation-bestow-ask { right: calc(2 * var(--session-action) + var(--space-3) + var(--space-2)); }
 .conversation-end[data-state="idle"] { position: relative; height: 0; margin: 0; justify-content: flex-end; }
-.conversation-end[data-state="idle"] > button { position: absolute; right: var(--space-2); bottom: calc(1 * var(--space-unit)); }
+.conversation-end[data-state="idle"] > button { position: absolute; right: var(--space-2); bottom: var(--space-unit); }
 .conversation-end[data-state="idle"] > .conversation-finish-ask:not(:only-child) { right: calc(var(--session-action) + var(--space-4)); }
 .conversation-bestow:not([data-state="idle"]) + .conversation-end[data-state="idle"] { display: none; }
 .conversation-bestow-cancel, .conversation-bestow-confirm { min-width: 7.5em; padding: calc(3 * var(--space-unit)) calc(10 * var(--space-unit)); border: var(--line-width) var(--line-style) var(--line-subtle); border-radius: var(--radius-pill); background: var(--color-transparent); color: var(--ink-mid); }

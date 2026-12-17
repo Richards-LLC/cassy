@@ -514,7 +514,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 - **Goal:** each session opens onto its own conversation, or an honest empty state with its live activity, never another session's old thread; stopped sessions disappear automatically
 - **Touches:** `hub-web/src/conversation-history.ts`, `hub-web/src/conversation-view.ts`, `hub-web/src/conversation-list.ts`, `hub-web/src/project-navigation.ts`, `hub-web/src/connection.ts`, `hub-web/src/worker-visibility.ts`, `crates/cas-hub/src/server.rs`, `crates/cas-hub/src/server/**`, `crates/cas-factory-runtime/src/factory/session.rs`, `cas-cli/src/cli/factory/lifecycle.rs`
 - **Suite:** `hub-web/e2e/journeys/session-identity.journey.ts`
-- **Gaps:** the daemon's session-bound history page, the catalog's last activity and the hub's End session are doubled; that ending a session stops its daemon is proven on a real machine at epic assembly
+- **Gaps:** the daemon's session-bound history page, the catalog's last activity and the hub's Exit are doubled; that ending a session stops its daemon is proven on a real machine at epic assembly
 
 #### Steps
 
@@ -525,7 +525,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 5. The empty thread follows the connection — off the network it says it is reconnecting to Atlas · Linux and offers no action of its own; the header's Raw output and Interrupt stay, marked unavailable and saying why ("Lost connection to Atlas · Linux. Interrupt and raw output return when it reconnects.") to the eye and to a screen reader, and pressing one says why instead of opening; back on, the plain copy returns and both are available again
 6. On a phone, the header's Raw output and Interrupt are full-size targets — at 390 each is at least 44 px each way, and Raw output opens and closes
 7. Each session shows its own conversation — the lowest row stays in view when it opens; another session's turns, even from a daemon that still sends project-wide history, appear only in its earlier section; a conversation with history never flashes a "no messages" card while its first page loads
-8. End a stale session — End session asks first, names what stops, and only the confirmation ends it; the row leaves the group
+8. End a stale session — Exit asks first, names what stops, and only the confirmation ends it; the row leaves the group
 
 #### Expected experience
 
@@ -536,7 +536,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 #### Edge paths
 
 - A turn with no session recorded is filed under "Earlier messages with no session recorded".
-- A device without `factory:manage` sees no End session; the hub refuses the call with 403 `scope_denied`.
+- A device without `factory:manage` sees no Exit; the hub refuses the call with 403 `scope_denied`.
 - Under Needs pairing, Reconnecting or Unreachable the empty thread says why new messages cannot arrive; before its first page has loaded it claims no messages at all (cas-010f).
 - Ending a session whose daemon PID now belongs to another process only cleans up its metadata.
 - Every canonical project has one closed outlined card across machines, including singletons. Machine chips expose online state and filter; rows expose supplied harness/email or gracefully omit them. Verify boundaries at 1280 and 390 pixels in light, dark and forced colors (cas-6024).
@@ -585,7 +585,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 
 ### HUB-J16 · End a session from my phone
 
-- **Entry:** `/commander/` on a phone (390×844, touch), one project with seven live sessions on one machine, and a device that may end sessions
+- **Entry:** `/commander/` on a phone (390×844, touch), a device that can manage seven sessions, then a supervisor with a paired remote worker host
 - **Goal:** see at least six of the sessions at once, and end one with a confirmation that appears immediately, is focused and is fully visible
 - **Touches:** `hub-web/src/conversation-list.ts`, `hub-web/src/styles.css`, `hub-web/src/main.ts`
 - **Suite:** `hub-web/e2e/journeys/end-session.journey.ts`
@@ -593,20 +593,25 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 
 #### Steps
 
-1. See six sessions at once — under "gabber-studio · 7 conversations on Atlas", each row leads with its codename, End session is a glyph button in its own column at the row's end, and at least six rows are fully in view
+1. See six sessions at once — under "gabber-studio · 7 conversations on Atlas", each row leads with its codename, Exit is a glyph button in its own column at the row's end, and at least six rows are fully in view
 2. Tap a session's time to open it, then come back — the time belongs to the row (End is a 44px column of its own beside it), the session opens, and back on the list all seven are still there
-3. End session asks at once, focused on Cancel — on the last row the confirmation is present in the same task as the tap, Cancel has focus, both buttons are fully in view, and no row leaves the list
-4. Cancel, then end it from the keyboard — Cancel returns focus to End session; Enter, Shift+Tab to the confirmation's End session and Enter end it, the heading reads 6 sessions, and focus lands on the row before the ended last row, never on the page
+3. Exit asks at once, focused on Cancel — on the last row the confirmation is present in the same task as the tap, Cancel has focus, both buttons are fully in view, and no row leaves the list
+4. A failed Exit keeps its row and returns focus for retry (cas-a549) — the failure is announced once
+5. Cancel, then end it from the keyboard — Enter opens confirmation, Tab reaches Exit and Enter confirms. Six sessions remain and focus returns to the preceding row
+6. Only the owner offers session controls — the remote machine hosts workers and then empties its roster
+7. Finish reports refusal and then completion on Atlas — each request reaches the selected supervisor
+8. An Exit receipt cannot hide a still-running session — the row stays available for retry
+9. Exit stays confirmed after refresh and reconnect — both catalogs refresh and the supervisor stays gone
 
 #### Expected experience
 
-- A phone shows the sessions, not a column of End session lines.
+- A phone shows the sessions, not a column of Exit lines.
 - Ending a session is a deliberate two-step that never blanks the list or loses focus.
 
 #### Edge paths
 
-- A desktop keeps the worded End session line under each row (HUB-J14 covers it, including the last row's confirmation in view).
-- A failed end shows its error under the row and offers End session again.
+- Desktop and phone show the same Exit power icon with a named target and tooltip.
+- A failed end shows its error under the row and offers Exit again.
 - A session named from the CLI can be ended under the same name rule, including `q`, `q2`, and `build_dev.v1`; the hub's launch/attach validation uses that rule too. The real authenticated handler regression `hub::tests::end_session_writes_audit_row` covers this boundary (cas-1ce3).
 
 ### HUB-J17 · Run the fleet from a conversation
@@ -937,7 +942,7 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 - One crown per project card, on the holder's row after its name; no other row carries a mark. The row's spoken name says it holds the crown.
 - A holder that renews shows no countdown. Once it is silent the countdown follows the machine name, wrapping under the name where the line is too short, and changes each minute; it takes the warning colour only under two minutes.
 - Bestow appears on every other reachable supervisor only for a pairing with `factory:manage`. Its one confirmation names both supervisors, focuses Cancel first, and sends one `bestow_crown` operation; the crown then moves, focus lands on the new holder and a status region says who holds it.
-- Bestow is its own target at desktop and 390 px, clear of the row's time and of End session, which stays on the row's own line as its power glyph.
+- Bestow is its own target at desktop and 390 px, clear of the row's time and of Exit, which stays on the row's own line as its power glyph.
 
 #### Edge paths
 

@@ -518,9 +518,9 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
     await backToList();
     // cas-ade2: noble-cheetah-84 is the second row by supervisor name.
     const end = list.getByTestId("conversation-end").nth(1);
-    // cas-f60a: a double-click on End session opens the confirmation and
+    // cas-f60a: a double-click on Exit opens the confirmation and
     // nothing more. Its destructive button is never where the pointer was.
-    const ask = end.getByRole("button", { name: "End session noble-cheetah-84 on Atlas" });
+    const ask = end.getByRole("button", { name: "Exit noble-cheetah-84 on Atlas" });
     await expect(ask).toBeVisible();
     const box = (await ask.boundingBox())!;
     const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -528,20 +528,20 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
     await expect(end.getByTestId("conversation-end-question")).toContainText("noble-cheetah-84");
     expect(hub.ends).toEqual([]);
     // cas-488f: ask the hit test a yes/no question. Whatever is under the
-    // pointer (Cancel, the question, or nothing), it must not be End session.
+    // pointer (Cancel, the question, or nothing), it must not be Exit.
     const underPointer = await page.evaluate(({ x, y }) => {
       const hit = document.elementFromPoint(x, y);
       return { hit: hit ? `${hit.tagName.toLowerCase()}.${hit.className}` : "nothing", confirm: Boolean(hit?.closest(".conversation-end-confirm")) };
     }, point);
     expect(underPointer.confirm, `the confirm is not under the pointer (hit: ${underPointer.hit})`).toBe(false);
-    // Cancel comes first and End session's confirmation directly after it.
-    await expect(end.getByRole("button")).toHaveText(["Cancel", "End session"]);
+    // Cancel comes first and Exit's confirmation directly after it.
+    await expect(end.getByRole("button")).toHaveText(["Cancel", "Exit"]);
     // cas-d6bf: a lower row's confirmation is in view and focused, and the list stays whole.
     await expect(end.getByRole("button", { name: "Cancel" })).toBeFocused();
-    await expect(end.getByRole("button", { name: "End session", exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(end.getByRole("button", { name: "Exit", exact: true })).toBeInViewport({ ratio: 1 });
     await expect(rows).toHaveCount(3);
     expect(hub.ends).toEqual([]);
-    await end.getByRole("button", { name: "End session", exact: true }).click();
+    await end.getByRole("button", { name: "Exit", exact: true }).click();
     await expect(row("noble-cheetah-84")).toHaveCount(0);
     expect(hub.ends).toEqual([{ machine: "atlas", session: NOBLE, scopes: [...SCOPES, "factory-manage"] }]);
     await expect(list.getByTestId("conversation-group-head")).toContainText("2");

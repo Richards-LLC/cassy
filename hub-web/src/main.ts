@@ -672,7 +672,6 @@ let messageDelivery: { session: string; target: string; clientRef: string } | un
 /** The refused send whose text Edit put back in the composer (F6): the next
  * composer send in that thread is its edited version and retires it. */
 let editingRefused: { threadKey: string; id: string } | undefined;
-/** Sessions this page ended (cas-55a4): they leave the list instead of reading "Unreachable". */
 // Why a send did not happen has to survive the render that follows it, and has
 // to sit beside the composer: a toast is gone before a phone operator has
 // finished reading it, and a disabled button says nothing at all.
@@ -5283,7 +5282,7 @@ async function endConversationSession(row: ConversationRow): Promise<void> {
   const connection = connections.get(row.machineId);
   if (!connection) throw new Error("this machine is not connected");
   const destination = sessions.get(row.machineId)?.find(item => item.name === row.session);
-  if (!destination || !sessionRunning(destination)) throw new Error("Session unavailable.");
+  if (!destination || !sessionRunning(destination) || destination.started_at !== row.birth) throw new Error("Session unavailable.");
   await connection.endSession(row.session, destination.started_at);
   countUsage("session.end");
   const current = sessions.get(row.machineId)?.find(item => item.name === row.session);
@@ -5297,6 +5296,10 @@ async function endConversationSession(row: ConversationRow): Promise<void> {
   }
   if (selectedMachineId === row.machineId && selectedSession === row.session) commitSelection({ machineId: row.machineId });
   render();
+  // The last row takes the whole project card and its inline notice with it.
+  if (!conversationRows.some(other => sessionProjectKey(other) === sessionProjectKey(row) && other.key !== row.key)) {
+    toast(`${row.supervisor} on ${machineName(row.host)} ended.`);
+  }
 }
 
 /**
@@ -5480,9 +5483,10 @@ function renderConversationList(): void {
     const history = conversationHistories.get(key);
     const working = history && supervisorWorking(history, connectionStates.get(machine.id), [...paneLastActivity].some(([paneId, at]) => paneId.startsWith(`${key}:`) && Date.now() - at < WORKING_WINDOW_MS));
     return {
+      birth: session.started_at,
       finish: machine.scopes.includes("pane-input") && !session.dormant && hubSupports(machine.id, "supervisor_commands")
         ? (row: ConversationRow) => void requestCardCommand(row, "finish") : undefined,
-      finishReceipt: [...(supervisorCommands.get(key)?.receipts.values() ?? [])].filter(receipt => receipt.command === "finish").at(-1),
+      finishReceipt: supervisorCommands.get(key)?.finishReceipt,
       mcp_reload_needed: session.mcp_reload_needed,
       supervisor_build: session.supervisor_build,
       crown: projectCrown([session, { crown: bestowedCrowns.get(key) }]),

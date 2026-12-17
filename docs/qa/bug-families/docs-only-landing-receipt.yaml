@@ -1,9 +1,9 @@
 title: Docs-only landing receipts
 statement: >-
-  A complete docs-only delivery can land with successful classifier and Docs Lint
-  jobs when code jobs are skipped. Earlier code behind a docs-only tip still
-  requires code CI. Every receipt binds the exact tip, base and tree, and a moved
-  landing base refuses it. Markdown web inputs keep full validation. Documentation
-  that selects script validation requires successful scoped checks and fan-in in
-  the same run; selected failed, pending or missing jobs refuse admission.
+  CI alone selects required validation. A docs-only factory delivery can land
+  when its latest base-bound landing proof and Fast Validation both succeed in
+  one check suite. Missing or unsuccessful proof or fan-in, mismatched comparison
+  bases, and pull-request or epic-push proofs refuse. Code behind a docs-only tip
+  keeps full code validation. Every receipt binds the exact tip, base and tree;
+  a moved landing base refuses it.
 tasks: [cas-52b58]

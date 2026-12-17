@@ -2,11 +2,10 @@
   "version": 1,
   "branches": ["main"],
   "workflow": "CI",
-  "docs_only_jobs": ["Classify CI diff", "Docs Lint"],
-  "docs_script_jobs": ["Scoped Validation (fast)", "Fast Validation"],
   "required_jobs": [
     "Fast Validation",
     "Fast Validation — suite archive build",
     "Fast Validation — suite shard *"
-  ]
+  ],
+  "landing_proof": "Landing proof *"
 }

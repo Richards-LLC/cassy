@@ -1231,6 +1231,23 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
                 self.assertNotIn('toolchain install', (fixture / 'rustup/calls').read_text())
                 self.assertFalse((fixture / 'github-env').exists())
 
+    def test_landing_proof_requires_factory_push_and_successful_fan_in(self):
+        job = self.ci()['jobs']['landing-proof']
+        self.assertEqual(set(job['needs']), {'ci-diff', 'fast-validation'})
+        self.assertEqual(job['name'], 'Landing proof ${{ needs.ci-diff.outputs.class }} ${{ needs.ci-diff.outputs.comparison-base }}')
+        for event, ref in itertools.product(
+                ['push', 'pull_request', 'merge_group', 'workflow_dispatch', 'schedule'],
+                ['refs/heads/factory/probe', 'refs/heads/epic/probe', 'refs/heads/main', 'refs/pull/1/merge']):
+            context = {'github.event_name': event, 'github.ref': ref}
+            self.assertEqual(self.gh_expr(job['if'], context),
+                             event == 'push' and ref == 'refs/heads/factory/probe')
+        step, = job['steps']
+        self.assertEqual(step['env'], {'CLASSIFICATION': '${{ needs.ci-diff.result }}',
+                                      'VALIDATION': '${{ needs.fast-validation.result }}'})
+        for classifier, validation in itertools.product(['success', 'failure', 'cancelled', 'skipped', ''], repeat=2):
+            self.assertEqual(self.run_body(step['run'], {'CLASSIFICATION': classifier, 'VALIDATION': validation}).returncode == 0,
+                             classifier == validation == 'success')
+
     def test_real_required_rollup_rejects_every_failed_or_cancelled_dependency(self):
         jobs = self.ci()['jobs']
         job = jobs['fast-validation']
@@ -1252,7 +1269,7 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
         for event, ref, classification, lint_runs, gate_runs in [
                 ('pull_request', 'refs/pull/1/merge', 'docs-only', True, True),
                 ('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1', 'docs-only', True, True),
-                ('push', 'refs/heads/factory/w', 'docs-only', True, False),
+                ('push', 'refs/heads/factory/w', 'docs-only', True, True),
                 ('workflow_dispatch', 'refs/heads/main', 'docs-only', False, False),
                 ('pull_request', 'refs/pull/1/merge', 'rust-touched', False, True),
                 ('pull_request', 'refs/pull/2/merge', '', False, True)]:  # Release PR with classifier skipped.

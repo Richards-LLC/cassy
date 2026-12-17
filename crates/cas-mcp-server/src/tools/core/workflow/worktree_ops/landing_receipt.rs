@@ -5,8 +5,8 @@
 //! tip in which every required job succeeded at full scope, the base that tip
 //! was proven on, the ordered delivery commits and the proven tree. The merge
 //! lands only when the target still sits on that base and the landing head
-//! carries that exact tree. Docs-only deliveries use the CI classifier over
-//! the whole base..tip diff and require the classifier and docs jobs instead.
+//! carries that exact tree. Docs-only deliveries require CI's factory-push
+//! proof of its comparison base and its successful validation fan-in.
 //! A lint-only green for code, a cancelled or missing required
 //! shard, a missing receipt, a moved base or a different tree all refuse.
 //! Optional jobs are never read, so a cancelled optional job cannot refuse
@@ -16,7 +16,6 @@ use super::*;
 
 /// The in-repository policy that opts a target branch into receipt landing.
 pub(super) const POLICY_PATH: &str = ".github/landing-receipt.json";
-const CLASSIFICATION_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,9 +29,7 @@ pub(super) struct Policy {
     /// matches a job family; `k/M` members must all be present.
     pub(super) required_jobs: Vec<String>,
     #[serde(default)]
-    pub(super) docs_only_jobs: Vec<String>,
-    #[serde(default)]
-    pub(super) docs_script_jobs: Vec<String>,
+    pub(super) landing_proof: Option<String>,
 }
 
 /// The policy at `tip` (the target's tip) when it governs branch `target`. A
@@ -139,18 +136,12 @@ fn rank(jobs: &Jobs) -> u8 {
     }
 }
 
-fn judge_suite(policy: &Policy, runs: &[&serde_json::Value], docs_scripts: Option<bool>) -> Jobs {
+fn judge_suite(policy: &Policy, runs: &[&serde_json::Value]) -> Jobs {
     let id = |run: &serde_json::Value| run.get("id").and_then(serde_json::Value::as_u64).unwrap_or(0);
     let url = runs.iter().find_map(|run| run_url(run));
     let mut passed = Vec::new();
     let mut verdicts = Vec::new();
-    let mut patterns = if docs_scripts.is_some() { policy.docs_only_jobs.clone() } else { policy.required_jobs.clone() };
-    if docs_scripts.is_some() {
-        for pattern in policy.required_jobs.iter().chain(&policy.docs_script_jobs) {
-            if !patterns.contains(pattern) { patterns.push(pattern.clone()); }
-        }
-    }
-    for pattern in &patterns {
+    for pattern in &policy.required_jobs {
         // The latest attempt of each job in the family decides.
         let mut latest: Vec<&serde_json::Value> = Vec::new();
         for &run in runs {
@@ -160,13 +151,6 @@ fn judge_suite(policy: &Policy, runs: &[&serde_json::Value], docs_scripts: Optio
                 Some(seen) => *seen = run,
                 None => latest.push(run),
             }
-        }
-        if docs_scripts.is_some()
-            && !policy.docs_only_jobs.contains(pattern)
-            && !(docs_scripts == Some(true) && policy.docs_script_jobs.contains(pattern))
-            && latest.iter().all(|run| text(run, "conclusion") == Some("skipped"))
-        {
-            continue;
         }
         if latest.is_empty() {
             verdicts.push(Jobs::Absent { job: pattern.clone() });
@@ -207,13 +191,13 @@ fn judge_suite(policy: &Policy, runs: &[&serde_json::Value], docs_scripts: Optio
 /// Judge every workflow run (check suite) at one commit. A complete run is the
 /// receipt unless a newer run at the same commit went red. Without one, the
 /// most actionable verdict refuses, the newest run first on a tie.
-fn judge(policy: &Policy, runs: &[serde_json::Value], docs_scripts: Option<bool>) -> Jobs {
+fn judge(policy: &Policy, runs: &[serde_json::Value]) -> Jobs {
     let suite = |run: &serde_json::Value| run.pointer("/check_suite/id").and_then(serde_json::Value::as_u64).unwrap_or(0);
     let mut suites: Vec<u64> = runs.iter().map(suite).collect();
     suites.sort_unstable();
     suites.dedup();
     let judged: Vec<Jobs> = suites.iter().rev()
-        .map(|id| judge_suite(policy, &runs.iter().filter(|run| suite(run) == *id).collect::<Vec<_>>(), docs_scripts))
+        .map(|id| judge_suite(policy, &runs.iter().filter(|run| suite(run) == *id).collect::<Vec<_>>()))
         .collect();
     for (index, jobs) in judged.iter().enumerate() {
         if matches!(jobs, Jobs::Complete { .. }) {
@@ -235,45 +219,26 @@ fn no_receipt(tip: &str, reason: impl std::fmt::Display) -> Refusal {
     })
 }
 
-fn docs_only(cwd: &Path, base: &str, tip: &str) -> Option<bool> {
-    let classify = || -> Result<Option<bool>, String> {
-        let scripts = tempfile::tempdir().map_err(|error| error.to_string())?;
-        let deadline = crate::bounded_process::Deadline::after(CLASSIFICATION_TIMEOUT);
-        for file in ["scripts/classify-ci-diff.sh", "scripts/ci_rust_inputs.py", "scripts/classify-web-inputs.py",
-            "scripts/ci-script-tests-for-diff.py", "cas-cli/Makefile"] {
-            let content = ci_git(cwd, &["show", &format!("{base}:{file}")], deadline)?;
-            let path = scripts.path().join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).map_err(|error| error.to_string())?;
-            std::fs::write(path, content).map_err(|error| error.to_string())?;
-        }
-        let mut command = Command::new("bash");
-        command.current_dir(cwd).arg(scripts.path().join("scripts/classify-ci-diff.sh")).args([base, tip]);
-        let output = crate::bounded_process::run_command(&mut command, deadline, CLASSIFICATION_TIMEOUT)
-            .map_err(|error| format!("CI diff classifier failed: {error:?}"))?;
-        if !output.status.success() || output.stdout != b"docs-only\n" { return Ok(None); }
-        let mut command = Command::new("python3");
-        command.current_dir(cwd).arg(scripts.path().join("scripts/classify-web-inputs.py")).args([base, tip, "--dist-policy"]);
-        let output = crate::bounded_process::run_command(&mut command, deadline, CLASSIFICATION_TIMEOUT)
-            .map_err(|error| format!("CI web classifier failed: {error:?}"))?;
-        if !output.status.success() || output.stdout != b"false false\n" { return Ok(None); }
-        let mut command = Command::new("python3");
-        command.current_dir(cwd).args(["-B", "-c", r#"
-from pathlib import Path
-import runpy, subprocess, sys
-selector = runpy.run_path(sys.argv[1])
-changed = subprocess.check_output(['git', 'diff', '--name-only', '--no-renames', sys.argv[2], sys.argv[3]], text=True).splitlines()
-selected = selector['select'](selector['tier_commands'](Path(sys.argv[1]).parent.parent), changed)
-print(str(selector['requirements'](selected)['needed']).lower())
-"#]).arg(scripts.path().join("scripts/ci-script-tests-for-diff.py")).args([base, tip]);
-        let output = crate::bounded_process::run_command(&mut command, deadline, CLASSIFICATION_TIMEOUT)
-            .map_err(|error| format!("CI script selector failed: {error:?}"))?;
-        Ok(match (output.status.success(), output.stdout.as_slice()) {
-            (true, b"true\n") => Some(true),
-            (true, b"false\n") => Some(false),
-            _ => None,
-        })
-    };
-    classify().unwrap_or(None)
+/// CI alone selects validation jobs. The latest proof across all attempts
+/// identifies the one suite whose fan-in and comparison base may admit docs.
+fn judge_docs(policy: &Policy, runs: &[serde_json::Value], base: &str) -> Option<Jobs> {
+    let pattern = policy.landing_proof.as_deref()?;
+    let prefix = pattern.strip_suffix('*')?;
+    let proof = runs.iter()
+        .filter(|run| text(run, "name").is_some_and(|name| matches(pattern, job_name(name))))
+        .max_by_key(|run| run.get("id").and_then(serde_json::Value::as_u64).unwrap_or(0))?;
+    let expected = format!("{prefix}docs-only {base}");
+    let suite = proof.pointer("/check_suite/id").and_then(serde_json::Value::as_u64);
+    if text(proof, "name").map(job_name) != Some(expected.as_str())
+        || proof.get("landing_factory_push").and_then(serde_json::Value::as_bool) != Some(true)
+        || suite.is_none()
+    {
+        return Some(Jobs::Absent { job: expected });
+    }
+    let docs = Policy { required_jobs: vec![expected, "Fast Validation".into()], ..policy.clone() };
+    Some(judge_suite(&docs, &runs.iter()
+        .filter(|run| run.pointer("/check_suite/id").and_then(serde_json::Value::as_u64) == suite)
+        .collect::<Vec<_>>()))
 }
 
 /// The receipt for the delivery at `source` (a branch or commit), read from
@@ -290,9 +255,32 @@ pub(super) fn admit(
     let tip = git_line(cwd, &["rev-parse", "--verify", &format!("{source}^{{commit}}")])
         .map_err(|reason| no_receipt(source, reason))?;
     let runs = repo.and_then(|repo| {
-        let output = fetch_branch_ci(&tip, cwd, repo, &crate::github_repo::gh_binary());
+        let binary = crate::github_repo::gh_binary();
+        let output = fetch_branch_ci(&tip, cwd, repo, &binary);
         let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).ok().filter(|_| output.success)?;
-        parsed.get("check_runs")?.as_array().cloned()
+        let mut runs = parsed.get("check_runs")?.as_array()?.clone();
+        let mut workflows = std::collections::HashMap::new();
+        for run in &mut runs {
+            if !policy.landing_proof.as_deref().is_some_and(|pattern|
+                text(run, "name").is_some_and(|name| matches(pattern, job_name(name))))
+            { continue; }
+            let workflow_id = text(run, "html_url").and_then(|url| url.split_once("/actions/runs/"))
+                .and_then(|(_, tail)| tail.split('/').next()?.parse::<u64>().ok());
+            let Some(id) = workflow_id else { continue };
+            let workflow = workflows.entry(id).or_insert_with(|| {
+                let output = super::branch_ci::gh_api_get(&format!("repos/{repo}/actions/runs/{id}"), cwd, &binary);
+                serde_json::from_slice::<serde_json::Value>(&output.stdout).ok().filter(|_| output.success)
+            });
+            let factory = workflow.as_ref().is_some_and(|workflow|
+                text(workflow, "event") == Some("push")
+                    && text(workflow, "head_branch").is_some_and(|branch| branch.starts_with("factory/"))
+                    && text(workflow, "head_sha") == Some(tip.as_str())
+                    && text(workflow, "name") == Some(policy.workflow.as_str())
+                    && workflow.get("check_suite_id").and_then(serde_json::Value::as_u64).is_some()
+                    && workflow.get("check_suite_id") == run.pointer("/check_suite/id"));
+            run["landing_factory_push"] = serde_json::json!(factory);
+        }
+        Some(runs)
     });
     gate(policy, cwd, &tip, target, runs.as_deref())
 }
@@ -311,9 +299,14 @@ fn gate(
     };
     let target_tip = git_line(cwd, &["rev-parse", "--verify", &format!("{target}^{{commit}}")]).map_err(Refusal::Landing)?;
     let base = git_line(cwd, &["merge-base", tip, &target_tip]).map_err(Refusal::Landing)?;
-    let docs_scripts = if policy.docs_only_jobs.is_empty() { None } else { docs_only(cwd, &base, tip) };
-    let docs_scripts = docs_scripts.filter(|needed| !*needed || !policy.docs_script_jobs.is_empty());
-    let (run, jobs) = match judge(policy, runs, docs_scripts) {
+    let (verdict, scope) = match judge(policy, runs) {
+        complete @ Jobs::Complete { .. } => (complete, "full"),
+        full => match judge_docs(policy, runs, &base) {
+            Some(docs) => (docs, "docs-only"),
+            None => (full, "full"),
+        },
+    };
+    let (run, jobs) = match verdict {
         Jobs::Complete { run, jobs } => (run, jobs),
         Jobs::Pending { url } => return Err(Refusal::Ci(BranchCiState::CodePending { sha: tip.to_string(), url, waiting_for_rerun: false })),
         Jobs::Red { job, url } => return Err(Refusal::Ci(BranchCiState::Red { sha: tip.to_string(), url, job: Some(job) })),
@@ -342,7 +335,7 @@ fn gate(
         tree: git_line(cwd, &["rev-parse", &format!("{tip}^{{tree}}")]).map_err(Refusal::Landing)?,
         base,
         deliveries,
-        scope: if docs_scripts.is_some() { "docs-only" } else { "full" },
+        scope,
         jobs,
     };
     receipt.admit_base(&target_tip).map_err(|mismatch| Refusal::Landing(receipt.explain(&mismatch)))?;
@@ -426,29 +419,19 @@ mod tests {
             fixture.git(&["init", "-q", "-b", "main"]);
             std::fs::create_dir_all(fixture.path().join(".github")).unwrap();
             std::fs::write(fixture.path().join(POLICY_PATH), SHIPPED_POLICY).unwrap();
-            std::fs::create_dir_all(fixture.path().join("scripts")).unwrap();
-            for (file, content) in [
-                ("classify-ci-diff.sh", include_str!("../../../../../../../scripts/classify-ci-diff.sh")),
-                ("ci_rust_inputs.py", include_str!("../../../../../../../scripts/ci_rust_inputs.py")),
-                ("classify-web-inputs.py", include_str!("../../../../../../../scripts/classify-web-inputs.py")),
-                ("ci-script-tests-for-diff.py", include_str!("../../../../../../../scripts/ci-script-tests-for-diff.py")),
-            ] {
-                std::fs::write(fixture.path().join("scripts").join(file), content).unwrap();
-            }
-            std::fs::create_dir_all(fixture.path().join("cas-cli")).unwrap();
-            std::fs::write(fixture.path().join("cas-cli/Cargo.toml"), include_str!("../../../../../../../cas-cli/Cargo.toml")).unwrap();
-            std::fs::write(fixture.path().join("cas-cli/Makefile"), include_str!("../../../../../../../cas-cli/Makefile")).unwrap();
             fixture.commit("base", "base.rs");
             fixture.git(&["switch", "-qc", "factory/fixture"]);
             let tip = fixture.commit("delivery", file);
             fixture.git(&["switch", "-q", "main"]);
             let gh = fixture.path().join(".git/gh-fixture");
             crate::test_paths::warm_stub(&gh, &format!(
-                "#!/bin/sh\ncase \"$4\" in\n*/check-runs) cat '{}' ;;\n*) exit 97 ;;\nesac\n",
+                "#!/bin/sh\ncase \"$4\" in\n*/check-runs) cat '{}' ;;\n*/actions/runs/700) cat '{}' ;;\n*) exit 97 ;;\nesac\n",
                 fixture.path().join(".git/checks.json").display(),
+                fixture.path().join(".git/workflow.json").display(),
             ));
             let mut fixture = Fixture { tip, ..fixture };
             fixture._env.set(crate::github_issue_attach::GH_BIN_ENV, gh);
+            fixture.workflow("push", "factory/fixture");
             fixture
         }
 
@@ -468,7 +451,6 @@ mod tests {
         }
 
         fn commit(&self, message: &str, file: &str) -> String {
-            std::fs::create_dir_all(self.path().join(file).parent().unwrap()).unwrap();
             std::fs::write(self.path().join(file), format!("// {message}\n")).unwrap();
             self.git(&["add", "."]);
             self.git(&["commit", "-qm", message]);
@@ -477,8 +459,31 @@ mod tests {
 
         /// Publish the tip's check runs for the `gh` stub.
         fn checks(&self, runs: &[(&str, Option<&str>)]) {
-            let body = serde_json::json!({"check_runs": check_runs(runs)}).to_string();
-            std::fs::write(self.path().join(".git/checks.json"), body).unwrap();
+            self.write_checks(check_runs(runs));
+        }
+
+        fn write_checks(&self, runs: Vec<serde_json::Value>) {
+            std::fs::write(self.path().join(".git/checks.json"), serde_json::json!({"check_runs": runs}).to_string()).unwrap();
+        }
+
+        fn workflow(&self, event: &str, branch: &str) {
+            let tip = self.git(&["rev-parse", "factory/fixture"]);
+            std::fs::write(self.path().join(".git/workflow.json"), serde_json::json!({
+                "event": event, "head_branch": branch, "head_sha": tip,
+                "check_suite_id": 7, "name": "CI",
+            }).to_string()).unwrap();
+        }
+
+        fn docs_checks(&self, class: &str) -> Vec<serde_json::Value> {
+            let base = self.git(&["merge-base", "main", "factory/fixture"]);
+            let name = format!("Landing proof {class} {base}");
+            check_runs(&[
+                ("Docs Lint", Some("success")),
+                ("Fast Validation", Some("success")),
+                (&name, Some("success")),
+                ("Fast Validation — suite archive build", Some("skipped")),
+                ("Fast Validation — suite shard 1/1", Some("skipped")),
+            ])
         }
 
         fn admit(&self) -> Result<Receipt, Refusal> {
@@ -533,46 +538,66 @@ mod tests {
         complete().into_iter().map(|(name, own)| (name, if name.ends_with(job) { conclusion } else { own })).collect()
     }
 
-    /// The classifier intentionally omitted the archive and shard jobs.
-    fn docs_complete() -> Vec<(&'static str, Option<&'static str>)> {
-        vec![
-            ("Full lane / Classify CI diff", Some("success")),
-            ("Full lane / Docs Lint", Some("success")),
-            ("Full lane / Fast Validation", Some("skipped")),
-        ]
-    }
-
     #[test]
     fn docs_only_receipt_lands_its_proven_tree() {
         let fixture = Fixture::with_delivery("release.md");
-        // Both docs requirements must succeed in the same workflow run.
-        for job in ["Classify CI diff", "Docs Lint"] {
-            for conclusion in [None, Some("failure"), Some("cancelled"), Some("skipped")] {
-                fixture.checks(&docs_complete().into_iter().map(|(name, own)| {
-                    (name, if name.ends_with(job) { conclusion } else { own })
-                }).collect::<Vec<_>>());
-                assert!(fixture.refused(), "{job}: {conclusion:?}");
-            }
-            fixture.checks(&docs_complete().into_iter().filter(|(name, _)| !name.ends_with(job)).collect::<Vec<_>>());
-            assert!(fixture.refused(), "missing {job}");
-        }
-        for job in ["Fast Validation", "Scoped Validation (fast)", "Fast Validation — suite archive build"] {
-            for conclusion in [None, Some("failure")] {
-                let mut runs = docs_complete().into_iter().filter(|(name, _)| !name.ends_with(job)).collect::<Vec<_>>();
-                runs.push((job, conclusion));
-                fixture.checks(&runs);
-                assert!(fixture.refused(), "{job}: {conclusion:?}");
-            }
-        }
-        fixture.checks(&docs_complete());
-        let receipt = fixture.admit().expect("canonical docs-only delivery admits skipped code jobs");
+        fixture.write_checks(fixture.docs_checks("docs-only"));
+        let receipt = fixture.admit().expect("CI docs proof and fan-in admit skipped code jobs");
         let base = fixture.git(&["rev-parse", "main"]);
         assert_eq!((receipt.head.as_str(), receipt.base.as_str(), receipt.scope), (fixture.tip.as_str(), base.as_str(), "docs-only"));
         assert_eq!(receipt.deliveries, vec![fixture.tip.clone()]);
-        assert_eq!(receipt.jobs, ["Classify CI diff", "Docs Lint"]);
+        assert_eq!(receipt.jobs, [format!("Landing proof docs-only {base}"), "Fast Validation".into()]);
         fixture.git(&["merge", "-q", "--no-ff", "-m", "land docs", "factory/fixture"]);
         let head = fixture.git(&["rev-parse", "HEAD"]);
         assert_eq!(receipt.admit_landing(fixture.path(), &head, &base), Ok(()));
+    }
+
+    #[test]
+    fn docs_receipt_refuses_incomplete_or_superseded_proof() {
+        let fixture = Fixture::with_delivery("release.md");
+        let green = fixture.docs_checks("docs-only");
+        for index in [1, 2] {
+            for conclusion in [None, Some("failure"), Some("cancelled"), Some("skipped"), Some("neutral")] {
+                let mut runs = green.clone();
+                runs[index]["conclusion"] = serde_json::json!(conclusion);
+                runs[index]["status"] = serde_json::json!(if conclusion.is_some() { "completed" } else { "in_progress" });
+                fixture.write_checks(runs);
+                assert!(fixture.refused(), "job {index}: {conclusion:?}");
+            }
+            fixture.write_checks(green.iter().enumerate().filter(|(i, _)| *i != index).map(|(_, run)| run.clone()).collect());
+            assert!(fixture.refused(), "missing job {index}");
+        }
+        let mut split = green.clone();
+        split[1]["check_suite"]["id"] = serde_json::json!(8);
+        fixture.write_checks(split);
+        assert!(fixture.refused());
+        for (new_suite, changed_name) in [(false, false), (false, true), (true, true)] {
+            let mut runs = green.clone();
+            let mut newer = green[2].clone();
+            newer["id"] = serde_json::json!(99);
+            if changed_name { newer["name"] = serde_json::json!("Landing proof docs-only newer-base"); }
+            newer["conclusion"] = serde_json::json!("failure");
+            if new_suite { newer["check_suite"]["id"] = serde_json::json!(8); }
+            runs.push(newer);
+            fixture.write_checks(runs);
+            assert!(fixture.refused());
+        }
+    }
+
+    #[test]
+    fn docs_receipt_refuses_wrong_base_or_nonfactory_event() {
+        let fixture = Fixture::with_delivery("release.md");
+        let mut wrong_base = fixture.docs_checks("docs-only");
+        wrong_base[2]["name"] = serde_json::json!("Landing proof docs-only unmerged-epic-base");
+        fixture.write_checks(wrong_base);
+        assert!(fixture.refused());
+        fixture.write_checks(fixture.docs_checks("docs-only"));
+        for (event, branch) in [("pull_request", "factory/fixture"), ("push", "epic/fixture"), ("workflow_dispatch", "factory/fixture")] {
+            fixture.workflow(event, branch);
+            assert!(fixture.refused(), "{event}: {branch}");
+        }
+        fixture.workflow("push", "factory/fixture");
+        assert!(!fixture.refused());
     }
 
     /// cas-a9bd: docs at the tip do not erase earlier code in the delivery.
@@ -582,59 +607,21 @@ mod tests {
         fixture.git(&["switch", "-q", "factory/fixture"]);
         fixture.commit("docs tip", "release.md");
         fixture.git(&["switch", "-q", "main"]);
-        fixture.checks(&docs_complete());
+        fixture.workflow("push", "factory/fixture");
+        fixture.write_checks(fixture.docs_checks("rust-touched"));
         assert!(matches!(fixture.admit(), Err(Refusal::Ci(BranchCiState::UnvalidatedCode { .. }))));
     }
 
     #[test]
     fn docs_only_receipt_refuses_moved_base() {
         let fixture = Fixture::with_delivery("release.md");
-        fixture.checks(&docs_complete());
+        fixture.write_checks(fixture.docs_checks("docs-only"));
         let receipt = fixture.admit().expect("docs receipt before target moved");
         let moved = fixture.commit("concurrent docs", "other.md");
         let refusal = fixture.admit().expect_err("docs-only target moved");
         assert!(matches!(&refusal, Refusal::Landing(message)
             if message.contains(&moved) && crate::gates::codes_in(message) == ["G-108"]), "{refusal:?}");
         assert_eq!(receipt.admit_landing(fixture.path(), &moved, &moved), Err(Mismatch::BaseMoved { now: moved }));
-    }
-
-    #[test]
-    fn markdown_web_inputs_keep_full_receipt_admission() {
-        let fixture = Fixture::with_delivery("hub-web/fixtures/assertion.md");
-        fixture.checks(&complete_except("Docs Lint", Some("skipped")));
-        let receipt = fixture.admit().expect("web input keeps full validation");
-        assert_eq!(receipt.scope, "full");
-        fixture.checks(&docs_complete());
-        assert!(fixture.refused());
-    }
-
-    #[test]
-    fn docs_script_inputs_require_selected_validation_in_the_same_run() {
-        let fixture = Fixture::with_delivery("DESIGN.md");
-        let green = vec![
-            ("Full lane / Classify CI diff", Some("success")),
-            ("Full lane / Docs Lint", Some("success")),
-            ("Full lane / Scoped Validation (fast)", Some("success")),
-            ("Full lane / Fast Validation", Some("success")),
-        ];
-        for job in ["Scoped Validation (fast)", "Fast Validation"] {
-            for conclusion in [None, Some("failure"), Some("cancelled"), Some("skipped"), Some("neutral")] {
-                fixture.checks(&green.iter().map(|&(name, own)| {
-                    (name, if name.ends_with(job) { conclusion } else { own })
-                }).collect::<Vec<_>>());
-                assert!(fixture.refused(), "{job}: {conclusion:?}");
-            }
-            fixture.checks(&green.iter().copied().filter(|(name, _)| !name.ends_with(job)).collect::<Vec<_>>());
-            assert!(fixture.refused(), "missing {job}");
-        }
-        let mut split = check_runs(&green);
-        split[2]["check_suite"]["id"] = serde_json::json!(8);
-        std::fs::write(fixture.path().join(".git/checks.json"), serde_json::json!({"check_runs": split}).to_string()).unwrap();
-        assert!(fixture.refused());
-        fixture.checks(&green);
-        let receipt = fixture.admit().expect("selected script jobs passed");
-        assert_eq!(receipt.scope, "docs-only");
-        assert_eq!(receipt.jobs.len(), 4);
     }
 
     /// cas-46b9: a complete receipt lands; the publish check accepts exactly
@@ -677,7 +664,7 @@ mod tests {
             (complete_except("shard 1/3", None), Jobs::Pending { url }),
         ];
         for (runs, verdict) in cases {
-            assert_eq!(judge(&policy, &check_runs(&runs), None), verdict);
+            assert_eq!(judge(&policy, &check_runs(&runs)), verdict);
             fixture.checks(&runs);
             assert!(fixture.refused(), "{verdict:?}");
             if let Jobs::Cancelled { .. } = verdict {

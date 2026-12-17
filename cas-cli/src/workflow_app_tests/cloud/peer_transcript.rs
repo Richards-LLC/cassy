@@ -59,7 +59,7 @@ fn an_agy_supervisor_excerpt_reads_its_own_redacted_conversation_only() {
 
 #[test]
 fn a_supervisor_reads_its_own_worker_only() {
-    let env = TestEnvGuard::temp_home();
+    let mut env = TestEnvGuard::temp_home();
     let root = crate::store::init_cas_dir(&env.home().join("proj")).unwrap();
     let state = cas_pty::agy_state_dir().unwrap();
     let logs = state.join("brain/conv-worker/.system_generated/logs");
@@ -92,18 +92,37 @@ fn a_supervisor_reads_its_own_worker_only() {
     agent("cas-sup-1", "sup", AgentRole::Supervisor, "fs-1", "agy");
     agent("cas-wrk-1", "mine", AgentRole::Worker, "fs-1", "agy");
     agent("cas-wrk-2", "theirs", AgentRole::Worker, "fs-2", "agy");
-    agent("cas-wrk-3", "codex", AgentRole::Worker, "fs-1", "codex");
-    let rollouts = env.home().join(".codex/sessions/2026/12/11");
+    // cas-8681a: a factory Codex worker is registered under a synthetic
+    // session, runs under a named CODEX_HOME and shares its cwd with a
+    // newer foreign thread. Codex names rollouts by its own UUIDv7 thread.
+    let codex = "codex-golden-sparrow-18-6f1c2d3e-5b4a-4c3d-9e8f-7a6b5c4d3e2f";
+    agent(codex, "codex", AgentRole::Worker, "fs-1", "codex");
+    let named_home = env.home().join("codex-named");
+    let store = crate::store::open_agent_store(&root).unwrap();
+    let mut row = store.get(codex).unwrap();
+    row.metadata.insert(
+        "worker_account_dir".into(),
+        named_home.to_string_lossy().into_owned(),
+    );
+    store.register(&row).unwrap();
+    let rollouts = named_home.join("sessions/2026/12/16");
     std::fs::create_dir_all(&rollouts).unwrap();
-    std::fs::write(
-        rollouts.join("rollout-2026-12-11T00-00-00-other-session.jsonl"),
-        format!(
-            "{}\n{}\n",
-            serde_json::json!({"type":"session_meta","payload":{"cwd":clone,"source":"cli"}}),
-            serde_json::json!({"type":"user","text":"OTHER_SESSION_MARKER"}),
-        ),
-    )
-    .unwrap();
+    let thread = "019f84af-3121-7950-ba14-b01db2dad6c7";
+    let foreign = "019f84b0-1d2e-7f00-8a3b-5c6d7e8f9a0b";
+    for (at, id, marker) in [
+        ("01-00-00", thread, "OWN_THREAD_MARKER"),
+        ("01-05-00", foreign, "OTHER_SESSION_MARKER"),
+    ] {
+        std::fs::write(
+            rollouts.join(format!("rollout-2026-12-16T{at}-{id}.jsonl")),
+            format!(
+                "{}\n{}\n",
+                serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":clone,"source":"cli"}}),
+                serde_json::json!({"type":"user","text":marker}),
+            ),
+        )
+        .unwrap();
+    }
 
     let Ok(reply) = request(&root, "cas-sup-1", "mine", "current", "widget", 0) else {
         panic!("own worker is read in place");
@@ -115,15 +134,19 @@ fn a_supervisor_reads_its_own_worker_only() {
         Err(Refused::Forbidden(_))
     ));
     assert!(request(&root, "cas-sup-1", "theirs", "current", "widget", 0).is_err());
-    assert!(
-        request(
-            &root,
-            "cas-sup-1",
-            "codex",
-            "current",
-            "OTHER_SESSION_MARKER",
-            0
-        )
-        .is_err()
-    );
+    // Without the pairing its hook records, the same-cwd thread is never read.
+    assert!(request(&root, "cas-sup-1", "codex", "current", "MARKER", 0).is_err());
+
+    env.set("CAS_HOOK_HARNESS", "codex");
+    env.set("CAS_FACTORY_MODE", "1");
+    env.set("CAS_SESSION_ID", codex);
+    env.set("CODEX_HOME", &named_home);
+    let payload = serde_json::json!({"session_id": thread, "hook_event_name": "SessionStart"});
+    crate::cli::hook::record_codex_thread("SessionStart", &payload.to_string(), Some(&root));
+    let Ok(reply) = request(&root, "cas-sup-1", "codex", "current", "MARKER", 0) else {
+        panic!("the recorded Codex thread is read in its named home");
+    };
+    let text = reply.into_text();
+    assert!(text.contains("OWN_THREAD_MARKER"), "{text}");
+    assert!(!text.contains("OTHER_SESSION_MARKER"), "{text}");
 }

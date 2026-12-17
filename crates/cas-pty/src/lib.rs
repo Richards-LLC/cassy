@@ -62,6 +62,8 @@ pub mod gateway_key;
 #[cfg(unix)]
 pub mod gh_shim;
 pub mod input_queue;
+mod native_session;
+pub use native_session::{codex_thread_in, record_codex_thread_in};
 pub mod opencode;
 pub mod parity;
 mod process;

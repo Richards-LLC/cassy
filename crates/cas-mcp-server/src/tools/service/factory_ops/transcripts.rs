@@ -1131,6 +1131,15 @@ pub fn resolve_worker_transcript_path_for_account(
     ))
 }
 
+/// The Codex thread a factory pane's own hook recorded for Cassy session
+/// `session` in the account it runs under (cas-8681a). The pane is registered
+/// under a `codex-<name>-<uuid>` session that names no rollout, and its peers
+/// share its working directory, so this pairing is the only exact link.
+pub fn recorded_codex_thread(session: &str, account_dir: Option<&str>) -> Option<String> {
+    let sessions = transcript_roots_for_worker(cas_mux::SupervisorCli::Codex, account_dir).pop()?;
+    cas_pty::codex_thread_in(sessions.parent()?, session)
+}
+
 /// Find a pane's own rollout (never exec or a native subagent child) in this
 /// Codex account that passes the caller's identity check. A recorded turn ID
 /// is enough to resolve historical replay even when the original checkout is

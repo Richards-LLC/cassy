@@ -605,7 +605,8 @@ fn factory_write_under_another_session_scratchpad_is_denied() {
 /// a private `~/.cas/codex-scratch/<session>` (each component 0700), so a fresh
 /// session's first write lands there with no `mkdir` (Codex runs any call the
 /// hook does not deny), and its refusals name that root. Another session's
-/// stays refused. A component that is a link, a file or open to others is
+/// stays refused, and its files are never deletable as stale runtime leftovers.
+/// A component that is a link, a file, open to others or not exactly 0700 is
 /// never created through or advertised, and grants nothing, not even Claude's.
 #[test]
 fn codex_session_writes_its_own_scratch_and_refusals_name_it() {
@@ -643,15 +644,26 @@ fn codex_session_writes_its_own_scratch_and_refusals_name_it() {
         let reason = deny_reason(&hook(&session, &command)).expect("refused");
         assert!(reason.contains(&format!("`{}/`", own.display())) && !reason.contains("/tmp/claude-"), "{reason}");
     }
+    // Another session's lock, present or not, is its own, never a stale leftover.
+    let foreign = scratch.join(format!("{session}-foreign"));
+    start(&foreign.file_name().unwrap().to_string_lossy());
+    std::fs::write(foreign.join("Cargo.lock"), "").unwrap();
+    for lock in [foreign.join("Cargo.lock"), scratch.join("absent-session/Cargo.lock")] {
+        let out = hook(&session, &format!("rm {}", lock.display()));
+        assert!(deny_reason(&out).is_some(), "{lock:?}: {out:?}");
+    }
+    assert!(foreign.join("Cargo.lock").is_file());
 
-    // A session component that is redirected, a file or open to others.
+    // A session component that is redirected, a file, open to others or 0500.
     let elsewhere = tempfile::tempdir().expect("tempdir");
     let bad = |name: &str| scratch.join(format!("{session}-{name}"));
     std::os::unix::fs::symlink(elsewhere.path(), bad("link")).unwrap();
     std::fs::write(bad("file"), "").unwrap();
     std::fs::create_dir(bad("open")).unwrap();
     std::fs::set_permissions(bad("open"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    for name in ["link", "file", "open"] {
+    std::fs::create_dir(bad("readonly")).unwrap();
+    std::fs::set_permissions(bad("readonly"), std::fs::Permissions::from_mode(0o500)).unwrap();
+    for name in ["link", "file", "open", "readonly"] {
         let session = format!("{session}-{name}");
         start(&session);
         let claude = format!("/tmp/claude-1000/-p/{session}/scratchpad/x");

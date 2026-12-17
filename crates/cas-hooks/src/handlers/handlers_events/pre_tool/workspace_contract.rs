@@ -255,54 +255,88 @@ fn hook_harness_is(name: &str) -> bool {
     cas_core::env_overlay::var("CAS_HOOK_HARNESS").is_ok_and(|harness| harness.eq_ignore_ascii_case(name))
 }
 
-/// cas-cbb4: the scratch root of a Codex or agy session, neither of which gets
-/// Claude Code's scratchpad: Codex's private [`codex_session_scratch`], or
-/// agy's own `brain/<conversation>/scratch` beside the transcript its hook
-/// names (the brain directory is canonicalized, the rest kept literal so a
-/// link there cannot widen it). `None` for any other harness, and for a Codex
-/// session whose scratch fails validation.
-pub(super) fn native_session_scratch_root(input: &HookInput) -> Option<std::path::PathBuf> {
-    use std::path::{Component, Path};
-    if hook_harness_is("codex") {
-        return codex_session_scratch(&input.session_id, false);
-    }
-    if !hook_harness_is("agy") {
-        return None;
-    }
-    let brain = cas_pty::agy_state_dir()?.join("brain");
-    let transcript = Path::new(input.transcript_path.as_deref()?);
-    let Some(Component::Normal(conversation)) = transcript.strip_prefix(&brain).ok()?.components().next() else {
-        return None;
+/// cas-cbb4: Codex's private scratch tree under the Cassy home, one directory
+/// per session. Never a Cassy runtime leftover.
+const CODEX_SCRATCH_DIR: &str = "codex-scratch";
+
+/// cas-cbb4: the per-session scratch a hook call may use, chosen once for both
+/// its grant and the refusal guidance.
+enum SessionScratch {
+    /// Claude Code and harnesses without their own scratch: Claude's pattern.
+    ClaudePattern,
+    /// A Codex or agy session's own directory, validated.
+    Native(std::path::PathBuf),
+    /// A Codex or agy session whose directory is missing or unsafe: none.
+    Unavailable,
+}
+
+fn session_scratch(input: &HookInput) -> SessionScratch {
+    let native = if hook_harness_is("codex") {
+        codex_session_scratch(&input.session_id, false)
+    } else if hook_harness_is("agy") {
+        agy_session_scratch(input)
+    } else {
+        return SessionScratch::ClaudePattern;
     };
-    Some(brain.canonicalize().ok()?.join(conversation).join("scratch"))
+    native.map_or(SessionScratch::Unavailable, SessionScratch::Native)
+}
+
+/// cas-cbb4: `path` is a real directory (never followed through a link) owned
+/// by this user, whose permission bits pass `mode_ok`.
+fn owned_directory(path: &std::path::Path, mode_ok: fn(u32) -> bool) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+        metadata.file_type().is_dir() && metadata.uid() == uid && mode_ok(metadata.mode() & 0o7777)
+    })
+}
+
+/// `path` as one plain path component.
+fn single_component(path: &std::path::Path) -> Option<&std::ffi::OsStr> {
+    let mut components = path.components();
+    match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(name)), None) => Some(name),
+        _ => None,
+    }
+}
+
+/// cas-cbb4: agy's own `brain/<conversation>/scratch`, the conversation named by
+/// the hook's transcript path. The brain directory is canonicalized; the
+/// conversation and scratch levels must each be an owned directory with owner
+/// read, write and search.
+fn agy_session_scratch(input: &HookInput) -> Option<std::path::PathBuf> {
+    let brain = cas_pty::agy_state_dir()?.join("brain");
+    let relative = std::path::Path::new(input.transcript_path.as_deref()?).strip_prefix(&brain).ok()?;
+    let conversation = single_component(std::path::Path::new(relative.iter().next()?))?;
+    let mut root = brain.canonicalize().ok()?;
+    for level in [conversation, std::ffi::OsStr::new("scratch")] {
+        root.push(level);
+        if !owned_directory(&root, |mode| mode & 0o700 == 0o700) {
+            return None;
+        }
+    }
+    Some(root)
 }
 
 /// cas-cbb4: a Codex session's private scratch, `~/.cas/codex-scratch/<session>`
-/// under the canonical Cassy home. Each private component must be a real
-/// directory, never followed through a link, owned by this user with no group
-/// or other access; otherwise there is none. `create` (SessionStart only)
-/// first makes each missing component on its own, 0700.
+/// under the canonical Cassy home. Each level must be an owned directory with
+/// mode exactly 0700. `create` (SessionStart only) first makes each missing
+/// level on its own, so nothing is ever created through a link.
 fn codex_session_scratch(session_id: &str, create: bool) -> Option<std::path::PathBuf> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-    use std::path::{Component, Path};
-    let mut session = Path::new(session_id).components();
-    let (Some(Component::Normal(session)), None) = (session.next(), session.next()) else {
-        return None;
-    };
+    use std::os::unix::fs::DirBuilderExt;
+    let session = single_component(std::path::Path::new(session_id))?;
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
-    let mut root = Path::new(&home).join(".cas").canonicalize().ok()?;
-    // SAFETY: geteuid has no preconditions.
-    let uid = unsafe { libc::geteuid() };
-    for component in [std::ffi::OsStr::new("codex-scratch"), session] {
-        root.push(component);
+    let mut root = std::path::Path::new(&home).join(".cas").canonicalize().ok()?;
+    for level in [std::ffi::OsStr::new(CODEX_SCRATCH_DIR), session] {
+        root.push(level);
         if create
             && let Err(error) = std::fs::DirBuilder::new().mode(0o700).create(&root)
             && error.kind() != std::io::ErrorKind::AlreadyExists
         {
             return None;
         }
-        let metadata = std::fs::symlink_metadata(&root).ok()?;
-        if !metadata.file_type().is_dir() || metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
+        if !owned_directory(&root, |mode| mode == 0o700) {
             return None;
         }
     }
@@ -605,7 +639,12 @@ pub(super) fn cas_runtime_leftover(path: &std::path::Path, home: Option<&std::pa
     else {
         return RuntimeLeftover::NotLeftover;
     };
-    if !path.starts_with(&cas_home) || path == cas_home || path.is_dir() {
+    // cas-cbb4: a Codex session's scratch files are its own, never leftovers.
+    if !path.starts_with(&cas_home)
+        || path == cas_home
+        || path.starts_with(cas_home.join(CODEX_SCRATCH_DIR))
+        || path.is_dir()
+    {
         return RuntimeLeftover::NotLeftover;
     }
     let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
@@ -1581,14 +1620,13 @@ pub(super) fn factory_workspace_contract_denial_with_roots(
             .filter(|root| !root.trim().is_empty())
             .map(|root| format!("scratch `{root}/`")),
     );
-    // cas-cbb4: a Codex session is shown only its own validated scratch.
-    match native_session_scratch_root(input) {
-        Some(root) => roots.push(format!("session scratch `{}/`", root.display())),
-        None if !hook_harness_is("codex") => roots.push(format!(
+    match session_scratch(input) {
+        SessionScratch::Native(root) => roots.push(format!("session scratch `{}/`", root.display())),
+        SessionScratch::ClaudePattern => roots.push(format!(
             "session scratchpad `/{}`",
             harness_session_scratchpad_pattern(&input.session_id).join("/")
         )),
-        None => {}
+        SessionScratch::Unavailable => {}
     }
     roots.extend(policy.describe(task_ids).into_iter().map(|root| format!("operator root {root}")));
     format!("{WORKSPACE_CONTRACT_DENIAL}: refused {refused}.\nAllowed write roots: {}.", roots.join("; "))
@@ -1716,8 +1754,12 @@ pub(super) fn unsanctioned_factory_path_with_worktree(
         canonicalize_for_containment(&lexically_normalize_path(root.clone()))
             .is_some_and(|root| resolved_path.starts_with(root))
     });
-    if (!hook_harness_is("codex") && is_harness_session_scratchpad(&resolved_path, &input.session_id))
-        || native_session_scratch_root(input).is_some_and(|root| resolved_path.starts_with(root))
+    let scratch_grant = match session_scratch(input) {
+        SessionScratch::ClaudePattern => is_harness_session_scratchpad(&resolved_path, &input.session_id),
+        SessionScratch::Native(root) => resolved_path.starts_with(root),
+        SessionScratch::Unavailable => false,
+    };
+    if scratch_grant
         || (is_supervisor
             && is_harness_file_memory_path(&resolved_path, home.as_deref(), &project_root))
         || is_explicitly_sanctioned

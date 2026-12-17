@@ -323,9 +323,12 @@ fn harness_session_scratchpad_accepts_macos_private_tmp_alias() {
 
 /// cas-cbb4: an agy session writes its own conversation's native
 /// `brain/<conversation>/scratch` (named by the hook's transcript path), and
-/// its refusals name that root; another conversation's stays refused.
+/// its refusals name that root; another conversation's stays refused. A
+/// scratch without owner access or replaced by a link grants nothing and is
+/// not advertised, and nor is Claude's pattern.
 #[test]
 fn agy_session_writes_its_own_brain_scratch_and_refusals_name_it() {
+    use std::os::unix::fs::PermissionsExt;
     let mut env = TestEnvGuard::temp_home();
     set_role_env(&mut env, Some("worker"));
     env.set("CAS_HOOK_HARNESS", "agy");
@@ -342,15 +345,29 @@ fn agy_session_writes_its_own_brain_scratch_and_refusals_name_it() {
         handle_pre_tool_use(&input, Some(tmp.path())).expect("handler ok")
     };
     assert!(allow_reason(&agy(own.join("notes.md"))).is_some());
+    std::fs::write(own.join("notes.md"), "x").unwrap();
+    assert_eq!(std::fs::read_to_string(own.join("notes.md")).unwrap(), "x");
     for path in [brain.join("90964bd6-conv/scratch/notes.md"), "/tmp/agy-notes.md".into()] {
         let reason = deny_reason(&agy(path.clone())).expect("refused");
         assert!(reason.contains(&format!("`{}/`", own.display())) && !reason.contains("/tmp/claude-"), "{path:?}: {reason}");
     }
-    // Adversarial probe: a scratch replaced by a link elsewhere is not the root.
+    // Adversarial probes: a scratch without owner write (0500), then one
+    // replaced by a link elsewhere, is no scratch at all.
     let elsewhere = tempfile::tempdir().expect("tempdir");
-    std::fs::remove_dir(&own).unwrap();
-    std::os::unix::fs::symlink(elsewhere.path(), &own).unwrap();
-    assert!(deny_reason(&agy(own.join("notes.md"))).is_some());
+    std::fs::remove_file(own.join("notes.md")).unwrap();
+    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o500)).unwrap();
+    for replace in [false, true] {
+        if replace {
+            std::fs::remove_dir(&own).unwrap();
+            std::os::unix::fs::symlink(elsewhere.path(), &own).unwrap();
+        }
+        let claude = "/tmp/claude-1000/-p/agy-quiet-wren-12-registered/scratchpad/x";
+        for path in [own.join("notes.md"), claude.into()] {
+            let reason = deny_reason(&agy(path.clone())).expect("refused");
+            let roots = reason.lines().last().unwrap_or_default();
+            assert!(!roots.contains("0b0740ae-conv") && !roots.contains("/tmp/claude-"), "{path:?}: {reason}");
+        }
+    }
 }
 
 // ============================================================================

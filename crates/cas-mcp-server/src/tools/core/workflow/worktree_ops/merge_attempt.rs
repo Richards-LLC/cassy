@@ -590,8 +590,10 @@ impl CasCore {
                 work_target: scoped_task.as_deref().and_then(|task| task.deliverables.work_target.clone()),
                 sha,
             });
+        // A receipt target that could not be measured starts no review either.
         let review_deferred = !deferred_contained_review && landing_member.as_ref().is_some_and(|member| {
-            landing_candidate::stage_delivery(&cas_root, &cwd, &worktree.parent_branch, member) == Some(false)
+            landing_candidate::stage_delivery(&cas_root, &cwd, &worktree.parent_branch, member)
+                .is_some_and(|build| build != Ok(true))
         });
         let premerge_approval = if deferred_contained_review || review_deferred {
             None
@@ -880,6 +882,16 @@ impl CasCore {
         } else {
             None
         };
+        // cas-8ac3: the review waited on a candidate, and the target fetched
+        // since takes no receipts: that review is still owed.
+        if review_deferred && !receipt_owed && landing_refusal.is_none() {
+            landing_code = Some(landing_candidate::REVIEW_AWAITS_BUILD);
+            landing_refusal = Some(crate::gates::tag("G-108", format!(
+                "LANDING REVIEW NOT STARTED: the review of {} waited on a landing candidate, and {} takes no landing receipts at its fetched tip. \
+                 Retry worktree_merge to start the review. No merge was attempted.",
+                worktree.branch, worktree.parent_branch,
+            )));
+        }
         // cas-fd0a: CI state alone admits the merge; the daemon's red-epic
         // integration gate (cas-6f48) is retired with the rolling sweep.
         let branch_ci_admission = admit_branch_ci(&branch_ci_state)

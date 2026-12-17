@@ -267,17 +267,25 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
     let decide = |command: &str| factory_write_violation(
         &bash_input(command, &worktree), &artifacts_root, None, true, Some(&worktree)
     );
-    let scratch = artifacts.join("cas-9bae");
+    let (scratch, root) = (artifacts.join("cas-9bae"), root_path.display());
     for command in [
         format!("X=\"{}\"; ln -s a \"$X/b\"", scratch.display()),
         "A=\"/usr/bin/true\"; \"$A\" --help".to_string(),
         "D=/usr/bin; A=\"$D/true\"; \"$A\" --help; for t in a b; do \"$A\" \"$t\"; done".to_string(),
+        // Single quotes keep a value literal; a prefix binds only its command.
+        format!("X='{}'; X={root} true; ln -s a \"$X/b\"", scratch.display()),
+        // Comments and quoted text are data, not default expansions.
+        "A=/usr/bin/true; echo '${A:=/usr/bin/touch}'; \"$A\" --help # ${A:=/usr/bin/touch}".to_string(),
     ] {
         assert_eq!(decide(&command), None, "a literal chain resolves: {command}");
     }
     for (command, landing) in [
-        (format!("X=\"{}\"; ln -s a \"$X/b\"", root_path.display()), root_path.join("b")),
+        (format!("X=\"{root}\"; ln -s a \"$X/b\""), root_path.join("b")),
         ("A=/usr/bin/touch; if true; then \"$A\" ../x; fi".to_string(), root_path.join("x")),
+        // Neither a prefix nor a pipeline element rebinds a later statement.
+        (format!("X={root}; X={} true; ln -s a \"$X/b\"", scratch.display()), root_path.join("b")),
+        (format!("X={root}; X={} | cat; ln -s a \"$X/b\"", scratch.display()), root_path.join("b")),
+        ("A=/usr/bin/touch; A=/usr/bin/true | cat; \"$A\" ../x".to_string(), root_path.join("x")),
     ] {
         let violation = decide(&command).expect("the resolved path outside the roots stays guarded");
         assert_eq!((violation.resolved_path, violation.matched_rule), (landing, "none"), "{command}");
@@ -288,11 +296,16 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
         "A=/usr/bin/true; for t in a b; do \"$A\" ../x; A=/usr/bin/touch; done",
         "{ A=/usr/bin/true; } | cat; if true; then \"$A\" ../x; fi",
         "A=; : \"${A:=/usr/bin/touch}\"; \"$A\" ../x",
+        "A=; : \"${B:-${A:=/usr/bin/touch}}\"; \"$A\" ../x",
+        "A=; cat <<EOF\n${A:=/usr/bin/touch}\nEOF\n\"$A\" ../x",
         "X=; : \"${X:=../}\"; printf x > \"${X}x\"",
         "X=; : \"${X:=../}\"; ln -s a \"${X}x\"",
     ] {
         assert!(decide(command).is_some(), "an uncertain value stays refused: {command}");
     }
+    // A single-quoted `$` stays literal, never another name's value.
+    let command = format!("Y=artifacts/cas-9bae; X='{root}/$Y'; ln -s a \"$X/b\"");
+    assert!(decide(&command).is_some(), "a literal `$` is not expanded: {command}");
 }
 
 #[test]

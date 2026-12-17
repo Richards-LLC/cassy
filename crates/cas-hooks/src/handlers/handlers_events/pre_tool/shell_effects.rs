@@ -247,11 +247,11 @@ fn numeric_arithmetic(expression: &str) -> Result<(), &'static str> {
     }
 }
 
-/// Names a `${NAME=word}` or `${NAME:=word}` expansion anywhere in the script
-/// may assign, counting quoted, comment and heredoc text (cas-9bae).
-fn default_assigned_names(script: &str) -> HashSet<String> {
-    script.match_indices("${").filter_map(|(at, _)| {
-        let body = &script[at + 2..];
+/// Names a `${NAME=word}` or `${NAME:=word}` expansion in `text` may assign,
+/// one nested in another's operand included (cas-9bae).
+fn default_assigned_names(text: &str) -> HashSet<String> {
+    text.match_indices("${").filter_map(|(at, _)| {
+        let body = &text[at + 2..];
         let name = &body[..body.find(|ch: char| ch != '_' && !ch.is_ascii_alphanumeric()).unwrap_or(body.len())];
         let mut rest = &body[name.len()..];
         while let Some(subscript) = rest.strip_prefix('[') {
@@ -1314,7 +1314,35 @@ fn collect_script(
     }
     arithmetic_commands(&projected, &mut lexed)?;
     let case_tokens = case_syntax(&projected, &lexed)?;
+    // cas-9bae: a default expansion assigns only an unset or empty name, so
+    // any value the script gives such a name is uncertain afterwards. Only
+    // expansions the shell evaluates count: comments and quoted text are data.
+    let mut defaulted = HashSet::new();
+    for &(start, end) in &lexed.parameters {
+        if let Some(expansion) = projected.get(start.saturating_sub(2)..end) {
+            defaulted.extend(default_assigned_names(expansion));
+        }
+    }
+    for heredoc in shell_heredocs(script).iter().filter(|heredoc| !heredoc.delimiter.literal_body) {
+        defaulted.extend(default_assigned_names(heredoc.text));
+    }
     let (tokens, literal_words, source_ends) = (lexed.tokens, lexed.literals, lexed.ends);
+    // A `$` or backquote that quotes or an escape kept as data would be read
+    // as an expansion later, so such an assignment binds an unknown value.
+    let quoted_expansions: HashSet<&str> = tokens.iter().enumerate().filter_map(|(at, token)| {
+        let ShellToken::Word(word) = token else { return None };
+        let start = at.checked_sub(1).map_or(0, |before| source_ends[before]);
+        (word.contains(['$', '`']) && projected.get(start..source_ends[at]).is_none_or(|raw| raw.contains(['\'', '\\'])))
+            .then_some(word.as_str())
+    }).collect();
+    // A POSIX shell keeps a prefix assignment made before a function call.
+    let defines_functions = tokens.windows(2).any(|pair| pair == [ShellToken::Operator('('), ShellToken::Operator(')')])
+        || tokens.iter().any(|token| matches!(token, ShellToken::Word(word) if word == "function"));
+    // A compound command in a pipeline or the background runs in a subshell.
+    let piped_compound = tokens.iter().enumerate().any(|(at, token)| {
+        matches!(token, ShellToken::Word(word) if matches!(word.as_str(), "}" | "done" | "fi" | "esac"))
+            && lone_operator(&tokens, &projected, &source_ends, at + 1).is_some()
+    });
     let captured_status: HashSet<String> = tokens
         .iter()
         .filter_map(|token| match token {
@@ -1325,9 +1353,6 @@ fn collect_script(
             _ => None,
         })
         .collect();
-    // A default expansion assigns only an unset or empty name, so any value
-    // the script gives such a name is uncertain afterwards.
-    let defaulted = default_assigned_names(script);
     let (numeric, single) = stable_names(&tokens, &defaulted);
     let mut values = inherited.clone();
     values.extend(factory_shell_variable_values(&tokens));
@@ -1894,12 +1919,18 @@ fn collect_script(
                 directory_values.insert("PWD".into(), pwd_values(&dirs));
                 directory_values.insert("OLDPWD".into(), oldpwd_values(&previous_dirs));
             }
-            let assignments = if continuation {
-                &words[..0]
+            // Words before the command are prefix assignments, also before
+            // export or a bare wrapper such as `X=v env`.
+            let leading = words.iter().take_while(|word| word.split_once('=').is_some_and(|(target, _)| {
+                is_shell_variable_name(target.split(['+', '[']).next().unwrap_or(target))
+            })).count();
+            let prefix_count = if continuation || leading == words.len() { 0 } else { index.unwrap_or(leading) };
+            let assignments: Vec<&String> = if continuation {
+                Vec::new()
             } else if name == Some("export") {
-                args
+                words[..prefix_count].iter().chain(args).collect()
             } else {
-                &words[..index.unwrap_or(words.len())]
+                words[..index.unwrap_or(words.len())].iter().collect()
             };
             if matches!(name, Some("export"))
                 || (matches!(name, Some("declare" | "typeset")) && args.iter().any(|arg| arg.starts_with('-') && arg.contains('x')))
@@ -1918,28 +1949,46 @@ fn collect_script(
             };
             let substituted = substitution_scope.then(|| words.last()).flatten()
                 .filter(|word| word.ends_with('$') && assignments.contains(word));
+            // cas-9bae: a prefix assignment binds only its own command, and a
+            // pipeline or background element only its own process, so later
+            // statements keep the earlier binding. A POSIX shell keeps a prefix
+            // before a special builtin or a function, so either value may follow.
+            let element = lone_operator(&tokens, &projected, &source_ends, end).is_some();
+            let keeps_prefix = defines_functions || matches!(name, Some(":" | "." | "source" | "break"
+                | "continue" | "eval" | "exec" | "exit" | "export" | "readonly" | "return" | "set"
+                | "shift" | "times" | "trap" | "unset"));
+            let transient = if element { assignments.len() } else if keeps_prefix { 0 } else { prefix_count };
+            let restore: Vec<(String, Option<Vec<String>>)> = assignments[..transient].iter()
+                .filter_map(|word| word.split_once('='))
+                .map(|(target, _)| target.split(['+', '[']).next().unwrap_or(target))
+                .filter(|name| is_shell_variable_name(name))
+                .map(|name| (name.to_string(), directory_values.get(name).cloned()))
+                .collect();
             let unknown = assignments.iter().filter_map(|word| {
                 let (target, _) = word.split_once('=')?;
                 target.strip_suffix('+').or_else(|| target.split_once('[').map(|(base, _)| base))
-                    .or_else(|| (substituted == Some(word)).then_some(target))
+                    .or_else(|| (substituted == Some(*word)).then_some(target))
             });
             for name in rebound.into_iter().chain(unknown).filter(|name| is_shell_variable_name(name)).collect::<Vec<_>>() {
                 directory_values.insert(name.into(), vec![format!("${name}")]);
             }
-            // Only a top-level assignment or export binds this shell: not a
-            // prefix assignment, a pipeline or background element, or one
-            // inside a compound command that may itself be piped.
-            let persists = (index.is_none() || name == Some("export"))
-                && open_blocks.is_empty() && skipped_keywords == 0
-                && lone_operator(&tokens, &projected, &source_ends, end).is_none();
-            for word in assignments.iter().filter(|word| substituted != Some(*word)) {
+            // Only a top-level assignment or export operand binds this shell
+            // for certain: not a prefix, an element or one inside a compound.
+            let in_compound = !open_blocks.is_empty() || skipped_keywords > 0;
+            let persists = !in_compound && !element;
+            for (at, word) in assignments.iter().enumerate().filter(|(_, word)| substituted != Some(**word)) {
                 if let Some((name, value)) = word.split_once('=')
                     && is_shell_variable_name(name)
                     && !defaulted.contains(name)
                 {
-                    let expanded = expand_factory_shell_word(value, &directory_values);
-                    let stable = numeric.contains(name) || (persists && single.contains(name));
-                    let may_skip = if stable { stable_may_skip } else { assignment_may_skip };
+                    let expanded = if quoted_expansions.contains(word.as_str()) {
+                        vec![format!("${name}")]
+                    } else {
+                        expand_factory_shell_word(value, &directory_values)
+                    };
+                    let stable = numeric.contains(name) || (persists && at >= prefix_count && single.contains(name));
+                    let may_skip = if stable { stable_may_skip } else { assignment_may_skip }
+                        || (keeps_prefix && at < prefix_count) || (piped_compound && in_compound);
                     bind_alternatives(&mut directory_values, name, expanded, may_skip);
                 }
             }
@@ -2039,6 +2088,12 @@ fn collect_script(
                         add_directory(&mut dirs, directory);
                     }
                 }
+            }
+            for (name, prior) in restore {
+                match prior {
+                    Some(prior) => directory_values.insert(name, prior),
+                    None => directory_values.remove(&name),
+                };
             }
         }
         match syntax {

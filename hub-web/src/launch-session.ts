@@ -125,7 +125,7 @@ export function accountStep(cli: SupervisorCli, profiles: { status: string; data
   const name = supervisorCliLabel(cli);
   if (profiles.status === "idle" || profiles.status === "loading") return { kind: "loading" };
   const fallback = "Starting now uses the machine's default account.";
-  if (profiles.status === "failed") return { kind: "unavailable", message: `Couldn't list ${name} accounts on ${machine}. ${fallback}`, signIn: false };
+  if (profiles.status === "failed") return { kind: "unavailable", message: `Couldn't list ${name} accounts on ${machine}.`, signIn: false };
   const entry = profiles.data?.[cli];
   if (!entry || !entry.installed) return { kind: "hidden" };
   if (entry.error) {
@@ -146,6 +146,8 @@ export interface LaunchRefusal { seat: 1 | 2 | 3 | "machine"; text: string; acti
 
 /** The 90-second wait ran out: the hub started the session and it never reported in. */
 const NOT_LISTED = "not_listed";
+/** The project's route was never read, so a start would have gone direct unasked. */
+const ROUTE_UNKNOWN = "route_unknown";
 
 /**
  * A refused launch as its seat, a sentence and its buttons. Only `use-account`
@@ -185,6 +187,8 @@ export function launchRefusal(result: { status: number; code?: string }, context
       return { seat: "machine", text: `This browser isn't allowed to start sessions on ${machine}.`, actions: ["pair-again"] };
     case "ended":
       return { seat: "machine", text: `${machine} stopped ${context.project ?? "the session"} before it came up. Nothing is running.`, actions: ["try-again", "check-machine"] };
+    case ROUTE_UNKNOWN:
+      return { seat: "machine", text: `${machine} didn't answer with ${context.project ?? "the project"}'s accounts and model traffic, so nothing was started.`, actions: ["try-again", "check-machine"] };
     case NOT_LISTED:
       return { seat: "machine", text: `${machine} started ${context.project ?? "the session"}, but it hasn't come up yet. It shows up in your conversations when it does.`, actions: ["check-machine"] };
     default:
@@ -305,9 +309,12 @@ export function filterProjects(projects: readonly LaunchProject[], query: string
 
 type View = "form" | "starting";
 type Step = 1 | 2 | 3;
-type Selection = { target: LaunchTarget; name: string; path: string };
+/** The chosen project, its explicit route, and its last route read (null: none offered; unset until one succeeds). */
+type Selection = { target: LaunchTarget; name: string; path: string; route?: WorkerRoute; routed?: GatewayRouteOption | null };
 type Load<T> = { status: "idle" } | { status: "loading" } | { status: "ready"; data: T } | { status: "failed" };
-type Refused = LaunchRefusal & { cli: SupervisorCli; profile?: string; detail?: string };
+type Refused = LaunchRefusal & { cli: SupervisorCli; profile?: string; detail?: string; code?: string };
+/** Refusals about the chosen project's route or start, which another project never inherits. */
+const TARGET_REFUSALS = new Set(["gateway_unavailable", "invalid_routing", "ended", ROUTE_UNKNOWN]);
 
 /** How long a started session may take to report in before the sheet says so. */
 export const LAUNCH_SETTLE_MS = 90_000;
@@ -376,10 +383,6 @@ export class LaunchSheet {
   private accounts: Partial<Record<SupervisorCli, string>> = {};
   /** Accounts the machine refused as signed out, as "cli:name", until its list is asked for again. */
   private signedOut = new Set<string>();
-  /** An explicit route choice; otherwise the project's own preselection. */
-  private route: WorkerRoute | undefined;
-  /** The machine's last route read, so a failed refresh never drops a gateway route to direct. */
-  private lastGateway: GatewayRouteOption | null | undefined;
   private workers = 0;
   private machinesOpen = false;
   /** The machine answered 403 to a start: it asks for the permission again. */
@@ -426,7 +429,6 @@ export class LaunchSheet {
     // count or filter left from the last launch must never ride along
     // unseen (cas-0f51 QA F01).
     this.cliChosen = false;
-    this.route = undefined;
     this.query = "";
     this.workers = 0;
     // Open first: what the machine line says on opening is spoken inside the dialog (cas-5e11).
@@ -547,8 +549,6 @@ export class LaunchSheet {
     this.launchGeneration += 1;
     this.stopTicker();
     this.machineId = machineId;
-    this.route = undefined;
-    this.lastGateway = undefined;
     this.view = "form";
     this.step = 1;
     this.catalog = { status: "idle" };
@@ -614,14 +614,15 @@ export class LaunchSheet {
   private async readProfiles(machineId: string, afterRefusal: boolean): Promise<void> {
     const generation = ++this.profilesGeneration;
     const signal = this.loads.signal;
+    const selection = this.selection;
     if (!afterRefusal) this.signedOut.clear();
     this.profiles = { status: "loading" };
     this.renderStep2();
     try {
-      const data = await this.host.profiles(machineId, signal, this.selection?.target);
+      const data = await this.host.profiles(machineId, signal, selection?.target);
       if (signal.aborted || this.machineId !== machineId || generation !== this.profilesGeneration) return;
       this.profiles = { status: "ready", data };
-      this.lastGateway = data.gateway;
+      if (selection) selection.routed = data.gateway ?? null;
     } catch {
       if (signal.aborted || this.machineId !== machineId || generation !== this.profilesGeneration) return;
       this.profiles = { status: "failed" };
@@ -655,8 +656,8 @@ export class LaunchSheet {
   }
 
   private routeState(): ReturnType<typeof routeStep> {
-    const option = this.profiles.status === "ready" ? this.profiles.data.gateway : this.profiles.status === "failed" ? this.lastGateway : undefined;
-    return routeStep(this.selection ? option : undefined, this.route, this.cli);
+    const settled = this.profiles.status === "ready" || this.profiles.status === "failed";
+    return routeStep(settled ? this.selection?.routed : undefined, this.selection?.route, this.cli);
   }
 
   /** The running gateway carries this supervisor's model traffic, so its account needs no sign-in here. */
@@ -683,7 +684,7 @@ export class LaunchSheet {
   }
 
   private setRoute(route: WorkerRoute): void {
-    this.route = route;
+    if (this.selection) this.selection.route = route;
     this.clearRefusal(2);
     this.renderStep2();
   }
@@ -780,7 +781,7 @@ export class LaunchSheet {
     this.selection = { target, name: input.dataset.launchName ?? input.value, path: input.dataset.launchPath ?? "" };
     // A Start still waiting on the last project's accounts never launches this one.
     this.launchGeneration += 1;
-    this.route = undefined;
+    if (this.refusal && TARGET_REFUSALS.has(this.refusal.code ?? "")) { this.refusal = undefined; this.renderMachine(); }
     for (const other of this.dialog!.querySelectorAll<HTMLInputElement>(`input[name="${input.name === "launch-project" ? "launch-folder" : "launch-project"}"]`)) other.checked = false;
     this.accounts = {};
     this.clearProjectMissing();
@@ -1050,6 +1051,8 @@ export class LaunchSheet {
     if (!machine || !this.selection || !this.usable() || this.view === "starting") return;
     const clicked = performance.now();
     const generation = ++this.launchGeneration;
+    // A project whose route was never read is read again: without one the start would go direct.
+    if (this.profiles.status === "failed" && this.selection.routed === undefined) void this.loadProfiles(machine.id, true);
     // Start on the project step can beat the project's accounts and route.
     for (let load: Promise<void> | undefined; this.profiles.status === "loading" && load !== this.profilesLoad;) {
       load = this.profilesLoad;
@@ -1064,7 +1067,7 @@ export class LaunchSheet {
     const refuse = (result: { status: number; code?: string; detail?: string }) => {
       this.stopTicker();
       this.view = "form";
-      this.refusal = { ...launchRefusal(result, { cli, machine: machine.label, profile, project: selection.name }), cli, profile, detail: result.detail };
+      this.refusal = { ...launchRefusal(result, { cli, machine: machine.label, profile, project: selection.name }), cli, profile, detail: result.detail, code: result.code };
       if (result.code === "not_logged_in" && profile) this.signedOut.add(`${cli}:${profile}`);
       if (this.refusal.seat !== "machine") this.step = this.refusal.seat;
       this.renderAll();
@@ -1073,6 +1076,7 @@ export class LaunchSheet {
       // A machine that went offline meanwhile says so instead and may offer no button.
       (this.dialog!.querySelector<HTMLElement>(`${seat} .launch-acts button`) ?? this.$("#launch-title")).focus();
     };
+    if (selection.routed === undefined) { refuse({ status: 0, code: ROUTE_UNKNOWN }); return; }
     this.refusal = undefined;
     this.showStarting(selection.name, machine.label, `${supervisorCliLabel(cli)}${profile ? ` · ${profile}` : ""}${this.carried() ? ", through the home gateway" : ""}`, routing);
     let result: LaunchResult;

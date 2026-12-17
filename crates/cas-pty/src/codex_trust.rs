@@ -26,8 +26,9 @@
 //! The write is deliberately conservative — corrupting this file would stop
 //! Codex from starting *anywhere*, which is strictly worse than the wedge being
 //! fixed:
-//! - it only ever **appends** a `[projects."<abs path>"]` block; it never
-//!   rewrites, reformats, or reorders the operator's config;
+//! - it only ever **appends** a `[projects."<abs path>"]` block and removes
+//!   trusted-only blocks for directories that no longer exist (cas-7ffa); it
+//!   never rewrites, reformats, or reorders the rest of the operator's config;
 //! - presence is decided by parsing the TOML, not by matching lines, so an
 //!   existing entry in any spelling (`[projects."x"] # comment`, an inline
 //!   `[projects]` entry, a dotted `projects."x".trust_level = …`) is left
@@ -1077,7 +1078,7 @@ pub fn codex_launch_readiness(
     };
     let config: toml::Value = toml::from_str(&contents)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-    let project_trusted = candidate_keys(cwd).iter().any(|key| {
+    let project_trusted = project_trust_keys(cwd).iter().any(|key| {
         config
             .get("projects")
             .and_then(|projects| projects.get(key))
@@ -1249,16 +1250,111 @@ fn path_is_unsafe_key(path: &str) -> bool {
 
 /// Path keys to trust for `workdir`: the path as spawned, plus its canonical
 /// form when symlink resolution changes it (Codex matches on the cwd string it
-/// resolves, and a factory worktree can be reached through either).
-fn candidate_keys(workdir: &Path) -> Vec<String> {
+/// resolves, and a factory worktree can be reached through either). A removed
+/// directory resolves through its surviving parent, so removal finds the same
+/// keys the launch wrote.
+pub fn project_trust_keys(workdir: &Path) -> Vec<String> {
     let mut keys = vec![workdir.to_string_lossy().to_string()];
-    if let Ok(canonical) = std::fs::canonicalize(workdir) {
+    let canonical = std::fs::canonicalize(workdir).ok().or_else(|| {
+        let parent = std::fs::canonicalize(workdir.parent()?).ok()?;
+        Some(parent.join(workdir.file_name()?))
+    });
+    if let Some(canonical) = canonical {
         let canonical = canonical.to_string_lossy().to_string();
         if !keys.contains(&canonical) {
             keys.push(canonical);
         }
     }
     keys
+}
+
+/// The project path of a `[projects."<path>"]` table at `lines[i]` that holds
+/// exactly `trust_level = "trusted"`, the shape [`trust_entry_block`] and
+/// Codex's own trust prompt write. Any other shape (extra keys, comments,
+/// another trust level, a nested table) is an operator decision and is `None`.
+fn trust_block_path(lines: &[&str], i: usize) -> Option<String> {
+    let header = lines[i].trim_end_matches(['\n', '\r']);
+    if !header.starts_with("[projects.") || !header.ends_with(']') {
+        return None;
+    }
+    if lines.get(i + 1)?.trim_end_matches(['\n', '\r']) != "trust_level = \"trusted\"" {
+        return None;
+    }
+    if let Some(next) = lines.get(i + 2) {
+        let next = next.trim();
+        if !next.is_empty() && !next.starts_with('[') {
+            return None;
+        }
+    }
+    let parsed: toml::Value = toml::from_str(header).ok()?;
+    let projects = parsed.get("projects")?.as_table()?;
+    let (path, table) = projects.iter().next()?;
+    (projects.len() == 1 && table.as_table()?.is_empty()).then(|| path.clone())
+}
+
+/// Remove the trusted-only project tables whose path `drop` selects, with the
+/// blank line [`trust_entry_block`] put before each. Everything else is kept
+/// byte for byte. Returns the new text and how many tables were removed.
+fn drop_trust_blocks(config: &str, mut drop: impl FnMut(&str) -> bool) -> (String, usize) {
+    let lines: Vec<&str> = config.split_inclusive('\n').collect();
+    let mut out = String::with_capacity(config.len());
+    let mut dropped = 0;
+    let mut i = 0;
+    while i < lines.len() {
+        if trust_block_path(&lines, i).is_some_and(|path| drop(&path)) {
+            if out.ends_with("\n\n") || out == "\n" {
+                out.pop();
+            }
+            dropped += 1;
+            i += 2;
+            continue;
+        }
+        out.push_str(lines[i]);
+        i += 1;
+    }
+    (out, dropped)
+}
+
+/// An absolute project path that is gone from disk. Any other error (for
+/// example permission denied) keeps the entry.
+fn project_path_is_gone(path: &str) -> bool {
+    Path::new(path).is_absolute()
+        && matches!(
+            std::fs::symlink_metadata(path),
+            Err(error) if error.kind() == io::ErrorKind::NotFound
+        )
+}
+
+/// Drop the trust entries for a removed worktree (`keys` from
+/// [`project_trust_keys`]) from the Codex config at `config_path` (cas-7ffa).
+///
+/// Only trusted-only tables whose path no longer exists are removed. A config
+/// that names none of the keys is read but never locked or written.
+pub fn forget_project_trust_in(config_path: &Path, keys: &[String]) -> io::Result<usize> {
+    let config = match std::fs::read_to_string(config_path) {
+        Ok(config) => config,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    if !keys
+        .iter()
+        .any(|key| config.contains(&escape_toml_basic(key)))
+    {
+        return Ok(0);
+    }
+    let mut dropped = 0;
+    update_codex_config_locked(
+        config_path,
+        |existing| {
+            let (updated, count) = drop_trust_blocks(existing, |path| {
+                keys.iter().any(|key| key == path) && project_path_is_gone(path)
+            });
+            dropped = count;
+            Ok((count > 0).then_some(updated))
+        },
+        |_| Ok(()),
+    )?;
+    Ok(dropped)
 }
 
 /// Serializes config mutations within this process. Across processes,
@@ -1446,7 +1542,7 @@ pub fn ensure_project_trusted_in(
             "worker cwd is not absolute; cannot key a Codex trust entry",
         ));
     }
-    let keys = candidate_keys(workdir);
+    let keys = project_trust_keys(workdir);
     if keys.iter().any(|key| path_is_unsafe_key(key)) {
         return Ok(CodexTrustOutcome::Skipped(
             "worker cwd contains control characters or is not valid UTF-8; refusing to write a \
@@ -1454,12 +1550,13 @@ pub fn ensure_project_trusted_in(
         ));
     }
 
-    let keys_for_write = keys.clone();
-    let changed = match update_codex_config_locked(
+    let mut appended = false;
+    let mut pruned = 0;
+    match update_codex_config_locked(
         config_path,
-        move |existing| {
+        |existing| {
             let mut already_present = false;
-            for key in &keys_for_write {
+            for key in &keys {
                 match config_has_project(existing, key) {
                     Ok(false) => {}
                     Ok(true) => already_present = true,
@@ -1471,21 +1568,28 @@ pub fn ensure_project_trusted_in(
                     }
                 }
             }
+            // cas-7ffa: every launch also drops trust entries for directories
+            // that are gone (removed worktrees, deleted temp dirs), so the
+            // shared config does not grow with every worker ever spawned.
+            let (mut updated, count) = drop_trust_blocks(existing, |path| {
+                !keys.iter().any(|key| key == path) && project_path_is_gone(path)
+            });
+            pruned = count;
             if already_present {
-                return Ok(None);
+                return Ok((count > 0).then_some(updated));
             }
-            let mut updated = existing.to_string();
             if !updated.is_empty() && !updated.ends_with('\n') {
                 updated.push('\n');
             }
-            for key in &keys_for_write {
+            for key in &keys {
                 updated.push_str(&trust_entry_block(key));
             }
+            appended = true;
             Ok(Some(updated))
         },
         |read_back| verify_trusted_project_entry(read_back, &keys),
     ) {
-        Ok(changed) => changed,
+        Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {
             tracing::warn!(
                 config = %config_path.display(),
@@ -1497,8 +1601,15 @@ pub fn ensure_project_trusted_in(
             ));
         }
         Err(error) => return Err(error),
-    };
-    Ok(if changed {
+    }
+    if pruned > 0 {
+        tracing::info!(
+            config = %config_path.display(),
+            pruned,
+            "cas-7ffa: dropped Codex trust entries for directories that no longer exist"
+        );
+    }
+    Ok(if appended {
         CodexTrustOutcome::Added(keys)
     } else {
         CodexTrustOutcome::AlreadyPresent
@@ -1653,6 +1764,84 @@ mod tests {
         assert_eq!(after_first, after_second, "second call must not rewrite");
         assert!(after_second.contains("# operator comment"));
         assert!(after_second.contains("model = \"gpt-5\""));
+    }
+
+    /// cas-7ffa: the shared config had 1,674 entries for removed worktrees.
+    /// A launch drops trusted-only entries whose directory is gone and leaves
+    /// every operator-shaped entry, and the rest of the file, byte for byte.
+    #[test]
+    fn launch_prunes_trust_for_missing_directories_only() {
+        let dir = TempDir::new();
+        let config_path = dir.join("config.toml");
+        let live = dir.join("live");
+        let workdir = dir.join("worker");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::create_dir_all(&workdir).unwrap();
+        let gone = |name: &str| dir.join(name).to_string_lossy().to_string();
+        let keep = format!(
+            "model = \"gpt-5\"\n{live}\n\n[projects.\"{untrusted}\"]\ntrust_level = \"untrusted\"\n\n\
+             [projects.\"{noted}\"]\ntrust_level = \"trusted\"\n# operator note\n",
+            live = trust_entry_block(&live.to_string_lossy()).trim_start(),
+            untrusted = gone("untrusted-gone"),
+            noted = gone("noted-gone"),
+        );
+        let stale = format!(
+            "{}{}",
+            trust_entry_block(&gone("old-worktree")),
+            trust_entry_block(&gone("old-tmp"))
+        );
+        std::fs::write(&config_path, format!("{keep}{stale}")).unwrap();
+
+        let outcome = ensure_project_trusted_in(&config_path, &workdir).unwrap();
+
+        assert!(
+            matches!(outcome, CodexTrustOutcome::Added(_)),
+            "{outcome:?}"
+        );
+        let written = std::fs::read_to_string(&config_path).unwrap();
+        assert!(
+            written.starts_with(&keep),
+            "kept entries must be untouched:\n{written}"
+        );
+        assert!(!written.contains("old-worktree") && !written.contains("old-tmp"));
+        assert!(config_has_project(&written, &workdir.to_string_lossy()).unwrap());
+
+        // An already-trusted launch still prunes a directory removed since.
+        std::fs::remove_dir(&live).unwrap();
+        let outcome = ensure_project_trusted_in(&config_path, &workdir).unwrap();
+        assert_eq!(outcome, CodexTrustOutcome::AlreadyPresent);
+        let written = std::fs::read_to_string(&config_path).unwrap();
+        assert!(!config_has_project(&written, &live.to_string_lossy()).unwrap());
+        assert!(written.contains("untrusted-gone") && written.contains("noted-gone"));
+    }
+
+    /// cas-7ffa: removing a worktree drops its own entry, and only once the
+    /// directory is really gone.
+    #[test]
+    fn forget_drops_a_removed_worktree_entry() {
+        let dir = TempDir::new();
+        let config_path = dir.join("config.toml");
+        let worktree = dir.join("worktree");
+        let other = dir.join("other");
+        std::fs::create_dir_all(&worktree).unwrap();
+        ensure_project_trusted_in(&config_path, &worktree).unwrap();
+        ensure_project_trusted_in(&config_path, &other).unwrap();
+        let keys = project_trust_keys(&worktree);
+
+        assert_eq!(forget_project_trust_in(&config_path, &keys).unwrap(), 0);
+        std::fs::remove_dir(&worktree).unwrap();
+        let removed_keys = project_trust_keys(&worktree);
+        assert_eq!(
+            removed_keys, keys,
+            "a removed path must resolve to the launch keys"
+        );
+        assert!(forget_project_trust_in(&config_path, &removed_keys).unwrap() > 0);
+
+        let written = std::fs::read_to_string(&config_path).unwrap();
+        for key in &keys {
+            assert!(!config_has_project(&written, key).unwrap(), "{written}");
+        }
+        assert!(config_has_project(&written, &other.to_string_lossy()).unwrap());
     }
 
     #[test]

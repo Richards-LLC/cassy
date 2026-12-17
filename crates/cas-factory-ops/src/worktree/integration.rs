@@ -45,9 +45,21 @@ pub(super) fn local_device_id() -> Option<String> {
         .map(|device| device.device_id)
 }
 
-/// Retire the code-index copy when a worktree has been removed (cas-8256).
+/// Retire the code-index copy (cas-8256) and the Codex trust entry (cas-7ffa)
+/// when a worktree has been removed.
 pub(super) fn after_worktree_removed(repo_root: &Path, worktree_path: &Path) {
     crate::daemon::canonical_code_index::purge_removed_worktree_code_index(repo_root, worktree_path);
+    // cas-7ffa: Codex launches pre-trust the worktree; drop that entry with it.
+    if let Some(home) = cas_pty::codex_home() {
+        let keys = cas_pty::project_trust_keys(worktree_path);
+        if let Err(error) = cas_pty::forget_project_trust_in(&home.join("config.toml"), &keys) {
+            tracing::warn!(
+                worktree = %worktree_path.display(),
+                %error,
+                "could not drop the removed worktree's Codex trust entry"
+            );
+        }
+    }
 }
 
 pub(super) fn staged_sync_merge_guidance(repo_root: &Path) -> Option<&'static str> {

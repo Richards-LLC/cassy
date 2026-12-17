@@ -1358,12 +1358,23 @@ fn drop_trust_tables(
     let paths: Vec<String> = ranges.into_iter().map(|(path, _)| path).collect();
 
     let mut expected: toml::Value = toml::from_str(config).ok()?;
-    let projects = expected.get_mut("projects")?.as_table_mut()?;
+    let root = expected.as_table_mut()?;
+    let projects = root.get_mut("projects")?.as_table_mut()?;
     for path in &paths {
         projects.remove(path);
     }
+    // Cutting the last project table leaves no `projects` key at all.
+    if projects.is_empty() {
+        root.remove("projects");
+    }
     let actual: toml::Value = toml::from_str(&updated).ok()?;
-    (actual == expected).then_some((updated, paths))
+    if actual != expected {
+        tracing::warn!(
+            "cas-7ffa: cutting stale Codex trust tables would change other values; kept them"
+        );
+        return None;
+    }
+    Some((updated, paths))
 }
 
 /// A removed Cassy worktree: `<repo>/.cas/worktrees/<name>` is gone while
@@ -1444,6 +1455,8 @@ fn forget_project_trust_in(config_path: &Path, keys: &[String]) -> io::Result<us
 /// Every home is attempted: one whose config cannot be read or written is
 /// returned with its error and never stops the others. A home outside that
 /// list is cleaned by the launch prune the next time a worker starts there.
+/// A config that names the worktree takes the same blocking transaction lock
+/// as a launch, so removal waits behind a launch writing that config.
 /// Returns the number of entries removed and the per-config failures.
 pub fn forget_worktree_trust(
     homes: impl IntoIterator<Item = PathBuf>,
@@ -1981,8 +1994,9 @@ mod tests {
         std::fs::create_dir_all(&other).unwrap();
         for home in &homes[1..] {
             ensure_project_trusted_in(&home.join("config.toml"), &worktree).unwrap();
-            ensure_project_trusted_in(&home.join("config.toml"), &other).unwrap();
         }
+        // Only account-a also trusts `other`; account-b loses its last table.
+        ensure_project_trusted_in(&homes[1].join("config.toml"), &other).unwrap();
         assert!(!main.join(".git/cas").exists(), "no registry is written");
 
         let (dropped, failures) = forget_worktree_trust(homes.clone(), &worktree);
@@ -2001,8 +2015,9 @@ mod tests {
             for key in &keys {
                 assert!(!config_has_project(&written, key).unwrap(), "{written}");
             }
-            assert!(config_has_project(&written, &other.to_string_lossy()).unwrap());
         }
+        let account_a = std::fs::read_to_string(homes[1].join("config.toml")).unwrap();
+        assert!(config_has_project(&account_a, &other.to_string_lossy()).unwrap());
     }
 
     #[test]

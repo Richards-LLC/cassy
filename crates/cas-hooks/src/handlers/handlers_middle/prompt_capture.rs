@@ -698,17 +698,20 @@ mod local_prompt_tests {
             .unwrap();
         }
 
+        // cas-6249: the relay is attributed but only the operator's preference
+        // becomes a draft rule, which is the queue's sole row.
         let drafts = crate::store::open_rule_store(temp.path()).unwrap().list().unwrap();
-        let drafts: Vec<_> = drafts.iter().map(|rule| rule.content.as_str()).collect();
+        let contents: Vec<_> = drafts.iter().map(|rule| rule.content.as_str()).collect();
         assert_eq!(
-            drafts,
+            contents,
             ["Please always run the full test suite before committing in this project"]
         );
+        let queued: Vec<_> = queue.list_all(10).unwrap().into_iter().map(|row| row.entity_id).collect();
+        assert_eq!(queued, [drafts[0].id.clone()]);
 
         let entries = open_store_local(temp.path()).unwrap().list().unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].id, deliberate.id);
-        assert_eq!(queue.queue_depth().unwrap(), 0);
         let attributed = open_prompt_store(temp.path())
             .unwrap()
             .list_by_session("session-prompt-local", 100)

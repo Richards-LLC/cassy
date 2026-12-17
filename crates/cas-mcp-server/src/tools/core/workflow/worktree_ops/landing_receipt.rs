@@ -363,7 +363,7 @@ mod tests {
             fixture.git(&["switch", "-qc", "factory/fixture"]);
             let tip = fixture.commit("delivery", "delivery.rs");
             fixture.git(&["switch", "-q", "main"]);
-            let gh = fixture.path().join("gh-fixture");
+            let gh = fixture.path().join(".git/gh-fixture");
             crate::test_paths::warm_stub(&gh, &format!(
                 "#!/bin/sh\ncase \"$4\" in\n*/check-runs) cat '{}' ;;\n*) exit 97 ;;\nesac\n",
                 fixture.path().join(".git/checks.json").display(),

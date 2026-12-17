@@ -189,60 +189,68 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     let bin = env.home().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::os::unix::fs::symlink("/bin/sh", bin.join("agy")).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", bin.join("cas")).unwrap();
     let agy = || {
+        // Hold agy → cas serve → cas serve --backend open on stdin.
         let mut child = Command::new(bin.join("agy"))
-            .args(["-c", "/bin/sh -c 'echo $$; read a'; read b"])
+            .env("MCP", bin.join("cas"))
+            .env("FRONT", r#"echo $$; "$MCP" -c 'echo $$; read a' serve --backend; read b"#)
+            .args(["-c", r#""$MCP" -c "$FRONT" serve; read c"#])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut wrapper = String::new();
-        std::io::BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut wrapper)
-            .unwrap();
-        (Live(child), wrapper.trim().parse::<u32>().unwrap())
-    };
-    let mcp_backend = || {
-        Live(Command::new("sh").args(["-c", "read line"]).stdin(Stdio::piped()).spawn().unwrap())
+        let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut pid = || lines.next().unwrap().unwrap().parse::<u32>().unwrap();
+        (Live(child), pid(), pid())
     };
     let project = env.home().join("project");
     std::fs::create_dir_all(&project).unwrap();
     let root = init_cas_dir(&project).unwrap();
     env.set("CAS_FACTORY_SESSION", "factory-agy");
     let agents = crate::store::open_agent_store(&root).unwrap();
-    let (agy_owner, wrapper) = agy();
+    let (agy_owner, front, backend) = agy();
     let harness = agy_owner.0.id();
-    let hook_pid = harness_pid_for_hook_parent(wrapper);
-    assert_eq!(hook_pid, harness, "a hook under agy's sh wrapper belongs to agy");
+    let hook_pid = harness_pid_for_hook_parent(front);
+    assert_eq!(hook_pid, harness, "the front belongs to agy");
 
     let (mut row, _) = register_session_start_agent(
         &root, agents.as_ref(), "agy-supervisor", Some("kind-heron-37"), Some("supervisor"),
         hook_pid, None,
     )
     .unwrap();
-    let backend = mcp_backend();
-    ensure_factory_process_owner(agents.as_ref(), &row.id, Some(backend.0.id()), Some(harness))
+    ensure_factory_process_owner(agents.as_ref(), &row.id, Some(backend), Some(harness))
         .expect("agy's own MCP owns the row its SessionStart registered");
 
-    row.pid = Some(backend.0.id());
-    stamp_pid_fingerprint(&mut row, backend.0.id());
-    row.ppid = Some(harness);
-    stamp_harness_parent_fingerprint(&mut row, harness);
-    agents.register(&row).unwrap();
-    ensure_factory_process_owner(agents.as_ref(), &row.id, Some(hook_pid), None)
-        .expect("agy's own hook owns the row its MCP registered");
-
-    let (nested, nested_wrapper) = agy();
-    let nested_backend = mcp_backend();
-    for (pid, ppid) in [
-        (harness_pid_for_hook_parent(nested_wrapper), None),
-        (nested_backend.0.id(), Some(nested.0.id())),
+    let (nested, _, nested_backend) = agy();
+    for (pid, ppid, stamped) in [
+        (backend, Some(harness), true),
+        (backend, Some(harness), false),
+        (backend, Some(front), false),
+        (front, None, false),
     ] {
-        assert!(
-            ensure_factory_process_owner(agents.as_ref(), &row.id, Some(pid), ppid).is_err(),
-            "nested agy ({pid}, {ppid:?}) must not own the supervisor's identity"
-        );
+        row.pid = Some(pid);
+        stamp_pid_fingerprint(&mut row, pid);
+        row.ppid = ppid;
+        row.metadata.remove("ppid_starttime");
+        if stamped {
+            stamp_harness_parent_fingerprint(&mut row, harness);
+        }
+        agents.register(&row).unwrap();
+        ensure_factory_process_owner(agents.as_ref(), &row.id, Some(hook_pid), None)
+            .expect("agy's own hook owns the row its MCP registered");
+        for (pid, ppid) in [(nested.0.id(), None), (nested_backend, Some(nested.0.id()))] {
+            assert!(
+                ensure_factory_process_owner(agents.as_ref(), &row.id, Some(pid), ppid).is_err(),
+                "nested agy ({pid}, {ppid:?}) must not own the supervisor's identity"
+            );
+        }
     }
+    row.ppid = Some(harness);
+    row.metadata.insert("ppid_starttime".into(), "0".into());
+    agents.register(&row).unwrap();
+    assert!(ensure_factory_process_owner(agents.as_ref(), &row.id, Some(hook_pid), None).is_err(),
+        "a stale fingerprint must never fall back to live ancestry");
 }
 
 /// cas-be49 / GH #161: a repeated SessionStart for a still-live factory

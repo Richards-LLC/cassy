@@ -304,28 +304,9 @@ pub fn factory_ownership(cas_root: Option<&Path>) -> FactoryOwnership {
 fn hook_harness_pid() -> u32 {
     #[cfg(unix)]
     if is_agy_hook() {
-        return agy_hook_pid(std::os::unix::process::parent_id());
+        return agent_id::harness_above_agy_wrappers(std::os::unix::process::parent_id());
     }
     agent_id::get_cc_pid_for_hook()
-}
-
-#[cfg(unix)]
-fn agy_hook_pid(parent: u32) -> u32 {
-    let mut pid = parent;
-    for _ in 0..8 {
-        if agent_id::is_harness_process(pid) {
-            return pid;
-        }
-        let executable = agent_id::process_executable(pid);
-        if !matches!(executable.as_deref().and_then(Path::file_name).and_then(|s| s.to_str()),
-            Some("sh" | "bash" | "dash" | "zsh" | "timeout" | "gtimeout"))
-        {
-            break;
-        }
-        let Some(next) = agent_id::get_parent_of_pid(pid).filter(|p| *p > 1) else { break };
-        pid = next;
-    }
-    parent
 }
 
 /// cas-d0fe: a Codex factory pane's native hook `session_id` is its thread
@@ -419,7 +400,7 @@ mod internal_llm_tests {
         let mut pid = || lines.next().unwrap().unwrap().parse::<u32>().unwrap();
         let nested = pid();
         let wrapper = pid();
-        let owner = agy_hook_pid(wrapper);
+        let owner = agent_id::harness_above_agy_wrappers(wrapper);
         drop(child.stdin.take());
         child.wait().unwrap();
         assert_eq!(owner, nested);

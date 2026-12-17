@@ -929,19 +929,10 @@ fn descends_from_harness(registered: u32, harness: u32) -> bool {
     for _ in 0..3 {
         let Some(up) = process_parent(at) else { return false };
         if up == harness { return true; }
-        if !process_commandline(up).is_some_and(|raw| is_cas_serve(&raw)) { return false; }
+        if !process_commandline(up).is_some_and(|raw| crate::agent_id::is_cas_serve(&raw)) { return false; }
         at = up;
     }
     false
-}
-
-fn is_cas_serve(raw: &[u8]) -> bool {
-    let mut parts = raw.split(|byte| *byte == 0);
-    parts.next()
-        .and_then(|arg| std::str::from_utf8(arg).ok())
-        .and_then(|arg| Path::new(arg).file_name()?.to_str())
-        .is_some_and(|name| name == "cas" || name.starts_with("cas-"))
-        && parts.any(|part| part == b"serve")
 }
 
 /// A cold probe has no delta. Keep sampling separate from classification so

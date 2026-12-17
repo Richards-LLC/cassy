@@ -434,18 +434,26 @@ mod tests {
         let mid_turn = |conversation: &str| {
             format!(r#"{{"hookEventName":"PreInvocation","conversationId":"{conversation}","invocationNum":1}}"#)
         };
-        hook("UserPromptSubmit", &mid_turn("only"));
+        env.set("CAS_AGENT_ROLE", "supervisor");
+        env.set("CAS_AGENT_NAME", "owner");
+        env.set("CAS_FACTORY_SESSION", "factory-agy");
+        env.set("CAS_FACTORY_SUPERVISOR_CLI", "agy");
+        hook("SessionStart", r#"{"hookEventName":"SessionStart","conversationId":"first"}"#);
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "first");
+        let agents = crate::store::open_agent_store(&root).unwrap();
+        let mut row = agents.get("cas-sess").unwrap();
+        assert_eq!(row.role, cas_types::AgentRole::Supervisor);
+        hook("UserPromptSubmit", r#"{"hookEventName":"PreInvocation","conversationId":"only","invocationNum":0,"lastUserInput":"hello"}"#);
         assert_eq!(std::fs::read_to_string(&link).unwrap(), "only");
         let mut owner = crate::bounded_process::Command::new("sh")
             .args(["-c", "read line"])
             .stdin(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        let mut row = cas_types::Agent::new("cas-sess".into(), "owner".into());
-        row.role = cas_types::AgentRole::Worker;
         row.pid = Some(owner.id());
         cas_runtime::process_liveness::stamp_pid_fingerprint(&mut row, owner.id());
-        crate::store::open_agent_store(&root).unwrap().register(&row).unwrap();
+        agents.register(&row).unwrap();
+        hook("SessionStart", r#"{"hookEventName":"SessionStart","conversationId":"nested"}"#);
         hook("UserPromptSubmit", &mid_turn("nested"));
         hook("Stop", r#"{"hookEventName":"Stop","conversationId":"nested"}"#);
         env.set("CAS_SESSION_ID", " cas-sess ");

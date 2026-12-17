@@ -310,6 +310,37 @@ pub fn harness_pid_for_hook_parent(ppid: u32) -> u32 {
     ppid
 }
 
+/// Stop at the nearest harness or unknown executable. Only agy's known
+/// shell and timeout wrappers are transparent to lifecycle ownership.
+#[cfg(unix)]
+pub fn harness_above_agy_wrappers(parent: u32) -> u32 {
+    let mut pid = parent;
+    for _ in 0..8 {
+        if is_harness_process(pid) {
+            return pid;
+        }
+        let executable = process_executable(pid);
+        if !matches!(executable.as_deref().and_then(Path::file_name).and_then(|s| s.to_str()),
+            Some("sh" | "bash" | "dash" | "zsh" | "timeout" | "gtimeout"))
+        {
+            break;
+        }
+        let Some(next) = get_parent_of_pid(pid).filter(|p| *p > 1) else { break };
+        pid = next;
+    }
+    parent
+}
+
+/// Recognize an MCP server in the OS's NUL-separated argument vector.
+pub fn is_cas_serve(raw: &[u8]) -> bool {
+    let mut parts = raw.split(|byte| *byte == 0);
+    parts.next()
+        .and_then(|arg| std::str::from_utf8(arg).ok())
+        .and_then(|arg| Path::new(arg).file_name()?.to_str())
+        .is_some_and(|name| name == "cas" || name.starts_with("cas-"))
+        && parts.any(|part| part == b"serve")
+}
+
 /// Whether `pid` looks like a supported interactive harness process.
 ///
 /// Matches command names containing `claude`, `codex`, or `grok`, or named

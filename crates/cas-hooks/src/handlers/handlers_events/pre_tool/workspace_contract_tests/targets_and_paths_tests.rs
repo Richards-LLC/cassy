@@ -354,6 +354,10 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
         // assignment binds nothing in the parent.
         format!("D={scratch} && true & printf x > \"$D/x\""),
         format!("D={scratch} & printf x > \"$D/x\""),
+        format!("{{ D={scratch}; }} & printf x > \"$D/x\""),
+        // A redefinition inside or after a background list still counts.
+        format!("D={scratch}; {{ D={outside}; }} & printf x > \"$D/x\""),
+        format!("D={scratch}; true & D={outside}; printf x > \"$D/x\""),
         // R2: a dynamic command word must resolve to a path, and printf or
         // wait with an unresolved option word or a variable option may rebind.
         format!("D={scratch}; C=read; $C D <<< {outside}; printf x > \"$D/x\""),
@@ -388,7 +392,7 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
     // foreground prefix beside a background job, printf data after its
     // format, and a sanctioned static prefix with an inline dynamic suffix.
     for command in [
-        format!("D={scratch}; true & printf x > \"$D/x\""),
+        format!("D={scratch}; true & echo hi > \"$D/f\""),
         format!("D={scratch}\nnohup true > \"$D/log\" 2>&1 & printf '%s\\n' \"$!\" > \"$D/pid\""),
         format!("X=\"{scratch}\"; ln -s a \"$X/b\""),
         "A=\"/usr/bin/true\"; \"$A\" --help".to_string(),

@@ -622,7 +622,8 @@ fn codex_session_writes_its_own_scratch_and_refusals_name_it() {
         handle_pre_tool_use(&input, Some(tmp.path())).expect("handler ok")
     };
     for command in [format!("mkdir -p {own}"), format!("echo x > {own}/pack.py")] {
-        assert!(allow_reason(&codex(&command)).is_some(), "{command}");
+        let out = codex(&command);
+        assert!(allow_reason(&out).is_some(), "{command}: {out:?}");
     }
     for command in [format!("echo x > {other}/pack.py"), "echo x > /tmp/crisp-merlin-46-merge.log".into()] {
         let reason = deny_reason(&codex(&command)).expect("refused");

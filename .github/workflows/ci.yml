@@ -1760,9 +1760,11 @@ jobs:
     # head, which the newest run supplies, and a cancelled run always belonged
     # to a head that can no longer be merged. Keying by ref for pushes means a
     # factory branch only ever cancels its own older commit, never another
-    # branch's.
+    # branch's. cas-e5b2: every other run (main, tag, queue, scheduled) keys on
+    # its run, as the workflow-level group does: each main commit has landed,
+    # so a later main push must never cancel its rollup.
     concurrency:
-      group: fast-validation-${{ github.event.pull_request.number || github.ref }}
+      group: fast-validation-${{ github.event.pull_request.number || startsWith(github.ref, 'refs/heads/factory/') && github.ref || format('run-{0}', github.run_id) }}
       cancel-in-progress: true
     permissions:
       contents: write # Repair-publication lock ref; no evaluated-tree edits.

@@ -297,6 +297,47 @@ fn agy_routes_through_the_hub_on_a_gemini_model_and_starts_direct_when_the_hub_h
     assert!(!direct.env.iter().any(|(k, _)| k == "AGY_LLM_GATEWAY_URL") && model_args(&direct).is_empty());
 }
 
+/// cas-a253: the hub's recorded listing has 96 models with gemini-4-neon-xhigh past
+/// agy's 32-model limit, so agy rejected the override and ran Neon at its default tier.
+#[test]
+fn agy_gateway_catalogue_keeps_the_requested_tier_inside_agys_custom_model_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let cas_root = temp.path().join(".cas");
+    std::fs::create_dir_all(&cas_root).unwrap();
+    let key = key_file(temp.path(), "client.key", KEY, 0o600);
+    let listing = include_str!("gateway_hub_models.json");
+    let ids: Vec<String> = serde_json::from_str::<serde_json::Value>(listing).unwrap()["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["id"].as_str().unwrap().to_string())
+        .collect();
+    assert!(ids.iter().position(|id| id == "gemini-4-neon-xhigh").unwrap() >= 32);
+    let launch = |model: &str| {
+        write_config(
+            &cas_root,
+            &format!("enabled = true\nendpoint = \"{}\"\nkey_file = \"{}\"\n", hub_serving(listing), key.display()),
+        );
+        let mut config = PtyConfig::agy(
+            "gw-probe", "worker", temp.path().to_path_buf(), Some(&cas_root), Some("sup"), None, Some(model), None, None,
+        );
+        apply(&mut config, Some(&cas_root), "gw-probe");
+        assert_eq!(transport(&config), Some("gateway"));
+        let catalogue = config.env.iter().rev().find_map(|(k, v)| (k == "AGY_LLM_GATEWAY_MODELS").then(|| v.clone()));
+        let launch_flags = config.args.iter().position(|arg| arg == "--dangerously-skip-permissions").unwrap() + 1;
+        (config.args.split_off(launch_flags), catalogue.unwrap())
+    };
+
+    let (args, catalogue) = launch("gemini-4-neon-xhigh");
+    assert_eq!(args, ["--model", "gemini-4-neon-xhigh"]);
+    assert_eq!(
+        catalogue,
+        "gemini-4-neon-xhigh,gemini-3-flash,gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-3.8-flash-tiered,\
+         gemini-4-carbon,gemini-4-carbon-high,gemini-4-hydrogen,gemini-4-hydrogen-xhigh,gemini-4-neon"
+    );
+    assert_eq!(launch("claude-opus-5-5").1.split(',').next(), Some("claude-opus-5-5"));
+}
+
 #[test]
 fn agy_gateway_default_model_carries_the_effort_in_its_id_and_never_beside_it() {
     let temp = tempfile::tempdir().unwrap();

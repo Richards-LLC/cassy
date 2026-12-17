@@ -145,6 +145,23 @@ fn agy_models(listed: &[String]) -> Vec<&str> {
     gemini
 }
 
+/// agy keeps at most 32 models outside its built-in catalogue and drops the rest
+/// of a discovered listing, so a requested model past that point is not
+/// recognized and agy starts on its default instead. Pin the catalogue to the
+/// requested model and the hub's Gemini models.
+/// <https://docs.cloud.google.com/gemini/enterprise/docs/ai-developer-tools/deploy-enterprise-gateway>
+fn agy_catalogue(args: &[String], listed: &[String]) -> String {
+    let requested = args.windows(2).find(|pair| pair[0] == "--model").map(|pair| pair[1].as_str());
+    let mut catalogue: Vec<&str> = requested.into_iter().filter(|model| listed.iter().any(|id| id == model)).collect();
+    for model in agy_models(listed) {
+        if !catalogue.contains(&model) {
+            catalogue.push(model);
+        }
+    }
+    catalogue.truncate(32);
+    catalogue.join(",")
+}
+
 fn agy_base_model(model: &str) -> &str {
     ["low", "medium", "high", "xhigh"].iter().find_map(|tier| model.strip_suffix(&format!("-{tier}"))).unwrap_or(model)
 }
@@ -195,6 +212,7 @@ fn apply_plan(config: &mut PtyConfig, cli: &str, worker: &str, plan: Plan, liste
                         }
                     }
                 }
+                config.env.push(("AGY_LLM_GATEWAY_MODELS".into(), agy_catalogue(&config.args, listed)));
             } else {
                 config.env.push(("ANTHROPIC_BASE_URL".into(), endpoint.clone()));
                 config.env.push(("CLAUDE_AGENT_SDK_CLIENT_APP".into(), client));

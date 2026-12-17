@@ -613,6 +613,8 @@ impl CasCore {
         // origin containment, or the existing fallback when origin is absent.
         // gate[G-110 merge-admission integrity]: Fresh target from the merge's one origin read (containment, prepare, diverged)
         let mut target_fetched = false;
+        // cas-46b9: the origin tip this merge fetched; local target may lag it.
+        let fetched_target_tip: Option<String>;
         {
             let refreshed = if scoped_task.as_deref()
                 .is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge)
@@ -621,6 +623,7 @@ impl CasCore {
                 manager.git().fetch_merge_target(&worktree.parent_branch)
             };
             target_fetched = matches!(refreshed, Ok(Some(_)));
+            fetched_target_tip = refreshed.as_ref().ok().cloned().flatten();
             match contained_merge_receipt(manager.git(), &worktree.branch, &worktree.parent_branch, refreshed) {
                 Containment::Contained { receipt, origin_verified, target_tip } => {
                     if origin_verified {
@@ -750,10 +753,51 @@ impl CasCore {
             .unwrap_or_default();
         let mut ci_prefix = format!("{unparked_notice}{fast_lane_notice}{}",
             describe_branch_ci_lookup(&worktree.branch, &branch_ci_lookup));
-        let branch_ci_state = branch_ci_lookup.state;
+        let mut branch_ci_state = branch_ci_lookup.state;
+        // cas-46b9: on a receipt-policy target the landing receipt is the one
+        // answer to "may this land"; it replaces every advisory CI reading,
+        // including the verdict continuation's (cas-775e).
+        let mut landing_refusal = None;
+        let proven_landing = if publish_before_ref {
+            let _phase = crate::tools::service::mutation_receipt::phase("landing_receipt");
+            // Reconcile fast-forwards the local target to this tip before the
+            // merge, so it is the base publication will see.
+            let landing_target = fetched_target_tip.as_deref().unwrap_or(worktree.parent_branch.as_str());
+            match landing_receipt::policy_for(&cwd, &worktree.parent_branch, landing_target) {
+                Err(message) => {
+                    landing_refusal = Some(crate::gates::tag("G-108", format!("LANDING POLICY UNREADABLE: {message}. No merge was attempted.")));
+                    None
+                }
+                Ok(None) => None,
+                Ok(Some(policy)) => {
+                    let repo = branch_ci_lookup.repo.as_deref();
+                    match landing_receipt::admit(&policy, &cwd, ci_source, landing_target, repo) {
+                        Ok(receipt) => {
+                            ci_prefix.push_str(&receipt.describe());
+                            branch_ci_state = BranchCiState::Green {
+                                sha: receipt.head.clone(), url: Some(receipt.run.clone()), test_checks: receipt.jobs.clone(),
+                            };
+                            Some(receipt)
+                        }
+                        Err(landing_receipt::Refusal::Ci(state)) => {
+                            branch_ci_state = state;
+                            None
+                        }
+                        Err(landing_receipt::Refusal::Landing(message)) => {
+                            landing_refusal = Some(message);
+                            None
+                        }
+                    }
+                }
+            }
+        } else {
+            None
+        };
         // cas-fd0a: CI state alone admits the merge; the daemon's red-epic
         // integration gate (cas-6f48) is retired with the rolling sweep.
-        let branch_ci_admission = admit_branch_ci(&branch_ci_state).and_then(|()| {
+        let branch_ci_admission = admit_branch_ci(&branch_ci_state)
+            .and_then(|()| landing_refusal.map_or(Ok(()), Err))
+            .and_then(|()| {
             if let Some(approval) = premerge_approval.as_ref().filter(|approval| approval.target_catch_up)
                 && !matches!(&branch_ci_state, BranchCiState::Green { sha, .. } if sha == &approval.candidate.source_sha)
             {
@@ -1252,6 +1296,11 @@ impl CasCore {
                 // has none, so a leftover directory there lends nothing.
                 let delivery_checkout = source_worktree_live.then(|| worktree.path.clone());
                 let mut publish = |head: &str, base: &str| {
+                    // cas-46b9: publish only the exact tree the receipt proved, on its base.
+                    if let Some(receipt) = proven_landing.as_ref() {
+                        receipt.admit_landing(&cwd, head, base)
+                            .map_err(|mismatch| crate::worktree::GitError::CommandFailed(receipt.explain(&mismatch)))?;
+                    }
                     if let Some((candidate, reviewed)) = &production_batch {
                         crate::qa_batch::production::validate_landing(&cwd, candidate, reviewed, head, base)
                             .map_err(crate::worktree::GitError::CommandFailed)?;

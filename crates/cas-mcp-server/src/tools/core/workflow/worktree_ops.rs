@@ -7,6 +7,7 @@ use std::time::Duration;
 
 pub mod branch_ci;
 mod epic_ci;
+mod landing_receipt;
 mod lifecycle;
 pub(in crate::tools::core) use lifecycle::FactoryWorktreeCleanup;
 mod merge_attempt;

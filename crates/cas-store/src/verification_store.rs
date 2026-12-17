@@ -227,7 +227,9 @@ CREATE TABLE IF NOT EXISTS verification_dispatches (
     deadline_at TEXT NOT NULL,
     resolved_at TEXT,
     recovery_action TEXT NOT NULL DEFAULT 'supervisor_redispatch_or_direct',
-    reviewed_proof TEXT
+    reviewed_proof TEXT,
+    owner_factory_session TEXT,
+    owner_machine_id TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_verifications_task ON verifications(task_id);
@@ -256,6 +258,12 @@ pub const VERIFICATION_DISPATCH_REPOSITORY_PROOF_STATEMENT: &str =
 
 pub const VERIFICATION_DISPATCH_REVIEWED_PROOF_STATEMENT: &str =
     "ALTER TABLE verification_dispatches ADD COLUMN reviewed_proof TEXT";
+
+pub const VERIFICATION_DISPATCH_OWNER_FACTORY_SESSION_STATEMENT: &str =
+    "ALTER TABLE verification_dispatches ADD COLUMN owner_factory_session TEXT";
+
+pub const VERIFICATION_DISPATCH_OWNER_MACHINE_STATEMENT: &str =
+    "ALTER TABLE verification_dispatches ADD COLUMN owner_machine_id TEXT";
 
 /// A verifier credential's lifetime from issue; its verdict cannot be recorded later.
 pub const VERIFIER_CAPABILITY_TTL_MINUTES: i64 = 30;
@@ -1034,6 +1042,8 @@ fn parse_dispatch(row: &rusqlite::Row) -> rusqlite::Result<VerificationDispatch>
         repository,
         requester_agent_id: row.get(5)?,
         owner_agent_id: row.get(6)?,
+        owner_factory_session: row.get(14)?,
+        owner_machine_id: row.get(15)?,
         verifier_agent_id: row.get(7)?,
         capability_id: row.get(8)?,
         state,
@@ -1051,7 +1061,7 @@ pub fn get_latest_verification_dispatch_with_conn(
     conn.query_row(
         "SELECT id, task_id, receipt_id, delivery_transaction_id, repository_proof, requester_agent_id,
                 owner_agent_id, verifier_agent_id, capability_id, state, requested_at,
-                deadline_at, resolved_at, recovery_action
+                deadline_at, resolved_at, recovery_action, owner_factory_session, owner_machine_id
          FROM verification_dispatches
          WHERE task_id = ?1
          ORDER BY requested_at DESC, id DESC
@@ -1151,7 +1161,7 @@ pub fn get_verification_dispatch_with_conn(
     conn.query_row(
         "SELECT id, task_id, receipt_id, delivery_transaction_id, repository_proof, requester_agent_id,
                 owner_agent_id, verifier_agent_id, capability_id, state, requested_at,
-                deadline_at, resolved_at, recovery_action
+                deadline_at, resolved_at, recovery_action, owner_factory_session, owner_machine_id
          FROM verification_dispatches WHERE id = ?1",
         params![dispatch_id],
         parse_dispatch,
@@ -1395,6 +1405,18 @@ fn create_verification_dispatch_bound_in_transaction(
             }
         }
     }
+    let has_agents: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agents')",
+        [], |row| row.get(0),
+    )?;
+    let (owner_factory_session, owner_machine_id) = if has_agents {
+        conn.query_row(
+            "SELECT NULLIF(trim(factory_session), ''), machine_id FROM agents WHERE id = ?1 AND status IN ('active', 'idle')",
+            params![owner_agent_id], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?.unwrap_or_default()
+    } else {
+        (None, None)
+    };
     let requested_at = Utc::now();
     let dispatch = VerificationDispatch {
         id: format!("vdispatch-{:032x}", rand::random::<u128>()),
@@ -1404,6 +1426,8 @@ fn create_verification_dispatch_bound_in_transaction(
         repository: boundary.repository.clone(),
         requester_agent_id: requester_agent_id.to_string(),
         owner_agent_id: owner_agent_id.to_string(),
+        owner_factory_session,
+        owner_machine_id,
         verifier_agent_id: None,
         capability_id: None,
         state: VerificationDispatchState::Pending,
@@ -1416,8 +1440,8 @@ fn create_verification_dispatch_bound_in_transaction(
         "INSERT INTO verification_dispatches
          (id, task_id, receipt_id, delivery_transaction_id, repository_proof, requester_agent_id,
           owner_agent_id, verifier_agent_id, capability_id, state, requested_at,
-          deadline_at, resolved_at, recovery_action, reviewed_proof)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, ?8, ?9, ?10, NULL, ?11, ?12)",
+          deadline_at, resolved_at, recovery_action, reviewed_proof, owner_factory_session, owner_machine_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, ?8, ?9, ?10, NULL, ?11, ?12, ?13, ?14)",
         params![
             dispatch.id,
             dispatch.task_id,
@@ -1436,6 +1460,8 @@ fn create_verification_dispatch_bound_in_transaction(
             dispatch.deadline_at.to_rfc3339(),
             dispatch.recovery_action.to_string(),
             reviewed_proof,
+            dispatch.owner_factory_session,
+            dispatch.owner_machine_id,
         ],
     )?;
     // Partial legacy boundaries still need to be persisted for timeout recovery.
@@ -1850,8 +1876,9 @@ pub fn adopt_orphaned_verification_dispatches(
         )?;
         if verdict == Some(VerificationStatus::SupervisorCall) || daemon_verifier_running {
             adopted += tx.execute(
-                "UPDATE verification_dispatches SET owner_agent_id = ?2 WHERE id = ?1",
-                params![id, supervisor_id],
+                "UPDATE verification_dispatches SET owner_agent_id = ?2, owner_factory_session = ?3, owner_machine_id = ?4
+                 WHERE id = ?1",
+                params![id, supervisor_id, session, machine],
             )?;
             continue;
         }
@@ -1861,9 +1888,9 @@ pub fn adopt_orphaned_verification_dispatches(
         tx.execute("UPDATE verification_handoffs SET state = 'consumed', consumed_at = COALESCE(consumed_at, ?2)
                     WHERE capability_id IN (SELECT id FROM verification_capabilities WHERE dispatch_id = ?1) AND state IN ('pending', 'bound')", params![id, now])?;
         adopted += tx.execute(
-            "UPDATE verification_dispatches SET owner_agent_id = ?2, state = 'pending',
-             verifier_agent_id = NULL, capability_id = NULL, deadline_at = ?3, resolved_at = NULL WHERE id = ?1",
-            params![id, supervisor_id, deadline_at.to_rfc3339()],
+            "UPDATE verification_dispatches SET owner_agent_id = ?2, state = 'pending', owner_factory_session = ?4,
+             owner_machine_id = ?5, verifier_agent_id = NULL, capability_id = NULL, deadline_at = ?3, resolved_at = NULL WHERE id = ?1",
+            params![id, supervisor_id, deadline_at.to_rfc3339(), session, machine],
         )?;
     }
     tx.commit()?;
@@ -1944,8 +1971,10 @@ pub fn adopt_retired_verification_dispatch(
     tx.execute("UPDATE verification_capabilities SET consumed_at=COALESCE(consumed_at,?2) WHERE dispatch_id=?1", params![dispatch_id,now.to_rfc3339()])?;
     tx.execute("UPDATE verification_handoffs SET state='consumed',consumed_at=COALESCE(consumed_at,?2) WHERE capability_id IN (SELECT id FROM verification_capabilities WHERE dispatch_id=?1) AND state IN ('pending','bound')", params![dispatch_id,now.to_rfc3339()])?;
     tx.execute(
-        "UPDATE verification_dispatches SET owner_agent_id=?2,state='pending',verifier_agent_id=NULL,capability_id=NULL,resolved_at=NULL,deadline_at=?3 WHERE id=?1",
-        params![dispatch_id, successor.id, dispatch.deadline_at.max(now + Duration::minutes(10)).to_rfc3339()],
+        "UPDATE verification_dispatches SET owner_agent_id=?2,state='pending',verifier_agent_id=NULL,capability_id=NULL,resolved_at=NULL,deadline_at=?3,
+         owner_factory_session=?4,owner_machine_id=?5 WHERE id=?1",
+        params![dispatch_id, successor.id, dispatch.deadline_at.max(now + Duration::minutes(10)).to_rfc3339(),
+            successor.factory_session, machine],
     )?;
     record_event_with_conn(&tx, &Event::new(
         EventType::VerificationStarted, EventEntityType::Task, &dispatch.task_id,
@@ -4262,6 +4291,18 @@ impl VerificationStore for SqliteVerificationStore {
                 "reviewed_proof",
                 VERIFICATION_DISPATCH_REVIEWED_PROOF_STATEMENT,
             )?;
+            crate::shared_db::ensure_column(
+                &conn,
+                "verification_dispatches",
+                "owner_factory_session",
+                VERIFICATION_DISPATCH_OWNER_FACTORY_SESSION_STATEMENT,
+            )?;
+            crate::shared_db::ensure_column(
+                &conn,
+                "verification_dispatches",
+                "owner_machine_id",
+                VERIFICATION_DISPATCH_OWNER_MACHINE_STATEMENT,
+            )?;
 
             // Serve-first startup can open current store code against a legacy
             // primary/side table before m213 runs. SQLite cannot conditionally
@@ -4755,6 +4796,8 @@ mod tests {
             if matches!(case, "pending" | "dead-child" | "missing-child" | "timedout-dead-child") {
                 let after = result.unwrap_or_else(|e| panic!("{case}: {e}"));
                 assert_eq!(after.owner_agent_id, next.id, "{case}");
+                assert_eq!((before.owner_factory_session.as_deref(), after.owner_factory_session.as_deref(), &after.owner_machine_id),
+                    (Some("old-factory"), Some("new-factory"), &next.machine_id), "{case}: adoption rebinds the recorded owner");
                 assert_eq!(after.requester_agent_id, old.id, "{case}");
                 assert_eq!(after.repository, before.repository, "{case}");
                 assert_eq!(after.state, VerificationDispatchState::Pending, "{case}");
@@ -4869,35 +4912,8 @@ mod tests {
         assert_eq!(task_store.get(&task.id).unwrap().status, TaskStatus::Open);
     }
 
-    /// The exact m213 dispatch table shape before m230 made repository proofs
-    /// durable. This is intentionally created outside the store so its modern
-    /// baseline DDL cannot mask the missing-column upgrade.
-    fn create_pre_m230_dispatch_store(cas_dir: &std::path::Path) {
-        let conn = Connection::open(cas_dir.join("cas.db")).expect("legacy fixture db");
-        conn.execute_batch(
-            "CREATE TABLE verification_dispatches (
-                 id TEXT PRIMARY KEY,
-                 task_id TEXT NOT NULL,
-                 receipt_id TEXT,
-                 delivery_transaction_id TEXT,
-                 requester_agent_id TEXT NOT NULL,
-                 owner_agent_id TEXT NOT NULL,
-                 verifier_agent_id TEXT,
-                 capability_id TEXT,
-                 state TEXT NOT NULL DEFAULT 'pending',
-                 requested_at TEXT NOT NULL,
-                 deadline_at TEXT NOT NULL,
-                 resolved_at TEXT,
-                 recovery_action TEXT NOT NULL DEFAULT 'supervisor_redispatch_or_direct'
-             );
-             INSERT INTO verification_dispatches
-                 (id, task_id, requester_agent_id, owner_agent_id, requested_at, deadline_at)
-             VALUES
-                 ('vdispatch-pre-m230', 'cas-pre-m230', 'worker', 'supervisor',
-                  '2026-08-09T22:00:00+00:00', '2026-08-09T23:00:00+00:00');",
-        )
-        .expect("create pre-m230 dispatch fixture");
-    }
+    mod fixtures;
+    use fixtures::create_pre_m230_dispatch_store;
 
     #[test]
     fn open_self_heals_pre_m230_dispatches_before_the_first_dispatch_query() {
@@ -6522,38 +6538,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod credential_redaction_tests {
-    use super::*;
-
-    #[test]
-    fn the_issued_capability_debug_never_prints_the_bearer() {
-        let issued = IssuedVerifierCapability {
-            capability: cas_types::VerifierCapability {
-                id: "cap-1".to_string(),
-                task_id: "cas-c75d".to_string(),
-                dispatch_id: None,
-                issuer_agent_id: "sup-1".to_string(),
-                verifier_agent_id: None,
-                token_hash: "hash-only".to_string(),
-                issued_at: chrono::Utc::now(),
-                expires_at: chrono::Utc::now(),
-                bound_at: None,
-                consumed_at: None,
-            },
-            token: "SECRET-tok-9f3a1c".to_string(),
-        };
-        let rendered = format!("{issued:?}");
-        assert!(
-            !rendered.contains("SECRET-tok-9f3a1c"),
-            "the bearer exists only on its way to the verifier child: {rendered}"
-        );
-        assert!(rendered.contains("[redacted]"), "{rendered}");
-        assert!(
-            rendered.contains("cap-1") && rendered.contains("hash-only"),
-            "the capability and its token HASH stay visible; only the bearer goes: {rendered}"
-        );
-    }
-}
+mod credential_redaction_tests;
 
 /// Prefix emitted by the authorized parked-delivery request_changes writer.
 pub const REQUEST_CHANGES_AUDIT_PREFIX: &str = "Decision: changes requested by supervisor. ";

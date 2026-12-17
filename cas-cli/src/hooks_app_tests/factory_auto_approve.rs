@@ -600,3 +600,32 @@ fn factory_write_under_another_session_scratchpad_is_denied() {
         assert!(deny_reason(&out).is_some(), "{command}: {out:?}");
     }
 }
+
+/// cas-cbb4: a Codex session has no Claude scratchpad. It gets
+/// `/tmp/codex-<uid>/<session>/scratchpad`, may create it, and its refusals
+/// name that root instead of Claude's pattern; another session's stays refused.
+#[test]
+fn codex_session_writes_its_own_scratch_and_refusals_name_it() {
+    let mut env = super::fixtures::home_env();
+    set_role_env(&mut env, Some("worker"));
+    env.set("CAS_HOOK_HARNESS", "codex");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    let tmp_root = std::path::Path::new("/tmp").canonicalize().unwrap();
+    let own = tmp_root.join(format!("codex-{uid}/codex-session/scratchpad")).display().to_string();
+    let other = own.replace("codex-session", "other-session");
+    let codex = |command: &str| {
+        let mut input = bash_input(command);
+        input.session_id = "codex-session".into();
+        input.tool_input = Some(serde_json::json!({"command": command, "workdir": "/test"}));
+        handle_pre_tool_use(&input, Some(tmp.path())).expect("handler ok")
+    };
+    for command in [format!("mkdir -p {own}"), format!("echo x > {own}/pack.py")] {
+        assert!(allow_reason(&codex(&command)).is_some(), "{command}");
+    }
+    for command in [format!("echo x > {other}/pack.py"), "echo x > /tmp/crisp-merlin-46-merge.log".into()] {
+        let reason = deny_reason(&codex(&command)).expect("refused");
+        assert!(reason.contains(&format!("`{own}/`")) && !reason.contains("/tmp/claude-"), "{reason}");
+    }
+}

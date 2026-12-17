@@ -321,35 +321,6 @@ fn harness_session_scratchpad_accepts_macos_private_tmp_alias() {
     ));
 }
 
-/// cas-cbb4: a Codex session has no Claude scratchpad. It gets
-/// `/tmp/codex-<uid>/<session>/scratchpad`, may create it, and its refusals
-/// name that root instead of Claude's pattern; another session's stays refused.
-#[test]
-fn codex_session_writes_its_own_scratch_and_refusals_name_it() {
-    let mut env = TestEnvGuard::temp_home();
-    set_role_env(&mut env, Some("worker"));
-    env.set("CAS_HOOK_HARNESS", "codex");
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let tmp_root = std::path::Path::new("/tmp").canonicalize().unwrap();
-    // SAFETY: geteuid has no preconditions.
-    let own = tmp_root.join(format!("codex-{}/codex-session/scratchpad", unsafe { libc::geteuid() }));
-    let codex = |command: String| {
-        let mut input = input_for("Bash", None);
-        input.session_id = "codex-session".into();
-        input.tool_input = Some(serde_json::json!({"command": command, "workdir": "/test"}));
-        handle_pre_tool_use(&input, Some(tmp.path())).expect("handler ok")
-    };
-    let own = own.display();
-    for command in [format!("mkdir -p {own}"), format!("echo x > {own}/pack.py")] {
-        assert!(allow_reason(&codex(command.clone())).is_some(), "{command}");
-    }
-    let other = format!("{}", own).replace("codex-session", "other-session");
-    for command in [format!("echo x > {other}/pack.py"), "echo x > /tmp/crisp-merlin-46-merge.log".into()] {
-        let reason = deny_reason(&codex(command.clone())).expect(&command);
-        assert!(reason.contains(&format!("`{own}/`")) && !reason.contains("/tmp/claude-"), "{reason}");
-    }
-}
-
 /// cas-cbb4: an agy session writes its own conversation's native
 /// `brain/<conversation>/scratch` (named by the hook's transcript path), and
 /// its refusals name that root; another conversation's stays refused.

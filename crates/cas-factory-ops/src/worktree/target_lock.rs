@@ -758,6 +758,36 @@ mod tests {
         assert!(!delivery_merge_active(temp.path(), "cas-9cfc"), "a merge that left the queue is not active");
     }
 
+    /// cas-38c3 review: queue membership outlives the waiting process. A
+    /// merge that stops waiting keeps its place while its durable intent
+    /// exists, and the next merge of the same task adopts that place.
+    #[test]
+    fn a_stopped_merge_with_a_durable_intent_keeps_its_queue_place_cas_38c3() {
+        let temp = TempDir::new().unwrap();
+        let repo = PathBuf::from("/repos/alpha/.git");
+        let intent = temp.path().join("cas-6527.json");
+        std::fs::write(&intent, b"{}").unwrap();
+        let queued = LockHolder { intent: Some(intent.clone()), ..holder("cas-6527") };
+        let wait = |holder: &LockHolder| lock_delivery_target_for(temp.path(), &repo, "main", holder,
+            Duration::from_millis(300), |_, _| {}).unwrap();
+        let held = lock_delivery_target(temp.path(), &repo, "main").unwrap();
+        assert!(matches!(wait(&queued), TargetLockWait::Expired { .. }));
+        assert_eq!(queue_turn(temp.path(), "cas-6527"), QueueTurn::Waiting, "the target lock is held");
+        drop(held);
+        assert!(matches!(wait(&holder("cas-e06d")), TargetLockWait::Expired { ahead: 1, .. }),
+            "a later merge must not pass a stopped one");
+        assert_eq!(queue_turn(temp.path(), "cas-6527"), QueueTurn::Ready);
+        assert!(!delivery_merge_active(temp.path(), "cas-6527"), "a stopped merge is not running");
+        assert!(matches!(wait(&queued), TargetLockWait::Acquired(_)), "its next merge takes the kept place");
+        assert_eq!(queue_turn(temp.path(), "cas-6527"), QueueTurn::NotQueued, "a merge that took the lock left the queue");
+
+        let held = lock_delivery_target(temp.path(), &repo, "main").unwrap();
+        assert!(matches!(wait(&queued), TargetLockWait::Expired { .. }));
+        std::fs::remove_file(&intent).unwrap();
+        assert_eq!(queue_turn(temp.path(), "cas-6527"), QueueTurn::NotQueued, "a retired intent frees its place");
+        drop(held);
+    }
+
     /// cas-38c3 review: one approved merge behind a single live holder that
     /// outlasts the wait bound (cas-8604 held main ~12 minutes) still lands.
     #[test]

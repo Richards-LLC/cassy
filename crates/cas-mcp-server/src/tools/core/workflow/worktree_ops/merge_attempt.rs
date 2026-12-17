@@ -582,7 +582,10 @@ impl CasCore {
         };
         let wait_receipt = crate::tools::service::mutation_receipt::current();
         let target_lock_phase = crate::tools::service::mutation_receipt::phase("target_lock");
-        let wait = crate::worktree::target_lock::DELIVERY_LOCK_WAIT;
+        let wait = std::env::var("CAS_TEST_DELIVERY_LOCK_WAIT_MS").ok()
+            .filter(|_| cfg!(debug_assertions))
+            .and_then(|ms| ms.parse().ok())
+            .map_or(crate::worktree::target_lock::DELIVERY_LOCK_WAIT, std::time::Duration::from_millis);
         let queued_task = task_id.map(str::to_string);
         let queued_tip_for_withdraw = queued_tip.clone();
         let queued_actor = self.get_agent_id().unwrap_or_else(|_| "cassy".into());

@@ -2,14 +2,16 @@
 
 - **Approved merges queue for the target lock and land in order** — Was: a
   merge waiting on another merge of the same target polled the lock and was
-  refused after 600 s with "TARGET LOCK BUSY … attempted nothing", even while
-  the queue kept moving or the holder was still working, so each refusal
-  needed a manual retry. Now: waiters take a place in a first-in, first-out
-  queue that a paused waiter keeps, only the oldest live waiter takes the
-  lock, and a waiter keeps its place behind any live merge. It is refused only
-  when no live recorded merge holds the lock for 600 s, or after two hours. A
-  daemon merge retry that meets an in-flight merge of the same delivery or a
-  stuck queue stays armed instead of sending a refusal.
+  refused after 600 s with "TARGET LOCK BUSY … attempted nothing", so each
+  refusal needed a manual retry, and a paused or stopped waiter lost its
+  place. Now: waiters take a place in a first-in, first-out queue, and only
+  the oldest entry takes the lock. A parked, approved merge that queues also
+  saves a durable merge intent (task, source SHA and approval). If the call
+  stops waiting, or its process pauses or exits, the intent keeps its queue
+  place and does not time out. The daemon re-runs that merge through every
+  merge gate when its turn comes and the lock is free. The call answers
+  "TARGET LOCK QUEUED … No retry is needed", and an approved verdict's
+  automatic merge reports that as held, not refused.
 - **Merges stop rebuilding generated output for minutes under the lock** — Was: an approved merge held the lock for 7–12 minutes (measured 418 s,
   441 s and about 752 s), because the generated-output step re-ran the
   full-history reference-history generator for any merge whose target had

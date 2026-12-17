@@ -54,10 +54,22 @@ fn contains_phrase(haystack: &str, needle: &str) -> bool {
     format!(" {haystack} ").contains(&format!(" {needle} "))
 }
 
+/// An agent may run its own narrative on after the refusal on the same line:
+/// keep the line's leading sentences, only as many as make a distinctive headline.
+fn leading_refusal(line: &str) -> &str {
+    line.match_indices(['.', '!', '?'])
+        .map(|(end, _)| end + 1)
+        .filter(|&end| line[end..].chars().next().is_none_or(char::is_whitespace))
+        .map(|end| &line[..end])
+        .find(|sentences| is_distinctive(&normalize_refusal(sentences)))
+        .unwrap_or(line)
+}
+
 impl RefusalFingerprint {
-    /// A report leads `actual` with the verbatim refusal: key on its first line.
+    /// A report leads `actual` with the verbatim refusal: key on its first line's
+    /// leading sentences.
     pub fn of(refusal: &str) -> Option<Self> {
-        Self::keyed(refusal, refusal.lines())
+        Self::keyed(refusal, refusal.lines().map(leading_refusal))
     }
 
     /// A finding's repro ends with the wrong output: key on its last line.
@@ -96,6 +108,14 @@ impl RefusalFingerprint {
     fn key(&self) -> String {
         format!("{}|{}", self.codes.join(","), self.headline)
     }
+
+    /// A ledger row records this refusal when its key has the same codes and its
+    /// headline contains this one, as rows keyed on a whole line do.
+    fn recorded_in(&self, key: &str) -> bool {
+        key.split_once('|').is_some_and(|(codes, headline)| {
+            codes == self.codes.join(",") && contains_phrase(headline, &self.headline)
+        })
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -104,8 +124,8 @@ struct LedgerRow {
     key: String,
 }
 
-/// Append one row to the local report ledger and return how many rows share
-/// its key inside the window, this one included.
+/// Append one row to the local report ledger and return how many rows inside
+/// the window record the same refusal, this one included.
 pub fn record_report(
     cas_root: &Path,
     fingerprint: &RefusalFingerprint,
@@ -128,7 +148,7 @@ pub fn record_report(
     Ok(std::fs::read_to_string(&path)?
         .lines()
         .filter_map(|line| serde_json::from_str::<LedgerRow>(line).ok())
-        .filter(|row| row.key == key && row.at >= since)
+        .filter(|row| row.at >= since && fingerprint.recorded_in(&row.key))
         .count())
 }
 

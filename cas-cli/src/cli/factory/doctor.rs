@@ -72,7 +72,7 @@ enum CliProbe {
 }
 
 /// Execute the narrowly-scoped, no-spawn factory readiness report.
-pub(super) fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&Path>) -> Result<()> {
+pub(super) fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&Path>, fix: bool) -> Result<()> {
     let project_root = std::env::current_dir()?;
     let required = required_harnesses(args, &project_root)?;
     let catalog = cas_factory::registered_harnesses()
@@ -91,7 +91,7 @@ pub(super) fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&Path>) ->
         &capability_snapshot,
         cas_mcp_registration(&project_root, cas_root),
     );
-    report.rows.extend(worktree_config_row(&project_root));
+    report.rows.extend(worktree_config_row(&project_root, fix));
 
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -522,21 +522,20 @@ fn cas_mcp_row(project_root: &Path, required: bool, registered: bool) -> DoctorR
     }
 }
 
-/// cas-31d0: an `extensions.worktreeConfig` Cassy must leave on, because the
-/// owner keeps other per-worktree settings, stops Antigravity watching git.
-fn worktree_config_row(project_root: &Path) -> Option<DoctorRow> {
-    let (detail, step) =
-        crate::ui::factory::daemon::runtime::teams::TeamsManager::worktree_config_extension_finding(project_root)?;
+/// cas-31d0: `extensions.worktreeConfig` stops Antigravity (go-git) watching
+/// git. With `--fix`, Cassy retires it when every checkout keeps its hooks path.
+fn worktree_config_row(project_root: &Path, fix: bool) -> Option<DoctorRow> {
+    let report = crate::ui::factory::daemon::runtime::teams::TeamsManager::worktree_config_extension_report(project_root, fix)?;
     Some(DoctorRow {
         name: "Git watch",
-        state: DoctorState::Warn,
+        state: if report.retired { DoctorState::Ok } else { DoctorState::Warn },
         required: false,
         capability: CapabilityAvailability::Unknown,
         capability_stale: false,
         capability_observed_at_ms: None,
         capability_expires_at_ms: None,
-        detail,
-        remediation: Some(step),
+        detail: report.detail,
+        remediation: report.step,
     })
 }
 

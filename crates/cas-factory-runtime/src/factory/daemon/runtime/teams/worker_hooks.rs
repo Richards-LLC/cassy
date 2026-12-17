@@ -496,11 +496,10 @@ exit 0
         }
 
         // Scope core.hooksPath to THIS worktree only, so the guard never
-        // leaks into the main checkout or sibling worktrees (cas-2491). The
-        // guard goes in before the migration, so a migration failure (say a
-        // sibling install holding .git/config.lock) never leaves it out.
+        // leaks into the main checkout or sibling worktrees (cas-2491). An
+        // older build's extensions.worktreeConfig is retired once per repo at
+        // factory start, never here ([`Self::migrate_worktree_config_extension`]).
         Self::scope_hooks_path(worktree_path, &git_dir, &private_hooks_dir)?;
-        Self::retire_worktree_config_extension(worktree_path)?;
 
         // A later `[core]` or include in the shared config can shadow the
         // include; say so instead of leaving the worker unguarded quietly.
@@ -531,7 +530,7 @@ exit 0
         git_dir: &std::path::Path,
         hooks_dir: &std::path::Path,
     ) -> anyhow::Result<()> {
-        Self::write_guard_include(worktree_path, git_dir, hooks_dir)?;
+        Self::write_include(worktree_path, git_dir, Self::GUARD_CONFIG, &hooks_dir.to_string_lossy())?;
 
         let listed = crate::bounded_process::Command::new("git")
             .args(["-C", &worktree_path.to_string_lossy(), "config", "--local", "-z", "--get-regexp", r"^includeif\.gitdir:.*\.path$"])
@@ -555,7 +554,7 @@ exit 0
     fn gitdir_pattern(git_dir: &std::path::Path) -> String {
         let mut pattern = String::new();
         for c in git_dir.to_string_lossy().chars() {
-            if matches!(c, '*' | '?' | '[' | '\\') {
+            if matches!(c, '*' | '?' | '[' | ']' | '\\') {
                 pattern.push('\\');
             }
             pattern.push(c);
@@ -563,176 +562,268 @@ exit 0
         pattern
     }
 
-    /// Write `<git_dir>/cas-guard.config` setting `core.hooksPath` and add
+    /// Write `<git_dir>/<file_name>` setting `core.hooksPath = hooks` and add
     /// `[includeIf "gitdir:<git_dir>"] path = <that file>` to the shared config
     /// unless it is already there, beside any other path under it.
-    fn write_guard_include(
-        worktree_path: &std::path::Path,
+    fn write_include(
+        repo: &std::path::Path,
         git_dir: &std::path::Path,
-        hooks_dir: &std::path::Path,
+        file_name: &str,
+        hooks: &str,
     ) -> anyhow::Result<()> {
         let git_dir = std::fs::canonicalize(git_dir)?;
-        let include = git_dir.join(Self::GUARD_CONFIG);
+        let include = git_dir.join(file_name);
         let include = include.to_string_lossy();
-        Self::run_git_ok(worktree_path, &["config", "--file", &include, "core.hooksPath", &hooks_dir.to_string_lossy()])?;
+        Self::run_git_ok(repo, &["config", "--file", &include, "core.hooksPath", hooks])?;
         let key = format!("includeIf.gitdir:{}.path", Self::gitdir_pattern(&git_dir));
         let present = crate::bounded_process::Command::new("git")
-            .args(["-C", &worktree_path.to_string_lossy(), "config", "--local", "--fixed-value", "--get", &key, &include])
+            .args(["-C", &repo.to_string_lossy(), "config", "--local", "--fixed-value", "--get", &key, &include])
             .output()?;
         match present.status.code() {
             Some(0) => Ok(()),
-            Some(1) => Self::run_git_ok(worktree_path, &["config", "--local", "--add", &key, &include]),
+            Some(1) => Self::run_git_ok(repo, &["config", "--local", "--add", &key, &include]),
             _ => anyhow::bail!("git config --fixed-value --get {key} failed: {}", String::from_utf8_lossy(&present.stderr)),
         }
     }
 
-    /// What the repo's `extensions.worktreeConfig` is, and whether Cassy may
-    /// remove it (cas-31d0).
-    fn inspect_worktree_config_extension(worktree_path: &std::path::Path) -> anyhow::Result<WorktreeConfigExtension> {
-        let value = crate::bounded_process::Command::new("git")
-            .args(["-C", &worktree_path.to_string_lossy(), "config", "--local", "--type=bool", "--get", "extensions.worktreeConfig"])
-            .output()?;
-        let value = String::from_utf8_lossy(&value.stdout).trim().to_string();
-        match value.as_str() {
-            "" => return Ok(WorktreeConfigExtension::Absent),
-            "false" => return Ok(WorktreeConfigExtension::False),
-            _ => {}
-        }
-        let common_dir = Self::run_git_path(worktree_path, &["rev-parse", "--git-common-dir"])?;
-        let mut git_dirs = vec![common_dir.clone()];
-        if let Ok(entries) = std::fs::read_dir(common_dir.join("worktrees")) {
-            git_dirs.extend(entries.flatten().map(|entry| entry.path()));
-        }
-        git_dirs.sort();
-        let (mut generated, mut owner) = (Vec::new(), Vec::new());
-        for dir in git_dirs {
-            let file = dir.join("config.worktree");
-            let Ok(bytes) = std::fs::read(&file) else { continue };
-            match Self::generated_hooks_path(&dir, &file) {
-                Some(hooks) => generated.push((dir, bytes, hooks)),
-                None => owner.push(file),
-            }
-        }
-        Ok(if owner.is_empty() {
-            WorktreeConfigExtension::CassyOnly(generated)
-        } else {
-            WorktreeConfigExtension::Owner(owner)
-        })
-    }
-
-    /// The hooks dir when `file` holds exactly the one key the pre-cas-31d0
-    /// installer wrote, `core.hooksPath = <dir>/hooks-cas-guard`; else `None`.
-    fn generated_hooks_path(dir: &std::path::Path, file: &std::path::Path) -> Option<String> {
-        let listed = crate::bounded_process::Command::new("git")
-            .args(["config", "--file", &file.to_string_lossy(), "--list"])
-            .output()
-            .ok()?;
-        let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
-        let mut lines = listed.lines();
-        let (Some(line), None) = (lines.next(), lines.next()) else { return None };
-        let value = line.strip_prefix("core.hookspath=")?;
-        let path = std::path::Path::new(value);
-        let generated = path.is_absolute()
-            && path.file_name().is_some_and(|name| name == "hooks-cas-guard")
-            && match (path.parent().map(std::fs::canonicalize), std::fs::canonicalize(dir)) {
-                (Some(Ok(parent)), Ok(dir)) => parent == dir,
-                _ => false,
-            };
-        generated.then(|| value.to_string())
-    }
-
-    /// Undo the `extensions.worktreeConfig` an earlier Cassy build enabled, and
-    /// nothing the owner wrote (cas-31d0).
+    /// Retire the `extensions.worktreeConfig` an older Cassy build enabled
+    /// (cas-31d0): go-git, so Antigravity's git watcher, rejects any repo
+    /// with that key. Runs once per repo at factory start and in
+    /// `cas factory doctor --fix`, never per guard install.
     ///
-    /// An explicit `false` is removed and nothing else changes. A `true` is
-    /// removed only when every `config.worktree` holds exactly the hooks
-    /// override Cassy generated: each moves to the include Cassy now writes,
-    /// registered while the extension still applies it, and every file is
-    /// re-read right before each removal; any difference aborts. Otherwise the
-    /// repo is left untouched and `cas factory doctor` names the manual step.
-    fn retire_worktree_config_extension(worktree_path: &std::path::Path) -> anyhow::Result<()> {
-        Self::retire_worktree_config_extension_with(worktree_path, || {})
+    /// Fail closed: any read error, or any `config.worktree` whose bytes are
+    /// not exactly what git writes for Cassy's own hooks path, keeps the
+    /// extension and reports why. Otherwise each hooks path gets an include,
+    /// every git dir is checked to resolve the same hooks path without
+    /// worktree config, the extension is unset, every git dir is checked
+    /// again, and the extension is set back if any check fails.
+    /// `config.worktree` files are never edited or removed; with the
+    /// extension off git ignores them.
+    pub fn migrate_worktree_config_extension(repo: &std::path::Path) -> WorktreeConfigMigration {
+        match Self::retire_worktree_config_extension(repo) {
+            Ok(outcome) => outcome,
+            Err(reason) => WorktreeConfigMigration::Kept(reason),
+        }
     }
 
-    /// [`Self::retire_worktree_config_extension`] with `before_removal` run
-    /// between the first inspection and the re-read, so a test can edit the
-    /// files in that window.
-    pub(crate) fn retire_worktree_config_extension_with(
-        worktree_path: &std::path::Path,
-        before_removal: impl FnOnce(),
-    ) -> anyhow::Result<()> {
-        let overrides = match Self::inspect_worktree_config_extension(worktree_path)? {
-            WorktreeConfigExtension::Absent | WorktreeConfigExtension::Owner(_) => return Ok(()),
-            WorktreeConfigExtension::False => return Self::unset_worktree_config_extension(worktree_path),
-            WorktreeConfigExtension::CassyOnly(overrides) => overrides,
+    fn retire_worktree_config_extension(repo: &std::path::Path) -> Result<WorktreeConfigMigration, String> {
+        let dirs = match Self::worktree_config_plan(repo)? {
+            None => return Ok(WorktreeConfigMigration::Absent),
+            // A false key already keeps config.worktree out; only the key goes.
+            Some(None) => {
+                Self::unset_worktree_config_extension(repo)?;
+                return Ok(WorktreeConfigMigration::Retired);
+            }
+            Some(Some(dirs)) => dirs,
         };
-        for (dir, _, hooks) in &overrides {
-            Self::write_guard_include(worktree_path, dir, std::path::Path::new(hooks))?;
-        }
-        before_removal();
-        let unchanged = Self::inspect_worktree_config_extension(worktree_path)?
-            == WorktreeConfigExtension::CassyOnly(overrides.clone());
-        if !unchanged {
-            tracing::warn!("cas-31d0: a config.worktree changed during migration; extensions.worktreeConfig left on");
-            return Ok(());
-        }
-        Self::unset_worktree_config_extension(worktree_path)?;
-        for (dir, bytes, _) in &overrides {
-            let file = dir.join("config.worktree");
-            if std::fs::read(&file).is_ok_and(|now| &now == bytes) {
-                std::fs::remove_file(&file)?;
+        for (git_dir, hooks) in &dirs {
+            if let Some(hooks) = hooks {
+                let file = if hooks == ".githooks" { "main-hooks.config" } else { Self::GUARD_CONFIG };
+                Self::write_include(repo, git_dir, file, hooks).map_err(|error| error.to_string())?;
             }
         }
-        tracing::info!("cas-31d0 migration: moved {} Cassy hooks override(s) off extensions.worktreeConfig", overrides.len());
-        Ok(())
+        // What each git dir must resolve once worktree config stops applying.
+        let mut intended = Vec::new();
+        for (git_dir, hooks) in &dirs {
+            let resolved = Self::hooks_path_without_worktree_config(git_dir)?;
+            if hooks.is_some() && &resolved != hooks {
+                return Err(format!(
+                    "{} would resolve core.hooksPath to {resolved:?}, not {hooks:?}, without worktree config; a setting in the shared config shadows Cassy's include",
+                    git_dir.display()
+                ));
+            }
+            intended.push((git_dir, resolved));
+        }
+        Self::unset_worktree_config_extension(repo)?;
+        for (git_dir, expected) in &intended {
+            let resolved = Self::hooks_path_without_worktree_config(git_dir);
+            if resolved.as_ref() != Ok(expected) {
+                Self::run_git_ok(repo, &["config", "--local", "extensions.worktreeConfig", "true"]).map_err(|error| error.to_string())?;
+                return Err(format!(
+                    "{} resolved core.hooksPath to {resolved:?}, not {expected:?}, after the extension was removed; it was set back",
+                    git_dir.display()
+                ));
+            }
+        }
+        tracing::info!("cas-31d0: retired extensions.worktreeConfig in {}", repo.display());
+        Ok(WorktreeConfigMigration::Retired)
     }
 
-    /// Remove `extensions.worktreeConfig`. Exit 5 means a concurrent install
-    /// already removed it.
-    fn unset_worktree_config_extension(worktree_path: &std::path::Path) -> anyhow::Result<()> {
+    /// `None` when the repo has no `extensions.worktreeConfig`; `Some(None)`
+    /// for an explicit false; otherwise every git dir (main and each entry in
+    /// `worktrees/`) with the hooks path its `config.worktree` sets, which
+    /// must be exactly what git writes for Cassy's guard or the main
+    /// checkout's `.githooks`. Anything else is an error that keeps the
+    /// extension.
+    #[allow(clippy::type_complexity)]
+    fn worktree_config_plan(
+        repo: &std::path::Path,
+    ) -> Result<Option<Option<Vec<(std::path::PathBuf, Option<String>)>>>, String> {
+        let value = crate::bounded_process::Command::new("git")
+            .args(["-C", &repo.to_string_lossy(), "config", "--local", "--type=bool", "--get", "extensions.worktreeConfig"])
+            .output()
+            .map_err(|error| format!("could not run git in {}: {error}", repo.display()))?;
+        match (value.status.code(), String::from_utf8_lossy(&value.stdout).trim()) {
+            (Some(1), _) => return Ok(None),
+            (Some(0), "false") => return Ok(Some(None)),
+            (Some(0), "true") => {}
+            _ => return Err(format!("could not read extensions.worktreeConfig: {}", String::from_utf8_lossy(&value.stderr).trim())),
+        }
+        let common = crate::bounded_process::Command::new("git")
+            .args(["-C", &repo.to_string_lossy(), "rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .output()
+            .map_err(|error| format!("could not run git in {}: {error}", repo.display()))?;
+        if !common.status.success() {
+            return Err(format!("could not find the git dir: {}", String::from_utf8_lossy(&common.stderr).trim()));
+        }
+        let common = std::path::PathBuf::from(String::from_utf8_lossy(&common.stdout).trim());
+        let mut linked = Vec::new();
+        match std::fs::read_dir(common.join("worktrees")) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("could not list {}: {error}", common.join("worktrees").display())),
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = entry.map_err(|error| format!("could not list {}: {error}", common.join("worktrees").display()))?;
+                    linked.push(entry.path());
+                }
+            }
+        }
+        linked.sort();
+        let mut dirs = Vec::new();
+        for (git_dir, main) in std::iter::once((common, true)).chain(linked.into_iter().map(|dir| (dir, false))) {
+            let file = git_dir.join("config.worktree");
+            let bytes = match std::fs::read(&file) {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                Err(error) => return Err(format!("could not read {}: {error}", file.display())),
+            };
+            let hooks = if bytes.is_empty() {
+                None
+            } else {
+                let mut forms = vec![git_dir.join("hooks-cas-guard").to_string_lossy().into_owned()];
+                if let Ok(canonical) = std::fs::canonicalize(&git_dir) {
+                    forms.push(canonical.join("hooks-cas-guard").to_string_lossy().into_owned());
+                }
+                if main {
+                    forms.push(".githooks".to_string());
+                }
+                let mut matched = None;
+                for form in forms {
+                    if Self::git_generated_hooks_config(&form)? == bytes {
+                        matched = Some(form);
+                        break;
+                    }
+                }
+                Some(matched.ok_or_else(|| format!("{} holds settings Cassy did not write", file.display()))?)
+            };
+            dirs.push((git_dir, hooks));
+        }
+        Ok(Some(Some(dirs)))
+    }
+
+    /// The bytes git writes for a new config file holding only
+    /// `core.hooksPath = hooks`.
+    fn git_generated_hooks_config(hooks: &str) -> Result<Vec<u8>, String> {
+        let scratch = tempfile::tempdir().map_err(|error| format!("could not create a scratch dir: {error}"))?;
+        let file = scratch.path().join("config");
+        let written = crate::bounded_process::Command::new("git")
+            .args(["config", "--file", &file.to_string_lossy(), "core.hooksPath", hooks])
+            .output()
+            .map_err(|error| format!("could not run git: {error}"))?;
+        if !written.status.success() {
+            return Err(format!("git config --file failed: {}", String::from_utf8_lossy(&written.stderr).trim()));
+        }
+        std::fs::read(&file).map_err(|error| format!("could not read {}: {error}", file.display()))
+    }
+
+    /// The `core.hooksPath` git resolves for `git_dir`, ignoring worktree and
+    /// command-line scope: the value it gets once worktree config is off.
+    fn hooks_path_without_worktree_config(git_dir: &std::path::Path) -> Result<Option<String>, String> {
         let out = crate::bounded_process::Command::new("git")
-            .args(["-C", &worktree_path.to_string_lossy(), "config", "--local", "--unset-all", "extensions.worktreeConfig"])
-            .output()?;
+            .arg(format!("--git-dir={}", git_dir.display()))
+            .args(["config", "-z", "--show-scope", "--show-origin", "--get-all", "core.hooksPath"])
+            .output()
+            .map_err(|error| format!("could not run git for {}: {error}", git_dir.display()))?;
+        match out.status.code() {
+            Some(0) => {}
+            Some(1) => return Ok(None),
+            _ => return Err(format!("could not read core.hooksPath for {}: {}", git_dir.display(), String::from_utf8_lossy(&out.stderr).trim())),
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let fields = text.split('\0').collect::<Vec<_>>();
+        Ok(fields
+            .chunks_exact(3)
+            .filter(|row| !matches!(row[0], "worktree" | "command"))
+            .last()
+            .map(|row| row[2].to_string()))
+    }
+
+    /// Remove `extensions.worktreeConfig`. Exit 5 means it is already gone.
+    fn unset_worktree_config_extension(repo: &std::path::Path) -> Result<(), String> {
+        let out = crate::bounded_process::Command::new("git")
+            .args(["-C", &repo.to_string_lossy(), "config", "--local", "--unset-all", "extensions.worktreeConfig"])
+            .output()
+            .map_err(|error| format!("could not run git in {}: {error}", repo.display()))?;
         match out.status.code() {
             Some(0 | 5) => Ok(()),
-            _ => anyhow::bail!("git config --unset-all extensions.worktreeConfig failed: {}", String::from_utf8_lossy(&out.stderr)),
+            _ => Err(format!("could not remove extensions.worktreeConfig: {}", String::from_utf8_lossy(&out.stderr).trim())),
         }
     }
 
-    /// The `cas factory doctor` finding for a repo whose
-    /// `extensions.worktreeConfig` Cassy must not remove: what is wrong, and
-    /// the manual step.
-    pub fn worktree_config_extension_finding(repo: &std::path::Path) -> Option<(String, String)> {
-        let WorktreeConfigExtension::Owner(files) = Self::inspect_worktree_config_extension(repo).ok()? else {
-            return None;
+    /// The `cas factory doctor` finding for `repo`'s `extensions.worktreeConfig`:
+    /// what is wrong and the step that fixes it. With `fix`, the migration
+    /// runs first and its outcome is reported.
+    pub fn worktree_config_extension_report(repo: &std::path::Path, fix: bool) -> Option<WorktreeConfigReport> {
+        let manual = format!(
+            "Resolve that, then rerun `cas factory doctor --fix`. Or, with no factory workers running, move any \
+             per-worktree settings you keep and run `git -C '{}' config --unset-all extensions.worktreeConfig`.",
+            repo.display().to_string().replace('\'', r"'\''")
+        );
+        let kept = |reason: String| WorktreeConfigReport {
+            retired: false,
+            detail: format!("extensions.worktreeConfig stays on, so Antigravity (go-git) cannot watch git here: {reason}"),
+            step: Some(manual.clone()),
         };
-        let quote = |path: &std::path::Path| format!("'{}'", path.display().to_string().replace('\'', r"'\''"));
-        let listed = files.iter().map(|file| format!("`git config --file {} --list`", quote(file))).collect::<Vec<_>>().join(", ");
-        let files = files.iter().map(|file| file.display().to_string()).collect::<Vec<_>>().join(", ");
-        Some((
-            format!(
-                "extensions.worktreeConfig is on and {files} hold settings Cassy did not write, so Cassy leaves it; \
-                 Antigravity (go-git) cannot watch git in this repo."
-            ),
-            format!(
-                "With no factory workers running, review {listed} and move what you keep into .git/config or an \
-                 include, then run `git -C {} config --unset-all extensions.worktreeConfig`.",
-                quote(repo)
-            ),
-        ))
+        if fix {
+            return match Self::migrate_worktree_config_extension(repo) {
+                WorktreeConfigMigration::Absent => None,
+                WorktreeConfigMigration::Retired => Some(WorktreeConfigReport {
+                    retired: true,
+                    detail: "removed extensions.worktreeConfig; every checkout keeps its hooks path".to_string(),
+                    step: None,
+                }),
+                WorktreeConfigMigration::Kept(reason) => Some(kept(reason)),
+            };
+        }
+        match Self::worktree_config_plan(repo) {
+            Ok(None) => None,
+            Ok(Some(_)) => Some(WorktreeConfigReport {
+                retired: false,
+                detail: "extensions.worktreeConfig is on, so Antigravity (go-git) cannot watch git here; Cassy can remove it".to_string(),
+                step: Some("Run `cas factory doctor --fix`, or start the factory.".to_string()),
+            }),
+            Err(reason) => Some(kept(reason)),
+        }
     }
 }
 
-/// State of a repo's `extensions.worktreeConfig` (cas-31d0).
+/// Result of [`TeamsManager::migrate_worktree_config_extension`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum WorktreeConfigExtension {
+pub enum WorktreeConfigMigration {
+    /// The repo has no `extensions.worktreeConfig`.
     Absent,
-    False,
-    /// Every `config.worktree` (git dir, exact bytes, hooks dir) holds only
-    /// Cassy's hooks override.
-    CassyOnly(Vec<(std::path::PathBuf, Vec<u8>, String)>),
-    /// These `config.worktree` files hold other settings.
-    Owner(Vec<std::path::PathBuf>),
+    /// The key is gone and every git dir resolves the hooks path it had.
+    Retired,
+    /// The key stays; why.
+    Kept(String),
+}
+
+/// A `cas factory doctor` row for `extensions.worktreeConfig` (cas-31d0).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeConfigReport {
+    pub retired: bool,
+    pub detail: String,
+    pub step: Option<String>,
 }
 
 #[cfg(any(test, feature = "test-support"))]

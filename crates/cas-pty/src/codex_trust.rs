@@ -1270,6 +1270,9 @@ fn candidate_keys(workdir: &Path) -> Vec<String> {
 struct LaunchTables {
     parent: &'static [&'static str],
     field: &'static str,
+    /// The only value Cassy writes, when it is fixed. Any other value (an
+    /// operator's `trust_level = "untrusted"`) is a decision and is kept.
+    value: Option<&'static str>,
 }
 
 /// `[projects."<dir>"] trust_level = "trusted"`, from [`trust_entry_block`]
@@ -1277,6 +1280,7 @@ struct LaunchTables {
 const PROJECT_TRUST: LaunchTables = LaunchTables {
     parent: &["projects"],
     field: "trust_level",
+    value: Some("trusted"),
 };
 
 /// `[hooks.state."<hooks.json>:<event>:<group>:<handler>"] trusted_hash =
@@ -1284,6 +1288,7 @@ const PROJECT_TRUST: LaunchTables = LaunchTables {
 const HOOK_STATE: LaunchTables = LaunchTables {
     parent: &["hooks", "state"],
     field: "trusted_hash",
+    value: None,
 };
 
 /// Byte ranges of the tables of `family` whose key `select` picks, each with
@@ -1313,6 +1318,9 @@ fn stale_table_ranges(
         let Some(value) = table.get(family.field).and_then(|item| item.as_str()) else {
             continue;
         };
+        if family.value.is_some_and(|wanted| wanted != value) {
+            continue;
+        }
         if table.is_implicit() || table.is_dotted() || table.len() != 1 {
             continue;
         }
@@ -2057,14 +2065,27 @@ mod tests {
                 std::fs::create_dir_all(&worktree).unwrap();
             }
             config.push_str(&trust_entry_block(&worktree.to_string_lossy()));
-            if n < 1_198 {
-                for event in ["pre_tool_use", "post_tool_use"] {
-                    config.push_str(&hook_state_entry_block(&HookTrustEntry {
-                        key: format!("{}/.codex/hooks.json:{event}:0:0", worktree.display()),
-                        hash: format!("sha256:{}", "a".repeat(64)),
-                    }));
-                }
-            }
+        }
+        // 1,198 hook-state tables: 12 for live worktrees, the rest about five
+        // per removed worktree.
+        let events = [
+            "pre_tool_use",
+            "post_tool_use",
+            "stop",
+            "session_start",
+            "prompt",
+        ];
+        for n in 0..1_198 {
+            let owner = if n < 12 { n } else { 23 + (n - 12) / 5 };
+            let worktree = worktrees.join(format!("worker-name-{owner:04}"));
+            config.push_str(&hook_state_entry_block(&HookTrustEntry {
+                key: format!(
+                    "{}/.codex/hooks.json:{}:0:0",
+                    worktree.display(),
+                    events[n % 5]
+                ),
+                hash: format!("sha256:{}", "a".repeat(64)),
+            }));
         }
         std::fs::write(&config_path, &config).unwrap();
         assert!(

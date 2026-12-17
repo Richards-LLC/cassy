@@ -27,7 +27,11 @@
 //! Codex from starting *anywhere*, which is strictly worse than the wedge being
 //! fixed:
 //! - it only ever **appends** a `[projects."<abs path>"]` block; it never
-//!   rewrites, reformats, or reorders the operator's config;
+//!   rewrites, reformats, or reorders the operator's config. In the same
+//!   transaction it cuts out (cas-7ffa) the exact source lines of the
+//!   project-trust and hook-state tables Cassy wrote for worktrees that no
+//!   longer exist, leaving every other byte, and keeps the cut only if the
+//!   parsed result is unchanged apart from those keys;
 //! - presence is decided by parsing the TOML, not by matching lines, so an
 //!   existing entry in any spelling (`[projects."x"] # comment`, an inline
 //!   `[projects]` entry, a dotted `projects."x".trust_level = …`) is left
@@ -1261,6 +1265,225 @@ fn candidate_keys(workdir: &Path) -> Vec<String> {
     keys
 }
 
+/// A family of single-value tables Cassy writes into Codex's config for every
+/// worker launch: `[<parent>."<key>"]` followed by exactly one `field = "…"`.
+struct LaunchTables {
+    parent: &'static [&'static str],
+    field: &'static str,
+    /// The only value Cassy writes, when it is fixed. Any other value (an
+    /// operator's `trust_level = "untrusted"`) is a decision and is kept.
+    value: Option<&'static str>,
+}
+
+/// `[projects."<dir>"] trust_level = "trusted"`, from [`trust_entry_block`]
+/// and Codex's own trust prompt.
+const PROJECT_TRUST: LaunchTables = LaunchTables {
+    parent: &["projects"],
+    field: "trust_level",
+    value: Some("trusted"),
+};
+
+/// `[hooks.state."<hooks.json>:<event>:<group>:<handler>"] trusted_hash =
+/// "…"`, from [`hook_state_entry_block`].
+const HOOK_STATE: LaunchTables = LaunchTables {
+    parent: &["hooks", "state"],
+    field: "trusted_hash",
+    value: None,
+};
+
+/// Byte ranges of the tables of `family` whose key `select` picks, each with
+/// the blank separator line before it.
+///
+/// Only an explicit table holding nothing but `field` as a string, written
+/// exactly as Cassy writes it (two lines, `\n` or `\r\n`), is selected. Any
+/// other spelling, comment or key is an operator decision and is kept.
+fn stale_table_ranges(
+    config: &str,
+    document: &toml_edit::Document<&str>,
+    family: &LaunchTables,
+    mut select: impl FnMut(&str) -> bool,
+) -> Vec<(String, std::ops::Range<usize>)> {
+    let mut parent = Some(document.as_item());
+    for name in family.parent {
+        parent = parent.and_then(|item| item.as_table()?.get(name));
+    }
+    let Some(tables) = parent.and_then(|item| item.as_table()) else {
+        return Vec::new();
+    };
+    let mut ranges = Vec::new();
+    for (key, item) in tables.iter() {
+        let Some(table) = item.as_table() else {
+            continue;
+        };
+        let Some(value) = table.get(family.field).and_then(|item| item.as_str()) else {
+            continue;
+        };
+        if family.value.is_some_and(|wanted| wanted != value) {
+            continue;
+        }
+        if table.is_implicit() || table.is_dotted() || table.len() != 1 {
+            continue;
+        }
+        let Some(start) = table.span().map(|span| span.start) else {
+            continue;
+        };
+        if (start > 0 && !config[..start].ends_with('\n')) || !select(key) {
+            continue;
+        }
+        let eol = if config[start..]
+            .split('\n')
+            .next()
+            .is_some_and(|line| line.ends_with('\r'))
+        {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let block = format!(
+            "[{}.\"{}\"]{eol}{} = \"{}\"",
+            family.parent.join("."),
+            escape_toml_basic(key),
+            family.field,
+            escape_toml_basic(value)
+        );
+        let rest = &config[start..];
+        let end = if rest.starts_with(&format!("{block}{eol}")) {
+            start + block.len() + eol.len()
+        } else if rest == block {
+            config.len()
+        } else {
+            continue;
+        };
+        let separated = config[..start].ends_with(&format!("{eol}{eol}"));
+        let begin = if separated { start - eol.len() } else { start };
+        ranges.push((key.to_string(), begin..end));
+    }
+    ranges
+}
+
+/// Remove `keys` from the table at `parent`, then drop that table and each
+/// ancestor left empty, so an explicit `[projects]` header with no children
+/// and no `projects` key at all compare equal.
+fn remove_launch_keys(root: &mut toml::Value, parent: &[&str], keys: &[String]) {
+    let Some((name, rest)) = parent.split_first() else {
+        return;
+    };
+    let Some(table) = root.as_table_mut() else {
+        return;
+    };
+    let Some(child) = table.get_mut(*name) else {
+        return;
+    };
+    if rest.is_empty() {
+        if let Some(children) = child.as_table_mut() {
+            for key in keys {
+                children.remove(key);
+            }
+        }
+    } else {
+        remove_launch_keys(child, rest, keys);
+    }
+    if child.as_table().is_some_and(toml::Table::is_empty) {
+        table.remove(*name);
+    }
+}
+
+/// What [`drop_stale_launch_tables`] cut.
+struct LaunchPrune {
+    updated: String,
+    projects: usize,
+    hook_states: usize,
+}
+
+/// Cut the stale project-trust and hook-state tables the selectors pick,
+/// leaving every other byte of `config` as it was. The result must parse to
+/// the original minus exactly those keys (an emptied parent table counts as
+/// absent); otherwise nothing is cut. `None` means nothing to cut.
+fn drop_stale_launch_tables(
+    config: &str,
+    select_project: impl FnMut(&str) -> bool,
+    select_hook_state: impl FnMut(&str) -> bool,
+) -> Option<LaunchPrune> {
+    let document = toml_edit::Document::parse(config).ok()?;
+    let projects = stale_table_ranges(config, &document, &PROJECT_TRUST, select_project);
+    let hook_states = stale_table_ranges(config, &document, &HOOK_STATE, select_hook_state);
+    if projects.is_empty() && hook_states.is_empty() {
+        return None;
+    }
+    let mut ranges: Vec<_> = projects
+        .iter()
+        .chain(&hook_states)
+        .map(|(_, r)| r)
+        .collect();
+    ranges.sort_by_key(|range| range.start);
+    let mut updated = String::with_capacity(config.len());
+    let mut kept_from = 0;
+    for range in ranges {
+        updated.push_str(&config[kept_from..range.start]);
+        kept_from = range.end;
+    }
+    updated.push_str(&config[kept_from..]);
+
+    let keys = |ranges: &[(String, std::ops::Range<usize>)]| -> Vec<String> {
+        ranges.iter().map(|(key, _)| key.clone()).collect()
+    };
+    let mut expected: toml::Value = toml::from_str(config).ok()?;
+    remove_launch_keys(&mut expected, PROJECT_TRUST.parent, &keys(&projects));
+    remove_launch_keys(&mut expected, HOOK_STATE.parent, &keys(&hook_states));
+    let mut actual: toml::Value = toml::from_str(&updated).ok()?;
+    remove_launch_keys(&mut actual, PROJECT_TRUST.parent, &[]);
+    remove_launch_keys(&mut actual, HOOK_STATE.parent, &[]);
+    if actual != expected {
+        tracing::warn!(
+            "cas-7ffa: cutting stale Codex launch tables would change other values; kept them"
+        );
+        return None;
+    }
+    Some(LaunchPrune {
+        updated,
+        projects: projects.len(),
+        hook_states: hook_states.len(),
+    })
+}
+
+/// The worktree a CAS hook-state key belongs to:
+/// `<worktree>/.codex/hooks.json:<event>:<group>:<handler>`.
+fn hook_state_worktree(key: &str) -> Option<&str> {
+    let mut parts = key.rsplitn(4, ':');
+    parts.next()?;
+    parts.next()?;
+    parts.next()?;
+    parts.next()?.strip_suffix("/.codex/hooks.json")
+}
+
+/// A removed Cassy worktree: `<repo>/.cas/worktrees/<name>` is gone while
+/// its `<repo>/.cas/worktrees` root still exists. Only these entries are
+/// Cassy's to prune at launch; an operator's own project, or any path on an
+/// unmounted volume or another machine (whose root is gone too), is kept.
+fn is_removed_cas_worktree(path: &str) -> bool {
+    let path = Path::new(path);
+    let parts: Vec<_> = path.components().collect();
+    let Some(at) = parts.windows(3).position(|run| {
+        run[0].as_os_str() == ".cas"
+            && run[1].as_os_str() == "worktrees"
+            && matches!(run[2], std::path::Component::Normal(_))
+    }) else {
+        return false;
+    };
+    let root: PathBuf = parts[..at + 2].iter().collect();
+    root.is_dir() && project_path_is_gone(&path.to_string_lossy())
+}
+
+/// An absolute project path that is gone from disk. Any other error (for
+/// example permission denied) keeps the entry.
+fn project_path_is_gone(path: &str) -> bool {
+    Path::new(path).is_absolute()
+        && matches!(
+            std::fs::symlink_metadata(path),
+            Err(error) if error.kind() == io::ErrorKind::NotFound
+        )
+}
+
 /// Serializes config mutations within this process. Across processes,
 /// [`ConfigLock`] guards the same transaction.
 fn config_write_lock() -> &'static Mutex<()> {
@@ -1373,6 +1596,39 @@ where
     })
 }
 
+/// Tests must never mutate an operator account, even when the writer is
+/// compiled into the shipping binary used by an integration test. The suite
+/// boundary retains its original temp root when archive tests remap TMPDIR.
+fn assert_test_config_is_temporary(config_path: &Path) {
+    let suite_root = std::env::var_os("CAS_TEST_CODEX_CONFIG_ROOT");
+    if !cfg!(test) && suite_root.is_none() {
+        return;
+    }
+    fn resolved(path: &Path) -> PathBuf {
+        let absolute = std::path::absolute(path).expect("absolute test config path");
+        for ancestor in absolute.ancestors() {
+            if let Ok(base) = ancestor.canonicalize() {
+                let suffix = absolute.strip_prefix(ancestor).unwrap();
+                assert!(
+                    !suffix.components().any(|part| part == std::path::Component::ParentDir),
+                    "codex_test_config_not_temporary: unresolved parent traversal in {}",
+                    path.display()
+                );
+                return base.join(suffix);
+            }
+        }
+        panic!("cannot resolve test config path {}", path.display());
+    }
+    let config = resolved(config_path);
+    let temporary = config.starts_with(resolved(&std::env::temp_dir()))
+        || suite_root.is_some_and(|root| config.starts_with(resolved(Path::new(&root))));
+    assert!(
+        temporary,
+        "codex_test_config_not_temporary: {}; use an isolated CODEX_HOME",
+        config.display()
+    );
+}
+
 fn update_codex_file_locked<F, V, P>(
     config_path: &Path,
     mutate: F,
@@ -1384,6 +1640,7 @@ where
     V: FnOnce(&str) -> io::Result<()>,
     P: FnOnce(&str) -> io::Result<()>,
 {
+    assert_test_config_is_temporary(config_path);
     let _guard = config_write_lock()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -1454,12 +1711,14 @@ pub fn ensure_project_trusted_in(
         ));
     }
 
-    let keys_for_write = keys.clone();
-    let changed = match update_codex_config_locked(
+    let mut appended = false;
+    let mut pruned = (0, 0);
+    let started = std::time::Instant::now();
+    match update_codex_config_locked(
         config_path,
-        move |existing| {
+        |existing| {
             let mut already_present = false;
-            for key in &keys_for_write {
+            for key in &keys {
                 match config_has_project(existing, key) {
                     Ok(false) => {}
                     Ok(true) => already_present = true,
@@ -1471,21 +1730,38 @@ pub fn ensure_project_trusted_in(
                     }
                 }
             }
+            // cas-7ffa: in the same transaction, drop the trust and hook
+            // state Cassy wrote for worktrees that are gone, so the config
+            // never accumulates them. Every Codex home Cassy writes to is
+            // pruned by its own next launch. A prune that cannot be verified
+            // leaves the file to the append.
+            let prune = drop_stale_launch_tables(
+                existing,
+                |path| !keys.iter().any(|key| key == path) && is_removed_cas_worktree(path),
+                |key| hook_state_worktree(key).is_some_and(is_removed_cas_worktree),
+            );
+            let mut updated = match prune {
+                Some(prune) => {
+                    pruned = (prune.projects, prune.hook_states);
+                    prune.updated
+                }
+                None => existing.to_string(),
+            };
             if already_present {
-                return Ok(None);
+                return Ok((pruned != (0, 0)).then_some(updated));
             }
-            let mut updated = existing.to_string();
             if !updated.is_empty() && !updated.ends_with('\n') {
                 updated.push('\n');
             }
-            for key in &keys_for_write {
+            for key in &keys {
                 updated.push_str(&trust_entry_block(key));
             }
+            appended = true;
             Ok(Some(updated))
         },
         |read_back| verify_trusted_project_entry(read_back, &keys),
     ) {
-        Ok(changed) => changed,
+        Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {
             tracing::warn!(
                 config = %config_path.display(),
@@ -1497,8 +1773,17 @@ pub fn ensure_project_trusted_in(
             ));
         }
         Err(error) => return Err(error),
-    };
-    Ok(if changed {
+    }
+    if pruned != (0, 0) {
+        tracing::info!(
+            config = %config_path.display(),
+            projects = pruned.0,
+            hook_states = pruned.1,
+            elapsed = ?started.elapsed(),
+            "cas-7ffa: dropped Codex trust and hook state for removed Cassy worktrees"
+        );
+    }
+    Ok(if appended {
         CodexTrustOutcome::Added(keys)
     } else {
         CodexTrustOutcome::AlreadyPresent
@@ -1618,6 +1903,52 @@ mod tests {
     }
 
     #[test]
+    fn trust_writers_refuse_non_temp_config_before_writing() {
+        let mut env = TestEnvGuard::new();
+        let dir = TempDir::new();
+        let account = tempfile::tempdir().unwrap();
+        let sentinel = account.path().join("config.toml");
+        let before = "model = 'sentinel'\n";
+        std::fs::write(&sentinel, before).unwrap();
+        for key in ["TMPDIR", "TMP", "TEMP", "CAS_TEST_CODEX_CONFIG_ROOT"] {
+            env.set(key, &dir.0);
+        }
+        let hooks = dir.join("hooks.json");
+        std::fs::write(&hooks, r#"{"hooks":{"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"CAS_HOOK_HARNESS=codex cas hook PreToolUse","timeout":120}]}],"PostToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"cas hook PostToolUse"}]}]}}"#).unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        let mut configs = vec![sentinel.clone()];
+        #[cfg(unix)]
+        {
+            let alias = dir.join("operator-home");
+            std::os::unix::fs::symlink(account.path(), &alias).unwrap();
+            configs.push(alias.join("config.toml"));
+            configs.push(dir.join("missing/../operator-home/config.toml"));
+        }
+        for config in configs {
+            for attempt in [
+                std::panic::catch_unwind(|| {
+                    ensure_project_trusted_in(&config, &cwd).unwrap();
+                }),
+                std::panic::catch_unwind(|| {
+                    ensure_cas_hooks_trusted_in(&config, &hooks, &legacy()).unwrap();
+                }),
+            ] {
+                let panic = attempt.expect_err("non-temp trust write must fail");
+                let message = panic.downcast_ref::<String>().expect("tripwire panic");
+                assert!(
+                    message.starts_with(
+                        "codex_test_config_not_temporary:"
+                    ),
+                    "{message}"
+                );
+            }
+            assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), before);
+            assert!(!config.with_extension("toml.cas-lock").exists());
+        }
+        assert!(!dir.join("missing").exists());
+    }
+
+    #[test]
     fn appends_entry_when_missing_and_creates_file() {
         let dir = TempDir::new();
         let config_path = dir.join("config.toml");
@@ -1653,6 +1984,205 @@ mod tests {
         assert_eq!(after_first, after_second, "second call must not rewrite");
         assert!(after_second.contains("# operator comment"));
         assert!(after_second.contains("model = \"gpt-5\""));
+    }
+
+    fn stale_hook_state(worktree: &Path, event: &str) -> String {
+        hook_state_entry_block(&HookTrustEntry {
+            key: format!("{}/.codex/hooks.json:{event}:0:0", worktree.display()),
+            hash: "sha256:00".to_string(),
+        })
+    }
+
+    /// cas-7ffa: the shared config held 1,660 trust tables and 1,186
+    /// hook-state tables for removed worktrees. Two concurrent launches cut,
+    /// inside the locked transaction, only those tables. Every other byte
+    /// stays, with `\n` or `\r\n` endings and dotted keys: live and launching
+    /// worktrees, non-worktree paths, a worktree whose root is gone
+    /// (unmounted or moved repo) and operator-shaped tables.
+    #[test]
+    fn launch_cuts_only_removed_worktree_trust_and_hook_state() {
+        for eol in ["\n", "\r\n"] {
+            let dir = TempDir::new();
+            let config_path = dir.join("config.toml");
+            let worktrees = dir.join("repo/.cas/worktrees");
+            let workers = [worktrees.join("a"), worktrees.join("b")];
+            let live = worktrees.join("live");
+            for worktree in workers.iter().chain([&live]) {
+                std::fs::create_dir_all(worktree).unwrap();
+            }
+            let path = |name: &str| dir.join(name).to_string_lossy().to_string();
+            let unmounted = dir.join("Volumes/ext/repo/.cas/worktrees/w");
+            let keep = format!(
+                "model_providers.local.name = \"local\"\n\
+                 notes = \"\"\"\n[projects.\"{quoted}\"]\ntrust_level = \"trusted\"\n\"\"\"\n\
+                 [tui]\nnotifications.enabled = true\n\
+                 {live_trust}{live_hook}{unmounted_trust}{unmounted_hook}{main_hook}{operator}\n\
+                 [projects.\"{custom}\"]\ntrust_level = \"trusted\"\n\ncustom = true\n\n\
+                 [projects.\"{untrusted}\"]\ntrust_level = \"untrusted\"\n\n\
+                 [projects.\"{commented}\"] # keep me\ntrust_level = \"trusted\"\n\n\
+                 [hooks.state.\"{commented_hook}\"]\ntrusted_hash = \"sha256:00\" # keep me\n",
+                quoted = path("repo/.cas/worktrees/quoted"),
+                live_trust = trust_entry_block(&live.to_string_lossy()),
+                live_hook = stale_hook_state(&live, "pre_tool_use"),
+                unmounted_trust = trust_entry_block(&unmounted.to_string_lossy()),
+                unmounted_hook = stale_hook_state(&unmounted, "pre_tool_use"),
+                main_hook = stale_hook_state(&dir.join("repo"), "pre_tool_use"),
+                operator = trust_entry_block(&path("old-project")),
+                custom = path("repo/.cas/worktrees/custom"),
+                untrusted = path("repo/.cas/worktrees/untrusted"),
+                commented = path("repo/.cas/worktrees/commented"),
+                commented_hook = format!(
+                    "{}/.codex/hooks.json:stop:0:0",
+                    path("repo/.cas/worktrees/commented")
+                ),
+            )
+            .replace('\n', eol);
+            let stale = |tag: &str, count: usize| -> String {
+                (0..count)
+                    .map(|n| {
+                        let gone = worktrees.join(format!("old-{tag}-{n}"));
+                        trust_entry_block(&gone.to_string_lossy())
+                            + &stale_hook_state(&gone, "pre_tool_use")
+                    })
+                    .collect::<String>()
+                    .replace('\n', eol)
+            };
+            let tail = trust_entry_block("/srv/operator").replace('\n', eol);
+            let original = format!("{keep}{}{tail}{}", stale("a", 1_200), stale("b", 10));
+            std::fs::write(&config_path, &original).unwrap();
+
+            std::thread::scope(|scope| {
+                for worker in &workers {
+                    let config_path = &config_path;
+                    scope.spawn(move || ensure_project_trusted_in(config_path, worker).unwrap());
+                }
+            });
+
+            let written = std::fs::read_to_string(&config_path).unwrap();
+            let kept = format!("{keep}{tail}");
+            assert!(
+                written.starts_with(&kept),
+                "{eol:?}: bytes outside removed tables changed:\n{written}"
+            );
+            assert!(
+                !written[kept.len()..].contains("old-"),
+                "{eol:?}: {written}"
+            );
+            toml::from_str::<toml::Value>(&written).unwrap();
+            for worker in &workers {
+                assert!(config_has_project(&written, &worker.to_string_lossy()).unwrap());
+            }
+            let outcome = ensure_project_trusted_in(&config_path, &workers[0]).unwrap();
+            assert_eq!(outcome, CodexTrustOutcome::AlreadyPresent);
+            assert_eq!(std::fs::read_to_string(&config_path).unwrap(), written);
+        }
+    }
+
+    /// cas-7ffa: an explicit `[projects]` (or `[hooks.state]`) header whose
+    /// children are all stale must not stop the prune: cutting them leaves an
+    /// empty table, which equals no table. Every Codex home is pruned by its
+    /// own next launch, so an external home needs no discovery, and a later
+    /// launch prunes again.
+    #[test]
+    fn explicit_parent_tables_do_not_stop_the_prune_in_an_external_home() {
+        let dir = TempDir::new();
+        let config_path = dir.join("external-codex-home/config.toml");
+        let worktrees = dir.join("repo/.cas/worktrees");
+        let worker = worktrees.join("worker");
+        std::fs::create_dir_all(&worker).unwrap();
+        std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+        let stale = |name: &str| {
+            let gone = worktrees.join(name);
+            (
+                trust_entry_block(&gone.to_string_lossy()),
+                stale_hook_state(&gone, "stop"),
+            )
+        };
+        let (first_trust, first_hook) = stale("old-1");
+        std::fs::write(
+            &config_path,
+            format!("[projects]\n{first_trust}\n[hooks]\n\n[hooks.state]\n{first_hook}"),
+        )
+        .unwrap();
+
+        ensure_project_trusted_in(&config_path, &worker).unwrap();
+        let written = std::fs::read_to_string(&config_path).unwrap();
+        assert!(
+            written.starts_with("[projects]\n\n[hooks]\n\n[hooks.state]\n"),
+            "{written}"
+        );
+        assert!(!written.contains("old-1"), "{written}");
+
+        let (second_trust, second_hook) = stale("old-2");
+        let mut grown = written.clone();
+        grown.push_str(&second_trust);
+        grown.push_str(&second_hook);
+        std::fs::write(&config_path, grown).unwrap();
+        let outcome = ensure_project_trusted_in(&config_path, &worker).unwrap();
+        assert_eq!(outcome, CodexTrustOutcome::AlreadyPresent);
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), written);
+    }
+
+    /// cas-7ffa: the measured file was 481 KB, about 98% stale worktree trust
+    /// and hook state. One launch brings a file of that shape under 70 KB.
+    #[test]
+    fn measured_config_shape_drops_below_70_kb() {
+        let dir = TempDir::new();
+        let config_path = dir.join("config.toml");
+        let worktrees = dir.join("Users/someone/Projects/example-project/.cas/worktrees");
+        let mut config = String::new();
+        for n in 0..1_200 {
+            config.push_str(&format!(
+                "\n[mcp_servers.server-{n}]\ncommand = \"/opt/tools/bin/serve\"\n"
+            ));
+            if config.len() > 58 * 1024 {
+                break;
+            }
+        }
+        for n in 0..1_683 {
+            let worktree = worktrees.join(format!("worker-name-{n:04}"));
+            if n < 23 {
+                std::fs::create_dir_all(&worktree).unwrap();
+            }
+            config.push_str(&trust_entry_block(&worktree.to_string_lossy()));
+        }
+        // 1,198 hook-state tables: 12 for live worktrees, the rest about five
+        // per removed worktree.
+        let events = [
+            "pre_tool_use",
+            "post_tool_use",
+            "stop",
+            "session_start",
+            "prompt",
+        ];
+        for n in 0..1_198 {
+            let owner = if n < 12 { n } else { 23 + (n - 12) / 5 };
+            let worktree = worktrees.join(format!("worker-name-{owner:04}"));
+            config.push_str(&hook_state_entry_block(&HookTrustEntry {
+                key: format!(
+                    "{}/.codex/hooks.json:{}:0:0",
+                    worktree.display(),
+                    events[n % 5]
+                ),
+                hash: format!("sha256:{}", "a".repeat(64)),
+            }));
+        }
+        std::fs::write(&config_path, &config).unwrap();
+        assert!(
+            config.len() > 400 * 1024,
+            "fixture is {} bytes",
+            config.len()
+        );
+
+        ensure_project_trusted_in(&config_path, &worktrees.join("worker-name-0000")).unwrap();
+
+        let written = std::fs::read_to_string(&config_path).unwrap();
+        assert!(
+            written.len() < 70 * 1024,
+            "{} bytes -> {} bytes",
+            config.len(),
+            written.len()
+        );
     }
 
     #[test]
@@ -2684,7 +3214,7 @@ mod tests {
                 std::env::temp_dir().join(format!("cas-codex-trust-{}-{n}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
+            Self(std::fs::canonicalize(dir).unwrap())
         }
 
         fn join(&self, name: &str) -> PathBuf {

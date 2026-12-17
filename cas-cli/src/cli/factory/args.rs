@@ -376,7 +376,12 @@ pub enum FactoryCommands {
         cargo_args: Vec<String>,
     },
     /// Report local Claude/Codex/CAS-MCP readiness without spawning workers.
-    Doctor,
+    Doctor {
+        /// Also retire an `extensions.worktreeConfig` an older Cassy build
+        /// enabled, when every checkout keeps its hooks path without it.
+        #[arg(long)]
+        fix: bool,
+    },
 
     /// Run the bounded unified factory readiness report without spawning workers
     Preflight {

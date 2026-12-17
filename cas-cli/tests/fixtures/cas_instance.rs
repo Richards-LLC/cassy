@@ -278,7 +278,7 @@ fn configure_isolated_home(cmd: &mut Command, root: &std::path::Path) {
     if let Some(host_home) = std::env::var_os("HOME") {
         cmd.env("CAS_TEST_PROTECTED_HOME", host_home);
     }
-    cmd.env("HOME", home).env("XDG_CONFIG_HOME", xdg);
+    cmd.env("HOME", home).env("XDG_CONFIG_HOME", xdg).env_remove("CODEX_HOME");
 }
 
 /// Create a CAS instance with sample data preloaded

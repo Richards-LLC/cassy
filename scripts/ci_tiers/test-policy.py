@@ -726,20 +726,23 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
         self.assertEqual(len(tip_groups), len(factory))
         self.assertTrue(candidate_groups.isdisjoint(tip_groups))
 
+        rollup = jobs['fast-validation']['concurrency']
         for event, ref in [('workflow_dispatch', 'refs/heads/main'), ('push', 'refs/heads/epic/ordinary'),
                            ('push', 'refs/heads/main'), ('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1')]:
             with self.subTest(event=event, ref=ref):
-                concurrency = workflow['concurrency']
                 first = {**older, 'github.event_name': event, 'github.ref': ref}
                 second = {**first, 'github.run_id': '2'}
-                self.assertFalse(self.gh_expr(concurrency['cancel-in-progress'], first))
-                self.assertNotEqual(group(concurrency, first), group(concurrency, second))
+                self.assertFalse(self.gh_expr(workflow['concurrency']['cancel-in-progress'], first))
+                # cas-e5b2: a later main push never cancels a landed commit's rollup.
+                for concurrency in (workflow['concurrency'], rollup):
+                    self.assertNotEqual(group(concurrency, first), group(concurrency, second))
 
         pr = {**older, 'github.event_name': 'pull_request', 'github.ref': 'refs/pull/42/merge',
               'github.event.pull_request.number': 42}
-        rollup = jobs['fast-validation']['concurrency']
         self.assertTrue(self.gh_expr(rollup['cancel-in-progress'], pr))
         self.assertEqual(group(rollup, pr), group(rollup, {**pr, 'github.sha': tip['github.sha']}))
+        main = {**older, 'github.ref': 'refs/heads/main', 'github.run_id': '42'}
+        self.assertNotEqual(group(rollup, pr), group(rollup, main))
 
         caller = policy.load(self.root / '.github/workflows/full-validation.yml')
         self.assertNotIn('concurrency', caller)
@@ -1228,6 +1231,21 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
                 self.assertNotIn('toolchain install', (fixture / 'rustup/calls').read_text())
                 self.assertFalse((fixture / 'github-env').exists())
 
+    def test_factory_docs_fan_in_is_not_code_validation(self):
+        jobs = self.ci()['jobs']
+        self.assertNotIn('landing-proof', jobs)
+        job = jobs['fast-validation']
+        for event, ref, classification in itertools.product(
+                ['push', 'pull_request', 'merge_group', 'workflow_dispatch', 'schedule'],
+                ['refs/heads/factory/probe', 'refs/heads/epic/probe', 'refs/heads/main', 'refs/pull/1/merge'],
+                ['docs-only', 'rust-touched']):
+            context = {'github.event_name': event, 'github.ref': ref,
+                       'needs.ci-diff.outputs.class': classification,
+                       'needs.ci-diff.outputs.comparison-base': 'a' * 40}
+            docs = event == 'push' and ref == 'refs/heads/factory/probe' and classification == 'docs-only'
+            expected = 'Landing proof docs-only ' + 'a' * 40 if docs else 'Fast Validation'
+            self.assertEqual(self.gh_value(job['name'], context), expected)
+
     def test_real_required_rollup_rejects_every_failed_or_cancelled_dependency(self):
         jobs = self.ci()['jobs']
         job = jobs['fast-validation']
@@ -1249,7 +1267,7 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
         for event, ref, classification, lint_runs, gate_runs in [
                 ('pull_request', 'refs/pull/1/merge', 'docs-only', True, True),
                 ('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1', 'docs-only', True, True),
-                ('push', 'refs/heads/factory/w', 'docs-only', True, False),
+                ('push', 'refs/heads/factory/w', 'docs-only', True, True),
                 ('workflow_dispatch', 'refs/heads/main', 'docs-only', False, False),
                 ('pull_request', 'refs/pull/1/merge', 'rust-touched', False, True),
                 ('pull_request', 'refs/pull/2/merge', '', False, True)]:  # Release PR with classifier skipped.

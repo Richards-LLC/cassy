@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,6 +84,39 @@ class GitFixtureIsolationTests(unittest.TestCase):
                                  "_", str(SCRUB), self.leaked()["GIT_DIR"]],
                                 cwd=self.root, env=self.leaked(), capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_codex_home_override_cannot_escape_suite_home(self):
+        operator = self.root / "operator-codex"
+        operator.mkdir()
+        config = operator / "config.toml"
+        config.write_text('model = "operator-model"\n')
+        before = config.read_bytes()
+        row_tmp = self.root / "schedule/row.tmp"
+        row_tmp.mkdir(parents=True)
+        for source in (False, True):
+            with self.subTest(source=source):
+                home = self.root / f"suite-home-{source}"
+                home.mkdir()
+                # Replay the trust write through Codex's real env precedence.
+                write = ('mkdir -p "$CODEX_HOME"; '
+                         'printf \'[projects."/test-fixture"]\\ntrust_level="trusted"\\n\' >> "$CODEX_HOME/config.toml"; '
+                         'printf "%s\\n" "$CAS_TEST_CODEX_CONFIG_ROOT"')
+                if source:
+                    argv = ["bash", "-c", 'source "$1"; release_test_home="$2"; release_test_child bash -c "$3"',
+                            "_", str(SCRUB), str(home), write]
+                else:
+                    argv = ["bash", str(SCRUB), "--home", str(home), "bash", "-c", write]
+                child_env = dict(self.env, CODEX_HOME=str(operator), TMPDIR=str(row_tmp),
+                                 CAS_TEST_CODEX_CONFIG_ROOT=str(row_tmp))
+                result = subprocess.run(argv, cwd=self.root,
+                                        env=child_env,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(config.read_bytes(), before)
+                self.assertTrue((home / ".codex/config.toml").resolve().is_relative_to(
+                    Path(result.stdout.strip()).resolve()))
+                trust = tomllib.loads((home / ".codex/config.toml").read_text())
+                self.assertEqual(trust["projects"]["/test-fixture"]["trust_level"], "trusted")
 
     def test_mutation_without_scrub_reproduces_parent_config_corruption(self):
         mutant = self.root / "unscrubbed.sh"

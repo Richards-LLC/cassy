@@ -22,7 +22,7 @@ fn cas_cmd(dir: &std::path::Path) -> assert_cmd::Command {
     if let Some(host_home) = std::env::var_os("HOME") {
         cmd.env("CAS_TEST_PROTECTED_HOME", host_home);
     }
-    cmd.env("HOME", home).env("XDG_CONFIG_HOME", xdg);
+    cmd.env("HOME", home).env_remove("CODEX_HOME").env("XDG_CONFIG_HOME", xdg);
     // Clear CAS_ROOT to prevent env pollution from parent shell
     cmd.env_remove("CAS_ROOT");
     cmd.env("CAS_SKIP_FACTORY_TOOLING", "1");

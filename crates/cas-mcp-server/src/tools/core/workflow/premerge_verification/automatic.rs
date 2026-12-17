@@ -192,20 +192,17 @@ fn walk_review() -> String {
         crate::qa_batch::production::journey_evidence_rule())
 }
 
-/// The account spawn_workers would launch (cas-c386). With no eligible home,
-/// refuse with each home's state rather than blame the default home.
+/// The account spawn_workers would launch among `accounts` (cas-c386). With
+/// no eligible home, refuse with each home's state rather than blame the
+/// default home.
 fn launch_account(
     provider: crate::accounts::Provider,
     root: &Path,
+    accounts: &[crate::account_registry::Account],
 ) -> Result<crate::account_registry::Account, (String, bool)> {
-    let Some(accounts) = dirs::home_dir()
-        .and_then(|home| crate::account_registry::collect_for(provider, &home, false).ok())
-    else {
-        return Err((format!("{} accounts could not be read", provider.name()), false));
-    };
     let policy = crate::account_selection::load_policy(Some(root));
     let now = chrono::Utc::now();
-    let selection = crate::account_selection::launch_choice(&accounts, provider, now, &policy);
+    let selection = crate::account_selection::launch_choice(accounts, provider, now, &policy);
     if let Some(choice) = selection.recommended {
         return Ok(choice.account.clone());
     }
@@ -292,45 +289,61 @@ fn launch_accounts(root: &Path, worktree: &Path, delivery: cas_mux::SupervisorCl
     let mut exhausted = false;
     for cli in verifier_order(delivery) {
         let (provider, label) = if cli == SupervisorCli::Codex { (Provider::Codex, "Codex") } else { (Provider::Claude, "Claude") };
-        let account = match launch_account(provider, root) {
-            Ok(account) => account,
-            Err((refusal, spent)) => {
-                refusals.push(refusal);
-                exhausted |= spent;
-                continue;
-            }
+        let Some(mut accounts) = dirs::home_dir()
+            .and_then(|home| crate::account_registry::collect_for(provider, &home, false).ok())
+        else {
+            refusals.push(format!("{} accounts could not be read", provider.name()));
+            continue;
         };
-        let environment = cas_workflow::host::host().launch_environment(cli, &account.name, root)
-            .map_err(LaunchFailure::Environment)?;
-        let (model, replaced) = if cli == SupervisorCli::Codex {
-            let version = std::cell::OnceCell::new();
-            let installed = || {
-                version.get_or_init(|| crate::factory_auth_health::codex_version(
-                    verifier_process(&environment, worktree),
-                    crate::bounded_process::Deadline::after(std::time::Duration::from_secs(3)),
-                )).clone()
-            };
-            match codex_verifier_model(&account, &installed) {
-                Ok((model, replaced)) => (Some(model), replaced),
-                Err(refusal) => {
+        // cas-dddb: an account whose catalogue lists no verifier model leaves
+        // this launch, so the provider's next eligible account runs before the
+        // other provider. Each refusal removes one account, bounding the
+        // passes; once one is refused, finding no other adds nothing.
+        let mut catalogue_refused = false;
+        loop {
+            let account = match launch_account(provider, root, &accounts) {
+                Ok(account) => account,
+                Err(_) if catalogue_refused => break,
+                Err((refusal, spent)) => {
                     refusals.push(refusal);
-                    continue;
+                    exhausted |= spent;
+                    break;
                 }
+            };
+            let environment = cas_workflow::host::host().launch_environment(cli, &account.name, root)
+                .map_err(LaunchFailure::Environment)?;
+            let (model, replaced) = if cli == SupervisorCli::Codex {
+                let version = std::cell::OnceCell::new();
+                let installed = || {
+                    version.get_or_init(|| crate::factory_auth_health::codex_version(
+                        verifier_process(&environment, worktree),
+                        crate::bounded_process::Deadline::after(std::time::Duration::from_secs(3)),
+                    )).clone()
+                };
+                match codex_verifier_model(&account, &installed) {
+                    Ok((model, replaced)) => (Some(model), replaced),
+                    Err(refusal) => {
+                        refusals.push(refusal);
+                        accounts.retain(|other| other.folder != account.folder);
+                        catalogue_refused = true;
+                        continue;
+                    }
+                }
+            } else {
+                (None, None)
+            };
+            let mut notices = Vec::new();
+            if !refusals.is_empty() {
+                notices.push(format!("Automatic verifier ran on {label} account {}: {}.", account.name, refusals.join("; ")));
             }
-        } else {
-            (None, None)
-        };
-        let mut notices = Vec::new();
-        if !refusals.is_empty() {
-            notices.push(format!("Automatic verifier ran on {label} account {}: {}.", account.name, refusals.join("; ")));
+            if let (Some(model), Some(from)) = (&model, replaced) {
+                notices.push(format!(
+                    "Automatic verifier ran on Codex account {} with {model}: its model catalogue does not list {from}.", account.name,
+                ));
+            }
+            let notice = (!notices.is_empty()).then(|| notices.join(" "));
+            return Ok(Launch { cli, account, environment, model, notice });
         }
-        if let (Some(model), Some(from)) = (&model, replaced) {
-            notices.push(format!(
-                "Automatic verifier ran on Codex account {} with {model}: its model catalogue does not list {from}.", account.name,
-            ));
-        }
-        let notice = (!notices.is_empty()).then(|| notices.join(" "));
-        return Ok(Launch { cli, account, environment, model, notice });
     }
     Err(LaunchFailure::Accounts { detail: refusals.join("; "), exhausted })
 }

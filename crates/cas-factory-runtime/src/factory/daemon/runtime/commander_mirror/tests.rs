@@ -2774,6 +2774,60 @@ pub fn a_refused_codex_worker_turn_is_failed_and_wakes_the_supervisor_cas_2589()
     }
 }
 
+/// cas-59c2: a fresh Codex worker registers under a synthetic session and its
+/// launcher passes the startup brief directly, so a refusal on that first turn
+/// arrives before any queued envelope. Its rollout is still its own: one failed
+/// row and one supervisor blocker. The worktree's previous launch, newer on
+/// disk and also opened by a brief, is not mistaken for it.
+// app-test #[test]
+pub fn a_codex_worker_refused_on_its_startup_turn_wakes_the_supervisor_cas_59c2() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.set("CAS_FACTORY_SESSION", "factory-1");
+    let mut f = TurnFixture::new(cas_mux::SupervisorCli::Codex);
+    let worktree = f.temp.path().join("worktrees/turn-worker");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let launch = "codex-turn-worker-6f0d2c1e-8a4b-4f7e-9c3d-1b2a3c4d5e6f";
+    f.agents[0].cc_session_id = Some(launch.into());
+    f.agents[0].metadata.insert("clone_path".into(), worktree.to_string_lossy().into_owned());
+    let mut supervisor = Agent::new_with_role("supervisor-id".into(), "supervisor".into(), AgentRole::Supervisor);
+    supervisor.factory_session = Some("factory-1".into());
+    crate::store::open_agent_store(&f.root).unwrap().register(&supervisor).unwrap();
+    // A rollout as Codex writes it: session meta, harness context, then the
+    // startup brief the launcher passed as the first prompt.
+    let rollout = |session: &str, refused: bool| {
+        let brief = worktree.join(".cas").join(format!("cas-worker-{session}-Ab3dE9"));
+        let mut startup = if refused { refused_codex_turn("startup", Utc::now()) }
+            else { codex_turn_at("startup", "", "Started.", Utc::now()) };
+        startup[1]["payload"]["content"][0]["text"] = Value::String(format!(
+            "{}{}", cas_pty::WORKER_STARTUP_BRIEF_PREFIX, serde_json::to_string(&brief).unwrap()));
+        let context = |text: &str| serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user",
+            "content":[{"type":"input_text","text":text}]}});
+        let mut lines = vec![
+            serde_json::json!({"type":"session_meta","payload":{"cwd":worktree,"source":"cli"}}),
+            context("# AGENTS.md instructions for the worktree\n\nFollow the repository rules."),
+            context("<environment_context>\n  <cwd>worktree</cwd>\n</environment_context>"),
+        ];
+        lines.extend(startup);
+        lines
+    };
+    f.append(&rollout(launch, true));
+    let previous = f.path.with_file_name("rollout-previous-launch.jsonl");
+    std::fs::write(&previous, rollout("codex-turn-worker-0c9b8a7d-6e5f-4a3b-2c1d-0e9f8a7b6c5d", false).iter()
+        .map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    std::fs::File::open(&previous).unwrap().set_modified(SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+
+    f.scan();
+    f.scan();
+    let rows = f.rows();
+    assert_eq!(rows.len(), 1, "only this launch's turn is recorded: {rows:?}");
+    assert_eq!(rows[0]["failure"], "provider_policy", "{rows:?}");
+    let wakes = f.queue.peek_all(20).unwrap().into_iter().filter(|row| row.target == "supervisor").collect::<Vec<_>>();
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert!(wakes[0].prompt.contains("turn-worker") && wakes[0].prompt.contains("flagged for possible cybersecurity risk"),
+        "{}", wakes[0].prompt);
+    assert_eq!(wake_class(&wakes[0]), Some(SupervisorWakeClass::Blocker));
+}
+
 /// cas-2589 (FLOW.md rows S1-S7): the refused supervisor's turns were never
 /// retried and the operator was not told. One retry, through a notice that
 /// wakes the pane, and one operator page; a refused retry asks the operator

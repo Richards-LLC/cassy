@@ -602,8 +602,9 @@ fn factory_write_under_another_session_scratchpad_is_denied() {
 }
 
 /// cas-cbb4: a Codex session has no Claude scratchpad. It gets
-/// `/tmp/codex-<uid>/<session>/scratchpad`, may create it, and its refusals
-/// name that root instead of Claude's pattern; another session's stays refused.
+/// `/tmp/codex-<uid>/<session>/scratchpad`, may create it (Codex runs any call
+/// the hook does not deny), and its refusals name that root instead of
+/// Claude's pattern; another session's stays refused.
 #[test]
 fn codex_session_writes_its_own_scratch_and_refusals_name_it() {
     let mut env = super::fixtures::home_env();
@@ -623,7 +624,7 @@ fn codex_session_writes_its_own_scratch_and_refusals_name_it() {
     };
     for command in [format!("mkdir -p {own}"), format!("echo x > {own}/pack.py")] {
         let out = codex(&command);
-        assert!(allow_reason(&out).is_some(), "{command}: {out:?}");
+        assert!(deny_reason(&out).is_none(), "{command}: {out:?}");
     }
     for command in [format!("echo x > {other}/pack.py"), "echo x > /tmp/crisp-merlin-46-merge.log".into()] {
         let reason = deny_reason(&codex(&command)).expect("refused");

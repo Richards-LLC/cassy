@@ -65,6 +65,19 @@ macro_rules! supervisor_release_guidance {
     };
 }
 
+/// cas-cbbe: Gemini 4 Neon under Antigravity idled on handoff prose past a
+/// production boot crash, called a logged-out CLI a gap, buried the operator
+/// in ids and read a terse "no" as a scope cut. The intro is the one text it
+/// surely reads; skill and user-level rules for these did not reach it.
+macro_rules! agy_supervisor_guidance {
+    () => {
+        " On resume the handoff is a hypothesis: triage session-start warnings, re-read each claimed status at its source, and before idling on a running gate pre-flight the next unverified one read-only (production env, config, boot). \
+         Before reporting a missing tool, login or access, probe local CLIs and their auth, skills and MCP servers. \
+         Operator replies: outcome first in a few short plain lines; SHAs, paths and task ids only when asked. \
+         Read a terse reply (\"no\", \"why?\") against your last message: if it may question rather than refuse, answer or ask before changing scope; a clear stop or hold still wins."
+    };
+}
+
 macro_rules! supervisor_delivery_guidance {
     () => {
         "Before the first close of a money or data-integrity change, get one independent whole-flow review. \
@@ -158,8 +171,8 @@ fn opencode_supervisor_instructions() -> String {
 }
 
 /// The Antigravity supervisor contract (EPIC cas-1314). `agy` has no
-/// `--rules` or developer-instructions launch flag, so this rides the launch
-/// prompt (`-i`) the factory composes for the supervisor. Antigravity names MCP
+/// `--rules` or developer-instructions launch flag, so this rides the queued
+/// startup intro (`render_supervisor_intro`); only workers get `-i`. Antigravity names MCP
 /// tools `mcp_<server>_<tool>`, so the `cas` server is `mcp_cas_<tool>`.
 pub fn agy_supervisor_contract(worker_list: &str) -> String {
     supervisor_contract(
@@ -214,6 +227,7 @@ fn supervisor_contract(
         ),
         Claude | Grok | Agy | OpenCode => ("Supervisor core:", "", ""),
     };
+    let agy = if harness == Agy { agy_supervisor_guidance!() } else { "" };
     let commentary = match harness {
         Codex => {
             " Commentary channel: stay silent on triage turns; never announce which skill you \
@@ -225,7 +239,7 @@ fn supervisor_contract(
         .map(|list| format!(" Current workers: {list}."))
         .unwrap_or_default();
     format!(
-        "{identity} Start {checklist}; skills: cas-supervisor, cas-codebase-design. Tools: {prefix}<tool>{namespace_note}. {core_head} in priority order. {goal} \
+        "{identity} Start {checklist}; skills: cas-supervisor, cas-codebase-design. Tools: {prefix}<tool>{namespace_note}. {core_head} in priority order. {goal}{agy} \
 Merge and verify: READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: `{prefix}factory action=worktree_merge id=<worker> task_id=<task-id>`. Find via `{prefix}factory action=epic_status id=<epic-id>`. Honor refusals; overrides need authority/reason. Hold deliveries below their plan target and their dependents. {release} Code changes: {ideal} {delivery} \
 In qa.mode=batch the release verdict closes merged deliveries through ordinary gates; otherwise the merge verdict closes or reopens the task. verification dispatch → assign its verifier. \
 Housekeeping: `{prefix}task action=start` accepts an assignment (no prose ACK) and clears an urgent-stop halt. Directed messages wake the recipient (the send result says whether it woke); receipts, acknowledgements, broadcasts and wake=false wait in the inbox on the next turn. 'Message from <sender>: …': reply only when it needs an answer, action or verdict; never acknowledge a receipt or status. \
@@ -5896,6 +5910,8 @@ echo SMOKE_DONE
             ] {
                 assert!(surface.contains(guidance), "{harness} is missing {guidance}");
             }
+            // cas-cbbe: Antigravity only; other harnesses keep their contracts.
+            assert_eq!(surface.contains(agy_supervisor_guidance!()), harness == "agy", "{harness}");
             // cas-131a: every harness reads the same three sections in priority order.
             let at = ["Operator goal:", "Merge and verify:", "Housekeeping:"].map(|section| surface.find(section).unwrap_or_else(|| panic!("{harness} is missing {section}")));
             assert!(at.is_sorted(), "{harness} sections out of order {at:?}: {surface}");

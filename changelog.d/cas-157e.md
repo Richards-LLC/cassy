@@ -4,9 +4,10 @@
   a supervisor that came back under a new agent ID got "not owned by this
   agent" from `remind_cancel` for its previous session's reminders, and the
   stale reminder still woke it. Now: a reminder a supervisor sets in its
-  factory records that factory and machine, and `remind_cancel` accepts the
-  owner there or, once the owner has ended, the only live supervisor left
-  in that factory on that machine. A cancelled reminder never fires. Other
-  factories, other machines, workers and an owner ID reused elsewhere are
-  refused, and reminders set before this change still need their exact
-  owner.
+  factory records that registration, factory, machine and supervisor name.
+  `remind_cancel` accepts that registration, or a live supervisor with the
+  same name in the same factory and machine whose recorded handoff claims
+  lead back to it. A cancelled reminder never fires. Another factory or
+  name that claimed the handoff, an older supervisor that outlived the
+  owner, other machines, workers and a reused owner ID are refused.
+  Reminders set before this change still need their exact owner.

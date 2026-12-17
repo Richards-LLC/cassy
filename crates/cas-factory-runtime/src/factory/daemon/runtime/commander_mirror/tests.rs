@@ -333,13 +333,20 @@ impl TurnFixture {
         std::fs::write(root.join("config.toml"), "[factory]\ncommander_mirror_enabled = false\n").unwrap();
         let queue = SqlitePromptQueueStore::open(&root).unwrap(); queue.init().unwrap();
         let account = temp.path().join("account");
-        let mut agent = Agent::new_with_role("turn-agent".into(), "turn-worker".into(), AgentRole::Worker);
+        // agy turns are read for supervisors only, from the conversation its hooks record.
+        let agy = cli == cas_mux::SupervisorCli::Agy;
+        let (role, prefix) = if agy { (AgentRole::Supervisor, "supervisor") } else { (AgentRole::Worker, "worker") };
+        let mut agent = Agent::new_with_role("turn-agent".into(), "turn-worker".into(), role);
         agent.cc_session_id = Some("native-ledger-session".into());
         agent.factory_session = Some("factory-1".into());
-        agent.metadata.insert("worker_cli".into(), cli.backend().name().into());
-        agent.metadata.insert("worker_account_dir".into(), account.to_string_lossy().into_owned());
+        agent.metadata.insert(format!("{prefix}_cli"), cli.backend().name().into());
+        agent.metadata.insert(format!("{prefix}_account_dir"), account.to_string_lossy().into_owned());
         let path = if cli == cas_mux::SupervisorCli::Claude {
             account.join("projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy())).join("native-ledger-session.jsonl")
+        } else if agy {
+            let state = cas_pty::agy_state_dir().unwrap();
+            cas_pty::record_agy_conversation_in(&state, "native-ledger-session", "conv-1").unwrap();
+            state.join("brain/conv-1/.system_generated/logs/transcript.jsonl")
         } else { account.join("sessions/2026/11/02/rollout-native-ledger-session.jsonl") };
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "").unwrap();
@@ -361,6 +368,10 @@ impl TurnFixture {
         let at = format!("2026-11-02T12:00:{second:02}Z");
         if self.cli == cas_mux::SupervisorCli::Claude {
             vec![serde_json::json!({"type":"user","promptId":id,"uuid":id,"timestamp":at,"message":{"content":prompt}})]
+        } else if self.cli == cas_mux::SupervisorCli::Agy {
+            // A real agy step: the typed text inside `<USER_REQUEST>`, then agy's own metadata.
+            vec![serde_json::json!({"step_index":second,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":at,
+                "content":format!("<USER_REQUEST>\n{prompt}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-02T07:00:{second:02}-05:00.\n</ADDITIONAL_METADATA>")})]
         } else {
             vec![serde_json::json!({"type":"event_msg","timestamp":at,"payload":{"type":"task_started","turn_id":id}}),
                 serde_json::json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":prompt}]}})]
@@ -370,6 +381,8 @@ impl TurnFixture {
         let at = format!("2026-11-02T12:00:{second:02}Z");
         if self.cli == cas_mux::SupervisorCli::Claude {
             vec![serde_json::json!({"type":"assistant","timestamp":at,"message":{"content":[{"type":"text","text":reply}],"stop_reason":"end_turn"}})]
+        } else if self.cli == cas_mux::SupervisorCli::Agy {
+            vec![serde_json::json!({"step_index":second,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":at,"content":reply})]
         } else {
             vec![serde_json::json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":reply}]}}),
                 serde_json::json!({"type":"event_msg","timestamp":at,"payload":{"type":"task_complete","turn_id":id}})]
@@ -692,10 +705,11 @@ pub fn merges_subagents_and_code_mode_checks_are_turn_actions_cas_d511() {
     }
 }
 
+/// cas-ba2c: agy wraps every input in `<USER_REQUEST>`; its wakes classify as Claude's and Codex's do.
 // app-test #[test]
 pub fn turn_prose_only_counts_for_operator_or_verified_question() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-    for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex] {
+    for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Agy] {
         let mut f = TurnFixture::new(cli);
         let mut sender = Agent::new_with_role("sender".into(), "sender".into(), AgentRole::Supervisor);
         sender.factory_session = None; f.agents.push(sender);

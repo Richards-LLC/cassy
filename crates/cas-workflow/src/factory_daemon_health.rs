@@ -290,6 +290,48 @@ pub fn write_status(cas_dir: &Path, status: &DaemonLoopStatus) -> std::io::Resul
     write_atomic(&status_path(cas_dir, &status.session), &bytes)
 }
 
+/// Only a successful mirror scan can tell hook and MCP processes that a
+/// pane is attached. A stale daemon or a removed transcript cannot promise
+/// delivery. Publish changes immediately and refresh on the health cadence.
+#[derive(Default)]
+pub struct CommanderMirror(HealthWriteCadence<Option<(String, PathBuf)>>);
+
+impl CommanderMirror {
+    fn path(root: &Path, session: &str) -> PathBuf {
+        health_dir(root).join(format!("{}.mirror.json", file_stem(session)))
+    }
+
+    pub fn publish(
+        &mut self,
+        root: &Path,
+        session: &str,
+        attached: Option<(String, PathBuf)>,
+    ) -> std::io::Result<()> {
+        self.0.write_if_due(attached.clone(), Instant::now(), || {
+            let path = Self::path(root, session);
+            let Some((name, transcript)) = attached else {
+                return match std::fs::remove_file(path) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    result => result,
+                };
+            };
+            let data = (session, name, transcript, std::process::id(), Utc::now());
+            write_atomic(&path, &serde_json::to_vec(&data).map_err(std::io::Error::other)?)
+        })
+    }
+
+    pub fn attached(root: &Path, session: &str, target: &str) -> bool {
+        let Ok(bytes) = std::fs::read(Self::path(root, session)) else { return false };
+        let Ok((scope, name, path, pid, at)) =
+            serde_json::from_slice::<(String, String, PathBuf, u32, DateTime<Utc>)>(&bytes)
+        else { return false };
+        scope == session && (target == "supervisor" || target == name)
+            && (0..STATUS_STALE_SECS).contains(&(Utc::now() - at).num_seconds())
+            && cas_runtime::process_liveness::pid_alive(pid)
+            && path.is_file()
+    }
+}
+
 pub fn status_write_key(status: &DaemonLoopStatus) -> DaemonLoopStatus {
     // Clock and latency changes refresh on the cadence; retain them in the file.
     let mut key = status.clone();

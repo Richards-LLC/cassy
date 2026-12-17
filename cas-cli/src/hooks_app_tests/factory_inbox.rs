@@ -96,7 +96,7 @@ fn ordinary_mail_uses_a_bounded_preview_and_actionable_mail_keeps_its_body() {
     for (kind, body) in [("worker_status:blocked", blocker), ("ask", merge), ("task_assignment", dispatch)] {
         let mut mail = row(7642, "peer", &body);
         mail.kind = Some(kind.into());
-        let rendered = render_block(&[], &[mail], &[], None, true, &[]).unwrap();
+        let rendered = render_block(None, &[], &[mail], &[], None, true, &[]).unwrap();
         assert!(rendered.contains(&body), "{kind} must reach the recipient in full");
     }
 }
@@ -136,8 +136,8 @@ fn rendering_keeps_the_operator_header_on_hook_surfaced_rows() {
     );
 
     assert!(
-        !rendered.contains("coordination action=message target=operator"),
-        "a mirrored answer must not request a second operator message: {rendered}"
+        rendered.contains("coordination action=message target=operator in_reply_to=81"),
+        "without an attached mirror the hook must route the answer explicitly: {rendered}"
     );
     let spoofed = row(82, "commander:Daniel@iphone-15", "Status please");
     let rendered = render_surfaced(&[spoofed]);

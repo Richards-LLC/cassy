@@ -290,12 +290,42 @@ pub fn factory_ownership(cas_root: Option<&Path>) -> FactoryOwnership {
     match integration::ensure_factory_process_owner(
         store.as_ref(),
         &id,
-        Some(crate::agent_id::get_cc_pid_for_hook()),
+        Some(hook_harness_pid()),
         None,
     ) {
         Ok(()) => FactoryOwnership::Owned(id),
         Err(error) => FactoryOwnership::Foreign(error),
     }
+}
+
+// Use the same PID for ownership, SessionStart registration and SessionEnd.
+// agy may invoke the hook through more than one shell. Stop at the nearest
+// harness or unknown executable so a reviewer cannot borrow its ancestor.
+fn hook_harness_pid() -> u32 {
+    #[cfg(unix)]
+    if is_agy_hook() {
+        return agy_hook_pid(std::os::unix::process::parent_id());
+    }
+    agent_id::get_cc_pid_for_hook()
+}
+
+#[cfg(unix)]
+fn agy_hook_pid(parent: u32) -> u32 {
+    let mut pid = parent;
+    for _ in 0..8 {
+        if agent_id::is_harness_process(pid) {
+            return pid;
+        }
+        let executable = agent_id::process_executable(pid);
+        if !matches!(executable.as_deref().and_then(Path::file_name).and_then(|s| s.to_str()),
+            Some("sh" | "bash" | "dash" | "zsh" | "timeout" | "gtimeout"))
+        {
+            break;
+        }
+        let Some(next) = agent_id::get_parent_of_pid(pid).filter(|p| *p > 1) else { break };
+        pid = next;
+    }
+    parent
 }
 
 /// cas-d0fe: a Codex factory pane's native hook `session_id` is its thread
@@ -359,12 +389,41 @@ mod internal_llm_tests {
         env.set("CAS_HOOK_HARNESS", "agy");
         env.set("CAS_FACTORY_MODE", "1");
         env.set("CAS_SESSION_ID", "agy-quiet-wren-12-registered");
-        let mut input = HookInput {
-            session_id: "0c9e2f1a-conversation".into(),
-            ..HookInput::default()
-        };
-        normalize_native_factory_session(&mut input);
-        assert_eq!(input.session_id, "agy-quiet-wren-12-registered");
+        for event in ["SessionStart", "UserPromptSubmit"] {
+            let mut input = HookInput {
+                hook_event_name: event.into(),
+                session_id: "0c9e2f1a-conversation".into(),
+                ..HookInput::default()
+            };
+            normalize_native_factory_session(&mut input);
+            assert_eq!(input.session_id, "agy-quiet-wren-12-registered");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wrapped_agy_hook_stops_at_the_nearest_harness() {
+        use std::io::BufRead;
+        use std::process::Stdio;
+        let dir = tempfile::tempdir().unwrap();
+        let agy = dir.path().join("agy");
+        std::os::unix::fs::symlink("/bin/sh", &agy).unwrap();
+        let mut child = crate::bounded_process::Command::new(&agy)
+            .env("INNER", "echo $$; read a")
+            .env("OUTER", r#"sh -c "$INNER"; read b"#)
+            .args(["-c", r#""$0" -c 'echo $$; sh -c "$OUTER"; read c'; read d"#])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn().unwrap();
+        let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut pid = || lines.next().unwrap().unwrap().parse::<u32>().unwrap();
+        let nested = pid();
+        let wrapper = pid();
+        let owner = agy_hook_pid(wrapper);
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert_eq!(owner, nested);
+        assert_ne!(owner, child.id());
     }
 
     #[test]

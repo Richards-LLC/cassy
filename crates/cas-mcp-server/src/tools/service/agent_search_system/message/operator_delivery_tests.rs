@@ -4,7 +4,7 @@ use crate::test_env_guard::TestEnvGuard;
 use cas_types::{Agent, AgentRole};
 
 #[test]
-fn verified_commander_rows_request_one_mirrored_pane_reply() {
+fn verified_commander_rows_request_one_reply_on_the_attached_route() {
     let mut row = cas_store::QueuedPrompt {
         reference_only: false,
         id: 3139,
@@ -26,15 +26,37 @@ fn verified_commander_rows_request_one_mirrored_pane_reply() {
         kind: None,
         attachments: Vec::new(),
     };
-    let framing = super::commander_reply_framing(&row).expect("verified reply guidance");
+    let env = TestEnvGuard::temp_home();
+    let root = env.home().join(".cas");
+    std::fs::create_dir_all(&root).unwrap();
+    let transcript = root.join("transcript.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    let frame = |row: &cas_store::QueuedPrompt| super::commander_reply_framing(Some(&root), row).unwrap();
+    let explicit = |row: &cas_store::QueuedPrompt| {
+        let text = frame(row);
+        assert!(text.contains("coordination action=message target=operator in_reply_to=3139"), "{text}");
+        assert!(!text.contains("mirror to Commander"), "{text}");
+    };
+    explicit(&row);
+    let mut mirror = crate::factory_daemon_health::CommanderMirror::default();
+    mirror.publish(&root, "factory-1", Some(("owner".into(), transcript.clone()))).unwrap();
+    let framing = frame(&row);
     assert!(framing.contains("Reply once in this pane"), "{framing}");
     assert!(framing.contains(COMMANDER_REPLY_CONTRACT_POINTER), "{framing}");
     assert!(
         !framing.contains("coordination action=message target=operator"),
         "mirrored questions must not request a second send: {framing}"
     );
+    row.target = "other".into();
+    explicit(&row);
+    row.target = "owner".into();
+    std::fs::write(root.join("config.toml"), "[factory]\ncommander_mirror_enabled = false\n").unwrap();
+    explicit(&row);
+    std::fs::remove_file(root.join("config.toml")).unwrap();
+    std::fs::remove_file(transcript).unwrap();
+    explicit(&row);
     row.origin = None;
-    assert_eq!(super::commander_reply_framing(&row), None);
+    assert_eq!(super::commander_reply_framing(Some(&root), &row), None);
 }
 
 /// Stale or unknown presence must not assert a held transport state.

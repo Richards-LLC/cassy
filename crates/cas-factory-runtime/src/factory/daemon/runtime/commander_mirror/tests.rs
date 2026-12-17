@@ -1813,7 +1813,7 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
     let store = SqliteAgentStore::open(&root).unwrap();
     let mut agent = store.get("supervisor-id").unwrap();
     agent.cc_session_id = Some("agy-supervisor-1".into());
-    agent.metadata.insert("supervisor_cli".into(), "agy".into());
+    agent.metadata.remove("supervisor_cli");
     store.update(&agent).unwrap();
     let send = || queue.enqueue_operator_message(
         "commander:Alice@phone", "supervisor", "hello", Some("factory-1"),
@@ -1844,8 +1844,10 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
         std::fs::write(logs.join("transcript.jsonl"), transcript).unwrap();
         cas_pty::record_agy_conversation_in(&state_dir, "agy-supervisor-1", conversation).unwrap();
     };
-    let scan = |state: &mut MirrorScanState| scan_supervisor_replies(
-        &root, temp.path(), "factory-1", &queue, std::slice::from_ref(&agent), state);
+    let scan = |agent: &Agent, state: &mut MirrorScanState| scan_supervisor_replies(
+        &root, temp.path(), "factory-1", &queue, std::slice::from_ref(agent), state);
+    let attached = || crate::factory_daemon_health::CommanderMirror::attached(
+        &root, "factory-1", "supervisor");
     let bound = || {
         let replies = operator_replies(&queue);
         assert!(replies.iter().all(|reply| reply.kind == crate::factory::OperatorTurnKind::Answer
@@ -1856,11 +1858,17 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
     };
 
     let first = send();
-    converse("conv-1", first);
     let mut state = MirrorScanState::default();
-    scan(&mut state);
+    scan(&agent, &mut state);
+    assert!(!attached());
+    assert!(bound().is_empty());
+    converse("conv-1", first);
+    scan(&agent, &mut state);
+    assert!(attached(), "the launch id selects agy before MCP metadata arrives");
     assert_eq!(bound(), [Some(first)]);
-    scan(&mut MirrorScanState::default());
+    agent.metadata.insert("supervisor_cli".into(), "agy".into());
+    store.update(&agent).unwrap();
+    scan(&agent, &mut MirrorScanState::default());
     assert_eq!(bound(), [Some(first)], "a daemon restart must not mirror it again");
 
     // cas-461f: each agy turn is one turn row: its planner responses' usage,
@@ -1883,8 +1891,12 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
     // `/clear`: a new conversation under the same Cassy session, with the
     // same step indexes and stamps: its answer is still its own turn.
     let second = send();
+    cas_pty::record_agy_conversation_in(&state_dir, "agy-supervisor-1", "conv-2").unwrap();
+    scan(&agent, &mut state);
+    assert!(!attached(), "the old log still exists but no longer belongs to this pane");
     converse("conv-2", second);
-    scan(&mut state);
+    scan(&agent, &mut state);
+    assert!(attached());
     assert_eq!(bound(), [Some(first), Some(second)]);
     assert_eq!(turns().len(), 4, "the new conversation's turns are their own rows");
 }

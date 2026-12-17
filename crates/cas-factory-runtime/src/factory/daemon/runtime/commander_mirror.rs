@@ -133,6 +133,7 @@ type TranscriptSource = (String, cas_mux::SupervisorCli, Option<String>);
 
 #[derive(Default)]
 pub struct MirrorScanState {
+    attachment: crate::factory_daemon_health::CommanderMirror,
     turns: super::quality_turns::Scanner,
     cursors: HashMap<String, TranscriptCursor>,
     resolution_misses: HashMap<String, (TranscriptSource, Option<i64>, Instant, Duration)>,
@@ -308,14 +309,27 @@ pub(super) fn scan_supervisor_replies(
             None => state.finished_operator_receipts.push(id),
         }
     }
-    let Ok(config) = crate::config::Config::load(root) else {
-        return;
-    };
+    let attached = scan_transcripts(root, project_path, session, queue, agents, state, now);
+    if let Err(error) = state.attachment.publish(root, session, attached) {
+        tracing::warn!(%error, "could not publish Commander mirror attachment");
+    }
+}
+
+fn scan_transcripts(
+    root: &Path,
+    project_path: &Path,
+    session: &str,
+    queue: &dyn PromptQueueStore,
+    agents: &[cas_types::Agent],
+    state: &mut MirrorScanState,
+    now: Instant,
+) -> Option<(String, PathBuf)> {
+    let config = crate::config::Config::load(root).ok()?;
     if !config.factory().commander_mirror_enabled {
         state.cursors.clear();
         state.resolution_misses.clear();
         let _ = resume_floor(root, session, false, None);
-        return;
+        return None;
     }
     let mut supervisors = agents
         .iter()
@@ -329,7 +343,7 @@ pub(super) fn scan_supervisor_replies(
     supervisors.sort_by(|a, b| (a.registered_at, &a.id).cmp(&(b.registered_at, &b.id)));
     let mut mirrored_paths = HashSet::new();
     if supervisors.is_empty() {
-        return;
+        return None;
     }
     // P3: the local operator lane exists before its reader first sends a
     // message. Enrollment gates remote delivery, not local capture. Final
@@ -341,30 +355,32 @@ pub(super) fn scan_supervisor_replies(
         .unwrap_or_else(|| Utc::now() - chrono::Duration::minutes(2));
     // Config saves persist this project-wide boundary even when the daemon
     // never observed false. A pending disable fails closed during the write.
-    let Ok(policy_floor) = crate::config::commander_mirror_resume_floor(root) else {
-        return;
-    };
-    let Ok(local_floor) = resume_floor(root, session, true, policy_floor) else {
-        return;
-    };
+    let policy_floor = crate::config::commander_mirror_resume_floor(root).ok()?;
+    let local_floor = resume_floor(root, session, true, policy_floor).ok()?;
     let resumed_since = local_floor.into_iter().chain(policy_floor).max();
-    let Some(active_since) = activation_time(root, session, first_operator_at, &mut state.activation) else {
-        return;
-    };
+    let active_since = activation_time(root, session, first_operator_at, &mut state.activation)?;
     state
         .cursors
         .retain(|id, _| supervisors.iter().any(|agent| &agent.id == id));
     state.resolution_misses.retain(|id, _| supervisors.iter().any(|agent| &agent.id == id));
     state.unresolved_warned.retain(|id, _| supervisors.iter().any(|agent| &agent.id == id));
+    let current = supervisors.iter().rev().find(|agent| agent.is_alive()).copied();
+    let mut current_path = None;
     for agent in supervisors {
         // Supervisor registration persists its own harness under
         // `supervisor_cli`; `worker_cli` names the default child harness.
+        // Eager registration can precede the MCP metadata write. The agy
+        // launch ID already names the hook's conversation record.
+        let session_id = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
         let cli = agent
             .metadata
             .get("supervisor_cli")
             .and_then(|value| value.parse::<cas_mux::SupervisorCli>().ok())
-            .unwrap_or(cas_mux::SupervisorCli::Claude);
-        let session_id = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
+            .unwrap_or_else(|| if session_id.starts_with("agy-") {
+                cas_mux::SupervisorCli::Agy
+            } else {
+                cas_mux::SupervisorCli::Claude
+            });
         let account = agent.metadata.get("supervisor_account_dir").cloned();
         let source = (session_id.to_owned(), cli, account.clone());
         // Keep resolution out of the steady-state poll as well: scan-based
@@ -440,6 +456,9 @@ pub(super) fn scan_supervisor_replies(
         };
         state.resolution_misses.remove(&agent.id);
         state.unresolved_warned.remove(&agent.id);
+        if current.is_some_and(|active| active.id == agent.id) {
+            current_path = Some(path.clone());
+        }
         if !mirrored_paths.insert(path.clone()) {
             state.cursors.remove(&agent.id);
             continue;
@@ -616,6 +635,11 @@ pub(super) fn scan_supervisor_replies(
             state.cursors.remove(&agent.id);
         }
     }
+    let current = current?;
+    let path = current_path?;
+    // The oldest registration may own the current pane's shared cursor.
+    state.cursors.values().any(|cursor| cursor.path == path)
+        .then(|| (current.name.clone(), path))
 }
 
 #[cfg(any(test, feature = "test-support"))]

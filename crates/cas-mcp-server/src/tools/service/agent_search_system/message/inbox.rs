@@ -459,7 +459,7 @@ impl CasService {
                             .unwrap_or_else(|| "earlier".to_string()),
                         message.summary.as_deref().unwrap_or("(no summary)"),
                         queued_message_provenance(message),
-                        commander_reply_framing(message).unwrap_or_default(),
+                        commander_reply_framing(Some(&self.inner.cas_root), message).unwrap_or_default(),
                         message.prompt,
                     ));
                 }
@@ -470,7 +470,7 @@ impl CasService {
                         message.source,
                         message.summary.as_deref().unwrap_or("(no summary)"),
                         first_message_provenance(message),
-                        commander_reply_framing(message).unwrap_or_default(),
+                        commander_reply_framing(Some(&self.inner.cas_root), message).unwrap_or_default(),
                         message.prompt,
                     ));
                 }

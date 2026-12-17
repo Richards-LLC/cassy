@@ -204,7 +204,7 @@ pub fn file_pointer(work: &PointerWork) -> bool {
     match view.as_ref().unwrap_or(&work.primary).write_to_inbox(
         pane,
         &work.source,
-        &teams_body_fallback_text(&row),
+        &teams_body_fallback_text(Some(&work.cas_dir), &row),
         row.summary.as_deref(),
         None,
     ) {

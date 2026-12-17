@@ -918,7 +918,7 @@ fn surface_factory_inbox_with_transport_delivery(
         *budget = budget.saturating_sub(line.chars().count());
     }
     Some(SurfacingOutcome {
-        text: render_block(&block_notes, &rows, &lanes, digest_line, compact, &polled_unacked),
+        text: render_block(Some(cas_root), &block_notes, &rows, &lanes, digest_line, compact, &polled_unacked),
         complete,
     })
 }
@@ -929,6 +929,7 @@ fn surface_factory_inbox_with_transport_delivery(
 /// cas-bf890: `rows` arrive lane-ordered with their `lanes`; the digest row,
 /// when there is one, closes the block as a single line.
 pub fn render_block(
+    root: Option<&Path>,
     notes: &[String],
     rows: &[QueuedPrompt],
     lanes: &[InboxLane],
@@ -944,7 +945,7 @@ pub fn render_block(
         out.push_str(note);
         out.push('\n');
     }
-    render_rows(&mut out, rows, lanes, compact, polled_unacked);
+    render_rows(root, &mut out, rows, lanes, compact, polled_unacked);
     if let Some(digest) = digest {
         out.push('\n');
         out.push_str(&digest);
@@ -1274,10 +1275,11 @@ pub fn wake_line_id(line: &str) -> Option<i64> {
 /// to acknowledge or reply is to name that id back.
 #[cfg(any(test, feature = "test-support"))]
 pub fn render_surfaced(rows: &[QueuedPrompt]) -> String {
-    render_block(&[], rows, &[], None, false, &[]).unwrap_or_default()
+    render_block(None, &[], rows, &[], None, false, &[]).unwrap_or_default()
 }
 
 fn render_rows(
+    root: Option<&Path>,
     out: &mut String,
     rows: &[QueuedPrompt],
     lanes: &[InboxLane],
@@ -1300,7 +1302,7 @@ fn render_rows(
             }
             continue;
         }
-        let mut reply_hint = integration::commander_reply_framing(row).unwrap_or_default();
+        let mut reply_hint = integration::commander_reply_framing(root, row).unwrap_or_default();
         if !reply_hint.is_empty() && let Some(lookup) = super::prompt_capture::meeting_lookup(&row.prompt) {
             reply_hint.push_str(lookup);
             reply_hint.push('\n');

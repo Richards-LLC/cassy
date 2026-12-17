@@ -446,6 +446,26 @@ impl CasCore {
             return Err(missing_merge_worktree(id, &worktree.path, scoped_task.as_deref(), refresh_task));
         }
 
+        let queued_tip = remote_source.as_ref().map(|source| source.anchor.clone())
+            .or_else(|| manager.git().resolve_commit(&worktree.branch));
+        // Validate the retry's immutable identity before anything persists
+        // (a conflict return, a review dispatch, its queued intent): a moved
+        // delivery must not touch any of them or acquire MergeAuthorized
+        // (cas-38c3).
+        if let Some(expected) = expected_delivery
+            && (queued_tip.as_deref() != Some(expected.sha.as_str())
+                || worktree.branch != expected.branch
+                || worktree.parent_branch != expected.target
+                || cwd != expected.repo)
+        {
+            return Err(McpError {
+                code: ErrorCode::INVALID_PARAMS,
+                message: Cow::from("CI RETRY SOURCE MOVED: \
+                    parked delivery changed after authorization; no merge was attempted."),
+                data: Some(serde_json::json!({"reason": "retry_source_moved"})),
+            });
+        }
+
         if scoped_task.is_some() {
             let probe = (|| -> Result<Option<(String, Vec<String>)>, McpError> {
                 let remote = if scoped_task.as_deref().is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge) {
@@ -556,24 +576,6 @@ impl CasCore {
         // another merge must not block the async executor's worker thread.
         let lock_root = cas_root.clone();
         let lock_target = worktree.parent_branch.clone();
-        let queued_tip = remote_source.as_ref().map(|source| source.anchor.clone())
-            .or_else(|| manager.git().resolve_commit(&worktree.branch));
-        // Validate the retry's immutable identity before anything persists:
-        // a moved delivery must neither touch its intent nor acquire
-        // MergeAuthorized (cas-38c3).
-        if let Some(expected) = expected_delivery
-            && (queued_tip.as_deref() != Some(expected.sha.as_str())
-                || worktree.branch != expected.branch
-                || worktree.parent_branch != expected.target
-                || cwd != expected.repo)
-        {
-            return Err(McpError {
-                code: ErrorCode::INVALID_PARAMS,
-                message: Cow::from("CI RETRY SOURCE MOVED: \
-                    parked delivery changed after authorization; no merge was attempted."),
-                data: Some(serde_json::json!({"reason": "retry_source_moved"})),
-            });
-        }
         // cas-38c3: one durable queue key per merge: the retry's own record,
         // else the task, else `merge-<sha>` for a merge that names no task.
         let queue_key = expected_delivery.map(|expected| expected.task.clone())

@@ -1965,7 +1965,12 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 // path read origin and refused it as moved.
                 run_git(&["push", "origin", "--delete", &fixture.receipt.source_branch], &fixture.repo.root);
             }
-            "verifier-hold" | "verifier-approved" | "verifier-approved-trunk" => {
+            // The approval retires while queued: the turn needs a new verdict.
+            "verifier-approved" | "verifier-approved-trunk" => {
+                cas_store::invalidate_verification_dispatch_for_new_cycle(&fixture.cas_root, &fixture.task_id)
+                    .unwrap().expect("the approved dispatch");
+            }
+            "verifier-hold" => {
                 cas_store::create_verification_dispatch_bound(
                     &fixture.cas_root, &fixture.task_id, &fixture.supervisor_id,
                     &fixture.supervisor_id, &cas_types::VerificationProofBoundary::task(),

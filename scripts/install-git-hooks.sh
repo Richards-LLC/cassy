@@ -34,9 +34,28 @@ if [[ -d "$effective" ]]; then
 fi
 
 if [[ "$effective" != "$hooks_dir" ]]; then
-  # With worktreeConfig enabled, this changes only the main checkout. Without
-  # it, --worktree has Git's documented --local behavior. Worker overrides stay.
-  git config --worktree core.hooksPath .githooks
+  # Scope the setting to the main checkout's git dir with an include, as Cassy
+  # scopes worker guards, never with extensions.worktreeConfig: go-git, so
+  # Antigravity's git watcher, rejects that extension (cas-31d0).
+  real_git_dir="$(cd "$git_dir" && pwd -P)"
+  include="$real_git_dir/main-hooks.config"
+  # Never write over a main-hooks.config that is not exactly what git writes
+  # for this setting: it is the owner's.
+  if [[ -e "$include" ]]; then
+    expected="$(mktemp -d "${TMPDIR:-/tmp}/cas-hooks.XXXXXX")"
+    git config --file "$expected/config" core.hooksPath .githooks
+    cmp -s "$expected/config" "$include" || { rm -rf "$expected"; refuse "$include holds settings Cassy did not write; move them, then rerun"; }
+    rm -rf "$expected"
+  fi
+  git config --file "$include" core.hooksPath .githooks
+  # Escape git glob metacharacters so the condition matches this dir alone.
+  pattern="$(printf '%s' "$real_git_dir" | sed 's/[][*?\\]/\\&/g')"
+  key="includeIf.gitdir:$pattern.path"
+  git config --local --fixed-value --get "$key" "$include" >/dev/null ||
+    git config --local --add "$key" "$include"
+  resolved="$(git config --get core.hooksPath || true)"
+  [[ "$resolved" == .githooks ]] ||
+    refuse "core.hooksPath resolves to '$resolved', not .githooks; a later setting shadows the include (git config --show-origin --show-scope --get-all core.hooksPath)"
 fi
 printf 'Main checkout pre-push installed: %s/pre-push\n' "$hooks_dir"
 printf 'Factory refs require exact-tip fast rows; other refs pass through.\n'

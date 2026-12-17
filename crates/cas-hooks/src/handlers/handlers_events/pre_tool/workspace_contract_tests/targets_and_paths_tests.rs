@@ -394,7 +394,33 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
             mismatches.push(format!("refused, expected allowed: {command}: {violation:?}"));
         }
     }
+    // R8: after a directory change the effect keeps an unresolved root
+    // rather than joining the new directory onto it.
+    let effects = shell_effects::collect("cd src; printf x > \"$D/x\"", &worktree).expect("collects");
+    if !effects.writes.iter().any(|(path, _)| path == "$D/x") {
+        mismatches.push(format!("unresolved root joined to the cwd: {:?}", effects.writes));
+    }
     assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+/// cas-9bae R4: every name a clean host bash sets is protected, so assigning
+/// any of them leaves a script without literal bindings.
+#[test]
+fn protected_names_cover_clean_host_bash_variables() {
+    let output = std::process::Command::new("bash")
+        .env_clear()
+        .args(["--noprofile", "--norc", "-c", "compgen -v"])
+        .output()
+        .expect("bash runs");
+    assert!(output.status.success(), "{output:?}");
+    let missing: Vec<String> = String::from_utf8_lossy(&output.stdout).lines()
+        .filter(|name| !shell_effects::PROTECTED_NAMES.contains(name))
+        .map(String::from)
+        .collect();
+    assert!(missing.is_empty(), "clean bash names missing from PROTECTED_NAMES: {missing:?}");
+    for name in shell_effects::ENVIRONMENT_DIRECTORIES {
+        assert!(shell_effects::PROTECTED_NAMES.contains(&name), "{name}");
+    }
 }
 
 #[test]

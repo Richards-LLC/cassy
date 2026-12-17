@@ -54,19 +54,9 @@ pub struct LockHolder {
     /// stops waiting (cas-38c3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<PathBuf>,
-    /// The durable queue key when it differs from the task: `merge-<sha>`
-    /// for a merge that names no task (cas-38c3).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub queue_key: Option<String>,
 }
 
 impl LockHolder {
-    /// The one key a queue place is matched on: the durable intent's key,
-    /// else the task.
-    pub fn queue_key(&self) -> Option<&str> {
-        self.queue_key.as_deref().or(self.task_id.as_deref())
-    }
-
     pub fn describe(&self) -> String {
         format!(
             "task {} (pid {}, source {}, candidate {}, since {})",
@@ -134,9 +124,9 @@ impl Ticket {
     fn take(lock_path: &Path, holder: &LockHolder) -> std::io::Result<Self> {
         let dir = lock_path.with_extension("queue");
         std::fs::create_dir_all(&dir).map_err(|error| path_error(&dir, error))?;
-        if let Some(key) = holder.queue_key() {
+        if let Some(task) = holder.task_id.as_deref() {
             let mut stopped: Vec<_> = queue_entries(&dir).into_iter()
-                .filter(|entry| !entry.live && entry.key() == Some(key)).collect();
+                .filter(|entry| !entry.live && entry.task() == Some(task)).collect();
             stopped.sort_by(|a, b| a.name.cmp(&b.name));
             for entry in stopped {
                 if let Some(ticket) = Self::adopt(dir.join(&entry.name), holder)? {
@@ -199,7 +189,7 @@ impl Ticket {
     fn ahead(&self, holder: &LockHolder) -> usize {
         let (Some(dir), Some(ours)) = (self.path.parent(), self.path.file_name()) else { return 0 };
         queue_entries(dir).into_iter().filter(|entry| entry.name.as_os_str() < ours
-            && (holder.queue_key().is_none() || entry.key() != holder.queue_key())).count()
+            && (holder.task_id.is_none() || entry.task() != holder.task_id.as_deref())).count()
     }
 
     /// Leave the queue for good: this merge took the lock.
@@ -219,10 +209,6 @@ struct QueueEntry {
 impl QueueEntry {
     fn task(&self) -> Option<&str> {
         self.holder.as_ref().and_then(|holder| holder.task_id.as_deref())
-    }
-
-    fn key(&self) -> Option<&str> {
-        self.holder.as_ref().and_then(LockHolder::queue_key)
     }
 }
 
@@ -271,13 +257,13 @@ pub fn delivery_merge_active(cas_root: &Path, task_id: &str) -> bool {
     })
 }
 
-/// cas-38c3: give up the queue place a stopped merge with durable queue `key`
-/// kept, so a hold, a refusal or an undrainable entry never blocks later
-/// merges. A waiting process's live ticket is left alone.
-pub fn leave_queue(cas_root: &Path, key: &str) {
+/// cas-38c3: give up the queue place a stopped merge of `task_id` kept, so a
+/// hold, a refusal or an undrainable entry never blocks later merges. A
+/// waiting process's live ticket is left alone.
+pub fn leave_queue(cas_root: &Path, task_id: &str) {
     for queue in queue_dirs(cas_root) {
         for entry in queue_entries(&queue) {
-            if !entry.live && entry.key() == Some(key) {
+            if !entry.live && entry.task() == Some(task_id) {
                 let _ = std::fs::remove_file(queue.join(&entry.name));
             }
         }
@@ -287,9 +273,9 @@ pub fn leave_queue(cas_root: &Path, key: &str) {
 /// Where a durable merge intent stands in its target's queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueTurn {
-    /// No queue holds a stopped merge with this key.
+    /// No queue holds a stopped merge of this task.
     NotQueued,
-    /// A merge with this key is running or waiting, an earlier merge is
+    /// A merge of this task is running or waiting, an earlier merge is
     /// queued, or the target lock is held.
     Waiting,
     /// First in its queue with the target lock free: merge it now.
@@ -298,12 +284,12 @@ pub enum QueueTurn {
 
 /// cas-38c3: the daemon drains a stopped merge's durable intent only on its
 /// turn, so intents land in arrival order whenever the target lock frees.
-pub fn queue_turn(cas_root: &Path, key: &str) -> QueueTurn {
+pub fn queue_turn(cas_root: &Path, task_id: &str) -> QueueTurn {
     for queue in queue_dirs(cas_root) {
         let mut entries = queue_entries(&queue);
         entries.sort_by(|a, b| a.name.cmp(&b.name));
-        let Some(position) = entries.iter().position(|entry| entry.key() == Some(key)) else { continue };
-        if position > 0 || entries.iter().any(|entry| entry.live && entry.key() == Some(key)) {
+        let Some(position) = entries.iter().position(|entry| entry.task() == Some(task_id)) else { continue };
+        if position > 0 || entries.iter().any(|entry| entry.live && entry.task() == Some(task_id)) {
             return QueueTurn::Waiting;
         }
         let free = File::open(queue.with_extension("lock")).ok()

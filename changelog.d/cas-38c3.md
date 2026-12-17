@@ -18,8 +18,8 @@
   and sends one notice naming that hold. Red CI wakes the supervisor once,
   under the CI watcher's key. CI still pending at the turn gets two hours and
   then one notice. An entry whose factory session ended gives up its place.
-  The queue is keyed by task, or by `merge-<sha>` for a merge that names no
-  task, so a gate-held merge of an epic worktree also queues, not times out.
+  Only a task's merge keeps a queue place: a merge that names no task still
+  refuses when its wait expires.
   A re-entry whose source moved is refused before it writes anything, and its
   intent keeps the authorized SHA. The call answers "TARGET LOCK QUEUED … No
   retry is needed", and an approved verdict's automatic merge reports that as

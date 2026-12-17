@@ -2134,13 +2134,12 @@ printf '%s\n' '{"check_runs":[{"name":"Fast Validation","status":"completed","co
     assert_eq!(after, authorized, "the intent still names the authorized SHA, not {moved}");
 }
 
-/// cas-38c3 repair 5 (B2, M6): a gate-held merge that names no task keeps one
-/// durable key, `merge-<sha>`. Its re-entry behind a held target lock queues
-/// on that key instead of timing out, converts in place (withdrawable by the
-/// same key) without a notice, and lands on its turn.
+/// cas-38c3 scope: only a task's merge keeps a durable queue place. A merge
+/// that names no task keeps the earlier target-lock behaviour: at lock expiry
+/// it refuses and writes no queue record, from the tool call or from the
+/// daemon's re-entry of its gate-held retry.
 #[tokio::test]
-async fn a_gate_held_taskless_merge_queues_on_its_merge_key_cas_38c3() {
-    use cas::worktree::target_lock::{QueueTurn, queue_turn};
+async fn a_taskless_merge_refuses_at_lock_expiry_and_never_queues_cas_38c3() {
     let home = TempDir::new().unwrap();
     let fake_bin = TempDir::new().unwrap();
     let gh = fake_bin.path().join("gh");
@@ -2164,6 +2163,7 @@ fi
     env.set("HOME", home.path());
     env.set(cas::github_issue_attach::GH_BIN_ENV, &gh);
     env.set("CAS_GATE_HOLD_GREEN", &green);
+    env.set("CAS_TEST_DELIVERY_LOCK_WAIT_MS", "1500");
     let selector = "project:github.com/org/gatekey";
     let (repo, cas_root, supervisor_id) = delivery_repo("gatekey", "gatekey", &mut env, selector, false);
     run_git(&["branch", "epic/gate"], &repo.root);
@@ -2199,29 +2199,30 @@ fi
 
     // The gate run ends while another merge of the target holds its lock.
     let canonical = cas::worktree::GitOperations::new(repo.root.clone()).canonical_repo_key().unwrap();
-    let held = cas::worktree::target_lock::lock_delivery_target(&cas_root, &canonical, "epic/gate").unwrap();
+    let _held = cas::worktree::target_lock::lock_delivery_target(&cas_root, &canonical, "epic/gate").unwrap();
     std::fs::write(&green, "all\n").unwrap();
-    let session = "gatekey-factory";
-    cas::factory_ci_retry::retry_pending(&cas_root, session).await.unwrap();
-    let converted: serde_json::Value = serde_json::from_slice(&std::fs::read(&intent)
-        .unwrap_or_else(|error| panic!("the taskless intent survives the held lock: {error}"))).unwrap();
-    assert!(converted["target_queue"].is_object() && converted["gate_hold"].is_null(), "{converted}");
-    assert_eq!(queue_turn(&cas_root, &key), QueueTurn::Waiting, "the ticket keeps its place under its key");
-    let prompts = cas::store::open_prompt_queue_store(&cas_root).unwrap().peek_all(100).unwrap();
-    assert!(prompts.iter().all(|p| p.source.split(':').nth(1) != Some("merge-ci-retry")), "{prompts:?}");
-    assert_eq!(origin_tip(), head);
-    // M6: a merge that takes the lock withdraws the converted record by its
-    // key, in this store. Restore it so the daemon's own turn is tested next.
-    let recorded = std::fs::read(&intent).unwrap();
-    cas::factory_ci_retry::withdraw_queued(&cas_root, &key, &sha);
-    assert!(!intent.exists(), "withdraw_queued finds the converted gate-held record");
-    std::fs::write(&intent, &recorded).unwrap();
-    assert_eq!(queue_turn(&cas_root, &key), QueueTurn::Waiting, "the restored record keeps its place");
+    let queue_tickets = || std::fs::read_dir(cas_root.join("locks/delivery-target")).unwrap().flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "queue"))
+        .flat_map(|queue| std::fs::read_dir(queue.path()).unwrap().flatten())
+        .count();
+    let wakes = |kind: &str| cas::store::open_prompt_queue_store(&cas_root).unwrap().peek_all(100).unwrap()
+        .into_iter().filter(|p| p.source.split(':').nth(1) == Some(kind)).count();
 
-    drop(held);
-    cas::factory_ci_retry::retry_pending(&cas_root, session).await.unwrap();
-    assert!(!intent.exists(), "a landed taskless entry is consumed");
-    assert!(cas_git_is_ancestor(&origin, &sha, &origin_tip()), "the taskless merge lands on its turn");
+    // The daemon's re-entry of the taskless retry refuses at expiry; it is not converted.
+    cas::factory_ci_retry::retry_pending(&cas_root, "gatekey-factory").await.unwrap();
+    assert!(!intent.exists(), "a taskless retry is never converted into a queue entry");
+    assert_eq!(queue_tickets(), 0, "a taskless retry keeps no queue place");
+    assert_eq!(wakes("merge-ci-retry"), 1, "the refusal is reported once");
+
+    // The tool call refuses at expiry and writes no queue record.
+    let mut merge = coord_req("worktree_merge");
+    merge.id = Some("loose".into());
+    merge.cleanup = Some(false);
+    let refused = delivery_service(&cas_root, &supervisor_id).factory(Parameters(merge)).await.unwrap_err();
+    assert_eq!(refused.data.as_ref().and_then(|data| data["reason"].as_str()), Some("target_lock_wait_expired"), "{refused:?}");
+    assert!(!intent.exists(), "no queue record");
+    assert_eq!(queue_tickets(), 0, "no queue place");
+    assert_eq!(origin_tip(), head, "nothing lands while the lock is held");
 }
 
 /// Drive real admission, persistence and daemon retry with a Git/SQLite fixture.

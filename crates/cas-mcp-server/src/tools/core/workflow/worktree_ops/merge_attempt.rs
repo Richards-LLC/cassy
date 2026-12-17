@@ -574,11 +574,6 @@ impl CasCore {
         // another merge must not block the async executor's worker thread.
         let lock_root = cas_root.clone();
         let lock_target = worktree.parent_branch.clone();
-        // cas-38c3: one durable queue key per merge: the retry's own record,
-        // else the task, else `merge-<sha>` for a merge that names no task.
-        let queue_key = expected_delivery.map(|expected| expected.task.clone())
-            .or_else(|| task_id.map(str::to_string))
-            .or_else(|| queued_tip.as_deref().map(|tip| format!("merge-{tip}")));
         // cas-38c3: a parked merge that queues behind another merge becomes a
         // durable queue entry: identity plus a queue place. An armed record for
         // the same SHA (a daemon re-entry or a CI retry) is converted in place;
@@ -611,9 +606,10 @@ impl CasCore {
                 manager.git().resolve_commit(&worktree.branch).as_deref().unwrap_or("<unresolved>")),
             candidate: premerge_approval.as_ref().map(|approval| approval.candidate.proof.head_commit.clone()),
             acquired_at: chrono::Utc::now().to_rfc3339(),
-            intent: queue_key.as_deref().filter(|_| lock_intent.is_some() || expected_delivery.is_some())
-                .map(|key| crate::factory_ci_retry::intent_path(&cas_root, key)),
-            queue_key: queue_key.clone().filter(|key| task_id != Some(key.as_str())),
+            // cas-38c3: only a task's merge keeps a durable queue place; a
+            // merge that names no task refuses when its wait expires.
+            intent: task_id.filter(|_| lock_intent.is_some() || expected_delivery.is_some())
+                .map(|task| crate::factory_ci_retry::intent_path(&cas_root, task)),
         };
         let wait_receipt = crate::tools::service::mutation_receipt::current();
         let target_lock_phase = crate::tools::service::mutation_receipt::phase("target_lock");
@@ -625,7 +621,6 @@ impl CasCore {
                 .and_then(|ms| ms.parse().ok())
                 .map_or(crate::worktree::target_lock::DELIVERY_LOCK_WAIT, std::time::Duration::from_millis)
         };
-        let queued_key = queue_key.clone();
         let queued_task = task_id.map(str::to_string);
         let queued_tip_for_withdraw = queued_tip.clone();
         let queued_actor = self.get_agent_id().unwrap_or_else(|_| "cassy".into());
@@ -636,15 +631,13 @@ impl CasCore {
             let acquired = crate::worktree::target_lock::lock_delivery_target_for(
                 &lock_root, &canonical_repo, &lock_target, &holder, wait, |path, _| {
                     if !waited.replace(true)
-                        && let (Some(key), Some(tip)) = (queued_key.as_deref(), queued_tip.as_deref())
+                        && let (Some(task), Some(tip)) = (queued_task.as_deref(), queued_tip.as_deref())
                     {
-                        match crate::factory_ci_retry::enqueue(&lock_root, key, tip, lock_intent.as_ref()) {
+                        match crate::factory_ci_retry::enqueue(&lock_root, task, tip, lock_intent.as_ref()) {
                             Ok(true) => entered_queue.store(true, std::sync::atomic::Ordering::Relaxed),
-                            Ok(false) => if let Some(task) = queued_task.as_deref() {
-                                cas_store::note_delivery_reason(&lock_root, task,
-                                    &cas_store::DeliveryReason::held(cas_store::TARGET_LOCK_QUEUED), Some(tip), &queued_actor);
-                            },
-                            Err(error) => tracing::warn!(%key, %error, "queued merge entry not saved"),
+                            Ok(false) => cas_store::note_delivery_reason(&lock_root, task,
+                                &cas_store::DeliveryReason::held(cas_store::TARGET_LOCK_QUEUED), Some(tip), &queued_actor),
+                            Err(error) => tracing::warn!(%task, %error, "queued merge entry not saved"),
                         }
                     }
                     let deadline = chrono::Utc::now() + chrono::Duration::seconds(wait.as_secs() as i64);
@@ -666,9 +659,9 @@ impl CasCore {
         let delivery_target_lock = match acquired {
             crate::worktree::target_lock::TargetLockWait::Acquired(lock) => {
                 if expected_delivery.is_none()
-                    && let (Some(key), Some(tip)) = (queue_key.as_deref(), queued_tip_for_withdraw.as_deref())
+                    && let (Some(task), Some(tip)) = (task_id, queued_tip_for_withdraw.as_deref())
                 {
-                    crate::factory_ci_retry::withdraw_queued(&cas_root, key, tip);
+                    crate::factory_ci_retry::withdraw_queued(&cas_root, task, tip);
                 }
                 lock
             }
@@ -679,9 +672,11 @@ impl CasCore {
                 let holder_text = holder.as_ref().map_or_else(
                     || "an unrecorded holder (release assembly or an older Cassy)".to_string(),
                     |holder| holder.describe());
-                // A daemon re-entry keeps its durable intent whatever enqueue
-                // reported: it waits for its turn, never times out.
-                if entered.load(std::sync::atomic::Ordering::Relaxed) || expected_delivery.is_some() {
+                // A task's daemon re-entry keeps its durable intent whatever
+                // enqueue reported: it waits for its turn, never times out.
+                if entered.load(std::sync::atomic::Ordering::Relaxed)
+                    || (expected_delivery.is_some() && task_id.is_some())
+                {
                     return Err(McpError {
                         code: ErrorCode::INVALID_REQUEST,
                         message: Cow::from(format!(

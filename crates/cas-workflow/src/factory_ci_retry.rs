@@ -664,7 +664,10 @@ fn held_notice(root: &Path, request: &Retry, session: &str, hold: &str, detail: 
     if let Some(task) = request.task_id() {
         cas_store::note_delivery_reason(root, task, &cas_store::DeliveryReason::held(hold), Some(detail), &request.supervisor);
     }
-    let key = format!("merge-held:{}:{}", request.task, request.sha);
+    // One notice per durable request occurrence and hold: a replayed outcome
+    // is idempotent, a new attempt or a different hold is told again.
+    let occurrence = request.armed_at.map_or_else(|| "unarmed".to_string(), |at| at.timestamp_micros().to_string());
+    let key = format!("merge-held:{}:{}:{occurrence}:{hold}", request.task, request.sha);
     let body = format!(
         "Queued merge of {} at {} is held by {hold} and left the target queue: {detail}\nClear {hold}, then request the merge again.",
         request.task, request.sha,
@@ -1024,4 +1027,31 @@ async fn a_task_closed_while_its_retry_is_armed_retires_the_record_cas_dc01() {
     retry_pending(&root, "live-factory").await.unwrap();
     assert!(!record.exists(), "the runner must drop a record whose task is no longer parked");
     assert!(crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap().is_empty());
+}
+
+/// cas-38c3: an actionable-hold notice is bound to its request occurrence and
+/// hold. A replay is idempotent; a different hold or a new attempt on the same
+/// task and SHA each deliver their own notice.
+#[cfg(test)]
+#[test]
+fn each_hold_on_one_request_and_each_new_attempt_gets_its_own_notice_cas_38c3() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    let request = Retry { task: "cas-held".into(), worktree: "worker".into(), branch: "factory/worker".into(),
+        sha: "a".repeat(40), ci_sha: "a".repeat(40), target: "main".into(), repo: temp.path().into(),
+        supervisor: "owner".into(), session: "factory".into(), force: false, allow_trunk: false,
+        cleanup: None, armed_at: Some(chrono::Utc::now()), ci_rerun: Vec::new(), fast_lane: false,
+        gate_hold: None, unparked: None, target_queue: Some(TargetQueue::default()) };
+    let held = || crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap()
+        .into_iter().filter(|prompt| prompt.source.split(':').nth(1) == Some("merge-held")).count();
+
+    held_notice(&root, &request, "factory", "G-92", "project hold").unwrap();
+    held_notice(&root, &request, "factory", "G-92", "project hold").unwrap();
+    assert_eq!(held(), 1, "a replayed outcome is idempotent");
+    held_notice(&root, &request, "factory", "G-95", "peer ask").unwrap();
+    assert_eq!(held(), 2, "a second, different hold on the same task and SHA is delivered");
+    let rearmed = Retry { armed_at: request.armed_at.map(|at| at + chrono::Duration::seconds(1)), ..request.clone() };
+    held_notice(&root, &rearmed, "factory", "G-92", "project hold").unwrap();
+    assert_eq!(held(), 3, "a new attempt with the same hold is delivered");
 }

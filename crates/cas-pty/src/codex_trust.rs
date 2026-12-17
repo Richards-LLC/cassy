@@ -1388,7 +1388,7 @@ fn assert_test_config_is_temporary(config_path: &Path) {
                 let suffix = absolute.strip_prefix(ancestor).unwrap();
                 assert!(
                     !suffix.components().any(|part| part == std::path::Component::ParentDir),
-                    "test attempted to write Codex trust outside temporary storage: unresolved parent traversal in {}",
+                    "codex_test_config_not_temporary: unresolved parent traversal in {}",
                     path.display()
                 );
                 return base.join(suffix);
@@ -1401,7 +1401,7 @@ fn assert_test_config_is_temporary(config_path: &Path) {
         || suite_root.is_some_and(|root| config.starts_with(resolved(Path::new(&root))));
     assert!(
         temporary,
-        "test attempted to write Codex trust outside temporary storage: {}; use an isolated CODEX_HOME",
+        "codex_test_config_not_temporary: {}; use an isolated CODEX_HOME",
         config.display()
     );
 }
@@ -1686,7 +1686,7 @@ mod tests {
                 let message = panic.downcast_ref::<String>().expect("tripwire panic");
                 assert!(
                     message.starts_with(
-                        "test attempted to write Codex trust outside temporary storage:"
+                        "codex_test_config_not_temporary:"
                     ),
                     "{message}"
                 );

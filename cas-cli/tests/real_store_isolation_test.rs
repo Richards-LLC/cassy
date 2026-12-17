@@ -157,7 +157,7 @@ fn spawned_cas_refuses_codex_account_escape_through_scrub_and_suite_adapter() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             !output.status.success()
-                && stderr.contains("test attempted to write Codex trust outside temporary storage:"),
+                && stderr.contains("codex_test_config_not_temporary:"),
             "unguarded subprocess (adapter={adapter}): {output:?}"
         );
         assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), before);

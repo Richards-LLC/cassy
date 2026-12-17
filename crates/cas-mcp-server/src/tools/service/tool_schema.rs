@@ -86,7 +86,7 @@ pub(crate) const COORDINATION_FIELDS: &[&str] = &[
 pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
     use crate::cloud::peer_mailbox::transcript::{CONTEXT_MAX_LINES, PATTERN_MAX_BYTES};
     use crate::config::{
-        DEFAULT_MESSAGE_MAX_CHARS, DEFAULT_MESSAGE_MAX_CHARS_ESCALATION, DEFAULT_NOTE_MAX_CHARS,
+        DEFAULT_MESSAGE_MAX_CHARS, DEFAULT_MESSAGE_MAX_CHARS_ESCALATION,
     };
     use crate::tools::service::agent_search_system::message::{
         OPERATOR_MESSAGE_KINDS, WORKER_MESSAGE_KINDS,
@@ -111,13 +111,13 @@ pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
         (
             "message",
             format!(
-                "Needs summary. Caps {DEFAULT_MESSAGE_MAX_CHARS}/{DEFAULT_MESSAGE_MAX_CHARS_ESCALATION} blocker or merge/{DEFAULT_NOTE_MAX_CHARS} notes. wake=false inbox only; urgent discards in-flight work. peer_transcript: required regex."
+                "Needs summary. Caps {DEFAULT_MESSAGE_MAX_CHARS}/{DEFAULT_MESSAGE_MAX_CHARS_ESCALATION} blocker or merge. wake=false inbox only; urgent discards in-flight work. peer_transcript: required regex <={PATTERN_MAX_BYTES} B."
             ),
         ),
         (
             "kind",
             format!(
-                "Worker: {}; status|ready|respawn to own supervisor; blocker sets blocker=true; respawn recycles (10m limit). Operator: {}.",
+                "Worker: {}. Operator: {}. respawn: 10m limit.",
                 WORKER_MESSAGE_KINDS.join("|"),
                 OPERATOR_MESSAGE_KINDS.join("|"),
             ),
@@ -125,7 +125,7 @@ pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
         (
             "peer",
             format!(
-                "Own-account name@machine; message regex <={PATTERN_MAX_BYTES} B; limit 0..{CONTEXT_MAX_LINES} (default 2)"
+                "Own-account name@machine; limit 0..{CONTEXT_MAX_LINES} (default 2)"
             ),
         ),
     ]);
@@ -501,7 +501,7 @@ mod tests {
         };
 
         let kind = description("coordination", "kind");
-        let worker = listed(&kind, "Worker: ", ';');
+        let worker = listed(&kind, "Worker: ", '.');
         let operator = listed(&kind, "Operator: ", '.');
         assert!(worker.iter().any(|kind| kind == "blocker"), "{kind}");
         for published in &worker {

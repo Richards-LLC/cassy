@@ -1113,10 +1113,12 @@ fn nested_shell_commit_scope_cas_4923e() {
         (format!("cd '{linked_path}'; cd '{repo_path}'; cd - >/dev/null; cd - >/dev/null; git commit -m probe"), true),
         (format!("pushd '{repo_path}' >/dev/null; git commit -m probe"), true),
         (format!("env -C '{repo_path}' git commit -m probe"), true),
-        // A variable executable is classified by its bound value.
+        // A variable executable is classified by its bound value. cas-9bae:
+        // a value that is not a path may name a builtin, so it stays unresolved.
         (format!("bash -c '\"$1\" -C {repo_path} commit -m probe' bash git"), true),
         (format!("G=git; $G -C '{repo_path}' commit -m probe"), true),
-        ("G=git; $G commit -m work".to_string(), false),
+        ("G=git; $G commit -m work".to_string(), true),
+        ("G=/usr/bin/git; \"$G\" commit -m work".to_string(), false),
         (format!("cd '{repo_path}'; sh -c 'cd \"{linked_path}\" && git commit -m work'"), false),
         // The merged directory resolver also applies inside shell payloads.
         (format!("bash -c 'W=\"{linked_path}\"; cd \"$W\"; git commit -m work'"), false),

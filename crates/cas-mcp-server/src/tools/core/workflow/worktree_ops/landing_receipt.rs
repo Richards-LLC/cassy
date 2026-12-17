@@ -5,7 +5,9 @@
 //! tip in which every required job succeeded at full scope, the base that tip
 //! was proven on, the ordered delivery commits and the proven tree. The merge
 //! lands only when the target still sits on that base and the landing head
-//! carries that exact tree. A lint-only green, a cancelled or missing required
+//! carries that exact tree. Docs-only deliveries use the CI classifier over
+//! the whole base..tip diff and require the classifier and docs jobs instead.
+//! A lint-only green for code, a cancelled or missing required
 //! shard, a missing receipt, a moved base or a different tree all refuse.
 //! Optional jobs are never read, so a cancelled optional job cannot refuse
 //! (cas-f0b3). Projects without the policy file keep lane-CI admission.
@@ -26,6 +28,10 @@ pub(super) struct Policy {
     /// Job names, with any `<caller job> / ` prefix removed. A trailing `*`
     /// matches a job family; `k/M` members must all be present.
     pub(super) required_jobs: Vec<String>,
+    /// Required jobs when CI's canonical classifier says the whole delivery
+    /// is docs-only. Absent means this policy requires code jobs for all diffs.
+    #[serde(default)]
+    pub(super) docs_only_jobs: Vec<String>,
 }
 
 /// The policy at `tip` (the target's tip) when it governs branch `target`. A
@@ -215,6 +221,26 @@ fn no_receipt(tip: &str, reason: impl std::fmt::Display) -> Refusal {
     })
 }
 
+/// Run CI's own classifier, from the trusted landing base rather than the
+/// caller's checkout or delivery. Missing scripts or execution failures keep
+/// the full code requirements. Its Python helper checks embedded Rust inputs.
+fn docs_only(cwd: &Path, base: &str, tip: &str) -> bool {
+    let classify = || -> Result<bool, String> {
+        let scripts = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let deadline = crate::bounded_process::Deadline::after(BRANCH_CI_LOOKUP_TIMEOUT);
+        for file in ["classify-ci-diff.sh", "ci_rust_inputs.py"] {
+            let content = ci_git(cwd, &["show", &format!("{base}:scripts/{file}")], deadline)?;
+            std::fs::write(scripts.path().join(file), content).map_err(|error| error.to_string())?;
+        }
+        let mut command = Command::new("bash");
+        command.current_dir(cwd).arg(scripts.path().join("classify-ci-diff.sh")).args([base, tip]);
+        let output = crate::bounded_process::run_command(&mut command, deadline, BRANCH_CI_LOOKUP_TIMEOUT)
+            .map_err(|error| format!("CI diff classifier failed: {error:?}"))?;
+        Ok(output.status.success() && output.stdout == b"docs-only\n")
+    };
+    classify().unwrap_or(false)
+}
+
 /// The receipt for the delivery at `source` (a branch or commit), read from
 /// its tip's check runs on `repo` (`None` when the repository is unresolved).
 /// `target` is the target tip the merge lands on: the origin tip it fetched,
@@ -248,6 +274,11 @@ fn gate(
     let Some(runs) = runs else {
         return Err(no_receipt(tip, "the tip's check runs could not be read"));
     };
+    let target_tip = git_line(cwd, &["rev-parse", "--verify", &format!("{target}^{{commit}}")]).map_err(Refusal::Landing)?;
+    let base = git_line(cwd, &["merge-base", tip, &target_tip]).map_err(Refusal::Landing)?;
+    let docs_policy = Policy { required_jobs: policy.docs_only_jobs.clone(), ..policy.clone() };
+    let is_docs = !policy.docs_only_jobs.is_empty() && docs_only(cwd, &base, tip);
+    let policy = if is_docs { &docs_policy } else { policy };
     let (run, jobs) = match judge(policy, runs) {
         Jobs::Complete { run, jobs } => (run, jobs),
         Jobs::Pending { url } => return Err(Refusal::Ci(BranchCiState::CodePending { sha: tip.to_string(), url, waiting_for_rerun: false })),
@@ -268,8 +299,6 @@ fn gate(
         Jobs::Absent { job } => return Err(no_receipt(tip, format!("required job `{job}` never ran"))),
         Jobs::NoRuns => return Err(no_receipt(tip, "no check runs exist at this commit")),
     };
-    let target_tip = git_line(cwd, &["rev-parse", "--verify", &format!("{target}^{{commit}}")]).map_err(Refusal::Landing)?;
-    let base = git_line(cwd, &["merge-base", tip, &target_tip]).map_err(Refusal::Landing)?;
     let deliveries = git_line(cwd, &["rev-list", "--reverse", &format!("{base}..{tip}")]).map_err(Refusal::Landing)?
         .lines().map(str::to_string).collect();
     let receipt = Receipt {
@@ -279,7 +308,7 @@ fn gate(
         tree: git_line(cwd, &["rev-parse", &format!("{tip}^{{tree}}")]).map_err(Refusal::Landing)?,
         base,
         deliveries,
-        scope: "full",
+        scope: if is_docs { "docs-only" } else { "full" },
         jobs,
     };
     receipt.admit_base(&target_tip).map_err(|mismatch| Refusal::Landing(receipt.explain(&mismatch)))?;
@@ -354,14 +383,25 @@ mod tests {
     impl Fixture {
         /// main carries the shipped policy; factory/fixture adds one code commit.
         fn new() -> Self {
+            Self::with_delivery("delivery.rs")
+        }
+
+        fn with_delivery(file: &str) -> Self {
             let repo = TempDir::new().unwrap();
             let fixture = Self { repo, tip: String::new(), _env: crate::test_env_guard::TestEnvGuard::new() };
             fixture.git(&["init", "-q", "-b", "main"]);
             std::fs::create_dir_all(fixture.path().join(".github")).unwrap();
             std::fs::write(fixture.path().join(POLICY_PATH), SHIPPED_POLICY).unwrap();
+            std::fs::create_dir_all(fixture.path().join("scripts")).unwrap();
+            for (file, content) in [
+                ("classify-ci-diff.sh", include_str!("../../../../../../../scripts/classify-ci-diff.sh")),
+                ("ci_rust_inputs.py", include_str!("../../../../../../../scripts/ci_rust_inputs.py")),
+            ] {
+                std::fs::write(fixture.path().join("scripts").join(file), content).unwrap();
+            }
             fixture.commit("base", "base.rs");
             fixture.git(&["switch", "-qc", "factory/fixture"]);
-            let tip = fixture.commit("delivery", "delivery.rs");
+            let tip = fixture.commit("delivery", file);
             fixture.git(&["switch", "-q", "main"]);
             let gh = fixture.path().join(".git/gh-fixture");
             crate::test_paths::warm_stub(&gh, &format!(
@@ -451,6 +491,63 @@ mod tests {
     /// A full run whose job ending in `job` concluded `conclusion` instead.
     fn complete_except(job: &str, conclusion: Option<&'static str>) -> Vec<(&'static str, Option<&'static str>)> {
         complete().into_iter().map(|(name, own)| (name, if name.ends_with(job) { conclusion } else { own })).collect()
+    }
+
+    /// The classifier intentionally omitted the archive and shard jobs.
+    fn docs_complete() -> Vec<(&'static str, Option<&'static str>)> {
+        vec![
+            ("Full lane / Classify CI diff", Some("success")),
+            ("Full lane / Docs Lint", Some("success")),
+            ("Full lane / Fast Validation", Some("skipped")),
+        ]
+    }
+
+    #[test]
+    fn docs_only_receipt_lands_its_proven_tree() {
+        let fixture = Fixture::with_delivery("release.md");
+        // Both docs requirements must succeed in the same workflow run.
+        for job in ["Classify CI diff", "Docs Lint"] {
+            for conclusion in [None, Some("failure"), Some("cancelled"), Some("skipped")] {
+                fixture.checks(&docs_complete().into_iter().map(|(name, own)| {
+                    (name, if name.ends_with(job) { conclusion } else { own })
+                }).collect::<Vec<_>>());
+                assert!(fixture.refused(), "{job}: {conclusion:?}");
+            }
+            fixture.checks(&docs_complete().into_iter().filter(|(name, _)| !name.ends_with(job)).collect::<Vec<_>>());
+            assert!(fixture.refused(), "missing {job}");
+        }
+        fixture.checks(&docs_complete());
+        let receipt = fixture.admit().expect("canonical docs-only delivery admits skipped code jobs");
+        let base = fixture.git(&["rev-parse", "main"]);
+        assert_eq!((receipt.head.as_str(), receipt.base.as_str(), receipt.scope), (fixture.tip.as_str(), base.as_str(), "docs-only"));
+        assert_eq!(receipt.deliveries, vec![fixture.tip.clone()]);
+        assert_eq!(receipt.jobs, ["Classify CI diff", "Docs Lint"]);
+        fixture.git(&["merge", "-q", "--no-ff", "-m", "land docs", "factory/fixture"]);
+        let head = fixture.git(&["rev-parse", "HEAD"]);
+        assert_eq!(receipt.admit_landing(fixture.path(), &head, &base), Ok(()));
+    }
+
+    /// cas-a9bd: docs at the tip do not erase earlier code in the delivery.
+    #[test]
+    fn code_delivery_with_docs_only_tip_refuses_docs_receipt() {
+        let fixture = Fixture::new();
+        fixture.git(&["switch", "-q", "factory/fixture"]);
+        fixture.commit("docs tip", "release.md");
+        fixture.git(&["switch", "-q", "main"]);
+        fixture.checks(&docs_complete());
+        assert!(matches!(fixture.admit(), Err(Refusal::Ci(BranchCiState::UnvalidatedCode { .. }))));
+    }
+
+    #[test]
+    fn docs_only_receipt_refuses_moved_base() {
+        let fixture = Fixture::with_delivery("release.md");
+        fixture.checks(&docs_complete());
+        let receipt = fixture.admit().expect("docs receipt before target moved");
+        let moved = fixture.commit("concurrent docs", "other.md");
+        let refusal = fixture.admit().expect_err("docs-only target moved");
+        assert!(matches!(&refusal, Refusal::Landing(message)
+            if message.contains(&moved) && crate::gates::codes_in(message) == ["G-108"]), "{refusal:?}");
+        assert_eq!(receipt.admit_landing(fixture.path(), &moved, &moved), Err(Mismatch::BaseMoved { now: moved }));
     }
 
     /// cas-46b9: a complete receipt lands; the publish check accepts exactly

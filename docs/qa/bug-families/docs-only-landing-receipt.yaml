@@ -1,0 +1,7 @@
+title: Docs-only landing receipts
+statement: >-
+  A complete docs-only delivery can land with successful classifier and Docs Lint
+  jobs when code jobs are skipped. Earlier code behind a docs-only tip still
+  requires code CI. Every receipt binds the exact tip, base and tree, and a moved
+  landing base refuses it.
+tasks: [cas-52b58]

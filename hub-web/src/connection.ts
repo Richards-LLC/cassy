@@ -61,6 +61,7 @@ function revealDormant(): boolean {
 export type AuthFailureKind = "expired" | "revoked" | "scope-mismatch" | "needs-pairing";
 
 export interface HubMachineInfo {
+  factory_machine?: string;
   schema_version: number;
   version: string;
   /** The `cas` binary installed on the machine, when its hub can read it (cas-d786). */

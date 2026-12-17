@@ -788,6 +788,8 @@ async fn health<R: SessionReadModel>(
 struct MachineResponse {
     schema_version: u32,
     machine_id: String,
+    /// WorkerHost.machine is a factory peer ID, distinct from the hub UUID.
+    factory_machine: String,
     version: &'static str,
     /// The installed binary a restart would load; omitted when unreadable.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -821,6 +823,7 @@ async fn machine<R: SessionReadModel>(
         Json(MachineResponse {
             schema_version: super::HUB_SCHEMA_VERSION,
             machine_id: state.machine.id,
+            factory_machine: cas_types::Agent::get_or_generate_machine_id(),
             version: cas_types::CAS_VERSION,
             installed_version,
             capabilities: &[

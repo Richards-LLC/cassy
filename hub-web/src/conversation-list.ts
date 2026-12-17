@@ -1,3 +1,4 @@
+import { html, setHtml } from "./html";
 import { emojiMarkup } from "./emoji-text";
 import type { ProjectCrown, SessionEndOutcome, SupervisorBuildBadge } from "./types";
 import { crownCountdown, crownCountdownMarkup, crownMarkup } from "./project-crown";
@@ -377,8 +378,8 @@ function revealWhole(control: HTMLElement): void {
   if (Number.isFinite(lowest) && lowest > edge) list.scrollTop += Math.ceil(lowest - edge) + 1;
 }
 
-const FINISH_ICON = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 17V3h12l-3 4 3 4H4"/></svg>`;
-const END_ICON = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M10 3v6"/><path d="M6.2 5.6a6 6 0 1 0 7.6 0"/></svg>`;
+const FINISH_ICON = html`<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 17V3h12l-3 4 3 4H4"/></svg>`;
+const END_ICON = html`<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M10 3v6"/><path d="M6.2 5.6a6 6 0 1 0 7.6 0"/></svg>`;
 
 /** How long "<codename> on <machine> ended." stays where its row was (cas-f60a). */
 export const ENDED_NOTICE_MS = 8_000;
@@ -497,7 +498,11 @@ export class ConversationList {
       node.dataset.unread = String(row.unread ?? 0);
       if (row.group) node.dataset.mostRecent = String(row.group.active); else delete node.dataset.mostRecent;
       node.setAttribute("aria-current", String(row.selected));
-      node.onclick = (event) => open(row, event);
+      // The second press of a double-click on Exit can hit the row exposed
+      // under its icon. Keep focus on Cancel and the conversation closed.
+      const repeatExit = (event: MouseEvent) => event.detail > 1 && this.ending.get(row.key) === "confirm";
+      node.onmousedown = event => { if (repeatExit(event)) event.preventDefault(); };
+      node.onclick = event => { if (!repeatExit(event)) open(row, event); };
       const markup = conversationRowMarkup(row);
       if (node.innerHTML !== markup) node.innerHTML = markup;
       const spoken = conversationRowSpokenName(row);
@@ -802,7 +807,7 @@ export class ConversationList {
       const children: Node[] = [];
       if (row.finish) {
         const finish = button("", "btn btn-quiet btn-sm btn-icon conversation-finish-ask", () => row.finish?.(row));
-        finish.innerHTML = FINISH_ICON;
+        setHtml(finish, FINISH_ICON);
         finish.setAttribute("aria-label", `Finish ${target}`);
         finish.title = `Finish · Wrap up ${target}`;
         children.push(finish);
@@ -816,7 +821,7 @@ export class ConversationList {
         revealWhole(control);
         control.querySelector<HTMLButtonElement>(".conversation-end-cancel")?.focus({ preventScroll: true });
       });
-      ask.innerHTML = END_ICON;
+      setHtml(ask, END_ICON);
       ask.setAttribute("aria-label", `Exit ${target}`);
       ask.title = `Exit · Stop ${target} and its workers`;
       children.push(ask);

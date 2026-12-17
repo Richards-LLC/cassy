@@ -1222,7 +1222,7 @@ export class HubDouble {
       this.observed();
       const capabilities = ["session_index", "daemon_attach", "machine_events", "operator_pairing", ...(this.options.commands?.length ? ["supervisor_commands"] : []), ...(this.options.multiplex ? ["machine_multiplex_v2"] : [])];
       const defaultCli = this.options.launch?.[machineId]?.defaultCli;
-      return route.fulfill({ json: { schema_version: 1, version: this.options.versions?.[machineId] ?? "journey-double", ...(this.options.installedVersions?.[machineId] ? { installed_version: this.options.installedVersions[machineId] } : {}), capabilities, ...(defaultCli ? { default_supervisor_cli: defaultCli } : {}) } });
+      return route.fulfill({ json: { schema_version: 1, factory_machine: machineId, version: this.options.versions?.[machineId] ?? "journey-double", ...(this.options.installedVersions?.[machineId] ? { installed_version: this.options.installedVersions[machineId] } : {}), capabilities, ...(defaultCli ? { default_supervisor_cli: defaultCli } : {}) } });
     }
     if (path === "/v1/machine/restart" && method === "POST") {
       const scopes = this.scopesFor(machineId);

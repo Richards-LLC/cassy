@@ -195,8 +195,10 @@ test("HUB-J16 Finish and Exit target only the owner with a remote worker host", 
     await journey.open();
     await expect.poll(() => hub.catalogFetchCount("boreal")).toBeGreaterThan(0);
     await expect(rows).toHaveCount(1);
+    await expect(list).toContainText("1 worker");
     host.workers = [];
     await hub.announceCatalog("boreal", { removed: ["worker-1"] });
+    await expect(list).toContainText("no workers");
     await expect(rows).toHaveCount(1);
     await expect(finish).toHaveAccessibleName(`Finish ${target}`);
     await expect(finish).toHaveAttribute("title", `Finish · Wrap up ${target}`);

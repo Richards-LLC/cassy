@@ -364,6 +364,7 @@ const installationAccess = new InstallationAccess(installationStore, catalog);
 const machines = new Map<string, StoredMachine>();
 let machineCatalogLoaded = false;
 const sessions = new Map<string, HubSession[]>();
+const workerHosts = new Map<string, HubSession[]>();
 const catalogExpiresAt = new Map<string, number>();
 const catalogExpiryTimers = new Map<string, number>();
 const fleetCatalogUpdatedAt = new Map<string, string>();
@@ -942,6 +943,19 @@ function setDormantRevealed(next: boolean): void {
   location.assign(route);
 }
 
+/** Only the local roster is an action target. A peer reports capacity by owner. */
+function remoteWorkers(machineId: string, session: HubSession): { name: string; host: string }[] {
+  const owner = machineInfo.get(machineId)?.factory_machine;
+  if (!owner) return [];
+  return [...workerHosts].flatMap(([id, hosts]) => {
+    const machine = machines.get(id);
+    if (!machine || connectionStates.get(id)?.phase !== "live" || Date.now() >= (catalogExpiresAt.get(id) ?? 0)) return [];
+    return hosts.flatMap(({ worker_host, workers }) =>
+      worker_host?.machine === owner && worker_host.session === session.name && worker_host.name === session.supervisor
+        ? workers.map(name => ({ name, host: machineName(machine.label) })) : []);
+  });
+}
+
 function visibleSessions(machineId: string): HubSession[] {
   const fresh = Date.now() < (catalogExpiresAt.get(machineId) ?? Infinity);
   // A healthy transport can outlive catalog failures too. Expiry means
@@ -1276,6 +1290,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
     onSessions: (listed, freshnessThresholdSecs, stopped) => {
       const previous = new Map((sessions.get(machine.id) ?? []).map(item => [item.name, item]));
       const ttl = freshnessThresholdSecs !== undefined && Number.isFinite(freshnessThresholdSecs) && freshnessThresholdSecs > 0 ? freshnessThresholdSecs * 1000 : Infinity;
+      workerHosts.set(machine.id, listed.filter(item => item.worker_host && item.liveness === "live" && !item.ended));
       const items = reconcileCatalog([...previous.values()], listed, stopped, Date.now() - ttl);
       fleetCatalogUpdatedAt.set(machine.id, new Date().toISOString());
       // cas-9846: the machine answered; its cached catalog gives way, and the
@@ -5490,7 +5505,7 @@ function renderConversationList(): void {
       mcp_reload_needed: session.mcp_reload_needed,
       supervisor_build: session.supervisor_build,
       crown: projectCrown([session, { crown: bestowedCrowns.get(key) }]),
-      key, reloadCommand: supervisorCommands.get(key)?.entries.find(entry => entry.id === "mcp"), reloadReceipt: (supervisorCommands.get(key)?.visibleReceipts ?? []).filter(receipt => receipt.command === "mcp").at(-1), reloadPending: pendingCardCommand?.command === "mcp" && pendingCardCommand.machineId === machine.id && pendingCardCommand.session === session.name, reloadUnavailable: !machine.scopes.includes("pane-input") ? "This browser was paired without command control. Pair again with pane:input." : undefined, mcp_version: !session.dormant && session.liveness === "live" ? session.mcp_version : undefined, mcp_loaded_at: !session.dormant && session.liveness === "live" ? session.mcp_loaded_at : undefined, installed_version: session.installed_version, installed_at: session.installed_at, ended: session.ended, dismissed: session.dismissed, harness: session.harness, account_email: session.account_email, supervisor_route: session.supervisor_route, project: session.project, projectName: session.project_name, machine_online: machineOnline, workerCount: session.workers.length, needsYou, operatorReason: waiting > 0 ? "Waiting for your answer" : undefined, operatorQuestion: waiting > 0 ? waitingQuestion(history) : undefined, statusLine: projectStatusLine(statuses.get(key), [session.supervisor, ...((statuses.get(key)?.agents as FleetAgent[] | undefined) ?? []).filter(agent => agent.name === session.supervisor).map(agent => agent.id)].filter((name): name is string => Boolean(name))),  supervisorState: needsYou ? "needs-you" : !machineOnline ? "offline" : working || (summary && !["idle", "blocked"].includes(summary.phase)) ? "working" : "idle", machineId: machine.id, session: session.name, supervisor: session.supervisor, projectDir: session.project_dir, host: machine.label, activityAt: active, ...(Number.isFinite(started) ? { startedAt: started } : {}), canEnd: !session.ended && fleetControlGate(machine.scopes, "end-session", location.origin).allowed, freshness: activityLabel ?? "No activity seen yet", when: time?.short, whenSpoken: time?.spoken, preview: conversationHistories.get(key)?.preview(), draft: conversationDrafts.get(key)?.text, activityLine: plainActivity(session.last_activity), unreachable: Boolean(session.unreachable), standby: session.standby === true, connection: machineOutage ? "Last known" : pendingSessionLabel(session, machineState?.phase === "live") ?? (session.dormant ? "Dormant" : session.liveness === "live" ? `${conversationStatusLabel(machine.id, session.name)}${session.stale ? " · last known" : ""}` : "Session unavailable"), interrupted: !machineOutage && session.liveness === "live" && (session.stale === true || INTERRUPTED_LABELS.has(conversationStatusLabel(machine.id, session.name))), attention: waiting, unread: unreadCount, selected };
+      key, reloadCommand: supervisorCommands.get(key)?.entries.find(entry => entry.id === "mcp"), reloadReceipt: (supervisorCommands.get(key)?.visibleReceipts ?? []).filter(receipt => receipt.command === "mcp").at(-1), reloadPending: pendingCardCommand?.command === "mcp" && pendingCardCommand.machineId === machine.id && pendingCardCommand.session === session.name, reloadUnavailable: !machine.scopes.includes("pane-input") ? "This browser was paired without command control. Pair again with pane:input." : undefined, mcp_version: !session.dormant && session.liveness === "live" ? session.mcp_version : undefined, mcp_loaded_at: !session.dormant && session.liveness === "live" ? session.mcp_loaded_at : undefined, installed_version: session.installed_version, installed_at: session.installed_at, ended: session.ended, dismissed: session.dismissed, harness: session.harness, account_email: session.account_email, supervisor_route: session.supervisor_route, project: session.project, projectName: session.project_name, machine_online: machineOnline, workerCount: session.workers.length + remoteWorkers(machine.id, session).length, needsYou, operatorReason: waiting > 0 ? "Waiting for your answer" : undefined, operatorQuestion: waiting > 0 ? waitingQuestion(history) : undefined, statusLine: projectStatusLine(statuses.get(key), [session.supervisor, ...((statuses.get(key)?.agents as FleetAgent[] | undefined) ?? []).filter(agent => agent.name === session.supervisor).map(agent => agent.id)].filter((name): name is string => Boolean(name))),  supervisorState: needsYou ? "needs-you" : !machineOnline ? "offline" : working || (summary && !["idle", "blocked"].includes(summary.phase)) ? "working" : "idle", machineId: machine.id, session: session.name, supervisor: session.supervisor, projectDir: session.project_dir, host: machine.label, activityAt: active, ...(Number.isFinite(started) ? { startedAt: started } : {}), canEnd: !session.ended && fleetControlGate(machine.scopes, "end-session", location.origin).allowed, freshness: activityLabel ?? "No activity seen yet", when: time?.short, whenSpoken: time?.spoken, preview: conversationHistories.get(key)?.preview(), draft: conversationDrafts.get(key)?.text, activityLine: plainActivity(session.last_activity), unreachable: Boolean(session.unreachable), standby: session.standby === true, connection: machineOutage ? "Last known" : pendingSessionLabel(session, machineState?.phase === "live") ?? (session.dormant ? "Dormant" : session.liveness === "live" ? `${conversationStatusLabel(machine.id, session.name)}${session.stale ? " · last known" : ""}` : "Session unavailable"), interrupted: !machineOutage && session.liveness === "live" && (session.stale === true || INTERRUPTED_LABELS.has(conversationStatusLabel(machine.id, session.name))), attention: waiting, unread: unreadCount, selected };
   }));
   conversationRows = rows;
   // Keep the phone's hidden list current without rebuilding rows in the
@@ -6227,7 +6242,8 @@ function renderStatus(status?: Record<string, unknown>): void {
   const train = status ? releaseProgress(statusEpics, typeof status.focused_epic === "string" ? status.focused_epic : null, statusTasks,
     [session?.supervisor, ...statusAgents.filter(agent => agent.name === session?.supervisor).map(agent => agent.id)].filter((name): name is string => Boolean(name))) : undefined;
   const liveEpics = liveEpicsModel(train?.id);
-  const signature = JSON.stringify([liveEpics, phone, progressSheetOpen(), selectedMachineId, selectedSession, session?.ended, session?.workers, status ?? null, machine?.scopes ?? null, selectedMachineId && selectedSession ? sessionSummaries.get(sessionKey(selectedMachineId, selectedSession)) ?? null : null, statusPending.size, allProgressTasks.has(`${selectedMachineId}:${selectedSession}`), fleetOpsSignature(), selectedMachineId ? machineInfo.get(selectedMachineId)?.previews ?? null : null]);
+  const remote = selectedMachineId && session ? remoteWorkers(selectedMachineId, session) : [];
+  const signature = JSON.stringify([liveEpics, remote, phone, progressSheetOpen(), selectedMachineId, selectedSession, session?.ended, session?.workers, status ?? null, machine?.scopes ?? null, selectedMachineId && selectedSession ? sessionSummaries.get(sessionKey(selectedMachineId, selectedSession)) ?? null : null, statusPending.size, allProgressTasks.has(`${selectedMachineId}:${selectedSession}`), fleetOpsSignature(), selectedMachineId ? machineInfo.get(selectedMachineId)?.previews ?? null : null]);
   if (container.dataset.signature === signature && container.isConnected && fleetFocusNext === undefined) return;
   container.dataset.signature = signature;
   // A shell replacement preserves this selection's in-flight request ownership.
@@ -6395,7 +6411,8 @@ function renderStatus(status?: Record<string, unknown>): void {
     }
     container.append(headerControls(document, ops, fleetHeaderPanel));
   }
-  if (workers.length > 0) container.append(sectionLabel("Workers", workers.length));
+  const workerCount = workers.length + remote.length;
+  if (workerCount) container.append(sectionLabel("Workers", workerCount));
   for (const worker of workers) {
     const row = document.createElement("article"); row.className = "status-row status-agent"; row.dataset.testid = "status-agent";
     const line = document.createElement("div"); line.className = "status-line";
@@ -6415,6 +6432,12 @@ function renderStatus(status?: Record<string, unknown>): void {
     const at = metadata?.latest_activity?.created_at_rfc3339 ? Date.parse(metadata.latest_activity.created_at_rfc3339) : NaN;
     activity.textContent = Number.isFinite(at) ? `Last activity ${new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", hour12: true })}` : "Last activity not reported";
     row.append(activity);
+    container.append(row);
+  }
+  for (const worker of remote) {
+    const row = document.createElement("article");
+    row.className = "status-row status-agent";
+    row.append(identifier(worker.name), chip(worker.host));
     container.append(row);
   }
   const scopeKey = `${selectedMachineId}:${selectedSession}`;
@@ -6455,7 +6478,7 @@ function renderStatus(status?: Record<string, unknown>): void {
     empty.textContent = showAll ? "No tasks reported." : "No active tasks for this supervisor. All tasks opens the board.";
     container.append(empty);
   }
-  contextProgress = Boolean(release) || Boolean(summary) || workers.length > 0 || tasks.length > 0;
+  contextProgress = Boolean(release) || Boolean(summary) || workerCount > 0 || tasks.length > 0;
   scheduleConversationLayout();
   if (!contextProgress) {
     const empty = document.createElement("p");
@@ -7267,7 +7290,7 @@ async function forgetPairedMachine(id: string): Promise<void> {
   }
   catch { if (error) { error.hidden = false; error.textContent = 'Could not remove this pairing. Try again.'; } else toast('Could not remove this pairing. Try again.', { failure: true }); return; }
   connections.get(id)?.stop(); firstConnections.forget(id);
-  connections.delete(id); machines.delete(id); sessions.delete(id); cachedCatalogs.delete(id); themes.forget(id);
+  connections.delete(id); machines.delete(id); sessions.delete(id); workerHosts.delete(id); cachedCatalogs.delete(id); themes.forget(id);
   if (previewedSession?.machineId === id) previewedSession = undefined;
   // cas-093d: a removed machine has no start-sessions permission to re-allow.
   if (launchDroppedMachines.delete(id)) saveLaunchDropped(launchDroppedStorage, launchDroppedMachines);

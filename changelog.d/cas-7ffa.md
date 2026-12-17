@@ -9,5 +9,5 @@
   so every Codex home Cassy writes to is cleaned by its own next launch. Only
   the exact lines of those tables are cut and every other byte is kept;
   entries for other projects, for a worktree whose repository root is gone
-  (an unmounted volume or a moved repo), and entries with other keys or
+  (an unmounted volume or a moved repo), and entries with another trust level, other keys or
   comments are kept.

@@ -6,6 +6,11 @@ pub use cas_factory_runtime::factory::client::tests::*;
 use cas_factory_runtime::factory::client::tests as real;
 
 #[test]
+fn a_paste_cut_short_by_a_full_socket_finishes_before_the_next_key() {
+    real::a_paste_cut_short_by_a_full_socket_finishes_before_the_next_key();
+}
+
+#[test]
 fn detects_dropped_images_from_plain_path_and_file_uri() {
     real::detects_dropped_images_from_plain_path_and_file_uri();
 }

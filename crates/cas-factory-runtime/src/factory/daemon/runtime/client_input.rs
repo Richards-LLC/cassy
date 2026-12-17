@@ -25,6 +25,12 @@ fn record_client_resize(client: &mut ClientConnection, client_id: usize, cols: u
     client.needs_full_redraw = true;
 }
 
+/// Whether a client's input is taken now: no other client has typed within [`INPUT_OWNER_IDLE_SECS`].
+fn may_take_input(owner: Option<usize>, owner_last_activity: Instant, client_id: usize) -> bool {
+    owner.is_none_or(|owner| owner == client_id)
+        || owner_last_activity.elapsed() > Duration::from_secs(INPUT_OWNER_IDLE_SECS)
+}
+
 impl FactoryDaemon {
     pub(super) fn accept_clients(&mut self) -> anyhow::Result<bool> {
         let mut any_new = false;
@@ -76,6 +82,7 @@ impl FactoryDaemon {
                             client_cols: self.cols,
                             client_rows: self.rows,
                             detaching: false,
+                            pending: None,
                         },
                     );
                     any_new = true;
@@ -93,60 +100,97 @@ impl FactoryDaemon {
 
     /// Process input from all connected clients
     pub(super) async fn process_client_input(&mut self) -> anyhow::Result<bool> {
-        let client_ids: Vec<usize> = self.clients.keys().copied().collect();
+        self.process_client_input_at(Instant::now()).await
+    }
+
+    /// [`Self::process_client_input`] for a pass that runs at `now`.
+    pub(super) async fn process_client_input_at(&mut self, now: Instant) -> anyhow::Result<bool> {
+        // A client whose parse stopped before a paste or drop is visited again, unread, so every
+        // complete input reaches the pane in wire order before a wake or its disconnect (cas-1837).
+        let mut visits: Vec<(usize, bool)> = self.clients.keys().map(|&id| (id, true)).collect();
         let mut disconnected = Vec::new();
-        let mut all_input: Vec<(usize, Vec<u8>)> = Vec::new();
         let mut resize_event: Option<(u16, u16)> = None;
         let mut recover_supervisor = false;
         let mut had_activity = false;
-        let now = Instant::now();
 
         // Read from all clients
-        for client_id in client_ids {
+        while let Some((client_id, read)) = visits.pop() {
             let prev_owner_mode = self
                 .owner_client_id
                 .and_then(|id| self.clients.get(&id))
                 .map(|owner| owner.view_mode);
             let owner_is_full = prev_owner_mode == Some(ClientViewMode::Full);
             let prev_owner_compact = prev_owner_mode == Some(ClientViewMode::Compact);
+            let mut began = false;
             if let Some(client) = self.clients.get_mut(&client_id) {
                 let mut buf = [0u8; 4096];
-                loop {
-                    match client.stream.get_mut().read(&mut buf) {
-                        Ok(0) => {
-                            disconnected.push(client_id);
-                            break;
-                        }
-                        Ok(n) => {
-                            client.input_buf.extend_from_slice(&buf[..n]);
-                        }
-                        Err(e)
-                            if e.kind() == std::io::ErrorKind::WouldBlock
-                                || e.kind() == std::io::ErrorKind::TimedOut
-                                || e.kind() == std::io::ErrorKind::Interrupted =>
-                        {
-                            // No more data available right now
-                            break;
-                        }
-                        Err(_) => {
-                            disconnected.push(client_id);
-                            break;
+                let mut read_any = false;
+                if read {
+                    loop {
+                        match client.stream.get_mut().read(&mut buf) {
+                            Ok(0) => {
+                                disconnected.push(client_id);
+                                break;
+                            }
+                            Ok(n) => {
+                                client.input_buf.extend_from_slice(&buf[..n]);
+                                read_any = true;
+                            }
+                            Err(e)
+                                if e.kind() == std::io::ErrorKind::WouldBlock
+                                    || e.kind() == std::io::ErrorKind::TimedOut
+                                    || e.kind() == std::io::ErrorKind::Interrupted =>
+                            {
+                                // No more data available right now
+                                break;
+                            }
+                            Err(_) => {
+                                disconnected.push(client_id);
+                                break;
+                            }
                         }
                     }
                 }
 
                 // Parse input buffer for control sequences
-                let (input_data, events) = Self::parse_client_input(&mut client.input_buf);
+                let waited = client.pending.as_ref().is_some_and(|pending| now.duration_since(pending.read_at) >= cas_mux::LONE_ESC_WAIT);
+                let flush = disconnected.contains(&client_id) || (!read_any && waited);
+                let unread = client.input_buf.len();
+                let (input_data, events) = Self::parse_client_input(&mut client.input_buf, flush);
+                if !client.input_buf.is_empty() && client.input_buf.len() < unread {
+                    visits.push((client_id, false));
+                }
+                let has_activity = !input_data.is_empty() || !events.is_empty();
+                client.pending = match client.pending.take() {
+                    _ if client.input_buf.is_empty() => None,
+                    Some(mut pending) if !has_activity => {
+                        if read_any {
+                            pending.read_at = now;
+                        }
+                        Some(pending)
+                    }
+                    _ => {
+                        began = true;
+                        Some(PendingInput { began: now, read_at: now, target: None })
+                    }
+                };
+                if client.pending.as_ref().is_some_and(|pending| now.duration_since(pending.began) >= PENDING_INPUT_LIMIT) {
+                    // Its tail is lost and later keys would be read as that tail: retire the stream
+                    // unread, as a detach, so neither reaches a pane and the factory keeps running.
+                    tracing::warn!(client_id, bytes = client.input_buf.len(), "retiring a TUI client whose frame never ended");
+                    client.input_buf.clear();
+                    client.pending = None;
+                    client.detaching = true;
+                    if !disconnected.contains(&client_id) {
+                        disconnected.push(client_id);
+                    }
+                }
                 if events.iter().any(|event| matches!(event, ControlEvent::Detach)) {
                     client.detaching = true;
                 }
                 recover_supervisor |= events.iter().any(|event| matches!(event, ControlEvent::RecoverSupervisor));
-                let has_activity = !input_data.is_empty() || !events.is_empty();
                 if has_activity {
-                    let can_take = self.owner_client_id.is_none()
-                        || self.owner_client_id == Some(client_id)
-                        || self.owner_last_activity.elapsed()
-                            > Duration::from_secs(INPUT_OWNER_IDLE_SECS);
+                    let can_take = may_take_input(self.owner_client_id, self.owner_last_activity, client_id);
                     if !can_take {
                         // Viewers retain their latest size without taking ownership.
                         for event in &events {
@@ -183,9 +227,6 @@ impl FactoryDaemon {
                         self.owner_client_id = Some(client_id);
                         self.owner_last_activity = now;
                         had_activity = true;
-                        if !input_data.is_empty() {
-                            all_input.push((client_id, input_data));
-                        }
                         for event in events {
                             match event {
                                 ControlEvent::Detach | ControlEvent::RecoverSupervisor => {},
@@ -363,13 +404,29 @@ impl FactoryDaemon {
                                 }
                             }
                         }
+                        if !input_data.is_empty() {
+                            self.process_input(&input_data).await?;
+                        }
                     }
+                }
+            }
+            if began {
+                // Set after the input before it, which may move focus. A viewer's input holds no pane.
+                let eligible = may_take_input(self.owner_client_id, self.owner_last_activity, client_id)
+                    && self.app.focused_accepts_input();
+                let target = self.app.mux.focused_id().filter(|_| eligible).map(str::to_owned);
+                if let Some(pending) = self.clients.get_mut(&client_id).and_then(|client| client.pending.as_mut()) {
+                    pending.target = target;
                 }
             }
         }
 
         // Remove disconnected clients and recalibrate if any left
         self.disconnect_tui_clients(&disconnected);
+        let held: Vec<String> = self.clients.values().filter_map(|client| client.pending.as_ref()?.target.clone()).collect();
+        for pane in self.app.mux.panes() {
+            pane.hold_for_client_input(held.iter().any(|target| target == pane.id()));
+        }
         if recover_supervisor {
             self.recover_supervisor_on_attach();
         }
@@ -380,16 +437,13 @@ impl FactoryDaemon {
             self.pending_resize_at = Instant::now();
         }
 
-        // Process keyboard input (use first client's input)
-        for (_client_id, input) in all_input {
-            self.process_input(&input).await?;
-        }
-
         Ok(had_activity)
     }
 
-    /// Parse client input, extracting control sequences
-    pub(super) fn parse_client_input(buf: &mut Vec<u8>) -> (Vec<u8>, Vec<ControlEvent>) {
+    /// Parse client input, extracting control sequences. A control frame waits in `buf` for its
+    /// BEL, and an unfinished key for the next read; `flush` delivers the key as it is. Keys read
+    /// before a frame are whole and returned first, and the frame stays in `buf` (cas-1837).
+    pub(super) fn parse_client_input(buf: &mut Vec<u8>, flush: bool) -> (Vec<u8>, Vec<ControlEvent>) {
         let mut input_data = Vec::new();
         let mut events = Vec::new();
         let mut i = 0;
@@ -397,6 +451,9 @@ impl FactoryDaemon {
         while i < buf.len() {
             // Check for control sequence prefix
             if buf[i..].starts_with(CONTROL_PREFIX) {
+                if !input_data.is_empty() {
+                    break;
+                }
                 // Find the end of the control sequence (BEL)
                 if let Some(end_offset) = buf[i + CONTROL_PREFIX.len()..]
                     .iter()
@@ -481,6 +538,10 @@ impl FactoryDaemon {
                     i = cmd_end + 1; // Skip past BEL
                     continue;
                 }
+                break;
+            }
+            if !flush && buf.len() - i >= 2 && CONTROL_PREFIX.starts_with(&buf[i..]) {
+                break;
             }
 
             // Regular input byte
@@ -488,12 +549,18 @@ impl FactoryDaemon {
             i += 1;
         }
 
+        let mut frame = buf.split_off(i);
         buf.clear();
+        // A frame's Esc cannot continue a key, so keys it follows are whole.
+        let unfinished = if flush || !frame.is_empty() { 0 } else { unfinished_key_len(&input_data) };
+        let complete = input_data.len() - unfinished;
+        buf.extend(input_data.drain(complete..));
+        buf.append(&mut frame);
         (input_data, events)
     }
 
     /// Process input bytes (handles escape sequences for arrow keys)
-    async fn process_input(&mut self, input: &[u8]) -> anyhow::Result<()> {
+    pub(super) async fn process_input(&mut self, input: &[u8]) -> anyhow::Result<()> {
         use crate::factory::input::LayoutSizes;
 
         let mut i = 0;
@@ -832,6 +899,17 @@ impl FactoryDaemon {
                 }
             }
 
+            // cas-1837: any other complete CSI key (Shift+Up ESC[1;2A, Home ESC[H, Delete ESC[3~)
+            // or SS3 key (F1 ESC O P) goes to the pane whole and raw, like an arrow. Split into a
+            // lone Esc and typed bytes, it erased a real draft and left an empty composer dirty.
+            if byte == 0x1b && !self.app.sidecar_is_focused() && self.app.focused_accepts_input() {
+                if let Some(len) = key_sequence_len(&input[i..]) {
+                    let _ = self.app.mux.send_input(&input[i..i + len]).await;
+                    i += len;
+                    continue;
+                }
+            }
+
             // Check for standalone ESC (not followed by '[' or at end of input)
             // Give it a chance to be part of a sequence by checking next byte
             if byte == 0x1b {
@@ -847,6 +925,9 @@ impl FactoryDaemon {
                     // inject; cleared by break_turn or Grok turn_ended).
                     // Idle keeps raw Esc for clear/rewind.
                     use crate::factory::app::GrokEscAction;
+                    // cas-1837: an Esc that ends the input is the Esc key, which the reader waited
+                    // out; one that more input follows begins a meta key or reply read with it.
+                    let esc = if i + 1 >= input.len() { cas_mux::UserInputKind::Key } else { cas_mux::UserInputKind::KeyStream };
                     if self.app.focused_harness() == cas_mux::SupervisorCli::Grok {
                         match self.app.focused_grok_esc_action() {
                             GrokEscAction::CancelTurn => {
@@ -861,19 +942,23 @@ impl FactoryDaemon {
                             }
                             GrokEscAction::ForwardRaw => {
                                 tracing::debug!("Grok Esc (idle) → raw Esc");
-                                let _ = self.app.mux.send_input(&[byte]).await;
+                                let _ = self.app.mux.deliver_user_input(&[byte], esc).await;
                             }
                         }
                     } else {
                         // Claude/Codex: Esc is the native cancel key — forward raw.
-                        let _ = self.app.mux.send_input(&[byte]).await;
+                        let _ = self.app.mux.deliver_user_input(&[byte], esc).await;
                     }
                     i += 1;
                     continue;
                 } else if !is_standalone_esc {
                     // Part of unknown escape sequence - forward to focused pane if applicable
                     if self.app.focused_accepts_input() {
-                        let _ = self.app.mux.send_input(&[byte]).await;
+                        let _ = self
+                            .app
+                            .mux
+                            .deliver_user_input(&[byte], cas_mux::UserInputKind::KeyStream)
+                            .await;
                     }
                     i += 1;
                     continue;
@@ -1083,6 +1168,34 @@ impl FactoryDaemon {
             }
             _ => None,
         })
+    }
+}
+
+/// The length of the complete CSI key (`ESC [`, parameter and intermediate bytes, one final byte)
+/// or SS3 key (`ESC O` and one byte) that `input` starts with.
+fn key_sequence_len(input: &[u8]) -> Option<usize> {
+    match input {
+        [0x1b, b'O', 0x40..=0x7e, ..] => Some(3),
+        [0x1b, b'[', rest @ ..] => {
+            let params = rest.iter().take_while(|byte| (0x30..=0x3f).contains(*byte)).count();
+            let intermediates = rest[params..].iter().take_while(|byte| (0x20..=0x2f).contains(*byte)).count();
+            rest.get(params + intermediates).filter(|byte| (0x40..=0x7e).contains(*byte)).map(|_| 3 + params + intermediates)
+        }
+        _ => None,
+    }
+}
+
+/// The length of the lone Esc, unfinished CSI (`ESC [` and parameter or intermediate bytes) or SS3
+/// (`ESC O`) that `input` ends with, which the next read may complete (cas-1837).
+fn unfinished_key_len(input: &[u8]) -> usize {
+    let Some(start) = input.iter().rposition(|&byte| byte == 0x1b) else {
+        return 0;
+    };
+    match &input[start..] {
+        [0x1b] => 1,
+        [0x1b, b'O'] => 2,
+        [0x1b, b'[', rest @ ..] if rest.len() < 32 && rest.iter().all(|byte| (0x20..=0x3f).contains(byte)) => 2 + rest.len(),
+        _ => 0,
     }
 }
 

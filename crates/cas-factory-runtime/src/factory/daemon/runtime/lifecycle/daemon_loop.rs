@@ -1092,7 +1092,11 @@ impl FactoryDaemon {
                 500 // Headless: no rendering needed
             } else if had_output {
                 4
-            } else if input_activity || gui_activity || ws_activity {
+            } else if input_activity
+                || gui_activity
+                || ws_activity
+                || self.clients.values().any(|client| client.pending.is_some())
+            {
                 8
             } else if spawning || self.spawn_task.is_some() || !self.pending_spawns.is_empty() {
                 16 // Poll for provisioning completion; frames still obey the spinner cap.

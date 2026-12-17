@@ -26,8 +26,8 @@ impl Default for PasteTrackState {
     }
 }
 
-const PASTE_START: &[u8] = b"\x1b[200~";
-const PASTE_END: &[u8] = b"\x1b[201~";
+pub(crate) const PASTE_START: &[u8] = b"\x1b[200~";
+pub(crate) const PASTE_END: &[u8] = b"\x1b[201~";
 
 /// Classification of one keystream byte for submit side effects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

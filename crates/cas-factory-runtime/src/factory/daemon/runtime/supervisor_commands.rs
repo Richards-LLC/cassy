@@ -36,6 +36,9 @@ pub struct CommandState {
     badge_polled: Option<Instant>,
     /// Reload Cassy without a click once an install leaves the supervisor behind (cas-cc14).
     auto_reload: AutoReload,
+    /// An MCP panel on screen that no Reload Cassy walk owns: the pane's input count and when it was
+    /// first seen at that count. Nothing else closes such a panel, and it holds the pane (cas-1837).
+    stray_panel: Option<(u64, Instant)>,
 }
 /// How often the daemon asks whether its supervisor's Cassy MCP still runs an older build than the installed one.
 const AUTO_RELOAD_SCAN: Duration = Duration::from_secs(15);
@@ -1127,8 +1130,27 @@ impl FactoryDaemon {
         let owner = self.supervisor_commands.records.iter().find(|(_, record)| record.menu.is_some()).map(|(owner, _)| owner.clone());
         if owner.is_none() && !matches!(pane.harness(), cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy) { pane.hold_for_panel_walk(false); return; }
         let text = screen(pane);
-        pane.hold_for_panel_walk(walking || reload_menu::panel_visible(pane.harness(), &text));
-        let Some(owner) = owner else { return };
+        let visible = reload_menu::panel_visible(pane.harness(), &text);
+        pane.hold_for_panel_walk(walking || visible);
+        let stray = &mut self.supervisor_commands.stray_panel;
+        let Some(owner) = owner else {
+            // A cancelled walk, a daemon reexec or the operator's own /mcp can leave a panel up that
+            // holds every delivery. Once nobody has typed for a grace, and no inject or turn is in
+            // the pane, close it with the key a walk closes it with (cas-1837).
+            let seq = pane.input_seq();
+            match *stray {
+                _ if !visible => *stray = None,
+                Some((seen, since)) if seen == seq => {
+                    if since.elapsed() >= reload_menu::STRAY_GRACE && !self.app.mux.pane_inject_busy(pane.id()) && !turn_running(&text) {
+                        if let Err(error) = pane.deliver_panel_key(reload_menu::ESC).await { tracing::warn!(%error, "stray MCP panel not closed"); }
+                        *stray = Some((seq, Instant::now()));
+                    }
+                }
+                _ => *stray = Some((seq, Instant::now())),
+            }
+            return;
+        };
+        *stray = None;
         let seen = Seen { cli: pane.harness(), pane: (pane.id(), pane.spawned_at()), seq: pane.input_seq(),
             inject_pending: self.app.mux.inject_pending(pane.id()), restarting: self.supervisor_commands.restart.is_some(), screen: &text };
         let record = self.supervisor_commands.records.get_mut(&owner).expect("menu owner found");
@@ -1452,7 +1474,7 @@ impl FactoryDaemon {
                 record.receipt.detail = "The native chooser is no longer open. No additional change was confirmed.".into();
                 return Ok(DaemonMessage::SupervisorCommandReceipt { receipt: record.receipt.clone() });
             }
-            pane.deliver_user_input(key.bytes(), cas_mux::UserInputKind::KeyStream).await?;
+            pane.deliver_user_input(key.bytes(), cas_mux::UserInputKind::Key).await?;
             record.before = current;
             record.started = Instant::now();
             record.last_key = Some(key);
@@ -1496,7 +1518,7 @@ impl FactoryDaemon {
             } else if record.receipt.command == Command::Usage && record.last_key.is_none()
                 && let Some(reading) = dirs::home_dir().and_then(|home| hooks().record_grok_usage(&home, &current, chrono::Local::now())) {
                 // Grok prints plan usage nowhere else: the panel is read, then closed here.
-                pane.deliver_user_input(Key::Cancel.bytes(), cas_mux::UserInputKind::KeyStream).await?;
+                pane.deliver_user_input(Key::Cancel.bytes(), cas_mux::UserInputKind::Key).await?;
                 record.before = current;
                 record.started = Instant::now();
                 record.last_key = Some(Key::Cancel);

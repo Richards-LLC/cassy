@@ -32,5 +32,6 @@ pub(super) use crate::factory::set_terminal_title;
 pub(super) use crate::factory::daemon::{
     COMPACT_WIDTH_THRESHOLD, CONTROL_PREFIX, CONTROL_SUFFIX, ClientConnection, ClientViewMode,
     ControlEvent, DaemonConfig, DaemonInitPhase, FactoryDaemon, ForkFirstResult, ForkResult,
-    GuiConnection, INPUT_OWNER_IDLE_SECS, MAX_CLIENT_OUTPUT_BYTES, PendingSpawn, WsConnection,
+    GuiConnection, INPUT_OWNER_IDLE_SECS, MAX_CLIENT_OUTPUT_BYTES, PENDING_INPUT_LIMIT, PendingInput,
+    PendingSpawn, WsConnection,
 };

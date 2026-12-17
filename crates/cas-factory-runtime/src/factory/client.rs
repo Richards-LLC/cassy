@@ -225,7 +225,8 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
     // Native text selection still works via Shift+click/drag in most terminals.
     let terminal_guard = ClientTerminalGuard::enter()?;
 
-    stream.write_all(b"\x1b]777;recover-supervisor\x07")?;
+    let mut outbox = Outbox::default();
+    outbox.push(b"\x1b]777;recover-supervisor\x07");
 
     // Send initial terminal size as control sequence
     if let Ok((cols, rows)) = terminal::size() {
@@ -234,7 +235,7 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
         msg.extend_from_slice(CONTROL_PREFIX);
         msg.extend_from_slice(resize_cmd.as_bytes());
         msg.push(CONTROL_SUFFIX);
-        let _ = stream.write_all(&msg);
+        outbox.push(&msg);
 
         // Auto-request compact mode for narrow terminals (phone SSH)
         if cols < 80 {
@@ -242,9 +243,10 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
             mode_msg.extend_from_slice(CONTROL_PREFIX);
             mode_msg.extend_from_slice(b"mode;compact");
             mode_msg.push(CONTROL_SUFFIX);
-            let _ = stream.write_all(&mode_msg);
+            outbox.push(&mode_msg);
         }
     }
+    outbox.flush(&mut stream)?;
 
     let mut stdout = io::stdout();
     let mut read_buf = [0u8; 4096];
@@ -256,8 +258,12 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
     // Mouse capture toggle (F10). When off, native terminal drag-selection works.
     let mut mouse_captured = true;
     const CLIENT_RESIZE_DEBOUNCE_MS: u64 = 50;
+    let mut detached = false;
     // Main loop
     while terminal_guard.exit_signal() == 0 {
+        if outbox.flush(&mut stream).is_err() {
+            break;
+        }
         // Read from socket (non-blocking)
         match stream.read(&mut read_buf) {
             Ok(0) => {
@@ -299,7 +305,8 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
                         msg.extend_from_slice(CONTROL_PREFIX);
                         msg.extend_from_slice(b"detach");
                         msg.push(CONTROL_SUFFIX);
-                        let _ = stream.write_all(&msg);
+                        outbox.push(&msg);
+                        detached = true;
                         break;
                     }
 
@@ -317,15 +324,13 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
                         msg.extend_from_slice(CONTROL_PREFIX);
                         msg.extend_from_slice(mode_cmd);
                         msg.push(CONTROL_SUFFIX);
-                        let _ = stream.write_all(&msg);
+                        outbox.push(&msg);
                         continue;
                     }
 
                     // Convert key to bytes and send
                     let data = key_to_bytes(&key);
-                    if !data.is_empty() {
-                        let _ = stream.write_all(&data);
-                    }
+                    outbox.push(&data);
                 }
                 Event::Resize(cols, rows) => {
                     // Debounce resize: store latest dims, send after quiet period
@@ -349,7 +354,7 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
                         msg.extend_from_slice(CONTROL_PREFIX);
                         msg.extend_from_slice(cmd.as_bytes());
                         msg.push(CONTROL_SUFFIX);
-                        let _ = stream.write_all(&msg);
+                        outbox.push(&msg);
                     }
                 }
                 Event::Paste(text) => {
@@ -361,7 +366,7 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
                         // submit the prompt mid-paste. The daemon re-wraps this
                         // payload as a bracketed paste before injecting it into the
                         // focused pane (cas-5702).
-                        let _ = stream.write_all(&encode_paste_control(&text));
+                        outbox.push(&encode_paste_control(&text));
                     } else {
                         // Preserve the original drop payload and route it as a drop event.
                         let encoded_payload = URL_SAFE_NO_PAD.encode(text.as_bytes());
@@ -370,7 +375,7 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
                         msg.extend_from_slice(CONTROL_PREFIX);
                         msg.extend_from_slice(cmd.as_bytes());
                         msg.push(CONTROL_SUFFIX);
-                        let _ = stream.write_all(&msg);
+                        outbox.push(&msg);
                     }
                 }
                 _ => {}
@@ -385,15 +390,50 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
                 msg.extend_from_slice(CONTROL_PREFIX);
                 msg.extend_from_slice(resize_cmd.as_bytes());
                 msg.push(CONTROL_SUFFIX);
-                let _ = stream.write_all(&msg);
+                outbox.push(&msg);
                 pending_resize = None;
             }
         }
     }
 
+    if detached {
+        // The detach, and everything before it, still reaches the daemon.
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_write_timeout(Some(CLIENT_SIGNAL_GRACE));
+        let _ = outbox.flush(&mut stream);
+    }
+
     drop(terminal_guard);
 
     Ok(())
+}
+
+/// Bytes for the daemon in the order they were produced. The socket is nonblocking, so a write may
+/// take only part of them; the rest waits here and goes first. Dropping it cut a paste frame short
+/// and left later keys inside it (cas-1837).
+#[derive(Default)]
+struct Outbox(Vec<u8>);
+
+impl Outbox {
+    fn push(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes);
+    }
+
+    /// Write as much as the socket takes now.
+    fn flush(&mut self, stream: &mut impl Write) -> io::Result<()> {
+        while !self.0.is_empty() {
+            match stream.write(&self.0) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => {
+                    self.0.drain(..n);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Frame a paste payload as a `paste;<base64>` control event for the daemon.
@@ -704,6 +744,41 @@ pub mod tests {
             state: KeyEventState::empty(),
         };
         assert_eq!(key_to_bytes(&key), vec![0x04]);
+    }
+
+    // cas-1837: a nonblocking socket with SO_SNDBUF=4096 took 8,064 bytes of an 85,347-byte paste
+    // frame and the rest was dropped, so OK typed next was read inside the frame.
+    // app-test #[test]
+    pub fn a_paste_cut_short_by_a_full_socket_finishes_before_the_next_key() {
+        use std::os::fd::AsRawFd;
+        let (mut client, mut daemon) = UnixStream::pair().unwrap();
+        client.set_nonblocking(true).unwrap();
+        daemon.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let size: libc::c_int = 4096;
+        let set = unsafe {
+            libc::setsockopt(
+                client.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                (&size as *const libc::c_int).cast(),
+                std::mem::size_of_val(&size) as libc::socklen_t,
+            )
+        };
+        assert_eq!(set, 0);
+        let paste = encode_paste_control(&"x".repeat(64_000));
+        let mut outbox = Outbox::default();
+        outbox.push(&paste);
+        outbox.flush(&mut client).unwrap();
+        assert!(!outbox.0.is_empty(), "the socket took part of the frame, then would block");
+        outbox.push(b"OK");
+        let mut received = Vec::new();
+        let mut buf = [0u8; 4096];
+        while received.len() < paste.len() + 2 {
+            let n = daemon.read(&mut buf).unwrap();
+            received.extend_from_slice(&buf[..n]);
+            outbox.flush(&mut client).unwrap();
+        }
+        assert_eq!(received, [paste.as_slice(), b"OK"].concat(), "the whole frame, then the key");
     }
 
     // cas-5702: a multi-line paste must be carried as a base64 control event so

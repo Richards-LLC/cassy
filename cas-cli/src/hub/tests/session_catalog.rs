@@ -388,6 +388,16 @@ fn h5_session_worker_roster_comes_from_the_live_registry_not_the_session_file() 
 /// the `workers=1` switch, which is now ignored).
 #[tokio::test]
 async fn sessions_catalog_lists_live_supervisors_with_empty_rosters() {
+    let mut metadata = factory_test_host().create_metadata(
+        "remote", std::process::id(), "supervisor", &[], None, None, Some(4175),
+    );
+    metadata.worker_host = Some(cas_workflow::factory_session_scope::WorkerHost {
+        machine: "Mac".into(), name: "supervisor".into(), session: "factory-a".into(),
+        train: "private".into(), owner: "private".into(), generation: "1".into(), predecessor: None,
+    });
+    let host = hub_session(&SessionInfo {
+        name: "remote".into(), metadata, is_running: true, socket_exists: true,
+    });
     let mut empty_supervisor = fixture_session("empty-supervisor");
     empty_supervisor.workers.clear();
     let mut bare = fixture_session("bare-shell");
@@ -405,6 +415,7 @@ async fn sessions_catalog_lists_live_supervisors_with_empty_rosters() {
     let source = RecordingReadModel::with_sessions(vec![
         fixture_session("factory-a"),
         empty_supervisor,
+        host,
         bare,
         hung_empty,
         dormant,
@@ -455,6 +466,9 @@ async fn sessions_catalog_lists_live_supervisors_with_empty_rosters() {
         cas_runtime::agent_liveness::WORKER_STALE_SECS
     );
     assert_eq!(default_catalog["stopped_sessions"][0]["name"], "stopped");
+    assert_eq!(default_catalog["worker_hosts"][0]["worker_host"], serde_json::json!({
+        "machine": "Mac", "name": "supervisor", "session": "factory-a"
+    }));
     assert_eq!(
         names(default_catalog),
         vec!["factory-a", "empty-supervisor", "orphaned-supervisor"]

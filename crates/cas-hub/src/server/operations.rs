@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
@@ -35,14 +35,14 @@ pub enum EndSessionReceiptOutcome {
 
 #[derive(Deserialize)]
 pub(super) struct EndSessionTarget {
-    started_at: String,
+    started_at: Option<String>,
 }
 
 pub(super) async fn end_session<R: SessionReadModel>(
     State(state): State<HubState<R>>,
     Path(session): Path<String>,
     headers: HeaderMap,
-    expected: Option<Json<EndSessionTarget>>,
+    Query(expected): Query<EndSessionTarget>,
 ) -> Response {
     let uri = format!("/v1/sessions/{session}");
     let context = match authorize(
@@ -98,10 +98,10 @@ pub(super) async fn end_session<R: SessionReadModel>(
         };
         anyhow::ensure!(birth.worker_host.is_none(), "This machine only hosts remote workers.");
         anyhow::ensure!(
-            expected.is_none_or(|target| target.started_at == birth.created_at),
+            expected.started_at.is_none_or(|at| at == birth.created_at),
             "The selected session has been replaced."
         );
-        let result = (state.hooks.end_session)(&name)?;
+        let result = (state.hooks.end_session)(&birth)?;
         // Check the original process even if shutdown already removed its metadata.
         anyhow::ensure!(
             !host.daemon_identity_is_live(&birth),

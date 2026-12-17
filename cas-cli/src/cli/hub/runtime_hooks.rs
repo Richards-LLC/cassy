@@ -13,8 +13,8 @@ pub(super) fn application_hooks() -> HubRuntimeHooks {
         supervisor_live: agent_liveness::supervisor_card_live,
         worker_stale_secs: agent_liveness::WORKER_STALE_SECS,
         quality_reports: ledger::quality_reports,
-        end_session: |name| {
-            Ok(match factory::end_session_by_name(name)? {
+        end_session: |birth| {
+            Ok(match factory::end_supervisor_session(birth)? {
                 factory::EndSessionOutcome::NotFound => None,
                 factory::EndSessionOutcome::Ended => Some(EndSessionReceiptOutcome::Ended),
                 factory::EndSessionOutcome::CleanedStale => {

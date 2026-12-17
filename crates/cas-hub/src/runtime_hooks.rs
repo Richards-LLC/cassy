@@ -36,7 +36,7 @@ pub struct HubRuntimeHooks {
     pub supervisor_live: fn(&Agent) -> bool,
     pub worker_stale_secs: i64,
     pub quality_reports: fn(&Path, usize) -> Result<serde_json::Value>,
-    pub end_session: fn(&str) -> Result<Option<super::EndSessionReceiptOutcome>>,
+    pub end_session: fn(&super::factory_wire::SessionMetadata) -> Result<Option<super::EndSessionReceiptOutcome>>,
     pub validate_profile: fn(&str, &str) -> Result<(), String>,
     pub summarize_account: fn(&Account, DateTime<Utc>) -> Option<String>,
     pub check_usage: fn(&Path, Provider, &Path) -> axum::response::Response,

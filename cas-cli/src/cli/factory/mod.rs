@@ -43,7 +43,9 @@ use std::io::IsTerminal;
 
 pub use args::{AttachArgs, FactoryArgs, FactoryCommands, FactoryGcCommands, KillAllArgs, KillArgs};
 pub use lifecycle::{execute_kill, execute_kill_all};
-pub(crate) use lifecycle::{EndSessionOutcome, end_session_by_name};
+pub(crate) use lifecycle::{EndSessionOutcome, end_supervisor_session};
+#[cfg(test)]
+pub(crate) use lifecycle::end_session_by_name;
 pub use queries::execute_list;
 
 /// Name the Codex account home at the last decision point before a factory

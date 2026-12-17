@@ -1132,8 +1132,9 @@ export class HubConnectionSupervisor {
 
   /** Stop the daemon through the hub; requires factory-manage. */
   async endSession(session: string, startedAt?: string): Promise<void> {
+    const query = startedAt ? `?started_at=${encodeURIComponent(startedAt)}` : "";
     const receipt = await this.request<{ session: string; outcome: string }>(
-      "DELETE", `/v1/sessions/${encodeURIComponent(session)}`, startedAt ? { started_at: startedAt } : undefined,
+      "DELETE", `/v1/sessions/${encodeURIComponent(session)}${query}`,
     );
     if (receipt?.session !== session || !["ended", "cleaned_stale"].includes(receipt.outcome)) {
       throw new Error("Exit was not confirmed.");

@@ -1265,6 +1265,49 @@ async fn end_session_writes_audit_row() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn exit_requires_the_selected_supervisor_to_stop() {
+    let _home = crate::test_env_guard::TestEnvGuard::temp_home();
+    let mut scopes = control_scopes();
+    scopes.insert(Scope::FactoryManage);
+    let unchanged = ops_fixture_with_hooks(scopes.clone(), HubRuntimeHooks {
+        end_session: |_| Ok(Some(EndSessionReceiptOutcome::Ended)),
+        ..Default::default()
+    });
+    let fixture = ops_fixture(scopes);
+    let manager = factory_test_host().session_manager();
+    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let mut metadata = factory_test_host().create_metadata(
+        "selected", child.id(), "supervisor", &[], None, None, None,
+    );
+    let uri = "/v1/sessions/selected";
+    manager.save_metadata(&metadata).unwrap();
+    let (unconfirmed, _) = unchanged.call("DELETE", uri, None).await;
+    let (replaced, _) = fixture.call("DELETE", &format!("{uri}?started_at=old"), None).await;
+    metadata.worker_host = Some(cas_workflow::factory_session_scope::WorkerHost {
+        machine: "Mac".into(), name: "supervisor".into(), session: "owner".into(),
+        train: "train".into(), owner: "owner".into(), generation: "1".into(), predecessor: None,
+    });
+    manager.save_metadata(&metadata).unwrap();
+    let (remote, _) = fixture.call("DELETE", uri, None).await;
+    let protected = child.try_wait().unwrap().is_none();
+    metadata.worker_host = None;
+    manager.save_metadata(&metadata).unwrap();
+    let birth = metadata.created_at.replace('+', "%2B");
+    let (status, body) = fixture.call("DELETE", &format!("{uri}?started_at={birth}"), None).await;
+    let stopped = child.try_wait().unwrap().is_some();
+    let _ = child.kill();
+    child.wait().unwrap();
+    for failure in [unconfirmed, replaced, remote] {
+        assert_eq!(failure, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    assert!(protected);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["outcome"], "ended");
+    assert!(stopped);
+}
+
 // --- cas-9b08: worker lifecycle operations and factory:operate (brief S2) ---
 
 /// Commander uploads use the real authenticated route, host sniffing and durable project storage.

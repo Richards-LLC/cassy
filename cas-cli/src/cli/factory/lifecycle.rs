@@ -215,6 +215,10 @@ pub(crate) fn end_session_by_name(name: &str) -> Result<EndSessionOutcome> {
     end_session_with_grace(name, SIGTERM_GRACE)
 }
 
+pub(crate) fn end_supervisor_session(birth: &crate::ui::factory::SessionMetadata) -> Result<EndSessionOutcome> {
+    end_session_with(&birth.name, Some(birth), SIGTERM_GRACE, &crate::mcp::daemon::read_pid_starttime)
+}
+
 fn wait_for_daemon_exit(
     metadata: &crate::ui::factory::SessionMetadata,
     grace: std::time::Duration,
@@ -230,13 +234,14 @@ fn wait_for_daemon_exit(
 }
 
 fn end_session_with_grace(name: &str, term_grace: std::time::Duration) -> Result<EndSessionOutcome> {
-    end_session_with(name, term_grace, &crate::mcp::daemon::read_pid_starttime)
+    end_session_with(name, None, term_grace, &crate::mcp::daemon::read_pid_starttime)
 }
 
 /// [`end_session_with_grace`] reading process start times through
 /// `starttime_of`, so tests can make one unreadable.
 fn end_session_with(
     name: &str,
+    expected: Option<&crate::ui::factory::SessionMetadata>,
     term_grace: std::time::Duration,
     starttime_of: &dyn Fn(u32) -> Option<u64>,
 ) -> Result<EndSessionOutcome> {
@@ -246,6 +251,14 @@ fn end_session_with(
     };
     if session.name != name {
         return Ok(EndSessionOutcome::NotFound);
+    }
+    // The name can change hands between the hub's authorization and this lookup.
+    if let Some(birth) = expected {
+        anyhow::ensure!(
+            session.metadata.worker_host.is_none()
+                && cas_delivery::factory_wire::session::same_session_birth(birth, &session.metadata),
+            "The selected session has been replaced."
+        );
     }
     let pid = session.metadata.daemon_pid;
     match recorded_daemon(&session, starttime_of) {
@@ -686,7 +699,7 @@ mod tests {
         metadata.cas_root = Some(store.path().to_string_lossy().to_string());
         SessionManager::new().save_metadata(&metadata).unwrap();
 
-        let outcome = end_session_with("opaque", std::time::Duration::from_millis(300), &|_| None);
+        let outcome = end_session_with("opaque", None, std::time::Duration::from_millis(300), &|_| None);
         let daemon_alive = nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid as i32), None).is_ok();
         let worker_alive =
             nix::sys::signal::killpg(nix::unistd::Pid::from_raw(worker_pgid as i32), None).is_ok();

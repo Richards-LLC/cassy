@@ -1882,7 +1882,8 @@ fn gh_2478_glob_lookup_has_a_literal_artifact_retry() {
     );
     let assignment = reason.split('`').find(|part| part.starts_with("ARTIFACT_DIR=")).unwrap();
     let retry = format!("{assignment}; mkdir -p \"$ARTIFACT_DIR/regional\"");
-    assert_eq!(decide(&retry)["permissionDecision"], "allow");
+    let retried = decide(&retry);
+    assert_eq!(retried["permissionDecision"], "allow", "{retry}: {retried}");
     let status = crate::bounded_process::Command::new("bash").args(["-c", &retry])
         .current_dir(&worktree).status().unwrap();
     assert!(status.success());

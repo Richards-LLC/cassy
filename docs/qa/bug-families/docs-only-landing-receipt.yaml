@@ -1,0 +1,10 @@
+title: Docs-only landing receipts
+statement: >-
+  CI alone selects required validation. A docs-only factory delivery can land
+  when its renamed fan-in succeeds in the latest factory check suite at the
+  landing base. Missing, unsuccessful or superseded proofs, mismatched bases,
+  and pull-request or epic-push proofs refuse docs admission. A delivery with any
+  non-docs path keeps the existing code verdict and cancellation retry. The docs
+  fan-in provides no code validation. Every receipt binds the exact tip, base and
+  tree; a moved landing base refuses it.
+tasks: [cas-52b58]

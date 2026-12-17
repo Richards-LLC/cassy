@@ -54,22 +54,29 @@ fn contains_phrase(haystack: &str, needle: &str) -> bool {
     format!(" {haystack} ").contains(&format!(" {needle} "))
 }
 
-/// An agent may run its own narrative on after the refusal on the same line:
-/// keep the line's leading sentences, only as many as make a distinctive headline.
-fn leading_refusal(line: &str) -> &str {
-    line.match_indices(['.', '!', '?'])
-        .map(|(end, _)| end + 1)
-        .filter(|&end| line[end..].chars().next().is_none_or(char::is_whitespace))
+/// An agent may run its own notes on after the refusal on the same line. The
+/// refusal head ends at the first sentence end or gate tag that leaves a
+/// distinctive headline; with neither, it is the whole line.
+fn refusal_head(line: &str) -> &str {
+    line.char_indices()
+        .filter_map(|(at, c)| {
+            let rest = &line[at + c.len_utf8()..];
+            match c {
+                '.' | '!' | '?' if rest.chars().next().is_none_or(char::is_whitespace) => Some(at + 1),
+                '[' if rest.split_once(']').is_some_and(|(tag, _)| crate::gates::find(tag).is_some()) => Some(at),
+                _ => None,
+            }
+        })
         .map(|end| &line[..end])
-        .find(|sentences| is_distinctive(&normalize_refusal(sentences)))
+        .find(|head| is_distinctive(&normalize_refusal(head)))
         .unwrap_or(line)
 }
 
 impl RefusalFingerprint {
     /// A report leads `actual` with the verbatim refusal: key on its first line's
-    /// leading sentences.
+    /// refusal head.
     pub fn of(refusal: &str) -> Option<Self> {
-        Self::keyed(refusal, refusal.lines().map(leading_refusal))
+        Self::keyed(refusal, refusal.lines().map(refusal_head))
     }
 
     /// A finding's repro ends with the wrong output: key on its last line.
@@ -110,10 +117,14 @@ impl RefusalFingerprint {
     }
 
     /// A ledger row records this refusal when its key has the same codes and its
-    /// headline contains this one, as rows keyed on a whole line do.
+    /// headline starts with this one at a word boundary: rows keyed on a whole
+    /// line carry the agent's notes after the refusal.
     fn recorded_in(&self, key: &str) -> bool {
         key.split_once('|').is_some_and(|(codes, headline)| {
-            codes == self.codes.join(",") && contains_phrase(headline, &self.headline)
+            codes == self.codes.join(",")
+                && headline
+                    .strip_prefix(self.headline.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
         })
     }
 }
@@ -193,31 +204,40 @@ mod tests {
         assert!(!parse.matches(missing));
     }
 
-    /// An agent ran its own narrative on after the G-55 refusal on one line, so
-    /// six reports of one refusal each counted as the first.
+    /// An agent ran its own notes on after the G-55 refusal on one line, so six
+    /// reports of one refusal each counted as the first.
     #[test]
     fn one_refusal_with_different_trailing_narratives_counts_as_recurrences() {
         let ledger = tempfile::tempdir().unwrap();
         let now = chrono::Utc::now();
-        let refusal = "CLOSE GATE TIMED OUT: Delivery merged into its target before close for task cas-1 on main exhausted the remaining delivery proof budget. No close or park was authorized. Retry close.";
-        // A row recorded before this fix keyed on the whole line, narrative included.
-        let old_key = "G-55|close gate timed out delivery merged into its target before close for task # on main exhausted the remaining delivery proof budget no close or park was authorized retry close seen twice since standup";
-        std::fs::write(
-            ledger.path().join(super::REPORT_LEDGER),
-            format!("{}\n", serde_json::json!({ "at": now, "key": old_key })),
-        )
-        .unwrap();
-        let count = |actual: &str| {
-            let key = RefusalFingerprint::of(actual).unwrap();
-            super::record_report(ledger.path(), &key, "agile-dragon-9", "unassigned", "t", now).unwrap()
-        };
+        let close = "CLOSE GATE TIMED OUT: Delivery merged into its target before close for task cas-1 on main exhausted the remaining delivery proof budget. No close or park was authorized. Retry close.";
+        let attribution = "base attribution returned a different revision [G-61]";
+        let widened = "widened run did not prove a nonempty clean delivery [G-61]";
+        // Rows recorded before this fix keyed on the whole line, notes included;
+        // the second only mentions the attribution refusal after its own.
+        let legacy = [
+            "G-61|base attribution returned a different revision seen on the first close",
+            "G-61|widened run did not prove a nonempty clean delivery after base attribution returned a different revision",
+        ];
+        let rows: String = legacy.iter().map(|key| format!("{}\n", serde_json::json!({ "at": now, "key": key }))).collect();
+        std::fs::write(ledger.path().join(super::REPORT_LEDGER), rows).unwrap();
+        let reports = [
+            format!("{close} Timing inclusive: occurred 3 consecutive times, once during batch_receipt. [G-55]"),
+            format!("{close} It recurred on an idle host with nothing else running. [G-55]"),
+            format!("{attribution} while proving the web delivery on a busy host"),
+            format!("{attribution} again after rebasing onto main"),
+            // A different refusal under the same gate keeps its own count.
+            format!("{widened} after the rebase"),
+        ];
+        let counts: Vec<usize> = reports
+            .iter()
+            .map(|actual| {
+                let key = RefusalFingerprint::of(actual).unwrap();
+                super::record_report(ledger.path(), &key, "agile-dragon-9", "unassigned", "t", now).unwrap()
+            })
+            .collect();
 
-        let first = format!("{refusal} Timing inclusive: occurred 3 consecutive times, once during batch_receipt. [G-55]");
-        let second = format!("{refusal} It recurred on an idle host with nothing else running. [G-55]");
-        // A different refusal under the same gate keeps its own count.
-        let other = "DELIVERY CONTENT CHECK TIMED OUT: proving task cas-1's delivery abc1234 on main exhausted the remaining delivery proof budget (9 ms in this check). No close or park was authorized. [G-55]";
-
-        assert_eq!((count(&first), count(&second), count(other)), (2, 3, 1));
+        assert_eq!(counts, [1, 2, 2, 3, 2]);
     }
 
     #[test]

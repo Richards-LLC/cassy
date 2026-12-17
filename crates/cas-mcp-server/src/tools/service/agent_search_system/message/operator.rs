@@ -68,7 +68,7 @@ pub fn commander_reply_framing(root: Option<&std::path::Path>, message: &cas_sto
     let directive = if attached {
         "Reply once in this pane. Completed supervisor answers mirror to Commander.".to_owned()
     } else {
-        format!("Reply once via `coordination action=message target=operator in_reply_to={}`. \
+        format!("Reply once via `coordination action=message target=operator in_reply_to={} summary=<summary> message=<answer>`. \
             Do not repeat the answer in this pane.", message.id)
     };
     Some(format!("{directive}\n{COMMANDER_REPLY_CONTRACT_POINTER}\n"))

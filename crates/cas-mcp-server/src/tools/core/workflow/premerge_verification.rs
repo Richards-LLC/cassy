@@ -1368,6 +1368,15 @@ impl Candidate {
 }
 
 impl Approval {
+    pub(super) fn for_batch_recheck(root: &Path, dispatch: &VerificationDispatch, verdict: &str) -> Option<Self> {
+        let (candidate, target_catch_up) = bound_candidate(root, dispatch).ok()??;
+        Some(Self {
+            candidate, dispatch_id: dispatch.id.clone(), verdict_id: verdict.into(), target_catch_up,
+            target_advance: TargetAdvancePolicy::ExistingProof,
+        })
+    }
+
+
     fn promotion(&self) -> Result<Option<Promotion>, String> {
         let path = self.candidate.directory()?.join("promotion.json");
         let bytes = match std::fs::read(&path) {

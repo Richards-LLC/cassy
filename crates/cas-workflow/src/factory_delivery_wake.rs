@@ -508,13 +508,10 @@ pub fn follow_parked_pushes(root: &Path, session: &str) -> Result<()> {
 }
 
 /// cas-8ac3: a parked pushed delivery as its target's landing queue takes it.
-/// The declared work target is read with the target it resolved to, so a later
-/// retarget shows as a change.
 pub struct Parked {
     pub task: String,
     pub branch: String,
     pub sha: String,
-    pub work_target: Option<cas_types::WorkTarget>,
 }
 
 /// cas-8ac3: candidate CI starts at park. Every parked pushed delivery of this
@@ -536,7 +533,7 @@ pub fn stage_landing_candidates(root: &Path, session: &str) -> Result<()> {
             else { continue };
         let Ok(context) = delivery_context(root, tasks.as_ref(), &task) else { continue };
         targets.entry(context).or_default().push(Parked {
-            task: task.id.clone(), branch, sha, work_target: task.deliverables.work_target.clone(),
+            task: task.id.clone(), branch, sha,
         });
     }
     for ((project, target), parked) in targets {

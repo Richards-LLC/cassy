@@ -19,5 +19,6 @@
   delivery that cannot be merged onto main is refused with what failed (the
   conflicting files, the regeneration step or the candidate push) instead of
   waiting. The landing takes the same checkout and unsaved-work checks as any
-  merge. Where main lands through pull requests, one is opened only when it
-  produces the proven tree; otherwise the delivery is held.
+  merge, including edits on either side of a rename. Cassy holds a
+  delivery when a protected branch requires GitHub auto-merge because the
+  queue can change the base after the candidate was tested.

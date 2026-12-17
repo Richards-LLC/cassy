@@ -10,6 +10,25 @@ use super::*;
 /// as an approval that still stands.
 pub(super) const APPROVAL_CHANGED_UNDER_LOCK: &str = "approval_changed_under_lock";
 
+pub(super) fn protected_pr_route<T>(
+    publish_before_ref: bool, default_target: bool, landing: Option<&landing_candidate::Landing>, receipt_owed: bool,
+    probe: impl FnOnce() -> Result<Option<T>, McpError>,
+) -> Result<Option<T>, McpError> {
+    if !publish_before_ref || !default_target {
+        return Ok(None);
+    }
+    let route = probe()?;
+    if route.is_some() && (landing.is_some() || receipt_owed) {
+        return Err(McpError {
+            code: ErrorCode::INVALID_PARAMS,
+            message: Cow::from(crate::gates::tag("G-108",
+                "LANDING RECEIPT REQUIRED: GitHub auto-merge pins only the source commit. It cannot enforce the proven base and tree or rebuild the candidate when the target moves. No pull request was queued. Local target and source retained.")),
+            data: Some(serde_json::json!({"reason": "landing_receipt_pr_unsupported"})),
+        });
+    }
+    Ok(route)
+}
+
 /// Save a pending-CI merge retry. Returns its notice and, once armed, the
 /// reason the refusal carries.
 fn arm_pending_ci_retry(root: &Path, request: &crate::factory_ci_retry::Retry) -> (String, Option<serde_json::Value>) {
@@ -587,7 +606,7 @@ impl CasCore {
                 task: task_id.map_or_else(|| format!("merge-{sha}"), str::to_string),
                 branch: worktree.branch.clone(),
                 parked: scoped_task.as_deref().is_some_and(|task| task.status == cas_types::TaskStatus::AwaitingMerge),
-                work_target: scoped_task.as_deref().and_then(|task| task.deliverables.work_target.clone()),
+                allow_trunk,
                 sha,
             });
         // A receipt target that could not be measured starts no review either.
@@ -1246,7 +1265,7 @@ impl CasCore {
             // GitHub origin whose canonical lookup (or the CI walk before it)
             // failed never asked the queue; merging locally hit GH013.
             // gate[G-111 merge-admission integrity]: Protected default branch requires a PR
-            if default_target
+            if publish_before_ref && default_target
                 && branch_ci_lookup.repo.is_none()
                 && !matches!(crate::github_repo::origin_slug(&cwd, BRANCH_CI_LOOKUP_TIMEOUT), Ok(None))
             {
@@ -1257,15 +1276,10 @@ impl CasCore {
                     rate_limited_lookup(&branch_ci_state).unwrap_or("GitHub repository unresolved"),
                 ))));
             }
-            // cas-8ac3: whether a pull request lands this target decides what
-            // its candidate may carry, so the queue is asked before the
-            // candidate is confirmed and before anything is published.
             let protected_pr_refusal = |error: String| Self::error(ErrorCode::INVALID_PARAMS,
                 crate::gates::tag("G-111", format!("PROTECTED_DEFAULT_BRANCH_REQUIRES_PR: {error}. Local target and source retained.")));
-            let mut pr_route = None;
-            if default_target
-                && let Some(slug) = branch_ci_lookup.repo.as_deref()
-            {
+            let pr_route = protected_pr_route(publish_before_ref, default_target, proven_landing.as_ref(), receipt_owed, || {
+                let Some(slug) = branch_ci_lookup.repo.as_deref() else { return Ok(None) };
                 if !force && source_worktree_live {
                     let dirty = manager.git().classify_dirty_status(&worktree.path)
                         .map_err(|error| worktree_merge_mcp_error(error.into(), &worktree.branch, &worktree.parent_branch))?;
@@ -1281,33 +1295,18 @@ impl CasCore {
                 let source = parked_source_tip.as_deref().or(observed_source_tip.as_deref())
                     .map(str::to_string).or_else(|| manager.git().resolve_commit(&worktree.branch))
                     .ok_or_else(|| Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-111", "PR source tip is unresolved")))?;
-                if super::super::protected_pr::queued(&cwd, slug, &worktree.parent_branch).map_err(protected_pr_refusal)? {
-                    pr_route = Some((slug, source));
-                }
-            }
-            // cas-8ac3: this delivery passed every gate of its own merge. Its
-            // candidate lands once each delivery in it has; until then it
-            // waits, and nothing of it is queued, recorded or published.
+                let queued = super::super::protected_pr::queued(&cwd, slug, &worktree.parent_branch).map_err(protected_pr_refusal)?;
+                Ok(queued.then_some((slug, source)))
+            })?;
             if let Some(landing) = proven_landing.as_ref() {
-                let covers = match pr_route.as_ref() {
-                    // A pull request lands one delivery, merged by GitHub with
-                    // no regeneration: only a candidate that is exactly that.
-                    Some((_, source)) => match landing.proven.pull_request_lands_it(&cwd, source) {
-                        Err(error) if !landing.proven.batch() => {
-                            return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-108", format!(
-                                "{ci_prefix}LANDING TREE DIFFERS: {error}. No pull request was queued and nothing landed. Commit the regenerated output on {} and park that commit.",
-                                worktree.branch,
-                            ))));
-                        }
-                        covered => covered.map_err(landing_candidate::Alone::Batch),
-                    },
-                    None if !landing.proven.batch() => Ok(()),
-                    None if production_batch.is_some() => Err(landing_candidate::Alone::Member(
-                        "its production QA batch is bound to the target tip".to_string(),
-                    )),
-                    None => premerge_approval.as_ref().map_or(Ok(()), |approval| {
-                        approval.candidate.verify_landing(&landing.proven.commit).map_err(landing_candidate::Alone::Member)
-                    }),
+                let covers = if !landing.proven.batch() {
+                    Ok(())
+                } else if production_batch.is_some() {
+                    Err("its production QA batch is bound to the target tip".to_string())
+                } else {
+                    premerge_approval.as_ref().map_or(Ok(()), |approval| {
+                        approval.candidate.verify_landing(&landing.proven.commit)
+                    })
                 };
                 let review = premerge_approval.as_ref().map(|approval| (approval.dispatch_id.clone(), approval.verdict_id.clone()));
                 if let Err(hold) = landing.confirm(&cas_root, &cwd, &worktree.parent_branch, review, covers) {

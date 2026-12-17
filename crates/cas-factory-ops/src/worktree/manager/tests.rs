@@ -1952,6 +1952,8 @@ fn proven_candidate_takes_every_merge_check() {
     let mut config = WorktreeConfig::default();
     config.auto_merge = true;
     let mut manager = WorktreeManager::new(&repo_path, config).unwrap();
+    let old = " old\tname.rs ";
+    commit_file(&repo_path, old, "before\n", "tracked source");
     let epic_branch = manager.create_epic_branch("Proven Candidate").unwrap();
     manager.git().checkout(&epic_branch).unwrap();
     let mut worktree = manager.create_for_worker("candidate-worker").unwrap();
@@ -1967,6 +1969,7 @@ fn proven_candidate_takes_every_merge_check() {
     let source = git(&wt_path, &["rev-parse", "HEAD"]);
     // The candidate: the delivery on the target's tip, with regenerated output.
     git(&wt_path, &["checkout", "-q", "--detach"]);
+    git(&wt_path, &["mv", old, "new.rs"]);
     commit_file(&wt_path, "generated.txt", "generated\n", "regenerate");
     let candidate = git(&wt_path, &["rev-parse", "HEAD"]);
     git(&wt_path, &["checkout", "-q", &worktree.branch]);
@@ -1987,6 +1990,24 @@ fn proven_candidate_takes_every_merge_check() {
     );
     git(&repo_path, &["rm", "-q", "-f", "--cached", "generated.txt"]);
     std::fs::remove_file(repo_path.join("generated.txt")).unwrap();
+
+    for staged in [false, true] {
+        if staged {
+            git(&repo_path, &["mv", old, "operator.rs"]);
+        } else {
+            std::fs::write(repo_path.join(old), "operator edit\n").unwrap();
+        }
+        let conflict = manager
+            .merge_preserving_worktree_at_with_publication(&mut worktree, false, false, &source, Some(&mut publish), Some(&candidate))
+            .expect_err("both renames and edits at the incoming rename source must block publication");
+        assert!(matches!(&conflict, WorktreeError::Git(GitError::MergeCheckoutDirty(_))), "{conflict:?}");
+        assert!(!published.get());
+        if staged {
+            git(&repo_path, &["mv", "operator.rs", old]);
+        } else {
+            git(&repo_path, &["restore", "--", old]);
+        }
+    }
 
     let unsaved = wt_path.join("new_module.rs");
     std::fs::write(&unsaved, "pub fn not_yet_committed() {}").unwrap();

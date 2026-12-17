@@ -1696,7 +1696,7 @@ impl GitOperations {
     /// set instead of refusing on any dirty path at all.
     pub fn merge_touched_paths(&self, target: &str, source: &str) -> Result<Vec<String>> {
         let output = Command::new("git")
-            .args(["diff", "--name-only", &format!("{target}...{source}"), "--"])
+            .args(["-c", "core.quotepath=false", "diff", "--no-renames", "--name-only", "-z", &format!("{target}...{source}"), "--"])
             .current_dir(&self.repo_root)
             .output()?;
 
@@ -1706,12 +1706,9 @@ impl GitOperations {
             ));
         }
 
-        Ok(String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_string)
-            .collect())
+        let paths = std::str::from_utf8(&output.stdout)
+            .map_err(|_| GitError::CommandFailed("merge paths contain a non-UTF-8 filename".into()))?;
+        Ok(paths.split_terminator('\0').map(str::to_owned).collect())
     }
 
     /// Merge `source_branch` into `target_branch` **without touching the

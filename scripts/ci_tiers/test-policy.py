@@ -726,20 +726,23 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
         self.assertEqual(len(tip_groups), len(factory))
         self.assertTrue(candidate_groups.isdisjoint(tip_groups))
 
+        rollup = jobs['fast-validation']['concurrency']
         for event, ref in [('workflow_dispatch', 'refs/heads/main'), ('push', 'refs/heads/epic/ordinary'),
                            ('push', 'refs/heads/main'), ('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1')]:
             with self.subTest(event=event, ref=ref):
-                concurrency = workflow['concurrency']
                 first = {**older, 'github.event_name': event, 'github.ref': ref}
                 second = {**first, 'github.run_id': '2'}
-                self.assertFalse(self.gh_expr(concurrency['cancel-in-progress'], first))
-                self.assertNotEqual(group(concurrency, first), group(concurrency, second))
+                self.assertFalse(self.gh_expr(workflow['concurrency']['cancel-in-progress'], first))
+                # cas-e5b2: a later main push never cancels a landed commit's rollup.
+                for concurrency in (workflow['concurrency'], rollup):
+                    self.assertNotEqual(group(concurrency, first), group(concurrency, second))
 
         pr = {**older, 'github.event_name': 'pull_request', 'github.ref': 'refs/pull/42/merge',
               'github.event.pull_request.number': 42}
-        rollup = jobs['fast-validation']['concurrency']
         self.assertTrue(self.gh_expr(rollup['cancel-in-progress'], pr))
         self.assertEqual(group(rollup, pr), group(rollup, {**pr, 'github.sha': tip['github.sha']}))
+        main = {**older, 'github.ref': 'refs/heads/main', 'github.run_id': '42'}
+        self.assertNotEqual(group(rollup, pr), group(rollup, main))
 
         caller = policy.load(self.root / '.github/workflows/full-validation.yml')
         self.assertNotIn('concurrency', caller)

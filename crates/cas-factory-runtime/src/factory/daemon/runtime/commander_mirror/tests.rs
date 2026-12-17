@@ -1868,7 +1868,8 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
     assert_eq!(bound(), [Some(first)]);
     agent.metadata.insert("supervisor_cli".into(), "agy".into());
     store.update(&agent).unwrap();
-    scan(&agent, &mut MirrorScanState::default());
+    state = MirrorScanState::default();
+    scan(&agent, &mut state);
     assert_eq!(bound(), [Some(first)], "a daemon restart must not mirror it again");
 
     // cas-461f: each agy turn is one turn row: its planner responses' usage,

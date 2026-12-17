@@ -7,6 +7,122 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-17
+
+### Fixed — Reminders
+
+- **A restarted supervisor can cancel reminders its earlier session set** — Was:
+  a supervisor that came back under a new agent ID got "not owned by this
+  agent" from `remind_cancel` for its previous session's reminders, and the
+  stale reminder still woke it. Now: a reminder a supervisor sets in its
+  factory records that registration, factory, machine and supervisor name.
+  `remind_cancel` accepts that registration, or a live supervisor with the
+  same name in the same factory and machine whose recorded handoff claims
+  lead back to it. A cancelled reminder never fires. Another factory or
+  name that claimed the handoff, an older supervisor that outlived the
+  owner, other machines, workers and a reused owner ID are refused.
+  Reminders set before this change still need their exact owner.
+
+### Tests — Search
+
+- **Search batch indexing test no longer fails on slow runners** — Was: a
+  test required one batch commit of 50 search entries to run at least twice
+  as fast as 50 single commits, and a loaded runner measured 1.7x and failed
+  unrelated deliveries. Now: the test checks that a daemon batch publishes
+  every entry and counts index segments, which catches a batch that commits
+  once per entry, with no clock involved.
+
+### Fixed — Factory
+
+- **Literal shell variables resolve in the workspace contract** — Was:
+  `X="/allowed/dir"; ln -s a "$X/b"` was refused as a link with an unresolved
+  shell variable, and `A="/path/tool"; "$A" --help` as an unresolved shell
+  executable. Writes, deletes, links, executables and `cd` also trusted values
+  that a later reassignment, a conditional, an assignment-like argument, a
+  command-local prefix, `read`, field splitting, a background job, a
+  `${NAME:=...}` default or a builtin such as `printf -v`, `alias` or `shopt`
+  could change, and a credential read missed the value before a command-local
+  prefix. Now: those decisions use one binding source. A leading run of
+  `NAME=value` statements binds a literal value, which may name an earlier
+  one, when the script defines that name nowhere else and every statement is
+  in the supported grammar. Beside a background job only a `;`- or
+  newline-terminated assignment binds. A variable command word must resolve
+  to a path, and the test commands `[` and `[[` keep the binding. An unchanged `$HOME` binds, `$PWD` binds inside that run, and
+  `cd "$OLDPWD"` uses the known previous directory. Assigning a name bash
+  sets or reads, or an unclean child shell invocation, leaves the script
+  unbound, and an unresolved `$` root stays unresolved after `cd`.
+  Credential reads keep both values around a command-local prefix.
+
+### Fixed — Landing policy compatibility
+
+- **Keep installed gates compatible** — Landing-policy readers accept additional fields within supported schema versions while still refusing missing or malformed required fields. A newer schema version now names the required upgrade and directs the supervisor to `cas update`. CI pins the checked-in policy's version 1 contract.
+
+### Fixed — Test account isolation
+
+- **Codex trust isolation** — Tests and release-gate suites now isolate `CODEX_HOME`, including integration subprocesses. A transaction tripwire rejects test writes outside temporary storage and follows config symlinks before checking the destination.
+
+## [5.3.0] - 2026-12-17
+
+### Fixed — Factory
+
+- **Codex supervisors keep their authority when a native child connects to Cassy** — Was:
+  after a native child made its first Cassy call, the Codex supervisor's
+  own calls, such as `task request_changes` and `whoami`, were refused
+  with "Ended supervisor requires a new SessionStart" until it ran
+  `session_start` by hand. The earlier fix covered supervisors that had
+  registered through Cassy's own connection, but not Codex supervisors
+  registered by their startup hook. Now: those supervisors keep working
+  while the child's connection is live. A supervisor whose session has
+  ended, or whose identity a later session has taken, is still refused.
+- **Antigravity keeps its git watcher in Cassy repos** — Was: the worker commit and push guard turned on `extensions.worktreeConfig`, which go-git rejects, so every agy session logged "Unable to start git event watcher" and lost git change events. Now: worker guards and the main checkout's `.githooks` (`scripts/install-git-hooks.sh`) are scoped with escaped `includeIf "gitdir:"` includes. An older build's extension is retired once per repo at factory start or by the new `cas factory doctor --fix`: only when every `config.worktree` is exactly what Cassy had git write, after checking that every checkout resolves the same hooks path without it, and it is set back if any checkout changes. `config.worktree` files are never edited or deleted, and an existing include file Cassy did not write is never written over (the migration and the installer both stop). Any other repo is left untouched, and `cas factory doctor` shows a "Git watch" warning with the manual step.
+- **Codex's config no longer keeps entries for removed workers** — Was: each Codex worker launch added its worktree to `[projects]` and about
+  five `[hooks.state]` entries to the Codex `config.toml`, and nothing removed
+  them, so one shared config reached 481 KB, mostly entries for removed
+  worktrees, and Codex parsed all of it on every launch. Now: each Codex
+  launch, inside the same locked write that trusts its own worktree, cuts the
+  project-trust and hook-state tables of Cassy worktrees that no longer exist,
+  so every Codex home Cassy writes to is cleaned by its own next launch. Only
+  the exact lines of those tables are cut and every other byte is kept;
+  entries for other projects, for a worktree whose repository root is gone
+  (an unmounted volume or a moved repo), and entries with another trust level, other keys or
+  comments are kept.
+- **A supervisor can read its Codex worker's transcript again** — Was:
+  `peer_transcript` answered "transcript is unavailable" for every Codex
+  agent. A factory Codex pane is registered under a `codex-<name>-<uuid>`
+  session, while Codex names its rollout by its own thread ID, often under a
+  named `CODEX_HOME`, and matching by the shared working directory is refused.
+  Now: the pane's own Codex hook records which thread its session runs, in
+  that pane's `CODEX_HOME`, and `peer_transcript` reads that thread's rollout
+  from the agent's account, however old, only when the rollout's file name
+  and session metadata both name that thread. Another session sharing the
+  working directory is still never read.
+- **Antigravity supervisors verify handoffs and keep replies short** — Was: a
+  Gemini supervisor on Antigravity resumed on the handoff's word and idled
+  while CI ran past a production boot crash, reported a logged-out CLI as a
+  gap without checking what was installed, answered the operator with walls of
+  SHAs, paths and task ids, and read a terse "no" as a scope cut. Now: its
+  supervisor contract treats a handoff as a hypothesis (triage startup
+  warnings, re-read claimed status, pre-flight the next unverified gate
+  read-only before idling), probes local CLIs, their auth, skills and MCP
+  servers before reporting a gap, keeps operator replies to a few plain lines
+  with ids only on request, and answers or asks on an ambiguous terse reply
+  before changing scope. Other harnesses are unchanged.
+
+### Fixed — Landing receipts
+
+- **Docs-only deliveries can land with docs CI** — Factory CI names its successful docs fan-in with the comparison base. Main admits a docs-only delivery only on that proof from the latest factory run at the landing base. The docs result provides no code validation; code deliveries keep their existing verdicts and retry behavior. Moved bases, superseded proofs and proofs from other events refuse docs admission.
+
+<!-- ci-jobs-removed: ci.yml:landing-proof -->
+
+### Fixed — CI
+
+- **Main pushes keep their Fast Validation result** — Was: every main push
+  shared one Fast Validation group, so the next push cancelled the previous
+  commit's rollup even after all its shards passed (6 of the last 25 main
+  runs, including v5.2.0's tip). Now: only pull requests and factory branches
+  cancel their own superseded runs; every main, tag, queue and scheduled run
+  keeps its own group and reaches a result.
+
 ## [5.2.0] - 2026-12-17
 
 ### Changed — Skills

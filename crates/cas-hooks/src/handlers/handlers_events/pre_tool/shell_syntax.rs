@@ -111,6 +111,20 @@ pub(super) struct ShellLexed {
     pub(super) unresolved_at: Option<usize>,
     /// Raw parameter bodies: numeric operand checks must retain source quoting.
     pub(super) parameters: Vec<(usize, usize)>,
+    /// Each `$NAME` or `${NAME}` the shell expands as written: unescaped and
+    /// outside single quotes and any other expansion (cas-9bae).
+    pub(super) references: Vec<ShellReference>,
+}
+
+/// A simple parameter reference, located in the source and in its token's word.
+pub(super) struct ShellReference {
+    /// Source offset of the `$`.
+    pub(super) at: usize,
+    /// Byte range of `$NAME` or `${NAME}` in the token's word.
+    pub(super) word: std::ops::Range<usize>,
+    pub(super) name: String,
+    /// Inside double quotes, so the expansion is not field-split or globbed.
+    pub(super) quoted: bool,
 }
 
 pub(super) fn factory_shell_tokens_for_projection(
@@ -179,6 +193,7 @@ pub(super) fn factory_shell_lex(command: &str, projection: ShellProjection, dept
     let mut ends = Vec::new();
     let mut unresolved_at = None;
     let mut parameters = Vec::new();
+    let mut references = Vec::new();
     let mut word = String::new();
     let mut literal = true;
     let mut word_quoted = false;
@@ -359,7 +374,17 @@ pub(super) fn factory_shell_lex(command: &str, projection: ShellProjection, dept
                     expansion.balance -= 1;
                     if expansion.balance == 0 {
                         if expansion.opening == '{' {
-                            parameters.push((expansion.start + 2, index));
+                            let start = expansion.start;
+                            parameters.push((start + 2, index));
+                            let name = &command[start + 2..index];
+                            if expansions.len() == 1 && is_shell_variable_name(name) {
+                                references.push(ShellReference {
+                                    at: start,
+                                    word: word.len() - (index + 1 - start)..word.len(),
+                                    name: name.to_string(),
+                                    quoted: quote == Some('"'),
+                                });
+                            }
                         }
                         expansions.pop();
                     }
@@ -380,6 +405,19 @@ pub(super) fn factory_shell_lex(command: &str, projection: ShellProjection, dept
             }
             if matches!(ch, '$' | '`') || (quote.is_none() && matches!(ch, '*' | '?' | '[')) {
                 literal = false;
+            }
+            if ch == '$'
+                && command[index + 1..].starts_with(|ch: char| ch == '_' || ch.is_ascii_alphabetic())
+                && command.as_bytes()[..index].iter().rev().take_while(|&&ch| ch == b'\\').count() % 2 == 0
+            {
+                let name = &command[index + 1..];
+                let name = &name[..name.find(|ch: char| ch != '_' && !ch.is_ascii_alphanumeric()).unwrap_or(name.len())];
+                references.push(ShellReference {
+                    at: index,
+                    word: word.len()..word.len() + 1 + name.len(),
+                    name: name.to_string(),
+                    quoted: quote == Some('"'),
+                });
             }
         }
         match quote {
@@ -470,7 +508,7 @@ pub(super) fn factory_shell_lex(command: &str, projection: ShellProjection, dept
         &mut word_quoted,
         &mut ends, command.len(),
     );
-    ShellLexed { tokens, literals, ends, unresolved_at, parameters }
+    ShellLexed { tokens, literals, ends, unresolved_at, parameters, references }
 }
 
 /// Return shell statements with heredoc bodies and comments removed. Quoted

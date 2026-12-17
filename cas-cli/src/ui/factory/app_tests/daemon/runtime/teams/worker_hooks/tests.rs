@@ -6,6 +6,11 @@ pub use cas_factory_runtime::factory::daemon::runtime::teams::worker_hooks::test
 use cas_factory_runtime::factory::daemon::runtime::teams::worker_hooks::tests as real;
 
 #[test]
+fn factory_start_retires_worktree_config_before_preparing_worktrees() {
+    real::factory_start_retires_worktree_config_before_preparing_worktrees();
+}
+
+#[test]
 fn install_worker_pre_commit_hook_appends_to_existing_hook() {
     real::install_worker_pre_commit_hook_appends_to_existing_hook();
 }
@@ -48,6 +53,36 @@ fn installed_hook_blocks_commit_on_epic_branch() {
 #[test]
 fn installed_hook_blocks_commit_on_non_factory_branch() {
     real::installed_hook_blocks_commit_on_non_factory_branch();
+}
+
+#[test]
+fn migration_keeps_worktree_config_for_owner_bytes_and_doctor_reports_it() {
+    real::migration_keeps_worktree_config_for_owner_bytes_and_doctor_reports_it();
+}
+
+#[test]
+fn migration_keeps_worktree_config_on_read_errors() {
+    real::migration_keeps_worktree_config_on_read_errors();
+}
+
+#[test]
+fn migration_keeps_worktree_config_when_an_include_file_is_owner_data() {
+    real::migration_keeps_worktree_config_when_an_include_file_is_owner_data();
+}
+
+#[test]
+fn migration_keeps_worktree_config_when_the_shared_config_shadows_a_guard() {
+    real::migration_keeps_worktree_config_when_the_shared_config_shadows_a_guard();
+}
+
+#[test]
+fn migration_removes_a_false_worktree_config_key_and_nothing_else() {
+    real::migration_removes_a_false_worktree_config_key_and_nothing_else();
+}
+
+#[test]
+fn migration_retires_worktree_config_and_keeps_every_hooks_path() {
+    real::migration_retires_worktree_config_and_keeps_every_hooks_path();
 }
 
 #[test]

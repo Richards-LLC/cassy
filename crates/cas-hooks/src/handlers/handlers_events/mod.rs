@@ -51,3 +51,4 @@ pub use publication_gate::release_notes_post as violet_release_notes_post;
 pub use publication_gate::post_release_post_denial as violet_post_release_denial;
 #[cfg(test)]
 pub(crate) use pre_tool::is_harness_session_scratchpad;
+pub(crate) use pre_tool::ensure_codex_session_scratch;

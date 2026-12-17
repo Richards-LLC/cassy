@@ -35,6 +35,7 @@ pub fn handle_session_start(
     let _hooks_done = crate::timings::SupervisorMarkOnDrop("session_hooks");
     let snapshot_reset_error = cas_root.and_then(|root| crate::state_snapshot::reset(root, input));
     let timer = TraceTimer::new();
+    crate::handlers::handlers_events::ensure_codex_session_scratch(input);
 
     // Computed inside the inner `cas_root` block and applied to the output
     // after context building (cas-ae09). None for non-factory sessions.

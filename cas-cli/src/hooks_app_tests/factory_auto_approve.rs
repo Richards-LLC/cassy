@@ -600,3 +600,86 @@ fn factory_write_under_another_session_scratchpad_is_denied() {
         assert!(deny_reason(&out).is_some(), "{command}: {out:?}");
     }
 }
+
+/// cas-cbb4: a Codex session has no Claude scratchpad. SessionStart provisions
+/// a private `~/.cas/codex-scratch/<session>` (each component 0700), so a fresh
+/// session's first write lands there with no `mkdir` (Codex runs any call the
+/// hook does not deny), and its refusals name that root. Another session's
+/// stays refused, and its files are never deletable as stale runtime leftovers.
+/// A component that is a link, a file, open to others or not exactly 0700 is
+/// never created through or advertised, and grants nothing, not even Claude's.
+#[test]
+fn codex_session_writes_its_own_scratch_and_refusals_name_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut env = super::fixtures::home_env();
+    set_role_env(&mut env, Some("worker"));
+    env.set("CAS_HOOK_HARNESS", "codex");
+    std::fs::create_dir_all(env.home().join(".cas")).unwrap();
+    let scratch = env.home().join(".cas").canonicalize().unwrap().join("codex-scratch");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let input = |session: &str, command: &str| HookInput {
+        session_id: session.into(),
+        tool_input: Some(serde_json::json!({"command": command, "workdir": "/test"})),
+        ..bash_input(command)
+    };
+    let start = |session: &str| {
+        let start = HookInput { hook_event_name: "SessionStart".into(), cwd: tmp.path().display().to_string(), ..input(session, "") };
+        crate::hooks::handle_session_start(&start, None).expect("session start");
+    };
+    let hook = |session: &str, command: &str| handle_pre_tool_use(&input(session, command), Some(tmp.path())).expect("handler ok");
+    let mode = |path: &std::path::Path| std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777;
+
+    // A fresh session, started twice: private, and its first write needs no mkdir.
+    let session = format!("codex-cbb4-{}", uuid::Uuid::new_v4());
+    let own = scratch.join(&session);
+    start(&session);
+    start(&session);
+    assert_eq!((mode(&scratch), mode(&own)), (0o700, 0o700));
+    let write = format!("echo x > {}/pack.py", own.display());
+    let out = hook(&session, &write);
+    assert!(deny_reason(&out).is_none(), "{out:?}");
+    assert!(std::process::Command::new("sh").args(["-c", &write]).status().unwrap().success());
+    assert_eq!(std::fs::read_to_string(own.join("pack.py")).unwrap(), "x\n");
+    for command in [format!("echo x > {}/other-session/pack.py", scratch.display()), "echo x > /tmp/crisp-merlin-46-merge.log".into()] {
+        let reason = deny_reason(&hook(&session, &command)).expect("refused");
+        assert!(reason.contains(&format!("`{}/`", own.display())) && !reason.contains("/tmp/claude-"), "{reason}");
+    }
+    // Another session's lock, present or not, is its own, never a stale leftover.
+    let foreign = scratch.join(format!("{session}-foreign"));
+    start(&foreign.file_name().unwrap().to_string_lossy());
+    std::fs::write(foreign.join("Cargo.lock"), "").unwrap();
+    for lock in [foreign.join("Cargo.lock"), scratch.join("absent-session/Cargo.lock")] {
+        let out = hook(&session, &format!("rm {}", lock.display()));
+        assert!(deny_reason(&out).is_some(), "{lock:?}: {out:?}");
+    }
+    assert!(foreign.join("Cargo.lock").is_file());
+
+    // A session component that is redirected, a file, open to others or 0500.
+    let elsewhere = tempfile::tempdir().expect("tempdir");
+    let bad = |name: &str| scratch.join(format!("{session}-{name}"));
+    std::os::unix::fs::symlink(elsewhere.path(), bad("link")).unwrap();
+    std::fs::write(bad("file"), "").unwrap();
+    std::fs::create_dir(bad("open")).unwrap();
+    std::fs::set_permissions(bad("open"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir(bad("readonly")).unwrap();
+    std::fs::set_permissions(bad("readonly"), std::fs::Permissions::from_mode(0o500)).unwrap();
+    for name in ["link", "file", "open", "readonly"] {
+        let session = format!("{session}-{name}");
+        start(&session);
+        let claude = format!("/tmp/claude-1000/-p/{session}/scratchpad/x");
+        for command in [format!("echo x > {}/x", bad(name).display()), format!("echo x > {claude}")] {
+            let reason = deny_reason(&hook(&session, &command)).expect("refused");
+            let roots = reason.lines().last().unwrap_or_default();
+            assert!(!roots.contains("/codex-scratch/") && !roots.contains("/tmp/claude-"), "{name}: {reason}");
+        }
+    }
+    assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+
+    // A redirected `codex-scratch` itself: nothing is created through it.
+    std::fs::rename(&scratch, scratch.with_file_name("codex-scratch-moved")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), &scratch).unwrap();
+    start(&session);
+    let reason = deny_reason(&hook(&session, &write)).expect("refused");
+    assert!(!reason.lines().last().unwrap_or_default().contains("/codex-scratch/"), "{reason}");
+    assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+}

@@ -718,7 +718,7 @@ impl Engine<'_> {
             ))),
             Proof::Complete => {}
         }
-        let receipt = landing_receipt::gate(self.policy, self.repo, &head, tip, Some(&runs))?;
+        let receipt = landing_receipt::gate(self.policy, self.repo, &head, tip, Some(&runs), self.slug)?;
         Ok(Proven { receipt, commit: candidate.commits[index].clone(), members: candidate.members.clone() })
     }
 
@@ -805,7 +805,7 @@ fn receipt_target(repo: &Path, target: &str) -> Option<Result<ReceiptTarget, Str
     match landing_receipt::policy_for(repo, target, &tracked) {
         Ok(None) => return None,
         Ok(Some(_)) => {}
-        Err(error) => return Some(Err(error)),
+        Err(error) => return Some(Err(error.to_string())),
     }
     let tip = match git.fetch_merge_target(target) {
         Ok(Some(tip)) => tip,
@@ -813,7 +813,10 @@ fn receipt_target(repo: &Path, target: &str) -> Option<Result<ReceiptTarget, Str
         Ok(None) => return None,
         Err(error) => return Some(Err(format!("origin/{target} could not be fetched ({error})"))),
     };
-    landing_receipt::policy_for(repo, target, &tip).transpose().map(|policy| Ok((tip, policy?, slug(repo))))
+    landing_receipt::policy_for(repo, target, &tip)
+        .map_err(|error| error.to_string())
+        .transpose()
+        .map(|policy| Ok((tip, policy?, slug(repo))))
 }
 
 /// A review entry of `member`, before the target lock: it joins its target's

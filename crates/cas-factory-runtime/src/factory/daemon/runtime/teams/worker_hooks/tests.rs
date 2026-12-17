@@ -392,6 +392,15 @@ pub fn install_worker_pre_commit_hook_does_not_leak_into_main_checkout() {
     TeamsManager::install_worker_pre_commit_hook(&wt_path)
         .expect("install into worker worktree should succeed");
 
+    // cas-31d0: go-git (Antigravity's git watcher) refuses to open a repo
+    // with extensions.worktreeConfig, so the scoping must not need it.
+    let extensions = crate::bounded_process::Command::new("git")
+        .args(["config", "--local", "--get-regexp", r"^extensions\.worktreeconfig$"])
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&extensions.stdout), "", "install enabled extensions.worktreeConfig");
+
     // AC1 — no teardown of any kind runs here (simulating both a clean
     // exit that skips cleanup and an abrupt `kill -9`). The owner's
     // commit on `main` in the PRIMARY checkout must still succeed.
@@ -442,6 +451,209 @@ pub fn install_worker_pre_commit_hook_does_not_leak_into_main_checkout() {
         .args(["worktree", "remove", "--force", &wt_path.to_string_lossy()])
         .current_dir(repo)
         .output();
+}
+
+fn git_ok(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = crate::bounded_process::Command::new("git").args(args).current_dir(dir).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A linked worktree on `factory/<name>` beside `repo`, and its private guard dir.
+fn worktree_beside(repo: &std::path::Path, name: &str) -> (std::path::PathBuf, String) {
+    let path = repo.parent().unwrap().join(format!("{}-{name}", repo.file_name().unwrap().to_string_lossy()));
+    git_ok(repo, &["worktree", "add", "-q", "-b", &format!("factory/{name}"), &path.to_string_lossy(), "main"]);
+    let hooks = format!("{}/hooks-cas-guard", git_ok(&path, &["rev-parse", "--absolute-git-dir"]));
+    (path, hooks)
+}
+
+/// The layout an older Cassy build left: extensions.worktreeConfig on and the
+/// guard in `checkout`'s config.worktree. Returns that file.
+fn legacy_guard(repo: &std::path::Path, checkout: &std::path::Path, hooks: &str) -> std::path::PathBuf {
+    git_ok(repo, &["config", "extensions.worktreeConfig", "true"]);
+    git_ok(checkout, &["config", "--worktree", "core.hooksPath", hooks]);
+    std::path::PathBuf::from(git_ok(checkout, &["rev-parse", "--absolute-git-dir"])).join("config.worktree")
+}
+
+/// cas-31d0: go-git rejects extensions.worktreeConfig, so Antigravity lost its
+/// git watcher in every Cassy repo. Migration retires it when every
+/// config.worktree is exactly what Cassy's old installer (or the main
+/// checkout's installer) had git write: each git dir, including a prunable
+/// worktree whose checkout is gone, keeps its hooks path, and no
+/// config.worktree is touched.
+// app-test #[test]
+pub fn migration_retires_worktree_config_and_keeps_every_hooks_path() {
+    let tmp = make_git_repo_for_hook_test();
+    let repo = tmp.path();
+    let [(running, running_hooks), (pruned, pruned_hooks)] = ["running", "pruned"].map(|name| worktree_beside(repo, name));
+    let pruned_git_dir = git_ok(&pruned, &["rev-parse", "--absolute-git-dir"]);
+    let files = [
+        legacy_guard(repo, &running, &running_hooks),
+        legacy_guard(repo, &pruned, &pruned_hooks),
+        legacy_guard(repo, repo, ".githooks"),
+    ];
+    let before = files.clone().map(|file| std::fs::read(file).unwrap());
+    std::fs::remove_dir_all(&pruned).unwrap();
+
+    assert_eq!(TeamsManager::migrate_worktree_config_extension(repo), WorktreeConfigMigration::Retired);
+
+    assert_eq!(git_ok(repo, &["config", "--list", "--local"]).matches("extensions.worktreeconfig").count(), 0);
+    assert_eq!(git_ok(&running, &["config", "core.hooksPath"]), running_hooks);
+    assert_eq!(git_ok(repo, &["--git-dir", &pruned_git_dir, "config", "core.hooksPath"]), pruned_hooks);
+    assert_eq!(git_ok(repo, &["config", "core.hooksPath"]), ".githooks");
+    assert_eq!(files.clone().map(|file| std::fs::read(file).unwrap()), before, "a config.worktree changed");
+    git_ok(repo, &["worktree", "remove", "--force", &running.to_string_lossy()]);
+    git_ok(repo, &["worktree", "prune"]);
+}
+
+/// cas-31d0: an explicit `extensions.worktreeConfig = false` still stops
+/// go-git. Only that key goes; the dormant config.worktree stays inactive.
+// app-test #[test]
+pub fn migration_removes_a_false_worktree_config_key_and_nothing_else() {
+    let tmp = make_git_repo_for_hook_test();
+    let repo = tmp.path();
+    let (dormant, _) = worktree_beside(repo, "dormant");
+    git_ok(repo, &["config", "extensions.worktreeConfig", "false"]);
+    let owner_file = std::path::PathBuf::from(git_ok(&dormant, &["rev-parse", "--absolute-git-dir"])).join("config.worktree");
+    std::fs::write(&owner_file, "[core]\n\thooksPath = /owner/hooks\n").unwrap();
+    let hooks_before = git_ok(&dormant, &["rev-parse", "--git-path", "hooks"]);
+
+    assert_eq!(TeamsManager::migrate_worktree_config_extension(repo), WorktreeConfigMigration::Retired);
+
+    assert_eq!(git_ok(repo, &["config", "--list", "--local"]).matches("extensions.worktreeconfig").count(), 0);
+    assert_eq!(std::fs::read_to_string(&owner_file).unwrap(), "[core]\n\thooksPath = /owner/hooks\n");
+    assert_eq!(git_ok(&dormant, &["rev-parse", "--git-path", "hooks"]), hooks_before, "a dormant hook became active");
+    git_ok(repo, &["worktree", "remove", "--force", &dormant.to_string_lossy()]);
+}
+
+/// cas-31d0: a config.worktree that is not byte-for-byte Cassy's (here the
+/// guard followed by a malformed section) is owner data. The extension and
+/// the file stay as they are and `cas factory doctor` reports it.
+// app-test #[test]
+pub fn migration_keeps_worktree_config_for_owner_bytes_and_doctor_reports_it() {
+    let tmp = make_git_repo_for_hook_test();
+    let repo = tmp.path();
+    let (running, running_hooks) = worktree_beside(repo, "running");
+    let file = legacy_guard(repo, &running, &running_hooks);
+    let mut bytes = std::fs::read(&file).unwrap();
+    bytes.extend_from_slice(b"[broken\n");
+    std::fs::write(&file, &bytes).unwrap();
+
+    let report = TeamsManager::worktree_config_extension_report(repo, false).expect("doctor reports the extension");
+    assert!(!report.retired && report.detail.contains(&file.display().to_string()), "{report:?}");
+    assert!(report.step.is_some_and(|step| step.contains("config --unset-all extensions.worktreeConfig")));
+    assert!(matches!(TeamsManager::migrate_worktree_config_extension(repo), WorktreeConfigMigration::Kept(_)));
+
+    assert_eq!(git_ok(repo, &["config", "--local", "extensions.worktreeConfig"]), "true");
+    assert_eq!(std::fs::read(&file).unwrap(), bytes, "an owner config.worktree changed");
+    git_ok(repo, &["worktree", "remove", "--force", &running.to_string_lossy()]);
+}
+
+/// cas-31d0: a read error is never taken as "nothing there". An unreadable
+/// sibling config.worktree, or an unreadable worktrees/ dir, keeps the
+/// extension; once readable again the same repo migrates.
+// app-test #[test]
+pub fn migration_keeps_worktree_config_on_read_errors() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = make_git_repo_for_hook_test();
+    let repo = tmp.path();
+    let [(running, running_hooks), (sibling, sibling_hooks)] = ["running", "sibling"].map(|name| worktree_beside(repo, name));
+    legacy_guard(repo, &running, &running_hooks);
+    let sibling_file = legacy_guard(repo, &sibling, &sibling_hooks);
+    let worktrees = repo.join(".git/worktrees");
+    for locked in [&sibling_file, &worktrees] {
+        std::fs::set_permissions(locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let outcome = TeamsManager::migrate_worktree_config_extension(repo);
+        std::fs::set_permissions(locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(outcome, WorktreeConfigMigration::Kept(_)), "{} unreadable: {outcome:?}", locked.display());
+        assert_eq!(git_ok(repo, &["config", "--local", "extensions.worktreeConfig"]), "true");
+    }
+    std::fs::set_permissions(&sibling_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(TeamsManager::migrate_worktree_config_extension(repo), WorktreeConfigMigration::Retired);
+    for path in [&running, &sibling] {
+        git_ok(repo, &["worktree", "remove", "--force", &path.to_string_lossy()]);
+    }
+}
+
+/// cas-31d0: a later local `[core] hooksPath` would shadow Cassy's include
+/// once worktree config stops applying. The pre-check catches it before
+/// anything is removed: the extension stays and the worker keeps its guard.
+// app-test #[test]
+pub fn migration_keeps_worktree_config_when_the_shared_config_shadows_a_guard() {
+    let tmp = make_git_repo_for_hook_test();
+    let repo = tmp.path();
+    let (running, running_hooks) = worktree_beside(repo, "running");
+    legacy_guard(repo, &running, &running_hooks);
+    TeamsManager::install_worker_pre_commit_hook(&running).unwrap();
+    let mut shared = std::fs::OpenOptions::new().append(true).open(repo.join(".git/config")).unwrap();
+    std::io::Write::write_all(&mut shared, b"[core]\n\thooksPath = /owner/hooks\n").unwrap();
+
+    let outcome = TeamsManager::migrate_worktree_config_extension(repo);
+
+    assert!(
+        matches!(&outcome, WorktreeConfigMigration::Kept(reason) if reason.contains("without worktree config")),
+        "the pre-check did not stop it: {outcome:?}"
+    );
+    assert_eq!(git_ok(repo, &["config", "--local", "extensions.worktreeConfig"]), "true");
+    assert_eq!(git_ok(&running, &["config", "core.hooksPath"]), running_hooks);
+    git_ok(repo, &["worktree", "remove", "--force", &running.to_string_lossy()]);
+}
+
+/// cas-31d0: an include destination that exists and is not Cassy's (here an
+/// owner's main-hooks.config) is owner data. The migration keeps the
+/// extension and writes nothing: that file stays byte-identical and no other
+/// include is written either.
+// app-test #[test]
+pub fn migration_keeps_worktree_config_when_an_include_file_is_owner_data() {
+    let tmp = make_git_repo_for_hook_test();
+    let repo = tmp.path();
+    let (running, running_hooks) = worktree_beside(repo, "running");
+    legacy_guard(repo, &running, &running_hooks);
+    legacy_guard(repo, repo, ".githooks");
+    let owner = repo.join(".git/main-hooks.config");
+    std::fs::write(&owner, "[core]\n\thooksPath = /owner/hooks\n").unwrap();
+    let shared = std::fs::read(repo.join(".git/config")).unwrap();
+
+    let outcome = TeamsManager::migrate_worktree_config_extension(repo);
+
+    assert!(
+        matches!(&outcome, WorktreeConfigMigration::Kept(reason) if reason.contains("main-hooks.config")),
+        "{outcome:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&owner).unwrap(), "[core]\n\thooksPath = /owner/hooks\n");
+    assert_eq!(std::fs::read(repo.join(".git/config")).unwrap(), shared, "the shared config changed");
+    assert!(!std::path::Path::new(&running_hooks).with_file_name("cas-guard.config").exists(), "a worker include was written");
+    git_ok(repo, &["worktree", "remove", "--force", &running.to_string_lossy()]);
+}
+
+/// cas-31d0: both factory launch paths (the default daemon init and the
+/// in-process app) prepare worker worktrees through one step, and that step
+/// retires an older build's extension before the first worktree exists.
+// app-test #[test]
+pub fn factory_start_retires_worktree_config_before_preparing_worktrees() {
+    let tmp = make_git_repo_for_hook_test();
+    let repo = tmp.path();
+    let worktrees = tempfile::tempdir().unwrap();
+    legacy_guard(repo, repo, ".githooks");
+    let mut manager = crate::worktree::WorktreeManager::new(
+        repo,
+        crate::worktree::WorktreeConfig {
+            enabled: true,
+            base_path: worktrees.path().to_string_lossy().into_owned(),
+            branch_prefix: "factory/".to_string(),
+            auto_merge: false,
+            cleanup_on_close: false,
+            promote_entries_on_merge: false,
+        },
+    )
+    .unwrap();
+
+    let cwds = super::prepare_worker_worktrees(&mut manager, &["w1".to_string()], "main").unwrap();
+
+    assert_eq!(git_ok(repo, &["config", "--list", "--local"]).matches("extensions.worktreeconfig").count(), 0);
+    assert_eq!(git_ok(repo, &["config", "core.hooksPath"]), ".githooks");
+    assert_eq!(git_ok(&cwds["w1"], &["rev-parse", "--abbrev-ref", "HEAD"]), "factory/w1");
+    git_ok(repo, &["worktree", "remove", "--force", &cwds["w1"].to_string_lossy()]);
 }
 
 /// cas-eac2 (operator D2): a worker push runs the repository's fast-rows

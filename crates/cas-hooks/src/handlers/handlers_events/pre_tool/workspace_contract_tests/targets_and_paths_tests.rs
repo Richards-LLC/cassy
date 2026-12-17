@@ -261,6 +261,183 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
         &bash_input(command, &worktree), &artifacts_root, None, true, Some(&worktree)
     ).expect("unknown values remain guarded");
     assert_eq!(violation.matched_rule, "unresolved shell variable");
+
+    // cas-9bae: only a leading run of literal assignments binds, once for
+    // links, executables, directories and writes, with loops elsewhere.
+    let decide = |command: &str| factory_write_violation(
+        &bash_input(command, &worktree), &artifacts_root, None, true, Some(&worktree)
+    );
+    let (scratch, root) = (artifacts.join("cas-9bae").display().to_string(), root_path.display());
+    for command in [
+        format!("X=\"{scratch}\"; ln -s a \"$X/b\""),
+        "A=\"/usr/bin/true\"; \"$A\" --help; while false; do \"$A\" x; done".to_string(),
+        // The test commands spelled `[` and `[[` are not glob brackets.
+        "T=/usr/bin/true; [ -x \"$T\" ] && \"$T\" arg".to_string(),
+        "T=/usr/bin/true; [[ -x \"$T\" ]] && \"$T\" arg".to_string(),
+        format!("AB_DIR=\"{scratch}\"; AB=\"$AB_DIR/node_modules/.bin/agent-browser\"; \"$AB\" --help"),
+        format!("D={scratch} && cd \"$D\" && printf x > out"),
+        format!("D='{scratch}'; printf x > \"${{D}}/out\""),
+        // The initial PWD binds inside the run; cd takes the directory
+        // model's value of an unmodified OLDPWD.
+        "B=$PWD/out; printf y > \"$B\"".to_string(),
+        format!("cd {scratch} && cd \"$OLDPWD\" && printf x > out"),
+    ] {
+        assert_eq!(decide(&command), None, "a literal binding resolves: {command}");
+    }
+    for (command, landing) in [
+        (format!("X=\"{root}\"; ln -s a \"$X/b\""), root_path.join("b")),
+        ("A=/usr/bin/touch; if true; then \"$A\" ../x; fi".to_string(), root_path.join("x")),
+    ] {
+        let violation = decide(&command).expect("the bound path outside the roots stays guarded");
+        assert_eq!((violation.resolved_path, violation.matched_rule), (landing, "none"), "{command}");
+    }
+    // Each would land outside the worktree while a looser binding says it
+    // stays inside: a later reassignment, an assignment-like argument, a
+    // conditional, a skipped prefix, a builtin mutation, field splitting, a
+    // piped group, a quoted reference or a default. A hard stop or a leading
+    // minus leaves even a safe value unbound. A defined HOME, OLDPWD or PWD
+    // is unknown, and PWD binds only inside the leading run. Assigning any
+    // protected environment name anywhere also drops those directory cases.
+    for command in [
+        "D=/etc; echo hi > \"$D/f\"; D=$P/x".to_string(),
+        "D=../..; printf x > \"$D/config.toml\"; D=.".to_string(),
+        "D=../..; echo D=.; printf x > \"$D/config.toml\"".to_string(),
+        "D=../..; if false; then D=.; fi; printf x > \"$D/config.toml\"".to_string(),
+        "D=../..; D=. true; printf x > \"$D/config.toml\"".to_string(),
+        "D=.; read -r D <<< ../..; printf x > \"$D/config.toml\"".to_string(),
+        "D=\"x ../../config.toml\"; touch $D".to_string(),
+        "D=../..; { D=.; } >/dev/null | cat; printf x > \"$D/config.toml\"".to_string(),
+        format!("R={root}; B=worktree/x; ln -s a \"$R\"'/$B'"),
+        "X=; : \"${X:=../}\"; printf x > \"${X}x\"".to_string(),
+        format!("D={scratch}; eval true; printf x > \"$D/out\""),
+        format!("D={scratch}; for f in a; do printf x > \"$D/$f\"; done"),
+        "D=-x; printf y > \"$D\"".to_string(),
+        format!("D={scratch}; printf x > '$D/out'"),
+        format!("HOME={root}; printf x > \"$HOME/x\""),
+        format!("cd {scratch}; OLDPWD={root}; cd \"$OLDPWD\"; printf x > x"),
+        format!("PWD={root}; B=$PWD/x; printf y > \"$B\""),
+        format!("cd {root}; printf y > \"$PWD/x\""),
+        format!("cd {scratch} && cd \"$OLDPWD\" && printf x > out; PATH=/usr/bin"),
+        "B=$PWD/out; printf y > \"$B\"; IFS=:".to_string(),
+    ] {
+        assert!(decide(&command).is_some(), "an unbound value stays refused: {command}");
+    }
+}
+
+/// cas-9bae repair 5: a binding is used only when the whole script is in the
+/// supported grammar. Each row would land outside the worktree, or could under
+/// a rebinding the guard cannot see, while a looser binding says it stays in.
+#[test]
+fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let root_path = root.path().canonicalize().unwrap();
+    let worktree = root_path.join("worktree");
+    let artifacts = root_path.join("artifacts");
+    for dir in [worktree.join("src"), artifacts.join("cas-9bae"), root_path.join("outside")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let mut env = TestEnvGuard::new();
+    env.remove("CDPATH");
+    let artifacts_root = Some(artifacts.display().to_string());
+    let decide = |command: &str| factory_write_violation(
+        &bash_input(command, &worktree), &artifacts_root, None, true, Some(&worktree)
+    );
+    let (scratch, outside) = (artifacts.join("cas-9bae").display().to_string(), root_path.join("outside").display().to_string());
+    let mut mismatches = Vec::new();
+    for command in [
+        // R8: the six reported cases after a directory change. An unresolved
+        // leading `$` is never joined to the effective directory.
+        "cd src; D=../../..; printf x > \"$D/config.toml\"; D=.".to_string(),
+        "cd src; D=../../..; echo D=.; printf x > \"$D/config.toml\"".to_string(),
+        "cd src; D=../../..; if false; then D=.; fi; printf x > \"$D/config.toml\"".to_string(),
+        "cd src; D=../../..; D=. true; printf x > \"$D/config.toml\"".to_string(),
+        "cd src; D=.; read -r D <<< ../../..; printf x > \"$D/config.toml\"".to_string(),
+        "cd src; D=\"x ../../../config.toml\"; touch $D".to_string(),
+        // R1: with a background job, an `&&`-joined or backgrounded
+        // assignment binds nothing in the parent.
+        format!("D={scratch} && true & printf x > \"$D/x\""),
+        format!("D={scratch} & printf x > \"$D/x\""),
+        format!("{{ D={scratch}; }} & printf x > \"$D/x\""),
+        // A redefinition inside or after a background list still counts.
+        format!("D={scratch}; {{ D={outside}; }} & printf x > \"$D/x\""),
+        format!("D={scratch}; true & D={outside}; printf x > \"$D/x\""),
+        // R2: a dynamic command word must resolve to a path, and printf or
+        // wait with an unresolved option word or a variable option may rebind.
+        format!("D={scratch}; C=read; $C D <<< {outside}; printf x > \"$D/x\""),
+        format!("D={scratch}; O=-v; printf $O D {outside}; printf x > \"$D/x\""),
+        format!("D={scratch}; W=-p; wait $W D; printf x > \"$D/x\""),
+        format!("D={scratch}; printf \"$F\" D x; printf x > \"$D/x\""),
+        // Only `[` and `[[` spelled as the command word are test commands; a
+        // variable holding a bracket or a bracket glob stays unresolved.
+        format!("D={scratch}; B=[; $B -x x ]; printf x > \"$D/x\""),
+        format!("D={scratch}; [a] x; printf x > \"$D/x\""),
+        // R3: builtins that change names, aliases or command lookup.
+        format!("D={scratch}; shopt -s expand_aliases; printf x > \"$D/x\""),
+        format!("D={scratch}; alias ll=ls; printf x > \"$D/x\""),
+        format!("D={scratch}; enable -n printf; printf x > \"$D/x\""),
+        format!("D={scratch}; hash -r; printf x > \"$D/x\""),
+        format!("D={scratch}; let n=1; printf x > \"$D/x\""),
+        // R4: an assignment to any name bash sets or reads.
+        format!("D={scratch}; POSIXLY_CORRECT=1; printf x > \"$D/x\""),
+        format!("D={scratch}; EXECIGNORE=x; printf x > \"$D/x\""),
+        format!("D={scratch}; BASH_CMDS[printf]=/bin/true; printf x > \"$D/x\""),
+        // R5: a default assignment defines its name, and a directory
+        // variable is trusted only while it is proven unchanged.
+        format!("D={scratch}; : \"${{D:=x}}\"; printf y > \"$D/x\""),
+        ": \"${CDPATH:=..}\"; cd outside && printf x > x".to_string(),
+        "declare \"$(printf 'CD%s' PATH)=..\"; cd outside && printf x > x".to_string(),
+        // R6: a child binds only under a proven parent and a clean invocation.
+        format!("env BASH_ENV={outside}/env.sh bash -c 'D={scratch}; printf y; printf x > \"$D/x\"'"),
+        format!("X=1 bash -c 'D={scratch}; printf x > \"$D/x\"'"),
+        format!("true & bash -c 'D={scratch}; printf x > \"$D/x\"'"),
+    ] {
+        if decide(&command).is_none() {
+            mismatches.push(format!("allowed, expected refused: {command}"));
+        }
+    }
+    // Retained: literal links, absolute executables, ordinary bare cd, a
+    // foreground prefix beside a background job, printf data after its
+    // format, and a sanctioned static prefix with an inline dynamic suffix.
+    for command in [
+        format!("D={scratch}; true & echo hi > \"$D/f\""),
+        format!("D={scratch}\nnohup true > \"$D/log\" 2>&1 & printf '%s\\n' \"$!\" > \"$D/pid\""),
+        format!("X=\"{scratch}\"; ln -s a \"$X/b\""),
+        "A=\"/usr/bin/true\"; \"$A\" --help".to_string(),
+        "cd src && ln -s . local && printf x > local/new.rs".to_string(),
+        "cd src; for f in a b; do echo \"$f\"; done; printf x > new.rs".to_string(),
+        format!("cd {scratch} && mkdir -p run-$$ && printf x > run-$$/all.jsonl"),
+    ] {
+        if let Some(violation) = decide(&command) {
+            mismatches.push(format!("refused, expected allowed: {command}: {violation:?}"));
+        }
+    }
+    // R8: after a directory change the effect keeps an unresolved root
+    // rather than joining the new directory onto it.
+    let effects = shell_effects::collect("cd src; printf x > \"$D/x\"", &worktree).expect("collects");
+    if effects.writes.is_empty() || !effects.writes.iter().all(|(path, _)| path == "$D/x") {
+        mismatches.push(format!("unresolved root joined to the cwd: {:?}", effects.writes));
+    }
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+/// cas-9bae R4: every name a clean host bash sets is protected, so assigning
+/// any of them leaves a script without literal bindings.
+#[test]
+fn protected_names_cover_clean_host_bash_variables() {
+    let output = std::process::Command::new("bash")
+        .env_clear()
+        .args(["--noprofile", "--norc", "-c", "compgen -v"])
+        .output()
+        .expect("bash runs");
+    assert!(output.status.success(), "{output:?}");
+    let missing: Vec<String> = String::from_utf8_lossy(&output.stdout).lines()
+        .filter(|name| !shell_effects::PROTECTED_NAMES.contains(name))
+        .map(String::from)
+        .collect();
+    assert!(missing.is_empty(), "clean bash names missing from PROTECTED_NAMES: {missing:?}");
+    for name in shell_effects::ENVIRONMENT_DIRECTORIES {
+        assert!(shell_effects::PROTECTED_NAMES.contains(&name), "{name}");
+    }
 }
 
 #[test]
@@ -478,7 +655,7 @@ fn factory_guard_allows_variable_rm_and_heredoc_inside_registered_worktree() {
     let mut env = TestEnvGuard::with_optional_vars(&[("CAS_CLONE_PATH", None)]);
     env.set("CAS_CLONE_PATH", cwd.path());
     for command in [
-        "B=cas-cli/src/builtins; for h in codex grok; do rm -rf $B/$h/skills/cas-dataviz; done",
+        "B=cas-cli/src/builtins; rm -rf $B/codex/skills/cas-dataviz $B/grok/skills/cas-dataviz",
         "python3 - <<'PY'\np='cas-cli/src/builtins/skills/example.html'; open(p,'w').write('ok')\nPY",
     ] {
         let input = bash_input(command, cwd.path());
@@ -488,6 +665,10 @@ fn factory_guard_allows_variable_rm_and_heredoc_inside_registered_worktree() {
             "registered worktree write should be sanctioned: {command}"
         );
     }
+    // cas-9bae: a `for` loop rebinds names, so the script binds nothing and
+    // the variable deletion stays unresolved.
+    let looped = "B=cas-cli/src/builtins; for h in codex grok; do rm -rf $B/$h/skills/cas-dataviz; done";
+    assert!(factory_unsanctioned_write_path(&bash_input(looped, cwd.path()), &None, None, false).is_some(), "{looped}");
 }
 
 #[test]
@@ -571,11 +752,19 @@ fn sanctioned_static_prefix_allows_dynamic_creation_suffixes_cas_6ada() {
         for command in [
             format!("mkdir -p {}/run-$$; printf proof > {}/run-$$/all.jsonl", base.display(), base.display()),
             format!("printf proof > {}/run-${{RUN_ID}}/all.jsonl", base.display()),
-            format!("S={}/violet-logs-$$; mkdir -p \"$S\"; printf proof > \"$S/all.jsonl\"", base.display()),
-            format!("R={}; S=$R/violet-logs-$RUN_ID; mkdir -p $S; printf proof > $S/all.jsonl", base.display()),
+            format!("S={}/violet-logs; mkdir -p \"$S\"; printf proof > \"$S/all.jsonl\"", base.display()),
         ] {
             assert_eq!(factory_write_violation(&bash_input(&command, &worktree), &artifacts_root,
                 Some(&scratch_root), true, Some(&worktree)), None, "sanctioned static prefix: {command}");
+        }
+        // cas-9bae: only a literal value binds, so an assigned dynamic suffix
+        // stays unresolved. Writing the suffix inline keeps working.
+        for command in [
+            format!("S={}/violet-logs-$$; mkdir -p \"$S\"; printf proof > \"$S/all.jsonl\"", base.display()),
+            format!("R={}; S=$R/violet-logs-$RUN_ID; mkdir -p $S; printf proof > $S/all.jsonl", base.display()),
+        ] {
+            assert!(factory_write_violation(&bash_input(&command, &worktree), &artifacts_root,
+                Some(&scratch_root), true, Some(&worktree)).is_some(), "assigned dynamic suffix: {command}");
         }
     }
 }

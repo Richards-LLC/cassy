@@ -1236,6 +1236,21 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
                 self.assertNotIn('toolchain install', (fixture / 'rustup/calls').read_text())
                 self.assertFalse((fixture / 'github-env').exists())
 
+    def test_factory_docs_fan_in_is_not_code_validation(self):
+        jobs = self.ci()['jobs']
+        self.assertNotIn('landing-proof', jobs)
+        job = jobs['fast-validation']
+        for event, ref, classification in itertools.product(
+                ['push', 'pull_request', 'merge_group', 'workflow_dispatch', 'schedule'],
+                ['refs/heads/factory/probe', 'refs/heads/epic/probe', 'refs/heads/main', 'refs/pull/1/merge'],
+                ['docs-only', 'rust-touched']):
+            context = {'github.event_name': event, 'github.ref': ref,
+                       'needs.ci-diff.outputs.class': classification,
+                       'needs.ci-diff.outputs.comparison-base': 'a' * 40}
+            docs = event == 'push' and ref == 'refs/heads/factory/probe' and classification == 'docs-only'
+            expected = 'Landing proof docs-only ' + 'a' * 40 if docs else 'Fast Validation'
+            self.assertEqual(self.gh_value(job['name'], context), expected)
+
     def test_real_required_rollup_rejects_every_failed_or_cancelled_dependency(self):
         jobs = self.ci()['jobs']
         job = jobs['fast-validation']
@@ -1257,7 +1272,7 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
         for event, ref, classification, lint_runs, gate_runs in [
                 ('pull_request', 'refs/pull/1/merge', 'docs-only', True, True),
                 ('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1', 'docs-only', True, True),
-                ('push', 'refs/heads/factory/w', 'docs-only', True, False),
+                ('push', 'refs/heads/factory/w', 'docs-only', True, True),
                 ('workflow_dispatch', 'refs/heads/main', 'docs-only', False, False),
                 ('pull_request', 'refs/pull/1/merge', 'rust-touched', False, True),
                 ('pull_request', 'refs/pull/2/merge', '', False, True)]:  # Release PR with classifier skipped.

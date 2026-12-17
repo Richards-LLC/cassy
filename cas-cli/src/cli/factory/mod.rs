@@ -685,7 +685,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
             }
             FactoryCommands::VerifierTest { cas_root, task_id, dispatch_id, head, cargo_args } =>
                 crate::factory_worker_check::execute_verifier(cas_root, task_id, dispatch_id.as_deref(), head, cargo_args),
-            FactoryCommands::Doctor => doctor::execute(args, cli, cas_root),
+            FactoryCommands::Doctor { fix } => doctor::execute(args, cli, cas_root, *fix),
             FactoryCommands::Preflight {
                 cas_root: sub_cas_root,
             } => execute_unified_preflight(cli, sub_cas_root.as_deref().or(cas_root)),

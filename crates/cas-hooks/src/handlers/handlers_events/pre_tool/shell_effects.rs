@@ -1915,7 +1915,7 @@ fn collect_script(
                         .filter(|_| known("HOME"))
                         .cloned()
                         .unwrap_or_else(|| vec!["$HOME".into()]),
-                    [(target, literal)] if !target.starts_with('-') => match literal || !read_mode {
+                    [(target, literal)] if !target.starts_with('-') => match **literal || !read_mode {
                         true => vec![target.to_string()],
                         false => expand_factory_shell_word(target, &directory_values),
                     },

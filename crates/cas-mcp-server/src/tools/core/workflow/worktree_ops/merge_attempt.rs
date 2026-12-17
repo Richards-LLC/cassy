@@ -571,7 +571,7 @@ impl CasCore {
                 code: ErrorCode::INVALID_PARAMS,
                 message: Cow::from("CI RETRY SOURCE MOVED: \
                     parked delivery changed after authorization; no merge was attempted."),
-                data: None,
+                data: Some(serde_json::json!({"reason": "retry_source_moved"})),
             });
         }
         // cas-38c3: one durable queue key per merge: the retry's own record,

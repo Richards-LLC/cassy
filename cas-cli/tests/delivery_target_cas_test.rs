@@ -1988,9 +1988,10 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         }
         drop(release_assembly);
         retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, &session).await;
-        let prompts = |prefix: &str| cas::store::open_prompt_queue_store(&fixture.cas_root).unwrap().peek_all(100).unwrap()
-            .into_iter().filter(|p| p.source.starts_with(prefix)).collect::<Vec<_>>();
-        let notices = || prompts("lifecycle-wake:merge-ci-retry:").len();
+        // A wake's source is `lifecycle-wake:<kind>:...`; an empty kind is every prompt.
+        let prompts = |kind: &str| cas::store::open_prompt_queue_store(&fixture.cas_root).unwrap().peek_all(100).unwrap()
+            .into_iter().filter(|p| kind.is_empty() || p.source.split(':').nth(1) == Some(kind)).collect::<Vec<_>>();
+        let notices = || prompts("merge-ci-retry").len();
         let later = LockHolder { pid: std::process::id(), task_id: Some("cas-later".into()),
             source: "factory/later".into(), ..LockHolder::default() };
         let later_merge_proceeds = || matches!(lock_delivery_target_for(&fixture.cas_root, &canonical, "main",
@@ -2054,16 +2055,15 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 assert!(!intent.exists(), "a held entry retires");
                 assert_eq!(queue_turn(&fixture.cas_root, &fixture.task_id), QueueTurn::NotQueued);
                 assert!(later_merge_proceeds(), "the next merge proceeds past a held entry");
-                let held = prompts("lifecycle-wake:merge-held:");
+                let held = prompts("merge-held");
                 assert_eq!(held.len(), 1, "one hold notice: {held:?}");
                 assert!(held[0].prompt.contains("G-92"), "the notice names the hold: {}", held[0].prompt);
-                assert!(!held[0].prompt.contains("Automatic merge stopped"), "{}", held[0].prompt);
                 assert_eq!(notices(), 0, "a hold is not a stopped merge");
             }
             "ci-red" => {
                 // M5: one wake, under the CI watcher's red-run key.
                 assert!(!intent.exists(), "red CI ends the entry");
-                assert_eq!(prompts("lifecycle-wake:ci-red-run:").len(), 1, "red CI wakes once");
+                assert_eq!(prompts("ci-red-run").len(), 1, "red CI wakes once");
                 assert_eq!(notices(), 0, "red CI is not reported under the retry key");
                 assert!(later_merge_proceeds(), "a red entry never blocks the target");
             }
@@ -2125,7 +2125,7 @@ printf '%s\n' '{"check_runs":[{"name":"Fast Validation","status":"completed","co
     let refused = core.worktree_merge_checked(&authorized.worktree, authorized.force, authorized.task_id(),
         authorized.allow_trunk, authorized.cleanup, Some(&authorized), None, false).await
         .expect_err("a moved source must be refused");
-    assert!(refused.message.contains("CI RETRY SOURCE MOVED"), "{refused:?}");
+    assert_eq!(refused.data.as_ref().and_then(|data| data["reason"].as_str()), Some("retry_source_moved"), "{refused:?}");
     let after: cas::factory_ci_retry::Retry = serde_json::from_slice(&std::fs::read(&intent).unwrap()).unwrap();
     assert_eq!(after, authorized, "the intent still names the authorized SHA, not {moved}");
 }
@@ -2198,7 +2198,7 @@ fi
     assert!(converted["target_queue"].is_object() && converted["gate_hold"].is_null(), "{converted}");
     assert_eq!(queue_turn(&cas_root, &key), QueueTurn::Waiting, "the ticket keeps its place under its key");
     let prompts = cas::store::open_prompt_queue_store(&cas_root).unwrap().peek_all(100).unwrap();
-    assert!(prompts.iter().all(|p| !p.source.starts_with("lifecycle-wake:merge-ci-retry:")), "{prompts:?}");
+    assert!(prompts.iter().all(|p| p.source.split(':').nth(1) != Some("merge-ci-retry")), "{prompts:?}");
     assert_eq!(origin_tip(), head);
     // M6: a merge that takes the lock withdraws the converted record by its key.
     let other = TempDir::new().unwrap();

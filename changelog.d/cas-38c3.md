@@ -16,8 +16,7 @@
   and an entry whose factory session ended gives up its place. The call answers
   "TARGET LOCK QUEUED … No retry is needed", and an approved verdict's
   automatic merge reports that as held, not refused.
-- **Merges stop rebuilding generated output for minutes under the lock** —
-  Was: an approved merge held the lock for 7–12 minutes (measured 418 s,
+- **Merges stop rebuilding generated output for minutes under the lock** — Was: an approved merge held the lock for 7–12 minutes (measured 418 s,
   441 s and about 752 s), because the generated-output step re-ran the
   full-history reference-history generator for any merge whose target had
   picked up builtin edits. On one incident merge's inputs, its four

@@ -1227,10 +1227,12 @@ fn literal_prefix(script: &str, source: &str, lexed: &ShellLexed, home: Option<S
             continue;
         }
         let redirects = redirect_words(&tokens[start..end]);
-        // (word, literal after binding, spelled with an expansion)
-        let argv: Vec<(String, bool, bool)> = words(start..end).into_iter()
+        let spelled: Vec<(usize, &str)> = words(start..end).into_iter()
             .filter(|(index, _)| !redirects[index - start])
-            .map(|(index, word)| match lexed.literals[index] {
+            .collect();
+        // (word, literal after binding, spelled with an expansion)
+        let argv: Vec<(String, bool, bool)> = spelled.iter()
+            .map(|&(index, word)| match lexed.literals[index] {
                 true => (word.to_string(), true, false),
                 false => match substitute(word, &token_references(&lexed.references, &lexed.ends, index), &bindings, false) {
                     Some(resolved) => {
@@ -1249,8 +1251,11 @@ fn literal_prefix(script: &str, source: &str, lexed: &ShellLexed, home: Option<S
         }
         let Some(at) = at else { continue };
         let (command, literal, dynamic) = &argv[at];
-        // A command word from an expansion runs as a path, never a builtin.
-        if *dynamic && !(*literal && command.contains('/')) {
+        // `[` and `[[` spelled as the command word are the test commands, not
+        // a glob. Any other command word from an expansion runs as a path,
+        // never a builtin.
+        let test = matches!(spelled[at].1, "[" | "[[");
+        if *dynamic && !test && !(*literal && command.contains('/')) {
             opaque = true;
             continue;
         }

@@ -13,7 +13,7 @@
   one, when the script defines that name nowhere else and every statement is
   in the supported grammar. Beside a background job only a `;`- or
   newline-terminated assignment binds. A variable command word must resolve
-  to a path. An unchanged `$HOME` binds, `$PWD` binds inside that run, and
+  to a path, and the test commands `[` and `[[` keep the binding. An unchanged `$HOME` binds, `$PWD` binds inside that run, and
   `cd "$OLDPWD"` uses the known previous directory. Assigning a name bash
   sets or reads, or an unclean child shell invocation, leaves the script
   unbound, and an unresolved `$` root stays unresolved after `cd`.

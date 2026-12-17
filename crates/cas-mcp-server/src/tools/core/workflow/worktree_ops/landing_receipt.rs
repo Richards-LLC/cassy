@@ -408,22 +408,38 @@ mod tests {
     const SHIPPED_POLICY: &str = include_str!("../../../../../../../.github/landing-receipt.json");
 
     #[test]
-    fn shipped_policy_keeps_released_v1_schema() {
-        // Freeze the required v1 fields independently of future Policy changes.
-        // Unknown additive fields are deliberately permitted by this contract.
+    fn shipped_policy_keeps_released_v530_schema() {
+        // cas-af85: schema frozen from v5.3.0's landing_receipt::Policy.
         #[derive(serde::Deserialize)]
-        struct ReleasedV1 {
+        #[serde(deny_unknown_fields)]
+        struct ReleasedV530 {
             version: u32,
             branches: Vec<String>,
             workflow: String,
             required_jobs: Vec<String>,
+            #[serde(default)]
+            landing_proof: Option<String>,
         }
-        let released: ReleasedV1 = serde_json::from_str(SHIPPED_POLICY).unwrap();
+        let released: ReleasedV530 = serde_json::from_str(SHIPPED_POLICY).unwrap();
         assert_eq!(released.version, 1, "policy upgrades require a released-reader compatibility decision");
         let fixture = Fixture::new();
         let policy = policy_for(fixture.path(), "main", "main").unwrap().unwrap();
-        assert_eq!((policy.branches, policy.workflow, policy.required_jobs),
-            (released.branches, released.workflow, released.required_jobs));
+        assert_eq!((policy.branches, policy.workflow, policy.required_jobs, policy.landing_proof),
+            (released.branches, released.workflow, released.required_jobs, released.landing_proof));
+
+        let mut additive: serde_json::Value = serde_json::from_str(SHIPPED_POLICY).unwrap();
+        additive["future_hint"] = true.into();
+        let raw = additive.to_string();
+        assert!(serde_json::from_str::<ReleasedV530>(&raw).is_err());
+        std::fs::write(fixture.path().join(POLICY_PATH), raw).unwrap();
+        fixture.commit("policy accepted only by the new reader", "base.rs");
+        assert!(policy_for(fixture.path(), "main", "main").unwrap().is_some());
+
+        additive.as_object_mut().unwrap().remove("future_hint");
+        additive.as_object_mut().unwrap().remove("landing_proof");
+        assert!(serde_json::from_value::<ReleasedV530>(additive.clone()).is_ok());
+        additive["landing_proof"] = true.into();
+        assert!(serde_json::from_value::<ReleasedV530>(additive).is_err());
     }
 
     #[test]

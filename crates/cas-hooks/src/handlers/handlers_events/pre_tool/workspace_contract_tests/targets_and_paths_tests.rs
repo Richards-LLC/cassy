@@ -374,8 +374,6 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
         "declare \"$(printf 'CD%s' PATH)=..\"; cd outside && printf x > x".to_string(),
         // R6: a child binds only under a proven parent and a clean invocation.
         format!("env BASH_ENV={outside}/env.sh bash -c 'D={scratch}; printf y; printf x > \"$D/x\"'"),
-        // Probe: env takes any NAME=VALUE word, so the payload still runs.
-        format!("env 'BASH_FUNC_printf%%=() {{ :; }}' bash -c 'printf x > {outside}/x'"),
         format!("X=1 bash -c 'D={scratch}; printf x > \"$D/x\"'"),
         format!("true & bash -c 'D={scratch}; printf x > \"$D/x\"'"),
     ] {

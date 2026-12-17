@@ -264,6 +264,7 @@ fn conflicts(repo: &Path, head: &str, source: &str) -> Option<Vec<String>> {
     (output.status.code() == Some(1) && !paths.is_empty()).then_some(paths)
 }
 
+// gate-audit[allow_trunk]: input Recheck the G-140 authorization recorded in the member identity.
 pub(super) fn standing_in<'a>(root: &'a Path, repo: &'a Path, target: &'a str) -> impl Fn(&Member) -> Option<bool> + 'a {
     use crate::tools::core::task::repo_context;
     let tasks = crate::store::open_task_store(root).ok();
@@ -299,7 +300,8 @@ pub(super) fn standing_in<'a>(root: &'a Path, repo: &'a Path, target: &'a str) -
                 Some(id) => Some(store.get(id).ok()?),
                 None => store.get_by_branch(&member.branch).ok()?,
             };
-            Some(worktree.map(|wt| wt.parent_branch))
+            Some(worktree.filter(|wt| wt.branch == member.branch && wt.status == cas_types::WorktreeStatus::Active)
+                .map(|wt| wt.parent_branch))
         };
         let branch = if let Some(task) = task {
             let current = if member.parked {
@@ -317,7 +319,7 @@ pub(super) fn standing_in<'a>(root: &'a Path, repo: &'a Path, target: &'a str) -
             } else {
                 tasks.get_parent_epic(&task.id).ok()?
             };
-            let fallback = if task.deliverables.work_target.is_none() && (task.worktree_id.is_some() || parent.is_none()) {
+            let fallback = if declared_system_b_merge_target(&task, parent.as_ref(), &task.id).is_none() {
                 worktree_parent(task.worktree_id.as_deref())?
             } else {
                 None
@@ -1418,8 +1420,15 @@ mod tests {
         member.allow_trunk = false;
         assert_eq!(standing(&member), Some(false));
         assert_eq!(prior.position(&member), None);
-        fixture.stage(&[member]);
+        fixture.stage(std::slice::from_ref(&member));
         assert!(fixture.state().candidate.is_none());
+        let worktrees = crate::store::open_worktree_store(fixture.root()).unwrap();
+        let mut wt = cas_types::Worktree::new("wt-source".into(), member.branch.clone(), "main".into(), fixture.repo.clone());
+        worktrees.add(&wt).unwrap();
+        assert_eq!(standing(&member), Some(true));
+        wt.status = cas_types::WorktreeStatus::Removed;
+        worktrees.update(&wt).unwrap();
+        assert_eq!(standing(&member), Some(false));
     }
 
     /// cas-8ac3: a delivery the queue cannot build is refused with what

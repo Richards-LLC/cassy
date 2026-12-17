@@ -10,8 +10,14 @@ use super::*;
 /// as an approval that still stands.
 pub(super) const APPROVAL_CHANGED_UNDER_LOCK: &str = "approval_changed_under_lock";
 
+// gate-audit[publish_before_ref]: selector Only remote publication can require GitHub auto-merge.
+// gate-audit[default_target]: selector The protected PR route applies to the default branch.
+// gate-audit[receipt_owed]: selector A required receipt blocks the PR route even without a candidate.
 pub(super) fn protected_pr_route<T>(
-    publish_before_ref: bool, default_target: bool, landing: Option<&landing_candidate::Landing>, receipt_owed: bool,
+    publish_before_ref: bool,
+    default_target: bool,
+    landing: Option<&landing_candidate::Landing>,
+    receipt_owed: bool,
     probe: impl FnOnce() -> Result<Option<T>, McpError>,
 ) -> Result<Option<T>, McpError> {
     if !publish_before_ref || !default_target {

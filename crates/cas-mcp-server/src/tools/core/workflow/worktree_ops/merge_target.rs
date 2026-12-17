@@ -453,6 +453,9 @@ fn epic_lane_bypassed_by_trunk_target(
     (lane != resolved_branch).then(|| lane.to_string())
 }
 
+// gate-audit[allow_trunk]: bypass G-140 Explicitly permits the otherwise-refused trunk fallback.
+// gate-audit[epic_lane_bypassed_by_trunk_target]: selector Detects a trunk pin that would skip the epic lane.
+// gate-audit[accepted_by]: worktree_merge_attempt
 pub(super) fn effective_task_merge_target(
     task: &cas_types::Task,
     epic: Option<&cas_types::Task>,

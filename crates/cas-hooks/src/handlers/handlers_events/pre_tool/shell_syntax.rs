@@ -123,6 +123,8 @@ pub(super) struct ShellReference {
     /// Byte range of `$NAME` or `${NAME}` in the token's word.
     pub(super) word: std::ops::Range<usize>,
     pub(super) name: String,
+    /// Inside double quotes, so the expansion is not field-split or globbed.
+    pub(super) quoted: bool,
 }
 
 pub(super) fn factory_shell_tokens_for_projection(
@@ -380,6 +382,7 @@ pub(super) fn factory_shell_lex(command: &str, projection: ShellProjection, dept
                                     at: start,
                                     word: word.len() - (index + 1 - start)..word.len(),
                                     name: name.to_string(),
+                                    quoted: quote == Some('"'),
                                 });
                             }
                         }
@@ -413,6 +416,7 @@ pub(super) fn factory_shell_lex(command: &str, projection: ShellProjection, dept
                     at: index,
                     word: word.len()..word.len() + 1 + name.len(),
                     name: name.to_string(),
+                    quoted: quote == Some('"'),
                 });
             }
         }

@@ -274,6 +274,10 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
         format!("AB_DIR=\"{scratch}\"; AB=\"$AB_DIR/node_modules/.bin/agent-browser\"; \"$AB\" --help"),
         format!("D={scratch} && cd \"$D\" && printf x > out"),
         format!("D='{scratch}'; printf x > \"${{D}}/out\""),
+        // The initial PWD binds inside the run; cd takes the directory
+        // model's value of an unmodified OLDPWD.
+        "B=$PWD/out; printf y > \"$B\"".to_string(),
+        format!("cd {scratch} && cd \"$OLDPWD\" && printf x > out"),
     ] {
         assert_eq!(decide(&command), None, "a literal binding resolves: {command}");
     }
@@ -288,7 +292,8 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
     // stays inside: a later reassignment, an assignment-like argument, a
     // conditional, a skipped prefix, a builtin mutation, field splitting, a
     // piped group, a quoted reference or a default. A hard stop or a leading
-    // minus leaves even a safe value unbound.
+    // minus leaves even a safe value unbound. A defined HOME, OLDPWD or PWD
+    // is unknown, and PWD binds only inside the leading run.
     for command in [
         "D=/etc; echo hi > \"$D/f\"; D=$P/x".to_string(),
         "D=../..; printf x > \"$D/config.toml\"; D=.".to_string(),
@@ -304,6 +309,10 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
         format!("D={scratch}; for f in a; do printf x > \"$D/$f\"; done"),
         "D=-x; printf y > \"$D\"".to_string(),
         format!("D={scratch}; printf x > '$D/out'"),
+        format!("HOME={root}; printf x > \"$HOME/x\""),
+        format!("cd {scratch}; OLDPWD={root}; cd \"$OLDPWD\"; printf x > x"),
+        format!("PWD={root}; B=$PWD/x; printf y > \"$B\""),
+        format!("cd {root}; printf y > \"$PWD/x\""),
     ] {
         assert!(decide(&command).is_some(), "an unbound value stays refused: {command}");
     }
@@ -524,7 +533,7 @@ fn factory_guard_allows_variable_rm_and_heredoc_inside_registered_worktree() {
     let mut env = TestEnvGuard::with_optional_vars(&[("CAS_CLONE_PATH", None)]);
     env.set("CAS_CLONE_PATH", cwd.path());
     for command in [
-        "B=cas-cli/src/builtins; for h in codex grok; do rm -rf $B/$h/skills/cas-dataviz; done",
+        "B=cas-cli/src/builtins; rm -rf $B/codex/skills/cas-dataviz $B/grok/skills/cas-dataviz",
         "python3 - <<'PY'\np='cas-cli/src/builtins/skills/example.html'; open(p,'w').write('ok')\nPY",
     ] {
         let input = bash_input(command, cwd.path());
@@ -534,6 +543,10 @@ fn factory_guard_allows_variable_rm_and_heredoc_inside_registered_worktree() {
             "registered worktree write should be sanctioned: {command}"
         );
     }
+    // cas-9bae: a `for` loop rebinds names, so the script binds nothing and
+    // the variable deletion stays unresolved.
+    let looped = "B=cas-cli/src/builtins; for h in codex grok; do rm -rf $B/$h/skills/cas-dataviz; done";
+    assert!(factory_unsanctioned_write_path(&bash_input(looped, cwd.path()), &None, None, false).is_some(), "{looped}");
 }
 
 #[test]
@@ -617,11 +630,19 @@ fn sanctioned_static_prefix_allows_dynamic_creation_suffixes_cas_6ada() {
         for command in [
             format!("mkdir -p {}/run-$$; printf proof > {}/run-$$/all.jsonl", base.display(), base.display()),
             format!("printf proof > {}/run-${{RUN_ID}}/all.jsonl", base.display()),
-            format!("S={}/violet-logs-$$; mkdir -p \"$S\"; printf proof > \"$S/all.jsonl\"", base.display()),
-            format!("R={}; S=$R/violet-logs-$RUN_ID; mkdir -p $S; printf proof > $S/all.jsonl", base.display()),
+            format!("S={}/violet-logs; mkdir -p \"$S\"; printf proof > \"$S/all.jsonl\"", base.display()),
         ] {
             assert_eq!(factory_write_violation(&bash_input(&command, &worktree), &artifacts_root,
                 Some(&scratch_root), true, Some(&worktree)), None, "sanctioned static prefix: {command}");
+        }
+        // cas-9bae: only a literal value binds, so an assigned dynamic suffix
+        // stays unresolved. Writing the suffix inline keeps working.
+        for command in [
+            format!("S={}/violet-logs-$$; mkdir -p \"$S\"; printf proof > \"$S/all.jsonl\"", base.display()),
+            format!("R={}; S=$R/violet-logs-$RUN_ID; mkdir -p $S; printf proof > $S/all.jsonl", base.display()),
+        ] {
+            assert!(factory_write_violation(&bash_input(&command, &worktree), &artifacts_root,
+                Some(&scratch_root), true, Some(&worktree)).is_some(), "assigned dynamic suffix: {command}");
         }
     }
 }

@@ -1563,7 +1563,10 @@ fn cas_e460_real_pre_tool_resolves_effective_cwd_and_nested_shell_writes() {
         ("bash -c \"$(cat <<'EOF'\ntouch ../../ordinary-data.txt\nEOF\n)\"", true),
         ("sh -c \"printf '%s' $?\"", false),
         ("B=$PWD/target/debug/cas; $B --version", false),
-        ("R='env -i PATH=/usr/bin /bin/true'; $R", false),
+        // cas-9bae: `PATH=` text may define PATH, so nothing binds, and an
+        // unquoted value with spaces would split into several words.
+        ("R='env -i PATH=/usr/bin /bin/true'; $R", true),
+        ("R='/usr/bin/env -i'; $R true", true),
         ("kill $(cat target/a.pid) $(cat target/b.pid)", false),
         ("echo $(cat src/new.rs) touch ../../ordinary-data.txt", false),
         ("echo $(touch ../../config.toml) data", true),
@@ -1606,14 +1609,17 @@ fn cas_e460_real_pre_tool_resolves_effective_cwd_and_nested_shell_writes() {
         ("sh -c 'printf x > src/new.rs'", false),
         // GH #2497, #2458, #2479: background payloads with positional
         // parameters and redirected output stay in the worktree.
-        ("A=src; setsid bash -c 'pnpm typecheck > \"$1/typecheck.log\" 2>&1' bash \"$A\" < /dev/null & tail -n 2 \"$A/test.log\"", false),
+        // cas-9bae: a child's positional parameters bind nothing for writes.
+        ("A=src; setsid bash -c 'pnpm typecheck > \"$1/typecheck.log\" 2>&1' bash \"$A\" < /dev/null & tail -n 2 \"$A/test.log\"", true),
+        ("A=src; setsid bash -c 'pnpm typecheck' < /dev/null > \"$A/typecheck.log\" 2>&1 & tail -n 2 \"$A/test.log\"", false),
         ("A=src; nohup bash -c 'pnpm typecheck; printf \"exit=%s\\n\" \"$?\"' > \"$A/typecheck.log\" 2>&1 < /dev/null &", false),
         ("bash -c 'printf x > \"$1\"' bash ../../config.toml", true),
         ("bash -c 'shift; printf x > \"$1\"' bash src/new.rs ../../config.toml", true),
         ("bash -c 'f() { printf x > \"$1\"; }; f ../../config.toml' bash src/new.rs", true),
         // A child shell receives exported variables only.
         ("W=$PWD; bash -c 'printf x > \"$W/etc-cas-e460\"'", true),
-        ("export W=$PWD; bash -c 'printf x > \"$W/src/new.rs\"'", false),
+        // cas-9bae: `export` may rebind any name, so nothing binds.
+        ("export W=$PWD; bash -c 'printf x > \"$W/src/new.rs\"'", true),
         // GH #2473, #2512: `cd \"$OLDPWD\"` and `cd -` return; `pushd` moves.
         ("cd ../.. && cat config.toml && cd \"$OLDPWD\" && printf x > src/new.rs", false),
         ("cd ../.. && cat config.toml && cd - >/dev/null && printf x > src/new.rs", false),

@@ -49,7 +49,15 @@ pub(super) fn local_device_id() -> Option<String> {
 /// (cas-7ffa) when a worktree has been removed.
 pub(super) fn after_worktree_removed(repo_root: &Path, worktree_path: &Path) {
     crate::daemon::canonical_code_index::purge_removed_worktree_code_index(repo_root, worktree_path);
-    let (_, failures) = cas_pty::forget_worktree_trust(repo_root, worktree_path);
+    // Every Codex home Cassy launches workers with: the default one and each
+    // configured account (cas-7ffa).
+    let accounts = dirs::home_dir()
+        .map(|home| crate::host::host().codex_account_dirs(&home))
+        .unwrap_or_default();
+    let homes = cas_pty::codex_home()
+        .into_iter()
+        .chain(accounts.into_iter().map(std::path::PathBuf::from));
+    let (_, failures) = cas_pty::forget_worktree_trust(homes, worktree_path);
     for (config, error) in failures {
         tracing::warn!(
             worktree = %worktree_path.display(),

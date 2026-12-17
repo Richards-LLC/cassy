@@ -353,7 +353,7 @@ impl FactoryOpsHost for UnitTestHost {
         needs_application("probe_harness")
     }
     fn codex_account_dirs(&self, _: &Path) -> Vec<String> {
-        needs_application("codex_account_dirs")
+        Vec::new()
     }
     fn build_identity(&self) -> (&'static str, &'static str) {
         ("unknown", "unknown")

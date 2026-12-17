@@ -822,6 +822,8 @@ impl CasCore {
         // answer to "may this land"; it replaces every advisory CI reading,
         // including the verdict continuation's (cas-775e).
         let mut landing_refusal = None;
+        // cas-8ac3: what the landing queue found, as the refusal's reason.
+        let mut landing_code = None;
         // cas-8ac3: on a receipt target nothing is published without an admitted candidate.
         let mut receipt_owed = false;
         let proven_landing = if publish_before_ref {
@@ -864,6 +866,7 @@ impl CasCore {
                             }
                             Err(hold) => {
                                 ci_prefix.push_str(&hold.note);
+                                landing_code = hold.code;
                                 match hold.refusal {
                                     landing_receipt::Refusal::Ci(state) => branch_ci_state = state,
                                     landing_receipt::Refusal::Landing(message) => landing_refusal = Some(message),
@@ -939,7 +942,8 @@ impl CasCore {
                 code: ErrorCode::INVALID_PARAMS,
                 message: Cow::from(format!("{ci_prefix}{message}{retry_notice}")),
                 data: data.or_else(|| matches!(branch_ci_state, BranchCiState::CodePending { .. })
-                    .then(|| serde_json::json!({"reason": crate::factory_ci_retry::CI_PENDING}))),
+                    .then(|| serde_json::json!({"reason": crate::factory_ci_retry::CI_PENDING})))
+                    .or_else(|| landing_code.map(|code| serde_json::json!({"reason": code}))),
             });
         }
         if let (Some(task_id), BranchCiState::Green { sha, .. }) = (task_id, &branch_ci_state) {
@@ -1299,7 +1303,7 @@ impl CasCore {
                         landing_receipt::Refusal::Ci(state) => (Some(state), hold.note),
                         landing_receipt::Refusal::Landing(message) => (None, message),
                     };
-                    let (mut retry_notice, mut data) = (String::new(), None);
+                    let (mut retry_notice, mut data) = (String::new(), hold.code.map(|code| serde_json::json!({"reason": code})));
                     if let Some(state) = state.as_ref() {
                         data = Some(serde_json::json!({"reason": crate::factory_ci_retry::CI_PENDING}));
                         if expected_delivery.is_some() {

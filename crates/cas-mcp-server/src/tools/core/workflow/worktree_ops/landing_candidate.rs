@@ -101,15 +101,25 @@ struct Red {
     reason: String,
 }
 
+/// Why a build left a delivery out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Cause {
+    /// A measured conflict with the target.
+    Conflict,
+    /// The merge or the repository's regeneration step failed.
+    Generation,
+    /// The candidate was built and could not be pushed: every pass tries
+    /// again. The other causes wait for a moved target or the delivery's own merge.
+    Publication,
+}
+
 /// A delivery the last build could not take, alone on the target's tip.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Unbuilt {
     member: Member,
     base: String,
+    cause: Cause,
     reason: String,
-    /// The failure was the publication's, not the delivery's: every pass
-    /// tries again. Otherwise it waits for a moved target or its own merge.
-    retry: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -324,15 +334,35 @@ pub(super) enum Alone {
 pub(super) struct Hold {
     pub(super) refusal: Refusal,
     pub(super) note: String,
+    /// What the queue found, for a caller that acts on it; see [`code`].
+    pub(super) code: Option<&'static str>,
+}
+
+/// The queue's own findings, as the `reason` of the refusal that reports them.
+mod code {
+    pub(super) const SCOPE_CHANGED: &str = "landing_scope_changed";
+    pub(super) const SCOPE_UNVERIFIED: &str = "landing_scope_unverified";
+    pub(super) const PROOF_SPENT: &str = "landing_proof_spent";
+    pub(super) const CANDIDATE_CHANGED: &str = "landing_candidate_changed";
+    pub(super) const CONFLICT: &str = "landing_candidate_conflict";
+    pub(super) const NOT_GENERATED: &str = "landing_candidate_not_generated";
+    pub(super) const NOT_PUBLISHED: &str = "landing_candidate_not_published";
+    pub(super) const QUEUE_UNAVAILABLE: &str = "landing_queue_unavailable";
 }
 
 fn pending(sha: &str, url: Option<String>, note: String) -> Hold {
-    Hold { refusal: Refusal::Ci(BranchCiState::CodePending { sha: sha.to_string(), url, waiting_for_rerun: false }), note }
+    Hold { refusal: Refusal::Ci(BranchCiState::CodePending { sha: sha.to_string(), url, waiting_for_rerun: false }), note, code: None }
 }
 
 /// A landing refusal: nothing waits on it, the caller acts on its message.
-fn refused(message: String) -> Hold {
-    Hold { refusal: Refusal::Landing(crate::gates::tag("G-108", message)), note: String::new() }
+fn refused(code: &'static str, message: String) -> Hold {
+    Hold { refusal: Refusal::Landing(crate::gates::tag("G-108", message)), note: String::new(), code: Some(code) }
+}
+
+impl From<Refusal> for Hold {
+    fn from(refusal: Refusal) -> Self {
+        Self { refusal, note: String::new(), code: None }
+    }
 }
 
 /// One target's landing queue and the evidence it reads.
@@ -376,7 +406,7 @@ impl Engine<'_> {
         let git = self.git();
         let (mut kept, mut commits, mut later) = (Vec::new(), Vec::new(), Vec::new());
         let mut head = tip.to_string();
-        let unbuilt = |member: Member, reason: String, retry: bool| Unbuilt { member, base: tip.to_string(), reason, retry };
+        let unbuilt = |member: Member, cause: Cause, reason: String| Unbuilt { member, base: tip.to_string(), cause, reason };
         for member in members {
             let mut message = format!("Merge {} ({}) into {}", member.branch, member.task, self.target);
             if republished {
@@ -399,9 +429,9 @@ impl Engine<'_> {
             let conflict = git.preflight_merge_conflicts(&head, &member.sha).ok().filter(|paths| !paths.is_empty());
             tracing::info!(task = %member.task, %error, conflict = conflict.is_some(), "delivery left out of the landing candidate");
             match (conflict, head == tip) {
-                (Some(paths), true) => state.unbuilt.push(unbuilt(member, format!("it conflicts with {} in {}", self.target, paths.join(", ")), false)),
+                (Some(paths), true) => state.unbuilt.push(unbuilt(member, Cause::Conflict, format!("it conflicts with {} in {}", self.target, paths.join(", ")))),
                 (Some(_), false) => later.push(member),
-                (None, true) => state.unbuilt.push(unbuilt(member, format!("its merge could not be generated ({error})"), false)),
+                (None, true) => state.unbuilt.push(unbuilt(member, Cause::Generation, format!("its merge could not be generated ({error})"))),
                 (None, false) => state.singles.push(member),
             }
         }
@@ -414,7 +444,7 @@ impl Engine<'_> {
         if !outcome.is_published() {
             let reason = format!("candidate {head} could not be published to {reference} ({})", outcome.push_state_label());
             tracing::warn!(target = %self.target, %reason, "landing candidate not published");
-            state.unbuilt.extend(kept.into_iter().map(|member| unbuilt(member, reason.clone(), true)));
+            state.unbuilt.extend(kept.into_iter().map(|member| unbuilt(member, Cause::Publication, reason.clone())));
             return;
         }
         state.candidate = Some(Candidate {
@@ -438,7 +468,7 @@ impl Engine<'_> {
         // What could not be built is tried again on a moved target, and every
         // pass when the failure was the publication's.
         let (again, held): (Vec<Unbuilt>, Vec<Unbuilt>) = std::mem::take(&mut state.unbuilt).into_iter()
-            .partition(|unbuilt| unbuilt.retry || unbuilt.base != tip);
+            .partition(|unbuilt| unbuilt.cause == Cause::Publication || unbuilt.base != tip);
         state.unbuilt = held;
         state.waiting.extend(again.into_iter().map(|unbuilt| unbuilt.member));
         state.unbuilt.retain(|unbuilt| standing(&unbuilt.member));
@@ -544,7 +574,7 @@ impl Engine<'_> {
             Ok(Some(queue)) => Ok(queue),
             Ok(None) => Err(pending(&member.sha, None,
                 "Landing candidate: the queue is building a candidate; this delivery is proven by it or the next one.\n\n".into())),
-            Err(error) => Err(refused(format!("LANDING QUEUE UNAVAILABLE: {error}. No merge was attempted."))),
+            Err(error) => Err(refused(code::QUEUE_UNAVAILABLE, format!("LANDING QUEUE UNAVAILABLE: {error}. No merge was attempted."))),
         }
     }
 
@@ -554,7 +584,7 @@ impl Engine<'_> {
         let mut queue = self.open(member)?;
         let outcome = step(&mut queue.state);
         match queue.save() {
-            Err(error) if outcome.is_ok() => Err(refused(format!("LANDING QUEUE UNAVAILABLE: {error}. No merge was attempted."))),
+            Err(error) if outcome.is_ok() => Err(refused(code::QUEUE_UNAVAILABLE, format!("LANDING QUEUE UNAVAILABLE: {error}. No merge was attempted."))),
             _ => outcome,
         }
     }
@@ -564,11 +594,11 @@ impl Engine<'_> {
     fn measure(&self, member: &Member) -> Result<(), Hold> {
         match (self.standing)(member) {
             Some(true) => Ok(()),
-            Some(false) => Err(refused(format!(
+            Some(false) => Err(refused(code::SCOPE_CHANGED, format!(
                 "LANDING SCOPE CHANGED: {} is no longer parked at {} on {} for {} in this repository. No merge was attempted. Merge the delivery as it stands now.",
                 member.task, member.sha, member.branch, self.target,
             ))),
-            None => Err(refused(format!(
+            None => Err(refused(code::SCOPE_UNVERIFIED, format!(
                 "LANDING SCOPE UNVERIFIED: the task store could not confirm that {} is still parked at {} for {}. No merge was attempted. Retry worktree_merge once the store reads.",
                 member.task, member.sha, self.target,
             ))),
@@ -587,10 +617,10 @@ impl Engine<'_> {
         let spent = state.dissolve(|_| false).expect("candidate in flight");
         self.retire(&spent);
         state.waiting.retain(|own| own != &gone);
-        Err(pending(&member.sha, None, format!(
+        Err(Hold { code: Some(code::PROOF_SPENT), ..pending(&member.sha, None, format!(
             "Landing candidate {}: {} is no longer parked at its commit for {} in this repository, so the proof is spent. The next pass proves what still stands.\n\n",
             spent.head(), gone.task, self.target,
-        )))
+        )) })
     }
 
     /// The landing gate, under the target lock: `member` is admitted on the
@@ -611,7 +641,7 @@ impl Engine<'_> {
                 Some(job) => Refusal::Ci(BranchCiState::Red { sha: red.head.clone(), url: red.url.clone(), job: Some(job.clone()) }),
                 None => landing_receipt::no_receipt(&red.head, &red.reason),
             };
-            return Err(Hold { refusal, note: format!(
+            return Err(Hold { refusal, code: None, note: format!(
                 "Landing candidate {} proved red for this delivery ({}). A red proof lands nothing: fix the delivery and park its new commit.\n\n",
                 red.head, red.reason,
             ) });
@@ -620,7 +650,12 @@ impl Engine<'_> {
             // Reported once; the next pass builds it again.
             let unbuilt = state.unbuilt.remove(index);
             state.waiting.push(unbuilt.member);
-            return Err(refused(format!(
+            let code = match unbuilt.cause {
+                Cause::Conflict => code::CONFLICT,
+                Cause::Generation => code::NOT_GENERATED,
+                Cause::Publication => code::NOT_PUBLISHED,
+            };
+            return Err(refused(code, format!(
                 "LANDING CANDIDATE NOT BUILT: {} at {} has no candidate on {} at {}: {}. No merge was attempted. Fix that, then retry worktree_merge, which builds the candidate again.",
                 member.task, member.sha, self.target, unbuilt.base, unbuilt.reason,
             )));
@@ -641,7 +676,7 @@ impl Engine<'_> {
         let index = candidate.position(member).expect("member of the candidate");
         let (head, reference) = (candidate.head().to_string(), candidate.reference.clone());
         let Some(runs) = self.runs(&head) else {
-            return Err(Hold { refusal: landing_receipt::no_receipt(&head, "the candidate's check runs could not be read"), note: String::new() });
+            return Err(landing_receipt::no_receipt(&head, "the candidate's check runs could not be read").into());
         };
         match proof(self.policy, &runs, candidate.published_at) {
             Proof::Running { url } => return Err(pending(&head, url, format!(
@@ -653,19 +688,20 @@ impl Engine<'_> {
             Proof::Cancelled { url } => return Err(Hold {
                 refusal: Refusal::Ci(BranchCiState::CodePending { sha: head.clone(), url, waiting_for_rerun: candidate.republished }),
                 note: format!("Landing candidate {head} ({reference}): a required job was cancelled.\n\n"),
+                code: None,
             }),
             Proof::Red { job: Some(job), url, reason } => return Err(Hold {
                 refusal: Refusal::Ci(BranchCiState::Red { sha: head.clone(), url, job: Some(job) }),
                 note: format!("Landing candidate {head} ({reference}) is red: {reason}. A red proof lands nothing.\n\n"),
+                code: None,
             }),
-            Proof::Red { job: None, reason, .. } => return Err(Hold { refusal: landing_receipt::no_receipt(&head, reason), note: String::new() }),
+            Proof::Red { job: None, reason, .. } => return Err(landing_receipt::no_receipt(&head, reason).into()),
             Proof::Complete if !reviewed => return Err(pending(&head, None, format!(
                 "Landing candidate {head} ({reference}): the suite is green; this delivery's review starts now.\n\n",
             ))),
             Proof::Complete => {}
         }
-        let receipt = landing_receipt::gate(self.policy, self.repo, &head, tip, Some(&runs))
-            .map_err(|refusal| Hold { refusal, note: String::new() })?;
+        let receipt = landing_receipt::gate(self.policy, self.repo, &head, tip, Some(&runs))?;
         Ok(Proven { receipt, commit: candidate.commits[index].clone(), members: candidate.members.clone() })
     }
 
@@ -697,7 +733,8 @@ impl Engine<'_> {
         let admitted = |candidate: &Candidate| candidate.base == proven.receipt.base
             && candidate.head() == proven.receipt.head && candidate.members == proven.members;
         if !state.candidate.as_ref().is_some_and(admitted) {
-            return Err(pending(&member.sha, None, "Landing candidate: the candidate changed during this merge; the next pass proves the new one.\n\n".into()));
+            return Err(Hold { code: Some(code::CANDIDATE_CHANGED), ..pending(&member.sha, None,
+                "Landing candidate: the candidate changed during this merge; the next pass proves the new one.\n\n".into()) });
         }
         self.measure_candidate(state, member)?;
         let head = proven.receipt.head.as_str();
@@ -1121,11 +1158,11 @@ mod tests {
         }
     }
 
-    /// The message of a landing refusal, which nothing waits on.
-    fn refusal(hold: &Hold) -> &str {
+    /// What a landing gate that nothing waits on tells its caller.
+    fn landing_message(hold: &Hold) -> &str {
         match &hold.refusal {
             Refusal::Landing(message) => message,
-            other => panic!("not a landing refusal: {other:?}"),
+            other => panic!("something waits on this hold: {other:?}"),
         }
     }
 
@@ -1262,17 +1299,16 @@ mod tests {
         fixture.retarget(&b, "release");
 
         let spent = landing.confirm(fixture.root(), &fixture.repo, "main", None, Ok(())).unwrap_err();
-        assert!(waits_on(&spent) == a.sha && spent.note.contains(&b.task) && spent.note.contains("proof is spent"), "{spent:?}");
+        assert_eq!((waits_on(&spent), spent.code), (a.sha.as_str(), Some(code::PROOF_SPENT)), "{spent:?}");
         assert!(!fixture.on_origin(&batch.reference), "the spent candidate's ref is retired");
-        let left = fixture.admit(&b).unwrap_err();
-        assert!(refusal(&left).contains("LANDING SCOPE CHANGED"), "{left:?}");
+        assert_eq!(fixture.admit(&b).unwrap_err().code, Some(code::SCOPE_CHANGED), "a retargeted delivery is not this queue's");
 
         fixture.stage(&[]);
         let alone = fixture.candidate();
         assert_eq!((alone.members.as_slice(), alone.base.as_str()), ([a.clone()].as_slice(), batch.base.as_str()));
         fixture.checks(alone.head(), &complete());
         let stale = landing.confirm(fixture.root(), &fixture.repo, "main", None, Ok(())).unwrap_err();
-        assert!(stale.note.contains("candidate changed"), "{stale:?}");
+        assert_eq!(stale.code, Some(code::CANDIDATE_CHANGED), "{stale:?}");
         assert_eq!(fixture.tip(), fixture.base, "the old admission lands nothing");
         assert_eq!(fixture.merge(&a).unwrap(), alone.head());
         assert_eq!(fixture.generated(&fixture.tip()), "a.rs\nbase.rs");
@@ -1287,13 +1323,13 @@ mod tests {
         let a = fixture.delivery("a");
         fixture.move_main("a");
         let conflicted = fixture.merge(&a).unwrap_err();
-        assert!(refusal(&conflicted).contains("LANDING CANDIDATE NOT BUILT")
-            && refusal(&conflicted).contains("it conflicts with main in a.rs"), "{conflicted:?}");
+        assert_eq!(conflicted.code, Some(code::CONFLICT), "{conflicted:?}");
+        assert!(landing_message(&conflicted).contains("a.rs"), "{conflicted:?}");
 
         let broken = fixture.delivery_of("broken", crate::worktree::git::REGENERATE_ARTIFACTS_SCRIPT, "exit 3\n");
         let failed = fixture.merge(&broken).unwrap_err();
-        assert!(refusal(&failed).contains("its merge could not be generated")
-            && !refusal(&failed).contains("conflicts"), "{failed:?}");
+        assert_eq!(failed.code, Some(code::NOT_GENERATED), "{failed:?}");
+        assert!(landing_message(&failed).contains(crate::worktree::git::REGENERATE_ARTIFACTS_SCRIPT), "{failed:?}");
         let state = fixture.state();
         assert!(state.candidate.is_none(), "{state:?}");
         assert_eq!(state.waiting, [broken.clone()], "reported once, it is built again by the next pass");

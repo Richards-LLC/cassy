@@ -4,7 +4,8 @@
 //! It never opens Antigravity's tokens or state databases, and never signs in.
 //! Unlike Claude and Codex there is no account folder: one machine-wide read.
 
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -18,7 +19,12 @@ use crate::account_registry::UsageWindow;
 const PROGRAM: &str = "agy";
 const CACHE_PROVIDER: &str = "antigravity";
 const TIMEOUT: Duration = Duration::from_secs(3);
-const CACHE_TTL_SECS: i64 = 60;
+/// Each `agy usage` starts a whole agy language server and writes a log file.
+/// The hub reads usage for every Commander poll of a running agy session, so a
+/// one-minute answer meant one launch a minute, all day (cas-6c6a). Its
+/// windows are five hours and longer; five minutes is the age Cassy already
+/// accepts for a Claude reading (`CLAUDE_SNAPSHOT_MAX_AGE`).
+const CACHE_TTL_SECS: i64 = 5 * 60;
 
 /// Documented shape, not published by Google; fields we don't use are ignored.
 #[derive(Deserialize)]
@@ -104,9 +110,38 @@ pub(super) fn parse(text: &str) -> Result<Vec<UsageWindow>, Failure> {
     if windows.is_empty() { Err(Failure::Empty) } else { Ok(windows) }
 }
 
+/// The PATH an agy probe needs, or `None` to inherit this process's own.
+///
+/// agy starts every MCP server in `~/.gemini/config/mcp_config.json` for any
+/// command, `agy usage` included, and Cassy's runs as plain `cas`. The hub is a
+/// user service whose PATH lacks `~/.local/bin`, so each probe it made logged
+/// `exec: "cas": executable file not found in $PATH` (cas-6c6a). When no PATH
+/// folder holds `cas`, the running binary's folder goes last, if it holds one.
+fn probe_path(path: Option<OsString>, running: Option<PathBuf>) -> Option<OsString> {
+    let dirs: Vec<PathBuf> = path.iter().flat_map(std::env::split_paths).collect();
+    if dirs.iter().any(|dir| holds_cas(dir)) {
+        return None;
+    }
+    let own = running?.parent().filter(|dir| holds_cas(dir))?.to_path_buf();
+    std::env::join_paths(dirs.into_iter().chain([own])).ok()
+}
+
+/// Whether this user may run `dir/cas`, asked as agy's own PATH search asks
+/// (access(2) `X_OK`): an execute bit that grants this user nothing is no `cas`.
+fn holds_cas(dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let cas = dir.join("cas");
+    cas.is_file() && std::ffi::CString::new(cas.as_os_str().as_bytes())
+        .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::X_OK) } == 0)
+}
+
 fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, Failure> {
     use std::io::Read;
-    let mut child = Command::new(program).args(args)
+    let mut command = Command::new(program);
+    if let Some(path) = probe_path(std::env::var_os("PATH"), std::env::current_exe().ok()) {
+        command.env("PATH", path);
+    }
+    let mut child = command.args(args)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
         .spawn().map_err(|_| Failure::Missing)?;
     let mut stdout = child.stdout.take().ok_or(Failure::Missing)?;
@@ -142,6 +177,10 @@ pub(crate) fn usage() -> AccountUsage {
 }
 
 fn cached(key_dir: &Path, read: impl FnOnce() -> Result<String, Failure>) -> AccountUsage {
+    // One probe at a time: concurrent Commander reads each launched agy. A
+    // caller that waited takes the answer the probe before it just stored.
+    static PROBE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _probe = PROBE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let key = (CACHE_PROVIDER, key_dir.to_owned());
     let hit = super::usage_cache().lock().ok().and_then(|cache| cache.get(&key).cloned()).filter(|usage| {
         usage.observed_at.is_some_and(|at| (0..CACHE_TTL_SECS).contains(&Utc::now().signed_duration_since(at).num_seconds()))
@@ -243,9 +282,33 @@ mod tests {
         assert_eq!(calls.get(), 1, "a failure is an answer too");
         assert!(first.windows.is_empty() && first.note == second.note);
         let cache_key = (CACHE_PROVIDER, key.path().to_owned());
-        super::super::usage_cache().lock().unwrap().get_mut(&cache_key).unwrap().observed_at = Some(Utc::now() - chrono::Duration::seconds(CACHE_TTL_SECS + 1));
+        let age = |seconds| super::super::usage_cache().lock().unwrap().get_mut(&cache_key).unwrap().observed_at = Some(Utc::now() - chrono::Duration::seconds(seconds));
+        // cas-6c6a: a one-minute answer launched agy once a minute, all day.
+        age(2 * 60);
         cached(key.path(), &read);
-        assert_eq!(calls.get(), 2, "an answer older than a minute is read again");
+        assert_eq!(calls.get(), 1, "a two-minute-old answer still serves");
+        age(CACHE_TTL_SECS + 1);
+        cached(key.path(), &read);
+        assert_eq!(calls.get(), 2, "an answer older than five minutes is read again");
+
+        // Overlapping Commander reads each launched agy; a read that overlaps
+        // the probe in flight waits for its answer.
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let key = tempfile::tempdir().unwrap();
+        let launches = AtomicUsize::new(0);
+        let (started, probing) = std::sync::mpsc::channel();
+        let slow = || -> Result<String, Failure> {
+            launches.fetch_add(1, SeqCst);
+            let _ = started.send(());
+            std::thread::sleep(Duration::from_millis(200));
+            Err(Failure::TimedOut)
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| cached(key.path(), &slow));
+            probing.recv().unwrap();
+            scope.spawn(|| cached(key.path(), &slow));
+        });
+        assert_eq!(launches.load(SeqCst), 1, "one probe per window, however many readers");
 
         assert_eq!(run("agy-is-not-installed-here", &[], Duration::from_secs(1)), Err(Failure::Missing));
         #[cfg(unix)]
@@ -257,5 +320,38 @@ mod tests {
             }
             assert_eq!(run("false", &[], Duration::from_secs(2)), Err(Failure::NoSubscription));
         }
+    }
+
+    /// cas-6c6a: the hub's service PATH has no `cas` it can run, so the agy it
+    /// probed with could not start Cassy's MCP server.
+    #[test]
+    fn probe_finds_cas_when_the_service_path_lacks_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let (service, install) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let place = |dir: &Path, mode| {
+            let cas = dir.join("cas");
+            std::fs::write(&cas, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&cas, std::fs::Permissions::from_mode(mode)).unwrap();
+            cas
+        };
+        let cas = place(install.path(), 0o755);
+        let service_path = OsString::from(service.path());
+        // No cas on the service PATH, then one whose execute bits grant this
+        // user nothing (root may run any execute bit, so it skips that case).
+        for unusable in [None, Some(0o011)] {
+            match unusable {
+                Some(_) if nix::unistd::Uid::effective().is_root() => continue,
+                Some(mode) => { place(service.path(), mode); }
+                None => {}
+            }
+            let path = probe_path(Some(service_path.clone()), Some(cas.clone())).expect("cas joins the probe's PATH");
+            let found = std::process::Command::new("/bin/sh").args(["-c", "command -v cas"]).env("PATH", &path).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&found.stdout).trim(), cas.to_str().unwrap(), "{unusable:?}");
+            assert_eq!(std::env::split_paths(&path).next().as_deref(), Some(service.path()), "the service's own folders still come first");
+        }
+
+        let with_cas = std::env::join_paths([install.path(), service.path()]).unwrap();
+        assert_eq!(probe_path(Some(with_cas), Some(cas.clone())), None, "a PATH that finds cas is left alone");
+        assert_eq!(probe_path(Some(service_path), Some(service.path().join("cas-test"))), None, "a binary with no cas beside it adds nothing");
     }
 }

@@ -201,6 +201,25 @@ class ReferenceHistoryMergeTests(unittest.TestCase):
         self.assertEqual(self.generator_runs(), 1, "committed builtin history needs one regeneration")
         self.assert_ledger_fresh()
 
+    def test_a_delivery_without_builtin_edits_skips_the_generator_after_target_builtin_edits(self):
+        # cas-38c3 replay: main took builtin edits after the lane branched, and
+        # the lane changes only Rust. Diffing the merge against its lane parent
+        # re-ran the full-history generator (~90 s each) under the merge lock.
+        self.git("checkout", "-q", "-b", "factory/rust-only")
+        self.write("crates/demo/src/lib.rs", "pub fn demo() {}\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "rust-only delivery")
+        self.git("checkout", "-q", "main")
+        self.lane("factory/builtin", "target-side")
+        self.git("merge", "--no-ff", "-q", "factory/builtin", "-m", "target took a builtin edit")
+        before = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("merge", "--no-ff", "-q", "factory/rust-only", "-m", "merge the rust-only delivery")
+        after = self.git("rev-parse", "HEAD").stdout.strip()
+        self.generator_runs()
+        self.run_script("regenerate-generated-artifacts.sh", before, after)
+        self.assertEqual(self.generator_runs(), 0, "no builtin revision was added by this merge")
+        self.assertEqual(self.git("rev-parse", "HEAD").stdout.strip(), after)
+
     def test_a_failed_hub_web_build_still_regenerates_the_ledger_and_is_reported(self):
         self.prepare_hub_web("echo vite exploded >&2; exit 3")
         (self.repo / "hub-web/node_modules").mkdir(parents=True)

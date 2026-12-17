@@ -554,11 +554,21 @@ impl CasCore {
         let wait_receipt = crate::tools::service::mutation_receipt::current();
         let target_lock_phase = crate::tools::service::mutation_receipt::phase("target_lock");
         let wait = crate::worktree::target_lock::DELIVERY_LOCK_WAIT;
+        // A queued merge is a merge attempt (cas-38c3): the green-unmerged
+        // notice reads this reason instead of claiming none was made.
+        let queued_task = task_id.map(str::to_string);
+        let queued_actor = self.get_agent_id().unwrap_or_else(|_| "cassy".into());
         let acquired = tokio::task::spawn_blocking(move || {
             let waited = std::cell::Cell::new(false);
             let acquired = crate::worktree::target_lock::lock_delivery_target_for(
                 &lock_root, &canonical_repo, &lock_target, &holder, wait, |path, _| {
-                    waited.set(true);
+                    if !waited.replace(true)
+                        && let Some(task) = queued_task.as_deref()
+                    {
+                        cas_store::note_delivery_reason(&lock_root, task,
+                            &cas_store::DeliveryReason::held(cas_store::TARGET_LOCK_QUEUED), None, &queued_actor);
+                    }
+                    // Each queue move restarts the no-progress deadline.
                     let deadline = chrono::Utc::now() + chrono::Duration::seconds(wait.as_secs() as i64);
                     crate::tools::service::mutation_receipt::merge_target_lock_wait(
                         wait_receipt.as_deref(), Some((path, deadline)));
@@ -580,19 +590,20 @@ impl CasCore {
             crate::worktree::target_lock::TargetLockWait::SameDelivery { holder, path } => {
                 return Err(delivery_merge_in_progress(&holder, &path));
             }
-            crate::worktree::target_lock::TargetLockWait::Expired { holder, path, waited } => {
+            crate::worktree::target_lock::TargetLockWait::Expired { holder, path, waited, ahead } => {
                 let holder_text = holder.as_ref().map_or_else(
                     || "an unrecorded holder (release assembly or an older Cassy)".to_string(),
                     |holder| holder.describe());
                 return Err(McpError {
                     code: ErrorCode::INVALID_REQUEST,
                     message: Cow::from(format!(
-                        "TARGET LOCK BUSY: {holder_text} held the target lock {} for the whole {}s wait. \
+                        "TARGET LOCK BUSY: {holder_text} held the target lock {} and the merge queue \
+                         ({ahead} waiting ahead) did not move for {}s (waited {}s in all). \
                          This request attempted nothing. Retry after that merge reports its outcome.",
-                        path.display(), waited.as_secs(),
+                        path.display(), wait.as_secs(), waited.as_secs(),
                     )),
                     data: Some(serde_json::json!({"reason": "target_lock_wait_expired",
-                        "lock_path": path, "holder": holder})),
+                        "lock_path": path, "holder": holder, "ahead": ahead})),
                 });
             }
         };
@@ -1511,6 +1522,13 @@ impl CasCore {
                 tracing::warn!(%error, "parked sibling conflict check deferred to daemon scan");
             }
         }
+        // cas-38c3: origin holds the landing, any refused landing was restored
+        // and parked siblings were re-checked against it. The rest is this
+        // delivery's own bookkeeping, so the next queued merge may start now.
+        let mut delivery_target_lock = Some(delivery_target_lock);
+        if push_outcome.is_published() {
+            drop(delivery_target_lock.take());
+        }
         let push_note = describe_target_push_state(&push_branch, &push_outcome);
         let trunk_notice = if trunk_fallback {
             // cas-7305: without allow_trunk, a pinned task retarget authorized it.
@@ -1624,6 +1642,7 @@ impl CasCore {
 
         // Publication, target reconciliation and landing evidence are complete.
         // Keep the delivery owner and recovery intent through the ordinary close.
+        // An unpublished landing kept the target lock until here.
         drop(delivery_target_lock);
         post_merge_test_delay().await;
 

@@ -49,9 +49,23 @@ pub enum DeliveryReason {
     Returned(String),
 }
 
+/// cas-38c3: the hold a merge records while it queues behind another merge of
+/// its target (`held:target_lock`).
+pub const TARGET_LOCK_QUEUED: &str = "target_lock";
+
 impl DeliveryReason {
     pub fn held(gate_code: &str) -> Self {
         Self::Held(gate_code.to_string())
+    }
+
+    /// Only a merge attempt of the delivery records this reason: queued on
+    /// the target lock, admitted on green CI, authorized, merged or landed.
+    pub fn is_merge_attempt(&self) -> bool {
+        match self {
+            Self::Held(gate) => gate == TARGET_LOCK_QUEUED,
+            Self::CiGreen | Self::MergeAuthorized | Self::Merged | Self::Landed => true,
+            _ => false,
+        }
     }
 
     /// The stable machine code stored in the row.

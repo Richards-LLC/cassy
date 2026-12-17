@@ -508,8 +508,9 @@ const GREEN_UNMERGED_MINUTES: i64 = 5;
 
 /// cas-30c2: wake the supervisor once for a parked delivery whose tip's lane CI
 /// went green more than [`GREEN_UNMERGED_MINUTES`] ago with no merge attempt
-/// since (no pre-merge review requested, no merge retry armed). `runs` is the
-/// poll's completed-run read, so this adds no GitHub request.
+/// since (no pre-merge review requested, no merge retry armed, and, cas-38c3,
+/// no merge queued on or holding the target lock). `runs` is the poll's
+/// completed-run read, so this adds no GitHub request.
 pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidence]) -> Result<()> {
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
     let project_id = crate::cloud::resolve_canonical_id(root);
@@ -535,13 +536,15 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
         if waited <= chrono::Duration::minutes(GREEN_UNMERGED_MINUTES) { continue }
         let attempted = root.join("merge-ci-retries").join(format!("{}.json", task.id)).exists()
             || cas_store::get_latest_verification_dispatch(root, &task.id)?
-                .is_some_and(|dispatch| dispatch.requested_at >= green_at);
+                .is_some_and(|dispatch| dispatch.requested_at >= green_at)
+            || cas_store::delivery_reasons_for_task(root, &task.id)?.iter().any(|row| row.at >= green_at
+                && cas_store::DeliveryReason::parse(&row.reason).is_some_and(|reason| reason.is_merge_attempt()));
         if attempted || !owned_by(root, &task, &supervisor) { continue }
         let prefix = Application.supervisor_prefix();
         crate::supervisor_notices::enqueue_once(
             root, &crate::supervisor_notices::Recipient::agent(&supervisor), "green_unmerged_delivery",
             &format!(
-                "Task {id}: lane CI has been green on {short} for {minutes} min and no merge was attempted. Merge it: {prefix}factory action=worktree_merge id={branch} task_id={id}.",
+                "Task {id}: lane CI has been green on {short} for {minutes} min and no merge attempt is recorded since. Merge it: {prefix}factory action=worktree_merge id={branch} task_id={id}.",
                 id = task.id, short = &tip[..tip.len().min(12)], minutes = waited.num_minutes(),
             ),
             &format!("{}:{tip}", task.id),

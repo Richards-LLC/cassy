@@ -156,7 +156,7 @@ pub use delivery_cycle::{
     delivery_cycle_id, delivery_cycles, delivery_cycles_with_conn, first_park_at, backfill_delivery_cycles,
 };
 pub use delivery_reasons::{
-    DELIVERY_REASON_SCHEMA, DeliveryReason, DeliveryReasonRow, ReasonSpan, delivery_reasons_for_task,
+    DELIVERY_REASON_SCHEMA, DeliveryReason, DeliveryReasonRow, ReasonSpan, TARGET_LOCK_QUEUED, delivery_reasons_for_task,
     delivery_reasons_in_window, format_delivery_timeline, note_delivery_reason,
     note_delivery_reason_with_conn, reason_spans, record_delivery_reason_with_conn,
     unnamed_delivery_transitions,

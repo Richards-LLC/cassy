@@ -73,8 +73,12 @@ regenerate_reference_history() {
   # Endpoint trees can match after an edit is reverted. The ledger still
   # includes that revision. Walk every merged parent so TREESAME merge
   # simplification cannot hide a side branch's intermediate builtin edits.
+  # cas-38c3: a merge counts only for content it adds (its combined diff: paths
+  # differing from every parent). `-m` also diffed the merge against the
+  # delivery parent, so every target-side builtin edit since the delivery's base
+  # re-ran the full-history generator (~90 s) under the merge lock.
   local changed
-  changed=$(git log --full-history -m -1 --format=%H "$old..$new" -- "${inputs[@]}")
+  changed=$(git log --full-history --diff-merges=combined --name-only --format= "$old..$new" -- "${inputs[@]}")
   if [ -z "$changed" ]; then
     return 0
   fi

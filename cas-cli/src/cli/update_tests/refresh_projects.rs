@@ -779,6 +779,8 @@ fn cas_4585_native_update_retires_config_preserving_values_comments_and_noop() {
     // fixture parent rather than weakening project eligibility.
     let fixture_home = tempfile::tempdir_in(crate::test_paths::runtime_fixture_parent()).unwrap();
     let home = fixture_home.path().canonicalize().unwrap();
+    env.set("CODEX_HOME", env.home().join(".codex"));
+    env.set("CAS_TEST_CODEX_CONFIG_ROOT", &home);
     env.set("HOME", &home);
     env.set_current_dir(&home);
     env.set("XDG_CONFIG_HOME", home.join(".config"));
@@ -992,6 +994,8 @@ fn cas_4585_native_update_keeps_bad_configs_and_other_phase_remedies() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let fixture_home = tempfile::tempdir_in(crate::test_paths::runtime_fixture_parent()).unwrap();
     let home = fixture_home.path().canonicalize().unwrap();
+    env.set("CODEX_HOME", env.home().join(".codex"));
+    env.set("CAS_TEST_CODEX_CONFIG_ROOT", &home);
     env.set("HOME", &home);
     env.set_current_dir(&home);
     env.set("XDG_CONFIG_HOME", home.join(".config"));

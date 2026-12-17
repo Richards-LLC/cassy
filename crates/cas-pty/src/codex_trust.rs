@@ -1385,7 +1385,13 @@ fn assert_test_config_is_temporary(config_path: &Path) {
         let absolute = std::path::absolute(path).expect("absolute test config path");
         for ancestor in absolute.ancestors() {
             if let Ok(base) = ancestor.canonicalize() {
-                return normalize_lexically(&base.join(absolute.strip_prefix(ancestor).unwrap()));
+                let suffix = absolute.strip_prefix(ancestor).unwrap();
+                assert!(
+                    !suffix.components().any(|part| part == std::path::Component::ParentDir),
+                    "test attempted to write Codex trust outside temporary storage: unresolved parent traversal in {}",
+                    path.display()
+                );
+                return base.join(suffix);
             }
         }
         panic!("cannot resolve test config path {}", path.display());
@@ -1647,19 +1653,25 @@ mod tests {
 
     #[test]
     fn trust_writers_refuse_non_temp_config_before_writing() {
-        let _env = TestEnvGuard::new();
+        let mut env = TestEnvGuard::new();
         let dir = TempDir::new();
+        let account = tempfile::tempdir().unwrap();
+        let sentinel = account.path().join("config.toml");
+        let before = "model = 'sentinel'\n";
+        std::fs::write(&sentinel, before).unwrap();
+        for key in ["TMPDIR", "TMP", "TEMP", "CAS_TEST_CODEX_CONFIG_ROOT"] {
+            env.set(key, &dir.0);
+        }
         let hooks = dir.join("hooks.json");
         std::fs::write(&hooks, r#"{"hooks":{"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"CAS_HOOK_HARNESS=codex cas hook PreToolUse","timeout":120}]}],"PostToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"cas hook PostToolUse"}]}]}}"#).unwrap();
         let cwd = std::env::current_dir().unwrap();
-        let root = cwd.ancestors().last().unwrap();
-        let forbidden = root.join("cas-test-non-temp-codex-home/config.toml");
-        let mut configs = vec![forbidden];
+        let mut configs = vec![sentinel.clone()];
         #[cfg(unix)]
         {
             let alias = dir.join("operator-home");
-            std::os::unix::fs::symlink(root, &alias).unwrap();
-            configs.push(alias.join("cas-test-non-temp-codex-home/config.toml"));
+            std::os::unix::fs::symlink(account.path(), &alias).unwrap();
+            configs.push(alias.join("config.toml"));
+            configs.push(dir.join("missing/../operator-home/config.toml"));
         }
         for config in configs {
             for attempt in [
@@ -1679,9 +1691,10 @@ mod tests {
                     "{message}"
                 );
             }
-            assert!(!config.exists());
+            assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), before);
             assert!(!config.with_extension("toml.cas-lock").exists());
         }
+        assert!(!dir.join("missing").exists());
     }
 
     #[test]

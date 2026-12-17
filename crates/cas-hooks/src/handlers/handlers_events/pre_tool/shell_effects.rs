@@ -1111,7 +1111,7 @@ fn literal_prefix(script: &str, source: &str, lexed: &ShellLexed, mentions: &Has
             let raw = source[index.checked_sub(1).map_or(0, |before| lexed.ends[before])..lexed.ends[index]].trim_start();
             let Some(value) = raw.strip_prefix(name).and_then(|raw| raw.strip_prefix('=')) else { break 'run };
             let (inner, expands) = match value.as_bytes().first() {
-                Some(b'\'') => (value.strip_prefix('\'').and_then(|inner| inner.strip_suffix('\')), false),
+                Some(b'\'') => (value.strip_prefix('\'').and_then(|inner| inner.strip_suffix('\'')), false),
                 Some(b'"') => (value.strip_prefix('"').and_then(|inner| inner.strip_suffix('"')), true),
                 _ => (Some(value), true),
             };

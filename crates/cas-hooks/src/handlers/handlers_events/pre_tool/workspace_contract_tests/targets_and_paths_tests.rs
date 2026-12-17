@@ -261,6 +261,52 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
         &bash_input(command, &worktree), &artifacts_root, None, true, Some(&worktree)
     ).expect("unknown values remain guarded");
     assert_eq!(violation.matched_rule, "unresolved shell variable");
+
+    // cas-9bae: only a leading run of literal assignments binds, once for
+    // links, executables, directories and writes, with loops elsewhere.
+    let decide = |command: &str| factory_write_violation(
+        &bash_input(command, &worktree), &artifacts_root, None, true, Some(&worktree)
+    );
+    let (scratch, root) = (artifacts.join("cas-9bae").display().to_string(), root_path.display());
+    for command in [
+        format!("X=\"{scratch}\"; ln -s a \"$X/b\""),
+        "A=\"/usr/bin/true\"; \"$A\" --help; while false; do \"$A\" x; done".to_string(),
+        format!("AB_DIR=\"{scratch}\"; AB=\"$AB_DIR/node_modules/.bin/agent-browser\"; \"$AB\" --help"),
+        format!("D={scratch} && cd \"$D\" && printf x > out"),
+        format!("D='{scratch}'; printf x > \"${{D}}/out\""),
+    ] {
+        assert_eq!(decide(&command), None, "a literal binding resolves: {command}");
+    }
+    for (command, landing) in [
+        (format!("X=\"{root}\"; ln -s a \"$X/b\""), root_path.join("b")),
+        ("A=/usr/bin/touch; if true; then \"$A\" ../x; fi".to_string(), root_path.join("x")),
+    ] {
+        let violation = decide(&command).expect("the bound path outside the roots stays guarded");
+        assert_eq!((violation.resolved_path, violation.matched_rule), (landing, "none"), "{command}");
+    }
+    // Each would land outside the worktree while a looser binding says it
+    // stays inside: a later reassignment, an assignment-like argument, a
+    // conditional, a skipped prefix, a builtin mutation, field splitting, a
+    // piped group, a quoted reference or a default. A hard stop or a leading
+    // minus leaves even a safe value unbound.
+    for command in [
+        "D=/etc; echo hi > \"$D/f\"; D=$P/x".to_string(),
+        "D=../..; printf x > \"$D/config.toml\"; D=.".to_string(),
+        "D=../..; echo D=.; printf x > \"$D/config.toml\"".to_string(),
+        "D=../..; if false; then D=.; fi; printf x > \"$D/config.toml\"".to_string(),
+        "D=../..; D=. true; printf x > \"$D/config.toml\"".to_string(),
+        "D=.; read -r D <<< ../..; printf x > \"$D/config.toml\"".to_string(),
+        "D=\"x ../../config.toml\"; touch $D".to_string(),
+        "D=../..; { D=.; } >/dev/null | cat; printf x > \"$D/config.toml\"".to_string(),
+        format!("R={root}; B=worktree/x; ln -s a \"$R\"'/$B'"),
+        "X=; : \"${X:=../}\"; printf x > \"${X}x\"".to_string(),
+        format!("D={scratch}; eval true; printf x > \"$D/out\""),
+        format!("D={scratch}; for f in a; do printf x > \"$D/$f\"; done"),
+        "D=-x; printf y > \"$D\"".to_string(),
+        format!("D={scratch}; printf x > '$D/out'"),
+    ] {
+        assert!(decide(&command).is_some(), "an unbound value stays refused: {command}");
+    }
 }
 
 #[test]

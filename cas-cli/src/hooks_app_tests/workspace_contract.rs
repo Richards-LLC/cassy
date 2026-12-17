@@ -1573,6 +1573,12 @@ fn cas_e460_real_pre_tool_resolves_effective_cwd_and_nested_shell_writes() {
         ("PSQL=/usr/bin/psql; \"$PSQL\" --version", false),
         ("\"${CAS_H29_PSQL}\" --version", false),
         ("CAS_H29_PSQL=touch; \"$CAS_H29_PSQL\" ../../config.toml", true),
+        // cas-9bae: one leading literal binding serves links, executables and
+        // writes; a command-local prefix never rebinds it.
+        ("A=/usr/bin/true; \"$A\" --help; while false; do \"$A\" x; done", false),
+        ("D=src; ln -s new.rs \"$D/link\"", false),
+        ("D=../..; ln -s a \"$D/config.toml\"", true),
+        ("D=../..; D=src true; printf x > \"$D/config.toml\"", true),
         ("cmp file <(git show HEAD:file)", false),
         ("cmp - file < <(printf x > ../../ordinary-data.txt)", true),
         ("sh -c '$UNKNOWN/tool src/new.rs'", true),

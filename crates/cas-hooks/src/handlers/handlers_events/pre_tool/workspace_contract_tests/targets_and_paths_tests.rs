@@ -261,6 +261,36 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
         &bash_input(command, &worktree), &artifacts_root, None, true, Some(&worktree)
     ).expect("unknown values remain guarded");
     assert_eq!(violation.matched_rule, "unresolved shell variable");
+
+    // cas-9bae: link operands and executables take the same literal chain,
+    // a loop elsewhere in the command included, and are judged where they land.
+    let decide = |command: &str| factory_write_violation(
+        &bash_input(command, &worktree), &artifacts_root, None, true, Some(&worktree)
+    );
+    let scratch = artifacts.join("cas-9bae");
+    for command in [
+        format!("X=\"{}\"; ln -s a \"$X/b\"", scratch.display()),
+        "A=\"/usr/bin/true\"; \"$A\" --help".to_string(),
+        "D=/usr/bin; A=\"$D/true\"; \"$A\" --help; for t in a b; do \"$A\" \"$t\"; done".to_string(),
+    ] {
+        assert_eq!(decide(&command), None, "a literal chain resolves: {command}");
+    }
+    for (command, landing) in [
+        (format!("X=\"{}\"; ln -s a \"$X/b\"", root_path.display()), root_path.join("b")),
+        ("A=/usr/bin/touch; if true; then \"$A\" ../x; fi".to_string(), root_path.join("x")),
+    ] {
+        let violation = decide(&command).expect("the resolved path outside the roots stays guarded");
+        assert_eq!((violation.resolved_path, violation.matched_rule), (landing, "none"), "{command}");
+    }
+    // A loop pass or default expansion may rebind the name: still refused.
+    for command in [
+        "A=/usr/bin/true; for t in a b; do \"$A\" ../x; A=/usr/bin/touch; done",
+        "A=; : \"${A:=/usr/bin/touch}\"; \"$A\" ../x",
+        "X=; : \"${X:=../}\"; printf x > \"${X}x\"",
+        "X=; : \"${X:=../}\"; ln -s a \"${X}x\"",
+    ] {
+        assert!(decide(command).is_some(), "an uncertain value stays refused: {command}");
+    }
 }
 
 #[test]

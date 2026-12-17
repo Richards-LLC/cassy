@@ -1208,19 +1208,27 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     codex_worker.metadata.insert("worker_cli".into(), "codex".into());
     core.open_agent_store().unwrap().register(&codex_worker).unwrap();
     let codex = |task: &Task| Task { assignee: Some(codex_worker.name.clone()), ..task.clone() };
-    let catalogue = account.join("models_cache.json");
-    std::fs::write(&catalogue, serde_json::json!({
-        "fetched_at": chrono::Utc::now(), "client_version": "0.174.0",
-        "models": [{"slug": "gpt-6-sol"}],
-    }).to_string()).unwrap();
+    // cas-dddb: the preferred account lists no verifier model, so a second
+    // logged-in Codex account reviews before Claude, on its own catalogue's
+    // fallback model (cas-3857).
+    let second = env.home().join(".codex-spare");
+    std::fs::create_dir_all(second.join("sessions")).unwrap();
+    std::fs::write(second.join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
+    for (folder, slug) in [(&account, "gpt-6.2-sol"), (&second, "gpt-6-sol")] {
+        std::fs::write(folder.join("models_cache.json"), serde_json::json!({
+            "fetched_at": chrono::Utc::now(), "client_version": "0.174.0",
+            "models": [{"slug": slug}],
+        }).to_string()).unwrap();
+    }
     env.set("CAS_TEST_VERIFIER_STATUS", "narrow_catalogue");
     let ((task, dispatch), quota_dispatches) = dispatches.split_last().unwrap();
     launch_local(&core, &codex(task), dispatch).unwrap().unwrap().join().unwrap();
     let attempts = std::fs::read_to_string(&launches).unwrap();
-    assert_eq!(attempts.lines().collect::<Vec<_>>(), [".codex-review", "gpt-6-sol"]);
+    assert_eq!(attempts.lines().collect::<Vec<_>>(), [".codex-spare", "gpt-6-sol"]);
     let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
     assert_eq!(verdict.status, VerificationStatus::Rejected);
-    std::fs::remove_file(catalogue).unwrap();
+    std::fs::remove_file(account.join("models_cache.json")).unwrap();
+    std::fs::remove_dir_all(second).unwrap();
     std::fs::write(env.home().join(".codex/auth.json"), "{}").unwrap();
     for ((task, dispatch), mode, attempts, status) in [
         (&quota_dispatches[0], "one_exhausted", vec![".codex", ".codex-review"], VerificationStatus::Rejected),

@@ -12,7 +12,7 @@ use test_env_guard::TestEnvGuard;
 fn cas_cmd(project_dir: &std::path::Path, home: &std::path::Path) -> Command {
     let mut cmd = Command::new(cas::test_paths::cas_binary());
     cmd.current_dir(project_dir);
-    cmd.env("HOME", home);
+    cmd.env("HOME", home).env_remove("CODEX_HOME");
     cmd.env_remove("CAS_ROOT");
     cmd.env("CAS_SKIP_FACTORY_TOOLING", "1");
     cmd

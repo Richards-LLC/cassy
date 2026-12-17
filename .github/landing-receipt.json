@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "branches": ["main"],
+  "workflow": "CI",
+  "required_jobs": [
+    "Fast Validation",
+    "Fast Validation — suite archive build",
+    "Fast Validation — suite shard *"
+  ],
+  "landing_proof": "Landing proof *"
+}

@@ -25,7 +25,7 @@ class PolicyTests(unittest.TestCase):
     def setUpClass(cls):
         cls.files = {'.github/workflows/ci.yml', 'docs/branch-protection/main-ruleset.json'}
         # Workflow sources the behavioural cases below read beyond the registry.
-        cls.files.update(['.github/actions/setup-rust-linux/action.yml', '.github/workflows/release.yml', '.github/workflows/lane.yml', '.github/workflows/full-validation.yml', '.github/actions/run-script-suite-tests/action.yml'])
+        cls.files.update(['.github/actions/setup-rust-linux/action.yml', '.github/workflows/release.yml', '.github/workflows/lane.yml', '.github/workflows/candidate.yml', '.github/workflows/full-validation.yml', '.github/actions/run-script-suite-tests/action.yml'])
         cls.files.update(['.github/actions/setup-linux-linker/action.yml', '.github/workflows/release-prebuild.yml'])
         cls.files.update(['scripts/ci-retry.sh', 'scripts/heavy-suite-archive.sh'])
 
@@ -241,7 +241,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(set(ci['on']['workflow_call']['secrets']), read)
         for name in read:
             self.assertIs(ci['on']['workflow_call']['secrets'][name]['required'], False, name)
-        for source, job in (('lane.yml', 'full'), ('full-validation.yml', 'validation')):
+        for source, job in (('lane.yml', 'full'), ('candidate.yml', 'full'), ('full-validation.yml', 'validation')):
             passed = policy.load(self.root / '.github/workflows' / source)['jobs'][job].get('secrets', {})
             forwarded = {name: re.findall(r'secrets\.(\w+)', value) for name, value in passed.items()}
             self.assertEqual(forwarded, {name: [name] for name in read}, source)
@@ -716,26 +716,33 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
         for concurrency in factory:
             self.assertTrue(self.gh_expr(concurrency['cancel-in-progress'], tip))
             self.assertEqual(group(concurrency, older), group(concurrency, tip))
-        candidate_groups = {group(concurrency, candidate) for concurrency in factory}
+        # cas-46b9: a candidate ref starts in candidate.yml, whose proof is never superseded.
+        candidate_workflow = policy.load(self.root / '.github/workflows/candidate.yml')
+        self.assertFalse(self.gh_expr(candidate_workflow['concurrency']['cancel-in-progress'], candidate))
+        candidate_factory = [candidate_workflow['concurrency'], *factory[1:]]
+        candidate_groups = {group(concurrency, candidate) for concurrency in candidate_factory}
         tip_groups = {group(concurrency, tip) for concurrency in factory}
         self.assertEqual(len(candidate_groups), len(factory))
         self.assertEqual(len(tip_groups), len(factory))
         self.assertTrue(candidate_groups.isdisjoint(tip_groups))
 
+        rollup = jobs['fast-validation']['concurrency']
         for event, ref in [('workflow_dispatch', 'refs/heads/main'), ('push', 'refs/heads/epic/ordinary'),
                            ('push', 'refs/heads/main'), ('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1')]:
             with self.subTest(event=event, ref=ref):
-                concurrency = workflow['concurrency']
                 first = {**older, 'github.event_name': event, 'github.ref': ref}
                 second = {**first, 'github.run_id': '2'}
-                self.assertFalse(self.gh_expr(concurrency['cancel-in-progress'], first))
-                self.assertNotEqual(group(concurrency, first), group(concurrency, second))
+                self.assertFalse(self.gh_expr(workflow['concurrency']['cancel-in-progress'], first))
+                # cas-e5b2: a later main push never cancels a landed commit's rollup.
+                for concurrency in (workflow['concurrency'], rollup):
+                    self.assertNotEqual(group(concurrency, first), group(concurrency, second))
 
         pr = {**older, 'github.event_name': 'pull_request', 'github.ref': 'refs/pull/42/merge',
               'github.event.pull_request.number': 42}
-        rollup = jobs['fast-validation']['concurrency']
         self.assertTrue(self.gh_expr(rollup['cancel-in-progress'], pr))
         self.assertEqual(group(rollup, pr), group(rollup, {**pr, 'github.sha': tip['github.sha']}))
+        main = {**older, 'github.ref': 'refs/heads/main', 'github.run_id': '42'}
+        self.assertNotEqual(group(rollup, pr), group(rollup, main))
 
         caller = policy.load(self.root / '.github/workflows/full-validation.yml')
         self.assertNotIn('concurrency', caller)
@@ -806,7 +813,15 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
         self.assertEqual((lane['name'], ci['name']), ('CI', 'CI'), 'ci_completed and the CI watcher select runs by name')
         for source in ('ci.yml', 'release.yml', 'lane.yml'):
             self.assertNotIn('cas-lane-light', (self.root / '.github/workflows' / source).read_text(), source)
-        self.assertEqual(lane['on'], {'push': {'branches': ['factory/**']}})
+        # cas-46b9: candidate refs never reach lane.yml; candidate.yml calls the
+        # same full graph under the same workflow and job names.
+        self.assertEqual(lane['on'], {'push': {'branches': ['factory/**', '!factory/candidate/**']}})
+        candidate = policy.load(self.root / '.github/workflows/candidate.yml')
+        self.assertEqual(candidate['name'], 'CI')
+        self.assertEqual(candidate['on'], {'push': {'branches': ['factory/candidate/**']}})
+        self.assertEqual(list(candidate['jobs']), ['full'])
+        self.assertEqual({key: value for key, value in candidate['jobs']['full'].items() if key != 'secrets'},
+                         {key: value for key, value in lane['jobs']['full'].items() if key != 'secrets'})
         self.assertNotIn('factory/**', ci['on']['push']['branches'])
         self.assertIn('workflow_call', ci['on'])
         self.assertNotIn('pull_request_target', ci['on'])
@@ -1216,6 +1231,21 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
                 self.assertNotIn('toolchain install', (fixture / 'rustup/calls').read_text())
                 self.assertFalse((fixture / 'github-env').exists())
 
+    def test_factory_docs_fan_in_is_not_code_validation(self):
+        jobs = self.ci()['jobs']
+        self.assertNotIn('landing-proof', jobs)
+        job = jobs['fast-validation']
+        for event, ref, classification in itertools.product(
+                ['push', 'pull_request', 'merge_group', 'workflow_dispatch', 'schedule'],
+                ['refs/heads/factory/probe', 'refs/heads/epic/probe', 'refs/heads/main', 'refs/pull/1/merge'],
+                ['docs-only', 'rust-touched']):
+            context = {'github.event_name': event, 'github.ref': ref,
+                       'needs.ci-diff.outputs.class': classification,
+                       'needs.ci-diff.outputs.comparison-base': 'a' * 40}
+            docs = event == 'push' and ref == 'refs/heads/factory/probe' and classification == 'docs-only'
+            expected = 'Landing proof docs-only ' + 'a' * 40 if docs else 'Fast Validation'
+            self.assertEqual(self.gh_value(job['name'], context), expected)
+
     def test_real_required_rollup_rejects_every_failed_or_cancelled_dependency(self):
         jobs = self.ci()['jobs']
         job = jobs['fast-validation']
@@ -1237,7 +1267,7 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
         for event, ref, classification, lint_runs, gate_runs in [
                 ('pull_request', 'refs/pull/1/merge', 'docs-only', True, True),
                 ('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1', 'docs-only', True, True),
-                ('push', 'refs/heads/factory/w', 'docs-only', True, False),
+                ('push', 'refs/heads/factory/w', 'docs-only', True, True),
                 ('workflow_dispatch', 'refs/heads/main', 'docs-only', False, False),
                 ('pull_request', 'refs/pull/1/merge', 'rust-touched', False, True),
                 ('pull_request', 'refs/pull/2/merge', '', False, True)]:  # Release PR with classifier skipped.

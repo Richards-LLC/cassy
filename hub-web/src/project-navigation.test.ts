@@ -209,7 +209,7 @@ describe("project-first navigation", () => {
   });
   it("contains supervisors across machines in one project and renders only supplied identity", () => {
     const nav = setup();
-    new ProjectNavigation().render(nav, [row("nimble-fox-66", { project: "cassy", harness: "codex", account_email: "operator@example.test", supervisorState: "working", machine_online: true, workerCount: 2, activityAt: 2, statusLine: { train: { open: 3, in_progress: 1, merged: 1, total: 5 }, blocked: ["cas-1", "cas-2"] } }), row("mighty-eagle-86", { machineId: "prowl", host: "prowl · macOS", projectDir: "/other/cassy", machine_online: false, activityAt: 1, statusLine: { blocked: ["cas-2", "cas-3"] } }), row("solo", { projectDir: "/projects/pulse-card", machine_online: true, workerCount: 0 }), row("ended", { projectDir: "/projects/pulse-card", machine_online: false, workerCount: 0, ended: { at: "2026-10-29T10:00:00Z", reason: "prompt_input_exit", workers_stopped: [], orphans: [] } })], vi.fn(), undefined, { machines: [{ id: "soundwave", label: "soundwave · Linux", online: true, runtime: "4.3.0", installed: "4.3.0" }, { id: "prowl", label: "prowl · macOS", online: false, runtime: "4.2.0", installed: "4.3.0" }] });
+    new ProjectNavigation().render(nav, [row("nimble-fox-66", { project: "cassy", harness: "codex", account_email: "operator@example.test", supervisorState: "working", machine_online: true, workerCount: 2, activityAt: 2, statusLine: { train: { open: 3, in_progress: 1, merged: 1, total: 5 }, blocked: ["cas-1", "cas-2"] } }), row("mighty-eagle-86", { machineId: "prowl", host: "prowl · macOS", projectDir: "/other/cassy", machine_online: false, activityAt: 1, statusLine: { blocked: ["cas-2", "cas-3"] } }), row("solo", { projectDir: "/projects/pulse-card", machine_online: true, workerCount: 0, supervisor_route: "gateway" }), row("ended", { projectDir: "/projects/pulse-card", machine_online: false, workerCount: 0, ended: { at: "2026-10-29T10:00:00Z", reason: "prompt_input_exit", workers_stopped: [], orphans: [] } })], vi.fn(), undefined, { machines: [{ id: "soundwave", label: "soundwave · Linux", online: true, runtime: "4.3.0", installed: "4.3.0" }, { id: "prowl", label: "prowl · macOS", online: false, runtime: "4.2.0", installed: "4.3.0" }] });
     const cards = nav.querySelectorAll(".project-card");
     expect(cards).toHaveLength(2);
     expect(cards[0]!.querySelectorAll(".conversation-row")).toHaveLength(2);
@@ -233,6 +233,9 @@ describe("project-first navigation", () => {
     expect(cards[0]!.querySelector('[data-thread-key="nimble-fox-66"]')?.getAttribute("aria-label")?.split("operator@example.test")).toHaveLength(2);
     expect(cards[0]!.querySelector('[data-thread-key="nimble-fox-66"] .conversation-account')?.textContent).toBe("(operator@example.test)");
     expect(cards[0]!.querySelector('[data-thread-key="mighty-eagle-86"] .conversation-account')).toBeNull();
+    // cas-8604: a supervisor the home gateway carries says so on that line, and in its spoken name.
+    expect(cards[1]!.querySelector('[data-thread-key="solo"] .conversation-account')?.textContent).toBe("(Home gateway)");
+    expect(cards[1]!.querySelector('[data-thread-key="solo"]')?.getAttribute("aria-label")).toContain("through the home gateway");
     expect(cards[1]!.textContent).not.toMatch(/undefined|Unknown harness/);
     // A quiet project without a reported train steps back.
     expect(cards[1]!.classList.contains("is-quiet")).toBe(true);

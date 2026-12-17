@@ -1728,11 +1728,16 @@ jobs:
   # only when the main commit the PR was cut from has a green main-push run and
   # the PR changes only release files; any other main PR is admitted unvalidated.
   fast-validation:
-    name: ${{ inputs.full-set && 'Full-set gate' || 'Fast Validation' }}
+    name: >-
+      ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/factory/')
+      && needs.ci-diff.outputs.class == 'docs-only'
+      && format('Landing proof docs-only {0}', needs.ci-diff.outputs.comparison-base)
+      || (inputs.full-set && 'Full-set gate' || 'Fast Validation') }}
     if: >-
       always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group'
       || needs.ci-diff.outputs.class != 'docs-only'
-      || needs.ci-diff.outputs.script-tests-needed == 'true' || needs.ci-diff.result != 'success')
+      || needs.ci-diff.outputs.script-tests-needed == 'true' || needs.ci-diff.result != 'success'
+      || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/factory/')))
       && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
       || github.event_name == 'merge_group'
       || (github.event_name == 'pull_request'
@@ -1760,9 +1765,11 @@ jobs:
     # head, which the newest run supplies, and a cancelled run always belonged
     # to a head that can no longer be merged. Keying by ref for pushes means a
     # factory branch only ever cancels its own older commit, never another
-    # branch's.
+    # branch's. cas-e5b2: every other run (main, tag, queue, scheduled) keys on
+    # its run, as the workflow-level group does: each main commit has landed,
+    # so a later main push must never cancel its rollup.
     concurrency:
-      group: fast-validation-${{ github.event.pull_request.number || github.ref }}
+      group: fast-validation-${{ github.event.pull_request.number || startsWith(github.ref, 'refs/heads/factory/') && github.ref || format('run-{0}', github.run_id) }}
       cancel-in-progress: true
     permissions:
       contents: write # Repair-publication lock ref; no evaluated-tree edits.

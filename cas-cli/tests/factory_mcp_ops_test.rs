@@ -30,7 +30,6 @@ use cas_mcp::types::{CoordinationRequest, FactoryRequest, TaskRequest};
 use cas_mux::{Mux, MuxConfig, SupervisorCli};
 use cas_types::{AgentRole, DeliveryMode};
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::ContentBlock;
 use tempfile::TempDir;
 
 // The grouped integration harness owns the process-wide env/cwd lock.
@@ -38,6 +37,9 @@ use crate::test_env_guard::TestEnvGuard;
 #[path = "factory_mcp_ops_test/requests.rs"]
 mod requests;
 use requests::{coord_req, factory_req};
+#[path = "factory_mcp_ops_test/responses.rs"]
+mod responses;
+use responses::{get_text, queued_notification_id, worker_status_block};
 
 // =============================================================================
 // Test Fixture
@@ -943,32 +945,6 @@ async fn restart_spawn_queue_is_supervisor_only() {
         cas::factory_daemon_health::pending_reset(&env.cas_root, "session-worker-restart")
             .is_none()
     );
-}
-
-fn get_text(result: &rmcp::model::CallToolResult) -> String {
-    result
-        .content
-        .iter()
-        .filter_map(|c| match c {
-            ContentBlock::Text(t) => Some(t.text.clone()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn queued_notification_id(receipt: &str) -> i64 {
-    let (id, _) = receipt
-        .strip_prefix("queued #")
-        .and_then(|rest| rest.split_once(" → "))
-        .unwrap_or_else(|| panic!("expected a queued receipt with an id and target: {receipt}"));
-    id.parse().expect("queued receipt id must be an integer")
-}
-
-fn worker_status_block<'a>(text: &'a str, name: &str) -> Option<&'a str> {
-    let marker = format!(" | {name} (heartbeat:");
-    text.split("  liveness: ")
-        .find(|block| block.contains(&marker))
 }
 
 fn write_session_metadata(session_name: &str, epic_id: Option<&str>) {
@@ -2801,6 +2777,23 @@ async fn test_shutdown_workers_rejects_unsupported_known_param_without_queueing(
     assert!(
         env.spawn_queue().peek(10).expect("peek").is_empty(),
         "a rejected destructive request must queue nothing"
+    );
+
+    // cas-07f4: the read-only claim_status lookup still rejects task_id, but
+    // names its request_id key instead of reusing the destructive label.
+    let (destructive_label, _) = err.message.split_once('`').expect("refusal quotes the action");
+    let mut lookup = coord_req("claim_status");
+    lookup.task_id = Some("cas-c9b8".to_string());
+    let lookup_err = env
+        .service
+        .factory(Parameters(lookup))
+        .await
+        .expect_err("claim_status keeps rejecting task_id");
+    assert!(
+        lookup_err.message.contains("task_id")
+            && lookup_err.message.contains("request_id")
+            && !lookup_err.message.starts_with(destructive_label),
+        "unexpected error: {lookup_err:?}"
     );
 }
 

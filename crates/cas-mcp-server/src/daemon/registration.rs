@@ -69,6 +69,10 @@ pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>
                 }
             }
         }
+        // cas-8604: New session's home gateway carries this supervisor; the catalog shows it.
+        if std::env::var(cas_mux::gateway::TRANSPORT_ENV).is_ok_and(|route| route == "gateway") {
+            agent.metadata.insert("supervisor_transport".into(), "gateway".into());
+        }
     }
 
     // Never reset a native /model observation to the original launch recipe

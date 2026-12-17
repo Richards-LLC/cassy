@@ -1848,7 +1848,10 @@ mod tests {
                 fixtures.path().join("blocked-git")
             };
             assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
-            let actual_git = cmcp_core::resolve_stdio_executable("git").unwrap();
+            let actual_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                .map(|dir| dir.join("git"))
+                .find(|candidate| candidate.is_file())
+                .unwrap();
             let bin = fixtures.path().join("bin");
             std::fs::create_dir(&bin).unwrap();
             crate::test_paths::warm_stub(
@@ -1991,7 +1994,10 @@ exec "$CAS_TEST_REAL_GIT" "$@"
         {
             // Count actual Git layout reads through the resolver, retaining
             // real Git for the identity and target-branch checks.
-            let actual_git = cmcp_core::resolve_stdio_executable("git").unwrap();
+            let actual_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                .map(|dir| dir.join("git"))
+                .find(|candidate| candidate.is_file())
+                .unwrap();
             let bin = fixtures.path().join("bin");
             std::fs::create_dir(&bin).unwrap();
             crate::test_paths::warm_stub(

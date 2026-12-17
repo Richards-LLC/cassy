@@ -1462,10 +1462,16 @@ impl CasService {
             if let Some(allowed) = allowed {
                 let unsupported = coordination_params_not_in(&req, allowed);
                 if !unsupported.is_empty() {
+                    // cas-07f4: claim_status is a read; name its lookup key
+                    // instead of calling it destructive.
+                    let (kind, hint) = match action.as_str() {
+                        "claim_status" => ("read-only lookup", " claim_status looks up a claim by the request_id its claim was sent with; pass that request_id."),
+                        _ => ("destructive action", ""),
+                    };
                     return Err(Self::error(
                         ErrorCode::INVALID_PARAMS,
                         format!(
-                            "Unsupported parameter(s) for destructive action `{action}`: {}. Nothing was queued or changed.",
+                            "Unsupported parameter(s) for {kind} `{action}`: {}.{hint} Nothing was queued or changed.",
                             unsupported.join(", ")
                         ),
                     ));

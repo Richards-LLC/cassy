@@ -109,7 +109,7 @@ fn check(project: &Path) -> Option<Check> {
         Err(_) => "Hooks directory could not be inspected",
     };
     let repair = if Path::new(&root).join(".githooks/pre-push").is_file() {
-        "restore the tracked hooks with `git config --worktree core.hooksPath .githooks`"
+        "restore the tracked hooks with the repository's hook installer (`scripts/install-git-hooks.sh` in Cassy's source)"
     } else {
         "restore the intended hooks with the project's documented installer"
     };

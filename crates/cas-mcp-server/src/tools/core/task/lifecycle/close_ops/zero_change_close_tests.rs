@@ -2177,6 +2177,8 @@ fn cas41cd_approved_verification_merge_receipt_survives_reclaim() {
         repository: Some(repository),
         requester_agent_id: "worker-session".to_string(),
         owner_agent_id: "supervisor-session".to_string(),
+        owner_factory_session: None,
+        owner_machine_id: None,
         verifier_agent_id: Some("verifier-session".to_string()),
         capability_id: Some("capability".to_string()),
         state: cas_types::VerificationDispatchState::Resolved,

@@ -75,9 +75,19 @@ pub(super) fn is_redirect_descriptor(word: &str, next: Option<&ShellToken>) -> b
 /// set of write forms guarded by the factory workspace contract; unrecognised
 /// shell syntax is left to the shell rather than guessed at.
 pub(super) fn bash_write_targets(command: &str) -> Vec<String> {
+    write_targets(command, true)
+}
+
+/// The targets as spelled, expanding no assignment word in `command`
+/// (cas-9bae): the effect collector substitutes literal bindings itself.
+pub(super) fn bash_write_target_words(command: &str) -> Vec<String> {
+    write_targets(command, false)
+}
+
+fn write_targets(command: &str, expand: bool) -> Vec<String> {
     let shell_command = shell_command_without_heredoc_bodies(command);
     let tokens = factory_shell_tokens(&shell_command);
-    let variable_values = factory_shell_variable_values(&tokens);
+    let variable_values = if expand { factory_shell_variable_values(&tokens) } else { Default::default() };
     let mut targets = Vec::new();
 
     let mut add_target = |target: &str| {
@@ -372,9 +382,18 @@ pub(super) fn factory_unsanctioned_write_path(
 /// each with whether its command was recursive (`-r`, `-R`, `--recursive`).
 /// Mirrors the small command recognizer in [`bash_write_targets`].
 pub(super) fn bash_delete_targets(command: &str) -> Vec<(String, bool)> {
+    delete_targets(command, true)
+}
+
+/// The operands as spelled, as [`bash_write_target_words`] (cas-9bae).
+pub(super) fn bash_delete_target_words(command: &str) -> Vec<(String, bool)> {
+    delete_targets(command, false)
+}
+
+fn delete_targets(command: &str, expand: bool) -> Vec<(String, bool)> {
     let shell_command = shell_command_without_heredoc_bodies(command);
     let tokens = factory_shell_tokens(&shell_command);
-    let variable_values = factory_shell_variable_values(&tokens);
+    let variable_values = if expand { factory_shell_variable_values(&tokens) } else { Default::default() };
     let mut targets = Vec::new();
     let mut index = 0;
     let mut command_position = true;

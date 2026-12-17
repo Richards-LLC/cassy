@@ -28,7 +28,7 @@ pub(crate) fn cas_cmd(dir: &TempDir) -> Command {
     if let Some(host_home) = std::env::var_os("HOME") {
         cmd.env("CAS_TEST_PROTECTED_HOME", host_home);
     }
-    cmd.env("HOME", home).env("XDG_CONFIG_HOME", xdg);
+    cmd.env("HOME", home).env("XDG_CONFIG_HOME", xdg).env_remove("CODEX_HOME");
     cmd.current_dir(dir.path());
     // Clear CAS_ROOT to prevent env pollution from parent shell
     cmd.env_remove("CAS_ROOT");

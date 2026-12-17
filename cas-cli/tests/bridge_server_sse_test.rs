@@ -27,7 +27,7 @@ fn bridge_server_sse_emits_heartbeat() {
     // Initialize CAS in the project (creates .cas/)
     std::process::Command::new(cas_bin())
         .current_dir(project.path())
-        .env("HOME", home.path())
+        .env("HOME", home.path()).env_remove("CODEX_HOME")
         .env_remove("CAS_ROOT")
         .args(["init", "--yes"])
         .stdout(std::process::Stdio::null())
@@ -65,7 +65,7 @@ fn bridge_server_sse_emits_heartbeat() {
     // Start the bridge server with the same temp HOME.
     let mut child = std::process::Command::new(cas_bin())
         .args(["bridge", "serve", "--json", "--port", "0"])
-        .env("HOME", home.path())
+        .env("HOME", home.path()).env_remove("CODEX_HOME")
         .env_remove("CAS_ROOT")
         .env("CAS_SKIP_FACTORY_TOOLING", "1")
         .stdout(std::process::Stdio::piped())

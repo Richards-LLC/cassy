@@ -58,6 +58,8 @@ export interface ConversationRow {
   /** Optional additive hub metadata (older hubs omit these fields). */
   harness?: "claude" | "codex" | "grok" | "agy" | "opencode";
   account_email?: string;
+  /** The supervisor runs through the home gateway (cas-8604). */
+  supervisor_route?: "gateway";
   project?: string;
   /** The project's human name; `project` stays the grouping identity (cas-6f79). */
   projectName?: string;
@@ -259,6 +261,7 @@ export function conversationRowSpokenName(row: ConversationRow): string {
     `${project ?? row.supervisor} on ${machineName(row.host)}`,
     project ? row.supervisor : undefined,
     row.harness,
+    row.supervisor_route === "gateway" ? "through the home gateway" : undefined,
     row.account_email?.trim(),
     rowVersion(row)?.description,
     row.buildWord?.text,
@@ -341,7 +344,8 @@ export function conversationRowMarkup(row: ConversationRow): string {
   const hasName = name && name.toLowerCase() !== "supervisor";
   const supervisorLabel = row.showSupervisorName && hasName ? name : "Supervisor";
   // The logged-in account, on its own quiet line under the name; the spoken name carries it once.
-  const email = row.account_email?.trim();
+  // A supervisor the home gateway carries leads with that route, so a long email never truncates it (cas-8604).
+  const email = [row.supervisor_route === "gateway" ? "Home gateway" : undefined, row.account_email?.trim()].filter(Boolean).join(" · ");
   const account = email ? `<span class="conversation-account" data-testid="conversation-account" title="${escapeHtml(email)}">(${escapeHtml(email)})</span>` : "";
   const crown = row.crownHeld ? crownMarkup() : "";
   const countdown = row.crownHeld ? crownCountdownMarkup(row.crownHeld) : "";

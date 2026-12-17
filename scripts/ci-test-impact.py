@@ -653,7 +653,7 @@ def base_failure_proof(base, configuration, failures):
         candidates = []
         for run in runs[:5]:
             if (run["head_sha"] != base or run["head_repository"]["full_name"] != repo
-                    or run["path"] not in {".github/workflows/lane.yml", ".github/workflows/ci.yml"}):
+                    or run["path"] not in {".github/workflows/lane.yml", ".github/workflows/candidate.yml", ".github/workflows/ci.yml"}):
                 continue
             artifacts = json.loads(fetch(f"/actions/runs/{int(run['id'])}/artifacts?per_page=100"))["artifacts"]
             candidates.extend((artifact, run["id"], False) for artifact in artifacts)

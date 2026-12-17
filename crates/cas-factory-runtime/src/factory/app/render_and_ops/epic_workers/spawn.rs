@@ -905,7 +905,7 @@ impl FactoryApp {
         self.remove_exited_worker_pane(&worker_name)?;
         let reset_tools = self.worker_readiness_reset(&worker_name, effective_cli);
         let handoff = startup_handoff(effective_cli);
-        // A Codex worker launches without the actionable prompt; its assignment is
+        // A Codex or agy worker launches without the actionable prompt; its assignment is
         // enqueued below and the readiness-gated queue delivers it (GH #2128).
         self.mux.set_worker_startup_prompt(&worker_name, startup.clone().filter(|_| handoff == StartupHandoff::LaunchArgument));
 
@@ -1189,8 +1189,8 @@ impl FactoryApp {
         // cas-83b8: a recycle's replacement boots into the work it still
         // holds. Its first prompt is the resume brief, so it starts the bound
         // task and reads HANDOFF.md without a supervisor message instead of
-        // idling at "ready for work". A Codex replacement has no Cassy tools
-        // at launch (GH #2128); the daemon queues its brief behind readiness.
+        // idling at "ready for work". A Codex or agy replacement has no Cassy
+        // tools at launch (GH #2128); the daemon queues its brief behind readiness.
         let resume_brief = requested_spec
             .as_ref()
             .filter(|_| startup_handoff(effective_spec.cli) == StartupHandoff::LaunchArgument)

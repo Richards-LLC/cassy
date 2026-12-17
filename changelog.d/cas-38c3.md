@@ -10,12 +10,20 @@
   armed CI retry for the same SHA is converted, not duplicated). If the call
   stops waiting, or its process pauses or exits, the entry keeps its place
   and does not time out. When its turn comes and the lock is free, the daemon
-  runs ordinary merge admission for it, without waiting on the lock. A hold
-  (a review, candidate preparation, a production walk) gives up the place
-  quietly, CI still pending at the turn gets two hours and then one notice,
-  and an entry whose factory session ended gives up its place. The call answers
-  "TARGET LOCK QUEUED … No retry is needed", and an approved verdict's
-  automatic merge reports that as held, not refused.
+  runs ordinary merge admission for it, without waiting on the lock. At its
+  turn the daemon post-processes the result exactly as a supervisor's call
+  would. A hold on a review is bound to that verdict, so the approval lands
+  the merge with no retry. A hold only a person clears (a project hold, a
+  peer ask, a failed review re-check, a production walk) gives up the place
+  and sends one notice naming that hold. Red CI wakes the supervisor once,
+  under the CI watcher's key. CI still pending at the turn gets two hours and
+  then one notice. An entry whose factory session ended gives up its place.
+  The queue is keyed by task, or by `merge-<sha>` for a merge that names no
+  task, so a gate-held merge of an epic worktree also queues, not times out.
+  A re-entry whose source moved is refused before it writes anything, and its
+  intent keeps the authorized SHA. The call answers "TARGET LOCK QUEUED … No
+  retry is needed", and an approved verdict's automatic merge reports that as
+  held, not refused.
 - **Merges stop rebuilding generated output for minutes under the lock** — Was: an approved merge held the lock for 7–12 minutes (measured 418 s,
   441 s and about 752 s), because the generated-output step re-ran the
   full-history reference-history generator for any merge whose target had

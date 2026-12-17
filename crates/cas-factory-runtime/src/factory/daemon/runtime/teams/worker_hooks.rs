@@ -534,8 +534,11 @@ exit 0
             let Some((key, value)) = entry.split_once('\n') else { continue };
             let stale = value.ends_with(&format!("/{}", Self::GUARD_CONFIG))
                 && !std::path::Path::new(value).exists();
-            if let (true, Some(section)) = (stale, key.strip_suffix(".path")) {
-                Self::run_git_ok(worktree_path, &["config", "--local", "--remove-section", section])?;
+            // `--remove-section` matches the section name case-sensitively and
+            // --get-regexp prints it lowercased; `--unset-all` drops the
+            // emptied section too.
+            if stale {
+                Self::run_git_ok(worktree_path, &["config", "--local", "--unset-all", key])?;
             }
         }
         Ok(())

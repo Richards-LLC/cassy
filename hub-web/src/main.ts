@@ -5501,7 +5501,9 @@ function renderConversationList(): void {
       birth: session.started_at,
       finish: machine.scopes.includes("pane-input") && !session.dormant && hubSupports(machine.id, "supervisor_commands")
         ? (row: ConversationRow) => void requestCardCommand(row, "finish") : undefined,
-      finishReceipt: supervisorCommands.get(key)?.finishReceipt,
+      // The open thread already announces command outcomes. Keep the receipt
+      // on the list when the operator leaves that thread.
+      finishReceipt: selected ? undefined : supervisorCommands.get(key)?.finishReceipt,
       mcp_reload_needed: session.mcp_reload_needed,
       supervisor_build: session.supervisor_build,
       crown: projectCrown([session, { crown: bestowedCrowns.get(key) }]),

@@ -617,7 +617,7 @@ impl CasCore {
             });
         // A receipt target that could not be measured starts no review either.
         let review_deferred = !deferred_contained_review && landing_member.as_ref().is_some_and(|member| {
-            landing_candidate::stage_delivery(&cas_root, &cwd, &worktree.parent_branch, member)
+            landing_candidate::stage_delivery(&cas_root, &cwd, &worktree.parent_branch, member, false)
                 .is_some_and(|build| build != Ok(true))
         });
         let premerge_approval = if deferred_contained_review || review_deferred {

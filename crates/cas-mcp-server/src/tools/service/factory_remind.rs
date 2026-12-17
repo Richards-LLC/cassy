@@ -920,7 +920,7 @@ impl CasService {
             )
         })?;
 
-        store.cancel(remind_id, &owner_id).map_err(|e| {
+        store.cancel_for_agent(remind_id, &owner_id).map_err(|e| {
             Self::error(
                 ErrorCode::INVALID_PARAMS,
                 format!("Failed to cancel reminder: {e}"),

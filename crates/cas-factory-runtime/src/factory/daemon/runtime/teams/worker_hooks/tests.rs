@@ -455,8 +455,11 @@ pub fn install_worker_pre_commit_hook_does_not_leak_into_main_checkout() {
 
 /// cas-31d0: an earlier build scoped the guard with extensions.worktreeConfig,
 /// which go-git rejects, so Antigravity lost its git watcher in every Cassy
-/// repo. The next install retires the extension, keeps a running worker's
-/// override, and prunes the include of a worktree that is gone.
+/// repo. The next install retires the extension and keeps every hook
+/// authority: a running worker's guard, the main checkout's `.githooks`
+/// (scripts/install-git-hooks.sh), a guard already in an include beside an
+/// emptied config.worktree, and the owner's own includes. A failed shared
+/// config write changes nothing, and the include of a removed worktree goes.
 // app-test #[test]
 pub fn install_retires_worktree_config_extension_and_keeps_running_guards() {
     let tmp = make_git_repo_for_hook_test();
@@ -471,25 +474,43 @@ pub fn install_retires_worktree_config_extension_and_keeps_running_guards() {
         git(repo, &["worktree", "add", "-q", "-b", &format!("factory/{name}"), &path.to_string_lossy(), "main"]);
         path
     };
-    let (running, gone, fresh) = (worktree("running"), worktree("gone"), worktree("fresh"));
+    let private_hooks = |dir: &std::path::Path| format!("{}/hooks-cas-guard", git(dir, &["rev-parse", "--absolute-git-dir"]));
+    let [running, gone, fresh, next] = ["running", "gone", "fresh", "next"].map(worktree);
     TeamsManager::install_worker_pre_commit_hook(&gone).unwrap();
+    let gone_include = git(repo, &["config", "--local", "--get-regexp", "^includeif"]);
+    let (gone_key, gone_path) = gone_include.split_once(' ').unwrap();
+    git(repo, &["config", "--add", gone_key, "/owner/gone.config"]);
     git(repo, &["worktree", "remove", "--force", &gone.to_string_lossy()]);
-    let running_hooks = format!("{}/hooks-cas-guard", git(&running, &["rev-parse", "--absolute-git-dir"]));
+    let running_dir = std::fs::canonicalize(git(&running, &["rev-parse", "--absolute-git-dir"])).unwrap();
+    git(repo, &["config", &format!("includeIf.gitdir:{}.path", running_dir.display()), "/owner/running.config"]);
+
+    // The earlier build's layout, plus the main checkout's hook installer.
     git(repo, &["config", "extensions.worktreeConfig", "true"]);
-    git(&running, &["config", "--worktree", "core.hooksPath", &running_hooks]);
+    git(&running, &["config", "--worktree", "core.hooksPath", &private_hooks(&running)]);
+    git(repo, &["config", "--worktree", "core.hooksPath", ".githooks"]);
 
     // Negative control: an owner's own per-worktree setting keeps the extension.
-    git(&running, &["config", "--worktree", "user.name", "Owner"]);
+    git(&fresh, &["config", "--worktree", "user.name", "Owner"]);
     TeamsManager::install_worker_pre_commit_hook(&fresh).unwrap();
     assert_eq!(git(repo, &["config", "--local", "extensions.worktreeConfig"]), "true");
-    git(&running, &["config", "--worktree", "--unset", "user.name"]);
+    git(&fresh, &["config", "--worktree", "--unset", "user.name"]);
 
-    TeamsManager::install_worker_pre_commit_hook(&fresh).unwrap();
+    let lock = repo.join(".git/config.lock");
+    std::fs::write(&lock, "").unwrap();
+    assert!(TeamsManager::install_worker_pre_commit_hook(&next).is_err());
+    assert_eq!(git(&running, &["config", "core.hooksPath"]), private_hooks(&running), "a failed migration dropped a running guard");
+    std::fs::remove_file(&lock).unwrap();
+    TeamsManager::install_worker_pre_commit_hook(&next).unwrap();
 
     assert_eq!(git(repo, &["config", "--list", "--local"]).matches("extensions.").count(), 0);
-    assert_eq!(git(&running, &["rev-parse", "--git-path", "hooks"]), running_hooks);
-    assert_eq!(git(repo, &["config", "--get-regexp", "^includeif"]).lines().count(), 2, "the removed worktree's include was not pruned");
-    for path in [&running, &fresh] {
+    for (checkout, hooks) in [(&running, private_hooks(&running)), (&fresh, private_hooks(&fresh)), (&next, private_hooks(&next))] {
+        assert_eq!(git(checkout, &["config", "core.hooksPath"]), hooks);
+    }
+    assert_eq!(git(repo, &["config", "core.hooksPath"]), ".githooks");
+    let includes = git(repo, &["config", "--local", "--get-regexp", "^includeif"]);
+    assert!(includes.contains("/owner/running.config") && includes.contains("/owner/gone.config"), "an owner include was dropped: {includes}");
+    assert!(!includes.contains(gone_path), "the removed worktree's include was not pruned: {includes}");
+    for path in [&running, &fresh, &next] {
         let _ = git(repo, &["worktree", "remove", "--force", &path.to_string_lossy()]);
     }
 }

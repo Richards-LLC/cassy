@@ -298,6 +298,8 @@ fn cas_8235_review_full_project_loop_converges_after_registration_repair() {
     // temporary HOME under the test runtime's sanctioned project-fixture root.
     let host = tempfile::tempdir_in(crate::test_paths::runtime_fixture_parent()).unwrap();
     let home = host.path();
+    env.set("CODEX_HOME", env.home().join(".codex"));
+    env.set("CAS_TEST_CODEX_CONFIG_ROOT", home);
     env.set("HOME", home);
     env.set("XDG_CONFIG_HOME", home.join(".config"));
     env.set("CAS_CREDENTIALS_FILE", home.join("credentials.env"));
@@ -1387,6 +1389,8 @@ fn cas_6718_update_preserves_project_edits_hooks_and_existing_staging() {
     // Keep Git/hooks real and preserve their refusal instead of disabling them.
     // Native discovery deliberately rejects /tmp and artifact roots.
     let host = tempfile::tempdir_in(crate::test_paths::runtime_fixture_parent()).unwrap();
+    env.set("CODEX_HOME", env.home().join(".codex"));
+    env.set("CAS_TEST_CODEX_CONFIG_ROOT", host.path());
     env.set("HOME", host.path());
     env.set("XDG_CONFIG_HOME", host.path().join(".config"));
     env.set("CAS_CREDENTIALS_FILE", host.path().join("credentials.env"));

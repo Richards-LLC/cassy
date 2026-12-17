@@ -72,6 +72,31 @@ expect pass - 'nextest discovery works without os.waitid' \
     env PYTHONPATH="${fallback_dir}" CARGO="${stub}" CAS_WORKER_NEXTEST_DISCOVERY_TIMEOUT_SECS=0.2 \
     "${guard}" nextest run -p cas --lib module
 
+# cas-fdf3: isolate the account used by integration-test subprocesses.
+operator_codex="${tmpdir}/operator-codex"
+mkdir -p "$operator_codex"
+printf 'model="operator-model"\n' >"$operator_codex/config.toml"
+cp "$operator_codex/config.toml" "$tmpdir/config-before"
+codex_stub="${tmpdir}/codex-stub"
+cat >"${codex_stub}" <<'EOF'
+#!/usr/bin/env bash
+[[ -n "${CAS_TEST_CODEX_CONFIG_ROOT:-}" ]] || exit 1
+printf '%s' "$CODEX_HOME" >"$CODEX_HOME_RECEIPT"
+printf '\n[projects."/test-fixture"]\ntrust_level="trusted"\n' >>"$CODEX_HOME/config.toml"
+echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'
+EOF
+chmod +x "$codex_stub"
+expect pass - 'verified tests isolate inherited Codex trust' \
+    env CARGO="$codex_stub" CODEX_HOME="$operator_codex" CODEX_HOME_RECEIPT="$tmpdir/codex-home" \
+    "${guard}" test -p cas --lib
+if cmp -s "$operator_codex/config.toml" "$tmpdir/config-before" \
+    && [[ ! -e "$(cat "$tmpdir/codex-home")" ]]; then
+    pass=$((pass + 1))
+else
+    echo 'FAIL: test runner changed the inherited account or leaked its temporary Codex home' >&2
+    fail=$((fail + 1))
+fi
+
 count_file="${tmpdir}/count"
 expect pass - 'embedded guard exports count in supplied worktree' \
     env CARGO="${stub}" VERIFIED_TEST_REPO_ROOT="${tmpdir}" VERIFIED_TEST_COUNT_FILE="${count_file}" \

@@ -55,7 +55,7 @@ fn cas_cmd(root: &std::path::Path) -> Command {
     if let Some(host_home) = std::env::var_os("HOME") {
         cmd.env("CAS_TEST_PROTECTED_HOME", host_home);
     }
-    cmd.env("HOME", home).env("XDG_CONFIG_HOME", xdg);
+    cmd.env("HOME", home).env("XDG_CONFIG_HOME", xdg).env_remove("CODEX_HOME");
     // Clear CAS_ROOT to prevent env pollution from parent shell
     // Tests should use current_dir() for isolation, not inherit env vars
     cmd.env_remove("CAS_ROOT");

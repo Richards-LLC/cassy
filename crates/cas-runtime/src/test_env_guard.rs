@@ -58,6 +58,7 @@ pub fn is_scrubbed_ambient_env_key(key: &str) -> bool {
     if matches!(
         key,
         AMBIENT_INIT_TIMEOUT_SECS | "CAS_TEST_PROTECTED_DBS" | "CAS_TEST_PROTECTED_HOME"
+            | "CAS_TEST_CODEX_CONFIG_ROOT"
     ) {
         return false;
     }
@@ -560,7 +561,7 @@ mod ambient_scrub_tests {
 
     #[test]
     fn protected_host_tripwires_survive_the_ambient_scrub() {
-        for key in ["CAS_TEST_PROTECTED_DBS", "CAS_TEST_PROTECTED_HOME"] {
+        for key in ["CAS_TEST_PROTECTED_DBS", "CAS_TEST_PROTECTED_HOME", "CAS_TEST_CODEX_CONFIG_ROOT"] {
             assert!(!is_scrubbed_ambient_env_key(key), "{key} must remain armed");
         }
         for key in [

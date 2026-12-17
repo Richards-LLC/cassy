@@ -24,6 +24,7 @@ const FRESH_SECS: i64 = 90;
 pub const ROUTE_LIFETIME_SECS: i64 = 15 * 60;
 pub const EXPIRED_MARKER: &str = "BUILD_ROUTE_EXPIRED: ";
 const UNSTAFFED_CAUSE: &str = "unstaffed_delivery";
+const DEPARTED_CAUSE: &str = "peer departed or capacity is stale";
 const SPAWN_BRIEF_MARKER: &str = "📌 SPAWN BRIEF ";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -658,11 +659,24 @@ pub fn reconcile_retry(root: &Path, sender: &str, key: &str, send_failed: bool) 
         else if !enabled { "routing_disabled" }
         else if !platform_matches(required_platform(&expected), plan.recipient_platform.as_deref()) { "platform_mismatch" }
         else if expected.assignee.is_some() || expected.status != cas_types::TaskStatus::Open || queued { "staffed_locally" }
+        else if recipient_departed(root, sender, &plan) { DEPARTED_CAUSE }
         else { return Ok(false) };
     let mut task = expected.clone();
     if !expire(root, &mut task, &plan, cause)? { return Ok(false); }
     tasks.update_if_current(&task, &expected).map_err(|error| error.to_string())?;
     Ok(true)
+}
+
+/// Whether `plan`'s recipient is gone or its presence stale, the rule
+/// [`route`] retires an accepted ask by. Without a directory answer the
+/// route's own observation decides, and one older than [`FRESH_SECS`] is stale.
+fn recipient_departed(root: &Path, sender: &str, plan: &RoutePlan) -> bool {
+    let now = Utc::now();
+    match discover_peers(root, Some(sender)) {
+        Ok(PeerDiscovery::Found { peers, .. }) => peers.iter().find(|peer| peer.agent_id == plan.recipient_agent_id)
+            .is_none_or(|peer| presence_stale(peer, now)),
+        _ => plan.observed_at.is_none_or(|at| now.signed_duration_since(at).num_seconds() > FRESH_SECS),
+    }
 }
 
 /// Retire an accepted ask whose task is still Open, unassigned and unleased.
@@ -925,9 +939,13 @@ fn prepare(
             return Err(platform_refusal(task, required));
         }
         if unsynced { return Ok(None); }
+        // cas-25ad: a peer that is not live (no heartbeat within
+        // PEER_LIVE_SECS, the peers card's test) is gone, not late: it is
+        // skipped and local admission decides. Dec 16 three spawns were
+        // refused for a peer last seen 1,131 to 11,595 s earlier.
         if let Some(peer) = peers
             .iter()
-            .filter(|peer| remote(peer) && presence_stale(peer, now))
+            .filter(|peer| remote(peer) && peer.live && presence_stale(peer, now))
             .max_by(|a, b| {
                 a.last_heartbeat
                     .cmp(&b.last_heartbeat)
@@ -1036,7 +1054,7 @@ pub fn route(
                 }
                 if crate::cloud::peer_mailbox::retire_build_route(root, &key, &plan.recipient_agent_id)? {
                     let before = task.clone();
-                    expire(root, task, plan, "peer departed or capacity is stale")?;
+                    expire(root, task, plan, DEPARTED_CAUSE)?;
                     task.updated_at = tasks.update_if_current(task, &before).map_err(|error| error.to_string())?;
                     return Ok(None);
                 }

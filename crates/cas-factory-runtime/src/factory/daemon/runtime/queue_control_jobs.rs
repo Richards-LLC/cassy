@@ -190,6 +190,22 @@ impl SpawnIngress {
     pub fn take_ready(&mut self) -> Option<Result<SpawnBatch, String>> {
         self.ready.pop_front()
     }
+
+    /// cas-c7bf: spawn request ids a finished poll dequeued that control has
+    /// not taken yet. Their rows are already marked processed, so a reexec
+    /// now would lose them (recovering them is cas-cdf6).
+    pub fn undelivered_request_ids(&self) -> Vec<i64> {
+        let mut ids: Vec<i64> = self.ready.iter()
+            .filter_map(|result| result.as_ref().ok())
+            .flat_map(|batch| batch.requests.iter().map(|row| row.id))
+            .collect();
+        if let Some(state) = &self.handoff
+            && let Some(Ok(batch)) = &state.lock().unwrap().result
+        {
+            ids.extend(batch.requests.iter().map(|row| row.id));
+        }
+        ids
+    }
 }
 
 fn spawn_job_accepted(submitted: &Submitted) -> bool {

@@ -3,8 +3,10 @@
 //! Detects state changes in Cassy data by comparing snapshots.
 //! Used to trigger auto-prompting and activity logging.
 
+mod crown;
 mod event;
 
+pub use crown::beside_crown;
 pub use event::DirectorEvent;
 
 use std::collections::{HashMap, HashSet};
@@ -64,6 +66,18 @@ pub enum SupervisorActionableState {
     /// once per idle episode, instead of staying silent. Delivery re-checks
     /// it, since a crown acquired, changed or released changes the step.
     IdleFactoryReadyWork { tasks: Vec<String>, crown_holder: Option<String> },
+    /// cas-25ad: deliveries wait to merge into `trunk`, where merging is
+    /// lead-only (G-177), and `holder` (`name@machine`) holds the project
+    /// crown. This supervisor is told whose merge it is, never to merge.
+    CrownMerges {
+        holder: String,
+        /// The lead-only branch(es) the deliveries target, comma-separated.
+        trunk: String,
+        /// `(task id, delivery branch, live tip)` in deterministic task order.
+        branches: Vec<(String, String, String)>,
+        /// The merge step still this supervisor's, named before the notice.
+        local: Option<Box<SupervisorActionableState>>,
+    },
 }
 
 impl SupervisorActionableState {
@@ -112,6 +126,9 @@ impl SupervisorActionableState {
             Self::IdleFactoryReadyWork { crown_holder: None, .. } => format!(
                 "Drive to the exit: no workers are running and ready work waits. Read `{tool_prefix}task action=ready` and spawn a worker per task, or ask the operator what should run."
             ),
+            Self::CrownMerges { holder, trunk, branches, local } => {
+                crown::text(holder, trunk, branches, local.as_deref(), tool_prefix)
+            }
         }
     }
 }
@@ -162,21 +179,6 @@ fn merged_close_blocked_key(tasks: &[MergedCloseBlockedTask]) -> String {
 }
 
 impl SupervisorActionableState {
-    /// Stable dedupe key for merged-but-close-blocked relay rows. The key
-    /// intentionally changes only when the task identity/anchor or target ref
-    /// changes; unrelated target commits must not
-    /// manufacture another close demand for the same merged delivery.
-    pub fn merged_close_blocked_relay_key(&self) -> Option<String> {
-        let tasks = match self {
-            Self::MergeCloseBlocked { tasks } | Self::MergeQueue {
-                merged_close_blocked: tasks,
-                ..
-            } if !tasks.is_empty() => tasks,
-            _ => return None,
-        };
-        Some(format!("merged-close-blocked:{}", merged_close_blocked_key(tasks)))
-    }
-
     /// The key of a state that wakes once until it changes, however long it stays.
     fn wake_once_key(&self) -> Option<String> {
         match self {
@@ -189,6 +191,9 @@ impl SupervisorActionableState {
             // cas-979c: ready work wakes again only when the set of tasks changes.
             Self::IdleFactoryReadyWork { tasks, crown_holder: None } => {
                 Some(format!("{IDLE_READY_WORK_KEY_PREFIX}{}", tasks.join(",")))
+            }
+            Self::CrownMerges { holder, branches, local, .. } => {
+                crown::wake_once_key(holder, branches, local.as_deref())
             }
             _ => None,
         }
@@ -204,18 +209,6 @@ impl SupervisorActionableState {
                 Self::IdleFactoryReadyWork { crown_holder: fresh_holder, .. },
             ) => crown_holder == fresh_holder,
             _ => self == fresh,
-        }
-    }
-
-    /// Render only the genuinely unmerged portion of a mixed merge queue.
-    pub fn unmerged_merge_state(&self) -> Option<Self> {
-        match self {
-            Self::MergeQueue { branches, .. } if !branches.is_empty() => {
-                Some(Self::MergeBranches {
-                    branches: branches.clone(),
-                })
-            }
-            _ => None,
         }
     }
 }

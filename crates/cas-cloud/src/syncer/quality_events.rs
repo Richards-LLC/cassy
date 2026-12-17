@@ -239,6 +239,9 @@ impl CloudSyncer {
                 // New kinds replay from their own zero cursor without starving
                 // older clients or losing telemetry during Cloud rollout.
                 .filter(|event| lane.accepts(event.payload.kind()))
+                // cas-2589: Cloud's turn fields cannot say "failed" yet, so a
+                // refused turn stays local rather than reach peers as a no-op.
+                .filter(|event| !matches!(event.payload, QualityPayload::Turn { failure: Some(_), .. }))
                 .map(|event| {
                     let mut wire = event.to_wire();
                     wire.project_id = Some(project_id.to_string());

@@ -70,12 +70,22 @@ fn read_frame(stream: &mut UnixStream, deadline: Instant) -> Result<DaemonMessag
     Ok(serde_json::from_slice(&data)?)
 }
 
+/// Bounds the Welcome handshake and the request write, and is the default
+/// wait for the reexec answer.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+
 pub(crate) fn request(session: &str, binary: &Path) -> Result<ReexecReceipt> {
-    request_with_timeout(session, binary, Duration::from_secs(60))
+    request_with_timeout(session, binary, DEFAULT_TIMEOUT)
 }
 
+/// cas-d11c: `timeout` bounds only the wait for the daemon's answer to the
+/// Reexec request, the one wait that tells an old daemon apart, and starts
+/// once the request is written. Session listing, the Welcome read and the
+/// request write count against the separate [`DEFAULT_TIMEOUT`] handshake
+/// bound, so a loaded host cannot spend the answer budget before the request
+/// is sent.
 fn request_with_timeout(session: &str, binary: &Path, timeout: Duration) -> Result<ReexecReceipt> {
-    let deadline = Instant::now() + timeout;
+    let handshake = Instant::now() + DEFAULT_TIMEOUT;
     let session_info = SessionManager::new()
         .list_sessions_read_only()?
         .into_iter()
@@ -87,7 +97,7 @@ fn request_with_timeout(session: &str, binary: &Path, timeout: Duration) -> Resu
     })?;
     ensure!(
         matches!(
-            read_frame(&mut stream, deadline)?,
+            read_frame(&mut stream, handshake)?,
             DaemonMessage::Welcome { .. }
         ),
         "Daemon did not send its welcome"
@@ -102,7 +112,7 @@ fn request_with_timeout(session: &str, binary: &Path, timeout: Duration) -> Resu
     })?;
     let mut pending = frame.as_slice();
     while !pending.is_empty() {
-        stream.set_write_timeout(Some(time_left(deadline)?))?;
+        stream.set_write_timeout(Some(time_left(handshake)?))?;
         match stream.write(pending) {
             Ok(0) => bail!("Daemon disconnected before receiving the request"),
             Ok(n) => pending = &pending[n..],
@@ -118,6 +128,7 @@ fn request_with_timeout(session: &str, binary: &Path, timeout: Duration) -> Resu
             Err(error) => return Err(error.into()),
         }
     }
+    let deadline = Instant::now() + timeout;
     loop {
         match read_frame(&mut stream, deadline)? {
             DaemonMessage::ReexecResult { receipt } if receipt.nonce == nonce => {
@@ -150,7 +161,7 @@ pub(super) fn execute(session: Option<&str>, cli: &Cli) -> Result<()> {
         println!("{}", serde_json::to_string(&receipt)?);
     } else {
         println!(
-            "Factory {}: {} -> {}; PID {}; {} panes adopted{}",
+            "Factory {}: {} -> {}; PID {}; {} panes adopted{}{}",
             receipt.session,
             receipt.old_version,
             receipt.version,
@@ -160,7 +171,8 @@ pub(super) fn execute(session: Option<&str>, cli: &Cli) -> Result<()> {
                 "; previous build restored"
             } else {
                 ""
-            }
+            },
+            cleared_stale_jobs_suffix(&receipt),
         );
     }
     ensure!(
@@ -168,6 +180,18 @@ pub(super) fn execute(session: Option<&str>, cli: &Cli) -> Result<()> {
         "Candidate failed before adoption; previous daemon restored"
     );
     Ok(())
+}
+
+/// cas-c7bf: names the stale cleanup jobs the reexec cleared.
+fn cleared_stale_jobs_suffix(receipt: &ReexecReceipt) -> String {
+    if receipt.cleared_stale_jobs.is_empty() {
+        return String::new();
+    }
+    format!(
+        "; cleared {} stale cleanup job(s), retried at the next daemon start: {}",
+        receipt.cleared_stale_jobs.len(),
+        receipt.cleared_stale_jobs.join("; ")
+    )
 }
 
 fn reexec_binary() -> Result<PathBuf> {
@@ -225,7 +249,7 @@ fn session_store(session: &SessionInfo) -> Option<PathBuf> {
 
 impl LiveDaemonUpdate {
     pub(crate) fn new() -> Self {
-        Self::with_timeout(Duration::from_secs(60))
+        Self::with_timeout(DEFAULT_TIMEOUT)
     }
 
     fn with_timeout(timeout: Duration) -> Self {
@@ -394,6 +418,7 @@ mod tests {
             panes_adopted: 2,
             fallback: false,
             error: None,
+            cleared_stale_jobs: Vec::new(),
             at: chrono::Utc::now(),
         };
         let frame = encode_message(&DaemonMessage::ReexecResult { receipt }).unwrap();
@@ -455,10 +480,19 @@ mod tests {
                 pane_bootstrap: vec![],
                 supervisor_commands: Vec::new(),
             };
-            stream
-                .write_all(&encode_message(&welcome).unwrap())
-                .unwrap();
+            let output = encode_message(&DaemonMessage::Output {
+                pane_id: "chatty".into(),
+                data: b"still working\r\n".to_vec(),
+            })
+            .unwrap();
+            // One unrelated frame rides with the Welcome, so the client's
+            // answer wait always reads output however this thread is scheduled.
+            let mut greeting = encode_message(&welcome).unwrap();
+            greeting.extend_from_slice(&output);
+            stream.write_all(&greeting).unwrap();
             // A real old parser consumes the unknown request without replying.
+            // cas-d11c: the request must arrive even when a loaded host spends
+            // the whole answer budget on session listing and the Welcome.
             let mut header = [0; FRAME_HEADER_SIZE];
             stream.read_exact(&mut header).unwrap();
             let mut body = vec![0; decode_length(&header)];
@@ -469,24 +503,13 @@ mod tests {
                     .get("Reexec")
                     .is_some()
             );
-            let output = encode_message(&DaemonMessage::Output {
-                pane_id: "chatty".into(),
-                data: b"still working\r\n".to_vec(),
-            })
-            .unwrap();
+            // Keep talking well past the answer budget; a client that let
+            // unrelated output extend it would see the disconnect instead.
             let end = Instant::now() + Duration::from_millis(300);
-            let mut frames = 0;
-            while Instant::now() < end && stream.write_all(&output).is_ok() {
-                frames += 1;
-            }
-            frames
+            while Instant::now() < end && stream.write_all(&output).is_ok() {}
         });
         let outcomes = LiveDaemonUpdate::with_timeout(Duration::from_millis(50)).finish();
-        let frames = server.join().unwrap();
-        assert!(
-            frames > 0,
-            "the old daemon must keep producing unrelated output"
-        );
+        server.join().unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].status, "relaunch_required", "{:?}", outcomes[0]);
         let _ = outcomes[0]

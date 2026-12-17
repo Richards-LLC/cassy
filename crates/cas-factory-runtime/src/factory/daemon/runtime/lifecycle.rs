@@ -193,6 +193,18 @@ pub(super) fn record_operator_page(
     dedupe_key: &str,
 ) -> bool {
     let session = std::env::var("CAS_FACTORY_SESSION").unwrap_or_default();
+    record_session_operator_page(cas_dir, &session, source, summary, message, dedupe_key)
+}
+
+/// [`record_operator_page`] for a caller that knows its factory session.
+pub(super) fn record_session_operator_page(
+    cas_dir: &std::path::Path,
+    session: &str,
+    source: &str,
+    summary: &str,
+    message: String,
+    dedupe_key: &str,
+) -> bool {
     let Ok(queue) = crate::store::open_prompt_queue_store(cas_dir) else {
         tracing::warn!(source, "prompt queue unavailable; operator page skipped");
         return false;
@@ -220,7 +232,7 @@ pub(super) fn record_operator_page(
         source,
         target: "operator",
         prompt: &payload,
-        factory_session: (!session.is_empty()).then_some(session.as_str()),
+        factory_session: (!session.is_empty()).then_some(session),
         metadata: cas_store::OperatorTurnMetadata {
             summary: Some(summary),
             priority: Some(cas_store::NotificationPriority::High),
@@ -257,7 +269,8 @@ pub(super) use attention_relays::{
     enqueue_folded_worker_deaths_relay, enqueue_supervisor_unread_relay,
     enqueue_usage_limit_relay, enqueue_worker_approval_pending_relay,
     enqueue_worker_attention_relay_detail_with_key, enqueue_worker_delivery_stalled_relay,
-    enqueue_worker_mcp_disconnect_relay, inject_fold_copy_prompt, redrive_folded_worker_deaths_relay,
+    enqueue_worker_mcp_disconnect_relay, enqueue_worker_turn_refused_relay, inject_fold_copy_prompt,
+    redrive_folded_worker_deaths_relay,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(super) use attention_relays::enqueue_correlated_worker_deaths_relay;

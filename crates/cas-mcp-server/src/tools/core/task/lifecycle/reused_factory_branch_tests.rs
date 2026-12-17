@@ -81,7 +81,7 @@ fn merged_prior_delivery_is_reset_to_the_new_target_base() {
     git(repo.path(), &["merge", "--no-ff", "factory/test-worker", "-m", "merge prior delivery"]);
     git(repo.path(), &["checkout", "factory/test-worker"]);
 
-    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", None, None, |_| None, &|| Ok(()))
+    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", None, None, None, |_| None, &|| Ok(()))
         .expect("merged prior delivery can be reset");
 
     assert_eq!(result, ReusedFactoryBranchStart::Reset);
@@ -105,7 +105,7 @@ fn unrelated_prior_delivery_occupies_the_lane_with_commit_identity() {
     git(repo.path(), &["commit", "-m", "target work"]);
     git(repo.path(), &["checkout", "factory/test-worker"]);
 
-    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", None, None, |_| None, &|| Ok(()))
+    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", None, None, None, |_| None, &|| Ok(()))
         .expect("unrelated prior delivery is reported, not reset");
     let ReusedFactoryBranchStart::Occupied { commit } = result else {
         panic!("unrelated prior delivery must occupy the lane: {result:?}");
@@ -140,12 +140,12 @@ fn granted_import_is_task_work_at_resume_and_ungranted_still_occupies() {
     };
 
     let ungranted = identity(Vec::new());
-    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", Some(&ungranted), None, |_| None, &|| Ok(()))
+    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", None, Some(&ungranted), None, |_| None, &|| Ok(()))
         .expect("ungranted import is reported");
     assert!(matches!(result, ReusedFactoryBranchStart::Occupied { .. }), "{result:?}");
 
     let granted = identity(vec![pr_head]);
-    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", Some(&granted), None, |_| None, &|| Ok(()))
+    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", None, Some(&granted), None, |_| None, &|| Ok(()))
         .expect("granted import resumes");
     assert_eq!(result, ReusedFactoryBranchStart::Unchanged);
     assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), tip);
@@ -175,11 +175,55 @@ fn released_only_lane_resets_to_the_moved_epic_cas_2c75() {
         ..Default::default()
     };
 
-    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "epic/train", Some(&identity), None, |_| None, &|| Ok(()))
+    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "epic/train", None, Some(&identity), None, |_| None, &|| Ok(()))
         .expect("a released-only lane starts");
 
     assert_eq!(result, ReusedFactoryBranchStart::Reset);
     assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), git(repo.path(), &["rev-parse", "epic/train"]));
+}
+
+#[test]
+fn spawn_merge_starts_only_from_the_epic_tip_and_its_published_parent_cas_35b30() {
+    let repo = repo();
+    let origin = tempfile::tempdir().expect("origin dir");
+    git(origin.path(), &["init", "--bare", "-b", "main"]);
+    git(repo.path(), &["remote", "add", "origin", &origin.path().display().to_string()]);
+    git(repo.path(), &["branch", "epic/train"]);
+    git(repo.path(), &["branch", "staging"]);
+    let commit = |branch: &str, file: &str| {
+        git(repo.path(), &["checkout", "-q", branch]);
+        std::fs::write(repo.path().join(file), file).expect("file");
+        git(repo.path(), &["add", file]);
+        git(repo.path(), &["commit", "-q", "-m", file]);
+        git(repo.path(), &["rev-parse", "HEAD"])
+    };
+    let stale_epic = commit("epic/train", "epic-1");
+    commit("epic/train", "epic-2");
+    commit("staging", "staging");
+    commit("main", "main");
+    git(repo.path(), &["push", "-q", "origin", "main", "staging"]);
+    let identity = super::close_ops::TaskCommitIdentity {
+        task_id: Some("cas-35b30".into()),
+        ..Default::default()
+    };
+
+    for (base, parent, starts) in [
+        ("epic/train", "origin/staging", true),
+        (stale_epic.as_str(), "origin/staging", false),
+        ("epic/train", "origin/main", false),
+    ] {
+        git(repo.path(), &["checkout", "-q", "-B", "factory/test-worker", base]);
+        git(repo.path(), &["merge", "-q", "--no-ff", "-m", "Sync the epic for cas-35b30", parent]);
+        let merge = git(repo.path(), &["rev-parse", "HEAD"]);
+        let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "epic/train", Some("staging"), Some(&identity), None, |_| None, &|| Ok(()))
+            .expect("a two-parent lane is inspected");
+        match result {
+            ReusedFactoryBranchStart::Unchanged => assert!(starts, "{base} + {parent} must occupy the lane"),
+            ReusedFactoryBranchStart::Occupied { commit } => assert!(!starts, "{base} + {parent}: {commit}"),
+            other => panic!("{base} + {parent}: {other:?}"),
+        }
+        assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), merge);
+    }
 }
 
 #[test]
@@ -188,7 +232,7 @@ fn matching_target_base_is_left_untouched() {
     git(repo.path(), &["checkout", "-b", "factory/test-worker"]);
     let before = git(repo.path(), &["rev-parse", "HEAD"]);
 
-    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", None, None, |_| None, &|| Ok(()))
+    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", None, None, None, |_| None, &|| Ok(()))
         .expect("matching base needs no reset");
 
     assert_eq!(result, ReusedFactoryBranchStart::Unchanged);
@@ -207,7 +251,7 @@ fn tracked_changes_on_reused_branch_are_refused() {
     git(repo.path(), &["checkout", "factory/test-worker"]);
     std::fs::write(repo.path().join("base"), "modified\n").expect("tracked change");
 
-    let error = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", None, None, |_| None, &|| Ok(()))
+    let error = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", None, None, None, |_| None, &|| Ok(()))
         .expect_err("tracked changes must block reset");
 
 }
@@ -228,7 +272,7 @@ fn parked_tip_on_another_target_is_kept_and_the_branch_moves() {
     git(repo.path(), &["commit", "-m", "target work"]);
     git(repo.path(), &["checkout", "factory/test-worker"]);
 
-    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", None, None, |tip| {
+    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", None, None, None, |tip| {
         (tip == parked_tip).then(|| "cas-park".to_string())
     }, &|| Ok(()))
     .expect("a parked tip moves instead of refusing");
@@ -265,7 +309,7 @@ fn existing_foreign_delivery_branch_is_left_alone() {
     git(repo.path(), &["commit", "-m", "target work"]);
     git(repo.path(), &["checkout", "factory/test-worker"]);
 
-    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", None, None, |tip| {
+    let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "main", None, None, None, |tip| {
         (tip == parked_tip).then(|| "cas-park".to_string())
     }, &|| Ok(()))
     .expect("a parked tip moves instead of refusing");

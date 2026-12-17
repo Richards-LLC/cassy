@@ -120,8 +120,8 @@ pub fn execute(cas_root: &Path, args: &[String], cwd: &Path, test_env: &[String]
         }
     }
     let _lane = lock_lane(cas_root, &repo, args)?;
-    let _slot = worker_check::admit(&worker_check::queue_command(cas_root, args), || {
-        worker_check::admit_daemon_build(cas_root).map_err(|cause| {
+    let _slot = worker_check::admit(&worker_check::queue_command(cas_root, args, None, test_env), || {
+        worker_check::admit_checkout_build(cas_root, &repo).map_err(|cause| {
             worker_check::recorded_refusal(
                 cas_root,
                 &repo,

@@ -1598,11 +1598,19 @@ impl CasCore {
                         let identity =
                             close_ops::task_commit_identity_in_repo(worker_checkout, &task, None)
                                 .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
+                        let spawn_parent = task_store
+                            .epic_for_branch(target_branch)
+                            .ok()
+                            .flatten()
+                            .and_then(|epic| epic.deliverables.work_target)
+                            .map(|parent| parent.target_branch.trim().to_string())
+                            .filter(|parent| !parent.is_empty() && parent != target_branch);
                         match reconcile_reused_factory_branch(
                             worker_checkout,
                             &worker.name,
                             &worker_branch,
                             &target_branch,
+                            spawn_parent.as_deref(),
                             Some(&identity),
                             task.deliverables.factory_branch_start.as_ref().map(|start| start.branch.as_str()),
                             |tip| {

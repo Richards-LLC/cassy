@@ -1168,6 +1168,8 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
     BuiltinFile { path: "skills/cas-resolving-merge-conflicts/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-resolving-merge-conflicts/SKILL.md") },
     BuiltinFile { path: "skills/cas-why/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-why/SKILL.md") },
     BuiltinFile { path: "skills/cas-ci-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-ci-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-ci-audit/references/pipeline-audit.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-ci-audit/references/pipeline-audit.md") },
+    BuiltinFile { path: "skills/cas-ci-audit/references/red-triage.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-ci-audit/references/red-triage.md") },
     BuiltinFile { path: "skills/cas-fixy/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-fixy/SKILL.md") },
     BuiltinFile { path: "skills/cas-no-comments/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/SKILL.md") },
     BuiltinFile { path: "skills/cas-no-comments/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/LICENSE") },
@@ -2080,6 +2082,8 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
     BuiltinFile { path: "skills/cas-resolving-merge-conflicts/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-resolving-merge-conflicts/SKILL.md") },
     BuiltinFile { path: "skills/cas-why/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-why/SKILL.md") },
     BuiltinFile { path: "skills/cas-ci-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-ci-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-ci-audit/references/pipeline-audit.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-ci-audit/references/pipeline-audit.md") },
+    BuiltinFile { path: "skills/cas-ci-audit/references/red-triage.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-ci-audit/references/red-triage.md") },
     BuiltinFile { path: "skills/cas-fixy/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-fixy/SKILL.md") },
     BuiltinFile { path: "skills/cas-no-comments/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/SKILL.md") },
     BuiltinFile { path: "skills/cas-no-comments/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/LICENSE") },
@@ -2995,6 +2999,8 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
     BuiltinFile { path: "skills/cas-resolving-merge-conflicts/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-resolving-merge-conflicts/SKILL.md") },
     BuiltinFile { path: "skills/cas-why/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-why/SKILL.md") },
     BuiltinFile { path: "skills/cas-ci-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-ci-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-ci-audit/references/pipeline-audit.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-ci-audit/references/pipeline-audit.md") },
+    BuiltinFile { path: "skills/cas-ci-audit/references/red-triage.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-ci-audit/references/red-triage.md") },
     BuiltinFile { path: "skills/cas-fixy/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-fixy/SKILL.md") },
     BuiltinFile { path: "skills/cas-no-comments/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/SKILL.md") },
     BuiltinFile { path: "skills/cas-no-comments/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/LICENSE") },
@@ -5597,6 +5603,12 @@ mod tests {
     use crate::builtins::*;
     use cas_factory::{embedded_registry, render_route_table, render_spawn_recipes};
 
+    /// cas-23114: the worker discipline states the rule H-03 enforces.
+    #[test]
+    fn worker_discipline_states_the_enforced_worker_test_rule() {
+        let discipline = include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/discipline.md");
+        assert!(discipline.contains(cas_types::tool_contract::WORKER_TEST_RULE));
+    }
 
     /// cas-3199: personal dirs outrank project skills everywhere, so syncing
     /// them must not spread cas-src tooling; only the cas-src checkout keeps it.

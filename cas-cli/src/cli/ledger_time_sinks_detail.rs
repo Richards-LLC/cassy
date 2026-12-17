@@ -667,12 +667,34 @@ fn worker_states(
 
 // 3. Reminders fired vs acted -------------------------------------------------------------
 
+/// How a turn a wake started ended. Turns are matched to wakes first and
+/// classified after, so a refused turn answers its own wake and no later one.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TurnEnd {
+    Acted,
+    NoOp,
+    /// The provider refused the turn before it ran.
+    Failed,
+}
+
+impl TurnEnd {
+    fn of(no_op: bool, failed: bool) -> Self {
+        match (failed, no_op) {
+            (true, _) => Self::Failed,
+            (false, true) => Self::NoOp,
+            (false, false) => Self::Acted,
+        }
+    }
+}
+
 #[derive(Serialize, Default)]
 struct RoleReminders {
     fired: usize,
     woke_turn: usize,
     acted: usize,
     no_op: usize,
+    /// Woke a turn the provider refused before it ran.
+    failed: usize,
     /// Fired, but no reminder-woken turn by the recipient followed.
     no_turn: usize,
 }
@@ -700,26 +722,27 @@ fn reminders(
             fired.entry(recipient).or_default().push(at);
         }
     }
-    let mut woken = BTreeMap::<&String, Vec<(Time, bool)>>::new();
+    let mut woken = BTreeMap::<&String, Vec<(Time, TurnEnd)>>::new();
     for event in events.iter().filter(|e| within(e.occurred_at, window)) {
         if let (
             QualityPayload::Turn {
                 notice_kind: Some(kind),
                 no_op,
+                failure,
                 ..
             },
             Some(actor),
         ) = (&event.payload, &event.actor)
             && kind == "reminder_fired"
         {
-            woken.entry(actor).or_default().push((event.occurred_at, *no_op));
+            woken.entry(actor).or_default().push((event.occurred_at, TurnEnd::of(*no_op, failure.is_some())));
         }
     }
     let mut out = Reminders {
         by_recipient_role: BTreeMap::new(),
         fired_to_turn_minutes: Distribution::default(),
         turns_without_fired_row: 0,
-        coverage: "A fired reminder matches the recipient's first unmatched reminder-woken turn ending at or after it; acted = that turn was not a no-op. Reminders carry no delivery receipt.",
+        coverage: "A fired reminder matches the recipient's first unmatched reminder-woken turn ending at or after it; acted = that turn was not a no-op; failed = the provider refused that turn before it ran. Reminders carry no delivery receipt.",
     };
     let mut latency = vec![];
     for (recipient, times) in &fired {
@@ -736,8 +759,11 @@ fn reminders(
                 Some(i) => {
                     used[i] = true;
                     row.woke_turn += 1;
-                    row.acted += usize::from(!turns[i].1);
-                    row.no_op += usize::from(turns[i].1);
+                    match turns[i].1 {
+                        TurnEnd::Acted => row.acted += 1,
+                        TurnEnd::NoOp => row.no_op += 1,
+                        TurnEnd::Failed => row.failed += 1,
+                    }
                     latency.push(minutes((*at, turns[i].0)));
                 }
                 None => row.no_turn += 1,
@@ -1002,6 +1028,8 @@ struct PeerAction {
     admitted: usize,
     acted: usize,
     no_op_only: usize,
+    /// Answered by a turn the provider refused before it ran.
+    failed: usize,
     no_turn: usize,
     admitted_to_action_minutes: Distribution,
     created_to_action_minutes: Distribution,
@@ -1009,12 +1037,12 @@ struct PeerAction {
 }
 
 fn peer_action(db: &Connection, events: &[QualityEvent], window: Span) -> Result<PeerAction> {
-    let mut turns = BTreeMap::<&String, Vec<(Time, bool)>>::new();
+    let mut turns = BTreeMap::<&String, Vec<(Time, TurnEnd)>>::new();
     for event in events.iter().filter(|e| within(e.occurred_at, window)) {
-        if let (QualityPayload::Turn { notice_kind: Some(kind), no_op, .. }, Some(actor)) = (&event.payload, &event.actor)
+        if let (QualityPayload::Turn { notice_kind: Some(kind), no_op, failure, .. }, Some(actor)) = (&event.payload, &event.actor)
             && kind == "peer_message"
         {
-            turns.entry(actor).or_default().push((event.occurred_at, *no_op));
+            turns.entry(actor).or_default().push((event.occurred_at, TurnEnd::of(*no_op, failure.is_some())));
         }
     }
     for rows in turns.values_mut() {
@@ -1024,6 +1052,7 @@ fn peer_action(db: &Connection, events: &[QualityEvent], window: Span) -> Result
         admitted: 0,
         acted: 0,
         no_op_only: 0,
+        failed: 0,
         no_turn: 0,
         admitted_to_action_minutes: Distribution::default(),
         created_to_action_minutes: Distribution::default(),
@@ -1042,14 +1071,15 @@ fn peer_action(db: &Connection, events: &[QualityEvent], window: Span) -> Result
             .and_then(|recipient| turns.get_mut(&recipient.to_string()))
             .and_then(|rows| rows.iter().position(|(at, _)| *at >= admitted).map(|idx| rows.remove(idx)));
         match matched {
-            Some((at, false)) => {
+            Some((at, TurnEnd::Acted)) => {
                 out.acted += 1;
                 latency.push(minutes((admitted, at)));
                 if let Some(created) = payload["created_at"].as_str().and_then(time).filter(|at| *at <= admitted) {
                     end_to_end.push(minutes((created, at)));
                 }
             }
-            Some((_, true)) => out.no_op_only += 1,
+            Some((_, TurnEnd::NoOp)) => out.no_op_only += 1,
+            Some((_, TurnEnd::Failed)) => out.failed += 1,
             None => out.no_turn += 1,
         }
     }
@@ -1269,8 +1299,8 @@ pub(super) fn render(out: &mut String, detail: &Detail) {
             r.by_recipient_role
                 .iter()
                 .map(|(role, c)| format!(
-                    "{role}: {} fired, {} woke a turn, {} acted, {} no-op, {} no turn",
-                    c.fired, c.woke_turn, c.acted, c.no_op, c.no_turn
+                    "{role}: {} fired, {} woke a turn, {} acted, {} no-op, {} refused, {} no turn",
+                    c.fired, c.woke_turn, c.acted, c.no_op, c.failed, c.no_turn
                 ))
                 .collect::<Vec<_>>(),
             dist(&r.fired_to_turn_minutes),
@@ -1325,10 +1355,11 @@ pub(super) fn render(out: &mut String, detail: &Detail) {
         out,
         "  Peer message to action: {}",
         detail.peer_action.render(|p| format!(
-            "{} admitted; {} acted, {} no-op only, {} no turn; admitted to action {}; created to action {}; while capped: {} samples, {} with routable slots {:?}, {} peers unsampled. Idle slots: {}; {} samples without census. {}",
+            "{} admitted; {} acted, {} no-op only, {} refused, {} no turn; admitted to action {}; created to action {}; while capped: {} samples, {} with routable slots {:?}, {} peers unsampled. Idle slots: {}; {} samples without census. {}",
             p.admitted,
             p.acted,
             p.no_op_only,
+            p.failed,
             p.no_turn,
             dist(&p.admitted_to_action_minutes),
             dist(&p.created_to_action_minutes),

@@ -120,7 +120,8 @@ fn worker_rust_builds_are_denied_naming_the_assembly_rule() {
         let out = handle_pre_tool_use(&input(command, "worker"), None).expect("handler ok");
         let reason = deny_reason(&out).unwrap_or_else(|| panic!("expected deny for {command:?}"));
 
-        assert!(reason.contains("cas-4cbb"), "{reason}");
+        // cas-23114: the refusal routes to the capped runner the rule names.
+        assert!(reason.contains("cas-4cbb") && reason.contains(cas_types::tool_contract::WORKER_TEST_RULE), "{reason}");
     }
     // The complete provider profile does not admit identity/build overrides.
     for extra in [
@@ -136,7 +137,7 @@ fn worker_rust_builds_are_denied_naming_the_assembly_rule() {
         let expected = if extra.starts_with("CAS_AGENT_ROLE=") {
             "ROLE SPOOF REFUSED"
         } else {
-            "NO WORKER RUST BUILDS"
+            "NO RAW WORKER CARGO"
         };
         assert!(reason.contains(expected), "{command}: {reason}");
     }

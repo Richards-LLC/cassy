@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// cas-e4d3: an approval checked before this merge waited for the target lock
+/// failed its re-check under the lock: typically another merge moved the
+/// target meanwhile. The caller retries the attempt once, so its conflict
+/// preflight and pre-merge gate decide afresh (retire the review and request a
+/// new one, or return a conflicting delivery) instead of the refusal reading
+/// as an approval that still stands.
+pub(super) const APPROVAL_CHANGED_UNDER_LOCK: &str = "approval_changed_under_lock";
+
 impl CasCore {
     // gate-audit[force]: bypass G-138 Accepts dirty source handling while preserving shared-target safety.
     // gate-audit[dirty_override]: selector Derived accepted dirty handling; external force owns G-138.
@@ -320,15 +328,17 @@ impl CasCore {
         worktree.parent_branch = crate::tools::core::task::repo_context::effective_epic_ref(
             &self.cas_root, &worktree.parent_branch,
         );
-        if worktree.parent_branch == manager.git().detect_default_branch()
-            && let Some(refusal) = crate::cloud::crown::lead_only_refusal(
+        let crown_takeover = if merge_target::lead_only_branch(manager.git(), &worktree.parent_branch) {
+            crate::cloud::crown::lead_only(
                 &cas_root,
                 self.get_agent_id().ok().as_deref(),
                 "worktree_merge to the default branch",
             )
-        {
-            return Err(Self::error(ErrorCode::INVALID_PARAMS, refusal));
-        }
+            .map_err(|refusal| Self::error(ErrorCode::INVALID_PARAMS, refusal))?
+        } else {
+            None
+        };
+        let crown_note = crown_takeover.as_ref().map(|note| format!("\n{note}")).unwrap_or_default();
 
         // Bind this mutation to the task's declared work repository before
         // merge/reachability checks. A cleaned-up source is the sole
@@ -1047,7 +1057,17 @@ impl CasCore {
                 tracing::info!(task_id = %approval.candidate.task_id, lap = delivery_target_lock.lap(),
                     catch_up_ms = catch_up.elapsed().as_millis() as u64, ok = validated.is_ok(),
                     "approved candidate catch-up lap");
-                validated.map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
+                validated.map_err(|error| {
+                    // Only a measured change takes the one fresh attempt; an
+                    // unmeasured re-check keeps the approval and holds the merge.
+                    let reason = match &error {
+                        super::super::premerge_verification::MergeRecheck::Changed(_) => APPROVAL_CHANGED_UNDER_LOCK,
+                        super::super::premerge_verification::MergeRecheck::Unmeasured(_) => "review_recheck_failed",
+                    };
+                    let mut refusal = Self::error(ErrorCode::INVALID_PARAMS, error.to_string());
+                    refusal.data = Some(serde_json::json!({"reason": reason, "dispatch_id": approval.dispatch_id}));
+                    refusal
+                })?;
             }
             // qa.visual_gate=release: one delivery's merge owes no walk; the release walk does.
             let release_walk_owns = scoped_task.as_deref().is_some_and(|task| task.task_type != cas_types::TaskType::Epic)
@@ -1149,7 +1169,7 @@ impl CasCore {
                         let current = self.open_task_store()?.get(&approval.candidate.task_id)
                             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
                         approval.validate_for_merge(&cas_root, &current)
-                            .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
+                            .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
                     }
                     if let Some(task) = scoped_task.as_deref() {
                         let store = self.open_task_store()?;
@@ -1175,11 +1195,12 @@ impl CasCore {
                     super::super::protected_pr::arm(self, &cwd, &pr, task_id, accepted_override_codes)
                         .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
                     let mut result = Self::success(format!(
-                        "{ci_prefix}PR queued: {} (source {} at {source}, target {}). Auto-merge enabled for this exact head; no local merge or default-branch push was attempted. Source worktree retained. The merge queue owns landing; Cassy reconciles the task after publication.",
+                        "{ci_prefix}PR queued: {} (source {} at {source}, target {}). Auto-merge enabled for this exact head; no local merge or default-branch push was attempted. Source worktree retained. The merge queue owns landing; Cassy reconciles the task after publication.{crown_note}",
                         pr.url, worktree.branch, worktree.parent_branch,
                     ));
                     result.structured_content = Some(serde_json::json!({
                         "reason": crate::factory_ci_retry::PR_MERGE_QUEUED,
+                        "crown_takeover": crown_takeover,
                     }));
                     return Ok(result);
                 }
@@ -1717,6 +1738,7 @@ impl CasCore {
         if promoted > 0 {
             detail.push_str(&format!("\nPromoted {promoted} entries from branch scope."));
         }
+        detail.push_str(&crown_note);
         let status = task_id.and_then(|id| {
             self.open_task_store()
                 .ok()?
@@ -1738,7 +1760,7 @@ impl CasCore {
             | BranchCiState::MissingCommit { sha, .. } => sha,
         };
         let summary = format!(
-            "Merged worktree {} to {}{}; commit {}; CI {}; push {}; next: {next}.\n{}\nCI SHA: {ci_sha}",
+            "Merged worktree {} to {}{}; commit {}; CI {}; push {}; next: {next}.\n{}\nCI SHA: {ci_sha}{crown_note}",
             worktree.id,
             worktree.parent_branch,
             target_suffix,
@@ -1777,6 +1799,10 @@ impl CasCore {
         if dirty_override { detail = crate::gates::override_tag("G-138", detail); }
         if trunk_fallback { detail = crate::gates::override_tag("G-140", detail); }
         detail.push_str(&focus_note);
-        Ok(Self::success(detail))
+        let mut result = Self::success(detail);
+        if let Some(takeover) = crown_takeover {
+            result.structured_content = Some(serde_json::json!({ "crown_takeover": takeover }));
+        }
+        Ok(result)
     }
 }

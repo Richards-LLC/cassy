@@ -21,6 +21,8 @@ struct World {
     crown: Option<Lock>,
     epochs: u64,
     online: Vec<Supervisor>,
+    /// Cloud could not list every page of presence.
+    listing_incomplete: bool,
 }
 
 #[derive(Clone)]
@@ -37,6 +39,7 @@ impl FakeCloud {
                 crown: None,
                 epochs: 0,
                 online: Vec::new(),
+                listing_incomplete: false,
             })),
             account: "team".to_string(),
         }
@@ -156,7 +159,11 @@ impl CrownCloud for FakeCloud {
     }
 
     fn live_supervisors(&self) -> Result<Vec<Supervisor>, CasError> {
-        Ok(self.world.lock().unwrap().online.clone())
+        let world = self.world.lock().unwrap();
+        if world.listing_incomplete {
+            return Err(CasError::Other("agent listing exceeded its page bound".to_string()));
+        }
+        Ok(world.online.clone())
     }
 }
 
@@ -330,27 +337,126 @@ fn a_restarted_supervisor_takes_back_its_own_crown_under_a_new_agent_id() {
     assert!(matches!(tick(&cloud, &me("b1", "prowl")).unwrap(), Standing::Other(_)));
 }
 
+fn supervisor(id: &str, name: &str) -> Supervisor {
+    Supervisor { agent_id: id.to_string(), name: name.to_string(), machine: "box".to_string() }
+}
+
 #[test]
-fn bestow_moves_the_crown_to_an_online_supervisor_and_refuses_an_offline_one() {
+fn bestow_moves_the_crown_to_the_named_supervisor() {
     let cloud = FakeCloud::new();
     cloud.online("a1", "soundwave");
     cloud.online("b1", "prowl");
     tick(&cloud, &me("a1", "soundwave")).unwrap();
-
-    assert_eq!(
-        bestow(&cloud, "github.com/o/r", "c1", "gone").unwrap_err(),
-        BestowError::Offline { name: "gone".to_string() }
-    );
     assert!(matches!(tick(&cloud, &me("b1", "prowl")).unwrap(), Standing::Other(_)));
 
-    let moved = bestow(&cloud, "github.com/o/r", "b1", "prowl").unwrap();
+    let moved = bestow(&cloud, "github.com/o/r", &supervisor("b1", "prowl")).unwrap();
     assert!(matches!(&moved, Bestowed::Moved(holder) if holder.agent_id == "b1"));
     assert!(matches!(tick(&cloud, &me("a1", "soundwave")).unwrap(), Standing::Other(_)));
     assert!(matches!(tick(&cloud, &me("b1", "prowl")).unwrap(), Standing::Held(_)));
     assert!(matches!(
-        bestow(&cloud, "github.com/o/r", "b1", "prowl").unwrap(),
+        bestow(&cloud, "github.com/o/r", &supervisor("b1", "prowl")).unwrap(),
         Bestowed::Unchanged(_)
     ));
+}
+
+/// cas-25ad, Dec 16 7:59 AM: golden-gopher-64@prowl held the crown with no
+/// presence for 1,131 s and two trunk merges were refused until its lease ran
+/// out at 8:09. A holder that is not live loses the crown to a live claimant;
+/// a live one keeps it however long it has been since it renewed.
+#[test]
+fn a_live_supervisor_takes_the_crown_from_a_holder_that_is_not_live() {
+    let cloud = FakeCloud::new();
+    let (prowl, soundwave) = (me("a1", "golden-gopher-64"), me("b1", "young-wolf-8"));
+    tick(&cloud, &prowl).unwrap();
+    cloud.online("a1", "golden-gopher-64");
+    cloud.online("b1", "young-wolf-8");
+    cloud.pass(6);
+
+    let live = tick(&cloud, &soundwave).unwrap();
+    assert!(matches!(&live, Standing::Other(holder) if holder.agent_id == "a1"), "{live:?}");
+    assert!(refusal_from(Ok(live), "worktree_merge").is_some());
+
+    cloud.world.lock().unwrap().online.retain(|supervisor| supervisor.agent_id != "a1");
+    let taken = tick(&cloud, &soundwave).unwrap();
+    let Standing::Taken(holder, takeover) = &taken else { panic!("{taken:?}") };
+    assert_eq!(holder.agent_id, "b1");
+    assert_eq!(takeover.from, "golden-gopher-64@box");
+    assert_eq!(takeover.lease_end - takeover.renewed_at, Duration::seconds(CROWN_SECS.into()));
+    assert!(takeover.receipt().contains("golden-gopher-64@box"), "{}", takeover.receipt());
+    assert_eq!(refusal_from(Ok(taken), "worktree_merge"), None);
+    assert!(matches!(tick(&cloud, &soundwave).unwrap(), Standing::Held(_)));
+    assert!(matches!(tick(&cloud, &prowl).unwrap(), Standing::Other(_)));
+}
+
+/// A presence listing that does not show the claimant live, one Cloud could
+/// not list in full, and a holder on another account leave the crown where
+/// it is.
+#[test]
+fn the_crown_stays_put_unless_the_claimant_is_live_and_may_release_it() {
+    let cloud = FakeCloud::new();
+    tick(&cloud, &me("a1", "golden-gopher-64")).unwrap();
+    assert!(matches!(tick(&cloud, &me("b1", "young-wolf-8")).unwrap(), Standing::Other(_)));
+    cloud.online("b1", "young-wolf-8");
+    cloud.world.lock().unwrap().listing_incomplete = true;
+    assert!(matches!(tick(&cloud, &me("b1", "young-wolf-8")).unwrap(), Standing::Other(_)));
+    cloud.world.lock().unwrap().listing_incomplete = false;
+    assert!(matches!(tick(&cloud, &me("b1", "young-wolf-8")).unwrap(), Standing::Taken(..)));
+
+    let foreign = FakeCloud::new();
+    tick(&foreign.account("alice"), &me("a1", "golden-gopher-64")).unwrap();
+    foreign.online("b1", "young-wolf-8");
+    assert!(matches!(tick(&foreign.account("bob"), &me("b1", "young-wolf-8")).unwrap(), Standing::Other(_)));
+}
+
+#[test]
+fn a_taken_crown_keeps_its_receipt_while_the_taker_renews_it() {
+    let cloud = FakeCloud::new();
+    tick(&cloud, &me("a1", "golden-gopher-64")).unwrap();
+    cloud.online("b1", "young-wolf-8");
+    let dir = tempfile::tempdir().unwrap();
+    let taken = tick(&cloud, &me("b1", "young-wolf-8")).unwrap();
+    assert!(matches!(taken, Standing::Taken(..)));
+    let now = Utc::now();
+    record_standing(dir.path(), "github.com/o/r", &taken, now).unwrap();
+    let renewed = tick(&cloud, &me("b1", "young-wolf-8")).unwrap();
+    record_standing(dir.path(), "github.com/o/r", &renewed, now).unwrap();
+    assert!(snapshot(dir.path()).unwrap().takeover.is_some());
+    let observed = tick(&cloud, &me("c1", "kind-heron-37")).unwrap();
+    assert!(matches!(&observed, Standing::Other(holder) if holder.agent_id == "b1"), "{observed:?}");
+    record_standing(dir.path(), "github.com/o/r", &observed, now).unwrap();
+    assert!(snapshot(dir.path()).unwrap().takeover.is_some(), "a peer reading the taken crown keeps its receipt");
+    record(dir.path(), "github.com/o/r", renewed.holder(), now).unwrap();
+    assert!(snapshot(dir.path()).unwrap().takeover.is_some(), "Bestow leaving the crown with its taker keeps its receipt");
+
+    let bestowed = Holder { epoch: renewed.holder().epoch + 1, ..renewed.holder().clone() };
+    record(dir.path(), "github.com/o/r", &bestowed, now).unwrap();
+    assert_eq!(snapshot(dir.path()).unwrap().takeover, None, "a new epoch is not the taken crown");
+}
+
+/// cas-25ad, Dec 15 12:14 PM: Bestow refused kind-heron-37 as "not online"
+/// while its Commander card showed it active now, because Cloud's presence
+/// listing lagged. Bestow asks this machine's registry the card's question:
+/// a heartbeat 10 s old is online, one 60 s old (no card offer) is not.
+#[test]
+fn bestow_asks_the_local_registry_whether_the_target_is_online() {
+    let _home = crate::test_env_guard::TestEnvGuard::temp_home();
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(dir.path()).unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='github.com/acme/bestow'\n").unwrap();
+    crate::cloud::CloudConfig { endpoint: "http://127.0.0.1:9".into(), token: Some("token".into()), ..Default::default() }
+        .save_to_cas_dir(&root)
+        .unwrap();
+    let agents = crate::store::open_agent_store(&root).unwrap();
+    for (id, silent_secs) in [("kind-heron-37", 10), ("gone", 60)] {
+        let mut agent =
+            crate::types::Agent::new_with_role(id.into(), id.into(), crate::types::AgentRole::Supervisor);
+        agent.last_heartbeat = Utc::now() - Duration::seconds(silent_secs);
+        agents.register(&agent).unwrap();
+    }
+
+    let moved = bestow_local(&root, "kind-heron-37").unwrap();
+    assert!(matches!(&moved, Bestowed::Moved(holder) if holder.agent_id == "kind-heron-37"), "{moved:?}");
+    assert_eq!(bestow_local(&root, "gone").unwrap_err(), BestowError::Offline { name: "gone".to_string() });
 }
 
 #[test]
@@ -360,7 +466,7 @@ fn bestow_leaves_a_crown_another_account_owns_where_it_is() {
     cloud.online("b1", "prowl");
     tick(&cloud.account("alice"), &me("a1", "soundwave")).unwrap();
 
-    let refused = bestow(&cloud.account("bob"), "github.com/o/r", "b1", "prowl");
+    let refused = bestow(&cloud.account("bob"), "github.com/o/r", &supervisor("b1", "prowl"));
     assert_eq!(refused.unwrap_err(), BestowError::OtherAccount { holder: "soundwave".to_string() });
     assert_eq!(cloud.lock("b1").unwrap().unwrap().0.agent_id, "a1");
 }

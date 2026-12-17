@@ -663,15 +663,20 @@ fn worker_dependency_logging_after_a_literal_cd_is_allowed_gh_2171() {
     let project = tempfile::tempdir().unwrap();
     let cas_root = crate::store::init_cas_dir(project.path()).unwrap();
     let run = |command: &str| handle_pre_tool_use(&bash(command, project.path()), Some(&cas_root)).unwrap();
-    let audit = format!(
-        "cd '{}'; A='{}'; export PATH=\"/opt/node@26/bin:$PATH\"; \
-         pnpm audit --prod --json > \"$A/audit-prod.json\" 2> \"$A/audit-prod.err\"; \
+    let logging = "pnpm audit --prod --json > \"$A/audit-prod.json\" 2> \"$A/audit-prod.err\"; \
          pnpm audit --json > \"$A/audit.json\" 2>&1; \
-         nohup pnpm install --frozen-lockfile > \"$A/install.log\" 2>&1 &",
-        project.path().display(),
-        config_home.path().join("artifacts").display(),
-    );
+         nohup pnpm install --frozen-lockfile > \"$A/install.log\" 2>&1 &";
+    let (project_dir, artifacts) = (project.path().display(), config_home.path().join("artifacts"));
+    let audit = format!("A='{}'; cd '{project_dir}'; {logging}", artifacts.display());
     assert_eq!(denial(run(&audit)), None, "{audit}");
+    // cas-9bae: only a leading literal assignment binds for writes, and
+    // `export` or a PATH definition may rebind any name.
+    for unbound in [
+        format!("cd '{project_dir}'; A='{}'; {logging}", artifacts.display()),
+        format!("A='{}'; export PATH=\"/opt/node@26/bin:$PATH\"; cd '{project_dir}'; {logging}", artifacts.display()),
+    ] {
+        assert!(denial(run(&unbound)).is_some(), "{unbound}");
+    }
     for read in [
         "cd \"$WORKSPACE_DIR\"; S=~/.config/neonctl; cat \"$S/credentials.json\"",
         "cd ~; S=.config/neonctl; cat \"$S/credentials.json\"",
@@ -679,6 +684,8 @@ fn worker_dependency_logging_after_a_literal_cd_is_allowed_gh_2171() {
         // A later, command-local or piped rebinding cannot clear the refusal.
         "F=credentials.json; cat \"$HOME/.config/neonctl/$F\"; F=../../../harmless",
         "F=credentials.json; F=../../../harmless true; cat \"$HOME/.config/neonctl/$F\"",
+        // cas-9bae: a command-local prefix leaves the prior value possible.
+        "F=.config/neonctl/credentials.json; F=README.md true; cat \"$HOME/$F\"",
         "F=credentials.json; true | F=../../../harmless; cat \"$HOME/.config/neonctl/$F\"",
         "printf '%s\\n' F=../../../harmless; cat \"$HOME/.config/neonctl/$F\"",
     ] {

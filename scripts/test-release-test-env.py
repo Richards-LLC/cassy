@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,7 +109,8 @@ class GitFixtureIsolationTests(unittest.TestCase):
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(config.read_bytes(), before)
-                self.assertIn('trust_level="trusted"', (home / ".codex/config.toml").read_text())
+                trust = tomllib.loads((home / ".codex/config.toml").read_text())
+                self.assertEqual(trust["projects"]["/test-fixture"]["trust_level"], "trusted")
 
     def test_mutation_without_scrub_reproduces_parent_config_corruption(self):
         mutant = self.root / "unscrubbed.sh"

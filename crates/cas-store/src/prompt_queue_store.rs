@@ -3858,6 +3858,16 @@ pub trait PromptQueueStore: Send + Sync {
         window_secs: i64,
     ) -> Result<Option<i64>>;
 
+    /// Verified Commander bodies delivered by hook or inbox to this supervisor
+    /// in [start, end), ordered by receipt time and queue id.
+    fn supervisor_body_receipts(
+        &self,
+        factory_session: &str,
+        supervisor: &str,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Result<Vec<(DateTime<Utc>, i64)>>;
+
     /// Atomically mirror a completed supervisor turn unless that turn already
     /// sent an explicit operator reply. The turn key also makes daemon replay
     /// and concurrent polls harmless.
@@ -10216,6 +10226,36 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             })
             .min_by_key(|(_, distance)| *distance)
             .map(|(id, _)| id))
+    }
+
+    fn supervisor_body_receipts(
+        &self,
+        factory_session: &str,
+        supervisor: &str,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Result<Vec<(DateTime<Utc>, i64)>> {
+        let conn = crate::shared_db::lock_connection(&self.conn)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT seen.seen_at, q.id FROM prompt_queue q
+               JOIN prompt_queue_recipient_seen seen
+                 ON seen.prompt_id = q.id AND seen.recipient = q.target
+              WHERE q.factory_session = ?1 AND q.target IN ('supervisor', ?2)
+                AND q.source LIKE 'commander:%' AND q.origin_kind = 'paired_device'
+                AND q.operator_verified = 1 AND q.origin_agent_id IS NOT NULL
+                AND seen.source IN ('hook_surfaced', 'inbox_poll')
+                AND seen.wake_line_only_at IS NULL
+                AND seen.seen_at >= ?3 AND seen.seen_at < ?4
+              ORDER BY seen.seen_at, q.id",
+        )?;
+        let mut rows = stmt.query(params![factory_session, supervisor, start.to_rfc3339(), end.to_rfc3339()])?;
+        let mut receipts = Vec::new();
+        while let Some(row) = rows.next()? {
+            if let Some(at) = Self::parse_datetime(&row.get::<_, String>(0)?) {
+                receipts.push((at, row.get(1)?));
+            }
+        }
+        Ok(receipts)
     }
 
     fn mirror_supervisor_turn(

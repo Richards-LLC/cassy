@@ -191,28 +191,29 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     std::os::unix::fs::symlink("/bin/sh", bin.join("agy")).unwrap();
     std::os::unix::fs::symlink("/bin/sh", bin.join("cas")).unwrap();
     let agy = || {
-        // Hold agy → cas serve → cas serve --backend open on stdin.
+        // Hold agy → sh → cas serve → cas serve --backend open on stdin.
         let mut child = Command::new(bin.join("agy"))
             .env("MCP", bin.join("cas"))
             .env("FRONT", r#"echo $$; "$MCP" -c 'echo $$; read a' serve --backend; read b"#)
-            .args(["-c", r#""$MCP" -c "$FRONT" serve; read c"#])
+            .env("LAUNCHER", r#"echo $$; "$MCP" -c "$FRONT" serve; read c"#)
+            .args(["-c", r#"/bin/sh -c "$LAUNCHER"; read d"#])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
         let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
         let mut pid = || lines.next().unwrap().unwrap().parse::<u32>().unwrap();
-        (Live(child), pid(), pid())
+        (Live(child), pid(), pid(), pid())
     };
     let project = env.home().join("project");
     std::fs::create_dir_all(&project).unwrap();
     let root = init_cas_dir(&project).unwrap();
     env.set("CAS_FACTORY_SESSION", "factory-agy");
     let agents = crate::store::open_agent_store(&root).unwrap();
-    let (agy_owner, front, backend) = agy();
+    let (agy_owner, shell, front, backend) = agy();
     let harness = agy_owner.0.id();
-    let hook_pid = harness_pid_for_hook_parent(front);
-    assert_eq!(hook_pid, harness, "the front belongs to agy");
+    let hook_pid = harness_pid_for_hook_parent(shell);
+    assert_eq!(hook_pid, harness, "the launcher belongs to agy");
 
     let (mut row, _) = register_session_start_agent(
         &root, agents.as_ref(), "agy-supervisor", Some("kind-heron-37"), Some("supervisor"),
@@ -222,11 +223,12 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     ensure_factory_process_owner(agents.as_ref(), &row.id, Some(backend), Some(harness))
         .expect("agy's own MCP owns the row its SessionStart registered");
 
-    let (nested, _, nested_backend) = agy();
+    let (nested, _, _, nested_backend) = agy();
     for (pid, ppid, stamped) in [
         (backend, Some(harness), true),
         (backend, Some(harness), false),
         (backend, Some(front), false),
+        (backend, Some(shell), false),
         (front, None, false),
     ] {
         row.pid = Some(pid);

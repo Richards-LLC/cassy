@@ -181,7 +181,7 @@ fn agy_owns_mcp(registered: u32, recorded_parent: Option<u32>, harness: u32) -> 
     use crate::agent_id::{get_parent_of_pid, harness_above_agy_wrappers, is_cas_serve, process_commandline};
     let is_mcp = |pid| process_commandline(pid).is_some_and(|raw| is_cas_serve(&raw));
     let Some(parent) = get_parent_of_pid(registered) else { return false };
-    if !is_mcp(registered) || recorded_parent.is_some_and(|pid| pid != harness && pid != parent) {
+    if !is_mcp(registered) {
         return false;
     }
     let launcher = if is_mcp(parent) {
@@ -190,7 +190,10 @@ fn agy_owns_mcp(registered: u32, recorded_parent: Option<u32>, harness: u32) -> 
     } else {
         parent
     };
-    harness_above_agy_wrappers(launcher) == harness
+    // The backend's control socket records the front's launcher, which
+    // may itself be a shell between agy and the front.
+    recorded_parent.is_none_or(|pid| pid == harness || pid == parent || pid == launcher)
+        && harness_above_agy_wrappers(launcher) == harness
         && process_commandline(harness).is_some_and(|raw| {
             let argv0 = raw.split(|b| *b == 0).next().unwrap_or_default();
             argv0.rsplit(|b| *b == b'/').next() == Some(b"agy".as_slice())

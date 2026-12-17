@@ -4,6 +4,7 @@
 
 use crate::factory::daemon::mcp_hooks::mcp;
 use crate::factory::daemon::hooks;
+use crate::factory_daemon_health::MirrorAttachment;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -323,7 +324,7 @@ fn scan_transcripts(
     agents: &[cas_types::Agent],
     state: &mut MirrorScanState,
     now: Instant,
-) -> Option<(String, PathBuf)> {
+) -> Option<MirrorAttachment> {
     let config = crate::config::Config::load(root).ok()?;
     if !config.factory().commander_mirror_enabled {
         state.cursors.clear();
@@ -365,7 +366,7 @@ fn scan_transcripts(
     state.resolution_misses.retain(|id, _| supervisors.iter().any(|agent| &agent.id == id));
     state.unresolved_warned.retain(|id, _| supervisors.iter().any(|agent| &agent.id == id));
     let current = supervisors.iter().rev().find(|agent| agent.is_alive()).copied();
-    let mut current_path = None;
+    let mut attachment = None;
     for agent in supervisors {
         // Supervisor registration persists its own harness under
         // `supervisor_cli`; `worker_cli` names the default child harness.
@@ -457,7 +458,11 @@ fn scan_transcripts(
         state.resolution_misses.remove(&agent.id);
         state.unresolved_warned.remove(&agent.id);
         if current.is_some_and(|active| active.id == agent.id) {
-            current_path = Some(path.clone());
+            attachment = Some(MirrorAttachment {
+                name: agent.name.clone(),
+                transcript: path.clone(),
+                agy_session: (cli == cas_mux::SupervisorCli::Agy).then(|| session_id.to_owned()),
+            });
         }
         if !mirrored_paths.insert(path.clone()) {
             state.cursors.remove(&agent.id);
@@ -523,7 +528,16 @@ fn scan_transcripts(
                 }
             }
         }
-        for turn in completed_turns(&values, cli) {
+        let mut turns = completed_turns(&values, cli);
+        if cli == cas_mux::SupervisorCli::Agy
+            && let Err(error) = bind_agy_deliveries(queue, session, &agent.name, &mut turns)
+        {
+            // Retry this snapshot before persisting a turn with no reply_to.
+            tracing::warn!(%error, "could not read Commander delivery receipts");
+            state.cursors.remove(&agent.id);
+            continue;
+        }
+        'turn: for turn in turns {
             if resumed_since.is_some_and(|floor| turn.completed_at < floor) {
                 continue;
             }
@@ -546,22 +560,36 @@ fn scan_transcripts(
                         .ok()
                         .flatten()
                 });
-            if turn.completed_at < active_since && terminal_question.is_none() {
+            let before_activation = turn.completed_at < active_since && terminal_question.is_none();
+            // A first verified question can complete in its activation
+            // second. agy's whole-second stamp loses the fractional part.
+            if before_activation && (cli != cas_mux::SupervisorCli::Agy
+                || turn.completed_at.timestamp() != active_since.timestamp()) {
                 continue;
             }
-            let prior = turn
-                .commander_ids.iter().rev()
-                .filter_map(|id| queue.queued_prompt(*id).ok().flatten())
-                .find(|row| {
-                    row.factory_session.as_deref() == Some(session)
-                        && row
-                            .origin
-                            .as_ref()
-                            .and_then(cas_store::QueueOrigin::verified_device_id)
-                            .is_some()
-                        && row.source.starts_with("commander:")
-                        && (row.target == "supervisor" || row.target == agent.name)
-                });
+            let mut prior = None;
+            for id in turn.commander_ids.iter().rev() {
+                let row = match queue.queued_prompt(*id) {
+                    Ok(Some(row)) => row,
+                    Ok(None) => continue,
+                    Err(error) => {
+                        tracing::warn!(%error, "could not verify Commander question");
+                        written = false;
+                        continue 'turn;
+                    }
+                };
+                if row.factory_session.as_deref() == Some(session)
+                    && row.origin.as_ref().and_then(cas_store::QueueOrigin::verified_device_id).is_some()
+                    && row.source.starts_with("commander:")
+                    && (row.target == "supervisor" || row.target == agent.name)
+                {
+                    prior = Some(row);
+                    break;
+                }
+            }
+            if before_activation && prior.is_none() {
+                continue;
+            }
             let device = prior
                 .as_ref()
                 .and_then(|row| {
@@ -635,11 +663,32 @@ fn scan_transcripts(
             state.cursors.remove(&agent.id);
         }
     }
-    let current = current?;
-    let path = current_path?;
     // The oldest registration may own the current pane's shared cursor.
-    state.cursors.values().any(|cursor| cursor.path == path)
-        .then(|| (current.name.clone(), path))
+    attachment.filter(|pane| state.cursors.values().any(|cursor| cursor.path == pane.transcript))
+}
+
+/// PreInvocation and inbox_poll deliver outside USER_INPUT. Never interpret
+/// arbitrary tool output as a Commander envelope. Match the queue's body
+/// receipts to the latest turn covering their second (agy truncates stamps).
+fn bind_agy_deliveries(
+    queue: &dyn PromptQueueStore,
+    session: &str,
+    name: &str,
+    turns: &mut [transcript::CompletedTurn],
+) -> cas_store::Result<()> {
+    let (Some(first), Some(last)) = (turns.first(), turns.last()) else { return Ok(()) };
+    let end = last.completed_at + chrono::Duration::seconds(1);
+    let receipts = queue.supervisor_body_receipts(session, name, first.started_at, end)?;
+    for (at, id) in receipts.into_iter().rev() {
+        let index = turns.partition_point(|turn| turn.started_at <= at);
+        if let Some(turn) = turns[..index].last_mut()
+            && at.timestamp() <= turn.completed_at.timestamp()
+        {
+            // Direct pane envelopes take precedence, then the newest receipt.
+            turn.commander_ids.insert(0, id);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(any(test, feature = "test-support"))]

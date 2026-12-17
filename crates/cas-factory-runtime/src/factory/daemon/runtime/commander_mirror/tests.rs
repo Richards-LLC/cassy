@@ -1893,6 +1893,7 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
     // same step indexes and stamps: its answer is still its own turn.
     let second = send();
     cas_pty::record_agy_conversation_in(&state_dir, "agy-supervisor-1", "conv-2").unwrap();
+    assert!(!attached(), "the hook drains mail before the next scan");
     scan(&agent, &mut state);
     assert!(!attached(), "the old log still exists but no longer belongs to this pane");
     converse("conv-2", second);
@@ -1900,6 +1901,42 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
     assert!(attached());
     assert_eq!(bound(), [Some(first), Some(second)]);
     assert_eq!(turns().len(), 4, "the new conversation's turns are their own rows");
+
+    // A typed prompt may pick up Commander mail from PreInvocation or
+    // inbox_poll. Neither body appears in the original USER_INPUT.
+    let mut expected = vec![Some(first), Some(second)];
+    for channel in ["hook", "poll"] {
+        let logs = state_dir.join("brain").join(channel).join(".system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let path = logs.join("transcript.jsonl");
+        let input = serde_json::json!({"type":"USER_INPUT","source":"USER_EXPLICIT","step_index":1,
+            "created_at":Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "content":"<USER_REQUEST>Check the build</USER_REQUEST>"});
+        std::fs::write(&path, format!("{input}\n")).unwrap();
+        cas_pty::record_agy_conversation_in(&state_dir, "agy-supervisor-1", channel).unwrap();
+        scan(&agent, &mut state);
+        assert!(attached());
+        let question = send();
+        let delivered = if channel == "hook" {
+            queue.surface_unseen_for_recipient("supervisor", Some("factory-1"), 20)
+        } else {
+            queue.poll_unseen_for_recipient("supervisor", Some("factory-1"), 20)
+        }.unwrap();
+        assert!(delivered.iter().any(|row| row.id == question));
+        let transport = send();
+        queue.record_recipient_transport_delivered(transport, "supervisor").unwrap();
+        let tool = serde_json::json!({"type":"GENERIC","source":"MODEL","step_index":2,
+            "created_at":Utc::now(), "content":format!("[cas #{transport} operator Alice@phone verified]")});
+        let answer = serde_json::json!({"type":"PLANNER_RESPONSE","source":"MODEL","step_index":3,
+            "status":"DONE","created_at":Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "content":format!("Answered via {channel}")});
+        std::fs::write(&path, format!("{input}\n{tool}\n{answer}\n")).unwrap();
+        scan(&agent, &mut state);
+        state = MirrorScanState::default();
+        scan(&agent, &mut state);
+        expected.push(Some(question));
+        assert_eq!(bound(), expected, "{channel} must thread once to the surfaced body");
+    }
 }
 
 // app-test #[test]

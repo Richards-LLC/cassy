@@ -280,26 +280,6 @@ const MIGRATION_TASK_ID: &str = "ALTER TABLE reminders ADD COLUMN task_id TEXT";
 /// Migration: when a worker hold suspended the reminder (cas-73b89).
 const MIGRATION_SUSPENDED_AT: &str = "ALTER TABLE reminders ADD COLUMN suspended_at TEXT";
 
-/// cas-157e: a restarted supervisor registers under a new agent id. Its
-/// predecessors are the ended supervisor sessions whose handoff it claimed,
-/// followed through earlier claims, all in the caller's factory session.
-/// A predecessor that is live again owns its reminders itself.
-const SUCCESSOR_CANCEL_SQL: &str = "
-WITH RECURSIVE lineage(agent_id, epoch, factory) AS (
-    SELECT id, registered_at, factory_session FROM agents
-    WHERE id = ?3 AND role = 'supervisor' AND status IN ('active', 'idle')
-      AND trim(coalesce(factory_session, '')) != ''
-    UNION
-    SELECT e.agent_id, e.registered_at, l.factory FROM agent_session_ends e
-    JOIN lineage l ON e.claimed_by = l.agent_id AND e.claimed_epoch = l.epoch
-    WHERE e.role = 'supervisor' AND json_extract(e.payload, '$.factory_session') = l.factory
-)
-UPDATE reminders SET status = 'cancelled', cancelled_at = ?1
-WHERE id = ?2 AND status IN ('pending', 'suspended')
-  AND supervisor_id IN (SELECT agent_id FROM lineage)
-  AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.id = reminders.supervisor_id
-                  AND a.status IN ('active', 'idle'))";
-
 /// Trait for reminder storage operations
 #[allow(clippy::too_many_arguments)]
 pub trait ReminderStore: Send + Sync {
@@ -373,8 +353,7 @@ pub trait ReminderStore: Send + Sync {
     /// Mark a reminder as fired, optionally recording the triggering event
     fn mark_fired(&self, id: i64, fired_event: Option<&serde_json::Value>) -> Result<()>;
 
-    /// Cancel a reminder owned by the given agent, or by an ended session of
-    /// the supervisor it succeeded in the same factory (cas-157e)
+    /// Cancel a reminder (must belong to the given owner)
     fn cancel(&self, id: i64, owner_id: &str) -> Result<()>;
 
     /// Suspend every pending reminder that targets an agent (worker hold).
@@ -908,24 +887,14 @@ impl ReminderStore for SqliteReminderStore {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
         let now = Utc::now().to_rfc3339();
 
-        let mut rows = conn.execute(
+        let rows = conn.execute(
             "UPDATE reminders SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND supervisor_id = ? AND status IN ('pending', 'suspended')",
             params![now, id, owner_id],
         )?;
-        // A reminder-only database has no supervisor lineage to consult.
-        if rows == 0
-            && conn.query_row(
-                "SELECT COUNT(*) = 2 FROM sqlite_master WHERE type = 'table' AND name IN ('agents', 'agent_session_ends')",
-                [],
-                |row| row.get::<_, bool>(0),
-            )?
-        {
-            rows = conn.execute(SUCCESSOR_CANCEL_SQL, params![now, id, owner_id])?;
-        }
 
         if rows == 0 {
             return Err(StoreError::NotFound(format!(
-                "Reminder not found, not pending, or not owned by this agent or a supervisor session it succeeded: {id}"
+                "Reminder not found, not pending, or not owned by this agent: {id}"
             )));
         }
 

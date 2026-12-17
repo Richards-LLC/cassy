@@ -1486,11 +1486,10 @@ fn rollout_started_at(path: &Path) -> Option<DateTime<Utc>> {
         .or_else(|| std::fs::metadata(path).ok()?.created().ok().map(DateTime::<Utc>::from))
 }
 
-/// cas-59c2: a Codex worker launched by Cassy opens its rollout with the
-/// startup brief, whose file name carries the launch's Cassy session. A worker
-/// refused on that first turn has had no queued envelope, so the brief is the
-/// only proof the rollout is its own. Only the first input that is not harness
-/// context counts.
+/// cas-59c2: a Codex worker's first non-context input is its startup turn,
+/// which names the launch's Cassy session; its assignment arrives later
+/// through the gated queue. A worker refused on that startup turn has had no
+/// queued envelope, so the turn is the only proof the rollout is its own.
 fn codex_rollout_launched_as(path: &Path, harness_session: &str) -> bool {
     let Ok(file) = std::fs::File::open(path) else { return false };
     for line in BufReader::new(file).lines().take(64) {
@@ -1505,7 +1504,7 @@ fn codex_rollout_launched_as(path: &Path, harness_session: &str) -> bool {
         }
         let prompt = value.pointer("/payload/content").map(text).unwrap_or_default();
         if !launch_context(&prompt) {
-            return cas_pty::worker_startup_brief_names_session(&prompt, harness_session);
+            return cas_pty::codex_worker_startup_names_session(&prompt, harness_session);
         }
     }
     false

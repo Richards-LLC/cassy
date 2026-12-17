@@ -6,6 +6,11 @@ pub use cas_factory_runtime::factory::daemon::runtime::teams::worker_hooks::test
 use cas_factory_runtime::factory::daemon::runtime::teams::worker_hooks::tests as real;
 
 #[test]
+fn install_retires_worktree_config_extension_and_keeps_running_guards() {
+    real::install_retires_worktree_config_extension_and_keeps_running_guards();
+}
+
+#[test]
 fn install_worker_pre_commit_hook_appends_to_existing_hook() {
     real::install_worker_pre_commit_hook_appends_to_existing_hook();
 }

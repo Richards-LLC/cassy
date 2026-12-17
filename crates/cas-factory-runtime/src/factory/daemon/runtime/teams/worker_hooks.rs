@@ -381,16 +381,13 @@ exit 0
     /// factory exited (or crashed) the guard stayed behind and silently
     /// blocked the repo owner's own commits on `main`/`master`.
     ///
-    /// The fix scopes the guard using git's per-worktree config extension:
-    /// each worktree gets a private hooks directory under its own
-    /// (non-shared) git-dir — `$GIT_DIR/hooks-cas-guard`, where `$GIT_DIR` for
-    /// a linked worktree is `<repo>/.git/worktrees/<name>` — and
-    /// `core.hooksPath` is pointed at it via `git config --worktree`, which
-    /// requires `extensions.worktreeConfig = true` to store the override in a
-    /// worktree-private `config.worktree` file instead of the shared
-    /// `.git/config`. This is scoping, not teardown: it holds even if the
-    /// factory is killed with `SIGKILL` and shutdown never runs, and the
-    /// override disappears automatically when the worktree itself is removed
+    /// The fix scopes the guard to one worktree: each worktree gets a private
+    /// hooks directory under its own (non-shared) git-dir —
+    /// `$GIT_DIR/hooks-cas-guard`, where `$GIT_DIR` for a linked worktree is
+    /// `<repo>/.git/worktrees/<name>` — and `core.hooksPath` is pointed at it
+    /// by [`Self::scope_hooks_path`]. This is scoping, not teardown: it holds
+    /// even if the factory is killed with `SIGKILL` and shutdown never runs,
+    /// and the override disappears when the worktree itself is removed
     /// (`git worktree remove` deletes `$GIT_DIR/worktrees/<name>` outright).
     ///
     /// # Migration for already-leaked guards
@@ -500,20 +497,107 @@ exit 0
 
         // Scope core.hooksPath to THIS worktree only, so the guard never
         // leaks into the main checkout or sibling worktrees (cas-2491).
-        Self::run_git_ok(
-            worktree_path,
-            &["config", "extensions.worktreeConfig", "true"],
-        )?;
-        Self::run_git_ok(
-            worktree_path,
-            &[
-                "config",
-                "--worktree",
-                "core.hooksPath",
-                &private_hooks_dir.to_string_lossy(),
-            ],
-        )?;
+        Self::retire_worktree_config_extension(worktree_path)?;
+        Self::scope_hooks_path(worktree_path, &git_dir, &private_hooks_dir)?;
 
+        Ok(())
+    }
+
+    /// File in a worktree's private git dir holding its `core.hooksPath`.
+    const GUARD_CONFIG: &'static str = "cas-guard.config";
+
+    /// Point `core.hooksPath` at `hooks_dir` for the checkout whose private git
+    /// dir is `git_dir`, and for no other.
+    ///
+    /// The value lives in `$GIT_DIR/cas-guard.config`, pulled in by an
+    /// `[includeIf "gitdir:$GIT_DIR"]` entry in the shared config (cas-31d0).
+    /// `extensions.worktreeConfig` would scope it too, but go-git rejects that
+    /// extension at any `core.repositoryformatversion`, so Antigravity lost its
+    /// git event watcher in every Cassy repo. Entries whose file went away with
+    /// its worktree are pruned here.
+    fn scope_hooks_path(
+        worktree_path: &std::path::Path,
+        git_dir: &std::path::Path,
+        hooks_dir: &std::path::Path,
+    ) -> anyhow::Result<()> {
+        let include = git_dir.join(Self::GUARD_CONFIG);
+        Self::run_git_ok(
+            worktree_path,
+            &["config", "--file", &include.to_string_lossy(), "core.hooksPath", &hooks_dir.to_string_lossy()],
+        )?;
+        Self::include_for_git_dir(worktree_path, git_dir, &include)?;
+
+        let listed = crate::bounded_process::Command::new("git")
+            .args(["-C", &worktree_path.to_string_lossy(), "config", "--local", "-z", "--get-regexp", r"^includeif\.gitdir:.*\.path$"])
+            .output()?;
+        for entry in String::from_utf8_lossy(&listed.stdout).split('\0') {
+            let Some((key, value)) = entry.split_once('\n') else { continue };
+            let stale = value.ends_with(&format!("/{}", Self::GUARD_CONFIG))
+                && !std::path::Path::new(value).exists();
+            if let (true, Some(section)) = (stale, key.strip_suffix(".path")) {
+                Self::run_git_ok(worktree_path, &["config", "--local", "--remove-section", section])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Add `[includeIf "gitdir:<git_dir>"] path = <include>` to the shared config.
+    fn include_for_git_dir(
+        worktree_path: &std::path::Path,
+        git_dir: &std::path::Path,
+        include: &std::path::Path,
+    ) -> anyhow::Result<()> {
+        let git_dir = std::fs::canonicalize(git_dir)?;
+        let mut pattern = String::new();
+        for c in git_dir.to_string_lossy().chars() {
+            if matches!(c, '*' | '?' | '[' | '\\') {
+                pattern.push('\\');
+            }
+            pattern.push(c);
+        }
+        Self::run_git_ok(
+            worktree_path,
+            &["config", "--local", &format!("includeIf.gitdir:{pattern}.path"), &include.to_string_lossy()],
+        )
+    }
+
+    /// Turn off the `extensions.worktreeConfig` an earlier Cassy build enabled,
+    /// when Cassy's hooks override is the only per-worktree config in the repo
+    /// (cas-31d0). Each override moves to the include file
+    /// [`Self::scope_hooks_path`] uses, so running workers keep their guard.
+    /// A repo with any other per-worktree setting keeps the extension.
+    fn retire_worktree_config_extension(worktree_path: &std::path::Path) -> anyhow::Result<()> {
+        let enabled = crate::bounded_process::Command::new("git")
+            .args(["-C", &worktree_path.to_string_lossy(), "config", "--local", "--get", "extensions.worktreeConfig"])
+            .output()?;
+        if !enabled.status.success() {
+            return Ok(());
+        }
+        let common_dir = Self::run_git_path(worktree_path, &["rev-parse", "--git-common-dir"])?;
+        let mut git_dirs = vec![common_dir.clone()];
+        if let Ok(entries) = std::fs::read_dir(common_dir.join("worktrees")) {
+            git_dirs.extend(entries.flatten().map(|entry| entry.path()));
+        }
+        git_dirs.retain(|dir| dir.join("config.worktree").exists());
+        for dir in &git_dirs {
+            let listed = crate::bounded_process::Command::new("git")
+                .args(["config", "--file", &dir.join("config.worktree").to_string_lossy(), "--list"])
+                .output()?;
+            let only_ours = listed.status.success()
+                && String::from_utf8_lossy(&listed.stdout)
+                    .lines()
+                    .all(|line| line.starts_with("core.hookspath=") && line.ends_with("/hooks-cas-guard"));
+            if !only_ours {
+                return Ok(());
+            }
+        }
+        for dir in &git_dirs {
+            let include = dir.join(Self::GUARD_CONFIG);
+            std::fs::rename(dir.join("config.worktree"), &include)?;
+            Self::include_for_git_dir(worktree_path, dir, &include)?;
+        }
+        Self::run_git_ok(worktree_path, &["config", "--local", "--unset-all", "extensions.worktreeConfig"])?;
+        tracing::info!("cas-31d0 migration: moved {} hooks override(s) off extensions.worktreeConfig", git_dirs.len());
         Ok(())
     }
 }

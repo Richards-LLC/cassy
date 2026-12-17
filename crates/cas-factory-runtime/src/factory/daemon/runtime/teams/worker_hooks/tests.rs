@@ -392,6 +392,15 @@ pub fn install_worker_pre_commit_hook_does_not_leak_into_main_checkout() {
     TeamsManager::install_worker_pre_commit_hook(&wt_path)
         .expect("install into worker worktree should succeed");
 
+    // cas-31d0: go-git (Antigravity's git watcher) refuses to open a repo
+    // with extensions.worktreeConfig, so the scoping must not need it.
+    let extensions = crate::bounded_process::Command::new("git")
+        .args(["config", "--get-regexp", r"^extensions\."])
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&extensions.stdout), "", "install enabled a git extension");
+
     // AC1 — no teardown of any kind runs here (simulating both a clean
     // exit that skips cleanup and an abrupt `kill -9`). The owner's
     // commit on `main` in the PRIMARY checkout must still succeed.
@@ -442,6 +451,41 @@ pub fn install_worker_pre_commit_hook_does_not_leak_into_main_checkout() {
         .args(["worktree", "remove", "--force", &wt_path.to_string_lossy()])
         .current_dir(repo)
         .output();
+}
+
+/// cas-31d0: an earlier build scoped the guard with extensions.worktreeConfig,
+/// which go-git rejects, so Antigravity lost its git watcher in every Cassy
+/// repo. The next install retires the extension, keeps a running worker's
+/// override, and prunes the include of a worktree that is gone.
+// app-test #[test]
+pub fn install_retires_worktree_config_extension_and_keeps_running_guards() {
+    let tmp = make_git_repo_for_hook_test();
+    let repo = tmp.path();
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = crate::bounded_process::Command::new("git").args(args).current_dir(dir).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let worktree = |name: &str| {
+        let path = repo.parent().unwrap().join(format!("{}-{name}", repo.file_name().unwrap().to_string_lossy()));
+        git(repo, &["worktree", "add", "-q", "-b", &format!("factory/{name}"), &path.to_string_lossy(), "main"]);
+        path
+    };
+    let (running, gone, fresh) = (worktree("running"), worktree("gone"), worktree("fresh"));
+    TeamsManager::install_worker_pre_commit_hook(&gone).unwrap();
+    git(repo, &["worktree", "remove", "--force", &gone.to_string_lossy()]);
+    let running_hooks = format!("{}/hooks-cas-guard", git(&running, &["rev-parse", "--absolute-git-dir"]));
+    git(repo, &["config", "extensions.worktreeConfig", "true"]);
+    git(&running, &["config", "--worktree", "core.hooksPath", &running_hooks]);
+
+    TeamsManager::install_worker_pre_commit_hook(&fresh).unwrap();
+
+    assert_eq!(git(repo, &["config", "--list", "--local"]).matches("extensions.").count(), 0);
+    assert_eq!(git(&running, &["rev-parse", "--git-path", "hooks"]), running_hooks);
+    assert_eq!(git(repo, &["config", "--get-regexp", "^includeif"]).lines().count(), 2, "the removed worktree's include was not pruned");
+    for path in [&running, &fresh] {
+        let _ = git(repo, &["worktree", "remove", "--force", &path.to_string_lossy()]);
+    }
 }
 
 /// cas-eac2 (operator D2): a worker push runs the repository's fast-rows

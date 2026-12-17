@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::CODEX_PRE_TOOL_TIMEOUT_SECS;
+use crate::native_session::{record_in, recorded_in, safe_name};
 
 const HOOK_GROUP: &str = "cas";
 const MCP_SERVER: &str = "cas";
@@ -305,19 +306,7 @@ pub fn ensure_agy_workspace_ready_in(state_dir: &Path, workspace: &Path) -> io::
     Ok(trust_changed || onboarding_changed)
 }
 
-/// Names that become one path component under agy's state directory.
-fn safe_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 128
-        && !name.starts_with('.')
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-}
-
-fn conversation_link(state_dir: &Path, cas_session: &str) -> PathBuf {
-    state_dir.join("cas-conversations").join(cas_session)
-}
+const CONVERSATIONS: &str = "cas-conversations";
 
 /// Record which agy conversation a Cassy factory session is running, under
 /// `state_dir` (agy's `antigravity-cli` directory). agy mints its own
@@ -330,22 +319,7 @@ pub fn record_agy_conversation_in(
     cas_session: &str,
     conversation: &str,
 ) -> io::Result<bool> {
-    if !safe_name(cas_session) || !safe_name(conversation) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "agy session or conversation id is not a plain name",
-        ));
-    }
-    let link = conversation_link(state_dir, cas_session);
-    if std::fs::read_to_string(&link).is_ok_and(|current| current.trim() == conversation) {
-        return Ok(false);
-    }
-    let dir = state_dir.join("cas-conversations");
-    std::fs::create_dir_all(&dir)?;
-    let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
-    io::Write::write_all(&mut temp, conversation.as_bytes())?;
-    temp.persist(&link).map_err(|error| error.error)?;
-    Ok(true)
+    record_in(&state_dir.join(CONVERSATIONS), cas_session, conversation)
 }
 
 /// The conversation log of Cassy session `session` under `state_dir`:
@@ -358,8 +332,8 @@ pub fn agy_transcript_in(state_dir: &Path, session: &str) -> Option<PathBuf> {
     if !safe_name(session) {
         return None;
     }
-    let recorded = std::fs::read_to_string(conversation_link(state_dir, session)).ok();
-    let conversation = recorded.as_deref().map_or(session, str::trim);
+    let recorded = recorded_in(&state_dir.join(CONVERSATIONS), session);
+    let conversation = recorded.as_deref().unwrap_or(session);
     if !safe_name(conversation) {
         return None;
     }

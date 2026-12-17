@@ -47,12 +47,21 @@ macro_rules! supervisor_idle_guidance {
 /// for a hook to show whole (see the intro test in `factory::app`).
 macro_rules! supervisor_goal_guidance {
     () => {
-        "Operator goal: solve their real goal, not only the literal ask. When they wait and a read-only answer (query, lookup, reconciliation) is smaller than a handoff, do it yourself; writes and code stay with workers. \
+        "Operator goal: solve their real goal, not only the literal ask. When they wait and a read-only answer is smaller than a handoff, do it yourself; writes and code stay with workers. \
          Propose the next useful move unprompted: one line, one at a time, with your recommendation. An operator ship-now or go-live means now. \
          A mentioned meeting: look up its start and say what will and won't be ready by then; a time the operator sets governs. \
          Report outcomes, not process: answer first, at a glance; re-read the source before stating a number or status. \
          The newest operator direction, correction or hold wins; carry it forward in handoffs without private content. \
          Written standards settle within-scope calls: decide and ship. Ask the operator only for scope, production promotion, money policy, irreversible/external actions or unsettled trade-offs. Step instructions expire on completion unless standing."
+    };
+}
+
+/// cas-f9c2: merge-first and "ship independent work" displaced release
+/// ownership (a release cut without the requested fixes, 7 CI runs, an operator
+/// merge). Claude's restart row must still fit the hook surface.
+macro_rules! supervisor_release_guidance {
+    () => {
+        "Releasing: requested scope whole, unrelated landings held, first hard gate named; stalled → shortest authorized fallback; never redo work or re-ask authorization."
     };
 }
 
@@ -72,25 +81,15 @@ macro_rules! supervisor_delivery_guidance {
 pub const WORKER_STARTUP_BRIEF_PREFIX: &str = "Read the complete worker startup brief from the file at the following JSON-quoted path. Follow its contents as this turn's instructions:\n";
 pub const CODEX_WORKER_STARTUP_PREFIX: &str = "I'm initiating Cassy worker startup now: confirm identity, check assigned tasks, then start any assigned task with a progress note. My Cassy session is already registered automatically (do NOT call session_start). Successful task action=start is authoritative assignment acceptance; no prose ACK is required.\n1) Run mcp__cs__coordination action=whoami";
 
-/// Random characters after a brief's session-named file prefix.
-const WORKER_STARTUP_BRIEF_RANDOM: usize = 6;
-/// cas-59c2: a startup brief's file name carries its launch's Cassy session.
-/// The startup turn quotes the path, so a Codex worker refused on that very
-/// turn, before any queued envelope reaches it, still owns its rollout.
-fn worker_startup_brief_file_prefix(session: &str) -> Option<String> {
-    (!session.is_empty()
-        && session.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
-    .then(|| format!("cas-worker-{session}-"))
-}
+const CODEX_WORKER_LAUNCH_LINE: &str = "Cassy launch: ";
 
-/// Whether `prompt` is the startup turn of the launch registered as `session`.
-pub fn worker_startup_brief_names_session(prompt: &str, session: &str) -> bool {
-    let Some(prefix) = worker_startup_brief_file_prefix(session) else { return false };
-    prompt.trim_start().strip_prefix(WORKER_STARTUP_BRIEF_PREFIX)
-        .and_then(|quoted| serde_json::from_str::<PathBuf>(quoted.lines().next()?.trim()).ok())
-        .and_then(|path| path.file_name()?.to_str().and_then(|name| name.strip_prefix(&prefix))
-            .map(|random| random.len() == WORKER_STARTUP_BRIEF_RANDOM && random.chars().all(|c| c.is_ascii_alphanumeric())))
-        .unwrap_or(false)
+/// Whether `prompt` is the Codex worker startup turn of the launch registered
+/// as `session`.
+pub fn codex_worker_startup_names_session(prompt: &str, session: &str) -> bool {
+    let prompt = prompt.trim();
+    !session.is_empty()
+        && prompt.starts_with(CODEX_WORKER_STARTUP_PREFIX)
+        && prompt.lines().last().and_then(|line| line.strip_prefix(CODEX_WORKER_LAUNCH_LINE)) == Some(session)
 }
 
 /// Minimal role projection for the OpenCode worker agent injected through
@@ -227,8 +226,8 @@ fn supervisor_contract(
         .unwrap_or_default();
     format!(
         "{identity} Start {checklist}; skills: cas-supervisor, cas-codebase-design. Tools: {prefix}<tool>{namespace_note}. {core_head} in priority order. {goal} \
-Merge and verify: READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: `{prefix}factory action=worktree_merge id=<worker> task_id=<task-id>` (`factory/<worker>`). Find via `{prefix}factory action=epic_status id=<epic-id>` or `{prefix}task action=list status=awaiting_merge`. Honor refusals; overrides need authority/reason. Hold deliveries below their plan target and their dependents; ship independent work. Code changes: {ideal} {delivery} \
-In qa.mode=batch the release verdict closes merged deliveries through ordinary gates (a batch QA receipt alone does not); otherwise the merge verdict closes or reopens the task. verification dispatch → assign its verifier. \
+Merge and verify: READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: `{prefix}factory action=worktree_merge id=<worker> task_id=<task-id>`. Find via `{prefix}factory action=epic_status id=<epic-id>`. Honor refusals; overrides need authority/reason. Hold deliveries below their plan target and their dependents. {release} Code changes: {ideal} {delivery} \
+In qa.mode=batch the release verdict closes merged deliveries through ordinary gates; otherwise the merge verdict closes or reopens the task. verification dispatch → assign its verifier. \
 Housekeeping: `{prefix}task action=start` accepts an assignment (no prose ACK) and clears an urgent-stop halt. Directed messages wake the recipient (the send result says whether it woke); receipts, acknowledgements, broadcasts and wake=false wait in the inbox on the next turn. 'Message from <sender>: …': reply only when it needs an answer, action or verdict; never acknowledge a receipt or status. \
 {idle_guidance}{no_poll} Cassy handles context limits; never mention your occupancy, clears or restarts. Cassy glitches: reassign/replace workers; skip 'go'. blocker=true → answer or reassign this turn. worker idle or died → `{prefix}factory action=worker_status`; assign or recycle.{codex_tail} \
 Spawn follow-ups only for a reproduced, observable defect affecting someone today. User-level instructions govern voice and style. Brevity never trims evidence. {defects}{commentary}{workers}",
@@ -236,6 +235,7 @@ Spawn follow-ups only for a reproduced, observable defect affecting someone toda
         ideal = simplest_complete!(),
         idle_guidance = supervisor_idle_guidance!(),
         delivery = supervisor_delivery_guidance!(),
+        release = supervisor_release_guidance!(),
         defects = cassy_defects!(),
     )
 }
@@ -619,94 +619,7 @@ fn push_claude_account_env(
 mod codex_home_contract_tests;
 
 #[cfg(test)]
-mod claude_config_dir_contract_tests {
-    use super::*;
-
-    fn env_value(env: &[(String, String)], key: &str) -> Option<String> {
-        env.iter()
-            .rev()
-            .find_map(|(candidate, value)| (candidate == key).then(|| value.clone()))
-    }
-
-    #[test]
-    fn explicit_claude_config_dir_expands_tilde_into_worker_env() {
-        let mut env = Vec::new();
-        push_claude_config_dir_env(&mut env, "worker", Some("~/.claude-alt"));
-
-        let home = dirs::home_dir().expect("test host has a home directory");
-        assert_eq!(
-            env_value(&env, "CLAUDE_CONFIG_DIR").as_deref(),
-            Some(home.join(".claude-alt").to_string_lossy().as_ref())
-        );
-        assert_eq!(
-            env_value(&env, "CLAUDE_SECURESTORAGE_CONFIG_DIR").as_deref(),
-            Some(home.join(".claude-alt").to_string_lossy().as_ref())
-        );
-    }
-
-    #[test]
-    fn default_claude_config_dir_keeps_legacy_main_credential_store() {
-        let mut env = Vec::new();
-        let removes_secure_storage =
-            push_claude_account_env(&mut env, "worker", Some("~/.claude"), None);
-
-        assert!(removes_secure_storage);
-        assert_eq!(env_value(&env, "CLAUDE_SECURESTORAGE_CONFIG_DIR"), None);
-    }
-
-    #[test]
-    fn requester_secure_storage_preserves_unset_empty_and_set_values() {
-        let cases = [
-            (Some(None), None),
-            (Some(Some("")), Some("")),
-            (Some(Some("~/.claude-keychain")), Some("~/.claude-keychain")),
-        ];
-        let home = dirs::home_dir().expect("test host has a home directory");
-        for (selector, expected) in cases {
-            let mut config = PtyConfig::default();
-            config.apply_claude_account(Some("~/.claude-work"), selector, Some("supervisor"));
-            assert_eq!(
-                env_value(&config.env, "CLAUDE_SECURESTORAGE_CONFIG_DIR").as_deref(),
-                expected
-                    .map(|value| {
-                        if value.is_empty() {
-                            value.to_string()
-                        } else {
-                            home.join(value.trim_start_matches("~/"))
-                                .to_string_lossy()
-                                .into_owned()
-                        }
-                    })
-                    .as_deref()
-            );
-            assert_eq!(
-                config
-                    .env_remove
-                    .iter()
-                    .any(|key| key == "CLAUDE_SECURESTORAGE_CONFIG_DIR"),
-                expected.is_none()
-            );
-        }
-    }
-
-    #[test]
-    fn omitted_claude_config_dir_adds_no_env_entry() {
-        let mut env = Vec::new();
-        push_claude_config_dir_env(&mut env, "worker", None);
-
-        assert_eq!(env_value(&env, "CLAUDE_CONFIG_DIR"), None);
-        assert_eq!(env_value(&env, "CLAUDE_SECURESTORAGE_CONFIG_DIR"), None);
-    }
-
-    #[test]
-    fn non_worker_claude_config_dir_adds_no_env_entry() {
-        let mut env = Vec::new();
-        push_claude_config_dir_env(&mut env, "supervisor", Some("~/.claude-alt"));
-
-        assert_eq!(env_value(&env, "CLAUDE_CONFIG_DIR"), None);
-        assert_eq!(env_value(&env, "CLAUDE_SECURESTORAGE_CONFIG_DIR"), None);
-    }
-}
+mod claude_config_dir_contract_tests;
 
 /// Configuration for spawning an agent with native Claude Code Agent Teams flags.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1320,12 +1233,8 @@ impl PtyConfig {
             };
             ensure_excluded().map_err(|e| Error::pty(format!("Failed to exclude worker brief files: {e}")))?;
         }
-        let session = self.env.iter().rev().find(|(key, _)| key == "CAS_SESSION_ID");
-        let prefix = session.and_then(|(_, session)| worker_startup_brief_file_prefix(session))
-            .unwrap_or_else(|| "cas-worker-".to_owned());
         let mut file = tempfile::Builder::new()
-            .prefix(&prefix)
-            .rand_bytes(WORKER_STARTUP_BRIEF_RANDOM)
+            .prefix("cas-worker-")
             .tempfile_in(&brief_dir)
             .map_err(|e| Error::pty(format!("Failed to create worker brief: {e}")))?;
         #[cfg(unix)]
@@ -1729,7 +1638,8 @@ impl PtyConfig {
                  2) Run mcp__cs__task action=mine\n\
                  3) If a task is assigned: choose exactly ONE task, run mcp__cs__task action=show then action=start, add a progress note, implement it, commit (and push unless delivery_mode=local_merge), then close it (or hand to supervisor) BEFORE starting any other task. Never start more than one task at a time — this is the factory coordination policy even though verification waits do not block unrelated work.\n\
                  4) If no tasks are assigned: send mcp__cs__coordination action=message target=supervisor summary=\"ready\" message=\"ready for work\" to confirm ready state\n\
-                 5) Do NOT message target=cas. Use target=supervisor."
+                 5) Do NOT message target=cas. Use target=supervisor.\n\
+                 {CODEX_WORKER_LAUNCH_LINE}{session_id}"
             );
             args.push(startup_prompt);
         }
@@ -4006,10 +3916,6 @@ mod tests {
             assert!(argv.contains(path.to_str().unwrap()), "{argv}");
             assert!(path.starts_with(worktree.join(".cas")),
                 "{backend} brief must stay inside its ignored worktree .cas directory for external_directory=deny: {}", path.display());
-            // cas-59c2: the startup turn names its own launch, and no other.
-            let startup_turn = format!("{WORKER_STARTUP_BRIEF_PREFIX}{}", serde_json::to_string(&path).unwrap());
-            assert!(worker_startup_brief_names_session(&startup_turn, "new-session"), "{backend}: {startup_turn}");
-            assert!(!worker_startup_brief_names_session(&startup_turn, "new"), "{backend}: {startup_turn}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), assignment);
             let status = std::process::Command::new("git")
                 .args(["-c", "core.excludesFile=/dev/null", "status", "--porcelain", "--untracked-files=all"])
@@ -5641,6 +5547,10 @@ echo SMOKE_DONE
             "codex worker process env must carry the matching CAS_SESSION_ID; got: {:?}",
             config.env
         );
+        let session = &config.env.iter().find(|(k, _)| k == "CAS_SESSION_ID").unwrap().1;
+        let startup = config.args.iter().find(|arg| arg.starts_with(CODEX_WORKER_STARTUP_PREFIX)).unwrap();
+        assert!(codex_worker_startup_names_session(startup, session), "{startup}");
+        assert!(!codex_worker_startup_names_session(startup, "codex-test-worker-"), "{startup}");
     }
 
     /// cas-7592: the Codex `cs` MCP server must also receive CAS_AGENT_NAME (==
@@ -5894,6 +5804,8 @@ echo SMOKE_DONE
                 // order to a meeting time and sat through five identical
                 // verifier rejections. cas-131a: operator goal first.
                 supervisor_goal_guidance!(), supervisor_delivery_guidance!(),
+                // cas-f9c2: release ownership outranks merge-first housekeeping.
+                supervisor_release_guidance!(),
             ] {
                 assert!(surface.contains(guidance), "{harness} is missing {guidance}");
             }

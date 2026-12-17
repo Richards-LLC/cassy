@@ -721,6 +721,16 @@ async fn worker_status_and_ready_kinds_are_scoped_to_the_same_session_supervisor
         assert!(crate::supervisor_message_wakes::quiet(&row.prompt),"{kind}: {}",row.prompt);
     }
 
+    // cas-e06d: quiet-salmon-21 sent kind=blocker as the schema offered and
+    // was refused. It is the blocker flag: queued with the blocker envelope.
+    let mut blocker = message_request_to("supervisor");
+    blocker.kind = Some("blocker".to_string());
+    blocker.message = Some("Blocked on a refused kind.".into());
+    service.message_send(blocker).await.expect("kind=blocker is accepted");
+    let rows = crate::store::open_prompt_queue_store(&cas_root).unwrap().poll_all(10).unwrap();
+    let row = rows.iter().find(|row| row.prompt.contains("Blocked on a refused kind.")).unwrap();
+    assert!(crate::prompt_revalidation::parse_blocker_envelope(&row.prompt).is_some(), "{}", row.prompt);
+
     let mut cross_session = message_request_to("supervisor-b");
     cross_session.kind = Some("status".to_string());
     let error = service

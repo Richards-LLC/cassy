@@ -1722,9 +1722,9 @@ impl FactoryDaemon {
                         );
                         // cas-a622: the fresh conversation knows nothing; tell
                         // it what it still holds and how to resume. cas-83b8:
-                        // every harness but Codex already took that brief as
-                        // its launch prompt; only Codex, which has no Cassy
-                        // tools at launch, gets it through the gated queue.
+                        // Codex and agy have no Cassy tools at launch, so they
+                        // get it through the gated queue; every other harness
+                        // already took that brief as its launch prompt.
                         use crate::factory::app::render_and_ops::epic_workers::{
                             enqueue_recycle_resume_brief, startup_handoff, StartupHandoff,
                         };

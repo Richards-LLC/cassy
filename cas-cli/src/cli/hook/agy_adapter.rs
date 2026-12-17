@@ -59,18 +59,9 @@ pub(super) fn record_conversation(raw: &str, cas_root: Option<&std::path::Path>)
     let (Some(conversation), Some(state)) = (conversation, cas_pty::agy_state_dir()) else {
         return;
     };
-    use crate::hooks::FactoryOwnership;
-    let session = match crate::hooks::factory_ownership(cas_root) {
-        FactoryOwnership::Owned(session) => session,
-        FactoryOwnership::Foreign(error) => {
-            tracing::debug!(%error, "not recording a nested agy conversation");
-            return;
-        }
-        FactoryOwnership::NotFactory | FactoryOwnership::Unverified => return,
-    };
-    if session.trim() != session {
+    let Some(session) = super::owned_factory_session(cas_root) else {
         return;
-    }
+    };
     if let Err(error) = cas_pty::record_agy_conversation_in(&state, &session, conversation) {
         tracing::debug!(%error, "could not record the agy conversation for this session");
     }

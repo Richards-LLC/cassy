@@ -316,6 +316,23 @@ async fn cas_d800_any_mcp_call_keeps_a_registered_supervisor_live_for_train_auth
     assert!(crate::supervisor_notices::is_live(&agents.get(&supervisor.id).unwrap()),
         "an MCP call from the registered supervisor must refresh the heartbeat train authority reads");
 
+    // cas-f9c2: whoami reports the stored status (active) while the heartbeat
+    // aged past the window during a long CI wait. The first call after it is a
+    // merge, whose handler runs G-113 at once: the caller is live by then.
+    let mut waited = agents.get(&supervisor.id).unwrap();
+    waited.last_heartbeat = supervisor.last_heartbeat;
+    agents.update(&waited).unwrap();
+    assert!(agents.get(&supervisor.id).unwrap().is_alive() && !crate::supervisor_notices::is_live(&agents.get(&supervisor.id).unwrap()));
+    service.inner.worker_mcp_activity.lock().unwrap().last_heartbeat_at = None;
+    let merge = serde_json::json!({"action": "worktree_merge"});
+    let (in_handler, id) = (agents.clone(), supervisor.id.clone());
+    service.call_with_deadline_and_grace("factory", merge.as_object(), std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(5), async move {
+            assert!(crate::supervisor_notices::is_live(&in_handler.get(&id).unwrap()),
+                "G-113 refused a supervisor whoami reports active");
+            Ok(rmcp::model::CallToolResult::success(vec![]))
+        }).await.unwrap();
+
     // The ID registered again at a later epoch is a successor: a call on the
     // old core is no proof of its life.
     let mut successor = agents.get(&supervisor.id).unwrap();

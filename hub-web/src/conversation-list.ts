@@ -95,7 +95,9 @@ export interface ConversationRow {
    * marked, so the others never read as copies of it.
    */
   group?: { key: string; label: string; size: number; first: boolean; active: boolean };
-  /** This device may end the session (factory-manage), offered on grouped and dormant rows. */
+  finish?: (row: ConversationRow) => void;
+  finishReceipt?: CommandReceipt;
+  /** This device may end the session (factory-manage). */
   canEnd?: boolean;
   /** The question a waiting ask puts to the operator (cas-da546). */
   operatorQuestion?: string;
@@ -374,8 +376,8 @@ function revealWhole(control: HTMLElement): void {
   if (Number.isFinite(lowest) && lowest > edge) list.scrollTop += Math.ceil(lowest - edge) + 1;
 }
 
-/** A power glyph: End session's face on a phone, where the words would crowd the row (cas-d6bf). */
-const END_ICON = `<svg class="conversation-end-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M10 3v6"/><path d="M6.2 5.6a6 6 0 1 0 7.6 0"/></svg>`;
+const FINISH_ICON = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 17V3h12l-3 4 3 4H4"/></svg>`;
+const END_ICON = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M10 3v6"/><path d="M6.2 5.6a6 6 0 1 0 7.6 0"/></svg>`;
 
 /** How long "<codename> on <machine> ended." stays where its row was (cas-f60a). */
 export const ENDED_NOTICE_MS = 8_000;
@@ -485,7 +487,8 @@ export class ConversationList {
       // cas-339a: a row End session sits beside keeps a column of its own for
       // it on a phone, so the row's time and marks are never under the button.
       const offerBestow = Boolean(row.canBestow && bestow) || this.bestowing.get(row.key) === "passing";
-      const className = `conversation-row${row.group ? " grouped" : ""}${row.canEnd && end ? " endable" : ""}${offerBestow ? " bestowable" : ""}${row.machineOff ? " machine-off" : ""}`;
+      const exit = row.canEnd ? end : undefined;
+      const className = `conversation-row${row.group ? " grouped" : ""}${exit ? " endable" : ""}${row.finish ? " finishable" : ""}${offerBestow ? " bestowable" : ""}${row.machineOff ? " machine-off" : ""}`;
       if (node.className !== className) node.className = className;
       node.dataset.threadKey = row.key;
       node.dataset.machineId = row.machineId;
@@ -509,9 +512,9 @@ export class ConversationList {
         this.renderBestow(control, row, bestow);
         ordered.push(control);
       }
-      if (row.canEnd && end) {
+      if (exit || row.finish) {
         const control = extra(`end:${row.key}`, () => { const node = document.createElement("div"); node.className = "conversation-end"; node.dataset.testid = "conversation-end"; return node; });
-        this.renderEnd(control, row, end);
+        this.renderEnd(control, row, exit);
         ordered.push(control);
 
       }
@@ -571,6 +574,22 @@ export class ConversationList {
         action.disabled = row.machine_online === false;
         action.onclick = () => resume(row);
         ordered.push(control);
+      }
+      if (row.finishReceipt) {
+        const receipt = row.finishReceipt;
+        const status = extra(`finish:${row.key}`, () => {
+          const node = document.createElement("p");
+          node.className = "conversation-finish-status";
+          node.setAttribute("role", "status");
+          return node;
+        });
+        const failed = ["refused", "rejected", "cancelled"].includes(receipt.phase);
+        const label = failed ? "Finish failed" : receipt.phase === "observed" ? "Finish" :
+          receipt.phase === "unconfirmed" ? "Finish unconfirmed" : "Finishing…";
+        const text = `${label} · ${receipt.detail}`;
+        if (status.textContent !== text) status.textContent = text;
+        status.dataset.failed = String(failed);
+        ordered.push(status);
       }
     }
     for (const [key, node] of this.extras) {
@@ -761,9 +780,9 @@ export class ConversationList {
    * End session, then a confirmation that names what stops (cas-55a4). Only
    * the confirmation's own button ends anything.
    */
-  private renderEnd(control: HTMLElement, row: ConversationRow, end: (row: ConversationRow) => Promise<void>): void {
-    const state = this.ending.get(row.key);
-    const signature = JSON.stringify([row.supervisor, row.host, state]);
+  private renderEnd(control: HTMLElement, row: ConversationRow, end?: (row: ConversationRow) => Promise<void>): void {
+    const state = end ? this.ending.get(row.key) : undefined;
+    const signature = JSON.stringify([row.supervisor, row.host, row.startedAt, !!row.finish, !!end, state]);
     if (control.dataset.signature === signature) return;
     control.dataset.signature = signature;
     control.dataset.state = state === undefined ? "idle" : typeof state === "object" ? "error" : state;
@@ -772,8 +791,18 @@ export class ConversationList {
     const button = (text: string, className: string, onclick: (event: MouseEvent) => void): HTMLButtonElement => {
       const node = document.createElement("button"); node.type = "button"; node.className = className; node.textContent = text; node.onclick = onclick; return node;
     };
-    if (state === undefined || typeof state === "object") {
-      const ask = button("", "conversation-end-ask", () => {
+    if (!end || state === undefined || typeof state === "object") {
+      const target = `${row.supervisor} on ${machineName(row.host)}`;
+      const children: Node[] = [];
+      if (row.finish) {
+        const finish = button("", "btn btn-quiet btn-sm btn-icon conversation-finish-ask", () => row.finish?.(row));
+        finish.innerHTML = FINISH_ICON;
+        finish.setAttribute("aria-label", `Finish ${target}`);
+        finish.title = `Finish · Wrap up ${target}`;
+        children.push(finish);
+      }
+      if (!end) { control.replaceChildren(...children); return; }
+      const ask = button("", "btn btn-quiet btn-destructive btn-sm btn-icon conversation-end-ask", () => {
         this.ending.set(row.key, "confirm");
         rerender();
         // The confirmation opens under the row: keep its buttons in view, focus on Cancel.
@@ -781,9 +810,10 @@ export class ConversationList {
         revealWhole(control);
         control.querySelector<HTMLButtonElement>(".conversation-end-cancel")?.focus({ preventScroll: true });
       });
-      ask.innerHTML = `${END_ICON}<span class="conversation-end-label">End session</span>`;
-      ask.setAttribute("aria-label", `End session ${row.supervisor} on ${machineName(row.host)}`);
-      const children: Node[] = [ask];
+      ask.innerHTML = END_ICON;
+      ask.setAttribute("aria-label", `Exit ${target}`);
+      ask.title = `Exit · Stop ${target} and its workers`;
+      children.push(ask);
       if (typeof state === "object") {
         const error = document.createElement("span");
         error.id = `conversation-end-error:${row.key}`;
@@ -814,7 +844,7 @@ export class ConversationList {
     // cas-f60a: the confirmation opens where End session was, so the second
     // click of a double-click (detail 2 and up) lands in it. Neither button
     // takes that click: only a deliberate click, tap or key confirms or cancels.
-    const confirm = button("End session", "conversation-end-confirm danger", (event) => {
+    const confirm = button("Exit", "conversation-end-confirm danger", (event) => {
       if (event.detail > 1) return;
       const keyboard = control.contains(control.ownerDocument.activeElement);
       const neighbours = this.neighbours(row.key);
@@ -825,11 +855,15 @@ export class ConversationList {
         this.ending.delete(row.key);
         this.announceEnded(row, neighbours);
         this.landAfterEnd(control, neighbours);
-      }, () => {
+      }, (error) => {
         // Keep the failed row actionable, but leave focus alone if the operator
         // moved elsewhere while the request was in flight (cas-a549).
         const heldFocus = control.contains(document.activeElement);
-        this.ending.set(row.key, { error: `Could not end ${row.supervisor} on ${machineName(row.host)}. Try End session again. If it still fails, check the session on ${machineName(row.host)}.`, announce: !heldFocus });
+        const target = `${row.supervisor} on ${machineName(row.host)}`;
+        const message = error instanceof Error && error.message === "The session is still running."
+          ? `${target} is still running. Try Exit again.`
+          : `Could not confirm that ${target} stopped. Check the session before trying Exit again.`;
+        this.ending.set(row.key, { error: message, announce: !heldFocus });
         rerender();
         if (heldFocus) {
           control.scrollIntoView?.({ block: "nearest" });

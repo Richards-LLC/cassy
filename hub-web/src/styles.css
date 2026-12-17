@@ -1230,7 +1230,7 @@ dialog:not([open]), dialog:not([open])::backdrop { pointer-events: none; }
   max-height: min(90dvh, 680px);
   /* Anchored near the top, not centred: filtering shrinks the list, and a
      centred dialog would jump its search field on every keystroke. */
-  margin-block: min(8dvh, var(--space-16)) auto;
+  margin-block: min(8dvh, calc(2 * var(--space-8))) auto;
   padding: 0;
   overflow: hidden;
   background: var(--bg-panel);
@@ -2918,8 +2918,6 @@ button.chip:disabled { cursor: default; }
 .conversation-row[aria-current="true"] .conversation-session-mark { background: var(--bg-panel); }
 .conversation-session-mark { margin-left: var(--space-2); padding: 1px calc(7 * var(--space-unit)); border-radius: var(--radius-tag); background: var(--bg-active); color: var(--ink); font: var(--weight-medium) calc(10 * var(--type-unit))/1.4 var(--font-ui); white-space: nowrap; }
 .conversation-end { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin: calc(-6 * var(--space-unit)) calc(14 * var(--space-unit)) var(--space-1) calc(73 * var(--space-unit)); font-size: var(--fs-xs); color: var(--ink-mid); }
-.conversation-end button { padding: calc(2 * var(--space-unit)) var(--space-1); border: 0; border-radius: var(--radius-tag); background: var(--color-transparent); color: var(--ink-soft); font: var(--weight-medium) var(--fs-xs)/1.3 var(--font-ui); text-decoration: underline; text-underline-offset: 2px; }
-.conversation-end button:hover { color: var(--ink); }
 .conversation-end .conversation-end-confirm, .conversation-end .conversation-end-cancel { padding: calc(3 * var(--space-unit)) calc(10 * var(--space-unit)); border: var(--line-width) var(--line-style) var(--line-subtle); border-radius: var(--radius-pill); text-decoration: none; color: var(--ink-mid); }
 .conversation-end .conversation-end-confirm { color: var(--state-crit); border-color: currentColor; }
 .conversation-end-question { flex-basis: 100%; color: var(--ink); }
@@ -2929,19 +2927,9 @@ button.chip:disabled { cursor: default; }
 .conversation-end .conversation-end-cancel { min-width: 7.5em; }
 /* cas-f60a: "<codename> on <machine> ended." where the row was, for a while. */
 .conversation-ended { margin: 0 calc(14 * var(--space-unit)) var(--space-1) calc(77 * var(--space-unit)); color: var(--ink-mid); font: var(--weight-medium) var(--fs-xs)/1.35 var(--font-ui); }
-/* cas-d6bf: desktop keeps the words; the glyph is the phone's. */
-.conversation-end-icon { display: none; width: 16px; height: 16px; }
+.conversation-finish-status { margin: 0 var(--space-2) var(--space-2); color: var(--ink-mid); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.conversation-finish-status[data-failed="true"] { color: var(--state-crit); }
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {
-  /* End session is a trailing column of the row, not a line of its own
-     (cas-d6bf). The row gives that column up (cas-339a), so its 44px target
-     sits beside the time and marks, never over them. */
-  .conversation-row.endable { padding-right: calc(56 * var(--space-unit)); }
-  .conversation-end[data-state="idle"] { position: relative; height: 0; margin: calc(-1 * var(--space-1)) 0 0; }
-  .conversation-end[data-state="idle"] .conversation-end-ask { position: absolute; right: 6px; bottom: 11px; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: var(--radius-pill); color: var(--ink-mid); }
-  .conversation-end[data-state="idle"] .conversation-end-ask:hover { background: var(--bg-hover); color: var(--state-crit); }
-  .conversation-end[data-state="idle"] .conversation-end-icon { display: block; }
-  /* The button's aria-label names it; the glyph is its face. */
-  .conversation-end[data-state="idle"] .conversation-end-label { display: none; }
   .conversation-end:not([data-state="idle"]) { margin: 0 var(--space-3) var(--space-2) var(--space-3); }
   .conversation-ended { margin: 0 calc(14 * var(--space-unit)) var(--space-2); }
   .conversation-end .conversation-end-confirm, .conversation-end .conversation-end-cancel { min-height: 36px; padding-inline: calc(14 * var(--space-unit)); }
@@ -3377,15 +3365,19 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .conversation-bestow-ask:hover { background: var(--bg-hover); color: var(--ink); }
 .conversation-bestow[data-state="idle"] { position: relative; height: 0; margin: 0; }
 .conversation-bestow[data-state="idle"] .conversation-bestow-ask { position: absolute; right: var(--space-2); bottom: var(--space-1); }
-/* A card that offers Bestow keeps every row to one line at any width: End session is its power glyph in a trailing column, as on a phone, and steps aside while Bestow asks its question. With a pointer the glyph's target is 32px, so the narrower desktop card keeps room for the machine name. */
-.project-card-rows:has(.conversation-bestow) .conversation-row.endable { padding-right: var(--space-12); }
-.project-card-rows:has(.conversation-bestow) .conversation-row.bestowable.endable { padding-right: calc(112 * var(--space-unit)); }
-.conversation-row.endable + .conversation-bestow[data-state="idle"] .conversation-bestow-ask { right: 44px; }
-.project-card-rows:has(.conversation-bestow) .conversation-end[data-state="idle"] { position: relative; height: 0; margin: calc(-1 * var(--space-1)) 0 0; }
-.project-card-rows:has(.conversation-bestow) .conversation-end[data-state="idle"] .conversation-end-ask { position: absolute; right: var(--space-2); bottom: -1px; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border-radius: var(--radius-pill); color: var(--ink-mid); }
-.project-card-rows:has(.conversation-bestow) .conversation-end[data-state="idle"] .conversation-end-ask:hover { background: var(--bg-hover); color: var(--state-crit); }
-.project-card-rows:has(.conversation-bestow) .conversation-end[data-state="idle"] .conversation-end-icon { display: block; }
-.project-card-rows:has(.conversation-bestow) .conversation-end[data-state="idle"] .conversation-end-label { display: none; }
+/* The row reserves the exact space occupied by its trailing controls. */
+.project-card-rows { --session-action: var(--pill-action-height); }
+.project-card .conversation-row:is(.endable, .finishable) {
+  --actions-width: calc(var(--session-action) + var(--space-3));
+  padding-right: var(--actions-width);
+}
+.project-card .conversation-row.endable.finishable { --actions-width: calc(2 * var(--session-action) + calc(var(--space-3) + var(--space-2))); }
+.project-card .conversation-row.bestowable:is(.endable, .finishable) { padding-right: calc(var(--actions-width) + calc(2 * var(--space-8))); }
+.conversation-row:is(.endable, .finishable) + .conversation-bestow[data-state="idle"] .conversation-bestow-ask { right: calc(var(--session-action) + var(--space-3)); }
+.conversation-row.endable.finishable + .conversation-bestow[data-state="idle"] .conversation-bestow-ask { right: calc(2 * var(--session-action) + calc(var(--space-3) + var(--space-2))); }
+.conversation-end[data-state="idle"] { position: relative; height: 0; margin: 0; justify-content: flex-end; }
+.conversation-end[data-state="idle"] > button { position: absolute; right: var(--space-2); bottom: calc(1 * var(--space-unit)); }
+.conversation-end[data-state="idle"] > .conversation-finish-ask:not(:only-child) { right: calc(var(--session-action) + var(--space-4)); }
 .conversation-bestow:not([data-state="idle"]) + .conversation-end[data-state="idle"] { display: none; }
 .conversation-bestow-cancel, .conversation-bestow-confirm { min-width: 7.5em; padding: calc(3 * var(--space-unit)) calc(10 * var(--space-unit)); border: var(--line-width) var(--line-style) var(--line-subtle); border-radius: var(--radius-pill); background: var(--color-transparent); color: var(--ink-mid); }
 .conversation-bestow-confirm { border-color: currentColor; color: var(--color-verdict); }
@@ -3393,10 +3385,7 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .conversation-bestow-error { flex-basis: 100%; color: var(--state-crit); }
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {
   .conversation-bestow[data-state="idle"] .conversation-bestow-ask { min-width: 60px; min-height: var(--rail-item-min); }
-  .project-card-rows:has(.conversation-bestow) .conversation-row.endable { padding-right: calc(56 * var(--space-unit)); }
-  .project-card-rows:has(.conversation-bestow) .conversation-row.bestowable.endable { padding-right: calc(124 * var(--space-unit)); }
-  .conversation-row.endable + .conversation-bestow[data-state="idle"] .conversation-bestow-ask { right: 56px; }
-  .project-card-rows:has(.conversation-bestow) .conversation-end[data-state="idle"] .conversation-end-ask { right: 6px; bottom: var(--space-1); width: 44px; height: 44px; }
+  .project-card-rows { --session-action: var(--rail-item-min); }
   .conversation-bestow-cancel, .conversation-bestow-confirm { min-height: 36px; padding-inline: calc(14 * var(--space-unit)); }
 }
 @media (forced-colors: none) and (prefers-reduced-motion: no-preference) {
@@ -3440,9 +3429,7 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
   .project-machine-chip, .hub-restart { min-height: var(--rail-item-min); }
   /* One-line sessions keep a 44px touch target on a phone. */
   .project-card .conversation-row { min-height: var(--rail-item-min); }
-  .project-card .conversation-end[data-state="idle"] .conversation-end-ask { bottom: var(--space-1); }
-  /* The card's row padding must not undo the End column the row gives up (cas-339a). */
-  .project-card .conversation-row.endable { padding-right: calc(56 * var(--space-unit)); }
+  .conversation-end[data-state="idle"] > button { bottom: 0; }
 }
 @media (forced-colors: active) {
   .project-card, .needs-you-section, .project-machine-chip, .hub-restart, .conversation-filter { border-color: CanvasText; background: Canvas; color: CanvasText; }

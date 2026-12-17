@@ -23,7 +23,10 @@ describe("cached session catalog (cas-9846)", () => {
   it("keeps each machine's last catalog across a reload, without browser-only flags, until it empties", () => {
     const storage = memoryStorage();
     catalogCacheStore(storage).save("atlas", [session("cas-src", { unreachable: true, last_activity_at: "2026-10-16T15:00:00Z" })]);
+    catalogCacheStore(storage).save("linux", [session("remote", { workers: [], dormant: true,
+      worker_host: { machine: "atlas", name: "supervisor", session: "cas-src" } })]);
     const reloaded = catalogCacheStore(storage);
+    expect(reloaded.load("linux")).toBeUndefined();
     expect(reloaded.load("atlas")).toEqual([
       { name: "cas-src", supervisor: "supervisor", workers: ["worker-1"], liveness: "live", project_dir: "/repo/cas-src", ws_port: 4100, last_activity_at: "2026-10-16T15:00:00Z" },
     ]);
@@ -46,7 +49,7 @@ describe("cached session catalog (cas-9846)", () => {
   it("drops a planted catalog with a row this page could not have written", () => {
     const key = `${CONVERSATION_STORE_PREFIX}:catalog:v1`;
     const storage = memoryStorage({
-      [key]: JSON.stringify({ "atlas:catalog": { value: [session("cas-src"), { name: "x", supervisor: "s", workers: [1], liveness: "live" }], updatedAt: 1 } }),
+      [key]: JSON.stringify({ "atlas:catalog-owners": { value: [session("cas-src"), { name: "x", supervisor: "s", workers: [1], liveness: "live" }], updatedAt: 1 } }),
     });
     expect(catalogCacheStore(storage).load("atlas")).toBeUndefined();
     expect(validCachedSession({ name: "x", supervisor: "s", workers: [], liveness: "exploded" })).toBeUndefined();

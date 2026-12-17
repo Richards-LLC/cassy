@@ -30,6 +30,12 @@ describe('staffed session catalog', () => {
     // Recovery cannot turn stopped processes into running conversations.
     expect(visibleCatalog(rows, true, true).map(row => row.name)).toEqual(['live', 'empty']);
   });
+  it("removes only the worker host, even when a stale supervisor row preceded its ownership metadata", () => {
+    const host = { ...liveSession, worker_host: { machine: "Mac", name: liveSession.supervisor, session: "owner" }, dormant: true, workers: [] };
+    const independent = { ...liveSession, name: "other", workers: [], dormant: true };
+    expect(visibleCatalog([host, independent], false, true).map(row => row.name)).toEqual(["other"]);
+    expect(reconcileCatalog([liveSession], [{ ...host, liveness: "missing_endpoint" }])).toEqual([]);
+  });
   it('does not retain a missing destination just because it has a pending message (cas-f8ab)', () => {
     const rows = visibleCatalog([{ ...liveSession, liveness: "stale_metadata" }]);
     expect(rows).toEqual([]);

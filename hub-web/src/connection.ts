@@ -764,7 +764,7 @@ export class HubConnectionSupervisor {
   async refreshSessions(signal: AbortSignal = AbortSignal.timeout(SOCKET_PROBE_TIMEOUT_MS)): Promise<HubSession[]> {
     signal.throwIfAborted();
     if (!this.catalogRequest) this.catalogRequest = (async () => {
-      const response = await this.request<{ sessions: HubSession[]; freshness_threshold_secs?: number; stopped_sessions?: HubSession[] }>("GET", sessionsPath(revealDormant()), undefined, signal);
+      const response = await this.request<{ sessions: HubSession[]; worker_hosts?: HubSession[]; freshness_threshold_secs?: number; stopped_sessions?: HubSession[] }>("GET", sessionsPath(revealDormant()), undefined, signal);
       signal.throwIfAborted();
       const stopped = (response.stopped_sessions ?? []).filter(sessionStopped);
       for (const session of [...stopped, ...response.sessions]) {
@@ -773,7 +773,7 @@ export class HubConnectionSupervisor {
       }
       // Let the owner archive the old birth's words before any attach can
       // announce Live and flush. Missing rows never retire stream demand.
-      this.callbacks.onSessions(response.sessions, response.freshness_threshold_secs, stopped);
+      this.callbacks.onSessions([...response.sessions, ...(response.worker_hosts ?? [])], response.freshness_threshold_secs, stopped);
       for (const session of response.sessions.filter(sessionRunning)) {
         if (session.started_at) this.sessionBirths.set(session.name, session.started_at);
         this.setSessionEnded(session.name, false);
@@ -1131,8 +1131,20 @@ export class HubConnectionSupervisor {
   }
 
   /** Stop the daemon through the hub; requires factory-manage. */
-  async endSession(session: string): Promise<{ session: string; outcome: "ended" | "cleaned_stale" }> {
-    return this.request("DELETE", `/v1/sessions/${encodeURIComponent(session)}`);
+  async endSession(session: string, startedAt?: string): Promise<void> {
+    const receipt = await this.request<{ session: string; outcome: string }>(
+      "DELETE", `/v1/sessions/${encodeURIComponent(session)}`, startedAt ? { started_at: startedAt } : undefined,
+    );
+    if (receipt?.session !== session || !["ended", "cleaned_stale"].includes(receipt.outcome)) {
+      throw new Error("Exit was not confirmed.");
+    }
+    // A read started before DELETE cannot confirm it. Pair the machine's
+    // process receipt with a new catalog read before retiring the row.
+    await this.catalogRequest?.catch(() => {});
+    const listed = await this.refreshSessions();
+    if (listed.some(item => item.name === session && !sessionStopped(item))) {
+      throw new Error("The session is still running.");
+    }
   }
 
   /** Restart this machine's hub on its installed binary (cas-b01a). The hub

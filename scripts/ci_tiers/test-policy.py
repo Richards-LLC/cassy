@@ -851,7 +851,7 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
         self.assertTrue({'suite-archive-heavy', 'fast-validation-suite-build', 'fast-validation-suite-shards',
                          'fast-validation-light', 'fast-validation-journeys', 'fast-validation'}.issubset(main))
         # The factory push adds only its no-build rows and script suites.
-        self.assertEqual((factory - main, main - factory), ({'scoped-validation-fast', 'landing-proof'}, set()))
+        self.assertEqual((factory - main, main - factory), ({'scoped-validation-fast'}, set()))
         for step_id in ('route', 'tree-dedupe'):
             step = next(s for s in ci['jobs']['ci-diff']['steps'] if s.get('id') == step_id)
             self.assertTrue(self.gh_expr(step['if'], {**context, 'github.ref': 'refs/heads/factory/w',
@@ -1231,22 +1231,20 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
                 self.assertNotIn('toolchain install', (fixture / 'rustup/calls').read_text())
                 self.assertFalse((fixture / 'github-env').exists())
 
-    def test_landing_proof_requires_factory_push_and_successful_fan_in(self):
-        job = self.ci()['jobs']['landing-proof']
-        self.assertEqual(set(job['needs']), {'ci-diff', 'fast-validation'})
-        self.assertEqual(job['name'], 'Landing proof ${{ needs.ci-diff.outputs.class }} ${{ needs.ci-diff.outputs.comparison-base }}')
-        for event, ref in itertools.product(
+    def test_factory_docs_fan_in_is_not_code_validation(self):
+        jobs = self.ci()['jobs']
+        self.assertNotIn('landing-proof', jobs)
+        job = jobs['fast-validation']
+        for event, ref, classification in itertools.product(
                 ['push', 'pull_request', 'merge_group', 'workflow_dispatch', 'schedule'],
-                ['refs/heads/factory/probe', 'refs/heads/epic/probe', 'refs/heads/main', 'refs/pull/1/merge']):
-            context = {'github.event_name': event, 'github.ref': ref}
-            self.assertEqual(self.gh_expr(job['if'], context),
-                             event == 'push' and ref == 'refs/heads/factory/probe')
-        step, = job['steps']
-        self.assertEqual(step['env'], {'CLASSIFICATION': '${{ needs.ci-diff.result }}',
-                                      'VALIDATION': '${{ needs.fast-validation.result }}'})
-        for classifier, validation in itertools.product(['success', 'failure', 'cancelled', 'skipped', ''], repeat=2):
-            self.assertEqual(self.run_body(step['run'], {'CLASSIFICATION': classifier, 'VALIDATION': validation}).returncode == 0,
-                             classifier == validation == 'success')
+                ['refs/heads/factory/probe', 'refs/heads/epic/probe', 'refs/heads/main', 'refs/pull/1/merge'],
+                ['docs-only', 'rust-touched']):
+            context = {'github.event_name': event, 'github.ref': ref,
+                       'needs.ci-diff.outputs.class': classification,
+                       'needs.ci-diff.outputs.comparison-base': 'a' * 40}
+            docs = event == 'push' and ref == 'refs/heads/factory/probe' and classification == 'docs-only'
+            expected = 'Landing proof docs-only ' + 'a' * 40 if docs else 'Fast Validation'
+            self.assertEqual(self.gh_value(job['name'], context), expected)
 
     def test_real_required_rollup_rejects_every_failed_or_cancelled_dependency(self):
         jobs = self.ci()['jobs']

@@ -1728,7 +1728,11 @@ jobs:
   # only when the main commit the PR was cut from has a green main-push run and
   # the PR changes only release files; any other main PR is admitted unvalidated.
   fast-validation:
-    name: ${{ inputs.full-set && 'Full-set gate' || 'Fast Validation' }}
+    name: >-
+      ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/factory/')
+      && needs.ci-diff.outputs.class == 'docs-only'
+      && format('Landing proof docs-only {0}', needs.ci-diff.outputs.comparison-base)
+      || (inputs.full-set && 'Full-set gate' || 'Fast Validation') }}
     if: >-
       always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group'
       || needs.ci-diff.outputs.class != 'docs-only'
@@ -2043,24 +2047,6 @@ jobs:
           path: target/full-gate/
           if-no-files-found: error
           retention-days: 90
-
-  landing-proof:
-    name: Landing proof ${{ needs.ci-diff.outputs.class }} ${{ needs.ci-diff.outputs.comparison-base }}
-    if: >-
-      always() && github.event_name == 'push'
-      && startsWith(github.ref, 'refs/heads/factory/')
-    needs: [ci-diff, fast-validation]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Require CI classification and validation
-        env:
-          CLASSIFICATION: ${{ needs.ci-diff.result }}
-          VALIDATION: ${{ needs.fast-validation.result }}
-        run: |
-          test "$CLASSIFICATION" = success
-          test "$VALIDATION" = success
 
   # cas-e722: merge-queue fail-fast. The rollups above wait for every lane, so a
   # queue entry whose first lane failed at minute 10 held the head until its

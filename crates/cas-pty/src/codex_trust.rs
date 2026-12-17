@@ -1371,7 +1371,7 @@ fn forget_project_trust_in(config_path: &Path, keys: &[String]) -> io::Result<us
     {
         return Ok(0);
     }
-    let mut dropped = Vec::new();
+    let dropped = std::cell::RefCell::new(Vec::new());
     update_codex_config_locked(
         config_path,
         |existing| {
@@ -1381,11 +1381,11 @@ fn forget_project_trust_in(config_path: &Path, keys: &[String]) -> io::Result<us
             let Some((updated, paths)) = selected else {
                 return Ok(None);
             };
-            dropped = paths;
+            *dropped.borrow_mut() = paths;
             Ok(Some(updated))
         },
         |read_back| {
-            for key in &dropped {
+            for key in dropped.borrow().iter() {
                 if config_has_project(read_back, key).unwrap_or(true) {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
@@ -1396,7 +1396,7 @@ fn forget_project_trust_in(config_path: &Path, keys: &[String]) -> io::Result<us
             Ok(())
         },
     )?;
-    Ok(dropped.len())
+    Ok(dropped.into_inner().len())
 }
 
 /// Every Codex config a linked worktree of this repository was trusted in,

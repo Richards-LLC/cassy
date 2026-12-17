@@ -11,6 +11,19 @@ const ATTACHED_IDLE_POLL_MS: u64 = 80;
 /// Cleanup gets the same grace as the director shutdown drain, never forever.
 const WORKER_CLEANUP_EXIT_BUDGET: Duration = Duration::from_secs(10);
 
+/// Commander waits for the supervisor it routed through the home gateway to
+/// come up. One that never does leaves an end receipt with the reason, which
+/// Commander shows instead of waiting out its launch.
+fn record_refused_start(session: &str, supervisor: &str, project_dir: &str, error: &anyhow::Error) {
+    if std::env::var(cas_mux::gateway::SUPERVISOR_ROUTE_ENV).as_deref() != Ok("gateway") {
+        return;
+    }
+    let metadata = create_metadata(session, std::process::id(), supervisor, &[], None, Some(project_dir), None);
+    if let Err(failure) = SessionManager::new().record_failed_start(metadata, format!("{error:#}")) {
+        tracing::warn!(%failure, "could not record the refused start for Commander");
+    }
+}
+
 impl FactoryDaemon {
     pub fn new(config: DaemonConfig) -> anyhow::Result<Self> {
         crate::factory::session::validate_daemon_start(
@@ -34,7 +47,14 @@ impl FactoryDaemon {
         unsafe { std::env::set_var("CAS_FACTORY_SESSION", &config.session_name) };
 
         // Create the factory app (this spawns Claude instances)
-        let mut app = FactoryApp::new(config.factory_config)?;
+        let supervisor_name = config.factory_config.supervisor_name.clone().unwrap_or_else(|| "supervisor".into());
+        let mut app = match FactoryApp::new(config.factory_config) {
+            Ok(app) => app,
+            Err(error) => {
+                record_refused_start(&config.session_name, &supervisor_name, &project_dir, &error);
+                return Err(error);
+            }
+        };
         app.set_factory_session(config.session_name.clone());
 
         // Track factory session start
@@ -1092,7 +1112,11 @@ impl FactoryDaemon {
                 500 // Headless: no rendering needed
             } else if had_output {
                 4
-            } else if input_activity || gui_activity || ws_activity {
+            } else if input_activity
+                || gui_activity
+                || ws_activity
+                || self.clients.values().any(|client| client.pending.is_some())
+            {
                 8
             } else if spawning || self.spawn_task.is_some() || !self.pending_spawns.is_empty() {
                 16 // Poll for provisioning completion; frames still obey the spinner cap.

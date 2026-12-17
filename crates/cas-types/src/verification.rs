@@ -725,6 +725,12 @@ pub struct VerificationDispatch {
     pub repository: Option<RepositoryProofBoundary>,
     pub requester_agent_id: String,
     pub owner_agent_id: String,
+    /// The owner's factory session and machine when it took the dispatch.
+    /// An approved merge runs only as a live supervisor of that binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_factory_session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_machine_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verifier_agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -49,6 +49,12 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
             env.remove("CLAUDE_CONFIG_DIR");
             env.remove("CODEX_HOME");
         }
+        // cas-8604: only the supervisor New session started on the home gateway reports that route.
+        if *name == "claude" {
+            env.set(cas_mux::gateway::TRANSPORT_ENV, "gateway");
+        } else {
+            env.remove(cas_mux::gateway::TRANSPORT_ENV);
+        }
         let mut agent = cas_types::Agent::new(format!("catalog-{name}"), name.to_string());
         agent.role = cas_types::AgentRole::Supervisor;
         agent.factory_session = Some(name.to_string());
@@ -112,6 +118,7 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
             assert_eq!(row["project"], "catalog-project");
             assert_eq!(row["machine_online"], true);
             if email.is_none() { assert!(row.get("account_email").is_none(), "{name}: unknown email is omitted"); }
+            assert_eq!(row["supervisor_route"].as_str(), (*name == "claude").then_some("gateway"), "{name}");
         }
         let row = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap();
         for (name, key) in [("default-claude", Some("claude:main")), ("default-codex", Some("codex:main")), ("grok", Some("grok:default")), ("claude", None), ("legacy", None), ("opencode", None)] {

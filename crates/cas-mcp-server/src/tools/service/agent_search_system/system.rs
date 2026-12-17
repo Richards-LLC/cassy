@@ -693,12 +693,8 @@ impl CasService {
         let title = req.title.ok_or_else(|| {
             Self::error(ErrorCode::INVALID_PARAMS, "title required for bug report")
         })?;
-        let description = req.description.ok_or_else(|| {
-            Self::error(
-                ErrorCode::INVALID_PARAMS,
-                "description required for bug report",
-            )
-        })?;
+        // cas-e06d: `actual` carries the refusal; reproduction steps are optional.
+        let description = req.description.unwrap_or_else(|| "Not specified".to_string());
 
         let home = std::env::var("HOME").unwrap_or_default();
         let anonymize = |input: &str| -> String {

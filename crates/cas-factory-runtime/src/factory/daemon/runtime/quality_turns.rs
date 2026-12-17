@@ -1288,6 +1288,11 @@ impl Scanner {
     pub(super) fn bytes_read(&self) -> u64 {
         self.cursors.values().map(|cursor| cursor.bytes_read).sum()
     }
+    /// The 30-second retry after an unresolved transcript has elapsed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn expire_misses(&mut self) {
+        self.misses.clear();
+    }
     pub(super) fn scan(
         &mut self,
         root: &Path,
@@ -1378,7 +1383,7 @@ impl Scanner {
                             &|path| {
                                 (agent.role == AgentRole::Worker
                                     && codex_rollout_launched_as(path, &source.harness_session))
-                                    || codex_rollout_owns_recipient(
+                                    || (codex_rollout_owns_recipient(
                                         path,
                                         queue,
                                         session,
@@ -1386,7 +1391,8 @@ impl Scanner {
                                         startup_id,
                                         agent.role == AgentRole::Supervisor,
                                         &self.ownership,
-                                    )
+                                    ) && (agent.role != AgentRole::Worker
+                                        || launched_by_registration(path, agent, agents)))
                             },
                         )
                     })
@@ -1449,11 +1455,41 @@ impl Scanner {
     }
 }
 
-/// cas-59c2: a Codex worker launched by Cassy opens its rollout with the
-/// startup brief, whose file name carries the launch's Cassy session. A worker
-/// refused on that first turn has had no queued envelope, so the brief is the
-/// only proof the rollout is its own. Only the first input that is not harness
-/// context counts.
+/// How long before its worker registers a Codex launch writes the rollout's
+/// `session_meta`: 0.15-0.32 s across the five launches of cas-6a7a.
+const ROLLOUT_REGISTRATION_SKEW: chrono::Duration = chrono::Duration::seconds(10);
+
+/// cas-6a7a: every respawn of a worker keeps the name its envelopes address
+/// and has no startup envelope of its own, so envelope ownership cannot tell
+/// incarnations apart. A rollout belongs to the latest registration of the
+/// worker made no more than the skew after the rollout started.
+fn launched_by_registration(path: &Path, agent: &Agent, agents: &[Agent]) -> bool {
+    let Some(started) = rollout_started_at(path) else { return false };
+    let launch = |registered: DateTime<Utc>| registered - ROLLOUT_REGISTRATION_SKEW;
+    let successor = agents.iter()
+        .filter(|other| other.name == agent.name && other.role == agent.role
+            && other.factory_session == agent.factory_session
+            && other.registered_at > agent.registered_at)
+        .map(|other| other.registered_at)
+        .min();
+    started >= launch(agent.registered_at) && successor.is_none_or(|next| started < launch(next))
+}
+
+/// Codex stamps its launch on the rollout's first line; a rollout without one
+/// falls back to the file's creation time.
+fn rollout_started_at(path: &Path) -> Option<DateTime<Utc>> {
+    let mut line = String::new();
+    BufReader::new(std::fs::File::open(path).ok()?).read_line(&mut line).ok()?;
+    serde_json::from_str::<Value>(&line).ok()
+        .and_then(|value| DateTime::parse_from_rfc3339(value.pointer("/payload/timestamp")?.as_str()?).ok())
+        .map(|at| at.with_timezone(&Utc))
+        .or_else(|| std::fs::metadata(path).ok()?.created().ok().map(DateTime::<Utc>::from))
+}
+
+/// cas-59c2: a Codex worker's first non-context input is its startup turn,
+/// which names the launch's Cassy session; its assignment arrives later
+/// through the gated queue. A worker refused on that startup turn has had no
+/// queued envelope, so the turn is the only proof the rollout is its own.
 fn codex_rollout_launched_as(path: &Path, harness_session: &str) -> bool {
     let Ok(file) = std::fs::File::open(path) else { return false };
     for line in BufReader::new(file).lines().take(64) {
@@ -1468,7 +1504,7 @@ fn codex_rollout_launched_as(path: &Path, harness_session: &str) -> bool {
         }
         let prompt = value.pointer("/payload/content").map(text).unwrap_or_default();
         if !launch_context(&prompt) {
-            return cas_pty::worker_startup_brief_names_session(&prompt, harness_session);
+            return cas_pty::codex_worker_startup_names_session(&prompt, harness_session);
         }
     }
     false

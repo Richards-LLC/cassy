@@ -211,3 +211,22 @@ fn missing_implicit_main_is_actionable_but_explicit_names_still_refuse() {
         assert!(!home.join(format!(".{provider}-typo")).exists());
     }
 }
+
+#[test]
+fn a_gateway_carried_supervisor_needs_no_sign_in_but_direct_does_cas_8604() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let home = env.home().to_path_buf();
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    crate::test_paths::warm_stub(&bin.join("codex"), "#!/bin/sh\necho 'Not logged in'\nexit 1\n");
+    env.set("CAS_TEST_HUB_PATH", &bin);
+    std::fs::create_dir_all(home.join(format!("{}w@x.com", crate::accounts::Provider::Codex.prefix()))).unwrap();
+    let routed = |environment: &LaunchEnvironment| {
+        environment.set.iter().any(|(key, value)| key == cas_mux::gateway::SUPERVISOR_ROUTE_ENV && value == "gateway")
+    };
+    assert!(matches!(
+        resolve_for_launch(SupervisorCli::Codex, Some("w@x.com"), None, false),
+        Err(LaunchError::NotLoggedIn { .. })
+    ));
+    assert!(routed(&resolve_for_launch(SupervisorCli::Codex, Some("w@x.com"), None, true).unwrap()));
+}

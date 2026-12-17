@@ -3,5 +3,7 @@ statement: >-
   A complete docs-only delivery can land with successful classifier and Docs Lint
   jobs when code jobs are skipped. Earlier code behind a docs-only tip still
   requires code CI. Every receipt binds the exact tip, base and tree, and a moved
-  landing base refuses it.
+  landing base refuses it. Markdown web inputs keep full validation. Documentation
+  that selects script validation requires successful scoped checks and fan-in in
+  the same run; selected failed, pending or missing jobs refuse admission.
 tasks: [cas-52b58]

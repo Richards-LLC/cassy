@@ -16,6 +16,7 @@ use super::*;
 
 /// The in-repository policy that opts a target branch into receipt landing.
 pub(super) const POLICY_PATH: &str = ".github/landing-receipt.json";
+const CLASSIFICATION_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,10 +29,10 @@ pub(super) struct Policy {
     /// Job names, with any `<caller job> / ` prefix removed. A trailing `*`
     /// matches a job family; `k/M` members must all be present.
     pub(super) required_jobs: Vec<String>,
-    /// Required jobs when CI's canonical classifier says the whole delivery
-    /// is docs-only. Absent means this policy requires code jobs for all diffs.
     #[serde(default)]
     pub(super) docs_only_jobs: Vec<String>,
+    #[serde(default)]
+    pub(super) docs_script_jobs: Vec<String>,
 }
 
 /// The policy at `tip` (the target's tip) when it governs branch `target`. A
@@ -138,12 +139,18 @@ fn rank(jobs: &Jobs) -> u8 {
     }
 }
 
-fn judge_suite(policy: &Policy, runs: &[&serde_json::Value]) -> Jobs {
+fn judge_suite(policy: &Policy, runs: &[&serde_json::Value], docs_scripts: Option<bool>) -> Jobs {
     let id = |run: &serde_json::Value| run.get("id").and_then(serde_json::Value::as_u64).unwrap_or(0);
     let url = runs.iter().find_map(|run| run_url(run));
     let mut passed = Vec::new();
     let mut verdicts = Vec::new();
-    for pattern in &policy.required_jobs {
+    let mut patterns = if docs_scripts.is_some() { policy.docs_only_jobs.clone() } else { policy.required_jobs.clone() };
+    if docs_scripts.is_some() {
+        for pattern in policy.required_jobs.iter().chain(&policy.docs_script_jobs) {
+            if !patterns.contains(pattern) { patterns.push(pattern.clone()); }
+        }
+    }
+    for pattern in &patterns {
         // The latest attempt of each job in the family decides.
         let mut latest: Vec<&serde_json::Value> = Vec::new();
         for &run in runs {
@@ -153,6 +160,13 @@ fn judge_suite(policy: &Policy, runs: &[&serde_json::Value]) -> Jobs {
                 Some(seen) => *seen = run,
                 None => latest.push(run),
             }
+        }
+        if docs_scripts.is_some()
+            && !policy.docs_only_jobs.contains(pattern)
+            && !(docs_scripts == Some(true) && policy.docs_script_jobs.contains(pattern))
+            && latest.iter().all(|run| text(run, "conclusion") == Some("skipped"))
+        {
+            continue;
         }
         if latest.is_empty() {
             verdicts.push(Jobs::Absent { job: pattern.clone() });
@@ -193,13 +207,13 @@ fn judge_suite(policy: &Policy, runs: &[&serde_json::Value]) -> Jobs {
 /// Judge every workflow run (check suite) at one commit. A complete run is the
 /// receipt unless a newer run at the same commit went red. Without one, the
 /// most actionable verdict refuses, the newest run first on a tie.
-fn judge(policy: &Policy, runs: &[serde_json::Value]) -> Jobs {
+fn judge(policy: &Policy, runs: &[serde_json::Value], docs_scripts: Option<bool>) -> Jobs {
     let suite = |run: &serde_json::Value| run.pointer("/check_suite/id").and_then(serde_json::Value::as_u64).unwrap_or(0);
     let mut suites: Vec<u64> = runs.iter().map(suite).collect();
     suites.sort_unstable();
     suites.dedup();
     let judged: Vec<Jobs> = suites.iter().rev()
-        .map(|id| judge_suite(policy, &runs.iter().filter(|run| suite(run) == *id).collect::<Vec<_>>()))
+        .map(|id| judge_suite(policy, &runs.iter().filter(|run| suite(run) == *id).collect::<Vec<_>>(), docs_scripts))
         .collect();
     for (index, jobs) in judged.iter().enumerate() {
         if matches!(jobs, Jobs::Complete { .. }) {
@@ -221,24 +235,45 @@ fn no_receipt(tip: &str, reason: impl std::fmt::Display) -> Refusal {
     })
 }
 
-/// Run CI's own classifier, from the trusted landing base rather than the
-/// caller's checkout or delivery. Missing scripts or execution failures keep
-/// the full code requirements. Its Python helper checks embedded Rust inputs.
-fn docs_only(cwd: &Path, base: &str, tip: &str) -> bool {
-    let classify = || -> Result<bool, String> {
+fn docs_only(cwd: &Path, base: &str, tip: &str) -> Option<bool> {
+    let classify = || -> Result<Option<bool>, String> {
         let scripts = tempfile::tempdir().map_err(|error| error.to_string())?;
-        let deadline = crate::bounded_process::Deadline::after(BRANCH_CI_LOOKUP_TIMEOUT);
-        for file in ["classify-ci-diff.sh", "ci_rust_inputs.py"] {
-            let content = ci_git(cwd, &["show", &format!("{base}:scripts/{file}")], deadline)?;
-            std::fs::write(scripts.path().join(file), content).map_err(|error| error.to_string())?;
+        let deadline = crate::bounded_process::Deadline::after(CLASSIFICATION_TIMEOUT);
+        for file in ["scripts/classify-ci-diff.sh", "scripts/ci_rust_inputs.py", "scripts/classify-web-inputs.py",
+            "scripts/ci-script-tests-for-diff.py", "cas-cli/Makefile"] {
+            let content = ci_git(cwd, &["show", &format!("{base}:{file}")], deadline)?;
+            let path = scripts.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).map_err(|error| error.to_string())?;
+            std::fs::write(path, content).map_err(|error| error.to_string())?;
         }
         let mut command = Command::new("bash");
-        command.current_dir(cwd).arg(scripts.path().join("classify-ci-diff.sh")).args([base, tip]);
-        let output = crate::bounded_process::run_command(&mut command, deadline, BRANCH_CI_LOOKUP_TIMEOUT)
+        command.current_dir(cwd).arg(scripts.path().join("scripts/classify-ci-diff.sh")).args([base, tip]);
+        let output = crate::bounded_process::run_command(&mut command, deadline, CLASSIFICATION_TIMEOUT)
             .map_err(|error| format!("CI diff classifier failed: {error:?}"))?;
-        Ok(output.status.success() && output.stdout == b"docs-only\n")
+        if !output.status.success() || output.stdout != b"docs-only\n" { return Ok(None); }
+        let mut command = Command::new("python3");
+        command.current_dir(cwd).arg(scripts.path().join("scripts/classify-web-inputs.py")).args([base, tip, "--dist-policy"]);
+        let output = crate::bounded_process::run_command(&mut command, deadline, CLASSIFICATION_TIMEOUT)
+            .map_err(|error| format!("CI web classifier failed: {error:?}"))?;
+        if !output.status.success() || output.stdout != b"false false\n" { return Ok(None); }
+        let mut command = Command::new("python3");
+        command.current_dir(cwd).args(["-B", "-c", r#"
+from pathlib import Path
+import runpy, subprocess, sys
+selector = runpy.run_path(sys.argv[1])
+changed = subprocess.check_output(['git', 'diff', '--name-only', '--no-renames', sys.argv[2], sys.argv[3]], text=True).splitlines()
+selected = selector['select'](selector['tier_commands'](Path(sys.argv[1]).parent.parent), changed)
+print(str(selector['requirements'](selected)['needed']).lower())
+"#]).arg(scripts.path().join("scripts/ci-script-tests-for-diff.py")).args([base, tip]);
+        let output = crate::bounded_process::run_command(&mut command, deadline, CLASSIFICATION_TIMEOUT)
+            .map_err(|error| format!("CI script selector failed: {error:?}"))?;
+        Ok(match (output.status.success(), output.stdout.as_slice()) {
+            (true, b"true\n") => Some(true),
+            (true, b"false\n") => Some(false),
+            _ => None,
+        })
     };
-    classify().unwrap_or(false)
+    classify().unwrap_or(None)
 }
 
 /// The receipt for the delivery at `source` (a branch or commit), read from
@@ -276,10 +311,9 @@ fn gate(
     };
     let target_tip = git_line(cwd, &["rev-parse", "--verify", &format!("{target}^{{commit}}")]).map_err(Refusal::Landing)?;
     let base = git_line(cwd, &["merge-base", tip, &target_tip]).map_err(Refusal::Landing)?;
-    let docs_policy = Policy { required_jobs: policy.docs_only_jobs.clone(), ..policy.clone() };
-    let is_docs = !policy.docs_only_jobs.is_empty() && docs_only(cwd, &base, tip);
-    let policy = if is_docs { &docs_policy } else { policy };
-    let (run, jobs) = match judge(policy, runs) {
+    let docs_scripts = if policy.docs_only_jobs.is_empty() { None } else { docs_only(cwd, &base, tip) };
+    let docs_scripts = docs_scripts.filter(|needed| !*needed || !policy.docs_script_jobs.is_empty());
+    let (run, jobs) = match judge(policy, runs, docs_scripts) {
         Jobs::Complete { run, jobs } => (run, jobs),
         Jobs::Pending { url } => return Err(Refusal::Ci(BranchCiState::CodePending { sha: tip.to_string(), url, waiting_for_rerun: false })),
         Jobs::Red { job, url } => return Err(Refusal::Ci(BranchCiState::Red { sha: tip.to_string(), url, job: Some(job) })),
@@ -308,7 +342,7 @@ fn gate(
         tree: git_line(cwd, &["rev-parse", &format!("{tip}^{{tree}}")]).map_err(Refusal::Landing)?,
         base,
         deliveries,
-        scope: if is_docs { "docs-only" } else { "full" },
+        scope: if docs_scripts.is_some() { "docs-only" } else { "full" },
         jobs,
     };
     receipt.admit_base(&target_tip).map_err(|mismatch| Refusal::Landing(receipt.explain(&mismatch)))?;
@@ -396,9 +430,14 @@ mod tests {
             for (file, content) in [
                 ("classify-ci-diff.sh", include_str!("../../../../../../../scripts/classify-ci-diff.sh")),
                 ("ci_rust_inputs.py", include_str!("../../../../../../../scripts/ci_rust_inputs.py")),
+                ("classify-web-inputs.py", include_str!("../../../../../../../scripts/classify-web-inputs.py")),
+                ("ci-script-tests-for-diff.py", include_str!("../../../../../../../scripts/ci-script-tests-for-diff.py")),
             ] {
                 std::fs::write(fixture.path().join("scripts").join(file), content).unwrap();
             }
+            std::fs::create_dir_all(fixture.path().join("cas-cli")).unwrap();
+            std::fs::write(fixture.path().join("cas-cli/Cargo.toml"), include_str!("../../../../../../../cas-cli/Cargo.toml")).unwrap();
+            std::fs::write(fixture.path().join("cas-cli/Makefile"), include_str!("../../../../../../../cas-cli/Makefile")).unwrap();
             fixture.commit("base", "base.rs");
             fixture.git(&["switch", "-qc", "factory/fixture"]);
             let tip = fixture.commit("delivery", file);
@@ -429,6 +468,7 @@ mod tests {
         }
 
         fn commit(&self, message: &str, file: &str) -> String {
+            std::fs::create_dir_all(self.path().join(file).parent().unwrap()).unwrap();
             std::fs::write(self.path().join(file), format!("// {message}\n")).unwrap();
             self.git(&["add", "."]);
             self.git(&["commit", "-qm", message]);
@@ -516,6 +556,14 @@ mod tests {
             fixture.checks(&docs_complete().into_iter().filter(|(name, _)| !name.ends_with(job)).collect::<Vec<_>>());
             assert!(fixture.refused(), "missing {job}");
         }
+        for job in ["Fast Validation", "Scoped Validation (fast)", "Fast Validation — suite archive build"] {
+            for conclusion in [None, Some("failure")] {
+                let mut runs = docs_complete().into_iter().filter(|(name, _)| !name.ends_with(job)).collect::<Vec<_>>();
+                runs.push((job, conclusion));
+                fixture.checks(&runs);
+                assert!(fixture.refused(), "{job}: {conclusion:?}");
+            }
+        }
         fixture.checks(&docs_complete());
         let receipt = fixture.admit().expect("canonical docs-only delivery admits skipped code jobs");
         let base = fixture.git(&["rev-parse", "main"]);
@@ -548,6 +596,45 @@ mod tests {
         assert!(matches!(&refusal, Refusal::Landing(message)
             if message.contains(&moved) && crate::gates::codes_in(message) == ["G-108"]), "{refusal:?}");
         assert_eq!(receipt.admit_landing(fixture.path(), &moved, &moved), Err(Mismatch::BaseMoved { now: moved }));
+    }
+
+    #[test]
+    fn markdown_web_inputs_keep_full_receipt_admission() {
+        let fixture = Fixture::with_delivery("hub-web/fixtures/assertion.md");
+        fixture.checks(&complete_except("Docs Lint", Some("skipped")));
+        let receipt = fixture.admit().expect("web input keeps full validation");
+        assert_eq!(receipt.scope, "full");
+        fixture.checks(&docs_complete());
+        assert!(fixture.refused());
+    }
+
+    #[test]
+    fn docs_script_inputs_require_selected_validation_in_the_same_run() {
+        let fixture = Fixture::with_delivery("DESIGN.md");
+        let green = vec![
+            ("Full lane / Classify CI diff", Some("success")),
+            ("Full lane / Docs Lint", Some("success")),
+            ("Full lane / Scoped Validation (fast)", Some("success")),
+            ("Full lane / Fast Validation", Some("success")),
+        ];
+        for job in ["Scoped Validation (fast)", "Fast Validation"] {
+            for conclusion in [None, Some("failure"), Some("cancelled"), Some("skipped"), Some("neutral")] {
+                fixture.checks(&green.iter().map(|&(name, own)| {
+                    (name, if name.ends_with(job) { conclusion } else { own })
+                }).collect::<Vec<_>>());
+                assert!(fixture.refused(), "{job}: {conclusion:?}");
+            }
+            fixture.checks(&green.iter().copied().filter(|(name, _)| !name.ends_with(job)).collect::<Vec<_>>());
+            assert!(fixture.refused(), "missing {job}");
+        }
+        let mut split = check_runs(&green);
+        split[2]["check_suite"]["id"] = serde_json::json!(8);
+        std::fs::write(fixture.path().join(".git/checks.json"), serde_json::json!({"check_runs": split}).to_string()).unwrap();
+        assert!(fixture.refused());
+        fixture.checks(&green);
+        let receipt = fixture.admit().expect("selected script jobs passed");
+        assert_eq!(receipt.scope, "docs-only");
+        assert_eq!(receipt.jobs.len(), 4);
     }
 
     /// cas-46b9: a complete receipt lands; the publish check accepts exactly
@@ -590,7 +677,7 @@ mod tests {
             (complete_except("shard 1/3", None), Jobs::Pending { url }),
         ];
         for (runs, verdict) in cases {
-            assert_eq!(judge(&policy, &check_runs(&runs)), verdict);
+            assert_eq!(judge(&policy, &check_runs(&runs), None), verdict);
             fixture.checks(&runs);
             assert!(fixture.refused(), "{verdict:?}");
             if let Jobs::Cancelled { .. } = verdict {

@@ -229,7 +229,7 @@ fn rooted(raw: &str, cwd: Option<&Path>, original: &Path) -> Result<String, &'st
         return Err("an unresolved shell write target");
     }
     // An unresolved leading `$` stays unresolved from any directory (cas-9bae).
-    if Path::new(raw).is_absolute() || raw.starts_with('~') {
+    if Path::new(raw).is_absolute() || raw.starts_with(['~', '$']) {
         return Ok(raw.to_string());
     }
     let cwd = cwd.ok_or("a write with an unresolved effective working directory")?;

@@ -2877,11 +2877,11 @@ pub fn a_refused_codex_worker_turn_is_failed_and_wakes_the_supervisor_cas_2589()
     }
 }
 
-/// cas-59c2: a fresh Codex worker registers under a synthetic session and its
-/// launcher passes the startup brief directly, so a refusal on that first turn
-/// arrives before any queued envelope. Its rollout is still its own: one failed
-/// row and one supervisor blocker. The worktree's previous launch, newer on
-/// disk and also opened by a brief, is not mistaken for it.
+/// cas-59c2: a fresh Codex worker registers under a synthetic session and
+/// launches on its generic startup turn; its assignment waits in the gated
+/// queue, so a refusal on that first turn arrives before any queued envelope.
+/// Its rollout is still its own: one failed row and one supervisor blocker.
+/// The worktree's previous launch, newer on disk, is not mistaken for it.
 // app-test #[test]
 pub fn a_codex_worker_refused_on_its_startup_turn_wakes_the_supervisor_cas_59c2() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -2889,33 +2889,37 @@ pub fn a_codex_worker_refused_on_its_startup_turn_wakes_the_supervisor_cas_59c2(
     let mut f = TurnFixture::new(cas_mux::SupervisorCli::Codex);
     let worktree = f.temp.path().join("worktrees/turn-worker");
     std::fs::create_dir_all(&worktree).unwrap();
-    let launch = "codex-turn-worker-6f0d2c1e-8a4b-4f7e-9c3d-1b2a3c4d5e6f";
-    f.agents[0].cc_session_id = Some(launch.into());
+    let launch = || {
+        let config = cas_pty::PtyConfig::codex("turn-worker", "worker", worktree.clone(), None, Some("supervisor"), None, None, None, None);
+        let session = config.env.iter().find(|(key, _)| key == "CAS_SESSION_ID").unwrap().1.clone();
+        let startup = config.args.into_iter().find(|arg| arg.starts_with(cas_pty::CODEX_WORKER_STARTUP_PREFIX)).unwrap();
+        (session, startup)
+    };
+    let (session, startup) = launch();
+    f.agents[0].cc_session_id = Some(session);
     f.agents[0].metadata.insert("clone_path".into(), worktree.to_string_lossy().into_owned());
     let mut supervisor = Agent::new_with_role("supervisor-id".into(), "supervisor".into(), AgentRole::Supervisor);
     supervisor.factory_session = Some("factory-1".into());
     crate::store::open_agent_store(&f.root).unwrap().register(&supervisor).unwrap();
-    // A rollout as Codex writes it: session meta, harness context, then the
-    // startup brief the launcher passed as the first prompt.
-    let rollout = |session: &str, refused: bool| {
-        let brief = worktree.join(".cas").join(format!("cas-worker-{session}-Ab3dE9"));
-        let mut startup = if refused { refused_codex_turn("startup", Utc::now()) }
+    // Line order of a Codex 0.177.4 GatedQueue worker rollout (Dec 15).
+    let rollout = |startup: &str, refused: bool| {
+        let mut turn = if refused { refused_codex_turn("startup", Utc::now()) }
             else { codex_turn_at("startup", "", "Started.", Utc::now()) };
-        startup[1]["payload"]["content"][0]["text"] = Value::String(format!(
-            "{}{}", cas_pty::WORKER_STARTUP_BRIEF_PREFIX, serde_json::to_string(&brief).unwrap()));
-        let context = |text: &str| serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user",
+        turn[1]["payload"]["content"][0]["text"] = Value::String(startup.into());
+        let message = |role: &str, text: &str| serde_json::json!({"type":"response_item","payload":{"type":"message","role":role,
             "content":[{"type":"input_text","text":text}]}});
-        let mut lines = vec![
-            serde_json::json!({"type":"session_meta","payload":{"cwd":worktree,"source":"cli"}}),
-            context("# AGENTS.md instructions for the worktree\n\nFollow the repository rules."),
-            context("<environment_context>\n  <cwd>worktree</cwd>\n</environment_context>"),
-        ];
-        lines.extend(startup);
+        turn.splice(1..1, [
+            message("developer", "You are a Cassy Factory Worker."),
+            message("user", "# AGENTS.md instructions for the worktree\n\nFollow the repository rules."),
+            serde_json::json!({"type":"turn_context","payload":{"turn_id":"startup","cwd":worktree}}),
+        ]);
+        let mut lines = vec![serde_json::json!({"type":"session_meta","payload":{"cwd":worktree,"originator":"cassy/turn-worker","source":"cli"}})];
+        lines.extend(turn);
         lines
     };
-    f.append(&rollout(launch, true));
+    f.append(&rollout(&startup, true));
     let previous = f.path.with_file_name("rollout-previous-launch.jsonl");
-    std::fs::write(&previous, rollout("codex-turn-worker-0c9b8a7d-6e5f-4a3b-2c1d-0e9f8a7b6c5d", false).iter()
+    std::fs::write(&previous, rollout(&launch().1, false).iter()
         .map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
     std::fs::File::open(&previous).unwrap().set_modified(SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
 

@@ -72,6 +72,27 @@ macro_rules! supervisor_delivery_guidance {
 pub const WORKER_STARTUP_BRIEF_PREFIX: &str = "Read the complete worker startup brief from the file at the following JSON-quoted path. Follow its contents as this turn's instructions:\n";
 pub const CODEX_WORKER_STARTUP_PREFIX: &str = "I'm initiating Cassy worker startup now: confirm identity, check assigned tasks, then start any assigned task with a progress note. My Cassy session is already registered automatically (do NOT call session_start). Successful task action=start is authoritative assignment acceptance; no prose ACK is required.\n1) Run mcp__cs__coordination action=whoami";
 
+/// Random characters after a brief's session-named file prefix.
+const WORKER_STARTUP_BRIEF_RANDOM: usize = 6;
+/// cas-59c2: a startup brief's file name carries its launch's Cassy session.
+/// The startup turn quotes the path, so a Codex worker refused on that very
+/// turn, before any queued envelope reaches it, still owns its rollout.
+fn worker_startup_brief_file_prefix(session: &str) -> Option<String> {
+    (!session.is_empty()
+        && session.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
+    .then(|| format!("cas-worker-{session}-"))
+}
+
+/// Whether `prompt` is the startup turn of the launch registered as `session`.
+pub fn worker_startup_brief_names_session(prompt: &str, session: &str) -> bool {
+    let Some(prefix) = worker_startup_brief_file_prefix(session) else { return false };
+    prompt.trim_start().strip_prefix(WORKER_STARTUP_BRIEF_PREFIX)
+        .and_then(|quoted| serde_json::from_str::<PathBuf>(quoted.lines().next()?.trim()).ok())
+        .and_then(|path| path.file_name()?.to_str().and_then(|name| name.strip_prefix(&prefix))
+            .map(|random| random.len() == WORKER_STARTUP_BRIEF_RANDOM && random.chars().all(|c| c.is_ascii_alphanumeric())))
+        .unwrap_or(false)
+}
+
 /// Minimal role projection for the OpenCode worker agent injected through
 /// `OPENCODE_CONFIG_CONTENT`. Full plugin/lifecycle parity remains gated on
 /// the later conformance work; this establishes only the task and
@@ -1299,8 +1320,12 @@ impl PtyConfig {
             };
             ensure_excluded().map_err(|e| Error::pty(format!("Failed to exclude worker brief files: {e}")))?;
         }
+        let session = self.env.iter().rev().find(|(key, _)| key == "CAS_SESSION_ID");
+        let prefix = session.and_then(|(_, session)| worker_startup_brief_file_prefix(session))
+            .unwrap_or_else(|| "cas-worker-".to_owned());
         let mut file = tempfile::Builder::new()
-            .prefix("cas-worker-")
+            .prefix(&prefix)
+            .rand_bytes(WORKER_STARTUP_BRIEF_RANDOM)
             .tempfile_in(&brief_dir)
             .map_err(|e| Error::pty(format!("Failed to create worker brief: {e}")))?;
         #[cfg(unix)]
@@ -3980,6 +4005,10 @@ mod tests {
             assert!(argv.contains(path.to_str().unwrap()), "{argv}");
             assert!(path.starts_with(worktree.join(".cas")),
                 "{backend} brief must stay inside its ignored worktree .cas directory for external_directory=deny: {}", path.display());
+            // cas-59c2: the startup turn names its own launch, and no other.
+            let startup_turn = format!("{WORKER_STARTUP_BRIEF_PREFIX}{}", serde_json::to_string(&path).unwrap());
+            assert!(worker_startup_brief_names_session(&startup_turn, "new-session"), "{backend}: {startup_turn}");
+            assert!(!worker_startup_brief_names_session(&startup_turn, "new"), "{backend}: {startup_turn}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), assignment);
             let status = std::process::Command::new("git")
                 .args(["-c", "core.excludesFile=/dev/null", "status", "--porcelain", "--untracked-files=all"])

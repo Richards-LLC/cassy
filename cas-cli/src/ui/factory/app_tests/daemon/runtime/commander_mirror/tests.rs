@@ -11,6 +11,11 @@ fn a_codex_terminal_model_switch_reaches_the_recorded_identity_cas_b6bb() {
 }
 
 #[test]
+fn a_codex_worker_refused_on_its_startup_turn_wakes_the_supervisor_cas_59c2() {
+    real::a_codex_worker_refused_on_its_startup_turn_wakes_the_supervisor_cas_59c2();
+}
+
+#[test]
 fn a_new_native_turn_discards_an_unfinished_pending_turn() {
     real::a_new_native_turn_discards_an_unfinished_pending_turn();
 }

@@ -1933,6 +1933,161 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
     }
 }
 
+/// cas-aa157: a faithful replay of the five-round loop from ver-546c961e3282
+/// to ver-bbed1145282a. Each repair added code, and the next review raised a
+/// new edge in it. Three of those edges needed a dependency outage. A repair
+/// review now blocks only on a likely finding on a line a repair commit wrote,
+/// a restated prior blocker at its carried line, or a labelled regression.
+/// Lines are candidate lines: main drift merged in between rounds shifts them
+/// and never counts as repair. Every other finding is a known limit that the
+/// next review receives. The loop ends at round three.
+#[test]
+fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
+    use crate::mcp::tools::core::workflow::verification_tools::review_content;
+    let mut env = TestEnvGuard::temp_home();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    run(repo, &["init", "-q", "-b", "main"]);
+    run(repo, &["config", "user.name", "Fixture"]);
+    run(repo, &["config", "user.email", "fixture@example.invalid"]);
+    let root = crate::store::init_cas_dir(repo).unwrap();
+    std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\n").unwrap();
+    let lines = |header: &str, edits: &[(usize, &str)]| header.to_owned() + &(1..=40).map(|n| edits.iter()
+        .find(|(line, _)| *line == n).map_or(format!("const l{n} = {n};\n"), |(_, text)| format!("{text}\n"))).collect::<String>();
+    commit_file(repo, "src/detect.ts", &lines("", &[]), "base");
+    let commit_detect = |header: &str, edits: &[(usize, &str)], message: &str| {
+        run(repo, &["checkout", "-q", "factory/worker"]);
+        commit_file(repo, "src/detect.ts", &lines(header, edits), message);
+        run(repo, &["checkout", "-q", "main"]);
+    };
+    run(repo, &["checkout", "-q", "-b", "factory/worker"]);
+    commit_file(repo, "src/service.ts", &lines("", &[]), "service");
+    let delivered = (10, "const l10 = total(10);");
+    commit_detect("", &[delivered], "delivery");
+    env.set("CAS_ROOT", &root);
+    let core = CasCore::with_daemon(root.clone(), None, None);
+    let owner = cas_types::Agent::new_with_role("owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
+    core.open_agent_store().unwrap().register(&owner).unwrap();
+    core.set_agent_id_for_testing(owner.id.clone());
+    let tasks = core.open_task_store().unwrap();
+    let mut task = Task::new("cas-aa157".into(), "Correct duplicate totals".into());
+    task.status = cas_types::TaskStatus::AwaitingMerge;
+    tasks.add(&task).unwrap();
+    let dispatch = |task: &Task| {
+        let candidate = core.build_verification_candidate_sync(task, repo, "factory/worker", "main",
+            context_digest(&root, task).unwrap(), None).unwrap();
+        let dispatch = cas_store::create_verification_dispatch_bound(&root, &task.id, &owner.id, &owner.id,
+            &cas_types::VerificationProofBoundary::task_at(candidate.proof),
+            chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
+        let review = review_scope::inputs(&core, task, None, &dispatch).unwrap();
+        (dispatch, review)
+    };
+    let likely = serde_json::json!({"severity":"money", "reach":"secondary", "repro":"scan the merged pair; the total is wrong"});
+    let outage = serde_json::json!({"severity":"money", "reach":"secondary", "likelihood":"needs_outage",
+        "repro":"disable the payment mirror, then scan"});
+    let regression = serde_json::json!({"severity":"money", "reach":"secondary", "repro":"scan the merged pair",
+        "regression":"repair 2 returns an empty mirror, which service.ts:20 sums"});
+    let finding = |file: &str, line: u32, category: &str, problem: &str, triage: &serde_json::Value| serde_json::json!({
+        "file":file, "line":line, "category":category, "severity":"blocking", "impact":"correctness",
+        "problem":problem, "triage":triage});
+    // The request names no dispatch, as a daemon-owned verifier's does; the
+    // handler judges it against the dispatch it resolves.
+    let judge = |dispatch: &VerificationDispatch, summary: &str, issues: &[serde_json::Value]| {
+        let request = serde_json::json!({"task_id":"cas-aa157", "status":"rejected",
+            "summary":summary, "issues":serde_json::to_string(issues).unwrap()});
+        let verdict = review_content(&core, &serde_json::from_value(request).unwrap(), Some(dispatch)).unwrap();
+        let severities: Vec<_> = verdict.issues.iter().map(|issue| issue.severity).collect();
+        (verdict, severities)
+    };
+    let record = |dispatch: &VerificationDispatch, mut verdict: Verification, id: &str| {
+        verdict.id = id.into();
+        verdict.provenance = VerificationProvenance::SupervisorDirect;
+        verdict.agent_id = Some(owner.id.clone());
+        verdict.issuer_agent_id = Some(owner.id.clone());
+        verdict.dispatch_id = Some(dispatch.id.clone());
+        record_supervisor_rejection(&root, &verdict, dispatch);
+    };
+    use cas_types::{IssueSeverity::{Blocking, Warning}, VerificationStatus::{Approved, Rejected}};
+    let verified = "AC1: VERIFIED";
+
+    // Round 1, the whole-flow review: the likely money defect blocks; an
+    // outage-only edge is a known limit even on the first review.
+    let (first, review) = dispatch(&task);
+    assert_eq!(review, serde_json::json!({"mode":"full", "reason":"first_review"}));
+    let (verdict, severities) = judge(&first, verified, &[
+        finding("src/detect.ts", 5, "correctness", "A paid order still counts as open", &likely),
+        finding("src/service.ts", 25, "error_handling", "An unavailable mirror hides payments", &outage)]);
+    assert_eq!((verdict.status, severities), (Rejected, vec![Blocking, Warning]));
+    assert!(verdict.summary.starts_with("Known limits: 1 finding(s)"), "{}", verdict.summary);
+    record(&first, verdict, "ver-60b1dd7e5097");
+    let mut stored = tasks.get(&task.id).unwrap();
+    stored.notes.push_str(cas_store::REQUEST_CHANGES_AUDIT_PREFIX);
+    tasks.update(&stored).unwrap();
+    task = stored;
+
+    // Round 2 (ver-546c961e3282): a likely edge on the line the repair
+    // rewrote still blocks. A distinct edge on the adjacent, unchanged line
+    // does not, even in the same category.
+    let repair = (5, "const l5 = paid(5);");
+    commit_detect("", &[delivered, repair], "repair 1");
+    let (second, review) = dispatch(&task);
+    assert_eq!(review["mode"], "delta", "{review}");
+    assert_eq!(review["known_limits"][0]["problem"], "An unavailable mirror hides payments", "{review}");
+    let (verdict, severities) = judge(&second, verified, &[
+        finding("src/detect.ts", 5, "correctness", "A reopened invoice stays paid", &likely),
+        finding("src/detect.ts", 6, "correctness", "Refunds still count as paid", &likely)]);
+    assert_eq!((verdict.status, severities), (Rejected, vec![Blocking, Warning]));
+    assert!(verdict.summary.starts_with("Known limits: 1 finding(s)"), "{}", verdict.summary);
+    record(&second, verdict, "ver-546c961e3282");
+
+    // Main drift: two header lines land on main and the branch merges them,
+    // so every line below moves down two in the round-3 candidate.
+    let header = "// totals v2\n// owner: billing\n";
+    commit_file(repo, "src/detect.ts", &lines(header, &[]), "main drift");
+    run(repo, &["checkout", "-q", "factory/worker"]);
+    run(repo, &["merge", "-q", "--no-edit", "main"]);
+    run(repo, &["checkout", "-q", "main"]);
+    // Round 3 (ver-a9f90949fa9f): the repair adds an outage fallback at old
+    // line 30, candidate line 32. Before cas-aa157 this round and two more
+    // rejected on outage edges.
+    commit_detect(header, &[delivered, repair, (30, "const l30 = mirror() ?? [];")], "repair 2");
+    let (third, review) = dispatch(&task);
+    assert_eq!(review["prior_blocking_findings"][0]["problem"], "A reopened invoice stays paid", "{review}");
+    let limits: Vec<_> = review["known_limits"].as_array().unwrap().iter()
+        .map(|limit| limit["problem"].as_str().unwrap()).collect();
+    assert_eq!(limits, ["Refunds still count as paid", "An unavailable mirror hides payments"], "{review}");
+    let (verdict, severities) = judge(&third, verified, &[
+        finding("src/detect.ts", 32, "error_handling", "An unavailable mirror reads as no payments", &outage),
+        finding("src/detect.ts", 8, "correctness", "Refunds still count as paid", &likely)]);
+    assert_eq!((verdict.status, severities, verdict.blocking_count()), (Approved, vec![Warning, Warning], 0));
+    assert!(verdict.summary.starts_with("Known limits: 2 finding(s)"), "{}", verdict.summary);
+    let file_only = serde_json::json!({"file":"src/detect.ts", "category":"correctness", "severity":"blocking",
+        "impact":"correctness", "problem":"Totals ignore credit notes", "triage":likely});
+    for (summary, issue, status, severity) in [
+        // A distinct edge on the unchanged line next to the repair, same category: a known limit.
+        (verified, finding("src/detect.ts", 33, "correctness", "The mirror cache never expires", &likely), Approved, Warning),
+        // A line main drift wrote is not a repair line.
+        (verified, finding("src/detect.ts", 1, "correctness", "The header names the wrong owner", &likely), Approved, Warning),
+        // A finding with no line has no changed line to point at: a known limit.
+        (verified, file_only, Approved, Warning),
+        // The prior blocker restated at its line carried into this candidate (5 + 2): still blocks.
+        (verified, finding("src/detect.ts", 7, "correctness", "A reopened invoice stays paid", &likely), Rejected, Blocking),
+        // The same problem at another, unchanged line is another occurrence, not the prior blocker.
+        (verified, finding("src/detect.ts", 20, "correctness", "A reopened invoice stays paid", &likely), Approved, Warning),
+        // A likely edge on the line the repair wrote blocks.
+        (verified, finding("src/detect.ts", 32, "correctness", "The fallback drops the last order", &likely), Rejected, Blocking),
+        // Unchanged code blocks only when labelled a regression with evidence.
+        (verified, finding("src/service.ts", 20, "correctness", "Report totals skip merged deals", &regression), Rejected, Blocking),
+        // A NOT VERIFIED criterion still rejects.
+        ("AC1: NOT VERIFIED - totals still include paid orders",
+            finding("src/service.ts", 20, "correctness", "Report totals skip merged deals", &likely), Rejected, Warning),
+    ] {
+        let (verdict, severities) = judge(&third, summary, &[issue.clone()]);
+        assert_eq!((verdict.status, severities), (status, vec![severity]), "{issue}");
+    }
+}
+
 #[test]
 fn approved_merge_continues_when_candidate_preparation_finishes_cas_f638() {
     use std::time::Duration;

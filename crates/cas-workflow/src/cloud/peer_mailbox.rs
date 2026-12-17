@@ -43,7 +43,7 @@ pub use message_format::{
 };
 pub use outbox::{enqueue_feedback, enqueue_notice};
 pub use outbox::{
-    OUTBOX_TTL_SECS, OpenPeerAsk, PeerSendError, open_asks, outbox_status_text, retry_peer_send,
+    MERGE_READY_KEY_PREFIX, OUTBOX_TTL_SECS, OpenPeerAsk, PeerSendError, open_asks, outbox_status_text, retry_peer_send,
 };
 pub use runtime::{PeerMailboxPoller, PeerMailboxRuntime, mailbox_status_section};
 pub use transport::{

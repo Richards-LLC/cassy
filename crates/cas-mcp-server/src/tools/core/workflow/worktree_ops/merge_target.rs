@@ -877,3 +877,37 @@ pub fn resolve_system_b_merge_target(
         data: None,
     })
 }
+
+/// cas-25ad: whether a merge into `branch` of the repository `git` operates on
+/// is lead-only (G-177): the repository's default branch.
+pub fn lead_only_branch(git: &crate::worktree::GitOperations, branch: &str) -> bool {
+    branch == git.detect_default_branch()
+}
+
+/// cas-25ad: the branch `task`'s delivery merges into when that merge is
+/// lead-only, resolved as `worktree_merge` resolves it: the declared target or
+/// epic lane, else the trunk fallback, in the task's work repository.
+pub fn lead_only_merge_target(
+    cas_root: &Path,
+    task_store: &dyn cas_store::TaskStore,
+    task: &cas_types::Task,
+) -> Option<String> {
+    use crate::tools::core::task::repo_context;
+    let session = cas_root.parent().unwrap_or(cas_root).to_path_buf();
+    let repo = match task.deliverables.work_target.as_ref() {
+        Some(target) if !repo_context::repo_answers_to(&session, &target.repo_selector) => {
+            repo_context::resolve_repo_context(cas_root, target).map_or(session, |context| context.repo_root)
+        }
+        _ => session,
+    };
+    let git = crate::worktree::GitOperations::new(repo.clone());
+    let epic = match task.task_type {
+        cas_types::TaskType::Epic => Some(task.clone()),
+        _ => task_store.get_parent_epic(&task.id).ok()?,
+    };
+    let branch = declared_system_b_merge_target(task, epic.as_ref(), &task.id)
+        .map(|target| target.branch)
+        .unwrap_or_else(|| crate::config::Config::configured_epic_base_branch(&repo).unwrap_or_else(|| git.detect_default_branch()));
+    let branch = repo_context::effective_epic_ref(cas_root, &branch);
+    lead_only_branch(&git, &branch).then_some(branch)
+}

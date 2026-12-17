@@ -262,7 +262,7 @@ fn json(path: &str) -> Result<Value> {
     }
     serde_json::from_slice(&output.stdout).context("GitHub JSON")
 }
-fn pages(path: &str, key: Option<&str>) -> Result<Vec<Value>> {
+pub(super) fn pages(path: &str, key: Option<&str>) -> Result<Vec<Value>> {
     let mut rows = vec![];
     for page in 1..=100 {
         let value = json(
@@ -293,7 +293,7 @@ fn pages(path: &str, key: Option<&str>) -> Result<Vec<Value>> {
     }
     bail!("GitHub pagination exceeds 100 pages")
 }
-fn actions_runs(
+pub(super) fn actions_runs(
     repo: &str,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
@@ -349,7 +349,7 @@ fn workflow_timings(runs: &[Value], from: DateTime<Utc>, to: DateTime<Utc>) -> W
     WorkflowCapture { from, rows }
 }
 
-fn runner_pool(job: &Value) -> Option<String> {
+pub(super) fn runner_pool(job: &Value) -> Option<String> {
     let labels: BTreeSet<_> = job["labels"].as_array()?.iter().filter_map(Value::as_str).collect();
     let group = job["runner_group_name"].as_str().filter(|group| !group.is_empty());
     if labels.contains("self-hosted") {

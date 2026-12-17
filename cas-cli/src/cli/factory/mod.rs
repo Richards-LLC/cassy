@@ -2984,6 +2984,13 @@ mod workflow_bindings {
             repo_context::repo_answers_to(project, selector)
         }
 
+        fn lead_only_merge_target(&self, root: &Path, task: &Task) -> Option<String> {
+            let tasks = crate::store::open_task_store(root).ok()?;
+            crate::mcp::tools::core::workflow::worktree_ops::merge_target::lead_only_merge_target(
+                root, tasks.as_ref(), task,
+            )
+        }
+
         fn branch_matches(&self, branch: &str, assignee: &str, task_id: &str) -> bool {
             crate::mcp::tools::core::workflow::task_delivery_branch_matches(
                 branch, assignee, task_id,

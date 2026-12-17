@@ -28,6 +28,8 @@ mod window;
 mod time_sinks;
 #[path = "ledger_slips.rs"]
 mod slips;
+#[path = "ledger_ci.rs"]
+mod ci;
 
 #[derive(Args)]
 pub struct ScorecardArgs {
@@ -89,6 +91,18 @@ enum LedgerCommand {
         runs: usize,
         #[arg(long)]
         preview: bool,
+    },
+    /// CI baseline: p50/p90 first park to main for Rust deliveries, hosted runner-minutes per landed delivery, red main CI runs
+    Ci {
+        /// Window start (inclusive, RFC3339); defaults to seven days before --until
+        #[arg(long)]
+        since: Option<DateTime<Utc>>,
+        /// Window end (exclusive, RFC3339); defaults to now
+        #[arg(long)]
+        until: Option<DateTime<Utc>>,
+        /// Ref whose first-parent merges are the landings; fetch it first
+        #[arg(long, default_value = "origin/main")]
+        main_ref: String,
     },
     /// Record a published release from its latency receipt (the release train runs this)
     #[command(hide = true)]
@@ -188,6 +202,15 @@ pub fn execute(args: &LedgerArgs, cli: &Cli, cas_root: &Path) -> Result<()> {
             if cli.json { println!("{}",serde_json::to_string_pretty(&result)?); }
             else { println!("{}",result.render());
                 for reference in result.references { println!("  {}: {:.1} min",reference.id,reference.minutes); }
+            }
+        }
+        LedgerCommand::Ci { since, until, main_ref } => {
+            let until = until.unwrap_or_else(Utc::now);
+            let baseline = ci::measure(cas_root, since.unwrap_or(until - Duration::days(7)), until, main_ref)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&baseline)?);
+            } else {
+                print!("{}", ci::render(&baseline));
             }
         }
         LedgerCommand::RecordRelease { receipt } => {

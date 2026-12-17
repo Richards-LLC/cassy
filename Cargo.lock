@@ -1087,6 +1087,7 @@ dependencies = [
  "fs2",
  "glob",
  "hostname",
+ "libc",
  "rand 0.9.2",
  "regex",
  "rusqlite",

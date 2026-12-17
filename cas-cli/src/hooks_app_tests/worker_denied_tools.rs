@@ -684,6 +684,8 @@ fn worker_dependency_logging_after_a_literal_cd_is_allowed_gh_2171() {
         // A later, command-local or piped rebinding cannot clear the refusal.
         "F=credentials.json; cat \"$HOME/.config/neonctl/$F\"; F=../../../harmless",
         "F=credentials.json; F=../../../harmless true; cat \"$HOME/.config/neonctl/$F\"",
+        // cas-9bae: a command-local prefix leaves the prior value possible.
+        "F=.config/neonctl/credentials.json; F=README.md true; cat \"$HOME/$F\"",
         "F=credentials.json; true | F=../../../harmless; cat \"$HOME/.config/neonctl/$F\"",
         "printf '%s\\n' F=../../../harmless; cat \"$HOME/.config/neonctl/$F\"",
     ] {

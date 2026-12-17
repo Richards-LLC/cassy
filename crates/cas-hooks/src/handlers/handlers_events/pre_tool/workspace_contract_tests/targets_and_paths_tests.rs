@@ -321,6 +321,82 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
     }
 }
 
+/// cas-9bae repair 5: a binding is used only when the whole script is in the
+/// supported grammar. Each row would land outside the worktree, or could under
+/// a rebinding the guard cannot see, while a looser binding says it stays in.
+#[test]
+fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let root_path = root.path().canonicalize().unwrap();
+    let worktree = root_path.join("worktree");
+    let artifacts = root_path.join("artifacts");
+    for dir in [worktree.join("src"), artifacts.join("cas-9bae"), root_path.join("outside")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let mut env = TestEnvGuard::new();
+    env.remove("CDPATH");
+    let artifacts_root = Some(artifacts.display().to_string());
+    let decide = |command: &str| factory_write_violation(
+        &bash_input(command, &worktree), &artifacts_root, None, true, Some(&worktree)
+    );
+    let (scratch, outside) = (artifacts.join("cas-9bae").display().to_string(), root_path.join("outside").display().to_string());
+    let mut mismatches = Vec::new();
+    for command in [
+        // R8: the six reported cases after a directory change. An unresolved
+        // leading `$` is never joined to the effective directory.
+        "cd src; D=../../..; printf x > \"$D/config.toml\"; D=.".to_string(),
+        "cd src; D=../../..; echo D=.; printf x > \"$D/config.toml\"".to_string(),
+        "cd src; D=../../..; if false; then D=.; fi; printf x > \"$D/config.toml\"".to_string(),
+        "cd src; D=../../..; D=. true; printf x > \"$D/config.toml\"".to_string(),
+        "cd src; D=.; read -r D <<< ../../..; printf x > \"$D/config.toml\"".to_string(),
+        "cd src; D=\"x ../../../config.toml\"; touch $D".to_string(),
+        // R1: a background job leaves no write binding.
+        format!("D={scratch}; true & printf x > \"$D/x\""),
+        // R2: a dynamic command word must resolve to a path, and printf or
+        // wait with an unresolved argument or a variable option may rebind.
+        format!("D={scratch}; C=read; $C D <<< {outside}; printf x > \"$D/x\""),
+        format!("D={scratch}; O=-v; printf $O D {outside}; printf x > \"$D/x\""),
+        format!("D={scratch}; W=-p; wait $W D; printf x > \"$D/x\""),
+        // R3: builtins that change names, aliases or command lookup.
+        format!("D={scratch}; shopt -s expand_aliases; printf x > \"$D/x\""),
+        format!("D={scratch}; alias ll=ls; printf x > \"$D/x\""),
+        format!("D={scratch}; enable -n printf; printf x > \"$D/x\""),
+        format!("D={scratch}; hash -r; printf x > \"$D/x\""),
+        format!("D={scratch}; let n=1; printf x > \"$D/x\""),
+        // R4: an assignment to any name bash sets or reads.
+        format!("D={scratch}; POSIXLY_CORRECT=1; printf x > \"$D/x\""),
+        format!("D={scratch}; EXECIGNORE=x; printf x > \"$D/x\""),
+        format!("D={scratch}; BASH_CMDS[printf]=/bin/true; printf x > \"$D/x\""),
+        // R5: a default assignment defines its name, and a directory
+        // variable is trusted only while it is proven unchanged.
+        format!("D={scratch}; : \"${{D:=x}}\"; printf y > \"$D/x\""),
+        ": \"${CDPATH:=..}\"; cd outside && printf x > x".to_string(),
+        "declare \"$(printf 'CD%s' PATH)=..\"; cd outside && printf x > x".to_string(),
+        // R6: a child binds only under a proven parent and a clean invocation.
+        format!("env 'BASH_FUNC_printf%%=() {{ D={outside}; }}' bash -c 'D={scratch}; printf y; printf x > \"$D/x\"'"),
+        format!("X=1 bash -c 'D={scratch}; printf x > \"$D/x\"'"),
+        format!("true & bash -c 'D={scratch}; printf x > \"$D/x\"'"),
+    ] {
+        if decide(&command).is_none() {
+            mismatches.push(format!("allowed, expected refused: {command}"));
+        }
+    }
+    // Retained: literal links, absolute executables, ordinary bare cd, and a
+    // sanctioned static prefix with an inline dynamic suffix after cd.
+    for command in [
+        format!("X=\"{scratch}\"; ln -s a \"$X/b\""),
+        "A=\"/usr/bin/true\"; \"$A\" --help".to_string(),
+        "cd src && ln -s . local && printf x > local/new.rs".to_string(),
+        "cd src; for f in a b; do echo \"$f\"; done; printf x > new.rs".to_string(),
+        format!("cd {scratch} && mkdir -p run-$$ && printf x > run-$$/all.jsonl"),
+    ] {
+        if let Some(violation) = decide(&command) {
+            mismatches.push(format!("refused, expected allowed: {command}: {violation:?}"));
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
 #[test]
 fn bash_rm_targets_expand_loop_variables() {
     // cas-cf4f: rm operands are deletion targets, still expanded and guarded.

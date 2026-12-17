@@ -1582,6 +1582,13 @@ fn cas_e460_real_pre_tool_resolves_effective_cwd_and_nested_shell_writes() {
         ("D=src; ln -s new.rs \"$D/link\"", false),
         ("D=../..; ln -s a \"$D/config.toml\"", true),
         ("D=../..; D=src true; printf x > \"$D/config.toml\"", true),
+        // cas-9bae repair 5: the six reported cases after a directory change.
+        ("cd src; D=../../..; printf x > \"$D/config.toml\"; D=.", true),
+        ("cd src; D=../../..; echo D=.; printf x > \"$D/config.toml\"", true),
+        ("cd src; D=../../..; if false; then D=.; fi; printf x > \"$D/config.toml\"", true),
+        ("cd src; D=../../..; D=. true; printf x > \"$D/config.toml\"", true),
+        ("cd src; D=.; read -r D <<< ../../..; printf x > \"$D/config.toml\"", true),
+        ("cd src; D=\"x ../../../config.toml\"; touch $D", true),
         ("cmp file <(git show HEAD:file)", false),
         ("cmp - file < <(printf x > ../../ordinary-data.txt)", true),
         ("sh -c '$UNKNOWN/tool src/new.rs'", true),

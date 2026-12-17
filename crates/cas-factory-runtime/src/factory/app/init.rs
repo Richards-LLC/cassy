@@ -178,18 +178,12 @@ impl FactoryApp {
             // otherwise off the configured trunk — never off supervisor HEAD.
             let worker_base = epic_branch.as_deref().unwrap_or(trunk.as_str());
 
-            // Once per repo, before any worker spawns (cas-31d0).
-            if let crate::factory::daemon::runtime::teams::worker_hooks::WorktreeConfigMigration::Kept(reason) =
-                crate::factory::daemon::runtime::teams::TeamsManager::migrate_worktree_config_extension(&config.cwd)
-            {
-                tracing::warn!("extensions.worktreeConfig kept; see `cas factory doctor`: {reason}");
-            }
             let mut manager = WorktreeManager::new(&config.cwd, wt_config)?;
-            let mut cwds = HashMap::new();
-            for name in &worker_names {
-                let worktree = manager.ensure_worker_worktree_from(name, worker_base)?;
-                cwds.insert(name.clone(), worktree.path.clone());
-            }
+            let cwds = crate::factory::daemon::runtime::teams::worker_hooks::prepare_worker_worktrees(
+                &mut manager,
+                &worker_names,
+                worker_base,
+            )?;
 
             (Some(manager), cwds, initial_mux_cas_root(true, &cas_dir))
         } else {

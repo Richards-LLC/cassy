@@ -562,19 +562,46 @@ exit 0
         pattern
     }
 
+    /// Whether `<git_dir>/<file_name>` must be written to hold `core.hooksPath
+    /// = hooks`: false when it already holds exactly that. An existing file
+    /// that is not byte-for-byte what git writes for a hooks path Cassy sets
+    /// there is owner data and an error; nothing is written over it.
+    fn include_needs_write(git_dir: &std::path::Path, file_name: &str, hooks: &str) -> Result<bool, String> {
+        let git_dir = std::fs::canonicalize(git_dir).map_err(|error| format!("could not resolve {}: {error}", git_dir.display()))?;
+        let include = git_dir.join(file_name);
+        let bytes = match std::fs::read(&include) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+            Err(error) => return Err(format!("could not read {}: {error}", include.display())),
+        };
+        if Self::git_generated_hooks_config(hooks)? == bytes {
+            return Ok(false);
+        }
+        if file_name == Self::GUARD_CONFIG
+            && Self::git_generated_hooks_config(&git_dir.join("hooks-cas-guard").to_string_lossy())? == bytes
+        {
+            return Ok(true);
+        }
+        Err(format!("{} holds settings Cassy did not write", include.display()))
+    }
+
     /// Write `<git_dir>/<file_name>` setting `core.hooksPath = hooks` and add
     /// `[includeIf "gitdir:<git_dir>"] path = <that file>` to the shared config
-    /// unless it is already there, beside any other path under it.
+    /// unless it is already there, beside any other path under it. Refuses
+    /// when the file holds owner data ([`Self::include_needs_write`]).
     fn write_include(
         repo: &std::path::Path,
         git_dir: &std::path::Path,
         file_name: &str,
         hooks: &str,
     ) -> anyhow::Result<()> {
+        let needs_write = Self::include_needs_write(git_dir, file_name, hooks).map_err(anyhow::Error::msg)?;
         let git_dir = std::fs::canonicalize(git_dir)?;
         let include = git_dir.join(file_name);
         let include = include.to_string_lossy();
-        Self::run_git_ok(repo, &["config", "--file", &include, "core.hooksPath", hooks])?;
+        if needs_write {
+            Self::run_git_ok(repo, &["config", "--file", &include, "core.hooksPath", hooks])?;
+        }
         let key = format!("includeIf.gitdir:{}.path", Self::gitdir_pattern(&git_dir));
         let present = crate::bounded_process::Command::new("git")
             .args(["-C", &repo.to_string_lossy(), "config", "--local", "--fixed-value", "--get", &key, &include])
@@ -616,23 +643,32 @@ exit 0
             }
             Some(Some(dirs)) => dirs,
         };
-        for (git_dir, hooks) in &dirs {
-            if let Some(hooks) = hooks {
-                let file = if hooks == ".githooks" { "main-hooks.config" } else { Self::GUARD_CONFIG };
-                Self::write_include(repo, git_dir, file, hooks).map_err(|error| error.to_string())?;
-            }
-        }
-        // What each git dir must resolve once worktree config stops applying.
+        // Before any write: what each git dir must resolve once worktree
+        // config stops applying, and every include file is absent or Cassy's.
         let mut intended = Vec::new();
         for (git_dir, hooks) in &dirs {
+            let expected = match hooks {
+                Some(hooks) => {
+                    Self::include_needs_write(git_dir, Self::include_file(hooks), hooks)?;
+                    Some(hooks.clone())
+                }
+                None => Self::hooks_path_without_worktree_config(git_dir)?,
+            };
+            intended.push((git_dir, expected));
+        }
+        for (git_dir, hooks) in &dirs {
+            if let Some(hooks) = hooks {
+                Self::write_include(repo, git_dir, Self::include_file(hooks), hooks).map_err(|error| error.to_string())?;
+            }
+        }
+        for (git_dir, expected) in &intended {
             let resolved = Self::hooks_path_without_worktree_config(git_dir)?;
-            if hooks.is_some() && &resolved != hooks {
+            if &resolved != expected {
                 return Err(format!(
-                    "{} would resolve core.hooksPath to {resolved:?}, not {hooks:?}, without worktree config; a setting in the shared config shadows Cassy's include",
+                    "{} would resolve core.hooksPath to {resolved:?}, not {expected:?}, without worktree config; a setting in the shared config shadows Cassy's include",
                     git_dir.display()
                 ));
             }
-            intended.push((git_dir, resolved));
         }
         Self::unset_worktree_config_extension(repo)?;
         for (git_dir, expected) in &intended {
@@ -647,6 +683,11 @@ exit 0
         }
         tracing::info!("cas-31d0: retired extensions.worktreeConfig in {}", repo.display());
         Ok(WorktreeConfigMigration::Retired)
+    }
+
+    /// The include file for a hooks path the migration carries over.
+    fn include_file(hooks: &str) -> &'static str {
+        if hooks == ".githooks" { "main-hooks.config" } else { Self::GUARD_CONFIG }
     }
 
     /// `None` when the repo has no `extensions.worktreeConfig`; `Some(None)`
@@ -805,6 +846,25 @@ exit 0
             Err(reason) => Some(kept(reason)),
         }
     }
+}
+
+/// Factory-start worktree preparation, shared by the daemon and in-process
+/// launch paths: retire an older build's `extensions.worktreeConfig` once
+/// (cas-31d0), then ensure each worker's worktree off `base`.
+pub fn prepare_worker_worktrees(
+    manager: &mut crate::worktree::WorktreeManager,
+    worker_names: &[String],
+    base: &str,
+) -> anyhow::Result<std::collections::HashMap<String, std::path::PathBuf>> {
+    if let WorktreeConfigMigration::Kept(reason) = TeamsManager::migrate_worktree_config_extension(manager.repo_root()) {
+        tracing::warn!("extensions.worktreeConfig kept; see `cas factory doctor`: {reason}");
+    }
+    let mut cwds = std::collections::HashMap::new();
+    for name in worker_names {
+        let worktree = manager.ensure_worker_worktree_from(name, base)?;
+        cwds.insert(name.clone(), worktree.path.clone());
+    }
+    Ok(cwds)
 }
 
 /// Result of [`TeamsManager::migrate_worktree_config_extension`].

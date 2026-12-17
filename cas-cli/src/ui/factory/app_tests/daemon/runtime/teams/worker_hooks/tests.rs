@@ -6,6 +6,11 @@ pub use cas_factory_runtime::factory::daemon::runtime::teams::worker_hooks::test
 use cas_factory_runtime::factory::daemon::runtime::teams::worker_hooks::tests as real;
 
 #[test]
+fn factory_start_retires_worktree_config_before_preparing_worktrees() {
+    real::factory_start_retires_worktree_config_before_preparing_worktrees();
+}
+
+#[test]
 fn install_worker_pre_commit_hook_appends_to_existing_hook() {
     real::install_worker_pre_commit_hook_appends_to_existing_hook();
 }
@@ -58,6 +63,11 @@ fn migration_keeps_worktree_config_for_owner_bytes_and_doctor_reports_it() {
 #[test]
 fn migration_keeps_worktree_config_on_read_errors() {
     real::migration_keeps_worktree_config_on_read_errors();
+}
+
+#[test]
+fn migration_keeps_worktree_config_when_an_include_file_is_owner_data() {
+    real::migration_keeps_worktree_config_when_an_include_file_is_owner_data();
 }
 
 #[test]

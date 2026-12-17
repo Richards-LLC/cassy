@@ -39,6 +39,14 @@ if [[ "$effective" != "$hooks_dir" ]]; then
   # Antigravity's git watcher, rejects that extension (cas-31d0).
   real_git_dir="$(cd "$git_dir" && pwd -P)"
   include="$real_git_dir/main-hooks.config"
+  # Never write over a main-hooks.config that is not exactly what git writes
+  # for this setting: it is the owner's.
+  if [[ -e "$include" ]]; then
+    expected="$(mktemp -d "${TMPDIR:-/tmp}/cas-hooks.XXXXXX")"
+    git config --file "$expected/config" core.hooksPath .githooks
+    cmp -s "$expected/config" "$include" || { rm -rf "$expected"; refuse "$include holds settings Cassy did not write; move them, then rerun"; }
+    rm -rf "$expected"
+  fi
   git config --file "$include" core.hooksPath .githooks
   # Escape git glob metacharacters so the condition matches this dir alone.
   pattern="$(printf '%s' "$real_git_dir" | sed 's/[][*?\\]/\\&/g')"

@@ -112,7 +112,7 @@ impl CiRetryHooks for Host {
 /// QA ask still needs its walk staffed, so it is not quiet.
 pub(crate) fn merge_outcome(settled: Settled) -> MergeOutcome {
     match settled {
-        Settled::Landed { close_held } => MergeOutcome::Landed { close_held },
+        Settled::Landed => MergeOutcome::Landed,
         Settled::QueuedOnVerdict { batch: None, .. } | Settled::HeldQuiet => MergeOutcome::HeldQuiet,
         Settled::QueuedOnVerdict { dispatch, batch: Some(batch) } => MergeOutcome::HeldNeedsAction {
             hold: merge_response::PRODUCTION_BATCH_QA_REQUIRED.to_string(),

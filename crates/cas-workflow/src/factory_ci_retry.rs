@@ -48,7 +48,7 @@ pub enum MergeOutcome {
     HeldNeedsAction { hold: String, detail: String },
     /// Refused for good; `ci_red` names the red lane SHA.
     Refused { detail: String, ci_red: Option<String> },
-    Landed { close_held: bool },
+    Landed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -924,7 +924,7 @@ async fn attempt(
             notice(&detail, ci_red.as_deref())?;
             Ok(true)
         }
-        MergeOutcome::Landed { close_held } => {
+        MergeOutcome::Landed => {
             landing_notice(root, request, &supervisor)?;
             let target_ref = target_ref(root, request);
             if !crate::worktree::GitOperations::new(request.repo.clone())
@@ -936,6 +936,8 @@ async fn attempt(
                 return Ok(true);
             }
             let Some(task_id) = request.task_id() else { return Ok(true) };
+            // The landing's close outcome, read once here rather than by every merge caller.
+            let close_held = tasks.get(task_id).is_ok_and(|task| !task.is_terminal());
             tasks
                 .append_note(
                     task_id,

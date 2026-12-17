@@ -132,6 +132,11 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     admit().unwrap();
     configure("");
     let refused = || {
+        // cas-38c3: the merge gate reads the hold from the typed refusal, never its text.
+        let scope = production::affected_deliveries(&root, repo, "main", &base, &source).unwrap();
+        let typed = production::admit_scoped(&root, repo, &candidate, Some(&source), None, &scope).unwrap_err();
+        assert!(matches!(typed, production::AdmitRefusal::WalkRequired(_)), "{typed:?}");
+        assert_eq!(typed.reason(), Some(production::QA_REQUIRED_REASON));
         let error = admit().unwrap_err();
         let fields: Vec<_> = error.split_ascii_whitespace().collect();
         assert_eq!(fields[..2], ["PRODUCTION_BATCH_QA_REQUIRED", format!("candidate_sha={source}").as_str()]);

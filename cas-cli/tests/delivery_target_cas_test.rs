@@ -2210,13 +2210,13 @@ fi
     let prompts = cas::store::open_prompt_queue_store(&cas_root).unwrap().peek_all(100).unwrap();
     assert!(prompts.iter().all(|p| p.source.split(':').nth(1) != Some("merge-ci-retry")), "{prompts:?}");
     assert_eq!(origin_tip(), head);
-    // M6: a merge that takes the lock withdraws the converted record by its key.
-    let other = TempDir::new().unwrap();
-    let copy = other.path().join("merge-ci-retries").join(format!("{key}.json"));
-    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
-    std::fs::copy(&intent, &copy).unwrap();
-    cas::factory_ci_retry::withdraw_queued(other.path(), &key, &sha);
-    assert!(!copy.exists(), "withdraw_queued finds the converted gate-held record");
+    // M6: a merge that takes the lock withdraws the converted record by its
+    // key, in this store. Restore it so the daemon's own turn is tested next.
+    let recorded = std::fs::read(&intent).unwrap();
+    cas::factory_ci_retry::withdraw_queued(&cas_root, &key, &sha);
+    assert!(!intent.exists(), "withdraw_queued finds the converted gate-held record");
+    std::fs::write(&intent, &recorded).unwrap();
+    assert_eq!(queue_turn(&cas_root, &key), QueueTurn::Waiting, "the restored record keeps its place");
 
     drop(held);
     cas::factory_ci_retry::retry_pending(&cas_root, session).await.unwrap();

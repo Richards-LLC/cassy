@@ -408,7 +408,7 @@ impl FactoryOpsHost for CasCliFactoryOpsHost {
         candidate: &ProductionCandidate,
         scope: &[(String, String)],
     ) -> Result<(), String> {
-        crate::qa_batch::production::admit_scoped(cas_root, repo, candidate, None, None, scope)
+        crate::qa_batch::production::admit_scoped(cas_root, repo, candidate, None, None, scope).map_err(String::from)
     }
 
     fn merged_deliveries(&self, cas_root: &Path, subject: &MergeSubject) -> Vec<Task> {

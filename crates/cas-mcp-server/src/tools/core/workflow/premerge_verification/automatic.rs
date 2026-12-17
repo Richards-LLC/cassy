@@ -1574,7 +1574,7 @@ pub async fn approved(
                     notice(core, dispatch, &detail, &format!("{}:approved", dispatch.id), "approved", reason).map_err(fail)?;
                     return Ok(detail);
                 }
-                Settled::Landed { .. } | Settled::HeldNeedsAction { .. } | Settled::Refused { .. } => {}
+                Settled::Landed | Settled::HeldNeedsAction { .. } | Settled::Refused { .. } => {}
             }
             // GH #2837: any other outcome refused the merge. A Debug dump in an
             // "Approved" verification notice read as success for 45 minutes;

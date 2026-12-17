@@ -12,13 +12,11 @@ pub(super) const APPROVAL_CHANGED_UNDER_LOCK: &str = "approval_changed_under_loc
 
 /// cas-38c3: a production batch QA refusal names its hold in structured data,
 /// so every caller classifies it without reading the message.
-fn production_batch_refusal(message: String) -> McpError {
-    let reason = message.split_whitespace().next()
-        .filter(|code| *code == "PRODUCTION_BATCH_QA_REQUIRED")
-        .map(|_| crate::tools::service::merge_response::PRODUCTION_BATCH_QA_REQUIRED);
+fn production_batch_refusal(refusal: crate::qa_batch::production::AdmitRefusal) -> McpError {
+    let reason = refusal.reason();
     McpError {
         code: ErrorCode::INVALID_PARAMS,
-        message: Cow::from(message),
+        message: Cow::from(String::from(refusal)),
         data: reason.map(|reason| serde_json::json!({"reason": reason})),
     }
 }
@@ -1239,7 +1237,8 @@ impl CasCore {
                     if scope.is_empty() {
                         None
                     } else {
-                        let refusal = |head| production_batch_refusal(format!("PRODUCTION_BATCH_QA_REQUIRED candidate_sha={head}"));
+                        let refusal = |head| production_batch_refusal(crate::qa_batch::production::AdmitRefusal::WalkRequired(
+                            format!("PRODUCTION_BATCH_QA_REQUIRED candidate_sha={head}")));
                         let built;
                         let reviewed = match premerge_approval.as_ref().filter(|approval| {
                             approval.candidate.source_sha == source && approval.candidate.target_sha == base
@@ -1312,7 +1311,8 @@ impl CasCore {
                         && (source != candidate.source_sha || manager.git().fetch_merge_target(&worktree.parent_branch)
                             .ok().flatten().as_deref() != Some(candidate.base_sha.as_str()))
                     {
-                        return Err(production_batch_refusal(format!("PRODUCTION_BATCH_QA_REQUIRED candidate_sha={head}")));
+                        return Err(production_batch_refusal(crate::qa_batch::production::AdmitRefusal::WalkRequired(
+                            format!("PRODUCTION_BATCH_QA_REQUIRED candidate_sha={head}"))));
                     }
                     if manager.git().resolve_commit(&worktree.branch).is_some_and(|head| head != source) {
                         return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-111", "PR source moved before auto-merge; no auto-merge was enabled")));

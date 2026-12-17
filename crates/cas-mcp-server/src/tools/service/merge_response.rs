@@ -478,13 +478,13 @@ impl MutationResponseReceipt {
 /// cas-38c3: a red lane refusal's structured reason.
 pub const CI_RED: &str = "ci_red";
 /// cas-38c3: the production batch QA refusal's structured reason.
-pub const PRODUCTION_BATCH_QA_REQUIRED: &str = "production_batch_qa_required";
+pub const PRODUCTION_BATCH_QA_REQUIRED: &str = crate::qa_batch::production::QA_REQUIRED_REASON;
 
 /// cas-38c3: how one merge settled, for every caller: the tool handler,
 /// the daemon's queued-merge re-entry and an approval's continuation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Settled {
-    Landed { close_held: bool },
+    Landed,
     /// Held on a verdict whose queued-merge marker is now recorded; the
     /// verdict continues the merge. `batch` is the production batch QA ask.
     QueuedOnVerdict { dispatch: String, batch: Option<String> },
@@ -545,8 +545,7 @@ pub fn settle(
     };
     let reason = data.and_then(|data| data["reason"].as_str());
     if let Ok(Ok(result)) = joined && result.is_error != Some(true) && reason != Some(crate::factory_ci_retry::PR_MERGE_QUEUED) {
-        let open = task.and_then(|task| core.open_task_store().ok()?.get(task).ok()).is_some_and(|task| !task.is_terminal());
-        return Settled::Landed { close_held: open };
+        return Settled::Landed;
     }
     match reason {
         Some(crate::factory_ci_retry::CI_PENDING_RETRY_ARMED | "delivery_merge_in_progress"

@@ -530,7 +530,7 @@ pub fn admit(
     let named = candidate_sha.unwrap_or(&candidate.source_sha);
     let scope = affected(root, repo, target, &candidate.base_sha, &candidate.source_sha)
         .map_err(|error| format!("PRODUCTION_BATCH_QA_SCOPE_UNRESOLVED candidate_sha={named}: {error}"))?;
-    admit_scoped(root, repo, candidate, candidate_sha, waiver_task, &scope)
+    admit_scoped(root, repo, candidate, candidate_sha, waiver_task, &scope).map_err(String::from)
 }
 
 /// Compare the assembled trees saved in the receipt and the current candidate.
@@ -562,11 +562,45 @@ fn receipt_drift(repo: &Path, qa: &QaConfig, receipt: &cas_store::QaBatchReceipt
     Some(crate::qa_pass::rendered_surface_paths(qa, &paths))
 }
 
+/// The structured reason a merge refusal carries when no walk, receipt or
+/// waiver covers the production candidate (cas-38c3).
+pub const QA_REQUIRED_REASON: &str = "production_batch_qa_required";
+
+/// Why [`admit_scoped`] refused a production candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdmitRefusal {
+    /// No walk, receipt or waiver covers the candidate; the message says how to supply one.
+    WalkRequired(String),
+    /// Admission could not be evaluated.
+    Unavailable(String),
+}
+
+impl AdmitRefusal {
+    /// The structured hold reason, when the refusal is a walk to staff.
+    pub fn reason(&self) -> Option<&'static str> {
+        matches!(self, Self::WalkRequired(_)).then_some(QA_REQUIRED_REASON)
+    }
+}
+
+impl From<AdmitRefusal> for String {
+    fn from(refusal: AdmitRefusal) -> Self {
+        match refusal { AdmitRefusal::WalkRequired(message) | AdmitRefusal::Unavailable(message) => message }
+    }
+}
+
+impl From<String> for AdmitRefusal {
+    fn from(message: String) -> Self { Self::Unavailable(message) }
+}
+
+impl From<&str> for AdmitRefusal {
+    fn from(message: &str) -> Self { Self::Unavailable(message.to_string()) }
+}
+
 // gate-audit[has_production_waiver]: selector Revalidates the production waiver already issued and logged for this exact source, or for each carried delivery at its own tip, carried across a target that only moved forward under an unchanged delivery diff; does not issue a new waiver.
 pub fn admit_scoped(
     root: &Path, repo: &Path, candidate: &ProductionCandidate, candidate_sha: Option<&str>, waiver_task: Option<&str>,
     scope: &[(String, String)],
-) -> Result<(), String> {
+) -> Result<(), AdmitRefusal> {
     if scope.is_empty() {
         return Ok(());
     }
@@ -610,7 +644,7 @@ pub fn admit_scoped(
             scope.iter().map(|(id, tip)| format!("`verification action=qa_waive task_id={id} summary=<why>` for delivery_tip={tip}"))
                 .collect::<Vec<_>>().join(" and ")),
     };
-    Err(format!("PRODUCTION_BATCH_QA_REQUIRED candidate_sha={named} source_sha={} base_sha={} tree={}{} {required} — \
+    Err(AdmitRefusal::WalkRequired(format!("PRODUCTION_BATCH_QA_REQUIRED candidate_sha={named} source_sha={} base_sha={} tree={}{} {required} — \
         staff the browser walk of this candidate as its own no-code QA task, or under the epic that owns these deliveries. Its ledger carries `build: {named}`; \
         the report of a sweep run with the walk_sweep flags against this build sits beside the ledger at walk_bundle, \
         holds a frame at every walk_matrix viewport in each scheme, and at least one row is a PASS row citing a capture from it. \
@@ -620,7 +654,7 @@ pub fn admit_scoped(
         ledger_artifact_id=<ledger artifact> ledger_path=<ledger path> ledger_author=<who walked it>`. \
         Or, when the supervisor accepts the delivery without a walk, {waiver} — it carries to this merge while the \
         tip and its diff stay unchanged and the target only moves forward",
-        candidate.source_sha, candidate.base_sha, candidate.tree, drift.unwrap_or_default(), journey_evidence_rule()))
+        candidate.source_sha, candidate.base_sha, candidate.tree, drift.unwrap_or_default(), journey_evidence_rule())))
 }
 
 /// Whether a published strict batch walk saw the rendered surface `source` has on `target`: a
@@ -718,7 +752,7 @@ pub fn admit_tip(
         .map_err(|error| format!("PRODUCTION_BATCH_QA_SCOPE_UNRESOLVED candidate_sha={source}: {error}"))?;
     if scope.is_empty() { return Ok(()); }
     let candidate = merge_tree_candidate(repo, base, source)?;
-    admit_scoped(root, repo, &candidate, Some(source), waiver_task, &scope)
+    admit_scoped(root, repo, &candidate, Some(source), waiver_task, &scope).map_err(String::from)
 }
 
 pub fn merge_tree_candidate(repo: &Path, base: &str, source: &str) -> Result<ProductionCandidate, String> {

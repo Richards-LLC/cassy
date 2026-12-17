@@ -851,7 +851,7 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
         self.assertTrue({'suite-archive-heavy', 'fast-validation-suite-build', 'fast-validation-suite-shards',
                          'fast-validation-light', 'fast-validation-journeys', 'fast-validation'}.issubset(main))
         # The factory push adds only its no-build rows and script suites.
-        self.assertEqual((factory - main, main - factory), ({'scoped-validation-fast'}, set()))
+        self.assertEqual((factory - main, main - factory), ({'scoped-validation-fast', 'landing-proof'}, set()))
         for step_id in ('route', 'tree-dedupe'):
             step = next(s for s in ci['jobs']['ci-diff']['steps'] if s.get('id') == step_id)
             self.assertTrue(self.gh_expr(step['if'], {**context, 'github.ref': 'refs/heads/factory/w',

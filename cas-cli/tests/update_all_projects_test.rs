@@ -24,7 +24,7 @@ fn cas_cmd(root: &Path) -> Command {
     if let Some(host_home) = std::env::var_os("HOME") {
         cmd.env("CAS_TEST_PROTECTED_HOME", host_home);
     }
-    cmd.env("HOME", home)
+    cmd.env("HOME", home).env_remove("CODEX_HOME")
         .env("XDG_CONFIG_HOME", xdg)
         .env_remove("CAS_ROOT")
         .env("CAS_SKIP_FACTORY_TOOLING", "1");

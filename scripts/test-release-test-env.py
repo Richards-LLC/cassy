@@ -84,6 +84,32 @@ class GitFixtureIsolationTests(unittest.TestCase):
                                 cwd=self.root, env=self.leaked(), capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_codex_home_override_cannot_escape_suite_home(self):
+        operator = self.root / "operator-codex"
+        operator.mkdir()
+        config = operator / "config.toml"
+        config.write_text('model = "operator-model"\n')
+        before = config.read_bytes()
+        for source in (False, True):
+            with self.subTest(source=source):
+                home = self.root / f"suite-home-{source}"
+                home.mkdir()
+                # Replay the trust write through Codex's real env precedence.
+                write = ('mkdir -p "$CODEX_HOME"; '
+                         'printf \'[projects."/test-fixture"]\\ntrust_level="trusted"\\n\' >> "$CODEX_HOME/config.toml"; '
+                         'test -n "$CAS_TEST_CODEX_CONFIG_ROOT"')
+                if source:
+                    argv = ["bash", "-c", 'source "$1"; release_test_home="$2"; release_test_child bash -c "$3"',
+                            "_", str(SCRUB), str(home), write]
+                else:
+                    argv = ["bash", str(SCRUB), "--home", str(home), "bash", "-c", write]
+                result = subprocess.run(argv, cwd=self.root,
+                                        env=dict(self.env, CODEX_HOME=str(operator)),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(config.read_bytes(), before)
+                self.assertIn('trust_level="trusted"', (home / ".codex/config.toml").read_text())
+
     def test_mutation_without_scrub_reproduces_parent_config_corruption(self):
         mutant = self.root / "unscrubbed.sh"
         text = SCRUB.read_text()

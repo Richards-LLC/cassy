@@ -1373,6 +1373,33 @@ where
     })
 }
 
+/// Tests must never mutate an operator account, even when the writer is
+/// compiled into the shipping binary used by an integration test. The suite
+/// boundary retains its original temp root when archive tests remap TMPDIR.
+fn assert_test_config_is_temporary(config_path: &Path) {
+    let suite_root = std::env::var_os("CAS_TEST_CODEX_CONFIG_ROOT");
+    if !cfg!(test) && suite_root.is_none() {
+        return;
+    }
+    fn resolved(path: &Path) -> PathBuf {
+        let absolute = std::path::absolute(path).expect("absolute test config path");
+        for ancestor in absolute.ancestors() {
+            if let Ok(base) = ancestor.canonicalize() {
+                return normalize_lexically(&base.join(absolute.strip_prefix(ancestor).unwrap()));
+            }
+        }
+        panic!("cannot resolve test config path {}", path.display());
+    }
+    let config = resolved(config_path);
+    let temporary = config.starts_with(resolved(&std::env::temp_dir()))
+        || suite_root.is_some_and(|root| config.starts_with(resolved(Path::new(&root))));
+    assert!(
+        temporary,
+        "test attempted to write Codex trust outside temporary storage: {}; use an isolated CODEX_HOME",
+        config.display()
+    );
+}
+
 fn update_codex_file_locked<F, V, P>(
     config_path: &Path,
     mutate: F,
@@ -1384,6 +1411,7 @@ where
     V: FnOnce(&str) -> io::Result<()>,
     P: FnOnce(&str) -> io::Result<()>,
 {
+    assert_test_config_is_temporary(config_path);
     let _guard = config_write_lock()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -1615,6 +1643,45 @@ mod tests {
             config_has_project(&block, path).unwrap(),
             "block was: {block}"
         );
+    }
+
+    #[test]
+    fn trust_writers_refuse_non_temp_config_before_writing() {
+        let _env = TestEnvGuard::new();
+        let dir = TempDir::new();
+        let hooks = dir.join("hooks.json");
+        std::fs::write(&hooks, r#"{"hooks":{"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"CAS_HOOK_HARNESS=codex cas hook PreToolUse","timeout":120}]}],"PostToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"cas hook PostToolUse"}]}]}}"#).unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        let root = cwd.ancestors().last().unwrap();
+        let forbidden = root.join("cas-test-non-temp-codex-home/config.toml");
+        let mut configs = vec![forbidden];
+        #[cfg(unix)]
+        {
+            let alias = dir.join("operator-home");
+            std::os::unix::fs::symlink(root, &alias).unwrap();
+            configs.push(alias.join("cas-test-non-temp-codex-home/config.toml"));
+        }
+        for config in configs {
+            for attempt in [
+                std::panic::catch_unwind(|| {
+                    ensure_project_trusted_in(&config, &cwd).unwrap();
+                }),
+                std::panic::catch_unwind(|| {
+                    ensure_cas_hooks_trusted_in(&config, &hooks, &legacy()).unwrap();
+                }),
+            ] {
+                let panic = attempt.expect_err("non-temp trust write must fail");
+                let message = panic.downcast_ref::<String>().expect("tripwire panic");
+                assert!(
+                    message.starts_with(
+                        "test attempted to write Codex trust outside temporary storage:"
+                    ),
+                    "{message}"
+                );
+            }
+            assert!(!config.exists());
+            assert!(!config.with_extension("toml.cas-lock").exists());
+        }
     }
 
     #[test]

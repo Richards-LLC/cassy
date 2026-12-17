@@ -28,7 +28,7 @@ fn cas(home: &Path) -> assert_cmd::Command {
         command.env_remove(name);
     }
     command
-        .env("HOME", home)
+        .env("HOME", home).env_remove("CODEX_HOME")
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null");

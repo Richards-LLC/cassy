@@ -32,15 +32,22 @@ if [[ $# -eq 0 ]]; then
     exit 1
 fi
 
+# Integration tests spawn the shipping binary, so cfg(test) alone cannot
+# protect the operator's config. Isolate the inherited override and arm the
+# transaction tripwire for this runner and all its descendants.
+codex_test_home="$(mktemp -d "${TMPDIR:-/tmp}/cas-test-codex.XXXXXX")" || exit 1
+export CODEX_HOME="$codex_test_home"
+export CAS_TEST_CODEX_CONFIG_ROOT="${CAS_TEST_CODEX_CONFIG_ROOT:-${TMPDIR:-/tmp}}"
+
 if [[ -n "${VERIFIED_TEST_LOG:-}" ]]; then
     log="${VERIFIED_TEST_LOG}"
     : >"${log}"
     clean_log="$(mktemp "${TMPDIR:-/tmp}/verified-tests.XXXXXX")"
-    trap 'rm -f "${clean_log}"' EXIT
+    trap 'rm -f "${clean_log}"; rm -rf "${codex_test_home}"' EXIT
 else
     log="$(mktemp "${TMPDIR:-/tmp}/verified-tests.XXXXXX")"
     clean_log="$(mktemp "${TMPDIR:-/tmp}/verified-tests.XXXXXX")"
-    trap 'rm -f "${log}" "${clean_log}"' EXIT
+    trap 'rm -f "${log}" "${clean_log}"; rm -rf "${codex_test_home}"' EXIT
 fi
 
 echo "Running: ${CARGO} $*"

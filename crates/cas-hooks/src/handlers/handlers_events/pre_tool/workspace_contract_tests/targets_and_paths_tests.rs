@@ -262,36 +262,46 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
     ).expect("unknown values remain guarded");
     assert_eq!(violation.matched_rule, "unresolved shell variable");
 
-    // cas-9bae: link operands and executables take the same literal chain,
+    // cas-9bae: link operands and executables take the same proven literal,
     // a loop elsewhere in the command included, and are judged where they land.
     let decide = |command: &str| factory_write_violation(
         &bash_input(command, &worktree), &artifacts_root, None, true, Some(&worktree)
     );
-    let scratch = artifacts.join("cas-9bae");
+    let (scratch, root) = (artifacts.join("cas-9bae"), root_path.display());
     for command in [
         format!("X=\"{}\"; ln -s a \"$X/b\"", scratch.display()),
         "A=\"/usr/bin/true\"; \"$A\" --help".to_string(),
-        "D=/usr/bin; A=\"$D/true\"; \"$A\" --help; for t in a b; do \"$A\" \"$t\"; done".to_string(),
+        "A=/usr/bin/true; \"$A\" --help; for t in a b; do \"$A\" \"$t\"; done".to_string(),
+        // Quoted and comment text is inert: no default expansion runs.
+        "A=/usr/bin/true; : ${B:-'${A:=/usr/bin/touch}'}; \"$A\" --help # ${A:=/usr/bin/touch}".to_string(),
     ] {
-        assert_eq!(decide(&command), None, "a literal chain resolves: {command}");
+        assert_eq!(decide(&command), None, "a proven literal resolves: {command}");
     }
     for (command, landing) in [
-        (format!("X=\"{}\"; ln -s a \"$X/b\"", root_path.display()), root_path.join("b")),
+        (format!("X=\"{root}\"; ln -s a \"$X/b\""), root_path.join("b")),
         ("A=/usr/bin/touch; if true; then \"$A\" ../x; fi".to_string(), root_path.join("x")),
     ] {
         let violation = decide(&command).expect("the resolved path outside the roots stays guarded");
         assert_eq!((violation.resolved_path, violation.matched_rule), (landing, "none"), "{command}");
     }
-    // A loop pass or default expansion may rebind the name, and a piped
-    // group never binds this shell: still refused.
+    // A loop pass, a command-local or env binding, a group piped after its
+    // redirection, quoted `$` data or a default expansion leaves the value
+    // uncertain: still refused.
     for command in [
-        "A=/usr/bin/true; for t in a b; do \"$A\" ../x; A=/usr/bin/touch; done",
-        "{ A=/usr/bin/true; } | cat; if true; then \"$A\" ../x; fi",
-        "A=; : \"${A:=/usr/bin/touch}\"; \"$A\" ../x",
-        "X=; : \"${X:=../}\"; printf x > \"${X}x\"",
-        "X=; : \"${X:=../}\"; ln -s a \"${X}x\"",
+        "A=/usr/bin/true; for t in a b; do \"$A\" ../x; A=/usr/bin/touch; done".to_string(),
+        "A=/usr/bin/touch; env A=/usr/bin/true; \"$A\" ../x".to_string(),
+        "A=/usr/bin/touch; A=/usr/bin/true true; \"$A\" ../x".to_string(),
+        format!("X={root}; env X={}; ln -s a \"$X/b\"", scratch.display()),
+        "{ A=/usr/bin/true; } >/dev/null | cat; \"$A\" ../x".to_string(),
+        format!("X={root}; {{ X={}; }} >/dev/null | cat; ln -s a \"$X/b\"", scratch.display()),
+        format!("R={root}; B=worktree/x; ln -s a \"$R\"'/$B'"),
+        format!("Y=artifacts/cas-9bae; X='{root}/$Y'; ln -s a \"$X/b\""),
+        "A=; : \"${A:=/usr/bin/touch}\"; \"$A\" ../x".to_string(),
+        "A=; : \"${B:-${A:=/usr/bin/touch}}\"; \"$A\" ../x".to_string(),
+        "X=; : \"${X:=../}\"; printf x > \"${X}x\"".to_string(),
+        "X=; : \"${X:=../}\"; ln -s a \"${X}x\"".to_string(),
     ] {
-        assert!(decide(command).is_some(), "an uncertain value stays refused: {command}");
+        assert!(decide(&command).is_some(), "an uncertain value stays refused: {command}");
     }
 }
 

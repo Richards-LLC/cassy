@@ -111,6 +111,9 @@ pub(super) struct ShellLexed {
     pub(super) unresolved_at: Option<usize>,
     /// Raw parameter bodies: numeric operand checks must retain source quoting.
     pub(super) parameters: Vec<(usize, usize)>,
+    /// Source offsets of each `$` and backquote that quoting or escaping
+    /// left in a word as data rather than an expansion.
+    pub(super) inert_dollars: Vec<usize>,
 }
 
 pub(super) fn factory_shell_tokens_for_projection(
@@ -179,6 +182,7 @@ pub(super) fn factory_shell_lex(command: &str, projection: ShellProjection, dept
     let mut ends = Vec::new();
     let mut unresolved_at = None;
     let mut parameters = Vec::new();
+    let mut inert_dollars = Vec::new();
     let mut word = String::new();
     let mut literal = true;
     let mut word_quoted = false;
@@ -232,6 +236,9 @@ pub(super) fn factory_shell_lex(command: &str, projection: ShellProjection, dept
             continue;
         }
         if escaped {
+            if matches!(ch, '$' | '`') {
+                inert_dollars.push(index);
+            }
             word.push(ch);
             escaped = false;
             continue;
@@ -242,6 +249,7 @@ pub(super) fn factory_shell_lex(command: &str, projection: ShellProjection, dept
             && command.as_bytes().get(index + 1..index + 3) == Some(b"${")
         {
             word.push_str("\\$");
+            inert_dollars.push(index + 1);
             chars.next();
             continue;
         }
@@ -272,6 +280,9 @@ pub(super) fn factory_shell_lex(command: &str, projection: ShellProjection, dept
             && chars.peek().is_some_and(|(_, next)| *next == '\'')
         {
             if let Some((decoded, end)) = shell_ansi_c_word(command, index) {
+                if decoded.contains(['$', '`']) {
+                    inert_dollars.push(index);
+                }
                 word.push_str(&decoded);
                 for _ in command[index + 1..end].chars() { chars.next(); }
                 word_quoted = true;
@@ -382,6 +393,13 @@ pub(super) fn factory_shell_lex(command: &str, projection: ShellProjection, dept
                 literal = false;
             }
         }
+        if quote == Some('\'') && matches!(ch, '$' | '`') {
+            inert_dollars.push(index);
+        } else if quote == Some('"') && ch == '\\'
+            && chars.peek().is_some_and(|(_, next)| matches!(next, '$' | '`'))
+        {
+            inert_dollars.push(index + 1);
+        }
         match quote {
             Some(active) if ch == active => quote = None,
             Some('"') if ch == '\\' && chars.peek().is_some_and(|(_, next)| *next == '"') => {
@@ -470,7 +488,7 @@ pub(super) fn factory_shell_lex(command: &str, projection: ShellProjection, dept
         &mut word_quoted,
         &mut ends, command.len(),
     );
-    ShellLexed { tokens, literals, ends, unresolved_at, parameters }
+    ShellLexed { tokens, literals, ends, unresolved_at, parameters, inert_dollars }
 }
 
 /// Return shell statements with heredoc bodies and comments removed. Quoted

@@ -1298,11 +1298,12 @@ fn is_trusted_only_table(item: &toml_edit::Item) -> bool {
 
 /// Remove every trusted-only project table whose path `select` picks. The
 /// document is edited in place, so every other value, comment and table keeps
-/// its text and scope. `Ok(None)` means nothing matched.
+/// its text and scope. Returns the new text and the removed paths;
+/// `Ok(None)` means nothing matched.
 fn drop_trust_tables(
     config: &str,
     mut select: impl FnMut(&str) -> bool,
-) -> io::Result<Option<(String, usize)>> {
+) -> io::Result<Option<(String, Vec<String>)>> {
     let mut document: toml_edit::DocumentMut = config
         .parse()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error}")))?;
@@ -1323,17 +1324,25 @@ fn drop_trust_tables(
     for path in &doomed {
         projects.remove(path);
     }
-    Ok(Some((document.to_string(), doomed.len())))
+    Ok(Some((document.to_string(), doomed)))
 }
 
-/// A path inside a Cassy worktree root (`.../.cas/worktrees/<name>...`).
-/// Only these entries are Cassy's to prune at launch; an operator's own
-/// project, or one on an unmounted volume, is never touched.
-fn is_cas_worktree_path(path: &str) -> bool {
-    let parts: Vec<_> = Path::new(path).components().collect();
-    parts
-        .windows(3)
-        .any(|run| run[0].as_os_str() == ".cas" && run[1].as_os_str() == "worktrees")
+/// A removed Cassy worktree: `<repo>/.cas/worktrees/<name>` is gone while
+/// its `<repo>/.cas/worktrees` root still exists. Only these entries are
+/// Cassy's to prune at launch; an operator's own project, or any path on an
+/// unmounted volume or another machine (whose root is gone too), is kept.
+fn is_removed_cas_worktree(path: &str) -> bool {
+    let path = Path::new(path);
+    let parts: Vec<_> = path.components().collect();
+    let Some(at) = parts.windows(3).position(|run| {
+        run[0].as_os_str() == ".cas"
+            && run[1].as_os_str() == "worktrees"
+            && matches!(run[2], std::path::Component::Normal(_))
+    }) else {
+        return false;
+    };
+    let root: PathBuf = parts[..at + 2].iter().collect();
+    root.is_dir() && project_path_is_gone(&path.to_string_lossy())
 }
 
 /// An absolute project path that is gone from disk. Any other error (for
@@ -1362,22 +1371,32 @@ fn forget_project_trust_in(config_path: &Path, keys: &[String]) -> io::Result<us
     {
         return Ok(0);
     }
-    let mut dropped = 0;
+    let mut dropped = Vec::new();
     update_codex_config_locked(
         config_path,
         |existing| {
             let selected = drop_trust_tables(existing, |path| {
                 keys.iter().any(|key| key == path) && project_path_is_gone(path)
             })?;
-            let Some((updated, count)) = selected else {
+            let Some((updated, paths)) = selected else {
                 return Ok(None);
             };
-            dropped = count;
+            dropped = paths;
             Ok(Some(updated))
         },
-        |_| Ok(()),
+        |read_back| {
+            for key in &dropped {
+                if config_has_project(read_back, key).unwrap_or(true) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("read-back still trusts removed worktree {key}"),
+                    ));
+                }
+            }
+            Ok(())
+        },
     )?;
-    Ok(dropped)
+    Ok(dropped.len())
 }
 
 /// Every Codex config a linked worktree of this repository was trusted in,
@@ -1415,7 +1434,9 @@ fn register_trust_config(config_path: &Path, workdir: &Path) -> io::Result<()> {
 /// default Codex config and from every config a worker of `main_checkout`
 /// was trusted in. Call after the directory is gone; an entry whose path
 /// still exists is kept. Every config is attempted: one that cannot be read
-/// or written is returned with its error and never stops the others.
+/// or written (or an unreadable registry) is returned with its error and
+/// never stops the others. A key spelled differently from how Cassy writes it
+/// is missed here; the next launch against that config prunes it.
 /// Returns the number of entries removed and the per-config failures.
 pub fn forget_worktree_trust(
     main_checkout: &Path,
@@ -1426,17 +1447,22 @@ pub fn forget_worktree_trust(
         .map(|home| home.join("config.toml"))
         .into_iter()
         .collect();
-    if let Ok(registry) = std::fs::read_to_string(trust_registry(main_checkout)) {
-        configs.extend(
-            registry
+    let mut failures = Vec::new();
+    let main =
+        linked_worktree_main_checkout(main_checkout).unwrap_or_else(|| main_checkout.to_path_buf());
+    let registry = trust_registry(&main);
+    match std::fs::read_to_string(&registry) {
+        Ok(listed) => configs.extend(
+            listed
                 .lines()
                 .filter(|line| !line.is_empty())
                 .map(PathBuf::from),
-        );
+        ),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => failures.push((registry, error)),
     }
     let mut seen = Vec::new();
     let mut dropped = 0;
-    let mut failures = Vec::new();
     for config in configs {
         let canonical = std::fs::canonicalize(&config).unwrap_or(config);
         if seen.contains(&canonical) {
@@ -1666,15 +1692,14 @@ pub fn ensure_project_trusted_in(
             // worktrees that are gone, so the config never accumulates them.
             // A prune that cannot parse the file leaves it to the append.
             let selected = drop_trust_tables(existing, |path| {
-                !keys.iter().any(|key| key == path)
-                    && is_cas_worktree_path(path)
-                    && project_path_is_gone(path)
+                !keys.iter().any(|key| key == path) && is_removed_cas_worktree(path)
             })
             .ok()
-            .flatten();
+            .flatten()
+            .filter(|(updated, _)| toml::from_str::<toml::Value>(updated).is_ok());
             let mut updated = match selected {
-                Some((updated, count)) => {
-                    pruned = count;
+                Some((updated, paths)) => {
+                    pruned = paths.len();
                     updated
                 }
                 None => existing.to_string(),
@@ -1899,7 +1924,7 @@ mod tests {
              [projects.\"{untrusted}\"]\ntrust_level = \"untrusted\"\n\n\
              [projects.\"{commented}\"] # keep me\ntrust_level = \"trusted\"\n",
             quoted = gone("repo/.cas/worktrees/quoted"),
-            unmounted = gone("Volumes/ext/project"),
+            unmounted = gone("Volumes/ext/repo/.cas/worktrees/w"),
             custom = gone("repo/.cas/worktrees/custom"),
             untrusted = gone("repo/.cas/worktrees/untrusted"),
             commented = gone("repo/.cas/worktrees/commented"),
@@ -1907,7 +1932,11 @@ mod tests {
         let stale: String = (0..1_700)
             .map(|n| trust_entry_block(&worktrees.join(format!("old-{n}")).to_string_lossy()))
             .collect();
-        std::fs::write(&config_path, format!("{keep}{stale}")).unwrap();
+        let more: String = (0..10)
+            .map(|n| trust_entry_block(&worktrees.join(format!("old-tail-{n}")).to_string_lossy()))
+            .collect();
+        let tail = "\n[projects.\"/srv/operator\"]\ntrust_level = \"trusted\"\n";
+        std::fs::write(&config_path, format!("{keep}{stale}{tail}{more}")).unwrap();
 
         std::thread::scope(|scope| {
             for worker in &workers {
@@ -1923,6 +1952,7 @@ mod tests {
             "non-Cassy and operator tables must be untouched:\n{written}"
         );
         assert!(!written.contains("old-"), "{written}");
+        assert!(written.contains(&format!("{keep}{tail}")), "{written}");
         for worker in &workers {
             assert!(config_has_project(&written, &worker.to_string_lossy()).unwrap());
         }
@@ -1964,7 +1994,7 @@ mod tests {
         assert_eq!((dropped, failures.len()), (0, 1), "{failures:?}");
         std::fs::remove_dir_all(&worktree).unwrap();
         let (dropped, failures) = forget_worktree_trust(&main, &worktree);
-        assert!(dropped > 0);
+        assert_eq!(dropped, project_trust_keys(&worktree).len());
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert_eq!(failures[0].0, std::fs::canonicalize(&unreadable).unwrap());
 

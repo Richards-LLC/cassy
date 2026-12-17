@@ -31,14 +31,23 @@ pub trait CiRetryHooks {
 pub type MergeFuture<'a> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<MergeOutcome>> + Send + 'a>>;
 
+/// cas-38c3: how one daemon re-entry settled, mapped directly from the merge
+/// handler's one post-processor (`merge_response::settle`).
 pub enum MergeOutcome {
+    /// CI, this delivery's own merge or the target lock still pending. The
+    /// intent keeps its place.
     Pending,
-    Held(String),
-    /// cas-38c3: admission held the delivery for a recorded or automatic
-    /// continuation (see `refusal_is_hold`). The intent retires quietly.
-    Released(String),
-    Refused(String),
-    Accepted { queued: bool, close_held: bool },
+    /// GH #2833: queued behind the target's in-flight gate run.
+    GateHeld(String),
+    /// Held for an automatic or recorded continuation (a verdict marker).
+    /// The intent retires quietly.
+    HeldQuiet,
+    /// Held by a gate only a person can clear. The queue place is released,
+    /// the intent retires and the supervisor gets one notice naming `hold`.
+    HeldNeedsAction { hold: String, detail: String },
+    /// Refused for good; `ci_red` names the red lane SHA.
+    Refused { detail: String, ci_red: Option<String> },
+    Landed { close_held: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,10 +128,10 @@ pub fn intent_path(root: &Path, task: &str) -> PathBuf {
     directory(root).join(format!("{task}.json"))
 }
 
-/// cas-38c3: a merge of `task` at `sha` took its target lock, so its queued
-/// intent is spent. Other intents for the task are kept.
-pub fn withdraw_queued(root: &Path, task: &str, sha: &str) {
-    let path = intent_path(root, task);
+/// cas-38c3: a merge with queue `key` at `sha` took its target lock, so its
+/// queued intent is spent. Other intents for the key are kept.
+pub fn withdraw_queued(root: &Path, key: &str, sha: &str) {
+    let path = intent_path(root, key);
     if let Some(request) = std::fs::read(&path).ok()
         .and_then(|bytes| serde_json::from_slice::<Retry>(&bytes).ok())
         .filter(|request| request.target_queue.is_some() && request.gate_hold.is_none() && request.sha == sha)
@@ -443,8 +452,8 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
             retire_unless_replaced(&path, &request);
             continue;
         }
-        if request.task_id().is_some_and(|task| crate::worktree::target_lock::queue_turn(root, task)
-            == crate::worktree::target_lock::QueueTurn::Waiting)
+        if crate::worktree::target_lock::queue_turn(root, &request.task)
+            == crate::worktree::target_lock::QueueTurn::Waiting
         {
             continue;
         }
@@ -645,16 +654,33 @@ fn hold_notice(root: &Path, request: &Retry, session: &str, detail: &str) -> Res
 }
 
 fn leave_queue(root: &Path, request: &Retry) {
+    crate::worktree::target_lock::leave_queue(root, &request.task);
+}
+
+/// cas-38c3: one notice when a queued merge's turn met a hold only a person
+/// can clear. It names the hold; the queue place is already released.
+fn held_notice(root: &Path, request: &Retry, session: &str, hold: &str, detail: &str) -> Result<()> {
     if let Some(task) = request.task_id() {
-        crate::worktree::target_lock::leave_queue(root, task);
+        cas_store::note_delivery_reason(root, task, &cas_store::DeliveryReason::held(hold), Some(detail), &request.supervisor);
     }
+    let key = format!("merge-held:{}:{}", request.task, request.sha);
+    let body = format!(
+        "Queued merge of {} at {} is held by {hold} and left the target queue: {detail}\nClear {hold}, then request the merge again.",
+        request.task, request.sha,
+    );
+    crate::store::open_prompt_queue_store(root)?.enqueue_idempotent(
+        &format!("lifecycle-wake:{key}"), "supervisor", &body, Some(session),
+        Some(&format!("Queued merge held by {hold}")), Some(cas_store::NotificationPriority::Normal),
+        &key, Some(&cas_store::QueueOrigin::Daemon),
+    )?;
+    Ok(())
 }
 
 /// cas-38c3: a queued entry that took its turn but found CI still pending
 /// waits on a clock that starts at that turn, never inside the target lock.
 fn queued_pending(root: &Path, request: &Retry, session: &str) -> Result<bool> {
     use crate::worktree::target_lock::{QueueTurn, queue_turn};
-    if request.task_id().is_none_or(|task| queue_turn(root, task) != QueueTurn::NotQueued) {
+    if queue_turn(root, &request.task) != QueueTurn::NotQueued {
         return Ok(false);
     }
     match request.target_queue.as_ref().and_then(|queue| queue.turn_at) {
@@ -690,17 +716,19 @@ fn replace(root: &Path, current: &Retry, next: &Retry) -> Result<bool> {
     Ok(true)
 }
 
-/// cas-38c3: a merge of `task` at `sha` entered its target's lock queue. An
-/// armed record for that SHA becomes a queued entry and keeps its identity;
+/// cas-38c3: a merge with queue `key` at `sha` entered its target's lock
+/// queue. An armed record for that SHA becomes a queued entry and keeps its
+/// identity (a gate-held record leaves the gate queue for the lock queue);
 /// any other record is replaced by `request`. False when nothing is queued.
-pub fn enqueue(root: &Path, task: &str, sha: &str, request: Option<&Retry>) -> Result<bool> {
-    let current = std::fs::read(intent_path(root, task)).ok()
+pub fn enqueue(root: &Path, key: &str, sha: &str, request: Option<&Retry>) -> Result<bool> {
+    let current = std::fs::read(intent_path(root, key)).ok()
         .and_then(|bytes| serde_json::from_slice::<Retry>(&bytes).ok());
     match (current, request) {
         (Some(current), _) if current.sha == sha => {
-            if current.target_queue.is_none() {
+            if current.target_queue.is_none() || current.gate_hold.is_some() {
                 let mut queued = current.clone();
                 queued.target_queue = Some(TargetQueue::default());
+                queued.gate_hold = None;
                 replace(root, &current, &queued)?;
                 if let Some(task) = queued.task_id() {
                     cas_store::note_delivery_reason(root, task,
@@ -877,23 +905,28 @@ async fn attempt(
         // CI can change between the poll and admission. Keep the exact-SHA retry queued.
         MergeOutcome::Pending if queued => queued_pending(root, request, session),
         MergeOutcome::Pending => Ok(false),
-        MergeOutcome::Held(message) => {
+        MergeOutcome::GateHeld(message) => {
             hold_notice(root, request, session, &message)?;
             Ok(false)
         }
-        MergeOutcome::Released(_) => {
+        MergeOutcome::HeldQuiet => {
             leave_queue(root, request);
             Ok(true)
         }
-        MergeOutcome::Refused(message) => {
+        MergeOutcome::HeldNeedsAction { hold, detail } => {
             leave_queue(root, request);
-            notice(&message, None)?;
+            held_notice(root, request, session, &hold, &detail)?;
             Ok(true)
         }
-        MergeOutcome::Accepted { queued, close_held } => {
+        MergeOutcome::Refused { detail, ci_red } => {
+            leave_queue(root, request);
+            notice(&detail, ci_red.as_deref())?;
+            Ok(true)
+        }
+        MergeOutcome::Landed { close_held } => {
             landing_notice(root, request, &supervisor)?;
             let target_ref = target_ref(root, request);
-            if !queued && !crate::worktree::GitOperations::new(request.repo.clone())
+            if !crate::worktree::GitOperations::new(request.repo.clone())
                 .is_ancestor(&request.sha, &target_ref)
             {
                 notice(&format!(

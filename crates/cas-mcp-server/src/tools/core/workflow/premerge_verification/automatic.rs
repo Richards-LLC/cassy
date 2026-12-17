@@ -1524,18 +1524,25 @@ pub async fn approved(
     let owner = CasCore::with_daemon(core.cas_root.clone(), None, core.daemon.clone());
     owner.bind_agent_identity(executor.clone(), crate::AgentIdentitySource::ServerInternal)?;
     let _phase = crate::tools::service::mutation_receipt::phase("verification_auto_merge");
+    let allow_trunk = held_allows_trunk(&core.cas_root, &dispatch.task_id);
     let result = crate::async_runtime::heap_future(|| {
         owner.worktree_merge(
             &candidate.source_branch,
             false,
             Some(&dispatch.task_id),
-            held_allows_trunk(&core.cas_root, &dispatch.task_id),
+            allow_trunk,
             Some(false),
             false,
             None,
         )
     })
     .await;
+    // cas-38c3: the same post-processor as every other merge caller: a merge
+    // this approval re-queued on a new verdict records that verdict's marker.
+    use crate::tools::service::merge_response::{Joined, Settled, settle};
+    let joined: Joined = Ok(result);
+    let settled = settle(&owner, Some(&dispatch.task_id), allow_trunk, &joined, ());
+    let result = joined.unwrap_or_else(|error| Err(McpError::internal_error(error.to_string(), None)));
     let landed = matches!(&result, Ok(result) if result.is_error != Some(true));
     let detail = match result {
         // cas-25ad: a crown taken from a holder that was not live says so.
@@ -1558,11 +1565,16 @@ pub async fn approved(
                 return Ok(retired);
             }
             let detail = format!("Approved; automatic merge held: {other:?}");
-            let reason = other.as_ref().err().and_then(|error| error.data.as_ref())
-                .and_then(|data| data["reason"].as_str());
-            if let Some(reason) = reason.filter(|reason| crate::supervisor_notices::hold_continues_automatically(reason)) {
-                notice(core, dispatch, &detail, &format!("{}:approved", dispatch.id), "approved", Some(reason)).map_err(fail)?;
-                return Ok(detail);
+            let reason = match &other {
+                Err(error) => error.data.as_ref(),
+                Ok(result) => result.structured_content.as_ref(),
+            }.and_then(|data| data["reason"].as_str());
+            match settled {
+                Settled::QueuedOnVerdict { .. } | Settled::Pending | Settled::GateHeld(_) | Settled::HeldQuiet => {
+                    notice(core, dispatch, &detail, &format!("{}:approved", dispatch.id), "approved", reason).map_err(fail)?;
+                    return Ok(detail);
+                }
+                Settled::Landed { .. } | Settled::HeldNeedsAction { .. } | Settled::Refused { .. } => {}
             }
             // GH #2837: any other outcome refused the merge. A Debug dump in an
             // "Approved" verification notice read as success for 45 minutes;

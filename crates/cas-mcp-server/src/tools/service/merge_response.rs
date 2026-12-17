@@ -417,36 +417,16 @@ impl MutationResponseReceipt {
             tracing::warn!(%error, receipt_id = %self.id, "MCP merge receipt could not be finalized");
         }
         let summary = super::server_handler::late_close_summary(&joined);
-        let queued = queued_dispatch(&joined).map(|(dispatch, batch)| (dispatch.to_owned(), batch.map(str::to_owned)));
-        let held_on_verdict = queued.is_some() || matches!(&joined, Ok(Err(error))
-            if error.data.as_ref().is_some_and(|data| data["reason"] == "candidate_preparation_pending"));
         let automatic_hold = hold_needs_no_action(&joined);
+        let settled = (!state.as_ref().is_ok_and(|state| *state == "interrupted")).then(|| settle(
+            &service.inner, self.task.as_deref(), self.allow_trunk, &joined, service.tool_work.permit()));
         let mut result = joined.unwrap_or_else(|error| Err(rmcp::ErrorData::internal_error(
             format!("Merge handler ended abnormally: {error}"), None)));
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
-        if held_on_verdict
-            && let Some(task) = &self.task
-            && let Err(error) = crate::tools::core::workflow::premerge_verification::record_held_allow_trunk(
-                &service.inner.cas_root, task, self.allow_trunk)
-        {
-            tracing::warn!(%task, %error, "held merge's allow_trunk not recorded; its approval cannot replay it");
-        }
-        if state.as_ref().is_ok_and(|state| *state == "interrupted") {
-            result = Ok(self.merge_answer("interrupted", "UNKNOWN", None, Some(&receipt.timings())));
-        } else if let Some((dispatch, batch)) = &queued
-            && premerge::record_queued_merge(&service.inner.cas_root, dispatch)
-        {
-            result = Ok(self.queued_answer(dispatch, batch.as_deref()));
-            premerge::notify_if_retired(&service.inner, dispatch);
-            if let Some(approved) = premerge::approved_queued_dispatch(&service.inner.cas_root, dispatch) {
-                let (core, work) = (service.inner.clone(), service.tool_work.permit());
-                tokio::runtime::Handle::current().spawn(async move {
-                    let _work = work;
-                    if let Err(error) = core.continue_premerge_after_verdict(&approved, cas_types::VerificationStatus::Approved).await {
-                        tracing::warn!(dispatch_id = %approved.id, error = %error.message, "approval given before the merge queued was not landed");
-                    }
-                });
-            }
+        match &settled {
+            None => result = Ok(self.merge_answer("interrupted", "UNKNOWN", None, Some(&receipt.timings()))),
+            Some(Settled::QueuedOnVerdict { dispatch, batch }) => result = Ok(self.queued_answer(dispatch, batch.as_deref())),
+            Some(_) => {}
         }
         if let Ok(answer) = &mut result {
             let timings = receipt.timings();
@@ -495,6 +475,97 @@ impl MutationResponseReceipt {
     }
 }
 
+/// cas-38c3: a red lane refusal's structured reason.
+pub const CI_RED: &str = "ci_red";
+/// cas-38c3: the production batch QA refusal's structured reason.
+pub const PRODUCTION_BATCH_QA_REQUIRED: &str = "production_batch_qa_required";
+
+/// cas-38c3: how one merge settled, for every caller: the tool handler,
+/// the daemon's queued-merge re-entry and an approval's continuation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Settled {
+    Landed { close_held: bool },
+    /// Held on a verdict whose queued-merge marker is now recorded; the
+    /// verdict continues the merge. `batch` is the production batch QA ask.
+    QueuedOnVerdict { dispatch: String, batch: Option<String> },
+    /// CI, this delivery's own merge or the target lock: retry as queued.
+    Pending,
+    /// GH #2833: queued behind the target's in-flight gate run.
+    GateHeld(String),
+    /// An automatic continuation owns the next step (`hold_needs_no_action`).
+    HeldQuiet,
+    /// A hold only a person clears: `hold` names it.
+    HeldNeedsAction { hold: String, message: String },
+    /// `ci_red` is the red lane SHA when red CI refused it.
+    Refused { message: String, ci_red: Option<String> },
+}
+
+/// cas-38c3: the one post-processor of a merge result. Records the held
+/// merge's allow_trunk and its queued-merge marker, drops a retired verdict's
+/// queued merge, continues an approval given before the marker existed, and
+/// classifies the outcome from structured reasons and gate codes only.
+/// `work` is held by that continuation until it ends.
+// gate-audit[allow_trunk]: input Forwarded to the held-merge record for the approval's continuation merge, which passes it to the G-140 resolver; no refusal is decided here.
+pub fn settle(
+    core: &crate::CasCore,
+    task: Option<&str>,
+    allow_trunk: bool,
+    joined: &Joined,
+    work: impl Send + 'static,
+) -> Settled {
+    let queued = queued_dispatch(joined);
+    let held_on_verdict = queued.is_some() || matches!(joined, Ok(Err(error))
+        if error.data.as_ref().is_some_and(|data| data["reason"] == "candidate_preparation_pending"));
+    if held_on_verdict
+        && let Some(task) = task
+        && let Err(error) = premerge::record_held_allow_trunk(&core.cas_root, task, allow_trunk)
+    {
+        tracing::warn!(%task, %error, "held merge's allow_trunk not recorded; its approval cannot replay it");
+    }
+    if let Some((dispatch, batch)) = queued
+        && premerge::record_queued_merge(&core.cas_root, dispatch)
+    {
+        premerge::notify_if_retired(core, dispatch);
+        if let Some(approved) = premerge::approved_queued_dispatch(&core.cas_root, dispatch) {
+            let core = core.clone();
+            tokio::runtime::Handle::current().spawn(async move {
+                let _work = work;
+                if let Err(error) = core.continue_premerge_after_verdict(&approved, cas_types::VerificationStatus::Approved).await {
+                    tracing::warn!(dispatch_id = %approved.id, error = %error.message, "approval given before the merge queued was not landed");
+                }
+            });
+        }
+        return Settled::QueuedOnVerdict { dispatch: dispatch.to_owned(), batch: batch.map(str::to_owned) };
+    }
+    let (data, message) = match joined {
+        Err(error) => return Settled::Refused { message: format!("Merge handler ended abnormally: {error}"), ci_red: None },
+        Ok(Ok(result)) => (result.structured_content.as_ref(), result.content.iter()
+            .filter_map(|content| content.as_text()).map(|text| text.text.as_str()).collect::<Vec<_>>().join("\n")),
+        Ok(Err(error)) => (error.data.as_ref(), error.message.to_string()),
+    };
+    let reason = data.and_then(|data| data["reason"].as_str());
+    if let Ok(Ok(result)) = joined && result.is_error != Some(true) && reason != Some(crate::factory_ci_retry::PR_MERGE_QUEUED) {
+        let open = task.and_then(|task| core.open_task_store().ok()?.get(task).ok()).is_some_and(|task| !task.is_terminal());
+        return Settled::Landed { close_held: open };
+    }
+    match reason {
+        Some(crate::factory_ci_retry::CI_PENDING_RETRY_ARMED | "delivery_merge_in_progress"
+            | cas_types::TARGET_LOCK_QUEUED_RETRY) => return Settled::Pending,
+        Some(crate::tools::core::workflow::gate_hold::GATE_HOLD_QUEUED) => return Settled::GateHeld(message),
+        _ => {}
+    }
+    if hold_needs_no_action(joined) {
+        return Settled::HeldQuiet;
+    }
+    match hold_name(data, &message) {
+        Some(hold) => Settled::HeldNeedsAction { hold, message },
+        None => Settled::Refused {
+            ci_red: (reason == Some(CI_RED)).then(|| data.and_then(|data| data["sha"].as_str()).map(str::to_owned)).flatten(),
+            message: format!("merge admission refused: {message}"),
+        },
+    }
+}
+
 fn queued_dispatch(joined: &Joined) -> Option<(&str, Option<&str>)> {
     let Ok(Err(error)) = joined else { return None };
     let dispatch = crate::tools::core::workflow::premerge_verification::queued_dispatch(error)?;
@@ -522,20 +593,30 @@ fn merge_is_held(joined: &Joined) -> bool {
     }
 }
 
-/// cas-38c3: the one list of merge refusals that hold a delivery for a
-/// recorded or automatic continuation. Every other refusal is terminal.
-pub fn refusal_is_hold(error: &rmcp::ErrorData) -> bool {
-    use crate::factory_ci_retry::{CI_PENDING, CI_PENDING_RETRY_ARMED};
-
-    error.data.as_ref().and_then(|data| data["reason"].as_str()).is_some_and(|reason| {
-        matches!(reason, CI_PENDING | CI_PENDING_RETRY_ARMED | cas_types::TARGET_LOCK_QUEUED_RETRY
-            | "review_recheck_failed")
-            || crate::supervisor_notices::hold_continues_automatically(reason)
-    })
+/// cas-38c3: whether a merge refusal holds the delivery rather than ending it.
+fn refusal_is_hold(error: &rmcp::ErrorData) -> bool {
+    error.data.as_ref().and_then(|data| data["reason"].as_str())
+        .is_some_and(crate::supervisor_notices::hold_continues_automatically)
         || crate::tools::core::workflow::premerge_verification::queued_dispatch(error).is_some()
-        || error.message.contains("PRODUCTION_BATCH_QA_REQUIRED")
-        || crate::gates::codes_in(&error.message).into_iter().any(|code|
-            matches!(code, "G-92" | "G-95" | "G-104" | "G-172" | "G-178"))
+        || hold_name(error.data.as_ref(), &error.message).is_some()
+}
+
+/// cas-38c3: the one list of holds only a person clears, named from the
+/// refusal's structured reason or its gate code; never from other text.
+fn hold_name(data: Option<&Value>, message: &str) -> Option<String> {
+    use crate::factory_ci_retry::{CI_PENDING, CI_PENDING_RETRY_ARMED};
+    let reason = data.and_then(|data| data["reason"].as_str());
+    if let Some(reason) = reason.filter(|reason| matches!(*reason, CI_PENDING | CI_PENDING_RETRY_ARMED
+        | cas_types::TARGET_LOCK_QUEUED_RETRY | "review_recheck_failed" | PRODUCTION_BATCH_QA_REQUIRED))
+    {
+        return Some(reason.to_string());
+    }
+    if data.is_some_and(|data| !data["production_batch_qa"].is_null()) {
+        return Some(PRODUCTION_BATCH_QA_REQUIRED.to_string());
+    }
+    crate::gates::codes_in(message).into_iter()
+        .find(|code| matches!(*code, "G-92" | "G-95" | "G-104" | "G-172" | "G-178"))
+        .map(str::to_string)
 }
 
 fn implicit_spawn_settled(root: &Path, outcome: &str, request_id: Option<i64>) -> bool {

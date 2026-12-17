@@ -3,15 +3,12 @@ use std::path::Path;
 
 use super::workflow_host::Host;
 use crate::factory_build_routing::{BuildRoutingHooks, Recipe, RoutingSession};
-use crate::factory_ci_retry::{
-    CI_PENDING_RETRY_ARMED, CiRetryHooks, CiStatus, MergeFuture, MergeOutcome, PR_MERGE_QUEUED,
-    Retry,
-};
+use crate::factory_ci_retry::{CiRetryHooks, CiStatus, MergeFuture, MergeOutcome, Retry};
 use crate::mcp::tools::core::workflow::{self, gate_hold};
 use crate::mcp::tools::service::factory_ops;
+use crate::mcp::tools::service::merge_response::{self, Settled};
 use crate::mcp::{AgentIdentitySource, CasCore};
 use crate::ui::factory::SessionManager;
-use rmcp::model::ContentBlock;
 
 impl BuildRoutingHooks for Host {
     fn sessions(&self) -> Result<Vec<RoutingSession>, String> {
@@ -104,45 +101,26 @@ impl CiRetryHooks for Host {
                     gate_released,
                 )
                 .await;
-            Ok::<_, anyhow::Error>(match result {
-                Err(error) => match error.data.as_ref().and_then(|data| data["reason"].as_str()) {
-                    Some(CI_PENDING_RETRY_ARMED | "delivery_merge_in_progress"
-                        | cas_types::TARGET_LOCK_QUEUED_RETRY) => MergeOutcome::Pending,
-                    Some(gate_hold::GATE_HOLD_QUEUED) => {
-                        MergeOutcome::Held(error.message.into_owned())
-                    }
-                    _ if crate::mcp::tools::service::merge_response::refusal_is_hold(&error) => {
-                        MergeOutcome::Released(error.message.into_owned())
-                    }
-                    _ => MergeOutcome::Refused(format!(
-                        "merge admission refused: {}",
-                        error.message
-                    )),
-                },
-                Ok(result) if result.is_error == Some(true) => {
-                    let detail = result
-                        .content
-                        .iter()
-                        .filter_map(|content| match content {
-                            ContentBlock::Text(text) => Some(text.text.as_str()),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    MergeOutcome::Refused(format!("merge handler refused: {detail}"))
-                }
-                Ok(result) => MergeOutcome::Accepted {
-                    queued: result
-                        .structured_content
-                        .as_ref()
-                        .and_then(|data| data["reason"].as_str())
-                        == Some(PR_MERGE_QUEUED),
-                    close_held: result.content.iter().any(|content| {
-                        matches!(content,
-                        ContentBlock::Text(text) if text.text.contains("Merge landed; close held"))
-                    }),
-                },
-            })
+            let settled = merge_response::settle(&core, request.task_id(), request.allow_trunk, &Ok(result), ());
+            Ok::<_, anyhow::Error>(merge_outcome(settled))
         })
+    }
+}
+
+/// cas-38c3: the daemon re-entry's outcome, mapped directly from the merge
+/// handler's one post-processor. A verdict-held merge with a production batch
+/// QA ask still needs its walk staffed, so it is not quiet.
+pub(crate) fn merge_outcome(settled: Settled) -> MergeOutcome {
+    match settled {
+        Settled::Landed { close_held } => MergeOutcome::Landed { close_held },
+        Settled::QueuedOnVerdict { batch: None, .. } | Settled::HeldQuiet => MergeOutcome::HeldQuiet,
+        Settled::QueuedOnVerdict { dispatch, batch: Some(batch) } => MergeOutcome::HeldNeedsAction {
+            hold: merge_response::PRODUCTION_BATCH_QA_REQUIRED.to_string(),
+            detail: format!("verification dispatch {dispatch} reviews this candidate, and the approved merge also needs production batch QA; staff its browser walk now: {batch}"),
+        },
+        Settled::Pending => MergeOutcome::Pending,
+        Settled::GateHeld(message) => MergeOutcome::GateHeld(message),
+        Settled::HeldNeedsAction { hold, message } => MergeOutcome::HeldNeedsAction { hold, detail: message },
+        Settled::Refused { message, ci_red } => MergeOutcome::Refused { detail: message, ci_red },
     }
 }

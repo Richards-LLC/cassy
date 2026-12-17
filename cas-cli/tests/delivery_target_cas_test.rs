@@ -1398,7 +1398,7 @@ async fn merge_retry_answers_at_once_while_the_same_delivery_holds_the_target_lo
         source: "daemon post-approval merge".into(),
         candidate: Some("ec4ae4d3ed".into()),
         acquired_at: "2026-12-08T20:44:00-05:00".into(),
-        intent: None,
+        ..LockHolder::default()
     };
     let TargetLockWait::Acquired(held) = lock_delivery_target_for(
         &fixture.cas_root, &canonical, "main", &daemon, Duration::ZERO, |_, _| {},

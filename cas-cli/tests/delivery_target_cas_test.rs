@@ -2214,18 +2214,20 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             }
         } else {
             assert_eq!(git_stdout(&fixture.repo.root, &["rev-parse", "main"]), fixture.receipt.target_sha);
-            assert_eq!(notices.len(), 1, "{outcome}: stopped lanes each send one notice");
-            assert_eq!(notices[0].factory_session.as_deref(), Some(session.as_str()));
             if let Some(dispatch) = held_dispatch {
                 // cas-c744: a new pending review holds publication, rather
                 // than allowing the old post-merge close-held scenario.
-                // pin: this stop notice identifies review admission, not a red CI result.
-                assert!(notices[0].prompt.contains("PRE-MERGE VERIFICATION"), "{notices:?}");
+                // cas-38c3: a hold is not a refusal. The retry retires quietly;
+                // the review's approval continues the merge.
+                assert!(notices.is_empty(), "{outcome}: a review hold sends no stop notice: {notices:?}");
                 assert_eq!(cas_store::get_latest_verification_dispatch(&fixture.cas_root, &fixture.task_id).unwrap().unwrap().id,
                     dispatch.id, "automatic retry cannot replace the pending review");
                 let task = open_task_store(&fixture.cas_root).unwrap().get(&fixture.task_id).unwrap();
                 assert_eq!(task.status, TaskStatus::AwaitingMerge);
                 assert!(task.deliverables.green_merge_commit.is_none());
+            } else {
+                assert_eq!(notices.len(), 1, "{outcome}: stopped lanes each send one notice");
+                assert_eq!(notices[0].factory_session.as_deref(), Some(session.as_str()));
             }
         }
     }

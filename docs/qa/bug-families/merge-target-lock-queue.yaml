@@ -1,5 +1,5 @@
 title: Approved merges queued behind a held target lock land in arrival order, and the holder keeps the lock only through publication
-statement: A merge that waits for another merge of the same target takes a FIFO place and lands when its turn comes, without a supervisor retry. A parked, approved merge persists its intent: when the waiting call stops, pauses or exits, the intent keeps its queue place without a time limit and the daemon lands it through every gate on its turn. The lock holder releases the lock once its landing is published, and a merge that adds no builtin content does not rerun the reference-history generator. A queued or in-flight merge counts as a merge attempt for the green-but-unmerged notice.
+statement: A merge that waits for another merge of the same target takes a FIFO place and lands when its turn comes, without a supervisor retry. A parked, approved merge persists its intent. When the waiting call stops, pauses or exits, the intent keeps its queue place without a time limit and the daemon lands it through every gate on its turn. The lock holder releases the lock once its landing is published, and a merge that adds no builtin content does not rerun the reference-history generator. A queued or in-flight merge counts as a merge attempt for the green-but-unmerged notice.
 found: 2026-12-16
 tasks: [cas-38c3]
 journeys: [FACTORY-MERGE]

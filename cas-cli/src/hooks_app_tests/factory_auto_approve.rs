@@ -601,33 +601,44 @@ fn factory_write_under_another_session_scratchpad_is_denied() {
     }
 }
 
-/// cas-cbb4: a Codex session has no Claude scratchpad. It gets
-/// `/tmp/codex-<uid>/<session>/scratchpad`, may create it (Codex runs any call
-/// the hook does not deny), and its refusals name that root instead of
-/// Claude's pattern; another session's stays refused.
+/// cas-cbb4: a Codex session has no Claude scratchpad. SessionStart creates
+/// `/tmp/codex-<uid>/<session>/scratchpad`, owner-only, so a fresh session's
+/// first write lands there with no `mkdir` (Codex runs any call the hook does
+/// not deny). Its refusals name that root instead of Claude's pattern, and
+/// another session's stays refused.
 #[test]
 fn codex_session_writes_its_own_scratch_and_refusals_name_it() {
+    use std::os::unix::fs::PermissionsExt;
     let mut env = super::fixtures::home_env();
     set_role_env(&mut env, Some("worker"));
     env.set("CAS_HOOK_HARNESS", "codex");
     let tmp = tempfile::tempdir().expect("tempdir");
+    let session = format!("codex-cbb4-{}", uuid::Uuid::new_v4());
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
-    let tmp_root = std::path::Path::new("/tmp").canonicalize().unwrap();
-    let own = tmp_root.join(format!("codex-{uid}/codex-session/scratchpad")).display().to_string();
-    let other = own.replace("codex-session", "other-session");
-    let codex = |command: &str| {
-        let mut input = bash_input(command);
-        input.session_id = "codex-session".into();
-        input.tool_input = Some(serde_json::json!({"command": command, "workdir": "/test"}));
-        handle_pre_tool_use(&input, Some(tmp.path())).expect("handler ok")
+    let own = std::path::Path::new("/tmp").canonicalize().unwrap().join(format!("codex-{uid}/{session}/scratchpad"));
+    let input = |command: &str| HookInput {
+        session_id: session.clone(),
+        tool_input: Some(serde_json::json!({"command": command, "workdir": "/test"})),
+        ..bash_input(command)
     };
-    for command in [format!("mkdir -p {own}"), format!("echo x > {own}/pack.py")] {
-        let out = codex(&command);
-        assert!(deny_reason(&out).is_none(), "{command}: {out:?}");
-    }
+    let start = HookInput { hook_event_name: "SessionStart".into(), cwd: tmp.path().display().to_string(), ..input("") };
+    crate::hooks::handle_session_start(&start, None).expect("session start");
+    let mode = std::fs::metadata(&own).map(|meta| meta.permissions().mode() & 0o777);
+    let write = format!("echo x > {}/pack.py", own.display());
+    let hook = handle_pre_tool_use(&input(&write), Some(tmp.path())).expect("handler ok");
+    let ran = std::process::Command::new("sh").args(["-c", &write]).status().map(|status| status.success());
+    let written = std::fs::read_to_string(own.join("pack.py"));
+    std::fs::remove_dir_all(own.parent().unwrap()).unwrap();
+    assert_eq!(mode.unwrap(), 0o700);
+    assert!(deny_reason(&hook).is_none(), "{hook:?}");
+    assert!(ran.unwrap());
+    assert_eq!(written.unwrap(), "x\n");
+
+    let own = own.display().to_string();
+    let other = own.replace(&session, "other-session");
     for command in [format!("echo x > {other}/pack.py"), "echo x > /tmp/crisp-merlin-46-merge.log".into()] {
-        let reason = deny_reason(&codex(&command)).expect("refused");
+        let reason = deny_reason(&handle_pre_tool_use(&input(&command), Some(tmp.path())).unwrap()).expect("refused");
         assert!(reason.contains(&format!("`{own}/`")) && !reason.contains("/tmp/claude-"), "{reason}");
     }
 }

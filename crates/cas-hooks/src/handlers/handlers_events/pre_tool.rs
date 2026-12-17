@@ -40,6 +40,7 @@ pub use git_scope::{ShellGitPush, shell_git_pushes};
 pub use shell_syntax::{ShellHeredoc, shell_command_invocations, shell_heredocs};
 #[cfg(test)]
 pub(crate) use workspace_contract::is_harness_session_scratchpad;
+pub(crate) use workspace_contract::ensure_codex_session_scratch;
 #[cfg(any(test, feature = "test-support"))]
 pub use operator_guards::{CASSY_CONFIG_DENIAL, OPERATOR_POLICY_COMMAND_DENIAL, operator_policy_command_denial};
 #[cfg(any(test, feature = "test-support"))]

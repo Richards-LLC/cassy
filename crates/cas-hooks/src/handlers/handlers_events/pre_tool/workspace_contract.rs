@@ -253,8 +253,9 @@ pub(crate) fn is_harness_session_scratchpad(path: &std::path::Path, session_id: 
 
 /// cas-cbb4: the scratch root of a Codex or agy session, neither of which gets
 /// Claude Code's scratchpad. Codex has no scratch directory of its own, so the
-/// session gets `/tmp/codex-<uid>/<session>/scratchpad` and creates it; agy
-/// keeps `brain/<conversation>/scratch` beside the transcript its hook names.
+/// session gets `/tmp/codex-<uid>/<session>/scratchpad`, which SessionStart
+/// creates ([`ensure_codex_session_scratch`]); agy keeps
+/// `brain/<conversation>/scratch` beside the transcript its hook names.
 /// Only the base is canonicalized, so a symlink at or below the root cannot
 /// widen it. `None` for any other harness.
 pub(super) fn native_session_scratch_root(input: &HookInput) -> Option<std::path::PathBuf> {
@@ -279,6 +280,21 @@ pub(super) fn native_session_scratch_root(input: &HookInput) -> Option<std::path
         return None;
     };
     Some(brain.canonicalize().ok()?.join(conversation).join("scratch"))
+}
+
+/// cas-cbb4: create a Codex session's scratch root at SessionStart, owner-only,
+/// so its first direct write there needs no `mkdir`. agy creates its own.
+pub(crate) fn ensure_codex_session_scratch(input: &HookInput) {
+    use std::os::unix::fs::DirBuilderExt;
+    if !cas_core::env_overlay::var("CAS_HOOK_HARNESS").is_ok_and(|harness| harness.eq_ignore_ascii_case("codex")) {
+        return;
+    }
+    let Some(root) = native_session_scratch_root(input) else {
+        return;
+    };
+    if let Err(error) = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&root) {
+        tracing::warn!(%error, root = %root.display(), "could not create the Codex session scratch");
+    }
 }
 
 #[cfg(test)]

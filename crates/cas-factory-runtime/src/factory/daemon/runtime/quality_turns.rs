@@ -1388,7 +1388,10 @@ impl Scanner {
                             },
                         )
                     })
-                } else if let Some(account) = source.account_dir.as_deref() {
+                } else if let Some(account) = source.account_dir.as_deref()
+                    // agy keeps one state directory; only its hooks' record names the conversation.
+                    .filter(|_| source.cli != cas_mux::SupervisorCli::Agy)
+                {
                     // The generic worker resolver honors named accounts only
                     // for Codex. Bind this scanner to every explicit account.
                     let directory = if source.cli == cas_mux::SupervisorCli::Claude {

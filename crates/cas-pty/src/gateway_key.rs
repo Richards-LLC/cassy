@@ -8,6 +8,10 @@ pub const GATEWAY_KEY_FILE_ENV: &str = "CAS_FACTORY_GATEWAY_KEY_FILE";
 pub const CODEX_GATEWAY_KEY_ENV: &str = "CAS_GATEWAY_API_KEY";
 /// Variable a gateway agy worker reads for its enterprise-gateway key.
 pub const AGY_GATEWAY_KEY_ENV: &str = "AGY_LLM_GATEWAY_API_KEY";
+/// Set to `gateway` only by Commander's New Session on the factory daemon
+/// whose supervisor goes through the home gateway. Daemon-only: `Pty::spawn`
+/// never passes it to a pane, so no nested launch inherits it.
+pub const SUPERVISOR_ROUTE_ENV: &str = "CAS_FACTORY_SUPERVISOR_ROUTE";
 
 /// Read the client key. Refuses a file readable by group or others, and a
 /// key that could not travel as one header value. Errors never echo the key.

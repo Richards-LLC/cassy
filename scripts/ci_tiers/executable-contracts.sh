@@ -396,6 +396,28 @@ mkdir -p "$guard_tmp/bin"
 cat >"$guard_tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"${FAKE_GH_LOG:?}"
+# cas-46b9: the jobs of factory run 792, by fixture mode.
+jobs_fixture() {
+    python3 - "$1" <<'PY'
+import json, sys
+mode = sys.argv[1]
+jobs = [{"name": "Docs Lint", "status": "completed", "conclusion": "success"}]
+names = ["Fast Validation", "Fast Validation — suite archive build",
+         "Fast Validation — suite archive build (heavy slot)"] + [f"Fast Validation — suite shard {k}/3" for k in (1, 2, 3)]
+for name in names:
+    conclusion = "success"
+    if name.endswith("(heavy slot)"):
+        conclusion = "cancelled" if mode == "cancelled-optional" else "success"
+    if mode == "lint-only" and name.startswith("Fast Validation"):
+        conclusion = "skipped"
+    if mode == "cancelled-shard" and name.endswith("2/3"):
+        conclusion = "cancelled"
+    if mode == "missing-shard" and name.endswith("3/3"):
+        continue
+    jobs.append({"name": f"Full lane / {name}", "status": "completed", "conclusion": conclusion})
+print(json.dumps({"jobs": jobs}))
+PY
+}
 case "${FAKE_GH_MODE:?}:$*" in
   hit:*actions/artifacts*) printf '%s\n' '{"artifacts":[{"expired":false,"workflow_run":{"id":123}}]}' ;;
   hit:*actions/runs/123*) printf '%s\n' '{"event":"pull_request","status":"completed","conclusion":"success","html_url":"https://example.test/actions/runs/123"}' ;;
@@ -407,8 +429,11 @@ case "${FAKE_GH_MODE:?}:$*" in
   merge-in-progress:*actions/runs/790*) printf '%s\n' '{"event":"merge_group","status":"in_progress","conclusion":null,"html_url":"https://example.test/actions/runs/790"}' ;;
   merge-wrong-event:*actions/artifacts*) printf '%s\n' '{"artifacts":[{"expired":false,"workflow_run":{"id":791}}]}' ;;
   merge-wrong-event:*actions/runs/791*) printf '%s\n' '{"event":"push","status":"completed","conclusion":"success","html_url":"https://example.test/actions/runs/791"}' ;;
-  factory-hit:*actions/artifacts*) printf '%s\n' '{"artifacts":[{"expired":false,"workflow_run":{"id":792}}]}' ;;
-  factory-hit:*actions/runs/792*) printf '%s\n' '{"event":"push","head_branch":"factory/loyal-owl-35","status":"completed","conclusion":"success","html_url":"https://example.test/actions/runs/792"}' ;;
+  factory-*:*actions/artifacts*) printf '%s\n' '{"artifacts":[{"expired":false,"workflow_run":{"id":792}}]}' ;;
+  factory-cancelled-optional:*actions/runs/792/jobs*) jobs_fixture cancelled-optional ;;
+  factory-cancelled-optional:*actions/runs/792*) printf '%s\n' '{"event":"push","head_branch":"factory/candidate/loyal-owl-35/abc","status":"completed","conclusion":"cancelled","html_url":"https://example.test/actions/runs/792"}' ;;
+  factory-*:*actions/runs/792/jobs*) jobs_fixture "${FAKE_GH_MODE#factory-}" ;;
+  factory-*:*actions/runs/792*) printf '%s\n' '{"event":"push","head_branch":"factory/loyal-owl-35","status":"completed","conclusion":"success","html_url":"https://example.test/actions/runs/792"}' ;;
   miss:*actions/artifacts*) printf '%s\n' '{"artifacts":[]}' ;;
   error:*) exit 1 ;;
   *) exit 2 ;;
@@ -427,11 +452,10 @@ run_guard() {
     cat "$output"
 }
 
-hit_output="$(run_guard merge-hit)"
-require_text "$hit_output" 'run-heavy=false' 'matching successful queue receipt skips heavy work'
-require_text "$hit_output" 'prior-run-url=https://example.test/actions/runs/789' 'matching receipt exposes the queue run URL'
+run_guard merge-hit >/dev/null
 require_text "$(<"$guard_tmp/gh.log")" "merge-queue-validated-tree-$guard_tree" 'heavy lookup queries the exact current Git tree'
-for mode in miss hit merge-in-progress merge-wrong-event error; do
+# cas-46b9: a merge_group run tests a selection, so it no longer vouches.
+for mode in miss hit merge-hit merge-in-progress merge-wrong-event error; do
     output_path="$(run_guard "$mode")"
     require_text "$output_path" 'run-heavy=true' "$mode receipt evidence fails closed to heavy work"
     require_absent "$output_path" 'run-heavy=false' "$mode receipt evidence never dedupes"
@@ -447,21 +471,21 @@ run_merge_queue_guard() {
     cat "$output"
 }
 
-merge_hit_output="$(run_merge_queue_guard merge-hit)"
-require_text "$merge_hit_output" 'run-fast-validation=false' 'matching successful merge-queue receipt skips main-push Fast Validation'
-require_text "$merge_hit_output" 'validating-run-id=789' 'matching merge-queue receipt exposes the validating run id'
-require_text "$merge_hit_output" 'prior-run-url=https://example.test/actions/runs/789' 'matching merge-queue receipt exposes the validating run URL'
+run_merge_queue_guard merge-hit >/dev/null
 require_text "$(<"$guard_tmp/gh.log")" "merge-queue-validated-tree-$guard_tree" 'merge-queue lookup queries the exact current Git tree'
-for mode in miss merge-in-progress merge-wrong-event error; do
+# cas-46b9: only a qualifying full factory proof skips the main-push suite.
+for mode in miss merge-hit merge-in-progress merge-wrong-event error factory-lint-only factory-cancelled-shard factory-missing-shard; do
     output_path="$(run_merge_queue_guard "$mode")"
-    require_text "$output_path" 'run-fast-validation=true' "$mode merge-queue evidence fails closed to Fast Validation"
-    require_absent "$output_path" 'run-fast-validation=false' "$mode merge-queue evidence never dedupes"
+    require_text "$output_path" 'run-fast-validation=true' "$mode receipt evidence fails closed to Fast Validation"
+    require_absent "$output_path" 'run-fast-validation=false' "$mode receipt evidence never dedupes"
 done
 
-require_text "$merge_hit_output" 'reuse-source=merge-queue' 'main-push reuse names the merge-queue receipt'
-factory_hit_output="$(run_merge_queue_guard factory-hit)"
-require_text "$factory_hit_output" 'run-fast-validation=false' 'a green factory push of the same tree skips main-push Fast Validation'
-require_text "$factory_hit_output" 'reuse-source=factory' 'main-push reuse names the factory receipt'
+for mode in factory-hit factory-cancelled-optional; do
+    factory_hit_output="$(run_merge_queue_guard "$mode")"
+    require_text "$factory_hit_output" 'run-fast-validation=false' "$mode: a full factory proof of the same tree skips main-push Fast Validation"
+    require_text "$factory_hit_output" 'reuse-source=factory' "$mode: main-push reuse names the factory receipt"
+    require_text "$factory_hit_output" 'validating-run-id=792' "$mode: main-push reuse names the validating run"
+done
 
 non_queue_output="$guard_tmp/queue-non-pr-ref.output"
 : >"$non_queue_output"
@@ -470,16 +494,18 @@ GITHUB_OUTPUT="$non_queue_output" GITHUB_EVENT_NAME=merge_group GITHUB_REF=refs/
     PATH="$guard_tmp/bin:$PATH" "$merge_queue_guard" >/dev/null
 require_absent "$(<"$non_queue_output")" 'run-fast-validation=false' 'a queue ref without a PR number never skips'
 
+# cas-46b9 negative control: without the required-jobs check, the cancelled
+# shard above would have skipped the main-push suite.
 mutated_guard="$guard_tmp/check-ci-merge-queue-validation-mutated.sh"
-sed 's/\.event == "merge_group"/.event == "push"/' "$merge_queue_guard" >"$mutated_guard"
+sed 's/|| ! qualifying_jobs <<<"\$jobs"/|| false/' "$merge_queue_guard" >"$mutated_guard"
 chmod +x "$mutated_guard"
-mutation_output="$guard_tmp/merge-event-mutation.output"
+require_absent "$(<"$mutated_guard")" 'qualifying_jobs <<<' 'the mutation removes the required-jobs check'
+mutation_output="$guard_tmp/required-jobs-mutation.output"
 : >"$mutation_output"
 GITHUB_OUTPUT="$mutation_output" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main \
-    GITHUB_REPOSITORY=example/repo FAKE_GH_MODE=merge-hit FAKE_GH_LOG="$guard_tmp/gh.log" \
+    GITHUB_REPOSITORY=example/repo FAKE_GH_MODE=factory-cancelled-shard FAKE_GH_LOG="$guard_tmp/gh.log" \
     PATH="$guard_tmp/bin:$PATH" "$mutated_guard" >/dev/null
-require_text "$(<"$mutation_output")" 'run-fast-validation=true' 'mutating merge_group receipt trust prevents the shortcut'
-require_absent "$(<"$mutation_output")" 'run-fast-validation=false' 'mutated event predicate cannot skip the main-push suite'
+require_text "$(<"$mutation_output")" 'run-fast-validation=false' 'the required-jobs check is what keeps a cancelled shard from vouching'
 rm -rf "$guard_tmp"
 
 all_actions="$(python3 "$policy_parser" scalars .github/actions/setup-rust-linux/action.yml .github/workflows/ci.yml .github/workflows/release.yml)"

@@ -45,13 +45,13 @@ export function routeLabel(route: FleetAgent["route"]): string {
   return "Direct";
 }
 
-/** The session's routes from worker reports, once any worker used the gateway. The supervisor never routes. */
+/** The session's routes from worker reports, once any worker used the gateway. The supervisor reports no route here. */
 export function routeSummary(agents: readonly (FleetAgent | undefined)[]): string | undefined {
   const count = (kind: string) => agents.filter(agent => agent?.route?.kind === kind).length;
   const gateway = count("gateway"), fallback = count("fallback");
   if (!gateway && !fallback) return undefined;
   const parts = [gateway && `${gateway} via home gateway`, fallback && `${fallback} fell back to direct`, count("direct") && `${count("direct")} direct`].filter(Boolean);
-  return `Workers: ${parts.join(", ")}. The supervisor runs direct.`;
+  return `Workers: ${parts.join(", ")}.`;
 }
 
 /** Display clock only; this component has no connection or polling authority. */

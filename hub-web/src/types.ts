@@ -82,6 +82,8 @@ export interface HubSession {
   model?: string;
   effort?: string;
   account_email?: string;
+  /** `gateway` when the supervisor's model traffic goes through the home gateway (cas-8604); omitted when direct and by older hubs. */
+  supervisor_route?: "gateway";
   /** The supervisor's account and its usage windows as Cassy last read them; older hubs omit both. */
   account?: string;
   usage?: SessionUsage;

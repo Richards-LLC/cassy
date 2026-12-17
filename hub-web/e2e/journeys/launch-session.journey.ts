@@ -432,13 +432,16 @@ test("HUB-J13 check native account usage before starting without switching", jou
   expect(calls).toContain("claude:main"); expect(calls).toContain("codex:main");
 });
 
-// Home-gateway routing: New session pins the worker route and names its scope;
+// Home-gateway routing: New session shows the route with the supervisor, carries
+// a supported supervisor without a local sign-in, and pins the route on the launch;
 // Accounts keeps hub accounts apart from native profiles, read-only.
-test("HUB-J13 choose the home gateway for workers and read the hub's accounts", journeyPart, async ({ page, journey }) => {
+test("HUB-J13 choose the home gateway for the session and read the hub's accounts", journeyPart, async ({ page, journey }) => {
   const launch = atlasLaunch();
+  // The incident: the project's gateway is on and ready, and every Claude account reads signed out.
+  launch.profiles!.claude!.profiles = launch.profiles!.claude!.profiles.map(profile => ({ ...profile, logged_in: false }));
   const hub = await journey.hub({ machines: [structuredClone(ATLAS)], paired: ["atlas"], scopes: { atlas: [...SCOPES, "session-launch"] }, launch: { atlas: launch } });
   const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization,dpop,content-type", "access-control-allow-methods": "GET,OPTIONS" };
-  const gateway = { available: true, preselected: "direct", clients: ["claude", "codex"] };
+  const gateway = { available: true, preselected: "gateway", clients: ["claude", "codex"], supervisor_clients: ["claude", "codex"] };
   await page.route(/^https:\/\/atlas\.test\/v1\/launch\/profiles(?:\?.*)?$/, route => {
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     const target = new URL(route.request().url()).searchParams.get("target");
@@ -454,21 +457,23 @@ test("HUB-J13 choose the home gateway for workers and read the hub's accounts", 
   const sheet = page.getByRole("dialog", { name: "New session", exact: true });
   for (const width of [1280, 390]) for (const colorScheme of ["light", "dark"] as const) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 800 }); await page.emulateMedia({ colorScheme });
-    await journey.stage(`Worker route in New session at ${width} ${colorScheme}`, async () => {
+    await journey.stage(`Supervisor route in New session at ${width} ${colorScheme}`, async () => {
       await newSession(page).click();
       const route = sheet.getByTestId("launch-route");
       await expect(route).toBeHidden();
       await sheet.getByRole("radio", { name: /ledger-api/ }).click();
       await footer(sheet, "Next").click();
-      await footer(sheet, "Next").click();
-      await expect(railStep(sheet, 3)).toHaveAttribute("data-state", "current");
-      // No workers, nothing to route: the choice appears with the first worker.
-      await expect(route).toBeHidden();
-      await sheet.getByRole("button", { name: "More workers", exact: true }).click();
+      await expect(railStep(sheet, 2)).toHaveAttribute("data-state", "current");
+      // No workers: the supervisor's route is shown, and a carried supervisor needs no sign-in.
       await expect(route).toBeVisible();
-      await expect(route.locator('input[name="launch-route"][value="direct"]')).toBeChecked();
-      await route.locator("label").filter({ has: page.locator('input[value="gateway"]') }).click();
       await expect(route.locator('input[name="launch-route"][value="gateway"]')).toBeChecked();
+      await expect(route).toContainText("The Claude supervisor goes through it");
+      await expect(sheet.locator('input[name="launch-account"][value="old@petrastella.io"]')).toBeAttached();
+      await expect(sheet.locator('[data-launch-action="sign-in"]')).toHaveCount(0);
+      // Direct still needs a signed-in account.
+      await route.locator("label").filter({ has: page.locator('input[value="direct"]') }).click();
+      await expect(sheet.locator('[data-account="old@petrastella.io"] [data-launch-action="sign-in"]')).toBeVisible();
+      await expect(sheet.locator('input[name="launch-account"]')).toHaveCount(0);
       await route.scrollIntoViewIfNeeded();
       expect(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth), "no sideways scrolling").toBe(true);
     });
@@ -485,17 +490,12 @@ test("HUB-J13 choose the home gateway for workers and read the hub's accounts", 
     });
     await page.getByRole("button", { name: "Close accounts" }).click();
   }
-  await journey.stage("Start pins the gateway route for the session's workers", async () => {
+  await journey.stage("Start on the project step sends the supervisor through the gateway with no workers", async () => {
     await newSession(page).click();
     await sheet.getByRole("radio", { name: /ledger-api/ }).click();
-    await footer(sheet, "Next").click();
-    await footer(sheet, "Next").click();
-    await sheet.getByRole("button", { name: "More workers", exact: true }).click();
-    const route = sheet.getByTestId("launch-route");
-    await route.locator("label").filter({ has: page.locator('input[value="gateway"]') }).click();
-    await expect(route.locator('input[name="launch-route"][value="gateway"]')).toBeChecked();
     await footer(sheet, "Start").click();
     await expect.poll(() => hub.launches.length).toBe(1);
-    expect(hub.launches[0].body).toMatchObject({ target: target("p-ledger"), workers: 1, routing: "gateway" });
+    expect(hub.launches[0].body).toMatchObject({ target: target("p-ledger"), supervisor_cli: "claude", routing: "gateway" });
+    expect(hub.launches[0].body).not.toHaveProperty("workers");
   });
 });

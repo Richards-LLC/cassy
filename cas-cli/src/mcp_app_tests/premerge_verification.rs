@@ -64,6 +64,8 @@ fn carries_an_answer_for_unchanged_delivery_after_target_movement() {
         repository: Some(prior_candidate.proof.clone()),
         requester_agent_id: "worker".into(),
         owner_agent_id: "supervisor".into(),
+        owner_factory_session: None,
+        owner_machine_id: None,
         verifier_agent_id: Some("verifier".into()),
         capability_id: None,
         state: cas_types::VerificationDispatchState::Resolved,
@@ -1633,14 +1635,25 @@ fn batch_delivery(id: &str) -> BatchDelivery {
 }
 
 fn approved_train_delivery(target: &str) -> ApprovedTrainDelivery {
-    let delivery = train_delivery(target, None);
-    record_approval(&delivery.root, &delivery.dispatch);
+    approved_train_delivery_for(target, None, |_| None)
+}
+
+/// `owner_session`: the supervisor registers in that factory session and owns
+/// the train, so train authority (G-113) applies to the merge. `in_review`
+/// runs once the review is dispatched, before its approval is recorded, and
+/// may name the live supervisor that records it instead of the owner, as a
+/// supervisor-direct verdict records its caller.
+fn approved_train_delivery_for(target: &str, owner_session: Option<&str>, in_review: impl FnOnce(&Path) -> Option<String>)
+    -> ApprovedTrainDelivery {
+    let delivery = train_delivery(target, owner_session, None);
+    let approver = in_review(delivery.root.as_path()).unwrap_or_else(|| delivery.dispatch.owner_agent_id.clone());
+    record_approval(&delivery.root, &delivery.dispatch, &approver);
     delivery
 }
 
 /// A parked train delivery whose review dispatch has no verdict yet. It edits
 /// README.md and, when named, also adds `also_delivered`.
-fn train_delivery(target: &str, also_delivered: Option<&str>) -> ApprovedTrainDelivery {
+fn train_delivery(target: &str, owner_session: Option<&str>, also_delivered: Option<&str>) -> ApprovedTrainDelivery {
     let mut env = TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
@@ -1660,7 +1673,8 @@ fn train_delivery(target: &str, also_delivered: Option<&str>) -> ApprovedTrainDe
     env.set("CAS_ROOT", &root);
     env.set("CAS_AGENT_ROLE", "supervisor");
     let core = CasCore::with_daemon(root.clone(), None, None);
-    let owner = cas_types::Agent::new_with_role("owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
+    let mut owner = cas_types::Agent::new_with_role("owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
+    owner.factory_session = owner_session.map(str::to_owned);
     core.open_agent_store().unwrap().register(&owner).unwrap();
     core.set_agent_id_for_testing(owner.id.clone());
     let mut task = Task::new("cas-f638".into(), "Approved delivery".into());
@@ -1671,6 +1685,7 @@ fn train_delivery(target: &str, also_delivered: Option<&str>) -> ApprovedTrainDe
     let mut epic = Task::new("cas-f638-epic".into(), "Train".into());
     epic.task_type = cas_types::TaskType::Epic;
     epic.branch = Some(target.into());
+    epic.epic_verification_owner = owner_session.map(|_| owner.id.clone());
     let tasks = core.open_task_store().unwrap();
     tasks.add(&epic).unwrap();
     tasks.add(&task).unwrap();
@@ -1686,13 +1701,13 @@ fn train_delivery(target: &str, also_delivered: Option<&str>) -> ApprovedTrainDe
     ApprovedTrainDelivery { _env: env, dir, root, core, task, source, candidate, dispatch }
 }
 
-/// The dispatch owner's direct approval of the exact candidate.
-fn record_approval(root: &Path, dispatch: &VerificationDispatch) {
+/// `approver`'s supervisor-direct approval of the exact candidate.
+fn record_approval(root: &Path, dispatch: &VerificationDispatch, approver: &str) {
     let mut verdict = Verification::new("ver-approved".into(), dispatch.task_id.clone());
     verdict.status = VerificationStatus::Approved;
     verdict.provenance = VerificationProvenance::SupervisorDirect;
-    verdict.agent_id = Some(dispatch.owner_agent_id.clone());
-    verdict.issuer_agent_id = Some(dispatch.owner_agent_id.clone());
+    verdict.agent_id = Some(approver.to_string());
+    verdict.issuer_agent_id = Some(approver.to_string());
     verdict.dispatch_id = Some(dispatch.id.clone());
     record_supervisor_rejection(root, &verdict, dispatch);
 }
@@ -1721,9 +1736,9 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
         ("conflict", AtTargetLock, Retired), ("broken", Queued, Held), ("broken", AtTargetLock, Held),
     ] {
         let case = format!("{edit} lands {lands:?}");
-        let delivery = train_delivery("main", (edit == "taken").then_some("CHANGES.md"));
+        let delivery = train_delivery("main", None, (edit == "taken").then_some("CHANGES.md"));
         if lands != BeforeVerdict {
-            record_approval(&delivery.root, &delivery.dispatch);
+            record_approval(&delivery.root, &delivery.dispatch, &delivery.dispatch.owner_agent_id);
         }
         let ApprovedTrainDelivery { _env, dir, root, core, task, source, candidate, dispatch } = delivery;
         let parent = core.open_task_store().unwrap().get_parent_epic(&task.id).unwrap();
@@ -1760,7 +1775,7 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
         if lands == BeforeVerdict {
             // AC2: the review still running when main moves keeps holding the merge.
             held_on_review();
-            record_approval(&root, &dispatch);
+            record_approval(&root, &dispatch, &dispatch.owner_agent_id);
         }
         let continuation = core.continue_premerge_after_verdict(&dispatch, VerificationStatus::Approved);
         let outcome = if lands == AtTargetLock {
@@ -2117,26 +2132,194 @@ fn approved_merge_continues_when_candidate_preparation_finishes_cas_f638() {
 /// holder once per dispatch and never attempts the merge.
 #[test]
 fn approved_default_branch_delivery_asks_the_crown_holder_cas_fc18() {
-    use crate::cloud::crown::{Supervisor, test_cloud};
     // `..` would drop the fixture's temp dir, and its `.cas`, on this line.
     let ApprovedTrainDelivery { _env, dir: _dir, root, core, task, dispatch, .. } = approved_train_delivery("main");
-    let mut config = std::fs::read_to_string(root.join("config.toml")).unwrap();
-    config.push_str("[project]\ncanonical_id='fixture'\n");
-    std::fs::write(root.join("config.toml"), config).unwrap();
-    crate::cloud::CloudConfig { endpoint: "http://127.0.0.1:9".into(), token: Some("token".into()), ..Default::default() }
-        .save_to_cas_dir(&root).unwrap();
-    test_cloud::occupy(&root, Supervisor { agent_id: "holder".into(), name: "soundwave".into(), machine: "soundwave".into() });
+    crown_held_elsewhere(&root);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     for _ in 0..2 {
         runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
     }
-    let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
-    let asked: Vec<String> = conn.prepare("SELECT json_extract(payload,'$.dedupe_key') FROM peer_message_outbox
-            WHERE json_extract(payload,'$.recipient_agent_id')='holder'").unwrap()
-        .query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
-    assert_eq!(asked, [format!("merge-ready:{}:{}", task.id, dispatch.id)]);
+    assert_eq!(merge_asks(&root), [format!("merge-ready:{}:{}", task.id, dispatch.id)]);
     let rows = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap();
     assert!(!format!("{rows:?}").contains("G-177"), "the peer attempted the crown holder's merge: {rows:?}");
+    // cas-89f0: the receipt credits the hand-off, not a merge nobody ran here.
+    assert_eq!(approval_receipt(&root, "handed-off", &dispatch).map(|receipt| receipt["handed_off_by"].clone()),
+        Some(serde_json::json!("owner")));
+    assert_eq!(approval_receipt(&root, "approved", &dispatch), None);
+}
+
+const CLOUD_PROJECT: &str = "[project]\ncanonical_id='fixture'\n";
+
+fn crown_held_elsewhere(root: &Path) {
+    use crate::cloud::crown::{Supervisor, test_cloud};
+    let config = std::fs::read_to_string(root.join("config.toml")).unwrap();
+    std::fs::write(root.join("config.toml"), format!("{config}{CLOUD_PROJECT}")).unwrap();
+    crate::cloud::CloudConfig { endpoint: "http://127.0.0.1:9".into(), token: Some("token".into()), ..Default::default() }
+        .save_to_cas_dir(root).unwrap();
+    test_cloud::occupy(root, Supervisor { agent_id: "holder".into(), name: "soundwave".into(), machine: "soundwave".into() });
+}
+
+fn unlink_cloud(root: &Path) {
+    let config = std::fs::read_to_string(root.join("config.toml")).unwrap();
+    std::fs::write(root.join("config.toml"), config.replace(CLOUD_PROJECT, "")).unwrap();
+    std::fs::remove_file(root.join("cloud.json")).unwrap();
+}
+
+fn merge_asks(root: &Path) -> Vec<String> {
+    rusqlite::Connection::open(root.join("cas.db")).unwrap()
+        .prepare("SELECT json_extract(payload,'$.dedupe_key') FROM peer_message_outbox
+            WHERE json_extract(payload,'$.recipient_agent_id')='holder'").unwrap()
+        .query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+}
+
+/// Dec 16, 11:33 AM ET (cas-89f0): a context respawn retired the train
+/// owner while its review ran. The approval merged as that retired owner and
+/// G-113 refused it although the respawned supervisor was live; the operator
+/// merged by hand. MCP shutdown deletes the row (`release_backend_tasks`);
+/// `unregister=false` keeps the shut-down row. Returns the live supervisor
+/// registered in `session` after the respawn.
+fn respawn_train_owner(root: &Path, session: &str, unregister: bool) -> cas_types::Agent {
+    let agents = crate::store::open_agent_store(root).unwrap();
+    let owner = agents.get("owner").unwrap();
+    agents.shutdown_registration(&owner, Some("context respawn")).unwrap();
+    if unregister {
+        agents.unregister_registration(&owner).unwrap();
+    }
+    let mut live = cas_types::Agent::new_with_role("owner-respawned".into(), "supervisor".into(),
+        cas_types::AgentRole::Supervisor);
+    live.factory_session = Some(session.into());
+    live.machine_id = owner.machine_id.clone();
+    agents.register(&live).unwrap();
+    live
+}
+
+fn landed(repo: &Path, source: &str, target: &str) -> bool {
+    Command::new("git").current_dir(repo).args(["merge-base", "--is-ancestor", source, target])
+        .status().unwrap().success()
+}
+
+/// `step`: `handed-off` (asked the crown holder) or `approved` (ran the merge).
+fn approval_receipt(root: &Path, step: &str, dispatch: &VerificationDispatch) -> Option<serde_json::Value> {
+    crate::store::open_supervisor_queue_store(root).unwrap()
+        .get_by_transition_key(&format!("automatic-verifier-{step}:{}", dispatch.id)).unwrap()
+        .map(|receipt| serde_json::from_str(&receipt.payload).unwrap())
+}
+
+/// A live supervisor of `session` on this machine registers under the owner's
+/// ID, as an explicit SessionStart in another factory may (registration.rs).
+fn reuse_owner_id(root: &Path, session: &str) -> cas_types::Agent {
+    let agents = crate::store::open_agent_store(root).unwrap();
+    let mut reused = cas_types::Agent::new_with_role("owner".into(), "other-supervisor".into(),
+        cas_types::AgentRole::Supervisor);
+    reused.factory_session = Some(session.into());
+    reused.machine_id = agents.get("owner-respawned").unwrap().machine_id;
+    agents.register(&reused).unwrap();
+    reused
+}
+
+/// AC4: the owner respawns between dispatch and approval. The merge runs as
+/// the live supervisor of the factory session recorded on the dispatch, even
+/// when the owner's ID is live again in another factory session.
+#[test]
+fn approved_merge_runs_as_the_respawned_supervisor_cas_89f0() {
+    for (unregister, reused) in [(true, false), (false, false), (true, true)] {
+        let case = format!("unregister={unregister} reused={reused}");
+        // The respawned supervisor records the approval of the review its predecessor dispatched.
+        let ApprovedTrainDelivery { _env, dir, root, core, source, dispatch, .. } =
+            approved_train_delivery_for("epic/train", Some("train-factory"), |root| {
+                let live = respawn_train_owner(root, "train-factory", unregister);
+                if reused {
+                    reuse_owner_id(root, "other-factory");
+                }
+                Some(live.id)
+            });
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
+        assert!(landed(dir.path(), &source, "epic/train"), "{case}: {detail}");
+        let payload = approval_receipt(&root, "approved", &dispatch).unwrap();
+        assert_eq!((&payload["requested_by"], &payload["executed_by"]),
+            (&serde_json::json!("owner"), &serde_json::json!("owner-respawned")), "{case}: {payload}");
+    }
+}
+
+/// The owner approves, then ends, stops heartbeating (still Active) or has its
+/// ID reused by a supervisor of another factory session, live or since gone
+/// stale, before the merge runs. A live supervisor of another factory session
+/// never speaks for the recorded one, nor does the owner ask the crown holder
+/// (FLOW.md rows 9, 10, 15).
+#[test]
+fn approved_merge_without_a_live_session_supervisor_refuses_g113_cas_89f0() {
+    for (target, asked_while_live) in [("epic/train", false), ("main", false), ("main", true)] {
+        for owner_end in ["deleted", "shut down", "heartbeat 301 s old", "ID reused in another factory",
+            "ID reused in another factory, then stale"] {
+            let case = format!("target={target} asked_while_live={asked_while_live} owner={owner_end}");
+            let ApprovedTrainDelivery { _env, dir, root, core, source, dispatch, .. } =
+                approved_train_delivery_for(target, Some("train-factory"), |_| None);
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            if target == "main" {
+                crown_held_elsewhere(&root);
+            }
+            if asked_while_live {
+                runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
+            }
+            if owner_end == "heartbeat 301 s old" {
+                let agents = crate::store::open_agent_store(&root).unwrap();
+                let mut owner = agents.get("owner").unwrap();
+                owner.last_heartbeat = chrono::Utc::now() - chrono::Duration::seconds(301);
+                agents.update(&owner).unwrap();
+            } else {
+                respawn_train_owner(&root, "other-factory", owner_end != "shut down");
+            }
+            if owner_end.starts_with("ID reused") {
+                let mut reused = reuse_owner_id(&root, "other-factory");
+                if owner_end.ends_with("stale") {
+                    reused.last_heartbeat = chrono::Utc::now() - chrono::Duration::seconds(301);
+                    crate::store::open_agent_store(&root).unwrap().update(&reused).unwrap();
+                }
+            }
+            let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
+            assert!(crate::gates::codes_in(&detail).contains(&"G-113"), "{case}: {detail}");
+            assert!(!landed(dir.path(), &source, target), "{case}: {detail}");
+            assert_eq!(merge_asks(&root).len(), usize::from(asked_while_live), "{case}");
+        }
+    }
+}
+
+/// A respawned supervisor replays the approval its predecessor handed to the
+/// crown holder: the holder is not asked twice while that ask may still be
+/// sent, even by a send leased past the retry lifetime. Only an abandoned ask
+/// is asked again. Once the crown no longer sits on another machine, the
+/// replay merges here, and the receipts keep both the hand-off and the
+/// executor (FLOW.md rows 4-6, 10-12, 16-18).
+#[test]
+fn crown_handoff_replay_asks_again_only_when_abandoned_and_a_later_local_merge_credits_its_executor_cas_89f0() {
+    for respawn in [None, Some(false), Some(true)] {
+        let ApprovedTrainDelivery { _env, dir, root, core, source, dispatch, .. } =
+            approved_train_delivery_for("main", Some("train-factory"), |_| None);
+        crown_held_elsewhere(&root);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
+        let executor = match respawn {
+            Some(unregister) => respawn_train_owner(&root, "train-factory", unregister).id,
+            None => "owner".to_string(),
+        };
+        runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
+        assert_eq!(merge_asks(&root).len(), 1, "respawn={respawn:?}");
+        let lifetime = crate::cloud::peer_mailbox::OUTBOX_TTL_SECS;
+        for (ask, asks) in [(format!("state='retrying',created_at=created_at-{lifetime}-1"), 1), ("state='abandoned'".into(), 2)] {
+            rusqlite::Connection::open(root.join("cas.db")).unwrap().execute(&format!(
+                "UPDATE peer_message_outbox SET {ask} WHERE id=(SELECT MAX(id) FROM peer_message_outbox
+                    WHERE json_extract(payload,'$.recipient_agent_id')='holder')"), []).unwrap();
+            runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
+            assert_eq!(merge_asks(&root).len(), asks, "respawn={respawn:?} {ask}");
+        }
+        unlink_cloud(&root);
+        let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
+        assert!(landed(dir.path(), &source, "main"), "respawn={respawn:?}: {detail}");
+        let receipt = |step| approval_receipt(&root, step, &dispatch).unwrap_or_default();
+        assert_eq!((&receipt("handed-off")["handed_off_by"], &receipt("approved")["executed_by"]),
+            (&serde_json::json!("owner"), &serde_json::json!(executor)), "respawn={respawn:?}");
+    }
 }
 
 #[test]

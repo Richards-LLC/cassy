@@ -184,12 +184,14 @@ pub(super) async fn launch_session<R: SessionReadModel>(
 }
 
 
+/// A listed profile; signed in unless the gateway carries the supervisor.
 fn selected_profile<'a>(
     name: &str,
     profiles: &'a [crate::hub::launch_env::LaunchProfile],
+    gateway: bool,
 ) -> Result<&'a str, (StatusCode, &'static str)> {
     match profiles.iter().find(|row| row.name == name) {
-        Some(row) if row.logged_in => Ok(&row.name),
+        Some(row) if row.logged_in || gateway => Ok(&row.name),
         Some(_) => Err((StatusCode::UNPROCESSABLE_ENTITY, "not_logged_in")),
         None => Err((StatusCode::BAD_REQUEST, "invalid_profile")),
     }
@@ -219,13 +221,19 @@ mod launch_profile_tests {
                 exclusion: None,
             },
         ];
-        assert_eq!(selected_profile("ready", &rows), Ok("ready"));
+        assert_eq!(selected_profile("ready", &rows, false), Ok("ready"));
         assert_eq!(
-            selected_profile("signed-out", &rows),
+            selected_profile("signed-out", &rows, false),
             Err((StatusCode::UNPROCESSABLE_ENTITY, "not_logged_in"))
         );
         assert_eq!(
-            selected_profile("unknown", &rows),
+            selected_profile("unknown", &rows, false),
+            Err((StatusCode::BAD_REQUEST, "invalid_profile"))
+        );
+        // The gateway carries the supervisor: any listed profile, never an unknown one.
+        assert_eq!(selected_profile("signed-out", &rows, true), Ok("signed-out"));
+        assert_eq!(
+            selected_profile("unknown", &rows, true),
             Err((StatusCode::BAD_REQUEST, "invalid_profile"))
         );
     }
@@ -344,6 +352,8 @@ fn launch_session_blocking(
     };
     trace.mark("resolve_target");
     let project_cas_root = root.join(".cas");
+    // A supervisor the ready gateway carries needs no direct sign-in.
+    let mut supervisor_routed = false;
     match request.routing.as_deref() {
         None | Some("direct") => {}
         Some("gateway") => {
@@ -355,6 +365,7 @@ fn launch_session_blocking(
                     option.reason.as_deref().unwrap_or("the home gateway is not ready"),
                 );
             }
+            supervisor_routed = option.supervisor_clients.iter().any(|cli| cli == supervisor_cli.backend().name());
         }
         Some(_) => {
             return launch_error(StatusCode::BAD_REQUEST, "invalid_routing", "routing must be direct or gateway");
@@ -371,7 +382,7 @@ fn launch_session_blocking(
                 );
             }
         };
-        match selected_profile(profile, &profiles) {
+        match selected_profile(profile, &profiles, supervisor_routed) {
             Ok(name) => name.to_owned(),
             Err((status, code)) => {
                 return launch_error(status, code, "selected profile is unavailable for this CLI");
@@ -431,7 +442,10 @@ fn launch_session_blocking(
             .into_response();
     }
     if let Some((name, started, profile)) = pending.get(&root) {
-        if started.elapsed() < Duration::from_secs(90) {
+        // A start that already ended (a refused supervisor leaves a receipt) no longer holds the project.
+        let ended = !sessions.iter().any(|session| &session.name == name && session.is_running)
+            && factory_host().recorded_birth(name).is_some();
+        if started.elapsed() < Duration::from_secs(90) && !ended {
             return (
                 StatusCode::ACCEPTED,
                 Json(serde_json::json!({"session":name, "attached":false, "profile":profile})),
@@ -441,7 +455,7 @@ fn launch_session_blocking(
     }
     pending.remove(&root);
 
-    let mut environment = match crate::hub::launch_env::resolve_for_project(supervisor_cli, Some(&chosen_profile), Some(&project_cas_root)) {
+    let mut environment = match crate::hub::launch_env::resolve_for_launch(supervisor_cli, Some(&chosen_profile), Some(&project_cas_root), supervisor_routed) {
         Ok(environment) => environment,
         Err(error) => {
             let code = match error {

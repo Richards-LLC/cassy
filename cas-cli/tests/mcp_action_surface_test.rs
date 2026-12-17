@@ -795,7 +795,8 @@ fn worker_tool_definitions_fit_byte_budgets() {
         ("task", 7_450),
         ("memory", 1_525),
         ("search", 2_850),
-        ("coordination", 2_400),
+        // Grew to state each sender's kinds and peer_transcript's regex (cas-e06d).
+        ("coordination", 2_475),
     ] {
         let tool = tools
             .iter()

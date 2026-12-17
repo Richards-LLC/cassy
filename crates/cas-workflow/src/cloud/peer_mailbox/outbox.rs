@@ -9,6 +9,9 @@ const BUILD_ROUTE_SEND_ATTEMPTS: u32 = 3;
 const STALE_BUILD_ROUTE: &str = "build route unstaffed past its lifetime";
 /// GH #1731 §4: an accepted send still undelivered this long alerts its sender.
 const DELIVERY_ALERT_SECS: i64 = 120;
+/// cas-89f0: an approved dispatch asks each crown holder to merge it once,
+/// whichever live supervisor of its session sends the ask after a respawn.
+pub const MERGE_READY_KEY_PREFIX: &str = "merge-ready:";
 
 #[derive(Debug, thiserror::Error)]
 pub enum PeerSendError {
@@ -194,11 +197,12 @@ fn enqueue(
         let mut replacement = false;
         if !message.dedupe_key.is_empty() {
             let existing: Option<(i64, Option<String>, bool)> = tx.query_row(
-                "SELECT id,cloud_id,COALESCE(state='abandoned' AND last_error=?5,0) FROM peer_message_outbox
-                 WHERE (sender_agent_id=?1 OR ?4)
+                "SELECT id,cloud_id,COALESCE(state='abandoned' AND (?6 OR last_error=?5),0) FROM peer_message_outbox
+                 WHERE (sender_agent_id=?1 OR ?4 OR ?6)
                  AND json_extract(CASE WHEN json_valid(payload) THEN payload END,'$.dedupe_key')=?2
                  AND (json_extract(CASE WHEN json_valid(payload) THEN payload END,'$.recipient_agent_id')=?3 OR ?4) ORDER BY id DESC LIMIT 1",
-                params![message.sender_agent_id, message.dedupe_key, message.recipient_agent_id, message.dedupe_key.starts_with("build-route:"), STALE_BUILD_ROUTE],
+                params![message.sender_agent_id, message.dedupe_key, message.recipient_agent_id, message.dedupe_key.starts_with("build-route:"), STALE_BUILD_ROUTE,
+                    message.dedupe_key.starts_with(MERGE_READY_KEY_PREFIX)],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             ).optional()?;
             if let Some((id, cloud_id, stale)) = existing {

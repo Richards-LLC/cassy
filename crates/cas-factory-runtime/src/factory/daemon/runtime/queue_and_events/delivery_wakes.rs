@@ -1746,11 +1746,12 @@ impl FactoryDaemon {
         })
     }
 
-    /// A Codex worker whose Cassy MCP server has not listed its tools yet (GH #2128).
-    /// The supervisor, broadcasts and other harnesses are unaffected.
+    /// A Codex or agy worker whose Cassy MCP server has not listed its tools yet
+    /// (GH #2128, cas-6527). The supervisor and other harnesses are unaffected.
     pub(super) fn worker_awaits_cassy_tools(&self, pane: &str) -> bool {
         self.app.mux.get(pane).is_some_and(|pane| {
-            matches!(pane.kind(), cas_mux::PaneKind::Worker) && pane.harness() == cas_mux::SupervisorCli::Codex
+            matches!(pane.kind(), cas_mux::PaneKind::Worker)
+                && matches!(pane.harness(), cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Agy)
         }) && !crate::factory_tools_ready::tools_listed(self.app.cas_dir(), &self.session_name, pane, cas_runtime::process_liveness::pid_alive)
     }
 

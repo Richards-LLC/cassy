@@ -27,26 +27,56 @@ if ! artifacts="$(gh api "/repos/$repository/actions/artifacts?name=$marker&per_
     exit 0
 fi
 
+# cas-46b9: main reuses only a qualifying full proof. The tree's receipt must
+# come from a completed factory push (factory/** including candidate refs) in
+# which every job .github/landing-receipt.json requires succeeded, every k/M
+# member of a job family included. A merge_group run tests a selection, a
+# lint-only or docs-only run skips the suite, and a cancelled required shard
+# proves nothing: each runs the main-push suite. A cancelled optional job does
+# not disqualify a run whose required jobs all passed (cas-f0b3).
+policy="$(git rev-parse --show-toplevel)/.github/landing-receipt.json"
+if [[ ! -f "$policy" ]]; then
+    echo "::warning::No landing-receipt policy at $policy; running Fast Validation."
+    exit 0
+fi
+
+qualifying_jobs() {
+    jq -e --slurpfile policy "$policy" '
+        [.jobs[] | {job: (.name | split(" / ") | last), status, conclusion}] as $jobs
+        | all($policy[0].required_jobs[]; . as $pattern
+            | ($pattern | endswith("*")) as $family
+            | [$jobs[] | select(if $family then (.job | startswith($pattern | .[:-1])) else .job == $pattern end)] as $matched
+            | ($matched | length) > 0
+              and all($matched[]; .status == "completed" and .conclusion == "success")
+              and (if $family then
+                    [$matched[] | .job | split(" ") | last | split("/") | map(tonumber? // -1)] as $members
+                    | all($members[]; length == 2)
+                      and ($members | map(.[1]) | unique | length) == 1
+                      and ($members | map(.[0]) | sort) == [range(1; $members[0][1] + 1)]
+                  else true end))' >/dev/null
+}
+
 mapfile -t run_ids < <(jq -r '.artifacts[] | select(.expired == false) | .workflow_run.id // empty' <<<"$artifacts")
 for run_id in "${run_ids[@]}"; do
     [[ "$run_id" =~ ^[0-9]+$ ]] || continue
     if ! run="$(gh api "/repos/$repository/actions/runs/$run_id" 2>/dev/null)"; then
         continue
     fi
-    # cas-ceca: a green factory push publishes the same receipt; any other
-    # push run never vouches for a tree.
-    if ! source="$(jq -er 'select(.status == "completed" and .conclusion == "success")
-            | if .event == "merge_group" then "merge-queue"
-              elif .event == "push" and ((.head_branch // "") | startswith("factory/")) then "factory"
-              else empty end' <<<"$run")"; then
+    if ! jq -e 'select(.status == "completed" and (.conclusion == "success" or .conclusion == "cancelled")
+            and .event == "push" and ((.head_branch // "") | startswith("factory/")))' <<<"$run" >/dev/null; then
+        continue
+    fi
+    if ! jobs="$(gh api "/repos/$repository/actions/runs/$run_id/jobs?filter=latest&per_page=100" 2>/dev/null)" \
+            || ! qualifying_jobs <<<"$jobs"; then
+        echo "Run $run_id carries the tree receipt but is not a qualifying full proof; not reusing it."
         continue
     fi
     run_url="$(jq -r '.html_url' <<<"$run")"
     if [[ "$run_url" == https://* ]]; then
-        printf 'run-fast-validation=false\nreuse-source=%s\nvalidating-run-id=%s\nprior-run-url=%s\n' "$source" "$run_id" "$run_url" >>"$output"
-        echo "::notice title=Fast Validation deduplicated::Tree $tree_hash already passed successful $source run $run_id ($run_url); skipping duplicate main-push Fast Validation and macOS work."
+        printf 'run-fast-validation=false\nreuse-source=factory\nvalidating-run-id=%s\nprior-run-url=%s\n' "$run_id" "$run_url" >>"$output"
+        echo "::notice title=Fast Validation deduplicated::Tree $tree_hash already passed every required job in factory run $run_id ($run_url); skipping duplicate main-push Fast Validation and macOS work."
         exit 0
     fi
 done
 
-echo "No completed successful merge-queue receipt exists for tree $tree_hash; running Fast Validation."
+echo "No qualifying full factory receipt exists for tree $tree_hash; running Fast Validation."

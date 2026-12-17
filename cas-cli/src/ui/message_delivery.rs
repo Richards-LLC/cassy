@@ -508,3 +508,13 @@ impl FactoryOpsUiHooks for Host {
         orphan_gc::parent_state(pid) == orphan_gc::ParentState::Alive
     }
 }
+
+/// cas-e06d: every operator kind the coordination schema publishes maps to a
+/// Commander wire kind.
+#[test]
+fn every_published_operator_kind_has_a_wire_kind() {
+    use crate::mcp::tools::service::agent_search_system::message::OPERATOR_MESSAGE_KINDS;
+    for kind in OPERATOR_MESSAGE_KINDS {
+        assert!((FACTORY_MESSAGES.operator_kind)(kind).is_some(), "{kind}");
+    }
+}

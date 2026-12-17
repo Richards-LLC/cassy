@@ -197,6 +197,56 @@ fn ready_hub_routes_the_worker_and_failed_readiness_starts_direct_on_the_same_ac
     }
 }
 
+/// cas-8604: Commander's New Session routes a Claude or Codex supervisor
+/// through the project's hub from startup, whatever the project setting says
+/// later. It has no direct sign-in to fall back on, so a hub that is down, or
+/// no longer routes that client, refuses the start instead of going direct.
+#[test]
+fn a_commander_routed_supervisor_goes_through_the_hub_or_refuses_cas_8604() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let temp = tempfile::tempdir().unwrap();
+    let cas_root = temp.path().join(".cas");
+    std::fs::create_dir_all(&cas_root).unwrap();
+    let endpoint = hub();
+    let key = key_file(temp.path(), "client.key", KEY, 0o600);
+    let supervisor = |cli: SupervisorCli| {
+        Pane::build_supervisor_config("supervisor", temp.path().to_path_buf(), Some(&cas_root), cli, cli, &[], None, None, None)
+    };
+    write_config(&cas_root, &format!("enabled = false\nendpoint = \"{endpoint}\"\nkey_file = \"{}\"\n", key.display()));
+    for cli in [SupervisorCli::Claude, SupervisorCli::Codex] {
+        let direct = supervisor(cli);
+        assert_eq!(transport(&direct), None, "{cli:?}: a supervisor Commander did not route is untouched");
+        let mut routed = direct.clone();
+        route_supervisor(&mut routed, Some(&cas_root), "supervisor");
+        assert_eq!(transport(&routed), Some("gateway"), "{cli:?}");
+        let env = |key: &str| routed.env.iter().rev().find_map(|(k, v)| (k == key).then_some(v.as_str()));
+        assert_eq!(env(GATEWAY_KEY_FILE_ENV), Some(key.to_str().unwrap()), "{cli:?}");
+        if cli == SupervisorCli::Codex {
+            assert!(routed.args.contains(&"model_provider=\"cas_gateway\"".to_string()));
+        } else {
+            assert_eq!(env("ANTHROPIC_BASE_URL"), Some(endpoint.as_str()));
+        }
+    }
+    // Its daemon carries the route, so a restart refuses before the live supervisor is touched.
+    env.set(SUPERVISOR_ROUTE_ENV, "gateway");
+    let mut mux = crate::Mux::new(24, 80);
+    mux.set_supervisor_launch(crate::SupervisorLaunch {
+        name: "supervisor".into(), cwd: temp.path().into(), cas_root: Some(cas_root.clone()),
+        cli: SupervisorCli::Claude, worker_cli: SupervisorCli::Claude, model: None, effort: None, teams: None,
+    });
+    for (gateway, reason) in [
+        (format!("endpoint = \"http://127.0.0.1:9\"\nkey_file = \"{}\"\n", key.display()), "the home gateway is not ready"),
+        (format!("endpoint = \"{endpoint}\"\nkey_file = \"{}\"\nclients = [\"codex\"]\n", key.display()), "no longer routes claude"),
+    ] {
+        write_config(&cas_root, &format!("enabled = true\n{gateway}"));
+        let refused = supervisor(SupervisorCli::Claude);
+        assert!(refusal(&refused).is_some_and(|why| why.contains(reason)), "{:?}", refusal(&refused));
+        assert!(!refused.env.iter().any(|(k, _)| k == "ANTHROPIC_BASE_URL"), "never direct on the hub's address");
+        let restart = mux.preflight_supervisor_restart(&[]).unwrap_err().to_string();
+        assert!(restart.contains(reason), "{restart}");
+    }
+}
+
 /// agy has no Google sign-in under the hub, and its catalogue there is the hub's whole
 /// listing, so an unpinned launch must land on a Gemini model; a hub with none is not
 /// an agy route.
@@ -245,6 +295,47 @@ fn agy_routes_through_the_hub_on_a_gemini_model_and_starts_direct_when_the_hub_h
     let direct = route(hub(), None);
     assert!(transport(&direct).unwrap().starts_with("direct"), "{:?}", transport(&direct));
     assert!(!direct.env.iter().any(|(k, _)| k == "AGY_LLM_GATEWAY_URL") && model_args(&direct).is_empty());
+}
+
+/// cas-a253: the hub's recorded listing has 96 models with gemini-4-neon-xhigh past
+/// agy's 32-model limit, so agy rejected the override and ran Neon at its default tier.
+#[test]
+fn agy_gateway_catalogue_keeps_the_requested_tier_inside_agys_custom_model_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let cas_root = temp.path().join(".cas");
+    std::fs::create_dir_all(&cas_root).unwrap();
+    let key = key_file(temp.path(), "client.key", KEY, 0o600);
+    let listing = include_str!("gateway_hub_models.json");
+    let ids: Vec<String> = serde_json::from_str::<serde_json::Value>(listing).unwrap()["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["id"].as_str().unwrap().to_string())
+        .collect();
+    assert!(ids.iter().position(|id| id == "gemini-4-neon-xhigh").unwrap() >= 32);
+    let launch = |model: &str| {
+        write_config(
+            &cas_root,
+            &format!("enabled = true\nendpoint = \"{}\"\nkey_file = \"{}\"\n", hub_serving(listing), key.display()),
+        );
+        let mut config = PtyConfig::agy(
+            "gw-probe", "worker", temp.path().to_path_buf(), Some(&cas_root), Some("sup"), None, Some(model), None, None,
+        );
+        apply(&mut config, Some(&cas_root), "gw-probe");
+        assert_eq!(transport(&config), Some("gateway"));
+        let catalogue = config.env.iter().rev().find_map(|(k, v)| (k == "AGY_LLM_GATEWAY_MODELS").then(|| v.clone()));
+        let launch_flags = config.args.iter().position(|arg| arg == "--dangerously-skip-permissions").unwrap() + 1;
+        (config.args.split_off(launch_flags), catalogue.unwrap())
+    };
+
+    let (args, catalogue) = launch("gemini-4-neon-xhigh");
+    assert_eq!(args, ["--model", "gemini-4-neon-xhigh"]);
+    assert_eq!(
+        catalogue,
+        "gemini-4-neon-xhigh,gemini-3-flash,gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-3.8-flash-tiered,\
+         gemini-4-carbon,gemini-4-carbon-high,gemini-4-hydrogen,gemini-4-hydrogen-xhigh,gemini-4-neon"
+    );
+    assert_eq!(launch("claude-opus-5-5").1.split(',').next(), Some("claude-opus-5-5"));
 }
 
 #[test]

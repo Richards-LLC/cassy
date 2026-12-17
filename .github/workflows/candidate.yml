@@ -1,0 +1,41 @@
+# Candidate CI (cas-46b9, CI v2 phase 1).
+#
+# A factory/candidate/<worker>/<sha> push is a landing proof: lane.yml skips
+# these refs, and this workflow always calls the full ci.yml pipeline, the same
+# graph a worker branch runs today. worktree_merge lands a delivery on main
+# only on a complete receipt from such a run (.github/landing-receipt.json).
+# Phase 3 may make lane.yml lighter; it can never reach a candidate.
+#
+# The workflow name stays "CI" and the job stays "Full lane": ci_completed
+# reminders, the factory CI watcher and lane-CI admission select by them.
+name: CI
+
+on:
+  push:
+    branches:
+      - "factory/candidate/**"
+
+# Each candidate ref names one SHA; a proof is never superseded mid-run.
+concurrency:
+  group: candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  full:
+    name: Full lane
+    if: github.event.deleted != true
+    permissions:
+      # The reusable-workflow ceiling lane.yml grants; GitHub validates every
+      # callee job, including the queue jobs a candidate skips.
+      contents: write
+      issues: write
+      actions: write
+      pull-requests: read
+      statuses: write
+    uses: ./.github/workflows/ci.yml
+    secrets:
+      CI_RUNNER_READ_TOKEN: ${{ secrets.CI_RUNNER_READ_TOKEN }}

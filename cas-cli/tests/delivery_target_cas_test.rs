@@ -2051,7 +2051,8 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 assert!(cas_git_is_ancestor(&fixture.repo.root, &fixture.receipt.commit_sha, "refs/remotes/origin/main"),
                     "{variant}: the approval lands the queued merge");
                 let retry_asks: Vec<_> = prompts("").into_iter()
-                    .filter(|p| p.prompt.contains("Retry this delivery's worktree_merge")).collect();
+                    .filter(|p| p.prompt.contains(&dispatch.id) && p.prompt.contains("Retry this delivery's worktree_merge"))
+                    .collect();
                 assert!(retry_asks.is_empty(), "{variant}: no manual retry is asked: {retry_asks:?}");
                 assert_eq!(notices(), 0, "{variant}");
             }

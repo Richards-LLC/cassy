@@ -1966,11 +1966,35 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "an encoded yank is a draft");
     daemon.process_input(b"\x1b[117;5u").await.unwrap();
     assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "an encoded Ctrl+U clears it");
+    // A client whose writer dropped the rest of a paste frame sends Zq next, read inside it. The
+    // pane it was bound for holds the message and a viewer's open frame holds nothing; at the
+    // limit both streams are retired, typing none of it and leaving the factory running.
+    let sock = daemon.app.cas_dir().join("test.sock");
+    let mut owner = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+    daemon.accept_clients().unwrap();
+    owner.write_all(b"\x1b]777;mode;select_off\x07").unwrap();
+    daemon.process_client_input().await.unwrap();
+    let mut viewer = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+    daemon.accept_clients().unwrap();
+    let at = Instant::now();
+    viewer.write_all(b"\x1b]777;paste;TEVBSw").unwrap();
+    daemon.process_client_input_at(at).await.unwrap();
+    assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "a viewer's frame holds no pane");
+    owner.write_all(b"\x1b]777;paste;TEVBSwZq").unwrap();
+    daemon.process_client_input_at(at).await.unwrap();
+    assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "the owner's frame holds its pane");
+    daemon.process_prompt_queue().await.unwrap();
+    settle_injected_writes(&mut daemon).await;
+    assert!(queue.message_delivery_report(id).unwrap().unwrap().delivered_at.is_none(), "it holds the message");
+    daemon.process_client_input_at(at + crate::factory::daemon::PENDING_INPUT_LIMIT).await.unwrap();
+    assert!(daemon.clients.is_empty() && !daemon.shutdown.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "the pane is released");
     // A sequence a client left unfinished ends with the wake, so the next draft still holds.
     daemon.app.mux.get(&supervisor).unwrap()
         .deliver_user_input(b"\x1b[1;", cas_mux::UserInputKind::KeyStream).await.unwrap();
     let typed = typed_once(&root, &mut daemon, body).await;
     assert!(!typed.contains("777;"), "no factory frame reached the pane: {typed:?}");
+    assert!(!typed.contains("TEVB") && !typed.contains("Zq"), "no retired input reached the pane: {typed:?}");
     assert!(!daemon.app.operator_draft_hold, "the notice ends with the draft");
     daemon.app.mux.get(&supervisor).unwrap()
         .deliver_user_input(b"n", cas_mux::UserInputKind::KeyStream).await.unwrap();
@@ -1986,7 +2010,6 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
         .deliver_user_input(b"\x7f", cas_mux::UserInputKind::KeyStream).await.unwrap();
     assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "and its length is known");
     // An Esc that ends the input at the socket's close, alone or before a detach, is the Esc key.
-    let sock = daemon.app.cas_dir().join("test.sock");
     let _viewer = std::os::unix::net::UnixStream::connect(&sock).unwrap();
     for tail in [b"".as_slice(), b"\x1b]777;detach\x07"] {
         let mut client = std::os::unix::net::UnixStream::connect(&sock).unwrap();

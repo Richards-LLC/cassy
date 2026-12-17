@@ -1095,7 +1095,7 @@ impl FactoryDaemon {
             } else if input_activity
                 || gui_activity
                 || ws_activity
-                || self.clients.values().any(|client| client.held_since.is_some())
+                || self.clients.values().any(|client| client.pending.is_some())
             {
                 8
             } else if spawning || self.spawn_task.is_some() || !self.pending_spawns.is_empty() {

@@ -15,7 +15,7 @@ use std::collections::{HashMap, VecDeque};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 
 /// Special escape sequence prefix for control messages from client
@@ -27,6 +27,9 @@ const CONTROL_SUFFIX: u8 = 0x07; // BEL
 const MAX_CLIENT_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 /// Seconds before another client can take input ownership.
 const INPUT_OWNER_IDLE_SECS: u64 = 2;
+/// How long a client's frame may stay open. A nonblocking writer that dropped its tail never sends
+/// the BEL, and later keys are indistinguishable from the lost tail, so the stream is retired.
+const PENDING_INPUT_LIMIT: Duration = Duration::from_secs(10);
 
 /// Factory daemon configuration
 #[derive(Debug, Clone)]
@@ -72,8 +75,18 @@ struct ClientConnection {
     client_rows: u16,
     /// A framed Ctrl-Q detach permits this session to continue headless.
     detaching: bool,
-    /// When the bytes waiting in `input_buf` for the rest of their key or frame arrived.
-    held_since: Option<Instant>,
+    /// Bytes in `input_buf` waiting for the rest of their key or frame.
+    pending: Option<PendingInput>,
+}
+
+/// A TUI client's partly read key or factory frame (cas-1837).
+struct PendingInput {
+    /// When it began; see [`PENDING_INPUT_LIMIT`].
+    began: Instant,
+    /// When the client last sent bytes. An unfinished key is whole once they stop.
+    read_at: Instant,
+    /// The pane this client could type into when it began. That pane alone is held meanwhile.
+    target: Option<String>,
 }
 
 /// A connected GUI client (cas-desktop) using length-prefixed JSON protocol

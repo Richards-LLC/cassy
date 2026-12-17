@@ -577,7 +577,8 @@ pub struct Pane {
     /// A daemon walk is driving one of the harness's own panels with keys, so
     /// nothing else may be typed into this pane until it ends.
     panel_hold: std::sync::atomic::AtomicBool,
-    /// An attached client sent part of a key or factory frame, so its input is still on the way.
+    /// A client that could type here sent part of a key or factory frame, so its input is still on
+    /// the way. The daemon releases it when the rest arrives or, at its limit, retires the client.
     input_hold: std::sync::atomic::AtomicBool,
     /// Counts input delivered for an attached client; the daemon's own panel keys
     /// never move it, so a walk can tell that someone else typed.
@@ -1993,7 +1994,7 @@ impl Pane {
             .store(held, std::sync::atomic::Ordering::Release);
     }
 
-    /// Hold or release the pane while an attached client's key or frame is only partly read (cas-1837).
+    /// Hold or release the pane while a key or frame bound for it is only partly read (cas-1837).
     pub fn hold_for_client_input(&self, held: bool) {
         self.input_hold
             .store(held, std::sync::atomic::Ordering::Release);

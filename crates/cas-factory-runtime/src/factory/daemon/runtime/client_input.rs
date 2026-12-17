@@ -25,6 +25,12 @@ fn record_client_resize(client: &mut ClientConnection, client_id: usize, cols: u
     client.needs_full_redraw = true;
 }
 
+/// Whether a client's input is taken now: no other client has typed within [`INPUT_OWNER_IDLE_SECS`].
+fn may_take_input(owner: Option<usize>, owner_last_activity: Instant, client_id: usize) -> bool {
+    owner.is_none_or(|owner| owner == client_id)
+        || owner_last_activity.elapsed() > Duration::from_secs(INPUT_OWNER_IDLE_SECS)
+}
+
 impl FactoryDaemon {
     pub(super) fn accept_clients(&mut self) -> anyhow::Result<bool> {
         let mut any_new = false;
@@ -76,7 +82,7 @@ impl FactoryDaemon {
                             client_cols: self.cols,
                             client_rows: self.rows,
                             detaching: false,
-                            held_since: None,
+                            pending: None,
                         },
                     );
                     any_new = true;
@@ -115,6 +121,7 @@ impl FactoryDaemon {
                 .map(|owner| owner.view_mode);
             let owner_is_full = prev_owner_mode == Some(ClientViewMode::Full);
             let prev_owner_compact = prev_owner_mode == Some(ClientViewMode::Compact);
+            let mut began = false;
             if let Some(client) = self.clients.get_mut(&client_id) {
                 let mut buf = [0u8; 4096];
                 let mut read_any = false;
@@ -146,30 +153,44 @@ impl FactoryDaemon {
                 }
 
                 // Parse input buffer for control sequences
-                let waited = client.held_since.is_some_and(|since| now.duration_since(since) >= cas_mux::LONE_ESC_WAIT);
+                let waited = client.pending.as_ref().is_some_and(|pending| now.duration_since(pending.read_at) >= cas_mux::LONE_ESC_WAIT);
                 let flush = disconnected.contains(&client_id) || (!read_any && waited);
                 let unread = client.input_buf.len();
                 let (input_data, events) = Self::parse_client_input(&mut client.input_buf, flush);
                 if !client.input_buf.is_empty() && client.input_buf.len() < unread {
                     visits.push((client_id, false));
                 }
-                client.held_since = if client.input_buf.is_empty() {
-                    None
-                } else if read_any {
-                    Some(now)
-                } else {
-                    client.held_since.or(Some(now))
+                let has_activity = !input_data.is_empty() || !events.is_empty();
+                client.pending = match client.pending.take() {
+                    _ if client.input_buf.is_empty() => None,
+                    Some(mut pending) if !has_activity => {
+                        if read_any {
+                            pending.read_at = now;
+                        }
+                        Some(pending)
+                    }
+                    _ => {
+                        began = true;
+                        Some(PendingInput { began: now, read_at: now, target: None })
+                    }
                 };
+                if client.pending.as_ref().is_some_and(|pending| now.duration_since(pending.began) >= PENDING_INPUT_LIMIT) {
+                    // Its tail is lost and later keys would be read as that tail: retire the stream
+                    // unread, as a detach, so neither reaches a pane and the factory keeps running.
+                    tracing::warn!(client_id, bytes = client.input_buf.len(), "retiring a TUI client whose frame never ended");
+                    client.input_buf.clear();
+                    client.pending = None;
+                    client.detaching = true;
+                    if !disconnected.contains(&client_id) {
+                        disconnected.push(client_id);
+                    }
+                }
                 if events.iter().any(|event| matches!(event, ControlEvent::Detach)) {
                     client.detaching = true;
                 }
                 recover_supervisor |= events.iter().any(|event| matches!(event, ControlEvent::RecoverSupervisor));
-                let has_activity = !input_data.is_empty() || !events.is_empty();
                 if has_activity {
-                    let can_take = self.owner_client_id.is_none()
-                        || self.owner_client_id == Some(client_id)
-                        || self.owner_last_activity.elapsed()
-                            > Duration::from_secs(INPUT_OWNER_IDLE_SECS);
+                    let can_take = may_take_input(self.owner_client_id, self.owner_last_activity, client_id);
                     if !can_take {
                         // Viewers retain their latest size without taking ownership.
                         for event in &events {
@@ -389,14 +410,22 @@ impl FactoryDaemon {
                     }
                 }
             }
+            if began {
+                // Set after the input before it, which may move focus. A viewer's input holds no pane.
+                let eligible = may_take_input(self.owner_client_id, self.owner_last_activity, client_id)
+                    && self.app.focused_accepts_input();
+                let target = self.app.mux.focused_id().filter(|_| eligible).map(str::to_owned);
+                if let Some(pending) = self.clients.get_mut(&client_id).and_then(|client| client.pending.as_mut()) {
+                    pending.target = target;
+                }
+            }
         }
 
         // Remove disconnected clients and recalibrate if any left
         self.disconnect_tui_clients(&disconnected);
-        let partial = self.clients.values().any(|client| client.held_since.is_some());
-        let focused = self.app.mux.focused_id().map(str::to_owned);
+        let held: Vec<String> = self.clients.values().filter_map(|client| client.pending.as_ref()?.target.clone()).collect();
         for pane in self.app.mux.panes() {
-            pane.hold_for_client_input(partial && focused.as_deref() == Some(pane.id()));
+            pane.hold_for_client_input(held.iter().any(|target| target == pane.id()));
         }
         if recover_supervisor {
             self.recover_supervisor_on_attach();

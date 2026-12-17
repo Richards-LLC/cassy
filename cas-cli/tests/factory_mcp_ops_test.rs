@@ -30,7 +30,6 @@ use cas_mcp::types::{CoordinationRequest, FactoryRequest, TaskRequest};
 use cas_mux::{Mux, MuxConfig, SupervisorCli};
 use cas_types::{AgentRole, DeliveryMode};
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::ContentBlock;
 use tempfile::TempDir;
 
 // The grouped integration harness owns the process-wide env/cwd lock.
@@ -38,6 +37,9 @@ use crate::test_env_guard::TestEnvGuard;
 #[path = "factory_mcp_ops_test/requests.rs"]
 mod requests;
 use requests::{coord_req, factory_req};
+#[path = "factory_mcp_ops_test/responses.rs"]
+mod responses;
+use responses::{get_text, queued_notification_id, worker_status_block};
 
 // =============================================================================
 // Test Fixture
@@ -943,32 +945,6 @@ async fn restart_spawn_queue_is_supervisor_only() {
         cas::factory_daemon_health::pending_reset(&env.cas_root, "session-worker-restart")
             .is_none()
     );
-}
-
-fn get_text(result: &rmcp::model::CallToolResult) -> String {
-    result
-        .content
-        .iter()
-        .filter_map(|c| match c {
-            ContentBlock::Text(t) => Some(t.text.clone()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn queued_notification_id(receipt: &str) -> i64 {
-    let (id, _) = receipt
-        .strip_prefix("queued #")
-        .and_then(|rest| rest.split_once(" → "))
-        .unwrap_or_else(|| panic!("expected a queued receipt with an id and target: {receipt}"));
-    id.parse().expect("queued receipt id must be an integer")
-}
-
-fn worker_status_block<'a>(text: &'a str, name: &str) -> Option<&'a str> {
-    let marker = format!(" | {name} (heartbeat:");
-    text.split("  liveness: ")
-        .find(|block| block.contains(&marker))
 }
 
 fn write_session_metadata(session_name: &str, epic_id: Option<&str>) {

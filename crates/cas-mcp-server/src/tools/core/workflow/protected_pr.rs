@@ -94,8 +94,22 @@ fn find_pr(
     }
 }
 
-/// A confirmed absent queue leaves the existing merge/publication path in
-/// force. The caller has already enforced review, CI, target and source admission.
+/// Whether a merge queue lands `target`, so a delivery reaches it through a
+/// pull request. A confirmed absent queue leaves the existing
+/// merge/publication path in force. Nothing is written here.
+pub(super) fn queued(repo: &Path, slug: &str, target: &str) -> Result<bool, String> {
+    let binary = crate::github_repo::gh_binary();
+    // cas-662e: a failed probe is not "no queue". Treating it as one
+    // merged locally into a queued main, or refused over the operator's
+    // edits in its checkout. Refuse before any target mutation.
+    crate::github_repo::merge_queue_enabled(slug, target, repo, &binary, PROBE).map_err(|error| {
+        tracing::warn!(%slug, %target, %error, "merge queue probe failed; merge refused before any local merge");
+        format!("merge queue state unknown for {target} ({error}); no merge was attempted, retry worktree_merge")
+    })
+}
+
+/// The exact-source pull request of a delivery into a [`queued`] target. The
+/// caller has already enforced review, CI, target and source admission.
 pub(super) fn prepare(
     repo: &Path,
     slug: &str,
@@ -103,21 +117,7 @@ pub(super) fn prepare(
     target: &str,
     head: &str,
     task: Option<&Task>,
-) -> Result<Option<PullRequest>, String> {
-    let binary = crate::github_repo::gh_binary();
-    match crate::github_repo::merge_queue_enabled(slug, target, repo, &binary, PROBE) {
-        Ok(true) => {}
-        Ok(false) => return Ok(None),
-        // cas-662e: a failed probe is not "no queue". Treating it as one
-        // merged locally into a queued main, or refused over the operator's
-        // edits in its checkout. Refuse before any target mutation.
-        Err(error) => {
-            tracing::warn!(%slug, %target, %error, "merge queue probe failed; merge refused before any local merge");
-            return Err(format!(
-                "merge queue state unknown for {target} ({error}); no merge was attempted, retry worktree_merge"
-            ));
-        }
-    }
+) -> Result<PullRequest, String> {
     let body = crate::review_body::delivery_body(
         repo,
         task,
@@ -141,7 +141,7 @@ pub(super) fn prepare(
         if pr.draft {
             gh(repo, &["pr", "ready", &pr.url, "--repo", slug])?;
         }
-        return Ok(Some(pr));
+        return Ok(pr);
     }
     let mut file = tempfile::NamedTempFile::new().map_err(|_| "cannot create PR body file")?;
     file.write_all(body.as_bytes())
@@ -171,9 +171,7 @@ pub(super) fn prepare(
         Ok(url) => url,
         // A concurrent retry may have created it. Reuse only the exact identity.
         Err(error) => {
-            return find_pr(repo, slug, source, target, head)?
-                .map(Some)
-                .ok_or(error);
+            return find_pr(repo, slug, source, target, head)?.ok_or(error);
         }
     };
     let prefix = format!("https://github.com/{slug}/pull/");
@@ -188,7 +186,7 @@ pub(super) fn prepare(
         &["pr", "view", &url, "--repo", slug, "--json", FIELDS],
     )?;
     let value = serde_json::from_str(&output).map_err(|_| "invalid created PR response")?;
-    checked_pr(value, slug, source, target, head).map(Some)
+    checked_pr(value, slug, source, target, head)
 }
 
 /// A server-side expected-head check prevents arming a PR that moved after review.

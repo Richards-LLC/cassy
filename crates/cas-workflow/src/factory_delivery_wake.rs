@@ -39,10 +39,10 @@ pub trait DeliveryWakeHooks {
     fn git_probe(&self, project: &Path, args: &[&str]) -> Option<GitProbe>;
     fn published_tip(&self, project: &Path, task: &Task) -> Option<(String, String)>;
     fn pushed_continuation(&self, project: &Path, task: &Task) -> Option<(String, String)>;
-    /// cas-8ac3: put the parked deliveries `(task, branch, sha)` of `target`
-    /// in its landing queue. A no-op unless the target lands on receipts.
+    /// cas-8ac3: put the parked deliveries of `target` in its landing queue.
+    /// A no-op unless the target lands on receipts.
     fn stage_landing_candidates(
-        &self, root: &Path, project: &Path, target: &str, parked: &[(String, String, String)],
+        &self, root: &Path, project: &Path, target: &str, parked: &[Parked],
     ) -> Result<(), String>;
 
     fn close_approved(
@@ -507,6 +507,16 @@ pub fn follow_parked_pushes(root: &Path, session: &str) -> Result<()> {
     Ok(())
 }
 
+/// cas-8ac3: a parked pushed delivery as its target's landing queue takes it.
+/// The declared work target is read with the target it resolved to, so a later
+/// retarget shows as a change.
+pub struct Parked {
+    pub task: String,
+    pub branch: String,
+    pub sha: String,
+    pub work_target: Option<cas_types::WorkTarget>,
+}
+
 /// cas-8ac3: candidate CI starts at park. Every parked pushed delivery of this
 /// session joins its target's landing queue, which proves whatever is waiting
 /// in one candidate as soon as the previous one finishes.
@@ -514,7 +524,7 @@ pub fn stage_landing_candidates(root: &Path, session: &str) -> Result<()> {
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
     let project_id = crate::cloud::resolve_canonical_id(root);
     let tasks = crate::store::open_task_store_local(root)?;
-    let mut targets = std::collections::BTreeMap::<(PathBuf, String), Vec<(String, String, String)>>::new();
+    let mut targets = std::collections::BTreeMap::<(PathBuf, String), Vec<Parked>>::new();
     for task in tasks.list(Some(TaskStatus::AwaitingMerge))? {
         if task.delivery_mode == cas_types::DeliveryMode::LocalMerge
             || task.deliverables.merge_conflicted || task.deliverables.delivery_pr_number.is_some()
@@ -525,7 +535,9 @@ pub fn stage_landing_candidates(root: &Path, session: &str) -> Result<()> {
         let (Some(branch), Some(sha)) = (task.deliverables.parked_branch.clone(), task.deliverables.factory_branch_anchor.clone())
             else { continue };
         let Ok(context) = delivery_context(root, tasks.as_ref(), &task) else { continue };
-        targets.entry(context).or_default().push((task.id.clone(), branch, sha));
+        targets.entry(context).or_default().push(Parked {
+            task: task.id.clone(), branch, sha, work_target: task.deliverables.work_target.clone(),
+        });
     }
     for ((project, target), parked) in targets {
         if let Err(error) = Application.stage_landing_candidates(root, &project, &target, &parked) {

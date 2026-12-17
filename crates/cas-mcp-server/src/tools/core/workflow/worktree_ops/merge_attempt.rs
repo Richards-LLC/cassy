@@ -587,6 +587,7 @@ impl CasCore {
                 task: task_id.map_or_else(|| format!("merge-{sha}"), str::to_string),
                 branch: worktree.branch.clone(),
                 parked: scoped_task.as_deref().is_some_and(|task| task.status == cas_types::TaskStatus::AwaitingMerge),
+                work_target: scoped_task.as_deref().and_then(|task| task.deliverables.work_target.clone()),
                 sha,
             });
         let review_deferred = !deferred_contained_review && landing_member.as_ref().is_some_and(|member| {
@@ -595,7 +596,8 @@ impl CasCore {
         let premerge_approval = if deferred_contained_review || review_deferred {
             None
         } else if let Some(task) = scoped_task.as_deref() {
-            self.prepare_premerge_verification(task, &cwd, &worktree.branch, &worktree.parent_branch)?
+            // The build of its candidate was just measured green, or the target takes no receipts.
+            self.review_delivery(task, &cwd, &worktree.branch, &worktree.parent_branch)?
         } else {
             None
         };
@@ -820,6 +822,8 @@ impl CasCore {
         // answer to "may this land"; it replaces every advisory CI reading,
         // including the verdict continuation's (cas-775e).
         let mut landing_refusal = None;
+        // cas-8ac3: on a receipt target nothing is published without an admitted candidate.
+        let mut receipt_owed = false;
         let proven_landing = if publish_before_ref {
             let _phase = crate::tools::service::mutation_receipt::phase("landing_receipt");
             // Reconcile fast-forwards the local target to this tip before the
@@ -833,36 +837,42 @@ impl CasCore {
                 Ok(None) => None,
                 // cas-8ac3: the receipt is the landing candidate's, the merge
                 // of this delivery onto the fetched target, never its own tip's.
-                Ok(Some(policy)) => match manager.git().resolve_commit(landing_target).zip(landing_member.clone()) {
-                    None => {
-                        landing_refusal = Some(crate::gates::tag("G-108", format!(
-                            "LANDING SOURCE UNRESOLVED: {} or {} does not resolve to a commit. No merge was attempted.",
-                            worktree.branch, worktree.parent_branch,
-                        )));
-                        None
-                    }
-                    Some((tip, member)) => match landing_candidate::admit(
-                        &cas_root, &cwd, &worktree.parent_branch, policy, branch_ci_lookup.repo.as_deref(),
-                        &tip, member, !review_deferred,
-                    ) {
-                        Ok(landing) => {
-                            let receipt = &landing.proven.receipt;
-                            ci_prefix.push_str(&receipt.describe());
-                            branch_ci_state = BranchCiState::Green {
-                                sha: receipt.head.clone(), url: Some(receipt.run.clone()), test_checks: receipt.jobs.clone(),
-                            };
-                            Some(landing)
-                        }
-                        Err(hold) => {
-                            ci_prefix.push_str(&hold.note);
-                            match hold.refusal {
-                                landing_receipt::Refusal::Ci(state) => branch_ci_state = state,
-                                landing_receipt::Refusal::Landing(message) => landing_refusal = Some(message),
-                            }
+                Ok(Some(policy)) => {
+                    receipt_owed = true;
+                    match manager.git().resolve_commit(landing_target).zip(landing_member.clone()) {
+                        None => {
+                            landing_refusal = Some(crate::gates::tag("G-108", format!(
+                                "LANDING SOURCE UNRESOLVED: {} or {} does not resolve to a commit. No merge was attempted.",
+                                worktree.branch, worktree.parent_branch,
+                            )));
                             None
                         }
-                    },
-                },
+                        Some((tip, member)) => match landing_candidate::admit(
+                            &cas_root, &cwd, &worktree.parent_branch, policy, branch_ci_lookup.repo.as_deref(),
+                            &tip, member, !review_deferred,
+                        ) {
+                            // Origin already holds this delivery: nothing is
+                            // left to prove, and nothing more may be published.
+                            Ok(None) => None,
+                            Ok(Some(landing)) => {
+                                let receipt = &landing.proven.receipt;
+                                ci_prefix.push_str(&receipt.describe());
+                                branch_ci_state = BranchCiState::Green {
+                                    sha: receipt.head.clone(), url: Some(receipt.run.clone()), test_checks: receipt.jobs.clone(),
+                                };
+                                Some(landing)
+                            }
+                            Err(hold) => {
+                                ci_prefix.push_str(&hold.note);
+                                match hold.refusal {
+                                    landing_receipt::Refusal::Ci(state) => branch_ci_state = state,
+                                    landing_receipt::Refusal::Landing(message) => landing_refusal = Some(message),
+                                }
+                                None
+                            }
+                        },
+                    }
+                }
             }
         } else {
             None
@@ -1231,6 +1241,12 @@ impl CasCore {
                     rate_limited_lookup(&branch_ci_state).unwrap_or("GitHub repository unresolved"),
                 ))));
             }
+            // cas-8ac3: whether a pull request lands this target decides what
+            // its candidate may carry, so the queue is asked before the
+            // candidate is confirmed and before anything is published.
+            let protected_pr_refusal = |error: String| Self::error(ErrorCode::INVALID_PARAMS,
+                crate::gates::tag("G-111", format!("PROTECTED_DEFAULT_BRANCH_REQUIRES_PR: {error}. Local target and source retained.")));
+            let mut pr_route = None;
             if default_target
                 && let Some(slug) = branch_ci_lookup.repo.as_deref()
             {
@@ -1249,106 +1265,33 @@ impl CasCore {
                 let source = parked_source_tip.as_deref().or(observed_source_tip.as_deref())
                     .map(str::to_string).or_else(|| manager.git().resolve_commit(&worktree.branch))
                     .ok_or_else(|| Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-111", "PR source tip is unresolved")))?;
-                let pr = super::super::protected_pr::prepare(
-                    &cwd, slug, &worktree.branch, &worktree.parent_branch, &source, scoped_task.as_deref(),
-                ).map_err(|error| Self::error(ErrorCode::INVALID_PARAMS,
-                    crate::gates::tag("G-111", format!("PROTECTED_DEFAULT_BRANCH_REQUIRES_PR: {error}. Local target and source retained."))))?;
-                if let Some(pr) = pr {
-                    if let Some((candidate, head)) = &production_batch
-                        && (source != candidate.source_sha || manager.git().fetch_merge_target(&worktree.parent_branch)
-                            .ok().flatten().as_deref() != Some(candidate.base_sha.as_str()))
-                    {
-                        return Err(Self::error(ErrorCode::INVALID_PARAMS, format!("PRODUCTION_BATCH_QA_REQUIRED candidate_sha={head}")));
-                    }
-                    if manager.git().resolve_commit(&worktree.branch).is_some_and(|head| head != source) {
-                        return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-111", "PR source moved before auto-merge; no auto-merge was enabled")));
-                    }
-                    if let Some(approval) = premerge_approval.as_ref() {
-                        let current = self.open_task_store()?.get(&approval.candidate.task_id)
-                            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-                        approval.validate_for_merge(&cas_root, &current)
-                            .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
-                    }
-                    if let Some(task) = scoped_task.as_deref() {
-                        let store = self.open_task_store()?;
-                        let current = store.get(&task.id)
-                            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-                        if current.is_terminal() || current.assignee != task.assignee
-                            || current.deliverables.work_target != task.deliverables.work_target
-                            || crate::tools::core::task::lifecycle::close_ops::delivery_branch_tip(
-                                &cwd, &current, &worktree.branch).as_deref() != Some(source.as_str())
-                        {
-                            return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-111", "Delivery changed before PR auto-merge; no auto-merge was enabled")));
-                        }
-                        let mut next = current.clone();
-                        next.status = cas_types::TaskStatus::AwaitingMerge;
-                        next.pending_worktree_merge = true;
-                        next.deliverables.mint_or_append(&source);
-                        next.deliverables.parked_branch = Some(worktree.branch.clone());
-                        next.deliverables.delivery_pr_number = Some(pr.number);
-                        next.updated_at = chrono::Utc::now();
-                        store.update_if_current(&next, &current)
-                            .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
-                    }
-                    super::super::protected_pr::arm(self, &cwd, &pr, task_id, accepted_override_codes)
-                        .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
-                    let mut result = Self::success(format!(
-                        "{ci_prefix}PR queued: {} (source {} at {source}, target {}). Auto-merge enabled for this exact head; no local merge or default-branch push was attempted. Source worktree retained. The merge queue owns landing; Cassy reconciles the task after publication.{crown_note}",
-                        pr.url, worktree.branch, worktree.parent_branch,
-                    ));
-                    result.structured_content = Some(serde_json::json!({
-                        "reason": crate::factory_ci_retry::PR_MERGE_QUEUED,
-                        "crown_takeover": crown_takeover,
-                    }));
-                    return Ok(result);
+                if super::super::protected_pr::queued(&cwd, slug, &worktree.parent_branch).map_err(protected_pr_refusal)? {
+                    pr_route = Some((slug, source));
                 }
             }
-            if let Some((task_id, source_branch, target_branch, source_tip, actor)) =
-                pending_observation.as_ref()
-            {
-                cas_store::record_pending_observed_delivery_merge(
-                    &cas_root,
-                    task_id,
-                    source_branch,
-                    target_branch,
-                    source_tip,
-                    actor,
-                )
-                .map_err(|error| McpError {
-                    code: ErrorCode::INTERNAL_ERROR,
-                    message: Cow::from(delivery_observation_intent_failure_message(
-                        &worktree.id,
-                        task_id,
-                        error,
-                    )),
-                    data: None,
-                })?;
-            }
-
-            let pushed_anchor = remote_source.as_ref().map(|source| source.anchor.as_str())
-                .or(dirty_pushed_anchor);
-            // GH #2151: a local_merge delivery integrates its exact local
-            // anchor; only a pushed delivery owes origin source-ref proof.
-            let source_proof = if scoped_task.as_deref()
-                .is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge)
-            {
-                crate::worktree::SourceProof::LocalAnchor
-            } else {
-                crate::worktree::SourceProof::PushedRef
-            };
-            let source_label = match source_proof {
-                crate::worktree::SourceProof::PushedRef => "pushed ref origin/",
-                crate::worktree::SourceProof::LocalAnchor => "local ref ",
-            };
             // cas-8ac3: this delivery passed every gate of its own merge. Its
-            // candidate lands once each delivery in it has; until then it waits.
+            // candidate lands once each delivery in it has; until then it
+            // waits, and nothing of it is queued, recorded or published.
             if let Some(landing) = proven_landing.as_ref() {
-                let covers = if !landing.proven.batch {
-                    Ok(())
-                } else if production_batch.is_some() {
-                    Err("its production QA batch is bound to the target tip".to_string())
-                } else {
-                    premerge_approval.as_ref().map_or(Ok(()), |approval| approval.candidate.verify_landing(&landing.proven.commit))
+                let covers = match pr_route.as_ref() {
+                    // A pull request lands one delivery, merged by GitHub with
+                    // no regeneration: only a candidate that is exactly that.
+                    Some((_, source)) => match landing.proven.pull_request_lands_it(&cwd, source) {
+                        Err(error) if !landing.proven.batch() => {
+                            return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-108", format!(
+                                "{ci_prefix}LANDING TREE DIFFERS: {error}. No pull request was queued and nothing landed. Commit the regenerated output on {} and park that commit.",
+                                worktree.branch,
+                            ))));
+                        }
+                        covered => covered.map_err(landing_candidate::Alone::Batch),
+                    },
+                    None if !landing.proven.batch() => Ok(()),
+                    None if production_batch.is_some() => Err(landing_candidate::Alone::Member(
+                        "its production QA batch is bound to the target tip".to_string(),
+                    )),
+                    None => premerge_approval.as_ref().map_or(Ok(()), |approval| {
+                        approval.candidate.verify_landing(&landing.proven.commit).map_err(landing_candidate::Alone::Member)
+                    }),
                 };
                 let review = premerge_approval.as_ref().map(|approval| (approval.dispatch_id.clone(), approval.verdict_id.clone()));
                 if let Err(hold) = landing.confirm(&cas_root, &cwd, &worktree.parent_branch, review, covers) {
@@ -1377,6 +1320,101 @@ impl CasCore {
                     });
                 }
             }
+            if let Some((slug, source)) = pr_route {
+                let pr = super::super::protected_pr::prepare(
+                    &cwd, slug, &worktree.branch, &worktree.parent_branch, &source, scoped_task.as_deref(),
+                ).map_err(protected_pr_refusal)?;
+                if let Some((candidate, head)) = &production_batch
+                    && (source != candidate.source_sha || manager.git().fetch_merge_target(&worktree.parent_branch)
+                        .ok().flatten().as_deref() != Some(candidate.base_sha.as_str()))
+                {
+                    return Err(Self::error(ErrorCode::INVALID_PARAMS, format!("PRODUCTION_BATCH_QA_REQUIRED candidate_sha={head}")));
+                }
+                if manager.git().resolve_commit(&worktree.branch).is_some_and(|head| head != source) {
+                    return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-111", "PR source moved before auto-merge; no auto-merge was enabled")));
+                }
+                if let Some(approval) = premerge_approval.as_ref() {
+                    let current = self.open_task_store()?.get(&approval.candidate.task_id)
+                        .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+                    approval.validate_for_merge(&cas_root, &current)
+                        .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
+                }
+                if let Some(task) = scoped_task.as_deref() {
+                    let store = self.open_task_store()?;
+                    let current = store.get(&task.id)
+                        .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+                    if current.is_terminal() || current.assignee != task.assignee
+                        || current.deliverables.work_target != task.deliverables.work_target
+                        || crate::tools::core::task::lifecycle::close_ops::delivery_branch_tip(
+                            &cwd, &current, &worktree.branch).as_deref() != Some(source.as_str())
+                    {
+                        return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-111", "Delivery changed before PR auto-merge; no auto-merge was enabled")));
+                    }
+                    let mut next = current.clone();
+                    next.status = cas_types::TaskStatus::AwaitingMerge;
+                    next.pending_worktree_merge = true;
+                    next.deliverables.mint_or_append(&source);
+                    next.deliverables.parked_branch = Some(worktree.branch.clone());
+                    next.deliverables.delivery_pr_number = Some(pr.number);
+                    next.updated_at = chrono::Utc::now();
+                    store.update_if_current(&next, &current)
+                        .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
+                }
+                super::super::protected_pr::arm(self, &cwd, &pr, task_id, accepted_override_codes)
+                    .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
+                let mut result = Self::success(format!(
+                    "{ci_prefix}PR queued: {} (source {} at {source}, target {}). Auto-merge enabled for this exact head; no local merge or default-branch push was attempted. Source worktree retained. The merge queue owns landing; Cassy reconciles the task after publication.{crown_note}",
+                    pr.url, worktree.branch, worktree.parent_branch,
+                ));
+                result.structured_content = Some(serde_json::json!({
+                    "reason": crate::factory_ci_retry::PR_MERGE_QUEUED,
+                    "crown_takeover": crown_takeover,
+                }));
+                return Ok(result);
+            }
+            if let Some((task_id, source_branch, target_branch, source_tip, actor)) =
+                pending_observation.as_ref()
+            {
+                cas_store::record_pending_observed_delivery_merge(
+                    &cas_root,
+                    task_id,
+                    source_branch,
+                    target_branch,
+                    source_tip,
+                    actor,
+                )
+                .map_err(|error| McpError {
+                    code: ErrorCode::INTERNAL_ERROR,
+                    message: Cow::from(delivery_observation_intent_failure_message(
+                        &worktree.id,
+                        task_id,
+                        error,
+                    )),
+                    data: None,
+                })?;
+            }
+            if let (Some(landing), Ok(actor)) = (proven_landing.as_ref(), self.get_agent_id()) {
+                landing.intend_others(&cas_root, &worktree.parent_branch, &actor)
+                    .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, format!(
+                        "Merge of {} was not attempted: {error}.", worktree.branch,
+                    )))?;
+            }
+
+            let pushed_anchor = remote_source.as_ref().map(|source| source.anchor.as_str())
+                .or(dirty_pushed_anchor);
+            // GH #2151: a local_merge delivery integrates its exact local
+            // anchor; only a pushed delivery owes origin source-ref proof.
+            let source_proof = if scoped_task.as_deref()
+                .is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge)
+            {
+                crate::worktree::SourceProof::LocalAnchor
+            } else {
+                crate::worktree::SourceProof::PushedRef
+            };
+            let source_label = match source_proof {
+                crate::worktree::SourceProof::PushedRef => "pushed ref origin/",
+                crate::worktree::SourceProof::LocalAnchor => "local ref ",
+            };
             let attempted_target_tip = manager.git().resolve_commit(&worktree.parent_branch);
             unpublished_merge_base = attempted_target_tip.clone();
             let merge_result = if publish_before_ref || production_batch.is_some() {
@@ -1388,9 +1426,13 @@ impl CasCore {
                 let delivery_checkout = source_worktree_live.then(|| worktree.path.clone());
                 let mut publish = |head: &str, base: &str| {
                     // cas-46b9: publish only the exact tree the receipt proved, on its base.
-                    if let Some(receipt) = proven_landing.as_ref().map(|landing| &landing.proven.receipt) {
-                        receipt.admit_landing(&cwd, head, base)
-                            .map_err(|mismatch| crate::worktree::GitError::CommandFailed(receipt.explain(&mismatch)))?;
+                    match proven_landing.as_ref().map(|landing| &landing.proven.receipt) {
+                        Some(receipt) => receipt.admit_landing(&cwd, head, base)
+                            .map_err(|mismatch| crate::worktree::GitError::CommandFailed(receipt.explain(&mismatch)))?,
+                        None if receipt_owed => return Err(crate::worktree::GitError::CommandFailed(crate::gates::tag("G-108", format!(
+                            "LANDING RECEIPT REQUIRED: {head} has no admitted landing candidate on {branch}. Nothing was published.",
+                        )))),
+                        None => {}
                     }
                     if let Some((candidate, reviewed)) = &production_batch {
                         crate::qa_batch::production::validate_landing(&cwd, candidate, reviewed, head, base)
@@ -1435,11 +1477,11 @@ impl CasCore {
                         Err(crate::worktree::GitError::CommandFailed(message))
                     }
                 };
-                if let Some(landing) = proven_landing.as_ref() {
-                    // cas-8ac3: the target fast-forwards to the proven candidate.
-                    manager.land_proven_candidate(&mut worktree, &publication_source, &landing.proven.receipt.head, &mut publish)
-                } else if let Some(anchor) = pushed_anchor {
-                    let result = manager.merge_parked_delivery_preserving_worktree(&mut worktree, anchor, source_proof, Some(&mut publish));
+                // cas-8ac3: a proven candidate takes the same path as a merge,
+                // with every check of it; the target fast-forwards to it.
+                let proven = proven_landing.as_ref().map(|landing| landing.proven.receipt.head.as_str());
+                if let Some(anchor) = pushed_anchor {
+                    let result = manager.merge_parked_delivery_preserving_worktree(&mut worktree, anchor, source_proof, Some(&mut publish), proven);
                     if result.is_ok() {
                         pushed_source_note = format!(
                             "\nSource: {source_label}{} @ {anchor}; worker worktree left untouched (isolated merge, cleanup=false).",
@@ -1450,11 +1492,11 @@ impl CasCore {
                 } else {
                     let source = parked_source_tip.as_deref().unwrap_or(&worktree.branch).to_string();
                     manager.merge_preserving_worktree_at_with_publication(
-                        &mut worktree, force, do_cleanup, &source, Some(&mut publish),
+                        &mut worktree, force, do_cleanup, &source, Some(&mut publish), proven,
                     )
                 }
             } else if let Some(anchor) = pushed_anchor {
-                let result = manager.merge_parked_delivery_preserving_worktree(&mut worktree, anchor, source_proof, None);
+                let result = manager.merge_parked_delivery_preserving_worktree(&mut worktree, anchor, source_proof, None, None);
                 if result.is_ok() {
                     pushed_source_note = format!(
                         "\nSource: {source_label}{} @ {anchor}; worker worktree left untouched (isolated merge, cleanup=false).",
@@ -1601,7 +1643,7 @@ impl CasCore {
             crate::factory_ci_retry::clean_landed_candidate_ci(&cwd, &worktree.branch, landed);
         }
         if let (Some(approval), Some(landing)) = (premerge_approval.as_ref(), proven_landing.as_ref())
-            && landing.proven.batch && push_outcome.is_published()
+            && landing.proven.batch() && push_outcome.is_published()
         {
             // cas-8ac3: a batch keeps this delivery's reviewed landing below the published head.
             approval.promote_batch_landing(&landing.proven.commit)
@@ -1715,6 +1757,12 @@ impl CasCore {
                 )),
                 data: None,
             })?;
+        }
+        if let (Some(landing), Some(target_tip), Ok(actor)) =
+            (proven_landing.as_ref(), merge_commit.as_deref(), self.get_agent_id())
+        {
+            landing.observe_others(&cas_root, &cwd, &worktree.parent_branch, target_tip, &actor)
+                .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, format!("The merge completed, but {error}.")))?;
         }
 
         let epic_id = worktree.epic_id.clone().or_else(|| {

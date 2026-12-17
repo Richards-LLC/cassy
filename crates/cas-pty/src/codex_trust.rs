@@ -1909,14 +1909,12 @@ mod tests {
             .collect();
         std::fs::write(&config_path, format!("{keep}{stale}")).unwrap();
 
-        let started = std::time::Instant::now();
         std::thread::scope(|scope| {
             for worker in &workers {
                 let config_path = &config_path;
                 scope.spawn(move || ensure_project_trusted_in(config_path, worker).unwrap());
             }
         });
-        let first = started.elapsed();
 
         let written = std::fs::read_to_string(&config_path).unwrap();
         toml::from_str::<toml::Value>(&written).unwrap();
@@ -1929,17 +1927,9 @@ mod tests {
             assert!(config_has_project(&written, &worker.to_string_lossy()).unwrap());
         }
 
-        let started = std::time::Instant::now();
         let outcome = ensure_project_trusted_in(&config_path, &workers[0]).unwrap();
-        let steady = started.elapsed();
         assert_eq!(outcome, CodexTrustOutcome::AlreadyPresent);
         assert_eq!(std::fs::read_to_string(&config_path).unwrap(), written);
-        eprintln!(
-            "cas-7ffa timing: 2 concurrent launches pruning 1700 entries ({} KB) took {first:?}; \
-             a steady-state launch on the pruned {} KB config took {steady:?}",
-            (keep.len() + stale.len()) / 1024,
-            written.len() / 1024,
-        );
     }
 
     /// cas-7ffa: a worker can run under its own CODEX_HOME. Removing its

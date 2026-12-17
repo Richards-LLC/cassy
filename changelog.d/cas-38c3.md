@@ -10,8 +10,7 @@
   when no live recorded merge holds the lock for 600 s, or after two hours. A
   daemon merge retry that meets an in-flight merge of the same delivery or a
   stuck queue stays armed instead of sending a refusal.
-- **A merge no longer rebuilds generated output for minutes under the lock** —
-  Was: an approved merge held the lock for 7–12 minutes (measured 418 s,
+- **Merges stop rebuilding generated output for minutes under the lock** — Was: an approved merge held the lock for 7–12 minutes (measured 418 s,
   441 s and about 752 s), because the generated-output step re-ran the
   full-history reference-history generator for any merge whose target had
   picked up builtin edits (188.8 s on one incident merge's inputs; 0.09 s

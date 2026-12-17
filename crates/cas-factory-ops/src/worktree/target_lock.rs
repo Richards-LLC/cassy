@@ -162,7 +162,7 @@ fn live_tickets(dir: &Path) -> Vec<(std::ffi::OsString, Option<LockHolder>)> {
             return None;
         }
         let mut file = File::open(entry.path()).ok()?;
-        match file.try_lock_shared() {
+        match FileExt::try_lock_shared(&file) {
             Ok(()) => {
                 let _ = std::fs::remove_file(entry.path());
                 None

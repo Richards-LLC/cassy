@@ -75,13 +75,15 @@ impl CloudWorkflowHooks for Host {
                 "supervisor_account_dir",
             )
         };
-        // Never match by shared cwd. Only this session can authorize a transcript.
-        let path = factory_ops::resolve_worker_transcript_path_for_account(
-            None,
-            session,
-            cli,
-            agent.metadata.get(account_key).map(String::as_str),
-        )?;
+        let account = agent.metadata.get(account_key).map(String::as_str);
+        // Never match by shared cwd. Only this session can authorize a
+        // transcript; for Codex only its own thread, proven by its rollout,
+        // never a recent or partially named one.
+        let path = if cli == cas_mux::SupervisorCli::Codex {
+            factory_ops::resolve_codex_session_rollout(session, account)
+        } else {
+            factory_ops::resolve_worker_transcript_path_for_account(None, session, cli, account)
+        }?;
         Some((path, cli))
     }
 

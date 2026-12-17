@@ -493,6 +493,24 @@ pub mod tests {
         let owner_of = || crate::factory_delivery_wake::owner(&root, &task, "").unwrap().map(|agent| agent.id);
         crown(&root, &other.id);
         assert_eq!(owner_of(), Some(other.id.clone()));
+        let store = crate::store::open_task_store_local(&root).unwrap();
+        let mut epic = Task::new("cas-f16b-epic".into(), "Epic with its own lane".into());
+        epic.task_type = cas_types::TaskType::Epic;
+        epic.branch = Some("epic/lane-cas-f16b-epic".into());
+        epic.deliverables.work_target = task.deliverables.work_target.clone();
+        store.add(&epic).unwrap();
+        let mut child = task.clone();
+        child.id = "cas-f16b-child".into();
+        store.add(&child).unwrap();
+        store.add_dependency(&cas_types::Dependency::new(
+            child.id.clone(), epic.id.clone(), cas_types::DependencyType::ParentChild,
+        )).unwrap();
+        assert_eq!(crate::factory_delivery_wake::owner(&root, &child, "").unwrap().map(|agent| agent.id),
+            Some(owner.id.clone()), "worktree_merge lands an unpinned epic child on the epic lane, which is not lead-only");
+        git(&["config", "init.defaultBranch", "develop"]);
+        assert_eq!(owner_of(), Some(owner.id.clone()), "worktree_merge reads develop as the default branch, so main is not lead-only");
+        git(&["config", "--unset", "init.defaultBranch"]);
+        assert_eq!(owner_of(), Some(other.id.clone()));
 
         let peer = env.home().join("peer");
         git(&["clone", "-q", project.to_str().unwrap(), peer.to_str().unwrap()]);

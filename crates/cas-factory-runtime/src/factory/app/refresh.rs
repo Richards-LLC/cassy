@@ -654,7 +654,11 @@ impl FactoryApp {
                     crown_holder: session_progress.crown_peer.clone(),
                 }
             }
-            other => other,
+            // cas-25ad: merges into trunk are the crown holder's (G-177).
+            other => match &session_progress.crown_peer {
+                Some(holder) => crate::factory::director::beside_crown(other, holder, &session_progress.crown_merges),
+                None => other,
+            },
         })
     }
 

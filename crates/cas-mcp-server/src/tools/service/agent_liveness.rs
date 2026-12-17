@@ -5,7 +5,7 @@ pub use cas_runtime::agent_liveness::SupervisionLiveness;
 pub use cas_runtime::agent_liveness::{
     WORKER_STALE_SECS, agent_heartbeat_age_secs, agent_list_status_label, agent_process_is_alive,
     agent_process_is_alive_with, evaluate_supervision_liveness, evaluate_supervision_liveness_with,
-    has_live_agent_named, is_live_factory_worker,
+    has_live_agent_named, is_live_factory_worker, supervisor_card_live,
 };
 pub use cas_runtime::agent_liveness::verifier_is_running;
 // Keep the crate-visible probes available at their original paths.

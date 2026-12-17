@@ -784,6 +784,7 @@
     "ledger": {
       "subcommands": {
         "backfill": {},
+        "ci": {},
         "estimate": {
           "args": true
         },

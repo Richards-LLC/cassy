@@ -1527,6 +1527,60 @@ mod tests {
 
         // Double-cancel should fail
         assert!(store.cancel(id, "supervisor-1").is_err());
+
+        // cas-157e: a restarted supervisor registers under a new agent id. Its
+        // claimed session-end handoff in the same factory, never its name,
+        // lets it cancel what an earlier session of that supervisor set.
+        use crate::AgentStore;
+        use cas_types::{Agent, AgentRole};
+        let (temp, store) = create_test_store();
+        let agents = crate::SqliteAgentStore::open(temp.path()).unwrap();
+        agents.init().unwrap();
+        let register = |id: &str, role: AgentRole, factory: &str| {
+            let mut agent = Agent::new_with_role(id.into(), "golden-gopher-64".into(), role);
+            agent.machine_id = Some("host".into());
+            agent.factory_session = Some(factory.into());
+            agents.register(&agent).unwrap();
+            agent
+        };
+        let due = |owner: &str, factory: &str| {
+            store
+                .create_with_scope(owner, None, "stale wake", ReminderTriggerType::Time,
+                    Some(Utc::now() - chrono::Duration::minutes(1)), None, None, 3600,
+                    Some(factory), Some(owner), false, None)
+                .unwrap()
+        };
+        register("session-a", AgentRole::Supervisor, "factory");
+        let (first, second) = (due("session-a", "factory"), due("session-a", "factory"));
+        agents.graceful_shutdown("session-a").unwrap();
+        // Handoff claims are host-wide; a claim from another factory is not
+        // succession in this one.
+        let foreign = register("foreign", AgentRole::Supervisor, "other-factory");
+        assert_eq!(agents.claim_supervisor_handoffs(&foreign).unwrap().len(), 1);
+        let foreign_wake = due("foreign", "other-factory");
+        agents.graceful_shutdown("foreign").unwrap();
+        let successor = register("session-b", AgentRole::Supervisor, "factory");
+        let claimed = agents.claim_supervisor_handoffs(&successor).unwrap();
+        assert_eq!(claimed.len(), 2);
+        register("worker", AgentRole::Worker, "factory");
+        for intruder in ["worker", "foreign"] {
+            assert!(store.cancel(first, intruder).is_err(), "{intruder}");
+        }
+        assert!(store.cancel(foreign_wake, "session-b").is_err());
+        let fires = |id| store.get_due_time_reminders().unwrap().iter().any(|r| r.id == id);
+        assert!(fires(first));
+        store.cancel(first, "session-b").unwrap();
+        assert!(!fires(first), "a cancelled reminder never fires");
+        // Six ids in one night: the successor of a successor walks the chain.
+        for handoff in &claimed {
+            agents.mark_supervisor_handoff_queued(&handoff.id, &successor).unwrap();
+        }
+        agents.graceful_shutdown("session-b").unwrap();
+        let next = register("session-c", AgentRole::Supervisor, "factory");
+        assert_eq!(agents.claim_supervisor_handoffs(&next).unwrap().len(), 1);
+        store.cancel(second, "session-c").unwrap();
+        assert!(!fires(second));
+        assert!(fires(foreign_wake));
     }
 
     #[test]

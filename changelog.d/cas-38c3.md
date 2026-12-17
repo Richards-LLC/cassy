@@ -6,22 +6,26 @@
   refusal needed a manual retry, and a paused or stopped waiter lost its
   place. Now: waiters take a place in a first-in, first-out queue, and only
   the oldest entry takes the lock. A parked, approved merge that queues also
-  saves a durable merge intent (task, source SHA and approval). If the call
-  stops waiting, or its process pauses or exits, the intent keeps its queue
-  place and does not time out. The daemon re-runs that merge through every
-  merge gate when its turn comes and the lock is free. The call answers
+  becomes a durable queue entry (its task, source SHA and merge options; an
+  armed CI retry for the same SHA is converted, not duplicated). If the call
+  stops waiting, or its process pauses or exits, the entry keeps its place
+  and does not time out. When its turn comes and the lock is free, the daemon
+  runs ordinary merge admission for it, without waiting on the lock. A hold
+  (a review, candidate preparation, a production walk) gives up the place
+  quietly, CI still pending at the turn gets two hours and then one notice,
+  and an entry whose factory session ended gives up its place. The call answers
   "TARGET LOCK QUEUED … No retry is needed", and an approved verdict's
   automatic merge reports that as held, not refused.
-- **Merges stop rebuilding generated output for minutes under the lock** — Was: an approved merge held the lock for 7–12 minutes (measured 418 s,
+- **Merges stop rebuilding generated output for minutes under the lock** —
+  Was: an approved merge held the lock for 7–12 minutes (measured 418 s,
   441 s and about 752 s), because the generated-output step re-ran the
   full-history reference-history generator for any merge whose target had
-  picked up builtin edits (188.8 s on one incident merge's inputs; 0.09 s
-  now), and the same merge tree was rebuilt up to four times under the lock.
-  Now: the generator runs only when the merge adds builtin content, the
-  rebuilt tree is computed once per merge, and the lock is released as soon
-  as the landing is published. A delivery that does change hub-web or builtin
-  sources still rebuilds that output under the lock: once to re-check its
-  approval on the moved target, and once in the real merge.
+  picked up builtin edits. On one incident merge's inputs, its four
+  regenerations under the lock took 459 s. Now: the generator runs only when
+  the merge adds builtin content (the same four regenerations take about
+  1–2 s each), and the lock is released as soon as the landing is published.
+  A delivery that does change builtin sources still runs the generator under
+  the lock.
 - **The green-but-unmerged notice counts queued merges** — Was: it said "no
   merge was attempted" for deliveries whose merges were queued on, or holding,
   the target lock. Now: a merge of the current tip that is queued, holding

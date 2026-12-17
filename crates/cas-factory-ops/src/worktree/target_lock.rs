@@ -91,8 +91,8 @@ pub enum TargetLockWait {
 /// gives up its place behind a live merge, only behind an unrecorded or
 /// vanished holder. A moving queue is waited out, in arrival order.
 pub const DELIVERY_LOCK_WAIT: Duration = Duration::from_secs(10 * 60);
-/// Outer bound on one queued wait, even behind a live holder; it matches the
-/// two-hour bound of an armed merge retry.
+/// Outer bound on one waiting call, even behind a live holder. A merge with a
+/// durable intent keeps its queue place after this bound (see [`queue_turn`]).
 pub const DELIVERY_LOCK_MAX_WAIT: Duration = Duration::from_secs(2 * 60 * 60);
 const DELIVERY_LOCK_POLL: Duration = Duration::from_millis(250);
 /// How often a waiter behind a live holder reports that it is still queued.
@@ -255,6 +255,19 @@ pub fn delivery_merge_active(cas_root: &Path, task_id: &str) -> bool {
         read_holder(&queue.with_extension("lock")).is_some_and(|holder| holder.task_id.as_deref() == Some(task_id))
             || queue_entries(&queue).iter().any(|entry| entry.live && entry.task() == Some(task_id))
     })
+}
+
+/// cas-38c3: give up the queue place a stopped merge of `task_id` kept, so a
+/// hold, a refusal or an undrainable entry never blocks later merges. A
+/// waiting process's live ticket is left alone.
+pub fn leave_queue(cas_root: &Path, task_id: &str) {
+    for queue in queue_dirs(cas_root) {
+        for entry in queue_entries(&queue) {
+            if !entry.live && entry.task() == Some(task_id) {
+                let _ = std::fs::remove_file(queue.join(&entry.name));
+            }
+        }
+    }
 }
 
 /// Where a durable merge intent stands in its target's queue.

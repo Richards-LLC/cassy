@@ -545,17 +545,17 @@ impl CasCore {
         let lock_target = worktree.parent_branch.clone();
         let queued_tip = remote_source.as_ref().map(|source| source.anchor.clone())
             .or_else(|| manager.git().resolve_commit(&worktree.branch));
-        // cas-38c3: a parked, supervisor-authorized merge that queues behind
-        // another merge persists its intent. The daemon re-runs it, through
-        // every gate, on its queue turn if this call stops waiting.
-        let mut lock_intent = match (expected_delivery, scoped_task.as_deref(), queued_tip.as_deref()) {
-            (Some(_), _, _) => None,
-            (None, Some(task), Some(tip)) if task.status == cas_types::TaskStatus::AwaitingMerge => self
+        // cas-38c3: a parked merge that queues behind another merge becomes a
+        // durable queue entry: identity plus a queue place. An armed record for
+        // the same SHA (a daemon re-entry or a CI retry) is converted in place.
+        // At its turn the daemon re-runs ordinary admission (see factory_ci_retry).
+        let lock_intent = match (scoped_task.as_deref(), queued_tip.as_deref()) {
+            (Some(task), Some(tip)) if task.status == cas_types::TaskStatus::AwaitingMerge => self
                 .resolve_live_supervisor_authority().ok()
                 .filter(|supervisor| self.has_server_internal_identity(&supervisor.id))
                 .and_then(|supervisor| Some(crate::factory_ci_retry::Retry {
                     task: task.id.clone(), worktree: id.to_string(),
-                    branch: worktree.branch.clone(), sha: tip.to_string(), ci_sha: tip.to_string(),
+                    branch: worktree.branch.clone(), sha: tip.to_string(), ci_sha: String::new(),
                     target: worktree.parent_branch.clone(), repo: cwd.clone(),
                     session: supervisor.factory_session.clone()?, supervisor: supervisor.id,
                     force, allow_trunk, cleanup,
@@ -564,9 +564,7 @@ impl CasCore {
                     fast_lane: false,
                     gate_hold: None,
                     unparked: None,
-                    target_queue: Some(crate::factory_ci_retry::TargetQueue {
-                        approval: premerge_approval.as_ref().map(|approval| approval.verdict_id.clone()),
-                    }),
+                    target_queue: Some(crate::factory_ci_retry::TargetQueue::default()),
                 })),
             _ => None,
         };
@@ -577,35 +575,36 @@ impl CasCore {
                 manager.git().resolve_commit(&worktree.branch).as_deref().unwrap_or("<unresolved>")),
             candidate: premerge_approval.as_ref().map(|approval| approval.candidate.proof.head_commit.clone()),
             acquired_at: chrono::Utc::now().to_rfc3339(),
-            intent: expected_delivery.or(lock_intent.as_ref())
-                .map(|request| crate::factory_ci_retry::intent_path(&cas_root, &request.task)),
+            intent: task_id.filter(|_| lock_intent.is_some() || expected_delivery.is_some())
+                .map(|task| crate::factory_ci_retry::intent_path(&cas_root, task)),
         };
         let wait_receipt = crate::tools::service::mutation_receipt::current();
         let target_lock_phase = crate::tools::service::mutation_receipt::phase("target_lock");
-        let wait = std::env::var("CAS_TEST_DELIVERY_LOCK_WAIT_MS").ok()
-            .filter(|_| cfg!(debug_assertions))
-            .and_then(|ms| ms.parse().ok())
-            .map_or(crate::worktree::target_lock::DELIVERY_LOCK_WAIT, std::time::Duration::from_millis);
+        // The daemon re-enters a queued entry only on its turn; it never waits
+        // inside its single blocking task.
+        let wait = if expected_delivery.is_some() { std::time::Duration::ZERO } else {
+            std::env::var("CAS_TEST_DELIVERY_LOCK_WAIT_MS").ok()
+                .filter(|_| cfg!(debug_assertions))
+                .and_then(|ms| ms.parse().ok())
+                .map_or(crate::worktree::target_lock::DELIVERY_LOCK_WAIT, std::time::Duration::from_millis)
+        };
         let queued_task = task_id.map(str::to_string);
         let queued_tip_for_withdraw = queued_tip.clone();
         let queued_actor = self.get_agent_id().unwrap_or_else(|_| "cassy".into());
-        let armed_intent = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let armed = armed_intent.clone();
+        let entered = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let entered_queue = entered.clone();
         let acquired = tokio::task::spawn_blocking(move || {
             let waited = std::cell::Cell::new(false);
             let acquired = crate::worktree::target_lock::lock_delivery_target_for(
                 &lock_root, &canonical_repo, &lock_target, &holder, wait, |path, _| {
-                    if !waited.replace(true) {
-                        match lock_intent.take().filter(|request| !crate::factory_ci_retry::is_armed(&lock_root, &request.task)) {
-                            Some(request) => match crate::factory_ci_retry::arm(&lock_root, &request) {
-                                Ok(()) => *armed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(request),
-                                Err(error) => tracing::warn!(task = %request.task, %error, "queued merge intent not saved"),
-                            },
-                            None => if let Some(task) = queued_task.as_deref() {
-                                cas_store::note_delivery_reason(&lock_root, task,
-                                    &cas_store::DeliveryReason::held(cas_store::TARGET_LOCK_QUEUED),
-                                    queued_tip.as_deref(), &queued_actor);
-                            },
+                    if !waited.replace(true)
+                        && let (Some(task), Some(tip)) = (queued_task.as_deref(), queued_tip.as_deref())
+                    {
+                        match crate::factory_ci_retry::enqueue(&lock_root, task, tip, lock_intent.as_ref()) {
+                            Ok(true) => entered_queue.store(true, std::sync::atomic::Ordering::Relaxed),
+                            Ok(false) => cas_store::note_delivery_reason(&lock_root, task,
+                                &cas_store::DeliveryReason::held(cas_store::TARGET_LOCK_QUEUED), Some(tip), &queued_actor),
+                            Err(error) => tracing::warn!(%task, %error, "queued merge entry not saved"),
                         }
                     }
                     let deadline = chrono::Utc::now() + chrono::Duration::seconds(wait.as_secs() as i64);
@@ -624,7 +623,6 @@ impl CasCore {
             message: Cow::from(format!("Could not acquire merge target lock: {error}")), data: None,
         })?;
         drop(target_lock_phase);
-        let armed_intent = armed_intent.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
         let delivery_target_lock = match acquired {
             crate::worktree::target_lock::TargetLockWait::Acquired(lock) => {
                 if expected_delivery.is_none()
@@ -641,16 +639,15 @@ impl CasCore {
                 let holder_text = holder.as_ref().map_or_else(
                     || "an unrecorded holder (release assembly or an older Cassy)".to_string(),
                     |holder| holder.describe());
-                let durable = expected_delivery.or(armed_intent.as_ref())
-                    .filter(|request| crate::factory_ci_retry::is_armed(&cas_root, &request.task));
-                if let Some(request) = durable {
+                if entered.load(std::sync::atomic::Ordering::Relaxed) {
                     return Err(McpError {
                         code: ErrorCode::INVALID_REQUEST,
                         message: Cow::from(format!(
                             "TARGET LOCK QUEUED: {holder_text} holds the target lock {} ({ahead} queued ahead). \
                              This call stopped waiting after {}s; the merge of {} at {} keeps its queue place \
                              and the daemon lands it on its turn, through every merge gate. No retry is needed.",
-                            path.display(), waited.as_secs(), request.branch, request.sha,
+                            path.display(), waited.as_secs(), worktree.branch,
+                            queued_tip_for_withdraw.as_deref().unwrap_or("<unresolved>"),
                         )),
                         data: Some(serde_json::json!({"reason": cas_types::TARGET_LOCK_QUEUED_RETRY,
                             "lock_path": path, "holder": holder, "ahead": ahead})),

@@ -514,19 +514,28 @@ pub fn hold_needs_no_action(joined: &Joined) -> bool {
 }
 
 fn merge_is_held(joined: &Joined) -> bool {
-    use crate::factory_ci_retry::{CI_PENDING, CI_PENDING_RETRY_ARMED, PR_MERGE_QUEUED};
-
     match joined {
-        Ok(Err(error)) => {
-            matches!(error.data.as_ref().and_then(|data| data["reason"].as_str()),
-                Some(CI_PENDING | CI_PENDING_RETRY_ARMED | cas_types::TARGET_LOCK_QUEUED_RETRY))
-                || crate::gates::codes_in(&error.message).into_iter().any(|code|
-                    matches!(code, "G-92" | "G-95" | "G-104" | "G-172" | "G-178"))
-        }
+        Ok(Err(error)) => refusal_is_hold(error),
         Ok(Ok(result)) => result.structured_content.as_ref().is_some_and(|data|
-            data["reason"] == PR_MERGE_QUEUED),
+            data["reason"] == crate::factory_ci_retry::PR_MERGE_QUEUED),
         Err(_) => false,
     }
+}
+
+/// cas-38c3: the one list of merge refusals that hold a delivery for a
+/// recorded or automatic continuation. Every other refusal is terminal.
+pub fn refusal_is_hold(error: &rmcp::ErrorData) -> bool {
+    use crate::factory_ci_retry::{CI_PENDING, CI_PENDING_RETRY_ARMED};
+
+    error.data.as_ref().and_then(|data| data["reason"].as_str()).is_some_and(|reason| {
+        matches!(reason, CI_PENDING | CI_PENDING_RETRY_ARMED | cas_types::TARGET_LOCK_QUEUED_RETRY
+            | "review_recheck_failed")
+            || crate::supervisor_notices::hold_continues_automatically(reason)
+    })
+        || crate::tools::core::workflow::premerge_verification::queued_dispatch(error).is_some()
+        || error.message.contains("PRODUCTION_BATCH_QA_REQUIRED")
+        || crate::gates::codes_in(&error.message).into_iter().any(|code|
+            matches!(code, "G-92" | "G-95" | "G-104" | "G-172" | "G-178"))
 }
 
 fn implicit_spawn_settled(root: &Path, outcome: &str, request_id: Option<i64>) -> bool {

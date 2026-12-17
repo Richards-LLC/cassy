@@ -34,6 +34,9 @@ pub type MergeFuture<'a> =
 pub enum MergeOutcome {
     Pending,
     Held(String),
+    /// cas-38c3: admission held the delivery for a recorded or automatic
+    /// continuation (see `refusal_is_hold`). The intent retires quietly.
+    Released(String),
     Refused(String),
     Accepted { queued: bool, close_held: bool },
 }
@@ -76,10 +79,11 @@ pub struct Retry {
     pub target_queue: Option<TargetQueue>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetQueue {
-    /// The pre-merge verdict that approved this source, if one was required.
-    pub approval: Option<String>,
+    /// When this entry's turn found CI still pending; bounds that wait.
+    #[serde(default)]
+    pub turn_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -331,6 +335,19 @@ fn notice(root: &Path, request: &Retry, session: &str, detail: &str, red: Option
     Ok(())
 }
 
+/// Where a landing of `request` is published: a LocalMerge delivery lands on
+/// its local target, every other one on origin's.
+fn target_ref(root: &Path, request: &Retry) -> String {
+    let local = request.task_id()
+        .and_then(|task| crate::store::open_task_store(root).ok()?.get(task).ok())
+        .is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge);
+    if local {
+        format!("refs/heads/{}", request.target)
+    } else {
+        format!("refs/remotes/origin/{}", request.target)
+    }
+}
+
 /// Recover the exact recorded landing, including after enqueue failed or the
 /// daemon exited before consuming its intent. Never substitute today's HEAD.
 fn landing_notice(root: &Path, request: &Retry, supervisor: &cas_types::Agent) -> Result<()> {
@@ -358,7 +375,7 @@ fn landing_notice(root: &Path, request: &Retry, supervisor: &cas_types::Agent) -
     // A local merge record alone does not prove publication. The normal push
     // updates this tracking ref; no notice is sent for an unpublished merge.
     let git = crate::worktree::GitOperations::new(request.repo.clone());
-    if !git.is_ancestor(&landed, &format!("refs/remotes/origin/{}", request.target)) {
+    if !git.is_ancestor(&landed, &target_ref(root, request)) {
         return Ok(());
     }
     let key = format!("merge-ci-retry-landed:{}:{}:{}:{}",
@@ -432,7 +449,12 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
         } else {
             match successor_supervisor(root, &request, session) {
                 Ok(Some(supervisor)) => Some(supervisor),
-                Ok(None) => continue,
+                Ok(None) => {
+                    if !session_live(root, &request.session).unwrap_or(true) {
+                        leave_queue(root, &request);
+                    }
+                    continue;
+                }
                 Err(error) => {
                     tracing::warn!(task=%request.task, %error, "CI merge retry deferred");
                     continue;
@@ -604,7 +626,7 @@ fn obsolete(task: &cas_types::Task, request: &Retry) -> bool {
 }
 
 fn expired(request: &Retry) -> bool {
-    request.target_queue.is_none() && request.armed_at.is_none_or(|start| chrono::Utc::now() - start >= chrono::Duration::hours(2))
+    request.armed_at.is_none_or(|start| chrono::Utc::now() - start >= chrono::Duration::hours(2))
 }
 
 /// GH #2833: one notice when a CI-green retry joins its target's gate-run queue.
@@ -616,6 +638,81 @@ fn hold_notice(root: &Path, request: &Retry, session: &str, detail: &str) -> Res
         &key, Some(&cas_store::QueueOrigin::Daemon),
     )?;
     Ok(())
+}
+
+fn leave_queue(root: &Path, request: &Retry) {
+    if let Some(task) = request.task_id() {
+        crate::worktree::target_lock::leave_queue(root, task);
+    }
+}
+
+/// cas-38c3: a queued entry that took its turn but found CI still pending
+/// waits on a clock that starts at that turn, never inside the target lock.
+fn queued_pending(root: &Path, request: &Retry, session: &str) -> Result<bool> {
+    use crate::worktree::target_lock::{QueueTurn, queue_turn};
+    if request.task_id().is_none_or(|task| queue_turn(root, task) != QueueTurn::NotQueued) {
+        return Ok(false);
+    }
+    match request.target_queue.as_ref().and_then(|queue| queue.turn_at) {
+        None => {
+            let mut stamped = request.clone();
+            stamped.target_queue = Some(TargetQueue { turn_at: Some(chrono::Utc::now()) });
+            replace(root, request, &stamped)?;
+            Ok(false)
+        }
+        Some(turn) if chrono::Utc::now() - turn >= chrono::Duration::hours(2) => {
+            notice(root, request, session,
+                "CI did not finish within two hours of this merge's queue turn; inspect CI and request the exact merge again",
+                None)?;
+            Ok(true)
+        }
+        Some(_) => Ok(false),
+    }
+}
+
+/// Write `next` over `current` unless a newer intent replaced it.
+fn replace(root: &Path, current: &Retry, next: &Retry) -> Result<bool> {
+    let dir = directory(root);
+    let path = intent_path(root, &current.task);
+    let on_disk = std::fs::read(&path).ok()
+        .and_then(|bytes| serde_json::from_slice::<Retry>(&bytes).ok());
+    if on_disk.as_ref() != Some(current) {
+        return Ok(false);
+    }
+    let mut temporary = tempfile::NamedTempFile::new_in(&dir)?;
+    serde_json::to_writer(std::io::Write::by_ref(&mut temporary), next)?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(path).map_err(|e| e.error)?;
+    Ok(true)
+}
+
+/// cas-38c3: a merge of `task` at `sha` entered its target's lock queue. An
+/// armed record for that SHA becomes a queued entry and keeps its identity;
+/// any other record is replaced by `request`. False when nothing is queued.
+pub fn enqueue(root: &Path, task: &str, sha: &str, request: Option<&Retry>) -> Result<bool> {
+    let current = std::fs::read(intent_path(root, task)).ok()
+        .and_then(|bytes| serde_json::from_slice::<Retry>(&bytes).ok());
+    match (current, request) {
+        (Some(current), _) if current.sha == sha => {
+            if current.target_queue.is_none() {
+                let mut queued = current.clone();
+                queued.target_queue = Some(TargetQueue::default());
+                replace(root, &current, &queued)?;
+                if let Some(task) = queued.task_id() {
+                    cas_store::note_delivery_reason(root, task,
+                        &cas_store::DeliveryReason::held(cas_store::TARGET_LOCK_QUEUED), Some(sha), &queued.supervisor);
+                }
+            }
+            Ok(true)
+        }
+        (_, Some(request)) => arm(root, request).map(|()| true),
+        (_, None) => Ok(false),
+    }
+}
+
+/// Whether `session` still has a live supervisor to drain its entries.
+fn session_live(root: &Path, session: &str) -> Result<bool> {
+    Ok(crate::store::open_agent_store(root)?.list(None)?.iter().any(|agent| live_supervisor_in(agent, session)))
 }
 
 async fn attempt(
@@ -645,6 +742,7 @@ async fn attempt(
         let prior_exists = recorded.is_some();
         let Some(supervisor) = recorded.and_then(|prior| current_supervisor(&agents, prior, session)) else {
             if !agents.iter().any(|agent| live_supervisor_in(agent, session)) {
+                leave_queue(root, request);
                 return Ok(false);
             }
             let detail = if prior_exists {
@@ -680,110 +778,117 @@ async fn attempt(
         if obsolete(&task, request) { return Ok(true); }
         Some(task)
     };
-    if expired(request) {
-        notice(
-            "the two-hour CI wait expired (or its start time is unknown); inspect CI and request the exact merge again",
-            None,
-        )?;
-        return Ok(true);
-    }
-    let source = if request.unparked.is_some() { Ok(true) } else { source_matches(request) };
-    if matches!(source, Ok(false)) {
-        notice(
-            "the parked lane moved or was reopened; re-park and request its new SHA",
-            None,
-        )?;
-        return Ok(true);
-    }
-    match Application.ci_status(root, request) {
-        CiStatus::Pending => return Ok(false),
-        CiStatus::Cancelled { sha, repo, runs, checks } => {
-            if request.ci_rerun.is_empty() {
-                let worker = task.as_ref()
-                    .filter(|_| !request.fast_lane)
-                    .and_then(|_| request.branch.strip_prefix("factory/"));
-                if let Some(worker) = worker
-                    && let Some(prefix) = candidate_branch_prefix(worker)
-                    && has_factory_lane_ci(&request.repo, &sha)
-                {
-                    source?;
-                    use crate::worktree::git::{GitOperations, TargetPushOutcome};
-                    let candidate = format!("{prefix}{sha}");
-                    let previous = candidate_ci_refs(&request.repo, &prefix, false);
-                    let git = GitOperations::new(request.repo.clone());
-                    let outcome = git.publish_pinned_source_to_origin(
-                        &candidate,
-                        &sha,
-                        Duration::from_secs(120),
-                    );
-                    if matches!(outcome, TargetPushOutcome::Pushed { .. } | TargetPushOutcome::AlreadyCurrent { .. }) {
-                        if source_matches(request).is_ok_and(|matches| matches)
-                            && let Err(error) = previous.and_then(|mut refs| {
-                                refs.retain(|(_, older)| older != &sha);
-                                delete_candidate_ci_refs(&request.repo, &refs)
-                            })
-                        {
-                            tracing::warn!(%worker, %error, "superseded candidate CI ref cleanup deferred");
+    // cas-38c3: a queued entry is identity plus a queue place. At its turn,
+    // ordinary admission alone judges CI, source, fast lane and delivery mode.
+    let queued = request.target_queue.is_some();
+    if !queued {
+        if expired(request) {
+            notice(
+                "the two-hour CI wait expired (or its start time is unknown); inspect CI and request the exact merge again",
+                None,
+            )?;
+            return Ok(true);
+        }
+        let source = if request.unparked.is_some() { Ok(true) } else { source_matches(request) };
+        if matches!(source, Ok(false)) {
+            notice(
+                "the parked lane moved or was reopened; re-park and request its new SHA",
+                None,
+            )?;
+            return Ok(true);
+        }
+        match Application.ci_status(root, request) {
+            CiStatus::Pending => return Ok(false),
+            CiStatus::Cancelled { sha, repo, runs, checks } => {
+                if request.ci_rerun.is_empty() {
+                    let worker = task.as_ref()
+                        .filter(|_| !request.fast_lane)
+                        .and_then(|_| request.branch.strip_prefix("factory/"));
+                    if let Some(worker) = worker
+                        && let Some(prefix) = candidate_branch_prefix(worker)
+                        && has_factory_lane_ci(&request.repo, &sha)
+                    {
+                        source?;
+                        use crate::worktree::git::{GitOperations, TargetPushOutcome};
+                        let candidate = format!("{prefix}{sha}");
+                        let previous = candidate_ci_refs(&request.repo, &prefix, false);
+                        let git = GitOperations::new(request.repo.clone());
+                        let outcome = git.publish_pinned_source_to_origin(
+                            &candidate,
+                            &sha,
+                            Duration::from_secs(120),
+                        );
+                        if matches!(outcome, TargetPushOutcome::Pushed { .. } | TargetPushOutcome::AlreadyCurrent { .. }) {
+                            if source_matches(request).is_ok_and(|matches| matches)
+                                && let Err(error) = previous.and_then(|mut refs| {
+                                    refs.retain(|(_, older)| older != &sha);
+                                    delete_candidate_ci_refs(&request.repo, &refs)
+                                })
+                            {
+                                tracing::warn!(%worker, %error, "superseded candidate CI ref cleanup deferred");
+                            }
+                            // Retrying the same ref and SHA is a no-op on origin.
+                            mark_rerun(root, request, &checks)?;
+                            return Ok(false);
                         }
-                        // Retrying the same ref and SHA is a no-op on origin.
-                        mark_rerun(root, request, &checks)?;
+                        notice(&format!("candidate CI for {sha} could not be published ({})", outcome.push_state_label()), None)?;
+                        return Ok(true);
+                    }
+                    if !mark_rerun(root, request, &checks)? {
                         return Ok(false);
                     }
-                    notice(&format!("candidate CI for {sha} could not be published ({})", outcome.push_state_label()), None)?;
-                    return Ok(true);
-                }
-                if !mark_rerun(root, request, &checks)? {
+                    if runs.iter().all(|run| Application.rerun(&request.repo, &repo, run)) {
+                        return Ok(false);
+                    }
+                } else if checks.iter().all(|check| request.ci_rerun.contains(check)) {
                     return Ok(false);
                 }
-                if runs.iter().all(|run| Application.rerun(&request.repo, &repo, run)) {
-                    return Ok(false);
+                notice(CI_CANCELLED_STOP, None)?;
+                return Ok(true);
+            }
+            CiStatus::Stopped(detail) => {
+                notice(&detail, None)?;
+                return Ok(true);
+            }
+            CiStatus::Red { sha } => {
+                notice("CI completed red", Some(sha.as_str()))?;
+                return Ok(true);
+            }
+            CiStatus::Green { sha } => {
+                if let Some(task) = request.task_id() {
+                    cas_store::note_delivery_reason(
+                        root, task, &cas_store::DeliveryReason::CiGreen, Some(&sha), &request.supervisor,
+                    );
                 }
-            } else if checks.iter().all(|check| request.ci_rerun.contains(check)) {
-                return Ok(false);
-            }
-            notice(CI_CANCELLED_STOP, None)?;
-            return Ok(true);
-        }
-        CiStatus::Stopped(detail) => {
-            notice(&detail, None)?;
-            return Ok(true);
-        }
-        CiStatus::Red { sha } => {
-            notice("CI completed red", Some(sha.as_str()))?;
-            return Ok(true);
-        }
-        CiStatus::Green { sha } => {
-            if let Some(task) = request.task_id() {
-                cas_store::note_delivery_reason(
-                    root, task, &cas_store::DeliveryReason::CiGreen, Some(&sha), &request.supervisor,
-                );
             }
         }
-    }
-    if let Err(error) = source {
-        notice(&format!(
-            "CI passed but the exact source could not be verified ({error}); check origin access and retry the parked merge"
-        ), None)?;
-        return Ok(true);
+        if let Err(error) = source {
+            notice(&format!(
+                "CI passed but the exact source could not be verified ({error}); check origin access and retry the parked merge"
+            ), None)?;
+            return Ok(true);
+        }
     }
     match Application.merge_checked(root, request, &supervisor, gate_released).await? {
         // CI can change between the poll and admission. Keep the exact-SHA retry queued.
+        MergeOutcome::Pending if queued => queued_pending(root, request, session),
         MergeOutcome::Pending => Ok(false),
         MergeOutcome::Held(message) => {
             hold_notice(root, request, session, &message)?;
             Ok(false)
         }
+        MergeOutcome::Released(_) => {
+            leave_queue(root, request);
+            Ok(true)
+        }
         MergeOutcome::Refused(message) => {
+            leave_queue(root, request);
             notice(&message, None)?;
             Ok(true)
         }
         MergeOutcome::Accepted { queued, close_held } => {
             landing_notice(root, request, &supervisor)?;
-            let target_ref = if task.as_ref().is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge) {
-                format!("refs/heads/{}", request.target)
-            } else {
-                format!("refs/remotes/origin/{}", request.target)
-            };
+            let target_ref = target_ref(root, request);
             if !queued && !crate::worktree::GitOperations::new(request.repo.clone())
                 .is_ancestor(&request.sha, &target_ref)
             {

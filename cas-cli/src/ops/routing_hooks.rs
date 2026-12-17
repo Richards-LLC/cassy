@@ -106,11 +106,13 @@ impl CiRetryHooks for Host {
                 .await;
             Ok::<_, anyhow::Error>(match result {
                 Err(error) => match error.data.as_ref().and_then(|data| data["reason"].as_str()) {
-                    Some(CI_PENDING_RETRY_ARMED) => MergeOutcome::Pending,
-                    Some("delivery_merge_in_progress" | "target_lock_wait_expired"
+                    Some(CI_PENDING_RETRY_ARMED | "delivery_merge_in_progress"
                         | cas_types::TARGET_LOCK_QUEUED_RETRY) => MergeOutcome::Pending,
                     Some(gate_hold::GATE_HOLD_QUEUED) => {
                         MergeOutcome::Held(error.message.into_owned())
+                    }
+                    _ if crate::mcp::tools::service::merge_response::refusal_is_hold(&error) => {
+                        MergeOutcome::Released(error.message.into_owned())
                     }
                     _ => MergeOutcome::Refused(format!(
                         "merge admission refused: {}",

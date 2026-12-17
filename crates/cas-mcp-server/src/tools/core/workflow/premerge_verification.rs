@@ -483,26 +483,7 @@ fn git_bytes(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 }
 
 /// Build the tree the merge will ship, including repository-owned regeneration.
-///
-/// cas-38c3: one merge asks for the same (target, source) tree up to three
-/// times under the delivery-target lock (catch-up, landing check, promotion),
-/// and each regeneration builds generated output for minutes. The answer is a
-/// pure function of the two commits, so the first success is remembered.
 pub fn regenerated_merge_tree(repo: &Path, target: &str, source: &str) -> Result<String, String> {
-    type Key = (PathBuf, String, String);
-    static TREES: std::sync::OnceLock<std::sync::Mutex<HashMap<Key, String>>> = std::sync::OnceLock::new();
-    let trees = TREES.get_or_init(Default::default);
-    let commit = |name: &str| git(repo, &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]);
-    let key = (repo.to_path_buf(), commit(target)?, commit(source)?);
-    if let Some(tree) = trees.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&key) {
-        return Ok(tree.clone());
-    }
-    let tree = build_regenerated_merge_tree(repo, &key.1, &key.2)?;
-    trees.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(key, tree.clone());
-    Ok(tree)
-}
-
-fn build_regenerated_merge_tree(repo: &Path, target: &str, source: &str) -> Result<String, String> {
     let merged = git(repo, &["merge-tree", "--write-tree", target, source])?;
     let tree = merged.lines().next().ok_or("merge candidate tree missing")?;
     if git(

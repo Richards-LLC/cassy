@@ -1941,9 +1941,11 @@ fn collect_script(
             }
             if matches!(name, Some("cd" | "pushd")) {
                 if name == Some("pushd") { directory_stack.push(dirs.clone()); }
-                // Outside credential reads, a CDPATH or HOME the script may
-                // modify is unknown.
-                let mut cdpath = match unmodified("CDPATH") {
+                // Outside credential reads, a CDPATH or HOME the script names
+                // anywhere is unknown. A hard stop alone keeps the search
+                // path, so a bare relative cd still resolves beside a loop.
+                let known = |name: &str| read_mode || !mentions.contains(name);
+                let mut cdpath = match known("CDPATH") {
                     true => directory_values.get("CDPATH").cloned().unwrap_or_default(),
                     false => vec!["$CDPATH".into()],
                 };
@@ -1965,7 +1967,7 @@ fn collect_script(
                 let targets = match operands.as_slice() {
                     [] => directory_values
                         .get("HOME")
-                        .filter(|_| unmodified("HOME"))
+                        .filter(|_| known("HOME"))
                         .cloned()
                         .unwrap_or_else(|| vec!["$HOME".into()]),
                     [(target, literal)] if !target.starts_with('-') => match **literal || !read_mode {

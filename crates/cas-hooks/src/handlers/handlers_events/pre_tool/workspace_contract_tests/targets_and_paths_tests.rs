@@ -293,7 +293,8 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
     // conditional, a skipped prefix, a builtin mutation, field splitting, a
     // piped group, a quoted reference or a default. A hard stop or a leading
     // minus leaves even a safe value unbound. A defined HOME, OLDPWD or PWD
-    // is unknown, and PWD binds only inside the leading run.
+    // is unknown, and PWD binds only inside the leading run. Assigning any
+    // protected environment name anywhere also drops those directory cases.
     for command in [
         "D=/etc; echo hi > \"$D/f\"; D=$P/x".to_string(),
         "D=../..; printf x > \"$D/config.toml\"; D=.".to_string(),
@@ -313,6 +314,8 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
         format!("cd {scratch}; OLDPWD={root}; cd \"$OLDPWD\"; printf x > x"),
         format!("PWD={root}; B=$PWD/x; printf y > \"$B\""),
         format!("cd {root}; printf y > \"$PWD/x\""),
+        format!("cd {scratch} && cd \"$OLDPWD\" && printf x > out; PATH=/usr/bin"),
+        "B=$PWD/out; printf y > \"$B\"; IFS=:".to_string(),
     ] {
         assert!(decide(&command).is_some(), "an unbound value stays refused: {command}");
     }

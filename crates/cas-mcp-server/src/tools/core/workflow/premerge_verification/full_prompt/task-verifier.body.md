@@ -69,9 +69,11 @@ Operator order: nitpicks never block. Only these reject, each recorded with
   issue without a file is allowed).
 
 A finding without `impact=correctness` or `impact=safety` never rejects. A
-narrow tail never rejects either: set `triage.likelihood` `needs_concurrency`
-(two actors at the same instant) or `needs_outage` (a dependency down or failing
-at that moment). Cassy records it as a known limit and the delivery merges.
+reproduced narrow tail does not reject either. Keep its `impact=correctness` or
+`impact=safety`, its `triage.repro` and `triage.reach`, and set
+`triage.likelihood` `needs_concurrency` (two actors at the same instant) or
+`needs_outage` (a dependency down or failing at that moment). Cassy records it
+as a known limit and the delivery merges.
 
 Everything else is a warning (`severity=warning`, `impact=signal`,
 `user_experience` or `improvement`) and the verdict approves: the shape of an

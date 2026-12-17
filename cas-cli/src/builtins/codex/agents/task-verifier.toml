@@ -45,12 +45,13 @@ Only these reject. Record each as an issue with `impact=correctness` or `impact=
 - a correctness defect in shipped behavior, with its `file:line`;
 - a security or data-loss risk.
 
+A reproduced narrow tail does not reject. Keep its `impact=correctness` or `impact=safety`, its `triage.repro` and `triage.reach`, and set `triage.likelihood` `needs_concurrency` (two actors at the same instant) or `needs_outage` (a dependency down or failing at that moment). Cassy records it as a known limit and the delivery merges.
+
 ## What is advice
 
 Everything else is a warning (`severity=warning`, `impact=signal`, `user_experience` or `improvement`) and the verdict approves:
 
 - a finding with no concrete reproduction, or `triage.reach` `theoretical`;
-- a narrow tail: set `triage.likelihood` `needs_concurrency` (two actors at the same instant) or `needs_outage` (a dependency down or failing at that moment). Cassy records it as a known limit and the delivery merges;
 - missing or ambiguous proof, deferred evidence, and the wording of a criterion or close reason;
 - the shape of a test.
 

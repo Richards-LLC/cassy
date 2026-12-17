@@ -402,4 +402,12 @@ async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30
     crate::factory_delivery_wake::follow_parked_pushes(&root, "reconcile-fixture").unwrap();
     assert_eq!(tasks.get(TASK).unwrap().deliverables.factory_branch_anchor.as_deref(), Some(f.final_tip.as_str()));
     assert_eq!(sweep(&refused, 10), 2, "a published tip the anchor did not follow wakes too");
+
+    // cas-38c3: merges of cas-46b9, cas-6527 and cas-e06d queued behind the
+    // target lock were reported as "no merge was attempted". Queuing is one.
+    let queued = commit_file(&f.worker_path, "queued.py", "fix(cas-other): queued work");
+    git(repo, &["update-ref", &format!("refs/remotes/origin/{BRANCH}"), &queued]);
+    cas_store::note_delivery_reason(&root, TASK,
+        &cas_store::DeliveryReason::held(cas_store::TARGET_LOCK_QUEUED), None, "supervisor");
+    assert_eq!(sweep(&queued, 10), 2, "a merge queued on the target lock is an attempt");
 }

@@ -601,7 +601,7 @@ mod tests {
     fn the_oldest_live_waiter_takes_the_lock_and_stale_tickets_are_skipped_cas_38c3() {
         let temp = TempDir::new().unwrap();
         let repo = PathBuf::from("/repos/alpha/.git");
-        let path = open_delivery_lock(temp.path(), &repo, "main").unwrap().path;
+        let path = open_delivery_lock(temp.path(), &repo, "main").unwrap().path.clone();
         let earlier = Ticket::take(&path, &holder("cas-9cfc")).unwrap();
         // The lock is free, but an earlier live waiter goes first.
         let jumped = queue(&temp, &repo, "cas-46b9", Duration::from_millis(400));

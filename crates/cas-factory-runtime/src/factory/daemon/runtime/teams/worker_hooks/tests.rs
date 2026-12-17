@@ -395,11 +395,11 @@ pub fn install_worker_pre_commit_hook_does_not_leak_into_main_checkout() {
     // cas-31d0: go-git (Antigravity's git watcher) refuses to open a repo
     // with extensions.worktreeConfig, so the scoping must not need it.
     let extensions = crate::bounded_process::Command::new("git")
-        .args(["config", "--get-regexp", r"^extensions\."])
+        .args(["config", "--local", "--get-regexp", r"^extensions\.worktreeconfig$"])
         .current_dir(repo)
         .output()
         .unwrap();
-    assert_eq!(String::from_utf8_lossy(&extensions.stdout), "", "install enabled a git extension");
+    assert_eq!(String::from_utf8_lossy(&extensions.stdout), "", "install enabled extensions.worktreeConfig");
 
     // AC1 — no teardown of any kind runs here (simulating both a clean
     // exit that skips cleanup and an abrupt `kill -9`). The owner's
@@ -503,7 +503,7 @@ pub fn install_retires_worktree_config_extension_and_keeps_running_guards() {
     std::fs::remove_file(&lock).unwrap();
     TeamsManager::install_worker_pre_commit_hook(&fresh).unwrap();
 
-    assert_eq!(git_ok(repo, &["config", "--list", "--local"]).matches("extensions.").count(), 0);
+    assert_eq!(git_ok(repo, &["config", "--list", "--local"]).matches("extensions.worktreeconfig").count(), 0);
     assert_eq!(git_ok(&running, &["config", "core.hooksPath"]), running_hooks);
     assert_eq!(git_ok(&fresh, &["config", "core.hooksPath"]), fresh_hooks);
     let gone_values = git_ok(repo, &["config", "--local", "--get-all", gone_key]);
@@ -528,7 +528,7 @@ pub fn install_removes_a_false_worktree_config_extension_and_nothing_else() {
 
     TeamsManager::install_worker_pre_commit_hook(&fresh).unwrap();
 
-    assert_eq!(git_ok(repo, &["config", "--list", "--local"]).matches("extensions.").count(), 0);
+    assert_eq!(git_ok(repo, &["config", "--list", "--local"]).matches("extensions.worktreeconfig").count(), 0);
     assert_eq!(std::fs::read_to_string(&owner_file).unwrap(), "[core]\n\thooksPath = /owner/hooks\n");
     assert_eq!(git_ok(&dormant, &["rev-parse", "--git-path", "hooks"]), hooks_before, "a dormant hook became active");
     for path in [&dormant, &fresh] {

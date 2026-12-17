@@ -34,9 +34,19 @@ if [[ -d "$effective" ]]; then
 fi
 
 if [[ "$effective" != "$hooks_dir" ]]; then
-  # With worktreeConfig enabled, this changes only the main checkout. Without
-  # it, --worktree has Git's documented --local behavior. Worker overrides stay.
-  git config --worktree core.hooksPath .githooks
+  if [[ "$(git config --local --type=bool --get extensions.worktreeConfig || true)" == true ]]; then
+    # Changes only the main checkout. Worker overrides stay.
+    git config --worktree core.hooksPath .githooks
+  else
+    # Without worktreeConfig (go-git, so Antigravity, rejects it; cas-31d0),
+    # scope the setting to the main checkout's git dir with an include, as
+    # Cassy scopes worker guards. Worker includes stay.
+    include="$git_dir/main-hooks.config"
+    git config --file "$include" core.hooksPath .githooks
+    key="includeIf.gitdir:$(cd "$git_dir" && pwd -P).path"
+    git config --local --fixed-value --get "$key" "$include" >/dev/null ||
+      git config --local --add "$key" "$include"
+  fi
 fi
 printf 'Main checkout pre-push installed: %s/pre-push\n' "$hooks_dir"
 printf 'Factory refs require exact-tip fast rows; other refs pass through.\n'

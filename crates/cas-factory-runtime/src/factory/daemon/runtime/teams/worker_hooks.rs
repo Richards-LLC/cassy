@@ -496,10 +496,21 @@ exit 0
         }
 
         // Scope core.hooksPath to THIS worktree only, so the guard never
-        // leaks into the main checkout or sibling worktrees (cas-2491).
-        Self::retire_worktree_config_extension(worktree_path)?;
+        // leaks into the main checkout or sibling worktrees (cas-2491). The
+        // guard goes in before the migration, so a migration failure (say a
+        // sibling install holding .git/config.lock) never leaves it out.
         Self::scope_hooks_path(worktree_path, &git_dir, &private_hooks_dir)?;
+        Self::retire_worktree_config_extension(worktree_path)?;
 
+        // A later `[core]` or include in the shared config can shadow the
+        // include; say so instead of leaving the worker unguarded quietly.
+        let effective = Self::run_git_path(worktree_path, &["config", "core.hooksPath"])?;
+        if effective != private_hooks_dir {
+            anyhow::bail!(
+                "core.hooksPath for {:?} resolves to {:?}, not the Cassy guard {:?}; a later setting in the repo's git config shadows it",
+                worktree_path, effective, private_hooks_dir
+            );
+        }
         Ok(())
     }
 
@@ -568,10 +579,11 @@ exit 0
         let present = crate::bounded_process::Command::new("git")
             .args(["-C", &worktree_path.to_string_lossy(), "config", "--local", "--fixed-value", "--get", &key, &include])
             .output()?;
-        if present.status.success() {
-            return Ok(());
+        match present.status.code() {
+            Some(0) => Ok(()),
+            Some(1) => Self::run_git_ok(worktree_path, &["config", "--local", "--add", &key, &include]),
+            _ => anyhow::bail!("git config --fixed-value --get {key} failed: {}", String::from_utf8_lossy(&present.stderr)),
         }
-        Self::run_git_ok(worktree_path, &["config", "--local", "--add", &key, &include])
     }
 
     /// What the repo's `extensions.worktreeConfig` is, and whether Cassy may
@@ -651,9 +663,7 @@ exit 0
     ) -> anyhow::Result<()> {
         let overrides = match Self::inspect_worktree_config_extension(worktree_path)? {
             WorktreeConfigExtension::Absent | WorktreeConfigExtension::Owner(_) => return Ok(()),
-            WorktreeConfigExtension::False => {
-                return Self::run_git_ok(worktree_path, &["config", "--local", "--unset-all", "extensions.worktreeConfig"]);
-            }
+            WorktreeConfigExtension::False => return Self::unset_worktree_config_extension(worktree_path),
             WorktreeConfigExtension::CassyOnly(overrides) => overrides,
         };
         for (dir, _, hooks) in &overrides {
@@ -666,7 +676,7 @@ exit 0
             tracing::warn!("cas-31d0: a config.worktree changed during migration; extensions.worktreeConfig left on");
             return Ok(());
         }
-        Self::run_git_ok(worktree_path, &["config", "--local", "--unset-all", "extensions.worktreeConfig"])?;
+        Self::unset_worktree_config_extension(worktree_path)?;
         for (dir, bytes, _) in &overrides {
             let file = dir.join("config.worktree");
             if std::fs::read(&file).is_ok_and(|now| &now == bytes) {
@@ -677,6 +687,18 @@ exit 0
         Ok(())
     }
 
+    /// Remove `extensions.worktreeConfig`. Exit 5 means a concurrent install
+    /// already removed it.
+    fn unset_worktree_config_extension(worktree_path: &std::path::Path) -> anyhow::Result<()> {
+        let out = crate::bounded_process::Command::new("git")
+            .args(["-C", &worktree_path.to_string_lossy(), "config", "--local", "--unset-all", "extensions.worktreeConfig"])
+            .output()?;
+        match out.status.code() {
+            Some(0 | 5) => Ok(()),
+            _ => anyhow::bail!("git config --unset-all extensions.worktreeConfig failed: {}", String::from_utf8_lossy(&out.stderr)),
+        }
+    }
+
     /// The `cas factory doctor` finding for a repo whose
     /// `extensions.worktreeConfig` Cassy must not remove: what is wrong, and
     /// the manual step.
@@ -684,6 +706,8 @@ exit 0
         let WorktreeConfigExtension::Owner(files) = Self::inspect_worktree_config_extension(repo).ok()? else {
             return None;
         };
+        let quote = |path: &std::path::Path| format!("'{}'", path.display().to_string().replace('\'', r"'\''"));
+        let listed = files.iter().map(|file| format!("`git config --file {} --list`", quote(file))).collect::<Vec<_>>().join(", ");
         let files = files.iter().map(|file| file.display().to_string()).collect::<Vec<_>>().join(", ");
         Some((
             format!(
@@ -691,9 +715,9 @@ exit 0
                  Antigravity (go-git) cannot watch git in this repo."
             ),
             format!(
-                "With no factory workers running, move those settings elsewhere, then run \
-                 `git -C {} config --unset-all extensions.worktreeConfig`.",
-                repo.display()
+                "With no factory workers running, review {listed} and move what you keep into .git/config or an \
+                 include, then run `git -C {} config --unset-all extensions.worktreeConfig`.",
+                quote(repo)
             ),
         ))
     }

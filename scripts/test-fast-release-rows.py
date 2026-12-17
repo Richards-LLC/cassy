@@ -1310,6 +1310,22 @@ esac
         # pin: retaining evidence means its bytes survive later attempts unchanged.
         self.assertEqual(row_log.read_text(), original_log, "later pushes retain the original failure")
 
+    def test_hook_installer_scopes_main_without_worktree_config_cas_31d0(self):
+        # Cassy no longer enables extensions.worktreeConfig (go-git rejects it),
+        # where `git config --worktree` refuses once a linked worktree exists.
+        self.copy_hook_installer()
+        self.commit()
+        worker = Path(self.scratch.name) / "worker"
+        self.assertEqual(command(self.repo, "git", "worktree", "add", "-q", "-b", "factory/w", str(worker)).returncode, 0)
+        for _ in range(2):
+            installed = self.install_hooks()
+            self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertEqual(command(self.repo, "git", "config", "core.hooksPath").stdout.strip(), ".githooks")
+        self.assertEqual(command(worker, "git", "config", "core.hooksPath").stdout.strip(), "")
+        config = (self.repo / ".git/config").read_text()
+        self.assertNotIn("worktreeconfig", config.lower())
+        self.assertEqual(config.count("main-hooks.config"), 1, config)
+
     def test_hook_installer_preserves_existing_authority_and_refuses_workers_cas_edb0(self):
         self.copy_hook_installer()
         self.commit()

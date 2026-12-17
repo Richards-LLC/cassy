@@ -251,27 +251,22 @@ pub(crate) fn is_harness_session_scratchpad(path: &std::path::Path, session_id: 
     components.all(|component| matches!(component, Component::Normal(_)))
 }
 
+fn hook_harness_is(name: &str) -> bool {
+    cas_core::env_overlay::var("CAS_HOOK_HARNESS").is_ok_and(|harness| harness.eq_ignore_ascii_case(name))
+}
+
 /// cas-cbb4: the scratch root of a Codex or agy session, neither of which gets
-/// Claude Code's scratchpad. Codex has no scratch directory of its own, so the
-/// session gets `/tmp/codex-<uid>/<session>/scratchpad`, which SessionStart
-/// creates ([`ensure_codex_session_scratch`]); agy keeps
-/// `brain/<conversation>/scratch` beside the transcript its hook names.
-/// Only the base is canonicalized, so a symlink at or below the root cannot
-/// widen it. `None` for any other harness.
+/// Claude Code's scratchpad: Codex's private [`codex_session_scratch`], or
+/// agy's own `brain/<conversation>/scratch` beside the transcript its hook
+/// names (the brain directory is canonicalized, the rest kept literal so a
+/// link there cannot widen it). `None` for any other harness, and for a Codex
+/// session whose scratch fails validation.
 pub(super) fn native_session_scratch_root(input: &HookInput) -> Option<std::path::PathBuf> {
     use std::path::{Component, Path};
-    let harness = cas_core::env_overlay::var("CAS_HOOK_HARNESS").ok()?;
-    if harness.eq_ignore_ascii_case("codex") {
-        let mut session = Path::new(&input.session_id).components();
-        let (Some(Component::Normal(session)), None) = (session.next(), session.next()) else {
-            return None;
-        };
-        // SAFETY: geteuid has no preconditions.
-        let uid = unsafe { libc::geteuid() };
-        let tmp = Path::new("/tmp").canonicalize().ok()?;
-        return Some(tmp.join(format!("codex-{uid}")).join(session).join("scratchpad"));
+    if hook_harness_is("codex") {
+        return codex_session_scratch(&input.session_id, false);
     }
-    if !harness.eq_ignore_ascii_case("agy") {
+    if !hook_harness_is("agy") {
         return None;
     }
     let brain = cas_pty::agy_state_dir()?.join("brain");
@@ -282,18 +277,43 @@ pub(super) fn native_session_scratch_root(input: &HookInput) -> Option<std::path
     Some(brain.canonicalize().ok()?.join(conversation).join("scratch"))
 }
 
-/// cas-cbb4: create a Codex session's scratch root at SessionStart, owner-only,
-/// so its first direct write there needs no `mkdir`. agy creates its own.
-pub(crate) fn ensure_codex_session_scratch(input: &HookInput) {
-    use std::os::unix::fs::DirBuilderExt;
-    if !cas_core::env_overlay::var("CAS_HOOK_HARNESS").is_ok_and(|harness| harness.eq_ignore_ascii_case("codex")) {
-        return;
-    }
-    let Some(root) = native_session_scratch_root(input) else {
-        return;
+/// cas-cbb4: a Codex session's private scratch, `~/.cas/codex-scratch/<session>`
+/// under the canonical Cassy home. Each private component must be a real
+/// directory, never followed through a link, owned by this user with no group
+/// or other access; otherwise there is none. `create` (SessionStart only)
+/// first makes each missing component on its own, 0700.
+fn codex_session_scratch(session_id: &str, create: bool) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    use std::path::{Component, Path};
+    let mut session = Path::new(session_id).components();
+    let (Some(Component::Normal(session)), None) = (session.next(), session.next()) else {
+        return None;
     };
-    if let Err(error) = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&root) {
-        tracing::warn!(%error, root = %root.display(), "could not create the Codex session scratch");
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
+    let mut root = Path::new(&home).join(".cas").canonicalize().ok()?;
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    for component in [std::ffi::OsStr::new("codex-scratch"), session] {
+        root.push(component);
+        if create
+            && let Err(error) = std::fs::DirBuilder::new().mode(0o700).create(&root)
+            && error.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return None;
+        }
+        let metadata = std::fs::symlink_metadata(&root).ok()?;
+        if !metadata.file_type().is_dir() || metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
+            return None;
+        }
+    }
+    Some(root)
+}
+
+/// cas-cbb4: provision a Codex session's private scratch at SessionStart, so
+/// its first direct write there needs no `mkdir`. agy creates its own.
+pub(crate) fn ensure_codex_session_scratch(input: &HookInput) {
+    if hook_harness_is("codex") && codex_session_scratch(&input.session_id, true).is_none() {
+        tracing::warn!(session = %input.session_id, "no private Codex session scratch: provisioning or validation failed");
     }
 }
 
@@ -1561,10 +1581,15 @@ pub(super) fn factory_workspace_contract_denial_with_roots(
             .filter(|root| !root.trim().is_empty())
             .map(|root| format!("scratch `{root}/`")),
     );
-    roots.push(match native_session_scratch_root(input) {
-        Some(root) => format!("session scratch `{}/`", root.display()),
-        None => format!("session scratchpad `/{}`", harness_session_scratchpad_pattern(&input.session_id).join("/")),
-    });
+    // cas-cbb4: a Codex session is shown only its own validated scratch.
+    match native_session_scratch_root(input) {
+        Some(root) => roots.push(format!("session scratch `{}/`", root.display())),
+        None if !hook_harness_is("codex") => roots.push(format!(
+            "session scratchpad `/{}`",
+            harness_session_scratchpad_pattern(&input.session_id).join("/")
+        )),
+        None => {}
+    }
     roots.extend(policy.describe(task_ids).into_iter().map(|root| format!("operator root {root}")));
     format!("{WORKSPACE_CONTRACT_DENIAL}: refused {refused}.\nAllowed write roots: {}.", roots.join("; "))
 }
@@ -1691,7 +1716,7 @@ pub(super) fn unsanctioned_factory_path_with_worktree(
         canonicalize_for_containment(&lexically_normalize_path(root.clone()))
             .is_some_and(|root| resolved_path.starts_with(root))
     });
-    if is_harness_session_scratchpad(&resolved_path, &input.session_id)
+    if (!hook_harness_is("codex") && is_harness_session_scratchpad(&resolved_path, &input.session_id))
         || native_session_scratch_root(input).is_some_and(|root| resolved_path.starts_with(root))
         || (is_supervisor
             && is_harness_file_memory_path(&resolved_path, home.as_deref(), &project_root))

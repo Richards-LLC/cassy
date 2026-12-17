@@ -122,6 +122,9 @@ pub fn parse_ci_red_run_envelope(prompt: &str) -> Option<CiRedRunEnvelope> {
 /// notice and the store classifier reads it back: Cassy lands the merge on green,
 /// so that notice is state. Red CI and a moved lane send their own notices.
 pub const CI_PENDING_RETRY_ARMED: &str = "ci_pending_retry_armed";
+/// cas-38c3: a merge stopped waiting for its target lock; its durable intent
+/// keeps the queue place and the daemon lands it on its turn.
+pub const TARGET_LOCK_QUEUED_RETRY: &str = "target_lock_queued";
 
 /// A worker-attention snapshot, optionally scoped to a task.
 #[derive(Debug, Clone, PartialEq, Eq)]

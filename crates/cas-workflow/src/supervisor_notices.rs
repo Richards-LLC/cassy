@@ -166,6 +166,7 @@ pub fn hold_continues_automatically(reason: &str) -> bool {
     matches!(
         reason,
         cas_types::CI_PENDING_RETRY_ARMED
+            | cas_types::TARGET_LOCK_QUEUED_RETRY
             | "candidate_preparation_pending"
             | "automatic_verifier_scheduled"
             | "verifier_replacement_scheduled"

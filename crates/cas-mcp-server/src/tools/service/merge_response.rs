@@ -519,7 +519,7 @@ fn merge_is_held(joined: &Joined) -> bool {
     match joined {
         Ok(Err(error)) => {
             matches!(error.data.as_ref().and_then(|data| data["reason"].as_str()),
-                Some(CI_PENDING | CI_PENDING_RETRY_ARMED))
+                Some(CI_PENDING | CI_PENDING_RETRY_ARMED | cas_types::TARGET_LOCK_QUEUED_RETRY))
                 || crate::gates::codes_in(&error.message).into_iter().any(|code|
                     matches!(code, "G-92" | "G-95" | "G-104" | "G-172" | "G-178"))
         }

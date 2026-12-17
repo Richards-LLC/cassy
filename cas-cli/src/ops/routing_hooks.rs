@@ -107,10 +107,8 @@ impl CiRetryHooks for Host {
             Ok::<_, anyhow::Error>(match result {
                 Err(error) => match error.data.as_ref().and_then(|data| data["reason"].as_str()) {
                     Some(CI_PENDING_RETRY_ARMED) => MergeOutcome::Pending,
-                    // cas-38c3: another merge of this delivery is landing it, or
-                    // the target queue is stuck. Neither is a refusal: keep the
-                    // retry armed; the next pass sees the landing or tries again.
-                    Some("delivery_merge_in_progress" | "target_lock_wait_expired") => MergeOutcome::Pending,
+                    Some("delivery_merge_in_progress" | "target_lock_wait_expired"
+                        | cas_types::TARGET_LOCK_QUEUED_RETRY) => MergeOutcome::Pending,
                     Some(gate_hold::GATE_HOLD_QUEUED) => {
                         MergeOutcome::Held(error.message.into_owned())
                     }

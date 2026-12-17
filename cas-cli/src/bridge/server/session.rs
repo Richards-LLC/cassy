@@ -1278,7 +1278,7 @@ mod focused_epic_tests {
             sha: sha.clone(), ci_sha: sha.clone(), target: "main".into(), repo: project.path().into(),
             supervisor: supervisor.id, session: session.name.clone(), force: false, allow_trunk: false,
             cleanup: None, armed_at: Some(chrono::Utc::now()), ci_rerun: Vec::new(), fast_lane: false,
-            gate_hold: Some("gate-head".into()), unparked: None,
+            gate_hold: Some("gate-head".into()), unparked: None, target_queue: None,
         };
         crate::factory_ci_retry::arm(&root, &request).unwrap();
         let armed = cas_store::delivery_reasons_for_task(&root, &task.id).unwrap();

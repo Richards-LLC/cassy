@@ -50,6 +50,10 @@ pub struct LockHolder {
     pub source: String,
     pub candidate: Option<String>,
     pub acquired_at: String,
+    /// The durable merge intent that keeps this merge's queue place after it
+    /// stops waiting (cas-38c3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<PathBuf>,
 }
 
 impl LockHolder {
@@ -95,20 +99,24 @@ const DELIVERY_LOCK_POLL: Duration = Duration::from_millis(250);
 const QUEUED_REPORT: Duration = Duration::from_secs(60);
 static TICKET_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// cas-38c3: one waiter's place in a target's FIFO queue. Only the oldest live
-/// ticket may take the lock, so approved merges land in arrival order instead
-/// of racing every 250 ms. The waiter holds an exclusive OS lock on its ticket
-/// for as long as it waits, so a ticket is abandoned exactly when no process
-/// holds it: a paused waiter keeps its place, and a crashed one (or a reused
-/// pid) frees it. Dropping the ticket leaves the queue.
+/// cas-38c3: one merge's place in a target's FIFO queue. Only the oldest
+/// entry may take the lock, so approved merges land in arrival order. A
+/// waiting merge holds an exclusive OS lock on its ticket, so a paused waiter
+/// keeps its place. A ticket that names a durable merge intent
+/// ([`LockHolder::intent`]) stays queued after its waiter stops, for as long
+/// as that intent exists; the next merge of the same task adopts it, keeping
+/// the place. Any other unowned ticket is removed.
 struct Ticket {
     _file: File,
     path: PathBuf,
+    keep: bool,
 }
 
 impl Drop for Ticket {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        if !self.keep {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -116,6 +124,16 @@ impl Ticket {
     fn take(lock_path: &Path, holder: &LockHolder) -> std::io::Result<Self> {
         let dir = lock_path.with_extension("queue");
         std::fs::create_dir_all(&dir).map_err(|error| path_error(&dir, error))?;
+        if let Some(task) = holder.task_id.as_deref() {
+            let mut stopped: Vec<_> = queue_entries(&dir).into_iter()
+                .filter(|entry| !entry.live && entry.task() == Some(task)).collect();
+            stopped.sort_by(|a, b| a.name.cmp(&b.name));
+            for entry in stopped {
+                if let Some(ticket) = Self::adopt(dir.join(&entry.name), holder)? {
+                    return Ok(ticket);
+                }
+            }
+        }
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
@@ -130,10 +148,31 @@ impl Ticket {
         let mut file = OpenOptions::new().create(true).truncate(true).write(true).open(&pending)
             .map_err(|error| path_error(&pending, error))?;
         file.lock_exclusive().map_err(|error| path_error(&pending, error))?;
-        // Who is queued: read by `delivery_merge_active`. Order comes from the name.
         let _ = serde_json::to_writer(&mut file, holder);
         std::fs::rename(&pending, &path).map_err(|error| path_error(&path, error))?;
-        Ok(Self { _file: file, path })
+        Ok(Self { _file: file, path, keep: holder.intent.is_some() })
+    }
+
+    /// Take over a stopped merge's ticket of the same task. `None` when a live
+    /// process holds it; readers hold their probe lock only for an instant.
+    fn adopt(path: PathBuf, holder: &LockHolder) -> std::io::Result<Option<Self>> {
+        let Ok(mut file) = OpenOptions::new().write(true).open(&path) else { return Ok(None) };
+        for _ in 0..20 {
+            match file.try_lock_exclusive() {
+                Ok(()) => {
+                    file.set_len(0)?;
+                    let _ = serde_json::to_writer(&mut file, holder);
+                    let mut ticket = Self { _file: file, path, keep: holder.intent.is_some() };
+                    ticket.ensure(holder)?;
+                    return Ok(Some(ticket));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => return Err(path_error(&path, error)),
+            }
+        }
+        Ok(None)
     }
 
     /// A waiter whose ticket vanished re-claims the same name, so it never
@@ -146,15 +185,36 @@ impl Ticket {
         Ok(())
     }
 
-    /// Live tickets queued before this one. Abandoned tickets are removed.
-    fn ahead(&self) -> usize {
+    /// Entries of other merges queued before this one.
+    fn ahead(&self, holder: &LockHolder) -> usize {
         let (Some(dir), Some(ours)) = (self.path.parent(), self.path.file_name()) else { return 0 };
-        live_tickets(dir).into_iter().filter(|(name, _)| name.as_os_str() < ours).count()
+        queue_entries(dir).into_iter().filter(|entry| entry.name.as_os_str() < ours
+            && (holder.task_id.is_none() || entry.task() != holder.task_id.as_deref())).count()
+    }
+
+    /// Leave the queue for good: this merge took the lock.
+    fn leave(mut self) {
+        self.keep = false;
     }
 }
 
-/// Live tickets in a queue directory with their holders, removing abandoned ones.
-fn live_tickets(dir: &Path) -> Vec<(std::ffi::OsString, Option<LockHolder>)> {
+struct QueueEntry {
+    name: std::ffi::OsString,
+    holder: Option<LockHolder>,
+    /// A waiting process holds it; otherwise its merge stopped waiting and a
+    /// durable intent keeps its place.
+    live: bool,
+}
+
+impl QueueEntry {
+    fn task(&self) -> Option<&str> {
+        self.holder.as_ref().and_then(|holder| holder.task_id.as_deref())
+    }
+}
+
+/// A queue directory's entries, removing every unowned ticket whose merge
+/// has no durable intent.
+fn queue_entries(dir: &Path) -> Vec<QueueEntry> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     entries.flatten().filter_map(|entry| {
         let name = entry.file_name();
@@ -162,37 +222,68 @@ fn live_tickets(dir: &Path) -> Vec<(std::ffi::OsString, Option<LockHolder>)> {
             return None;
         }
         let mut file = File::open(entry.path()).ok()?;
-        match FileExt::try_lock_shared(&file) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(entry.path());
-                None
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                let mut text = String::new();
-                let holder = file.read_to_string(&mut text).ok()
-                    .and_then(|_| serde_json::from_str(&text).ok());
-                Some((name, holder))
-            }
-            Err(_) => None,
+        let mut text = String::new();
+        let holder: Option<LockHolder> = file.read_to_string(&mut text).ok()
+            .and_then(|_| serde_json::from_str(&text).ok());
+        let live = match FileExt::try_lock_shared(&file) {
+            Ok(()) => false,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => true,
+            Err(_) => return None,
+        };
+        drop(file);
+        let durable = holder.as_ref().and_then(|holder| holder.intent.as_deref()).is_some_and(Path::exists);
+        if !live && !durable {
+            let _ = std::fs::remove_file(entry.path());
+            return None;
         }
+        Some(QueueEntry { name, holder, live })
     }).collect()
 }
 
-/// cas-38c3: whether a merge of `task_id` holds, or is queued for, any
-/// delivery-target lock under `cas_root`. Reads only; takes no lock.
-pub fn delivery_merge_active(cas_root: &Path, task_id: &str) -> bool {
+fn queue_dirs(cas_root: &Path) -> Vec<PathBuf> {
     let dir = cas_root.join("locks").join("delivery-target");
-    let Ok(entries) = std::fs::read_dir(&dir) else { return false };
-    entries.flatten().any(|entry| {
-        let path = entry.path();
-        match path.extension().and_then(|extension| extension.to_str()) {
-            // A released lock is truncated and a crashed holder's pid is dead.
-            Some("lock") => read_holder(&path).is_some_and(|holder| holder.task_id.as_deref() == Some(task_id)),
-            Some("queue") => live_tickets(&path).iter()
-                .any(|(_, holder)| holder.as_ref().and_then(|holder| holder.task_id.as_deref()) == Some(task_id)),
-            _ => false,
-        }
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
+    entries.flatten().map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "queue")).collect()
+}
+
+/// cas-38c3: whether a merge of `task_id` holds, or waits for, any
+/// delivery-target lock under `cas_root`. A stopped merge whose durable intent
+/// keeps its place is not active. Takes no target lock.
+pub fn delivery_merge_active(cas_root: &Path, task_id: &str) -> bool {
+    queue_dirs(cas_root).into_iter().any(|queue| {
+        read_holder(&queue.with_extension("lock")).is_some_and(|holder| holder.task_id.as_deref() == Some(task_id))
+            || queue_entries(&queue).iter().any(|entry| entry.live && entry.task() == Some(task_id))
     })
+}
+
+/// Where a durable merge intent stands in its target's queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueTurn {
+    /// No queue holds a stopped merge of this task.
+    NotQueued,
+    /// A merge of this task is running or waiting, an earlier merge is
+    /// queued, or the target lock is held.
+    Waiting,
+    /// First in its queue with the target lock free: merge it now.
+    Ready,
+}
+
+/// cas-38c3: the daemon drains a stopped merge's durable intent only on its
+/// turn, so intents land in arrival order whenever the target lock frees.
+pub fn queue_turn(cas_root: &Path, task_id: &str) -> QueueTurn {
+    for queue in queue_dirs(cas_root) {
+        let mut entries = queue_entries(&queue);
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        let Some(position) = entries.iter().position(|entry| entry.task() == Some(task_id)) else { continue };
+        if position > 0 || entries.iter().any(|entry| entry.live && entry.task() == Some(task_id)) {
+            return QueueTurn::Waiting;
+        }
+        let free = File::open(queue.with_extension("lock")).ok()
+            .is_some_and(|lock| lock.try_lock_exclusive().is_ok());
+        return if free { QueueTurn::Ready } else { QueueTurn::Waiting };
+    }
+    QueueTurn::NotQueued
 }
 
 fn laps() -> &'static Mutex<HashMap<String, u32>> {
@@ -298,9 +389,10 @@ pub fn lock_delivery_target(
 
 /// Acquire for one delivery merge, recording `holder` while held.
 /// A merge of the same task already holding the lock answers at once. Other
-/// merges queue FIFO (cas-38c3): only the oldest live waiter tries the lock,
-/// and the wait is refused only after `wait` without progress (see
-/// [`DELIVERY_LOCK_WAIT`]). `on_wait` runs when the first attempt finds the
+/// merges queue FIFO (cas-38c3): only the oldest queue entry tries the lock,
+/// and the wait stops only after `wait` without progress (see
+/// [`DELIVERY_LOCK_WAIT`]). A stopped merge with a durable intent keeps its
+/// queue place for the daemon (see [`queue_turn`]). `on_wait` runs when the first attempt finds the
 /// lock held or the queue non-empty, on each queue move, and at least once a
 /// minute while waiting, so callers can refresh their wait deadline.
 pub fn lock_delivery_target_for(
@@ -319,11 +411,11 @@ pub fn lock_delivery_target_for(
     let mut seen: Option<(Option<LockHolder>, usize)> = None;
     loop {
         ticket.ensure(holder)?;
-        let ahead = ticket.ahead();
+        let ahead = ticket.ahead(holder);
         if ahead == 0 {
             match lock._file.try_lock_exclusive() {
                 Ok(()) => {
-                    drop(ticket);
+                    ticket.leave();
                     lock.record(holder);
                     return Ok(TargetLockWait::Acquired(lock));
                 }

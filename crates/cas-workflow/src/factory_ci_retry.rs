@@ -70,6 +70,16 @@ pub struct Retry {
     /// through normal admission bound to `sha`; `task` is then only its key.
     #[serde(default)]
     pub unparked: Option<Unparked>,
+    /// cas-38c3: a merge that queued on the target lock. The intent keeps its
+    /// queue place after the waiter stops, lands on its turn and never times out.
+    #[serde(default)]
+    pub target_queue: Option<TargetQueue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetQueue {
+    /// The pre-merge verdict that approved this source, if one was required.
+    pub approval: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,7 +108,23 @@ fn directory(root: &Path) -> PathBuf {
 }
 
 pub fn is_armed(root: &Path, task: &str) -> bool {
-    directory(root).join(format!("{task}.json")).exists()
+    intent_path(root, task).exists()
+}
+
+pub fn intent_path(root: &Path, task: &str) -> PathBuf {
+    directory(root).join(format!("{task}.json"))
+}
+
+/// cas-38c3: a merge of `task` at `sha` took its target lock, so its queued
+/// intent is spent. Other intents for the task are kept.
+pub fn withdraw_queued(root: &Path, task: &str, sha: &str) {
+    let path = intent_path(root, task);
+    if let Some(request) = std::fs::read(&path).ok()
+        .and_then(|bytes| serde_json::from_slice::<Retry>(&bytes).ok())
+        .filter(|request| request.target_queue.is_some() && request.gate_hold.is_none() && request.sha == sha)
+    {
+        retire_unless_replaced(&path, &request);
+    }
 }
 
 pub fn arm(root: &Path, request: &Retry) -> Result<()> {
@@ -115,7 +141,7 @@ pub fn arm(root: &Path, request: &Retry) -> Result<()> {
     let mut temporary = tempfile::NamedTempFile::new_in(&dir)?;
     serde_json::to_writer(std::io::Write::by_ref(&mut temporary), request)?;
     temporary.as_file().sync_all()?;
-    if request.gate_hold.is_none()
+    if request.gate_hold.is_none() && request.target_queue.is_none()
         && crate::factory_delivery_wake::full_sha(&request.ci_sha)
         && let Ok(supervisor) = crate::store::open_agent_store(root)?.get(&request.supervisor)
     {
@@ -129,9 +155,10 @@ pub fn arm(root: &Path, request: &Retry) -> Result<()> {
             cas_store::note_delivery_reason(root, task, reason, Some(detail), &request.supervisor)
         };
         armed(&cas_store::DeliveryReason::MergeRetryArmed, &request.sha);
-        match &request.gate_hold {
-            Some(head) => armed(&cas_store::DeliveryReason::held("G-178"), head),
-            None => armed(&cas_store::DeliveryReason::CiPending, &request.ci_sha),
+        match (&request.gate_hold, &request.target_queue) {
+            (Some(head), _) => armed(&cas_store::DeliveryReason::held("G-178"), head),
+            (None, Some(_)) => armed(&cas_store::DeliveryReason::held(cas_store::TARGET_LOCK_QUEUED), &request.sha),
+            (None, None) => armed(&cas_store::DeliveryReason::CiPending, &request.ci_sha),
         }
     }
     Ok(())
@@ -395,6 +422,11 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
             retire_unless_replaced(&path, &request);
             continue;
         }
+        if request.task_id().is_some_and(|task| crate::worktree::target_lock::queue_turn(root, task)
+            == crate::worktree::target_lock::QueueTurn::Waiting)
+        {
+            continue;
+        }
         let successor = if request.session == session {
             None
         } else {
@@ -572,7 +604,7 @@ fn obsolete(task: &cas_types::Task, request: &Retry) -> bool {
 }
 
 fn expired(request: &Retry) -> bool {
-    request.armed_at.is_none_or(|start| chrono::Utc::now() - start >= chrono::Duration::hours(2))
+    request.target_queue.is_none() && request.armed_at.is_none_or(|start| chrono::Utc::now() - start >= chrono::Duration::hours(2))
 }
 
 /// GH #2833: one notice when a CI-green retry joins its target's gate-run queue.
@@ -797,7 +829,7 @@ async fn reopened_merge_intent_retires_without_worker_blocker_cas_ae2c() {
         sha: "a".repeat(40), ci_sha: "a".repeat(40), target: "epic/train".into(), repo: temp.path().into(),
         supervisor: supervisor.id, session: "ci-retry".into(), force: false, allow_trunk: false,
         cleanup: None, armed_at: Some(chrono::Utc::now()), ci_rerun: Vec::new(), fast_lane: false, gate_hold: None,
-        unparked: None };
+        unparked: None, target_queue: None };
     assert!(attempt(&root, &request, &request.session, None, false).await.unwrap());
     assert!(crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap().is_empty());
 }
@@ -818,7 +850,7 @@ async fn a_task_closed_while_its_retry_is_armed_retires_the_record_cas_dc01() {
         sha: sha.clone(), ci_sha: sha, target: "main".into(), repo: temp.path().into(),
         supervisor: "gone".into(), session: "dead-factory".into(), force: false, allow_trunk: false,
         cleanup: None, armed_at: Some(chrono::Utc::now()), ci_rerun: Vec::new(), fast_lane: false,
-        gate_hold: None, unparked: None };
+        gate_hold: None, unparked: None, target_queue: None };
     let record = directory(&root).join("cas-parked.json");
 
     arm(&root, &request).unwrap();

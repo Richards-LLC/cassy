@@ -282,7 +282,7 @@ pub fn ci_completed_runs(
     transport: &impl CiTransport,
     condition: &CiCompleted,
 ) -> Result<Option<Vec<CiRun>>, CiWatchError> {
-    let mut runs: Vec<CiRun> = transport
+    let runs: Vec<CiRun> = transport
         .runs_for_sha(&condition.sha)?
         .into_iter()
         .filter(|run| match &condition.workflow {
@@ -312,13 +312,7 @@ pub fn ci_completed_runs(
         if mcp().check_runs_still_running(&ours) {
             return Ok(None);
         }
-        for run in runs.iter_mut().filter(|run| run.conclusion.as_deref() == Some("cancelled")) {
-            let own: Vec<serde_json::Value> =
-                ours.iter().filter(|check| suite_of(*check) == run.check_suite_id).cloned().collect();
-            if mcp().check_suite_passed(&own) {
-                run.conclusion = Some("success".to_string());
-            }
-        }
+        // Check runs gate readiness only. The workflow conclusion is GitHub's.
     }
     Ok(Some(runs))
 }

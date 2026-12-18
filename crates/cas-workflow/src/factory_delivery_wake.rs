@@ -138,6 +138,23 @@ pub fn crown_merge(root: &Path, task: &Task) -> Option<(crate::cloud::crown::Hol
 pub fn arm_event(
     root: &Path, supervisor: &Agent, task: &str, event: &str, filter: &Value, rearm: bool,
 ) -> Result<()> {
+    // A crown holder can see a peer's park and merge it. Only the host
+    // with the assignee's registration may subscribe to its completion.
+    // Merge retries without a task have no delivery worker.
+    match crate::store::open_task_store_local(root)?.get(task) {
+        Ok(delivery) => {
+            let Some(worker) = delivery.assignee.as_deref() else { return Ok(()) };
+            let machine = Agent::get_or_generate_machine_id();
+            if !crate::store::open_agent_store(root)?.list(None)?.iter().any(|agent| {
+                (agent.id == worker || agent.name == worker)
+                    && agent.machine_id.as_ref().is_none_or(|id| id == &machine)
+            }) { return Ok(()) }
+        }
+        Err(cas_store::StoreError::TaskNotFound(_)) => {
+            if !task.strip_prefix("merge-").is_some_and(full_sha) { return Ok(()) }
+        }
+        Err(error) => return Err(error.into()),
+    }
     let mut filter = filter.clone();
     filter["delivery_wake"] = Value::Bool(true);
     let lock = std::fs::OpenOptions::new().create(true).truncate(false)
@@ -150,7 +167,7 @@ pub fn arm_event(
     if reminders.list_for_task(task)?.iter().any(|row| {
         row.trigger_event.as_deref() == Some(event)
             && row.trigger_filter.as_ref() == Some(&filter)
-            && (row.status == ReminderStatus::Pending || (!rearm && row.status == ReminderStatus::Fired))
+            && (row.status == ReminderStatus::Pending || (!rearm && row.observed_completion()))
     }) { return Ok(()); }
     reminders.create_with_scope(
         &supervisor.id, None,

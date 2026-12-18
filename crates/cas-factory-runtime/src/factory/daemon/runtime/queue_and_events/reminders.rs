@@ -519,9 +519,13 @@ pub fn fire_reminder(
     let event_json = triggering_event.map(ReminderTriggerContext::to_json);
 
     // Mark as fired first to prevent double-fire on next tick
-    if let Err(e) = reminder_store.mark_fired(reminder.id, event_json.as_ref()) {
-        tracing::error!("Failed to mark reminder {} as fired: {}", reminder.id, e);
-        return;
+    match reminder_store.mark_fired(reminder.id, event_json.as_ref()) {
+        Ok(true) => {}
+        Ok(false) | Err(cas_store::StoreError::NotFound(_)) => return,
+        Err(e) => {
+            tracing::error!("Failed to mark reminder {} as fired: {}", reminder.id, e);
+            return;
+        }
     }
 
     let mut payload = serde_json::json!({

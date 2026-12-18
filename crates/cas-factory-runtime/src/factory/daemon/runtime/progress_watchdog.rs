@@ -526,6 +526,9 @@ pub mod tests {
 
         let peer_tasks = crate::store::open_task_store_local(&peer_root).unwrap();
         let mut delivery = task.clone();
+        let worker = Agent::new_with_role("worker-id".into(), "worker".into(), AgentRole::Worker);
+        agents.register(&worker).unwrap();
+        delivery.assignee = Some(worker.name.clone());
         delivery.id = "cas-peer-trunk".into();
         delivery.origin_project = Some("fixture".into());
         crate::store::open_task_store_local(&root).unwrap().add(&delivery).unwrap();
@@ -543,6 +546,10 @@ pub mod tests {
         let peer_watches = crate::store::open_reminder_store(&peer_root).unwrap();
         assert!(source_watches.list_for_task(&delivery.id).unwrap().is_empty());
         assert!(peer_watches.list_for_task(&topic.id).unwrap().is_empty());
+        assert!(peer_watches.list_for_task(&delivery.id).unwrap().is_empty(),
+            "the crown alone must not arm watches for a peer worker");
+        crate::store::open_agent_store(&peer_root).unwrap().register(&worker).unwrap();
+        crate::factory_delivery_wake::reconcile_contained(&peer_root, "remote-factory").await.unwrap();
         let watches = peer_watches.list_for_task(&delivery.id).unwrap();
         assert_eq!(watches.len(), 2);
         assert!(watches.iter().all(|row| row.target_id == holder.id && row.owner_id == holder.id));

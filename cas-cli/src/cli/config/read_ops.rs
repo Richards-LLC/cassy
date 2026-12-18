@@ -206,6 +206,7 @@ fn inherit_user_layer(config: &mut Config, user: &Config) {
     config.user_max_workers = user.user_max_workers;
     config.user_supervisor_context_budget_percent = user.user_supervisor_context_budget_percent;
     config.user_llm = user.user_llm.clone();
+    config.user_gateway = user.user_gateway.clone();
 }
 
 fn explicit_empty_item(key: &str) -> Option<toml_edit::Item> {
@@ -235,7 +236,9 @@ pub(crate) fn update_config_in_place<T>(
     let mut before: Config = if raw.is_empty() {
         config.clone()
     } else {
-        toml::from_str(&raw)?
+        let mut parsed: Config = toml::from_str(&raw)?;
+        parsed.set_local_gateway_enabled_from_toml(&raw);
+        parsed
     };
     // GH #2922: report and keep the inherited value, as reset does.
     inherit_user_layer(&mut before, config);
@@ -246,6 +249,10 @@ pub(crate) fn update_config_in_place<T>(
     let after_document = toml_edit::Document::parse(serialized_after)?;
     let replacement = config_document_item(after_document.as_item(), serialized_path)
         .cloned()
+        .or_else(|| {
+            (key == "factory.gateway.enabled" && after.local_gateway_enabled() == Some(false))
+                .then(|| toml_edit::value(false))
+        })
         .or_else(|| explicit_empty_item(key));
     set_config_document_item(&mut document, stored_path, replacement)?;
     if let Some(alternate_path) = alternate_path {
@@ -256,6 +263,7 @@ pub(crate) fn update_config_in_place<T>(
     }
     let contents = document.to_string();
     let mut saved: Config = toml::from_str(&contents)?;
+    saved.set_local_gateway_enabled_from_toml(&contents);
     inherit_user_layer(&mut saved, config);
     guard(&before, &saved)?;
     if contents != raw {

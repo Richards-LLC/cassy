@@ -211,40 +211,45 @@ fn ready_hub_routes_the_worker_and_failed_readiness_fails_closed() {
     }
 }
 
-/// cas-8604: Commander's New Session routes a Claude or Codex supervisor
-/// through the project's hub from startup, whatever the project setting says
-/// later. It has no direct sign-in to fall back on, so a hub that is down, or
-/// no longer routes that client, refuses the start instead of going direct.
+/// cas-8604 / cas-1d28: supervisors route through the hub when gateway mode is
+/// enabled or pinned (without `CAS_FACTORY_SUPERVISOR_ROUTE`), fail closed when
+/// the hub is down or no longer routes that client, and stay untouched when off.
 #[test]
 fn a_commander_routed_supervisor_goes_through_the_hub_or_refuses_cas_8604() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.remove(ROUTE_ENV);
-    env.remove(SUPERVISOR_ROUTE_ENV);
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).unwrap();
-    let endpoint = hub();
+    let endpoint = hub_serving(
+        r#"{"data":[{"id":"gpt-6.1-sol"},{"id":"gemini-4-neon-xhigh"},{"id":"grok-4.7"}]}"#,
+    );
     let key = key_file(temp.path(), "client.key", KEY, 0o600);
     let supervisor = |cli: SupervisorCli| {
         Pane::build_supervisor_config("supervisor", temp.path().to_path_buf(), Some(&cas_root), cli, cli, &[], None, None, None)
     };
     write_config(&cas_root, &format!("enabled = false\nendpoint = \"{endpoint}\"\nkey_file = \"{}\"\n", key.display()));
-    for cli in [SupervisorCli::Claude, SupervisorCli::Codex] {
+    for cli in [SupervisorCli::Claude, SupervisorCli::Codex, SupervisorCli::Agy, SupervisorCli::Grok] {
         let direct = supervisor(cli);
-        assert_eq!(transport(&direct), None, "{cli:?}: a supervisor Commander did not route is untouched");
+        assert_eq!(transport(&direct), None, "{cli:?}: disabled gateway keeps direct supervisor");
         let mut routed = direct.clone();
         route_supervisor(&mut routed, Some(&cas_root), "supervisor");
         assert_eq!(transport(&routed), Some("gateway"), "{cli:?}");
         let env = |key: &str| routed.env.iter().rev().find_map(|(k, v)| (k == key).then_some(v.as_str()));
         assert_eq!(env(GATEWAY_KEY_FILE_ENV), Some(key.to_str().unwrap()), "{cli:?}");
-        if cli == SupervisorCli::Codex {
-            assert!(routed.args.contains(&"model_provider=\"cas_gateway\"".to_string()));
-        } else {
-            assert_eq!(env("ANTHROPIC_BASE_URL"), Some(endpoint.as_str()));
+        match cli {
+            SupervisorCli::Codex => assert!(routed.args.contains(&"model_provider=\"cas_gateway\"".to_string())),
+            SupervisorCli::Claude => assert_eq!(env("ANTHROPIC_BASE_URL"), Some(endpoint.as_str())),
+            SupervisorCli::Agy => assert_eq!(env("AGY_LLM_GATEWAY_URL"), Some(endpoint.as_str())),
+            SupervisorCli::Grok => {
+                assert_eq!(env("GROK_MODELS_BASE_URL"), Some(format!("{endpoint}/v1").as_str()));
+                assert!(env("GROK_AUTH_PROVIDER_COMMAND").is_some_and(|cmd| cmd.contains(&key.display().to_string())));
+                assert!(routed.env_remove.iter().any(|k| k == "XAI_API_KEY"));
+            }
+            _ => unreachable!(),
         }
     }
-    // Its daemon carries the route, so a restart refuses before the live supervisor is touched.
-    env.set(SUPERVISOR_ROUTE_ENV, "gateway");
+    env.set(ROUTE_ENV, "gateway");
     let mut mux = crate::Mux::new(24, 80);
     mux.set_supervisor_launch(crate::SupervisorLaunch {
         name: "supervisor".into(), cwd: temp.path().into(), cas_root: Some(cas_root.clone()),
@@ -260,6 +265,91 @@ fn a_commander_routed_supervisor_goes_through_the_hub_or_refuses_cas_8604() {
         assert!(!refused.env.iter().any(|(k, _)| k == "ANTHROPIC_BASE_URL"), "never direct on the hub's address");
         let restart = mux.preflight_supervisor_restart(&[]).unwrap_err().to_string();
         assert!(restart.contains(reason), "{restart}");
+    }
+}
+
+/// cas-1d28: global `[factory.gateway] enabled = true` routes CLI and Commander
+/// supervisors for Claude, Codex, Agy, and Grok without `CAS_FACTORY_SUPERVISOR_ROUTE`,
+/// honors explicit local `enabled = false` overrides, and fails closed when unreachable.
+#[test]
+fn supervisors_route_via_global_or_project_gateway_for_all_four_clis_and_fail_closed_cas_1d28() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.remove(ROUTE_ENV);
+    let home_cas = env.home().join(".cas");
+    std::fs::create_dir_all(&home_cas).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let cas_root = project.path().join(".cas");
+    std::fs::create_dir_all(&cas_root).unwrap();
+    let key = key_file(project.path(), "client.key", KEY, 0o600);
+    let listing = r#"{"data":[{"id":"gpt-6.3-astra"},{"id":"gemini-4-neon-xhigh"},{"id":"grok-imagine-image"},{"id":"grok-4.7"},{"id":"claude-opus-5-5"}]}"#;
+    let endpoint = hub_serving(listing);
+
+    write_config(
+        &home_cas,
+        &format!("enabled = true\nendpoint = \"{endpoint}\"\nkey_file = \"{}\"\n", key.display()),
+    );
+
+    let option = session_route_option(&cas_root);
+    assert_eq!(option.preselected, "gateway");
+    assert!(option.available);
+    assert_eq!(option.supervisor_clients, vec!["claude", "codex", "agy", "grok"]);
+
+    let supervisor = |cli: SupervisorCli| {
+        Pane::build_supervisor_config(
+            "sup-cli",
+            project.path().to_path_buf(),
+            Some(&cas_root),
+            cli,
+            cli,
+            &[],
+            None,
+            None,
+            None,
+        )
+    };
+    for cli in [SupervisorCli::Claude, SupervisorCli::Codex, SupervisorCli::Agy, SupervisorCli::Grok] {
+        let routed = supervisor(cli);
+        assert_eq!(transport(&routed), Some("gateway"), "{cli:?}");
+        assert!(ensure_served(&routed, cli.backend().name()).is_ok(), "{cli:?}");
+        assert!(
+            !routed.env.iter().any(|(_, v)| v.contains(KEY)) && !routed.args.iter().any(|a| a.contains(KEY)),
+            "{cli:?}: key must stay out of config and argv"
+        );
+        let get_env = |name: &str| routed.env.iter().rev().find_map(|(k, v)| (k == name).then_some(v.as_str()));
+        match cli {
+            SupervisorCli::Claude => assert_eq!(get_env("ANTHROPIC_BASE_URL"), Some(endpoint.as_str())),
+            SupervisorCli::Codex => assert!(routed.args.contains(&"model_provider=\"cas_gateway\"".to_string())),
+            SupervisorCli::Agy => {
+                assert_eq!(get_env("AGY_LLM_GATEWAY_URL"), Some(endpoint.as_str()));
+                assert!(get_env("AGY_LLM_GATEWAY_MODELS").is_some_and(|m| m.contains("gemini-4-neon-xhigh")));
+                assert!(routed.args.windows(2).any(|p| p == ["--model", "gemini-4-neon-xhigh"]));
+            }
+            SupervisorCli::Grok => {
+                assert_eq!(get_env("GROK_MODELS_BASE_URL"), Some(format!("{endpoint}/v1").as_str()));
+                assert!(get_env("GROK_AUTH_PROVIDER_COMMAND").is_some_and(|cmd| cmd.starts_with("cat '")));
+                assert!(routed.env_remove.iter().any(|k| k == "XAI_API_KEY"));
+                assert!(routed.env_remove.iter().any(|k| k == "GROK_CODE_XAI_API_KEY"));
+                assert!(routed.args.windows(2).any(|p| p == ["--model", "grok-4.7"]));
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    write_config(&cas_root, "enabled = false\n");
+    for cli in [SupervisorCli::Claude, SupervisorCli::Codex, SupervisorCli::Agy, SupervisorCli::Grok] {
+        let direct = supervisor(cli);
+        assert_eq!(transport(&direct), None, "{cli:?}: local enabled=false overrides global true");
+    }
+
+    std::fs::remove_file(cas_root.join("config.toml")).unwrap();
+    write_config(
+        &home_cas,
+        &format!("enabled = true\nendpoint = \"http://127.0.0.1:9\"\nkey_file = \"{}\"\n", key.display()),
+    );
+    for cli in [SupervisorCli::Claude, SupervisorCli::Codex, SupervisorCli::Agy, SupervisorCli::Grok] {
+        let refused = supervisor(cli);
+        assert!(refusal(&refused).is_some(), "{cli:?}: unreachable hub must fail closed");
+        assert!(ensure_served(&refused, cli.backend().name()).is_err(), "{cli:?}");
     }
 }
 

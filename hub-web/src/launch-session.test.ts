@@ -687,44 +687,89 @@ describe("accounts (cas-9666)", () => {
     expect(calls.launches.map((launch) => launch.request.profile)).toEqual(["main", "support@petrastella.io"]);
   });
 
-  it("routes a carried supervisor from the project step with no workers and no sign-in, and refuses a chosen gateway that isn't running", async () => {
-    // The incident: the project's gateway is on and ready, and every Claude account reads signed out.
-    const signedOut: LaunchProfiles = { ...ACCOUNTS, claude: { installed: true, profiles: ACCOUNTS.claude!.profiles.map((profile) => ({ ...profile, logged_in: false })) } };
-    const ready: GatewayRouteOption = { available: true, preselected: "gateway", clients: ["claude", "codex"], supervisor_clients: ["claude", "codex"] };
-    // A hub that predates supervisor routing carries no supervisor.
-    expect(routeStep({ ...ready, supervisor_clients: undefined }, undefined, "claude")).toMatchObject({ supervisor: false });
+  it("hides local accounts, removes Direct bypass, and applies quota-balanced recommended_cli when gateway is enabled (cas-1d28)", async () => {
+    const ready: GatewayRouteOption = {
+      available: true,
+      preselected: "gateway",
+      clients: ["claude", "codex", "agy", "grok"],
+      supervisor_clients: ["claude", "codex", "agy", "grok"],
+    };
+    const gwProfiles: LaunchProfiles = {
+      claude: { installed: true, profiles: [] },
+      codex: { installed: true, profiles: [] },
+      agy: { installed: true, profiles: [] },
+      grok: { installed: true, profiles: [] },
+      gateway: ready,
+      recommended_cli: "agy",
+    };
+    expect(routeStep({ ...ready, supervisor_clients: undefined }, undefined, "claude")).toMatchObject({ supervisor: false, enforced: true });
+    expect(accountStep("claude", { status: "ready", data: gwProfiles }, "Atlas")).toEqual({ kind: "hidden" });
+
     let answer: (profiles: LaunchProfiles) => void = () => {};
-    const routed = sheet({ machines: [ATLAS], catalog: CATALOG, profiles: (target) => target ? new Promise<LaunchProfiles>((resolve) => { answer = resolve; }) : Promise.resolve(ACCOUNTS) });
+    const routed = sheet({
+      machines: [ATLAS],
+      catalog: CATALOG,
+      profiles: (target) => target ? new Promise<LaunchProfiles>((resolve) => { answer = resolve; }) : Promise.resolve(gwProfiles),
+    });
     routed.sheet.open();
     await flush();
+    expect(routed.dialog().querySelector('input[name="launch-account"]')).toBeNull();
+    expect(routed.dialog().querySelectorAll('[data-launch-action="sign-in"]')).toHaveLength(0);
+    expect(routed.dialog().querySelector('input[name="launch-route"][value="direct"]')).toBeNull();
+    expect(q<HTMLInputElement>(routed.dialog(), 'input[name="launch-cli"][value="agy"]').checked).toBe(true);
+
     pick(routed.dialog(), 'input[name="launch-project"]');
     submit(routed.dialog());
-    answer({ ...signedOut, gateway: ready });
+    answer(gwProfiles);
     await vi.waitFor(() => expect(routed.calls.launches).toHaveLength(1));
-    // The signed-out default main may be only the first-login row, with no folder, so a named account runs it.
-    expect(routed.calls.launches[0].request).toEqual({ target: CAS_SRC, supervisor_cli: "claude", profile: "support@petrastella.io", routing: "gateway" });
+    expect(routed.calls.launches[0].request).toEqual({ target: CAS_SRC, supervisor_cli: "agy", routing: "gateway" });
     const route = q(routed.dialog(), '[data-launch-step="2"] [data-testid="launch-route"]');
     expect(route.hidden).toBe(false);
-    expect(q<HTMLInputElement>(route, 'input[name="launch-route"][value="gateway"]').checked).toBe(true);
-    expect(q(routed.dialog(), '[data-testid="launch-recap"]').textContent).toContain("Claude · support@petrastella.io, through the home gateway");
+    expect(route.querySelector('input[name="launch-route"][value="direct"]')).toBeNull();
+    expect(q(route, '[data-testid="launch-route-gateway"]').textContent).toContain("Home gateway");
+    expect(q(routed.dialog(), '[data-testid="launch-recap"]').textContent).toContain("Antigravity, through the home gateway");
     routed.sheet.close();
     document.body.innerHTML = "";
 
-    // Direct still needs a signed-in account; a gateway that stopped is refused, never sent direct.
-    const down = sheet({ machines: [ATLAS], catalog: CATALOG, profiles: async (target) => ({ ...signedOut, ...(target ? { gateway: { ...ready, available: false, reason: "hub unreachable" } } : {}) }), result: { ok: false, status: 422, code: "gateway_unavailable" } });
+    const down = sheet({
+      machines: [ATLAS],
+      catalog: CATALOG,
+      profiles: async () => ({
+        ...gwProfiles,
+        gateway: { ...ready, available: false, reason: "hub unreachable" },
+      }),
+      result: { ok: false, status: 422, code: "gateway_unavailable" },
+    });
     down.sheet.open();
     await flush();
     pick(down.dialog(), 'input[name="launch-project"]');
     await flush();
     expect(down.dialog().querySelector('input[name="launch-account"]')).toBeNull();
-    expect(down.dialog().querySelectorAll('[data-launch-action="sign-in"]')).toHaveLength(3);
+    expect(down.dialog().querySelector('input[name="launch-route"][value="direct"]')).toBeNull();
     submit(down.dialog());
-    await vi.waitFor(() => expect(q(down.dialog(), '[data-launch-note="2"] [data-launch-action="use-direct"]')).not.toBeNull());
-    expect(down.calls.launches[0].request.routing).toBe("gateway");
-    q(down.dialog(), '[data-launch-note="2"] [data-launch-action="use-direct"]').click();
-    submit(down.dialog());
-    await vi.waitFor(() => expect(down.calls.launches[1]?.request.routing).toBe("direct"));
+    await vi.waitFor(() => expect(q(down.dialog(), '[data-launch-note="2"] [data-launch-action="start-gateway"]')).not.toBeNull());
+    expect(down.dialog().querySelector('[data-launch-action="use-direct"]')).toBeNull();
+    expect(down.calls.launches[0].request).toEqual({ target: CAS_SRC, supervisor_cli: "agy", routing: "gateway" });
     down.sheet.close();
+    document.body.innerHTML = "";
+
+    const directOptIn = sheet({
+      machines: [ATLAS],
+      catalog: CATALOG,
+      profiles: async (target) => ({
+        ...ACCOUNTS,
+        ...(target ? { gateway: { ...ready, preselected: "direct", available: false, reason: "hub unreachable" } } : {}),
+      }),
+      result: { ok: false, status: 422, code: "gateway_unavailable" },
+    });
+    directOptIn.sheet.open();
+    await flush();
+    pick(directOptIn.dialog(), 'input[name="launch-project"]');
+    await flush();
+    expect(directOptIn.dialog().querySelector('input[name="launch-route"][value="direct"]')).not.toBeNull();
+    expect(launchRefusal({ status: 422, code: "gateway_unavailable" }, { cli: "claude", machine: "Atlas", gatewayEnforced: false }).actions).toContain("use-direct");
+    expect(launchRefusal({ status: 422, code: "gateway_unavailable" }, { cli: "claude", machine: "Atlas", gatewayEnforced: true }).actions).not.toContain("use-direct");
+    directOptIn.sheet.close();
     document.body.innerHTML = "";
   });
 
@@ -745,7 +790,6 @@ describe("accounts (cas-9666)", () => {
       },
       ended: reason,
     });
-    const gateway = () => q<HTMLInputElement>(dialog(), 'input[name="launch-route"][value="gateway"]');
     s.open();
     await flush();
     pick(dialog(), 'input[name="launch-project"][value="p-first"]');
@@ -757,7 +801,7 @@ describe("accounts (cas-9666)", () => {
     pick(dialog(), 'input[name="launch-route"][value="direct"]');
     pick(dialog(), 'input[name="launch-project"][value="p-first"]');
     await flush();
-    expect(gateway().checked, "the next project gets its own preselection").toBe(true);
+    expect(q(dialog(), '[data-testid="launch-route-gateway"]').textContent, "the next project gets its own gateway enforcement").toContain("Home gateway");
     fail = true;
     pick(dialog(), 'input[name="launch-project"][value="p-second"]');
     await flush();
@@ -775,7 +819,7 @@ describe("accounts (cas-9666)", () => {
     fail = true;
     s.accountsChanged("atlas");
     await flush();
-    expect(gateway().checked, "a failed refresh keeps the gateway").toBe(true);
+    expect(q(dialog(), '[data-testid="launch-route-gateway"]').textContent, "a failed refresh keeps the gateway").toContain("Home gateway");
     submit(dialog());
     await vi.waitFor(() => expect(machineState(dialog())).toBe("refused"));
     expect(calls.launches.map(({ request }) => request)).toEqual([

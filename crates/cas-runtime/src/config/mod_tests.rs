@@ -1891,3 +1891,45 @@ fn user_llm_inherits_into_project_without_serializing_and_project_overrides_win_
     assert_eq!(top_override.model_for_role("supervisor"), Some("claude-opus-5-5"));
     assert_eq!(top_override.reasoning_effort_for_role("supervisor"), Some("high"));
 }
+
+#[test]
+fn user_gateway_inherits_into_new_repos_and_local_override_wins_cas_1d28() {
+    let env = TestEnvGuard::temp_home();
+    let host = env.home().join(".cas");
+    let project = env.home().join("fresh-repo/.cas");
+    std::fs::create_dir_all(&host).unwrap();
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        host.join("config.toml"),
+        "[factory.gateway]\nenabled = true\nendpoint = \"http://127.0.0.1:8317\"\nkey_file = \"~/.cas/gw.key\"\nclients = [\"claude\", \"codex\", \"agy\", \"grok\"]\n",
+    )
+    .unwrap();
+
+    let mut inherited = Config::load(&project).unwrap();
+    let gw = inherited.factory().gateway;
+    assert!(gw.enabled);
+    assert_eq!(gw.endpoint.as_deref(), Some("http://127.0.0.1:8317"));
+    assert_eq!(gw.key_file.as_deref(), Some("~/.cas/gw.key"));
+    assert_eq!(inherited.get("factory.gateway.enabled").as_deref(), Some("true"));
+
+    inherited.set("sync.min_helpful", "4").unwrap();
+    inherited.save(&project).unwrap();
+    let saved_toml = std::fs::read_to_string(project.join("config.toml")).unwrap();
+    assert!(!saved_toml.contains("[factory.gateway]"), "inherited gateway must not serialize on unrelated save:\n{saved_toml}");
+
+    inherited.set("factory.gateway.enabled", "false").unwrap();
+    inherited.save(&project).unwrap();
+    let overridden = Config::load(&project).unwrap();
+    assert!(!overridden.factory().gateway.enabled);
+    assert_eq!(overridden.get("factory.gateway.enabled").as_deref(), Some("false"));
+
+    std::fs::write(
+        host.join("config.toml"),
+        "[factory.gateway]\nenabled = false\nendpoint = \"http://127.0.0.1:8317\"\nkey_file = \"~/.cas/gw.key\"\n",
+    )
+    .unwrap();
+    std::fs::write(project.join("config.toml"), "[factory.gateway]\nenabled = true\n").unwrap();
+    let local_on = Config::load(&project).unwrap();
+    assert!(local_on.factory().gateway.enabled);
+    assert_eq!(local_on.factory().gateway.endpoint.as_deref(), Some("http://127.0.0.1:8317"));
+}

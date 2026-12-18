@@ -1250,20 +1250,39 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         crate::account_registry::resolve_worker_accounts(std::slice::from_mut(&mut resolved_supervisor_spec), &home)?;
     }
 
-    // cas-7199 / cas-a487: same Codex-availability fallback as
-    // resolved_worker_specs above, applied to the supervisor slot too — a
-    // supervisor explicitly configured to `codex` (`[factory.supervisor]`
-    // / `--supervisor-spec`) hits the identical bug, and the blast radius
-    // is worse: a failed worker costs one lane, a failed supervisor costs
-    // the whole session. `apply_codex_fallback_for_supervisor` (not the
-    // worker variant) so the notice is unmistakably about the supervisor,
-    // not read as just another worker line.
-    let supervisor_codex_fallback_notices = cas_factory::apply_codex_fallback_for_supervisor(
-        &mut resolved_supervisor_spec,
-        strict_cli,
-        supervisor_fallback_model.as_deref(),
-    )
-    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let supervisor_cli_name = resolved_supervisor_spec.cli.backend().name();
+    let supervisor_via_gateway =
+        cas_mux::gateway::routes_supervisor_client(Some(&preflight.cas_root), supervisor_cli_name);
+    if supervisor_via_gateway {
+        cas_mux::gateway::verify_supervisor_route(
+            Some(&preflight.cas_root),
+            supervisor_cli_name,
+            resolved_supervisor_spec.model.as_deref(),
+        )
+        .map_err(|reason| anyhow::anyhow!("supervisor launch refused: {reason}"))?;
+    }
+
+    let supervisor_codex_fallback_notices = if supervisor_via_gateway
+        && resolved_supervisor_spec.cli == cas_mux::SupervisorCli::Codex
+    {
+        if !cas_factory::probe::codex_binary_present() {
+            cas_factory::apply_codex_fallback_for_supervisor(
+                &mut resolved_supervisor_spec,
+                strict_cli,
+                supervisor_fallback_model.as_deref(),
+            )
+            .map_err(|e| anyhow::anyhow!("{e}"))?
+        } else {
+            Vec::new()
+        }
+    } else {
+        cas_factory::apply_codex_fallback_for_supervisor(
+            &mut resolved_supervisor_spec,
+            strict_cli,
+            supervisor_fallback_model.as_deref(),
+        )
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+    };
     for notice in &supervisor_codex_fallback_notices {
         tracing::warn!(target: "cas::factory", "{notice}");
     }
@@ -1590,7 +1609,14 @@ fn prepare_factory_session(
     cas_root: Option<&std::path::Path>,
 ) -> Result<FactorySessionAction> {
     let mut replacement = None;
-    let codex_home = codex_account_home_suffix(args.supervisor_cli_or_default());
+    let codex_home = if cas_mux::gateway::routes_supervisor_client(
+        cas_root,
+        args.supervisor_cli_or_default(),
+    ) {
+        String::new()
+    } else {
+        codex_account_home_suffix(args.supervisor_cli_or_default())
+    };
     if !codex_home.is_empty() {
         let theme = crate::ui::theme::ActiveTheme::default();
         let mut stdout = std::io::stdout();
@@ -1845,13 +1871,25 @@ fn check_factory_launch(
 
     let claude_installed = is_claude_installed();
     let grok_installed = is_grok_installed();
+    let codex_supervisor_via_gateway =
+        cas_mux::gateway::routes_supervisor_client(resolved_cas_root.as_deref(), "codex");
+    let codex_worker_via_gateway = resolved_cas_root
+        .as_deref()
+        .is_some_and(|root| cas_mux::gateway::routes_worker_client(root, "codex"));
 
     let supervisor_cli = match resolve_cli_choice(
         "Supervisor CLI",
         args.supervisor_cli_or_default(),
         claude_installed || args.worker_host.is_some(),
         grok_installed || args.worker_host.is_some(),
-        || args.worker_host.is_some() || cas_factory::probe::codex_available(),
+        || {
+            args.worker_host.is_some()
+                || if codex_supervisor_via_gateway {
+                    cas_factory::probe::codex_binary_present()
+                } else {
+                    cas_factory::probe::codex_available()
+                }
+        },
     ) {
         Ok(cli) => Some(cli),
         Err(e) => {
@@ -1865,7 +1903,13 @@ fn check_factory_launch(
             args.worker_cli_or_default(),
             claude_installed,
             grok_installed,
-            cas_factory::probe::codex_available,
+            || {
+                if codex_worker_via_gateway {
+                    cas_factory::probe::codex_binary_present()
+                } else {
+                    cas_factory::probe::codex_available()
+                }
+            },
         ) {
             Ok(cli) => Some(cli),
             Err(e) => {
@@ -1879,7 +1923,13 @@ fn check_factory_launch(
             args.worker_cli_or_default(),
             claude_installed,
             grok_installed,
-            cas_factory::probe::codex_available,
+            || {
+                if codex_worker_via_gateway {
+                    cas_factory::probe::codex_binary_present()
+                } else {
+                    cas_factory::probe::codex_available()
+                }
+            },
         )
         .ok()
         .or(supervisor_cli)

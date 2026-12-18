@@ -424,8 +424,8 @@ pub enum FactoryCommands {
         notify: bool,
 
         /// Supervisor CLI to use (claude, codex, grok, opencode or agy)
-        #[arg(long, default_value = "claude")]
-        supervisor_cli: String,
+        #[arg(long)]
+        supervisor_cli: Option<String>,
 
         /// Worker CLI to use (claude, codex, grok, opencode or agy)
         #[arg(long, default_value = "claude")]

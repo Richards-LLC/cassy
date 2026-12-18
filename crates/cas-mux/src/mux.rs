@@ -274,8 +274,9 @@ pub enum MuxEvent {
     PaneRemoved { pane_id: PaneId },
 }
 
-/// What the factory launches its supervisor pane from. Kept so a deliberate
-/// `factory action=restart_supervisor` relaunches the boot recipe.
+/// What the factory launches its supervisor pane from. Kept so
+/// `factory action=restart_supervisor`, auto-clear, and daemon handoffs
+/// relaunch with the supervisor's live harness, model, and effort.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SupervisorLaunch {
     pub name: String,
@@ -1106,9 +1107,50 @@ impl Mux {
         Ok(id)
     }
 
+    /// Inspect the supervisor's current launch recipe.
+    pub fn supervisor_launch(&self) -> Option<&SupervisorLaunch> {
+        self.supervisor_launch.as_ref()
+    }
+
     /// Replace the supervisor's launch recipe.
     pub fn set_supervisor_launch(&mut self, launch: SupervisorLaunch) {
         self.supervisor_launch = Some(launch);
+    }
+
+    /// Update the supervisor's launch model and/or effort so clear, auto-clear,
+    /// restart, and daemon handoffs preserve live `/model` and `/effort`
+    /// switches instead of reverting to boot defaults.
+    ///
+    /// Mirrors `agent_model::record`: a new `model` replaces `launch.model`
+    /// and clears any prior `launch.effort` unless `effort` is also given;
+    /// an effort-only update (`model == None`) keeps `launch.model` (for Agy,
+    /// stripping any baked-in tier suffix so `agy_model_effort` composes the
+    /// new tier cleanly).
+    pub fn set_supervisor_model(&mut self, model: Option<&str>, effort: Option<&str>) {
+        let model = model.map(str::trim).filter(|value| !value.is_empty());
+        let effort = effort.map(str::trim).filter(|value| !value.is_empty());
+        if model.is_none() && effort.is_none() {
+            return;
+        }
+        let Some(launch) = self.supervisor_launch.as_mut() else {
+            return;
+        };
+        if let Some(model) = model {
+            launch.model = Some(model.to_owned());
+            launch.effort = effort.map(str::to_owned);
+        } else if let Some(effort) = effort {
+            if launch.cli == SupervisorCli::Agy
+                && let Some(current) = launch.model.as_deref()
+            {
+                for tier in ["-low", "-medium", "-high", "-xhigh"] {
+                    if let Some(base) = current.strip_suffix(tier) {
+                        launch.model = Some(base.to_owned());
+                        break;
+                    }
+                }
+            }
+            launch.effort = Some(effort.to_owned());
+        }
     }
 
     /// Refuse a restart that cannot relaunch, while the supervisor still runs.

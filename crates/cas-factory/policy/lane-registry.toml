@@ -5,11 +5,11 @@ model = "opus"
 effort = "high"
 
 [defaults.codex]
-model = "gpt-6.1-sol"
+model = "gpt-6.3-astra"
 effort = "high"
 # A ChatGPT-account Codex catalogue that does not list the stock model moves a
 # registry-default spawn and the daemon verifier to the first of these it lists.
-fallbacks = ["codex_sol_6", "codex_sol"]
+fallbacks = ["codex_sol_6_2_high", "codex_sol_6_1", "codex_sol_6", "codex_sol"]
 
 [defaults.grok]
 model = "grok-4.5"
@@ -102,7 +102,7 @@ model = "gpt-6.1-sol"
 default_effort = "high"
 allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
 status = "active"
-reason = "Deprecated upstream; no lane routes to it. Stays active so the stock default and explicit gpt-6.1-sol spawns keep working."
+reason = "Deprecated upstream; no lane routes to it. Stays active for older account catalogue fallbacks and explicit gpt-6.1-sol spawns."
 required_capability = "codex-account"
 
 [recipes.codex_sol_6]

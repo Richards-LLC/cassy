@@ -2036,8 +2036,8 @@ pub struct TelemetryConfig {
 /// who want a different worker model add an explicit `[llm.worker] model
 /// = "..."` to their `.cas/config.toml`.
 ///
-/// The standard worker tier is GPT-6.1 Sol/high. Terra remains suspended.
-pub const STOCK_WORKER_MODEL: &str = "gpt-6.1-sol";
+/// The stock Codex worker default is GPT-6.3 Astra/high. Terra remains suspended.
+pub const STOCK_WORKER_MODEL: &str = "gpt-6.3-astra";
 
 /// Stock worker reasoning effort used as the final fallback for
 /// `[llm.worker.reasoning_effort]`. Same chain rules as

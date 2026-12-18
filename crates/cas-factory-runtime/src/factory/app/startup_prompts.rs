@@ -89,12 +89,74 @@ impl FactoryApp {
         digest.finalize().into()
     }
 
+    /// Update `mux.supervisor_launch` from a supervisor agent's observed model
+    /// and effort metadata so manual pane `/model` / `/effort` switches
+    /// recorded by hooks or transcript scans survive clear, auto-clear,
+    /// restart, and daemon handoffs without letting un-observed boot metadata
+    /// revert a live switch.
+    pub fn sync_supervisor_launch_from_agent(&mut self, agent: &crate::types::Agent) {
+        let nonempty = |key: &str| {
+            agent
+                .metadata
+                .get(key)
+                .map(String::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        };
+        let model = nonempty("supervisor_model");
+        let effort = nonempty("supervisor_effort");
+        let model_observed = agent.metadata.contains_key("supervisor_model_observed");
+        let effort_observed = agent.metadata.contains_key("supervisor_effort_observed");
+        if model_observed {
+            if let Some(model) = model {
+                if effort_observed {
+                    self.mux.set_supervisor_model(Some(model), effort);
+                } else if let Some(effort) = effort {
+                    self.mux.set_supervisor_model(Some(model), Some(effort));
+                } else {
+                    let current_effort = self
+                        .mux
+                        .supervisor_launch()
+                        .and_then(|launch| launch.effort.clone());
+                    self.mux
+                        .set_supervisor_model(Some(model), current_effort.as_deref());
+                }
+            }
+        } else if effort_observed && let Some(effort) = effort {
+            self.mux.set_supervisor_model(None, Some(effort));
+        }
+    }
+
+    /// Read the latest supervisor agent row for this session from SQLite and
+    /// sync any observed model/effort into `mux.supervisor_launch`.
+    pub fn sync_supervisor_launch_from_store(&mut self) {
+        let Ok(store) = crate::store::open_agent_store(&self.cas_dir) else {
+            return;
+        };
+        let Ok(agents) = store.list(None) else {
+            return;
+        };
+        let session = self.factory_session.as_deref();
+        let latest = agents
+            .into_iter()
+            .filter(|agent| {
+                (agent.name == self.supervisor_name || agent.id == self.supervisor_name)
+                    && agent.role == crate::types::AgentRole::Supervisor
+                    && (session.is_none() || agent.factory_session.as_deref() == session)
+            })
+            .max_by_key(|agent| (agent.status == crate::types::AgentStatus::Active, agent.registered_at));
+        if let Some(agent) = latest {
+            self.sync_supervisor_launch_from_agent(&agent);
+        }
+    }
+
     /// Swap in a new supervisor pane under a new lead session (cas-b492).
     /// Returns the previous pane for the caller to drop off the control loop.
     pub fn restart_supervisor_pane(
         &mut self,
         lead_session_id: &str,
     ) -> anyhow::Result<Option<cas_mux::Pane>> {
+        self.sync_supervisor_launch_from_store();
         let previous = self.mux.restart_supervisor(&self.worker_names, Some(lead_session_id))?;
         self.lead_session_id = Some(lead_session_id.to_string());
         self.supervisor_boot_brief_digest = Some(self.installed_supervisor_brief_digest());

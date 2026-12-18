@@ -139,7 +139,7 @@ fn required_harnesses(args: &FactoryArgs, project_root: &Path) -> Result<Vec<Sup
         })?;
     }
     let sources = ConfigSources {
-        cli_flag: (supervisor_cli != SupervisorCli::Claude).then_some(supervisor_cli),
+        cli_flag: super::worker_cli_cascade_flag(supervisor_cli, args.supervisor_cli_explicit),
         supervisor_spec_json: args.supervisor_spec.clone(),
         project_config,
         ..ConfigSources::default()
@@ -729,7 +729,7 @@ mod tests {
                 "opus",
                 CapabilityAvailability::Available,
             ),
-            (Harness::CodexCli, "gpt-6.1-sol", codex),
+            (Harness::CodexCli, "gpt-6.3-astra", codex),
             (
                 Harness::GrokBuild,
                 "grok-4.5",

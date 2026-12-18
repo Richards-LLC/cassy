@@ -1048,7 +1048,7 @@ pub fn default_worker_model_for_cli(cli: SupervisorCli) -> &'static str {
         .map_or_else(
             || match cli {
                 SupervisorCli::Claude => "opus",
-                SupervisorCli::Codex => "gpt-6.1-sol",
+                SupervisorCli::Codex => "gpt-6.3-astra",
                 SupervisorCli::Grok => "grok-4.5",
                 SupervisorCli::OpenCode => "qwencloud/qwen3.8-max",
                 SupervisorCli::Agy => "gemini-4-neon-xhigh",
@@ -1726,7 +1726,11 @@ candidates = ["codex_luna"]
         assert_eq!(default_worker_model_for_cli(SupervisorCli::Claude), "opus");
         assert_eq!(
             default_worker_model_for_cli(SupervisorCli::Codex),
-            "gpt-6.1-sol"
+            "gpt-6.3-astra"
+        );
+        assert_eq!(
+            default_worker_fallback_models(SupervisorCli::Codex),
+            vec!["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-5.6-sol"]
         );
         assert_eq!(
             default_worker_model_for_cli(SupervisorCli::Grok),

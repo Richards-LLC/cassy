@@ -911,6 +911,8 @@ fn verifier_runs_the_next_listed_model_when_the_account_lacks_its_recipe_cas_385
     assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6-sol".to_string(), Some("gpt-6.3-astra".to_string()))));
     catalogue(&["gpt-6.1-sol", "gpt-6-sol"]);
     assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6.1-sol".to_string(), Some("gpt-6.3-astra".to_string()))));
+    catalogue(&["gpt-6.2-sol", "gpt-6.1-sol"]);
+    assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6.2-sol".to_string(), Some("gpt-6.3-astra".to_string()))));
     catalogue(&["gpt-6.3-astra", "gpt-6.1-sol"]);
     assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6.3-astra".to_string(), None)));
     catalogue(&["gpt-6-astra"]);

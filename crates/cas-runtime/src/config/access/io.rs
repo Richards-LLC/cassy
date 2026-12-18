@@ -200,9 +200,27 @@ fn qa_value(qa: Option<&QaConfig>) -> toml::Value {
         .unwrap_or_else(empty_qa_table)
 }
 
-/// The user layer is `[qa]` plus the machine-wide `factory.max_workers` and
-/// `factory.supervisor_context_budget_percent` (GH #2922).
-fn read_user_source(dir: &Path) -> Result<(toml::Value, Option<usize>, Option<u8>), MemError> {
+struct UserConfigLayer {
+    qa: toml::Value,
+    max_workers: Option<usize>,
+    supervisor_context_budget_percent: Option<u8>,
+    llm: Option<LlmConfig>,
+}
+
+impl UserConfigLayer {
+    fn empty() -> Self {
+        Self {
+            qa: empty_qa_table(),
+            max_workers: None,
+            supervisor_context_budget_percent: None,
+            llm: None,
+        }
+    }
+}
+
+/// The user layer is `[qa]`, `[llm]`, plus the machine-wide `factory.max_workers`
+/// and `factory.supervisor_context_budget_percent` (GH #2922).
+fn read_user_source(dir: &Path) -> Result<UserConfigLayer, MemError> {
     let toml_path = dir.join("config.toml");
     let yaml_path = dir.join("config.yaml");
     let document: toml::Value = if toml_path.exists() {
@@ -211,7 +229,7 @@ fn read_user_source(dir: &Path) -> Result<(toml::Value, Option<usize>, Option<u8
     } else if yaml_path.exists() {
         serde_yaml::from_str(&fs::read_to_string(yaml_path)?)?
     } else {
-        return Ok((empty_qa_table(), None, None));
+        return Ok(UserConfigLayer::empty());
     };
     let qa = document.get("qa").cloned().unwrap_or_else(empty_qa_table);
     // Fail on invalid user policy rather than silently changing its QA mode.
@@ -227,12 +245,32 @@ fn read_user_source(dir: &Path) -> Result<(toml::Value, Option<usize>, Option<u8
             dir.display()
         )));
     }
-    let budget_percent = document.get("factory")
+    let supervisor_context_budget_percent = document.get("factory")
         .and_then(|factory| factory.get("supervisor_context_budget_percent"))
         .and_then(toml::Value::as_integer)
         .and_then(|n| u8::try_from(n).ok())
         .filter(|n| (1..=100).contains(n));
-    Ok((qa, max_workers, budget_percent))
+    let llm = match document.get("llm").cloned() {
+        Some(value) => match value.try_into::<LlmConfig>() {
+            Ok(llm) => Some(llm),
+            Err(error) => {
+                // An invalid [llm] block must not discard valid user [qa] defaults.
+                static WARNED: std::sync::Once = std::sync::Once::new();
+                WARNED.call_once(|| crate::logging::write_diagnostic(std::io::stderr(), format_args!(
+                    "Warning: invalid [llm] in {}: {error}; ignoring user LLM defaults.",
+                    dir.display()
+                )));
+                None
+            }
+        },
+        None => None,
+    };
+    Ok(UserConfigLayer {
+        qa,
+        max_workers,
+        supervisor_context_budget_percent,
+        llm,
+    })
 }
 
 fn overlay_qa(base: &mut toml::Value, overrides: &toml::Value) {
@@ -357,19 +395,19 @@ impl Config {
                     } else { host.join("config.yaml") };
                     crate::logging::write_diagnostic(std::io::stderr(), format_args!("Warning: unreadable or invalid user QA defaults in {}\n  User defaults ignored; project and built-in settings apply.\n  Repair this file to restore inheritance.", path.display()));
                 });
-                (empty_qa_table(), None, None)
+                UserConfigLayer::empty()
             })
         } else {
-            (empty_qa_table(), None, None)
+            UserConfigLayer::empty()
         };
-        let (user, user_max_workers, user_budget_percent) = user;
-        config.user_max_workers = user_max_workers;
-        config.user_supervisor_context_budget_percent = user_budget_percent;
+        config.user_max_workers = user.max_workers;
+        config.user_supervisor_context_budget_percent = user.supervisor_context_budget_percent;
+        config.user_llm = user.llm;
         if let Some(layers) = &mut config.qa_layers {
-            layers.user = user;
+            layers.user = user.qa;
         } else {
             config.qa_layers = Some(QaLayers {
-                user,
+                user: user.qa,
                 local: empty_qa_table(),
                 baseline: qa_value(config.qa.as_ref()),
             });
@@ -500,10 +538,11 @@ impl Config {
 
     /// Load project config with host-level `~/.cas/config.toml` staging defaults.
     ///
-    /// QA keys, `factory.max_workers` and `factory.supervisor_context_budget_percent` inherit user defaults in `load`. Project config wins when it
-    /// sets `[staging]`; other sections remain project-local to avoid
-    /// leaking operator-level hooks, telemetry, LLM, or factory settings into
-    /// arbitrary repositories.
+    /// QA keys, `[llm]`, `factory.max_workers` and `factory.supervisor_context_budget_percent`
+    /// inherit user defaults in `load` without copying them into project serialization.
+    /// Project config wins when it sets `[staging]`; other sections remain project-local to
+    /// avoid leaking operator-level hooks, telemetry, or factory settings into arbitrary
+    /// repositories.
     pub fn load_with_host_staging_defaults(cas_dir: &std::path::Path) -> Result<Self, MemError> {
         let mut config = Self::load(cas_dir)?;
         let host_dir = dirs::home_dir()

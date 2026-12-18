@@ -9,7 +9,7 @@ For a poisoned prompt queue, run `gc_report` first, then `factory action=gc_clea
 If the supervisor's harness exits on its own while worker panes remain, the factory keeps them running. Run `cas attach <session>` to start a replacement supervisor in the same factory. The replacement receives the prior supervisor's handoff; do not respawn the workers. A confirmed Commander Exit or an explicit factory shutdown still stops the factory.
 
 - **Installed build or context pressure:** keep working. Cassy refreshes the supervisor at an idle boundary under context pressure and resumes from the saved handoff. The supervisor loads the installed build in its next session; workers update between tasks.
-- **An intentional harness change:** record a handoff with `memory action=remember entry_type=handoff`, then run `factory action=restart_supervisor`. The daemon starts a new session with the factory's boot harness, model and effort; workers keep their tasks, panes and leases, and a `/model` change does not carry over.
+- **An intentional harness change:** record a handoff with `memory action=remember entry_type=handoff`, then run `factory action=restart_supervisor`. The daemon starts a new session on the factory's harness, preserving any live `/model` or `/effort` change; workers keep their tasks, panes and leases.
 - **The factory daemon itself has stopped:** follow interrupted-worker recovery below. Reattaching can replace a supervisor only while the original daemon is still running.
 
 ## Is the worker actually dead?

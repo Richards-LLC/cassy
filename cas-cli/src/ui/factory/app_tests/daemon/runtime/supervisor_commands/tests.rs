@@ -119,3 +119,8 @@ async fn reload_cassy_recovers_a_disconnected_or_duplicated_supervisor_mcp_cas_b
 async fn reload_cassy_requires_a_replacement_live_registry_pid_and_version() {
     real::reload_cassy_requires_a_replacement_live_registry_pid_and_version().await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_cas_ef1d() {
+    real::supervisor_model_switches_persist_across_restart_for_all_harnesses_cas_ef1d().await;
+}

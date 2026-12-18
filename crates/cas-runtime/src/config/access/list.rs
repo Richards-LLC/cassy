@@ -1027,9 +1027,60 @@ impl Config {
         }
     }
 
-    /// Get LLM config with defaults
+    /// Get LLM config with defaults, inheriting unset fields from `~/.cas/config.toml`.
+    ///
+    /// Precedence per field: project role > project top-level > user role >
+    /// user top-level > built-in default.
     pub fn llm(&self) -> LlmConfig {
-        self.llm.clone().unwrap_or_default()
+        let mut merged = self.llm.clone().unwrap_or_default();
+        if let Some(user) = &self.user_llm {
+            let project_has_harness = merged.harness.is_some();
+            let project_has_model = merged.model.is_some();
+            let project_has_effort = merged.reasoning_effort.is_some();
+            let merge_role =
+                |project_role: Option<LlmRoleConfig>, user_role: Option<&LlmRoleConfig>| {
+                    match (project_role, user_role) {
+                        (Some(mut project), Some(user)) => {
+                            if project.harness.is_none() && !project_has_harness {
+                                project.harness = user.harness.clone();
+                            }
+                            if project.model.is_none() && !project_has_model {
+                                project.model = user.model.clone();
+                            }
+                            if project.reasoning_effort.is_none() && !project_has_effort {
+                                project.reasoning_effort = user.reasoning_effort.clone();
+                            }
+                            Some(project)
+                        }
+                        (None, Some(user)) => {
+                            let role = LlmRoleConfig {
+                                harness: (!project_has_harness)
+                                    .then(|| user.harness.clone())
+                                    .flatten(),
+                                model: (!project_has_model)
+                                    .then(|| user.model.clone())
+                                    .flatten(),
+                                reasoning_effort: (!project_has_effort)
+                                    .then(|| user.reasoning_effort.clone())
+                                    .flatten(),
+                            };
+                            (role.harness.is_some()
+                                || role.model.is_some()
+                                || role.reasoning_effort.is_some())
+                            .then_some(role)
+                        }
+                        (project, None) => project,
+                    }
+                };
+            merged.supervisor = merge_role(merged.supervisor, user.supervisor.as_ref());
+            merged.worker = merge_role(merged.worker, user.worker.as_ref());
+            merged.harness = merged.harness.or_else(|| user.harness.clone());
+            merged.model = merged.model.or_else(|| user.model.clone());
+            merged.reasoning_effort = merged
+                .reasoning_effort
+                .or_else(|| user.reasoning_effort.clone());
+        }
+        merged
     }
 
     /// Get memory lifecycle configuration with defaults.

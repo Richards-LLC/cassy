@@ -720,7 +720,10 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 *tabbed,
                 *record,
                 !*no_phone_home,
-                parse_supervisor_cli(supervisor_cli)?,
+                supervisor_cli
+                    .as_deref()
+                    .map(parse_supervisor_cli)
+                    .transpose()?,
                 parse_supervisor_cli(worker_cli)?,
                 *foreground,
                 *boot_progress,
@@ -954,6 +957,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
     // cas-2567: remembered before the config fill below turns an absent
     // flag into a concrete harness.
     let worker_cli_explicit = args.worker_cli.is_some();
+    let supervisor_cli_from_cli = args.supervisor_cli_explicit || args.supervisor_cli != "claude";
     let mut effective_args = args.clone();
     let cas_dir_buf = project_root.join(".cas");
     let effective_cas_dir = resolved_cas_root.as_deref().or_else(|| {
@@ -966,7 +970,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
     if let Some(cas_dir) = effective_cas_dir {
         if let Ok(cfg) = Config::load(cas_dir) {
             let llm = cfg.llm();
-            if !effective_args.supervisor_cli_explicit {
+            if !supervisor_cli_from_cli {
                 effective_args.supervisor_cli = llm.harness_for_role("supervisor").to_string();
             }
             if effective_args.worker_cli.is_none() {
@@ -1191,19 +1195,13 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
     // Resolve supervisor spec from the cascade (cas-1948): [factory.supervisor] TOML
     // + --supervisor-cli/model/effort CLI flags + --supervisor-spec JSON override.
     let (mut resolved_supervisor_spec, supervisor_fallback_model) = {
-        // EPIC cas-8888 (cas-9a31, Phase 1) SILENT SITE — audited, same as
-        // resolved_worker_specs above: harness-agnostic, Grok flows through
-        // as Some(Grok) correctly.
+        // Resolve supervisor spec from the full cascade: user/project [llm] +
+        // [llm.supervisor] + [factory.defaults] + [factory.supervisor] +
+        // explicit CLI flag + --supervisor-spec JSON override.
         let sources = ConfigSources {
-            cli_flag: if preflight.supervisor_cli != cas_mux::SupervisorCli::Claude {
-                Some(preflight.supervisor_cli)
-            } else {
-                None
-            },
-            model_flag: llm.model_for_role("supervisor").map(String::from),
-            effort_flag: llm
-                .reasoning_effort_for_role("supervisor")
-                .and_then(|s| s.parse().ok()),
+            cli_flag: supervisor_cli_from_cli.then_some(preflight.supervisor_cli),
+            model_flag: None,
+            effort_flag: None,
             config_dir_flag: None,
             worker_spec_jsons: vec![],
             supervisor_spec_json: args.supervisor_spec.clone(),
@@ -2445,8 +2443,8 @@ mod tests {
         normalize_supervisor_spec(&mut spec, &sources).unwrap();
 
         assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
-        assert_eq!(spec.model.as_deref(), Some("gpt-6.1-sol"));
-        // Repairing the inherited Claude model also selects Sol 6.1's
+        assert_eq!(spec.model.as_deref(), Some("gpt-6.3-astra"));
+        // Repairing the inherited Claude model also selects Astra 6.3's
         // default effort; the inherited medium value is not explicit here.
         assert_eq!(spec.effort, Some(cas_mux::Effort::High));
 
@@ -2473,7 +2471,7 @@ mod tests {
             .expect("Codex supervisor must receive a model argument");
         assert_eq!(
             supervisor.args.get(model_idx + 1).map(String::as_str),
-            Some("gpt-6.1-sol")
+            Some("gpt-6.3-astra")
         );
         assert!(
             supervisor

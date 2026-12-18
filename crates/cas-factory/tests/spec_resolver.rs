@@ -832,3 +832,127 @@ effort = "minimal"
     );
     assert_eq!(spec.model, lane.model);
 }
+
+#[test]
+fn supervisor_spec_inherits_user_llm_and_factory_supervisor_with_precedence_cas_ef1d() {
+    use cas_factory::spec_resolver::{supervisor_effort_configured, supervisor_model_configured};
+
+    let empty_project = toml_file("[sync]\nmin_helpful = 1\n");
+
+    // 1. User [llm.supervisor] inherits into a project with no overrides (goaldone incident).
+    let user_llm = toml_file(
+        r#"
+[llm.supervisor]
+harness = "codex"
+model = "gpt-6.3-astra"
+reasoning_effort = "high"
+"#,
+    );
+    let sources = ConfigSources {
+        user_config: Some(user_llm.path().to_path_buf()),
+        project_config: Some(empty_project.path().to_path_buf()),
+        ..Default::default()
+    };
+    let spec = resolve_supervisor_spec(sources.clone()).unwrap();
+    assert_eq!(spec.cli, SupervisorCli::Codex);
+    assert_eq!(spec.model.as_deref(), Some("gpt-6.3-astra"));
+    assert_eq!(spec.effort, Some(Effort::High));
+    assert!(
+        !supervisor_model_configured(&sources).unwrap(),
+        "[llm.supervisor] is inherited, not an explicit [factory.supervisor] conflict"
+    );
+
+    // 2. User [factory.supervisor] overrides user [llm.supervisor] and inherits into project.
+    let user_both = toml_file(
+        r#"
+[llm.supervisor]
+harness = "codex"
+model = "gpt-6.2-sol"
+reasoning_effort = "medium"
+
+[factory.supervisor]
+cli = "codex"
+model = "gpt-6.3-astra"
+effort = "xhigh"
+"#,
+    );
+    let sources = ConfigSources {
+        user_config: Some(user_both.path().to_path_buf()),
+        project_config: Some(empty_project.path().to_path_buf()),
+        ..Default::default()
+    };
+    let spec = resolve_supervisor_spec(sources.clone()).unwrap();
+    assert_eq!(spec.cli, SupervisorCli::Codex);
+    assert_eq!(spec.model.as_deref(), Some("gpt-6.3-astra"));
+    assert_eq!(spec.effort, Some(Effort::XHigh));
+    assert!(supervisor_model_configured(&sources).unwrap());
+    assert!(supervisor_effort_configured(&sources).unwrap());
+
+    // 3. Project [llm.supervisor] overrides user [factory.supervisor].
+    let project_llm = toml_file(
+        r#"
+[llm.supervisor]
+harness = "claude"
+model = "claude-fable-5-2"
+reasoning_effort = "medium"
+"#,
+    );
+    let sources = ConfigSources {
+        user_config: Some(user_both.path().to_path_buf()),
+        project_config: Some(project_llm.path().to_path_buf()),
+        ..Default::default()
+    };
+    let spec = resolve_supervisor_spec(sources.clone()).unwrap();
+    assert_eq!(spec.cli, SupervisorCli::Claude);
+    assert_eq!(spec.model.as_deref(), Some("claude-fable-5-2"));
+    assert_eq!(spec.effort, Some(Effort::Medium));
+    assert!(!supervisor_model_configured(&sources).unwrap());
+
+    // 4. Project [factory.supervisor] overrides project [llm.supervisor] and user config.
+    let project_factory = toml_file(
+        r#"
+[llm.supervisor]
+model = "gpt-6.2-sol"
+
+[factory.supervisor]
+cli = "codex"
+model = "gpt-6-luna"
+effort = "medium"
+"#,
+    );
+    let sources = ConfigSources {
+        user_config: Some(user_both.path().to_path_buf()),
+        project_config: Some(project_factory.path().to_path_buf()),
+        ..Default::default()
+    };
+    let spec = resolve_supervisor_spec(sources).unwrap();
+    assert_eq!(spec.cli, SupervisorCli::Codex);
+    assert_eq!(spec.model.as_deref(), Some("gpt-6-luna"));
+    assert_eq!(spec.effort, Some(Effort::Medium));
+
+    // 5. CLI flag overrides user/project [factory.supervisor] without locking lower-layer model.
+    let cli_override = ConfigSources {
+        user_config: Some(user_both.path().to_path_buf()),
+        project_config: Some(project_factory.path().to_path_buf()),
+        cli_flag: Some(SupervisorCli::Claude),
+        ..Default::default()
+    };
+    let spec = resolve_supervisor_spec(cli_override.clone()).unwrap();
+    assert_eq!(spec.cli, SupervisorCli::Claude);
+    assert!(
+        !supervisor_model_configured(&cli_override).unwrap(),
+        "a higher-layer cli_flag must allow harness normalization to repair lower-layer model"
+    );
+
+    // 6. --supervisor-spec JSON wins over CLI flags and both config files.
+    let spec = resolve_supervisor_spec(ConfigSources {
+        supervisor_spec_json: Some(
+            r#"{"cli":"codex","model":"gpt-6.3-astra","effort":"max"}"#.to_string(),
+        ),
+        ..cli_override
+    })
+    .unwrap();
+    assert_eq!(spec.cli, SupervisorCli::Codex);
+    assert_eq!(spec.model.as_deref(), Some("gpt-6.3-astra"));
+    assert_eq!(spec.effort, Some(Effort::Max));
+}

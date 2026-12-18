@@ -1925,18 +1925,21 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
     }
 
     // 3. Active worker-declared-ready delivery (ready_prompt) with an in-flight
-    //    `worktree_merge` preparing receipt — no dispatch row yet.
+    //    `worktree_merge` preparing receipt (live PID) — no dispatch row yet;
+    //    and clearing that receipt (dead PID) on the same tip restores the PR route.
     {
         let mut f = setup_main_fixture();
         f.in_progress();
         let receipts = f.app.cas_dir.join("merge-receipts");
         std::fs::create_dir_all(&receipts).unwrap();
+        let receipt_path = receipts.join("191bec72-0000-0000-0000-000000000000.json");
         std::fs::write(
-            receipts.join("191bec72-0000-0000-0000-000000000000.json"),
+            &receipt_path,
             serde_json::json!({
                 "receipt_id": "191bec72-0000-0000-0000-000000000000",
                 "task_id": "cas-9efb-test",
                 "source": "merge-w",
+                "process_id": std::process::id(),
                 "state": "preparing",
                 "mutation_outcome": "IN_PROGRESS"
             })
@@ -1944,7 +1947,7 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
         )
         .unwrap();
 
-        let prompt = f
+        let mut prompt = f
             .relay()
             .into_iter()
             .find(|prompt| prompt.is_merge_ready())
@@ -1957,12 +1960,36 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
             "{}",
             prompt.text
         );
+
+        // Once the receipt's process is no longer alive, refresh clears the
+        // stale pipeline state on the same tip and restores the PR route.
+        std::fs::write(
+            &receipt_path,
+            serde_json::json!({
+                "receipt_id": "191bec72-0000-0000-0000-000000000000",
+                "task_id": "cas-9efb-test",
+                "source": "merge-w",
+                "process_id": u32::MAX,
+                "state": "preparing",
+                "mutation_outcome": "IN_PROGRESS"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(f.app.refresh_prompt_for_delivery(&mut prompt));
+        assert!(!prompt.text.contains("191bec72"), "{}", prompt.text);
+        assert!(!has_worktree_merge(&prompt.text), "{}", prompt.text);
+        assert!(has_gh_pr_op(&prompt.text, "create"), "{}", prompt.text);
+        assert!(has_gh_pr_op(&prompt.text, "merge"), "{}", prompt.text);
     }
 
-    // 4. Negative control + late dispatch: an invalidated dispatch still keeps
-    //    the PR route on `main`, and once a fresh dispatch opens before release,
-    //    `refresh_prompt_for_delivery` strips `gh pr create`/`gh pr merge` and
-    //    reports the live dispatch state.
+    // 4. Stale receipt non-resurrection + None -> Some -> None refresh cycle:
+    //    park on AAA with a queued_on_verdict receipt (plus dead-PID preparing
+    //    and non-automatic held ci_pending receipts), invalidate dispatch and
+    //    re-park on BBB. None of the stale receipts may resurrect MergeInFlight.
+    //    Then open a live dispatch on BBB (None -> Some strips gh pr), then
+    //    invalidate it without replacement on the same tip (Some -> None strips
+    //    stale pipeline lines and restores the live target PR route).
     {
         let mut f = setup_main_fixture();
         let stale = cas_store::create_verification_dispatch_bound(
@@ -1975,6 +2002,46 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
             false,
         )
         .unwrap();
+        let receipts = f.app.cas_dir.join("merge-receipts");
+        std::fs::create_dir_all(&receipts).unwrap();
+        for (name, body) in [
+            (
+                "00000001-0000-0000-0000-000000000000.json",
+                serde_json::json!({
+                    "receipt_id": "00000001-0000-0000-0000-000000000000",
+                    "task_id": "cas-9efb-test",
+                    "source": "merge-w",
+                    "process_id": u32::MAX,
+                    "state": "preparing",
+                    "mutation_outcome": "IN_PROGRESS"
+                }),
+            ),
+            (
+                "00000002-0000-0000-0000-000000000000.json",
+                serde_json::json!({
+                    "receipt_id": "00000002-0000-0000-0000-000000000000",
+                    "task_id": "cas-9efb-test",
+                    "source": "merge-w",
+                    "process_id": std::process::id(),
+                    "state": "held",
+                    "mutation_outcome": "NOT_COMMITTED",
+                    "result": { "error": { "data": { "reason": "ci_pending" } } }
+                }),
+            ),
+            (
+                "00000003-0000-0000-0000-000000000000.json",
+                serde_json::json!({
+                    "receipt_id": "00000003-0000-0000-0000-000000000000",
+                    "task_id": "cas-9efb-test",
+                    "source": "merge-w",
+                    "process_id": std::process::id(),
+                    "state": "queued_on_verdict",
+                    "mutation_outcome": "NOT_COMMITTED"
+                }),
+            ),
+        ] {
+            std::fs::write(receipts.join(name), body.to_string()).unwrap();
+        }
         cas_store::invalidate_verification_dispatch_for_proof_drift(&f.app.cas_dir, &stale.id)
             .unwrap();
         assert_eq!(
@@ -1983,11 +2050,28 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
                 .state,
             cas_types::VerificationDispatchState::Invalidated
         );
+        // Re-park on a repaired commit BBB.
+        std::fs::write(f.repo.path().join("delivery.rs"), "// repaired BBB\n").unwrap();
+        git(f.repo.path(), &["commit", "-qam", "cas-9efb-test repair BBB"]);
+        git(f.repo.path(), &["push", "-q", "origin", "factory/merge-w"]);
+        let bbb = git(f.repo.path(), &["rev-parse", "HEAD"]);
+        let tasks = crate::store::open_task_store_local(&f.app.cas_dir).unwrap();
+        let mut task = tasks.get("cas-9efb-test").unwrap();
+        task.deliverables.factory_branch_anchor = Some(bbb);
+        tasks.update(&task).unwrap();
 
-        let mut prompt = f.relay().pop().expect("invalidated dispatch keeps main PR alert");
+        let mut prompt = f
+            .relay()
+            .pop()
+            .expect("stale queued_on_verdict receipt after invalidation/re-park must not suppress PR route");
+        assert!(!prompt.text.contains("queued_on_verdict"), "{}", prompt.text);
+        assert!(!prompt.text.contains("ci_pending"), "{}", prompt.text);
+        assert!(!prompt.text.contains("00000003"), "{}", prompt.text);
+        assert!(!has_worktree_merge(&prompt.text), "{}", prompt.text);
         assert!(has_gh_pr_op(&prompt.text, "create"), "{}", prompt.text);
         assert!(has_gh_pr_op(&prompt.text, "merge"), "{}", prompt.text);
 
+        // None -> Some: a fresh dispatch opens on BBB before release.
         let live = cas_store::create_verification_dispatch_bound(
             &f.app.cas_dir,
             "cas-9efb-test",
@@ -2001,6 +2085,127 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
         assert!(f.app.refresh_prompt_for_delivery(&mut prompt));
         assert!(prompt.text.contains(&live.id), "{}", prompt.text);
         assert!(prompt.text.contains("pending"), "{}", prompt.text);
+        assert!(has_worktree_merge(&prompt.text), "{}", prompt.text);
+        assert!(
+            !has_gh_pr_op(&prompt.text, "create") && !has_gh_pr_op(&prompt.text, "merge"),
+            "{}",
+            prompt.text
+        );
+
+        // Some -> None: dispatch is invalidated without replacement on the same tip.
+        cas_store::invalidate_verification_dispatch_for_proof_drift(&f.app.cas_dir, &live.id)
+            .unwrap();
+        assert!(f.app.refresh_prompt_for_delivery(&mut prompt));
+        assert!(!prompt.text.contains(&live.id), "{}", prompt.text);
+        assert!(
+            !prompt.text.lines().any(|line| line.starts_with("Merge pipeline")),
+            "{}",
+            prompt.text
+        );
+        assert!(!has_worktree_merge(&prompt.text), "{}", prompt.text);
+        assert!(has_gh_pr_op(&prompt.text, "create"), "{}", prompt.text);
+        assert!(has_gh_pr_op(&prompt.text, "merge"), "{}", prompt.text);
+    }
+
+    // 5. Held merge receipts: camelCase CallToolResult `structuredContent`
+    //    `delivery_pr_merge_queued` is reported only while `delivery_pr_number`
+    //    is present, and `candidate_preparation_pending` requires a live PID.
+    {
+        let mut f = setup_main_fixture();
+        let receipts = f.app.cas_dir.join("merge-receipts");
+        std::fs::create_dir_all(&receipts).unwrap();
+        let pr_receipt = receipts.join("42424242-0000-0000-0000-000000000000.json");
+        std::fs::write(
+            &pr_receipt,
+            serde_json::json!({
+                "receipt_id": "42424242-0000-0000-0000-000000000000",
+                "task_id": "cas-9efb-test",
+                "source": "merge-w",
+                "process_id": u32::MAX,
+                "state": "held",
+                "mutation_outcome": "NOT_COMMITTED",
+                "result": {
+                    "ok": {
+                        "structuredContent": {
+                            "reason": "delivery_pr_merge_queued"
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        // Without delivery_pr_number, the receipt is ignored.
+        let mut prompt = f
+            .relay()
+            .pop()
+            .expect("held delivery_pr_merge_queued without PR number keeps PR route");
+        assert!(!prompt.text.contains("delivery_pr_merge_queued"), "{}", prompt.text);
+        assert!(has_gh_pr_op(&prompt.text, "create"), "{}", prompt.text);
+        assert!(has_gh_pr_op(&prompt.text, "merge"), "{}", prompt.text);
+
+        // Once delivery_pr_number is present, camelCase structuredContent is read.
+        let tasks = crate::store::open_task_store_local(&f.app.cas_dir).unwrap();
+        let mut task = tasks.get("cas-9efb-test").unwrap();
+        task.deliverables.delivery_pr_number = Some(42);
+        tasks.update(&task).unwrap();
+        assert!(f.app.refresh_prompt_for_delivery(&mut prompt));
+        assert!(prompt.text.contains("delivery_pr_merge_queued"), "{}", prompt.text);
+        assert!(prompt.text.contains("42424242"), "{}", prompt.text);
+        assert!(has_worktree_merge(&prompt.text), "{}", prompt.text);
+        assert!(
+            !has_gh_pr_op(&prompt.text, "create") && !has_gh_pr_op(&prompt.text, "merge"),
+            "{}",
+            prompt.text
+        );
+
+        // Clearing delivery_pr_number (e.g. request_changes) clears the held state.
+        task.deliverables.delivery_pr_number = None;
+        tasks.update(&task).unwrap();
+        assert!(f.app.refresh_prompt_for_delivery(&mut prompt));
+        assert!(!prompt.text.contains("delivery_pr_merge_queued"), "{}", prompt.text);
+        assert!(!has_worktree_merge(&prompt.text), "{}", prompt.text);
+        assert!(has_gh_pr_op(&prompt.text, "create"), "{}", prompt.text);
+        assert!(has_gh_pr_op(&prompt.text, "merge"), "{}", prompt.text);
+
+        // candidate_preparation_pending requires a live process_id.
+        std::fs::remove_file(&pr_receipt).unwrap();
+        let cand_receipt = receipts.join("53535353-0000-0000-0000-000000000000.json");
+        std::fs::write(
+            &cand_receipt,
+            serde_json::json!({
+                "receipt_id": "53535353-0000-0000-0000-000000000000",
+                "task_id": "cas-9efb-test",
+                "source": "merge-w",
+                "process_id": u32::MAX,
+                "state": "held",
+                "mutation_outcome": "NOT_COMMITTED",
+                "result": { "error": { "data": { "reason": "candidate_preparation_pending" } } }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(f.app.refresh_prompt_for_delivery(&mut prompt));
+        assert!(!prompt.text.contains("candidate_preparation_pending"), "{}", prompt.text);
+        assert!(has_gh_pr_op(&prompt.text, "create"), "{}", prompt.text);
+
+        std::fs::write(
+            &cand_receipt,
+            serde_json::json!({
+                "receipt_id": "53535353-0000-0000-0000-000000000000",
+                "task_id": "cas-9efb-test",
+                "source": "merge-w",
+                "process_id": std::process::id(),
+                "state": "held",
+                "mutation_outcome": "NOT_COMMITTED",
+                "result": { "error": { "data": { "reason": "candidate_preparation_pending" } } }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(f.app.refresh_prompt_for_delivery(&mut prompt));
+        assert!(prompt.text.contains("candidate_preparation_pending"), "{}", prompt.text);
         assert!(has_worktree_merge(&prompt.text), "{}", prompt.text);
         assert!(
             !has_gh_pr_op(&prompt.text, "create") && !has_gh_pr_op(&prompt.text, "merge"),

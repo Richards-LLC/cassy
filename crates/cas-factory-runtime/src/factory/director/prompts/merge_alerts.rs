@@ -340,24 +340,23 @@ pub fn refresh_ci_merge_signal(
         MergeAlertFreshness::Fresh(current) => {
             // Render every field derived from live Git and pipeline evidence together.
             // Preserve the CI identity, liveness and response instructions.
-            let pipeline = data.merge_pipeline_states.get(&original.task_id);
-            let pipeline_render = pipeline.map(|pipeline| {
-                let worker = task
-                    .as_ref()
-                    .and_then(|t| t.assignee.as_deref())
-                    .map(|assignee| {
-                        data.agent_id_to_name
-                            .get(assignee)
-                            .map(String::as_str)
-                            .unwrap_or(assignee)
-                    })
-                    .unwrap_or_else(|| {
-                        current
-                            .factory_branch
-                            .strip_prefix("factory/")
-                            .unwrap_or(&current.factory_branch)
-                    });
-                let prefix = detected_tool_prefix(&prompt.text);
+            let worker = task
+                .as_ref()
+                .and_then(|t| t.assignee.as_deref())
+                .map(|assignee| {
+                    data.agent_id_to_name
+                        .get(assignee)
+                        .map(String::as_str)
+                        .unwrap_or(assignee)
+                })
+                .unwrap_or_else(|| {
+                    current
+                        .factory_branch
+                        .strip_prefix("factory/")
+                        .unwrap_or(&current.factory_branch)
+                });
+            let prefix = detected_tool_prefix(&prompt.text);
+            let pipeline_render = data.merge_pipeline_states.get(&original.task_id).map(|pipeline| {
                 (
                     merge_pipeline_state_summary(pipeline),
                     merge_pipeline_action_guidance(
@@ -369,8 +368,18 @@ pub fn refresh_ci_merge_signal(
                     ),
                 )
             });
+            let has_merge_pipeline_line = prompt
+                .text
+                .lines()
+                .any(|line| line.starts_with("Merge pipeline: "));
+            let had_pipeline_guidance = has_merge_pipeline_line
+                || prompt.text.lines().any(|line| {
+                    line.starts_with("2. Merge pipeline state: ")
+                        || line.starts_with("Merge pipeline state: ")
+                });
             let mut text = String::with_capacity(prompt.text.len());
             let mut replaced_local_merge_step = false;
+            let mut restored_local_worktree_merge_step = false;
             for line in prompt.text.split_inclusive('\n') {
                 let newline = if line.ends_with('\n') { "\n" } else { "" };
                 if line.starts_with("Live evidence: ") {
@@ -380,6 +389,13 @@ pub fn refresh_ci_merge_signal(
                 } else if let Some((summary, action)) = &pipeline_render {
                     if line.starts_with("Merge target: ")
                         && line.contains("(use the repository's PR admission path)")
+                    {
+                        text.push_str(&format!(
+                            "Merge target: {target}\nMerge pipeline: {summary}{newline}"
+                        ));
+                    } else if line.starts_with("Merge target: ")
+                        && !has_merge_pipeline_line
+                        && !line.trim_end().ends_with('.')
                     {
                         text.push_str(&format!(
                             "Merge target: {target}\nMerge pipeline: {summary}{newline}"
@@ -400,6 +416,14 @@ pub fn refresh_ci_merge_signal(
                         && line.contains("factory action=worktree_merge")
                     {
                         // Superseded by the live pipeline action above.
+                    } else if replaced_local_merge_step
+                        && let Some(rest) = line.strip_prefix("4. The merge verdict ")
+                    {
+                        text.push_str(&format!("3. The merge verdict {rest}"));
+                    } else if replaced_local_merge_step
+                        && let Some(rest) = line.strip_prefix("5. Then clear context ")
+                    {
+                        text.push_str(&format!("4. Then clear context {rest}"));
                     } else if line.starts_with("Generate the body: ")
                         || line.starts_with("Merge pipeline state: ")
                         || line.starts_with("Merge now: ")
@@ -414,6 +438,61 @@ pub fn refresh_ci_merge_signal(
                     } else {
                         text.push_str(line);
                     }
+                } else if line.starts_with("Merge pipeline: ") {
+                    // Pipeline cleared (Some -> None): drop stale pipeline line.
+                } else if had_pipeline_guidance
+                    && target_is_protected_default(target)
+                    && line.starts_with("Merge target: ")
+                    && !line.trim_end().ends_with('.')
+                    && !line.contains("(use the repository's PR admission path)")
+                {
+                    text.push_str(&format!(
+                        "Merge target: {target} (use the repository's PR admission path){newline}"
+                    ));
+                } else if line.starts_with("2. Merge pipeline state: ") {
+                    if target_is_protected_default(target) {
+                        let pr_path = pr_publication_guidance(
+                            &original.task_id,
+                            &current.factory_branch,
+                            target,
+                            &current.factory_tip,
+                        );
+                        text.push_str(&format!("2. {pr_path}{newline}"));
+                    } else {
+                        restored_local_worktree_merge_step = true;
+                        let merge_step = merge_alert_action_line(
+                            &current.factory_branch,
+                            target,
+                            current.push_required,
+                        );
+                        text.push_str(&format!(
+                            "{merge_step}\n3. Run `{prefix}factory action=worktree_merge id={worker} task_id={}`; it publishes {target}. `factory action=worktree_merge` is the only worker merge path.{newline}",
+                            original.task_id
+                        ));
+                    }
+                } else if line.starts_with("Merge pipeline state: ") {
+                    if target_is_protected_default(target) {
+                        let pr_path = pr_publication_guidance(
+                            &original.task_id,
+                            &current.factory_branch,
+                            target,
+                            &current.factory_tip,
+                        );
+                        text.push_str(&format!("{pr_path}{newline}"));
+                    } else {
+                        text.push_str(&format!(
+                            "Merge now: `{prefix}factory action=worktree_merge id={worker} task_id={}` into {target}.{newline}",
+                            original.task_id
+                        ));
+                    }
+                } else if restored_local_worktree_merge_step
+                    && let Some(rest) = line.strip_prefix("3. The merge verdict ")
+                {
+                    text.push_str(&format!("4. The merge verdict {rest}"));
+                } else if restored_local_worktree_merge_step
+                    && let Some(rest) = line.strip_prefix("4. Then clear context ")
+                {
+                    text.push_str(&format!("5. Then clear context {rest}"));
                 } else if line.starts_with("2. Push required: ") || line.starts_with("2. Merge ") {
                     text.push_str(&merge_alert_action_line(
                         &current.factory_branch,

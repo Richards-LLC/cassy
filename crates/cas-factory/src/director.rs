@@ -1017,10 +1017,11 @@ fn load_merge_pipeline_states(cas_dir: &Path, tasks: &[Task]) -> HashMap<String,
     }
     let task_ids: Vec<String> = active_tasks.keys().map(|id| (*id).to_string()).collect();
     let mut states = HashMap::new();
+    let mut invalidated_at: HashMap<String, chrono::DateTime<chrono::Utc>> = HashMap::new();
 
     // 1. Live verification dispatches + bound verdicts from SQLite (read-only).
     let queued_dir = cas_dir.join("verification-queued-merges");
-    for (task_id, (dispatch_id, state, verdict)) in
+    for (task_id, (dispatch_id, state, verdict, boundary_at)) in
         cas_store::latest_verification_dispatch_states(cas_dir, &task_ids).unwrap_or_default()
     {
         let pipeline = match state {
@@ -1043,7 +1044,12 @@ fn load_merge_pipeline_states(cas_dir: &Path, tasks: &[Task]) -> HashMap<String,
                     verdict,
                 }
             }
-            cas_types::VerificationDispatchState::Invalidated => continue,
+            cas_types::VerificationDispatchState::Invalidated => {
+                if let Some(at) = boundary_at {
+                    invalidated_at.insert(task_id, at);
+                }
+                continue;
+            }
         };
         states.insert(task_id, pipeline);
     }
@@ -1067,9 +1073,9 @@ fn load_merge_pipeline_states(cas_dir: &Path, tasks: &[Task]) -> HashMap<String,
         }
     }
 
-    // 3. Armed merge CI retries (O(1) stat per remaining task).
+    // 3. Armed merge CI retries (O(1) stat per remaining task, bound to current anchor).
     let retry_dir = cas_dir.join(cas_store::MERGE_CI_RETRY_DIR);
-    for task_id in active_tasks.keys() {
+    for (task_id, task) in &active_tasks {
         if states.contains_key(*task_id) {
             continue;
         }
@@ -1077,16 +1083,29 @@ fn load_merge_pipeline_states(cas_dir: &Path, tasks: &[Task]) -> HashMap<String,
         if !path.is_file() {
             continue;
         }
-        let detail = std::fs::read(&path)
+        let parsed = std::fs::read(&path)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .and_then(|value| {
-                value
-                    .get("gate_hold")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-            });
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+        if let Some(sha) = parsed
+            .as_ref()
+            .and_then(|value| value.get("sha"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            && task
+                .deliverables
+                .factory_branch_anchor
+                .as_deref()
+                .is_some_and(|anchor| anchor != sha)
+        {
+            continue;
+        }
+        let detail = parsed.and_then(|value| {
+            value
+                .get("gate_hold")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
         states.insert(
             (*task_id).to_string(),
             MergePipelineState::MergeInFlight {
@@ -1096,14 +1115,14 @@ fn load_merge_pipeline_states(cas_dir: &Path, tasks: &[Task]) -> HashMap<String,
         );
     }
 
-    // 4. In-flight or held worktree_merge receipts (bounded read).
-    let remaining: HashSet<&str> = active_tasks
-        .keys()
-        .copied()
-        .filter(|id| !states.contains_key(*id))
+    // 4. In-flight or live-held worktree_merge receipts (bounded read).
+    let remaining: HashMap<&str, &Task> = active_tasks
+        .iter()
+        .filter(|(id, _)| !states.contains_key(**id))
+        .map(|(id, task)| (*id, *task))
         .collect();
     if !remaining.is_empty() {
-        load_in_flight_merge_receipts(cas_dir, &remaining, &mut states);
+        load_in_flight_merge_receipts(cas_dir, &remaining, &invalidated_at, &mut states);
     }
 
     // 5. Landing-candidate queue state (0-few small files per target branch).
@@ -1119,9 +1138,79 @@ fn load_merge_pipeline_states(cas_dir: &Path, tasks: &[Task]) -> HashMap<String,
     states
 }
 
+/// Cross-platform liveness probe for the `process_id` recorded in an in-flight
+/// merge receipt. Excludes zombies on Linux and rejects non-positive PIDs so
+/// `kill(0, 0)` / `kill(-1, 0)` can never execute.
+fn receipt_pid_alive(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return false;
+        };
+        let state = stat
+            .rsplit_once(") ")
+            .and_then(|(_, rest)| rest.chars().next());
+        state.is_some_and(|s| s != 'Z' && s != 'X')
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        // Safety: `kill(pid, 0)` probes process existence without sending a signal; pid > 0 checked above.
+        let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        if rc == 0 {
+            return true;
+        }
+        std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+fn receipt_in_current_delivery_cycle(
+    task: &Task,
+    receipt_at: chrono::DateTime<chrono::Utc>,
+    invalidated_at: Option<chrono::DateTime<chrono::Utc>>,
+) -> bool {
+    if let Some(observed_at) = task
+        .deliverables
+        .published_delivery
+        .as_ref()
+        .map(|p| p.observed_at)
+        && receipt_at < observed_at
+    {
+        return false;
+    }
+    if let Some(inv_at) = invalidated_at
+        && receipt_at < inv_at
+    {
+        return false;
+    }
+    true
+}
+
+fn receipt_is_fresh_in_memory(
+    receipt_at: chrono::DateTime<chrono::Utc>,
+    task_updated_at: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    // Allow brief jitter for Linux CLOCK_REALTIME_COARSE mtime lag and
+    // immediate POST_COMMIT_OUTCOME notes while rejecting stale prior-cycle files.
+    let within_age = now.signed_duration_since(receipt_at) <= chrono::Duration::minutes(30);
+    let not_older_than_update = receipt_at + chrono::Duration::seconds(5) >= task_updated_at;
+    within_age && not_older_than_update
+}
+
 fn load_in_flight_merge_receipts(
     cas_dir: &Path,
-    remaining: &HashSet<&str>,
+    remaining: &HashMap<&str, &Task>,
+    invalidated_at: &HashMap<String, chrono::DateTime<chrono::Utc>>,
     states: &mut HashMap<String, MergePipelineState>,
 ) {
     let dir = cas_dir.join("merge-receipts");
@@ -1179,10 +1268,18 @@ fn load_in_flight_merge_receipts(
         resolved
     };
 
+    struct NewestReceipt {
+        mtime: std::time::SystemTime,
+        file_name: String,
+        state: String,
+        reason: Option<String>,
+        process_id: Option<u32>,
+        detail: Option<String>,
+    }
+
     // Track the newest receipt per task across all states so a newer
     // `completed`/`refused` receipt supersedes an older `held`/`preparing` one.
-    let mut newest: HashMap<String, (std::time::SystemTime, String, String, Option<String>)> =
-        HashMap::new();
+    let mut newest: HashMap<String, NewestReceipt> = HashMap::new();
     for path in candidate_paths {
         let mtime = path
             .metadata()
@@ -1197,7 +1294,7 @@ fn load_in_flight_merge_receipts(
         let Some(task_id) = value.get("task_id").and_then(|v| v.as_str()) else {
             continue;
         };
-        if !remaining.contains(task_id) {
+        if !remaining.contains_key(task_id) {
             continue;
         }
         let Some(state) = value.get("state").and_then(|v| v.as_str()) else {
@@ -1208,23 +1305,31 @@ fn load_in_flight_merge_receipts(
             .and_then(|n| n.to_str())
             .unwrap_or_default()
             .to_string();
-        let replace = newest.get(task_id).is_none_or(|(prev_time, prev_name, _, _)| {
-            (mtime, file_name.as_str()) > (*prev_time, prev_name.as_str())
+        let replace = newest.get(task_id).is_none_or(|prev| {
+            (mtime, file_name.as_str()) > (prev.mtime, prev.file_name.as_str())
         });
         if !replace {
             continue;
         }
+        // CallToolResult serializes `structured_content` as camelCase
+        // `structuredContent` on disk; keep snake_case as a fallback.
         let reason = value
             .pointer("/result/error/data/reason")
+            .or_else(|| value.pointer("/result/ok/structuredContent/reason"))
             .or_else(|| value.pointer("/result/ok/structured_content/reason"))
             .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty());
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let process_id = value
+            .get("process_id")
+            .and_then(|v| v.as_u64())
+            .and_then(|v| u32::try_from(v).ok());
         let short_receipt = value
             .get("receipt_id")
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .map(|id| &id[..id.len().min(8)]);
-        let detail = match (reason, short_receipt) {
+        let detail = match (reason.as_deref(), short_receipt) {
             (Some(reason), Some(rid)) => Some(format!("{reason}, receipt {rid}")),
             (Some(reason), None) => Some(reason.to_string()),
             (None, Some(rid)) => Some(format!("receipt {rid}")),
@@ -1232,18 +1337,54 @@ fn load_in_flight_merge_receipts(
         };
         newest.insert(
             task_id.to_string(),
-            (mtime, file_name, state.to_string(), detail),
+            NewestReceipt {
+                mtime,
+                file_name,
+                state: state.to_string(),
+                reason,
+                process_id,
+                detail,
+            },
         );
     }
 
-    for (task_id, (_, _, state, detail)) in newest {
-        if matches!(
-            state.as_str(),
-            "preparing" | "queued_on_verdict" | "held" | "merged"
-        ) {
+    let now = chrono::Utc::now();
+    for (task_id, receipt) in newest {
+        let Some(task) = remaining.get(task_id.as_str()) else {
+            continue;
+        };
+        let receipt_at = chrono::DateTime::<chrono::Utc>::from(receipt.mtime);
+        let inv_at = invalidated_at.get(&task_id).copied();
+        if !receipt_in_current_delivery_cycle(task, receipt_at, inv_at) {
+            continue;
+        }
+        // Never infer `queued_on_verdict` from historical receipt JSONs (Step 1
+        // authoritatively owns verification_dispatches + verification-queued-merges).
+        // For `held`, ignore holds owned by Steps 1/3 and non-automatic holds
+        // (G-92, G-172, G-104, bare ci_pending).
+        let is_live = match (receipt.state.as_str(), receipt.reason.as_deref()) {
+            ("held", Some("delivery_pr_merge_queued")) => {
+                task.deliverables.delivery_pr_number.is_some()
+                    && task.deliverables.delivery_pr_merge_commit.is_none()
+                    && task.deliverables.delivery_pr_merged_at.is_none()
+            }
+            ("held", Some("candidate_preparation_pending")) => {
+                receipt.process_id.is_some_and(receipt_pid_alive)
+                    && receipt_is_fresh_in_memory(receipt_at, task.updated_at, now)
+            }
+            ("preparing" | "merged", _) => {
+                receipt.process_id.is_some_and(receipt_pid_alive)
+                    && receipt_is_fresh_in_memory(receipt_at, task.updated_at, now)
+            }
+            _ => false,
+        };
+        if is_live {
             states.insert(
                 task_id,
-                MergePipelineState::MergeInFlight { state, detail },
+                MergePipelineState::MergeInFlight {
+                    state: receipt.state,
+                    detail: receipt.detail,
+                },
             );
         }
     }

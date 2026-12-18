@@ -1147,17 +1147,28 @@ pub fn has_active_verification_dispatch(cas_dir: &Path, task_id: &str) -> Result
     .map_err(StoreError::Database)
 }
 
-/// Latest live verification dispatch and bound verdict (if any) per task id.
+/// Latest verification dispatch, bound verdict (if any), and boundary timestamp
+/// (`resolved_at` or `requested_at`) per task id.
 ///
 /// Read-only (runs no DDL) so director snapshots can query it on every refresh
 /// without contending on write locks. Prefers any active (`pending`/`claimed`)
-/// dispatch over older rows so concurrent cycles cannot hide live review work;
-/// when no active dispatch exists and the newest dispatch is `invalidated`, the
-/// task is omitted.
+/// dispatch over older rows so concurrent cycles cannot hide live review work.
+/// Includes `invalidated` top rows so callers can reject stale merge receipts
+/// written before the invalidation boundary.
 pub fn latest_verification_dispatch_states(
     cas_dir: &Path,
     task_ids: &[String],
-) -> Result<HashMap<String, (String, VerificationDispatchState, Option<VerificationStatus>)>> {
+) -> Result<
+    HashMap<
+        String,
+        (
+            String,
+            VerificationDispatchState,
+            Option<VerificationStatus>,
+            Option<DateTime<Utc>>,
+        ),
+    >,
+> {
     if task_ids.is_empty() || !cas_dir.join("cas.db").is_file() {
         return Ok(HashMap::new());
     }
@@ -1199,7 +1210,7 @@ pub fn latest_verification_dispatch_states(
             .collect::<Vec<_>>()
             .join(", ");
         let sql = format!(
-            "SELECT d.task_id, d.id, d.state, {verdict_select}
+            "SELECT d.task_id, d.id, d.state, {verdict_select}, COALESCE(d.resolved_at, d.requested_at)
              FROM verification_dispatches d
              WHERE d.task_id IN ({placeholders})
              ORDER BY d.task_id,
@@ -1215,23 +1226,30 @@ pub fn latest_verification_dispatch_states(
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
             ))
         })?;
         for row in rows {
-            let (task_id, dispatch_id, state_str, verdict_status, verdict_detail) = row?;
+            let (task_id, dispatch_id, state_str, verdict_status, verdict_detail, boundary_str) =
+                row?;
             if !seen.insert(task_id.clone()) {
                 continue;
             }
             let Ok(state) = VerificationDispatchState::from_str(&state_str) else {
                 continue;
             };
-            if state == VerificationDispatchState::Invalidated {
-                continue;
-            }
-            let verdict = verdict_status
+            let boundary_at = boundary_str
                 .as_deref()
-                .map(|status| VerificationStatus::from_storage(status, verdict_detail.as_deref()));
-            result.insert(task_id, (dispatch_id, state, verdict));
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Utc));
+            let verdict = (state != VerificationDispatchState::Invalidated)
+                .then(|| {
+                    verdict_status.as_deref().map(|status| {
+                        VerificationStatus::from_storage(status, verdict_detail.as_deref())
+                    })
+                })
+                .flatten();
+            result.insert(task_id, (dispatch_id, state, verdict, boundary_at));
         }
     }
     Ok(result)

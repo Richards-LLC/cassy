@@ -15,6 +15,7 @@ pub struct Catalog {
     /// Where capacity comes from: `off` (each machine's own read), `hub` (one
     /// shared number per login) or `unreachable` (configured, unreadable).
     quota_source: QuotaSource,
+    gateway_enabled: bool,
 }
 #[derive(Serialize)]
 pub(super) struct QuotaSource {
@@ -56,7 +57,25 @@ pub(super) struct Row {
 const OPERATIONS: [&str; 5] = ["remove", "disable", "enable", "rename", "set_default"];
 
 pub fn catalog(home: &Path, hooks: &HubRuntimeHooks) -> Result<Catalog> {
-    catalog_from(home, crate::account_registry::collect(home)?, hooks)
+    let gateway_enabled = super::server::gateway_accounts::machine_gateway_enabled(home);
+    let mut catalog = catalog_from(
+        home,
+        crate::account_registry::collect_with_authority(home, gateway_enabled)?,
+        hooks,
+    )?;
+    catalog.gateway_enabled = gateway_enabled;
+    if gateway_enabled {
+        for row in &mut catalog.accounts {
+            if row.provider == "antigravity"
+                && row.windows.is_empty()
+                && row.login_state == LoginState::LoggedOut
+            {
+                row.login_state = LoginState::Unknown;
+                row.reason = None;
+            }
+        }
+    }
+    Ok(catalog)
 }
 
 pub fn catalog_from(home: &Path, accounts: Vec<Account>, hooks: &HubRuntimeHooks) -> Result<Catalog> {
@@ -127,7 +146,11 @@ pub fn catalog_from(home: &Path, accounts: Vec<Account>, hooks: &HubRuntimeHooks
         Some(UsageSource::HubUnreachable { reason, last_read }) => QuotaSource { state: "unreachable", reason: Some(reason.clone()), last_read_at: *last_read },
         Some(_) => QuotaSource { state: "hub", reason: None, last_read_at: None },
     };
-    Ok(Catalog { accounts: rows, quota_source })
+    Ok(Catalog {
+        accounts: rows,
+        quota_source,
+        gateway_enabled: false,
+    })
 }
 
 fn antigravity_row(usage: UsageReading) -> Row {

@@ -60,17 +60,153 @@ pub fn execute(args: &LimitsArgs, cli: &Cli) -> anyhow::Result<()> {
 
 fn collect_limits() -> LimitsReport {
     let home = dirs::home_dir().unwrap_or_default();
-    // cas-e1f4: every account directory, named ones included, not just the
-    // default and alt.
-    let dirs = account_dirs(&home);
-    let mut read: Vec<_> = dirs.iter().map(|(provider, _, dir)| crate::account_registry::account(*provider, &home, dir.clone())).collect();
-    crate::account_registry::apply_usage_source(&home, &mut read);
-    let mut accounts: Vec<_> = dirs.iter().zip(&read).map(|((provider, label, dir), account)| match (&account.usage_source, provider) {
-        (UsageSource::Local, crate::accounts::Provider::Claude) => collect_claude(label, dir),
-        (UsageSource::Local, crate::accounts::Provider::Codex) => collect_codex(label, dir),
-        _ => gateway_limit(label, account),
-    }).collect();
-    accounts.push(antigravity::limit(antigravity::usage()));
+    let project_root = super::accounts::current_project_cas_root(&home);
+    let (settings, gateway) = crate::hub::inventory_for_cli(
+        &home,
+        project_root.as_deref(),
+        || Some(antigravity::usage().into()),
+    );
+    collect_limits_with(&home, &settings, &gateway, antigravity::usage)
+}
+
+fn gateway_failure_detail(reason: &str, last_read: Option<DateTime<Utc>>) -> String {
+    let age = match last_read {
+        Some(at) => format!("last read {} ago", crate::account_selection::age(at, Utc::now())),
+        None => "never read".into(),
+    };
+    format!("Home gateway unreachable ({reason}); {age}. Gateway mode is active; local OAuth logins are not used.")
+}
+
+fn hub_account_limit(account: &crate::hub::HubAccount) -> AccountLimit {
+    let source = if account.usage_source == Some("agy_usage") {
+        "home gateway + agy usage"
+    } else {
+        GATEWAY_SOURCE
+    };
+    let windows: Vec<LimitWindow> = account
+        .windows
+        .iter()
+        .map(|window| LimitWindow {
+            name: window.name.clone(),
+            used_percent: window.used_percent,
+            reset_at: window.resets_at.map(|at| at.to_rfc3339()),
+            spend_dollars: None,
+        })
+        .collect();
+    let detail = if windows.is_empty() {
+        account.reason.clone().or_else(|| {
+            if matches!(account.provider.as_str(), "xai" | "grok") {
+                Some("Usage not reported by hub.".into())
+            } else if account.state == "active" {
+                Some("No usage reading on hub yet.".into())
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+    AccountLimit {
+        account: account.raw_label.clone(),
+        provider: account.provider.clone(),
+        plan: account.plan.clone(),
+        state: account.state.into(),
+        source: source.into(),
+        observed_at: account.usage_observed_at,
+        windows,
+        detail,
+    }
+}
+
+fn collect_limits_with(
+    home: &Path,
+    settings: &cas_types::factory_gateway::FactoryGatewayConfig,
+    gateway: &crate::hub::GatewayInventory,
+    antigravity: impl FnOnce() -> AccountUsage,
+) -> LimitsReport {
+    if settings.enabled {
+        let mut accounts = Vec::new();
+        if gateway.status == "unavailable" {
+            let reason = gateway.reason.as_deref().unwrap_or("hub unreachable");
+            accounts.push(AccountLimit {
+                account: "home-gateway".into(),
+                provider: "gateway".into(),
+                plan: None,
+                state: "gateway-unreachable".into(),
+                source: GATEWAY_SOURCE.into(),
+                observed_at: gateway.last_read_at,
+                windows: Vec::new(),
+                detail: Some(gateway_failure_detail(reason, gateway.last_read_at)),
+            });
+        }
+        if gateway.inventory == "ok" {
+            accounts.extend(gateway.accounts.iter().map(hub_account_limit));
+        } else if gateway.status == "ready" && gateway.inventory == "unavailable" {
+            let reason = gateway
+                .inventory_reason
+                .as_deref()
+                .unwrap_or("dashboard unreachable");
+            accounts.push(AccountLimit {
+                account: "home-gateway".into(),
+                provider: "gateway".into(),
+                plan: None,
+                state: "gateway-unreachable".into(),
+                source: GATEWAY_SOURCE.into(),
+                observed_at: gateway.last_read_at,
+                windows: Vec::new(),
+                detail: Some(gateway_failure_detail(reason, gateway.last_read_at)),
+            });
+        } else if gateway.status == "ready" && gateway.inventory == "off" {
+            accounts.push(AccountLimit {
+                account: "home-gateway".into(),
+                provider: "gateway".into(),
+                plan: None,
+                state: "active".into(),
+                source: GATEWAY_SOURCE.into(),
+                observed_at: None,
+                windows: Vec::new(),
+                detail: Some(
+                    "Home gateway is ready; set factory.gateway.dashboard and factory.gateway.dashboard_key_file for per-account hub meters."
+                        .into(),
+                ),
+            });
+        }
+        let hub_has_antigravity = gateway
+            .accounts
+            .iter()
+            .any(|account| matches!(account.provider.as_str(), "antigravity" | "agy"));
+        if !hub_has_antigravity {
+            let agy = antigravity();
+            if !agy.windows.is_empty() {
+                accounts.push(antigravity::limit(agy));
+            }
+        }
+        accounts.push(collect_exa());
+        let hub_has_grok = gateway
+            .accounts
+            .iter()
+            .any(|account| matches!(account.provider.as_str(), "xai" | "grok"));
+        if !hub_has_grok {
+            accounts.push(grok_limit());
+        }
+        return LimitsReport { accounts };
+    }
+    let dirs = account_dirs(home);
+    let mut read: Vec<_> = dirs
+        .iter()
+        .map(|(provider, _, dir)| crate::account_registry::account(*provider, home, dir.clone()))
+        .collect();
+    crate::account_registry::apply_usage_source(home, &mut read);
+    let mut accounts: Vec<_> = dirs
+        .iter()
+        .zip(&read)
+        .map(|((provider, label, dir), account)| match (&account.usage_source, provider) {
+            (UsageSource::Local, crate::accounts::Provider::Claude) => collect_claude(label, dir),
+            (UsageSource::Local, crate::accounts::Provider::Codex) => collect_codex(label, dir),
+            _ => gateway_limit(label, account),
+        })
+        .collect();
+    accounts.push(antigravity::limit(antigravity()));
     accounts.push(collect_exa());
     accounts.push(grok_limit());
     LimitsReport { accounts }
@@ -127,7 +263,9 @@ pub(crate) fn gateway_reason(source: &UsageSource) -> Option<String> {
 
 /// Claude snapshots and the home gateway date their reads; Codex rollouts don't.
 fn dated(account: &AccountLimit) -> Option<DateTime<Utc>> {
-    account.observed_at.filter(|_| account.provider == "claude" || account.source == GATEWAY_SOURCE)
+    account
+        .observed_at
+        .filter(|_| account.provider == "claude" || account.source.starts_with(GATEWAY_SOURCE))
 }
 
 /// Every Claude and Codex account directory with its report label:
@@ -572,5 +710,121 @@ mod tests {
         let legacy: Value = serde_json::json!({"costDollars":0.003});
         assert_eq!(parse_exa_cost(&v2), Some(0.007));
         assert_eq!(parse_exa_cost(&legacy), Some(0.003));
+    }
+
+    #[test]
+    fn gateway_mode_limits_lead_with_hub_meters_and_fused_antigravity_or_fail_clearly() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let home = env.home();
+        let local_claude = home.join(".claude-unused");
+        fs::create_dir(&local_claude).unwrap();
+        fs::write(local_claude.join(".credentials.json"), "{}").unwrap();
+        let reset = Utc::now() + chrono::Duration::hours(3);
+        let observed = Utc::now() - chrono::Duration::minutes(2);
+
+        let on = cas_types::factory_gateway::FactoryGatewayConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        let ready = crate::hub::GatewayInventory {
+            status: "ready",
+            enabled: true,
+            reason: None,
+            host: Some("loopback"),
+            inventory: "ok",
+            inventory_reason: None,
+            team_accounts: 0,
+            last_read_at: None,
+            accounts: vec![
+                crate::hub::HubAccount {
+                    provider: "claude".into(),
+                    label: "hel***@gabber.studio".into(),
+                    raw_label: "hello@gabber.studio".into(),
+                    state: "active",
+                    recent_requests: 5,
+                    recent_failed: 0,
+                    recent_minutes: None,
+                    plan: Some("max".into()),
+                    windows: vec![crate::account_registry::UsageWindow {
+                        name: "5h".into(),
+                        used_percent: Some(17.0),
+                        resets_at: Some(reset),
+                    }],
+                    usage_observed_at: Some(observed),
+                    usage_source: Some("hub"),
+                    reason: None,
+                },
+                crate::hub::HubAccount {
+                    provider: "antigravity".into(),
+                    label: "agy***@example.test".into(),
+                    raw_label: "agy@example.test".into(),
+                    state: "active",
+                    recent_requests: 1,
+                    recent_failed: 0,
+                    recent_minutes: None,
+                    plan: None,
+                    windows: vec![crate::account_registry::UsageWindow {
+                        name: "Gemini models 5h".into(),
+                        used_percent: Some(20.0),
+                        resets_at: Some(reset),
+                    }],
+                    usage_observed_at: Some(observed),
+                    usage_source: Some("agy_usage"),
+                    reason: None,
+                },
+            ],
+        };
+        let signed_out_agy = || AccountUsage {
+            observed_at: None,
+            plan: None,
+            windows: Vec::new(),
+            rejected: true,
+            authenticated: false,
+            note: Some("Sign in to Antigravity.".into()),
+        };
+
+        let report = collect_limits_with(home, &on, &ready, signed_out_agy);
+        assert_eq!(report.accounts[0].account, "hello@gabber.studio");
+        assert_eq!(report.accounts[0].source, "home gateway");
+        assert_eq!(report.accounts[0].windows[0].used_percent, Some(17.0));
+        assert_eq!(report.accounts[1].account, "agy@example.test");
+        assert_eq!(report.accounts[1].source, "home gateway + agy usage");
+        assert_eq!(report.accounts[1].windows[0].used_percent, Some(20.0));
+        assert!(!report.accounts.iter().any(|a| a.account.contains("unused")));
+        let human = render_human(&report);
+        assert!(human.contains("hello@gabber.studio (max) - active [home gateway]"), "{human}");
+        assert!(human.contains("Gemini models 5h 20%"), "{human}");
+        assert!(!report.accounts.iter().any(|a| a.provider != "exa" && a.state == "auth-needed"));
+        assert!(!human.contains("Sign in to Antigravity"), "{human}");
+
+        let unreachable = crate::hub::GatewayInventory {
+            status: "unavailable",
+            enabled: true,
+            reason: Some("hub unreachable (ConnectionFailed)".into()),
+            host: Some("loopback"),
+            inventory: "unavailable",
+            inventory_reason: Some("dashboard unreachable".into()),
+            team_accounts: 0,
+            last_read_at: Some(observed),
+            accounts: Vec::new(),
+        };
+        let down = collect_limits_with(home, &on, &unreachable, signed_out_agy);
+        assert_eq!(down.accounts[0].account, "home-gateway");
+        assert_eq!(down.accounts[0].state, "gateway-unreachable");
+        let down_text = render_human(&down);
+        assert!(down_text.contains("hub unreachable (ConnectionFailed)"), "{down_text}");
+        assert!(down_text.contains("local OAuth logins are not used"), "{down_text}");
+        assert!(!down_text.contains("start direct"), "{down_text}");
+
+        let off = cas_types::factory_gateway::FactoryGatewayConfig::default();
+        let off_inv = crate::hub::GatewayInventory {
+            status: "off",
+            enabled: false,
+            inventory: "off",
+            ..Default::default()
+        };
+        let direct = collect_limits_with(home, &off, &off_inv, signed_out_agy);
+        assert!(direct.accounts.iter().any(|a| a.account == "claude-unused"));
+        assert!(direct.accounts.iter().any(|a| a.provider == "antigravity" && a.state == "auth-needed"));
     }
 }

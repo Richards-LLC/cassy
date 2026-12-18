@@ -287,3 +287,65 @@ it("lists Antigravity as one meter per model group and window, or says why it ha
   expect(document.querySelector('[data-testid="account-meter"]')).toBeNull();
   expect(document.querySelector("[data-login]")).toBeNull();
 });
+
+it("leads with authoritative hub meters and fused Antigravity headroom, hides local cleanup banners, and drops direct-fallback copy when gateway is on", async () => {
+  const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+  const readyHub: GatewayInventory = {
+    status: "ready", enabled: true, host: "loopback", inventory: "ok", team_accounts: 0,
+    accounts: [
+      {
+        provider: "claude", label: "hel***@gabber.studio", state: "active", plan: "max",
+        recent_requests: 12, recent_failed: 0, recent_minutes: 60, usage_observed_at: at(-2), usage_source: "hub",
+        windows: [{ name: "5h", used_percent: 17, resets_at: at(120) }, { name: "weekly", used_percent: 83, resets_at: at(2 * 1440) }],
+      },
+      {
+        provider: "antigravity", label: "agy***@example.test", state: "active",
+        recent_requests: 2, recent_failed: 0, usage_observed_at: at(-2), usage_source: "agy_usage",
+        windows: [{ name: "Gemini models 5h", used_percent: 25, resets_at: at(90) }],
+      },
+      { provider: "xai", label: "xai-main", state: "active", recent_requests: 1, recent_failed: 0 },
+    ],
+  };
+  setup(true, row, async () => ({ accounts: [row], gateway_enabled: true }), async () => readyHub);
+  await settle();
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  const body = document.querySelector(".accounts-machine-body")!;
+  const gw = body.querySelector<HTMLElement>('[data-testid="accounts-gateway"]')!;
+  const local = body.querySelector<HTMLElement>('[data-testid="accounts-local-secondary"]')!;
+  expect(gw.dataset.gatewayAuthoritative).toBe("true");
+  expect(Boolean(gw.compareDocumentPosition(local) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  expect(body.querySelector('[data-testid="accounts-cleanup-banner"]')).toBeNull();
+  expect(body.querySelector(".needs-cleanup")).toBeNull();
+  expect(local.querySelector("[data-login]")).toBeNull();
+  expect(gw.querySelector('[data-testid="account-meter"][data-window="5h"]')?.getAttribute("data-left")).toBe("83");
+  expect(gw.querySelector('[data-testid="account-meter"][data-window="week"]')?.getAttribute("data-left")).toBe("17");
+  expect([...gw.querySelectorAll(".meter-window")].map(el => el.textContent)).toContain("Gemini models 5h");
+  expect(gw.querySelector('.provider-avatar[data-harness="grok"] svg.provider-mark')).not.toBeNull();
+  document.body.innerHTML = "";
+
+  const downHub: GatewayInventory = {
+    status: "unavailable", enabled: true, reason: "hub unreachable (ConnectionFailed)",
+    host: "loopback", inventory: "unavailable", inventory_reason: "dashboard unreachable",
+    team_accounts: 0, accounts: [], last_read_at: at(-15),
+  };
+  setup(true, row, async () => ({ accounts: [row], gateway_enabled: true }), async () => downHub);
+  await settle();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const downSection = document.querySelector<HTMLElement>('[data-testid="accounts-gateway"]')!;
+  expect(downSection.dataset.gatewayStatus).toBe("unavailable");
+  expect(downSection.dataset.gatewayAuthoritative).toBe("true");
+  const reasonNode = document.querySelector('[data-testid="gateway-reason"]')!;
+  expect(reasonNode.textContent).toContain(downHub.reason!);
+  expect(document.querySelector('[data-testid="accounts-cleanup-banner"]')).toBeNull();
+  document.body.innerHTML = "";
+
+  const directHub: GatewayInventory = { status: "off", enabled: false, inventory: "off", team_accounts: 0, accounts: [] };
+  setup(true, row, async () => ({ accounts: [row], gateway_enabled: false }), async () => directHub);
+  await settle();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(document.querySelector('[data-testid="accounts-cleanup-banner"]')).not.toBeNull();
+  const directGw = document.querySelector('[data-testid="accounts-gateway"]')!;
+  const directGroup = document.querySelector(".accounts-provider-group")!;
+  expect(Boolean(directGroup.compareDocumentPosition(directGw) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+});

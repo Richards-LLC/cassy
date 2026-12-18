@@ -3879,9 +3879,12 @@ async fn test_worker_status_shows_agents() {
     let _guard = EnvGuard::set(&[]);
 
     let env = FactoryTestEnv::new();
-    let supervisor = env.register_supervisor("sup-1");
-    cas_store::SqliteAgentStore::open(&env.cas_root).unwrap()
-        .record_session_end(&supervisor, Some("historical-exit")).unwrap();
+    let mut supervisor = Agent::new(Agent::generate_fallback_id(), "sup-1".into());
+    supervisor.role = AgentRole::Supervisor;
+    supervisor.machine_id = Some(Agent::get_or_generate_machine_id());
+    let store = cas_store::SqliteAgentStore::open(&env.cas_root).unwrap();
+    store.register(&supervisor).unwrap();
+    store.record_session_end(&supervisor.id, Some("historical-exit")).unwrap();
 
     let mut meta = HashMap::new();
     meta.insert("clone_path".to_string(), "/tmp/worktree/wolf".to_string());

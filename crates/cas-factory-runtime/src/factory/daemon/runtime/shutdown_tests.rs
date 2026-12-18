@@ -2206,6 +2206,7 @@ pub async fn supervisor_exit_and_restart_keep_live_worker_ownership_cas_382b() {
             lead_session_id: Some("first-lead".into()),
             settings_path: None,
         }),
+        gateway_routed: false,
     };
     daemon.app.mux.set_supervisor_launch(launch.clone());
     assert!(daemon.app.mux.restart_supervisor(&[], None).unwrap().is_none());

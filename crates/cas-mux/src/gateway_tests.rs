@@ -254,18 +254,55 @@ fn a_commander_routed_supervisor_goes_through_the_hub_or_refuses_cas_8604() {
     mux.set_supervisor_launch(crate::SupervisorLaunch {
         name: "supervisor".into(), cwd: temp.path().into(), cas_root: Some(cas_root.clone()),
         cli: SupervisorCli::Claude, worker_cli: SupervisorCli::Claude, model: None, effort: None, teams: None,
+        gateway_routed: true,
     });
-    for (gateway, reason) in [
-        (format!("endpoint = \"http://127.0.0.1:9\"\nkey_file = \"{}\"\n", key.display()), "the home gateway is not ready"),
-        (format!("endpoint = \"{endpoint}\"\nkey_file = \"{}\"\nclients = [\"codex\"]\n", key.display()), "no longer routes claude"),
+    for (gateway, reason, expect_initial_refusal) in [
+        (format!("endpoint = \"http://127.0.0.1:9\"\nkey_file = \"{}\"\n", key.display()), "the home gateway is not ready", true),
+        (format!("endpoint = \"{endpoint}\"\nkey_file = \"{}\"\nclients = [\"codex\"]\n", key.display()), "no longer routes claude", false),
     ] {
         write_config(&cas_root, &format!("enabled = true\n{gateway}"));
-        let refused = supervisor(SupervisorCli::Claude);
-        assert!(refusal(&refused).is_some_and(|why| why.contains(reason)), "{:?}", refusal(&refused));
-        assert!(!refused.env.iter().any(|(k, _)| k == "ANTHROPIC_BASE_URL"), "never direct on the hub's address");
+        let initial = supervisor(SupervisorCli::Claude);
+        if expect_initial_refusal {
+            assert!(refusal(&initial).is_some_and(|why| why.contains(reason)), "{:?}", refusal(&initial));
+            assert!(!initial.env.iter().any(|(k, _)| k == "ANTHROPIC_BASE_URL"), "never direct on the hub's address");
+        } else {
+            assert_eq!(transport(&initial), None, "initial launch excluded by factory.gateway.clients stays direct");
+            assert_eq!(refusal(&initial), None, "{:?}", refusal(&initial));
+        }
         let restart = mux.preflight_supervisor_restart(&[]).unwrap_err().to_string();
         assert!(restart.contains(reason), "{restart}");
     }
+
+    write_config(
+        &cas_root,
+        &format!("enabled = false\nendpoint = \"{endpoint}\"\nkey_file = \"{}\"\nclients = [\"claude\"]\n", key.display()),
+    );
+    let direct_codex = supervisor(SupervisorCli::Codex);
+    assert_eq!(transport(&direct_codex), None, "Commander routing=gateway with clients=[claude] keeps Codex supervisor direct");
+    assert_eq!(refusal(&direct_codex), None);
+    let routed_claude = supervisor(SupervisorCli::Claude);
+    assert_eq!(transport(&routed_claude), Some("gateway"));
+
+    let mut direct_mux = crate::Mux::new(24, 80);
+    direct_mux.set_supervisor_launch(crate::SupervisorLaunch {
+        name: "supervisor".into(), cwd: temp.path().into(), cas_root: Some(cas_root.clone()),
+        cli: SupervisorCli::Codex, worker_cli: SupervisorCli::Claude, model: None, effort: None, teams: None,
+        gateway_routed: false,
+    });
+    let direct_restart_cfg = Pane::build_supervisor_config_with_gateway_requirement(
+        "supervisor", temp.path().to_path_buf(), Some(&cas_root),
+        SupervisorCli::Codex, SupervisorCli::Claude, &[], None, None, None,
+        direct_mux.supervisor_launch().unwrap().gateway_routed,
+    );
+    assert_eq!(transport(&direct_restart_cfg), None);
+    assert!(ensure_served(&direct_restart_cfg, "codex").is_ok());
+
+    let serialized = serde_json::to_string(mux.supervisor_launch().unwrap()).unwrap();
+    let roundtrip: crate::SupervisorLaunch = serde_json::from_str(&serialized).unwrap();
+    assert!(roundtrip.gateway_routed);
+    let legacy_json = serialized.replace(",\"gateway_routed\":true", "");
+    let legacy: crate::SupervisorLaunch = serde_json::from_str(&legacy_json).unwrap();
+    assert!(!legacy.gateway_routed);
 }
 
 /// cas-1d28: global `[factory.gateway] enabled = true` routes CLI and Commander

@@ -1917,6 +1917,31 @@ fn user_gateway_inherits_into_new_repos_and_local_override_wins_cas_1d28() {
     let saved_toml = std::fs::read_to_string(project.join("config.toml")).unwrap();
     assert!(!saved_toml.contains("[factory.gateway]"), "inherited gateway must not serialize on unrelated save:\n{saved_toml}");
 
+    std::fs::write(
+        project.join("config.toml"),
+        "[factory.gateway]\nclients = [\"claude\", \"codex\"]\n",
+    )
+    .unwrap();
+    let partial_local = Config::load(&project).unwrap();
+    assert!(partial_local.factory().gateway.enabled);
+    assert_eq!(
+        partial_local.factory().gateway.clients.as_deref(),
+        Some(&["claude".to_string(), "codex".to_string()][..])
+    );
+    partial_local.save(&project).unwrap();
+    let saved_partial = std::fs::read_to_string(project.join("config.toml")).unwrap();
+    let saved_doc: toml::Value = toml::from_str(&saved_partial).unwrap();
+    assert!(
+        saved_doc["factory"]["gateway"].get("enabled").is_none(),
+        "saving partial local [factory.gateway] must not persist defaulted enabled = false:\n{saved_partial}"
+    );
+    let reloaded_partial = Config::load(&project).unwrap();
+    assert!(reloaded_partial.factory().gateway.enabled);
+    assert_eq!(
+        reloaded_partial.factory().gateway.clients.as_deref(),
+        Some(&["claude".to_string(), "codex".to_string()][..])
+    );
+
     inherited.set("factory.gateway.enabled", "false").unwrap();
     inherited.save(&project).unwrap();
     let overridden = Config::load(&project).unwrap();
@@ -1932,4 +1957,8 @@ fn user_gateway_inherits_into_new_repos_and_local_override_wins_cas_1d28() {
     let local_on = Config::load(&project).unwrap();
     assert!(local_on.factory().gateway.enabled);
     assert_eq!(local_on.factory().gateway.endpoint.as_deref(), Some("http://127.0.0.1:8317"));
+    local_on.save(&project).unwrap();
+    let saved_on: toml::Value = toml::from_str(&std::fs::read_to_string(project.join("config.toml")).unwrap()).unwrap();
+    assert_eq!(saved_on["factory"]["gateway"].get("enabled"), Some(&toml::Value::Boolean(true)));
+    assert!(Config::load(&project).unwrap().factory().gateway.enabled);
 }

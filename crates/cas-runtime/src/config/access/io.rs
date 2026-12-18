@@ -620,7 +620,9 @@ impl Config {
                 document.as_table_mut().unwrap().insert("qa".into(), local);
             }
         }
-        if self.local_gateway_enabled == Some(false) {
+        if self.local_gateway_enabled == Some(false)
+            && self.factory.as_ref().is_none_or(|f| !f.gateway.enabled)
+        {
             let root = document.as_table_mut().unwrap();
             let factory = root
                 .entry("factory".to_string())
@@ -633,6 +635,16 @@ impl Config {
                 .as_table_mut()
                 .expect("gateway table");
             gateway.insert("enabled".into(), toml::Value::Boolean(false));
+        } else if self.local_gateway_enabled.is_none()
+            && self.factory.as_ref().is_none_or(|f| !f.gateway.enabled)
+            && let Some(gateway) = document
+                .as_table_mut()
+                .and_then(|root| root.get_mut("factory"))
+                .and_then(toml::Value::as_table_mut)
+                .and_then(|factory| factory.get_mut("gateway"))
+                .and_then(toml::Value::as_table_mut)
+        {
+            gateway.remove("enabled");
         }
         let content = toml::to_string_pretty(&document)
             .map_err(|e| MemError::Parse(format!("Failed to serialize config to TOML: {e}")))?;

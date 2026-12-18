@@ -287,6 +287,8 @@ pub struct SupervisorLaunch {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub teams: Option<TeamsSpawnConfig>,
+    #[serde(default)]
+    pub gateway_routed: bool,
 }
 
 /// The main terminal multiplexer
@@ -603,6 +605,7 @@ impl Mux {
             model: config.supervisor_model.clone(),
             effort: config.supervisor_effort.clone(),
             teams: config.teams_configs.get(&config.supervisor_name).cloned(),
+            gateway_routed: false,
         });
 
         // Populate per-worker specs from the cascade resolver output so that
@@ -708,7 +711,7 @@ impl Mux {
         // Create supervisor pane (always uses main cwd)
         if include_supervisor {
         let sup_teams = config.teams_configs.get(&config.supervisor_name);
-        let supervisor = Pane::supervisor(
+        let (supervisor, gateway_routed) = Pane::supervisor_with_gateway_requirement(
             &config.supervisor_name,
             config.cwd.clone(),
             config.cas_root.as_ref(),
@@ -721,7 +724,11 @@ impl Mux {
             config.supervisor_effort.as_deref(),
             sup_teams,
             config.factory_session.as_deref(),
+            false,
         )?;
+        if let Some(launch) = mux.supervisor_launch.as_mut() {
+            launch.gateway_routed = gateway_routed;
+        }
         mux.add_pane(supervisor);
         }
 
@@ -1166,7 +1173,7 @@ impl Mux {
             )));
         }
         launch.cli.backend().prepare_workdir(&launch.cwd, None)?;
-        let config = Pane::build_supervisor_config(
+        let config = Pane::build_supervisor_config_with_gateway_requirement(
             &launch.name,
             launch.cwd.clone(),
             launch.cas_root.as_ref(),
@@ -1176,6 +1183,7 @@ impl Mux {
             launch.model.as_deref(),
             launch.effort.as_deref(),
             launch.teams.as_ref(),
+            launch.gateway_routed,
         );
         crate::gateway::ensure_served(&config, launch.cli.backend().name())?;
         let command = config.effective_command();
@@ -1207,7 +1215,7 @@ impl Mux {
         {
             teams.lead_session_id = Some(lead.to_string());
         }
-        let replacement = Pane::supervisor(
+        let (replacement, gateway_routed) = Pane::supervisor_with_gateway_requirement(
             &launch.name,
             launch.cwd.clone(),
             launch.cas_root.as_ref(),
@@ -1220,7 +1228,9 @@ impl Mux {
             launch.effort.as_deref(),
             launch.teams.as_ref(),
             self.factory_session.as_deref(),
+            launch.gateway_routed,
         )?;
+        launch.gateway_routed = gateway_routed;
         let name = launch.name.clone();
         self.supervisor_launch = Some(launch);
         let was_focused = self.focused.as_deref() == Some(name.as_str());

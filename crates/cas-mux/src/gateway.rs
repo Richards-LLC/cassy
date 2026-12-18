@@ -61,14 +61,32 @@ const SUPERVISOR_CLIENTS: [&str; 4] = GATEWAY_CLIENTS;
 
 /// Route a Claude, Codex, agy or Grok supervisor through the hub whenever
 /// gateway mode is enabled for this project, machine or pinned session.
-pub(crate) fn apply_supervisor(config: &mut PtyConfig, cas_root: Option<&PathBuf>, name: &str) {
+///
+/// `require_gateway` is true when restarting a supervisor that was already
+/// launched through the gateway: if `factory.gateway.clients` later drops that
+/// harness, the restart fails closed instead of silently falling back to direct.
+pub(crate) fn apply_supervisor(
+    config: &mut PtyConfig,
+    cas_root: Option<&PathBuf>,
+    name: &str,
+    require_gateway: bool,
+) {
     let pin = pinned_route();
-    route_supervisor_with_pin(config, cas_root, name, pin.as_deref());
+    route_supervisor_with_pin(config, cas_root, name, pin.as_deref(), require_gateway);
+}
+
+pub(crate) fn is_gateway_routed(config: &PtyConfig) -> bool {
+    config
+        .env
+        .iter()
+        .rev()
+        .find(|(key, _)| key == TRANSPORT_ENV)
+        .is_some_and(|(_, value)| value == "gateway")
 }
 
 #[cfg(test)]
 fn route_supervisor(config: &mut PtyConfig, cas_root: Option<&PathBuf>, name: &str) {
-    route_supervisor_with_pin(config, cas_root, name, Some("gateway"));
+    route_supervisor_with_pin(config, cas_root, name, Some("gateway"), false);
 }
 
 fn route_supervisor_with_pin(
@@ -76,6 +94,7 @@ fn route_supervisor_with_pin(
     cas_root: Option<&PathBuf>,
     name: &str,
     pin: Option<&str>,
+    require_gateway: bool,
 ) {
     let cli = config.effective_command().to_string();
     if !SUPERVISOR_CLIENTS.contains(&cli.as_str()) {
@@ -83,7 +102,7 @@ fn route_supervisor_with_pin(
     }
     let (planned, listed) = decide_with_pin(config, cas_root, &cli, pin);
     let planned = match planned {
-        Plan::Off if pin.map(str::trim) == Some("gateway") => {
+        Plan::Off if require_gateway => {
             Plan::Refused(format!("factory.gateway.clients no longer routes {cli}"))
         }
         planned => planned,

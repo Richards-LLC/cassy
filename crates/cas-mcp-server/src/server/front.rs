@@ -433,9 +433,15 @@ pub struct ServingState {
     pub front_build: Option<String>,
     pub backend_version: String,
     pub deferred: Option<String>,
-    pub harness_starttime: u64,
+    #[serde(default, deserialize_with = "present_starttime", skip_serializing_if = "Option::is_none")]
+    pub harness_starttime: Option<u64>,
     pub front_starttime: u64,
     pub backend_starttime: u64,
+}
+
+// Only omission identifies an older front. A present null is a broken report.
+fn present_starttime<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    serde::Deserialize::deserialize(deserializer).map(Some)
 }
 
 pub(super) fn reported_state(root: &std::path::Path, front_pid: u32) -> Option<ServingState> {
@@ -446,11 +452,18 @@ pub(super) fn reported_state(root: &std::path::Path, front_pid: u32) -> Option<S
 
 pub fn serving_state(root: &std::path::Path, front_pid: u32) -> Option<ServingState> {
     let state = reported_state(root, front_pid)?;
-    let launcher = crate::agent_id::get_parent_of_pid(front_pid)?;
-    #[cfg(unix)]
-    let launcher = crate::agent_id::mcp_front_harness(launcher);
-    (launcher == state.harness_pid
-        && crate::daemon::pid_matches_fingerprint(state.harness_pid, state.harness_starttime)
+    let parent = crate::agent_id::get_parent_of_pid(front_pid)?;
+    let owned = match state.harness_starttime {
+        Some(stamp) => {
+            #[cfg(unix)]
+            let parent = crate::agent_id::mcp_front_harness(parent);
+            stamp != 0 && parent == state.harness_pid
+                && crate::daemon::pid_matches_fingerprint(state.harness_pid, stamp)
+        }
+        // Older reports never established ownership across a wrapper.
+        None => parent == state.harness_pid,
+    };
+    (owned
         && crate::agent_id::get_parent_of_pid(state.backend_pid) == Some(front_pid)
         && crate::daemon::pid_matches_fingerprint(front_pid, state.front_starttime)
         && crate::daemon::pid_matches_fingerprint(state.backend_pid, state.backend_starttime))
@@ -591,7 +604,7 @@ pub(super) async fn run(
                     let (hash, _) = cas_factory_ops::host::host().build_identity();
                     state = Some(ServingState { front_pid: pid,
                         front_build: Some(hash.to_owned()),
-                        harness_pid, harness_starttime: harness_starttime.unwrap_or(0), backend_pid,
+                        harness_pid, harness_starttime: Some(harness_starttime.unwrap_or(0)), backend_pid,
                         front_version: cas_types::CAS_VERSION.into(), backend_version: version, deferred: None,
                         front_starttime: crate::daemon::read_pid_starttime(pid).unwrap_or(0),
                         backend_starttime: crate::daemon::read_pid_starttime(backend_pid).unwrap_or(0) });

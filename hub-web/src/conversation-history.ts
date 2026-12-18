@@ -692,9 +692,19 @@ export class ConversationHistory {
     return this.events.filter((event) => !(event.kind === "send" && event.value.dismissed && this.isFailedSend(event.value)));
   }
   acknowledge(receipt: MessageQueued): boolean {
-    const send = this.events.find((event) => event.kind === "send" && event.value.id === receipt.client_ref && event.value.target === receipt.target)
-      ?? this.events.find((event) => event.kind === "send" && event.value.notificationId === receipt.notification_id && event.value.target === receipt.target);
+    const optimistic = this.events.find((event) => event.kind === "send" && event.value.id === receipt.client_ref && event.value.target === receipt.target);
+    const durable = this.events.find((event) => event.kind === "send" && event.value.notificationId === receipt.notification_id && event.value.target === receipt.target);
+    const send = optimistic ?? durable;
     if (!send || send.kind !== "send") return false;
+    // A live update without client_ref can beat MessageQueued. Keep the
+    // original bubble and its local time, with the durable delivery evidence.
+    if (durable?.kind === "send" && durable !== send) {
+      Object.assign(send.value, durable.value, { id: send.value.id });
+      send.session ??= durable.session;
+      delete send.value.unconfirmedAt;
+      delete send.value.restored;
+      this.events.splice(this.events.indexOf(durable), 1);
+    }
     send.value.notificationId = receipt.notification_id;
     send.value.stamped = receipt.stamped;
     // Live/history rows carry the person's name. A later journal receipt's

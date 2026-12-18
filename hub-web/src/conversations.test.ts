@@ -214,6 +214,21 @@ describe('conversation evidence', () => {
     expect([...view.element.querySelectorAll('.conversation-send-origin')].map(node => node.textContent)).toEqual([expect.stringContaining('Daniel'), expect.stringContaining('Ben')]);
     expect(history.events.map(event => event.kind === 'send' ? event.value.text : event.value.message)).toEqual(['Mine', 'Question', 'Answer']);
   });
+  it('merges a replied send with its queue receipt in either arrival order', () => {
+    const receipt = { client_ref: 'own', notification_id: 41, target: 'supervisor', stamped: true, device_label: 'Phone' };
+    for (const order of ['receipt first', 'reply with ref', 'reply without ref']) {
+      const history = new ConversationHistory();
+      history.submit('own', 'supervisor', 'Question', Date.now(), 12);
+      if (order === 'receipt first') history.acknowledge(receipt);
+      history.hydrateSend({ notification_id: 41, target: 'supervisor', text: 'Question', state: 'replied',
+        ...(order === 'reply with ref' ? { client_ref: 'own' } : {}),
+        stamped: true, device_id: 'phone', operator_label: 'Alice', session: 'factory-a', at: '2026-09-29T16:00:00Z' });
+      if (order !== 'receipt first') history.acknowledge(receipt);
+      expect(history.events, order).toMatchObject([{ kind: 'send', session: 'factory-a',
+        value: { id: 'own', notificationId: 41, deviceLabel: 'Alice', replyTo: 12, state: 'replied' } }]);
+      expect(history.awaitingReply()).toBe(false);
+    }
+  });
   it('does not acknowledge socket submission, foreign references, or foreign targets', () => {
     const history = new ConversationHistory();
     history.submit('own', 'supervisor', 'Instruction');

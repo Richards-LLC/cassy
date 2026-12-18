@@ -239,6 +239,28 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     let hook_pid = agy_harness_above_wrappers(shell).unwrap();
     assert_eq!(hook_pid, harness, "the launcher belongs to agy");
 
+    // Only a fingerprinted report can cross the shell between front and agy.
+    use cas_runtime::server_signals::read_pid_starttime;
+    let path = root.join("mcp-fronts").join(format!("{front}.json"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut report = serde_json::json!({
+        "front_pid":front, "backend_pid":backend, "harness_pid":harness,
+        "front_version":"1", "backend_version":"2",
+        "front_starttime":read_pid_starttime(front).unwrap(),
+        "backend_starttime":read_pid_starttime(backend).unwrap(),
+    });
+    let serving = |report: &serde_json::Value| {
+        std::fs::write(&path, serde_json::to_vec(report).unwrap()).unwrap();
+        crate::mcp::serving_state(&root, front)
+    };
+    assert!(serving(&report).is_none());
+    for stamp in [None, Some(0), Some(u64::MAX)] {
+        report["harness_starttime"] = serde_json::json!(stamp);
+        assert!(serving(&report).is_none());
+    }
+    report["harness_starttime"] = serde_json::json!(read_pid_starttime(harness).unwrap());
+    assert_eq!(serving(&report).unwrap().harness_pid, harness);
+
     for name in ["claude", "codex", "grok"] {
         let program = bin.join(name);
         std::os::unix::fs::symlink("/bin/sh", &program).unwrap();

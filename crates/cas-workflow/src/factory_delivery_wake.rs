@@ -100,17 +100,25 @@ pub fn full_sha(value: &str) -> bool {
     value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn local_assignee<'a>(registered: &'a [Agent], assignee: &str) -> Option<&'a Agent> {
+    let machine = Agent::get_or_generate_machine_id();
+    registered.iter().find(|agent| (agent.id == assignee || agent.name == assignee)
+        && agent.machine_id.as_ref().is_none_or(|id| id == &machine))
+}
+
+/// CI and landing reminders stay on the assignee's host, even when
+/// another host holds the crown for the merge.
 pub fn owner(root: &Path, task: &Task, actor: &str) -> Result<Option<Agent>> {
     let agents = crate::store::open_agent_store(root)?;
     let registered = agents.list(None)?;
-    if let Some((holder, _)) = crown_merge(root, task) {
-        return Ok(registered.into_iter().find(|agent| agent.id == holder.agent_id
-            && agent.role == cas_types::AgentRole::Supervisor && agent.status != cas_types::AgentStatus::Shutdown));
+    let Some(actor) = local_assignee(&registered, task.assignee.as_deref().unwrap_or(actor))
+        else { return Ok(None) };
+    if let Some((holder, _)) = crown_merge(root, task)
+        && let Some(lead) = registered.iter().find(|agent| agent.id == holder.agent_id
+            && agent.role == cas_types::AgentRole::Supervisor && agent.status != cas_types::AgentStatus::Shutdown)
+    {
+        return Ok(Some(lead.clone()));
     }
-    let actor = task.assignee.as_deref().and_then(|assignee| registered.iter()
-        .find(|agent| agent.id == assignee || agent.name == assignee))
-        .or_else(|| registered.iter().find(|agent| agent.id == actor || agent.name == actor));
-    let Some(actor) = actor else { return Ok(None) };
     let supervisor = match crate::factory_session_scope::adopted_worker_supervisor(root, actor) {
         Some(supervisor) => supervisor,
         None => {
@@ -124,8 +132,7 @@ pub fn owner(root: &Path, task: &Task, actor: &str) -> Result<Option<Agent>> {
 }
 
 /// cas-25ad: the unexpired crown holder and the default branch `task` merges
-/// into, when that merge is lead-only (G-177). Every wake, queue and relay
-/// path asks this, so each names the supervisor the merge gate admits.
+/// into, when that merge is lead-only (G-177).
 pub fn crown_merge(root: &Path, task: &Task) -> Option<(crate::cloud::crown::Holder, String)> {
     let holder = crate::cloud::crown::snapshot(root)?.holder;
     if holder.expires_at <= chrono::Utc::now() {
@@ -144,11 +151,9 @@ pub fn arm_event(
     match crate::store::open_task_store_local(root)?.get(task) {
         Ok(delivery) => {
             let Some(worker) = delivery.assignee.as_deref() else { return Ok(()) };
-            let machine = Agent::get_or_generate_machine_id();
-            if !crate::store::open_agent_store(root)?.list(None)?.iter().any(|agent| {
-                (agent.id == worker || agent.name == worker)
-                    && agent.machine_id.as_ref().is_none_or(|id| id == &machine)
-            }) { return Ok(()) }
+            if local_assignee(&crate::store::open_agent_store(root)?.list(None)?, worker).is_none() {
+                return Ok(());
+            }
         }
         Err(cas_store::StoreError::TaskNotFound(_)) => {
             if !task.strip_prefix("merge-").is_some_and(full_sha) { return Ok(()) }
@@ -482,9 +487,11 @@ fn parked_in_project(root: &Path, task: &Task, project_id: Option<&str>) -> bool
         && Application.task_owned_by_project(task, root, project_id)
 }
 
-/// The delivery's wake goes to its owner, so another session's supervisor
-/// leaves it to that session's own pass.
+/// A local reminder does not confer merge authority on the worker's host.
 fn owned_by(root: &Path, task: &Task, supervisor: &Agent) -> bool {
+    if let Some((holder, _)) = crown_merge(root, task) {
+        return holder.agent_id == supervisor.id;
+    }
     owner(root, task, &supervisor.id).ok().flatten().is_some_and(|owner| owner.id == supervisor.id)
 }
 

@@ -516,8 +516,10 @@ pub mod tests {
         git(&["clone", "-q", project.to_str().unwrap(), peer.to_str().unwrap()]);
         let peer_root = crate::store::init_cas_dir(&peer).unwrap();
         std::fs::write(peer_root.join("config.toml"), "[project]\ncanonical_id = 'fixture'\n").unwrap();
-        std::fs::create_dir_all(peer.join(".github/workflows")).unwrap();
-        std::fs::write(peer.join(".github/workflows/ci.yml"), "name: CI\n").unwrap();
+        for repo in [&project, &peer] {
+            std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
+            std::fs::write(repo.join(".github/workflows/ci.yml"), "name: CI\n").unwrap();
+        }
         let mut holder = Agent::new_with_role("remote-holder".into(), "remote-holder".into(), AgentRole::Supervisor);
         holder.factory_session = Some("remote-factory".into());
         crate::store::open_agent_store(&peer_root).unwrap().register(&holder).unwrap();
@@ -526,7 +528,8 @@ pub mod tests {
 
         let peer_tasks = crate::store::open_task_store_local(&peer_root).unwrap();
         let mut delivery = task.clone();
-        let worker = Agent::new_with_role("worker-id".into(), "worker".into(), AgentRole::Worker);
+        let mut worker = Agent::new_with_role("worker-id".into(), "worker".into(), AgentRole::Worker);
+        worker.factory_session = Some(SESSION.into());
         agents.register(&worker).unwrap();
         delivery.assignee = Some(worker.name.clone());
         delivery.id = "cas-peer-trunk".into();
@@ -544,7 +547,10 @@ pub mod tests {
         }
         let source_watches = crate::store::open_reminder_store(&root).unwrap();
         let peer_watches = crate::store::open_reminder_store(&peer_root).unwrap();
-        assert!(source_watches.list_for_task(&delivery.id).unwrap().is_empty());
+        let local = source_watches.list_for_task(&delivery.id).unwrap();
+        assert_eq!(local.len(), 2, "a remote crown must not lose the worker's local watches");
+        assert!(local.iter().all(|row| row.target_id == owner.id));
+        assert!(crate::factory_delivery_wake::owner(&peer_root, &delivery, "").unwrap().is_none());
         assert!(peer_watches.list_for_task(&topic.id).unwrap().is_empty());
         assert!(peer_watches.list_for_task(&delivery.id).unwrap().is_empty(),
             "the crown alone must not arm watches for a peer worker");

@@ -397,9 +397,26 @@ pub fn apply_frontier_quota_preference(
         }
     }
     let candidates = cas_factory::lane_candidate_harnesses(lane).map_err(|error| error.to_string())?;
+    // Individual model-scoped cooldowns are already recorded per recipe in
+    // `snapshot` above; only pass a model cooldown to `order_harnesses` (which
+    // excludes the entire harness) when EVERY active recipe for that harness in
+    // `lane` is cooled down, so intra-harness fallbacks (e.g.
+    // `claude_opus_5_5_max` in heavy, `codex_sol_6_2` in standard) remain usable.
     let refs: Vec<(cas_mux::SupervisorCli, Option<&str>)> = candidates
         .iter()
-        .map(|(cli, model)| (*cli, Some(model.as_str())))
+        .map(|(cli, models)| {
+            let provider = cas_workflow::provider_quota::QuotaProvider::from_cli(*cli);
+            let all_cooled_down = provider.is_some_and(|provider| {
+                !models.is_empty()
+                    && models
+                        .iter()
+                        .all(|model| quota.model_cooldown_until(provider, model, now).is_some())
+            });
+            let model_for_order = all_cooled_down
+                .then(|| models.first().map(String::as_str))
+                .flatten();
+            (*cli, model_for_order)
+        })
         .collect();
     Ok(quota.order_harnesses(&refs, now))
 }
@@ -1177,6 +1194,7 @@ mod tests {
             "claude_fable_5_2_high",
             "claude_opus_5_5_max",
             "codex_astra_6_3_high",
+            "codex_sol_6_2",
             "codex_astra_6_3_max",
             "codex_sol_6_2_medium",
             "agy_default",
@@ -1255,6 +1273,93 @@ mod tests {
         .unwrap();
         assert_eq!(std_recipe, "codex_astra_6_3_high");
         assert_eq!(std_specs[0].cli, cas_mux::SupervisorCli::Codex);
+
+        // Model-scoped cooldown on a multi-recipe harness's primary recipe must
+        // keep intra-harness fallbacks eligible: heavy falls back from
+        // claude-fable-5-2 to claude_opus_5_5_max, and standard falls back from
+        // gpt-6.3-astra to codex_sol_6_2.
+        let mut claude_fable_cooled = account(QuotaProvider::Claude, 20.0, None);
+        claude_fable_cooled
+            .model_cooldowns
+            .push(("claude-fable-5-2".into(), now + chrono::Duration::minutes(15)));
+        let heavy_fallback_quota = score_hub_accounts(
+            &[
+                claude_fable_cooled,
+                account(QuotaProvider::Codex, 95.0, None),
+                account(QuotaProvider::Agy, 10.0, Some(now + chrono::Duration::minutes(10))),
+            ],
+            90,
+            now,
+        );
+        let mut heavy_specs = vec![cas_mux::WorkerSpec::builtin_default()];
+        let (heavy_recipe, _) = resolve_lane_account_models_with_quota(
+            "heavy",
+            &mut heavy_specs,
+            &snapshot,
+            Some(&hub_models),
+            Some(&heavy_fallback_quota),
+            now,
+        )
+        .unwrap();
+        assert_eq!(heavy_recipe, "claude_opus_5_5_max");
+        assert_eq!(heavy_specs[0].cli, cas_mux::SupervisorCli::Claude);
+
+        let mut codex_astra_cooled = account(QuotaProvider::Codex, 30.0, None);
+        codex_astra_cooled
+            .model_cooldowns
+            .push(("gpt-6.3-astra".into(), now + chrono::Duration::minutes(15)));
+        let std_fallback_quota = score_hub_accounts(
+            &[
+                account(QuotaProvider::Claude, 95.0, None),
+                codex_astra_cooled,
+                account(QuotaProvider::Agy, 10.0, Some(now + chrono::Duration::minutes(10))),
+            ],
+            90,
+            now,
+        );
+        let mut std_fallback_specs = vec![cas_mux::WorkerSpec::builtin_default()];
+        let (std_fallback_recipe, _) = resolve_lane_account_models_with_quota(
+            "standard",
+            &mut std_fallback_specs,
+            &snapshot,
+            Some(&hub_models),
+            Some(&std_fallback_quota),
+            now,
+        )
+        .unwrap();
+        assert_eq!(std_fallback_recipe, "codex_sol_6_2");
+        assert_eq!(std_fallback_specs[0].cli, cas_mux::SupervisorCli::Codex);
+
+        // When EVERY Claude recipe in heavy is model-cooled-down, Claude is
+        // excluded and heavy shifts to the next eligible provider.
+        let mut claude_all_cooled = account(QuotaProvider::Claude, 10.0, None);
+        claude_all_cooled
+            .model_cooldowns
+            .push(("claude-fable-5-2".into(), now + chrono::Duration::minutes(15)));
+        claude_all_cooled
+            .model_cooldowns
+            .push(("claude-opus-5-5".into(), now + chrono::Duration::minutes(15)));
+        let heavy_all_claude_cooled = score_hub_accounts(
+            &[
+                claude_all_cooled,
+                account(QuotaProvider::Codex, 40.0, None),
+                account(QuotaProvider::Agy, 60.0, None),
+            ],
+            90,
+            now,
+        );
+        let mut heavy_shifted_specs = vec![cas_mux::WorkerSpec::builtin_default()];
+        let (heavy_shifted_recipe, _) = resolve_lane_account_models_with_quota(
+            "heavy",
+            &mut heavy_shifted_specs,
+            &snapshot,
+            Some(&hub_models),
+            Some(&heavy_all_claude_cooled),
+            now,
+        )
+        .unwrap();
+        assert_eq!(heavy_shifted_recipe, "codex_astra_6_3_max");
+        assert_eq!(heavy_shifted_specs[0].cli, cas_mux::SupervisorCli::Codex);
 
         // All three exhausted/cooldown -> fails closed before queueing.
         let all_blocked = score_hub_accounts(

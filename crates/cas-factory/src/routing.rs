@@ -667,9 +667,9 @@ pub fn is_frontier_balanced_lane(lane: &str) -> bool {
     matches!(lane.trim(), "standard" | "heavy")
 }
 
-/// Distinct harnesses in `lane`, paired with each harness's first active recipe
-/// model in static lane order.
-pub fn lane_candidate_harnesses(lane: &str) -> Result<Vec<(SupervisorCli, String)>, RoutingError> {
+/// Distinct harnesses in `lane`, paired with every active recipe model for that
+/// harness in static lane order.
+pub fn lane_candidate_harnesses(lane: &str) -> Result<Vec<(SupervisorCli, Vec<String>)>, RoutingError> {
     let registry = registry()?;
     let lane_name = lane.trim();
     if !registry.lanes.contains_key(lane_name) {
@@ -677,14 +677,18 @@ pub fn lane_candidate_harnesses(lane: &str) -> Result<Vec<(SupervisorCli, String
     }
     let mut candidates = Vec::new();
     flattened_candidates(registry, lane_name, &mut candidates);
-    let mut harnesses: Vec<(SupervisorCli, String)> = Vec::new();
+    let mut harnesses: Vec<(SupervisorCli, Vec<String>)> = Vec::new();
     for recipe_id in candidates {
         let recipe = &registry.recipes[&recipe_id];
         if recipe.status != RecipeStatus::Active {
             continue;
         }
-        if !harnesses.iter().any(|(cli, _)| *cli == recipe.harness) {
-            harnesses.push((recipe.harness, recipe.model.clone()));
+        if let Some((_, models)) = harnesses.iter_mut().find(|(cli, _)| *cli == recipe.harness) {
+            if !models.iter().any(|model| model == &recipe.model) {
+                models.push(recipe.model.clone());
+            }
+        } else {
+            harnesses.push((recipe.harness, vec![recipe.model.clone()]));
         }
     }
     Ok(harnesses)

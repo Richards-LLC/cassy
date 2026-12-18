@@ -546,16 +546,21 @@ exit 1
     std::fs::write(&key, "fixture-gateway-key\n").unwrap();
     std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
 
-    // Mock gateway /v1/models serving Claude, Codex, and Antigravity frontier models.
+    // Mock gateway /v1/models serving Claude, Codex, and Antigravity frontier models
+    // (mutable so we can also verify bare unpinned fallback when gemini-4-neon is unserved).
+    let gw_body = Arc::new(Mutex::new(
+        r#"{"data":[{"id":"claude-opus-5-5"},{"id":"claude-fable-5-2"},{"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#.to_string(),
+    ));
+    let gw_body_srv = gw_body.clone();
     let gw_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}", gw_listener.local_addr().unwrap());
     std::thread::spawn(move || {
-        let body = r#"{"data":[{"id":"claude-opus-5-5"},{"id":"claude-fable-5-2"},{"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#;
         for mut stream in gw_listener.incoming().flatten() {
             let mut req = [0u8; 2048];
             let n = stream.read(&mut req).unwrap_or(0);
             let ok = String::from_utf8_lossy(&req[..n]).contains("Bearer fixture-gateway-key");
             let status = if ok { "200 OK" } else { "401 Unauthorized" };
+            let body = gw_body_srv.lock().unwrap().clone();
             let _ = stream.write_all(
                 format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
             );
@@ -701,6 +706,101 @@ exit 1
     let spec: cas_mux::WorkerSpec = serde_json::from_str(queue.peek(32).unwrap().last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
     assert_eq!(spec.model.as_deref(), Some("gpt-6.3-astra"));
+
+    // 4b. Bare unpinned spawn falls through to Codex when hub lists active Agy
+    //     (80% left via agy usage) whose /v1/models only serves gemini-2.5-pro
+    //     (missing gemini-4-neon-xhigh/gemini-4-neon).
+    *gw_body.lock().unwrap() =
+        r#"{"data":[{"id":"claude-opus-5-5"},{"id":"gpt-6.3-astra"},{"id":"gemini-2.5-pro"}]}"#.to_string();
+    *dash_body.lock().unwrap() = serde_json::json!({"files": [
+        {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.60", "Anthropic-Ratelimit-Unified-7d-Reset": reset
+        }}},
+        {"provider": "codex", "email": "x@example.com", "id_token": {"plan_type": "pro"}, "quota": {"observed_at": observed, "signals": {
+            "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "50", "X-Codex-Primary-Reset-At": reset
+        }}},
+        {"provider": "antigravity", "email": "a@example.com", "disabled": false, "unavailable": false},
+    ]})
+    .to_string();
+    service
+        .factory_spawn_workers_in_with_name_source(
+            &ctx,
+            serde_json::from_value(serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-bare-unserved-agy"})).unwrap(),
+            None,
+            &mut || panic!("explicit"),
+        )
+        .await
+        .unwrap();
+    let spec: cas_mux::WorkerSpec = serde_json::from_str(queue.peek(32).unwrap().last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
+    assert_eq!(spec.model.as_deref(), Some("gpt-6.3-astra"));
+
+    // 4b-ii. When `factory.gateway.clients` excludes `agy` (even if the hub
+    //        serves gemini-4-neon-xhigh), bare unpinned spawn falls through to Codex.
+    *gw_body.lock().unwrap() =
+        r#"{"data":[{"id":"claude-opus-5-5"},{"id":"gpt-6.3-astra"},{"id":"gemini-4-neon-xhigh"}]}"#.to_string();
+    std::fs::write(
+        root.join("config.toml"),
+        format!(
+            "[factory.gateway]\nenabled = true\nendpoint = \"{endpoint}\"\nkey_file = \"{}\"\nclients = [\"claude\", \"codex\"]\n",
+            key.display()
+        ),
+    )
+    .unwrap();
+    service
+        .factory_spawn_workers_in_with_name_source(
+            &ctx,
+            serde_json::from_value(serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-bare-clients-no-agy"})).unwrap(),
+            None,
+            &mut || panic!("explicit"),
+        )
+        .await
+        .unwrap();
+    let spec: cas_mux::WorkerSpec = serde_json::from_str(queue.peek(32).unwrap().last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
+    write_project_gw(&endpoint);
+
+    // 4c. Hub with ZERO Antigravity accounts (even though local `agy usage`
+    //     returns 80% left) reports `agy unavailable` and bare spawn selects
+    //     Codex; canonical Claude cooldown on `claude-opus-5-5` also skips Claude.
+    *dash_body.lock().unwrap() = serde_json::json!({"files": [
+        {"provider": "claude", "email": "c@example.com",
+         "cooldowns": [{"scope": "model", "model_key": "claude-opus-5-5", "retry_at": cooldown}],
+         "quota": {"observed_at": observed, "signals": {
+             "Anthropic-Ratelimit-Unified-7d-Utilization": "0.20", "Anthropic-Ratelimit-Unified-7d-Reset": reset
+         }}},
+        {"provider": "codex", "email": "x@example.com", "id_token": {"plan_type": "pro"}, "quota": {"observed_at": observed, "signals": {
+            "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "50", "X-Codex-Primary-Reset-At": reset
+        }}},
+    ]})
+    .to_string();
+    // Refresh live quota via bare spawn, which also updates the 60s disk cache.
+    service
+        .factory_spawn_workers_in_with_name_source(
+            &ctx,
+            serde_json::from_value(serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-bare-no-agy-claude-cd"})).unwrap(),
+            None,
+            &mut || panic!("explicit"),
+        )
+        .await
+        .unwrap();
+    let spec: cas_mux::WorkerSpec = serde_json::from_str(queue.peek(32).unwrap().last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
+    let status_no_agy = service
+        .factory_worker_status(serde_json::from_value(serde_json::json!({"action":"worker_status","summary":true})).unwrap())
+        .await
+        .unwrap();
+    let status_no_agy_text = status_no_agy
+        .content
+        .iter()
+        .filter_map(|block| block.as_text())
+        .map(|text| text.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        status_no_agy_text.contains("Quota headroom: claude 80% left · codex 50% left · agy unavailable"),
+        "{status_no_agy_text}"
+    );
 
     // 5. Explicit cli= override fails closed when gateway=on and hub is unreachable.
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();

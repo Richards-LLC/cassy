@@ -307,11 +307,7 @@ impl ProviderQuotaSnapshot {
             left.1
                 .cmp(&right.1)
                 .then_with(|| {
-                    if (right.2 - left.2).abs() < 0.05 {
-                        std::cmp::Ordering::Equal
-                    } else {
-                        right.2.total_cmp(&left.2)
-                    }
+                    quantized_headroom(right.2).cmp(&quantized_headroom(left.2))
                 })
                 .then_with(|| left.3.is_none().cmp(&right.3.is_none()))
                 .then_with(|| left.3.cmp(&right.3))
@@ -485,11 +481,8 @@ pub fn score_hub_accounts(
                 left.assumed
                     .cmp(&right.assumed)
                     .then_with(|| {
-                        if (right.headroom_percent - left.headroom_percent).abs() < 0.05 {
-                            std::cmp::Ordering::Equal
-                        } else {
-                            right.headroom_percent.total_cmp(&left.headroom_percent)
-                        }
+                        quantized_headroom(right.headroom_percent)
+                            .cmp(&quantized_headroom(left.headroom_percent))
                     })
                     .then_with(|| left.resets_at.is_none().cmp(&right.resets_at.is_none()))
                     .then_with(|| left.resets_at.cmp(&right.resets_at))
@@ -537,6 +530,14 @@ struct WindowEvaluation {
     binding_window: String,
     resets_at: Option<DateTime<Utc>>,
     assumed: bool,
+}
+
+fn quantized_headroom(headroom_percent: f64) -> i64 {
+    if headroom_percent.is_finite() {
+        (headroom_percent * 10.0).round() as i64
+    } else {
+        i64::MIN
+    }
 }
 
 enum WindowOutcome {

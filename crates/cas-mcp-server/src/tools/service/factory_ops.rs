@@ -902,6 +902,73 @@ impl CasService {
                 lane_snapshot = Some(snapshot);
                 (specs, recipe, warnings, String::new())
             } else {
+                const FRONTIER: [cas_mux::SupervisorCli; 3] = [
+                    cas_mux::SupervisorCli::Claude,
+                    cas_mux::SupervisorCli::Codex,
+                    cas_mux::SupervisorCli::Agy,
+                ];
+                let any_gateway_frontier = FRONTIER.iter().any(|&cli| gateway_routes(cli));
+                let mut unavailable_frontier: Vec<(cas_mux::SupervisorCli, String)> = Vec::new();
+                if provider_quota.is_some()
+                    && req.cli.is_none()
+                    && req.model.is_none()
+                    && any_gateway_frontier
+                {
+                    for cli in FRONTIER {
+                        let canonical_model = canonical_frontier_model_for_cli(cli);
+                        if !gateway_routes(cli) {
+                            unavailable_frontier.push((
+                                cli,
+                                format!(
+                                    "{}: excluded from factory.gateway.clients",
+                                    cli.backend().name()
+                                ),
+                            ));
+                            continue;
+                        }
+                        let root = self.inner.cas_root.clone();
+                        let cli_name = cli.backend().name().to_string();
+                        let agy_model = (cli == cas_mux::SupervisorCli::Agy)
+                            .then(|| canonical_model.clone());
+                        let verified = tokio::task::spawn_blocking(move || {
+                            cas_mux::gateway::verify_worker_route(
+                                &root,
+                                &cli_name,
+                                agy_model.as_deref(),
+                            )
+                        })
+                        .await
+                        .map_err(|error| {
+                            Self::error(
+                                ErrorCode::INTERNAL_ERROR,
+                                format!("failed to verify home gateway for {cli:?}: {error}"),
+                            )
+                        })?;
+                        match verified {
+                            Ok(Some(listed)) => {
+                                if hub_lists_recipe_model(cli, &canonical_model, &listed) {
+                                    gateway_models_by_cli.insert(cli, listed);
+                                } else {
+                                    unavailable_frontier.push((
+                                        cli,
+                                        format!(
+                                            "{}: {}: does not list {canonical_model}",
+                                            cli.backend().name(),
+                                            crate::factory_auth_health::HUB_CATALOGUE_EVIDENCE,
+                                        ),
+                                    ));
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(reason) => {
+                                unavailable_frontier.push((
+                                    cli,
+                                    format!("{}: {reason}", cli.backend().name()),
+                                ));
+                            }
+                        }
+                    }
+                }
                 let (specs, sources_notice, registry_models) =
                     resolve_spawn_specs_with_project_config_and_quota(
                         slots,
@@ -912,6 +979,7 @@ impl CasService {
                         req.workers.as_deref(),
                         Some(self.inner.cas_root.join("config.toml")),
                         provider_quota.as_ref(),
+                        &unavailable_frontier,
                         quota_now,
                     )
                     .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?;

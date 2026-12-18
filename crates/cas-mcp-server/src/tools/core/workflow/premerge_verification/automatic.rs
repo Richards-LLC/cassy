@@ -2644,6 +2644,23 @@ mod tests {
         let (ordered, _) = quota_aware_verifier_order(Claude, Some(&tie_reset), now);
         assert_eq!(ordered, vec![Codex, Claude, Agy]);
 
+        // Strict weak ordering: 50.00%, 50.04%, 50.08% with increasing resets
+        // must sort transitively (50.08% > 50.00% == 50.04% broken by reset)
+        // regardless of input delivery permutation.
+        let transitive = score_hub_accounts(
+            &[
+                entry(QuotaProvider::Claude, 50.00, 1, None, vec![]),
+                entry(QuotaProvider::Codex, 49.96, 2, None, vec![]),
+                entry(QuotaProvider::Agy, 49.92, 3, None, vec![]),
+            ],
+            90,
+            now,
+        );
+        for delivery in [Claude, Codex, Agy] {
+            let (ordered, _) = quota_aware_verifier_order(delivery, Some(&transitive), now);
+            assert_eq!(ordered, vec![Agy, Claude, Codex], "{delivery:?}");
+        }
+
         // All three exhausted / in cooldown -> empty ordered list; launch_gateway reports exhausted.
         let all_spent = score_hub_accounts(
             &[

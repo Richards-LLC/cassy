@@ -243,6 +243,20 @@ pub fn build_spawn_specs_with_project_config(
     .map(|(specs, ..)| specs)
 }
 
+/// Canonical model ID for a frontier harness's bare unpinned default so hub
+/// model-scoped cooldowns and `/v1/models` checks match canonical model IDs
+/// (for example `claude-opus-5-5` instead of the short `opus` alias).
+pub(super) fn canonical_frontier_model_for_cli(cli: cas_mux::SupervisorCli) -> String {
+    if cli == cas_mux::SupervisorCli::Claude
+        && let Ok(candidates) = cas_factory::lane_candidate_harnesses("standard")
+        && let Some((_, models)) = candidates.into_iter().find(|(candidate, _)| *candidate == cli)
+        && let Some(model) = models.into_iter().next()
+    {
+        return model;
+    }
+    default_worker_model_for_cli(cli).to_string()
+}
+
 pub(super) fn resolve_spawn_specs_with_project_config(
     slots: usize,
     cli: Option<&str>,
@@ -261,6 +275,7 @@ pub(super) fn resolve_spawn_specs_with_project_config(
         workers_json,
         project_config,
         None,
+        &[],
         chrono::Utc::now(),
     )
 }
@@ -275,6 +290,7 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
     workers_json: Option<&str>,
     project_config: Option<std::path::PathBuf>,
     quota: Option<&crate::provider_quota::ProviderQuotaSnapshot>,
+    unavailable_frontier: &[(cas_mux::SupervisorCli, String)],
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(Vec<cas_mux::WorkerSpec>, String, Vec<bool>), String> {
     let worker_spec_jsons = parse_spawn_worker_specs(workers_json, slots)?;
@@ -360,29 +376,35 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
             && !model_explicit
             && let Some(quota) = quota.filter(|quota| quota.is_ok())
         {
+            let claude_model = canonical_frontier_model_for_cli(cas_mux::SupervisorCli::Claude);
+            let codex_model = canonical_frontier_model_for_cli(cas_mux::SupervisorCli::Codex);
+            let agy_model = canonical_frontier_model_for_cli(cas_mux::SupervisorCli::Agy);
             let frontier = [
-                (
-                    cas_mux::SupervisorCli::Claude,
-                    Some(default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)),
-                ),
-                (
-                    cas_mux::SupervisorCli::Codex,
-                    Some(default_worker_model_for_cli(cas_mux::SupervisorCli::Codex)),
-                ),
-                (
-                    cas_mux::SupervisorCli::Agy,
-                    Some(default_worker_model_for_cli(cas_mux::SupervisorCli::Agy)),
-                ),
+                (cas_mux::SupervisorCli::Claude, Some(claude_model.as_str())),
+                (cas_mux::SupervisorCli::Codex, Some(codex_model.as_str())),
+                (cas_mux::SupervisorCli::Agy, Some(agy_model.as_str())),
             ];
-            let (ordered, excluded) = quota.order_harnesses(&frontier, now);
-            let Some(&chosen) = ordered.first() else {
+            let (ordered, mut excluded) = quota.order_harnesses(&frontier, now);
+            let mut chosen = None;
+            for candidate in ordered {
+                if let Some((_, reason)) = unavailable_frontier
+                    .iter()
+                    .find(|(cli, _)| *cli == candidate)
+                {
+                    excluded.push((candidate, reason.clone()));
+                    continue;
+                }
+                chosen = Some(candidate);
+                break;
+            }
+            let Some(chosen) = chosen else {
                 let reasons = excluded
                     .into_iter()
                     .map(|(_, reason)| reason)
                     .collect::<Vec<_>>()
                     .join("; ");
                 return Err(format!(
-                    "spawn refused: no frontier provider has remaining quota headroom ({reasons})"
+                    "spawn refused: no eligible frontier provider available ({reasons})"
                 ));
             };
             spec.cli = chosen;

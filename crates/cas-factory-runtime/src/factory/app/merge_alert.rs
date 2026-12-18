@@ -542,7 +542,15 @@ pub(super) fn ready_prompt(
     let (_, target, _) = crate::factory::director::resolve_merge_target_for_task(data, &ready.evidence.task_id);
     let target = target?;
     let prefix = cli.backend().capabilities().tool_prefix;
-    let action = if crate::factory::director::target_is_protected_default(&target) {
+    let action = if let Some(pipeline) = data.merge_pipeline_states.get(&ready.evidence.task_id) {
+        crate::factory::director::merge_pipeline_action_guidance(
+            pipeline,
+            &ready.evidence.task_id,
+            worker,
+            &target,
+            prefix,
+        )
+    } else if crate::factory::director::target_is_protected_default(&target) {
         crate::factory::director::pr_publication_guidance(
             &ready.evidence.task_id, &ready.evidence.factory_branch, &target, &ready.tip,
         )

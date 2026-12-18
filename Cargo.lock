@@ -914,6 +914,7 @@ dependencies = [
  "chrono",
  "crossterm 0.29.0",
  "dirs",
+ "libc",
  "rayon",
  "serde",
  "serde_json",

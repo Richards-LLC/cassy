@@ -46,6 +46,9 @@ rayon = "1.10"
 # Terminal utilities
 crossterm = "0.29"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tokio-test = "0.4"
 tempfile = "3.15"

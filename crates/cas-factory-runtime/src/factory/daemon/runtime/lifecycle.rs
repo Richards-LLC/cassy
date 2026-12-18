@@ -391,6 +391,7 @@ pub mod worker_attention_tests {
             reminders: vec![],
             epic_closed_counts: HashMap::new(),
             start_gated_task_ids: Default::default(),
+            merge_pipeline_states: Default::default(),
         };
         let mut detector = DirectorEventDetector::new(vec!["gold-fox".into()], "supervisor".into());
         detector.initialize(&data);
@@ -640,6 +641,7 @@ pub mod worker_attention_tests {
             reminders: vec![],
             epic_closed_counts: HashMap::new(),
             start_gated_task_ids: Default::default(),
+            merge_pipeline_states: Default::default(),
         };
         let pane = PaneWakeState {
             composer_dirty: false,

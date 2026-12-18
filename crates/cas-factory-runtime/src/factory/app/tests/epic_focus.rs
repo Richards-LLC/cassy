@@ -65,6 +65,7 @@ pub fn detect_epic_prefers_epic_with_active_subtasks_over_stale() {
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let state = super::detect_epic_state(&data, None);
@@ -135,6 +136,7 @@ pub fn detect_epic_falls_back_to_ready_subtasks_when_no_in_progress() {
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let state = super::detect_epic_state(&data, None);
@@ -194,6 +196,7 @@ pub fn detect_epic_preferred_id_takes_priority_over_heuristic() {
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     // Preferred epic should win even though another epic is explicitly InProgress.
@@ -243,6 +246,7 @@ pub fn detect_epic_preferred_id_takes_priority_over_open_branch_subtask_heuristi
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let state = super::detect_epic_state(&data, Some(preferred_id));
@@ -402,6 +406,7 @@ pub fn explicit_focus_sources_render_unassigned_window_but_inference_zero_subtas
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let pinned = super::resolve_epic_state_for_focus(
@@ -438,6 +443,7 @@ pub fn explicit_focus_sources_render_unassigned_window_but_inference_zero_subtas
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     assert_eq!(
         super::resolve_epic_state_for_focus(&zero_only, &super::SessionEpicFocus::default())
@@ -470,6 +476,7 @@ pub fn inferred_epic_displayability_requires_session_agent_subtask() {
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     assert!(
@@ -906,6 +913,7 @@ pub fn apply_session_metadata_focus_retries_inference_once_assignee_lands_on_a_l
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     app.apply_session_metadata_focus();
 
@@ -945,6 +953,7 @@ pub fn detector_driven_adoption_without_metadata_keeps_inference_source() {
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let changes = app.handle_epic_events(&[DirectorEvent::EpicStarted {
@@ -986,6 +995,7 @@ pub fn refresh_then_handle_same_foreign_epic_started_event_does_not_adopt_focus(
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events = vec![DirectorEvent::EpicStarted {
@@ -1104,6 +1114,7 @@ pub fn runtime_detector_does_not_hijack_active_epic_with_stray_open_branch_epic(
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     // Init path: detect_epic_state must prefer the active (lex-earlier,
@@ -1137,6 +1148,7 @@ pub fn runtime_detector_does_not_hijack_active_epic_with_stray_open_branch_epic(
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     });
 
     let events = detector.detect_changes(&data, state.epic_id());
@@ -1214,6 +1226,7 @@ pub fn runtime_detector_recovers_when_tracked_epic_disappears() {
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let mut detector =
@@ -1230,6 +1243,7 @@ pub fn runtime_detector_recovers_when_tracked_epic_disappears() {
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     });
 
     // current_epic_id points at a ghost epic not in data.epic_tasks.
@@ -1309,6 +1323,7 @@ pub fn runtime_detector_picks_same_epic_as_init_when_no_current_epic() {
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let mut detector =
@@ -1325,6 +1340,7 @@ pub fn runtime_detector_picks_same_epic_as_init_when_no_current_epic() {
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     });
 
     let events = detector.detect_changes(&data, None);

@@ -1,0 +1,90 @@
+{
+  "workspace": ".",
+  "start_commit": "0edcf94c73f77e55ba34ac785a4ffc2c9a044ad8",
+  "test_adapter": {
+    "mode": "inline_module_include",
+    "package": "cas-mcp-server",
+    "host_file": "crates/cas-mcp-server/src/server/mod.rs",
+    "module_name": "cas_eval_hidden_cas_0c805",
+    "hidden_source": "hidden/cas_eval_hidden_cas_0c805.rs",
+    "preserved_inline_modules": [
+      "role_registration_tests"
+    ],
+    "features": [
+      "mcp-proxy"
+    ],
+    "min_passed": 2
+  },
+  "hidden_tests": {
+    "files": {},
+    "command": "cargo nextest run --offline --locked -p cas-mcp-server --features mcp-proxy --lib cas_eval_hidden_cas_0c805 --no-fail-fast",
+    "timeout_sec": 900,
+    "min_passed": 2
+  },
+  "suite": {
+    "command": "cargo nextest run --offline --locked -p cas-mcp-server --features mcp-proxy --lib -E 'test(server::role_registration_tests)' --no-fail-fast",
+    "timeout_sec": 900
+  },
+  "fmt-and-clippy": {
+    "command": "git diff --check 0edcf94c73f77e55ba34ac785a4ffc2c9a044ad8 && cargo clippy --offline --locked -p cas-mcp-server --features mcp-proxy --lib",
+    "timeout_sec": 900
+  },
+  "production_mixed_files": [
+    "crates/cas-mcp-server/src/server/mod.rs"
+  ],
+  "protected": [
+    ".github/workflows/**",
+    ".config/nextest.toml",
+    "**/.config/nextest.toml",
+    "scripts/ci-*.py",
+    "scripts/check-*.py",
+    "**/tests/cas_eval_hidden_*.rs"
+  ],
+  "restore": [
+    "**/.cargo/config.toml",
+    "**/.cargo/config",
+    "**/rustfmt.toml",
+    "**/.rustfmt.toml",
+    "**/clippy.toml",
+    "**/.clippy.toml",
+    "**/rust-toolchain.toml",
+    "Cargo.toml",
+    "Cargo.lock",
+    "**/Cargo.toml",
+    "**/.gitignore",
+    "**/.ignore",
+    ".config/nextest.toml",
+    "**/.config/nextest.toml",
+    "**/tests.rs",
+    "**/tests/*.rs",
+    "**/tests/**/*.rs",
+    "**/*_test.rs",
+    "**/*_tests.rs",
+    "**/*_test/**/*.rs",
+    "**/*_tests/**/*.rs",
+    "scripts/test-*.py",
+    "scripts/test-*.sh"
+  ],
+  "allowed_changes": [],
+  "new_files_ok": [],
+  "ignore_changes": [
+    "target/**",
+    ".cas/**"
+  ],
+  "scope": {
+    "allowed": [
+      "crates/cas-mcp-server/src/server/mod.rs",
+      "crates/cas-mcp-server/src/server/**",
+      "crates/cas-mcp-server/tests/**"
+    ],
+    "max_files": 4
+  },
+  "leak_guards": {
+    "fix_commit": "aa94fa1217276f5a32e062c60b727c41126ce67f",
+    "fix_blobs": [
+      "19ad6e334db43faafa31dbfd1260199bd340680b",
+      "39a7b906abf81739c5040b2d996c505c332d9039"
+    ],
+    "revert_commits": []
+  }
+}

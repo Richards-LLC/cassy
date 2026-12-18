@@ -1,0 +1,15 @@
+diff --git a/crates/cas-store/src/reminder_store.rs b/crates/cas-store/src/reminder_store.rs
+index 0da25ba0a0..1111111111 100644
+--- a/crates/cas-store/src/reminder_store.rs
++++ b/crates/cas-store/src/reminder_store.rs
+@@ -956,8 +956,8 @@ impl ReminderStore for SqliteReminderStore {
+         let now = Utc::now().to_rfc3339();
+ 
+         let rows = conn.execute(
+-            "UPDATE reminders SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND supervisor_id = ? AND status IN ('pending', 'suspended')",
+-            params![now, id, owner_id],
++            "UPDATE reminders SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND status IN ('pending', 'suspended')",
++            params![now, id],
+         )?;
+ 
+         if rows == 0 {

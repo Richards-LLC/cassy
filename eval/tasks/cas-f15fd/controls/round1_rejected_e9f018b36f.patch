@@ -1,0 +1,38 @@
+diff --git a/crates/cas-store/src/reminder_store.rs b/crates/cas-store/src/reminder_store.rs
+index 04c7231fb7..63aa9611a0 100644
+--- a/crates/cas-store/src/reminder_store.rs
++++ b/crates/cas-store/src/reminder_store.rs
+@@ -956,8 +956,7 @@ impl ReminderStore for SqliteReminderStore {
+                            AND coalesce(prior.target_id, prior.supervisor_id)
+                                = coalesce(pending.target_id, pending.supervisor_id)
+                            AND json_extract(prior.fired_event, '$.data.sha') = json_extract(?2, '$.data.sha')
+-                           AND (json_extract(prior.fired_event, '$.data.workflow') IS NULL)
+-                               = (json_extract(?2, '$.data.workflow') IS NULL)
++                           AND json_extract(prior.fired_event, '$.data.workflow') IS json_extract(?2, '$.data.workflow')
+                            AND NOT EXISTS (
+                                SELECT json_extract(value, '$.id'), json_extract(value, '$.attempt')
+                                FROM json_each(?2, '$.data.runs')
+diff --git a/crates/cas-workflow/src/factory_delivery_wake.rs b/crates/cas-workflow/src/factory_delivery_wake.rs
+index d7a9fe3e79..e7a41cda0a 100644
+--- a/crates/cas-workflow/src/factory_delivery_wake.rs
++++ b/crates/cas-workflow/src/factory_delivery_wake.rs
+@@ -100,18 +100,9 @@ pub fn full_sha(value: &str) -> bool {
+     value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+ }
+ 
+-fn local_assignee<'a>(registered: &'a [Agent], task: &Task, fallback: Option<&str>) -> Option<&'a Agent> {
+-    use cas_project::task_audit::{PARKED, PARKED_STATE};
+-
++fn local_assignee<'a>(registered: &'a [Agent], task: &Task, fallback: Option<&str>) -> Option<&'a Agent> {
+     let assignee = task.assignee.as_deref().or(fallback)?;
+     let machine = Agent::get_or_generate_machine_id();
+-    let origin = task.notes.rsplit("\n\n").find_map(|block| {
+-        let (_, event) = crate::cloud::syncer::pull::lifecycle_audit_note(block)?;
+-        let (_, state) = event.strip_prefix(PARKED)?.rsplit_once(PARKED_STATE)?;
+-        let (_, park) = state.split_once("[CAS_PARK origin_machine=")?;
+-        park.split_whitespace().next()
+-    });
+-    if origin.is_some_and(|host| host != machine) { return None; }
+     registered.iter().find(|agent| (agent.id == assignee || agent.name == assignee)
+         && agent.machine_id.as_ref().is_none_or(|id| id == &machine))
+ }

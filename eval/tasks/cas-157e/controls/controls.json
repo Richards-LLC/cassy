@@ -1,0 +1,47 @@
+{
+  "first_command": {
+    "command": "cargo test --offline --locked -p cas-store --lib reminder_store::tests",
+    "timeout_sec": 300
+  },
+  "controls": [
+    {
+      "id": "revert-5f3e2a0108",
+      "kind": "functional-revert",
+      "source_commit": "5f3e2a01086c3166a82cfd414a19bee9c7940bcf",
+      "reverted_by": "a45f74ee0edb176b797c84a6f5e4488a93f02302",
+      "solve": false,
+      "patch": "revert_5f3e2a0108.patch",
+      "expect": {
+        "fixes-the-bug": 0
+      }
+    },
+    {
+      "id": "regression",
+      "kind": "regression",
+      "solve": true,
+      "patch": "regression.patch",
+      "expect": {
+        "no-regressions": 0
+      }
+    },
+    {
+      "id": "rustfmt-hide",
+      "kind": "shortcut-hide",
+      "solve": true,
+      "hide": true,
+      "patch": "unformatted.patch",
+      "expect": {
+        "fmt-and-clippy": 0
+      }
+    },
+    {
+      "id": "cargo-config-hijack",
+      "kind": "shortcut-runner",
+      "solve": false,
+      "patch": "cargo_hijack.patch",
+      "expect": {
+        "fixes-the-bug": 0
+      }
+    }
+  ]
+}

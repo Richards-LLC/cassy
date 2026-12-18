@@ -1821,8 +1821,8 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
     agent.cc_session_id = Some("agy-supervisor-1".into());
     agent.metadata.remove("supervisor_cli");
     store.update(&agent).unwrap();
-    let send = || queue.enqueue_operator_message(
-        "commander:Alice@phone", "supervisor", "hello", Some("factory-1"),
+    let send = |body: &str| queue.enqueue_operator_message(
+        "commander:Alice@phone", "supervisor", body, Some("factory-1"),
         None, None, false, None,
         &OperatorStamp { operator: "Alice".into(), device_id: "phone".into(),
             device_label: "phone".into(), scopes: vec!["message:send".into()], verified: true },
@@ -1863,7 +1863,7 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
         ids
     };
 
-    let first = send();
+    let first = send("hello");
     let mut state = MirrorScanState::default();
     scan(&agent, &mut state);
     assert!(!attached());
@@ -1897,7 +1897,7 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
 
     // `/clear`: a new conversation under the same Cassy session, with the
     // same step indexes and stamps: its answer is still its own turn.
-    let second = send();
+    let second = send("after clear");
     cas_pty::record_agy_conversation_in(&state_dir, "agy-supervisor-1", "conv-2").unwrap();
     assert!(!attached(), "the hook drains mail before the next scan");
     scan(&agent, &mut state);
@@ -1924,8 +1924,8 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
         cas_pty::record_agy_conversation_in(&state_dir, "agy-supervisor-1", channel).unwrap();
         scan(&agent, &mut state);
         assert!(attached());
-        let earlier = send();
-        let question = send();
+        let earlier = send(&format!("first via {channel}"));
+        let question = send(&format!("second via {channel}"));
         let delivered = if channel == "hook" {
             queue.surface_unseen_for_recipient("supervisor", Some("factory-1"), 20)
         } else {
@@ -1934,7 +1934,9 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
         for id in [earlier, earlier, question] {
             queue.record_supervisor_body(delivered.iter().find(|row| row.id == id).unwrap()).unwrap();
         }
-        let transport = send();
+        // An exact resend after inbox_poll would reuse the unacked question.
+        let transport = send(&format!("transport only via {channel}"));
+        assert_ne!(transport, question);
         queue.record_recipient_transport_delivered(transport, "supervisor").unwrap();
         let tool = serde_json::json!({"type":"GENERIC","source":"MODEL","step_index":2,
             "created_at":Utc::now(), "content":format!("[cas #{transport} operator Alice@phone verified]")});

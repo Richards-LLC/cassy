@@ -65,7 +65,7 @@ impl MutationResponseReceipt {
             task, source: get("id"), kind, _merge_owner: None,
             allow_trunk: arguments.and_then(|args| args.get("allow_trunk")).and_then(Value::as_bool).unwrap_or(false) };
         if kind == Kind::Merge && receipt.task.is_some() {
-            return receipt.begin_tracked_merge(arguments);
+            return receipt.begin_tracked_merge(root, arguments);
         }
         let explicit = spawn.then(|| get("request_id")).flatten()
             .map(|key| uuid::Uuid::parse_str(&key)
@@ -117,15 +117,17 @@ impl MutationResponseReceipt {
         Ok(Admission::Start(receipt))
     }
 
-    fn begin_tracked_merge(mut self, arguments: Option<&serde_json::Map<String, Value>>) -> io::Result<Admission> {
+    fn begin_tracked_merge(mut self, root: &Path, arguments: Option<&serde_json::Map<String, Value>>) -> io::Result<Admission> {
         let fingerprint = Sha256::digest(serde_json::to_vec(&arguments)?);
         let dispatch = self.path.with_file_name(format!("{fingerprint:x}.active"));
         std::fs::create_dir_all(dispatch.parent().unwrap())?;
         let open_lock = |extension| OpenOptions::new().read(true).write(true).create(true)
             .truncate(false).open(dispatch.with_extension(extension));
         let admission = open_lock("admit")?;
-        let _wait = cas_store::wait_budget::bound_waits_for(Duration::from_millis(100));
-        cas_store::wait_budget::lock_file_exclusive_within_budget(&admission, "merge admission")?;
+        {
+            let _wait = cas_store::wait_budget::bound_waits_for(Duration::from_millis(100));
+            cas_store::wait_budget::lock_file_exclusive_within_budget(&admission, "merge admission")?;
+        }
         let owner = open_lock("running")?;
         let running = match fs2::FileExt::try_lock_exclusive(&owner) {
             Ok(()) => false,
@@ -148,21 +150,101 @@ impl MutationResponseReceipt {
                     status["state"] = "wedged".into();
                     status["mutation_outcome"] = "UNKNOWN".into();
                 }
-                if interrupted {
-                    status["state"] = "interrupted".into();
-                    if status["mutation_outcome"] != "COMMITTED" {
-                        status["mutation_outcome"] = "UNKNOWN".into();
-                    }
-                    persist_json(&path, &status)?;
-                }
-                if running || interrupted {
+                if running {
                     let previous = Self { id: id.to_string(), path, ..self };
                     return Ok(Admission::Replay(previous.merge_answer(
-                        status["state"].as_str().unwrap_or("interrupted"),
-                        status["mutation_outcome"].as_str().unwrap_or("UNKNOWN"),
+                        status["state"].as_str().unwrap_or("preparing"),
+                        status["mutation_outcome"].as_str().unwrap_or("IN_PROGRESS"),
                         status["commit"].as_str(),
                         status["timings"].as_str(),
                     )));
+                }
+                if interrupted {
+                    let disposition = if status["mutation_outcome"].as_str() == Some("COMMITTED") {
+                        crate::factory_ci_retry::classify_dead_merge_receipt(
+                            root,
+                            &status,
+                            self.task.as_deref(),
+                            self.source.as_deref(),
+                            None,
+                        )
+                    } else {
+                        let declared_target = self.task.as_deref().and_then(|task_id| {
+                            let tasks = crate::store::open_task_store_local(root).ok()?;
+                            let task = tasks.get(task_id).ok()?;
+                            task.deliverables.work_target.clone().or_else(|| {
+                                tasks
+                                    .get_parent_epic(&task.id)
+                                    .ok()
+                                    .flatten()
+                                    .and_then(|epic| epic.deliverables.work_target)
+                            })
+                        });
+                        match declared_target {
+                            Some(work_target) => {
+                                match crate::tools::core::task::repo_context::resolve_repo_context(
+                                    root,
+                                    &work_target,
+                                ) {
+                                    Ok(ctx) => crate::factory_ci_retry::classify_dead_merge_receipt(
+                                        root,
+                                        &status,
+                                        self.task.as_deref(),
+                                        self.source.as_deref(),
+                                        Some((ctx.repo_root.as_path(), ctx.target_branch.as_str())),
+                                    ),
+                                    Err(_) => crate::factory_ci_retry::DeadMergeDisposition::Unknown,
+                                }
+                            }
+                            None => crate::factory_ci_retry::classify_dead_merge_receipt(
+                                root,
+                                &status,
+                                self.task.as_deref(),
+                                self.source.as_deref(),
+                                None,
+                            ),
+                        }
+                    };
+                    match disposition {
+                        crate::factory_ci_retry::DeadMergeDisposition::AlreadyLanded { commit } => {
+                            status["state"] = "completed".into();
+                            status["mutation_outcome"] = "COMMITTED".into();
+                            if status["commit"].is_null() {
+                                status["commit"] = json!(commit);
+                            }
+                            persist_json(&path, &status)?;
+                            let _ = std::fs::remove_file(&dispatch);
+                            let previous = Self { id: id.to_string(), path, ..self };
+                            return Ok(Admission::Replay(previous.merge_answer(
+                                "completed",
+                                "COMMITTED",
+                                status["commit"].as_str(),
+                                status["timings"].as_str(),
+                            )));
+                        }
+                        crate::factory_ci_retry::DeadMergeDisposition::Uncommitted => {
+                            status["state"] = "interrupted".into();
+                            status["mutation_outcome"] = "UNKNOWN".into();
+                            persist_json(&path, &status)?;
+                            let _ = std::fs::remove_file(&dispatch);
+                            // Fall through to replace `.active` with the new receipt and start cleanly in one call.
+                        }
+                        crate::factory_ci_retry::DeadMergeDisposition::Unknown => {
+                            status["state"] = "interrupted".into();
+                            if status["mutation_outcome"] != "COMMITTED" {
+                                status["mutation_outcome"] = "UNKNOWN".into();
+                            }
+                            persist_json(&path, &status)?;
+                            let _ = std::fs::remove_file(&dispatch);
+                            let previous = Self { id: id.to_string(), path, ..self };
+                            return Ok(Admission::Replay(previous.merge_answer(
+                                status["state"].as_str().unwrap_or("interrupted"),
+                                status["mutation_outcome"].as_str().unwrap_or("UNKNOWN"),
+                                status["commit"].as_str(),
+                                status["timings"].as_str(),
+                            )));
+                        }
+                    }
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound && !running => {}
@@ -209,10 +291,14 @@ impl MutationResponseReceipt {
     }
 
     fn save(&self, mut value: Value) -> io::Result<()> {
+        let pid = std::process::id();
         value["receipt_id"] = json!(self.id);
         value["task_id"] = json!(self.task);
         value["source"] = json!(self.source);
-        value["process_id"] = std::process::id().into();
+        value["process_id"] = pid.into();
+        if let Some(starttime) = cas_runtime::process_liveness::read_pid_starttime(pid) {
+            value["process_starttime"] = starttime.into();
+        }
         persist_json(&self.path, &value)
     }
 

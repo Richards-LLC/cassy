@@ -74,6 +74,12 @@ pub fn install(host: &'static dyn WorkflowHost) {
     let _ = HOST.set(host);
 }
 
+/// The installed host, if the `cas` application has registered one.
+/// Returns `None` in standalone `cas_workflow` unit tests.
+pub(crate) fn try_host() -> Option<&'static dyn WorkflowHost> {
+    HOST.get().copied()
+}
+
 /// The installed host.
 ///
 /// # Panics

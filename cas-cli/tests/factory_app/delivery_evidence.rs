@@ -56,7 +56,7 @@ fn cas_f439_contained_deliveries_await_worker_close() {
             ready_tasks: Vec::new(), in_progress_tasks: Vec::new(), epic_tasks: Vec::new(),
             agents: Vec::new(), activity: Vec::new(), agent_id_to_name: HashMap::new(),
             changes: Vec::new(), git_loaded: false, reminders: Vec::new(),
-            epic_closed_counts: HashMap::new(), start_gated_task_ids: Default::default(),
+            epic_closed_counts: HashMap::new(), start_gated_task_ids: Default::default(), merge_pipeline_states: Default::default(),
         };
         data.in_progress_tasks.push(facts.task.clone());
         let mut epic = facts.task.clone();

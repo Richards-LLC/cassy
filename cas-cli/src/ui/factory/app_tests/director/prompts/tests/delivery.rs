@@ -6,6 +6,11 @@ pub use cas_factory_runtime::factory::director::prompts::tests::delivery::*;
 use cas_factory_runtime::factory::director::prompts::tests::delivery as real;
 
 #[test]
+fn cas_3d12_worker_idle_merge_alert_reports_dispatch_state_without_manual_pr_path() {
+    real::cas_3d12_worker_idle_merge_alert_reports_dispatch_state_without_manual_pr_path();
+}
+
+#[test]
 fn idle_detected_on_one_task_never_names_a_later_assignment_gh_1731() {
     real::idle_detected_on_one_task_never_names_a_later_assignment_gh_1731();
 }

@@ -216,6 +216,38 @@ pub struct EpicGroup {
     pub has_active: bool,
 }
 
+/// Live `worktree_merge` verification dispatch or merge pipeline state for a
+/// task (cas-3d12). Carried on [`DirectorData`] so Director merge/ready alerts
+/// report the live pipeline state and route through `factory action=worktree_merge`
+/// instead of emitting manual `gh pr create` / `gh pr merge` instructions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergePipelineState {
+    /// A verification dispatch is active (`pending` or `claimed`), optionally
+    /// with a `worktree_merge` already queued on its verdict (`queued_on_verdict`).
+    VerificationDispatchActive {
+        dispatch_id: String,
+        state: cas_types::VerificationDispatchState,
+        queued_on_verdict: bool,
+    },
+    /// A verification dispatch resolved with a verdict (`approved`, `rejected`,
+    /// `supervisor_call`, `error`, `skipped`, or `pending`/unknown).
+    VerificationDispatchResolved {
+        dispatch_id: String,
+        verdict: Option<cas_types::VerificationStatus>,
+    },
+    /// A verification dispatch timed out without a verdict.
+    VerificationDispatchTimedOut {
+        dispatch_id: String,
+    },
+    /// An active or held `worktree_merge` pipeline record exists (e.g. merge
+    /// receipt `preparing` / `queued_on_verdict` / `held` / `merged`, armed
+    /// `merge-ci-retries`, or a `landing-candidates` entry).
+    MergeInFlight {
+        state: String,
+        detail: Option<String>,
+    },
+}
+
 /// Data for the director panel
 #[derive(Debug, Clone)]
 pub struct DirectorData {
@@ -245,6 +277,9 @@ pub struct DirectorData {
     /// tasks staffing refuses for a dead epic lane, and, while the supervisor
     /// stands alone, those that await a decision (cas-979c).
     pub start_gated_task_ids: HashSet<String>,
+    /// Live `worktree_merge` verification dispatch or merge pipeline state
+    /// keyed by task id (cas-3d12).
+    pub merge_pipeline_states: HashMap<String, MergePipelineState>,
 }
 
 impl DirectorData {
@@ -603,6 +638,7 @@ impl DirectorData {
                 .filter(|(_, round)| *round < qa_max_rounds)
                 .map(|(reviewer, _)| reviewer)
                 .collect::<HashSet<_>>();
+        let merge_pipeline_states = load_merge_pipeline_states(cas_dir, &tasks);
 
         let mut agent_id_to_name = HashMap::new();
         let agents: Vec<AgentSummary> = agents_list
@@ -751,6 +787,7 @@ impl DirectorData {
             reminders,
             epic_closed_counts,
             start_gated_task_ids,
+            merge_pipeline_states,
         })
     }
 
@@ -964,6 +1001,383 @@ fn load_reminders(store: &SqliteReminderStore) -> Vec<Reminder> {
     all.extend(store.list_suspended(None).unwrap_or_default());
     all.extend(store.list_recently_fired(60).unwrap_or_default());
     all
+}
+
+/// Load live `worktree_merge` verification dispatch and merge pipeline states
+/// for non-terminal tasks (cas-3d12). Read-only and bounded so director
+/// snapshots stay within their refresh budget even on long-lived stores.
+fn load_merge_pipeline_states(cas_dir: &Path, tasks: &[Task]) -> HashMap<String, MergePipelineState> {
+    let active_tasks: HashMap<&str, &Task> = tasks
+        .iter()
+        .filter(|task| !task.is_terminal() && task.task_type != TaskType::Epic)
+        .map(|task| (task.id.as_str(), task))
+        .collect();
+    if active_tasks.is_empty() {
+        return HashMap::new();
+    }
+    let task_ids: Vec<String> = active_tasks.keys().map(|id| (*id).to_string()).collect();
+    let mut states = HashMap::new();
+
+    // 1. Live verification dispatches + bound verdicts from SQLite (read-only).
+    let queued_dir = cas_dir.join("verification-queued-merges");
+    for (task_id, (dispatch_id, state, verdict)) in
+        cas_store::latest_verification_dispatch_states(cas_dir, &task_ids).unwrap_or_default()
+    {
+        let pipeline = match state {
+            cas_types::VerificationDispatchState::Pending
+            | cas_types::VerificationDispatchState::Claimed => {
+                let queued_on_verdict = queued_dir.join(&dispatch_id).exists()
+                    || queued_dir.join(format!("{dispatch_id}.claimed")).exists();
+                MergePipelineState::VerificationDispatchActive {
+                    dispatch_id,
+                    state,
+                    queued_on_verdict,
+                }
+            }
+            cas_types::VerificationDispatchState::TimedOut => {
+                MergePipelineState::VerificationDispatchTimedOut { dispatch_id }
+            }
+            cas_types::VerificationDispatchState::Resolved => {
+                MergePipelineState::VerificationDispatchResolved {
+                    dispatch_id,
+                    verdict,
+                }
+            }
+            cas_types::VerificationDispatchState::Invalidated => continue,
+        };
+        states.insert(task_id, pipeline);
+    }
+
+    // 2. Rejected pre-merge repair still sitting on the rejected anchor.
+    for (task_id, task) in &active_tasks {
+        if states.contains_key(*task_id) {
+            continue;
+        }
+        if let Some(repair) = &task.deliverables.premerge_repair
+            && task.deliverables.factory_branch_anchor.as_deref()
+                == Some(repair.rejected_anchor.as_str())
+        {
+            states.insert(
+                (*task_id).to_string(),
+                MergePipelineState::VerificationDispatchResolved {
+                    dispatch_id: repair.dispatch_id.clone(),
+                    verdict: Some(cas_types::VerificationStatus::Rejected),
+                },
+            );
+        }
+    }
+
+    // 3. Armed merge CI retries (O(1) stat per remaining task).
+    let retry_dir = cas_dir.join(cas_store::MERGE_CI_RETRY_DIR);
+    for task_id in active_tasks.keys() {
+        if states.contains_key(*task_id) {
+            continue;
+        }
+        let path = retry_dir.join(format!("{task_id}.json"));
+        if !path.is_file() {
+            continue;
+        }
+        let detail = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .and_then(|value| {
+                value
+                    .get("gate_hold")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
+        states.insert(
+            (*task_id).to_string(),
+            MergePipelineState::MergeInFlight {
+                state: "ci_pending_retry_armed".to_string(),
+                detail,
+            },
+        );
+    }
+
+    // 4. In-flight or held worktree_merge receipts (bounded read).
+    let remaining: HashSet<&str> = active_tasks
+        .keys()
+        .copied()
+        .filter(|id| !states.contains_key(*id))
+        .collect();
+    if !remaining.is_empty() {
+        load_in_flight_merge_receipts(cas_dir, &remaining, &mut states);
+    }
+
+    // 5. Landing-candidate queue state (0-few small files per target branch).
+    let remaining: HashMap<&str, &Task> = active_tasks
+        .iter()
+        .filter(|(id, _)| !states.contains_key(**id))
+        .map(|(id, task)| (*id, *task))
+        .collect();
+    if !remaining.is_empty() {
+        load_landing_candidate_states(cas_dir, &remaining, &mut states);
+    }
+
+    states
+}
+
+fn load_in_flight_merge_receipts(
+    cas_dir: &Path,
+    remaining: &HashSet<&str>,
+    states: &mut HashMap<String, MergePipelineState>,
+) {
+    let dir = cas_dir.join("merge-receipts");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let mut active_files = Vec::new();
+    let mut json_files = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        match path.extension().and_then(|ext| ext.to_str()) {
+            Some("active") => active_files.push(path),
+            Some("json") => json_files.push(path),
+            _ => {}
+        }
+    }
+
+    // Long-lived stores can accumulate thousands of historical receipt JSONs.
+    // Scan all JSONs in small/test directories; in large directories follow
+    // only recently-updated `.active` pointers so refresh stays sub-millisecond.
+    let candidate_paths: Vec<PathBuf> = if json_files.len() <= 64 {
+        json_files
+    } else {
+        let cutoff = std::time::SystemTime::now()
+            .checked_sub(std::time::Duration::from_secs(6 * 3600));
+        let mut resolved = Vec::new();
+        let mut seen_paths = HashSet::new();
+        for active in active_files {
+            if let Some(cutoff) = cutoff
+                && active
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|mtime| mtime < cutoff)
+            {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&active) else {
+                continue;
+            };
+            let Ok(receipt_id) = serde_json::from_slice::<String>(&bytes) else {
+                continue;
+            };
+            if receipt_id.is_empty()
+                || !receipt_id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            {
+                continue;
+            }
+            let receipt_path = dir.join(format!("{receipt_id}.json"));
+            if seen_paths.insert(receipt_path.clone()) {
+                resolved.push(receipt_path);
+            }
+        }
+        resolved
+    };
+
+    // Track the newest receipt per task across all states so a newer
+    // `completed`/`refused` receipt supersedes an older `held`/`preparing` one.
+    let mut newest: HashMap<String, (std::time::SystemTime, String, String, Option<String>)> =
+        HashMap::new();
+    for path in candidate_paths {
+        let mtime = path
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        let Some(task_id) = value.get("task_id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if !remaining.contains(task_id) {
+            continue;
+        }
+        let Some(state) = value.get("state").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let replace = newest.get(task_id).is_none_or(|(prev_time, prev_name, _, _)| {
+            (mtime, file_name.as_str()) > (*prev_time, prev_name.as_str())
+        });
+        if !replace {
+            continue;
+        }
+        let reason = value
+            .pointer("/result/error/data/reason")
+            .or_else(|| value.pointer("/result/ok/structured_content/reason"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty());
+        let short_receipt = value
+            .get("receipt_id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|id| &id[..id.len().min(8)]);
+        let detail = match (reason, short_receipt) {
+            (Some(reason), Some(rid)) => Some(format!("{reason}, receipt {rid}")),
+            (Some(reason), None) => Some(reason.to_string()),
+            (None, Some(rid)) => Some(format!("receipt {rid}")),
+            (None, None) => None,
+        };
+        newest.insert(
+            task_id.to_string(),
+            (mtime, file_name, state.to_string(), detail),
+        );
+    }
+
+    for (task_id, (_, _, state, detail)) in newest {
+        if matches!(
+            state.as_str(),
+            "preparing" | "queued_on_verdict" | "held" | "merged"
+        ) {
+            states.insert(
+                task_id,
+                MergePipelineState::MergeInFlight { state, detail },
+            );
+        }
+    }
+}
+
+fn load_landing_candidate_states(
+    cas_dir: &Path,
+    remaining: &HashMap<&str, &Task>,
+    states: &mut HashMap<String, MergePipelineState>,
+) {
+    let dir = cas_dir.join("landing-candidates");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let matches_anchor = |task: &Task, member: &serde_json::Value| -> bool {
+        let Some(sha) = member.get("sha").and_then(|v| v.as_str()) else {
+            return true;
+        };
+        task.deliverables
+            .factory_branch_anchor
+            .as_deref()
+            .is_none_or(|anchor| anchor == sha)
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        if let Some(candidate) = value.get("candidate").filter(|v| v.is_object()) {
+            let admitted: HashSet<&str> = candidate
+                .get("admitted")
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item.get("task").and_then(|v| v.as_str()))
+                .collect();
+            let reference = candidate
+                .get("reference")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            for member in candidate
+                .get("members")
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+            {
+                let Some(task_id) = member.get("task").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                if let Some(task) = remaining.get(task_id)
+                    && !states.contains_key(task_id)
+                    && matches_anchor(task, member)
+                {
+                    let state = if admitted.contains(task_id) {
+                        "landing_candidate_admitted"
+                    } else {
+                        "landing_candidate_proving"
+                    };
+                    states.insert(
+                        task_id.to_string(),
+                        MergePipelineState::MergeInFlight {
+                            state: state.to_string(),
+                            detail: reference.clone(),
+                        },
+                    );
+                }
+            }
+        }
+        for bucket in ["waiting", "singles"] {
+            for member in value
+                .get(bucket)
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+            {
+                let Some(task_id) = member.get("task").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                if let Some(task) = remaining.get(task_id)
+                    && !states.contains_key(task_id)
+                    && matches_anchor(task, member)
+                {
+                    states.insert(
+                        task_id.to_string(),
+                        MergePipelineState::MergeInFlight {
+                            state: "landing_candidate_queued".to_string(),
+                            detail: None,
+                        },
+                    );
+                }
+            }
+        }
+        for (bucket, label) in [
+            ("red", "landing_candidate_red"),
+            ("unbuilt", "landing_candidate_unbuilt"),
+        ] {
+            for item in value
+                .get(bucket)
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+            {
+                let Some(member) = item.get("member") else {
+                    continue;
+                };
+                let Some(task_id) = member.get("task").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                if let Some(task) = remaining.get(task_id)
+                    && !states.contains_key(task_id)
+                    && matches_anchor(task, member)
+                {
+                    let reason = item
+                        .get("reason")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    states.insert(
+                        task_id.to_string(),
+                        MergePipelineState::MergeInFlight {
+                            state: label.to_string(),
+                            detail: reason,
+                        },
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// A repo to check for git changes
@@ -1695,6 +2109,7 @@ mod tests {
             reminders: Vec::new(),
             epic_closed_counts: HashMap::new(),
             start_gated_task_ids: Default::default(),
+            merge_pipeline_states: Default::default(),
         };
 
         let live_groups = data.live_epic_groups();

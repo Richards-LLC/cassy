@@ -475,6 +475,7 @@ fn make_data_with_in_progress(assignee: &str) -> DirectorData {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     }
 }
 
@@ -729,6 +730,7 @@ pub fn test_dbbb_idle_suppressed_when_worker_has_assigned_ready_task() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     let config = default_config();
 
@@ -824,6 +826,7 @@ pub fn test_blocked_idle_uses_lifecycle_instead_of_a_second_prompt() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let event = DirectorEvent::WorkerIdle {
@@ -882,6 +885,7 @@ pub fn test_dbbb_idle_suppressed_via_session_id_in_ready_open_task() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     // The reverse-lookup maps session ID → display name.
     data.agent_id_to_name
@@ -941,6 +945,7 @@ pub fn test_dbbb_agent_registered_suppressed_via_session_id_in_ready_open_task()
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let event = DirectorEvent::AgentRegistered {
@@ -1086,5 +1091,166 @@ pub fn idle_relays_and_merge_relays_use_the_status_verdict() {
         let mut ordinary = prompt.clone();
         apply_idle_liveness(&mut ordinary, "wolf", &Observation { state: Liveness::WaitingForInput, evidence: "idle".into() });
         assert_eq!(ordinary.text.lines().last(), prompt.text.lines().last());
+    }
+}
+
+/// cas-3d12: when a task targeting protected `main` already has a live
+/// `worktree_merge` verification dispatch (pending/claimed/queued/approved/rejected)
+/// or merge pipeline state, WorkerIdle MERGE REQUIRED must name that state,
+/// route through `factory action=worktree_merge`, and never emit manual
+/// `gh pr create` or `gh pr merge` instructions. Without any dispatch/pipeline
+/// state, protected `main` retains the PR route (negative control).
+// app-test #[test]
+pub fn cas_3d12_worker_idle_merge_alert_reports_dispatch_state_without_manual_pr_path() {
+    use cas_factory::MergePipelineState;
+    use cas_types::{VerificationDispatchState, VerificationStatus};
+
+    fn backtick_commands(text: &str) -> Vec<Vec<&str>> {
+        text.split('`')
+            .skip(1)
+            .step_by(2)
+            .map(|cmd| cmd.split_whitespace().collect())
+            .collect()
+    }
+    let has_gh_pr_op = |text: &str, op: &str| {
+        backtick_commands(text)
+            .iter()
+            .any(|words| matches!(words.as_slice(), ["gh", "pr", sub, ..] if *sub == op))
+    };
+    let has_action_arg = |text: &str, arg: &str| {
+        backtick_commands(text)
+            .iter()
+            .any(|words| words.contains(&arg))
+    };
+
+    let cases: &[(&str, Option<MergePipelineState>, &[&str], &[&str], bool)] = &[
+        (
+            "queued_on_verdict",
+            Some(MergePipelineState::VerificationDispatchActive {
+                dispatch_id: "vdispatch-queued".into(),
+                state: VerificationDispatchState::Pending,
+                queued_on_verdict: true,
+            }),
+            &["queued_on_verdict", "pending", "vdispatch-queued"],
+            &["action=worktree_merge"],
+            false,
+        ),
+        (
+            "claimed_active",
+            Some(MergePipelineState::VerificationDispatchActive {
+                dispatch_id: "vdispatch-claimed".into(),
+                state: VerificationDispatchState::Claimed,
+                queued_on_verdict: false,
+            }),
+            &["claimed", "vdispatch-claimed"],
+            &["action=worktree_merge"],
+            false,
+        ),
+        (
+            "approved_dispatch",
+            Some(MergePipelineState::VerificationDispatchResolved {
+                dispatch_id: "vdispatch-approved".into(),
+                verdict: Some(VerificationStatus::Approved),
+            }),
+            &["approved", "vdispatch-approved"],
+            &["action=worktree_merge"],
+            false,
+        ),
+        (
+            "rejected_dispatch",
+            Some(MergePipelineState::VerificationDispatchResolved {
+                dispatch_id: "vdispatch-rejected".into(),
+                verdict: Some(VerificationStatus::Rejected),
+            }),
+            &["rejected", "vdispatch-rejected"],
+            &["action=request_changes", "action=worktree_merge"],
+            false,
+        ),
+        (
+            "preparing_pipeline",
+            Some(MergePipelineState::MergeInFlight {
+                state: "preparing".into(),
+                detail: Some("receipt 191bec72".into()),
+            }),
+            &["preparing", "191bec72"],
+            &["action=worktree_merge"],
+            false,
+        ),
+        (
+            "no_dispatch_control",
+            None,
+            &[],
+            &[],
+            true,
+        ),
+    ];
+
+    for (label, pipeline, state_tokens, action_args, expects_manual_pr) in cases {
+        let lease = ActiveLeaseSummary {
+            task_id: "cas-89f0".into(),
+            task_title: "Protect main merge path".into(),
+            task_status: TaskStatus::AwaitingMerge,
+            close_rejected_reason: Some("MERGE REQUIRED".into()),
+        };
+        let event = DirectorEvent::WorkerIdle {
+            worker: "swift-fox".into(),
+            active_task: Some(lease.clone()),
+        };
+        let mut data = make_data(0);
+        let mut summary = task_with_status("cas-89f0", Some("swift-fox"), TaskStatus::AwaitingMerge);
+        summary.branch = Some("main".into());
+        data.in_progress_tasks = vec![summary];
+        data.agents[0].active_lease = Some(lease);
+        if let Some(pipeline) = pipeline {
+            data.merge_pipeline_states
+                .insert("cas-89f0".into(), pipeline.clone());
+        }
+
+        let revalidated = revalidate_event_for_delivery_with_focus(&event, &data, "supervisor", None)
+            .expect("parked AwaitingMerge WorkerIdle must survive revalidation");
+        let prompt = generate_prompt(
+            &revalidated,
+            &data,
+            &data,
+            "supervisor",
+            &default_config(),
+            codex(),
+            codex(),
+            &HashSet::new(),
+            None,
+        )
+        .expect("parked AwaitingMerge WorkerIdle must render a prompt");
+
+        for token in *state_tokens {
+            assert!(
+                prompt.text.contains(token),
+                "{label}: expected `{token}` in prompt:\n{}",
+                prompt.text
+            );
+        }
+        for arg in *action_args {
+            assert!(
+                has_action_arg(&prompt.text, arg),
+                "{label}: expected command arg `{arg}` in prompt:\n{}",
+                prompt.text
+            );
+        }
+        assert_eq!(
+            has_gh_pr_op(&prompt.text, "create"),
+            *expects_manual_pr,
+            "{label}: unexpected gh pr create routing:\n{}",
+            prompt.text
+        );
+        assert_eq!(
+            has_gh_pr_op(&prompt.text, "merge"),
+            *expects_manual_pr,
+            "{label}: unexpected gh pr merge routing:\n{}",
+            prompt.text
+        );
+        assert!(
+            !prompt.text.to_lowercase().contains("assign"),
+            "{label}: AwaitingMerge prompt must not look like an assign nudge:\n{}",
+            prompt.text
+        );
     }
 }

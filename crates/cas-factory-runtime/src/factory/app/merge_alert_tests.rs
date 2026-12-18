@@ -1804,4 +1804,210 @@ pub fn cas_d49a_merged_delivery_with_exited_job_wakes_once_across_lost_reads_and
     assert!(!next[0].text.contains("Detached job"), "the same exit is reported once: {}", next[0].text);
 }
 
+/// cas-3d12: real store + Git replay of WorkerIdle READY TO MERGE alerts
+/// targeting `main`. When a verification dispatch (active/queued_on_verdict or
+/// rejected) or an in-flight `worktree_merge` receipt exists, both parked and
+/// active-ready relays — plus `refresh_ci_merge_signal` on an already-queued
+/// prompt — report the live state, point to `factory action=worktree_merge`,
+/// and emit no `gh pr create` or `gh pr merge` instruction.
+// app-test #[test]
+pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_main() {
+    fn backtick_commands(text: &str) -> Vec<Vec<&str>> {
+        text.split('`')
+            .skip(1)
+            .step_by(2)
+            .map(|cmd| cmd.split_whitespace().collect())
+            .collect()
+    }
+    let has_gh_pr_op = |text: &str, op: &str| {
+        backtick_commands(text)
+            .iter()
+            .any(|words| matches!(words.as_slice(), ["gh", "pr", sub, ..] if *sub == op))
+    };
+    let has_worktree_merge = |text: &str| {
+        backtick_commands(text)
+            .iter()
+            .any(|words| words.contains(&"action=worktree_merge"))
+    };
+    let setup_main_fixture = || {
+        let f = Fixture::new();
+        git(f.repo.path(), &["branch", "main", "epic/test"]);
+        git(f.repo.path(), &["push", "-q", "origin", "main"]);
+        let tasks = crate::store::open_task_store_local(&f.app.cas_dir).unwrap();
+        let mut task = tasks.get("cas-9efb-test").unwrap();
+        task.deliverables.work_target.as_mut().unwrap().target_branch = "main".into();
+        tasks.update(&task).unwrap();
+        let agents = crate::store::open_agent_store(&f.app.cas_dir).unwrap();
+        let mut supervisor = cas_types::Agent::new_with_role(
+            "sup-3d12".into(),
+            f.app.supervisor_name.clone(),
+            cas_types::AgentRole::Supervisor,
+        );
+        supervisor.status = cas_types::AgentStatus::Active;
+        agents.register(&supervisor).unwrap();
+        f
+    };
+
+    // 1. Parked delivery with active verification dispatch + queued_on_verdict marker.
+    {
+        let mut f = setup_main_fixture();
+        let dispatch = cas_store::create_verification_dispatch_bound(
+            &f.app.cas_dir,
+            "cas-9efb-test",
+            "sup-3d12",
+            "sup-3d12",
+            &cas_types::VerificationProofBoundary::task(),
+            Utc::now() + chrono::Duration::minutes(10),
+            false,
+        )
+        .unwrap();
+        let queued = f.app.cas_dir.join("verification-queued-merges");
+        std::fs::create_dir_all(&queued).unwrap();
+        std::fs::write(queued.join(&dispatch.id), b"").unwrap();
+
+        let prompts = f.relay();
+        assert_eq!(prompts.len(), 1, "{prompts:?}");
+        assert!(prompts[0].is_merge_ready());
+        let text = &prompts[0].text;
+        assert!(text.contains("queued_on_verdict"), "{text}");
+        assert!(text.contains("pending"), "{text}");
+        assert!(text.contains(&dispatch.id), "{text}");
+        assert!(has_worktree_merge(text), "{text}");
+        assert!(!has_gh_pr_op(text, "create") && !has_gh_pr_op(text, "merge"), "{text}");
+    }
+
+    // 2. Parked delivery whose verifier already rejected the dispatch (cas-89f0).
+    {
+        let mut f = setup_main_fixture();
+        let dispatch = cas_store::create_verification_dispatch_bound(
+            &f.app.cas_dir,
+            "cas-9efb-test",
+            "sup-3d12",
+            "sup-3d12",
+            &cas_types::VerificationProofBoundary::task(),
+            Utc::now() + chrono::Duration::minutes(10),
+            false,
+        )
+        .unwrap();
+        let mut verdict =
+            cas_types::Verification::new("ver-3d12-rej".into(), "cas-9efb-test".into());
+        verdict.status = cas_types::VerificationStatus::Rejected;
+        verdict.provenance = cas_types::VerificationProvenance::SupervisorDirect;
+        verdict.agent_id = Some("sup-3d12".into());
+        verdict.issuer_agent_id = Some("sup-3d12".into());
+        verdict.dispatch_id = Some(dispatch.id.clone());
+        let conn = cas_store::shared_db::shared_connection(&f.app.cas_dir.join("cas.db")).unwrap();
+        let mut guard = conn.lock().unwrap();
+        let tx = guard.transaction().unwrap();
+        cas_store::add_verification_with_conn(&tx, &verdict).unwrap();
+        assert!(
+            cas_store::resolve_verification_dispatch_with_conn(
+                &tx,
+                &dispatch.id,
+                "sup-3d12",
+                None,
+                true,
+            )
+            .unwrap()
+            .is_some()
+        );
+        tx.commit().unwrap();
+        drop(guard);
+
+        let prompts = f.relay();
+        assert_eq!(prompts.len(), 1, "{prompts:?}");
+        assert!(prompts[0].is_merge_ready());
+        let text = &prompts[0].text;
+        assert!(text.contains("rejected"), "{text}");
+        assert!(text.contains(&dispatch.id), "{text}");
+        assert!(has_worktree_merge(text), "{text}");
+        assert!(!has_gh_pr_op(text, "create") && !has_gh_pr_op(text, "merge"), "{text}");
+    }
+
+    // 3. Active worker-declared-ready delivery (ready_prompt) with an in-flight
+    //    `worktree_merge` preparing receipt — no dispatch row yet.
+    {
+        let mut f = setup_main_fixture();
+        f.in_progress();
+        let receipts = f.app.cas_dir.join("merge-receipts");
+        std::fs::create_dir_all(&receipts).unwrap();
+        std::fs::write(
+            receipts.join("191bec72-0000-0000-0000-000000000000.json"),
+            serde_json::json!({
+                "receipt_id": "191bec72-0000-0000-0000-000000000000",
+                "task_id": "cas-9efb-test",
+                "source": "merge-w",
+                "state": "preparing",
+                "mutation_outcome": "IN_PROGRESS"
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let prompt = f
+            .relay()
+            .into_iter()
+            .find(|prompt| prompt.is_merge_ready())
+            .expect("active ready delivery must emit READY TO MERGE");
+        assert!(prompt.text.contains("preparing"), "{}", prompt.text);
+        assert!(prompt.text.contains("191bec72"), "{}", prompt.text);
+        assert!(has_worktree_merge(&prompt.text), "{}", prompt.text);
+        assert!(
+            !has_gh_pr_op(&prompt.text, "create") && !has_gh_pr_op(&prompt.text, "merge"),
+            "{}",
+            prompt.text
+        );
+    }
+
+    // 4. Negative control + late dispatch: an invalidated dispatch still keeps
+    //    the PR route on `main`, and once a fresh dispatch opens before release,
+    //    `refresh_prompt_for_delivery` strips `gh pr create`/`gh pr merge` and
+    //    reports the live dispatch state.
+    {
+        let mut f = setup_main_fixture();
+        let stale = cas_store::create_verification_dispatch_bound(
+            &f.app.cas_dir,
+            "cas-9efb-test",
+            "sup-3d12",
+            "sup-3d12",
+            &cas_types::VerificationProofBoundary::task(),
+            Utc::now() + chrono::Duration::minutes(10),
+            false,
+        )
+        .unwrap();
+        cas_store::invalidate_verification_dispatch_for_proof_drift(&f.app.cas_dir, &stale.id)
+            .unwrap();
+        assert_eq!(
+            cas_store::get_verification_dispatch(&f.app.cas_dir, &stale.id)
+                .unwrap()
+                .state,
+            cas_types::VerificationDispatchState::Invalidated
+        );
+
+        let mut prompt = f.relay().pop().expect("invalidated dispatch keeps main PR alert");
+        assert!(has_gh_pr_op(&prompt.text, "create"), "{}", prompt.text);
+        assert!(has_gh_pr_op(&prompt.text, "merge"), "{}", prompt.text);
+
+        let live = cas_store::create_verification_dispatch_bound(
+            &f.app.cas_dir,
+            "cas-9efb-test",
+            "sup-3d12",
+            "sup-3d12",
+            &cas_types::VerificationProofBoundary::task(),
+            Utc::now() + chrono::Duration::minutes(10),
+            false,
+        )
+        .unwrap();
+        assert!(f.app.refresh_prompt_for_delivery(&mut prompt));
+        assert!(prompt.text.contains(&live.id), "{}", prompt.text);
+        assert!(prompt.text.contains("pending"), "{}", prompt.text);
+        assert!(has_worktree_merge(&prompt.text), "{}", prompt.text);
+        assert!(
+            !has_gh_pr_op(&prompt.text, "create") && !has_gh_pr_op(&prompt.text, "merge"),
+            "{}",
+            prompt.text
+        );
+    }
+}
+
 // app-include: cas-cli/tests/factory_app/merge_alert.rs

@@ -140,6 +140,7 @@ impl ServerHandler for CasService {
         let mut info = ServerConfig::new(
             ServerCapabilities::builder()
                 .enable_tools()
+                .enable_tool_list_changed()
                 .enable_resources()
                 .enable_resources_list_changed()
                 .enable_prompts()

@@ -94,8 +94,11 @@ fn test_server_capabilities() {
 
     let info = service.get_info();
 
-    // Server should enable tools, resources, and prompts
-    assert!(info.capabilities.tools.is_some());
+    // Server should enable tools (with listChanged), resources, and prompts
+    assert_eq!(
+        info.capabilities.tools.as_ref().and_then(|tools| tools.list_changed),
+        Some(true)
+    );
     assert!(info.capabilities.resources.is_some());
     assert!(info.capabilities.prompts.is_some());
 }

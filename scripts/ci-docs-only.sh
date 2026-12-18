@@ -5,7 +5,7 @@ base="${BASE_SHA:?}"
 if [[ "$base" =~ ^0+$ ]]; then base="${ZERO_BASE_REF:?}"; fi
 merge_base="$(git merge-base "$base" HEAD)"
 while IFS= read -r -d '' draft; do
-    body_dir="$(mktemp -d)"
+    body_dir="$(mktemp -d "${TMPDIR:-/tmp}/ci-docs.XXXXXX")"
     python3 scripts/release-train-announce.py --validate "$draft" "$body_dir"
     rm -rf "$body_dir"
 done < <(git diff --name-only --diff-filter=ACMR -z "$merge_base" HEAD -- 'docs/release-notes/*draft*.md')

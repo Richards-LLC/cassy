@@ -124,8 +124,10 @@ impl MutationResponseReceipt {
         let open_lock = |extension| OpenOptions::new().read(true).write(true).create(true)
             .truncate(false).open(dispatch.with_extension(extension));
         let admission = open_lock("admit")?;
-        let _wait = cas_store::wait_budget::bound_waits_for(Duration::from_millis(100));
-        cas_store::wait_budget::lock_file_exclusive_within_budget(&admission, "merge admission")?;
+        {
+            let _wait = cas_store::wait_budget::bound_waits_for(Duration::from_millis(100));
+            cas_store::wait_budget::lock_file_exclusive_within_budget(&admission, "merge admission")?;
+        }
         let owner = open_lock("running")?;
         let running = match fs2::FileExt::try_lock_exclusive(&owner) {
             Ok(()) => false,
@@ -158,32 +160,52 @@ impl MutationResponseReceipt {
                     )));
                 }
                 if interrupted {
-                    let resolved_context = self.task.as_deref().and_then(|task_id| {
-                        let tasks = crate::store::open_task_store_local(root).ok()?;
-                        let task = tasks.get(task_id).ok()?;
-                        let work_target = task.deliverables.work_target.clone().or_else(|| {
-                            tasks
-                                .get_parent_epic(&task.id)
-                                .ok()
-                                .flatten()
-                                .and_then(|epic| epic.deliverables.work_target)
-                        })?;
-                        let ctx = crate::tools::core::task::repo_context::resolve_repo_context(
+                    let disposition = if status["mutation_outcome"].as_str() == Some("COMMITTED") {
+                        crate::factory_ci_retry::classify_dead_merge_receipt(
                             root,
-                            &work_target,
+                            &status,
+                            self.task.as_deref(),
+                            self.source.as_deref(),
+                            None,
                         )
-                        .ok()?;
-                        Some((ctx.repo_root, ctx.target_branch))
-                    });
-                    match crate::factory_ci_retry::classify_dead_merge_receipt(
-                        root,
-                        &status,
-                        self.task.as_deref(),
-                        self.source.as_deref(),
-                        resolved_context
-                            .as_ref()
-                            .map(|(repo, target)| (repo.as_path(), target.as_str())),
-                    ) {
+                    } else {
+                        let declared_target = self.task.as_deref().and_then(|task_id| {
+                            let tasks = crate::store::open_task_store_local(root).ok()?;
+                            let task = tasks.get(task_id).ok()?;
+                            task.deliverables.work_target.clone().or_else(|| {
+                                tasks
+                                    .get_parent_epic(&task.id)
+                                    .ok()
+                                    .flatten()
+                                    .and_then(|epic| epic.deliverables.work_target)
+                            })
+                        });
+                        match declared_target {
+                            Some(work_target) => {
+                                match crate::tools::core::task::repo_context::resolve_repo_context(
+                                    root,
+                                    &work_target,
+                                ) {
+                                    Ok(ctx) => crate::factory_ci_retry::classify_dead_merge_receipt(
+                                        root,
+                                        &status,
+                                        self.task.as_deref(),
+                                        self.source.as_deref(),
+                                        Some((ctx.repo_root.as_path(), ctx.target_branch.as_str())),
+                                    ),
+                                    Err(_) => crate::factory_ci_retry::DeadMergeDisposition::Unknown,
+                                }
+                            }
+                            None => crate::factory_ci_retry::classify_dead_merge_receipt(
+                                root,
+                                &status,
+                                self.task.as_deref(),
+                                self.source.as_deref(),
+                                None,
+                            ),
+                        }
+                    };
+                    match disposition {
                         crate::factory_ci_retry::DeadMergeDisposition::AlreadyLanded { commit } => {
                             status["state"] = "completed".into();
                             status["mutation_outcome"] = "COMMITTED".into();

@@ -2485,4 +2485,158 @@ async fn dead_pid_preparing_merge_receipt_reconciles_uncommitted_and_landed_with
             "armed retry handling the recovery must not emit a redundant interrupted notice"
         );
     }
+
+    // (d) Cross-repo declared work_target (no manual binding) + unresolvable work_target fail-closed:
+    //     1. Daemon sweep resolves Repo B via DeliveryWakeHooks::repo_context and reconciles an
+    //        already-landed cross-repo delivery as COMMITTED instead of misclassifying MissingCommit
+    //        on Repo A as Uncommitted.
+    //     2. worktree_merge fails closed to interrupted/UNKNOWN (without starting a new merge) when
+    //        resolve_repo_context fails for a declared work_target.
+    {
+        use cas_store::KnownRepoStore;
+
+        let mut env = TestEnvGuard::temp_home();
+        let (repo_a, cas_a, sup_a) = delivery_repo(
+            "crossa",
+            "cross-repo-a",
+            &mut env,
+            "project:github.com/org/cross-repo-a",
+            false,
+        );
+        run_git(&["push", "origin", "main"], &repo_a.root);
+
+        // Separate registered Repo B with its own hermetic bare origin; no manual binding row.
+        let repo_b = GitRepo::new();
+        run_git(
+            &["remote", "add", "origin", "git@github.com:org/cross-repo-b.git"],
+            &repo_b.root,
+        );
+        let origin_b = repo_b.root.join(".git/test-origin.git");
+        run_git(&["init", "-q", "--bare", origin_b.to_str().unwrap()], &repo_b.root);
+        run_git(
+            &[
+                "config",
+                &format!("url.{}.insteadOf", origin_b.display()),
+                "git@github.com:org/cross-repo-b.git",
+            ],
+            &repo_b.root,
+        );
+        run_git(&["push", "origin", "main"], &repo_b.root);
+        run_git(&["checkout", "-b", "factory/crossb-worker", "main"], &repo_b.root);
+        std::fs::write(repo_b.root.join("cross-b.txt"), "landed on repo B\n").unwrap();
+        run_git(&["add", "."], &repo_b.root);
+        run_git(&["commit", "-m", "repo B delivery"], &repo_b.root);
+        let repo_b_delivery_sha = git_stdout(&repo_b.root, &["rev-parse", "HEAD"]);
+        run_git(&["checkout", "main"], &repo_b.root);
+        run_git(
+            &["merge", "--no-ff", "-m", "land on repo B", "factory/crossb-worker"],
+            &repo_b.root,
+        );
+        run_git(&["push", "origin", "main"], &repo_b.root);
+        let repo_b_origin_tip = git_stdout(&origin_b, &["rev-parse", "refs/heads/main"]);
+        let cas_b = init_cas_dir(&repo_b.root).unwrap();
+        std::fs::write(
+            cas_b.join("config.toml"),
+            "[project]\ncanonical_id = \"github.com/org/cross-repo-b\"\n",
+        )
+        .unwrap();
+
+        let home_cas = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cas");
+        let known = cas_store::SqliteKnownRepoStore::open(&home_cas).unwrap();
+        known.init().unwrap();
+        known.upsert(&repo_b.root).unwrap();
+
+        let tasks_a = open_task_store(&cas_a).unwrap();
+        let mut cross_task = Task::new("cas-cross-landed".into(), "Cross-repo landed delivery".into());
+        cross_task.status = TaskStatus::AwaitingMerge;
+        cross_task.assignee = Some("crossb-worker".into());
+        cross_task.deliverables.factory_branch_anchor = Some(repo_b_delivery_sha);
+        cross_task.deliverables.work_target = Some(WorkTarget {
+            repo_selector: "project:github.com/org/cross-repo-b".into(),
+            target_branch: "main".into(),
+        });
+        tasks_a.add(&cross_task).unwrap();
+
+        let mut cross_req = coord_req("worktree_merge");
+        cross_req.id = Some("factory/crossb-worker".into());
+        cross_req.task_id = Some(cross_task.id.clone());
+        cross_req.allow_trunk = Some(true);
+        let cross_dead_id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+        let (cross_active, cross_receipt) =
+            seed_preparing_receipt(&cas_a, &cross_req, cross_dead_id, u32::MAX, None);
+
+        cas::factory_ci_retry::retry_pending(&cas_a, "crossa-factory")
+            .await
+            .unwrap();
+        assert!(!cross_active.exists(), "stale cross-repo .active pointer must be cleared");
+        let cross_after: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&cross_receipt).unwrap()).unwrap();
+        assert_eq!(cross_after["state"], "completed", "{cross_after}");
+        assert_eq!(cross_after["mutation_outcome"], "COMMITTED", "{cross_after}");
+        assert!(
+            cross_after["commit"]
+                .as_str()
+                .is_some_and(|text| text.contains(&repo_b_origin_tip)),
+            "cross-repo sweep must verify Repo B target tip: {cross_after}"
+        );
+        assert!(
+            !cas::store::open_prompt_queue_store(&cas_a)
+                .unwrap()
+                .peek_all(20)
+                .unwrap()
+                .iter()
+                .any(|row| row.source == format!("lifecycle-wake:merge-receipt-interrupted:{cross_dead_id}")),
+            "already-landed cross-repo delivery must not emit an interrupted notice"
+        );
+
+        // Unresolvable declared work_target in worktree_merge must fail closed to interrupted/UNKNOWN
+        // instead of falling back to Repo A and starting a new merge.
+        let mut stale_task = Task::new("cas-unresolvable-wt".into(), "Unresolvable work target".into());
+        stale_task.status = TaskStatus::AwaitingMerge;
+        stale_task.assignee = Some("stale-worker".into());
+        stale_task.deliverables.factory_branch_anchor = Some("e".repeat(40));
+        stale_task.deliverables.work_target = Some(WorkTarget {
+            repo_selector: "project:github.com/org/does-not-exist-cas-b046".into(),
+            target_branch: "main".into(),
+        });
+        tasks_a.add(&stale_task).unwrap();
+
+        let mut stale_req = coord_req("worktree_merge");
+        stale_req.id = Some("factory/stale-worker".into());
+        stale_req.task_id = Some(stale_task.id.clone());
+        stale_req.allow_trunk = Some(true);
+        let stale_dead_id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+        let (stale_active, stale_receipt) =
+            seed_preparing_receipt(&cas_a, &stale_req, stale_dead_id, u32::MAX, None);
+        let receipts_before = std::fs::read_dir(cas_a.join("merge-receipts"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+            .count();
+
+        let _dir = env.enter_dir(&repo_a.root);
+        let supervisor = delivery_service(&cas_a, &sup_a);
+        let replay = supervisor
+            .factory_with_budget_for_testing(stale_req, Duration::from_secs(60), Duration::ZERO)
+            .await
+            .expect("unresolvable work_target dead receipt must fail closed with interrupted replay");
+        let structured = replay.structured_content.as_ref().unwrap();
+        assert_eq!(structured["state"], "interrupted", "{structured}");
+        assert_eq!(structured["mutation_outcome"], "UNKNOWN", "{structured}");
+        assert_eq!(structured["receipt_id"], stale_dead_id, "{structured}");
+        assert!(!stale_active.exists(), "stale .active pointer must be cleared on fail-closed Unknown");
+        let stale_after: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&stale_receipt).unwrap()).unwrap();
+        assert_eq!(stale_after["state"], "interrupted");
+        assert_eq!(stale_after["mutation_outcome"], "UNKNOWN");
+        let receipts_after = std::fs::read_dir(cas_a.join("merge-receipts"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+            .count();
+        assert_eq!(
+            receipts_after, receipts_before,
+            "fail-closed Unknown must not start a fresh merge receipt"
+        );
+    }
 }

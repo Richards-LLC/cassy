@@ -176,18 +176,25 @@ case "$mode" in
     adopt)
         # An API outage is no evidence that the slot stopped. The workflow
         # bounds this poll separately from the runner timeout.
+        deadline=$((SECONDS + pickup_seconds))
         while :; do
-            state="$(heavy_state)" || state=''
+            state="$(heavy_state)" || state=unreadable
             IFS='|' read -r status conclusion created started <<<"$state"
             reason=''
             case "$status" in
-                completed)
-                    if [[ "$conclusion" == success ]] && archive_present; then
+                completed|'')
+                    # A hosted-only retry has no heavy sibling in this attempt,
+                    # but can still use an archive uploaded by the previous one.
+                    if [[ -z "$state" || "$conclusion" == success ]] && archive_present; then
                         echo "adopted the heavy-slot archive"
                         echo 'adopted=true' >>"$GITHUB_OUTPUT"
                         exit 0
                     fi
-                    reason="heavy job ended ${conclusion:-without a conclusion} without the archive"
+                    if [[ "$status" == completed ]]; then
+                        reason="heavy job ended ${conclusion:-without a conclusion} without the archive"
+                    elif (( ${GITHUB_RUN_ATTEMPT:-1} > 1 || SECONDS >= deadline )); then
+                        reason="no heavy job in this run attempt"
+                    fi
                     ;;
                 in_progress)
                     # The same pickup test as `late`: a late pickup skips its build.

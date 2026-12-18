@@ -23,11 +23,15 @@ case "$*" in
             else printf '{"runner_id":%s,"created_at":"2020-01-01T00:00:00Z","started_at":"2020-01-01T00:00:%02dZ"}\n' "${job%%:*}" "${job#*:}"; fi
         done | jq -sc '{jobs: .}' | jq -r "$(for a in "$@"; do [[ "${prev:-}" == --jq ]] && echo "$a"; prev="$a"; done)" ;;
     *'/runs/88/cancel'*) ;;
-    *'/attempts/2/jobs'*)
+    *'/attempts/'[12]'/jobs'*)
         [[ -s "$FAKE_STATES" ]] || exit 1
         state="$(head -n 1 "$FAKE_STATES")"
         (( $(wc -l <"$FAKE_STATES") > 1 )) && sed -i 1d "$FAKE_STATES"
         [[ "$state" == error ]] && exit 1
+        if [[ "$state" == hosted-only ]]; then
+            echo '{"jobs":[{"name":"Fast Validation — suite archive build","status":"in_progress"}]}'
+            exit 0
+        fi
         # <status> <conclusion|-> <seconds since queued> [<seconds queued before pickup>]
         IFS=' ' read -r status conclusion age pickup <<<"$state"
         [[ "$conclusion" == - ]] && conclusion=null || conclusion="\"$conclusion\""
@@ -72,12 +76,14 @@ chmod +x "$tmp/bin/gh"
 # run <mode> <artifact count> <state lines...>; prints the GITHUB_OUTPUT value.
 run() {
     local mode="$1" artifacts="$2"; shift 2
+    local -a command=("$script" "$mode")
+    [[ "$mode" != adopt ]] || command=(timeout 5 "$script" adopt)
     printf '%s\n' "$@" >"$tmp/states"
     : >"$tmp/output"
     # CI runs this suite inside a factory push; pin the ref so it is never inherited.
-    PATH="$tmp/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=77 GITHUB_RUN_ATTEMPT=2 GITHUB_REF="${REF:-refs/heads/main}" \
+    PATH="$tmp/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=77 GITHUB_RUN_ATTEMPT="${ATTEMPT:-2}" GITHUB_REF="${REF:-refs/heads/main}" \
         GITHUB_OUTPUT="$tmp/output" FAKE_STATES="$tmp/states" FAKE_ARTIFACTS="$artifacts" \
-        HEAVY_POLL_SECONDS="${HEAVY_POLL_SECONDS:-0}" "$script" "$mode" >"$tmp/log" 2>&1
+        HEAVY_POLL_SECONDS="${HEAVY_POLL_SECONDS:-0}" "${command[@]}" >"$tmp/log" 2>&1
     cat "$tmp/output"
 }
 
@@ -164,6 +170,10 @@ expect 'with two slots, another active run leaves one slot to the shards' $'shar
 if [[ "$(uname -s)" == Linux ]]; then
     expect 'adopts a successful heavy build that uploaded the archive' 'adopted=true' \
         "$(run adopt 1 'queued - 10' 'in_progress - 60' 'completed success 200')"
+    expect 'hosted-only retry adopts an earlier archive' 'adopted=true' "$(run adopt 1 hosted-only)"
+    expect 'hosted-only retry builds when no archive exists' 'adopted=false' "$(run adopt 0 hosted-only)"
+    expect 'a missing sibling on the first attempt gets a bounded pickup grace' 'adopted=false' \
+        "$(ATTEMPT=1 HEAVY_PICKUP_SECONDS=0 run adopt 0 hosted-only)"
     expect 'takes over when the heavy job succeeded without the archive' 'adopted=false' \
         "$(run adopt 0 'completed success 280')"
     expect 'takes over when the heavy build failed' 'adopted=false' \
@@ -180,6 +190,8 @@ if [[ "$(uname -s)" == Linux ]]; then
         "$(FAKE_PREFIX='Merge queue proof / ' run adopt 1 'completed success 200 3')"
     expect 'a transient API error and 600s since queueing never race a running slot' 'adopted=true' \
         "$(run adopt 1 'in_progress - 600 80' error 'completed success 610 80')"
+    expect 'a jobs API error never adopts an artifact before checking job failure' 'adopted=false' \
+        "$(run adopt 1 error 'completed failure 200')"
     expect 'builds when picked up inside the grace' 'skip=false' "$(run late 0 'in_progress - 100 89')"
     expect 'skips at the same deadline as hosted takeover' 'skip=true' "$(run late 0 'in_progress - 100 90')"
     expect 'skips when its own state is unreadable' 'skip=true' "$(run late 0 error)"

@@ -730,6 +730,10 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
                 # cas-e5b2: a later main push never cancels a landed commit's rollup.
                 for concurrency in (workflow['concurrency'], rollup):
                     self.assertNotEqual(group(concurrency, first), group(concurrency, second))
+                if ref == 'refs/heads/main':
+                    scoped = jobs['scoped-validation-fast']['concurrency']
+                    self.assertNotEqual(group(scoped, first), group(scoped, second))
+                    self.assertFalse(self.gh_expr(scoped['cancel-in-progress'], first))
 
         pr = {**older, 'github.event_name': 'pull_request', 'github.ref': 'refs/pull/42/merge',
               'github.event.pull_request.number': 42}

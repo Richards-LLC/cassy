@@ -55,8 +55,8 @@ platforms using POSIX file locks with isolated rustup fixtures: two simultaneous
 lanes perform one install; incomplete registries, missing standard-library files,
 and broken cargo fail clearly without mutating a preprovisioned toolchain.
 
-The queued-run watchdog runs its fixtures on macOS and Linux. It
-retains GNU `date -u -d` parsing when it succeeds and falls back to Python 3's
+The queued-run watchdog fixtures run on macOS and Linux. They
+retain GNU `date -u -d` parsing when it succeeds and fall back to Python 3's
 UTC-aware ISO-8601 parser for GitHub timestamps when it fails. The fixtures also
 force the fallback on Linux, cover UTC offsets/fractions and invalid timestamps,
 and verify that successful GNU parsing retains its exact result.

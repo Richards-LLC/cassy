@@ -1,16 +1,14 @@
 # Self-hosted Fast Validation pilot
 
 > **Current route (cas-dab7, cas-4d76).** cas-f95b deleted the pilot workflow
-> and the release lanes' self-hosted routing. Every canonical push to `main`,
-> and a `merge_group` run while `CI_RUNNER_ROUTE=local`, sends the suite
-> archive build to one `cas-ci-32core` slot as `ci.yml`'s `suite-archive-heavy`
-> job (warm, incremental). It routes there only while no other run holds the slot; a
-> busy slot sends the run hosted at once. The hosted archive job adopts the
-> slot's upload, or builds the archive itself when the slot job is not picked
-> up within 15 seconds (four minutes while suite shards hold the slots) or
-> unfinished at 10 minutes
-> (`scripts/heavy-suite-archive.sh`). The sections below record the pilot's
-> original design and measurements.
+> and the release lanes' self-hosted routing. Canonical pushes to `main` and
+> `factory/candidate/**` can use a warm `cas-ci-32core` slot for the suite
+> archive. Merge queue runs can use one when `CI_RUNNER_ROUTE=local`.
+> If no slot is available, the build runs hosted. Otherwise the hosted job
+> waits for the slot to finish and adopts its upload. It builds the archive
+> if the slot misses the 90-second pickup deadline or finishes without a
+> usable upload. A hosted-only retry reuses an existing archive or builds
+> one itself (`scripts/heavy-suite-archive.sh`).
 
 The uncached archive build in self-hosted run
 [32255590235](https://github.com/Richards-LLC/cassy/actions/runs/32255590235)
@@ -431,9 +429,10 @@ systemctl show cassy-actions-runner.service cassy-actions-runner-2.service \
   -p ReadWritePaths
 ```
 
-To demonstrate hosted fallback, stop the service, push a Rust-touched commit on
-a same-repository factory branch, and record that Fast Validation finishes with
-the hosted archive build. Restart the service only after capturing the receipt.
+To demonstrate hosted fallback, stop the service and run a Rust change through
+the factory landing candidate (`factory/candidate/<worker>/<sha>`). Record that
+Fast Validation finishes with the hosted archive build. Restart the service
+only after capturing the receipt.
 
 ## Mac CI slots (prowl)
 

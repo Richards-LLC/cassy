@@ -626,7 +626,7 @@ impl CasCore {
             }
             Ok(persisted_at) => {
                 let actor = self.get_agent_id().unwrap_or_else(|_| "unknown".into());
-                let ci_state = match crate::factory_delivery_wake::advance_task_with_ci_state(
+                let ci_state = match crate::factory_delivery_wake::advance_task(
                     &self.cas_root, &advanced, &actor, task.deliverables.factory_branch_anchor.as_deref(),
                 ) {
                     Ok(state) => state,

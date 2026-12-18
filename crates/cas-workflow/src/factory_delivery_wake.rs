@@ -651,13 +651,9 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
 
 /// A retried close has committed a new delivery boundary. Establish its
 /// watches before retiring automatic watches for the superseded boundary;
-/// explicit manual reminders keep their own lifecycle.
-pub fn advance_task(root: &Path, task: &Task, actor: &str, previous: Option<&str>) -> Result<()> {
-    advance_task_with_ci_state(root, task, actor, previous).map(|_| ())
-}
-
-/// Refresh completion edges for an advanced delivery boundary and return the observed tip CI state.
-pub fn advance_task_with_ci_state(
+/// explicit manual reminders keep their own lifecycle. Returns the observed
+/// tip CI state for the advanced delivery boundary.
+pub fn advance_task(
     root: &Path, task: &Task, actor: &str, previous: Option<&str>,
 ) -> Result<Option<&'static str>> {
     let ci_state = arm_task_with_ci_state(root, task, actor)?;

@@ -73,6 +73,10 @@ struct Cursor {
     /// A later turn does not cancel them; the alerts' keyed writes make a
     /// re-read repeat nothing.
     refused: VecDeque<Refusal>,
+    /// Per-transcript occurrence counters for id-less Antigravity `run_command`
+    /// skill reads, keyed by `(command_sha256, skill_name, resource_path)` so
+    /// Seam C skips occurrences already recorded by Seam B (`shell_read`).
+    agy_cmd_occurrences: HashMap<(String, String, String), u64>,
     #[cfg(any(test, feature = "test-support"))]
     before_read: Option<Box<dyn FnOnce(&Path) + Send>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -111,14 +115,20 @@ struct Pending {
     completed_shell_skill_reads: Vec<CompletedShellSkillRead>,
 }
 
-struct PendingShellSkillCall {
-    native_call_id: Option<String>,
+struct PendingShellSkillCommand {
     command: String,
     reads: Vec<cas_store::VerifiedSkillRead>,
 }
 
+struct PendingShellSkillCall {
+    native_call_id: Option<String>,
+    commands: Vec<PendingShellSkillCommand>,
+}
+
 struct CompletedShellSkillRead {
-    canonical_call_id: String,
+    native_call_id: Option<String>,
+    command: String,
+    step_id: String,
     skill_name: String,
     resource_path: String,
     tokens_loaded: u64,
@@ -295,20 +305,74 @@ fn code_mode_shell_commands(script: &str) -> Vec<String> {
         .collect()
 }
 
-fn agy_command_failed(value: &Value) -> bool {
-    let content = value
-        .get("content")
-        .and_then(Value::as_str)
-        .or_else(|| value.as_str());
-    let Some(raw) = content else {
-        return false;
-    };
-    raw.lines().any(|line| {
-        line.trim()
-            .strip_prefix("Command exited with code ")
-            .and_then(|rest| rest.trim().trim_end_matches('.').parse::<i64>().ok())
-            .is_some_and(|code| code != 0)
-    })
+fn text_reports_nonzero_exit(raw: &str) -> bool {
+    let mut seen_non_empty = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // Stop before command output body so skill docs mentioning exit codes
+        // never false-positive as shell failures.
+        if matches!(trimmed, "Output:" | "Command output:" | "Final output:") {
+            break;
+        }
+        for prefix in ["Process exited with code ", "Command exited with code "] {
+            if let Some(code) = trimmed
+                .strip_prefix(prefix)
+                .and_then(|rest| rest.split_whitespace().next())
+                .and_then(|tok| tok.trim_end_matches(['.', ',', ':']).parse::<i64>().ok())
+                && code != 0
+            {
+                return true;
+            }
+        }
+        if !seen_non_empty
+            && let Some(code) = trimmed
+                .strip_prefix("Exit code ")
+                .and_then(|rest| rest.split_whitespace().next())
+                .and_then(|tok| tok.trim_end_matches(['.', ',', ':']).parse::<i64>().ok())
+            && code != 0
+        {
+            return true;
+        }
+        seen_non_empty = true;
+    }
+    false
+}
+
+fn shell_command_failed(value: &Value) -> bool {
+    if value
+        .get("exitCode")
+        .or_else(|| value.get("exit_code"))
+        .or_else(|| value.pointer("/metadata/exit_code"))
+        .and_then(Value::as_i64)
+        .is_some_and(|code| code != 0)
+    {
+        return true;
+    }
+    if let Some(raw) = value.as_str()
+        && text_reports_nonzero_exit(raw)
+    {
+        return true;
+    }
+    for pointer in ["/content", "/output", "/stdout", "/stderr"] {
+        if let Some(raw) = value.pointer(pointer).and_then(Value::as_str)
+            && text_reports_nonzero_exit(raw)
+        {
+            return true;
+        }
+    }
+    if let Some(parts) = value.get("content").and_then(Value::as_array)
+        && parts.iter().any(|part| {
+            part.get("text")
+                .and_then(Value::as_str)
+                .is_some_and(text_reports_nonzero_exit)
+        })
+    {
+        return true;
+    }
+    false
 }
 
 fn transcript_result_bytes(value: &Value) -> usize {
@@ -729,20 +793,21 @@ impl Pending {
             self.observed_task_id = Some(task_id);
         }
         if self.shell_skill_calls.len() < 4096 {
-            let commands = extract_shell_commands(name, input);
-            for command in commands {
+            let mut matched_commands = Vec::new();
+            for command in extract_shell_commands(name, input) {
                 let reads = cas_store::extract_shell_skill_reads(&command, None, false);
                 if !reads.is_empty() {
-                    self.shell_skill_calls.insert(
-                        id.to_owned(),
-                        PendingShellSkillCall {
-                            native_call_id: native_call_id.map(str::to_owned),
-                            command,
-                            reads,
-                        },
-                    );
-                    break;
+                    matched_commands.push(PendingShellSkillCommand { command, reads });
                 }
+            }
+            if !matched_commands.is_empty() {
+                self.shell_skill_calls.insert(
+                    id.to_owned(),
+                    PendingShellSkillCall {
+                        native_call_id: native_call_id.map(str::to_owned),
+                        commands: matched_commands,
+                    },
+                );
             }
         }
     }
@@ -760,24 +825,23 @@ impl Pending {
         }
         if let Some(shell_call) = self.shell_skill_calls.remove(id)
             && !failed(result)
-            && !agy_command_failed(result)
+            && !shell_command_failed(result)
             && result_facts(result, 0).0.is_none_or(|code| code == 0)
         {
-            let canonical_call_id = cas_store::canonical_shell_call_id(
-                shell_call.native_call_id.as_deref(),
-                &self.id,
-                &shell_call.command,
-            );
-            let bytes_per_read =
-                transcript_result_bytes(result) / shell_call.reads.len().max(1);
+            let total_reads: usize = shell_call.commands.iter().map(|c| c.reads.len()).sum();
+            let bytes_per_read = transcript_result_bytes(result) / total_reads.max(1);
             let tokens_loaded = cas_store::estimate_bytes_tokens(bytes_per_read);
-            for read in shell_call.reads {
-                self.completed_shell_skill_reads.push(CompletedShellSkillRead {
-                    canonical_call_id: canonical_call_id.clone(),
-                    skill_name: read.skill_name,
-                    resource_path: read.resource_path,
-                    tokens_loaded,
-                });
+            for cmd in shell_call.commands {
+                for read in cmd.reads {
+                    self.completed_shell_skill_reads.push(CompletedShellSkillRead {
+                        native_call_id: shell_call.native_call_id.clone(),
+                        command: cmd.command.clone(),
+                        step_id: id.to_owned(),
+                        skill_name: read.skill_name,
+                        resource_path: read.resource_path,
+                        tokens_loaded,
+                    });
+                }
             }
         }
     }
@@ -855,6 +919,7 @@ impl Cursor {
             caught_up: false,
             refusal_streak: None,
             refused: VecDeque::new(),
+            agy_cmd_occurrences: HashMap::new(),
             #[cfg(any(test, feature = "test-support"))]
             before_read: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -940,7 +1005,49 @@ impl Cursor {
         {
             let project_id = crate::quality_ledger::project_scope(root);
             let harness = self.source.cli.backend().name().to_owned();
+            let conversation = self
+                .native_session
+                .as_deref()
+                .unwrap_or(&self.source.harness_session);
             for read in completed_skill_reads {
+                let canonical_call_id = if self.source.cli == cas_mux::SupervisorCli::Agy {
+                    if let Some(native_id) = read.native_call_id.as_deref() {
+                        cas_store::agy_shell_hook_call_id(Some(native_id), &read.command)
+                    } else {
+                        let cmd_sha = cas_store::shell_command_sha256(&read.command);
+                        let occ = self
+                            .agy_cmd_occurrences
+                            .entry((
+                                cmd_sha.clone(),
+                                read.skill_name.clone(),
+                                read.resource_path.clone(),
+                            ))
+                            .or_insert(0);
+                        *occ += 1;
+                        let hook_count = store
+                            .count_agy_hook_shell_reads(
+                                &self.source.agent_id,
+                                &read.skill_name,
+                                &read.resource_path,
+                                &cmd_sha,
+                            )
+                            .unwrap_or(0);
+                        if *occ <= hook_count {
+                            continue;
+                        }
+                        cas_store::agy_shell_transcript_call_id(
+                            conversation,
+                            &read.step_id,
+                            &cmd_sha,
+                        )
+                    }
+                } else {
+                    cas_store::canonical_shell_call_id(
+                        read.native_call_id.as_deref(),
+                        &turn.id,
+                        &read.command,
+                    )
+                };
                 let skill_source = if cas_runtime::builtins::builtin_skill_file(
                     self.source.cli,
                     &read.skill_name,
@@ -953,7 +1060,7 @@ impl Cursor {
                 };
                 let event_key = cas_store::skill_invocation_event_key(
                     &self.source.agent_id,
-                    &read.canonical_call_id,
+                    &canonical_call_id,
                     &read.skill_name,
                     &read.resource_path,
                 );
@@ -1471,6 +1578,7 @@ impl Cursor {
             self.applied_settings = None;
             self.refusal_streak = None;
             self.refused.clear();
+            self.agy_cmd_occurrences.clear();
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(hook) = self.before_read.take() {

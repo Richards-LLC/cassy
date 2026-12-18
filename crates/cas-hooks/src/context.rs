@@ -143,13 +143,22 @@ fn record_session_skill_catalog(
     }
 
     let project_root = cas_root.parent().unwrap_or(cas_root);
-    let mut skill_dirs = vec![project_root.join(".claude/skills")];
-    match harness_cli {
-        cas_mux::SupervisorCli::Codex => skill_dirs.push(project_root.join(".codex/skills")),
-        cas_mux::SupervisorCli::Agy => skill_dirs.push(project_root.join(".agents/skills")),
-        cas_mux::SupervisorCli::Grok => skill_dirs.push(project_root.join(".grok/skills")),
-        _ => {}
-    }
+    // Scan only the project skill directories each harness actually loads so
+    // Claude-synced `.claude/skills` entries never leak into Agy/Codex catalogs
+    // or overwrite Agy's `disable-model-invocation: true` builtin metadata.
+    let skill_dirs: Vec<std::path::PathBuf> = match harness_cli {
+        cas_mux::SupervisorCli::Claude => vec![project_root.join(".claude/skills")],
+        cas_mux::SupervisorCli::Codex => vec![project_root.join(".codex/skills")],
+        cas_mux::SupervisorCli::Agy => vec![project_root.join(".agents/skills")],
+        cas_mux::SupervisorCli::Grok => vec![
+            project_root.join(".claude/skills"),
+            project_root.join(".grok/skills"),
+        ],
+        cas_mux::SupervisorCli::OpenCode => vec![
+            project_root.join(".claude/skills"),
+            project_root.join(".opencode/skills"),
+        ],
+    };
     for dir in skill_dirs {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {

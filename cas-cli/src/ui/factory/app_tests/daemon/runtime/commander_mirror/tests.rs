@@ -111,6 +111,11 @@ fn codex_replay_recovers_a_predecessors_notice_only_for_the_same_route_cas_0be6(
 }
 
 #[test]
+fn codex_transcript_shell_rejects_process_exited_nonzero_and_captures_code_mode_reads_cas_6d70a() {
+    real::codex_transcript_shell_rejects_process_exited_nonzero_and_captures_code_mode_reads_cas_6d70a();
+}
+
+#[test]
 fn commander_envelopes_ignore_inline_and_quoted_markers() {
     real::commander_envelopes_ignore_inline_and_quoted_markers();
 }

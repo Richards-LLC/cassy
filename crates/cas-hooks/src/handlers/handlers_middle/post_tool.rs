@@ -652,11 +652,15 @@ fn record_post_tool_skill_invocation(
             if reads.is_empty() {
                 return;
             }
-            let call_id = cas_store::canonical_shell_call_id(
-                input.tool_use_id.as_deref(),
-                turn_seq,
-                command,
-            );
+            let call_id = if harness == "agy" || tool_name == "run_command" {
+                cas_store::agy_shell_hook_call_id(input.tool_use_id.as_deref(), command)
+            } else {
+                cas_store::canonical_shell_call_id(
+                    input.tool_use_id.as_deref(),
+                    turn_seq,
+                    command,
+                )
+            };
             let resp_bytes = response_text_bytes(input.tool_response.as_ref())
                 .map(|total| total / reads.len().max(1));
             for read in reads {

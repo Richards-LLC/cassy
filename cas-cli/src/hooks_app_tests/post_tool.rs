@@ -175,41 +175,55 @@ fn post_tool_captures_claude_agy_codex_skill_reads_and_rejects_non_reads_and_fai
     std::fs::write(wt_refs.join("tests.md"), "reference body line 1\nreference body line 2\n")
         .unwrap();
 
-    let hidden_dir = project.path().join(".claude/skills/local-dmi");
-    std::fs::create_dir_all(&hidden_dir).unwrap();
+    let claude_dmi_dir = project.path().join(".claude/skills/local-dmi");
+    let codex_dmi_dir = project.path().join(".codex/skills/local-dmi");
+    for dmi_dir in [&claude_dmi_dir, &codex_dmi_dir] {
+        std::fs::create_dir_all(dmi_dir).unwrap();
+        std::fs::write(
+            dmi_dir.join("SKILL.md"),
+            "---\nname: local-dmi\ndisable-model-invocation: true\n---\n\nHidden body\n",
+        )
+        .unwrap();
+    }
+
+    // Claude-synced non-role builtin (no disable-model-invocation) + Claude-only skill.
+    // Neither may leak into Agy or Codex catalogs or overwrite Agy's builtin DMI=true.
+    let claude_diag_dir = project.path().join(".claude/skills/cas-diagnosing-bugs");
+    std::fs::create_dir_all(&claude_diag_dir).unwrap();
     std::fs::write(
-        hidden_dir.join("SKILL.md"),
-        "---\nname: local-dmi\ndisable-model-invocation: true\n---\n\nHidden body\n",
+        claude_diag_dir.join("SKILL.md"),
+        "---\nname: cas-diagnosing-bugs\ndescription: Claude synced builtin\n---\n\nDiag body\n",
+    )
+    .unwrap();
+    let claude_only_dir = project.path().join(".claude/skills/claude-only");
+    std::fs::create_dir_all(&claude_only_dir).unwrap();
+    std::fs::write(
+        claude_only_dir.join("SKILL.md"),
+        "---\nname: claude-only\ndescription: Only for Claude\n---\n\nClaude body\n",
     )
     .unwrap();
 
     let cwd = project.path().to_string_lossy().to_string();
 
     // SessionStart records catalog presence distinguishing model-visible vs DMI across harnesses.
-    env.set("CAS_HOOK_HARNESS", "claude");
-    crate::hooks::build_context(
-        &HookInput {
-            session_id: "sess-claude".into(),
-            cwd: cwd.clone(),
-            hook_event_name: "SessionStart".into(),
-            ..Default::default()
-        },
-        5,
-        &cas_root,
-    )
-    .unwrap();
-    env.set("CAS_HOOK_HARNESS", "codex");
-    crate::hooks::build_context(
-        &HookInput {
-            session_id: "sess-codex".into(),
-            cwd: cwd.clone(),
-            hook_event_name: "SessionStart".into(),
-            ..Default::default()
-        },
-        5,
-        &cas_root,
-    )
-    .unwrap();
+    for (harness, session_id) in [
+        ("claude", "sess-claude"),
+        ("codex", "sess-codex"),
+        ("agy", "sess-agy"),
+    ] {
+        env.set("CAS_HOOK_HARNESS", harness);
+        crate::hooks::build_context(
+            &HookInput {
+                session_id: session_id.into(),
+                cwd: cwd.clone(),
+                hook_event_name: "SessionStart".into(),
+                ..Default::default()
+            },
+            5,
+            &cas_root,
+        )
+        .unwrap();
+    }
 
     // 1. Claude native Skill tool (strips namespace prefix).
     env.set("CAS_HOOK_HARNESS", "claude");
@@ -354,6 +368,18 @@ fn post_tool_captures_claude_agy_codex_skill_reads_and_rejects_non_reads_and_fai
     }
 
     let store = cas_store::SqliteSurfacedArtifactStore::open(&cas_root).unwrap();
+    // Verify Seam B wrote the exact Agy normalized-command key Seam C matches on.
+    assert_eq!(
+        store
+            .count_agy_hook_shell_reads(
+                "sess-agy",
+                "cas-writing-tests",
+                "SKILL.md",
+                &cas_store::shell_command_sha256("cat .claude/skills/cas-writing-tests/SKILL.md"),
+            )
+            .unwrap(),
+        1
+    );
     let report = store.skill_impact_v2(None, 100).unwrap();
     let wt = report
         .skills
@@ -366,7 +392,7 @@ fn post_tool_captures_claude_agy_codex_skill_reads_and_rejects_non_reads_and_fai
     assert_eq!(wt.channels.get("file_read").copied(), Some(2));
     assert_eq!(wt.channels.get("shell_read").copied(), Some(2));
 
-    // local-dmi is installed in both sessions, but only surfaced on Codex (which ignores DMI).
+    // local-dmi is installed in Claude and Codex (not Agy), and only surfaced on Codex.
     let dmi = report
         .skills
         .iter()
@@ -375,4 +401,43 @@ fn post_tool_captures_claude_agy_codex_skill_reads_and_rejects_non_reads_and_fai
     assert_eq!(dmi.installed_sessions, 2);
     assert_eq!(dmi.surfaced_sessions, 1);
     assert_eq!(dmi.invoked_sessions, 0);
+
+    // claude-only in .claude/skills/ must NEVER leak into Codex or Agy catalogs.
+    let claude_only = report
+        .skills
+        .iter()
+        .find(|s| s.skill_name == "claude-only")
+        .unwrap();
+    assert_eq!(claude_only.installed_sessions, 1);
+    assert_eq!(claude_only.surfaced_sessions, 1);
+
+    // Agy SessionStart must keep non-role builtin `cas-diagnosing-bugs` at model_visible=0
+    // even when `.claude/skills/cas-diagnosing-bugs/SKILL.md` exists without DMI.
+    let conn = cas_store::shared_db::shared_connection(&cas_root.join("cas.db")).unwrap();
+    let db = conn.lock().unwrap();
+    let agy_diag_visible: i64 = db
+        .query_row(
+            "SELECT m.model_visible
+             FROM session_skill_catalogs c
+             JOIN skill_catalog_members m ON m.catalog_sha256 = c.catalog_sha256
+             WHERE c.session_id = 'sess-agy' AND m.skill_name = 'cas-diagnosing-bugs'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        agy_diag_visible, 0,
+        "Agy non-role builtin must stay model_visible=0 when .claude/skills exists"
+    );
+    let agy_worker_visible: i64 = db
+        .query_row(
+            "SELECT m.model_visible
+             FROM session_skill_catalogs c
+             JOIN skill_catalog_members m ON m.catalog_sha256 = c.catalog_sha256
+             WHERE c.session_id = 'sess-agy' AND m.skill_name = 'cas-worker'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(agy_worker_visible, 1, "Agy role builtin must stay model_visible=1");
 }

@@ -3107,14 +3107,15 @@ pub fn a_refused_codex_supervisor_turn_is_retried_once_then_escalated_cas_2589()
     }
 }
 
-/// cas-6d70a: Antigravity worker turns must be scanned with `task_id` attribution
-/// and transcript shell skill reads must deduplicate with Seam B on the shared
-/// channel-agnostic `event_key` while recovering missed shell reads and ignoring `rg`.
+/// cas-6d70a: Antigravity worker turns must be scanned with `task_id` attribution,
+/// realistic id-less Agy `PLANNER_RESPONSE.tool_calls` must deduplicate against
+/// Seam B `shell_read` (preserving repeat calls without double-counting), recover
+/// missed shell reads via `transcript_shell`, and reject non-reads and failures.
 // app-test #[test]
 pub fn agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_reads_cas_6d70a() {
     use cas_store::{
         NewSkillInvocation, SkillSourceKind, SkillTriggerChannel, SqliteSurfacedArtifactStore,
-        SqliteTaskStore, TaskStore, skill_invocation_event_key,
+        SqliteTaskStore, TaskStore, agy_shell_hook_call_id, skill_invocation_event_key,
     };
     use cas_types::{Task, TaskStatus};
 
@@ -3152,30 +3153,36 @@ pub fn agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_read
     let transcript = state_dir.join("brain/conv-worker-1/.system_generated/logs/transcript.jsonl");
     std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
 
-    // Seam B already captured call-agy-1 via shell_read. Seam C must NOT double-count it.
+    // Seam B already captured two distinct repeat Agy `run_command` reads of
+    // `cas-writing-tests/SKILL.md` with real `toolCall.id` values (`t-1`, `t-2`).
+    // Seam C sees id-less `PLANNER_RESPONSE.tool_calls` and must NOT double-count either.
     let surface = SqliteSurfacedArtifactStore::open(&root).unwrap();
-    surface
-        .record_skill_invocation(&NewSkillInvocation {
-            event_key: skill_invocation_event_key(
-                "agy-worker-sess-1",
-                "call-agy-1",
-                "cas-writing-tests",
-                "SKILL.md",
-            ),
-            project_id: crate::quality_ledger::project_scope(&root),
-            session_id: "agy-worker-sess-1".into(),
-            task_id: Some("cas-agy-t1".into()),
-            skill_name: "cas-writing-tests".into(),
-            skill_source: SkillSourceKind::Builtin,
-            trigger_channel: SkillTriggerChannel::ShellRead,
-            resource_path: "SKILL.md".into(),
-            tokens_loaded: 100,
-            harness: "agy".into(),
-            model: Some("gemini-4-neon-xhigh".into()),
-            invoked_at: None,
-        })
-        .unwrap();
+    let wt_cmd = "cat .claude/skills/cas-writing-tests/SKILL.md";
+    for native_id in ["t-1", "t-2"] {
+        surface
+            .record_skill_invocation(&NewSkillInvocation {
+                event_key: skill_invocation_event_key(
+                    "agy-worker-sess-1",
+                    &agy_shell_hook_call_id(Some(native_id), wt_cmd),
+                    "cas-writing-tests",
+                    "SKILL.md",
+                ),
+                project_id: crate::quality_ledger::project_scope(&root),
+                session_id: "agy-worker-sess-1".into(),
+                task_id: Some("cas-agy-t1".into()),
+                skill_name: "cas-writing-tests".into(),
+                skill_source: SkillSourceKind::Builtin,
+                trigger_channel: SkillTriggerChannel::ShellRead,
+                resource_path: "SKILL.md".into(),
+                tokens_loaded: 100,
+                harness: "agy".into(),
+                model: Some("gemini-4-neon-xhigh".into()),
+                invoked_at: None,
+            })
+            .unwrap();
+    }
 
+    // Realistic Agy transcript: PLANNER_RESPONSE.tool_calls carry NO `id` field.
     let lines = [
         serde_json::json!({
             "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
@@ -3187,29 +3194,41 @@ pub fn agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_read
             "created_at": "2026-12-18T12:00:01Z",
             "model": "gemini-4-neon-xhigh", "input_tokens": 1000, "cache_read_tokens": 400, "output_tokens": 120,
             "tool_calls": [
-                {"id": "call-agy-1", "name": "run_command", "args": {"CommandLine": "\"cat .claude/skills/cas-writing-tests/SKILL.md\""}},
-                {"id": "call-agy-2", "name": "run_command", "args": {"CommandLine": "\"cat .claude/skills/cas-worker/SKILL.md\""}},
-                {"id": "call-agy-3", "name": "run_command", "args": {"CommandLine": "\"rg cas-writing-tests crates/\""}}
+                {"name": "run_command", "args": {"CommandLine": "\"cat .claude/skills/cas-writing-tests/SKILL.md\""}},
+                {"name": "run_command", "args": {"CommandLine": "\"cat .claude/skills/cas-writing-tests/SKILL.md\""}},
+                {"name": "run_command", "args": {"CommandLine": "\"cat .claude/skills/cas-worker/SKILL.md\""}},
+                {"name": "run_command", "args": {"CommandLine": "\"rg cas-writing-tests crates/\""}},
+                {"name": "run_command", "args": {"CommandLine": "\"cat .claude/skills/cas-supervisor/SKILL.md\""}}
             ]
         }),
         serde_json::json!({
             "step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
             "created_at": "2026-12-18T12:00:02Z",
-            "content": "Command exited with code 0\nwriting tests body"
+            "content": "Command exited with code 0\nwriting tests body 1"
         }),
         serde_json::json!({
             "step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE",
             "created_at": "2026-12-18T12:00:03Z",
-            "content": "Command exited with code 0\nworker contract body text"
+            "content": "Command exited with code 0\nwriting tests body 2"
         }),
         serde_json::json!({
             "step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "DONE",
             "created_at": "2026-12-18T12:00:04Z",
+            "content": "Command exited with code 0\nworker contract body text"
+        }),
+        serde_json::json!({
+            "step_index": 5, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            "created_at": "2026-12-18T12:00:05Z",
             "content": "Command exited with code 0\nrg output"
         }),
         serde_json::json!({
-            "step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
-            "created_at": "2026-12-18T12:00:05Z",
+            "step_index": 6, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            "created_at": "2026-12-18T12:00:06Z",
+            "content": "Command exited with code 1\ncat: No such file or directory"
+        }),
+        serde_json::json!({
+            "step_index": 7, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+            "created_at": "2026-12-18T12:00:07Z",
             "model": "gemini-4-neon-xhigh", "input_tokens": 200, "cache_read_tokens": 100, "output_tokens": 40,
             "content": "Done."
         }),
@@ -3228,6 +3247,9 @@ pub fn agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_read
     let agents = vec![worker];
     let mut state = MirrorScanState::default();
     scan_supervisor_replies(&root, temp.path(), "factory-agy", &queue, &agents, &mut state);
+    // Simulate a daemon restart rescanning from byte 0 — must remain idempotent.
+    let mut restarted = MirrorScanState::default();
+    scan_supervisor_replies(&root, temp.path(), "factory-agy", &queue, &agents, &mut restarted);
 
     let turns: Vec<_> = cas_store::quality_events_after(&root, 0, 20)
         .unwrap()
@@ -3239,7 +3261,7 @@ pub fn agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_read
     let payload = serde_json::to_value(&turns[0].payload).unwrap();
     assert_eq!(payload["spend"]["harness"], "agy");
 
-    // Dedup + fallback recovery + negative control verification.
+    // Dedup + repeat preservation + fallback recovery + negative control verification.
     let report = surface.skill_impact_v2(None, 50).unwrap();
     assert_eq!(report.coverage.agy_turns_without_task_id, 0);
     assert_eq!(report.coverage.turns_with_session_and_task, 1);
@@ -3249,10 +3271,10 @@ pub fn agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_read
         .find(|s| s.skill_name == "cas-writing-tests")
         .unwrap();
     assert_eq!(
-        deduped.invocation_count, 1,
-        "Seam B shell_read must not be double-counted by Seam C transcript_shell"
+        deduped.invocation_count, 2,
+        "Seam B repeat shell_reads must be preserved and never double-counted by id-less Seam C"
     );
-    assert_eq!(deduped.channels.get("shell_read").copied(), Some(1));
+    assert_eq!(deduped.channels.get("shell_read").copied(), Some(2));
     assert_eq!(deduped.channels.get("transcript_shell").copied(), None);
     let recovered = report
         .skills
@@ -3261,8 +3283,86 @@ pub fn agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_read
         .unwrap();
     assert_eq!(
         recovered.invocation_count, 1,
-        "Seam C transcript_shell must recover missed shell read"
+        "Seam C transcript_shell must recover missed shell read idempotently"
     );
     assert_eq!(recovered.channels.get("transcript_shell").copied(), Some(1));
     assert_eq!(recovered.invoked_tasks, 1);
+    assert!(
+        report.skills.iter().all(|s| s.skill_name != "cas-supervisor"),
+        "failed Agy run_command skill read must not be recorded"
+    );
+}
+
+/// cas-6d70a: Codex Seam C must reject non-zero `Process exited with code N`
+/// plain-text outputs lacking a legacy `Final output:` marker, keep successful
+/// reads whose stdout body mentions exit codes, and capture all skill reads
+/// across multiple `tools.exec_command` calls inside one Codex code-mode `exec`.
+// app-test #[test]
+pub fn codex_transcript_shell_rejects_process_exited_nonzero_and_captures_code_mode_reads_cas_6d70a()
+{
+    use cas_store::SqliteSurfacedArtifactStore;
+
+    let start = chrono::DateTime::parse_from_rfc3339("2026-12-18T13:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let at = |offset: i64| (start + chrono::Duration::seconds(offset)).to_rfc3339();
+    let turns = vec![
+        serde_json::json!({"timestamp": at(0), "type": "event_msg", "payload": {"type": "task_started", "turn_id": "turn-codex-1"}}),
+        serde_json::json!({"timestamp": at(1), "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Inspect skills"}]}}),
+        // Failed Codex unified-exec shell read WITHOUT `Final output:` header.
+        serde_json::json!({
+            "timestamp": at(2), "type": "response_item",
+            "payload": {
+                "type": "function_call", "name": "exec_command", "call_id": "call_missing",
+                "arguments": serde_json::json!({"cmd": "cat .claude/skills/missing-skill/SKILL.md"}).to_string()
+            }
+        }),
+        serde_json::json!({
+            "timestamp": at(3), "type": "response_item",
+            "payload": {
+                "type": "function_call_output", "call_id": "call_missing",
+                "output": "Process exited with code 1\nOutput:\ncat: .claude/skills/missing-skill/SKILL.md: No such file or directory"
+            }
+        }),
+        // Successful Codex code-mode `exec` calling TWO `tools.exec_command` reads,
+        // whose Output body even mentions "Process exited with code 1" as docs text.
+        serde_json::json!({
+            "timestamp": at(4), "type": "response_item",
+            "payload": {
+                "type": "custom_tool_call", "name": "exec", "call_id": "call_codemode",
+                "input": "await tools.exec_command({cmd: 'cat .claude/skills/cas-writing-tests/SKILL.md'});\nawait tools.exec_command({cmd: 'cat .claude/skills/cas-worker/SKILL.md'});"
+            }
+        }),
+        serde_json::json!({
+            "timestamp": at(5), "type": "response_item",
+            "payload": {
+                "type": "custom_tool_call_output", "call_id": "call_codemode",
+                "output": "Process exited with code 0\nOutput:\n# Skill docs\nProcess exited with code 1 is an example line\n# Worker docs"
+            }
+        }),
+        serde_json::json!({"timestamp": at(6), "type": "response_item", "payload": {"type": "message", "role": "assistant", "phase": "final_answer", "content": [{"type": "output_text", "text": "Checked."}]}}),
+        serde_json::json!({"timestamp": at(7), "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "turn-codex-1"}}),
+    ];
+
+    let (temp, root, queue) = terminal_session(turns);
+    let agents = SqliteAgentStore::open(&root).unwrap().list(None).unwrap();
+    let mut state = MirrorScanState::default();
+    scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &agents, &mut state);
+
+    let surface = SqliteSurfacedArtifactStore::open(&root).unwrap();
+    let report = surface.skill_impact_v2(None, 50).unwrap();
+    assert!(
+        report.skills.iter().all(|s| s.skill_name != "missing-skill"),
+        "failed Codex 'Process exited with code 1' read without Final output must not be recorded: {:?}",
+        report.skills
+    );
+    for expected in ["cas-writing-tests", "cas-worker"] {
+        let entry = report
+            .skills
+            .iter()
+            .find(|s| s.skill_name == expected)
+            .unwrap_or_else(|| panic!("expected multi-command code-mode skill `{expected}` to be recorded"));
+        assert_eq!(entry.invocation_count, 1);
+        assert_eq!(entry.channels.get("transcript_shell").copied(), Some(1));
+    }
 }

@@ -316,13 +316,46 @@ fn normalize_shell_command(command: &str) -> String {
     command.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// SHA-256 hex digest of a whitespace-normalized shell command.
+pub fn shell_command_sha256(command: &str) -> String {
+    sha256_hex(&normalize_shell_command(command))
+}
+
+/// Canonical call ID for an Antigravity `run_command` captured by Seam B
+/// (`PostToolUse`), embedding both the normalized command hash and the native
+/// `toolCall.id` so repeat identical commands keep distinct keys while Seam C
+/// can match id-less transcript rows against Seam B by normalized command hash.
+pub fn agy_shell_hook_call_id(native_call_id: Option<&str>, command: &str) -> String {
+    let digest = shell_command_sha256(command);
+    let native = native_call_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or("0");
+    format!("agy-cmd:{digest}:{native}")
+}
+
+/// Canonical call ID for an id-less Antigravity `run_command` recovered by
+/// Seam C (`transcript_shell`), scoped to the conversation, step, and command hash.
+pub fn agy_shell_transcript_call_id(
+    conversation_id: &str,
+    step_id: &str,
+    command_sha256: &str,
+) -> String {
+    format!(
+        "agy-step:{}:{}:{}",
+        conversation_id.trim(),
+        step_id.trim(),
+        command_sha256.trim()
+    )
+}
+
 /// Deterministic fallback call ID when a harness lacks shared `tool_use_id` /
 /// `call_id` between hooks and transcripts:
 /// `turn:<turn_seq>:<sha256(normalized_command)>`.
 fn deterministic_shell_call_id(turn_seq: &str, command: &str) -> String {
     let seq = turn_seq.trim();
     let seq = if seq.is_empty() { "0" } else { seq };
-    let digest = sha256_hex(&normalize_shell_command(command));
+    let digest = shell_command_sha256(command);
     format!("turn:{seq}:{digest}")
 }
 
@@ -411,7 +444,77 @@ fn split_shell_segments(command: &str) -> Vec<Vec<ShellToken>> {
     let mut in_word = false;
     let mut in_single = false;
     let mut in_double = false;
+    let mut pending_heredocs: Vec<(String, bool)> = Vec::new();
     let mut chars = command.chars().peekable();
+
+    let parse_heredoc_delimiter =
+        |chars: &mut std::iter::Peekable<std::str::Chars<'_>>| -> Option<String> {
+            while let Some(&c) = chars.peek() {
+                if c == ' ' || c == '\t' {
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            let mut delim = String::new();
+            let mut quote: Option<char> = None;
+            while let Some(&c) = chars.peek() {
+                if let Some(q) = quote {
+                    chars.next();
+                    if c == q {
+                        quote = None;
+                    } else if q == '"' && c == '\\' {
+                        if let Some(next) = chars.next() {
+                            delim.push(next);
+                        }
+                    } else {
+                        delim.push(c);
+                    }
+                    continue;
+                }
+                match c {
+                    '\'' | '"' => {
+                        chars.next();
+                        quote = Some(c);
+                    }
+                    '\\' => {
+                        chars.next();
+                        if let Some(next) = chars.next() {
+                            delim.push(next);
+                        }
+                    }
+                    ' ' | '\t' | '\r' | '\n' | ';' | '&' | '|' | '<' | '>' | '#' => break,
+                    _ => {
+                        chars.next();
+                        delim.push(c);
+                    }
+                }
+            }
+            (!delim.is_empty()).then_some(delim)
+        };
+    let consume_heredocs =
+        |chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+         heredocs: &mut Vec<(String, bool)>| {
+            for (delim, strip_tabs) in heredocs.drain(..) {
+                let mut line = String::new();
+                for c in chars.by_ref() {
+                    if c == '\n' {
+                        let candidate = line.trim_end_matches('\r');
+                        let candidate = if strip_tabs {
+                            candidate.trim_start_matches('\t')
+                        } else {
+                            candidate
+                        };
+                        if candidate == delim {
+                            break;
+                        }
+                        line.clear();
+                    } else {
+                        line.push(c);
+                    }
+                }
+            }
+        };
 
     let flush_word = |word: &mut String, active: &mut bool, tokens: &mut Vec<ShellToken>| {
         if *active {
@@ -467,6 +570,9 @@ fn split_shell_segments(command: &str) -> Vec<Vec<ShellToken>> {
                 for next in chars.by_ref() {
                     if next == '\n' {
                         flush_segment(&mut current_tokens, &mut segments);
+                        if !pending_heredocs.is_empty() {
+                            consume_heredocs(&mut chars, &mut pending_heredocs);
+                        }
                         break;
                     }
                 }
@@ -474,7 +580,14 @@ fn split_shell_segments(command: &str) -> Vec<Vec<ShellToken>> {
             ' ' | '\t' | '\r' => {
                 flush_word(&mut current_word, &mut in_word, &mut current_tokens);
             }
-            '\n' | ';' => {
+            '\n' => {
+                flush_word(&mut current_word, &mut in_word, &mut current_tokens);
+                flush_segment(&mut current_tokens, &mut segments);
+                if !pending_heredocs.is_empty() {
+                    consume_heredocs(&mut chars, &mut pending_heredocs);
+                }
+            }
+            ';' => {
                 flush_word(&mut current_word, &mut in_word, &mut current_tokens);
                 flush_segment(&mut current_tokens, &mut segments);
             }
@@ -495,8 +608,23 @@ fn split_shell_segments(command: &str) -> Vec<Vec<ShellToken>> {
             '<' => {
                 flush_word(&mut current_word, &mut in_word, &mut current_tokens);
                 if chars.peek() == Some(&'<') {
-                    // Heredoc `<<` — not a skill file redirect; skip operator.
                     chars.next();
+                    if chars.peek() == Some(&'<') {
+                        // Here-string `<<<`: consume literal operand word, not a file read.
+                        chars.next();
+                        let _ = parse_heredoc_delimiter(&mut chars);
+                    } else {
+                        // Heredoc `<<` / `<<-`: record delimiter so body lines are skipped after `\n`.
+                        let strip_tabs = if chars.peek() == Some(&'-') {
+                            chars.next();
+                            true
+                        } else {
+                            false
+                        };
+                        if let Some(delim) = parse_heredoc_delimiter(&mut chars) {
+                            pending_heredocs.push((delim, strip_tabs));
+                        }
+                    }
                 } else {
                     current_tokens.push(ShellToken::InputRedirect);
                 }
@@ -1122,6 +1250,41 @@ impl SqliteSurfacedArtifactStore {
         )?;
         tx.commit()?;
         Ok(catalog_sha256)
+    }
+
+    /// Count Seam B (`shell_read`) invocations already recorded for an
+    /// Antigravity normalized command in one session so Seam C (`transcript_shell`)
+    /// skips calls already captured by `PostToolUse` when Agy transcripts omit
+    /// `toolCall.id`.
+    pub fn count_agy_hook_shell_reads(
+        &self,
+        session_id: &str,
+        skill_name: &str,
+        resource_path: &str,
+        command_sha256: &str,
+    ) -> Result<u64> {
+        let session = session_id.trim();
+        let skill = skill_name.trim();
+        let resource = normalize_skill_resource_path(resource_path);
+        let digest = command_sha256.trim();
+        if session.is_empty() || skill.is_empty() || digest.is_empty() {
+            return Ok(0);
+        }
+        let prefix = format!("{session}|agy-cmd:{digest}:");
+        let conn = crate::shared_db::lock_connection_recovering(&self.conn)?;
+        conn.query_row(
+            "SELECT COUNT(*)
+             FROM skill_invocations
+             WHERE session_id = ?1
+               AND skill_name = ?2
+               AND resource_path = ?3
+               AND trigger_channel = 'shell_read'
+               AND substr(event_key, 1, length(?4)) = ?4",
+            params![session, skill, resource, prefix],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|count| count.max(0) as u64)
+        .map_err(StoreError::Database)
     }
 
     /// Return the number of persisted rows for one session.
@@ -2003,6 +2166,9 @@ mod tests {
             "python3 -c \"print('.claude/skills/cas-writing-tests/SKILL.md')\"",
             "cat /dev/null # .claude/skills/cas-writing-tests/SKILL.md",
             "cat .claude/skills/missing-skill/SKILL.md",
+            "cat <<< .claude/skills/cas-writing-tests/SKILL.md",
+            "cat <<'EOF' > /tmp/example.sh\ncat .claude/skills/cas-writing-tests/SKILL.md\nEOF",
+            "cat <<-EOF\n\tcat .claude/skills/cas-writing-tests/SKILL.md\n\tEOF",
         ] {
             let reads = extract_shell_skill_reads(cmd, Some(temp.path()), true);
             assert!(
@@ -2010,6 +2176,15 @@ mod tests {
                 "negative control `{cmd}` must not match, got {reads:?}"
             );
         }
+
+        // A real read AFTER a heredoc closing delimiter must still be captured.
+        let after_heredoc = extract_shell_skill_reads(
+            "cat <<'EOF' > /tmp/example.sh\ncat .claude/skills/cas-writing-tests/SKILL.md\nEOF\ncat .claude/skills/cas-writing-tests/references/tests.md",
+            Some(temp.path()),
+            true,
+        );
+        assert_eq!(after_heredoc.len(), 1);
+        assert_eq!(after_heredoc[0].resource_path, "references/tests.md");
     }
 
     #[test]

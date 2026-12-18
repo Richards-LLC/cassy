@@ -4361,7 +4361,7 @@ async fn set_supervisor_model_persists_across_handoff_and_restart_across_harness
     std::fs::create_dir(&bin).unwrap();
     let argv_file = home.join("argv.txt");
     for (name, version) in [
-        ("cas", "cas 5.6.0"),
+        ("cas", "cas 9.99.0"),
         ("codex", "codex-cli 0.177.3"),
         ("claude", "2.1.320 (Claude Code)"),
         ("grok", "grok 2.0.0"),

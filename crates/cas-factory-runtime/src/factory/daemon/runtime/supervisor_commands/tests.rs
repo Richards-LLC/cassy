@@ -1601,7 +1601,7 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
     std::fs::create_dir_all(&bin).unwrap();
     let argv_file = home.join("respawn-argv.txt");
     for (binary, version) in [
-        ("cas", "cas 5.6.0"),
+        ("cas", "cas 9.99.0"),
         ("codex", "codex-cli 0.177.3"),
         ("claude", "2.1.320 (Claude Code)"),
         ("grok", "grok 2.0.0"),

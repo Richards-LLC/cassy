@@ -178,6 +178,9 @@ fn cas_4ac8_shutdown_health_footer() {
     write(&file, &intent, false).unwrap();
     let pending = health(root, Utc::now());
     let expired = health(root, Utc::now() + chrono::Duration::hours(25));
+    let compact = shutdown_health(root, Utc::now(), false);
+    assert!(compact.contains("pending 1") && !compact.contains("expired"));
+    assert!(shutdown_health(root, Utc::now() + chrono::Duration::hours(25), false).is_empty());
     assert!(pending.contains("pending 1, expired 0"));
     assert!(pending.contains("Retry: automatic"));
     assert!(expired.contains("pending 0, expired 1"));

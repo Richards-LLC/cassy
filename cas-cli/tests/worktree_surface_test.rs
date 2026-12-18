@@ -276,6 +276,7 @@ fn coord_req(action: &str) -> CoordinationRequest {
         payload: None,
         priority: None,
         notification_id: None,
+        notification_ids: None,
         count: None,
         worker_names: None,
         lane: None,

@@ -181,21 +181,44 @@ pub fn is_gate_snapshot(block: &str) -> bool {
     gate_blocks(block).iter().any(|gate| gate.range == (0..block.len()))
 }
 
-fn gate_snapshot_text(note: &str) -> Option<(GateKind, &str)> {
+fn gate_snapshot_text(note: &str) -> Option<(GateKind, i64, &str)> {
     let (header, text) = note.split_once('\n')?;
-    let (kind, _) = snapshot_header(header.get(18..)?.trim_start())?;
-    Some((kind, text.strip_suffix(END_SNAPSHOT)?.strip_suffix('\n')?))
+    let (kind, revision) = snapshot_header(header.get(18..)?.trim_start())?;
+    Some((kind, revision, text.strip_suffix(END_SNAPSHOT)?.strip_suffix('\n')?))
 }
 
-pub(crate) fn repeats_gate_snapshot(notes: &str, candidate: &str) -> bool {
-    let Some((kind, text)) = gate_snapshot_text(candidate) else {
-        return false;
-    };
-    gate_blocks(notes).into_iter()
+/// Refresh the latest slot without moving later progress or proof notes.
+pub(crate) fn replace_gate_snapshot(notes: &str, candidate: &str) -> Option<String> {
+    let (kind, revision, text) = gate_snapshot_text(candidate)?;
+    let current = gate_blocks(notes).into_iter()
         .filter(|gate| gate.kind == kind)
-        .max_by_key(|gate| gate.revision)
-        .and_then(|gate| gate_snapshot_text(&notes[gate.range]))
-        .is_some_and(|(_, current)| current == text)
+        .max_by_key(|gate| gate.revision)?;
+    let mut next = notes.to_owned();
+    if revision >= current.revision
+        && gate_snapshot_text(&notes[current.range.clone()]).is_none_or(|(_, _, old)| old != text)
+    {
+        next.replace_range(current.range, candidate);
+    }
+    Some(next)
+}
+
+/// Older databases may still contain repeated, prose-heavy QA tables.
+/// Keep their headings and the delivery SHA. The notes reader retains the original.
+pub fn gate_notes_for_show(notes: &str, raw: bool) -> Cow<'_, str> {
+    let mut history = compact_gate_notes(notes);
+    if !raw {
+        for gate in gate_blocks(&history).into_iter().rev() {
+            let block = &history[gate.range.clone()];
+            if let Some(table) = block.find("| Journey | Status | Share | Invariants and evidence required |") {
+                let end = block.find(END_SNAPSHOT).unwrap_or(block.len());
+                if table < end {
+                    history.to_mut().replace_range(gate.range.start + table..gate.range.start + end,
+                        "Saved QA table available with include_qa_impact=true.\n");
+                }
+            }
+        }
+    }
+    history
 }
 
 pub fn compact_gate_notes(notes: &str) -> Cow<'_, str> {

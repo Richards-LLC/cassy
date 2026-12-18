@@ -528,6 +528,9 @@ pub struct TaskUpdateRequest {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct TaskReadOptions {
+    /// Include raw stored and predicted QA impact on show.
+    #[serde(default)]
+    pub include_qa_impact: bool,
     /// Return the entire text, without a byte ceiling.
     #[serde(default)]
     pub full: bool,

@@ -3879,7 +3879,9 @@ async fn test_worker_status_shows_agents() {
     let _guard = EnvGuard::set(&[]);
 
     let env = FactoryTestEnv::new();
-    env.register_supervisor("sup-1");
+    let supervisor = env.register_supervisor("sup-1");
+    cas_store::SqliteAgentStore::open(&env.cas_root).unwrap()
+        .record_session_end(&supervisor, Some("historical-exit")).unwrap();
 
     let mut meta = HashMap::new();
     meta.insert("clone_path".to_string(), "/tmp/worktree/wolf".to_string());
@@ -3905,6 +3907,11 @@ async fn test_worker_status_shows_agents() {
     );
     assert!(text.contains("model: sonnet"), "Should show model: {text}");
     assert!(text.contains("effort: high"), "Should show effort: {text}");
+    assert!(!text.contains("historical-exit"));
+    let mut full = factory_req("worker_status");
+    full.full = Some(true);
+    let text = get_text(&env.service.factory_request(Parameters(full)).await.unwrap());
+    assert!(text.contains("historical-exit"), "{text}");
 }
 
 /// cas-cce1: the default view is byte-bounded, and the dead rows printed ahead
@@ -9020,6 +9027,7 @@ fn coord_msg(
         payload: None,
         priority: None,
         notification_id: None,
+        notification_ids: None,
         count: None,
         worker_names: None,
         lane: None,
@@ -15881,8 +15889,11 @@ async fn cas_afe0_authenticated_ack_is_recipient_scoped_and_does_not_surface_a_b
     let queue = env.prompt_queue();
     let id = queue.enqueue("director", "all_workers", "Shared body that must stay private after ACK").unwrap();
     let mut ack = coord_msg("message_ack", "unused", "unused", None);
-    ack.notification_id = Some(id);
-    env.service.coordination(Parameters(ack)).await.unwrap();
+    let direct = queue.enqueue("director", "lead-pane", "direct").unwrap();
+    ack.notification_ids = Some(vec![id, direct, id]);
+    let result = env.service.coordination(Parameters(ack)).await.unwrap();
+    assert!(get_text(&result).contains(&format!("[{id}, {direct}]")));
+    assert_eq!(queue.message_status(direct).unwrap(), Some(cas_store::MessageStatus::Confirmed));
     for alias in ["lead-pane", "supervisor"] {
         assert_eq!(queue.recipient_receipt(id, alias).unwrap(), None);
         assert!(queue.poll_unseen_for_recipient(alias, None, 10).unwrap().is_empty());

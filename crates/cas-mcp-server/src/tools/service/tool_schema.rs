@@ -61,6 +61,7 @@ pub(crate) const COORDINATION_FIELDS: &[&str] = &[
     "sticky",
     "task_id",
     "notification_id",
+    "notification_ids",
     "limit",
     "full",
     "name",
@@ -94,6 +95,7 @@ pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
     let fixed = [
         ("action", "`inbox` is an alias of `inbox_poll`. interrupt sets urgent"),
         ("agent_type", "primary|sub_agent|worker|ci"),
+        ("notification_ids", "message_ack batch instead of notification_id. Stops at first error."),
         ("target", "agent|supervisor|all_workers|operator|commander:<label>; remind=self"),
         ("options", "Operator label returns with in_reply_to"),
         ("scope", "peers all=own account"),
@@ -147,6 +149,7 @@ pub(crate) const FACTORY_HIDDEN_FIELDS: &[&str] = &[
     "attachment",
     "supersede_key",
     "sticky",
+    "notification_ids",
     "remind_message",
     "remind_delay_secs",
     "remind_event",
@@ -434,6 +437,8 @@ mod tests {
         // a strict-schema client rejects any parameter the tool does not publish.
         assert!(coordination["properties"].as_object().unwrap().contains_key("wake"));
         assert!(coordination["properties"].as_object().unwrap().contains_key("full"));
+        assert_eq!(coordination["properties"]["notification_ids"]["type"], "array");
+        assert!(factory["properties"].get("notification_ids").is_none());
         assert!(factory["properties"].as_object().unwrap().contains_key("full"));
         assert!(!factory["properties"].as_object().unwrap().contains_key("wake"));
         for supervisor_only in ["count", "worker_names", "config_dir", "workers", "allow_trunk", "command", "port"] {

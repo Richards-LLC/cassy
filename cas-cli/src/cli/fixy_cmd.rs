@@ -55,7 +55,7 @@ pub enum FixyCommands {
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum ItemCommands {
-    /// List the workspace's items
+    /// List items. JSON defaults to this project and omits descriptions. Use --full for complete workspace rows.
     List {
         /// Workspace uid; default: this project's
         #[arg(long)]
@@ -201,15 +201,15 @@ pub enum AttachmentCommands {
     },
 }
 
-pub fn execute(command: &FixyCommands, cas_root: &Path, json: bool) -> anyhow::Result<()> {
-    run(command, cas_root, json, &|question: &str| {
+pub fn execute(command: &FixyCommands, cas_root: &Path, json: bool, full: bool) -> anyhow::Result<()> {
+    run(command, cas_root, json, full, &|question: &str| {
         anyhow::ensure!(std::io::stdin().is_terminal(), "pass --yes to delete without a prompt");
         Ok(inquire::Confirm::new(question).with_default(false).prompt()?)
     })
 }
 
 /// `confirm` asks before a delete without `--yes`.
-pub(crate) fn run(command: &FixyCommands, cas_root: &Path, json: bool, confirm: &dyn Fn(&str) -> anyhow::Result<bool>) -> anyhow::Result<()> {
+pub(crate) fn run(command: &FixyCommands, cas_root: &Path, json: bool, full: bool, confirm: &dyn Fn(&str) -> anyhow::Result<bool>) -> anyhow::Result<()> {
     let config = Config::load(cas_root)?;
     let api = || Api::new(cas_root, &config, json);
     match command {
@@ -273,7 +273,7 @@ pub(crate) fn run(command: &FixyCommands, cas_root: &Path, json: bool, confirm: 
             print_push(&pushed);
             anyhow::ensure!(pushed.failed.is_empty(), "the report is queued and retries on the next `cas fixy sync`");
         }
-        FixyCommands::Item(command) => item(command, &api()?, confirm)?,
+        FixyCommands::Item(command) => item(command, &api()?, full, confirm)?,
         FixyCommands::Note(command) => record(command, Child::Notes, &api()?, confirm)?,
         FixyCommands::Asset(command) => record(command, Child::Assets, &api()?, confirm)?,
         FixyCommands::Chat(command) => record(command, Child::Chats, &api()?, confirm)?,
@@ -375,20 +375,41 @@ fn fields(pairs: &[String]) -> anyhow::Result<Map<String, Value>> {
         .collect()
 }
 
-fn item(command: &ItemCommands, api: &Api, confirm: &dyn Fn(&str) -> anyhow::Result<bool>) -> anyhow::Result<()> {
+pub(crate) fn list_items(
+    client: &FixyClient, config: &Config, root: &Path, workspace: Option<&str>, filter: &[String], compact: bool,
+) -> anyhow::Result<Vec<Value>> {
+    let mut query = Vec::new();
+    for pair in filter {
+        let (name, value) = pair.split_once('=').with_context(|| format!("{pair}: expected NAME=VALUE"))?;
+        query.push((name, value.to_owned()));
+    }
+    let workspace = match workspace {
+        Some(uid) => uid.to_owned(),
+        None if compact && !query.iter().any(|(name, _)| *name == "projectId") => {
+            let mapping = crate::fixy::resolve_mapping(client, config, root.parent().unwrap_or(root))?;
+            query.push(("projectId", mapping.project));
+            mapping.workspace
+        }
+        None => crate::fixy::item_workspace(client, config, root)?,
+    };
+    query.push(("limit", "100".to_owned()));
+    let mut rows = client.list(&["workspaces", &workspace, "items"], &query)?;
+    if compact {
+        for row in &mut rows {
+            if let Some(fields) = row.as_object_mut() {
+                fields.retain(|key, _| matches!(key.as_str(),
+                    "id" | "projectId" | "title" | "status" | "assignee" | "priority" | "dueDate" | "version" | "updatedAt"));
+            }
+        }
+    }
+    Ok(rows)
+}
+
+fn item(command: &ItemCommands, api: &Api, full: bool, confirm: &dyn Fn(&str) -> anyhow::Result<bool>) -> anyhow::Result<()> {
     match command {
         ItemCommands::List { workspace, filter } => {
-            let workspace = match workspace {
-                Some(workspace) => workspace.clone(),
-                None => api.workspace()?,
-            };
-            let mut query: Vec<(&str, String)> = Vec::new();
-            for pair in filter {
-                let (name, value) = pair.split_once('=').with_context(|| format!("{pair}: expected NAME=VALUE"))?;
-                query.push((name, value.to_owned()));
-            }
-            query.push(("limit", "100".to_owned()));
-            api.show(&Value::Array(api.client.list(&["workspaces", workspace.as_str(), "items"], &query)?))
+            let rows = list_items(&api.client, api.config, api.cas_root, workspace.as_deref(), filter, api.json && !full)?;
+            api.show(&Value::Array(rows))
         }
         ItemCommands::Show { item } => api.show(&crate::fixy::show_item(&api.client, api.cas_root, &api.item(item)?)?),
         ItemCommands::Create { task, workspace, set } => {

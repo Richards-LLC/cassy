@@ -86,7 +86,7 @@ fn task_note_spans(notes: &str) -> impl Iterator<Item = (usize, &str)> {
 
 /// Keep short history intact; for a large timeline retain the latest proof and
 /// checkpoint, each with a byte cursor into the original notes.
-/// Saved predicted-impact snapshots are left out: the QA summary line carries
+/// Saved gate snapshots are left out: the QA summary line carries
 /// the current prediction (cas-3a2b). Full reads remain the source of truth,
 /// including attached artifact receipts and every snapshot.
 pub(super) fn task_show_notes(notes: &str, task_id: &str, clipping: &mut ReadClipping) -> String {
@@ -94,7 +94,7 @@ pub(super) fn task_show_notes(notes: &str, task_id: &str, clipping: &mut ReadCli
     let entries: Vec<_> = task_note_spans(notes)
         .map(|(offset, text)| (offset, text.trim_end()))
         .filter(|(_, text)| {
-            let snapshot = predicted_impact_snapshot(text);
+            let snapshot = cas_store::task_note_markers::is_gate_snapshot(text);
             skipped_snapshot |= snapshot;
             !snapshot
         })
@@ -159,14 +159,6 @@ pub(super) fn task_show_notes(notes: &str, task_id: &str, clipping: &mut ReadCli
         notes.len()
     ));
     result
-}
-
-/// A whole saved predicted-impact snapshot, tagged or in its legacy form.
-fn predicted_impact_snapshot(note: &str) -> bool {
-    let first = note.lines().next().unwrap_or("");
-    (first.contains("[CAS_GATE_SNAPSHOT predicted-impact ")
-        || first.contains("Predicted QA impact"))
-        && cas_store::task_note_markers::is_gate_snapshot(note)
 }
 
 /// The default read's QA line: counts, live journey ids and where the detail
@@ -565,7 +557,13 @@ impl CasCore {
         // Structured execution state is the compact machine resume surface.
         // Prose notes remain below for human/audit history, but are not needed
         // to reconstruct the current worker position.
-        if let Some(state) = state {
+        if let Some(mut state) = state {
+            if !req.read.include_qa_impact
+                && let Some(fields) = state.as_object_mut()
+                && fields.remove("qa_impact").is_some()
+            {
+                output.push_str("\nStored QA impact omitted (include_qa_impact=true to inspect).\n");
+            }
             let encoded = serde_json::to_string(&state).map_err(|error| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
                 message: Cow::from(format!(
@@ -734,7 +732,8 @@ impl CasCore {
             Err(error) => output.push_str(&format!("\nCurrent predicted QA impact unavailable: {error:#}\n")),
         }
         if !task.notes.is_empty() {
-            output.push_str(&format!("\nNotes (saved history, including earlier prediction snapshots):\n{}\n", task.notes));
+            let history = cas_store::task_note_markers::gate_notes_for_show(&task.notes, req.read.include_qa_impact);
+            output.push_str(&format!("\nNotes (saved history):\n{history}\n"));
         }
 
         // cas-7d54: surface web-authored comments (read-only mirror, contract
@@ -1102,7 +1101,23 @@ impl CasCore {
         });
         if req.read.full {
             let mut structured = match current_qa {
-                Ok(impact) => serde_json::json!({"text": output, "qa_impact": impact}),
+                Ok(mut impact) => {
+                    if !req.read.include_qa_impact
+                        && let Some(journeys) = impact["journeys"].as_array_mut()
+                    {
+                        for journey in journeys {
+                            if let Some(items) = journey["invariants"].as_array_mut() {
+                                for invariant in items {
+                                    *invariant = serde_json::json!({"id": invariant["id"]});
+                                }
+                            }
+                            if let Some(fields) = journey.as_object_mut() {
+                                fields.retain(|key, _| matches!(key.as_str(), "id" | "status" | "share_pct" | "invariants"));
+                            }
+                        }
+                    }
+                    serde_json::json!({"text": output, "qa_impact": impact})
+                },
                 Err(error) => serde_json::json!({
                     "text": output,
                     "qa_impact": null,

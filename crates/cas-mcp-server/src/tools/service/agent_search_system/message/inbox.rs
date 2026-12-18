@@ -546,18 +546,33 @@ impl CasService {
         Ok(Self::success(output))
     }
 
-    pub(in crate::tools::service) async fn message_ack(
+    pub(in crate::tools::service) fn message_ack(
         &self,
-        req: AgentRequest,
+        id: Option<i64>,
+        ids: Option<Vec<i64>>,
     ) -> Result<CallToolResult, McpError> {
-        use crate::store::open_prompt_queue_store;
+        let ids = match (id, ids) {
+            (Some(id), None) => return self.acknowledge_one(id),
+            (None, Some(ids)) if !ids.is_empty() && ids.iter().all(|id| *id > 0) => ids,
+            _ => return Err(Self::error(ErrorCode::INVALID_PARAMS,
+                "message_ack requires notification_id or a nonempty notification_ids array of positive IDs")),
+        };
+        // Each lane commits its own receipt. On failure, name the completed
+        // prefix so a caller can retry without guessing which IDs remain.
+        let mut acknowledged = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for id in ids {
+            if seen.insert(id) {
+                self.acknowledge_one(id).map_err(|error| Self::error(error.code,
+                    format!("Stopped at {id} after acknowledging {acknowledged:?}. {}", error.message)))?;
+                acknowledged.push(id);
+            }
+        }
+        Ok(Self::success(format!("Acknowledged by this session (explicit_ack): {acknowledged:?}")))
+    }
 
-        let notification_id = req.notification_id.ok_or_else(|| {
-            Self::error(
-                ErrorCode::INVALID_PARAMS,
-                "notification_id required for message_ack (ordinary prompt message ID, or the durable notification ID printed in a lifecycle relay)",
-            )
-        })?;
+    fn acknowledge_one(&self, notification_id: i64) -> Result<CallToolResult, McpError> {
+        use crate::store::open_prompt_queue_store;
 
         // cas-20ac: lifecycle envelopes print supervisor_queue IDs, not
         // prompt_queue IDs. Resolve that lane first; blindly acking the same

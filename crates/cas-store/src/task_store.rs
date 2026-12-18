@@ -795,15 +795,15 @@ impl SqliteTaskStore {
                 if formatted_note.starts_with("--- BEGIN SERVER-ATTESTED PROPOSAL PROVENANCE ---") {
                     Some(markers::replace_rendered_provenance(&notes, formatted_note))
                 } else {
-                    markers::replace_raw_artifact_note(&notes, formatted_note)
+                    markers::replace_gate_snapshot(&notes, formatted_note)
+                        .or_else(|| markers::replace_raw_artifact_note(&notes, formatted_note))
                         .or_else(|| markers::replace_evidence_sync(&notes, formatted_note))
                         .or_else(|| markers::replace_compaction(&notes, formatted_note))
                 }
             } else { None };
             let next = if let Some(next) = replacement {
                 std::borrow::Cow::Owned(next)
-            } else if trusted && (markers::repeats_gate_snapshot(&notes, formatted_note)
-                || markers::contains_complete_lines(&notes, formatted_note)) {
+            } else if trusted && markers::contains_complete_lines(&notes, formatted_note) {
                 std::borrow::Cow::Borrowed(notes.as_str())
             } else if notes.is_empty() {
                 safe_note.clone()

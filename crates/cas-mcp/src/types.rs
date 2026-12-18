@@ -181,6 +181,10 @@ pub struct TaskRequest {
     #[serde(default, deserialize_with = "deser::option_bool")]
     pub full: Option<bool>,
 
+    /// Show raw stored and predicted QA impact with full=true.
+    #[serde(default, deserialize_with = "deser::option_bool")]
+    pub include_qa_impact: Option<bool>,
+
     // Byte cursor into the complete show/notes text.
     #[serde(default, deserialize_with = "deser::option_usize")]
     pub offset: Option<usize>,

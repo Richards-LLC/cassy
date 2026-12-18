@@ -3,7 +3,12 @@
 //! repeat sync updates rather than duplicates. Items unassigned or deleted
 //! in Fixy are reported; their tasks are never deleted.
 use std::collections::{BTreeMap, HashSet};
+use std::io::Write;
 use std::path::Path;
+use std::sync::LazyLock;
+
+use base64::Engine;
+use sha2::{Digest, Sha256};
 
 use anyhow::Context;
 use cas_store::TaskStore;
@@ -149,7 +154,7 @@ pub fn sync(client: &FixyClient, store: &dyn TaskStore, cas_dir: &Path, mapping:
             Some((_, task)) if matches!(task.status, TaskStatus::Closed | TaskStatus::Cancelled) => report.unchanged += 1,
             Some((_, task)) => {
                 let mut task = store.get(&task.id)?;
-                if apply(&mut task, item, draft) {
+                if apply(&mut task, item, draft, cas_dir)? {
                     store.update(&task)?;
                     report.updated.push(task.id);
                 } else {
@@ -159,7 +164,7 @@ pub fn sync(client: &FixyClient, store: &dyn TaskStore, cas_dir: &Path, mapping:
             None if status_is(client, &mapping.workspace, &item.status, Role::Done.aliases(), &mut statuses)? => report.unchanged += 1,
             None => {
                 let mut task = Task::new(store.generate_id()?, String::new());
-                apply(&mut task, item, draft);
+                apply(&mut task, item, draft, cas_dir)?;
                 task.external_ref = Some(format!("{prefix}{}", item.id));
                 store.add(&task)?;
                 report.created.push(task.id);
@@ -203,11 +208,46 @@ fn note_reopened(store: &dyn TaskStore, task: &Task, item: &Item) -> anyhow::Res
     Ok(true)
 }
 
+/// Keep image references stable across repeated syncs and never overwrite a
+/// different image when the order changes.
+fn description(cas_dir: &Path, task_id: &str, source: &str) -> anyhow::Result<String> {
+    static WEBP: LazyLock<regex::Regex> = LazyLock::new(||
+        regex::Regex::new(r"(?i)data:image/webp;base64,([a-z0-9+/]+=*)").unwrap());
+    if !WEBP.is_match(source) {
+        return Ok(source.to_owned());
+    }
+    anyhow::ensure!(!task_id.is_empty() && task_id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')),
+        "invalid Fixy task id");
+    let config = Config::load(cas_dir)?;
+    let roots = crate::config::resolved_factory_artifact_paths(cas_dir, config.factory().artifacts_root.as_deref());
+    let dir = roots.project_root.join(task_id);
+    std::fs::create_dir_all(&dir)?;
+    let dir = crate::config::canonical_factory_task_artifact_dir(&roots.base, &dir)
+        .context("Fixy task artifact directory escapes its configured namespace")?;
+    let mut result = String::new();
+    let mut offset = 0;
+    for image in WEBP.captures_iter(source) {
+        let uri = image.get(0).unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD_NO_PAD.decode(image[1].trim_end_matches('='))
+            .with_context(|| format!("invalid embedded WebP in {task_id}"))?;
+        let file = dir.join(format!("fixy-{:x}.webp", Sha256::digest(&bytes)));
+        let mut staging = tempfile::NamedTempFile::new_in(&dir)?;
+        staging.write_all(&bytes)?;
+        staging.persist(&file)?;
+        result.push_str(&source[offset..uri.start()]);
+        result.push_str(file.to_str().context("Fixy artifact path must be UTF-8")?);
+        offset = uri.end();
+    }
+    result.push_str(&source[offset..]);
+    Ok(result)
+}
+
 /// Copy the item's title, description, status and due date onto `task`;
 /// whether anything changed. Labels other than Fixy's are kept. A `draft`
 /// item blocks an open task under [`DRAFT_HOLD`]; once it is no longer a
 /// draft, that hold is lifted.
-fn apply(task: &mut Task, item: &Item, draft: bool) -> bool {
+fn apply(task: &mut Task, item: &Item, draft: bool, cas_dir: &Path) -> anyhow::Result<bool> {
+    let description = description(cas_dir, &task.id, &item.description)?;
     let held = task.labels.iter().any(|label| label == DRAFT_HOLD);
     let hold = draft && (held || task.status == TaskStatus::Open);
     let status = match task.status {
@@ -231,10 +271,10 @@ fn apply(task: &mut Task, item: &Item, draft: bool) -> bool {
     if let Some(due) = item.due_date.as_deref().filter(|due| !due.is_empty()) {
         labels.push(format!("fixy-due:{}", due.get(..10).unwrap_or(due)));
     }
-    let changed = task.title != item.title || task.description != item.description || task.labels != labels || task.status != status;
+    let changed = task.title != item.title || task.description != description || task.labels != labels || task.status != status;
     task.status = status;
     task.title.clone_from(&item.title);
-    task.description.clone_from(&item.description);
+    task.description = description;
     task.labels = labels;
-    changed
+    Ok(changed)
 }

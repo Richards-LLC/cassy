@@ -797,6 +797,7 @@ pub(super) fn unfiltered_snapshot_from(data: &DirectorData) -> DirectorData {
         reminders: data.reminders.clone(),
         epic_closed_counts: data.epic_closed_counts.clone(),
         start_gated_task_ids: data.start_gated_task_ids.clone(),
+        merge_pipeline_states: data.merge_pipeline_states.clone(),
     }
 }
 

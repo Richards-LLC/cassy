@@ -94,6 +94,7 @@ fn idle_data_for(agent_id: &str, agent_name: &str) -> DirectorData {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     }
 }
 
@@ -123,5 +124,6 @@ fn working_data_for(
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     }
 }

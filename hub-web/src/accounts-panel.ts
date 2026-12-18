@@ -55,36 +55,62 @@ function readTime(instant: string, now = Date.now()): string {
 const CONFIRM_VERB: Partial<Record<AccountOperation, string>> = { remove: "remove", disable: "disable" };
 
 const HUB_STATE: Record<string, [string, string]> = { active: ["Active", "active"], disabled: ["Disabled", "idle"], unavailable: ["Unavailable", "blocked"] };
+const STANDARD_WINDOW = /week|7d|seven|^5h$|five|session/i;
+
+function gatewayIsEnabled(gateway: GatewayInventory | undefined, catalog?: AccountsCatalog): boolean {
+  if (gateway?.enabled !== undefined) return gateway.enabled;
+  if (gateway && (gateway.status === "ready" || gateway.status === "unavailable")) return true;
+  return Boolean(catalog?.gateway_enabled);
+}
 
 /**
  * The hub's own accounts, a sibling ledger on the same grid as the native one.
- * Nothing here is selectable; a native profile never pins one of these.
- * An older hub (no route) or an unknown answer draws nothing. Routing and
- * the hub's account list are independent: a machine with only the dashboard
- * keys says routing is off and still lists the hub's accounts read-only.
+ * When gateway unified mode is enabled, these are authoritative and render first
+ * with live quota meters (including fused Antigravity headroom). An older hub
+ * (no route) or an unknown answer draws nothing.
  */
 export function gatewaySection(machine: AccountsMachine, gateway: GatewayInventory | undefined): SafeHtml {
   if (!gateway || !["off", "ready", "unavailable"].includes(gateway.status) || !Array.isArray(gateway.accounts)) return html``;
   const name = machine.label;
   const off = gateway.status === "off";
+  const authoritative = gateway.enabled ?? !off;
   if (off && gateway.inventory === "off") return html`<section class="accounts-gateway" data-testid="accounts-gateway" data-gateway-status="off"><div class="accounts-group-head"><h4 class="accounts-provider">Home gateway · Off</h4></div><p class="accounts-quiet">Gateway routing is off on ${name}. Workers run direct.</p></section>`;
   const ready = gateway.status === "ready";
   const where = gateway.host === "loopback" ? "on this machine" : gateway.host === "tailnet" ? "on the tailnet" : "";
-  const reason = gateway.reason ? html`<p class="accounts-flag" data-testid="gateway-reason">${gateway.reason}. Gateway-routed workers start direct until the hub is ready.</p>` : "";
+  const reason = gateway.reason ? html`<p class="accounts-flag" data-testid="gateway-reason">${gateway.reason}. Gateway mode is active; Cassy will not fall back to local logins until the hub is ready.</p>` : "";
   const team = gateway.team_accounts ? html`<p class="accounts-quiet" data-testid="gateway-team">${gateway.team_accounts} Team account${gateway.team_accounts === 1 ? " is" : "s are"} on the hub and not listed; Cassy doesn't use Team.</p>` : "";
   const minutes = gateway.accounts[0]?.recent_minutes;
   const recent = minutes ? ` · last ${minutes >= 120 ? `${Math.round(minutes / 60)} h` : `${minutes} min`}` : "";
+  const observed = gateway.accounts.map(account => account.usage_observed_at).filter((at): at is string => Boolean(at)).sort().at(-1);
+  const readStamp = observed && gateway.inventory === "ok" ? html` · <span class="accounts-nowrap">read ${readTime(observed)}</span>` : "";
+  const lastRead = gateway.last_read_at ? readAge(gateway.last_read_at) : undefined;
+  const hubCells = (account: HubAccount): SafeHtml => {
+    const windows = Array.isArray(account.windows) ? account.windows : [];
+    if (windows.length) {
+      const hasNamed = account.provider === "antigravity" || account.provider === "agy"
+        || windows.some(window => !STANDARD_WINDOW.test(window.name));
+      if (hasNamed) {
+        return html`<div class="accounts-cell accounts-span accounts-windows">${trustedHtml(namedReadings(windows, account.usage_observed_at).map(({ name: windowName, reading }) => meterMarkup(reading, { labelled: true, name: windowName })).join(""))}</div>`;
+      }
+      return html`${trustedHtml(readings(windows, account.usage_observed_at, Date.now(), "hub").map(reading => `<div class="accounts-cell" data-col="${reading.slot}">${meterMarkup(reading, { labelled: true })}</div>`).join(""))}`;
+    }
+    const noQuotaProvider = account.provider === "xai" || account.provider === "grok";
+    return html`<div class="accounts-cell accounts-span"><p class="accounts-quiet">${account.reason ?? (noQuotaProvider ? "Usage not reported" : "No usage reading yet")}</p></div>`;
+  };
   const hubRow = (account: HubAccount) => {
     const [label, tone] = HUB_STATE[account.state] ?? ["State unknown", "open"];
     const provider = HARNESS_NAME[harnessOfProvider(account.provider) as keyof typeof HARNESS_NAME] ?? account.provider;
-    return html`<li class="accounts-row accounts-hub-row" data-testid="gateway-row" data-hub-state="${account.state}"><div class="accounts-who">${trustedHtml(providerAvatarMarkup({ harness: harnessOfProvider(account.provider), fallback: account.provider.slice(0, 2).toUpperCase(), size: "row" }))}<div class="accounts-name"><strong title="${account.label}">${account.label}</strong><span class="accounts-sub">${provider}</span></div></div><div class="accounts-cell"><span class="status-chip status-chip--${tone}">${label}</span></div><div class="accounts-cell accounts-num"><span>${account.recent_requests} request${account.recent_requests === 1 ? "" : "s"}</span>${account.recent_failed ? html`<span class="accounts-flag"> · ${account.recent_failed} failed</span>` : ""}</div></li>`;
+    const plan = account.plan ? html`<span class="accounts-tag">${account.plan}</span>` : "";
+    const fused = account.usage_source === "agy_usage" ? html`<span class="accounts-sub">agy usage</span>` : "";
+    return html`<li class="accounts-row accounts-hub-row" data-testid="gateway-row" data-hub-state="${account.state}"><div class="accounts-who">${trustedHtml(providerAvatarMarkup({ harness: harnessOfProvider(account.provider), fallback: account.provider.slice(0, 2).toUpperCase(), size: "row" }))}<div class="accounts-name"><strong title="${account.label}">${account.label}</strong><span class="accounts-subline"><span class="status-chip status-chip--${tone}">${label}</span><span class="accounts-sub">${provider}</span>${plan}${fused}<span class="accounts-sub accounts-num">${account.recent_requests} request${account.recent_requests === 1 ? "" : "s"}${account.recent_failed ? html`<span class="accounts-flag"> · ${account.recent_failed} failed</span>` : ""}</span></span></div></div>${hubCells(account)}</li>`;
   };
   const rows = gateway.inventory === "off" ? html`<p class="accounts-quiet">Hub accounts aren't listed: set <code>factory.gateway.dashboard</code> and <code>factory.gateway.dashboard_key_file</code> on ${name}.</p>`
-    : gateway.inventory === "unavailable" ? html`<p class="accounts-flag" role="status">Couldn't read the hub's accounts${gateway.inventory_reason ? `: ${gateway.inventory_reason}` : ""}.</p>`
-    : gateway.accounts.length ? html`<div class="accounts-cols" aria-hidden="true"><span>Hub account</span><span>State</span><span>Requests${recent}</span></div><ul class="accounts-ledger">${gateway.accounts.map(hubRow)}</ul><p class="accounts-quiet" data-testid="gateway-attribution">Which hub account served each worker is shown in the hub's own dashboard.</p>` : html`<p class="accounts-quiet">No accounts on the hub.</p>`;
-  const routing = off ? html`<p class="accounts-quiet" data-testid="gateway-routing-off">Gateway routing is off on ${name}; its workers run direct. The hub's accounts are listed read-only.</p>` : "";
-  const title = off ? "read-only hub inventory" : `${where ? `${where} · ` : ""}gateway-routed workers draw on these; the hub picks per request`;
-  return html`<section class="accounts-gateway" data-testid="accounts-gateway" data-gateway-status="${gateway.status}"><div class="accounts-group-head"><h4 class="accounts-provider" title="${title}">Home gateway · ${off ? "Routing off" : ready ? "Ready" : "Not ready"}</h4></div>${routing}${reason}${rows}${team}</section>`;
+    : gateway.inventory === "unavailable" ? html`<p class="accounts-flag" role="status">Couldn't read the hub's accounts${gateway.inventory_reason ? `: ${gateway.inventory_reason}` : ""}${lastRead ? ` · last ${lastRead}` : ""}.</p>`
+    : gateway.accounts.length ? html`<div class="accounts-cols" aria-hidden="true"><span>Hub account${recent}</span><span>5-hour window</span><span>Weekly window</span></div><ul class="accounts-ledger">${gateway.accounts.map(hubRow)}</ul><p class="accounts-quiet" data-testid="gateway-attribution">Which hub account served each request is shown in the hub's own dashboard.</p>` : html`<p class="accounts-quiet">No accounts on the hub.</p>`;
+  const routing = off ? html`<p class="accounts-quiet" data-testid="gateway-routing-off">Gateway routing is off on ${name}; its workers run direct. The hub's accounts are listed read-only.</p>`
+    : ready ? html`<p class="accounts-quiet" data-testid="gateway-authoritative-note">Authoritative accounts on ${name}${where ? ` (${where})` : ""} · ${gateway.accounts.length} hub account${gateway.accounts.length === 1 ? "" : "s"}${readStamp}</p>` : "";
+  const title = off ? "read-only hub inventory" : `${where ? `${where} · ` : ""}authoritative hub accounts; the gateway picks per request`;
+  return html`<section class="accounts-gateway" data-testid="accounts-gateway" data-gateway-status="${gateway.status}"${authoritative ? trustedHtml(' data-gateway-authoritative="true"') : ""}><div class="accounts-group-head"><h4 class="accounts-provider" title="${title}">Home gateway · ${off ? "Routing off" : ready ? "Ready" : "Not ready"}</h4></div>${routing}${reason}${rows}${team}</section>`;
 }
 
 /** Body-mounted modal: shell redraws do not destroy edits or confirmations. */
@@ -247,31 +273,40 @@ export class AccountsSheet {
   }
 
   private rows(machine: AccountsMachine, catalog: AccountsCatalog): string {
-    const gateway = gatewaySection(machine, this.gateways.get(machine.id));
-    if (!catalog.accounts.length) return `<p class="accounts-quiet">No accounts on this machine.</p>${gateway}`;
+    const gatewayData = this.gateways.get(machine.id);
+    const gatewayAuthoritative = gatewayIsEnabled(gatewayData, catalog);
+    const gateway = gatewaySection(machine, gatewayData);
     const manage = machine.scopes.includes("factory-manage");
-    const cleanup = catalog.accounts.filter(needsCleanup);
+    if (!catalog.accounts.length) {
+      if (gatewayAuthoritative) return `${gateway}${manage ? "" : this.grantCallout(machine)}`;
+      return `<p class="accounts-quiet">No accounts on this machine.</p>${gateway}`;
+    }
+    const cleanup = gatewayAuthoritative ? [] : catalog.accounts.filter(needsCleanup);
     const observed = catalog.accounts.map(row => row.usage_observed_at).filter((at): at is string => Boolean(at)).sort().at(-1);
     const why = manage ? "" : "Needs manage access on this machine";
     const source = catalog.quota_source;
     const from = source?.state === "hub" ? " · from the hub" : "";
-    // Said once, above the ledger; each cell is a muted dash. The transport error stays on the machine.
     const lastRead = source?.last_read_at ? readAge(source.last_read_at) : undefined;
     const unreachable = source?.state === "unreachable" ? `<p class="accounts-flag" data-testid="accounts-hub-unreachable" role="status">Hub unreachable${lastRead ? ` · last ${escapeHtml(lastRead)}` : ""}. Usage is hidden until it answers.</p>` : "";
     const banner = cleanup.length ? `<div class="accounts-cleanup-banner" data-testid="accounts-cleanup-banner" role="note"><p><strong>${cleanup.length} to clean up</strong> · stale logins and duplicates</p><button type="button" data-cleanup data-machine="${escapeHtml(machine.id)}"${why ? ` disabled title="${escapeHtml(why)}"` : ""}>Clean up<span class="sr-only"> on ${escapeHtml(machine.label)}</span></button></div>` : "";
-    const summary = `<div class="accounts-summary" data-quota-source="${escapeHtml(source?.state ?? "off")}"><p class="accounts-quiet">${catalog.accounts.length} account${catalog.accounts.length === 1 ? "" : "s"}${from}${observed && source?.state !== "unreachable" ? ` · <span class="accounts-nowrap">read ${escapeHtml(readTime(observed))}</span>` : ""}</p>${banner}${unreachable}</div>`;
-    const groups = PROVIDERS.map(([provider, label]) => {
+    const summaryLine = gatewayAuthoritative
+      ? `<p class="accounts-quiet">Local profiles (unused in gateway mode) · ${catalog.accounts.length} on disk</p>`
+      : `<p class="accounts-quiet">${catalog.accounts.length} account${catalog.accounts.length === 1 ? "" : "s"}${from}${observed && source?.state !== "unreachable" ? ` · <span class="accounts-nowrap">read ${escapeHtml(readTime(observed))}</span>` : ""}</p>`;
+    const summary = `<div class="accounts-summary" data-quota-source="${escapeHtml(source?.state ?? "off")}">${summaryLine}${banner}${gatewayAuthoritative ? "" : unreachable}</div>`;
+    const groups = PROVIDERS.map(([provider]) => {
       const listed = catalog.accounts.filter(row => row.provider === provider);
       if (!listed.length) return "";
-      const next = recommended(listed);
-      // Cleanup last, then by name: one order whatever the usage state; the recommendation is marked, never moved.
-      const accounts = listed.sort((a, b) => Number(needsCleanup(a)) - Number(needsCleanup(b)) || a.display_name.localeCompare(b.display_name) || a.name.localeCompare(b.name));
+      const next = gatewayAuthoritative ? undefined : recommended(listed);
+      const accounts = listed.sort((a, b) => Number(!gatewayAuthoritative && needsCleanup(a)) - Number(!gatewayAuthoritative && needsCleanup(b)) || a.display_name.localeCompare(b.display_name) || a.name.localeCompare(b.name));
       const shown = new Map(accounts.map(account => [account, this.shown(machine, account)]));
       const usable = accounts.filter(row => row.login_state === "logged_in" && !row.disabled && !row.duplicate_of);
       const reason = next ? pickReason({ name: next.display_name, list: shown.get(next)! }, usable.filter(row => row !== next).map(row => ({ name: row.display_name, list: shown.get(row)!, exclusion: exclusionText(row.exclusion) }))) : undefined;
-      return `<section class="accounts-provider-group"><h4 class="accounts-provider">${PROVIDER_NAME[provider]} · ${accounts.length}</h4><ul class="accounts-ledger">${accounts.map(account => this.card(machine, account, manage, catalog.accounts, account === next, shown.get(account)!, account === next ? reason : undefined)).join("")}</ul></section>`;
+      return `<section class="accounts-provider-group"><h4 class="accounts-provider">${PROVIDER_NAME[provider]} · ${accounts.length}</h4><ul class="accounts-ledger">${accounts.map(account => this.card(machine, account, manage, catalog.accounts, account === next, shown.get(account)!, account === next ? reason : undefined, gatewayAuthoritative)).join("")}</ul></section>`;
     }).join("");
     const cols = `<div class="accounts-cols" aria-hidden="true"><span>Account</span><span>5-hour window</span><span>Weekly window</span></div>`;
+    if (gatewayAuthoritative) {
+      return `${gateway}<div class="accounts-local-secondary" data-testid="accounts-local-secondary">${summary}${cols}${groups}</div>${manage ? "" : this.grantCallout(machine)}`;
+    }
     return `${summary}${cols}${groups}${gateway}${manage ? "" : this.grantCallout(machine)}`;
   }
 
@@ -300,21 +335,17 @@ export class AccountsSheet {
   }
 
   /** One ledger row: identity and actions, then the two windows on the shared grid. */
-  private card(machine: AccountsMachine, account: AccountRow, manage: boolean, accounts: readonly AccountRow[], next: boolean, shown: WindowReading[], reason: PickReason | undefined): string {
+  private card(machine: AccountsMachine, account: AccountRow, manage: boolean, accounts: readonly AccountRow[], next: boolean, shown: WindowReading[], reason: PickReason | undefined, gatewayAuthoritative: boolean): string {
     const attrs = `data-machine="${escapeHtml(machine.id)}" data-account="${escapeHtml(account.key)}"`;
     const grok = account.provider === "grok", antigravity = account.provider === "antigravity";
     const checked = this.usageChecks.result(machine.id, account.key);
     const lookalike = harnessLookalike(account) ? ` · ${PROVIDER_NAME[account.provider]} profile` : "";
-    const flag = !account.duplicate_of && account.login_state === "stale_login" ? `<span class="accounts-flag">Stale login</span>` : "";
-    // The reason comes from the same readings as the meters; it is the tag's tooltip, and spoken on the row only when the pick is low.
+    const flag = !gatewayAuthoritative && !account.duplicate_of && account.login_state === "stale_login" ? `<span class="accounts-flag">Stale login</span>` : "";
     const nextTag = next ? `<span class="accounts-next" data-testid="account-next"${reason?.reset ? ` data-reset="${reason.reset}"` : ""} title="${escapeHtml(reason?.text ?? "")}">Recommended</span>` : "";
-    // The reason is always on the row: amber when the pick is low, muted otherwise.
     const lowTag = !reason ? "" : reason.low ? `<span class="accounts-flag accounts-why" data-testid="account-low-pick">${escapeHtml(reason.text)}</span>` : `<span class="accounts-sub accounts-why" data-testid="account-pick-reason">${escapeHtml(reason.text)}</span>`;
     const others = this.elsewhere(machine, account);
     const lives = others.length ? `<span class="accounts-sub" data-testid="account-elsewhere">also on ${escapeHtml(others.join(", "))}</span>` : "";
-    // The profile, not its folder: the folder repeats the email; the whole path is the tooltip.
     const profile = account.name !== account.display_name && !oneAccount(account) ? `<code class="accounts-sub" title="${escapeHtml(account.location ?? account.key)} on ${escapeHtml(machine.label)}">${escapeHtml(account.name)}</code>` : "";
-    // Why the recommender skips this login, in the same words New session uses.
     const skipped = !next && account.login_state === "logged_in" ? exclusionText(account.exclusion) : undefined;
     const skip = skipped && !account.duplicate_of ? `<span class="accounts-sub accounts-why" data-testid="account-exclusion">${escapeHtml(skipped)}</span>` : "";
     const sub = [nextTag, account.is_default ? `<span class="accounts-tag">Default</span>` : "", account.disabled ? `<span class="accounts-tag">Disabled</span>` : "", lowTag, skip, flag, profile, lives].filter(Boolean).join("");
@@ -330,13 +361,15 @@ export class AccountsSheet {
     const loggedIn = account.login_state === "logged_in";
     const cells = grok ? `<div class="accounts-cell accounts-span"><p class="accounts-quiet" data-testid="accounts-readonly">Grok uses one account and doesn't report usage.</p></div>`
       : account.provider === "antigravity" ? this.antigravityCells(account)
-      : !loggedIn && !checked ? `<div class="accounts-cell accounts-span"><p class="accounts-quiet">Not read · ${account.login_state === "stale_login" ? "stale login" : "logged out"}</p><div class="accounts-login"><code>${escapeHtml(accountLoginCommand(account.provider, account.name))}</code><button type="button" ${attrs} data-login aria-label="Copy login command for ${escapeHtml(account.display_name)}">Copy</button></div></div>`
-      // A duplicate is the same login twice: say so and offer the fix, rather than repeat its twin's meters.
+      : !loggedIn && !checked ? (gatewayAuthoritative
+        ? `<div class="accounts-cell accounts-span"><p class="accounts-quiet">Local OAuth unused while gateway is on</p></div>`
+        : `<div class="accounts-cell accounts-span"><p class="accounts-quiet">Not read · ${account.login_state === "stale_login" ? "stale login" : "logged out"}</p><div class="accounts-login"><code>${escapeHtml(accountLoginCommand(account.provider, account.name))}</code><button type="button" ${attrs} data-login aria-label="Copy login command for ${escapeHtml(account.display_name)}">Copy</button></div></div>`)
       : account.duplicate_of ? `<div class="accounts-cell accounts-span accounts-duplicate"><p class="accounts-quiet" data-duplicate-of>Same login as ${duplicateName(account.duplicate_of, accounts)}</p>${grok ? "" : button("remove")}</div>`
       : shown.every(reading => reading.kind === "off_hub") ? `<div class="accounts-cell accounts-span" data-testid="account-not-on-hub"><p class="accounts-quiet">${NOT_ON_HUB}</p></div>`
       : checked && shown.every(reading => reading.kind === "unreachable") ? `<div class="accounts-cell accounts-span" data-testid="account-hub-unreachable"><p class="accounts-quiet accounts-flag">${escapeHtml(unreachableLine(shown))}</p></div>`
       : shown.map(reading => `<div class="accounts-cell" data-col="${reading.slot}">${meterMarkup(reading, { labelled: true })}</div>`).join("");
-    return `<li class="accounts-row${needsCleanup(account) ? " needs-cleanup" : ""}" data-testid="account-row" data-account-key="${escapeHtml(account.key)}" data-login-state="${escapeHtml(account.login_state)}"><div class="accounts-who">${providerAvatarMarkup({ harness: harnessOfProvider(account.provider), fallback: account.provider.slice(0, 2).toUpperCase(), size: "row" })}<div class="accounts-name"><strong title="${escapeHtml(account.location ? `${account.location} on ${machine.label}` : account.key)}">${escapeHtml(account.display_name)}</strong><span class="sr-only"> (${escapeHtml(account.key)})${lookalike}</span><span class="accounts-subline">${sub}</span></div>${actions}</div>${cells}</li>`;
+    const highlightCleanup = !gatewayAuthoritative && needsCleanup(account);
+    return `<li class="accounts-row${highlightCleanup ? " needs-cleanup" : ""}" data-testid="account-row" data-account-key="${escapeHtml(account.key)}" data-login-state="${escapeHtml(account.login_state)}"><div class="accounts-who">${providerAvatarMarkup({ harness: harnessOfProvider(account.provider), fallback: account.provider.slice(0, 2).toUpperCase(), size: "row" })}<div class="accounts-name"><strong title="${escapeHtml(account.location ? `${account.location} on ${machine.label}` : account.key)}">${escapeHtml(account.display_name)}</strong><span class="sr-only"> (${escapeHtml(account.key)})${lookalike}</span><span class="accounts-subline">${sub}</span></div>${actions}</div>${cells}</li>`;
   }
 
   private begin(machine: AccountsMachine, account: AccountRow, operation: AccountOperation): void {

@@ -26,6 +26,7 @@ pub trait AccountWorkflowHooks {
     fn take_typeahead_line(&self) -> Option<String>;
     fn read_answer(&self, input: &mut dyn std::io::BufRead, terminal: bool) -> std::io::Result<Option<String>>;
     fn quota_on(&self, home: &Path) -> bool;
+    fn gateway_enabled(&self, home: &Path) -> bool;
     fn shared_quota(&self, home: &Path) -> Box<dyn QuotaReading + Send>;
     fn probe_login_state(&self, account: &Account) -> LoginState;
     fn session_for_pid(&self, root: &Path, cc_pid: u32) -> std::io::Result<DaemonSession>;
@@ -355,17 +356,49 @@ pub fn discover_with(
     Ok(accounts)
 }
 
+/// Clear local OAuth login failure flags when Home Gateway is authoritative.
+pub fn project_gateway_authority(accounts: &mut [Account]) {
+    for account in accounts.iter_mut() {
+        account.flags.stale_login = false;
+        account.flags.never_logged_in = false;
+        if matches!(
+            account.login_state,
+            LoginState::StaleLogin | LoginState::NeverLoggedIn | LoginState::LoggedOut
+        ) {
+            account.login_state = LoginState::Unknown;
+        }
+        account.login_observed_at = None;
+    }
+}
+
 /// List every real Claude and Codex folder. All provider work runs concurrently
 /// behind a single four-second deadline; slow or unavailable accounts remain
 /// visible with unknown data. No environment or account directory is modified.
 pub fn collect(home: &Path) -> std::io::Result<Vec<Account>> {
+    collect_with_authority(home, RootAccountHost.gateway_enabled(home))
+}
+
+/// List every real Claude and Codex folder with explicit gateway-authority mode.
+/// When `gateway_authoritative` is true, local OAuth login probes are skipped
+/// and unused local folders do not raise stale/never-logged-in flags.
+pub fn collect_with_authority(
+    home: &Path,
+    gateway_authoritative: bool,
+) -> std::io::Result<Vec<Account>> {
     let mut accounts = Vec::new();
     for provider in Provider::ALL {
         accounts.extend(discover_with(provider, home, false, |_, _| {
             LoginState::Unknown
         })?);
     }
-    refresh(home, &mut accounts);
+    if gateway_authoritative {
+        project_gateway_authority(&mut accounts);
+        if RootAccountHost.quota_on(home) {
+            RootAccountHost.shared_quota(home).apply(&mut accounts);
+        }
+    } else {
+        refresh(home, &mut accounts);
+    }
     Ok(accounts)
 }
 
@@ -564,5 +597,32 @@ mod tests {
         assert!(!accounts[1].flags.stale_login);
         assert_eq!(USAGE_DEADLINE.as_secs(), 4);
         drop(sender);
+    }
+
+    #[test]
+    fn gateway_authority_projection_clears_local_stale_and_never_logged_in_flags() {
+        let home = tempfile::tempdir().unwrap();
+        let stale_dir = home.path().join(".claude-stale");
+        std::fs::create_dir(&stale_dir).unwrap();
+        std::fs::write(stale_dir.join(Provider::Claude.credentials()), "{}").unwrap();
+        let mut stale = account(Provider::Claude, home.path(), stale_dir);
+        set_login(&mut stale, LoginState::LoggedOut);
+        assert_eq!(stale.login_state, LoginState::StaleLogin);
+        assert!(stale.flags.stale_login);
+
+        let never_dir = home.path().join(".codex-empty");
+        std::fs::create_dir(&never_dir).unwrap();
+        let never = account(Provider::Codex, home.path(), never_dir);
+        assert_eq!(never.login_state, LoginState::NeverLoggedIn);
+        assert!(never.flags.never_logged_in);
+
+        let mut rows = vec![stale, never];
+        project_gateway_authority(&mut rows);
+        for row in &rows {
+            assert_eq!(row.login_state, LoginState::Unknown);
+            assert!(!row.flags.stale_login);
+            assert!(!row.flags.never_logged_in);
+            assert!(row.login_observed_at.is_none());
+        }
     }
 }

@@ -20,6 +20,7 @@ pub fn test_detect_task_assigned() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -43,6 +44,7 @@ pub fn test_detect_task_assigned() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events = detector.detect_changes(&data2, None);
@@ -79,6 +81,7 @@ pub fn test_detect_task_completed() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -97,6 +100,7 @@ pub fn test_detect_task_completed() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events = detector.detect_changes(&data2, None);
@@ -126,6 +130,7 @@ pub fn test_ignore_non_factory_agents() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -147,6 +152,7 @@ pub fn test_ignore_non_factory_agents() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events = detector.detect_changes(&data2, None);
@@ -179,6 +185,7 @@ pub fn test_debouncing() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -202,6 +209,7 @@ pub fn test_debouncing() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events1 = detector.detect_changes(&data2, None);
@@ -273,6 +281,7 @@ pub fn test_detect_epic_started() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -289,6 +298,7 @@ pub fn test_detect_epic_started() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events = detector.detect_changes(&data2, None);
@@ -318,6 +328,7 @@ pub fn test_detect_epic_completed() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -334,6 +345,7 @@ pub fn test_detect_epic_completed() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events = detector.detect_changes(&data2, None);
@@ -362,6 +374,7 @@ pub fn test_no_epic_event_when_unchanged() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -378,6 +391,7 @@ pub fn test_no_epic_event_when_unchanged() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events = detector.detect_changes(&data2, None);
@@ -407,6 +421,7 @@ pub fn test_detect_epic_started_open_with_branch() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -428,6 +443,7 @@ pub fn test_detect_epic_started_open_with_branch() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events = detector.detect_changes(&data2, None);
@@ -465,6 +481,7 @@ pub fn test_no_duplicate_epic_started_for_existing_open_with_branch() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -486,6 +503,7 @@ pub fn test_no_duplicate_epic_started_for_existing_open_with_branch() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events = detector.detect_changes(&data2, None);
@@ -516,6 +534,7 @@ pub fn test_in_progress_epic_takes_priority_over_open_with_branch() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -535,6 +554,7 @@ pub fn test_in_progress_epic_takes_priority_over_open_with_branch() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events = detector.detect_changes(&data2, None);
@@ -582,6 +602,7 @@ pub fn test_closed_task_not_redispatched_to_idle_worker() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -600,6 +621,7 @@ pub fn test_closed_task_not_redispatched_to_idle_worker() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events = detector.detect_changes(&data2, None);
@@ -646,6 +668,7 @@ pub fn test_closed_task_leaked_into_ready_tasks_not_dispatched() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -671,6 +694,7 @@ pub fn test_closed_task_leaked_into_ready_tasks_not_dispatched() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events = detector.detect_changes(&data2, None);
@@ -707,6 +731,7 @@ pub fn test_blocked_task_not_dispatched() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -732,6 +757,7 @@ pub fn test_blocked_task_not_dispatched() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events = detector.detect_changes(&data2, None);
@@ -856,6 +882,7 @@ pub fn test_closed_task_with_stale_assignee_not_redispatched() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -884,6 +911,7 @@ pub fn test_closed_task_with_stale_assignee_not_redispatched() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let events = detector.detect_changes(&data2, None);
@@ -1066,6 +1094,7 @@ pub fn test_task_assigned_no_refire_on_oscillation() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&unassigned);
 

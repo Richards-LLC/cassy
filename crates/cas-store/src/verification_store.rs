@@ -1147,6 +1147,114 @@ pub fn has_active_verification_dispatch(cas_dir: &Path, task_id: &str) -> Result
     .map_err(StoreError::Database)
 }
 
+/// Latest verification dispatch, bound verdict (if any), and boundary timestamp
+/// (`resolved_at` or `requested_at`) per task id.
+///
+/// Read-only (runs no DDL) so director snapshots can query it on every refresh
+/// without contending on write locks. Prefers any active (`pending`/`claimed`)
+/// dispatch over older rows so concurrent cycles cannot hide live review work.
+/// Includes `invalidated` top rows so callers can reject stale merge receipts
+/// written before the invalidation boundary.
+pub fn latest_verification_dispatch_states(
+    cas_dir: &Path,
+    task_ids: &[String],
+) -> Result<
+    HashMap<
+        String,
+        (
+            String,
+            VerificationDispatchState,
+            Option<VerificationStatus>,
+            Option<DateTime<Utc>>,
+        ),
+    >,
+> {
+    if task_ids.is_empty() || !cas_dir.join("cas.db").is_file() {
+        return Ok(HashMap::new());
+    }
+    let conn = crate::shared_db::shared_connection(&cas_dir.join("cas.db"))?;
+    let conn = crate::shared_db::lock_connection(&conn)?;
+    let has_dispatches: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'verification_dispatches')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_dispatches {
+        return Ok(HashMap::new());
+    }
+    let has_verifications: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'verifications')",
+        [],
+        |row| row.get(0),
+    )?;
+    let has_status_detail: bool = has_verifications
+        && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('verifications') WHERE name = 'status_detail')",
+            [],
+            |row| row.get(0),
+        )?;
+    let verdict_select = if has_status_detail {
+        "(SELECT v.status FROM verifications v WHERE v.dispatch_id = d.id ORDER BY v.created_at DESC, v.id DESC LIMIT 1), \
+         (SELECT v.status_detail FROM verifications v WHERE v.dispatch_id = d.id ORDER BY v.created_at DESC, v.id DESC LIMIT 1)"
+    } else if has_verifications {
+        "(SELECT v.status FROM verifications v WHERE v.dispatch_id = d.id ORDER BY v.created_at DESC, v.id DESC LIMIT 1), NULL"
+    } else {
+        "NULL, NULL"
+    };
+
+    let mut result = HashMap::new();
+    let mut seen = std::collections::HashSet::with_capacity(task_ids.len());
+    for chunk in task_ids.chunks(400) {
+        let placeholders = (1..=chunk.len())
+            .map(|index| format!("?{index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT d.task_id, d.id, d.state, {verdict_select}, COALESCE(d.resolved_at, d.requested_at)
+             FROM verification_dispatches d
+             WHERE d.task_id IN ({placeholders})
+             ORDER BY d.task_id,
+                      CASE WHEN d.state IN ('pending', 'claimed') THEN 0 ELSE 1 END,
+                      d.requested_at DESC,
+                      d.id DESC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        })?;
+        for row in rows {
+            let (task_id, dispatch_id, state_str, verdict_status, verdict_detail, boundary_str) =
+                row?;
+            if !seen.insert(task_id.clone()) {
+                continue;
+            }
+            let Ok(state) = VerificationDispatchState::from_str(&state_str) else {
+                continue;
+            };
+            let boundary_at = boundary_str
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Utc));
+            let verdict = (state != VerificationDispatchState::Invalidated)
+                .then(|| {
+                    verdict_status.as_deref().map(|status| {
+                        VerificationStatus::from_storage(status, verdict_detail.as_deref())
+                    })
+                })
+                .flatten();
+            result.insert(task_id, (dispatch_id, state, verdict, boundary_at));
+        }
+    }
+    Ok(result)
+}
+
 pub fn verification_dispatch_reviewed_proof_with_conn(conn: &Connection, dispatch_id: &str) -> Result<Option<String>> {
     conn.query_row(
         "SELECT reviewed_proof FROM verification_dispatches WHERE id = ?1",

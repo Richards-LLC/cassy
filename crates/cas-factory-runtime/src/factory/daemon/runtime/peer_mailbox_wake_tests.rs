@@ -434,6 +434,7 @@ pub fn cloud_peer_messages_wake_only_when_daemon_stamped() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     let pane = PaneWakeState {
         composer_dirty: false,

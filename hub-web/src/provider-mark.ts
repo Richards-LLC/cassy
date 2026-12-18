@@ -49,8 +49,9 @@ export function modelLabel(harness: string | undefined, model?: string | null, e
   return effort?.trim() ? `${name} · ${effort.trim()}` : name;
 }
 
-/** The Accounts ledger calls Antigravity's provider "antigravity"; its harness on every other surface is "agy". */
-export const harnessOfProvider = (provider: string): string => provider === "antigravity" ? "agy" : provider;
+/** The Accounts ledger calls Antigravity "antigravity" and xAI "xai"; their harnesses elsewhere are "agy" and "grok". */
+export const harnessOfProvider = (provider: string): string =>
+  provider === "antigravity" ? "agy" : provider === "xai" ? "grok" : provider;
 
 export function isHarness(value: unknown): value is Harness {
   return typeof value === "string" && Object.hasOwn(HARNESS_PROVIDER, value);

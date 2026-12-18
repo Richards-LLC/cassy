@@ -3879,7 +3879,12 @@ async fn test_worker_status_shows_agents() {
     let _guard = EnvGuard::set(&[]);
 
     let env = FactoryTestEnv::new();
-    env.register_supervisor("sup-1");
+    let mut supervisor = Agent::new(Agent::generate_fallback_id(), "sup-1".into());
+    supervisor.role = AgentRole::Supervisor;
+    supervisor.machine_id = Some(Agent::get_or_generate_machine_id());
+    let store = cas_store::SqliteAgentStore::open(&env.cas_root).unwrap();
+    store.register(&supervisor).unwrap();
+    store.record_session_end(&supervisor.id, Some("historical-exit")).unwrap();
 
     let mut meta = HashMap::new();
     meta.insert("clone_path".to_string(), "/tmp/worktree/wolf".to_string());
@@ -3905,6 +3910,11 @@ async fn test_worker_status_shows_agents() {
     );
     assert!(text.contains("model: sonnet"), "Should show model: {text}");
     assert!(text.contains("effort: high"), "Should show effort: {text}");
+    assert!(!text.contains("historical-exit"));
+    let mut full = factory_req("worker_status");
+    full.full = Some(true);
+    let text = get_text(&env.service.factory_request(Parameters(full)).await.unwrap());
+    assert!(text.contains("historical-exit"), "{text}");
 }
 
 /// cas-cce1: the default view is byte-bounded, and the dead rows printed ahead
@@ -5455,21 +5465,22 @@ fn worker_died_prompt_rows(cas_root: &std::path::Path) -> Vec<cas_store::QueuedP
 async fn test_20ac_lifecycle_ack_actions_terminate_both_queue_lanes_without_replay() {
     let _guard = EnvGuard::set(&[]);
 
-    for action in ["message_ack", "queue_ack"] {
-        let env = FactoryTestEnv::new();
+    for action in ["message_ack", "queue_ack", "worker_batch", "other_supervisor_batch"] {
+        let env = FactoryTestEnv::with_server_supervisor();
         let prompt_queue = env.prompt_queue();
         let durable_queue =
             cas::store::open_supervisor_queue_store(&env.cas_root).expect("durable queue");
 
         // Reproduce the live ambiguity: visible durable notification 1 exists
         // alongside unrelated prompt 1; its actual relay is prompt 2.
+        let recipient = if action.ends_with("_batch") { "reader" } else { "supervisor" };
         let unrelated = prompt_queue
-            .enqueue("worker", "supervisor", "unrelated ordinary message")
+            .enqueue("worker", recipient, "unrelated ordinary message")
             .expect("unrelated prompt");
         assert_eq!(unrelated, 1);
         let durable_id = durable_queue
             .notify(
-                "supervisor-id",
+                "test-supervisor-id",
                 "worker_died",
                 r#"{"worker_name":"duplicate-worker"}"#,
                 cas_store::NotificationPriority::Critical,
@@ -5496,6 +5507,23 @@ async fn test_20ac_lifecycle_ack_actions_terminate_both_queue_lanes_without_repl
         prompt_queue
             .mark_transport_delivered(linked_prompt)
             .expect("simulate first injection");
+
+        if action.ends_with("_batch") {
+            let core = CasCore::with_daemon(env.cas_root.clone(), None, None);
+            core.set_agent_id_for_testing(if action == "worker_batch" {
+                env.register_worker("reader")
+            } else {
+                env.register_supervisor("reader")
+            });
+            let reader = CasService::new(core, None);
+            let mut ack = coord_req("message_ack");
+            ack.notification_ids = Some(vec![unrelated]);
+            reader.coordination(Parameters(ack)).await.unwrap();
+            assert_eq!(prompt_queue.message_status(unrelated).unwrap(), Some(cas_store::MessageStatus::Confirmed));
+            assert!(durable_queue.get(durable_id).unwrap().unwrap().processed_at.is_none());
+            assert!(prompt_queue.message_delivery_report(linked_prompt).unwrap().unwrap().confirmed_at.is_none());
+            continue;
+        }
 
         let mut request = coord_req(action);
         request.notification_id = Some(durable_id);
@@ -5547,7 +5575,7 @@ async fn test_20ac_lifecycle_ack_actions_terminate_both_queue_lanes_without_repl
         );
         assert!(
             durable_queue
-                .peek("supervisor-id", 10)
+                .peek("test-supervisor-id", 10)
                 .expect("durable replay poll")
                 .is_empty(),
             "{action} left the durable notification eligible for replay"
@@ -9020,6 +9048,7 @@ fn coord_msg(
         payload: None,
         priority: None,
         notification_id: None,
+        notification_ids: None,
         count: None,
         worker_names: None,
         lane: None,
@@ -14555,6 +14584,7 @@ fn director_data_for(agents: &[Agent], session: &str) -> cas_factory::DirectorDa
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     }
 }
 
@@ -15881,8 +15911,11 @@ async fn cas_afe0_authenticated_ack_is_recipient_scoped_and_does_not_surface_a_b
     let queue = env.prompt_queue();
     let id = queue.enqueue("director", "all_workers", "Shared body that must stay private after ACK").unwrap();
     let mut ack = coord_msg("message_ack", "unused", "unused", None);
-    ack.notification_id = Some(id);
-    env.service.coordination(Parameters(ack)).await.unwrap();
+    let direct = queue.enqueue("director", "lead-pane", "direct").unwrap();
+    ack.notification_ids = Some(vec![id, direct, id]);
+    let result = env.service.coordination(Parameters(ack)).await.unwrap();
+    assert!(get_text(&result).contains(&format!("[{id}, {direct}]")));
+    assert_eq!(queue.message_status(direct).unwrap(), Some(cas_store::MessageStatus::Confirmed));
     for alias in ["lead-pane", "supervisor"] {
         assert_eq!(queue.recipient_receipt(id, alias).unwrap(), None);
         assert!(queue.poll_unseen_for_recipient(alias, None, 10).unwrap().is_empty());

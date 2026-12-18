@@ -640,6 +640,7 @@ pub mod tests {
             reminders: Vec::new(),
             epic_closed_counts: HashMap::new(),
             start_gated_task_ids: Default::default(),
+            merge_pipeline_states: Default::default(),
         };
         let mut epic = parked("cas-epic", "local", None).task;
         epic.task_type = TaskType::Epic;

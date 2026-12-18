@@ -317,7 +317,7 @@ pub fn generate_prompt_at(
                     merge_required_idle_prompt_text(
                         worker,
                         task,
-                        data,
+                        unfiltered_data,
                         supervisor_prefix,
                         merge_alert_evidence,
                     )

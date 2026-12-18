@@ -33,6 +33,11 @@ impl AccountWorkflowHooks for Host {
         crate::hub::quota_on(home)
     }
 
+    fn gateway_enabled(&self, home: &Path) -> bool {
+        let project_root = current_project_cas_root(home);
+        crate::hub::effective_gateway_settings(home, project_root.as_deref()).enabled
+    }
+
     fn shared_quota(&self, home: &Path) -> Box<dyn QuotaReading + Send> {
         Box::new(crate::hub::shared_quota(home))
     }
@@ -226,9 +231,34 @@ pub fn execute(args: &AccountsArgs, cli: &Cli) -> Result<()> {
             )
         }
         AccountsCommand::List => {
-            let accounts = crate::account_registry::collect(&home)?;
-            let antigravity = super::limits::antigravity_usage();
-            print!("{}", render_list(&accounts, &antigravity, cli.json, &home)?);
+            let project_root = current_project_cas_root(&home);
+            let (settings, gateway) = crate::hub::inventory_for_cli(
+                &home,
+                project_root.as_deref(),
+                || Some(super::limits::antigravity_usage().into()),
+            );
+            let accounts = crate::account_registry::collect_with_authority(&home, settings.enabled)?;
+            let antigravity = if settings.enabled {
+                gateway
+                    .accounts
+                    .iter()
+                    .find(|account| matches!(account.provider.as_str(), "antigravity" | "agy"))
+                    .map(|account| super::limits::AccountUsage {
+                        observed_at: account.usage_observed_at,
+                        plan: account.plan.clone(),
+                        windows: account.windows.clone(),
+                        rejected: false,
+                        authenticated: false,
+                        note: None,
+                    })
+                    .unwrap_or_else(super::limits::antigravity_usage)
+            } else {
+                super::limits::antigravity_usage()
+            };
+            print!(
+                "{}",
+                render_list_with_gateway(&accounts, &antigravity, Some(&gateway), cli.json, &home)?
+            );
             Ok(())
         }
         AccountsCommand::Link { dry_run, provider } => {
@@ -322,6 +352,20 @@ pub fn execute(args: &AccountsArgs, cli: &Cli) -> Result<()> {
     }
 }
 
+pub(super) fn current_project_cas_root(home: &Path) -> Option<std::path::PathBuf> {
+    let cwd = std::env::current_dir().ok()?;
+    let root = crate::store::find_cas_root_ignoring_env(&cwd).ok()?;
+    let user_cas = home.join(".cas");
+    let is_user = root == user_cas
+        || root
+            .canonicalize()
+            .ok()
+            .zip(user_cas.canonicalize().ok())
+            .is_some_and(|(a, b)| a == b);
+    (!is_user).then_some(root)
+}
+
+#[cfg(test)]
 /// Both the command and its contract test use this serialization/render path.
 fn render_list(
     accounts: &[crate::account_registry::Account],
@@ -329,21 +373,239 @@ fn render_list(
     json: bool,
     home: &std::path::Path,
 ) -> Result<String> {
-    if json {
-        return Ok(format!(
-            "{}\n",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "accounts": accounts,
-                "antigravity": {
-                    "state": super::limits::antigravity_state(antigravity),
-                    "observed_at": antigravity.observed_at,
-                    "windows": antigravity.windows,
-                    "reason": antigravity.note,
-                },
-            }))?
+    render_list_with_gateway(accounts, antigravity, None, json, home)
+}
+
+fn hub_provider_title(provider: &str) -> &'static str {
+    match provider.to_ascii_lowercase().as_str() {
+        "claude" => "Claude",
+        "codex" => "Codex",
+        "antigravity" | "agy" => "Antigravity",
+        "xai" | "grok" => "Grok (xAI)",
+        _ => "Other",
+    }
+}
+
+fn render_gateway_json(gateway: &crate::hub::GatewayInventory) -> serde_json::Value {
+    let accounts: Vec<serde_json::Value> = gateway
+        .accounts
+        .iter()
+        .map(|account| {
+            serde_json::json!({
+                "provider": account.provider,
+                "label": account.raw_label,
+                "plan": account.plan,
+                "state": account.state,
+                "recent_requests": account.recent_requests,
+                "recent_failed": account.recent_failed,
+                "recent_minutes": account.recent_minutes,
+                "windows": account.windows,
+                "usage_observed_at": account.usage_observed_at,
+                "usage_source": account.usage_source,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "enabled": gateway.enabled,
+        "status": gateway.status,
+        "reason": gateway.reason,
+        "host": gateway.host,
+        "inventory": gateway.inventory,
+        "inventory_reason": gateway.inventory_reason,
+        "team_accounts": gateway.team_accounts,
+        "last_read_at": gateway.last_read_at,
+        "accounts": accounts,
+    })
+}
+
+fn render_gateway_list(
+    accounts: &[crate::account_registry::Account],
+    antigravity: &super::limits::AccountUsage,
+    gateway: &crate::hub::GatewayInventory,
+    now: chrono::DateTime<chrono::Utc>,
+) -> String {
+    let mut out = String::new();
+    if gateway.status == "unavailable" {
+        let reason = gateway.reason.as_deref().unwrap_or("hub unreachable");
+        out.push_str(&crate::cloud::presence::wrap_line(&format!(
+            "[ERROR] Home gateway unavailable: {reason}"
+        )));
+        out.push_str(&crate::cloud::presence::wrap_line(
+            "Gateway mode is active; local OAuth logins are not used.",
+        ));
+        if let Some(at) = gateway.last_read_at {
+            out.push_str(&crate::cloud::presence::wrap_line(&format!(
+                "Last hub read: {} ago.",
+                crate::account_selection::age(at, now)
+            )));
+        }
+        if gateway.inventory == "unavailable"
+            && let Some(inv_reason) = gateway.inventory_reason.as_deref()
+            && inv_reason != reason
+        {
+            out.push_str(&crate::cloud::presence::wrap_line(&format!(
+                "Inventory: {inv_reason}"
+            )));
+        }
+    } else if gateway.inventory == "ok" {
+        let flagged = gateway
+            .accounts
+            .iter()
+            .filter(|account| account.state != "active")
+            .count();
+        out.push_str(&crate::cloud::presence::wrap_line(&format!(
+            "[{}] Home gateway (authoritative): {} hub account{}, {} flagged",
+            if flagged == 0 { "OK" } else { "WARN" },
+            gateway.accounts.len(),
+            if gateway.accounts.len() == 1 { "" } else { "s" },
+            flagged
+        )));
+    } else if gateway.inventory == "off" {
+        out.push_str("[OK] Home gateway (authoritative): ready\n");
+        out.push_str(&crate::cloud::presence::wrap_line(
+            "Hub account inventory is off; set factory.gateway.dashboard and factory.gateway.dashboard_key_file to list hub accounts.",
+        ));
+    } else {
+        let reason = gateway
+            .inventory_reason
+            .as_deref()
+            .unwrap_or("dashboard unreachable");
+        out.push_str(&crate::cloud::presence::wrap_line(&format!(
+            "[WARN] Home gateway ready; hub account inventory unavailable: {reason}"
+        )));
+        if let Some(at) = gateway.last_read_at {
+            out.push_str(&crate::cloud::presence::wrap_line(&format!(
+                "Last hub read: {} ago.",
+                crate::account_selection::age(at, now)
+            )));
+        }
+    }
+
+    if gateway.inventory == "ok" {
+        let mut seen_groups: Vec<&'static str> = Vec::new();
+        for account in &gateway.accounts {
+            let group = hub_provider_title(&account.provider);
+            if !seen_groups.contains(&group) {
+                seen_groups.push(group);
+            }
+        }
+        for group in seen_groups {
+            out.push_str(&format!("\n{group} (hub)\n"));
+            out.push_str(&format!("  {:<34} {:<12} {}\n", "ACCOUNT", "PLAN", "STATE"));
+            for account in gateway
+                .accounts
+                .iter()
+                .filter(|item| hub_provider_title(&item.provider) == group)
+            {
+                out.push_str(&format!(
+                    "  {:<34} {:<12} {}\n",
+                    cell(&account.raw_label, 34),
+                    cell(account.plan.as_deref().unwrap_or("unknown"), 12),
+                    account.state
+                ));
+                if matches!(account.provider.as_str(), "claude" | "codex") {
+                    for name in ["5h", "weekly"] {
+                        let w = account.windows.iter().find(|w| w.name == name);
+                        if w.and_then(|w| w.resets_at)
+                            .is_some_and(|reset| reset <= now)
+                        {
+                            out.push_str(&format!(
+                                "    {name:>6}: reset, usage unknown until next session\n"
+                            ));
+                            continue;
+                        }
+                        let used = w
+                            .and_then(|w| w.used_percent)
+                            .map(|used| format!("{used:.0}%"));
+                        let reset = super::limits::format_reset(w.and_then(|w| w.resets_at), now);
+                        let line = format!(
+                            "    {name:>6}: {:>13}  {reset}",
+                            used.as_deref().unwrap_or("usage unknown")
+                        );
+                        out.push_str(&format!("{}\n", cell(&line, 80)));
+                    }
+                } else if !account.windows.is_empty() {
+                    for window in &account.windows {
+                        out.push_str(&format!(
+                            "    {}\n",
+                            cell(&super::limits::window_summary(window, now), 76)
+                        ));
+                    }
+                    if account.usage_source == Some("agy_usage") {
+                        out.push_str("    source: agy usage (fused)\n");
+                    }
+                } else {
+                    out.push_str("    usage: not reported by hub\n");
+                }
+            }
+        }
+        if gateway.accounts.is_empty() {
+            out.push_str("\nNo accounts listed on the hub.\n");
+        }
+        if gateway.team_accounts > 0 {
+            out.push_str(&crate::cloud::presence::wrap_line(&format!(
+                "{} Codex Team account{} on hub not listed.",
+                gateway.team_accounts,
+                if gateway.team_accounts == 1 { "" } else { "s" }
+            )));
+        }
+    }
+
+    let hub_has_antigravity = gateway
+        .accounts
+        .iter()
+        .any(|account| matches!(account.provider.as_str(), "antigravity" | "agy"));
+    if !hub_has_antigravity && !antigravity.windows.is_empty() {
+        out.push_str("\nAntigravity\n");
+        for window in &antigravity.windows {
+            out.push_str(&format!(
+                "  {}\n",
+                cell(&super::limits::window_summary(window, now), 78)
+            ));
+        }
+    }
+    if !accounts.is_empty() {
+        out.push_str(&format!(
+            "\nLocal folders (unused in gateway mode): {} folder{} on disk\n",
+            accounts.len(),
+            if accounts.len() == 1 { "" } else { "s" }
         ));
     }
+    out.push_str("\nFull values: cas accounts list --json\n");
+    out
+}
+
+fn render_list_with_gateway(
+    accounts: &[crate::account_registry::Account],
+    antigravity: &super::limits::AccountUsage,
+    gateway: Option<&crate::hub::GatewayInventory>,
+    json: bool,
+    home: &std::path::Path,
+) -> Result<String> {
+    let gateway_enabled = gateway.is_some_and(|g| g.enabled);
+    if json {
+        let agy_suppressed = gateway_enabled
+            && gateway.is_some_and(|g| g.status == "ready")
+            && antigravity.windows.is_empty()
+            && antigravity.rejected;
+        let mut doc = serde_json::json!({
+            "accounts": accounts,
+            "antigravity": {
+                "state": if agy_suppressed { "unavailable" } else { super::limits::antigravity_state(antigravity) },
+                "observed_at": antigravity.observed_at,
+                "windows": antigravity.windows,
+                "reason": if agy_suppressed { None } else { antigravity.note.clone() },
+            },
+        });
+        if let Some(gateway) = gateway {
+            doc["gateway"] = render_gateway_json(gateway);
+        }
+        return Ok(format!("{}\n", serde_json::to_string_pretty(&doc)?));
+    }
     let now = chrono::Utc::now();
+    if let Some(gateway) = gateway.filter(|g| g.enabled) {
+        return Ok(render_gateway_list(accounts, antigravity, gateway, now));
+    }
     let flagged = accounts
         .iter()
         .filter(|a| {
@@ -539,6 +801,118 @@ mod reset_render_tests {
         let json: serde_json::Value = serde_json::from_str(&render_list(&rows, &signed_out, true, home).unwrap()).unwrap();
         assert_eq!((json["antigravity"]["state"].as_str(), json["antigravity"]["reason"].as_str()), (Some("auth-needed"), Some("Sign in to Antigravity with a subscription.")));
         assert!(json["antigravity"]["windows"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn gateway_mode_lists_hub_accounts_first_with_fused_antigravity_and_hides_local_stale_flags() {
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let reset: chrono::DateTime<chrono::Utc> = "2099-01-02T14:00:00Z".parse().unwrap();
+        let observed: chrono::DateTime<chrono::Utc> = "2026-12-18T14:00:00Z".parse().unwrap();
+        let mut stale = crate::account_selection::tests::row(accounts::Provider::Claude, "stale", 6, 20., 10.);
+        stale.login_state = crate::account_registry::LoginState::StaleLogin;
+        stale.flags.stale_login = true;
+        let local = vec![stale];
+        let mut projected_local = local.clone();
+        crate::account_registry::project_gateway_authority(&mut projected_local);
+
+        let ready_gateway = crate::hub::GatewayInventory {
+            status: "ready",
+            enabled: true,
+            reason: None,
+            host: Some("loopback"),
+            inventory: "ok",
+            inventory_reason: None,
+            team_accounts: 0,
+            last_read_at: None,
+            accounts: vec![
+                crate::hub::HubAccount {
+                    provider: "claude".into(),
+                    label: "hel***@gabber.studio".into(),
+                    raw_label: "hello@gabber.studio".into(),
+                    state: "active",
+                    recent_requests: 10,
+                    recent_failed: 0,
+                    recent_minutes: Some(60),
+                    plan: Some("max".into()),
+                    windows: vec![
+                        UsageWindow { name: "5h".into(), used_percent: Some(17.0), resets_at: Some(reset) },
+                        UsageWindow { name: "weekly".into(), used_percent: Some(83.0), resets_at: Some(reset) },
+                    ],
+                    usage_observed_at: Some(observed),
+                    usage_source: Some("hub"),
+                    reason: None,
+                },
+                crate::hub::HubAccount {
+                    provider: "antigravity".into(),
+                    label: "agy***@example.test".into(),
+                    raw_label: "agy@example.test".into(),
+                    state: "active",
+                    recent_requests: 2,
+                    recent_failed: 0,
+                    recent_minutes: None,
+                    plan: None,
+                    windows: vec![
+                        UsageWindow { name: "Gemini models 5h".into(), used_percent: Some(20.0), resets_at: Some(reset) },
+                    ],
+                    usage_observed_at: Some(observed),
+                    usage_source: Some("agy_usage"),
+                    reason: None,
+                },
+            ],
+        };
+        let signed_out_agy = antigravity(Vec::new(), true, Some("Sign in to Antigravity."));
+        let home = std::path::Path::new("/fixture");
+
+        let text = render_list_with_gateway(&projected_local, &signed_out_agy, Some(&ready_gateway), false, home).unwrap();
+        assert!(text.starts_with("[OK] Home gateway (authoritative): 2 hub accounts, 0 flagged\n"), "{text}");
+        assert!(text.contains("Claude (hub)") && text.contains("hello@gabber.studio"), "{text}");
+        assert!(text.contains("Antigravity (hub)") && text.contains("Gemini models 5h 20%"), "{text}");
+        assert!(text.contains("source: agy usage (fused)"), "{text}");
+        assert!(!text.contains("stale login") && !text.contains("credential rejected") && !text.contains("auth-needed"), "{text}");
+        assert!(!text.contains("start direct"), "{text}");
+        assert!(text.lines().all(|line| line.len() <= 80), "{text}");
+
+        let json: serde_json::Value = serde_json::from_str(
+            &render_list_with_gateway(&projected_local, &signed_out_agy, Some(&ready_gateway), true, home).unwrap(),
+        ).unwrap();
+        assert_eq!(json["gateway"]["enabled"], true);
+        assert_eq!(json["gateway"]["status"], "ready");
+        assert_eq!(json["gateway"]["accounts"][0]["label"], "hello@gabber.studio");
+        assert_eq!(json["gateway"]["accounts"][1]["usage_source"], "agy_usage");
+        assert_ne!(json["antigravity"]["state"], "auth-needed");
+
+        let unreachable = crate::hub::GatewayInventory {
+            status: "unavailable",
+            enabled: true,
+            reason: Some("hub unreachable (ConnectionFailed)".into()),
+            host: Some("loopback"),
+            inventory: "unavailable",
+            inventory_reason: Some("dashboard unreachable (ConnectionFailed)".into()),
+            team_accounts: 0,
+            last_read_at: Some(observed),
+            accounts: Vec::new(),
+        };
+        let down_text = render_list_with_gateway(&projected_local, &signed_out_agy, Some(&unreachable), false, home).unwrap();
+        assert!(down_text.starts_with("[ERROR]"), "{down_text}");
+        assert!(!down_text.contains("[OK]"), "{down_text}");
+        assert!(down_text.lines().all(|line| line.len() <= 80), "{down_text}");
+        let down_json: serde_json::Value = serde_json::from_str(
+            &render_list_with_gateway(&projected_local, &signed_out_agy, Some(&unreachable), true, home).unwrap(),
+        ).unwrap();
+        assert_eq!(down_json["gateway"]["enabled"], true);
+        assert_eq!(down_json["gateway"]["status"], "unavailable");
+        assert_eq!(down_json["gateway"]["inventory"], "unavailable");
+        assert!(down_json["gateway"]["reason"].as_str().is_some());
+
+        let direct = crate::hub::GatewayInventory { status: "off", enabled: false, inventory: "off", ..Default::default() };
+        let direct_text = render_list_with_gateway(&local, &signed_out_agy, Some(&direct), false, home).unwrap();
+        assert!(direct_text.starts_with("[WARN] 1 accounts, 1 flagged\n"), "{direct_text}");
+        let direct_json: serde_json::Value = serde_json::from_str(
+            &render_list_with_gateway(&local, &signed_out_agy, Some(&direct), true, home).unwrap(),
+        ).unwrap();
+        assert_eq!(direct_json["gateway"]["enabled"], false);
+        assert_eq!(direct_json["accounts"][0]["login_state"], "stale_login");
+        assert_eq!(direct_json["accounts"][0]["flags"]["stale_login"], true);
     }
 }
 

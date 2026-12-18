@@ -5,6 +5,8 @@
 //! upstream accounts come from the hub's existing dashboard. Neither key nor
 //! address leaves this machine, and Codex Team accounts are never listed.
 use crate::account_registry::{Account, QuotaReading, UsageSource, UsageWindow};
+use crate::hub::{HubRuntimeHooks, UsageReading};
+use cas_types::factory_gateway::FactoryGatewayConfig;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -60,68 +62,203 @@ impl Dashboard {
     }
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
-pub(crate) struct HubAccount {
-    provider: String,
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct HubAccount {
+    pub provider: String,
     /// Masked as the dashboard masks it: `pip***@example.com`.
-    label: String,
+    pub label: String,
+    /// Unmasked account label for local CLI display only; never sent over HTTP.
+    #[serde(skip_serializing)]
+    pub raw_label: String,
     /// `active`, `disabled` or `unavailable`.
-    state: &'static str,
-    recent_requests: u64,
-    recent_failed: u64,
+    pub state: &'static str,
+    pub recent_requests: u64,
+    pub recent_failed: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    recent_minutes: Option<u32>,
+    pub recent_minutes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<UsageWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_observed_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_source: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
-#[derive(Debug, Serialize, Default)]
-pub(crate) struct GatewayInventory {
-    /// `off` (no hub configured), `ready` or `unavailable`.
-    status: &'static str,
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct GatewayInventory {
+    /// `off` (gateway disabled), `ready` or `unavailable`.
+    pub status: &'static str,
+    pub enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<String>,
+    pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    host: Option<&'static str>,
+    pub host: Option<&'static str>,
     /// `ok`, `off` (no dashboard configured) or `unavailable`.
-    inventory: &'static str,
+    pub inventory: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    inventory_reason: Option<String>,
-    accounts: Vec<HubAccount>,
+    pub inventory_reason: Option<String>,
+    pub accounts: Vec<HubAccount>,
     /// Codex Team accounts present on the hub. Cassy does not use Team; they are counted, never listed.
-    team_accounts: usize,
+    pub team_accounts: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_read_at: Option<DateTime<Utc>>,
 }
 
-pub(crate) fn inventory() -> GatewayInventory {
-    inventory_with(&dirs::home_dir().map(|home| cas_mux::gateway::user_settings(&home)).unwrap_or_default())
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct RawGatewayConfig {
+    enabled: Option<bool>,
+    endpoint: Option<String>,
+    key_file: Option<String>,
+    clients: Option<Vec<String>>,
+}
+
+fn read_project_gateway(path: &Path) -> RawGatewayConfig {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Factory {
+        gateway: RawGatewayConfig,
+    }
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Document {
+        factory: Factory,
+    }
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| toml::from_str::<Document>(&raw).ok())
+        .map(|document| document.factory.gateway)
+        .unwrap_or_default()
+}
+
+/// Effective `[factory.gateway]` settings merging user `~/.cas/config.toml`,
+/// optional project `<cas_root>/config.toml`, and `CAS_FACTORY_GATEWAY`.
+/// An explicit project `enabled` overrides the user setting; otherwise user
+/// `enabled` applies machine-wide.
+pub fn effective_gateway_settings(
+    home: &Path,
+    project_cas_root: Option<&Path>,
+) -> FactoryGatewayConfig {
+    let user = cas_mux::gateway::user_settings(home);
+    let user_cas = home.join(".cas");
+    let project = project_cas_root
+        .filter(|root| {
+            let same = *root == user_cas.as_path()
+                || root
+                    .canonicalize()
+                    .ok()
+                    .zip(user_cas.canonicalize().ok())
+                    .is_some_and(|(a, b)| a == b);
+            !same
+        })
+        .map(|root| read_project_gateway(&root.join("config.toml")))
+        .unwrap_or_default();
+    let configured_enabled = project.enabled.unwrap_or(user.enabled);
+    let enabled = match std::env::var(cas_mux::gateway::ROUTE_ENV)
+        .ok()
+        .as_deref()
+        .map(str::trim)
+    {
+        Some("gateway") => true,
+        Some("direct") => false,
+        _ => configured_enabled,
+    };
+    FactoryGatewayConfig {
+        enabled,
+        endpoint: project.endpoint.or(user.endpoint),
+        key_file: project.key_file.or(user.key_file),
+        clients: project.clients.or(user.clients),
+        dashboard: user.dashboard,
+        dashboard_key_file: user.dashboard_key_file,
+    }
+}
+
+/// Whether machine-level Home Gateway unified mode is enabled.
+pub fn machine_gateway_enabled(home: &Path) -> bool {
+    effective_gateway_settings(home, None).enabled
+}
+
+pub(crate) fn inventory_with_hooks(hooks: &HubRuntimeHooks) -> GatewayInventory {
+    let home = dirs::home_dir();
+    let settings = home
+        .as_deref()
+        .map(|home| effective_gateway_settings(home, None))
+        .unwrap_or_default();
+    let stamp = home.as_deref().map(|home| home.join(LAST_READ));
+    inventory_with(&settings, stamp.as_deref(), || Some((hooks.antigravity_usage)()))
+}
+
+/// Read Home Gateway readiness and hub account inventory (with live quota
+/// windows and optional fused Antigravity headroom) for CLI callers.
+pub fn inventory_for_cli(
+    home: &Path,
+    project_cas_root: Option<&Path>,
+    antigravity: impl FnOnce() -> Option<UsageReading>,
+) -> (FactoryGatewayConfig, GatewayInventory) {
+    let settings = effective_gateway_settings(home, project_cas_root);
+    let stamp = home.join(LAST_READ);
+    let inventory = inventory_with(&settings, Some(&stamp), antigravity);
+    (settings, inventory)
 }
 
 /// Routing readiness and the hub's accounts are independent: a machine with
 /// only the dashboard keys (no endpoint) routes nothing, yet still lists the
 /// hub's accounts read-only.
-fn inventory_with(settings: &cas_types::factory_gateway::FactoryGatewayConfig) -> GatewayInventory {
-    let mut inventory = match settings.endpoint.as_deref().filter(|endpoint| !endpoint.trim().is_empty()) {
-        None => GatewayInventory { status: "off", inventory: "off", ..Default::default() },
-        Some(endpoint) => {
-            let readiness = cas_mux::gateway::readiness(settings);
-            GatewayInventory {
-                status: if readiness.is_ok() { "ready" } else { "unavailable" },
-                reason: readiness.err().map(|reason| home_relative(&reason)),
-                host: cas_mux::gateway::host_kind(endpoint),
-                inventory: "off",
-                ..Default::default()
-            }
+pub fn inventory_with(
+    settings: &FactoryGatewayConfig,
+    stamp: Option<&Path>,
+    antigravity: impl FnOnce() -> Option<UsageReading>,
+) -> GatewayInventory {
+    let host = settings
+        .endpoint
+        .as_deref()
+        .filter(|endpoint| !endpoint.trim().is_empty())
+        .and_then(cas_mux::gateway::host_kind);
+    let mut inventory = if !settings.enabled {
+        GatewayInventory {
+            status: "off",
+            enabled: false,
+            host,
+            inventory: "off",
+            ..Default::default()
+        }
+    } else {
+        let readiness = cas_mux::gateway::readiness(settings);
+        GatewayInventory {
+            status: if readiness.is_ok() { "ready" } else { "unavailable" },
+            enabled: true,
+            reason: readiness.err().map(|reason| home_relative(&reason)),
+            host,
+            inventory: "off",
+            ..Default::default()
         }
     };
     let Some(dashboard) = settings.dashboard.as_deref().filter(|url| !url.trim().is_empty()) else {
         return inventory;
     };
-    let read = dashboard_client(dashboard, settings.dashboard_key_file.as_deref())
-        .and_then(|client| client.get(READ_PATHS[0]).map_err(|error| match error {
-            DashboardError::NotReadOnly => "refused a non-read dashboard path".to_string(),
-            DashboardError::Failed(reason) => reason,
-        }));
+    let read = dashboard_client(dashboard, settings.dashboard_key_file.as_deref()).and_then(
+        |client| {
+            let files = client.get(READ_PATHS[0]).map_err(|error| match error {
+                DashboardError::NotReadOnly => "refused a non-read dashboard path".to_string(),
+                DashboardError::Failed(reason) => reason,
+            })?;
+            let inspection = latest_inspection(&client);
+            Ok((files, inspection))
+        },
+    );
     match read {
-        Ok(files) => {
-            let (accounts, team) = project(&files);
+        Ok((files, inspection)) => {
+            if let Some(stamp) = stamp
+                && let Some(parent) = stamp.parent()
+                && std::fs::create_dir_all(parent).is_ok()
+            {
+                let _ = cas_runtime::fs_stamp::atomic_write(stamp, &Utc::now().to_rfc3339());
+            }
+            let (accounts, team) = project_with_quota(&files, inspection.as_ref(), antigravity);
             inventory.inventory = "ok";
             inventory.accounts = accounts;
             inventory.team_accounts = team;
@@ -129,6 +266,9 @@ fn inventory_with(settings: &cas_types::factory_gateway::FactoryGatewayConfig) -
         Err(reason) => {
             inventory.inventory = "unavailable";
             inventory.inventory_reason = Some(home_relative(&reason));
+            inventory.last_read_at = stamp
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .and_then(|at| at.trim().parse().ok());
         }
     }
     inventory
@@ -350,6 +490,63 @@ fn peak_used_percent(quota: &HubQuota, now: DateTime<Utc>) -> f64 {
         })
 }
 
+fn file_quota(
+    file: &serde_json::Value,
+    provider: &str,
+    inspected: &HashMap<String, (Vec<UsageWindow>, DateTime<Utc>)>,
+) -> Option<(Vec<UsageWindow>, DateTime<Utc>)> {
+    let quota = &file["quota"];
+    let traffic_at = quota["observed_at"]
+        .as_str()
+        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.with_timezone(&Utc));
+    let signal = |key: &str| -> Option<f64> {
+        let value = &quota["signals"][key];
+        value.as_f64().or_else(|| value.as_str()?.trim().parse().ok())
+    };
+    let at = |key: &str| signal(key).and_then(|secs| DateTime::from_timestamp(secs as i64, 0));
+    let windows: Vec<UsageWindow> = match provider {
+        "claude" => [("5h", "5h"), ("7d", "weekly")]
+            .into_iter()
+            .filter_map(|(header, name)| {
+                let used = signal(&format!("Anthropic-Ratelimit-Unified-{header}-Utilization"))?;
+                Some(UsageWindow {
+                    name: name.into(),
+                    used_percent: Some(used * 100.0),
+                    resets_at: at(&format!("Anthropic-Ratelimit-Unified-{header}-Reset")),
+                })
+            })
+            .collect(),
+        "codex" => ["Primary", "Secondary"]
+            .into_iter()
+            .filter_map(|which| {
+                let name = match signal(&format!("X-Codex-{which}-Window-Minutes"))? as i64 {
+                    300 => "5h",
+                    10080 => "weekly",
+                    _ => return None,
+                };
+                Some(UsageWindow {
+                    name: name.into(),
+                    used_percent: signal(&format!("X-Codex-{which}-Used-Percent")),
+                    resets_at: at(&format!("X-Codex-{which}-Reset-At")),
+                })
+            })
+            .collect(),
+        _ => return None,
+    };
+    let traffic = traffic_at.filter(|_| !windows.is_empty()).map(|at| (windows, at));
+    let inspection = file["auth_index"]
+        .as_str()
+        .and_then(|index| inspected.get(index))
+        .cloned();
+    match (traffic, inspection) {
+        (Some(traffic), Some(inspection)) => {
+            Some(if inspection.1 > traffic.1 { inspection } else { traffic })
+        }
+        (traffic, inspection) => traffic.or(inspection),
+    }
+}
+
 /// Auth-file `quota.signals` → usage windows, per provider's header family,
 /// replaced by the hub's inspection read of the same account when that is newer.
 pub fn quotas(files: &serde_json::Value, inspection: Option<&serde_json::Value>) -> Vec<HubQuota> {
@@ -357,47 +554,31 @@ pub fn quotas(files: &serde_json::Value, inspection: Option<&serde_json::Value>)
     let mut out = Vec::new();
     for file in files["files"].as_array().into_iter().flatten() {
         let (Some(provider), Some(email)) = (file["provider"].as_str(), file["email"].as_str()) else { continue };
-        let quota = &file["quota"];
-        let traffic_at = quota["observed_at"].as_str().and_then(|at| DateTime::parse_from_rfc3339(at).ok()).map(|at| at.with_timezone(&Utc));
-        let signal = |key: &str| -> Option<f64> {
-            let value = &quota["signals"][key];
-            value.as_f64().or_else(|| value.as_str()?.trim().parse().ok())
-        };
-        let at = |key: &str| signal(key).and_then(|secs| DateTime::from_timestamp(secs as i64, 0));
-        let windows: Vec<UsageWindow> = match provider {
-            "claude" => [("5h", "5h"), ("7d", "weekly")]
-                .into_iter()
-                .filter_map(|(header, name)| {
-                    let used = signal(&format!("Anthropic-Ratelimit-Unified-{header}-Utilization"))?;
-                    Some(UsageWindow { name: name.into(), used_percent: Some(used * 100.0), resets_at: at(&format!("Anthropic-Ratelimit-Unified-{header}-Reset")) })
-                })
-                .collect(),
-            "codex" => ["Primary", "Secondary"]
-                .into_iter()
-                .filter_map(|which| {
-                    let name = match signal(&format!("X-Codex-{which}-Window-Minutes"))? as i64 {
-                        300 => "5h",
-                        10080 => "weekly",
-                        _ => return None,
-                    };
-                    Some(UsageWindow { name: name.into(), used_percent: signal(&format!("X-Codex-{which}-Used-Percent")), resets_at: at(&format!("X-Codex-{which}-Reset-At")) })
-                })
-                .collect(),
-            _ => continue,
-        };
-        let traffic = traffic_at.filter(|_| !windows.is_empty()).map(|at| (windows, at));
-        let inspection = file["auth_index"].as_str().and_then(|index| inspected.get(index)).cloned();
-        let newest = match (traffic, inspection) {
-            (Some(traffic), Some(inspection)) => Some(if inspection.1 > traffic.1 { inspection } else { traffic }),
-            (traffic, inspection) => traffic.or(inspection),
-        };
-        let Some((windows, observed_at)) = newest else { continue };
-        let account_id = file["id_token"]["chatgpt_account_id"].as_str().map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
-        let plan = file["id_token"]["plan_type"].as_str().unwrap_or_default();
+        let Some((windows, observed_at)) = file_quota(file, provider, &inspected) else { continue };
+        let account_id = file["id_token"]["chatgpt_account_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
+        let plan = file["id_token"]["plan_type"]
+            .as_str()
+            .or_else(|| file["plan"].as_str())
+            .unwrap_or_default();
+        let status = file["status"].as_str().unwrap_or_default();
         let routable = file["disabled"].as_bool() != Some(true)
             && file["unavailable"].as_bool() != Some(true)
+            && !status.eq_ignore_ascii_case("disabled")
+            && !status.eq_ignore_ascii_case("unavailable")
+            && !status.eq_ignore_ascii_case("error")
             && !(provider == "codex" && plan.eq_ignore_ascii_case("team"));
-        out.push(HubQuota { provider: provider.into(), email: email.trim().to_lowercase(), account_id, windows, observed_at, routable });
+        out.push(HubQuota {
+            provider: provider.into(),
+            email: email.trim().to_lowercase(),
+            account_id,
+            windows,
+            observed_at,
+            routable,
+        });
     }
     out
 }
@@ -413,40 +594,94 @@ fn dashboard_client(url: &str, key_file: Option<&str>) -> Result<Dashboard, Stri
     Ok(Dashboard { endpoint, key })
 }
 
-/// Auth-file rows → displayable accounts, dropping Codex Team plans.
-fn project(files: &serde_json::Value) -> (Vec<HubAccount>, usize) {
+fn provider_rank(provider: &str) -> u8 {
+    match provider.to_ascii_lowercase().as_str() {
+        "claude" => 0,
+        "codex" => 1,
+        "antigravity" | "agy" => 2,
+        "xai" | "grok" => 3,
+        _ => 4,
+    }
+}
+
+fn project_with_quota(
+    files: &serde_json::Value,
+    inspection: Option<&serde_json::Value>,
+    antigravity: impl FnOnce() -> Option<UsageReading>,
+) -> (Vec<HubAccount>, usize) {
+    let inspected = inspection.map(inspection_windows).unwrap_or_default();
+    let mut agy_reader = Some(antigravity);
+    let mut agy_cached: Option<Option<UsageReading>> = None;
     let mut team = 0;
     let mut accounts = Vec::new();
     for file in files["files"].as_array().into_iter().flatten() {
         let text = |key: &str| file[key].as_str().unwrap_or_default().trim().to_string();
         let provider = text("provider");
-        let plan = file["id_token"]["plan_type"].as_str().unwrap_or_default();
-        if provider == "codex" && plan.eq_ignore_ascii_case("team") {
+        let plan = file["id_token"]["plan_type"]
+            .as_str()
+            .or_else(|| file["plan"].as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        if provider == "codex"
+            && plan.as_deref().is_some_and(|p| p.eq_ignore_ascii_case("team"))
+        {
             team += 1;
             continue;
         }
-        let label = [text("email"), text("label"), text("account")]
+        let raw_label = [text("email"), text("label"), text("account")]
             .into_iter()
             .find(|value| !value.is_empty())
             .unwrap_or_else(|| "unnamed account".into());
         let buckets = file["recent_requests"].as_array().cloned().unwrap_or_default();
         let count = |key: &str| buckets.iter().map(|bucket| bucket[key].as_u64().unwrap_or(0)).sum::<u64>();
-        let state = if file["disabled"].as_bool() == Some(true) {
+        let state = if file["disabled"].as_bool() == Some(true)
+            || file["status"]
+                .as_str()
+                .is_some_and(|status| status.eq_ignore_ascii_case("disabled"))
+        {
             "disabled"
-        } else if file["unavailable"].as_bool() == Some(true) {
+        } else if file["unavailable"].as_bool() == Some(true)
+            || file["status"]
+                .as_str()
+                .is_some_and(|status| {
+                    status.eq_ignore_ascii_case("unavailable")
+                        || status.eq_ignore_ascii_case("error")
+                })
+        {
             "unavailable"
         } else {
             "active"
         };
+        let (mut windows, mut usage_observed_at, mut usage_source) =
+            match file_quota(file, &provider, &inspected) {
+                Some((windows, observed_at)) => (windows, Some(observed_at), Some("hub")),
+                None => (Vec::new(), None, None),
+            };
+        if matches!(provider.as_str(), "antigravity" | "agy") && windows.is_empty() {
+            let reading = agy_cached.get_or_insert_with(|| agy_reader.take().and_then(|f| f()));
+            if let Some(agy) = reading.as_ref().filter(|agy| !agy.windows.is_empty()) {
+                windows = agy.windows.clone();
+                usage_observed_at = agy.observed_at;
+                usage_source = Some("agy_usage");
+            }
+        }
         accounts.push(HubAccount {
             provider,
-            label: mask(&label),
+            label: mask(&raw_label),
+            raw_label,
             state,
             recent_requests: count("success") + count("failed"),
             recent_failed: count("failed"),
             recent_minutes: bucket_minutes(&buckets),
+            plan,
+            windows,
+            usage_observed_at,
+            usage_source,
+            reason: None,
         });
     }
+    accounts.sort_by_key(|account| provider_rank(&account.provider));
     (accounts, team)
 }
 
@@ -522,8 +757,8 @@ mod tests {
             dashboard_key_file: Some(key.display().to_string()),
             ..Default::default()
         };
-        let inventory = inventory_with(&settings);
-        assert_eq!((inventory.status, inventory.inventory), ("off", "ok"));
+        let inventory = inventory_with(&settings, None, || None);
+        assert_eq!((inventory.status, inventory.inventory, inventory.enabled), ("off", "ok", false));
         assert_eq!(inventory.accounts.len(), 1);
         assert!(cas_mux::gateway::readiness(&settings).is_err(), "no endpoint: this machine's workers stay direct");
     }
@@ -585,23 +820,56 @@ mod tests {
         }
     }
 
-    /// Team plans are counted, never listed; labels are masked.
     #[test]
-    fn inventory_drops_codex_team_and_masks_labels() {
+    fn inventory_drops_codex_team_masks_labels_and_fuses_antigravity_headroom() {
+        let now = Utc::now();
+        let observed = "2026-12-18T14:00:00Z".parse::<DateTime<Utc>>().unwrap();
         let files = serde_json::json!({"files": [
+            {"provider": "xai", "label": "xai-main", "disabled": false, "unavailable": false},
+            {"provider": "antigravity", "email": "agy@example.com", "disabled": false, "unavailable": false},
             {"provider": "claude", "email": "hello@example.com", "disabled": false, "unavailable": false,
+             "quota": {"observed_at": observed.to_rfc3339(), "signals": {
+                 "Anthropic-Ratelimit-Unified-5h-Utilization": "0.15",
+                 "Anthropic-Ratelimit-Unified-7d-Utilization": "0.42"
+             }},
              "recent_requests": [{"time": "14:40-14:50", "success": 3, "failed": 1}, {"time": "14:50-15:00", "success": 2, "failed": 0}]},
             {"provider": "codex", "email": "team@example.com", "id_token": {"plan_type": "team"}},
             {"provider": "codex", "email": "pro@example.com", "id_token": {"plan_type": "pro"}, "disabled": true},
         ]});
-        let (accounts, team) = project(&files);
+        let agy_windows = vec![UsageWindow {
+            name: "Gemini models 5h".into(),
+            used_percent: Some(20.0),
+            resets_at: Some(now + chrono::Duration::hours(2)),
+        }];
+        let (accounts, team) = project_with_quota(&files, None, || {
+            Some(UsageReading {
+                observed_at: Some(observed),
+                windows: agy_windows.clone(),
+                rejected: false,
+                note: None,
+            })
+        });
         assert_eq!(team, 1);
         assert_eq!(
-            accounts,
+            accounts.iter().map(|a| (a.provider.as_str(), a.label.as_str(), a.state)).collect::<Vec<_>>(),
             vec![
-                HubAccount { provider: "claude".into(), label: "hel***@example.com".into(), state: "active", recent_requests: 6, recent_failed: 1, recent_minutes: Some(20) },
-                HubAccount { provider: "codex".into(), label: "pro***@example.com".into(), state: "disabled", recent_requests: 0, recent_failed: 0, recent_minutes: None },
+                ("claude", "hel***@example.com", "active"),
+                ("codex", "pro***@example.com", "disabled"),
+                ("antigravity", "agy***@example.com", "active"),
+                ("xai", "xai-main", "active"),
             ]
         );
+        assert_eq!(accounts[0].recent_requests, 6);
+        assert_eq!(accounts[0].recent_failed, 1);
+        assert_eq!(accounts[0].recent_minutes, Some(20));
+        assert_eq!(accounts[0].usage_source, Some("hub"));
+        assert_eq!(accounts[0].windows.len(), 2);
+        assert_eq!(accounts[0].windows[0].used_percent.map(f64::round), Some(15.0));
+        assert_eq!(accounts[0].windows[1].used_percent.map(f64::round), Some(42.0));
+        assert_eq!(accounts[1].plan.as_deref(), Some("pro"));
+        assert_eq!(accounts[2].usage_source, Some("agy_usage"));
+        assert_eq!(accounts[2].windows, agy_windows);
+        let wire = serde_json::to_string(&accounts).unwrap();
+        assert!(!wire.contains("hello@example.com") && !wire.contains("raw_label"), "{wire}");
     }
 }

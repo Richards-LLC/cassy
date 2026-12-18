@@ -645,7 +645,7 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
 /// cas-eda0: a parked delivery that `worktree_merge` lands with green CI is
 /// closed by Cassy using its pre-merge approval: no worker re-close, the parked
 /// close reason and the merge SHA are recorded, and the worker hears once.
-/// A rejected verdict prevents publication, and so does red lane CI even after
+/// A rejected verdict prevents publication, as does pending or red CI even after
 /// approval and with a legacy override. A merge without check runs still starts
 /// the close and records its unconfirmed CI.
 #[tokio::test]
@@ -656,7 +656,7 @@ async fn cassy_closes_green_merged_delivery_on_approval_cas_eda0() {
         ("green-approved", "success", Some("approved"), true),
         ("green-rejected", "success", Some("rejected"), false),
         ("advisory-no-checks", "no-checks", Some("approved"), true),
-        ("advisory-pending-docs", "pending", Some("approved"), true),
+        ("pending-docs", "pending", Some("approved"), false),
         ("red-approved", "failure", Some("approved"), false),
         ("fresh-branch", "success", Some("approved"), true),
     ])
@@ -1206,9 +1206,8 @@ async fn premerge_record_then_merge(rows: &[(&str, &str, Option<&str>, bool)]) {
             assert_eq!(notices, 1, "one supervisor verdict handoff");
             continue;
         }
-        if conclusion == "failure" {
-            // Rerun or repair: an approved candidate on red CI stays unpublished.
-            supervisor.factory(Parameters(merge)).await.expect_err("red lane CI holds publication");
+        if matches!(conclusion, "failure" | "pending") {
+            supervisor.factory(Parameters(merge)).await.expect_err("pending or red lane CI holds publication");
             assert_eq!(git_stdout(&repo.root, &["rev-parse", "main"]), target_before);
             assert!(!cas_git_is_ancestor(&repo.root, &delivery_branch, "main"));
             let held = task_store.get(&task.id).unwrap();

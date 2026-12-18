@@ -75,6 +75,8 @@ pub(super) struct BranchCiLookup {
     /// gh api timed out or failed before GitHub answered. Admission still
     /// reports `state`; an armed retry treats it as no answer yet.
     pub(super) gh_failed: bool,
+    // A docs tip can be green while the code receipt names an earlier SHA.
+    tip_green: bool,
 }
 
 const BRANCH_CI_ENDPOINT: &str = "repos/<unresolved-repository>/commits/{sha}/check-runs";
@@ -176,6 +178,11 @@ pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, sha: &st
         return CiStatus::Pending;
     }
     let state = lookup.state;
+    // If the watched tip ran only docs checks, both that exact tip and
+    // the delivery's code must be green before re-entering admission.
+    if ci_sha == sha && lookup.tip_green && matches!(state, BranchCiState::Green { .. }) {
+        return CiStatus::Green { sha: sha.to_string() };
+    }
     if state.sha() != ci_sha && state.sha() != sha {
         return CiStatus::Stopped(format!("CI evidence moved to {}; request a fresh exact-SHA merge", state.sha()));
     }
@@ -511,6 +518,7 @@ pub(super) fn lookup_branch_ci(branch: &str, target: &str, cwd: &Path) -> Branch
                 repo: None,
                 repository_lookup_attempted: false,
                 gh_failed: false,
+                tip_green: false,
             };
         }
     };
@@ -529,6 +537,7 @@ pub(super) fn lookup_branch_ci(branch: &str, target: &str, cwd: &Path) -> Branch
                 repo: None,
                 repository_lookup_attempted: true,
                 gh_failed: unavailable,
+                tip_green: false,
             };
         }
     };
@@ -540,6 +549,7 @@ pub(super) fn lookup_branch_ci(branch: &str, target: &str, cwd: &Path) -> Branch
     } else {
         classify_branch_ci_response(branch, &tip, tip_output)
     };
+    let tip_green = matches!(tip_state, BranchCiState::Green { .. });
     let state = match code_sha {
         // An older green code receipt cannot clear a refusal on the push tip.
         _ if matches!(&tip_state, BranchCiState::MissingCommit { .. } | BranchCiState::Red { .. }) => tip_state,
@@ -549,7 +559,7 @@ pub(super) fn lookup_branch_ci(branch: &str, target: &str, cwd: &Path) -> Branch
                 tip_state
             } else {
                 let output = fetch_branch_ci(&code_sha, cwd, &repo, &binary);
-                let settled = matches!(tip_state, BranchCiState::Green { .. })
+                let settled = tip_green
                     .then(|| {
                         superseded_code_ci(branch, &code_sha, &output, |run_id| {
                             workflow_run_cancelled(run_id, cwd, &repo, &binary)
@@ -579,6 +589,7 @@ pub(super) fn lookup_branch_ci(branch: &str, target: &str, cwd: &Path) -> Branch
     };
     BranchCiLookup {
         gh_failed: gh_failed || matches!(state, BranchCiState::GhFailure { .. }),
+        tip_green,
         state,
         repo: Some(repo),
         repository_lookup_attempted: true,
@@ -621,24 +632,22 @@ fn covering_code_ci(
     };
     let mut failed = matches!(tip_state, BranchCiState::GhFailure { .. } | BranchCiState::Unknown { .. })
         .then_some(tip_state);
-    let covering = String::from_utf8_lossy(&descendants)
+    for commit in String::from_utf8_lossy(&descendants)
         .lines()
         .filter(|commit| *commit != tip)
         .take(COVERING_CI_MAX_DESCENDANTS)
-        .map(|commit| {
-            let output = fetch_branch_ci(commit, cwd, repo, binary);
-            classify_code_ci_response(branch, commit, output)
-        })
-        .find(|state| {
-            if failed.is_none() && matches!(state, BranchCiState::GhFailure { .. } | BranchCiState::Unknown { .. }) {
-                failed = Some(state.clone());
-            }
-            covers(state)
-        });
-    match covering {
-        Some(BranchCiState::Green { .. }) | None => failed.or(covering),
-        _ => covering,
+    {
+        let output = fetch_branch_ci(commit, cwd, repo, binary);
+        let state = classify_code_ci_response(branch, commit, output);
+        // Keep looking for a pending or red run, but never let an older
+        // success or an empty list erase a newer failed read.
+        if matches!(state, BranchCiState::GhFailure { .. } | BranchCiState::Unknown { .. }) {
+            failed.get_or_insert(state);
+        } else if covers(&state) {
+            return if matches!(state, BranchCiState::Green { .. }) { failed.or(Some(state)) } else { Some(state) };
+        }
     }
+    failed
 }
 
 /// A green docs tip cannot replace cancelled code checks. Reuse code evidence
@@ -767,7 +776,7 @@ pub(super) fn fast_lane_ci(lane: &crate::fast_lane::FastLaneConfig, sha: &str, c
             job: Some(name),
         },
     };
-    Some(BranchCiLookup { state, repo: Some(repo), repository_lookup_attempted: true, gh_failed: false })
+    Some(BranchCiLookup { tip_green: matches!(state, BranchCiState::Green { .. }), state, repo: Some(repo), repository_lookup_attempted: true, gh_failed: false })
 }
 
 thread_local! {
@@ -1466,6 +1475,7 @@ pub(super) fn describe_branch_ci_lookup(branch: &str, lookup: &BranchCiLookup) -
 pub(super) fn rate_limited_lookup(state: &BranchCiState) -> Option<&str> {
     match state {
         BranchCiState::Unknown { reason, .. } | BranchCiState::CodeValidationUnconfirmed { reason, .. }
+        | BranchCiState::UnvalidatedCode { reason, .. }
             if crate::gh_budget::names_rate_limit(reason) =>
         {
             Some(reason)

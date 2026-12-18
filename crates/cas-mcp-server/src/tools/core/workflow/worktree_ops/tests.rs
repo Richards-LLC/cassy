@@ -318,7 +318,12 @@ fn retry_rebinds_to_the_tip_run_that_cancelled_the_watched_run_cas_f9bf() {
     }]}).to_string();
     let (repo, code_sha, tip) = delivery_ci_fixture_with(true, &cancelled, "");
     let fake_gh = repo.path().join("gh-fixture");
+    let green = r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"success"}]}"#;
+    // An earlier green code run cannot clear a pending or red docs tip.
     for (tip_response, code_response, expected) in [
+        (r#"{"check_runs":[{"name":"Docs Lint","status":"in_progress","conclusion":null}]}"#, green, CiStatus::Pending),
+        (r#"{"check_runs":[{"name":"Docs Lint","status":"completed","conclusion":"failure"}]}"#, green, CiStatus::Red { sha: tip.clone() }),
+        (r#"{"check_runs":[{"name":"Docs Lint","status":"completed","conclusion":"success"}]}"#, green, CiStatus::Green { sha: tip.clone() }),
         (r#"{"check_runs":[{"name":"Classify CI diff","status":"in_progress","conclusion":null,"html_url":"https://github.com/acme/cas/actions/runs/41910920188/job/2"}]}"#, cancelled.as_str(), CiStatus::Pending),
         (r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, cancelled.as_str(), CiStatus::Red { sha: tip.clone() }),
         (r#"{"check_runs":[]}"#, r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, CiStatus::Red { sha: code_sha.clone() }),
@@ -329,7 +334,8 @@ fn retry_rebinds_to_the_tip_run_that_cancelled_the_watched_run_cas_f9bf() {
             "#!/bin/sh\nif [ \"$1 $2\" = 'repo view' ]; then printf '%s\\n' '{{\"nameWithOwner\":\"acme/cas\"}}'; exit 0; fi\ncase \"$4\" in\n*/{code_sha}/check-runs) printf '%s\\n' '{code_response}' ;;\n*/{tip}/check-runs) printf '%s\\n' '{tip_response}' ;;\n*) exit 97 ;;\nesac\n"
         ));
         env.set(crate::github_issue_attach::GH_BIN_ENV, &fake_gh);
-        assert_eq!(super::retry_ci_status(None, &tip, "main", repo.path(), &code_sha), expected, "tip CI: {tip_response}");
+        let watched = if code_response == green { &tip } else { &code_sha };
+        assert_eq!(super::retry_ci_status(None, &tip, "main", repo.path(), watched), expected, "tip CI: {tip_response}");
     }
 }
 
@@ -719,6 +725,7 @@ fn code_without_own_runs_follows_the_newest_covering_run_cas_e0509() {
         (docs_only, none, "unvalidated"),
         (none, pending, "pending"),
         (outage, pending, "pending"),
+        (outage, none, "unvalidated"),
         (none, none, "advisory"),
     ] {
         let tip_arm = if tip_runs == outage {
@@ -965,10 +972,10 @@ fn canonical_repo_lookup_failure_never_queries_implicit_repo_cas_28c8() {
     crate::test_paths::warm_stub(&gh, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> canonical-requests.log\nexit 7\n");
     env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
     let lookup = super::lookup_branch_ci("factory/ci-fixture", "main", repo.path());
-    assert_eq!(admit_branch_ci(&lookup.state), Ok(()));
+    assert!(admit_branch_ci(&lookup.state).is_err());
     let receipt = super::describe_branch_ci_lookup("factory/ci-fixture", &lookup);
     assert!(
-        receipt.contains(&format!("code validation not confirmed for {code_sha}")),
+        receipt.contains(&format!("unconfirmed code validation for {code_sha}")),
         "{receipt}"
     );
     assert!(
@@ -1027,7 +1034,7 @@ fn unresolved_delivery_range_never_falls_back_to_docs_tip_cas_a9bd() {
         ("missing-branch", "main", "rev-parse"),
     ] {
         let lookup = super::lookup_branch_ci(branch, target, repo.path());
-        assert_eq!(admit_branch_ci(&lookup.state), Ok(()));
+        assert!(admit_branch_ci(&lookup.state).is_err());
         let receipt = super::describe_branch_ci_lookup(branch, &lookup);
         assert!(!receipt.contains("CI state: green"), "{receipt}");
         assert!(receipt.contains("gh endpoint not queried: delivery Git inspection failed"), "{receipt}");
@@ -1334,9 +1341,12 @@ fn vercel_preview_alone_never_reports_ci_green_gh_1032() {
 }
 
 #[test]
-fn pending_green_and_no_receipt_remain_admitted_without_wait() {
+fn pending_holds_but_green_and_no_checks_remain_admitted() {
+    let pending = lookup_branch_ci_with("factory/fox", "abc123", |_, _| {
+        gh_output(true, "exit status: 0", br#"{"check_runs":[{"status":"in_progress","conclusion":null}]}"#, "")
+    });
+    assert!(admit_branch_ci(&pending).is_err());
     for response in [
-        br#"{"check_runs":[{"status":"in_progress","conclusion":null}]}"#.as_slice(),
         br#"{"check_runs":[{"status":"completed","conclusion":"success"}]}"#.as_slice(),
         br#"{"check_runs":[]}"#.as_slice(),
     ] {
@@ -1349,6 +1359,7 @@ fn pending_green_and_no_receipt_remain_admitted_without_wait() {
         gh_output(false, "timed out", b"", "gh api timed out")
     });
     assert_eq!(admit_branch_ci(&unavailable), Ok(()));
+    assert!(admit_branch_ci(&require_code_validation(unavailable)).is_err());
 }
 
 #[test]

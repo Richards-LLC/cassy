@@ -7,8 +7,8 @@
 > If no slot is available, the build runs hosted. Otherwise the hosted job
 > waits for the slot to finish and adopts its upload. It builds the archive
 > if the slot misses the 90-second pickup deadline or finishes without a
-> usable upload. A hosted-only retry reuses an existing archive or builds
-> one itself (`scripts/heavy-suite-archive.sh`).
+> usable upload. On a rerun only the hosted job builds the archive. It skips
+> heavy-slot adoption because GitHub lists artifacts across all attempts.
 
 The uncached archive build in self-hosted run
 [32255590235](https://github.com/Richards-LLC/cassy/actions/runs/32255590235)
@@ -152,9 +152,9 @@ units alone does not establish that the new services are online.
 ## Availability and isolation
 
 The ruleset in `docs/branch-protection/main-ruleset.json` requires only the
-`Fast Validation` rollup. For ordinary PRs, and whenever `CI_RUNNER_ROUTE` is not
-`local`, every Fast Validation component runs hosted. Only the suite archive
-build and the suite shards may use the box.
+`Fast Validation` rollup. Ordinary PRs run hosted. Merge queue runs use
+hosted runners unless `CI_RUNNER_ROUTE=local`. Pushes to `main` and
+`factory/candidate/**` can use heavy slots independently of that switch.
 
 The heavy slot count is the organization's online `cas-ci-32core` runners,
 read with the `CI_RUNNER_READ_TOKEN` secret (a fine-grained token with only
@@ -193,14 +193,24 @@ GitHub Free's 20 hosted jobs, and a PR that changes anything but release files
 fails there. `CI_RUNNER_ROUTE=hosted` runs that one job hosted instead; set it
 before stopping the listeners.
 
-GitHub cannot reassign a job after it has been scheduled on an offline
-self-hosted label, so a busy, offline or slow slot must never hold a required
-check: `fast-validation-suite-build` adopts the slot's upload, or builds the
-archive hosted itself if the slot misses its 90-second pickup deadline or
-finishes without a usable archive. The slot skips late pickups. An on-time
-build has a ten-minute runner timeout, and hosted compilation waits for the
-result (`scripts/heavy-suite-archive.sh`). Stopping a
-listener therefore needs no route change.
+On the first attempt the slot skips pickups after the 90-second deadline.
+It has six minutes to finish. The hosted job allows eight minutes for the
+adoption step and retries transient API errors. A 90-second pickup, six-minute
+build and ten-second poll leave 1,340 seconds of the 30-minute budget for a
+hosted build. Direct hosted builds and reruns get 26 minutes.
+
+`scripts/heavy-suite-archive.sh` adopts only when one heavy job in this
+attempt succeeded, its single upload step succeeded and the full archive
+is unexpired. A missing or ambiguous producer leaves the build to the hosted
+job. Only the hosted job can overwrite an upload. Full archives use
+`fast-validation-suite-archive`. Selected merge queue runs upload
+`fast-validation-suite-archive-selected` and their shards skip exact-tree
+receipt reuse. Shards download the name exported by the build.
+
+On `main`, release prebuilds watch `Cargo.lock`, `Cargo.toml`,
+`.cargo/config.toml`, `rust-toolchain.toml`, `cas-cli/Cargo.toml`,
+`scripts/release-cache-key.py`, `scripts/bootstrap-zig.sh` and
+`.github/workflows/release-prebuild.yml`. The filter applies only to pushes.
 
 Heavy listeners (slots 1 through `HEAVY_SLOTS`, default 2) run as the non-login
 `cassy-actions` system account under `cassy-actions-runner.service` and

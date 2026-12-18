@@ -23,7 +23,7 @@ case "$*" in
             else printf '{"runner_id":%s,"created_at":"2020-01-01T00:00:00Z","started_at":"2020-01-01T00:00:%02dZ"}\n' "${job%%:*}" "${job#*:}"; fi
         done | jq -sc '{jobs: .}' | jq -r "$(for a in "$@"; do [[ "${prev:-}" == --jq ]] && echo "$a"; prev="$a"; done)" ;;
     *'/runs/88/cancel'*) ;;
-    *'/attempts/'[12]'/jobs'*)
+    *'/attempts/1/jobs'*)
         [[ -s "$FAKE_STATES" ]] || exit 1
         state="$(head -n 1 "$FAKE_STATES")"
         (( $(wc -l <"$FAKE_STATES") > 1 )) && sed -i 1d "$FAKE_STATES"
@@ -32,17 +32,39 @@ case "$*" in
             echo '{"jobs":[{"name":"Fast Validation — suite archive build","status":"in_progress"}]}'
             exit 0
         fi
-        # <status> <conclusion|-> <seconds since queued> [<seconds queued before pickup>]
-        IFS=' ' read -r status conclusion age pickup <<<"$state"
+        # <status> <conclusion|-> <age> [<pickup> [<upload step>]]
+        IFS=' ' read -r status conclusion age pickup upload <<<"$state"
         [[ "$conclusion" == - ]] && conclusion=null || conclusion="\"$conclusion\""
         now="$(date -u +%s)"
         created="$(date -u -d "@$(( now - age ))" +%Y-%m-%dT%H:%M:%SZ)"
         started="$(date -u -d "@$(( now - age + ${pickup:-0} ))" +%Y-%m-%dT%H:%M:%SZ)"
-        printf '{"jobs":[{"name":"Fast Validation — suite archive build","status":"completed","conclusion":"success","created_at":"2000-01-01T00:00:00Z"},'
-        printf '{"name":"%sFast Validation — suite archive build (heavy slot)","status":"%s","conclusion":%s,"created_at":"%s","started_at":"%s"}]}\n' \
-            "${FAKE_PREFIX:-}" "$status" "$conclusion" "$created" "$started"
+        step='{"name":"Upload full suite archive and CLI runner","conclusion":"success"}'
+        case "${upload:-success}" in
+            missing) steps='' ;;
+            null) steps=',"steps":null' ;;
+            empty) steps=',"steps":[]' ;;
+            duplicate) steps=",\"steps\":[$step,$step]" ;;
+            *) steps=",\"steps\":[${step/success/${upload:-success}}]" ;;
+        esac
+        job="$(printf '{"name":"%sFast Validation — suite archive build (heavy slot)","status":"%s","conclusion":%s,"created_at":"%s","started_at":"%s"%s}' \
+            "${FAKE_PREFIX:-}" "$status" "$conclusion" "$created" "$started" "$steps")"
+        if [[ "${FAKE_PAGE:-}" == second ]]; then
+            echo '{"jobs":[{"name":"Fast Validation — suite archive build"}]}'
+            [[ "$*" == *--paginate* ]] || exit 0
+        fi
+        printf '{"jobs":[%s]}\n' "$job"
+        if [[ "${FAKE_PAGE:-}" == ambiguous && "$*" == *--paginate* ]]; then printf '{"jobs":[%s]}\n' "$job"; fi
         ;;
-    *'/runs/77/artifacts?name=fast-validation-suite-archive'*) printf '{"total_count":%s}\n' "$FAKE_ARTIFACTS" ;;
+    *'/runs/77/artifacts?name=fast-validation-suite-archive'*)
+        name=fast-validation-suite-archive
+        expired=false
+        case "$FAKE_ARTIFACTS" in
+            0) echo '{"total_count":0,"artifacts":[]}'; exit 0 ;;
+            expired) expired=true ;;
+            selected) name+=-selected ;;
+            transient) [[ -e "$FAKE_STATES.failed" ]] || { touch "$FAKE_STATES.failed"; exit 1; } ;;
+        esac
+        printf '{"total_count":1,"artifacts":[{"name":"%s","expired":%s}]}\n' "$name" "$expired" ;;
     *'orgs/o/actions/runners'*)
         # FAKE_RUNNERS: one <status>:<label> per org runner, or "error".
         [[ "${FAKE_RUNNERS:-}" != error && "$GH_TOKEN" == read-token ]] || exit 1
@@ -50,12 +72,14 @@ case "$*" in
             | jq -sc '{runners: .}' | jq -r "$(for a in "$@"; do [[ "${prev:-}" == --jq ]] && echo "$a"; prev="$a"; done)" ;;
     *'actions/runs?event=push&status=in_progress'*)
         [[ "${FAKE_RUNS:-}" == error ]] && exit 1
+        [[ "$*" == *--paginate* ]] || exit 1
         # Run 70 is the same push's release workflow: it never uses the slots.
         printf '{"workflow_runs":[{"id":77,"name":"CI","event":"push","head_branch":"main"},{"id":71,"name":"CI","event":"push","head_branch":"factory/worker"},{"id":70,"name":"Release Prebuild","event":"push","head_branch":"main"}'
         for run in ${FAKE_RUNS:-}; do printf ',{"id":%s,"name":"CI","event":"push","head_branch":"main"}' "${run%%:*}"; done
         for run in ${FAKE_FACTORY_RUNS:-}; do printf ',{"id":%s,"name":"CI","event":"push","head_branch":"factory/candidate/x/abc"}' "${run%%:*}"; done
         printf ']}\n' ;;
     *'actions/runs?event=merge_group&status=in_progress'*)
+        [[ "$*" == *--paginate* ]] || exit 1
         printf '{"workflow_runs":[{"id":9,"name":"CI","event":"merge_group","head_branch":"gh-readonly-queue/main/pr-1"}]}\n' ;;
     *'/actions/runs/'*'/jobs?filter=latest'*)
         # <run id>:<heavy job status>[:<status of slot shard 1>[:<status of slot shard 2>]]; every run has a hosted shard running.
@@ -73,7 +97,7 @@ esac
 EOF
 chmod +x "$tmp/bin/gh"
 
-# run <mode> <artifact count> <state lines...>; prints the GITHUB_OUTPUT value.
+# run <mode> <artifact fixture> <state lines...>; prints the GITHUB_OUTPUT value.
 run() {
     local mode="$1" artifacts="$2"; shift 2
     local -a command=("$script" "$mode")
@@ -81,7 +105,7 @@ run() {
     printf '%s\n' "$@" >"$tmp/states"
     : >"$tmp/output"
     # CI runs this suite inside a factory push; pin the ref so it is never inherited.
-    PATH="$tmp/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=77 GITHUB_RUN_ATTEMPT="${ATTEMPT:-2}" GITHUB_REF="${REF:-refs/heads/main}" \
+    PATH="$tmp/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=77 GITHUB_RUN_ATTEMPT="${ATTEMPT:-1}" GITHUB_REF="${REF:-refs/heads/main}" \
         GITHUB_OUTPUT="$tmp/output" FAKE_STATES="$tmp/states" FAKE_ARTIFACTS="$artifacts" \
         HEAVY_POLL_SECONDS="${HEAVY_POLL_SECONDS:-0}" "${command[@]}" >"$tmp/log" 2>&1
     cat "$tmp/output"
@@ -170,10 +194,27 @@ expect 'with two slots, another active run leaves one slot to the shards' $'shar
 if [[ "$(uname -s)" == Linux ]]; then
     expect 'adopts a successful heavy build that uploaded the archive' 'adopted=true' \
         "$(run adopt 1 'queued - 10' 'in_progress - 60' 'completed success 200')"
-    expect 'hosted-only retry adopts an earlier archive' 'adopted=true' "$(run adopt 1 hosted-only)"
-    expect 'hosted-only retry builds when no archive exists' 'adopted=false' "$(run adopt 0 hosted-only)"
-    expect 'a missing sibling on the first attempt gets a bounded pickup grace' 'adopted=false' \
-        "$(ATTEMPT=1 HEAVY_PICKUP_SECONDS=0 run adopt 0 hosted-only)"
+    : >"$tmp/retry"
+    expect 'reruns always build hosted' 'adopted=false' \
+        "$(ATTEMPT=2 FAKE_CALLS="$tmp/retry" run adopt 1 'completed success 100')"
+    expect 'reruns query neither sibling jobs nor old artifacts' '' "$(cat "$tmp/retry")"
+    expect 'a delayed first-attempt listing can still prove the upload' 'adopted=true' \
+        "$(run adopt 1 hosted-only 'completed success 100')"
+    : >"$tmp/unproven"
+    expect 'a missing sibling gets a bounded pickup grace' 'adopted=false' \
+        "$(FAKE_CALLS="$tmp/unproven" HEAVY_PICKUP_SECONDS=0 run adopt 1 hosted-only)"
+    for upload in skipped failure missing null empty duplicate; do
+        expect "rejects an unproven upload ($upload)" 'adopted=false' \
+            "$(FAKE_CALLS="$tmp/unproven" run adopt 1 "completed success 100 3 $upload")"
+    done
+    expect 'two matching jobs on different pages cannot establish ownership' 'adopted=false' \
+        "$(FAKE_CALLS="$tmp/unproven" FAKE_PAGE=ambiguous run adopt 1 'completed success 100')"
+    expect 'unproven uploads never query artifacts' 0 "$(grep -c /artifacts "$tmp/unproven" || true)"
+    expect 'finds a successful heavy upload on the second page' 'adopted=true' \
+        "$(FAKE_PAGE=second run adopt 1 'completed success 100')"
+    expect 'an expired full archive cannot be adopted' 'adopted=false' "$(run adopt expired 'completed success 100')"
+    expect 'a selected archive cannot be adopted as full' 'adopted=false' "$(run adopt selected 'completed success 100')"
+    expect 'an artifact API error retries the lookup' 'adopted=true' "$(run adopt transient 'completed success 100')"
     expect 'takes over when the heavy job succeeded without the archive' 'adopted=false' \
         "$(run adopt 0 'completed success 280')"
     expect 'takes over when the heavy build failed' 'adopted=false' \
@@ -192,7 +233,8 @@ if [[ "$(uname -s)" == Linux ]]; then
         "$(run adopt 1 'in_progress - 600 80' error 'completed success 610 80')"
     expect 'a jobs API error never adopts an artifact before checking job failure' 'adopted=false' \
         "$(run adopt 1 error 'completed failure 200')"
-    expect 'builds when picked up inside the grace' 'skip=false' "$(run late 0 'in_progress - 100 89')"
+    expect 'a fifth upload field does not corrupt the pickup timestamp' 'skip=false' "$(run late 0 'in_progress - 100 89 skipped')"
+    expect 'a job without steps still has a pickup timestamp' 'skip=false' "$(run late 0 'in_progress - 100 89 missing')"
     expect 'skips at the same deadline as hosted takeover' 'skip=true' "$(run late 0 'in_progress - 100 90')"
     expect 'skips when its own state is unreadable' 'skip=true' "$(run late 0 error)"
     expect 'a factory build yields the slot to a waiting main heavy job' 'yielded=true' \

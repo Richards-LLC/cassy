@@ -797,9 +797,22 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
                     self.assertEqual(runs,evidence,(name,shard,step))
         self.assertEqual(len(cached),5)
         # Cross-run archive reuse must point consumers at its original run.
-        download=next(s for s in jobs['fast-validation-suite-shards']['steps']
-            if s.get('with',{}).get('name')=='fast-validation-suite-archive')
+        build, shards = jobs['fast-validation-suite-build'], jobs['fast-validation-suite-shards']
+        download = next(s for s in shards['steps'] if s.get('uses', '').startswith('actions/download-artifact@'))
         self.assertEqual(download['with']['run-id'], '${{ needs.fast-validation-suite-build.outputs.producer-run || github.run_id }}')
+        upload = next(s for s in build['steps'] if s.get('uses', '').startswith('actions/upload-artifact@'))
+        restore = next(s for s in shards['steps'] if s.get('id') == 'job-receipt')
+        full = 'fast-validation-suite-archive'
+        self.assertEqual(self.gh_value(download['with']['name'], {}), full)
+        for scope, expected in [('selected', full + '-selected'), ('full', full), ('', full)]:
+            source = {'steps.suite-select.outputs.scope': scope}
+            name = self.gh_value(build['outputs']['archive-name'], source)
+            self.assertEqual(name, expected)
+            self.assertEqual(self.gh_value(upload['with']['name'], source), expected)
+            consumer = {'github.event_name': 'merge_group', 'needs.fast-validation-suite-build.outputs.archive-name': name,
+                        'needs.fast-validation-suite-build.outputs.suite-scope': self.gh_value(build['outputs']['suite-scope'], source)}
+            self.assertEqual(self.gh_value(download['with']['name'], consumer), expected)
+            self.assertEqual(self.gh_expr(restore['if'], consumer), scope != 'selected')
 
     def test_only_candidates_run_the_full_factory_pipeline(self):
         lane = policy.load(self.root / '.github/workflows/lane.yml')
@@ -851,7 +864,7 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
             for permission,value in job.get('permissions',ci['permissions']).items():
                 self.assertLessEqual(authority[value],authority[full['permissions'].get(permission,'none')],
                                      f'{name} requests {permission}:{value} above the reusable caller ceiling')
-        context = {'github.event_name': 'push', 'github.repository': 'Richards-LLC/cassy',
+        context = {'github.event_name': 'push', 'github.repository': 'Richards-LLC/cassy', 'github.run_attempt': '1',
                    'github.event.repository.fork': False, 'github.event.repository.default_branch': 'main',
                    'inputs.full-set': False, 'needs.ci-diff.result': 'success',
                    'needs.fast-validation-suite-build.outputs.shards': '[1, 2, 3, 4, 5, 6]',
@@ -934,7 +947,7 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
             result = self.run_body(route, {**push, **self.route_env(busy=True)})
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(dict(line.split('=', 1) for line in output.read_text().splitlines()), {'archive-mode': 'hosted'})
-            context = {'github.event_name': 'push', 'github.ref': ref, 'github.repository': 'Richards-LLC/cassy',
+            context = {'github.event_name': 'push', 'github.ref': ref, 'github.repository': 'Richards-LLC/cassy', 'github.run_attempt': '1',
                        'github.event.repository.fork': False, 'github.event.repository.default_branch': 'main',
                        'inputs.full-set': False, 'needs.ci-diff.result': 'success',
                        **{f'needs.ci-diff.outputs.{key}': value for key, value in {
@@ -1577,12 +1590,13 @@ sys.exit(17 if name == 'test-release-report-post.py' else 0)
                 routed = canonical and mode
                 lines = dict(line.split('=', 1) for line in output.read_text().splitlines())
                 self.assertEqual(lines, {'archive-mode': 'self-hosted' if mode else 'hosted'})
-                context = {'github.event_name': event, 'github.repository': repository,
+                context = {'github.event_name': event, 'github.repository': repository, 'github.run_attempt': '1',
                            'github.event.repository.fork': not canonical, 'vars.CI_RUNNER_ROUTE': queue,
                            'needs.ci-diff.outputs.archive-mode': lines['archive-mode'],
                            'needs.ci-diff.outputs.rust-unaffected': 'false',
                            'needs.ci-diff.outputs.run-fast-validation': 'true'}
                 self.assertEqual(self.gh_expr(heavy['if'], context), routed)
+                self.assertFalse(self.gh_expr(heavy['if'], {**context, 'github.run_attempt': '2'}))
                 # cas-2759: only the routed trust boundary probes the slots for the suite shards.
                 self.assertEqual(self.gh_expr(probe['if'], {**context, **fresh, 'github.ref': ref}), routed)
                 # The archive job re-checks on the machine; it admits exactly the routed runs.
@@ -1598,7 +1612,11 @@ sys.exit(17 if name == 'test-release-report-post.py' else 0)
             needs = gate['needs']
             self.assertNotIn('suite-archive-heavy', [needs] if isinstance(needs, str) else needs)
         self.assertTrue(jobs['suite-archive-heavy']['continue-on-error'])
-        self.assertLessEqual(jobs['suite-archive-heavy']['timeout-minutes'], 10)
+        heavy_upload, = [s['with'] for s in jobs['suite-archive-heavy']['steps']
+                         if s.get('name') == 'Upload full suite archive and CLI runner']
+        self.assertEqual(heavy_upload['name'], 'fast-validation-suite-archive')
+        self.assertEqual(heavy_upload['if-no-files-found'], 'error')
+        self.assertNotIn('overwrite', heavy_upload)
         self.assertEqual([name for name, job in jobs.items() if 'cas-ci-32core' in json.dumps(job.get('runs-on'))],
                          ['suite-archive-heavy', 'fast-validation-suite-shards', 'fast-validation'])
         archive = jobs['fast-validation-suite-build']
@@ -1609,9 +1627,12 @@ sys.exit(17 if name == 'test-release-report-post.py' else 0)
         self.assertLess(archive['steps'].index(adopt), next(i for i, step in enumerate(archive['steps'])
                         if step.get('uses') == './.github/actions/setup-rust-linux'))
         base = {'steps.job-receipt.outputs.reused': 'false', 'steps.classify-diff.outputs.rust-unaffected': 'false',
-                'needs.ci-diff.outputs.archive-mode': 'self-hosted', 'github.event_name': 'merge_group',
+                'needs.ci-diff.outputs.archive-mode': 'self-hosted', 'github.event_name': 'merge_group', 'github.run_attempt': '1',
                 'github.ref': 'refs/heads/gh-readonly-queue/main/pr-1'}
         self.assertTrue(self.gh_expr(adopt['if'], base))
+        retry = {**base, 'github.run_attempt': '2'}
+        self.assertFalse(self.gh_expr(adopt['if'], retry))
+        self.assertTrue(self.gh_expr(upload['if'], retry))
         self.assertFalse(self.gh_expr(adopt['if'], {**base, 'needs.ci-diff.outputs.archive-mode': 'hosted'}))
         after = archive['steps'][archive['steps'].index(adopt) + 1:]
         work = [s for s in after if s.get('with', {}).get('phase') != 'save' and s.get('id') != 'slots']
@@ -1767,7 +1788,7 @@ done
                        'needs.ci-diff.outputs.journeys-check-needed': 'true',
                        'needs.ci-diff.outputs.bridge-check-needed': 'true',
                        'needs.ci-diff.outputs.run-fast-validation': 'true',
-                       'needs.ci-diff.outputs.archive-mode': 'self-hosted',
+                       'needs.ci-diff.outputs.archive-mode': 'self-hosted', 'github.run_attempt': '1',
                        'github.repository': 'Richards-LLC/cassy', 'github.event.repository.fork': False,
                        'github.event_name': 'merge_group', 'github.ref': 'refs/heads/gh-readonly-queue/main/pr-1',
                        **{f'needs.{name}.result': result for name in jobs}}
@@ -1777,15 +1798,20 @@ done
         missing = [name for name in sorted(selected) if 'timeout-minutes' not in jobs[name]]
         missing += [name for name, job in caller.items() if 'uses' not in job and 'timeout-minutes' not in job]
         self.assertEqual(missing, [])
-        # Leave room for pickup, one poll and the observed 1313s hosted build.
+        # Leave room for pickup, a full slot timeout, one poll and the observed 1313s hosted build.
         script = (self.root / 'scripts/heavy-suite-archive.sh').read_text()
         grace, poll = map(int, re.findall(r'^\w+_seconds="\$\{HEAVY_\w+_SECONDS:-(\d+)', script, re.M))
         self.assertTrue(60 <= grace <= 90)
-        archive = jobs['fast-validation-suite-build']['timeout-minutes']
-        self.assertEqual(self.gh_value(archive, {}), 26)
-        minutes = self.gh_value(archive, {'needs.ci-diff.outputs.archive-mode': 'self-hosted'})
-        self.assertGreaterEqual(minutes * 60 - grace - poll, 1313)
-        self.assertLessEqual(minutes, 30, 'the merge queue check window')
+        archive = jobs['fast-validation-suite-build']
+        heavy = jobs['suite-archive-heavy']['timeout-minutes']
+        adopt = next(s for s in archive['steps'] if s.get('id') == 'heavy')['timeout-minutes']
+        self.assertEqual((heavy, adopt), (6, 8))
+        wait = grace + heavy * 60 + poll
+        self.assertGreaterEqual(adopt * 60, wait)
+        for attempt, mode, minutes in [('1', 'self-hosted', 30), ('1', 'hosted', 26), ('2', 'self-hosted', 26)]:
+            context = {'github.run_attempt': attempt, 'needs.ci-diff.outputs.archive-mode': mode}
+            self.assertEqual(self.gh_value(archive['timeout-minutes'], context), minutes)
+        self.assertGreaterEqual(30 * 60 - wait, 1313)
 
     def mac_route(self, values):
         # Fake gh: the dispatch prints a run id (or fails), the jobs query
@@ -1877,7 +1903,7 @@ done
         workflow = policy.load(self.root / '.github/workflows/release-prebuild.yml')
         self.assertEqual(set(workflow['on']), {'push', 'workflow_call', 'workflow_dispatch'})
         self.assertEqual(workflow['on']['push'], {'branches': ['main'], 'paths': [
-            'Cargo.lock', 'rust-toolchain.toml', 'cas-cli/Cargo.toml', 'scripts/release-cache-key.py',
+            'Cargo.lock', 'Cargo.toml', '.cargo/config.toml', 'rust-toolchain.toml', 'cas-cli/Cargo.toml', 'scripts/release-cache-key.py',
             'scripts/bootstrap-zig.sh', '.github/workflows/release-prebuild.yml']})
         build = workflow['jobs']['build-macos']
         seed = next(s for s in build['steps'] if s.get('id') == 'compile')['env']['SEED_ONLY']

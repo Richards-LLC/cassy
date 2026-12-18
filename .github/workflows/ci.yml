@@ -1048,7 +1048,7 @@ jobs:
     # limit one second into upload. A comparable cold upload took 6s (run
     # 49454600305). Allow 26 min for setup, build, packaging and upload.
     # Reserve extra time for the sequential fallback on a heavy route.
-    timeout-minutes: ${{ needs.ci-diff.outputs.archive-mode == 'self-hosted' && 30 || 26 }}
+    timeout-minutes: ${{ github.run_attempt == '1' && needs.ci-diff.outputs.archive-mode == 'self-hosted' && 30 || 26 }}
     # Profile inputs must be visible when rust-cache computes its key, not
     # only at compile time. suite-archive-heavy repeats this mapping.
     env:
@@ -1065,6 +1065,7 @@ jobs:
       # cas-9b47: an unselected run (reused, adopted, scheduled, dispatched or
       # full-set) keeps the whole archive and six shards.
       suite-scope: ${{ steps.suite-select.outputs.scope || 'full' }}
+      archive-name: &suite-archive-name ${{ steps.suite-select.outputs.scope == 'selected' && 'fast-validation-suite-archive-selected' || 'fast-validation-suite-archive' }}
       suite-filter: ${{ steps.suite-select.outputs.filter }}
       shards: ${{ steps.slots.outputs.shards || steps.suite-select.outputs.shards || '[1, 2, 3, 4, 5, 6]' }}
       shard-slots: ${{ steps.slots.outputs.shard-slots }}
@@ -1101,15 +1102,14 @@ jobs:
           DIFF_CLASS: ${{ steps.classify-diff.outputs.class }}
         run: echo "Rust suite archive build skipped for $DIFF_CLASS diff."
 
-      # Poll instead of needs: an offline runner may never start. Only a
-      # missed 90s pickup or a finished job without a usable upload permits
-      # hosted compilation. The slot checks the same cutoff before building.
+      # An offline runner may never start. Poll only on the first attempt.
+      # Reruns own the hosted build and never adopt a previous upload.
       - name: Adopt the heavy-slot archive
         id: heavy
         # Bound an unreadable jobs API without racing a running build.
-        timeout-minutes: 12
+        timeout-minutes: 8
         if: >-
-          ${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true'
+          ${{ github.run_attempt == '1' && steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true'
           && needs.ci-diff.outputs.archive-mode == 'self-hosted') }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1224,11 +1224,11 @@ jobs:
             --transform='s,^cas$,target/debug/cas,' \
             -czf fast-validation-suite-runner.tar.gz cas
 
-      - name: Upload full suite archive and CLI runner
+      - name: Upload suite archive and CLI runner
         if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true' && steps.heavy.outputs.adopted != 'true') && steps.suite-select.outputs.shards != '[]' }}"
         uses: actions/upload-artifact@v6
         with:
-          name: fast-validation-suite-archive
+          name: *suite-archive-name
           path: |
             fast-validation-suite.tar.zst
             fast-validation-suite-runner.tar.gz
@@ -1315,7 +1315,8 @@ jobs:
   suite-archive-heavy:
     name: Fast Validation — suite archive build (heavy slot)
     if: >-
-      needs.ci-diff.outputs.archive-mode == 'self-hosted'
+      github.run_attempt == '1'
+      && needs.ci-diff.outputs.archive-mode == 'self-hosted'
       && needs.ci-diff.outputs.rust-unaffected != 'true'
       && needs.ci-diff.outputs.run-fast-validation == 'true'
       && github.repository == 'Richards-LLC/cassy'
@@ -1330,7 +1331,7 @@ jobs:
     concurrency:
       group: ${{ needs.ci-diff.outputs.heavy-slots != '' && format('soundwave-suite-archive-run-{0}', github.run_id) || startsWith(github.ref, 'refs/heads/factory/') && 'soundwave-suite-archive-branch' || 'soundwave-suite-archive' }}
       cancel-in-progress: false
-    timeout-minutes: 10
+    timeout-minutes: 6
     continue-on-error: true
     # Same archive inputs as fast-validation-suite-build's profile, plus the
     # slot's incremental compile. CARGO_BUILD_JOBS comes from the heavy runner
@@ -1438,6 +1439,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: fast-validation-suite-archive
+          if-no-files-found: error
           path: |
             fast-validation-suite.tar.zst
             fast-validation-suite-runner.tar.gz
@@ -1496,7 +1498,7 @@ jobs:
 
       - name: Restore exact-tree job receipt
         id: job-receipt
-        if: (inputs.full-set || github.event_name == 'merge_group')
+        if: (inputs.full-set || github.event_name == 'merge_group') && needs.fast-validation-suite-build.outputs.suite-scope != 'selected'
         uses: ./.github/actions/full-gate-job
         with:
           phase: restore
@@ -1535,11 +1537,11 @@ jobs:
           echo 'RUSTC_WRAPPER=' >> "$GITHUB_ENV"
           echo 'NEXTEST_TEST_THREADS=12' >> "$GITHUB_ENV"
 
-      - name: Download full suite archive
+      - name: Download suite archive
         if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true') }}"
         uses: actions/download-artifact@v7
         with:
-          name: fast-validation-suite-archive
+          name: ${{ needs.fast-validation-suite-build.outputs.archive-name || 'fast-validation-suite-archive' }}
           run-id: ${{ needs.fast-validation-suite-build.outputs.producer-run || github.run_id }}
           github-token: ${{ github.token }}
           path: .

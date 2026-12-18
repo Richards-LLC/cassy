@@ -23,6 +23,8 @@ on:
     branches: [main]
     paths:
       - Cargo.lock
+      - Cargo.toml
+      - .cargo/config.toml
       - rust-toolchain.toml
       - cas-cli/Cargo.toml
       - scripts/release-cache-key.py

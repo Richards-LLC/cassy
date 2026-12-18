@@ -12,9 +12,9 @@
 #   late   heavy job, first step: skip=true when the slot picked the job up
 #          HEAVY_PICKUP_SECONDS or more after it was queued; the hosted job
 #          has already taken over by then.
-#   adopt  hosted archive job: wait for an on-time pickup to finish, then
-#          adopt its upload or build hosted if it failed or yielded. An
-#          offline slot misses the same deadline that late enforces.
+#   adopt  first attempt only: wait for an on-time pickup to finish and
+#          require a successful upload step and an unexpired full archive.
+#          Reruns build hosted because run artifacts span attempts.
 #   slots  hosted archive job, last step: print the shards that run on the
 #          slots, one per slot that starts a probe job, at most two and at
 #          most the slot count less what other runs keep. Each
@@ -29,6 +29,7 @@ set -euo pipefail
 mode="${1:-}"
 : "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_OUTPUT:?}"
 export HEAVY_JOB='Fast Validation — suite archive build (heavy slot)'
+export HEAVY_UPLOAD_STEP='Upload full suite archive and CLI runner'
 artifact='fast-validation-suite-archive'
 pickup_seconds="${HEAVY_PICKUP_SECONDS:-90}"
 poll_seconds="${HEAVY_POLL_SECONDS:-10}"
@@ -54,19 +55,22 @@ count_slots() {
 # name ("Merge queue proof / ").
 heavy_filter='select(.name == env.HEAVY_JOB or (.name | endswith(" / " + env.HEAVY_JOB)))'
 
-# Prints "status|conclusion|created_at|started_at" for this run attempt's
-# heavy job, or nothing.
+# Print status|conclusion|created_at|started_at|upload_conclusion. Missing
+# steps must not hide a queued or running job from the pickup check.
 heavy_state() {
     gh api --paginate \
         "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/${GITHUB_RUN_ATTEMPT:?}/jobs?per_page=100" \
-        | jq -r ".jobs[] | $heavy_filter
-                 | [.status, (.conclusion // \"\"), .created_at, (.started_at // \"\")] | join(\"|\")" \
-        | head -n 1
+        | jq -rs "[.[].jobs[] | $heavy_filter]"'
+            | if length > 1 then "ambiguous"
+              else .[] | [ .steps[]? | select(.name == env.HEAVY_UPLOAD_STEP) ] as $uploads
+              | [.status, .conclusion, .created_at, .started_at,
+                 (if ($uploads | length) == 1 then $uploads[0].conclusion else null end)]
+              | join("|") end'
 }
 
 archive_present() {
-    gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$artifact" \
-        | jq -e '.total_count > 0' >/dev/null
+    gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$artifact" \
+        | jq -rs --arg name "$artifact" 'any(.[].artifacts[]; .name == $name and .expired == false)'
 }
 
 epoch() { date -u -d "$1" +%s; }
@@ -77,9 +81,9 @@ age_of() { echo $(( $(date -u +%s) - $(epoch "$1") )); }
 # workflows, the only runs that use the slots. Returns 1 when the API cannot say.
 active_runs() {
     local lists
-    lists="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=push&status=in_progress&per_page=100")" || return 1
+    lists="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?event=push&status=in_progress&per_page=100")" || return 1
     if [[ "${SELF_HOSTED_ENABLED:-}" == local ]]; then
-        lists+="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=merge_group&status=in_progress&per_page=100")" || return 1
+        lists+="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?event=merge_group&status=in_progress&per_page=100")" || return 1
     fi
     jq -rs --arg self "$GITHUB_RUN_ID" '[.[].workflow_runs[] | select(.name == "CI" and (.id | tostring) != $self)
         | if .event == "merge_group" or .head_branch == "main" then "main \(.id)"
@@ -158,7 +162,7 @@ case "$mode" in
         ;;
     late)
         state="$(heavy_state)" || state=''
-        IFS='|' read -r _ _ created started <<<"$state"
+        IFS='|' read -r _ _ created started _ <<<"$state"
         if [[ -z "$created" || -z "$started" ]]; then
             echo "::warning title=heavy archive::job state unreadable; leaving the archive to the hosted job"
             echo 'skip=true' >>"$GITHUB_OUTPUT"
@@ -174,26 +178,33 @@ case "$mode" in
         fi
         ;;
     adopt)
+        if [[ "${GITHUB_RUN_ATTEMPT:?}" != 1 ]]; then
+            echo 'adopted=false' >>"$GITHUB_OUTPUT"
+            exit 0
+        fi
         # An API outage is no evidence that the slot stopped. The workflow
         # bounds this poll separately from the runner timeout.
         deadline=$((SECONDS + pickup_seconds))
         while :; do
             state="$(heavy_state)" || state=unreadable
-            IFS='|' read -r status conclusion created started <<<"$state"
+            IFS='|' read -r status conclusion created started upload_conclusion <<<"$state"
             reason=''
             case "$status" in
-                completed|'')
-                    # A hosted-only retry has no heavy sibling in this attempt,
-                    # but can still use an archive uploaded by the previous one.
-                    if [[ -z "$state" || "$conclusion" == success ]] && archive_present; then
-                        echo "adopted the heavy-slot archive"
-                        echo 'adopted=true' >>"$GITHUB_OUTPUT"
-                        exit 0
-                    fi
-                    if [[ "$status" == completed ]]; then
-                        reason="heavy job ended ${conclusion:-without a conclusion} without the archive"
-                    elif (( ${GITHUB_RUN_ATTEMPT:-1} > 1 || SECONDS >= deadline )); then
-                        reason="no heavy job in this run attempt"
+                ambiguous) reason="multiple heavy jobs in this attempt" ;;
+                '') (( SECONDS < deadline )) || reason="no heavy job in this run attempt" ;;
+                completed)
+                    if [[ "$conclusion" != success || "$upload_conclusion" != success ]]; then
+                        reason="heavy job or archive upload did not succeed"
+                    else
+                        present="$(archive_present)" || present=unreadable
+                        case "$present" in
+                            true)
+                                echo "adopted the heavy-slot archive"
+                                echo 'adopted=true' >>"$GITHUB_OUTPUT"
+                                exit 0
+                                ;;
+                            false) reason="no unexpired full archive" ;;
+                        esac
                     fi
                     ;;
                 in_progress)
@@ -201,7 +212,7 @@ case "$mode" in
                     if [[ -n "$started" ]] && (( $(epoch "$started") - $(epoch "$created") >= pickup_seconds )); then
                         reason="heavy job picked up late"
                     fi
-                    # The runner enforces the ten-minute job timeout from
+                    # The runner enforces the six-minute job timeout from
                     # pickup. An age measured from queueing can race it.
                     ;;
                 queued|waiting|pending|requested)

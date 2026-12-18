@@ -465,7 +465,7 @@ impl WorktreeManager {
         will_cleanup: bool,
         source_sha: &str,
     ) -> WorktreeResult<Option<String>> {
-        self.merge_preserving_worktree_at_with_publication(worktree, force, will_cleanup, source_sha, None)
+        self.merge_preserving_worktree_at_with_publication(worktree, force, will_cleanup, source_sha, None, None)
     }
 
     // gate-audit[force]: bypass G-138 Caller-visible operation supplies the explicit successful dirty-source waiver tag.
@@ -477,6 +477,7 @@ impl WorktreeManager {
         will_cleanup: bool,
         source_sha: &str,
         publication: Option<&mut crate::worktree::git::MergePublication<'_>>,
+        proven: Option<&str>,
     ) -> WorktreeResult<Option<String>> {
         let source = if self.config.auto_merge {
             self.git.resolve_commit(source_sha).ok_or_else(|| {
@@ -487,6 +488,10 @@ impl WorktreeManager {
         } else {
             source_sha.to_string()
         };
+        // cas-8ac3: a proven landing candidate already merges `source` onto
+        // the target's tip. The target takes that commit, so every check
+        // below measures the whole change it brings, not the source alone.
+        let incoming = proven.unwrap_or(&source);
         // cas-4702 / GH #68: where the merge runs decides everything below.
         // `SharedCheckout` (the main checkout is already on the target branch)
         // writes the shared working tree; `TempWorktree` runs in an ephemeral
@@ -520,7 +525,7 @@ impl WorktreeManager {
             if target_dirty.is_blocked() {
                 let merge_paths = self
                     .git
-                    .merge_touched_paths(&worktree.parent_branch, &source);
+                    .merge_touched_paths(&worktree.parent_branch, incoming);
                 let blocking = target_dirty.blocking.clone();
                 let conflicting = match merge_paths {
                     Ok(paths) => residue_overlapping_merge(&blocking, &paths),
@@ -578,7 +583,7 @@ impl WorktreeManager {
             // mid-merge state in the first place.
             let conflicts = self
                 .git
-                .preflight_merge_conflicts(&worktree.parent_branch, &source)
+                .preflight_merge_conflicts(&worktree.parent_branch, incoming)
                 .map_err(WorktreeError::Git)?;
             if !conflicts.is_empty() {
                 worktree.mark_conflict();
@@ -591,11 +596,19 @@ impl WorktreeManager {
             // sync); otherwise it runs in an ephemeral detached worktree and
             // the branch ref is advanced by compare-and-swap, so the
             // supervisor's next commit still lands where they were.
-            let merge_result = match publication {
-                Some(publish) => self.git.merge_branch_with_publication(
+            let merge_result = match (publication, proven) {
+                // The target fast-forwards to the candidate: nothing is merged
+                // here, so the tree that lands is the tree that was proven.
+                (Some(publish), Some(candidate)) => self.git.land_commit_with_publication(
+                    &worktree.parent_branch, &source, candidate, publish,
+                ),
+                (None, Some(candidate)) => Err(GitError::CommandFailed(format!(
+                    "Cannot land candidate {candidate} without publishing it; no merge was attempted"
+                ))),
+                (Some(publish), None) => self.git.merge_branch_with_publication(
                     &worktree.parent_branch, &source, publish,
                 ),
-                None => match self.merge_venue(&worktree.parent_branch) {
+                (None, None) => match self.merge_venue(&worktree.parent_branch) {
                     MergeVenue::SharedCheckout => {
                         self.git.merge_branch(&worktree.parent_branch, &source, true)
                     }
@@ -654,6 +667,7 @@ impl WorktreeManager {
         anchor: &str,
         source_proof: SourceProof,
         publication: Option<&mut crate::worktree::git::MergePublication<'_>>,
+        proven: Option<&str>,
     ) -> WorktreeResult<Option<String>> {
         let proof = match source_proof {
             SourceProof::PushedRef => "pushed delivery proof",
@@ -679,8 +693,8 @@ impl WorktreeManager {
                 return Err(refuse("pushed ref or local source tip does not match the parked anchor".into()));
             }
         }
-        if publication.is_some() {
-            return self.merge_preserving_worktree_at_with_publication(worktree, true, false, &anchor, publication);
+        if publication.is_some() || proven.is_some() {
+            return self.merge_preserving_worktree_at_with_publication(worktree, true, false, &anchor, publication, proven);
         }
         match self.git.merge_branch_via_temp_worktree(&worktree.parent_branch, &anchor, true) {
             Ok(commit) => {

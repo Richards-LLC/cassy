@@ -453,6 +453,109 @@ fn epic_lane_bypassed_by_trunk_target(
     (lane != resolved_branch).then(|| lane.to_string())
 }
 
+// gate-audit[allow_trunk]: bypass G-140 Explicitly permits the otherwise-refused trunk fallback.
+// gate-audit[epic_lane_bypassed_by_trunk_target]: selector Detects a trunk pin that would skip the epic lane.
+// gate-audit[accepted_by]: worktree_merge_attempt
+pub(super) fn effective_task_merge_target(
+    task: &cas_types::Task,
+    epic: Option<&cas_types::Task>,
+    assignee: &str,
+    source_authorization: &str,
+    allow_trunk: bool,
+    trunk: impl FnOnce() -> String,
+    worktree_parent: Option<String>,
+) -> Result<ResolvedSystemBMergeTarget, McpError> {
+    let task_id = &task.id;
+    if let Some(epic) = epic {
+        if epic.is_terminal() {
+            return Err(McpError {
+                code: ErrorCode::INVALID_PARAMS,
+                message: Cow::from(format!(
+                    "task {task_id}'s parent epic {} is Closed — refusing to advance \
+                     a branch after the epic's close receipt.\n\n{}",
+                    epic.id,
+                    merge_target_remediation(assignee)
+                )),
+                data: None,
+            });
+        }
+    }
+    if let Some(mut target) = declared_system_b_merge_target(task, epic, task_id) {
+        if let Some(epic) = epic {
+            let trunk = trunk();
+            if let Some(lane) =
+                epic_lane_bypassed_by_trunk_target(task, epic, &target.branch, &trunk)
+            {
+                // cas-7305: `task update target_branch=<trunk>` pins the
+                // target, so it is the supervisor's choice, not a stale
+                // standalone default. The merge still reports its trunk push.
+                let explicit = task.deliverables.work_target_pinned;
+                if !allow_trunk && !explicit {
+                    return Err(McpError {
+                        code: ErrorCode::INVALID_PARAMS,
+                        message: Cow::from(crate::gates::tag("G-140",format!(
+                            "task {task_id} belongs to epic {} (delivery lane {lane}) but its \
+                             WorkTarget resolves to trunk {trunk} — refusing to bypass the \
+                             epic lane (would merge to: {trunk}). Re-target the task to the \
+                             epic (task update target_branch={lane}), retarget it to trunk \
+                             explicitly (task update target_branch={trunk}), or pass \
+                             allow_trunk=true only if {trunk} is truly intended.\n\n{}",
+                            epic.id,
+                            merge_target_remediation(assignee)
+                        ))),
+                        data: None,
+                    });
+                }
+                let authorization = if allow_trunk {
+                    "explicit allow_trunk=true"
+                } else {
+                    "explicit task retarget to trunk"
+                };
+                return Ok(ResolvedSystemBMergeTarget {
+                    branch: trunk.clone(),
+                    reason: format!(
+                        "trunk {trunk} ({authorization}; task {task_id} WorkTarget \
+                         pins trunk although parent epic {} delivers on {lane}; {source_authorization})",
+                        epic.id
+                    ),
+                    trunk_fallback: true,
+                    epic_lane: false,
+                });
+            }
+        }
+        target.reason.push_str(&format!("; {source_authorization}"));
+        return Ok(target);
+    }
+
+    if let Some(branch) = worktree_parent {
+        return Ok(ResolvedSystemBMergeTarget {
+            branch, reason: "recorded worktree parent".into(), trunk_fallback: false, epic_lane: false,
+        });
+    }
+    let trunk = trunk();
+    if allow_trunk {
+        return Ok(ResolvedSystemBMergeTarget {
+            branch: trunk.clone(),
+            reason: format!(
+                "trunk {trunk} (explicit allow_trunk=true; task {task_id} has no declared target; \
+                 {source_authorization})"
+            ),
+            trunk_fallback: true,
+            epic_lane: false,
+        });
+    }
+    Err(McpError {
+        code: ErrorCode::INVALID_PARAMS,
+        message: Cow::from(crate::gates::tag("G-140",format!(
+            "task {task_id} has no declared merge target — refusing trunk \
+             fallback (would merge to: {trunk}). Pass allow_trunk=true only if \
+             that exact destination is intended.\n\n{}",
+            merge_target_remediation(assignee)
+        ))),
+        data: None,
+    })
+}
+
 // gate[G-140 merge-admission integrity]: Explicit authorization for trunk fallback
 // gate-audit[allow_trunk]: bypass G-140 Explicitly permits the otherwise-refused trunk fallback.
 // gate-audit[epic_lane_bypassed_by_trunk_target]: selector Detects a trunk-pinned child; permission remains controlled by allow_trunk.
@@ -498,94 +601,9 @@ pub fn resolve_system_b_merge_target(
                 data: None,
             })?
         };
-        if let Some(epic) = epic.as_ref() {
-            if epic.is_terminal() {
-                return Err(McpError {
-                    code: ErrorCode::INVALID_PARAMS,
-                    message: Cow::from(format!(
-                        "task {task_id}'s parent epic {} is Closed — refusing to advance \
-                         a branch after the epic's close receipt.\n\n{}",
-                        epic.id,
-                        merge_target_remediation(assignee)
-                    )),
-                    data: None,
-                });
-            }
-        }
-        if let Some(mut target) = declared_system_b_merge_target(&task, epic.as_ref(), task_id) {
-            if let Some(epic) = epic.as_ref() {
-                let trunk = trunk();
-                if let Some(lane) =
-                    epic_lane_bypassed_by_trunk_target(&task, epic, &target.branch, &trunk)
-                {
-                    // cas-7305: `task update target_branch=<trunk>` pins the
-                    // target, so it is the supervisor's choice, not a stale
-                    // standalone default. The merge still reports its trunk push.
-                    let explicit = task.deliverables.work_target_pinned;
-                    if !allow_trunk && !explicit {
-                        return Err(McpError {
-                            code: ErrorCode::INVALID_PARAMS,
-                            message: Cow::from(crate::gates::tag("G-140",format!(
-                                "task {task_id} belongs to epic {} (delivery lane {lane}) but its \
-                                 WorkTarget resolves to trunk {trunk} — refusing to bypass the \
-                                 epic lane (would merge to: {trunk}). Re-target the task to the \
-                                 epic (task update target_branch={lane}), retarget it to trunk \
-                                 explicitly (task update target_branch={trunk}), or pass \
-                                 allow_trunk=true only if {trunk} is truly intended.\n\n{}",
-                                epic.id,
-                                merge_target_remediation(assignee)
-                            ))),
-                            data: None,
-                        });
-                    }
-                    let authorization = if allow_trunk {
-                        "explicit allow_trunk=true"
-                    } else {
-                        "explicit task retarget to trunk"
-                    };
-                    return Ok(ResolvedSystemBMergeTarget {
-                        branch: trunk.clone(),
-                        reason: format!(
-                            "trunk {trunk} ({authorization}; task {task_id} WorkTarget \
-                             pins trunk although parent epic {} delivers on {lane}; {source_authorization})",
-                            epic.id
-                        ),
-                        trunk_fallback: true,
-                        epic_lane: false,
-                    });
-                }
-            }
-            target.reason.push_str(&format!("; {source_authorization}"));
-            return Ok(target);
-        }
-
-        // No declared target survived the full precedence chain: this is the
-        // genuine trunk fallback, whether the task is standalone or belongs
-        // to a legacy branchless epic.
-        // Resolve and disclose the destination before requiring the dedicated
-        // authorization flag.
-        let trunk = trunk();
-        if allow_trunk {
-            return Ok(ResolvedSystemBMergeTarget {
-                branch: trunk.clone(),
-                reason: format!(
-                    "trunk {trunk} (explicit allow_trunk=true; task {task_id} has no declared target; \
-                     {source_authorization})"
-                ),
-                trunk_fallback: true,
-                epic_lane: false,
-            });
-        }
-        return Err(McpError {
-            code: ErrorCode::INVALID_PARAMS,
-            message: Cow::from(crate::gates::tag("G-140",format!(
-                "task {task_id} has no declared merge target — refusing trunk \
-                 fallback (would merge to: {trunk}). Pass allow_trunk=true only if \
-                 that exact destination is intended.\n\n{}",
-                merge_target_remediation(assignee)
-            ))),
-            data: None,
-        });
+        return effective_task_merge_target(
+            &task, epic.as_ref(), assignee, &source_authorization, allow_trunk, trunk, None,
+        );
     }
 
     // No task_id: infer only from current assignee tasks. Session focus is a

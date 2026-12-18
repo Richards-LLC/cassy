@@ -67,6 +67,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_ctrl.add_argument("--plan", action="store_true")
     p_ctrl.add_argument("--fresh", action="store_true")
     p_ctrl.add_argument("--source-repo", type=Path, default=None)
+    p_ctrl.add_argument(
+        "--toolchain-ro",
+        action="append",
+        default=[],
+        type=Path,
+        help="Additional read-only host toolchain path to mount in the verifier sandbox (repeatable).",
+    )
     p_ctrl.add_argument("--unsafe-no-sandbox", action="store_true", help="Disable verifier sandbox (tests/dev only).")
 
     p_frz = sub.add_parser("freeze", help="Freeze, check, or open repair in eval/frozen.json.")
@@ -84,6 +91,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--workspace", required=True, type=Path)
     p_ver.add_argument("--logs", required=True, type=Path)
     p_ver.add_argument("--only", default=None)
+    p_ver.add_argument(
+        "--toolchain-ro",
+        action="append",
+        default=[],
+        type=Path,
+        help="Additional read-only host toolchain path to mount in the verifier sandbox (repeatable).",
+    )
     p_ver.add_argument("--unsafe-no-sandbox", action="store_true", help="Disable verifier sandbox (tests/dev only).")
 
     p_jdg = sub.add_parser("judge", help="Run blinded cross-family judge or POOL_MIXED_SELECT comparison.")
@@ -161,6 +175,7 @@ def main(argv: list[str] | None = None) -> int:
                 fresh=args.fresh,
                 source_repo=args.source_repo,
                 sandbox=not args.unsafe_no_sandbox,
+                readonly_toolchain=tuple(args.toolchain_ro),
             )
             print(json.dumps(rec, indent=2))
             if not rec["ok"]:
@@ -189,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
             else make_verifier_command_runner(
                 args.params_json.resolve().parent,
                 verifier_out_dir=args.logs.resolve() / "verifier",
+                readonly_toolchain=tuple(args.toolchain_ro),
             )
         )
         task = Task(

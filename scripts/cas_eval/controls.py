@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from .coding_checks import CLEAN_GIT_ENV, Task, matches
+from .coding_checks import CLEAN_GIT_ENV, Task, clean_cargo_env, matches
 from .containment import make_verifier_command_runner
 
 FIRST_COMMAND_TIMEOUT = 300
@@ -442,20 +442,33 @@ def run_single_control(
     source_repo: Path | None = None,
     command_runner: Callable[[str, Path, dict[str, str], int, str], tuple[int | None, str]] | None = None,
     sandbox: bool = True,
+    readonly_toolchain: tuple[Path, ...] = (),
     enforce_production_only_solve: bool = True,
 ) -> dict:
     """Execute one pre-freeze control in an isolated temporary start_commit checkout."""
     began = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="cas-eval-ctrl-") as tmp_str:
-        tmp = Path(tmp_str)
+        tmp = Path(tmp_str).resolve()
         workspace = tmp / "tree"
         logs_dir = tmp / "logs"
         _checkout_start_workspace(task_dir, settings["start_commit"], workspace, source_repo=source_repo)
 
         if control["id"] == "first-command":
-            if command_runner is not None:
-                code, output = command_runner(
-                    control["command"], workspace, dict(os.environ), int(control["timeout"]), "first-command"
+            fc_home = tmp / "home-first-command"
+            fc_target = tmp / "target-first-command"
+            fc_home.mkdir(parents=True, exist_ok=True)
+            fc_target.mkdir(parents=True, exist_ok=True)
+            fc_env = clean_cargo_env(fc_target, home_dir=fc_home)
+            fc_runner = command_runner
+            if fc_runner is None and sandbox:
+                fc_runner = make_verifier_command_runner(
+                    task_dir / "tests",
+                    verifier_out_dir=logs_dir / "verifier",
+                    readonly_toolchain=readonly_toolchain,
+                )
+            if fc_runner is not None:
+                code, output = fc_runner(
+                    control["command"], workspace, fc_env, int(control["timeout"]), "first-command"
                 )
             else:
                 try:
@@ -463,6 +476,7 @@ def run_single_control(
                         control["command"],
                         shell=True,
                         cwd=str(workspace),
+                        env=fc_env,
                         capture_output=True,
                         text=True,
                         timeout=control["timeout"],
@@ -633,6 +647,7 @@ def run_single_control(
             effective_runner = make_verifier_command_runner(
                 task_dir / "tests",
                 verifier_out_dir=logs_dir / "verifier",
+                readonly_toolchain=readonly_toolchain,
             )
         scores, errors, facts = _run_verifier_checks(
             task_dir,
@@ -668,6 +683,7 @@ def run_task_controls(
     source_repo: Path | None = None,
     command_runner: Callable[[str, Path, dict[str, str], int, str], tuple[int | None, str]] | None = None,
     sandbox: bool = True,
+    readonly_toolchain: tuple[Path, ...] = (),
 ) -> dict:
     """Run planned controls for a task, reuse unchanged passing controls, and write the controls record."""
     task = Path(task_dir).resolve()
@@ -705,6 +721,7 @@ def run_task_controls(
                 source_repo=source_repo,
                 command_runner=command_runner,
                 sandbox=sandbox,
+                readonly_toolchain=readonly_toolchain,
             )
             res["ran_at"] = at
         results.append({**res, "key": keys[ctrl["id"]]})

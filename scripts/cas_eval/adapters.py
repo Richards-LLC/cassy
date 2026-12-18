@@ -449,10 +449,9 @@ class AgyAdapter:
             "--output-format",
             "stream-json",
             "--dangerously-skip-permissions",
-            "-p",
         ]
         if prompt is not None:
-            cmd.append(prompt)
+            cmd.append(f"-p={prompt}")
         cmd.extend(extra_args)
         return cmd
 

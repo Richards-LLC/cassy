@@ -3,15 +3,20 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
+import io
 import json
 import os
+import shlex
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -495,8 +500,49 @@ class ContainmentTests(unittest.TestCase):
             mac_verifier_profile = containment.build_verifier_seatbelt_profile(v_spec)
             self.assertIn("(deny default)", mac_verifier_profile)
             self.assertIn("(deny network*)", mac_verifier_profile)
+            self.assertIn("/Library/Developer/CommandLineTools", mac_verifier_profile)
             self.assertNotIn("localhost:", mac_verifier_profile)
             self.assertNotIn(str(cred.resolve()), mac_verifier_profile)
+
+            toolchain = tmp / "rust-bin"
+            toolchain.mkdir()
+            dup_spec = containment.VerifierSandboxSpec(
+                verify_tree=v_tree,
+                verify_target_dir=v_target,
+                verifier_out_dir=paths.verifier_out_dir,
+                tests_dir=tests_dir,
+                agent_target_dir=paths.agent_target_dir,
+                readonly_toolchain=(toolchain, toolchain),
+            )
+            dup_cmd = containment.build_verifier_command(
+                ["cargo", "--version"], dup_spec, target_platform="linux", existing_only=False
+            )
+            self.assertEqual(dup_cmd.count(str(toolchain.resolve())), 2)
+
+            with self.assertRaises(containment.ContainmentError):
+                containment.build_verifier_command(
+                    ["true"],
+                    containment.VerifierSandboxSpec(
+                        verify_tree=v_tree,
+                        verify_target_dir=v_target,
+                        verifier_out_dir=paths.verifier_out_dir,
+                        tests_dir=tests_dir,
+                        agent_target_dir=paths.agent_target_dir,
+                        verify_home_dir=paths.agent_target_dir / "home",
+                    ),
+                    target_platform="linux",
+                    existing_only=False,
+                )
+            with self.assertRaises(containment.ContainmentError):
+                containment.build_verifier_seatbelt_profile(
+                    containment.VerifierSandboxSpec(
+                        verify_tree=v_tree,
+                        verify_target_dir=v_target,
+                        verifier_out_dir=paths.verifier_out_dir,
+                        tests_dir=tests_dir,
+                        verify_cargo_home=tests_dir / "cargo",
+                    )
+                )
 
             with self.assertRaises(containment.ContainmentError):
                 containment.assert_disjoint_target_dir(paths.agent_target_dir, paths.agent_target_dir)
@@ -627,6 +673,305 @@ class ContainmentTests(unittest.TestCase):
             leak_receipt = containment.run_preflight_probes(tmp / "leak", target_platform="linux", runner=agent_net_leak)
             self.assertFalse(leak_receipt["ok"])
             self.assertFalse(leak_receipt["checks"]["network_egress_denied"])
+
+    def test_verifier_toolchain_discovery_and_runner_contract(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cas-eval-vrunner-") as tmp_str:
+            tmp = Path(tmp_str).resolve()
+            host_home = tmp / "host-home"
+            local_bin = host_home / ".local" / "bin"
+            cargo_home = host_home / ".cargo"
+            cargo_bin = cargo_home / "bin"
+            cargo_registry = cargo_home / "registry"
+            cargo_git = cargo_home / "git"
+            rustup_home = host_home / ".rustup"
+            (rustup_home / "toolchains" / "stable").mkdir(parents=True)
+            for d in (local_bin, cargo_bin, cargo_registry, cargo_git):
+                d.mkdir(parents=True)
+
+            rustup_bin = cargo_bin / "rustup"
+            rustup_bin.write_text("#!/bin/sh\necho rustup\n", encoding="utf-8")
+            rustup_bin.chmod(0o755)
+            for tool in ("cargo", "rustc", "rustfmt", "clippy-driver", "cargo-fmt", "cargo-clippy"):
+                os.symlink("rustup", cargo_bin / tool)
+                os.symlink(cargo_bin / tool, local_bin / tool)
+            nextest_bin = cargo_bin / "cargo-nextest"
+            nextest_bin.write_text("#!/bin/sh\necho nextest\n", encoding="utf-8")
+            nextest_bin.chmod(0o755)
+            os.symlink(nextest_bin, local_bin / "cargo-nextest")
+            (local_bin / "agy").write_text("#!/bin/sh\n", encoding="utf-8")
+            (local_bin / "agy").chmod(0o755)
+            (cargo_home / "credentials.toml").write_text('[registry]\ntoken = "secret"\n', encoding="utf-8")
+            (cargo_home / "config.toml").write_text("[build]\njobs = 1\n", encoding="utf-8")
+
+            host_env = {"HOME": str(host_home), "PATH": f"{local_bin}:/usr/bin"}
+            discovered = containment.discover_verifier_rust_toolchain(base_env=host_env)
+            self.assertIn(cargo_bin.resolve(), discovered.ro_mounts)
+            self.assertIn(cargo_bin.resolve(), discovered.bin_dirs)
+            self.assertNotIn(local_bin.resolve(), discovered.ro_mounts)
+            self.assertNotIn(local_bin.resolve(), discovered.bin_dirs)
+            self.assertEqual(discovered.rustup_home, rustup_home.resolve())
+            self.assertIn(rustup_home.resolve(), discovered.ro_mounts)
+            self.assertEqual(
+                discovered.cargo_subdirs,
+                {
+                    "bin": cargo_bin.resolve(),
+                    "registry": cargo_registry.resolve(),
+                    "git": cargo_git.resolve(),
+                },
+            )
+            self.assertNotIn(cargo_home.resolve(), discovered.ro_mounts)
+
+            escape_cargo = tmp / "escape-cargo"
+            escape_cargo.mkdir()
+            os.symlink(escape_cargo, escape_cargo / "registry")
+            os.symlink(host_home, escape_cargo / "git")
+            os.symlink(Path("/"), escape_cargo / "bin")
+            (host_home / "toolchains").mkdir()
+            bad_disc = containment.discover_verifier_rust_toolchain(
+                base_env={
+                    "HOME": str(host_home),
+                    "CARGO_HOME": str(escape_cargo),
+                    "RUSTUP_HOME": str(host_home),
+                    "PATH": "",
+                }
+            )
+            self.assertIsNone(bad_disc.rustup_home)
+            self.assertEqual(bad_disc.cargo_subdirs, {})
+            self.assertEqual(bad_disc.ro_mounts, ())
+
+            verify_root = tmp / "verify-check"
+            cwd = verify_root / "tree"
+            home_dir = verify_root / "home"
+            target_dir = verify_root / "target"
+            tests_dir = tmp / "tests"
+            out_dir = tmp / "verifier-out"
+            agent_target = tmp / "agent-target"
+            extra_ro = tmp / "extra-toolchain"
+            for d in (cwd, tests_dir, out_dir, agent_target, extra_ro):
+                d.mkdir(parents=True)
+
+            caller_env = coding_checks.clean_cargo_env(
+                target_dir,
+                home_dir=home_dir,
+                base_env={
+                    "PATH": f"{local_bin}:/usr/bin",
+                    "CARGO_REGISTRY_TOKEN": "leak-cargo-token",
+                    "ANTHROPIC_API_KEY": "leak-anth",
+                    "OPENAI_API_KEY": "leak-oai",
+                    "GEMINI_API_KEY": "leak-gem",
+                    "GOOGLE_API_KEY": "leak-goog",
+                    "GOOGLE_APPLICATION_CREDENTIALS": "/secret/gcp.json",
+                    "GITHUB_TOKEN": "leak-gh",
+                    "GH_TOKEN": "leak-gh2",
+                    "AWS_ACCESS_KEY_ID": "leak-aws",
+                    "EXA_API_KEY": "leak-exa",
+                    "SLACK_BOT_TOKEN": "leak-slack",
+                    "CODEX_HOME": "/secret/codex",
+                    "CLAUDE_CONFIG_DIR": "/secret/claude",
+                    "CAS_AGENT_ID": "leak-cas",
+                    "CASSY_URL": "leak-cassy",
+                    "CUSTOM_API_KEY": "leak-custom-key",
+                    "CUSTOM_TOKEN": "leak-custom-tok",
+                    "MY_SECRET_VALUE": "leak-secret",
+                },
+            )
+            caller_env_snapshot = dict(caller_env)
+
+            captured: dict = {}
+
+            class FakeProc:
+                pid = 999999
+                returncode = 0
+
+                def __init__(self, argv, **kwargs):
+                    captured["argv"] = argv
+                    captured["env"] = kwargs["env"]
+                    ch = Path(kwargs["env"]["CARGO_HOME"])
+                    captured["cargo_home"] = ch
+                    captured["cargo_home_entries"] = sorted(p.name for p in ch.iterdir())
+                    captured["cargo_home_targets"] = {
+                        name: os.readlink(ch / name) for name in ("bin", "registry", "git") if (ch / name).is_symlink()
+                    }
+
+                def communicate(self, timeout=None):
+                    return "ok\n", ""
+
+            def fake_cleanup(**kwargs):
+                captured["cargo_home_alive_at_cleanup"] = captured["cargo_home"].is_dir()
+                return {"zero_pids_verified": True}
+
+            linux_runner = containment.make_verifier_command_runner(
+                tests_dir,
+                verifier_out_dir=out_dir,
+                agent_target_dir=agent_target,
+                readonly_toolchain=(extra_ro,),
+                auto_discover_toolchain=True,
+                host_env=host_env,
+                target_platform="linux",
+            )
+            with mock.patch.object(containment.subprocess, "Popen", FakeProc), mock.patch.object(
+                containment, "cleanup_and_verify_zero_pids", fake_cleanup
+            ):
+                code, output = linux_runner("cargo --version", cwd, caller_env, 30, "check-1")
+
+            self.assertEqual(code, 0)
+            self.assertEqual(output, "ok\n")
+            self.assertEqual(caller_env, caller_env_snapshot)
+            self.assertTrue(captured["cargo_home_alive_at_cleanup"])
+            self.assertFalse(captured["cargo_home"].exists())
+            self.assertEqual(captured["cargo_home_entries"], ["bin", "git", "registry"])
+            self.assertEqual(
+                captured["cargo_home_targets"],
+                {
+                    "bin": str(cargo_bin.resolve()),
+                    "registry": str(cargo_registry.resolve()),
+                    "git": str(cargo_git.resolve()),
+                },
+            )
+            argv = captured["argv"]
+            self.assertIn("-c", argv)
+            self.assertNotIn("-lc", argv)
+            self.assertEqual(argv[-2:], ["-c", "cargo --version"])
+            self.assertIn(str(home_dir.resolve()), argv)
+            self.assertIn(str(captured["cargo_home"]), argv)
+            for expected_ro in (rustup_home, cargo_bin, cargo_registry, cargo_git, extra_ro):
+                self.assertIn(str(expected_ro.resolve()), argv)
+            self.assertNotIn(str(local_bin.resolve()), argv)
+            self.assertNotIn(str(cargo_home.resolve()), argv)
+
+            run_env = captured["env"]
+            expected_tmp = str((home_dir / "tmp").resolve())
+            self.assertEqual(run_env["TMPDIR"], expected_tmp)
+            self.assertEqual(run_env["TMP"], expected_tmp)
+            self.assertEqual(run_env["TEMP"], expected_tmp)
+            self.assertEqual(run_env["RUSTUP_HOME"], str(rustup_home.resolve()))
+            self.assertTrue(run_env["PATH"].startswith(str(cargo_bin.resolve())))
+            for scrubbed_key in (
+                "CARGO_REGISTRY_TOKEN",
+                "ANTHROPIC_API_KEY",
+                "OPENAI_API_KEY",
+                "GEMINI_API_KEY",
+                "GOOGLE_API_KEY",
+                "GOOGLE_APPLICATION_CREDENTIALS",
+                "GITHUB_TOKEN",
+                "GH_TOKEN",
+                "AWS_ACCESS_KEY_ID",
+                "EXA_API_KEY",
+                "SLACK_BOT_TOKEN",
+                "CODEX_HOME",
+                "CLAUDE_CONFIG_DIR",
+                "CAS_AGENT_ID",
+                "CASSY_URL",
+                "CUSTOM_API_KEY",
+                "CUSTOM_TOKEN",
+                "MY_SECRET_VALUE",
+            ):
+                self.assertNotIn(scrubbed_key, run_env)
+
+            captured_mac: dict = {}
+
+            class FakeMacProc:
+                pid = 999998
+                returncode = 0
+
+                def __init__(self, argv, **kwargs):
+                    captured_mac["argv"] = argv
+                    captured_mac["cargo_home"] = Path(kwargs["env"]["CARGO_HOME"])
+
+                def communicate(self, timeout=None):
+                    return "ok\n", ""
+
+            mac_runner = containment.make_verifier_command_runner(
+                tests_dir,
+                verifier_out_dir=out_dir,
+                agent_target_dir=agent_target,
+                readonly_toolchain=(extra_ro,),
+                auto_discover_toolchain=True,
+                host_env=host_env,
+                target_platform="darwin",
+            )
+            with mock.patch.object(containment.subprocess, "Popen", FakeMacProc), mock.patch.object(
+                containment, "cleanup_and_verify_zero_pids", lambda **_: {"zero_pids_verified": True}
+            ):
+                mac_code, _ = mac_runner("cargo --version", cwd, caller_env, 30, "check-mac")
+            self.assertEqual(mac_code, 0)
+            self.assertFalse(captured_mac["cargo_home"].exists())
+            self.assertEqual(captured_mac["argv"][:2], ["/usr/bin/sandbox-exec", "-p"])
+            mac_profile = captured_mac["argv"][2]
+            self.assertIn("/Library/Developer/CommandLineTools", mac_profile)
+            self.assertIn(str(home_dir.resolve()), mac_profile)
+            self.assertIn(str(captured_mac["cargo_home"]), mac_profile)
+            for expected_ro in (rustup_home, cargo_bin, cargo_registry, cargo_git, extra_ro):
+                self.assertIn(str(expected_ro.resolve()), mac_profile)
+            self.assertNotIn(str(local_bin.resolve()), mac_profile)
+            self.assertEqual(captured_mac["argv"][-2:], ["-c", "cargo --version"])
+
+            for bad_home in (str(cwd.parent), str(host_home), "", str(cwd), str(tests_dir), str(agent_target)):
+                bad_env = {**caller_env, "HOME": bad_home}
+                with self.assertRaises(containment.ContainmentError, msg=f"expected fail-closed for HOME={bad_home!r}"):
+                    linux_runner("true", cwd, bad_env, 30, "bad-home")
+
+    def test_real_bwrap_verifier_runner_offline_and_blocks_credentials(self) -> None:
+        if sys.platform != "linux":
+            self.skipTest("Linux-only real bwrap execution test")
+        if not shutil.which("bwrap"):
+            self.skipTest("bwrap binary not available on PATH")
+        probe_cmd = ["bwrap", "--unshare-all", "--unshare-net"]
+        for sys_path in ("/usr", "/bin", "/lib", "/lib64"):
+            if Path(sys_path).exists():
+                probe_cmd += ["--ro-bind", sys_path, sys_path]
+        probe_cmd += ["--", "/bin/true"]
+        probe = subprocess.run(probe_cmd, capture_output=True, text=True, timeout=10)
+        if probe.returncode != 0:
+            self.skipTest(f"bwrap user namespace unavailable in this environment: {(probe.stderr or probe.stdout).strip()}")
+
+        with tempfile.TemporaryDirectory(prefix="cas-eval-real-bwrap-") as tmp_str:
+            tmp = Path(tmp_str).resolve()
+            host_disc = containment.discover_verifier_rust_toolchain()
+            fake_host_home = tmp / "fake-host-home"
+            fake_local_bin = fake_host_home / ".local" / "bin"
+            fake_cargo = fake_host_home / ".cargo"
+            fake_local_bin.mkdir(parents=True)
+            fake_cargo.mkdir(parents=True)
+            cred_file = fake_cargo / "credentials.toml"
+            cred_file.write_text('[registry]\ntoken = "host-only-secret"\n', encoding="utf-8")
+            local_secret = fake_local_bin / "host-cli-secret"
+            local_secret.write_text("secret\n", encoding="utf-8")
+
+            host_env = {"HOME": str(fake_host_home), "CARGO_HOME": str(fake_cargo), "PATH": f"{fake_local_bin}:/usr/bin:/bin"}
+            if host_disc.rustup_home is not None:
+                host_env["RUSTUP_HOME"] = str(host_disc.rustup_home)
+            for sub_name, sub_target in host_disc.cargo_subdirs.items():
+                os.symlink(sub_target, fake_cargo / sub_name)
+            has_real_cargo = any((d / "cargo").exists() for d in host_disc.bin_dirs)
+            if "bin" in host_disc.cargo_subdirs and (host_disc.cargo_subdirs["bin"] / "cargo").exists():
+                os.symlink(host_disc.cargo_subdirs["bin"] / "cargo", fake_local_bin / "cargo")
+
+            verify_root = tmp / "verify-real"
+            cwd = verify_root / "tree"
+            home_dir = verify_root / "home"
+            target_dir = verify_root / "target"
+            tests_dir = tmp / "tests"
+            out_dir = tmp / "out"
+            for d in (cwd, tests_dir, out_dir):
+                d.mkdir(parents=True)
+
+            env = coding_checks.clean_cargo_env(target_dir, home_dir=home_dir, base_env={"PATH": "/usr/bin:/bin"})
+            runner = containment.make_verifier_command_runner(
+                tests_dir,
+                verifier_out_dir=out_dir,
+                auto_discover_toolchain=True,
+                host_env=host_env,
+                target_platform="linux",
+            )
+            prefix = "cargo --version" if has_real_cargo else "echo offline-ok"
+            cmd = (
+                f"{prefix} && test ! -e {shlex.quote(str(cred_file))} && test ! -e {shlex.quote(str(local_secret))} "
+                f'&& test -w "$TMPDIR" && test -w "$CARGO_HOME"'
+            )
+            code, output = runner(cmd, cwd, env, 30, "real-bwrap")
+            self.assertEqual(code, 0, msg=output)
+            self.assertIn("cargo " if has_real_cargo else "offline-ok", output)
 
 
 class ControlsAndFreezeTests(unittest.TestCase):
@@ -991,6 +1336,46 @@ type = "code"
             self.assertFalse(fc_res["ok"])
             self.assertIn("crates/foo/tests/generated.rs", fc_res["left_under_protected_or_restore"])
 
+            extra_ro = root / "extra-ro-toolchain"
+            extra_ro.mkdir()
+            seen_fc: dict = {}
+
+            def fake_make_runner(tests_dir_arg, *, verifier_out_dir, readonly_toolchain=(), **_kwargs):
+                seen_fc["tests_dir"] = tests_dir_arg
+                seen_fc["verifier_out_dir"] = verifier_out_dir
+                seen_fc["readonly_toolchain"] = readonly_toolchain
+
+                def _inner(cmd, cwd, env, timeout, cid):
+                    seen_fc["cmd"] = cmd
+                    seen_fc["cwd"] = cwd
+                    seen_fc["env"] = env
+                    seen_fc["cid"] = cid
+                    return 0, "sandbox-ok"
+
+                return _inner
+
+            clean_fc = {
+                "id": "first-command",
+                "control_type": "first_command",
+                "command": "cargo test --no-run",
+                "timeout": 30.0,
+            }
+            with mock.patch.object(controls, "make_verifier_command_runner", fake_make_runner):
+                sb_fc = controls.run_single_control(
+                    task_dir,
+                    settings,
+                    clean_fc,
+                    source_repo=src_repo,
+                    sandbox=True,
+                    readonly_toolchain=(extra_ro,),
+                )
+            self.assertTrue(sb_fc["ok"], msg=sb_fc)
+            self.assertEqual(seen_fc["readonly_toolchain"], (extra_ro,))
+            self.assertEqual(seen_fc["cid"], "first-command")
+            self.assertEqual(seen_fc["env"]["CARGO_NET_OFFLINE"], "true")
+            self.assertTrue(seen_fc["env"]["HOME"].endswith("home-first-command"))
+            self.assertTrue(seen_fc["env"]["CARGO_TARGET_DIR"].endswith("target-first-command"))
+
 
 class AdaptersTests(unittest.TestCase):
     def test_recorded_claude_codex_and_agy_headless_fixtures(self) -> None:
@@ -1148,11 +1533,19 @@ class AdaptersTests(unittest.TestCase):
                 "--output-format",
                 "stream-json",
                 "--dangerously-skip-permissions",
-                "-p",
             ],
         )
+        self.assertNotIn("-p", agy_cmd)
         self.assertNotIn("run", agy_cmd)
         self.assertNotIn("--headless", agy_cmd)
+
+        agy_inline_cmd = adapters.AgyAdapter().build_command(
+            "gemini-4-neon-xhigh",
+            prompt="-fix leading dash",
+            extra_args=("--", "trailing"),
+        )
+        self.assertEqual(agy_inline_cmd[-3:], ["-p=-fix leading dash", "--", "trailing"])
+        self.assertNotIn("-p", agy_inline_cmd)
 
         a_res = adapters.AgyAdapter().parse_output(agy_fixture)
         self.assertEqual(a_res.usage.uncached_input, 6938)
@@ -1238,9 +1631,22 @@ class JudgesTests(unittest.TestCase):
         agy_judge_argv = judges.build_judge_argv(
             judges.JudgeSpec(provider="agy", model="gemini-4-neon"), {"type": "object"}
         )
-        self.assertEqual(agy_judge_argv[:7], ["agy", "--no-server", "--mode", "plan", "--model", "gemini-4-neon", "--output-format"])
-        self.assertIn("--json-schema", agy_judge_argv)
-        self.assertEqual(agy_judge_argv[-1], "-p")
+        self.assertEqual(
+            agy_judge_argv,
+            [
+                "agy",
+                "--no-server",
+                "--mode",
+                "plan",
+                "--model",
+                "gemini-4-neon",
+                "--output-format",
+                "json",
+                "--json-schema",
+                json.dumps({"type": "object"}),
+            ],
+        )
+        self.assertNotIn("-p", agy_judge_argv)
         self.assertNotIn("run", agy_judge_argv)
         self.assertEqual(
             judges._unpack_json_envelope(json.dumps({"structured_output": {"score": 1.0, "feedback": "ok"}}))["score"],
@@ -1629,10 +2035,68 @@ class CliSmokeTests(unittest.TestCase):
         sub_action = next(a for a in parser._actions if getattr(a, "choices", None))
         expected = {"preflight", "protect", "check-task", "controls", "freeze", "verify", "judge", "verdict", "evolve"}
         self.assertEqual(set(sub_action.choices.keys()), expected)
-        parsed_verify = parser.parse_args(["verify", "p.json", "--workspace", "/w", "--logs", "/l"])
+        parsed_verify = parser.parse_args(
+            ["verify", "p.json", "--workspace", "/w", "--logs", "/l", "--toolchain-ro", "/opt/a", "--toolchain-ro", "/opt/b"]
+        )
         self.assertFalse(parsed_verify.unsafe_no_sandbox)
-        parsed_ctrl = parser.parse_args(["controls", "t1"])
+        self.assertEqual(parsed_verify.toolchain_ro, [Path("/opt/a"), Path("/opt/b")])
+        parsed_ctrl = parser.parse_args(["controls", "t1", "--toolchain-ro", "/opt/a", "--toolchain-ro", "/opt/b"])
         self.assertFalse(parsed_ctrl.unsafe_no_sandbox)
+        self.assertEqual(parsed_ctrl.toolchain_ro, [Path("/opt/a"), Path("/opt/b")])
+
+        seen_cli: dict = {}
+
+        def fake_cli_runner(tests_dir_arg, *, verifier_out_dir, readonly_toolchain=()):
+            seen_cli["verify_ro"] = readonly_toolchain
+            return lambda *a, **kw: (0, "ok")
+
+        class FakeCliTask:
+            def __init__(self, *args, **kwargs):
+                self.params = {}
+                self.rewards = {"tests-untouched": 1.0}
+                self.errors = {}
+                seen_cli["verify_runner_passed"] = kwargs.get("command_runner") is not None
+
+            def protected_untouched(self, _eid):
+                return None
+
+            def write(self):
+                return None
+
+            def cleanup(self):
+                return None
+
+        def fake_run_task_controls(*args, **kwargs):
+            seen_cli["controls_ro"] = kwargs.get("readonly_toolchain")
+            return {"ok": True, "controls": []}
+
+        with mock.patch.object(cli, "make_verifier_command_runner", fake_cli_runner), mock.patch.object(
+            cli, "Task", FakeCliTask
+        ), contextlib.redirect_stdout(io.StringIO()):
+            rc_ver = cli.main(
+                [
+                    "verify",
+                    "p.json",
+                    "--workspace",
+                    "/w",
+                    "--logs",
+                    "/l",
+                    "--toolchain-ro",
+                    "/opt/a",
+                    "--toolchain-ro",
+                    "/opt/b",
+                ]
+            )
+        self.assertEqual(rc_ver, 0)
+        self.assertTrue(seen_cli["verify_runner_passed"])
+        self.assertEqual(seen_cli["verify_ro"], (Path("/opt/a"), Path("/opt/b")))
+
+        with mock.patch.object(cli, "run_task_controls", fake_run_task_controls), contextlib.redirect_stdout(
+            io.StringIO()
+        ):
+            rc_ctrl = cli.main(["controls", "t1", "--toolchain-ro", "/opt/a", "--toolchain-ro", "/opt/b"])
+        self.assertEqual(rc_ctrl, 0)
+        self.assertEqual(seen_cli["controls_ro"], (Path("/opt/a"), Path("/opt/b")))
 
         help_proc = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "cas_eval" / "cli.py"), "--help"],

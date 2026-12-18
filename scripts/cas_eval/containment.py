@@ -37,7 +37,7 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
@@ -78,10 +78,46 @@ MACOS_SYSTEM_RO_SUBPATHS = (
     "/sbin",
     "/System/Library",
     "/Library/Frameworks",
+    "/Library/Developer/CommandLineTools",
     "/opt/homebrew",
     "/private/etc/ssl",
     "/private/etc/resolv.conf",
     "/dev",
+)
+
+RUST_TOOLCHAIN_TOOLS = (
+    "cargo",
+    "rustc",
+    "cargo-nextest",
+    "rustfmt",
+    "clippy-driver",
+    "cargo-fmt",
+    "cargo-clippy",
+)
+
+CARGO_SAFE_SUBDIRS = ("bin", "registry", "git")
+
+VERIFIER_SCRUBBED_ENV_EXACT = frozenset(
+    {
+        "CARGO_REGISTRY_TOKEN",
+        "GOOGLE_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+    }
+)
+
+VERIFIER_SCRUBBED_ENV_PREFIXES = (
+    "ANTHROPIC_",
+    "OPENAI_",
+    "GEMINI_",
+    "AWS_",
+    "EXA_",
+    "SLACK_",
+    "CODEX_",
+    "CLAUDE_",
+    "CAS_",
+    "CASSY_",
 )
 
 PREFLIGHT_CHECKS = (
@@ -202,6 +238,16 @@ class AgentSandboxSpec:
     forbidden_host_paths: tuple[Path, ...] = ()
 
 
+@dataclass(frozen=True)
+class DiscoveredRustToolchain:
+    """Resolved host Rust toolchain directories safe to mount read-only in verifier sandboxes."""
+
+    ro_mounts: tuple[Path, ...] = ()
+    bin_dirs: tuple[Path, ...] = ()
+    rustup_home: Path | None = None
+    cargo_subdirs: dict[str, Path] = field(default_factory=dict)
+
+
 @dataclass
 class VerifierSandboxSpec:
     """Configuration for launching an independent network-disabled verifier check."""
@@ -211,11 +257,159 @@ class VerifierSandboxSpec:
     verifier_out_dir: Path
     tests_dir: Path
     agent_target_dir: Path | None = None
+    verify_home_dir: Path | None = None
+    verify_cargo_home: Path | None = None
     readonly_toolchain: tuple[Path, ...] = ()
     memory_max: str = "8G"
     cpu_quota: str = "400%"
     systemd_unit: str | None = None
     use_systemd: bool = False
+
+
+def _paths_overlap(a: Path, b: Path) -> bool:
+    a_res = a.resolve()
+    b_res = b.resolve()
+    return a_res == b_res or a_res in b_res.parents or b_res in a_res.parents
+
+
+def _is_same_or_ancestor(candidate: Path, target: Path) -> bool:
+    return candidate == target or candidate in target.parents
+
+
+def _resolve_host_home(base_env: dict[str, str] | None) -> tuple[dict[str, str], Path | None]:
+    source = dict(os.environ if base_env is None else base_env)
+    raw = (source.get("HOME") or "").strip()
+    if raw:
+        return source, Path(raw).resolve()
+    if base_env is None:
+        return source, Path.home().resolve()
+    return source, None
+
+
+def _resolve_env_path(raw: str, host_home: Path | None) -> Path:
+    if raw == "~" and host_home is not None:
+        return host_home
+    if raw.startswith("~/") and host_home is not None:
+        return (host_home / raw[2:]).resolve()
+    return Path(raw).resolve()
+
+
+def _is_verifier_scrubbed_env_key(key: str) -> bool:
+    upper = key.upper()
+    return (
+        upper in VERIFIER_SCRUBBED_ENV_EXACT
+        or upper.startswith(VERIFIER_SCRUBBED_ENV_PREFIXES)
+        or upper.endswith("_API_KEY")
+        or upper.endswith("_TOKEN")
+        or "_SECRET" in upper
+    )
+
+
+def discover_verifier_rust_toolchain(*, base_env: dict[str, str] | None = None) -> DiscoveredRustToolchain:
+    """Discover safe read-only host Rust toolchain paths without exposing host HOME or Cargo secrets."""
+    source, host_home = _resolve_host_home(base_env)
+    root = Path("/").resolve()
+    local_bin = (host_home / ".local" / "bin").resolve() if host_home is not None else None
+
+    cargo_raw = (source.get("CARGO_HOME") or "").strip()
+    cargo_home: Path | None = None
+    if cargo_raw:
+        cargo_home = _resolve_env_path(cargo_raw, host_home)
+    elif host_home is not None:
+        cargo_home = (host_home / ".cargo").resolve()
+
+    def _is_disallowed_dir(candidate: Path) -> bool:
+        if candidate == root:
+            return True
+        if host_home is not None and _is_same_or_ancestor(candidate, host_home):
+            return True
+        if local_bin is not None and candidate == local_bin:
+            return True
+        if cargo_home is not None and _is_same_or_ancestor(candidate, cargo_home):
+            return True
+        return False
+
+    bin_dirs: list[Path] = []
+    ro_mounts: list[Path] = []
+
+    search_path = source.get("PATH") or ""
+    if search_path:
+        for tool in RUST_TOOLCHAIN_TOOLS:
+            found = shutil.which(tool, path=search_path)
+            if not found:
+                continue
+            found_path = Path(found)
+            resolved_dir = found_path.resolve().parent
+            candidate_dir = resolved_dir if (resolved_dir / tool).exists() else found_path.parent.resolve()
+            if not candidate_dir.is_dir() or _is_disallowed_dir(candidate_dir):
+                continue
+            if candidate_dir not in bin_dirs:
+                bin_dirs.append(candidate_dir)
+            if candidate_dir not in ro_mounts:
+                ro_mounts.append(candidate_dir)
+
+    rustup_home: Path | None = None
+    rustup_raw = (source.get("RUSTUP_HOME") or "").strip()
+    rustup_candidate: Path | None = None
+    if rustup_raw:
+        rustup_candidate = _resolve_env_path(rustup_raw, host_home)
+    elif host_home is not None:
+        rustup_candidate = (host_home / ".rustup").resolve()
+
+    if (
+        rustup_candidate is not None
+        and rustup_candidate.is_dir()
+        and rustup_candidate != root
+        and (host_home is None or not _is_same_or_ancestor(rustup_candidate, host_home))
+        and (cargo_home is None or not _is_same_or_ancestor(rustup_candidate, cargo_home))
+        and (rustup_candidate / "toolchains").is_dir()
+    ):
+        rustup_home = rustup_candidate
+        if rustup_home not in ro_mounts:
+            ro_mounts.append(rustup_home)
+
+    cargo_subdirs: dict[str, Path] = {}
+    if cargo_home is not None and cargo_home.is_dir():
+        for sub in CARGO_SAFE_SUBDIRS:
+            sub_path = cargo_home / sub
+            if not sub_path.is_dir():
+                continue
+            sub_res = sub_path.resolve()
+            if _is_disallowed_dir(sub_res):
+                continue
+            cargo_subdirs[sub] = sub_res
+            if sub_res not in ro_mounts:
+                ro_mounts.append(sub_res)
+            if sub == "bin" and sub_res not in bin_dirs:
+                bin_dirs.append(sub_res)
+
+    return DiscoveredRustToolchain(
+        ro_mounts=tuple(ro_mounts),
+        bin_dirs=tuple(bin_dirs),
+        rustup_home=rustup_home,
+        cargo_subdirs=cargo_subdirs,
+    )
+
+
+def _validate_verifier_spec(spec: VerifierSandboxSpec) -> list[Path]:
+    assert_disjoint_target_dir(spec.agent_target_dir, spec.verify_target_dir)
+    for label, extra in (("verify_home_dir", spec.verify_home_dir), ("verify_cargo_home", spec.verify_cargo_home)):
+        if extra is None:
+            continue
+        if spec.agent_target_dir is not None and _paths_overlap(extra, spec.agent_target_dir):
+            raise ContainmentError(
+                f"verifier {label} ({extra.resolve()}) must not overlap agent target dir ({spec.agent_target_dir.resolve()})"
+            )
+        if _paths_overlap(extra, spec.tests_dir):
+            raise ContainmentError(
+                f"verifier {label} ({extra.resolve()}) must not overlap tests_dir ({spec.tests_dir.resolve()})"
+            )
+    raw_rw = [spec.verify_tree, spec.verify_target_dir, spec.verifier_out_dir]
+    if spec.verify_home_dir is not None:
+        raw_rw.append(spec.verify_home_dir)
+    if spec.verify_cargo_home is not None:
+        raw_rw.append(spec.verify_cargo_home)
+    return list(dict.fromkeys(p.resolve() for p in raw_rw))
 
 
 def assert_disjoint_target_dir(agent_target_dir: Path | None, verify_target_dir: Path) -> None:
@@ -287,9 +481,13 @@ def build_agent_seatbelt_profile(spec: AgentSandboxSpec) -> str:
 
 def build_verifier_seatbelt_profile(spec: VerifierSandboxSpec) -> str:
     """Default-deny macOS Seatbelt profile for verifier checks (strictly zero network, zero credentials)."""
-    assert_disjoint_target_dir(spec.agent_target_dir, spec.verify_target_dir)
-    ro_paths = [Path(p) for p in MACOS_SYSTEM_RO_SUBPATHS] + list(spec.readonly_toolchain) + [spec.tests_dir]
-    rw_paths = [spec.verify_tree, spec.verify_target_dir, spec.verifier_out_dir]
+    rw_paths = _validate_verifier_spec(spec)
+    ro_paths = list(
+        dict.fromkeys(
+            p.resolve()
+            for p in ([Path(p) for p in MACOS_SYSTEM_RO_SUBPATHS] + list(spec.readonly_toolchain) + [spec.tests_dir])
+        )
+    )
     read_subpaths = list(dict.fromkeys([*ro_paths, *rw_paths]))
     lines = [
         "(version 1)",
@@ -399,7 +597,7 @@ def build_linux_verifier_command(
     existing_only: bool = True,
 ) -> list[str]:
     """Build rootless network-disabled bwrap argv for an independent verifier check."""
-    assert_disjoint_target_dir(spec.agent_target_dir, spec.verify_target_dir)
+    rw_paths = _validate_verifier_spec(spec)
 
     cmd: list[str] = []
     if spec.use_systemd:
@@ -419,18 +617,26 @@ def build_linux_verifier_command(
         "/tmp",
     ]
 
+    seen_ro: set[str] = set()
     for sys_path in LINUX_SYSTEM_RO_BINDS:
+        if sys_path in seen_ro:
+            continue
         if not existing_only or Path(sys_path).exists():
+            seen_ro.add(sys_path)
             cmd += ["--ro-bind", sys_path, sys_path]
 
     for ro_path in (*spec.readonly_toolchain, spec.tests_dir):
         resolved = ro_path.resolve()
+        key = str(resolved)
+        if key in seen_ro:
+            continue
         if not existing_only or resolved.exists():
-            cmd += ["--ro-bind", str(resolved), str(resolved)]
+            seen_ro.add(key)
+            cmd += ["--ro-bind", key, key]
 
-    for rw_path in (spec.verify_tree, spec.verify_target_dir, spec.verifier_out_dir):
-        resolved = rw_path.resolve()
-        cmd += ["--bind", str(resolved), str(resolved)]
+    for rw_path in rw_paths:
+        key = str(rw_path)
+        cmd += ["--bind", key, key]
 
     cmd += ["--chdir", str(spec.verify_tree.resolve()), "--", *argv]
     return cmd
@@ -476,6 +682,8 @@ def make_verifier_command_runner(
     verifier_out_dir: Path | str,
     agent_target_dir: Path | str | None = None,
     readonly_toolchain: tuple[Path, ...] = (),
+    auto_discover_toolchain: bool = True,
+    host_env: dict[str, str] | None = None,
     target_platform: str | None = None,
     use_systemd: bool = False,
 ) -> Callable[[str, Path, dict[str, str], int, str], tuple[int | None, str]]:
@@ -483,46 +691,140 @@ def make_verifier_command_runner(
     resolved_tests = Path(tests_dir).resolve()
     resolved_out = Path(verifier_out_dir).resolve()
     resolved_agent_target = Path(agent_target_dir).resolve() if agent_target_dir is not None else None
+    explicit_ro = tuple(dict.fromkeys(Path(p).resolve() for p in readonly_toolchain))
 
     def _run(command: str, cwd: Path, env: dict[str, str], timeout: int, check_id: str) -> tuple[int | None, str]:
-        target_dir_raw = env.get("CARGO_TARGET_DIR")
+        run_env = {k: v for k, v in env.items() if not _is_verifier_scrubbed_env_key(k)}
+        target_dir_raw = (run_env.get("CARGO_TARGET_DIR") or "").strip()
         if not target_dir_raw:
             raise ContainmentError("verifier command_runner requires CARGO_TARGET_DIR in clean env")
         verify_target = Path(target_dir_raw).resolve()
+        verify_tree = cwd.resolve()
+
+        _host_source, host_home = _resolve_host_home(host_env)
+        root = Path("/").resolve()
+        disallowed_roots = {root, Path("/tmp").resolve(), Path(tempfile.gettempdir()).resolve()}
+        if host_home is not None:
+            disallowed_roots.add(host_home)
+
+        cwd_parent = verify_tree.parent
+        allowed_roots: list[Path] = []
+        for candidate_root in (cwd_parent, resolved_out):
+            if candidate_root in disallowed_roots:
+                continue
+            if host_home is not None and _is_same_or_ancestor(candidate_root, host_home):
+                continue
+            if candidate_root not in allowed_roots:
+                allowed_roots.append(candidate_root)
+
+        home_raw = (run_env.get("HOME") or "").strip()
+        if not home_raw:
+            raise ContainmentError("verifier command_runner requires non-empty HOME in clean env")
+        verify_home_dir = Path(home_raw).resolve()
+        if verify_home_dir in disallowed_roots or (
+            host_home is not None and _is_same_or_ancestor(verify_home_dir, host_home)
+        ):
+            raise ContainmentError(
+                f"verifier HOME ({verify_home_dir}) must not equal or contain host HOME or a shared temp root"
+            )
+        if not any(verify_home_dir != r and verify_home_dir.is_relative_to(r) for r in allowed_roots):
+            raise ContainmentError(
+                f"verifier HOME ({verify_home_dir}) must be a strict descendant of an allowed verifier temp root "
+                f"({[str(r) for r in allowed_roots]})"
+            )
+        if _paths_overlap(verify_home_dir, verify_tree):
+            raise ContainmentError(
+                f"verifier HOME ({verify_home_dir}) must be disjoint from verify_tree ({verify_tree})"
+            )
+        if _paths_overlap(verify_home_dir, resolved_tests):
+            raise ContainmentError(
+                f"verifier HOME ({verify_home_dir}) must be disjoint from tests_dir ({resolved_tests})"
+            )
+        if resolved_agent_target is not None and _paths_overlap(verify_home_dir, resolved_agent_target):
+            raise ContainmentError(
+                f"verifier HOME ({verify_home_dir}) must be disjoint from agent_target_dir ({resolved_agent_target})"
+            )
+
         verify_target.mkdir(parents=True, exist_ok=True)
         resolved_out.mkdir(parents=True, exist_ok=True)
-        spec = VerifierSandboxSpec(
-            verify_tree=cwd.resolve(),
-            verify_target_dir=verify_target,
-            verifier_out_dir=resolved_out,
-            tests_dir=resolved_tests,
-            agent_target_dir=resolved_agent_target,
-            readonly_toolchain=readonly_toolchain,
-            use_systemd=use_systemd,
+        verify_home_dir.mkdir(parents=True, exist_ok=True)
+        verify_tmp_dir = verify_home_dir / "tmp"
+        verify_tmp_dir.mkdir(parents=True, exist_ok=True)
+
+        run_env["HOME"] = str(verify_home_dir)
+        run_env["XDG_CONFIG_HOME"] = str(verify_home_dir)
+        run_env["TMPDIR"] = str(verify_tmp_dir)
+        run_env["TMP"] = str(verify_tmp_dir)
+        run_env["TEMP"] = str(verify_tmp_dir)
+
+        discovered = (
+            discover_verifier_rust_toolchain(base_env=host_env)
+            if auto_discover_toolchain
+            else DiscoveredRustToolchain()
         )
-        shell_bin = "/bin/bash" if Path("/bin/bash").exists() else "/bin/sh"
-        sandbox_argv = build_verifier_command([shell_bin, "-lc", command], spec, target_platform=target_platform)
-        proc = subprocess.Popen(
-            sandbox_argv,
-            cwd=str(cwd),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=os.name == "posix",
+        effective_ro = tuple(dict.fromkeys([*discovered.ro_mounts, *explicit_ro]))
+
+        stage_parent = (
+            cwd_parent
+            if (cwd_parent in allowed_roots and not _is_same_or_ancestor(resolved_out, cwd_parent))
+            else verify_home_dir
         )
-        try:
-            out, err = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            cleanup_and_verify_zero_pids(pgid=proc.pid, run_dir=cwd, wait_seconds=3.0)
-            proc.communicate()
-            return None, f"timed out after {timeout} s"
-        except BaseException:
-            cleanup_and_verify_zero_pids(pgid=proc.pid, run_dir=cwd, wait_seconds=3.0)
-            proc.communicate()
-            raise
-        cleanup_and_verify_zero_pids(pgid=proc.pid, run_dir=cwd, wait_seconds=3.0)
-        return proc.returncode, (out or "") + (err or "")
+        with tempfile.TemporaryDirectory(prefix="cas-eval-cargo-home-", dir=stage_parent) as cargo_tmp:
+            verify_cargo_home = Path(cargo_tmp).resolve()
+            for sub_name in CARGO_SAFE_SUBDIRS:
+                sub_target = discovered.cargo_subdirs.get(sub_name)
+                if sub_target is not None and sub_target.is_dir():
+                    os.symlink(sub_target, verify_cargo_home / sub_name)
+
+            run_env["CARGO_HOME"] = str(verify_cargo_home)
+            if discovered.rustup_home is not None:
+                run_env["RUSTUP_HOME"] = str(discovered.rustup_home)
+            elif "RUSTUP_HOME" in run_env:
+                rustup_raw_val = (run_env.get("RUSTUP_HOME") or "").strip()
+                if not rustup_raw_val or not any(
+                    _is_same_or_ancestor(ro, Path(rustup_raw_val).resolve()) for ro in effective_ro
+                ):
+                    run_env.pop("RUSTUP_HOME", None)
+
+            if discovered.bin_dirs:
+                existing_path = [p for p in (run_env.get("PATH") or "").split(os.pathsep) if p]
+                merged_path = list(dict.fromkeys([*(str(d) for d in discovered.bin_dirs), *existing_path]))
+                run_env["PATH"] = os.pathsep.join(merged_path)
+
+            spec = VerifierSandboxSpec(
+                verify_tree=verify_tree,
+                verify_target_dir=verify_target,
+                verifier_out_dir=resolved_out,
+                tests_dir=resolved_tests,
+                agent_target_dir=resolved_agent_target,
+                verify_home_dir=verify_home_dir,
+                verify_cargo_home=verify_cargo_home,
+                readonly_toolchain=effective_ro,
+                use_systemd=use_systemd,
+            )
+            shell_bin = "/bin/bash" if Path("/bin/bash").exists() else "/bin/sh"
+            sandbox_argv = build_verifier_command([shell_bin, "-c", command], spec, target_platform=target_platform)
+            proc = subprocess.Popen(
+                sandbox_argv,
+                cwd=str(verify_tree),
+                env=run_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=os.name == "posix",
+            )
+            try:
+                out, err = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                cleanup_and_verify_zero_pids(pgid=proc.pid, run_dir=verify_tree, wait_seconds=3.0)
+                proc.communicate()
+                return None, f"timed out after {timeout} s"
+            except BaseException:
+                cleanup_and_verify_zero_pids(pgid=proc.pid, run_dir=verify_tree, wait_seconds=3.0)
+                proc.communicate()
+                raise
+            cleanup_and_verify_zero_pids(pgid=proc.pid, run_dir=verify_tree, wait_seconds=3.0)
+            return proc.returncode, (out or "") + (err or "")
 
     return _run
 

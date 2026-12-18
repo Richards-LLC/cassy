@@ -412,7 +412,6 @@ def build_judge_argv(judge: JudgeSpec, schema: dict) -> list[str]:
             "json",
             "--json-schema",
             json.dumps(schema),
-            "-p",
         ]
     raise JudgePolicyError(f"unsupported judge provider: {judge.provider!r}")
 

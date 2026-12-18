@@ -748,7 +748,7 @@ mod message_ack_tests {
     fn service_for(cas_root: &std::path::Path, agent_id: &str) -> CasService {
         let core = crate::server::CasCore::with_daemon(cas_root.to_path_buf(), None, None);
         core.set_agent_id_for_testing(agent_id.to_string());
-        CasService::new(core)
+        CasService::new(core, #[cfg(feature = "mcp-proxy")] None)
     }
 
     fn enqueue_idempotent_id(

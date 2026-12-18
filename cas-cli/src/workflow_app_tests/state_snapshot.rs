@@ -897,13 +897,13 @@ fn re_parked_and_approved_delivery_drops_stale_changes_requested_and_ci_red_run(
     delivery.deliverables.factory_branch_anchor = Some(old_tip.into());
     tasks.add(&delivery).unwrap();
 
-    let enqueue_red = |head: &str, run_id: u64, age_secs: i64| -> i64 {
+    let enqueue_red = |red_branch: &str, head: &str, run_id: u64, age_secs: i64| -> i64 {
         let id = queue
             .enqueue_with_session(
-                &format!("lifecycle-wake:ci-red-run:{branch}:{head}"),
+                &format!("lifecycle-wake:ci-red-run:{red_branch}:{head}"),
                 "supervisor",
                 &format!(
-                    "<ci-red-run branch=\"{branch}\" head_sha=\"{head}\" run_id=\"{run_id}\">CI failed</ci-red-run>"
+                    "<ci-red-run branch=\"{red_branch}\" head_sha=\"{head}\" run_id=\"{run_id}\">CI failed</ci-red-run>"
                 ),
                 "snapshot-factory",
             )
@@ -946,7 +946,7 @@ fn re_parked_and_approved_delivery_drops_stale_changes_requested_and_ci_red_run(
             .to_string()
     };
 
-    let red_old = enqueue_red(old_tip, 100, 120);
+    let red_old = enqueue_red(branch, old_tip, 100, 120);
     let d1 = cas_store::create_verification_dispatch_bound(
         &root,
         &delivery.id,
@@ -980,7 +980,7 @@ fn re_parked_and_approved_delivery_drops_stale_changes_requested_and_ci_red_run(
     assert_eq!(field_line("merge:"), "merge: none");
     assert_eq!(field_line("ci:"), "ci: none");
 
-    let red_new = enqueue_red(new_tip, 101, 60);
+    let red_new = enqueue_red(branch, new_tip, 101, 60);
     let d2 = cas_store::create_verification_dispatch_bound(
         &root,
         &delivery.id,
@@ -1100,9 +1100,65 @@ fn re_parked_and_approved_delivery_drops_stale_changes_requested_and_ci_red_run(
     tasks.update(&delivery).unwrap();
     assert_eq!(field_line("ci:"), "ci: none");
 
-    let red_unparked = enqueue_red(unparked_tip, 102, 0);
+    let red_unparked = enqueue_red(branch, unparked_tip, 102, 0);
     delivery.notes = "progress note without moving anchor".into();
     tasks.update(&delivery).unwrap();
     let ci = field_line("ci:");
     assert!(ci.contains(&format!("msg {red_unparked}")), "{ci}");
+
+    let serial_branch = "factory/serial-worker";
+    let sha_a = "aaaaaaa000000000000000000000000000000001";
+    let sha_b = "bbbbbbb000000000000000000000000000000002";
+    let sha_c = "ccccccc000000000000000000000000000000003";
+    let sha_b2 = "bbbbbbb000000000000000000000000000000004";
+
+    let mut serial_a =
+        crate::types::Task::new("cas-68d8-serial-a".into(), "serial task A".into());
+    serial_a.branch = Some(serial_branch.into());
+    serial_a.deliverables.parked_branch = Some(serial_branch.into());
+    serial_a.status = TaskStatus::AwaitingMerge;
+    serial_a.deliverables.factory_branch_anchor = Some(sha_a.into());
+    tasks.add(&serial_a).unwrap();
+
+    let mut serial_b =
+        crate::types::Task::new("cas-68d8-serial-b".into(), "serial task B".into());
+    serial_b.branch = Some(serial_branch.into());
+    serial_b.status = TaskStatus::InProgress;
+    tasks.add(&serial_b).unwrap();
+
+    let red_serial_b = enqueue_red(serial_branch, sha_b, 200, 30);
+    serial_a.status = TaskStatus::Closed;
+    serial_a.closed_at = Some(chrono::Utc::now());
+    tasks.update(&serial_a).unwrap();
+    let ci = field_line("ci:");
+    assert!(ci.contains(&format!("msg {red_serial_b}")), "{ci}");
+
+    serial_b.status = TaskStatus::AwaitingMerge;
+    serial_b.deliverables.parked_branch = Some(serial_branch.into());
+    serial_b.deliverables.factory_branch_anchor = Some(sha_b.into());
+    tasks.update(&serial_b).unwrap();
+
+    let mut serial_c =
+        crate::types::Task::new("cas-68d8-serial-c".into(), "serial task C".into());
+    serial_c.branch = Some(serial_branch.into());
+    serial_c.status = TaskStatus::AwaitingMerge;
+    tasks.add(&serial_c).unwrap();
+    serial_c.deliverables.factory_branch_anchor = Some(sha_c.into());
+    tasks.update(&serial_c).unwrap();
+    let ci = field_line("ci:");
+    assert!(ci.contains(&format!("msg {red_serial_b}")), "{ci}");
+
+    serial_b.deliverables.factory_branch_anchor = Some(sha_b2.into());
+    tasks.update(&serial_b).unwrap();
+    let ci = field_line("ci:");
+    assert!(!ci.contains(&format!("msg {red_serial_b}")), "{ci}");
+
+    let order_branch = "factory/order-worker";
+    let red_higher_run =
+        enqueue_red(order_branch, "ddddddd000000000000000000000000000000001", 300, 0);
+    let red_lower_run =
+        enqueue_red(order_branch, "eeeeeee000000000000000000000000000000002", 250, 0);
+    let ci = field_line("ci:");
+    assert!(ci.contains(&format!("msg {red_higher_run}")), "{ci}");
+    assert!(!ci.contains(&format!("msg {red_lower_run}")), "{ci}");
 }

@@ -105,6 +105,25 @@ fn task_on_branch(task: &crate::types::Task, branch: &str) -> bool {
         || task.deliverables.parked_branch.as_deref() == Some(branch)
 }
 
+fn task_cycles(
+    db: &Connection,
+    task_id: &str,
+) -> anyhow::Result<Vec<(Vec<String>, String, String, Option<String>)>> {
+    let mut stmt = db.prepare(
+        "SELECT anchors, created_at, updated_at, ended_at
+         FROM delivery_cycles
+         WHERE task_id=?1
+         ORDER BY cycle ASC",
+    )?;
+    Ok(stmt
+        .query_map([task_id], |r| {
+            let raw_anchors: String = r.get(0)?;
+            let anchors: Vec<String> = serde_json::from_str(&raw_anchors).unwrap_or_default();
+            Ok((anchors, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 fn ci_superseded_by_task(
     db: &Connection,
     has_cycles: bool,
@@ -113,17 +132,29 @@ fn ci_superseded_by_task(
     head: &str,
 ) -> anyhow::Result<bool> {
     if task.is_terminal() {
-        return Ok(task.closed_at.is_some_and(|at| at > row.created_at)
-            && (task
+        if !task.closed_at.is_some_and(|at| at > row.created_at) {
+            return Ok(false);
+        }
+        if task
+            .deliverables
+            .factory_branch_anchor
+            .as_deref()
+            .is_some_and(|anchor| same_commit(anchor, head))
+            || task
                 .deliverables
-                .factory_branch_anchor
-                .as_deref()
-                .is_some_and(|anchor| !anchor.trim().is_empty())
-                || task
-                    .deliverables
-                    .historical_factory_branch_anchors
-                    .iter()
-                    .any(|old| same_commit(old, head))));
+                .historical_factory_branch_anchors
+                .iter()
+                .any(|old| same_commit(old, head))
+        {
+            return Ok(true);
+        }
+        if has_cycles {
+            return Ok(task_cycles(db, &task.id)?
+                .iter()
+                .flat_map(|(anchors, ..)| anchors.iter())
+                .any(|anchor| same_commit(anchor, head)));
+        }
+        return Ok(false);
     }
     let current_anchor = task
         .deliverables
@@ -144,19 +175,7 @@ fn ci_superseded_by_task(
         return Ok(true);
     }
     if has_cycles {
-        let mut stmt = db.prepare(
-            "SELECT anchors, created_at, updated_at, ended_at
-             FROM delivery_cycles
-             WHERE task_id=?1
-             ORDER BY cycle ASC",
-        )?;
-        let cycles: Vec<(Vec<String>, String, String, Option<String>)> = stmt
-            .query_map([&task.id], |r| {
-                let raw_anchors: String = r.get(0)?;
-                let anchors: Vec<String> = serde_json::from_str(&raw_anchors).unwrap_or_default();
-                Ok((anchors, r.get(1)?, r.get(2)?, r.get(3)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let cycles = task_cycles(db, &task.id)?;
         if !cycles.is_empty() {
             let latest_cycle =
                 cycles
@@ -537,12 +556,30 @@ fn render_snapshot(
                     || other.envelope.task_id.is_none()
                     || other.envelope.task_id == item.envelope.task_id)
                 && (other.run > item.run
-                    || (other.row.id > item.row.id && !same_commit(&other.head, &item.head)))
+                    || (other.run == item.run
+                        && other.row.id > item.row.id
+                        && !same_commit(&other.head, &item.head)))
         });
         if superseded_by_newer_run {
             continue;
         }
-        let superseded_by_task =
+        let owned_by_active_task = all_tasks.iter().any(|task| {
+            !task.is_terminal()
+                && item
+                    .envelope
+                    .task_id
+                    .as_deref()
+                    .is_none_or(|id| id == task.id)
+                && task_on_branch(task, &item.envelope.branch)
+                && task
+                    .deliverables
+                    .factory_branch_anchor
+                    .as_deref()
+                    .is_some_and(|anchor| same_commit(anchor, &item.head))
+        });
+        let superseded_by_task = if owned_by_active_task {
+            false
+        } else {
             all_tasks
                 .iter()
                 .try_fold(false, |found, task| -> anyhow::Result<bool> {
@@ -557,7 +594,8 @@ fn render_snapshot(
                         return Ok(found);
                     }
                     ci_superseded_by_task(&db, has_cycles, task, &item.row, &item.head)
-                })?;
+                })?
+        };
         if !superseded_by_task
             && !(has_reminders && ci_resolved(&db, &item.row, &item.envelope.branch, item.run)?)
         {

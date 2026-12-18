@@ -830,9 +830,12 @@ impl CasCore {
         let fast_lane_notice = fast_lane.as_ref()
             .map(|(_, _, _, note)| format!("{note}\n\n"))
             .unwrap_or_default();
+        // The local target may not exist yet for an origin-only epic.
+        // Inspect the same fetched commit as the landing receipt.
+        let landing_target = fetched_target_tip.as_deref().unwrap_or(worktree.parent_branch.as_str());
         let branch_ci_lookup = fast_lane_lookup.unwrap_or_else(|| {
             let _phase = crate::tools::service::mutation_receipt::phase("branch_ci");
-            lookup_branch_ci(ci_source, &worktree.parent_branch, &cwd)
+            lookup_branch_ci(ci_source, landing_target, &cwd)
         });
         let unparked_notice = scoped_task.as_deref()
             .filter(|task| task.status == cas_types::TaskStatus::InProgress
@@ -857,7 +860,6 @@ impl CasCore {
             let _phase = crate::tools::service::mutation_receipt::phase("landing_receipt");
             // Reconcile fast-forwards the local target to this tip before the
             // merge, so it is the base publication will see.
-            let landing_target = fetched_target_tip.as_deref().unwrap_or(worktree.parent_branch.as_str());
             match landing_receipt::policy_for(&cwd, &worktree.parent_branch, landing_target) {
                 Err(message) => {
                     landing_refusal = Some(crate::gates::tag("G-108", format!("LANDING POLICY REFUSED: {message}. No merge was attempted.")));
@@ -956,9 +958,11 @@ impl CasCore {
 
             let mut retry_notice = String::new();
             let mut data = None;
-            if expected_delivery.is_some() && matches!(branch_ci_state, BranchCiState::CodePending { .. }) {
+            let refusal = ci_refusal_reason(&branch_ci_state);
+            let pending = refusal == cas_store::DeliveryReason::CiPending;
+            if expected_delivery.is_some() && pending {
                 data = Some(serde_json::json!({ "reason": crate::factory_ci_retry::CI_PENDING_RETRY_ARMED }));
-            } else if matches!(branch_ci_state, BranchCiState::CodePending { .. })
+            } else if pending
                 && let Some(request) = self.pending_ci_retry(
                     scoped_task.as_deref(), id, &worktree.branch, &worktree.parent_branch, &cwd,
                     parked_source_tip.as_deref(), branch_ci_state.sha(), force, allow_trunk, cleanup, fast_lane_head.is_some(),
@@ -970,7 +974,7 @@ impl CasCore {
                 cas_store::note_delivery_reason(
                     &cas_root,
                     task_id,
-                    &ci_refusal_reason(&branch_ci_state),
+                    &refusal,
                     Some(branch_ci_state.sha()),
                     &self.get_agent_id().unwrap_or_else(|_| "unregistered".to_string()),
                 );
@@ -978,7 +982,7 @@ impl CasCore {
             return Err(McpError {
                 code: ErrorCode::INVALID_PARAMS,
                 message: Cow::from(format!("{ci_prefix}{message}{retry_notice}")),
-                data: data.or_else(|| matches!(branch_ci_state, BranchCiState::CodePending { .. })
+                data: data.or_else(|| pending
                     .then(|| serde_json::json!({"reason": crate::factory_ci_retry::CI_PENDING})))
                     .or_else(|| landing_code.map(|code| serde_json::json!({"reason": code}))),
             });

@@ -433,16 +433,12 @@ fn set_profile_env(profile: &str, profile_dir: &Path) {
     }
 }
 
-/// Export the selected account into this process before anything spawns a
-/// thread or a pane.
-///
-/// This MUST run before `initialize_telemetry` — `std::env::set_var` in a
-/// multi-threaded process is UB, and telemetry spawns a background thread. The
-/// factory supervisor pane and every codex worker then inherit `CODEX_HOME`
-/// through ordinary process environment inheritance.
-pub fn apply_profile_env(args: &CodexArgs, cas_root: Option<&Path>) -> Result<()> {
+fn resolve_profile_env(
+    args: &CodexArgs,
+    cas_root: Option<&Path>,
+) -> Result<Option<(String, PathBuf)>> {
     if args.command.is_some() || args.list_profiles {
-        return Ok(());
+        return Ok(None);
     }
 
     // Factory help and argument errors belong to its parser, before account
@@ -452,7 +448,7 @@ pub fn apply_profile_env(args: &CodexArgs, cas_root: Option<&Path>) -> Result<()
         let _ = parse_factory_args(args.passthrough_args());
         if cas_mux::gateway::routes_supervisor_client(cas_root, "codex") {
             eprintln!("Home Gateway active: routing Codex supervisor through gateway.");
-            return Ok(());
+            return Ok(None);
         }
     }
 
@@ -493,7 +489,7 @@ pub fn apply_profile_env(args: &CodexArgs, cas_root: Option<&Path>) -> Result<()
                     &ambient,
                     io::stdin().is_terminal() && io::stderr().is_terminal(),
                 );
-                return Ok(());
+                return Ok(None);
             }
         }
     };
@@ -528,11 +524,23 @@ pub fn apply_profile_env(args: &CodexArgs, cas_root: Option<&Path>) -> Result<()
         &profile_dir,
         io::stdin().is_terminal() && io::stderr().is_terminal(),
     );
-    set_profile_env(&profile, &profile_dir);
-    // `execute`/`execute_bare` run later in the same process; record the choice
-    // so the operator is asked once, not once per launch path.
-    let _ = SELECTED_PROFILE.set(profile);
+    Ok(Some((profile, profile_dir)))
+}
 
+/// Export the selected account into this process before anything spawns a
+/// thread or a pane.
+///
+/// This MUST run before `initialize_telemetry` — `std::env::set_var` in a
+/// multi-threaded process is UB, and telemetry spawns a background thread. The
+/// factory supervisor pane and every codex worker then inherit `CODEX_HOME`
+/// through ordinary process environment inheritance.
+pub fn apply_profile_env(args: &CodexArgs, cas_root: Option<&Path>) -> Result<()> {
+    if let Some((profile, profile_dir)) = resolve_profile_env(args, cas_root)? {
+        set_profile_env(&profile, &profile_dir);
+        // `execute`/`execute_bare` run later in the same process; record the choice
+        // so the operator is asked once, not once per launch path.
+        let _ = SELECTED_PROFILE.set(profile);
+    }
     Ok(())
 }
 
@@ -1065,9 +1073,9 @@ mod tests {
             bare: false,
             args: vec![OsString::from("nonexistent-local-profile")],
         };
-        assert!(apply_profile_env(&args, None).is_ok());
+        assert_eq!(resolve_profile_env(&args, None).unwrap(), None);
 
         std::fs::write(host_cas.join("config.toml"), "[factory.gateway]\nenabled = false\n").unwrap();
-        assert!(apply_profile_env(&args, None).is_err());
+        assert!(resolve_profile_env(&args, None).is_err());
     }
 }

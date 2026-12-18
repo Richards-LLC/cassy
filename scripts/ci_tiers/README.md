@@ -3,7 +3,7 @@
 `../test-ci-test-tiers.sh` runs two behavioral suites:
 
 1. `executable-contracts.sh` runs the real classifier, admission/receipt guards,
-   watchdogs, publication retry body, cache isolation and fallback scripts with
+   queued-run watchdog, publication retry body, cache isolation and fallback scripts with
    isolated Git/HTTP-command/process fixtures.
 2. `test-policy.py` executes real workflow step bodies (the required rollup,
    runner route, Markdown filter, parser provisioning) and the shared rustup
@@ -32,7 +32,7 @@ pinned markdownlint-cli2 that `scripts/markdownlint.py` resolves. System Python
 packages are never modified.
 
 The shared `.github/actions/run-script-suite-tests` action also provisions the
-16 registered script/visual QA suites. PRs and factory pushes select each suite
+16 registered script/visual QA suites. PRs and candidate pushes select each suite
 from its own test and input paths in `ci-script-tests-for-diff.py`, inside the
 existing scoped validation job. An unrelated diff installs nothing and runs no
 suite. Assembly retains every row in `test-ci-tiers`. Browser suites use the
@@ -55,7 +55,7 @@ platforms using POSIX file locks with isolated rustup fixtures: two simultaneous
 lanes perform one install; incomplete registries, missing standard-library files,
 and broken cargo fail clearly without mutating a preprovisioned toolchain.
 
-Both cancellation watchdogs run their full fixtures on macOS and Linux. They
+The queued-run watchdog fixtures run on macOS and Linux. They
 retain GNU `date -u -d` parsing when it succeeds and fall back to Python 3's
 UTC-aware ISO-8601 parser for GitHub timestamps when it fails. The fixtures also
 force the fallback on Linux, cover UTC offsets/fractions and invalid timestamps,

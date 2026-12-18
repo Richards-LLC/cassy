@@ -32,9 +32,7 @@ on:
   # The protected-default merge queue creates a synthetic merged-tree ref. Its
   # required contexts must report on that ref or queue entries time out rather
   # than proving the tree that will actually land.
-  # cas-32e9 / cas-ceca: factory/** pushes start in lane.yml, which calls this
-  # workflow, so a factory push runs the same Fast Validation family as a
-  # main push and the factory conditions below apply to it.
+  # candidate.yml calls the full graph for factory/candidate/**.
   workflow_call:
     inputs:
       full-set:
@@ -59,8 +57,7 @@ on:
   # arrive via a push, a PR, or the weekly cron.
   workflow_dispatch:
 
-# cas-12ab: a newer push to the same factory/* branch cancels the run it
-# supersedes (one worker pushed 6 times in 31 minutes: 12 workflow runs). Other
+# Main needs a completed run per landing. Only factory refs share a group.
 concurrency:
   group: ${{ startsWith(github.ref, 'refs/heads/factory/') && format('ci-branch-{0}', github.ref) || format('ci-run-{0}', github.run_id) }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/factory/') }}
@@ -113,7 +110,6 @@ jobs:
       fast-admission: ${{ steps.classify-diff.outputs.fast-admission }}
       fast-admission-reason: ${{ steps.classify-diff.outputs.fast-admission-reason }}
       archive-mode: ${{ steps.route.outputs.archive-mode }}
-      heavy-pickup-seconds: ${{ steps.route.outputs.heavy-pickup-seconds }}
       heavy-slots: ${{ steps.route.outputs.heavy-slots }}
       run-fast-validation: ${{ steps.tree-dedupe.outputs.run-fast-validation }}
       validating-run-id: ${{ steps.tree-dedupe.outputs.validating-run-id }}
@@ -172,9 +168,8 @@ jobs:
         # canonical main push routes there, a queue entry opts in, and either
         # goes hosted at once while another run holds the slot. cas-ceca: a
         # factory push routes there only while no run holds it, and a main
-        # push waits out a factory build, which yields to it. cas-3daae: a
-        # main push or queue entry also waits up to four minutes for a slot
-        # that suite shards hold. cas-4939: the slot count is the online
+        # push waits out a factory build, which yields to it.
+        # cas-4939: the slot count is the online
         # cas-ci-32core org runners (secrets.CI_RUNNER_READ_TOKEN), else
         # vars.CI_HEAVY_SLOTS, else 1.
         run: |
@@ -265,66 +260,13 @@ jobs:
             python3 scripts/markdownlint.py --config .markdownlint-cli2.jsonc "${markdown_files[@]}"
           fi
 
-      - name: Validate release-note drafts
+      - name: Check drafts and instruction files
         env:
           BASE_SHA: ${{ needs.ci-diff.outputs.comparison-base || github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           ZERO_BASE_REF: origin/${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-          comparison_base="$BASE_SHA"
-          if [[ "$comparison_base" =~ ^0+$ && -n "$ZERO_BASE_REF" ]]; then
-            comparison_base="$ZERO_BASE_REF"
-          fi
-          merge_base="$(git merge-base "$comparison_base" HEAD)"
-          mapfile -t drafts < <(
-            git diff --name-only "$merge_base" HEAD |
-              while IFS= read -r path; do
-                case "$path" in
-                  docs/release-notes/*draft*.md) printf '%s\n' "$path" ;;
-                esac
-              done
-          )
-          if (( ${#drafts[@]} == 0 )); then
-            echo 'No release-note drafts changed.'
-          else
-            for draft in "${drafts[@]}"; do
-              body_dir="$(mktemp -d)"
-              python3 scripts/release-train-announce.py --validate "$draft" "$body_dir"
-              rm -rf "$body_dir"
-            done
-          fi
-
-      # CLAUDE.md is Markdown, so a CLAUDE.md-only edit is docs-only and never
-      # reaches the Rust suite's agents_md_sync_test. The generated AGENTS.md
-      # went stale that way for a week (skills audit L6 F7). A docs-only tree
-      # has the same generator as its base, so the latest published binary
-      # renders it faithfully without a Rust build here.
-      - name: Instruction files are current and within the size cap
-        env:
           GH_TOKEN: ${{ github.token }}
           CAS_SKIP_FACTORY_TOOLING: "1"
-        run: |
-          set -euo pipefail
-          # Grok truncates each instruction file at 10,000 characters.
-          for file in AGENTS.md CLAUDE.md; do
-            chars="$(wc -m < "$file")"
-            if (( chars >= 10000 )); then
-              echo "::error file=$file::$file is $chars characters; Grok truncates at 10,000"
-              exit 1
-            fi
-          done
-          # A CLAUDE.md that imports @AGENTS.md makes AGENTS.md canonical
-          # (skills audit D3): there is nothing generated to compare.
-          if grep -qx '@AGENTS.md' CLAUDE.md; then
-            echo 'AGENTS.md is canonical (CLAUDE.md imports it).'
-            exit 0
-          fi
-          bin_dir="$RUNNER_TEMP/cas-bin"
-          mkdir -p "$bin_dir" "$RUNNER_TEMP/cas-home"
-          bash scripts/ci-retry.sh gh release download --repo "$GITHUB_REPOSITORY" \
-            --clobber --pattern cas-x86_64-unknown-linux-gnu.tar.gz --dir "$RUNNER_TEMP"
-          tar -xzf "$RUNNER_TEMP/cas-x86_64-unknown-linux-gnu.tar.gz" -C "$bin_dir"
-          HOME="$RUNNER_TEMP/cas-home" "$bin_dir/cas" sync agents-md --check
+        run: bash scripts/ci-docs-only.sh
 
   # Factory pushes get the no-build fast rows and the selected script suites
   # here; PRs and non-main pushes get the script suites. cas-ceca: Rust, web
@@ -345,8 +287,8 @@ jobs:
       contents: read
       actions: read
     concurrency:
-      group: scoped-validation-fast-${{ github.ref }}
-      cancel-in-progress: true
+      group: scoped-validation-fast-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1105,9 +1047,8 @@ jobs:
     # cas-4c40: run 49451201119 spent 23m44s building cold and hit the 25 min
     # limit one second into upload. A comparable cold upload took 6s (run
     # 49454600305). Allow 26 min for setup, build, packaging and upload.
-    # cas-3daae: a run that waits four minutes for a slot suite shards hold
-    # gets those four minutes on top, so the hosted takeover keeps its budget.
-    timeout-minutes: ${{ needs.ci-diff.outputs.heavy-pickup-seconds == '240' && 30 || 26 }}
+    # Reserve extra time for the sequential fallback on a heavy route.
+    timeout-minutes: ${{ github.run_attempt == '1' && needs.ci-diff.outputs.archive-mode == 'self-hosted' && 30 || 26 }}
     # Profile inputs must be visible when rust-cache computes its key, not
     # only at compile time. suite-archive-heavy repeats this mapping.
     env:
@@ -1124,6 +1065,7 @@ jobs:
       # cas-9b47: an unselected run (reused, adopted, scheduled, dispatched or
       # full-set) keeps the whole archive and six shards.
       suite-scope: ${{ steps.suite-select.outputs.scope || 'full' }}
+      archive-name: &suite-archive-name ${{ steps.suite-select.outputs.scope == 'selected' && 'fast-validation-suite-archive-selected' || 'fast-validation-suite-archive' }}
       suite-filter: ${{ steps.suite-select.outputs.filter }}
       shards: ${{ steps.slots.outputs.shards || steps.suite-select.outputs.shards || '[1, 2, 3, 4, 5, 6]' }}
       shard-slots: ${{ steps.slots.outputs.shard-slots }}
@@ -1160,19 +1102,17 @@ jobs:
           DIFF_CLASS: ${{ steps.classify-diff.outputs.class }}
         run: echo "Rust suite archive build skipped for $DIFF_CLASS diff."
 
-      # cas-dab7 / cas-4d76 / cas-ceca: a main, factory or merge-queue run
-      # routed to the heavy slot adopts its upload. A slot not picked up within 15 seconds
-      # (busy or offline; cas-3daae: four minutes while suite shards hold the
-      # slots), not done within 10 minutes, or ending without the archive is
-      # taken over here.
+      # An offline runner may never start. Poll only on the first attempt.
+      # Reruns own the hosted build and never adopt a previous upload.
       - name: Adopt the heavy-slot archive
         id: heavy
+        # Bound an unreadable jobs API without racing a running build.
+        timeout-minutes: 8
         if: >-
-          ${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true'
+          ${{ github.run_attempt == '1' && steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true'
           && needs.ci-diff.outputs.archive-mode == 'self-hosted') }}
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAVY_PICKUP_SECONDS: ${{ needs.ci-diff.outputs.heavy-pickup-seconds }}
         run: ./scripts/heavy-suite-archive.sh adopt
 
       - if: >-
@@ -1284,17 +1224,17 @@ jobs:
             --transform='s,^cas$,target/debug/cas,' \
             -czf fast-validation-suite-runner.tar.gz cas
 
-      - name: Upload full suite archive and CLI runner
+      - name: Upload suite archive and CLI runner
         if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true' && steps.heavy.outputs.adopted != 'true') && steps.suite-select.outputs.shards != '[]' }}"
         uses: actions/upload-artifact@v6
         with:
-          name: fast-validation-suite-archive
+          name: *suite-archive-name
           path: |
             fast-validation-suite.tar.zst
             fast-validation-suite-runner.tar.gz
           retention-days: 1
           compression-level: 0
-          # A takeover replaces any late heavy-slot upload of the same tree.
+          # Replace stale uploads from an earlier attempt of this run.
           overwrite: true
 
       - name: Upload archive build timings
@@ -1375,7 +1315,8 @@ jobs:
   suite-archive-heavy:
     name: Fast Validation — suite archive build (heavy slot)
     if: >-
-      needs.ci-diff.outputs.archive-mode == 'self-hosted'
+      github.run_attempt == '1'
+      && needs.ci-diff.outputs.archive-mode == 'self-hosted'
       && needs.ci-diff.outputs.rust-unaffected != 'true'
       && needs.ci-diff.outputs.run-fast-validation == 'true'
       && github.repository == 'Richards-LLC/cassy'
@@ -1390,7 +1331,7 @@ jobs:
     concurrency:
       group: ${{ needs.ci-diff.outputs.heavy-slots != '' && format('soundwave-suite-archive-run-{0}', github.run_id) || startsWith(github.ref, 'refs/heads/factory/') && 'soundwave-suite-archive-branch' || 'soundwave-suite-archive' }}
       cancel-in-progress: false
-    timeout-minutes: 10
+    timeout-minutes: 6
     continue-on-error: true
     # Same archive inputs as fast-validation-suite-build's profile, plus the
     # slot's incremental compile. CARGO_BUILD_JOBS comes from the heavy runner
@@ -1427,7 +1368,6 @@ jobs:
         id: late
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAVY_PICKUP_SECONDS: ${{ needs.ci-diff.outputs.heavy-pickup-seconds }}
         run: ./scripts/heavy-suite-archive.sh late
 
       - name: Set up shared self-hosted Rust toolchain
@@ -1499,6 +1439,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: fast-validation-suite-archive
+          if-no-files-found: error
           path: |
             fast-validation-suite.tar.zst
             fast-validation-suite-runner.tar.gz
@@ -1557,7 +1498,7 @@ jobs:
 
       - name: Restore exact-tree job receipt
         id: job-receipt
-        if: (inputs.full-set || github.event_name == 'merge_group')
+        if: (inputs.full-set || github.event_name == 'merge_group') && needs.fast-validation-suite-build.outputs.suite-scope != 'selected'
         uses: ./.github/actions/full-gate-job
         with:
           phase: restore
@@ -1596,11 +1537,11 @@ jobs:
           echo 'RUSTC_WRAPPER=' >> "$GITHUB_ENV"
           echo 'NEXTEST_TEST_THREADS=12' >> "$GITHUB_ENV"
 
-      - name: Download full suite archive
+      - name: Download suite archive
         if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true') }}"
         uses: actions/download-artifact@v7
         with:
-          name: fast-validation-suite-archive
+          name: ${{ needs.fast-validation-suite-build.outputs.archive-name || 'fast-validation-suite-archive' }}
           run-id: ${{ needs.fast-validation-suite-build.outputs.producer-run || github.run_id }}
           github-token: ${{ github.token }}
           path: .

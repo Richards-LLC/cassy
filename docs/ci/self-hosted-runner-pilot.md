@@ -1,16 +1,14 @@
 # Self-hosted Fast Validation pilot
 
 > **Current route (cas-dab7, cas-4d76).** cas-f95b deleted the pilot workflow
-> and the release lanes' self-hosted routing. Every canonical push to `main`,
-> and a `merge_group` run while `CI_RUNNER_ROUTE=local`, sends the suite
-> archive build to one `cas-ci-32core` slot as `ci.yml`'s `suite-archive-heavy`
-> job (warm, incremental). It routes there only while no other run holds the slot; a
-> busy slot sends the run hosted at once. The hosted archive job adopts the
-> slot's upload, or builds the archive itself when the slot job is not picked
-> up within 15 seconds (four minutes while suite shards hold the slots) or
-> unfinished at 10 minutes
-> (`scripts/heavy-suite-archive.sh`). The sections below record the pilot's
-> original design and measurements.
+> and the release lanes' self-hosted routing. Canonical pushes to `main` and
+> `factory/candidate/**` can use a warm `cas-ci-32core` slot for the suite
+> archive. Merge queue runs can use one when `CI_RUNNER_ROUTE=local`.
+> If no slot is available, the build runs hosted. Otherwise the hosted job
+> waits for the slot to finish and adopts its upload. It builds the archive
+> if the slot misses the 90-second pickup deadline or finishes without a
+> usable upload. On a rerun only the hosted job builds the archive. It skips
+> heavy-slot adoption because GitHub lists artifacts across all attempts.
 
 The uncached archive build in self-hosted run
 [32255590235](https://github.com/Richards-LLC/cassy/actions/runs/32255590235)
@@ -73,7 +71,7 @@ fork can persistently compromise the machine. This runner therefore has three
 layered restrictions:
 
 1. `ci.yml` selects a Linux slot only for a canonical-repository push to
-   `main` or `factory/**`, a merge-queue entry while `CI_RUNNER_ROUTE` is
+   `main` or `factory/candidate/**`, a merge-queue entry while `CI_RUNNER_ROUTE` is
    `local`, or the one Fast Validation job of a same-repository `release/v*`
    pull request into `main` (`CI_RUNNER_ROUTE` not `hosted`). Every other
    pull-request, pull-request-target, workflow-run, and comment event always
@@ -112,9 +110,8 @@ changing runner routing or retiring the merge-queue acceleration.
 ### Light lane slots
 
 Slots above `HEAVY_SLOTS` (with the default of 2, `soundwave-cas-lane-3` through
-`soundwave-cas-lane-8`) are light listeners. They ran the slim factory lane, which cas-ceca retired:
-`.github/workflows/lane.yml` now calls `ci.yml`, so no job selects these slots
-and they stay off. They carry the
+`soundwave-cas-lane-8`) are light listeners. Worker checkpoints run on GitHub-hosted
+Ubuntu in `.github/workflows/lane.yml`, so these slots stay off. They carry the
 `cas-lane-light` label and never `cas-ci-32core`, so merge-queue and release
 jobs cannot select them. Slots 3 and 4 were registered on 2026-10-19 with a repository
 registration token (`RUNNER_REGISTRATION=repo`), because the available token
@@ -155,21 +152,21 @@ units alone does not establish that the new services are online.
 ## Availability and isolation
 
 The ruleset in `docs/branch-protection/main-ruleset.json` requires only the
-`Fast Validation` rollup. For ordinary PRs, and whenever `CI_RUNNER_ROUTE` is not
-`local`, every Fast Validation component runs hosted. Only the suite archive
-build and the suite shards may use the box.
+`Fast Validation` rollup. Ordinary PRs run hosted. Merge queue runs use
+hosted runners unless `CI_RUNNER_ROUTE=local`. Pushes to `main` and
+`factory/candidate/**` can use heavy slots independently of that switch.
 
 The heavy slot count is the organization's online `cas-ci-32core` runners,
 read with the `CI_RUNNER_READ_TOKEN` secret (a fine-grained token with only
 organization "Self-hosted runners: read"), because `GITHUB_TOKEN` cannot list
 organization runners (cas-4939). `ci.yml` declares it as an optional
-`workflow_call` secret, and `lane.yml` and `full-validation.yml` pass it.
+`workflow_call` secret, and `candidate.yml` and `full-validation.yml` pass it.
 Without the secret, or when the list is unreadable, the repository variable
 `CI_HEAVY_SLOTS` sets the count, then 1. An archive build routes to the slots
 while other runs' heavy jobs and slot shards hold fewer than that count. With
 more than one slot each run's heavy job gets its own concurrency group, so the
 route's count is the admission, and the late skip and hosted takeover cover a
-race. Each other active `main`, `factory/**` or opted-in merge-queue CI run
+race. Each other active `main`, `factory/candidate/**` or opted-in merge-queue CI run
 keeps the slots its heavy job and shards hold, and at least one for its
 archive. So with one slot the shards (cas-2759) use it only while no such run
 is active (cas-3daae), and
@@ -178,7 +175,7 @@ build's tail: `scripts/heavy-suite-archive.sh slots` dispatches a Linux probe ru
 (`mac-ci-runner-probe.yml`, `linux=true`), counts the distinct slots that
 start a probe job within 15 seconds of its queueing, and cancels the rest. The shard matrix then shrinks to that
 many shards (at most two), each on a `cas-ci-32core` slot; with no free slot the
-six hosted shards run as before. Only canonical `main` and `factory/**` pushes,
+six hosted shards run as before. Only canonical `main` and `factory/candidate/**` pushes,
 and merge-queue entries while `CI_RUNNER_ROUTE=local`, probe.
 
 Archive builds come first on the slots (cas-3daae). On 2026-12-11 nine `main`
@@ -186,12 +183,8 @@ archive jobs waited 42 to 214 seconds behind suite shards and lost the slot at
 15 seconds. Seven built hosted in a median 856 seconds against 238 adopted, and
 two were cancelled at 30 minutes. Two slot shards save about half a minute over
 six hosted ones (median 349 seconds against 377) and one slot shard is slower
-(502), so with another run active the shards stay hosted. A `main` push or
-queue entry that still meets shards on the slots waits up to four minutes for
-one before the hosted build takes over; the 10-minute limit is unchanged. That
-run's hosted archive job gets 29 minutes instead of 25, so the takeover keeps
-the budget it had: the slowest hosted build that day took 1313 seconds after
-its adopt step.
+(502), so with another run active the shards stay hosted. The hosted archive job allows 30 minutes
+when it waits for the heavy slot and 26 minutes when it builds directly.
 
 A same-repository `release/v*` PR into `main` runs no other job: the classifier
 and the pipeline behind it are skipped, so the rollup is its only job. It runs
@@ -200,13 +193,24 @@ GitHub Free's 20 hosted jobs, and a PR that changes anything but release files
 fails there. `CI_RUNNER_ROUTE=hosted` runs that one job hosted instead; set it
 before stopping the listeners.
 
-GitHub cannot reassign a job after it has been scheduled on an offline
-self-hosted label, so a busy, offline or slow slot must never hold a required
-check: `fast-validation-suite-build` adopts the slot's upload, or builds the
-archive hosted itself when the slot job is not picked up within 15 seconds
-(four minutes while suite shards hold the slots) or
-is unfinished at 10 minutes (`scripts/heavy-suite-archive.sh`). Stopping a
-listener therefore needs no route change.
+On the first attempt the slot skips pickups after the 90-second deadline.
+It has six minutes to finish. The hosted job allows eight minutes for the
+adoption step and retries transient API errors. A 90-second pickup, six-minute
+build and ten-second poll leave 1,340 seconds of the 30-minute budget for a
+hosted build. Direct hosted builds and reruns get 26 minutes.
+
+`scripts/heavy-suite-archive.sh` adopts only when one heavy job in this
+attempt succeeded, its single upload step succeeded and the full archive
+is unexpired. A missing or ambiguous producer leaves the build to the hosted
+job. Only the hosted job can overwrite an upload. Full archives use
+`fast-validation-suite-archive`. Selected merge queue runs upload
+`fast-validation-suite-archive-selected` and their shards skip exact-tree
+receipt reuse. Shards download the name exported by the build.
+
+On `main`, release prebuilds watch `Cargo.lock`, `Cargo.toml`,
+`.cargo/config.toml`, `rust-toolchain.toml`, `cas-cli/Cargo.toml`,
+`scripts/release-cache-key.py`, `scripts/bootstrap-zig.sh` and
+`.github/workflows/release-prebuild.yml`. The filter applies only to pushes.
 
 Heavy listeners (slots 1 through `HEAVY_SLOTS`, default 2) run as the non-login
 `cassy-actions` system account under `cassy-actions-runner.service` and
@@ -435,9 +439,10 @@ systemctl show cassy-actions-runner.service cassy-actions-runner-2.service \
   -p ReadWritePaths
 ```
 
-To demonstrate hosted fallback, stop the service, push a Rust-touched commit on
-a same-repository factory branch, and record that Fast Validation finishes with
-the hosted archive build. Restart the service only after capturing the receipt.
+To demonstrate hosted fallback, stop the service and run a Rust change through
+the factory landing candidate (`factory/candidate/<worker>/<sha>`). Record that
+Fast Validation finishes with the hosted archive build. Restart the service
+only after capturing the receipt.
 
 ## Mac CI slots (prowl)
 

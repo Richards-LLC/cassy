@@ -2029,7 +2029,8 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         if outcome.contains("cancelled") || candidate_ci {
             // A cancelled worker run waits for isolated replacement CI.
             let green = std::fs::read(&response).unwrap();
-            let cancelled = |run: u32, check: u32| format!(r#"{{"id":{check},"name":"Fast Validation","status":"completed","conclusion":"cancelled","html_url":"https://github.com/org/repo/actions/runs/{run}/job/{check}"}}"#);
+            let worker_check = if candidate_ci { "Scoped Validation (fast)" } else { "Fast Validation" };
+            let cancelled = |run: u32, check: u32| format!(r#"{{"id":{check},"name":"{worker_check}","status":"completed","conclusion":"cancelled","html_url":"https://github.com/org/repo/actions/runs/{run}/job/{check}"}}"#);
             std::fs::write(&response, format!(r#"{{"check_runs":[{}]}}"#, cancelled(77, 11))).unwrap();
             for poll in ["replacement requested", "original cancellation still the latest"] {
                 retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, &session).await;

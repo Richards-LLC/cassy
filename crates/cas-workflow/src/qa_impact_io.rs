@@ -397,18 +397,22 @@ pub(super) fn analyze(
     if !overview_present {
         warnings.push("PRODUCT_OVERVIEW.md is missing: journeys have no product context. Run the project-overview skill.".into());
     }
-    if codemap.is_none() {
-        warnings.push(
-            "CODEMAP.md is missing: unowned files have no area label. Run the codemap skill."
-                .into(),
-        );
-    } else {
-        // GH #1340: the freshness source `cas codemap status` and
-        // `cas qa journeys --status` use: committed history after the CODEMAP
-        // commit on the measured ref, so neither that commit's own files nor
-        // untracked checkout debris count as drift.
-        if let Some((count @ 1.., last)) = Application.codemap_drift(repo, tree.head.as_deref()) {
-            warnings.push(format!("CODEMAP is stale ({count} structural changes since {last}): unowned files may be mislabelled."));
+    if registry.is_none() {
+        if codemap.is_none() {
+            warnings.push(
+                "CODEMAP.md is missing: unowned files have no area label. Run the codemap skill."
+                    .into(),
+            );
+        } else {
+            // GH #1340: the freshness source `cas codemap status` and
+            // `cas qa journeys --status` use: committed history after the CODEMAP
+            // commit on the measured ref, so neither that commit's own files nor
+            // untracked checkout debris count as drift.
+            if let Some((count @ 1.., last)) =
+                Application.codemap_drift(repo, tree.head.as_deref())
+            {
+                warnings.push(format!("CODEMAP is stale ({count} structural changes since {last}): unowned files may be mislabelled."));
+            }
         }
     }
     warnings.append(&mut report.warnings);

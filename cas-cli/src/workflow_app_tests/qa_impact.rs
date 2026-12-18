@@ -11,7 +11,7 @@ use std::path::Path;
 /// report for `repo`.
 fn codemap_counts(repo: &Path, store: &Path) -> (Option<usize>, Option<usize>) {
     use crate::hooks::handlers::handlers_events::docs_freshness::UpkeepReport;
-    let status = match codemap::evaluate_codemap_at(&Measurement::at(repo, store))
+    let status = match codemap::evaluate_codemap_freshness_at(&Measurement::at(repo, store))
         .unwrap()
         .staleness
     {
@@ -239,6 +239,13 @@ fn qa_impact_labels_unowned_with_longest_codemap_and_falls_back() {
     assert_eq!(report.areas[0].prefix, "src/deep");
     assert_eq!(report.areas[0].files.len(), 2);
     assert_eq!(report.warnings.len(), 3);
+    assert!(
+        report.warnings.iter().any(|w| w.starts_with("CODEMAP is stale (")),
+        "negative control: no-registry repo must keep stale CODEMAP warning: {:?}",
+        report.warnings
+    );
+    let fallback_note = render_impact(&serde_json::to_value(&report).unwrap());
+    assert!(fallback_note.contains("> WARNING: CODEMAP is stale ("), "{fallback_note}");
 
     write(
         repo,
@@ -248,6 +255,13 @@ fn qa_impact_labels_unowned_with_longest_codemap_and_falls_back() {
     let report = analyze(repo, &QaConfig::default(), &changes, None, None).unwrap();
     assert_eq!(report.source, "registry");
     assert!(report.areas.is_empty());
+    assert!(
+        !report.warnings.iter().any(|w| w.contains("CODEMAP")),
+        "journey registry must suppress stale CODEMAP warnings: {:?}",
+        report.warnings
+    );
+    let registry_note = render_impact(&serde_json::to_value(&report).unwrap());
+    assert!(!registry_note.contains("CODEMAP is stale"), "{registry_note}");
     let page = report
         .unowned
         .iter()
@@ -464,4 +478,29 @@ fn codemap_freshness_agrees_across_qa_impact_status_and_journeys_gh_1340() {
     commit(repo);
     publish();
     assert_eq!(counts(), (Some("1".to_owned()), Some(1), Some(1)));
+
+    // Adding a journey registry suppresses qa_impact stale-CODEMAP warnings
+    // (for both working-tree and committed-head snapshots) while `cas codemap status`
+    // and `cas qa journeys --status` continue reporting real drift.
+    write(
+        repo,
+        crate::qa_registry::DEFAULT_PATH,
+        "version: 1\nupdated: '2026-12-18'\njourneys:\n  - id: core\n    status: live\n    seeded: true\n    entry: {url: /, trigger: Open}\n    owners: ['src/a.ts']\n",
+    );
+    let head = commit(repo);
+    publish();
+    assert_eq!(counts(), (None, Some(2), Some(2)));
+    let delivered = analyze(
+        repo,
+        &QaConfig::default(),
+        &[Change::modified("src/a.ts")],
+        None,
+        Some(&head),
+    )
+    .unwrap();
+    assert!(
+        !delivered.warnings.iter().any(|w| w.contains("CODEMAP")),
+        "delivered QA impact must suppress stale CODEMAP warning when registry exists: {:?}",
+        delivered.warnings
+    );
 }

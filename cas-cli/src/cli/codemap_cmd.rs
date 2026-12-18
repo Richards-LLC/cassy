@@ -3,7 +3,7 @@ use std::path::Path;
 use clap::Subcommand;
 
 use crate::hooks::handlers::handlers_events::codemap::{
-    CodemapPending, evaluate_codemap_at,
+    CodemapPending, evaluate_codemap_freshness_at,
 };
 
 use super::Cli;
@@ -38,7 +38,7 @@ fn execute_status(measurement: &Measurement) -> anyhow::Result<()> {
     let last_updated = measurement.last_updated(".claude/CODEMAP.md")
         .unwrap_or_else(|| get_codemap_last_updated(&codemap_path));
     println!("  Last updated: {last_updated}");
-    if let Some(evaluation) = evaluate_codemap_at(measurement) {
+    if let Some(evaluation) = evaluate_codemap_freshness_at(measurement) {
         match evaluation.staleness {
             None => println!("  Status: up to date"),
             Some(staleness) => {

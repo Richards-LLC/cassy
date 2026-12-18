@@ -7,7 +7,7 @@ import { machineMonogram } from "./machine-accent";
 import { providerAvatarMarkup } from "./provider-mark";
 import { appendInline, plainTextMarkdown, renderMarkdown } from "./markdown-renderer";
 import { hydrateReplyFiles, hydrateReplyImages } from "./reply-images";
-import { hydrateReplyLinks, parseReplyLink, replyLinksAnswered } from "./reply-links";
+import { hydrateReplyLinks, parseReplyLink, replyLinksAnswer } from "./reply-links";
 import type { ProgressTask } from "./progress-model";
 import { syncReplyFold } from "./reply-fold";
 import type { ArtifactViewResult } from "./artifact-open";
@@ -835,7 +835,7 @@ export class ConversationView {
       this.foldReplies = new Map(replies.map(event => {
         const reply = event.value;
         const kind = reply.kind ?? "answer";
-        const pending = /\]\(reply:/i.test(reply.message) && !replyLinksAnswered(this.history.events, reply.notification_id);
+        const pending = /\]\(reply:/i.test(reply.message) && replyLinksAnswer(this.history.events, reply.notification_id) === undefined;
         return [`reply:${reply.notification_id}`, {
           key: `commander.reply-expanded:${JSON.stringify([reply.device_id, event.session ?? this.history.currentSession, reply.notification_id])}`,
           eligible: event !== newest && (kind === "answer" || kind === "status") && !pending && !/^\s*>\s*\[!(?:WARNING|CAUTION)\]/im.test(reply.message),
@@ -1393,7 +1393,7 @@ export class ConversationView {
     const earlierQuestion = reply?.reply_to_session ? this.earlierQuestion(reply) : undefined;
     // cas-97d58 F18: a live send repaints when its confirmation cue is due.
     const confirming = turn.event.kind === "send" && turn.event.value.state === "sending" ? this.history.awaitsConfirmation(turn.event.value) : undefined;
-    const linkAnswer = reply && /reply:/i.test(reply.message) ? replyLinksAnswered(this.history.events, reply.notification_id) : undefined;
+    const linkAnswer = reply && /reply:/i.test(reply.message) ? replyLinksAnswer(this.history.events, reply.notification_id) : undefined;
     const taskIds = reply ? [...reply.message.matchAll(/\]\((task:[^\n)]+)\)/gi)].flatMap(match => {
       const link = parseReplyLink(match[1]!);
       return link?.kind === "task" ? [link.id] : [];
@@ -2256,7 +2256,7 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
     if (node.matches(selector) || node.querySelector(selector)) markdownKeepsVisible.add(node);
   }
   hydrateReplyLinks(nodes, {
-    answered: () => context?.history ? replyLinksAnswered(context.history.events, reply.notification_id) : false,
+    answer: () => context?.history ? replyLinksAnswer(context.history.events, reply.notification_id) : undefined,
     pending: context?.replyLinkPending,
     respond: context?.respond ? text => context.respond!(reply, text) : undefined,
     tasks: context?.tasks,

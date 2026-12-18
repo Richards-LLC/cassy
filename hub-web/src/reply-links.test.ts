@@ -4,7 +4,7 @@ import { ConversationHistory, RECEIPT_TIMEOUT_MS } from "./conversation-history"
 import { ConversationView } from "./conversation-view";
 import { renderMarkdown } from "./markdown-renderer";
 import type { ProgressTask } from "./progress-model";
-import { parseReplyLink } from "./reply-links";
+import { parseReplyLink, replyLinksAnswer } from "./reply-links";
 import type { OperatorReply } from "./types";
 
 const question: OperatorReply = {
@@ -64,20 +64,24 @@ describe("Cassy links in supervisor replies", () => {
     await vi.waitFor(() => expect(respond).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ notification_id: 10 }), "Ship it & watch"));
     await vi.waitFor(() => expect(history.events.filter(event => event.kind === "send")).toHaveLength(1));
     view.update();
-    expect(buttons().every(button => button.disabled && button.dataset.answered === "false")).toBe(true);
+    expect(buttons().every(button => button.disabled && button.dataset.answered === "false" && button.dataset.chosen === undefined)).toBe(true);
     buttons()[1]!.click();
     expect(respond).toHaveBeenCalledTimes(1);
     expect(history.unconfirmSilent(200 + RECEIPT_TIMEOUT_MS)).toEqual(["answer"]);
     view.update();
-    expect(buttons().every(button => button.disabled && button.dataset.answered === "false")).toBe(true);
+    expect(buttons().every(button => button.disabled && button.dataset.answered === "false" && button.dataset.chosen === undefined)).toBe(true);
     buttons()[1]!.click();
     expect(respond).toHaveBeenCalledTimes(1);
     history.reject("answer", "Not sent");
     view.update();
-    expect(buttons().every(button => !button.disabled && button.dataset.answered === "false")).toBe(true);
+    expect(buttons().every(button => !button.disabled && button.dataset.answered === "false" && button.dataset.chosen === undefined)).toBe(true);
     history.acknowledge({ client_ref: "answer", notification_id: 11, target: "sup", stamped: true });
     view.update();
-    expect(buttons().every(button => button.disabled && button.dataset.answered === "true")).toBe(true);
+    expect(buttons().map(button => ({ disabled: button.disabled, answered: button.dataset.answered, chosen: button.dataset.chosen, title: button.title }))).toEqual([
+      { disabled: true, answered: "true", chosen: "true", title: "Chosen answer" },
+      { disabled: true, answered: "true", chosen: undefined, title: "Answered" },
+      { disabled: true, answered: "true", chosen: undefined, title: "Answered" },
+    ]);
     const originalBubble = view.element.querySelector('.conversation-turn[data-key="reply:10"]');
     tasks = [{ ...tasks[0]!, title: "New title", updated_at: "later" }, { id: "cas-9999", title: "Unrelated", status: "blocked" }];
     view.update();
@@ -103,26 +107,57 @@ describe("Cassy links in supervisor replies", () => {
     restored.hydrateReply({ ...question, session: "sup", at: "2026-12-10T15:00:00Z" });
     restored.hydrateSend({ notification_id: 11, target: "sup", text: "Ship it & watch", reply_to: 10, session: "sup", at: "2026-12-10T15:01:00Z", state: "acknowledged", stamped: true, device_id: "device" });
     const reloaded = mount(restored, options);
-    expect([...reloaded.element.querySelectorAll<HTMLButtonElement>(".reply-option")].every(button => button.disabled && button.dataset.answered === "true")).toBe(true);
+    expect([...reloaded.element.querySelectorAll<HTMLButtonElement>(".reply-option")].map(button => ({ disabled: button.disabled, answered: button.dataset.answered, chosen: button.dataset.chosen }))).toEqual([
+      { disabled: true, answered: "true", chosen: "true" },
+      { disabled: true, answered: "true", chosen: undefined },
+      { disabled: true, answered: "true", chosen: undefined },
+    ]);
   });
 
   it.each([
-    ["acknowledged", "sup", "sup", undefined, true], ["sending", "sup", "sup", undefined, false],
-    ["error", "sup", "sup", undefined, false], ["unconfirmed", "sup", "sup", undefined, false],
-    ["acknowledged", "other", "sup", undefined, false],
-    ["sending", "sup", undefined, 10, false], ["acknowledged", "other", "sup", 10, true],
-    ["delivered", "sup", "sup", 10, true], ["replied", "sup", "sup", 10, true],
-    ["acknowledged", "sup", undefined, undefined, true],
-    ["error", "sup", undefined, 10, false], ["unconfirmed", "sup", undefined, 10, false],
-  ] as const)("%s send in %s for reply session %s, replyTo=%s leaves answered=%s", (state, session, replySession, replyTo, answered) => {
+    ["acknowledged", "sup", "sup", undefined, "Hold", true, 1],
+    ["acknowledged", "sup", "sup", undefined, "Ship", true, undefined],
+    ["sending", "sup", "sup", undefined, "Hold", false, undefined],
+    ["error", "sup", "sup", undefined, "Hold", false, undefined],
+    ["unconfirmed", "sup", "sup", undefined, "Hold", false, undefined],
+    ["acknowledged", "other", "sup", undefined, "Hold", false, undefined],
+    ["sending", "sup", undefined, 10, "Ship it & watch", false, undefined],
+    ["acknowledged", "other", "sup", 10, "Ship it & watch", true, 0],
+    ["delivered", "sup", "sup", 10, "Review", true, 2],
+    ["replied", "sup", "sup", 10, "Ship it & watch", true, 0],
+    ["acknowledged", "sup", undefined, undefined, "Hold", true, 1],
+    ["acknowledged", "sup", "sup", 99, "Hold", true, undefined],
+    ["error", "sup", undefined, 10, "Ship it & watch", false, undefined],
+    ["unconfirmed", "sup", undefined, 10, "Ship it & watch", false, undefined],
+  ] as const)("%s send in %s for reply session %s, replyTo=%s (%s) leaves answered=%s chosen=%s", (state, session, replySession, replyTo, text, answered, chosenIndex) => {
     const history = new ConversationHistory();
     history.currentSession = "sup";
     history.hydrateReply({ ...question, at: "2026-12-10T15:00:00Z", ...(replySession === undefined ? {} : { session: replySession }) }, 100);
-    history.submit("answer", "sup", "Ship", 200, replyTo, session);
+    history.submit("answer", "sup", text, 200, replyTo, session);
     for (const event of history.events) if (event.kind === "send") event.value.state = state;
     const view = mount(history, { supervisor: "sup", respond: vi.fn() });
-    expect(view.element.querySelectorAll(".reply-option")).toHaveLength(3);
+    const chips = [...view.element.querySelectorAll<HTMLButtonElement>(".reply-option")];
+    expect(chips).toHaveLength(3);
     const pending = (state === "sending" || state === "unconfirmed") && replyTo === question.notification_id;
-    expect([...view.element.querySelectorAll<HTMLButtonElement>(".reply-option")].every(button => button.disabled === (answered || pending) && button.dataset.answered === String(answered))).toBe(true);
+    expect(chips.map(button => ({
+      disabled: button.disabled,
+      answered: button.dataset.answered,
+      chosen: button.dataset.chosen,
+    }))).toEqual(chips.map((_, index) => ({
+      disabled: answered || pending,
+      answered: String(answered),
+      chosen: index === chosenIndex ? "true" : undefined,
+    })));
+  });
+
+  it("prefers direct replyTo over an earlier settled send after the reply", () => {
+    const history = new ConversationHistory();
+    history.currentSession = "sup";
+    history.hydrateReply({ ...question, session: "sup", at: "2026-12-10T15:00:00Z" });
+    history.hydrateSend({ notification_id: 11, target: "sup", text: "Hold", session: "sup", at: "2026-12-10T15:01:00Z", state: "acknowledged", stamped: true, device_id: "device" });
+    history.hydrateSend({ notification_id: 12, target: "sup", text: "Review", reply_to: 10, session: "sup", at: "2026-12-10T15:02:00Z", state: "acknowledged", stamped: true, device_id: "device" });
+    expect(replyLinksAnswer(history.events, 10)).toBe("Review");
+    const view = mount(history, { supervisor: "sup", respond: vi.fn() });
+    expect([...view.element.querySelectorAll<HTMLButtonElement>(".reply-option")].map(button => button.dataset.chosen)).toEqual([undefined, undefined, "true"]);
   });
 });

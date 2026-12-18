@@ -2167,7 +2167,9 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 .thread .markdown-code, .pinned-ask .markdown-code { max-width: 100%; margin: calc(10 * var(--space-unit)) 0 0; padding: calc(10 * var(--space-unit)) var(--space-3); border-radius: var(--radius-control); background: var(--sheet-bg); color: var(--ink); font: var(--weight-regular) calc(12.5 * var(--type-unit))/1.45 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 .thread .markdown-link, .pinned-ask .markdown-link { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .reply-option {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   max-inline-size: 100%;
   min-block-size: var(--rail-item-min);
   margin-block: var(--space-1);
@@ -2177,12 +2179,39 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
   background: var(--bg-raised);
   color: var(--ink);
   font: inherit;
+  text-align: start;
+  vertical-align: middle;
   white-space: normal;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
 .reply-option:focus-visible, .reply-task:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: var(--space-1); }
 .reply-option:disabled { cursor: default; color: var(--ink-mid); }
+.reply-option[data-answered="true"] {
+  opacity: 1;
+  border-color: var(--line-subtle);
+  background: var(--color-transparent);
+  color: var(--ink-mid);
+}
+.reply-option[data-chosen="true"] {
+  opacity: 1;
+  padding: calc(var(--space-2) - var(--line-width)) calc(var(--space-3) - var(--line-width));
+  border: var(--state-rule-width) var(--line-style) var(--color-action);
+  background: var(--bg-active);
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+}
+.reply-option[data-chosen="true"]::before {
+  content: "✓";
+  flex: none;
+  color: var(--color-action);
+  font-weight: var(--weight-semibold);
+}
+@media (forced-colors: active) {
+  .reply-option[data-answered="true"] { border-color: GrayText; color: GrayText; }
+  .reply-option[data-chosen="true"] { border-color: Highlight; color: CanvasText; }
+  .reply-option[data-chosen="true"]::before { color: Highlight; }
+}
 /* cas-239c: a task reference sits inside a sentence or a table cell, so it is a
  * quiet tag on the text's baseline, not an answer pill: it never grows the line
  * box, and the bubble's own ink keeps its contrast on every surface. The
@@ -2218,7 +2247,6 @@ button.reply-task {
 /* A touch target is the tag's own box: an overhanging hit area would cover the
  * tag stacked above or below it and open the wrong task. */
 @media (pointer: coarse) { button.reply-task { padding-block: calc(2 * var(--space-unit)); } }
-.reply-option[data-answered="true"]::after { content: " · Answered"; }
 .thread .bub.receipt { display: flex; gap: calc(9 * var(--space-unit)); }
 .thread .bub.receipt .receipt-text { min-width: 0; }
 .thread .tick { width: 15px; height: 15px; margin-top: var(--space-1); color: var(--state-ok); flex: none; display: block; }

@@ -39,6 +39,9 @@ for (const [zone, clock] of [["America/New_York", "10:30 AM"], ["America/Los_Ang
           await expect(option).toBeDisabled();
           await expect(option).toHaveAttribute("data-answered", "true");
         }
+        await expect(options.nth(0)).toHaveAttribute("data-chosen", "true");
+        await expect(options.nth(1)).not.toHaveAttribute("data-chosen");
+        await expect(options.nth(2)).not.toHaveAttribute("data-chosen");
         expect(hub.sends).toHaveLength(1);
         await expect(log).toContainText("Ship it & watch");
       });
@@ -63,6 +66,9 @@ for (const [zone, clock] of [["America/New_York", "10:30 AM"], ["America/Los_Ang
           await expect(option).toBeDisabled();
           await expect(option).toHaveAttribute("data-answered", "true");
         }
+        await expect(options.nth(0)).toHaveAttribute("data-chosen", "true");
+        await expect(options.nth(1)).not.toHaveAttribute("data-chosen");
+        await expect(options.nth(2)).not.toHaveAttribute("data-chosen");
         await expect(log.locator('time[datetime="2026-12-10T15:30:00Z"]')).toHaveText(clock);
         expect(hub.sends).toHaveLength(1);
       });

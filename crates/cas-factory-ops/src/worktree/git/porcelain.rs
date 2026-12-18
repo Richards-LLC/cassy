@@ -45,26 +45,24 @@ pub fn porcelain_status(repo: &Path) -> Option<Vec<PorcelainEntry>> {
         .env("GIT_OPTIONAL_LOCKS", "0")
         .arg("-C")
         .arg(repo)
-        .args(["status", "--porcelain=v1"])
+        .args(["status", "--porcelain=v1", "-z", "--no-renames"])
         .output()
         .ok()?;
     if !out.status.success() {
         return None;
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut entries = Vec::new();
-    for line in text.lines() {
-        if line.len() < 3 {
-            continue;
-        }
-        // Porcelain v1: "XY path", where XY are exactly 2 chars and then a space.
-        let (status, rest) = line.split_at(2);
-        // `rest` starts with a space; strip it.
-        let path = rest.trim_start().to_string();
-        entries.push(PorcelainEntry {
-            status: status.to_string(),
-            path,
-        });
+    let text = std::str::from_utf8(&out.stdout).ok()?;
+    if !text.is_empty() && !text.ends_with('\0') {
+        return None;
     }
-    Some(entries)
+    text.split_terminator('\0').map(|entry| {
+        let status = entry.get(..2)?;
+        let path = entry.get(2..)?.strip_prefix(' ')?;
+        if path.is_empty() || !(matches!(status, "??" | "!!")
+            || status != "  " && status.bytes().all(|byte| b" MADTU".contains(&byte)))
+        {
+            return None;
+        }
+        Some(PorcelainEntry { status: status.into(), path: path.into() })
+    }).collect()
 }

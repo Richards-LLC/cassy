@@ -8,6 +8,7 @@ pub mod gate_hold;
 pub mod premerge_verification;
 pub use worktree_ops::{check_runs_still_running, check_suite_passed};
 pub use worktree_ops::{rerun_workflow_run, retry_ci_status};
+pub use worktree_ops::{REVIEW_HOLD_REASONS, candidate_ci_status, stage_parked};
 pub use worktree_ops::delivery_ci_pending;
 pub use worktree_ops::delivery_tip_ci_conclusion;
 pub use worktree_ops::{delivery_tip_ci_reading, standing_ci_reads};

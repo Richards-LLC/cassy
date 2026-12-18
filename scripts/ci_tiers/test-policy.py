@@ -822,6 +822,11 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
         self.assertEqual(list(candidate['jobs']), ['full'])
         self.assertEqual({key: value for key, value in candidate['jobs']['full'].items() if key != 'secrets'},
                          {key: value for key, value in lane['jobs']['full'].items() if key != 'secrets'})
+        # cas-8ac3: a landing candidate runs the whole Rust tier; a lane tip keeps its diff class.
+        classify = policy.load(policy.ROOT / '.github/actions/classify-required-diff/action.yml')['runs']['steps'][0]
+        on_ref = lambda ref: self.gh_expr(classify['env']['LANDING_CANDIDATE'], {'github.ref': ref})
+        self.assertTrue(on_ref('refs/heads/factory/candidate/fixture/' + 'a' * 40))
+        self.assertFalse(on_ref('refs/heads/factory/fixture'))
         self.assertNotIn('factory/**', ci['on']['push']['branches'])
         self.assertIn('workflow_call', ci['on'])
         self.assertNotIn('pull_request_target', ci['on'])

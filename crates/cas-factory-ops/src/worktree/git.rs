@@ -1696,7 +1696,7 @@ impl GitOperations {
     /// set instead of refusing on any dirty path at all.
     pub fn merge_touched_paths(&self, target: &str, source: &str) -> Result<Vec<String>> {
         let output = Command::new("git")
-            .args(["diff", "--name-only", &format!("{target}...{source}"), "--"])
+            .args(["-c", "core.quotepath=false", "diff", "--no-renames", "--name-only", "-z", &format!("{target}...{source}"), "--"])
             .current_dir(&self.repo_root)
             .output()?;
 
@@ -1706,12 +1706,9 @@ impl GitOperations {
             ));
         }
 
-        Ok(String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_string)
-            .collect())
+        let paths = std::str::from_utf8(&output.stdout)
+            .map_err(|_| GitError::CommandFailed("merge paths contain a non-UTF-8 filename".into()))?;
+        Ok(paths.split_terminator('\0').map(str::to_owned).collect())
     }
 
     /// Merge `source_branch` into `target_branch` **without touching the
@@ -1756,6 +1753,30 @@ impl GitOperations {
     ) -> Result<Option<String>> {
         self.advance_via_temp_worktree(target_branch, |dir| {
             self.merge_branch_in_dir(dir, None, source_branch, true)
+        }, Some(publication))
+    }
+
+    /// cas-8ac3: advance `target_branch` to `candidate`, a proven landing
+    /// candidate that already merges `source` onto the target's tip, with the
+    /// same publication and compare-and-swap guarantees as a merge. No merge
+    /// runs here, so the tree that lands is exactly the tree that was proven.
+    pub fn land_commit_with_publication(
+        &self,
+        target_branch: &str,
+        source: &str,
+        candidate: &str,
+        publication: &mut MergePublication<'_>,
+    ) -> Result<Option<String>> {
+        self.advance_via_temp_worktree(target_branch, |dir| {
+            let holds = |commit: &str| Command::new("git")
+                .args(["merge-base", "--is-ancestor", commit, candidate])
+                .current_dir(dir).status().is_ok_and(|status| status.success());
+            if !holds("HEAD") || !holds(source) {
+                return Err(GitError::CommandFailed(format!(
+                    "Cannot land candidate {candidate}: it does not contain the tip of {target_branch} and {source}. No merge was attempted"
+                )));
+            }
+            Ok(Some(candidate.to_string()))
         }, Some(publication))
     }
 

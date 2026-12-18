@@ -1156,6 +1156,25 @@ esac
         self.assertEqual(command(self.repo, "git", "show", "HEAD:hub-web/dist/app.js").stdout,
                          command(self.repo, "git", "show", "train:hub-web/dist/app.js").stdout)
 
+    def test_only_exact_landing_candidate_skips_lane_checks_cas_c5a4(self):
+        source, head, env, receipts = self.non_head_push_fixture(web_change=True)
+        command(self.repo, "git", "update-ref", "refs/remotes/origin/main", self.base, check=True)
+        npm = self.repo / ".git/npm-fixture"
+        npm.write_text('#!/bin/sh\ntouch "$0.called"\nexit 1\n')
+        npm.chmod(0o755)
+        env["NPM"] = str(npm)
+        for branch in ("lane", f"candidate/lane/{head}", "candidate/lane", f"candidate/a/b/{source}"):
+            with self.subTest(branch=branch):
+                refused = command(self.repo, "git", "push", "origin", f"{source}:refs/heads/factory/{branch}", env=env)
+                self.assertNotEqual(refused.returncode, 0, refused.stderr)
+                self.assertIn("LANE_COMMANDER_OUTPUT", refused.stderr)
+
+        ref = f"refs/heads/factory/candidate/lane/{source}"
+        pushed = command(self.repo, "git", "push", "origin", f"{source}:{ref}", env=env)
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        self.assertFalse(npm.with_suffix(".called").exists())
+        self.assertFalse(list(receipts.iterdir()), "candidate publication must not run local fast rows")
+
     def non_head_push_fixture(self, web_change=False):
         remote = Path(self.scratch.name) / "remote.git"
         self.assertEqual(command(self.repo, "git", "init", "-q", "--bare", str(remote)).returncode, 0)

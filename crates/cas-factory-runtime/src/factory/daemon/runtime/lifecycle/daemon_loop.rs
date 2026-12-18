@@ -698,6 +698,10 @@ impl FactoryDaemon {
                         if let Err(error) = crate::factory_delivery_wake::follow_parked_pushes(&watch_cas_dir, &session_name) {
                             tracing::warn!(%error, "parked push follow deferred");
                         }
+                        // cas-8ac3: parked deliveries join their target's landing candidate.
+                        if let Err(error) = crate::factory_delivery_wake::stage_landing_candidates(&watch_cas_dir, &session_name) {
+                            tracing::warn!(%error, "landing candidate pass deferred");
+                        }
                         // cas-c24e: the poll's GitHub reads, shared with
                         // `cas factory ci-watch-dry-run` so their cost is measurable.
                         let runtime::ci_watch::GithubPoll {

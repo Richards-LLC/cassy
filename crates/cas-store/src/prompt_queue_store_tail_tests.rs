@@ -1163,6 +1163,13 @@ mod cas_bf890_notice_digest_tests {
         );
         let director_id = store.enqueue_urgent_with_outcome("director", "lead-sup", &director_body,
             Some(SESSION), None, None, false, Some(&QueueOrigin::Daemon)).unwrap().id();
+        store.conn.lock().unwrap().execute("UPDATE agents SET status='shutdown' WHERE name='lead-sup'", []).unwrap();
+        register(&store, "lead-sup-2", "supervisor", "active", SESSION);
+        let respawn_director_id = store.enqueue_urgent_with_outcome("director", "lead-sup-2", &director_body,
+            Some(SESSION), None, None, false, Some(&QueueOrigin::Daemon)).unwrap().id();
+        assert_eq!(kind_of(&store, respawn_director_id).as_deref(), Some("state"));
+        store.conn.lock().unwrap().execute("DELETE FROM agents WHERE name='lead-sup-2'", []).unwrap();
+        store.conn.lock().unwrap().execute("UPDATE agents SET status='active' WHERE name='lead-sup'", []).unwrap();
         let notices = SqliteSupervisorQueueStore::open(temp.path()).unwrap();
         notices.init().unwrap();
         let notice = notices.notify("lead-sup", "supervisor_notice",

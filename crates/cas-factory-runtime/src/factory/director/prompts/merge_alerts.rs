@@ -272,7 +272,13 @@ pub fn refresh_ci_merge_signal(
     let Some(original) = prompt.merge_alert.clone() else {
         return prompt_is_still_deliverable(prompt, data, repo_root);
     };
-    if crate::phase_outcome::merge_hold(cas_dir, &original.task_id).is_some() {
+    if crate::phase_outcome::merge_hold(cas_dir, &original.task_id).is_some()
+        || (prompt.is_merge_ready()
+            && data
+                .merge_pipeline_states
+                .get(&original.task_id)
+                .is_some_and(cas_factory::MergePipelineState::is_merge_in_flight))
+    {
         return false;
     }
     let task = cas_dir

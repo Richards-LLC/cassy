@@ -1082,6 +1082,7 @@ pub(crate) fn resolve_lifecycle_factory_session(
         .filter(|session| !session.trim().is_empty())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_prompt_body(
     kind: LifecycleTransition,
     task_id: &str,
@@ -1094,6 +1095,7 @@ fn build_prompt_body(
     factory_session: Option<&str>,
     occurrence_id: &str,
     branch_tip: Option<&str>,
+    ci_state: Option<&str>,
 ) -> String {
     let branch_tip_attribute = if matches!(
         kind,
@@ -1111,11 +1113,27 @@ fn build_prompt_body(
     } else {
         String::new()
     };
+    let ci_state = (kind == LifecycleTransition::AwaitingMerge)
+        .then_some(ci_state)
+        .flatten()
+        .map(str::trim)
+        .filter(|state| !state.is_empty());
+    let ci_attribute = ci_state
+        .map(|state| {
+            format!(
+                " ci=\"{}\"",
+                crate::prompt_revalidation::xml_attribute_value(state)
+            )
+        })
+        .unwrap_or_default();
+    let ci_line = ci_state
+        .map(|state| format!("CI: {state}\n"))
+        .unwrap_or_default();
     format!(
         "<task-lifecycle transition=\"{}\" task_id=\"{}\" old=\"{}\" new=\"{}\" actor=\"{}\" \
-         notification_id=\"{}\" occurrence=\"{}\"{branch_tip_attribute}>\n\
+         notification_id=\"{}\" occurrence=\"{}\"{branch_tip_attribute}{ci_attribute}>\n\
          Task {} — {}\n\
-         {}{}\
+         {}{}{}\
          </task-lifecycle>",
         kind.as_event_type(),
         task_id,
@@ -1127,6 +1145,7 @@ fn build_prompt_body(
         task_id,
         task_title,
         reason.map(|r| format!("Reason: {r}\n")).unwrap_or_default(),
+        ci_line,
         factory_session
             .map(|s| format!("Session: {s}\n"))
             .unwrap_or_default(),
@@ -1196,7 +1215,7 @@ pub fn emit_task_lifecycle_transition_with_branch_tip(
 ) -> Result<LifecyclePushResult, String> {
     emit_task_lifecycle_transition_in_project(
         supervisor_queue, prompt_queue, agent_store, task_id, task_title,
-        old_status, new_status, actor, reason, kind, occurrence_id, branch_tip, None, false,
+        old_status, new_status, actor, reason, kind, occurrence_id, branch_tip, None, None, false,
     )
 }
 
@@ -1215,6 +1234,7 @@ fn emit_task_lifecycle_transition_in_project(
     kind: LifecycleTransition,
     occurrence_id: &str,
     branch_tip: Option<&str>,
+    ci_state: Option<&str>,
     cas_dir: Option<&Path>,
     escalation: bool,
 ) -> Result<LifecyclePushResult, String> {
@@ -1232,7 +1252,7 @@ fn emit_task_lifecycle_transition_in_project(
             .ok_or("Worker host has no current train owner route")?;
         let key = transition_key(task_id,old_status,new_status,factory_session.as_deref(),kind,occurrence_id);
         let prompt = build_prompt_body(kind,task_id,task_title,old_status,new_status,actor,reason,0,
-            factory_session.as_deref(),occurrence_id,branch_tip);
+            factory_session.as_deref(),occurrence_id,branch_tip,ci_state);
         let message = PeerSend {
             project_id:crate::cloud::resolve_canonical_id(root).ok_or("Project has no canonical identity")?,
             sender_agent_id:worker.id, recipient_agent_id:recipient,
@@ -1294,6 +1314,7 @@ fn emit_task_lifecycle_transition_in_project(
         "recipient_factory_session": recipient.session,
         "occurrence_id": occurrence_id,
         "branch_tip": branch_tip,
+        "ci_state": ci_state,
         "verification_wait": verification_wait,
         "answered_blocker": answered_blocker,
         "transition_key": key,
@@ -1384,6 +1405,7 @@ fn emit_task_lifecycle_transition_in_project(
         factory_session.as_deref(),
         occurrence_id,
         branch_tip,
+        ci_state,
         &recipient.name,
         recipient.session.as_deref(),
         verification_wait,
@@ -1471,6 +1493,7 @@ pub fn reconcile_blocked_task_alert(
             reason,
             LifecycleTransition::Blocked,
             &start.min(task.updated_at).to_rfc3339(),
+            None,
             None,
             Some(root),
             escalation,
@@ -1715,6 +1738,7 @@ fn deliver_prompt_for_notification(
     factory_session: Option<&str>,
     occurrence_id: &str,
     branch_tip: Option<&str>,
+    ci_state: Option<&str>,
     recipient_target: &str,
     recipient_session: Option<&str>,
     quiet_blocked_wait: bool,
@@ -1732,6 +1756,7 @@ fn deliver_prompt_for_notification(
         factory_session,
         occurrence_id,
         branch_tip,
+        ci_state,
     );
     let mut summary = format!("{}: {} ({})", kind.as_event_type(), task_id, occurrence_id);
     if let Some(cause) = supervisor_queue.hold_cause(notification_id).ok().flatten() {
@@ -1930,6 +1955,11 @@ fn deliver_lifecycle_outbox_row_with_agents(
         }
     };
 
+    let ci_state = payload
+        .get("ci_state")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty());
+
     // A pending durable row may outlive its saved destination. Resolve again
     // immediately before admitting the prompt, including legacy outbox rows.
     let recipient = match agents {
@@ -1964,6 +1994,7 @@ fn deliver_lifecycle_outbox_row_with_agents(
         factory_session,
         occurrence_id,
         branch_tip,
+        ci_state,
         recipient
             .as_ref()
             .map(|r| r.name.as_str())
@@ -2088,6 +2119,7 @@ impl CasCore {
             kind,
             occurrence_id,
             None,
+            None,
         )
     }
 
@@ -2105,6 +2137,7 @@ impl CasCore {
         kind: LifecycleTransition,
         occurrence_id: &str,
         branch_tip: Option<&str>,
+        ci_state: Option<&str>,
     ) -> Result<LifecyclePushResult, String> {
         let agent_store = self
             .open_agent_store()
@@ -2132,6 +2165,7 @@ impl CasCore {
             kind,
             occurrence_id,
             branch_tip,
+            ci_state,
             Some(&self.cas_root),
             false,
         ) {

@@ -453,3 +453,328 @@ async fn park_publishes_its_row_to_cloud_instead_of_waiting_for_the_tick_cas_0ba
         .map(|item| item.entity_id).collect();
     assert_eq!(still_queued, [unrelated.id], "the published row leaves the queue; the other stays");
 }
+
+#[test]
+fn park_ci_green_merge_causes_at_most_three_supervisor_wakes_cas_bf5ff() {
+    use cas_factory_runtime::factory::daemon::runtime::{ci_watch, delivery, queue_and_events};
+    use cas_factory_runtime::factory::director::{MergeAlertEvidence, Prompt};
+    use cas_store::{AgentStore, PromptQueueStore, ReminderStore, TaskStore};
+    use std::os::unix::fs::PermissionsExt;
+
+    const SESSION: &str = "relay-fixture-session";
+
+    let setup_case = |case_name: &str, ci_status: &str, ci_conclusion: Option<&str>| {
+        let mut env = TestEnvGuard::temp_home();
+        env.set("CAS_FACTORY_SESSION", SESSION);
+        let dir = TempDir::new().unwrap();
+        let repo = dir.path().join("project");
+        let origin = dir.path().join("origin.git");
+        std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
+        std::fs::write(repo.join(".github/workflows/ci.yml"), "name: CI\non: push\n").unwrap();
+        git(dir.path(), &["init", "--bare", "-q", origin.to_str().unwrap()]);
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        git(&repo, &["commit", "--allow-empty", "-qm", "base"]);
+        git(&repo, &["push", "-q", "origin", "main"]);
+        let root = repo.join(".cas");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = \"fixture\"\n").unwrap();
+        let (core, tasks, _, mut task) = close_relay_fixture_cas_3a82(&root);
+        let branch = crate::factory_isolation::worker_task_branch("relay-worker", &task.id);
+        git(&repo, &["checkout", "-qb", &branch]);
+        let tip = commit_local(&repo, &format!("{case_name}.rs"), &format!("delivery {case_name}"));
+        git(&repo, &["push", "-q", "origin", &branch]);
+        git(
+            &repo,
+            &[
+                "config",
+                &format!("url.{}.insteadOf", origin.display()),
+                &format!("https://github.com/acme/{case_name}.git"),
+            ],
+        );
+        git(
+            &repo,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                &format!("https://github.com/acme/{case_name}.git"),
+            ],
+        );
+        let gh = root.join("gh-fixture");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\nif [ \"$1 $2\" = 'repo view' ]; then printf '%s\\n' '{{\"nameWithOwner\":\"acme/{case_name}\"}}'; else cat \"{}/ci.json\"; fi\n",
+                root.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        env.set(cas_runtime::github_repo::GH_BIN_ENV, &gh);
+        let check_runs = serde_json::json!({
+            "check_runs": [{
+                "id": 1001,
+                "name": "Fast Validation — suite shard",
+                "status": ci_status,
+                "conclusion": ci_conclusion,
+                "head_sha": tip,
+            }]
+        });
+        std::fs::write(root.join("ci.json"), check_runs.to_string()).unwrap();
+        task.deliverables.work_target = Some(cas_types::WorkTarget {
+            repo_selector: "project:fixture".into(),
+            target_branch: "main".into(),
+        });
+        tasks.update(&task).unwrap();
+        let task = tasks.get(&task.id).unwrap();
+        (env, dir, repo, root, core, tasks, task, branch, tip)
+    };
+
+    let make_ready_prompt = |task_id: &str, branch: &str, tip: &str, target: &str| Prompt {
+        target: target.into(),
+        text: format!("READY TO MERGE — CI completed successfully for delivery {tip}."),
+        retract_task: Some(task_id.into()),
+        retract_worker: None,
+        retract_epic: None,
+        drop_if_worker_assigned: None,
+        merge_ready: true,
+        merge_alert: Some(MergeAlertEvidence {
+            task_id: task_id.into(),
+            factory_branch: branch.into(),
+            factory_tip: tip.into(),
+            checked_epic_ref: "origin/main".into(),
+            epic_sha: "0".repeat(40),
+            unmerged_count: 1,
+            ref_disagreement: None,
+            push_required: false,
+        }),
+        stall_nudge_task: None,
+        durable_retry: true,
+    };
+
+    let write_preparing_receipt = |root: &std::path::Path, task_id: &str, pid: u32| {
+        let dir = root.join("merge-receipts");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("99999999-0000-0000-0000-000000000000.json");
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "receipt_id": "99999999-0000-0000-0000-000000000000",
+                "task_id": task_id,
+                "source": "relay-worker",
+                "process_id": pid,
+                "state": "preparing",
+                "mutation_outcome": "IN_PROGRESS"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        path
+    };
+
+    let fire_ci_completed = |root: &std::path::Path, task_id: &str, tip: &str| {
+        let reminders = crate::store::open_reminder_store(root).unwrap();
+        let records = crate::store::open_supervisor_queue_store(root).unwrap();
+        let prompts = crate::store::open_prompt_queue_store(root).unwrap();
+        let names = std::collections::HashMap::from([(
+            "relay-supervisor-id".to_string(),
+            "relay-supervisor".to_string(),
+        )]);
+        let ci_row = reminders
+            .list_for_task(task_id)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.trigger_event.as_deref() == Some("ci_completed") && r.status == cas_store::ReminderStatus::Pending)
+            .expect("pending ci_completed reminder");
+        let wake = ci_watch::CiWake {
+            reminder: ci_row,
+            condition: ci_watch::CiCompleted { sha: tip.into(), workflow: Some("CI".into()) },
+            runs: vec![ci_watch::CiRun {
+                id: 77,
+                workflow_id: Some(1),
+                name: "CI".into(),
+                head_branch: "factory/relay-worker".into(),
+                head_sha: tip.into(),
+                html_url: "https://github.test/runs/77".into(),
+                status: "completed".into(),
+                conclusion: Some("success".into()),
+                event: "push".into(),
+                run_attempt: 1,
+                check_suite_id: None,
+                created_at: None,
+                updated_at: Some(chrono::Utc::now()),
+            }],
+        };
+        queue_and_events::fire_reminder(
+            &wake.reminder,
+            &reminders,
+            &Some(records),
+            &Some(prompts),
+            SESSION,
+            "relay-supervisor",
+            &names,
+            Some(&queue_and_events::ReminderTriggerContext::ci(&wake)),
+            root,
+        );
+    };
+
+    let emit_merge_outcome = |root: &std::path::Path, task_id: &str, tip: &str| {
+        let agents = crate::store::open_agent_store(root).unwrap();
+        let sup = agents.get("relay-supervisor-id").unwrap();
+        crate::supervisor_notices::enqueue_once(
+            root,
+            &crate::supervisor_notices::Recipient::agent(&sup),
+            "merge_outcome",
+            &format!("Task {task_id} merged to main at {tip}."),
+            &format!("merge_outcome:{task_id}:{tip}"),
+            Some(serde_json::json!({"task_id": task_id, "outcome": "merged"})),
+        )
+        .unwrap();
+    };
+
+    {
+        let (_env, _dir, repo, root, core, tasks, task, branch, tip) =
+            setup_case("bf5ff-pending-then-green", "in_progress", None);
+        core.park_task_awaiting_merge(
+            &tasks, &task, &task, &task, "MERGE REQUIRED", "delivery ready",
+            Some(tip.clone()), false, Some(branch.clone()), None, ParkSource::Delivery,
+        )
+        .unwrap();
+        let prompts = crate::store::open_prompt_queue_store(&root).unwrap();
+        let park_rows = prompts.peek_for_targets(&["relay-supervisor"], Some(SESSION), 20).unwrap();
+        assert_eq!(park_rows.len(), 1);
+        assert!(park_rows[0].prompt.contains("ci=\"pending\""), "{}", park_rows[0].prompt);
+        assert!(park_rows[0].prompt.contains("CI: pending"), "{}", park_rows[0].prompt);
+
+        fire_ci_completed(&root, &task.id, &tip);
+        let ready_prompt = make_ready_prompt(&task.id, &branch, &tip, "relay-supervisor");
+        let director_id = delivery::enqueue_merge_ready_prompt(&root, SESSION, &ready_prompt).unwrap();
+        assert!(director_id.is_some());
+
+        write_preparing_receipt(&root, &task.id, std::process::id());
+        assert!(
+            delivery::enqueue_merge_ready_prompt(&root, SESSION, &ready_prompt)
+                .unwrap()
+                .is_none(),
+            "director READY TO MERGE must be suppressed while merge receipt is in flight"
+        );
+        git(&repo, &["checkout", "-q", "main"]);
+        git(&repo, &["merge", "--no-ff", "-qm", "land delivery", &branch]);
+        git(&repo, &["push", "-q", "origin", "main"]);
+        let reminders = crate::store::open_reminder_store(&root).unwrap();
+        let watch = reminders
+            .list_for_task(&task.id)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.trigger_event.as_deref() == Some("branch_contained_in"))
+            .unwrap();
+        let wake = crate::mcp::host::task_tests::probe_external_reminder(&repo, &watch).remove(0);
+        wake.fire(&root, SESSION, "relay-supervisor-id", "relay-supervisor");
+
+        emit_merge_outcome(&root, &task.id, &tip);
+        let wakes = prompts.peek_for_targets(&["relay-supervisor"], Some(SESSION), 20).unwrap();
+        assert!(wakes.len() <= 3, "expected <= 3 supervisor wakes, got {}: {wakes:?}", wakes.len());
+        assert_eq!(wakes.len(), 3, "park + ci_completed + merge_outcome: {wakes:?}");
+        assert!(
+            wakes.iter().all(|row| !row.prompt.contains("<cas-director-ready>")),
+            "director READY TO MERGE must never produce an extra wake: {wakes:?}"
+        );
+    }
+
+    {
+        let (_env, _dir, _repo, root, core, tasks, task, branch, tip) =
+            setup_case("bf5ff-merge-in-flight", "in_progress", None);
+        core.park_task_awaiting_merge(
+            &tasks, &task, &task, &task, "MERGE REQUIRED", "delivery ready",
+            Some(tip.clone()), false, Some(branch.clone()), None, ParkSource::Delivery,
+        )
+        .unwrap();
+        write_preparing_receipt(&root, &task.id, std::process::id());
+        fire_ci_completed(&root, &task.id, &tip);
+        let ready_prompt = make_ready_prompt(&task.id, &branch, &tip, "relay-supervisor");
+        assert!(
+            delivery::enqueue_merge_ready_prompt(&root, SESSION, &ready_prompt)
+                .unwrap()
+                .is_none(),
+            "zero READY TO MERGE while merge receipt is in flight"
+        );
+        emit_merge_outcome(&root, &task.id, &tip);
+        let prompts = crate::store::open_prompt_queue_store(&root).unwrap();
+        let wakes = prompts.peek_for_targets(&["relay-supervisor"], Some(SESSION), 20).unwrap();
+        assert_eq!(wakes.len(), 2, "park + merge_outcome only when merge already in flight: {wakes:?}");
+        assert!(
+            wakes.iter().all(|row| !row.prompt.contains("ci_completed") && !row.prompt.contains("<cas-director-ready>")),
+            "ci_completed must be state-only and READY TO MERGE must not wake: {wakes:?}"
+        );
+        let all = prompts.peek_all(20).unwrap();
+        let ci_row = all
+            .iter()
+            .find(|row| row.prompt.contains("ci_completed"))
+            .expect("ci_completed must still record state-only update");
+        assert!(ci_row.prompt.starts_with("<cas-message-quiet/>\n"), "{}", ci_row.prompt);
+        let conn = cas_store::shared_db::shared_connection(&root.join("cas.db")).unwrap();
+        let db_kind: Option<String> = conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT kind FROM prompt_queue WHERE id=?1", [ci_row.id], |row| row.get(0))
+            .unwrap();
+        assert_eq!(db_kind.as_deref(), Some("state"));
+    }
+
+    {
+        let (_env, _dir, _repo, root, core, tasks, task, branch, tip) =
+            setup_case("bf5ff-already-green", "completed", Some("success"));
+        core.park_task_awaiting_merge(
+            &tasks, &task, &task, &task, "MERGE REQUIRED", "delivery ready",
+            Some(tip.clone()), false, Some(branch.clone()), None, ParkSource::Delivery,
+        )
+        .unwrap();
+        let prompts = crate::store::open_prompt_queue_store(&root).unwrap();
+        let park_rows = prompts.peek_for_targets(&["relay-supervisor"], Some(SESSION), 20).unwrap();
+        assert_eq!(park_rows.len(), 1);
+        assert!(park_rows[0].prompt.contains("ci=\"success\""), "{}", park_rows[0].prompt);
+        assert!(park_rows[0].prompt.contains("CI: success"), "{}", park_rows[0].prompt);
+        let reminders = crate::store::open_reminder_store(&root).unwrap();
+        let pending = reminders.list_for_task(&task.id).unwrap();
+        assert!(
+            pending.iter().all(|row| row.trigger_event.as_deref() != Some("ci_completed")),
+            "already-green park must not arm automatic ci_completed reminder: {pending:?}"
+        );
+        let sup = crate::store::open_agent_store(&root).unwrap().get("relay-supervisor-id").unwrap();
+        let parked = tasks.get(&task.id).unwrap();
+        assert!(crate::factory_delivery_wake::watched(&root, &parked, &sup).unwrap());
+        write_preparing_receipt(&root, &task.id, std::process::id());
+        let ready_prompt = make_ready_prompt(&task.id, &branch, &tip, "relay-supervisor");
+        assert!(delivery::enqueue_merge_ready_prompt(&root, SESSION, &ready_prompt).unwrap().is_none());
+        emit_merge_outcome(&root, &task.id, &tip);
+        let wakes = prompts.peek_for_targets(&["relay-supervisor"], Some(SESSION), 20).unwrap();
+        assert_eq!(wakes.len(), 2, "park (with CI: success) + merge_outcome: {wakes:?}");
+    }
+
+    {
+        let (_env, _dir, _repo, root, core, tasks, task, branch, tip) =
+            setup_case("bf5ff-dead-pid-neg", "in_progress", None);
+        core.park_task_awaiting_merge(
+            &tasks, &task, &task, &task, "MERGE REQUIRED", "delivery ready",
+            Some(tip.clone()), false, Some(branch.clone()), None, ParkSource::Delivery,
+        )
+        .unwrap();
+        write_preparing_receipt(&root, &task.id, u32::MAX);
+        fire_ci_completed(&root, &task.id, &tip);
+        let prompts = crate::store::open_prompt_queue_store(&root).unwrap();
+        let wakes = prompts.peek_for_targets(&["relay-supervisor"], Some(SESSION), 20).unwrap();
+        assert_eq!(
+            wakes.len(),
+            2,
+            "negative control: dead-PID preparing receipt must NOT suppress ci_completed wake: {wakes:?}"
+        );
+        let ready_prompt = make_ready_prompt(&task.id, &branch, &tip, "relay-supervisor");
+        assert!(
+            delivery::enqueue_merge_ready_prompt(&root, SESSION, &ready_prompt)
+                .unwrap()
+                .is_some(),
+            "negative control: dead-PID preparing receipt must NOT suppress enqueue_merge_ready_prompt"
+        );
+    }
+}

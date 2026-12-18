@@ -3090,6 +3090,12 @@ mod workflow_bindings {
             ci_watch::local_workflow_defined(project, selector)
         }
 
+        fn tip_ci_state(&self, project: &Path, sha: &str) -> &'static str {
+            crate::mcp::tools::core::workflow::standing_ci_reads(|| {
+                crate::mcp::tools::core::workflow::delivery_tip_ci_conclusion(sha, project)
+            })
+        }
+
         fn git_probe(&self, project: &Path, args: &[&str]) -> Option<GitProbe> {
             let args: Vec<_> = args.iter().map(|arg| arg.to_string()).collect();
             let output = ci_watch::run_external_git_command(project, &args).ok()?;

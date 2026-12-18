@@ -564,13 +564,13 @@ pub fn fire_reminder(
         // mail to avoid accusing a healthy waiting worker of being wedged,
         // parses exactly what is written here.
         let event_context = triggering_event.map(|event| event.description.clone());
-        let task_status = reminder.task_id.as_deref().and_then(|task_id| {
+        let task_record = reminder.task_id.as_deref().and_then(|task_id| {
             crate::store::open_task_store_cached(cas_dir)
                 .ok()
                 .and_then(|store| store.get(task_id).ok())
-                .map(|task| task.status.to_string())
         });
-        let prompt = if reminder.cross_session {
+        let task_status = task_record.as_ref().map(|task| task.status.to_string());
+        let mut prompt = if reminder.cross_session {
             cas_store::format_cross_session_reminder_delivery(
                 reminder,
                 event_context.as_deref(),
@@ -583,14 +583,25 @@ pub fn fire_reminder(
                 task_status.as_deref(),
             )
         };
+        let operator_ask = reminder
+            .trigger_filter
+            .as_ref()
+            .is_some_and(|filter| filter.get("operator_ask").is_some());
+        let state_only = !operator_ask
+            && reminder_is_state_only(
+                reminder,
+                &target,
+                supervisor_name,
+                task_record.as_ref(),
+                cas_dir,
+            );
+        if state_only {
+            prompt = format!("{}\n{prompt}", crate::supervisor_message_wakes::QUIET);
+        }
 
         // cas-207e: a Commander ask's deadline wakes the supervisor as a
         // blocker, stamped by the daemon, so an idle pane acts on it now.
-        let enqueued = if reminder
-            .trigger_filter
-            .as_ref()
-            .is_some_and(|filter| filter.get("operator_ask").is_some())
-        {
+        let enqueued = if operator_ask {
             queue
                 .enqueue_idempotent(
                     &format!("operator-ask-deadline:{}", reminder.id),
@@ -644,15 +655,53 @@ pub fn fire_reminder(
             {
                 tracing::warn!(reminder = reminder.id, %error, "could not consume the reminder record");
             }
-            super::super::delivery::wake_daemon_after_enqueue(cas_dir);
+            if !state_only {
+                super::super::delivery::wake_daemon_after_enqueue(cas_dir);
+            }
             tracing::info!(
-                "Fired reminder #{} → {} ({}): {}",
+                "Fired reminder #{} → {} ({}){}: {}",
                 reminder.id,
                 target,
                 reminder.target_id,
+                if state_only { " [state-only]" } else { "" },
                 reminder.message
             );
         }
+    }
+}
+
+fn reminder_is_state_only(
+    reminder: &cas_store::Reminder,
+    target: &str,
+    supervisor_name: &str,
+    task: Option<&cas_types::Task>,
+    cas_dir: &std::path::Path,
+) -> bool {
+    let Some(task_id) = reminder.task_id.as_deref() else {
+        return false;
+    };
+    let target_is_supervisor = target == supervisor_name
+        || crate::store::open_agent_store(cas_dir)
+            .ok()
+            .and_then(|agents| agents.get(&reminder.target_id).ok())
+            .is_some_and(|agent| agent.role == cas_types::AgentRole::Supervisor);
+    if !target_is_supervisor {
+        return false;
+    }
+    let delivery_wake = reminder
+        .trigger_filter
+        .as_ref()
+        .is_some_and(|filter| filter.get("delivery_wake") == Some(&serde_json::Value::Bool(true)));
+    let in_flight = || match task {
+        Some(task) => cas_factory::task_merge_in_flight(cas_dir, task),
+        None => cas_factory::task_id_merge_in_flight(cas_dir, task_id),
+    };
+    match reminder.trigger_event.as_deref() {
+        Some("ci_completed") => in_flight() || (delivery_wake && task.is_some_and(cas_types::Task::is_terminal)),
+        Some("branch_contained_in") if delivery_wake => {
+            in_flight() || task.is_some_and(cas_types::Task::is_terminal)
+        }
+        _ => false,
     }
 }
 

@@ -36,6 +36,8 @@ pub trait DeliveryWakeHooks {
 
     fn normalize_target(&self, target: &str) -> String;
     fn local_workflow_defined(&self, project: &Path, selector: &str) -> bool;
+    /// Current CI conclusion for a delivery tip (`"success"`, `"failure"`, `"pending"`, `"unknown"`).
+    fn tip_ci_state(&self, project: &Path, sha: &str) -> &'static str;
     fn git_probe(&self, project: &Path, args: &[&str]) -> Option<GitProbe>;
     fn published_tip(&self, project: &Path, task: &Task) -> Option<(String, String)>;
     fn pushed_continuation(&self, project: &Path, task: &Task) -> Option<(String, String)>;
@@ -199,6 +201,7 @@ pub struct ArmPlan {
     sha: String,
     target: String,
     ci: bool,
+    pub ci_state: Option<&'static str>,
 }
 
 pub fn plan_task(root: &Path, task: &Task, actor: &str) -> Result<Option<ArmPlan>> {
@@ -212,9 +215,16 @@ pub fn plan_task(root: &Path, task: &Task, actor: &str) -> Result<Option<ArmPlan
     // cas-be96: a CI watch on a commit already in its target, or for a
     // workflow the repository does not define, polls GitHub forever. The
     // containment watch still reports the landing.
-    let project = root.parent().unwrap_or(root);
-    let ci = !contained(project, sha, &target) && Application.local_workflow_defined(project, "CI");
-    Ok(Some(ArmPlan { supervisor, task: task.id.clone(), sha: sha.to_string(), target, ci }))
+    let project = delivery_context(root, tasks.as_ref(), task)
+        .map(|(project, _)| project)
+        .unwrap_or_else(|_| root.parent().unwrap_or(root).to_path_buf());
+    let has_ci_workflow = !contained(&project, sha, &target) && Application.local_workflow_defined(&project, "CI");
+    let ci_state = (has_ci_workflow && task.delivery_mode == cas_types::DeliveryMode::PushBranch)
+        .then(|| Application.tip_ci_state(&project, sha));
+    let ci = has_ci_workflow
+        && !cas_factory::task_merge_in_flight(root, task)
+        && !matches!(ci_state, Some("success" | "failure"));
+    Ok(Some(ArmPlan { supervisor, task: task.id.clone(), sha: sha.to_string(), target, ci, ci_state }))
 }
 
 fn delivery_target(root: &Path, tasks: &dyn TaskStore, task: &Task) -> Result<(String, Option<WorkTarget>)> {
@@ -250,9 +260,18 @@ pub fn arm_plan(root: &Path, plan: &ArmPlan) -> Result<()> {
 }
 
 pub fn arm_task(root: &Path, task: &Task, actor: &str) -> Result<()> {
+    arm_task_with_ci_state(root, task, actor).map(|_| ())
+}
+
+/// Arm completion edges for a parked delivery and return the CI state observed for its tip.
+pub fn arm_task_with_ci_state(root: &Path, task: &Task, actor: &str) -> Result<Option<&'static str>> {
     match plan_task(root, task, actor)? {
-        Some(plan) => arm_plan(root, &plan),
-        None => Ok(()),
+        Some(plan) => {
+            let ci_state = plan.ci_state;
+            arm_plan(root, &plan)?;
+            Ok(ci_state)
+        }
+        None => Ok(None),
     }
 }
 
@@ -382,12 +401,18 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
         if task.status == TaskStatus::AwaitingMerge && holds_crown && crown_merge(root, &task).is_some() {
             let result = (|| -> Result<()> {
                 if !watched(root, &task, &supervisor)? {
+                    let has_ci_workflow = landed.is_none() && Application.local_workflow_defined(&project, "CI");
+                    let ci_state = (has_ci_workflow && task.delivery_mode == cas_types::DeliveryMode::PushBranch)
+                        .then(|| Application.tip_ci_state(&project, anchor));
                     arm_plan(root, &ArmPlan {
                         supervisor: supervisor.clone(),
                         task: task.id.clone(),
                         sha: anchor.to_string(),
                         target: target.clone(),
-                        ci: landed.is_none() && Application.local_workflow_defined(&project, "CI"),
+                        ci: has_ci_workflow
+                            && !cas_factory::task_merge_in_flight(root, &task)
+                            && !matches!(ci_state, Some("success" | "failure")),
+                        ci_state,
                     })?;
                 }
                 Ok(())
@@ -606,6 +631,7 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
         let waited = now.signed_duration_since(green_at);
         if waited <= chrono::Duration::minutes(GREEN_UNMERGED_MINUTES) { continue }
         let attempted = root.join("merge-ci-retries").join(format!("{}.json", task.id)).exists()
+            || cas_factory::task_merge_in_flight(root, &task)
             || cas_store::get_latest_verification_dispatch(root, &task.id)?
                 .is_some_and(|dispatch| dispatch.requested_at >= green_at);
         if attempted || !owned_by(root, &task, &supervisor) { continue }
@@ -627,8 +653,15 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
 /// watches before retiring automatic watches for the superseded boundary;
 /// explicit manual reminders keep their own lifecycle.
 pub fn advance_task(root: &Path, task: &Task, actor: &str, previous: Option<&str>) -> Result<()> {
-    arm_task(root, task, actor)?;
-    let Some(previous) = previous.filter(|old| Some(*old) != task.deliverables.factory_branch_anchor.as_deref()) else { return Ok(()) };
+    advance_task_with_ci_state(root, task, actor, previous).map(|_| ())
+}
+
+/// Refresh completion edges for an advanced delivery boundary and return the observed tip CI state.
+pub fn advance_task_with_ci_state(
+    root: &Path, task: &Task, actor: &str, previous: Option<&str>,
+) -> Result<Option<&'static str>> {
+    let ci_state = arm_task_with_ci_state(root, task, actor)?;
+    let Some(previous) = previous.filter(|old| Some(*old) != task.deliverables.factory_branch_anchor.as_deref()) else { return Ok(ci_state) };
     let lock = std::fs::OpenOptions::new().create(true).truncate(false)
         .read(true).write(true).open(root.join("delivery-wakes.lock"))?;
     lock.lock_exclusive()?;
@@ -645,7 +678,7 @@ pub fn advance_task(root: &Path, task: &Task, actor: &str, previous: Option<&str
             }
         }
     }
-    Ok(())
+    Ok(ci_state)
 }
 
 /// cas-33fb: a delivery watch whose commit its task has since replaced (a

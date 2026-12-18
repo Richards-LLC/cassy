@@ -303,9 +303,13 @@ impl CasCore {
                 // relay. A refused close stays a tool error for the worker.
                 // CloseRejected remains readable for legacy outbox records.
                 let actor = self.get_agent_id().unwrap_or_else(|_| "unknown".into());
-                if let Err(error) = crate::factory_delivery_wake::arm_task(&self.cas_root, &parked, &actor) {
-                    tracing::error!(task_id = %task.id, %error, "park committed without completion wake");
-                }
+                let ci_state = match crate::factory_delivery_wake::arm_task_with_ci_state(&self.cas_root, &parked, &actor) {
+                    Ok(state) => state,
+                    Err(error) => {
+                        tracing::error!(task_id = %task.id, %error, "park committed without completion wake");
+                        None
+                    }
+                };
                 let actor_name = self
                     .open_agent_store()
                     .ok()
@@ -323,6 +327,7 @@ impl CasCore {
                     super::super::supervisor_push::LifecycleTransition::AwaitingMerge,
                     &occurrence,
                     parked.deliverables.factory_branch_anchor.as_deref(),
+                    ci_state,
                 ) {
                     tracing::error!(
                         task_id = %task.id,
@@ -621,11 +626,15 @@ impl CasCore {
             }
             Ok(persisted_at) => {
                 let actor = self.get_agent_id().unwrap_or_else(|_| "unknown".into());
-                if let Err(error) = crate::factory_delivery_wake::advance_task(
+                let ci_state = match crate::factory_delivery_wake::advance_task_with_ci_state(
                     &self.cas_root, &advanced, &actor, task.deliverables.factory_branch_anchor.as_deref(),
                 ) {
-                    tracing::error!(task_id=%task.id, %error, "advanced delivery completion wakes not refreshed");
-                }
+                    Ok(state) => state,
+                    Err(error) => {
+                        tracing::error!(task_id=%task.id, %error, "advanced delivery completion wakes not refreshed");
+                        None
+                    }
+                };
                 let actor_name = self
                     .open_agent_store()
                     .ok()
@@ -644,6 +653,7 @@ impl CasCore {
                     super::super::supervisor_push::LifecycleTransition::AwaitingMerge,
                     &occurrence,
                     advanced.deliverables.factory_branch_anchor.as_deref(),
+                    ci_state,
                 ) {
                     tracing::error!(
                         task_id = %task.id,

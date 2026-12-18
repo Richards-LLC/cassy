@@ -6138,12 +6138,17 @@ fn supervisor_delivery_kind(
         ).optional()?.unwrap_or(0)
     } else { 0 };
     let mut key = vec![serde_json::json!(supervisor), serde_json::json!(task), serde_json::json!(head)];
+    let cycle_key = if cycle > 1 { cycle } else { 0 };
     if cycle > 1 { key.push(serde_json::json!(cycle)); }
     let episode = format!("merge_ready:{}", serde_json::Value::Array(key));
     let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM prompt_queue WHERE factory_session IS ?1 AND kind=?2
+        "SELECT EXISTS(SELECT 1 FROM prompt_queue WHERE factory_session IS ?1
+           AND kind GLOB 'merge_ready:*'
+           AND json_extract(CASE WHEN json_valid(substr(kind,13)) THEN substr(kind,13) ELSE '[]' END, '$[1]')=?2
+           AND json_extract(CASE WHEN json_valid(substr(kind,13)) THEN substr(kind,13) ELSE '[]' END, '$[2]')=?3
+           AND COALESCE(json_extract(CASE WHEN json_valid(substr(kind,13)) THEN substr(kind,13) ELSE '[]' END, '$[3]'), 0)=?4
            AND COALESCE(highest_stage,'enqueued') NOT IN ('dropped','suppressed','abandoned'))",
-        params![session, episode],
+        params![session, task, head, cycle_key],
         |row| row.get(0),
     )?;
     Ok(Some(if exists { DIGEST.into() } else { episode }))

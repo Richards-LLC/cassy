@@ -1,0 +1,3 @@
+# Unified diff patches and solve.sh heredoc diffs use single-space blank context lines.
+tasks/**/*.patch -whitespace
+tasks/**/solve.sh -whitespace

@@ -370,24 +370,162 @@ impl SqliteStore {
         Ok(())
     }
 
-    /// Update session metrics (entries created, tasks closed, tool uses)
-    pub fn update_session_metrics(
+    /// Compute and record a session's outcome from authoritative SQLite state
+    /// (closed tasks, entries, turns, and skill invocations).
+    pub fn compute_and_record_session_outcome(
         &self,
         session_id: &str,
-        entries_delta: i32,
-        tasks_delta: i32,
-        tool_uses_delta: i32,
-    ) -> Result<()> {
+    ) -> Result<cas_types::SessionOutcome> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
+
+        let table_exists = |name: &str| -> Result<bool> {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+                params![name],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(Into::into)
+        };
+
+        let (started_at, existing_tasks, existing_entries, existing_tools): (
+            Option<String>,
+            i64,
+            i64,
+            i64,
+        ) = conn
+            .query_row(
+                "SELECT started_at, tasks_closed, entries_created, tool_uses
+                 FROM sessions WHERE session_id = ?1",
+                params![session_id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, i64>(1)?.max(0),
+                        row.get::<_, i64>(2)?.max(0),
+                        row.get::<_, i64>(3)?.max(0),
+                    ))
+                },
+            )
+            .optional()?
+            .unwrap_or((None, 0, 0, 0));
+
+        let mut closed_tasks = existing_tasks;
+        if table_exists("tasks")? {
+            let mut predicates = vec![
+                "(t.assignee = ?1 AND (?2 IS NULL OR t.closed_at IS NULL OR t.closed_at >= ?2))"
+                    .to_string(),
+            ];
+            if table_exists("agents")? {
+                predicates.push(
+                    "(t.assignee IN (SELECT name FROM agents WHERE id = ?1 OR cc_session_id = ?1)
+                      AND (?2 IS NULL OR t.closed_at IS NULL OR t.closed_at >= ?2))"
+                        .to_string(),
+                );
+            }
+            if table_exists("task_leases")? {
+                predicates.push(
+                    "t.id IN (SELECT task_id FROM task_leases WHERE agent_id = ?1)".to_string(),
+                );
+            }
+            if table_exists("task_lease_history")? {
+                predicates.push(
+                    "t.id IN (SELECT task_id FROM task_lease_history WHERE agent_id = ?1)"
+                        .to_string(),
+                );
+            }
+            if table_exists("quality_events")? {
+                predicates.push(
+                    "t.id IN (SELECT task_id FROM quality_events
+                              WHERE kind = 'turn' AND actor = ?1 AND task_id IS NOT NULL)"
+                        .to_string(),
+                );
+            }
+            if table_exists("skill_invocations")? {
+                predicates.push(
+                    "t.id IN (SELECT task_id FROM skill_invocations
+                              WHERE session_id = ?1 AND task_id IS NOT NULL)"
+                        .to_string(),
+                );
+            }
+            let sql = format!(
+                "SELECT COUNT(DISTINCT t.id) FROM tasks t
+                 WHERE t.status = 'closed' AND ({})",
+                predicates.join(" OR ")
+            );
+            let measured: i64 = conn.query_row(
+                &sql,
+                params![session_id, started_at.as_deref()],
+                |row| row.get(0),
+            )?;
+            closed_tasks = closed_tasks.max(measured.max(0));
+        }
+
+        let mut learnings_created = existing_entries;
+        let mut observations_count = 0i64;
+        if table_exists("entries")? {
+            let (non_obs, obs): (i64, i64) = conn.query_row(
+                "SELECT
+                    SUM(CASE WHEN type != 'observation' THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN type = 'observation' THEN 1 ELSE 0 END)
+                 FROM entries
+                 WHERE session_id = ?1",
+                params![session_id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<i64>>(0)?.unwrap_or(0).max(0),
+                        row.get::<_, Option<i64>>(1)?.unwrap_or(0).max(0),
+                    ))
+                },
+            )?;
+            learnings_created = learnings_created.max(non_obs);
+            observations_count = obs;
+        }
+
+        let mut activity_count = existing_tools.max(observations_count);
+        if table_exists("quality_events")? {
+            let turns: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM quality_events WHERE kind = 'turn' AND actor = ?1",
+                params![session_id],
+                |row| row.get(0),
+            )?;
+            activity_count = activity_count.max(turns.max(0));
+        }
+        if table_exists("skill_invocations")? {
+            let skills: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM skill_invocations WHERE session_id = ?1",
+                params![session_id],
+                |row| row.get(0),
+            )?;
+            activity_count = activity_count.max(skills.max(0));
+        }
+
+        let outcome = if closed_tasks > 0 {
+            cas_types::SessionOutcome::TasksCompleted
+        } else if learnings_created > 0 {
+            cas_types::SessionOutcome::LearningsCreated
+        } else if activity_count > 0 {
+            cas_types::SessionOutcome::Exploration
+        } else {
+            cas_types::SessionOutcome::Abandoned
+        };
+
         conn.execute(
             "UPDATE sessions SET
-                entries_created = entries_created + ?1,
-                tasks_closed = tasks_closed + ?2,
-                tool_uses = tool_uses + ?3
-             WHERE session_id = ?4",
-            params![entries_delta, tasks_delta, tool_uses_delta, session_id],
+                outcome = ?1,
+                tasks_closed = MAX(tasks_closed, ?2),
+                entries_created = MAX(entries_created, ?3),
+                tool_uses = MAX(tool_uses, ?4)
+             WHERE session_id = ?5",
+            params![
+                outcome.to_string(),
+                closed_tasks.min(i32::MAX as i64) as i32,
+                learnings_created.min(i32::MAX as i64) as i32,
+                activity_count.min(i32::MAX as i64) as i32,
+                session_id,
+            ],
         )?;
-        Ok(())
+
+        Ok(outcome)
     }
 
     /// Get a session by ID

@@ -61,6 +61,11 @@ fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
 }
 
 #[test]
+fn agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_reads_cas_6d70a() {
+    real::agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_reads_cas_6d70a();
+}
+
+#[test]
 fn answers_to_terminal_questions_backfill_but_other_old_turns_do_not_cas_5c89() {
     real::answers_to_terminal_questions_backfill_but_other_old_turns_do_not_cas_5c89();
 }

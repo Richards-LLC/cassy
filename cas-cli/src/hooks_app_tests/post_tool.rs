@@ -156,3 +156,223 @@ fn post_tool_does_not_run_guardrail_for_read_hot_path() {
         "Read hot path must not touch guardrail state"
     );
 }
+
+#[test]
+fn post_tool_captures_claude_agy_codex_skill_reads_and_rejects_non_reads_and_failures() {
+    let mut env = TestEnvGuard::temp_home();
+    let project = tempfile::tempdir().unwrap();
+    let cas_root = crate::store::init_cas_dir(project.path()).unwrap();
+
+    // Create verified skill files on disk (one builtin-managed, one project skill with DMI).
+    let wt_dir = project.path().join(".claude/skills/cas-writing-tests");
+    let wt_refs = wt_dir.join("references");
+    std::fs::create_dir_all(&wt_refs).unwrap();
+    std::fs::write(
+        wt_dir.join("SKILL.md"),
+        "---\nname: cas-writing-tests\nmetadata:\n  managed_by: cas\n---\nline1\nline2\nline3\nline4\n",
+    )
+    .unwrap();
+    std::fs::write(wt_refs.join("tests.md"), "reference body line 1\nreference body line 2\n")
+        .unwrap();
+
+    let hidden_dir = project.path().join(".claude/skills/local-dmi");
+    std::fs::create_dir_all(&hidden_dir).unwrap();
+    std::fs::write(
+        hidden_dir.join("SKILL.md"),
+        "---\nname: local-dmi\ndisable-model-invocation: true\n---\n\nHidden body\n",
+    )
+    .unwrap();
+
+    let cwd = project.path().to_string_lossy().to_string();
+
+    // SessionStart records catalog presence distinguishing model-visible vs DMI across harnesses.
+    env.set("CAS_HOOK_HARNESS", "claude");
+    crate::hooks::build_context(
+        &HookInput {
+            session_id: "sess-claude".into(),
+            cwd: cwd.clone(),
+            hook_event_name: "SessionStart".into(),
+            ..Default::default()
+        },
+        5,
+        &cas_root,
+    )
+    .unwrap();
+    env.set("CAS_HOOK_HARNESS", "codex");
+    crate::hooks::build_context(
+        &HookInput {
+            session_id: "sess-codex".into(),
+            cwd: cwd.clone(),
+            hook_event_name: "SessionStart".into(),
+            ..Default::default()
+        },
+        5,
+        &cas_root,
+    )
+    .unwrap();
+
+    // 1. Claude native Skill tool (strips namespace prefix).
+    env.set("CAS_HOOK_HARNESS", "claude");
+    handle_post_tool_use(
+        &HookInput {
+            session_id: "sess-claude".into(),
+            cwd: cwd.clone(),
+            hook_event_name: "PostToolUse".into(),
+            tool_name: Some("Skill".into()),
+            tool_use_id: Some("toolu_skill_1".into()),
+            tool_input: Some(json!({ "skill": "cas:cas-writing-tests" })),
+            tool_response: Some(json!({ "content": "x".repeat(400) })),
+            ..Default::default()
+        },
+        Some(&cas_root),
+    )
+    .unwrap();
+
+    // 2. Claude partial Read on verified SKILL.md (exact returned bytes / 4).
+    handle_post_tool_use(
+        &HookInput {
+            session_id: "sess-claude".into(),
+            cwd: cwd.clone(),
+            hook_event_name: "PostToolUse".into(),
+            tool_name: Some("Read".into()),
+            tool_use_id: Some("toolu_read_1".into()),
+            tool_input: Some(json!({
+                "file_path": wt_dir.join("SKILL.md"),
+                "offset": 1,
+                "limit": 2
+            })),
+            tool_response: Some(json!({ "content": "a".repeat(80) })),
+            ..Default::default()
+        },
+        Some(&cas_root),
+    )
+    .unwrap();
+
+    // 3. Antigravity read_file on references/* and run_command shell read.
+    env.set("CAS_HOOK_HARNESS", "agy");
+    handle_post_tool_use(
+        &HookInput {
+            session_id: "sess-agy".into(),
+            cwd: cwd.clone(),
+            hook_event_name: "PostToolUse".into(),
+            tool_name: Some("read_file".into()),
+            tool_use_id: Some("agy_read_1".into()),
+            tool_input: Some(json!({ "Path": wt_refs.join("tests.md") })),
+            ..Default::default()
+        },
+        Some(&cas_root),
+    )
+    .unwrap();
+    handle_post_tool_use(
+        &HookInput {
+            session_id: "sess-agy".into(),
+            cwd: cwd.clone(),
+            hook_event_name: "PostToolUse".into(),
+            tool_name: Some("run_command".into()),
+            tool_use_id: Some("agy_cmd_1".into()),
+            tool_input: Some(json!({
+                "CommandLine": "cat .claude/skills/cas-writing-tests/SKILL.md"
+            })),
+            ..Default::default()
+        },
+        Some(&cas_root),
+    )
+    .unwrap();
+
+    // 4. Codex Bash real read command (`sed -n`).
+    env.set("CAS_HOOK_HARNESS", "codex");
+    handle_post_tool_use(
+        &HookInput {
+            session_id: "sess-codex".into(),
+            cwd: cwd.clone(),
+            hook_event_name: "PostToolUse".into(),
+            tool_name: Some("Bash".into()),
+            tool_use_id: Some("call_codex_1".into()),
+            tool_input: Some(json!({
+                "command": "sed -n '1,10p' .claude/skills/cas-writing-tests/SKILL.md"
+            })),
+            tool_response: Some(json!({ "exitCode": 0, "stdout": "y".repeat(120) })),
+            ..Default::default()
+        },
+        Some(&cas_root),
+    )
+    .unwrap();
+
+    // 5. Negative controls: rg/echo/git mentions, failed Bash, failed Read, non-skill Read.
+    for (tool_name, call_id, tool_input, tool_response) in [
+        (
+            "Bash",
+            "neg_rg",
+            json!({ "command": "rg cas-writing-tests .claude/skills/cas-writing-tests/SKILL.md" }),
+            Some(json!({ "exitCode": 0 })),
+        ),
+        (
+            "Bash",
+            "neg_echo",
+            json!({ "command": "echo .claude/skills/cas-writing-tests/SKILL.md" }),
+            Some(json!({ "exitCode": 0 })),
+        ),
+        (
+            "Bash",
+            "neg_git",
+            json!({ "command": "git log -p .claude/skills/cas-writing-tests/SKILL.md" }),
+            Some(json!({ "exitCode": 0 })),
+        ),
+        (
+            "Bash",
+            "neg_fail",
+            json!({ "command": "cat .claude/skills/cas-writing-tests/SKILL.md" }),
+            Some(json!({ "exitCode": 1 })),
+        ),
+        (
+            "Read",
+            "neg_read_err",
+            json!({ "file_path": wt_dir.join("SKILL.md") }),
+            Some(json!({ "error": "permission denied" })),
+        ),
+        (
+            "Read",
+            "neg_non_skill",
+            json!({ "file_path": "src/lib.rs" }),
+            Some(json!({ "content": "fn main() {}" })),
+        ),
+    ] {
+        handle_post_tool_use(
+            &HookInput {
+                session_id: "sess-codex".into(),
+                cwd: cwd.clone(),
+                hook_event_name: "PostToolUse".into(),
+                tool_name: Some(tool_name.into()),
+                tool_use_id: Some(call_id.into()),
+                tool_input: Some(tool_input),
+                tool_response,
+                ..Default::default()
+            },
+            Some(&cas_root),
+        )
+        .unwrap();
+    }
+
+    let store = cas_store::SqliteSurfacedArtifactStore::open(&cas_root).unwrap();
+    let report = store.skill_impact_v2(None, 100).unwrap();
+    let wt = report
+        .skills
+        .iter()
+        .find(|s| s.skill_name == "cas-writing-tests")
+        .unwrap();
+    assert_eq!(wt.invocation_count, 5);
+    assert_eq!(wt.invoked_sessions, 3);
+    assert_eq!(wt.channels.get("native_skill_tool").copied(), Some(1));
+    assert_eq!(wt.channels.get("file_read").copied(), Some(2));
+    assert_eq!(wt.channels.get("shell_read").copied(), Some(2));
+
+    // local-dmi is installed in both sessions, but only surfaced on Codex (which ignores DMI).
+    let dmi = report
+        .skills
+        .iter()
+        .find(|s| s.skill_name == "local-dmi")
+        .unwrap();
+    assert_eq!(dmi.installed_sessions, 2);
+    assert_eq!(dmi.surfaced_sessions, 1);
+    assert_eq!(dmi.invoked_sessions, 0);
+}

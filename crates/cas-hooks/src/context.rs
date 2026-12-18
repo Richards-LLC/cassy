@@ -87,6 +87,106 @@ fn record_context_session_start_query(cas_root: &Path, input: &HookInput, memory
     }
 }
 
+fn frontmatter_disables_model_invocation(content: &str) -> bool {
+    let Some(rest) = content
+        .strip_prefix("---\n")
+        .or_else(|| content.strip_prefix("---\r\n"))
+    else {
+        return false;
+    };
+    let Some((frontmatter, _)) = rest
+        .split_once("\n---")
+        .or_else(|| rest.split_once("\r\n---"))
+    else {
+        return false;
+    };
+    frontmatter.lines().any(|line| {
+        let Some(value) = line.trim().strip_prefix("disable-model-invocation:") else {
+            return false;
+        };
+        let value = value
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches(['"', '\'']);
+        value.eq_ignore_ascii_case("true")
+    })
+}
+
+/// Record content-addressed installed vs. model-visible skill catalog presence
+/// at SessionStart. Best-effort: never fails SessionStart.
+fn record_session_skill_catalog(
+    cas_root: &Path,
+    input: &HookInput,
+    project_skill_store: Option<&dyn SkillStore>,
+) {
+    let harness_cli = cas_core::env_overlay::var("CAS_HOOK_HARNESS")
+        .ok()
+        .and_then(|v| crate::harness_policy::parse_harness(&v))
+        .unwrap_or_else(crate::harness_policy::own_harness_from_env);
+    let harness_name = harness_cli.backend().name();
+    // Codex ignores `disable-model-invocation: true`, so installed skills stay model-visible.
+    let honors_dmi = harness_cli != cas_mux::SupervisorCli::Codex;
+
+    let mut members: std::collections::BTreeMap<String, bool> = std::collections::BTreeMap::new();
+    for file in cas_runtime::builtins::skill_catalog_for_harness(harness_cli) {
+        let Some(skill_name) = file
+            .path
+            .strip_prefix("skills/")
+            .and_then(|rest| rest.strip_suffix("/SKILL.md"))
+        else {
+            continue;
+        };
+        let model_visible = !honors_dmi || !frontmatter_disables_model_invocation(file.content);
+        members.insert(skill_name.to_string(), model_visible);
+    }
+
+    let project_root = cas_root.parent().unwrap_or(cas_root);
+    let mut skill_dirs = vec![project_root.join(".claude/skills")];
+    match harness_cli {
+        cas_mux::SupervisorCli::Codex => skill_dirs.push(project_root.join(".codex/skills")),
+        cas_mux::SupervisorCli::Agy => skill_dirs.push(project_root.join(".agents/skills")),
+        cas_mux::SupervisorCli::Grok => skill_dirs.push(project_root.join(".grok/skills")),
+        _ => {}
+    }
+    for dir in skill_dirs {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let skill_md = entry.path().join("SKILL.md");
+                if skill_md.is_file()
+                    && let Some(name) = entry.file_name().to_str()
+                    && let Ok(content) = std::fs::read_to_string(&skill_md)
+                {
+                    let model_visible =
+                        !honors_dmi || !frontmatter_disables_model_invocation(&content);
+                    members.insert(name.to_string(), model_visible);
+                }
+            }
+        }
+    }
+
+    if let Some(skill_store) = project_skill_store
+        && let Ok(db_skills) = skill_store.list_enabled()
+    {
+        for skill in db_skills {
+            let model_visible = !honors_dmi || !skill.disable_model_invocation;
+            members.insert(skill.id, model_visible);
+        }
+    }
+
+    let catalog_members: Vec<cas_store::SkillCatalogMember> = members
+        .into_iter()
+        .map(|(skill_name, model_visible)| cas_store::SkillCatalogMember {
+            skill_name,
+            model_visible,
+        })
+        .collect();
+    if let Ok(store) = SqliteSurfacedArtifactStore::open(cas_root) {
+        let _ = store.record_session_skill_catalog(&input.session_id, harness_name, &catalog_members);
+    }
+}
+
 /// Build context string for session start injection
 ///
 /// This is the main entry point for CLI usage. It:
@@ -264,6 +364,9 @@ pub fn build_context_with_scope(
         // Impact bookkeeping is observational and must never make the
         // context hook fail after successfully building the prompt.
         let _ = store.record_batch(&input.session_id, &surfaced_artifacts);
+    }
+    if input.hook_event_name == "SessionStart" && !input.session_id.trim().is_empty() {
+        record_session_skill_catalog(cas_root, input, project_skill_store.as_deref());
     }
 
     let injected_memory_ids = injected_memory_ids

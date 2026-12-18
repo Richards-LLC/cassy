@@ -737,3 +737,116 @@ fn session_end_cancels_default_reminders_but_not_cross_session_opt_in() {
         "SessionEnd must write the deterministic current-state snapshot"
     );
 }
+
+#[test]
+fn session_end_and_stop_compute_authoritative_session_outcomes_without_observations() {
+    use cas_store::{
+        NewSkillInvocation, SkillSourceKind, SkillTriggerChannel, SqliteStore,
+        SqliteSurfacedArtifactStore, SqliteTaskStore, TaskStore, skill_invocation_event_key,
+    };
+    use cas_types::{Entry, EntryType, Session, SessionOutcome, Task, TaskStatus};
+
+    let _env = super::fixtures::home_env();
+    let project = tempfile::tempdir().unwrap();
+    let cas_root = init_cas_dir(project.path()).unwrap();
+    let cwd = project.path().to_string_lossy().into_owned();
+    let sqlite = SqliteStore::open(&cas_root).unwrap();
+    let tasks = SqliteTaskStore::open(&cas_root).unwrap();
+    let surface = SqliteSurfacedArtifactStore::open(&cas_root).unwrap();
+
+    // 1. Zero observations + closed task -> SessionEnd must NOT early-return; records TasksCompleted.
+    let s_task = Session::new("sess-closed-task".into(), cwd.clone(), None);
+    sqlite.start_session(&s_task).unwrap();
+    let mut task = Task::new("cas-done-1".into(), "Closed task".into());
+    task.status = TaskStatus::Closed;
+    task.assignee = Some("sess-closed-task".into());
+    task.closed_at = Some(chrono::Utc::now());
+    tasks.add(&task).unwrap();
+
+    handle_session_end(
+        &HookInput {
+            session_id: "sess-closed-task".into(),
+            cwd: cwd.clone(),
+            hook_event_name: "SessionEnd".into(),
+            ..HookInput::default()
+        },
+        Some(&cas_root),
+    )
+    .unwrap();
+    let ended_task = sqlite.get_session("sess-closed-task").unwrap().unwrap();
+    assert_eq!(ended_task.outcome, Some(SessionOutcome::TasksCompleted));
+    assert!(ended_task.ended_at.is_some());
+
+    // 2. Learning entry + Stop hook (no SessionEnd) -> records LearningsCreated.
+    let s_learn = Session::new("sess-learning-stop".into(), cwd.clone(), None);
+    sqlite.start_session(&s_learn).unwrap();
+    let mut learning = Entry::new("ent-learn-1".into(), "Important insight".into());
+    learning.entry_type = EntryType::Learning;
+    learning.session_id = Some("sess-learning-stop".into());
+    sqlite.add(&learning).unwrap();
+
+    crate::hooks::handle_stop(
+        &HookInput {
+            session_id: "sess-learning-stop".into(),
+            cwd: cwd.clone(),
+            hook_event_name: "Stop".into(),
+            ..HookInput::default()
+        },
+        Some(&cas_root),
+    )
+    .unwrap();
+    let ended_learn = sqlite.get_session("sess-learning-stop").unwrap().unwrap();
+    assert_eq!(ended_learn.outcome, Some(SessionOutcome::LearningsCreated));
+
+    // 3. Skill invocation only (zero observations) -> SessionEnd records Exploration.
+    let s_explore = Session::new("sess-skill-only".into(), cwd.clone(), None);
+    sqlite.start_session(&s_explore).unwrap();
+    surface
+        .record_skill_invocation(&NewSkillInvocation {
+            event_key: skill_invocation_event_key("sess-skill-only", "call-1", "cas-worker", "SKILL.md"),
+            project_id: String::new(),
+            session_id: "sess-skill-only".into(),
+            task_id: None,
+            skill_name: "cas-worker".into(),
+            skill_source: SkillSourceKind::Builtin,
+            trigger_channel: SkillTriggerChannel::McpShow,
+            resource_path: "SKILL.md".into(),
+            tokens_loaded: 200,
+            harness: "claude".into(),
+            model: None,
+            invoked_at: None,
+        })
+        .unwrap();
+    handle_session_end(
+        &HookInput {
+            session_id: "sess-skill-only".into(),
+            cwd: cwd.clone(),
+            hook_event_name: "SessionEnd".into(),
+            ..HookInput::default()
+        },
+        Some(&cas_root),
+    )
+    .unwrap();
+    assert_eq!(
+        sqlite.get_session("sess-skill-only").unwrap().unwrap().outcome,
+        Some(SessionOutcome::Exploration)
+    );
+
+    // 4. Truly empty session -> SessionEnd records Abandoned (not NULL).
+    let s_empty = Session::new("sess-empty".into(), cwd.clone(), None);
+    sqlite.start_session(&s_empty).unwrap();
+    handle_session_end(
+        &HookInput {
+            session_id: "sess-empty".into(),
+            cwd,
+            hook_event_name: "SessionEnd".into(),
+            ..HookInput::default()
+        },
+        Some(&cas_root),
+    )
+    .unwrap();
+    assert_eq!(
+        sqlite.get_session("sess-empty").unwrap().unwrap().outcome,
+        Some(SessionOutcome::Abandoned)
+    );
+}

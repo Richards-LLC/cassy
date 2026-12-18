@@ -680,6 +680,7 @@ fn migration_is_safely_reconcilable(migration: &Migration) -> bool {
             "CREATE VIRTUAL TABLE IF NOT EXISTS ",
             "CREATE INDEX IF NOT EXISTS ",
             "CREATE UNIQUE INDEX IF NOT EXISTS ",
+            "CREATE TRIGGER IF NOT EXISTS ",
         ]
         .iter()
         .any(|prefix| normalized.starts_with(prefix))

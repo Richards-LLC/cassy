@@ -105,7 +105,16 @@ impl CasCore {
                         Ok(None) => {
                             let harness = catalog_harness();
                             if let Some(file) = crate::builtins::builtin_skill_file(harness, &req.id) {
-                                return Ok(Self::success(render_builtin_skill(harness, &req.id, file)));
+                                let rendered = render_builtin_skill(harness, &req.id, file);
+                                let (skill_name, resource_path) = builtin_skill_name_and_resource(file.path, &req.id);
+                                self.record_mcp_skill_invocation(
+                                    &skill_name,
+                                    cas_store::SkillSourceKind::Builtin,
+                                    cas_store::SkillTriggerChannel::McpShow,
+                                    &resource_path,
+                                    cas_store::estimate_bytes_tokens(rendered.len()),
+                                );
+                                return Ok(Self::success(rendered));
                             }
                             return Err(McpError {
                                 code: ErrorCode::INVALID_PARAMS,
@@ -167,6 +176,26 @@ impl CasCore {
             skill.created_at.format("%Y-%m-%d %H:%M"),
             skill.description,
             skill.invocation
+        );
+
+        let (canonical_name, skill_source) = if served_from_project_file {
+            let name = skill.name.trim();
+            let name = if name.is_empty() { req.id.trim() } else { name };
+            let source_kind = if crate::builtins::builtin_skill_file(catalog_harness(), name).is_some() {
+                cas_store::SkillSourceKind::Builtin
+            } else {
+                cas_store::SkillSourceKind::ProjectFile
+            };
+            (name.to_string(), source_kind)
+        } else {
+            (skill.id.clone(), cas_store::SkillSourceKind::Db)
+        };
+        self.record_mcp_skill_invocation(
+            &canonical_name,
+            skill_source,
+            cas_store::SkillTriggerChannel::McpShow,
+            "SKILL.md",
+            cas_store::estimate_bytes_tokens(output.len()),
         );
 
         Ok(Self::success(output))
@@ -402,6 +431,14 @@ impl CasCore {
             message: Cow::from(format!("Failed to update: {e}")),
             data: None,
         })?;
+
+        self.record_mcp_skill_invocation(
+            &skill.id,
+            cas_store::SkillSourceKind::Db,
+            cas_store::SkillTriggerChannel::ManualUse,
+            "SKILL.md",
+            0,
+        );
 
         // Trace skill invocation
         if let Some(tracer) = crate::tracing::DevTracer::get() {
@@ -771,6 +808,148 @@ impl CasCore {
 
         Ok(Self::success(output))
     }
+
+    fn telemetry_session_id(&self) -> String {
+        if let Some(Some(id)) = self.agent_id.get() {
+            return id.clone();
+        }
+        if let Ok(guard) = self.committed.lock()
+            && let Some(agent) = guard.as_ref()
+            && !agent.id.trim().is_empty()
+        {
+            return agent.id.clone();
+        }
+        if let Ok(session_id) = std::env::var("CAS_SESSION_ID") {
+            let trimmed = session_id.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        if let Ok(session_id) = std::fs::read_to_string(self.cas_root.join("current_session")) {
+            let trimmed = session_id.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        "unknown-session".to_string()
+    }
+
+    fn telemetry_harness_and_model(&self) -> (String, Option<String>) {
+        let mut harness = std::env::var("CAS_HOOK_HARNESS")
+            .ok()
+            .map(|v| v.trim().to_ascii_lowercase())
+            .filter(|v| !v.is_empty());
+        if harness.is_none() {
+            let is_supervisor = std::env::var("CAS_AGENT_ROLE")
+                .is_ok_and(|r| r.eq_ignore_ascii_case("supervisor"));
+            let env_key = if is_supervisor {
+                "CAS_FACTORY_SUPERVISOR_CLI"
+            } else {
+                "CAS_FACTORY_WORKER_CLI"
+            };
+            harness = std::env::var(env_key)
+                .ok()
+                .map(|v| v.trim().to_ascii_lowercase())
+                .filter(|v| !v.is_empty());
+        }
+        let mut model: Option<String> = None;
+        if let Ok(guard) = self.committed.lock()
+            && let Some(agent) = guard.as_ref()
+        {
+            let info = crate::agent_model::AgentModel::from_agent(agent);
+            if harness.is_none() {
+                harness = info.harness.map(|h| h.to_ascii_lowercase());
+            }
+            model = info.model;
+        }
+        (harness.unwrap_or_else(|| "unknown".to_string()), model)
+    }
+
+    fn telemetry_active_task_id(&self, session_id: &str) -> Option<String> {
+        use cas_store::{AgentStore, TaskStore};
+        if let Ok(task_id) = std::env::var("CAS_CURRENT_TASK_ID") {
+            let trimmed = task_id.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        if let Ok(agent_store) = cas_store::SqliteAgentStore::open(&self.cas_root)
+            && let Ok(leases) = agent_store.list_agent_leases(session_id)
+            && leases.len() == 1
+        {
+            return Some(leases[0].task_id.clone());
+        }
+        if let Ok(task_store) = cas_store::SqliteTaskStore::open(&self.cas_root) {
+            let mut assignees: Vec<String> = vec![session_id.to_string()];
+            if let Ok(name) = std::env::var("CAS_AGENT_NAME") {
+                let trimmed = name.trim();
+                if !trimmed.is_empty() && !assignees.iter().any(|a| a == trimmed) {
+                    assignees.push(trimmed.to_string());
+                }
+            }
+            let refs: Vec<&str> = assignees.iter().map(String::as_str).collect();
+            if let Ok(mut ids) =
+                task_store.ids_by_assignees_and_statuses(&refs, &[TaskStatus::InProgress])
+                && ids.len() == 1
+            {
+                return Some(ids.remove(0));
+            }
+        }
+        None
+    }
+
+    /// Best-effort append-only skill invocation telemetry for MCP skill calls.
+    fn record_mcp_skill_invocation(
+        &self,
+        skill_name: &str,
+        skill_source: cas_store::SkillSourceKind,
+        trigger_channel: cas_store::SkillTriggerChannel,
+        resource_path: &str,
+        tokens_loaded: u64,
+    ) {
+        let Ok(store) = cas_store::SqliteSurfacedArtifactStore::open(&self.cas_root) else {
+            return;
+        };
+        let session_id = self.telemetry_session_id();
+        let project_id = crate::cloud::resolve_canonical_id(&self.cas_root).unwrap_or_default();
+        let task_id = self.telemetry_active_task_id(&session_id);
+        let (harness, model) = self.telemetry_harness_and_model();
+        let call_id = format!("mcp-{}", uuid::Uuid::new_v4().simple());
+        let event_key = cas_store::skill_invocation_event_key(
+            &session_id,
+            &call_id,
+            skill_name,
+            resource_path,
+        );
+        let _ = store.record_skill_invocation(&cas_store::NewSkillInvocation {
+            event_key,
+            project_id,
+            session_id,
+            task_id,
+            skill_name: skill_name.to_string(),
+            skill_source,
+            trigger_channel,
+            resource_path: resource_path.to_string(),
+            tokens_loaded,
+            harness,
+            model,
+            invoked_at: None,
+        });
+    }
+}
+
+fn builtin_skill_name_and_resource(file_path: &str, fallback_id: &str) -> (String, String) {
+    let stripped = file_path
+        .strip_prefix("skills/")
+        .unwrap_or(file_path)
+        .trim_matches('/');
+    if let Some((skill, rest)) = stripped.split_once('/') {
+        return (skill.to_string(), cas_store::normalize_skill_resource_path(rest));
+    }
+    let name = stripped
+        .strip_suffix(".md")
+        .unwrap_or(fallback_id.trim().trim_matches('/'));
+    (name.to_string(), "SKILL.md".to_string())
 }
 
 /// The harness whose spelling of the shipped catalog this caller should read.
@@ -870,5 +1049,106 @@ mod tests {
         let text = serde_json::to_string(&shown).unwrap();
         assert!(text.contains("worktree body"), "{text}");
         assert!(!text.contains("main checkout body"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn mcp_skill_show_and_use_record_append_only_invocations_across_sources() {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        env.set("CAS_SESSION_ID", "mcp-sess-1");
+        env.set("CAS_FACTORY_WORKER_CLI", "codex");
+        env.set("CAS_CURRENT_TASK_ID", "cas-mcp-t1");
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        std::fs::create_dir_all(temp.path().join(".claude/skills/local-guide")).unwrap();
+        std::fs::write(
+            temp.path().join(".claude/skills/local-guide/SKILL.md"),
+            "---\nname: local-guide\ndescription: local skill\n---\n\nLocal body text here.\n",
+        )
+        .unwrap();
+
+        let skill_store = crate::store::open_skill_store(&root).unwrap();
+        let mut db_skill = Skill::new("cas-sk99".into(), "db-skill".into());
+        db_skill.description = "DB skill description".into();
+        db_skill.status = SkillStatus::Enabled;
+        skill_store.add(&db_skill).unwrap();
+
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        let _cwd = env.enter_dir(temp.path());
+
+        // Builtin entrypoint + reference resource via early-return path.
+        core.cas_skill_show(Parameters(IdRequest {
+            id: "cas-worker".into(),
+        }))
+        .await
+        .unwrap();
+        core.cas_skill_show(Parameters(IdRequest {
+            id: "cas-worker/references/close-gate.md".into(),
+        }))
+        .await
+        .unwrap();
+
+        // Project file skill.
+        core.cas_skill_show(Parameters(IdRequest {
+            id: "local-guide".into(),
+        }))
+        .await
+        .unwrap();
+
+        // DB skill show + manual use (both preserved as distinct invocations).
+        core.cas_skill_show(Parameters(IdRequest {
+            id: "cas-sk99".into(),
+        }))
+        .await
+        .unwrap();
+        core.cas_skill_use(Parameters(IdRequest {
+            id: "cas-sk99".into(),
+        }))
+        .await
+        .unwrap();
+
+        // Negative control: unknown skill errors and records nothing.
+        assert!(
+            core.cas_skill_show(Parameters(IdRequest {
+                id: "nonexistent-skill-xyz".into(),
+            }))
+            .await
+            .is_err()
+        );
+
+        let surface = cas_store::SqliteSurfacedArtifactStore::open(&root).unwrap();
+        let report = surface.skill_impact_v2(None, 50).unwrap();
+        assert!(
+            report
+                .skills
+                .iter()
+                .all(|s| s.skill_name != "nonexistent-skill-xyz")
+        );
+        let worker = report
+            .skills
+            .iter()
+            .find(|s| s.skill_name == "cas-worker")
+            .unwrap();
+        assert_eq!(worker.invocation_count, 2);
+        assert_eq!(worker.invoked_sessions, 1);
+        assert_eq!(worker.channels.get("mcp_show").copied(), Some(2));
+        assert!(worker.median_tokens_loaded.unwrap_or(0.0) > 0.0);
+
+        let local = report
+            .skills
+            .iter()
+            .find(|s| s.skill_name == "local-guide")
+            .unwrap();
+        assert_eq!(local.invocation_count, 1);
+        assert_eq!(local.channels.get("mcp_show").copied(), Some(1));
+
+        let db_entry = report
+            .skills
+            .iter()
+            .find(|s| s.skill_name == "cas-sk99")
+            .unwrap();
+        assert_eq!(db_entry.invocation_count, 2);
+        assert_eq!(db_entry.channels.get("mcp_show").copied(), Some(1));
+        assert_eq!(db_entry.channels.get("manual_use").copied(), Some(1));
     }
 }

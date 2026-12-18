@@ -3106,3 +3106,163 @@ pub fn a_refused_codex_supervisor_turn_is_retried_once_then_escalated_cas_2589()
         assert_eq!((retries, pages.len()), (1, 2), "backfill first: {backfill}: a re-registered pane is alerted again: {pages:?}");
     }
 }
+
+/// cas-6d70a: Antigravity worker turns must be scanned with `task_id` attribution
+/// and transcript shell skill reads must deduplicate with Seam B on the shared
+/// channel-agnostic `event_key` while recovering missed shell reads and ignoring `rg`.
+// app-test #[test]
+pub fn agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_reads_cas_6d70a() {
+    use cas_store::{
+        NewSkillInvocation, SkillSourceKind, SkillTriggerChannel, SqliteSurfacedArtifactStore,
+        SqliteTaskStore, TaskStore, skill_invocation_event_key,
+    };
+    use cas_types::{Task, TaskStatus};
+
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join(".cas");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("config.toml"),
+        "[factory]\ncommander_mirror_enabled = false\n",
+    )
+    .unwrap();
+
+    let queue = SqlitePromptQueueStore::open(&root).unwrap();
+    queue.init().unwrap();
+    let task_store = SqliteTaskStore::open(&root).unwrap();
+    task_store.init().unwrap();
+    let mut task = Task::new("cas-agy-t1".into(), "Agy worker task".into());
+    task.status = TaskStatus::InProgress;
+    task.assignee = Some("agy-worker-1".into());
+    task_store.add(&task).unwrap();
+
+    let mut worker = Agent::new_with_role(
+        "agy-worker-sess-1".into(),
+        "agy-worker-1".into(),
+        AgentRole::Worker,
+    );
+    worker.cc_session_id = Some("agy-worker-sess-1".into());
+    worker.factory_session = Some("factory-agy".into());
+    worker.metadata.insert("worker_cli".into(), "agy".into());
+    worker.metadata.insert("worker_lane".into(), "heavy".into());
+
+    let state_dir = cas_pty::agy_state_dir().unwrap();
+    cas_pty::record_agy_conversation_in(&state_dir, "agy-worker-sess-1", "conv-worker-1").unwrap();
+    let transcript = state_dir.join("brain/conv-worker-1/.system_generated/logs/transcript.jsonl");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+
+    // Seam B already captured call-agy-1 via shell_read. Seam C must NOT double-count it.
+    let surface = SqliteSurfacedArtifactStore::open(&root).unwrap();
+    surface
+        .record_skill_invocation(&NewSkillInvocation {
+            event_key: skill_invocation_event_key(
+                "agy-worker-sess-1",
+                "call-agy-1",
+                "cas-writing-tests",
+                "SKILL.md",
+            ),
+            project_id: crate::quality_ledger::project_scope(&root),
+            session_id: "agy-worker-sess-1".into(),
+            task_id: Some("cas-agy-t1".into()),
+            skill_name: "cas-writing-tests".into(),
+            skill_source: SkillSourceKind::Builtin,
+            trigger_channel: SkillTriggerChannel::ShellRead,
+            resource_path: "SKILL.md".into(),
+            tokens_loaded: 100,
+            harness: "agy".into(),
+            model: Some("gemini-4-neon-xhigh".into()),
+            invoked_at: None,
+        })
+        .unwrap();
+
+    let lines = [
+        serde_json::json!({
+            "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+            "created_at": "2026-12-18T12:00:00Z",
+            "content": "<USER_REQUEST>\n<cas-assignment task_id=\"cas-agy-t1\"/>\nStart task.\n</USER_REQUEST>"
+        }),
+        serde_json::json!({
+            "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+            "created_at": "2026-12-18T12:00:01Z",
+            "model": "gemini-4-neon-xhigh", "input_tokens": 1000, "cache_read_tokens": 400, "output_tokens": 120,
+            "tool_calls": [
+                {"id": "call-agy-1", "name": "run_command", "args": {"CommandLine": "\"cat .claude/skills/cas-writing-tests/SKILL.md\""}},
+                {"id": "call-agy-2", "name": "run_command", "args": {"CommandLine": "\"cat .claude/skills/cas-worker/SKILL.md\""}},
+                {"id": "call-agy-3", "name": "run_command", "args": {"CommandLine": "\"rg cas-writing-tests crates/\""}}
+            ]
+        }),
+        serde_json::json!({
+            "step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            "created_at": "2026-12-18T12:00:02Z",
+            "content": "Command exited with code 0\nwriting tests body"
+        }),
+        serde_json::json!({
+            "step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            "created_at": "2026-12-18T12:00:03Z",
+            "content": "Command exited with code 0\nworker contract body text"
+        }),
+        serde_json::json!({
+            "step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            "created_at": "2026-12-18T12:00:04Z",
+            "content": "Command exited with code 0\nrg output"
+        }),
+        serde_json::json!({
+            "step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+            "created_at": "2026-12-18T12:00:05Z",
+            "model": "gemini-4-neon-xhigh", "input_tokens": 200, "cache_read_tokens": 100, "output_tokens": 40,
+            "content": "Done."
+        }),
+    ];
+    std::fs::write(
+        &transcript,
+        lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+
+    let agents = vec![worker];
+    let mut state = MirrorScanState::default();
+    scan_supervisor_replies(&root, temp.path(), "factory-agy", &queue, &agents, &mut state);
+
+    let turns: Vec<_> = cas_store::quality_events_after(&root, 0, 20)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.payload.kind() == "turn")
+        .collect();
+    assert_eq!(turns.len(), 1, "agy worker turn must be recorded: {turns:?}");
+    assert_eq!(turns[0].task_id.as_deref(), Some("cas-agy-t1"));
+    let payload = serde_json::to_value(&turns[0].payload).unwrap();
+    assert_eq!(payload["spend"]["harness"], "agy");
+
+    // Dedup + fallback recovery + negative control verification.
+    let report = surface.skill_impact_v2(None, 50).unwrap();
+    assert_eq!(report.coverage.agy_turns_without_task_id, 0);
+    assert_eq!(report.coverage.turns_with_session_and_task, 1);
+    let deduped = report
+        .skills
+        .iter()
+        .find(|s| s.skill_name == "cas-writing-tests")
+        .unwrap();
+    assert_eq!(
+        deduped.invocation_count, 1,
+        "Seam B shell_read must not be double-counted by Seam C transcript_shell"
+    );
+    assert_eq!(deduped.channels.get("shell_read").copied(), Some(1));
+    assert_eq!(deduped.channels.get("transcript_shell").copied(), None);
+    let recovered = report
+        .skills
+        .iter()
+        .find(|s| s.skill_name == "cas-worker")
+        .unwrap();
+    assert_eq!(
+        recovered.invocation_count, 1,
+        "Seam C transcript_shell must recover missed shell read"
+    );
+    assert_eq!(recovered.channels.get("transcript_shell").copied(), Some(1));
+    assert_eq!(recovered.invoked_tasks, 1);
+}

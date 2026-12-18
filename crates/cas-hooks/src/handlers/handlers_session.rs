@@ -1143,20 +1143,19 @@ pub fn handle_session_end(
     // Clean up verifier marker file (safety cleanup in case subagent didn't clean up)
     let _ = std::fs::remove_file(cas_root.join(".verifier_unjail_marker"));
 
+    // Log session end
     if session_count == 0 {
         eprintln!(
             "cas: Session {} ended (no observations)",
             &input.session_id[..8.min(input.session_id.len())]
         );
-        return Ok(HookOutput::empty());
+    } else {
+        eprintln!(
+            "cas: Session {} ended with {} observations",
+            &input.session_id[..8.min(input.session_id.len())],
+            session_count
+        );
     }
-
-    // Log session end
-    eprintln!(
-        "cas: Session {} ended with {} observations",
-        &input.session_id[..8.min(input.session_id.len())],
-        session_count
-    );
 
     // Check if AI features are enabled
     let config = Config::load(cas_root).unwrap_or_default();
@@ -1166,50 +1165,40 @@ pub fn handle_session_end(
         .map(|h| h.generate_summaries)
         .unwrap_or(false);
 
-    // Generate session title and compute outcome (reuses single SqliteStore)
+    // Record session end + authoritative outcome even when session_count == 0,
+    // and generate title when observations are present.
     if let Some(sqlite_store) = stores.sqlite() {
-        match generate_session_title_sync(&session_observations) {
-            Ok(title) => {
-                if sqlite_store
-                    .update_session_title(&input.session_id, &title)
-                    .is_ok()
-                {
-                    eprintln!("cas: Session title: {title}");
+        if sqlite_store
+            .get_session(&input.session_id)
+            .ok()
+            .flatten()
+            .is_some_and(|session| session.ended_at.is_none())
+        {
+            let _ = sqlite_store.end_session(&input.session_id);
+        }
+
+        if session_count > 0 {
+            match generate_session_title_sync(&session_observations) {
+                Ok(title) => {
+                    if sqlite_store
+                        .update_session_title(&input.session_id, &title)
+                        .is_ok()
+                    {
+                        eprintln!("cas: Session title: {title}");
+                    }
                 }
-            }
-            Err(e) => {
-                eprintln!("cas: Title generation failed: {e}");
+                Err(e) => {
+                    eprintln!("cas: Title generation failed: {e}");
+                }
             }
         }
 
-        // Compute session outcome
-        let session_opt = sqlite_store.get_session(&input.session_id).ok().flatten();
-
-        let outcome = if let Some(session) = session_opt {
-            if session.tasks_closed > 0 {
-                cas_types::SessionOutcome::TasksCompleted
-            } else if session.entries_created > 0 {
-                cas_types::SessionOutcome::LearningsCreated
-            } else if session.tool_uses > 0 {
-                cas_types::SessionOutcome::Exploration
-            } else {
-                cas_types::SessionOutcome::Abandoned
-            }
-        } else if session_count > 0 {
-            cas_types::SessionOutcome::Exploration
-        } else {
-            cas_types::SessionOutcome::Abandoned
-        };
-
-        if sqlite_store
-            .update_session_signals(&input.session_id, Some(outcome), None, None)
-            .is_ok()
-        {
+        if let Ok(outcome) = sqlite_store.compute_and_record_session_outcome(&input.session_id) {
             eprintln!("cas: Session outcome: {outcome}");
         }
     }
 
-    if should_summarize {
+    if should_summarize && session_count > 0 {
         // Generate summary
         let entry_store = stores.entries()?;
         {

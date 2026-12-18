@@ -495,7 +495,7 @@ pub async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_deliv
     assert_eq!(unchanged[0].target, WORKER);
     assert_eq!(
         queue.queued_prompt(unchanged[0].id).unwrap().unwrap().kind.as_deref(),
-        Some("state"),
+        Some("state:delivery-watchdog-unchanged"),
         "inbox-only: it must not wake the recipient"
     );
     assert_eq!(daemon.normal_delivery_probes.get(&row).unwrap().nudges, 2);

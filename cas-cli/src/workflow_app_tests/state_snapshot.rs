@@ -732,7 +732,7 @@ fn an_automatic_merge_hold_stays_in_state_and_the_inbox_while_a_refusal_wakes() 
     assert!(!snapshot_part(&surface_factory_inbox(Some(&root), &hook).unwrap()).contains(&task.id));
 
     publish("Merge held for factory/held; the merge continues automatically.", true);
-    assert_eq!(kinds(), vec![Some("state".to_string())]);
+    assert_eq!(kinds(), vec![Some("state:merge_outcome_held".to_string())]);
     let polled = queue.poll_unseen_for_recipient("snapshot-supervisor", Some("snapshot-factory"), 10).unwrap();
     assert!(polled.iter().any(|row| row.prompt.contains("continues automatically")), "{polled:?}");
     let bar = || render(&root, "snapshot-factory", "snapshot-supervisor").unwrap().text;
@@ -752,7 +752,7 @@ fn an_automatic_merge_hold_stays_in_state_and_the_inbox_while_a_refusal_wakes() 
     assert!(snapshot_part(&held).contains("cas-held-merge held, continues automatically"), "{held}");
 
     publish("Merge refused for factory/held; resolve the refusal.", false);
-    assert_eq!(kinds(), vec![Some("state".to_string()), None]);
+    assert_eq!(kinds(), vec![Some("state:merge_outcome_held".to_string()), None]);
     let refused = surface_factory_inbox(Some(&root), &hook).unwrap();
     assert!(!snapshot_part(&refused).contains("held, continues automatically"), "{refused}");
 }

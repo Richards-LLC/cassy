@@ -84,6 +84,7 @@ pub(super) fn build(root: &Path, since: DateTime<Utc>, until: DateTime<Utc>) -> 
         .filter(|row| row.occurred_at >= since && row.occurred_at < until)
         .collect();
     let mut ledger = aggregate("window".into(), false, Some(since), Some(until), &events);
+    ledger.inbox_notices_by_kind = super::inbox_notices_by_kind(&db, Some(since), Some(until), true)?;
     ledger.slips = super::slips::compute(&history, super::slips::read(root), root.parent().unwrap_or(root),
         |at| at >= since && at < until);
     ledger.sensors = sensors::local(root, Some(since), Some(until));

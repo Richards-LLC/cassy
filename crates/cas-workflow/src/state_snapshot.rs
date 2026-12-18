@@ -439,6 +439,8 @@ fn render_snapshot(
         r#"SELECT q.id FROM prompt_queue q
          WHERE (q.factory_session=?1 OR q.factory_session IS NULL)
            AND (q.target=?2 OR q.target='supervisor')
+           AND COALESCE(q.kind, '') NOT IN ('state', 'delete')
+           AND COALESCE(q.kind, '') NOT LIKE 'state:%'
            AND (q.kind IN ('ask','blocker','agent_msg:ask','peer_message:ask','notice:blocker','worker_status:blocked','lifecycle_relay:task_blocked') OR instr(q.prompt,'<cas-message-kind kind="ask"/>')>0
              OR instr(q.prompt,'<cas-blocker ')>0 OR instr(q.prompt,'<cas-peer-message')>0
              OR instr(q.prompt,'<cas-supervisor-notice kind="blocker"')>0 OR instr(q.prompt,'task_blocked')>0 OR instr(q.prompt,'<ci-red-run ')>0 OR instr(q.prompt,'<cas-supervisor-notice kind="train_ci_red"')>0)

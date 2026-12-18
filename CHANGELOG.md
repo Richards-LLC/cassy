@@ -7,6 +7,27 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.6.0] - 2026-12-18
+
+### Fixed — Commander
+
+- **Remote workers no longer duplicate their supervisor** — Commander shows each supervisor on its own machine, even after the last remote worker leaves. The Finish flag runs wrap-up and shows its result. The Exit button stops the session and its workers. If Commander cannot verify shutdown, it keeps the row visible and explains what happened.
+- **Antigravity replies reach Commander** — A wrapped supervisor hook could
+  lose its conversation link and leave Commander showing “working”. Cassy now
+  follows the supervisor’s own transcript and asks for a direct reply whenever
+  the mirror is unavailable.
+
+### Changed — Factory
+
+- **Worker pushes run one lightweight CI job** — Checkpoints check formatting
+  and policy on the delivery diff and keep the documentation checks. The full
+  suite runs on the landing candidate. Each main run still finishes. Hosted
+  archive builds wait for the heavy runner to finish or miss its 90-second
+  pickup window. Release prebuilds on main run only when release inputs
+  change. The unused merge queue watchdog has been removed.
+
+<!-- ci-jobs-removed: lane.yml:full, merge-queue-watchdog.yml:cancel-stale-merge-group-runs -->
+
 ## [5.5.0] - 2026-12-18
 
 ### Changed — Factory

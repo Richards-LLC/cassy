@@ -1261,6 +1261,28 @@ pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option
         format!("Review {id} rejected the delivery, so its queued merge was dropped; nothing landed.{moved} {next}\nVerdict: {}{blocking}",
             rejection.summary)
     } else {
+        if verdict == Some(VerificationStatus::Approved)
+            && let Some(task) = core
+                .open_task_store()
+                .ok()
+                .and_then(|tasks| tasks.get(&dispatch.task_id).ok())
+            && let Some(current_anchor) = task.deliverables.factory_branch_anchor.as_deref()
+            && let Some(superseded_tip) =
+                crate::factory_ci_retry::superseded_approved_tip(&core.cas_root, &task, dispatch)
+        {
+            let replacement = cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
+                .ok()
+                .flatten()
+                .filter(|latest| latest.id != *id)
+                .map(|latest| latest.id);
+            return Some(crate::factory_ci_retry::publish_superseded_approval_notice(
+                &core.cas_root,
+                dispatch,
+                &superseded_tip,
+                current_anchor,
+                replacement.as_deref(),
+            ));
+        }
         let next = match cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
             .ok().flatten().filter(|latest| latest.id != *id)
         {
@@ -2046,6 +2068,43 @@ fn merge_executor(root: &Path, dispatch: &VerificationDispatch) -> Result<String
         .ok_or_else(|| refusal(&format!(" in factory session {session}, which has no live supervisor")))
 }
 
+/// cas-6eb5: once the task's delivery anchor advances past an approved
+/// candidate's tip, retire the stale approval and any armed CI-retry for that
+/// superseded tip, emit one notice naming the superseded tip, and never
+/// attempt a merge or claim "The approval stands".
+pub(super) fn retire_superseded_approval(
+    core: &CasCore,
+    dispatch: &VerificationDispatch,
+    candidate: &Candidate,
+) -> Option<String> {
+    let task = core.open_task_store().ok()?.get(&dispatch.task_id).ok()?;
+    let current_anchor = task.deliverables.factory_branch_anchor.as_deref()?;
+    if !crate::factory_ci_retry::tip_superseded_by_anchor(
+        Some(&candidate.repository),
+        &task,
+        &candidate.source_sha,
+        current_anchor,
+    ) {
+        return None;
+    }
+    Some(crate::factory_ci_retry::retire_superseded_approved_dispatch(
+        &core.cas_root,
+        dispatch,
+        &candidate.source_sha,
+        current_anchor,
+    ))
+}
+
+pub(super) fn retire_superseded_approval_for_dispatch(
+    core: &CasCore,
+    dispatch: &VerificationDispatch,
+) -> Result<Option<String>, String> {
+    let Some(candidate) = candidate_for_dispatch(&core.cas_root, dispatch)? else {
+        return Ok(None);
+    };
+    Ok(retire_superseded_approval(core, dispatch, &candidate))
+}
+
 pub async fn approved(
     core: &CasCore,
     dispatch: &VerificationDispatch,
@@ -2053,6 +2112,12 @@ pub async fn approved(
     let candidate = candidate_for_dispatch(&core.cas_root, dispatch)
         .map_err(fail)?
         .ok_or_else(|| fail("approved candidate missing"))?;
+    if let Some(superseded) = retire_superseded_approval(core, dispatch, &candidate) {
+        return Ok(superseded);
+    }
+    if let Some(retired) = notify_retired(core, dispatch) {
+        return Ok(retired);
+    }
     let executor = match merge_executor(&core.cas_root, dispatch) {
         Ok(executor) => executor,
         Err(refusal) => return refused(core, dispatch, &candidate, None, &refusal),
@@ -2098,6 +2163,9 @@ pub async fn approved(
             "Approved; the train queue continues this merge.".to_string()
         }
         other => {
+            if let Some(superseded) = retire_superseded_approval(core, dispatch, &candidate) {
+                return Ok(superseded);
+            }
             // cas-e4d3: this merge attempt retired the approval (a replacement
             // review, or a conflict that returned the delivery to its worker).
             // The approval no longer stands; say what retired it.
@@ -2146,6 +2214,12 @@ pub async fn approved(
 /// `executor` is the supervisor that attempted it; `None` when none could.
 fn refused(core: &CasCore, dispatch: &VerificationDispatch, candidate: &Candidate, executor: Option<&str>,
     refusal: &str) -> Result<String, McpError> {
+    if let Some(superseded) = retire_superseded_approval(core, dispatch, candidate) {
+        return Ok(superseded);
+    }
+    if let Some(retired) = notify_retired(core, dispatch) {
+        return Ok(retired);
+    }
     let status = core.open_task_store().ok().and_then(|tasks| tasks.get(&dispatch.task_id).ok())
         .map_or_else(|| "unknown".to_string(), |task| task.status.to_string());
     let detail = format!("Merge refused for {branch} after dispatch {} approved it; task status now `{status}`. \

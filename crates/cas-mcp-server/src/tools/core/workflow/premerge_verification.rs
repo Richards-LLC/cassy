@@ -749,9 +749,37 @@ pub fn claim_queued_merge(root: &Path, dispatch_id: &str, approving: bool) -> Me
 }
 
 fn drop_queued_merge(core: &CasCore, dispatch: &VerificationDispatch) {
+    let retired_retry = original_candidate_for_dispatch(&core.cas_root, dispatch)
+        .ok()
+        .flatten()
+        .is_some_and(|old_candidate| {
+            core.open_task_store()
+                .ok()
+                .and_then(|tasks| tasks.get(&dispatch.task_id).ok())
+                .is_some_and(|task| {
+                    task.deliverables
+                        .factory_branch_anchor
+                        .as_deref()
+                        .is_some_and(|anchor| {
+                            crate::factory_ci_retry::tip_superseded_by_anchor(
+                                Some(&old_candidate.repository),
+                                &task,
+                                &old_candidate.source_sha,
+                                anchor,
+                            )
+                        })
+                })
+                && crate::factory_ci_retry::retire_if_sha(
+                    &core.cas_root,
+                    &dispatch.task_id,
+                    &old_candidate.source_sha,
+                )
+        });
     if let MergeClaim::Won(claim) = claim_queued_merge(&core.cas_root, &dispatch.id, false) {
         automatic::notify_retired(core, dispatch);
         claim.settle(true);
+    } else if retired_retry {
+        automatic::notify_retired(core, dispatch);
     }
 }
 
@@ -1735,8 +1763,13 @@ impl CasCore {
         if task.is_terminal() {
             return Ok("\nThe delivery is already complete; its original approval is retained.".into());
         }
-        if status == VerificationStatus::Approved && (queued || automatic::owns(&self.cas_root, dispatch)) {
-            return automatic::approved(self, dispatch).await;
+        if status == VerificationStatus::Approved {
+            if let Some(superseded) = automatic::retire_superseded_approval_for_dispatch(self, dispatch).map_err(fail)? {
+                return Ok(format!("\n{superseded}"));
+            }
+            if queued || automatic::owns(&self.cas_root, dispatch) {
+                return automatic::approved(self, dispatch).await;
+            }
         }
         let agents = self.open_agent_store()?;
         let rows = agents.list(None).map_err(fail)?;

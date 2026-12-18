@@ -3547,3 +3547,166 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"gw1","status":"SUC
     assert!(notice.prompt.contains("verifier_gateway_unavailable"), "{notice:?}");
     assert!(!notice.prompt.contains(&dead_endpoint) && !notice.prompt.contains(secret), "{notice:?}");
 }
+
+/// Dec 16 (cas-6eb5): an approved dispatch for tip A with an armed CI-retry
+/// must retire without attempting any merge once `factory_branch_anchor`
+/// advances to tip B, emitting one notice stating the approval was for
+/// superseded tip A (never "The approval stands").
+#[tokio::test]
+async fn superseded_approved_dispatch_retires_without_merging_on_anchor_advance_cas_6eb5() {
+    use crate::factory_ci_retry::{Retry, arm, is_armed, retry_pending};
+    for mode in ["ci_retry", "automatic_approved_under_lock", "preserves_tip_b_retry"] {
+        let session = "cas-6eb5-factory";
+        let ApprovedTrainDelivery {
+            _env,
+            dir,
+            root,
+            core,
+            mut task,
+            source: tip_a,
+            dispatch,
+            ..
+        } = approved_train_delivery_for("main", Some(session), |_| None);
+        let repo = dir.path();
+        let lane = root.join("worktrees/worker");
+        // Advance main and merge it into the worker branch (Dec 16 replay:
+        // tip B is a merge of main onto tip A).
+        commit_file(repo, "upstream.txt", "main advanced\n", "advance main");
+        let main_before = run(repo, &["rev-parse", "main"]);
+        let tip_a_retry = Retry {
+            task: task.id.clone(),
+            worktree: "factory/worker".into(),
+            branch: "factory/worker".into(),
+            sha: tip_a.clone(),
+            ci_sha: tip_a.clone(),
+            target: "main".into(),
+            repo: repo.to_path_buf(),
+            supervisor: dispatch.owner_agent_id.clone(),
+            session: session.into(),
+            force: false,
+            allow_trunk: true,
+            cleanup: Some(false),
+            armed_at: Some(chrono::Utc::now()),
+            ci_rerun: Vec::new(),
+            fast_lane: false,
+            gate_hold: None,
+            unparked: None,
+        };
+        arm(&root, &tip_a_retry).unwrap();
+        assert!(is_armed(&root, &task.id), "{mode}: CI-retry must be armed at tip A");
+        assert!(record_queued_merge(&root, &dispatch.id), "{mode}");
+
+        run(&lane, &["merge", "-q", "--no-ff", "main", "-m", "merge main into worker"]);
+        let tip_b = run(&lane, &["rev-parse", "HEAD"]);
+        assert_ne!(tip_b, tip_a, "{mode}: tip B must advance past tip A");
+        task.deliverables.retain_factory_branch_anchor_as_history();
+        task.deliverables.factory_branch_anchor = Some(tip_b.clone());
+        core.open_task_store().unwrap().update(&task).unwrap();
+
+        if mode == "preserves_tip_b_retry" {
+            let tip_b_retry = Retry {
+                sha: tip_b.clone(),
+                ci_sha: tip_b.clone(),
+                ..tip_a_retry.clone()
+            };
+            arm(&root, &tip_b_retry).unwrap();
+        }
+
+        let _lock = (mode == "automatic_approved_under_lock").then(|| {
+            let key = crate::worktree::GitOperations::new(repo.to_path_buf())
+                .canonical_repo_key()
+                .unwrap();
+            crate::worktree::target_lock::try_lock_delivery_target(
+                &root,
+                &key,
+                &format!("delivery:{}", task.id),
+            )
+            .unwrap()
+            .expect("test holds delivery lock")
+        });
+
+        match mode {
+            "ci_retry" => {
+                retry_pending(&root, session).await.unwrap();
+                // Replay proves idempotency and no second notice.
+                retry_pending(&root, session).await.unwrap();
+            }
+            "automatic_approved_under_lock" | "preserves_tip_b_retry" => {
+                let outcome = automatic::approved(&core, &dispatch).await.unwrap();
+                assert!(outcome.contains(&dispatch.id), "{mode}: {outcome}");
+                assert!(outcome.contains(&tip_a), "{mode}: {outcome}");
+                assert!(outcome.contains(&tip_b), "{mode}: {outcome}");
+                assert!(!outcome.contains("The approval stands"), "{mode}: {outcome}");
+                assert!(!outcome.contains("MERGE IN PROGRESS"), "{mode}: {outcome}");
+            }
+            _ => unreachable!(),
+        }
+
+        assert_eq!(
+            run(repo, &["rev-parse", "main"]),
+            main_before,
+            "{mode}: no merge may be attempted for superseded tip A"
+        );
+        assert_eq!(
+            cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state,
+            cas_types::VerificationDispatchState::Invalidated,
+            "{mode}: stale approved dispatch must be retired"
+        );
+        assert!(
+            !queued_merge_marker(&root, &dispatch.id).exists(),
+            "{mode}: stale queued merge marker must be retired"
+        );
+        if mode == "preserves_tip_b_retry" {
+            assert!(
+                is_armed(&root, &task.id),
+                "{mode}: retiring tip A must not delete a fresh CI-retry armed for tip B"
+            );
+            let saved: Retry = serde_json::from_slice(
+                &std::fs::read(
+                    root.join(cas_store::MERGE_CI_RETRY_DIR)
+                        .join(format!("{}.json", task.id)),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(saved.sha, tip_b, "{mode}: tip B retry must remain intact");
+        } else {
+            assert!(
+                !is_armed(&root, &task.id),
+                "{mode}: stale CI-retry for tip A must be retired"
+            );
+        }
+
+        let notices: Vec<serde_json::Value> = crate::store::open_supervisor_queue_store(&root)
+            .unwrap()
+            .poll(&dispatch.owner_agent_id, 20)
+            .unwrap()
+            .into_iter()
+            .filter_map(|row| serde_json::from_str::<serde_json::Value>(&row.payload).ok())
+            .filter(|payload| payload["kind"] == "merge_outcome")
+            .collect();
+        assert_eq!(notices.len(), 1, "{mode}: one structured merge_outcome notice: {notices:?}");
+        assert_eq!(notices[0]["context"]["dispatch_id"], dispatch.id, "{mode}: {:?}", notices[0]);
+        assert_eq!(notices[0]["context"]["superseded_tip"], tip_a, "{mode}: {:?}", notices[0]);
+        assert_eq!(notices[0]["context"]["current_anchor"], tip_b, "{mode}: {:?}", notices[0]);
+        assert_eq!(notices[0]["context"]["retired"], true, "{mode}: {:?}", notices[0]);
+        assert!(notices[0]["context"]["refusal"].is_null(), "{mode}: {:?}", notices[0]);
+
+        let prompts: Vec<String> = crate::store::open_prompt_queue_store(&root)
+            .unwrap()
+            .peek_all(20)
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.summary.as_deref() == Some("merge_outcome"))
+            .map(|row| row.prompt)
+            .collect();
+        assert_eq!(prompts.len(), 1, "{mode}: exactly one merge_outcome notice: {prompts:?}");
+        let notice = &prompts[0];
+        assert!(notice.contains(&dispatch.id), "{mode}: {notice}");
+        assert!(notice.contains(&tip_a), "{mode}: notice must name superseded tip A: {notice}");
+        assert!(notice.contains(&tip_b), "{mode}: notice must name current anchor tip B: {notice}");
+        assert!(notice.contains("superseded tip"), "{mode}: {notice}");
+        assert!(!notice.contains("The approval stands"), "{mode}: {notice}");
+        assert!(!notice.contains("MERGE IN PROGRESS"), "{mode}: {notice}");
+    }
+}

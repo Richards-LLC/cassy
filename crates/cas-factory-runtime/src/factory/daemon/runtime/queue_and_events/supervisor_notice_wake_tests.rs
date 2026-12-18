@@ -50,13 +50,16 @@ pub fn owner_notices_wake_only_with_daemon_authority() {
     }
     // A release runs one QA round, so a queued hourly overdue row left by an
     // older daemon must not wake a supervisor to start another.
-    assert_eq!(
-        FactoryDaemon::supervisor_wake_class(
-            &WakeSender::Daemon,
-            "owner",
-            "supervisor-notice:42",
-            "<cas-supervisor-notice kind=\"qa_batch_overdue\" notification_id=\"42\">\nStart a round.\n</cas-supervisor-notice>"
-        ),
-        None
-    );
+    for kind in ["qa_batch_overdue", "factory_binary_skew"] {
+        assert_eq!(
+            FactoryDaemon::supervisor_wake_class(
+                &WakeSender::Daemon,
+                "owner",
+                "supervisor-notice:42",
+                &format!("<cas-supervisor-notice kind=\"{kind}\" notification_id=\"42\">\nNotice.\n</cas-supervisor-notice>")
+            ),
+            None,
+            "{kind} must stay inbox-only"
+        );
+    }
 }

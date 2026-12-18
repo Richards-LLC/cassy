@@ -200,4 +200,16 @@ fn post_install_sends_one_supervisor_notice_with_stale_session_names() {
     let payload = &rows[0].payload;
     assert!(payload.contains("old-worker"), "{payload}");
     assert!(payload.contains("factory-release"), "{payload}");
+    let pq = crate::store::open_prompt_queue_store(&root).unwrap();
+    assert!(
+        pq.peek_for_targets(&[&supervisor.name], Some("factory-release"), 10)
+            .unwrap()
+            .is_empty(),
+        "factory_binary_skew must be inbox-only"
+    );
+    let polled = pq
+        .poll_unseen_for_recipient(&supervisor.name, Some("factory-release"), 10)
+        .unwrap();
+    assert_eq!(polled.len(), 1);
+    assert_eq!(polled[0].kind.as_deref(), Some("state:factory_binary_skew"));
 }

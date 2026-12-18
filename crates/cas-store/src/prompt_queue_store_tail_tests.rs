@@ -1138,7 +1138,7 @@ mod cas_bf890_notice_digest_tests {
         }
         let automatic = store.enqueue_urgent_with_outcome("lifecycle-wake:auto", "supervisor", &lifecycle,
             Some(SESSION), None, None, false, Some(&QueueOrigin::Daemon)).unwrap().id();
-        assert_eq!(kind_of(&store, automatic).as_deref(), Some("state"));
+        assert_eq!(kind_of(&store, automatic).as_deref(), Some("state:merge_ready_automatic"));
         assert!(selected(&store).is_empty());
         store.conn.lock().unwrap().execute("UPDATE verification_dispatches SET state='resolved' WHERE id='auto-review'", []).unwrap();
         let first = store
@@ -1267,7 +1267,7 @@ mod cas_bf890_notice_digest_tests {
         let digested = store.surface_for_recipient_within_budget("lead-sup", Some(SESSION), HookDrain::NoticeDigest, 50, 0).unwrap().rows;
         assert!(digested.is_empty());
         for id in [director_id, candidate, ready_id, duplicate] {
-            assert_eq!(kind_of(&store, id).as_deref(), Some("state"));
+            assert_eq!(kind_of(&store, id).as_deref(), Some("state:merge_ready_duplicate"));
         }
         let evidence = store
             .poll_named_for_recipient("lead-sup", Some(SESSION), &[duplicate])
@@ -1308,7 +1308,7 @@ mod cas_bf890_notice_digest_tests {
         assert!(kind_of(&store, second).is_some_and(|kind| kind.starts_with("merge_ready:")), "a re-park wakes");
         assert!(selected(&store).contains(&second));
         let repeat = park("lifecycle-wake:reparked-again");
-        assert_eq!(kind_of(&store, repeat).as_deref(), Some("state"));
+        assert_eq!(kind_of(&store, repeat).as_deref(), Some("state:merge_ready_duplicate"));
     }
 
     /// Acceptance 2: an abandoned message to a recipient from an earlier
@@ -1428,7 +1428,7 @@ mod cas_bf890_notice_digest_tests {
         };
         let record = enqueue("record", &format!("<task-lifecycle transition=\"task_started\" task_id=\"cas-x\" old=\"open\" new=\"in_progress\" actor=\"w\" occurrence=\"{at}\">started</task-lifecycle>"));
         let wake = enqueue("wake", "A new event requires a decision.");
-        assert_eq!(kind_of(&store, record).as_deref(), Some("state"));
+        assert_eq!(kind_of(&store, record).as_deref(), Some("state:task_started"));
         store.conn.lock().unwrap().execute("UPDATE prompt_queue SET created_at = ?",
             [(Utc::now() - chrono::Duration::days(2)).to_rfc3339()]).unwrap();
 

@@ -749,9 +749,27 @@ pub fn turn_prose_only_counts_for_operator_or_verified_question() {
         let body = cas_store::format_reminder_delivery(44, "Check the queued build", None);
         let queue_id = f.queue.enqueue_urgent_with_outcome("sender", "turn-worker", &body,
             Some("factory-1"), None, None, false, Some(&cas_store::QueueOrigin::Daemon)).unwrap().id();
-        f.append(&f.input("reminder", &format!("[cas #{queue_id} agent-authored 0s first] {body}"), 55));
-        f.append(&f.end("reminder", "Done", 56)); f.scan();
+        f.append(&f.input("reminder", &format!("[cas #{queue_id} agent-authored 0s first] {body}"), 52));
+        f.append(&f.end("reminder", "Done", 53)); f.scan();
         assert_eq!(f.rows().last().unwrap()["notice_kind"], "reminder_fired");
+        let skew_id = f.queue.enqueue_urgent_with_outcome(
+            "supervisor-notice:55",
+            "turn-worker",
+            "<cas-supervisor-notice kind=\"factory_binary_skew\" notification_id=\"55\">\nold mcp\n</cas-supervisor-notice>",
+            Some("factory-1"), None, None, false, Some(&cas_store::QueueOrigin::Daemon),
+        ).unwrap().id();
+        f.append(&f.input("skew-inbox", &format!("[cas #{skew_id} agent-authored 0s first] old mcp"), 55));
+        f.append(&f.end("skew-inbox", "Done", 56)); f.scan();
+        assert_eq!(f.rows().last().unwrap()["notice_kind"], "factory_binary_skew");
+        let stall_id = f.queue.enqueue_urgent_with_outcome(
+            "lifecycle-wake:worker-attention:66",
+            "turn-worker",
+            "<worker-attention kind=\"supervisor_stalled\" worker=\"supervisor\" notification_id=\"66\">\nidle\n</worker-attention>",
+            Some("factory-1"), None, None, false, Some(&cas_store::QueueOrigin::Daemon),
+        ).unwrap().id();
+        f.append(&f.input("stall-wake", &format!("[cas #{stall_id} agent-authored 0s first] idle"), 58));
+        f.append(&f.end("stall-wake", "Done", 59)); f.scan();
+        assert_eq!(f.rows().last().unwrap()["notice_kind"], "stall_alert");
     }
 }
 

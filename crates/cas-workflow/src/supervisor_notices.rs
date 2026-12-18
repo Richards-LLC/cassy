@@ -262,7 +262,9 @@ fn enqueue_notice(
         Some(&QueueOrigin::Daemon),
     )?;
     sq.mark_prompt_delivered(id)?;
-    Application.wake_daemon(root);
+    if kind != "factory_binary_skew" {
+        Application.wake_daemon(root);
+    }
     Ok(())
 }
 
@@ -474,7 +476,8 @@ pub fn release_action_with_context(
 pub fn is_action_envelope(body: &str) -> bool {
     // Obsolete: one QA round per release, so a queued hourly row left by an
     // older daemon must not start another.
-    parse_notice(body).is_some_and(|(kind, _)| kind != "qa_batch_overdue")
+    parse_notice(body)
+        .is_some_and(|(kind, _)| !matches!(kind, "qa_batch_overdue" | "factory_binary_skew"))
 }
 
 /// The kind and detail of a well-formed notice envelope.

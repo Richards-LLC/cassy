@@ -42,6 +42,7 @@ pub struct Observation {
     held: Vec<crate::factory_delivery_wake::ArmPlan>,
     /// Open deliveries with no completion wake: `(task, anchor, supervisor)`.
     unwatched: Vec<(String, String, cas_types::Agent)>,
+    single_worker_stall: Option<(String, String)>,
 }
 
 /// The session's open work, and a fingerprint of every task, lane and
@@ -199,11 +200,22 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
     {
         fingerprint.push(String::from_utf8_lossy(&output.stdout).into_owned());
     }
+    let single_worker_stall = (tasks.len() == 1 && tasks[0].status == TaskStatus::InProgress)
+        .then(|| {
+            let assignee = tasks[0].assignee.as_deref()?;
+            let worker = agents.iter().find(|agent| {
+                agent.role == AgentRole::Worker
+                    && (agent.name == assignee || agent.id == assignee)
+            })?;
+            Some((worker.name.clone(), tasks[0].id.clone()))
+        })
+        .flatten();
     Some(Observation {
         fingerprint: fingerprint.join("\n"), waiting, supervisor, supervisor_agent,
         check_secs: crate::config::Config::load(cas_dir).map_or(0, |config| config.factory().active_check_secs),
         close_held, held, unwatched,
         parked: tasks.iter().any(|task| task.status == TaskStatus::AwaitingMerge),
+        single_worker_stall,
     })
 }
 
@@ -266,7 +278,7 @@ pub fn sweep(cas_dir: &Path, session: &str, now: DateTime<Utc>) {
 
 /// The sample's writes, on the store writer: wake edges, notices and pages.
 pub fn apply(cas_dir: &Path, session: &str, now: DateTime<Utc>, observation: Observation) {
-    let Observation { fingerprint, waiting, supervisor, supervisor_agent, check_secs, close_held, parked, held, unwatched } = observation;
+    let Observation { fingerprint, waiting, supervisor, supervisor_agent, check_secs, close_held, parked, held, unwatched, single_worker_stall } = observation;
     // Preserve held deliveries' own notices, and leave durable completion
     // edges ready for the hold's lift.
     for plan in &held {
@@ -309,10 +321,14 @@ pub fn apply(cas_dir: &Path, session: &str, now: DateTime<Utc>, observation: Obs
             QUIET_SECS / 60,
             if parked { "\nA parked delivery that waits on an external review: hold it with `task action=update id=<id> state_patch={\"merge_hold\":{\"owner\":\"<who>\",\"reason\":\"<why>\",\"until\":\"<RFC3339>\"}}`." } else { "" },
         );
+        let (subject_worker, subject_task_id) = match single_worker_stall.as_ref() {
+            Some((worker, task_id)) => (worker.as_str(), Some(task_id.as_str())),
+            None => ("supervisor", None),
+        };
         let key = format!("progress-stall:{session}:{start}:{cadence}");
         let recorded = matches!(
-            super::lifecycle::enqueue_worker_attention_relay_detail_with_key(cas_dir, "progress_stalled", "supervisor",
-                None, Some(quiet as u64), |_| detail.clone(), &start, Some(&key)),
+            super::lifecycle::enqueue_worker_attention_relay_detail_with_key(cas_dir, "progress_stalled", subject_worker,
+                subject_task_id, Some(quiet as u64), |_| detail.clone(), &start, Some(&key)),
             super::lifecycle::WorkerAttentionRelayOutcome::Persisted { .. }
         );
         if recorded { episode.2 = Some(cadence); }
@@ -951,6 +967,15 @@ pub mod tests {
             assert_eq!(pages, usize::from(page), "{case}: wrong operator escalation");
             let wakes = rows.iter().filter(|row| row.target == supervisor.name && row.prompt.contains(&task.id)).count();
             assert_eq!(wakes, 2 * usize::from(page), "{case}: wrong local stall wake");
+            if page {
+                let transport_wakes = queue
+                    .peek_for_targets(&[&supervisor.name], Some(&session), 100)
+                    .unwrap()
+                    .into_iter()
+                    .filter(|row| row.prompt.contains(&task.id))
+                    .count();
+                assert_eq!(transport_wakes, 1, "{case}: repeat progress_stalled must stay inbox-only");
+            }
         }
         // A cancelled handoff restores local responsibility and starts a
         // fresh quiet period, without waiting for a task mutation.

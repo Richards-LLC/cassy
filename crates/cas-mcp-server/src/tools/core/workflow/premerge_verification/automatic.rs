@@ -2202,7 +2202,7 @@ pub async fn approved(
             &format!("Task {} dispatch {}: approved; the merge landed automatically and the task status is now `{status}`.",
                 dispatch.task_id, dispatch.id),
             &occurrence, serde_json::json!({"task_id":dispatch.task_id, "dispatch_id":dispatch.id, "task_status":status,
-                "requested_by":dispatch.requester_agent_id, "executed_by":executor}));
+                "landed":true, "requested_by":dispatch.requester_agent_id, "executed_by":executor}));
         if let Err(error) = woke {
             tracing::warn!(task = %dispatch.task_id, %error, "automatic merge landed; supervisor wake not recorded");
         }

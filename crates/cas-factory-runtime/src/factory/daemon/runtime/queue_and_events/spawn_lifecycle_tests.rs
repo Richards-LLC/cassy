@@ -473,7 +473,7 @@ pub fn cancelled_spawn_enqueues_supervisor_visible_notice() {
     // cas-7a05: the supervisor asked for the shutdown, so the receipt is
     // state: inbox_poll reads it and it never wakes.
     let row = queue.queued_prompt(prompts[0].id).unwrap().unwrap();
-    assert_eq!(row.kind.as_deref(), Some("state"));
+    assert_eq!(row.kind.as_deref(), Some("state:supervisor_digest:quiet"));
 }
 
 /// GH #60: every audit stage the daemon logs is ALSO persisted on the

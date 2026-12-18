@@ -328,7 +328,15 @@ fn wake(
     });
     let stamped = row.kind.as_deref()
         .filter(|kind| *kind != row.source && !kind.starts_with("notice:") && !kind.starts_with("reminder_fired:"))
-        .and_then(|kind| kind.split(':').next()).map(str::to_string);
+        .and_then(|kind| {
+            if let Some(inner) = cas_store::state_kind_name(kind) {
+                Some(inner.to_string())
+            } else if kind == "state" {
+                None
+            } else {
+                kind.split(':').next().map(str::to_string)
+            }
+        });
     let notice = stamped.filter(|kind| !matches!(kind.as_str(), "worker-attention" | "task_lifecycle" | "unknown"))
         .or(durable)
         // cas-f030: a stamped daemon row names its fixed text the same way an unstamped one does.

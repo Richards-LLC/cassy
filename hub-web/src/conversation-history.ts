@@ -24,6 +24,10 @@ export const RECEIPT_REPLY_GRACE_MS = 5_000;
  */
 export const CONFIRM_CUE_MS = 4_000;
 
+function replyMatchesSend(reply: OperatorReply, id: number | undefined): boolean {
+  return id !== undefined && (reply.reply_to === id || reply.answered_ids?.includes(id) === true);
+}
+
 export interface ConversationSend {
   id: string;
   target: string;
@@ -484,7 +488,7 @@ export class ConversationHistory {
   /** Merge one durable operator message without duplicating a live ack. */
   hydrateSend(message: ConversationHistoryMessage, now: number = Date.now()): void {
     // Even older daemons' history row is durable queue acceptance, never a wire-in-flight send.
-    const incoming = this.events.some((event) => event.kind === "reply" && event.value.reply_to === message.notification_id)
+    const incoming = this.events.some((event) => event.kind === "reply" && replyMatchesSend(event.value, message.notification_id))
       ? "replied" : message.state === "sending" ? "acknowledged" : message.state;
     const paneHold = incoming === "acknowledged" ? message.pane_hold : undefined;
     if (this.foreign(message.session)) {
@@ -501,7 +505,7 @@ export class ConversationHistory {
       existing.value.text = message.text;
       // History may race a live receipt or reply. Keep the furthest evidence
       // already seen instead of replaying an older Sending/Delivered state.
-      if (existing.value.state !== "replied" && existing.value.state !== "delivered") {
+      if (incoming === "replied" || (existing.value.state !== "replied" && existing.value.state !== "delivered")) {
         existing.value.state = incoming;
       }
       if (paneHold && existing.value.state === "acknowledged") existing.value.paneHold = paneHold;
@@ -703,7 +707,7 @@ export class ConversationHistory {
     // A late receipt proves queue acceptance: restore the dismissed send without claiming transport delivery.
     delete send.value.dismissed;
     // Replayed receipts cannot undo a known answer while reply history is rebuilding.
-    if (send.value.state === "replied" || this.events.some((event) => event.kind === "reply" && event.value.reply_to === receipt.notification_id)) send.value.state = "replied";
+    if (send.value.state === "replied" || this.events.some((event) => event.kind === "reply" && replyMatchesSend(event.value, receipt.notification_id))) send.value.state = "replied";
     else if (send.value.state !== "delivered") send.value.state = "acknowledged";
     if (send.value.held) send.value.sentAt ??= Date.now();
     delete send.value.held;
@@ -869,7 +873,7 @@ export class ConversationHistory {
     if (placement === "durable") this.insertDurable(event);
     else this.insert(event);
     for (const event of this.events) {
-      if (event.kind === "send" && normalized.reply_to !== null && event.value.notificationId === normalized.reply_to) event.value.state = "replied";
+      if (event.kind === "send" && replyMatchesSend(normalized, event.value.notificationId)) event.value.state = "replied";
     }
   }
 

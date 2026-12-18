@@ -7297,6 +7297,7 @@ function hydrateInboxThreads(events: Parameters<typeof inboxThreads>[0]): void {
           history.hydrateReply({
             notification_id: turn.notificationId,
             reply_to: turn.replyTo,
+            answered_ids: turn.answeredIds,
             message: turn.message,
             summary: turn.summary,
             device_id: turn.deviceId,

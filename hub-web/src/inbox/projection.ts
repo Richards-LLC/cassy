@@ -45,6 +45,7 @@ export interface InboxReply {
   at: string;
   deviceId: string;
   replyTo: number | null;
+  answeredIds?: number[];
   turnKind?: string;
   attachments: unknown[];
   eventId: string;
@@ -128,6 +129,7 @@ export function projectInboxEvent(event: InboxEvent): InboxTurn | null {
       summary: text(payload?.summary) ?? text(snapshot.summary) ?? "",
       deviceId: text(payload?.device_id) ?? text(snapshot.recipient_device_id) ?? "",
       replyTo: positiveInt(payload?.reply_to) ?? positiveInt(snapshot.acknowledge_prompt_id) ?? null,
+      ...(Array.isArray(payload?.answered_ids) ? { answeredIds: payload.answered_ids.filter(id => positiveInt(id) !== undefined) } : {}),
       turnKind: kind && TURN_KINDS.has(kind) ? kind : undefined,
       attachments: Array.isArray(attachments) ? attachments : [],
     };

@@ -61,6 +61,7 @@ pub(crate) const COORDINATION_FIELDS: &[&str] = &[
     "sticky",
     "task_id",
     "notification_id",
+    "notification_ids",
     "limit",
     "full",
     "name",
@@ -92,16 +93,17 @@ pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
         OPERATOR_MESSAGE_KINDS, WORKER_MESSAGE_KINDS,
     };
     let fixed = [
-        ("action", "`inbox` is an alias of `inbox_poll`. interrupt sets urgent"),
+        ("action", "inbox=inbox_poll. interrupt=urgent"),
         ("agent_type", "primary|sub_agent|worker|ci"),
+        ("notification_ids", "message_ack batch, stops on error"),
         ("target", "agent|supervisor|all_workers|operator|commander:<label>; remind=self"),
-        ("options", "Operator label returns with in_reply_to"),
+        ("options", "Operator labels via in_reply_to"),
         ("scope", "peers all=own account"),
         (
             "remind_event",
-            "Events (remind_filter JSON keys): task_* (task_id), worker_idle, epic_completed, epic_split_decided (split_id), branch_contained_in (commit,target_branch), tag_exists (tag), ci_completed (40-hex sha, optional workflow name/file/ID). Last 3 need cross_session=true.",
+            "remind_filter JSON: task_*(task_id),worker_idle,epic_completed,epic_split_decided(split_id). cross_session=true: branch_contained_in(commit,target_branch),tag_exists(tag),ci_completed(40-hex sha,workflow?)",
         ),
-        ("remind_ttl_secs", "3600 default, 0 task-bound, 604800 external; 0=never"),
+        ("remind_ttl_secs", "3600, task 0, external 604800. 0=never"),
     ];
     let mut descriptions: Vec<(&'static str, String)> = fixed
         .into_iter()
@@ -111,7 +113,7 @@ pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
         (
             "message",
             format!(
-                "Needs summary. Caps {DEFAULT_MESSAGE_MAX_CHARS}/{DEFAULT_MESSAGE_MAX_CHARS_ESCALATION} blocker or merge. wake=false inbox only; urgent discards in-flight work. peer_transcript: required regex <={PATTERN_MAX_BYTES} B."
+                "Require summary. Max {DEFAULT_MESSAGE_MAX_CHARS}/{DEFAULT_MESSAGE_MAX_CHARS_ESCALATION} blocker/merge. wake=false inbox only. urgent discards work. peer_transcript: required regex <={PATTERN_MAX_BYTES} B."
             ),
         ),
         (
@@ -125,7 +127,7 @@ pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
         (
             "peer",
             format!(
-                "Own-account name@machine; limit 0..{CONTEXT_MAX_LINES} (default 2)"
+                "Own name@machine, limit 0..{CONTEXT_MAX_LINES} (2)"
             ),
         ),
     ]);
@@ -147,6 +149,7 @@ pub(crate) const FACTORY_HIDDEN_FIELDS: &[&str] = &[
     "attachment",
     "supersede_key",
     "sticky",
+    "notification_ids",
     "remind_message",
     "remind_delay_secs",
     "remind_event",
@@ -434,6 +437,8 @@ mod tests {
         // a strict-schema client rejects any parameter the tool does not publish.
         assert!(coordination["properties"].as_object().unwrap().contains_key("wake"));
         assert!(coordination["properties"].as_object().unwrap().contains_key("full"));
+        assert_eq!(coordination["properties"]["notification_ids"]["type"], "array");
+        assert!(factory["properties"].get("notification_ids").is_none());
         assert!(factory["properties"].as_object().unwrap().contains_key("full"));
         assert!(!factory["properties"].as_object().unwrap().contains_key("wake"));
         for supervisor_only in ["count", "worker_names", "config_dir", "workers", "allow_trunk", "command", "port"] {

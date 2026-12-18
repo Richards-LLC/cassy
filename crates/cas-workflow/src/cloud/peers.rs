@@ -1079,6 +1079,10 @@ pub fn peers_section(cas_root: &Path, self_id: Option<&str>) -> String {
 /// (cas-f707). Empty when the caller is unknown or the project does not
 /// reach Cassy Cloud.
 pub fn presence_line(cas_root: &Path, self_id: Option<&str>) -> String {
+    presence_status(cas_root, self_id, true)
+}
+
+fn presence_status(cas_root: &Path, self_id: Option<&str>, full: bool) -> String {
     let logged_in = crate::cloud::CloudConfig::load_from_cas_dir(cas_root)
         .is_ok_and(|config| config.is_logged_in());
     if !logged_in || crate::cloud::resolve_canonical_id(cas_root).is_none() {
@@ -1096,7 +1100,7 @@ pub fn presence_line(cas_root: &Path, self_id: Option<&str>) -> String {
             )
         );
     }
-    let shutdown = crate::cloud::shutdown::health(cas_root, Utc::now());
+    let shutdown = crate::cloud::shutdown::shutdown_health(cas_root, Utc::now(), full);
     let Some(self_id) = self_id else { return shutdown; };
     let record = crate::cloud::presence::load(cas_root, self_id);
     format!("{}{shutdown}", crate::cloud::presence::render_line(record.as_ref(), Utc::now()))
@@ -1207,11 +1211,11 @@ pub const PEERS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(
 /// per project and caller so a supervisor polling `worker_status` does not
 /// query the cloud on every call. The presence line is always read fresh.
 /// Returns the idle-peer hint apart, for a bounded view to keep (cas-2f10).
-pub fn peers_section_cached(cas_root: &Path, self_id: Option<&str>) -> (String, String) {
+pub fn peers_section_cached(cas_root: &Path, self_id: Option<&str>, full: bool) -> (String, String) {
     type Key = (std::path::PathBuf, Option<String>);
     static CACHE: std::sync::Mutex<Option<HashMap<Key, (std::time::Instant, (String, String))>>> =
         std::sync::Mutex::new(None);
-    let presence = format!("{}{}", presence_line(cas_root, self_id), crown_line(cas_root, self_id));
+    let presence = format!("{}{}", presence_status(cas_root, self_id, full), crown_line(cas_root, self_id));
     let key = (cas_root.to_path_buf(), self_id.map(str::to_string));
     let cached = CACHE
         .lock()

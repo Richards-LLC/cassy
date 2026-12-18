@@ -546,42 +546,39 @@ impl CasService {
         Ok(Self::success(output))
     }
 
-    pub(in crate::tools::service) async fn message_ack(
+    pub(in crate::tools::service) fn message_ack(
         &self,
-        req: AgentRequest,
+        id: Option<i64>,
+        ids: Option<Vec<i64>>,
     ) -> Result<CallToolResult, McpError> {
+        let ids = match (id, ids) {
+            (Some(id), None) => return self.acknowledge_one(id),
+            (None, Some(ids)) if !ids.is_empty() && ids.iter().all(|id| *id > 0) => ids,
+            _ => return Err(Self::error(ErrorCode::INVALID_PARAMS,
+                "message_ack requires notification_id or a nonempty notification_ids array of positive IDs")),
+        };
+        let mut acknowledged = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for id in ids {
+            if seen.insert(id) {
+                self.acknowledge_one(id).map_err(|error| Self::error(error.code,
+                    format!("Stopped at {id} after acknowledging {acknowledged:?}. {}", error.message)))?;
+                acknowledged.push(id);
+            }
+        }
+        Ok(Self::success(format!("Acknowledged by this session (explicit_ack): {acknowledged:?}")))
+    }
+
+    fn acknowledge_one(&self, notification_id: i64) -> Result<CallToolResult, McpError> {
         use crate::store::open_prompt_queue_store;
 
-        let notification_id = req.notification_id.ok_or_else(|| {
-            Self::error(
-                ErrorCode::INVALID_PARAMS,
-                "notification_id required for message_ack (ordinary prompt message ID, or the durable notification ID printed in a lifecycle relay)",
-            )
-        })?;
-
-        // cas-20ac: lifecycle envelopes print supervisor_queue IDs, not
-        // prompt_queue IDs. Resolve that lane first; blindly acking the same
-        // integer in prompt_queue can confirm an unrelated row while the
-        // lifecycle relay remains pending and is injected again.
-        if let Some(linked) = super::super::supervisor_queue::acknowledge_linked_lifecycle_notification(
-            &self.inner.cas_root,
-            notification_id,
-        )
-        .map_err(|error| {
-            Self::error(
-                ErrorCode::INTERNAL_ERROR,
-                format!("Failed to acknowledge linked lifecycle notification: {error}"),
-            )
-        })? {
-            return Ok(Self::success(format!(
-                "Lifecycle message {} acknowledged across durable and prompt queues{}; exact-notification redelivery is now terminal.",
-                linked.durable_notification_id,
-                linked
-                    .prompt_id
-                    .map(|id| format!(" (linked message_id: {id})"))
-                    .unwrap_or_else(|| " (linked prompt already terminal or absent)".to_string())
-            )));
-        }
+        let agent_id = self.inner.get_agent_id().map_err(|_| Self::error(
+            ErrorCode::INVALID_REQUEST, "message_ack requires a registered agent identity"))?;
+        let agent_store = self.inner.open_agent_store()?;
+        let agent = agent_store.get(&agent_id)
+            .map_err(|error| Self::error(ErrorCode::INVALID_REQUEST, error.to_string()))?;
+        let supervisor = agent.role == cas_types::AgentRole::Supervisor;
+        let aliases = crate::harness_policy::inbox_aliases(&agent.name, supervisor);
 
         let queue = open_prompt_queue_store(&self.inner.cas_root).map_err(|error| {
             Self::error(
@@ -590,25 +587,87 @@ impl CasService {
             )
         })?;
 
-        // Historical terminal relays carry only their `lifecycle-wake:<id>`
-        // marker; that ID is neither a durable notification nor a prompt row.
-        if let Some(prompt_id) = queue.ack_lifecycle_wake(notification_id).map_err(|error| {
-            Self::error(
-                ErrorCode::INTERNAL_ERROR,
-                format!("Failed to acknowledge lifecycle relay: {error}"),
-            )
-        })? {
-            return Ok(Self::success(format!(
-                "Lifecycle relay {notification_id} acknowledged (prompt message_id: {prompt_id}); it will no longer replay in worker_status."
-            )));
+        if supervisor {
+            let durable = crate::store::open_supervisor_queue_store(&self.inner.cas_root)
+                .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+            let notice = durable.get(notification_id)
+                .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+            match notice {
+                Some(notice) => {
+                    let owned = super::super::supervisor_queue::durable_notice_owned_by_supervisor(
+                        &self.inner.cas_root,
+                        agent_store.as_ref(),
+                        &notice,
+                        &agent,
+                    )
+                    .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error))?;
+                    if owned {
+                        if let Some(mut linked) = super::super::supervisor_queue::ack_linked_notice(
+                            &self.inner.cas_root,
+                            durable.as_ref(),
+                            &notice,
+                        )
+                        .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error))?
+                        {
+                            if linked.prompt_id.is_none() {
+                                linked.prompt_id = queue
+                                    .ack_lifecycle_wake(
+                                        notification_id,
+                                        &agent.name,
+                                        agent.factory_session.as_deref(),
+                                    )
+                                    .map_err(|error| {
+                                        Self::error(ErrorCode::INTERNAL_ERROR, error.to_string())
+                                    })?;
+                            }
+                            let detail = linked
+                                .prompt_id
+                                .map(|id| format!(" (linked message_id: {id})"))
+                                .unwrap_or_else(|| {
+                                    " (linked prompt already terminal or absent)".to_string()
+                                });
+                            return Ok(Self::success(format!(
+                                "Lifecycle message {notification_id} acknowledged across durable and prompt queues{detail}; exact-notification redelivery is now terminal."
+                            )));
+                        }
+                        if let Some(prompt_id) = queue
+                            .ack_lifecycle_wake(
+                                notification_id,
+                                &agent.name,
+                                agent.factory_session.as_deref(),
+                            )
+                            .map_err(|error| {
+                                Self::error(ErrorCode::INTERNAL_ERROR, error.to_string())
+                            })?
+                        {
+                            if notice.processed_at.is_none() {
+                                durable.ack(notification_id).map_err(|error| {
+                                    Self::error(ErrorCode::INTERNAL_ERROR, error.to_string())
+                                })?;
+                            }
+                            return Ok(Self::success(format!(
+                                "Lifecycle message {notification_id} acknowledged across durable and prompt queues (linked message_id: {prompt_id}); exact-notification redelivery is now terminal."
+                            )));
+                        }
+                    }
+                }
+                None => {
+                    if let Some(prompt_id) = queue
+                        .ack_lifecycle_wake(
+                            notification_id,
+                            &agent.name,
+                            agent.factory_session.as_deref(),
+                        )
+                        .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
+                    {
+                        return Ok(Self::success(format!(
+                            "Lifecycle relay {notification_id} acknowledged (prompt message_id: {prompt_id}); it will no longer replay in worker_status."
+                        )));
+                    }
+                }
+            }
         }
 
-        let agent_id = self.inner.get_agent_id().map_err(|_| Self::error(
-            ErrorCode::INVALID_REQUEST, "message_ack requires a registered agent identity"))?;
-        let agent = self.inner.open_agent_store()?.get(&agent_id)
-            .map_err(|error| Self::error(ErrorCode::INVALID_REQUEST, error.to_string()))?;
-        let aliases = crate::harness_policy::inbox_aliases(&agent.name,
-            agent.role == cas_types::AgentRole::Supervisor);
         queue.acknowledge_for_recipients(notification_id, &aliases, None).map_err(|error| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
@@ -655,5 +714,504 @@ impl CasService {
              transport handoff, wake/reaction observations, and confirmation provenance \
              separately."
         )))
+    }
+}
+
+#[cfg(test)]
+mod message_ack_tests {
+    use super::*;
+    use crate::store::{
+        NotificationPriority, open_agent_store, open_prompt_queue_store,
+        open_supervisor_queue_store,
+    };
+    use cas_store::{EnqueueIdempotentResult, MessageStatus};
+    use cas_types::{Agent, AgentRole, AgentStatus};
+
+    fn register_agent(
+        cas_root: &std::path::Path,
+        id: &str,
+        name: &str,
+        role: AgentRole,
+        status: AgentStatus,
+        factory_session: Option<&str>,
+    ) -> Agent {
+        let mut agent = Agent::new_with_role(id.to_string(), name.to_string(), role);
+        agent.status = status;
+        agent.factory_session = factory_session.map(str::to_string);
+        open_agent_store(cas_root)
+            .expect("agent store")
+            .register(&agent)
+            .expect("register agent");
+        agent
+    }
+
+    fn service_for(cas_root: &std::path::Path, agent_id: &str) -> CasService {
+        let core = crate::server::CasCore::with_daemon(cas_root.to_path_buf(), None, None);
+        core.set_agent_id_for_testing(agent_id.to_string());
+        CasService::new(core, #[cfg(feature = "mcp-proxy")] None)
+    }
+
+    fn enqueue_idempotent_id(
+        queue: &dyn cas_store::PromptQueueStore,
+        source: &str,
+        target: &str,
+        prompt: &str,
+        session: Option<&str>,
+        dedupe_key: &str,
+    ) -> i64 {
+        match queue
+            .enqueue_idempotent(
+                source,
+                target,
+                prompt,
+                session,
+                Some(source),
+                Some(NotificationPriority::High),
+                dedupe_key,
+                None,
+            )
+            .expect("enqueue idempotent")
+        {
+            EnqueueIdempotentResult::Created(id) | EnqueueIdempotentResult::AlreadyExists(id) => id,
+        }
+    }
+
+    #[test]
+    fn non_9_kind_attention_and_unmapped_durable_relays_ack_both_lanes() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let cas_root = temp.path().join(".cas");
+        std::fs::create_dir_all(&cas_root).expect("cas root");
+        let sup = register_agent(
+            &cas_root,
+            "sup-active",
+            "lead",
+            AgentRole::Supervisor,
+            AgentStatus::Active,
+            Some("sess-1"),
+        );
+        let queue = open_prompt_queue_store(&cas_root).expect("prompt queue");
+        let durable = open_supervisor_queue_store(&cas_root).expect("supervisor queue");
+
+        let colliding_ordinary = queue
+            .enqueue_with_session("worker-1", "lead", "unrelated ordinary message", "sess-1")
+            .expect("ordinary prompt");
+        assert_eq!(colliding_ordinary, 1);
+
+        let stalled_id = durable
+            .notify(
+                &sup.id,
+                "supervisor_stalled",
+                r#"{"kind":"supervisor_stalled","factory_session":"sess-1"}"#,
+                NotificationPriority::High,
+            )
+            .expect("supervisor_stalled durable");
+        assert_eq!(stalled_id, 1);
+        let stalled_prompt = enqueue_idempotent_id(
+            queue.as_ref(),
+            &format!("lifecycle-wake:worker-attention:{stalled_id}"),
+            "lead",
+            "<worker-attention kind=\"supervisor_stalled\" worker=\"supervisor\" notification_id=\"1\">stalled</worker-attention>",
+            Some("sess-1"),
+            &format!("worker-attention-outbox:{stalled_id}"),
+        );
+
+        let expired_id = durable
+            .notify(
+                &sup.id,
+                "verification_dispatch_expired",
+                r#"{"kind":"verification_dispatch_expired","factory_session":"sess-1"}"#,
+                NotificationPriority::High,
+            )
+            .expect("verification_dispatch_expired durable");
+        let expired_prompt = enqueue_idempotent_id(
+            queue.as_ref(),
+            &format!("lifecycle-wake:worker-attention:{expired_id}"),
+            "lead",
+            "<worker-attention kind=\"verification_dispatch_expired\" worker=\"supervisor\" notification_id=\"2\">expired</worker-attention>",
+            Some("sess-1"),
+            &format!("worker-attention-outbox:{expired_id}"),
+        );
+
+        let ejected_id = durable
+            .notify(
+                &sup.id,
+                "merge_queue_ejected",
+                r#"{"kind":"merge_queue_ejected","worker":"w1"}"#,
+                NotificationPriority::High,
+            )
+            .expect("merge_queue_ejected durable");
+        let ejected_prompt = enqueue_idempotent_id(
+            queue.as_ref(),
+            &format!("lifecycle-wake:worker-attention:{ejected_id}"),
+            "lead",
+            "<worker-attention kind=\"merge_queue_ejected\" worker=\"w1\" notification_id=\"3\">ejected</worker-attention>",
+            Some("sess-1"),
+            &format!("merge-queue-ejection-outbox:{ejected_id}"),
+        );
+
+        let unmapped_id = durable
+            .notify(
+                &sup.id,
+                "integration_sweep_custom",
+                r#"{"factory_session":"sess-1"}"#,
+                NotificationPriority::High,
+            )
+            .expect("unmapped durable");
+        let unmapped_prompt = queue
+            .enqueue_with_session(
+                &format!("lifecycle-wake:integration:{unmapped_id}"),
+                "lead",
+                "custom integration relay",
+                "sess-1",
+            )
+            .expect("unmapped prompt");
+
+        let service = service_for(&cas_root, &sup.id);
+        service
+            .message_ack(Some(stalled_id), None)
+            .expect("single ack supervisor_stalled");
+        service
+            .message_ack(None, Some(vec![expired_id, ejected_id, unmapped_id]))
+            .expect("batch ack remaining attention and unmapped relays");
+
+        for (durable_id, prompt_id) in [
+            (stalled_id, stalled_prompt),
+            (expired_id, expired_prompt),
+            (ejected_id, ejected_prompt),
+            (unmapped_id, unmapped_prompt),
+        ] {
+            assert!(
+                durable
+                    .get(durable_id)
+                    .expect("durable get")
+                    .expect("durable row")
+                    .processed_at
+                    .is_some(),
+                "durable row {durable_id} must be acknowledged"
+            );
+            assert_eq!(
+                queue.message_status(prompt_id).expect("prompt status"),
+                Some(MessageStatus::Confirmed),
+                "linked prompt {prompt_id} for durable row {durable_id} must be confirmed"
+            );
+        }
+
+        assert_ne!(
+            queue
+                .message_status(colliding_ordinary)
+                .expect("ordinary status"),
+            Some(MessageStatus::Confirmed),
+            "colliding ordinary prompt must remain unconfirmed"
+        );
+    }
+
+    #[test]
+    fn respawned_and_same_name_successor_supervisor_acks_predecessor_durable_relay() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let cas_root = temp.path().join(".cas");
+        std::fs::create_dir_all(&cas_root).expect("cas root");
+        let pred_shutdown = register_agent(
+            &cas_root,
+            "pred-shutdown",
+            "lead",
+            AgentRole::Supervisor,
+            AgentStatus::Shutdown,
+            Some("sess-1"),
+        );
+        let pred_stale = register_agent(
+            &cas_root,
+            "pred-stale",
+            "old-lead",
+            AgentRole::Supervisor,
+            AgentStatus::Stale,
+            Some("sess-1"),
+        );
+        let other_ended = register_agent(
+            &cas_root,
+            "other-ended",
+            "other-lead",
+            AgentRole::Supervisor,
+            AgentStatus::Shutdown,
+            Some("sess-other"),
+        );
+        let successor = register_agent(
+            &cas_root,
+            "succ-active",
+            "lead",
+            AgentRole::Supervisor,
+            AgentStatus::Active,
+            Some("sess-1"),
+        );
+
+        let queue = open_prompt_queue_store(&cas_root).expect("prompt queue");
+        let durable = open_supervisor_queue_store(&cas_root).expect("supervisor queue");
+
+        let colliding_ordinary = queue
+            .enqueue_with_session("worker-1", "lead", "ordinary message for successor", "sess-1")
+            .expect("ordinary prompt");
+        assert_eq!(colliding_ordinary, 1);
+
+        let other_factory_notice = durable
+            .notify(
+                &other_ended.id,
+                "worker_died",
+                r#"{"worker_name":"w-other","factory_session":"sess-other"}"#,
+                NotificationPriority::Critical,
+            )
+            .expect("other factory durable");
+        assert_eq!(other_factory_notice, 1);
+        let other_factory_prompt = enqueue_idempotent_id(
+            queue.as_ref(),
+            &format!("lifecycle-wake:worker-died:{other_factory_notice}"),
+            "supervisor",
+            "other factory worker died",
+            Some("sess-other"),
+            &format!("worker-died-outbox:{other_factory_notice}"),
+        );
+
+        let same_name_notice = durable
+            .notify(
+                &pred_shutdown.id,
+                "task_lifecycle",
+                r#"{"supervisor_name":"lead","factory_session":"sess-old"}"#,
+                NotificationPriority::High,
+            )
+            .expect("same-name predecessor durable");
+        let same_name_prompt = enqueue_idempotent_id(
+            queue.as_ref(),
+            &format!("lifecycle-wake:{same_name_notice}"),
+            "lead",
+            "lifecycle relay recovered for same-name successor",
+            Some("sess-1"),
+            &format!("lifecycle-outbox:{same_name_notice}"),
+        );
+
+        let same_session_notice = durable
+            .notify(
+                &pred_stale.id,
+                "verification_dispatch_expired",
+                r#"{"kind":"verification_dispatch_expired","factory_session":"sess-1"}"#,
+                NotificationPriority::High,
+            )
+            .expect("same-session predecessor durable");
+        let same_session_prompt = enqueue_idempotent_id(
+            queue.as_ref(),
+            &format!("lifecycle-wake:worker-attention:{same_session_notice}"),
+            "old-lead",
+            "attention relay from stale predecessor in same session",
+            Some("sess-1"),
+            &format!("worker-attention-outbox:{same_session_notice}"),
+        );
+
+        let linked_prompt_only_notice = durable
+            .notify(
+                "unregistered-pred",
+                "worker_died",
+                r#"{"worker_name":"lost-worker"}"#,
+                NotificationPriority::Critical,
+            )
+            .expect("unregistered predecessor durable");
+        let linked_prompt_only_prompt = enqueue_idempotent_id(
+            queue.as_ref(),
+            &format!("lifecycle-wake:worker-died:{linked_prompt_only_notice}"),
+            "lead",
+            "worker died relay delivered to successor",
+            Some("sess-1"),
+            &format!("worker-died-outbox:{linked_prompt_only_notice}"),
+        );
+
+        let service = service_for(&cas_root, &successor.id);
+        service
+            .message_ack(
+                None,
+                Some(vec![
+                    colliding_ordinary,
+                    same_name_notice,
+                    same_session_notice,
+                    linked_prompt_only_notice,
+                ]),
+            )
+            .expect("successor batch ack");
+
+        assert_eq!(
+            queue
+                .message_status(colliding_ordinary)
+                .expect("ordinary status"),
+            Some(MessageStatus::Confirmed),
+            "successor must confirm its own ordinary prompt when colliding notice belongs to another ended factory"
+        );
+        assert!(
+            durable
+                .get(other_factory_notice)
+                .expect("other durable get")
+                .expect("other durable row")
+                .processed_at
+                .is_none(),
+            "other ended factory durable notice must remain untouched"
+        );
+        assert_ne!(
+            queue
+                .message_status(other_factory_prompt)
+                .expect("other prompt status"),
+            Some(MessageStatus::Confirmed),
+            "other ended factory linked prompt must remain untouched"
+        );
+
+        for (durable_id, prompt_id) in [
+            (same_name_notice, same_name_prompt),
+            (same_session_notice, same_session_prompt),
+            (linked_prompt_only_notice, linked_prompt_only_prompt),
+        ] {
+            assert!(
+                durable
+                    .get(durable_id)
+                    .expect("durable get")
+                    .expect("durable row")
+                    .processed_at
+                    .is_some(),
+                "predecessor durable row {durable_id} must be acknowledged by successor"
+            );
+            assert_eq!(
+                queue.message_status(prompt_id).expect("prompt status"),
+                Some(MessageStatus::Confirmed),
+                "predecessor linked prompt {prompt_id} must be confirmed by successor"
+            );
+        }
+    }
+
+    #[test]
+    fn other_live_supervisor_durable_notice_with_colliding_prompt_id_stays_untouched() {
+        for owner_status in [AgentStatus::Active, AgentStatus::Idle] {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let cas_root = temp.path().join(".cas");
+            std::fs::create_dir_all(&cas_root).expect("cas root");
+
+            let live_owner = register_agent(
+                &cas_root,
+                "live-owner-sup",
+                "owner-sup",
+                AgentRole::Supervisor,
+                owner_status,
+                None,
+            );
+            let other_sup = register_agent(
+                &cas_root,
+                "other-live-sup",
+                "reader-sup",
+                AgentRole::Supervisor,
+                AgentStatus::Active,
+                None,
+            );
+            let worker = register_agent(
+                &cas_root,
+                "worker-caller",
+                "reader-worker",
+                AgentRole::Worker,
+                AgentStatus::Active,
+                None,
+            );
+
+            let queue = open_prompt_queue_store(&cas_root).expect("prompt queue");
+            let durable = open_supervisor_queue_store(&cas_root).expect("supervisor queue");
+
+            let other_sup_ordinary_1 = queue
+                .enqueue("worker-a", &other_sup.name, "ordinary message 1 for other supervisor")
+                .expect("other sup ordinary 1");
+            let other_sup_ordinary_2 = queue
+                .enqueue("worker-b", &other_sup.name, "ordinary message 2 for other supervisor")
+                .expect("other sup ordinary 2");
+            let worker_ordinary = queue
+                .enqueue("supervisor", &worker.name, "ordinary message for worker")
+                .expect("worker ordinary");
+            assert_eq!(other_sup_ordinary_1, 1);
+            assert_eq!(other_sup_ordinary_2, 2);
+            assert_eq!(worker_ordinary, 3);
+
+            let owner_notice_1 = durable
+                .notify(
+                    &live_owner.id,
+                    "supervisor_stalled",
+                    r#"{"kind":"supervisor_stalled"}"#,
+                    NotificationPriority::High,
+                )
+                .expect("owner durable 1");
+            let owner_notice_2 = durable
+                .notify(
+                    &live_owner.id,
+                    "custom_unmapped_relay",
+                    "{}",
+                    NotificationPriority::High,
+                )
+                .expect("owner durable 2");
+            let owner_notice_3 = durable
+                .notify(
+                    &live_owner.id,
+                    "worker_died",
+                    r#"{"worker_name":"lost-worker"}"#,
+                    NotificationPriority::Critical,
+                )
+                .expect("owner durable 3");
+            assert_eq!(owner_notice_1, 1);
+            assert_eq!(owner_notice_2, 2);
+            assert_eq!(owner_notice_3, 3);
+
+            let owner_prompt_1 = enqueue_idempotent_id(
+                queue.as_ref(),
+                &format!("lifecycle-wake:worker-attention:{owner_notice_1}"),
+                "supervisor",
+                "owner attention relay",
+                None,
+                &format!("worker-attention-outbox:{owner_notice_1}"),
+            );
+            let owner_prompt_2 = queue
+                .enqueue(
+                    &format!("lifecycle-wake:integration:{owner_notice_2}"),
+                    "supervisor",
+                    "owner unmapped lifecycle relay",
+                )
+                .expect("owner prompt 2");
+            let owner_prompt_3 = enqueue_idempotent_id(
+                queue.as_ref(),
+                &format!("lifecycle-wake:worker-died:{owner_notice_3}"),
+                "supervisor",
+                "owner worker died relay",
+                None,
+                &format!("worker-died-outbox:{owner_notice_3}"),
+            );
+
+            service_for(&cas_root, &other_sup.id)
+                .message_ack(None, Some(vec![other_sup_ordinary_1, other_sup_ordinary_2]))
+                .expect("other live supervisor acks its own colliding prompts");
+            service_for(&cas_root, &worker.id)
+                .message_ack(None, Some(vec![worker_ordinary]))
+                .expect("worker acks its own colliding prompt");
+
+            for prompt_id in [other_sup_ordinary_1, other_sup_ordinary_2, worker_ordinary] {
+                assert_eq!(
+                    queue.message_status(prompt_id).expect("caller prompt status"),
+                    Some(MessageStatus::Confirmed)
+                );
+            }
+            for (durable_id, prompt_id) in [
+                (owner_notice_1, owner_prompt_1),
+                (owner_notice_2, owner_prompt_2),
+                (owner_notice_3, owner_prompt_3),
+            ] {
+                assert!(
+                    durable
+                        .get(durable_id)
+                        .expect("owner durable get")
+                        .expect("owner durable row")
+                        .processed_at
+                        .is_none(),
+                    "live ({owner_status}) supervisor durable row {durable_id} must stay untouched"
+                );
+                assert_ne!(
+                    queue.message_status(prompt_id).expect("owner prompt status"),
+                    Some(MessageStatus::Confirmed),
+                    "live ({owner_status}) supervisor linked prompt {prompt_id} must stay untouched"
+                );
+            }
+        }
     }
 }

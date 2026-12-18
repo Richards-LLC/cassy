@@ -1538,7 +1538,7 @@ impl CasService {
                                 result
                             }
                         }
-                        "message_ack" => heap_future(|| this.message_ack(agent_req)).await,
+                        "message_ack" => this.message_ack(agent_req.notification_id, req.notification_ids),
                         "message_status" => heap_future(|| this.message_status_query(agent_req)).await,
                         _ => unreachable!(),
                     }

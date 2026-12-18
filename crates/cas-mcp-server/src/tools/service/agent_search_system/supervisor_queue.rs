@@ -23,30 +23,175 @@ pub(crate) fn acknowledge_linked_lifecycle_notification(
     else {
         return Ok(None);
     };
-    let dedupe_key = match notification.event_type.as_str() {
-        "task_lifecycle" => {
+    ack_linked_notice(cas_root, supervisor_queue.as_ref(), &notification)
+}
+
+fn is_worker_attention_event_type(event_type: &str) -> bool {
+    cas_types::is_supervisor_wake_attention_kind(event_type)
+        || matches!(
+            event_type,
+            "progress_stalled"
+                | "pty_write_stalled"
+                | "progress_close_refused"
+                | "progress_operator_held"
+        )
+}
+
+fn linked_notice_dedupe_keys(notification: &cas_store::SupervisorNotification) -> Vec<String> {
+    let notification_id = notification.id;
+    match notification.event_type.as_str() {
+        "task_lifecycle" => vec![
             crate::tools::core::task::lifecycle::supervisor_push::lifecycle_prompt_dedupe_key(
                 notification_id,
-            )
+            ),
+        ],
+        "worker_died" => vec![format!("worker-died-outbox:{notification_id}")],
+        "merge_queue_ejected" => vec![
+            format!("worker-attention-outbox:{notification_id}"),
+            format!("merge-queue-ejection-outbox:{notification_id}"),
+        ],
+        kind if is_worker_attention_event_type(kind) => {
+            vec![format!("worker-attention-outbox:{notification_id}")]
         }
-        "worker_died" => format!("worker-died-outbox:{notification_id}"),
-        // Worker attention wakes use the durable supervisor notification ID
-        // in their public `lifecycle-wake:worker-attention:<id>` source, but
-        // their outbox key is distinct from a task lifecycle transition.  If
-        // this bridge does not recognise them, `message_ack notification_id`
-        // acknowledges only the durable row and leaves the linked prompt
-        // relay visible in every later worker_status response.
-        "worker_idle"
-        | "worker_stalled"
-        | "worker_delivery_stalled"
-        | "worker_unavailable"
-        | "worker_approval_pending"
-        | "workers_died_together"
-        | "supervisor_unread" => {
-            format!("worker-attention-outbox:{notification_id}")
-        }
-        _ => return Ok(None),
+        _ => Vec::new(),
+    }
+}
+
+fn notice_payload_targets_supervisor(payload: &str, caller: &cas_types::Agent) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
+        return false;
     };
+    let targets_operator = ["recipient_target", "recipient"]
+        .into_iter()
+        .filter_map(|key| value.get(key).and_then(serde_json::Value::as_str))
+        .any(|name| name.eq_ignore_ascii_case("operator"));
+    if targets_operator {
+        return false;
+    }
+    let name_matches = ["recipient_target", "supervisor_name", "recipient"]
+        .into_iter()
+        .filter_map(|key| value.get(key).and_then(serde_json::Value::as_str))
+        .any(|name| name == caller.name);
+    let session_matches = caller.factory_session.as_deref().is_some_and(|session| {
+        ["recipient_factory_session", "factory_session"]
+            .into_iter()
+            .filter_map(|key| value.get(key).and_then(serde_json::Value::as_str))
+            .any(|notice_session| notice_session == session)
+    });
+    name_matches || session_matches
+}
+
+fn notice_payload_has_foreign_session(payload: &str, caller: &cas_types::Agent) -> bool {
+    let Some(caller_session) = caller.factory_session.as_deref() else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
+        return false;
+    };
+    let mut sessions = ["recipient_factory_session", "factory_session"]
+        .into_iter()
+        .filter_map(|key| value.get(key).and_then(serde_json::Value::as_str))
+        .filter(|session| !session.trim().is_empty())
+        .peekable();
+    sessions.peek().is_some() && sessions.all(|session| session != caller_session)
+}
+
+fn linked_lifecycle_prompt_targets_supervisor(
+    cas_root: &std::path::Path,
+    notice: &cas_store::SupervisorNotification,
+    caller: &cas_types::Agent,
+) -> Result<bool, String> {
+    use rusqlite::OptionalExtension;
+
+    let connection = cas_store::shared_db::shared_connection(&cas_root.join("cas.db"))
+        .map_err(|error| format!("open prompt queue db: {error}"))?;
+    let connection = connection
+        .lock()
+        .map_err(|_| "prompt queue lock poisoned".to_string())?;
+    let id = notice.id;
+    let id_text = id.to_string();
+    let wake_source = format!("lifecycle-wake:{id}");
+    let quiet_source = format!("lifecycle:{id}");
+    let dedupe_keys = linked_notice_dedupe_keys(notice);
+    let dedupe_a = dedupe_keys.first().map(String::as_str);
+    let dedupe_b = dedupe_keys.get(1).map(String::as_str);
+    let foreign_payload_session =
+        i64::from(notice_payload_has_foreign_session(&notice.payload, caller));
+    let matched: Option<i64> = connection
+        .query_row(
+            "SELECT id FROM prompt_queue
+             WHERE (
+                    source = ?1
+                    OR source = ?2
+                    OR source LIKE 'lifecycle-wake:%:' || ?3
+                    OR (?4 IS NOT NULL AND dedupe_key = ?4)
+                    OR (?5 IS NOT NULL AND dedupe_key = ?5)
+                   )
+               AND target IN ('supervisor', ?6)
+               AND (
+                    factory_session = ?7
+                    OR (
+                        factory_session IS NULL
+                        AND (?8 = 0 OR (target = ?6 AND lower(target) <> 'supervisor'))
+                       )
+                   )
+             ORDER BY id DESC LIMIT 1",
+            rusqlite::params![
+                wake_source,
+                quiet_source,
+                id_text,
+                dedupe_a,
+                dedupe_b,
+                caller.name,
+                caller.factory_session.as_deref(),
+                foreign_payload_session,
+            ],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| format!("lookup linked lifecycle prompt: {error}"))?;
+    Ok(matched.is_some())
+}
+
+pub(super) fn durable_notice_owned_by_supervisor(
+    cas_root: &std::path::Path,
+    agent_store: &dyn cas_store::AgentStore,
+    notice: &cas_store::SupervisorNotification,
+    caller: &cas_types::Agent,
+) -> Result<bool, String> {
+    if notice.supervisor_id == caller.id {
+        return Ok(true);
+    }
+    if notice.supervisor_id == "operator" {
+        return Ok(false);
+    }
+    let owner = match agent_store.get(&notice.supervisor_id) {
+        Ok(owner) => Some(owner),
+        Err(cas_store::StoreError::NotFound(_)) => None,
+        Err(error) => return Err(format!("lookup notice supervisor: {error}")),
+    };
+    if owner
+        .as_ref()
+        .is_some_and(|owner| owner.role == cas_types::AgentRole::Supervisor && owner.is_alive())
+    {
+        return Ok(false);
+    }
+    if notice_payload_targets_supervisor(&notice.payload, caller) {
+        return Ok(true);
+    }
+    linked_lifecycle_prompt_targets_supervisor(cas_root, notice, caller)
+}
+
+pub(super) fn ack_linked_notice(
+    cas_root: &std::path::Path,
+    supervisor_queue: &dyn cas_store::SupervisorQueueStore,
+    notification: &cas_store::SupervisorNotification,
+) -> Result<Option<LinkedLifecycleAck>, String> {
+    let notification_id = notification.id;
+    let dedupe_keys = linked_notice_dedupe_keys(notification);
+    if dedupe_keys.is_empty() {
+        return Ok(None);
+    }
 
     if notification.processed_at.is_none() {
         supervisor_queue
@@ -55,9 +200,16 @@ pub(crate) fn acknowledge_linked_lifecycle_notification(
     }
     let prompt_queue = crate::store::open_prompt_queue_store(cas_root)
         .map_err(|error| format!("open prompt queue: {error}"))?;
-    let prompt_id = prompt_queue
-        .ack_by_dedupe_key(&dedupe_key)
-        .map_err(|error| format!("ack linked prompt: {error}"))?;
+    let mut prompt_id = None;
+    for dedupe_key in &dedupe_keys {
+        if let Some(id) = prompt_queue
+            .ack_by_dedupe_key(dedupe_key)
+            .map_err(|error| format!("ack linked prompt: {error}"))?
+        {
+            prompt_id = Some(id);
+            break;
+        }
+    }
 
     Ok(Some(LinkedLifecycleAck {
         durable_notification_id: notification_id,
@@ -441,41 +593,62 @@ mod cas_20ac_ack_tests {
 
     #[test]
     fn every_worker_attention_kind_acks_its_linked_prompt() {
-        for kind in [
-            "worker_idle",
-            "worker_stalled",
-            "worker_delivery_stalled",
-            "worker_unavailable",
-        ] {
-            let temp = tempfile::tempdir().expect("tempdir");
-            let prompt_queue = open_prompt_queue_store(temp.path()).expect("prompt queue");
-            let supervisor_queue =
-                open_supervisor_queue_store(temp.path()).expect("supervisor queue");
-            let durable_id = supervisor_queue
-                .notify("supervisor-id", kind, "{}", NotificationPriority::High)
-                .expect("durable notice");
-            let prompt_id = match prompt_queue
-                .enqueue_idempotent(
-                    &format!("lifecycle-wake:worker-attention:{durable_id}"),
-                    "supervisor",
-                    &format!(
-                        "<worker-attention kind=\"{kind}\" worker=\"quiet-ibis\" notification_id=\"{durable_id}\">\\nrelay\\n</worker-attention>"
-                    ),
-                    None,
-                    Some(&format!("{kind}: quiet-ibis")),
-                    Some(NotificationPriority::High),
-                    &format!("worker-attention-outbox:{durable_id}"),
-                    None,
-                )
-                .expect("linked prompt")
-            {
-                EnqueueIdempotentResult::Created(id) | EnqueueIdempotentResult::AlreadyExists(id) => id,
+        let kinds = cas_types::SUPERVISOR_WAKE_ATTENTION_KINDS
+            .iter()
+            .copied()
+            .chain([
+                "progress_stalled",
+                "pty_write_stalled",
+                "progress_close_refused",
+                "progress_operator_held",
+            ]);
+        for kind in kinds {
+            let dedupe_prefixes: &[&str] = if kind == "merge_queue_ejected" {
+                &["worker-attention-outbox", "merge-queue-ejection-outbox"]
+            } else {
+                &["worker-attention-outbox"]
             };
+            for dedupe_prefix in dedupe_prefixes {
+                let temp = tempfile::tempdir().expect("tempdir");
+                let prompt_queue = open_prompt_queue_store(temp.path()).expect("prompt queue");
+                let supervisor_queue =
+                    open_supervisor_queue_store(temp.path()).expect("supervisor queue");
+                let durable_id = supervisor_queue
+                    .notify("supervisor-id", kind, "{}", NotificationPriority::High)
+                    .expect("durable notice");
+                let prompt_id = match prompt_queue
+                    .enqueue_idempotent(
+                        &format!("lifecycle-wake:worker-attention:{durable_id}"),
+                        "supervisor",
+                        &format!(
+                            "<worker-attention kind=\"{kind}\" worker=\"quiet-ibis\" notification_id=\"{durable_id}\">\\nrelay\\n</worker-attention>"
+                        ),
+                        None,
+                        Some(&format!("{kind}: quiet-ibis")),
+                        Some(NotificationPriority::High),
+                        &format!("{dedupe_prefix}:{durable_id}"),
+                        None,
+                    )
+                    .expect("linked prompt")
+                {
+                    EnqueueIdempotentResult::Created(id)
+                    | EnqueueIdempotentResult::AlreadyExists(id) => id,
+                };
 
-            let ack = acknowledge_linked_lifecycle_notification(temp.path(), durable_id)
-                .expect("ack bridge")
-                .expect("attention event must be bridged");
-            assert_eq!(ack.prompt_id, Some(prompt_id), "{kind}");
+                let ack = acknowledge_linked_lifecycle_notification(temp.path(), durable_id)
+                    .expect("ack bridge")
+                    .expect("attention event must be bridged");
+                assert_eq!(ack.prompt_id, Some(prompt_id), "{kind} ({dedupe_prefix})");
+                assert!(
+                    supervisor_queue
+                        .get(durable_id)
+                        .expect("durable lookup")
+                        .expect("durable row")
+                        .processed_at
+                        .is_some(),
+                    "{kind} ({dedupe_prefix}) durable row must be acknowledged"
+                );
+            }
         }
     }
 }

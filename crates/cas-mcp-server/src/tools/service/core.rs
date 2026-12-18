@@ -484,6 +484,7 @@ impl CasService {
             id: req.id.ok_or_else(|| self.missing_id("task", "show"))?,
             with_deps: req.with_deps.unwrap_or(true),
             read: crate::tools::TaskReadOptions {
+                include_qa_impact: req.include_qa_impact.unwrap_or(false),
                 full: req.full.unwrap_or(false),
                 offset: req.offset,
                 tail: req.tail.unwrap_or(false),
@@ -760,6 +761,7 @@ impl CasService {
                     .cas_task_notes_read(Parameters(TaskNotesReadRequest {
                         id,
                         read: TaskReadOptions {
+                            include_qa_impact: false,
                             full: req.full.unwrap_or(false),
                             offset: req.offset,
                             tail: req.tail.unwrap_or(false),

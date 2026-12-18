@@ -25,6 +25,57 @@ fn log_usage_limited_relay(worker: &str) {
     );
 }
 
+/// Whether a worker whose harness failed authentication is routed through the
+/// Home Gateway rather than local machine OAuth logins.
+///
+/// Precedence:
+/// 1. Worker's recorded `worker_transport` (`gateway` / `direct`).
+/// 2. Session route pin env (`CAS_FACTORY_GATEWAY` = `gateway` / `direct`).
+/// 3. Project `<cas_dir>/config.toml` `[factory.gateway] enabled`, falling back
+///    to user `~/.cas/config.toml` `[factory.gateway] enabled` when unset.
+fn worker_gateway_enabled(cas_dir: &std::path::Path, agent: &cas_types::Agent) -> bool {
+    if let Some(transport) = agent.metadata.get("worker_transport").map(|v| v.trim()) {
+        if transport == "gateway" {
+            return true;
+        }
+        if transport == "direct" {
+            return false;
+        }
+    }
+    if let Ok(pin) = std::env::var(cas_mux::gateway::ROUTE_ENV) {
+        match pin.trim() {
+            "gateway" => return true,
+            "direct" => return false,
+            _ => {}
+        }
+    }
+    fn read_enabled(path: &std::path::Path) -> Option<bool> {
+        #[derive(serde::Deserialize, Default)]
+        #[serde(default)]
+        struct Gateway {
+            enabled: Option<bool>,
+        }
+        #[derive(serde::Deserialize, Default)]
+        #[serde(default)]
+        struct Factory {
+            gateway: Gateway,
+        }
+        #[derive(serde::Deserialize, Default)]
+        #[serde(default)]
+        struct Doc {
+            factory: Factory,
+        }
+        let raw = std::fs::read_to_string(path).ok()?;
+        toml::from_str::<Doc>(&raw).ok()?.factory.gateway.enabled
+    }
+    match read_enabled(&cas_dir.join("config.toml")) {
+        Some(enabled) => enabled,
+        None => dirs::home_dir()
+            .and_then(|home| read_enabled(&home.join(".cas/config.toml")))
+            .unwrap_or(false),
+    }
+}
+
 impl FactoryDaemon {
     /// Check channel and account availability independently of worker activity.
     pub(in super::super) fn relay_worker_availability(&mut self) {
@@ -637,7 +688,7 @@ impl FactoryDaemon {
 
     /// Decide on an account-failure read (cas-4491f): one relay per episode.
     // gate[W-25 watchdog]: Harness auth-failure scan (harness_auth)
-    fn decide_auth_failed_workers(
+    pub(super) fn decide_auth_failed_workers(
         &mut self,
         basis: u64,
         observed: Vec<(cas_types::Agent, crate::factory_auth_health::AuthFailureEvidence)>,
@@ -669,11 +720,13 @@ impl FactoryDaemon {
                 let cli = mcp().worker_cli_from_agent(&agent);
                 let account_dir =
                     mcp().worker_account_dir(&agent);
+                let gateway_enabled = worker_gateway_enabled(&cas_dir, &agent);
                 let detail = crate::factory_auth_health::auth_failure_detail(
                     &agent.name,
                     cli,
                     account_dir.as_deref(),
                     &message,
+                    gateway_enabled,
                 );
 
                 // The task comes back first: a held task is the part of this

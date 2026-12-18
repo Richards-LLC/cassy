@@ -1220,6 +1220,100 @@ fn a_long_transcript_cut_mid_character_still_detects_the_logout() {
         ),
         "an out-of-credit worker with a long rollout must be detected"
     );
+    let agy_auth = long(
+        "agy-auth.jsonl",
+        r#"{"step_index":9,"source":"MODEL","type":"ERROR_MESSAGE","status":"ERROR","created_at":"2026-12-18T14:00:00Z","content":"UNAUTHENTICATED: Please sign in to Antigravity"}"#,
+    );
+    assert!(
+        auth_failure_evidence_at(Some(&agy_auth), cas_mux::SupervisorCli::Agy).failed(),
+        "an auth-failed Antigravity session with a long transcript must be detected"
+    );
+    let agy_limit = long(
+        "agy-limit.jsonl",
+        r#"{"step_index":9,"source":"MODEL","type":"ERROR_MESSAGE","status":"ERROR","created_at":"2026-12-18T14:05:00Z","content":"RESOURCE_EXHAUSTED: weekly limit reached"}"#,
+    );
+    assert_eq!(
+        codex_rollout_usage_limit_evidence(Some(&agy_limit), cas_mux::SupervisorCli::Agy),
+        UsageLimitEvidence::Limited {
+            first_evidence: "2026-12-18T14:05:00Z".into(),
+        }
+    );
+}
+
+/// cas-e8ac: Antigravity (`agy`) sessions participate in both usage-limit and
+/// auth-failure transcript scanners alongside Claude and Codex, ignoring
+/// user/tool text and recovering on a subsequent healthy `PLANNER_RESPONSE`.
+#[test]
+fn registered_agy_worker_transcript_scans_usage_limit_auth_failure_and_recovery_cas_e8ac() {
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let state = env.home().join(".gemini/antigravity-cli");
+    let conv_logs = state.join("brain/conv-e8ac/.system_generated/logs");
+    std::fs::create_dir_all(&conv_logs).unwrap();
+    let transcript = conv_logs.join("transcript.jsonl");
+    let session = "agy-worker-e8ac-session";
+    cas_pty::record_agy_conversation_in(&state, session, "conv-e8ac").unwrap();
+
+    let mut agent = cas_types::Agent::new_with_role(
+        session.into(),
+        "agy-worker-e8ac".into(),
+        cas_types::AgentRole::Worker,
+    );
+    agent.metadata.insert("worker_cli".into(), "agy".into());
+
+    // User prose and failing tool output (GENERIC) quoting quota/auth errors must not fire.
+    std::fs::write(
+        &transcript,
+        concat!(
+            r#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-18T14:00:00Z","content":"RESOURCE_EXHAUSTED and 401 unauthorized"}"#,
+            "\n",
+            r#"{"step_index":1,"source":"MODEL","type":"GENERIC","status":"ERROR","created_at":"2026-12-18T14:00:05Z","content":"Error: quota exceeded / Please sign in"}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        worker_usage_limit_evidence(env.home(), &agent),
+        UsageLimitEvidence::Recovered
+    );
+    assert_eq!(
+        worker_auth_failure_evidence(env.home(), &agent),
+        crate::factory_auth_health::AuthFailureEvidence::Unavailable
+    );
+
+    // Real harness usage-limit refusal records first_evidence from created_at.
+    let refusal = r#"{"step_index":2,"source":"MODEL","type":"ERROR_MESSAGE","status":"ERROR","created_at":"2026-12-18T14:01:00Z","content":"RESOURCE_EXHAUSTED: quota exceeded"}"#;
+    let repeat = refusal.replace("14:01:00Z", "14:02:00Z");
+    std::fs::write(&transcript, format!("{refusal}\n{repeat}\n")).unwrap();
+    assert_eq!(
+        worker_usage_limit_evidence(env.home(), &agent),
+        UsageLimitEvidence::Limited {
+            first_evidence: "2026-12-18T14:01:00Z".into(),
+        }
+    );
+
+    // Real harness auth refusal is detected through worker_auth_failure_evidence.
+    let auth_err = r#"{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"ERROR","created_at":"2026-12-18T14:03:00Z","error":"401 Unauthorized: invalid credentials"}"#;
+    std::fs::write(&transcript, format!("{auth_err}\n")).unwrap();
+    assert!(
+        matches!(
+            worker_auth_failure_evidence(env.home(), &agent),
+            crate::factory_auth_health::AuthFailureEvidence::Failed { ref occurrence, .. }
+                if occurrence == "2026-12-18T14:03:00Z"
+        ),
+        "agy auth failure must be detected"
+    );
+
+    // A later healthy PLANNER_RESPONSE recovers both scanners.
+    let healthy = r#"{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-18T14:04:00Z","content":"Continuing task."}"#;
+    std::fs::write(&transcript, format!("{refusal}\n{auth_err}\n{healthy}\n")).unwrap();
+    assert_eq!(
+        worker_usage_limit_evidence(env.home(), &agent),
+        UsageLimitEvidence::Recovered
+    );
+    assert_eq!(
+        worker_auth_failure_evidence(env.home(), &agent),
+        crate::factory_auth_health::AuthFailureEvidence::Healthy
+    );
 }
 
 #[test]

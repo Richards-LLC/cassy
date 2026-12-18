@@ -15,7 +15,7 @@ use cas_mux::SupervisorCli;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::account_registry::UsageWindow;
+use crate::account_registry::{UsageSource, UsageWindow};
 use crate::accounts::Provider;
 use super::{HubRuntimeHooks, SharedQuota, UsageReading};
 
@@ -67,7 +67,12 @@ pub(super) fn dir(home: &Path, key: &str) -> Option<PathBuf> {
     })
 }
 
-type Readings = Mutex<HashMap<(SupervisorCli, PathBuf, bool), (Instant, Option<SessionUsage>)>>;
+type Readings = Mutex<
+    HashMap<
+        (SupervisorCli, PathBuf, Option<PathBuf>, bool, bool),
+        (Instant, Option<SessionUsage>),
+    >,
+>;
 
 /// The home gateway's quota for every login, read once per [`GATEWAY_TTL`] and
 /// shared by all sessions; `None` when this machine has no gateway dashboard.
@@ -91,22 +96,46 @@ pub(super) fn usage(
     cli: SupervisorCli,
     home: &Path,
     dir: Option<&Path>,
+    gateway_routed: bool,
     hooks: &HubRuntimeHooks,
 ) -> Option<SessionUsage> {
     static READINGS: OnceLock<Readings> = OnceLock::new();
     let readings = READINGS.get_or_init(Default::default);
     let quota = provider(cli).and_then(|_| gateway_quota(home));
-    let slot = (cli, dir.unwrap_or(home).to_path_buf(), quota.is_some());
+    let slot = (
+        cli,
+        home.to_path_buf(),
+        dir.map(Path::to_path_buf),
+        quota.is_some(),
+        gateway_routed,
+    );
     if let Some((at, reading)) = readings.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&slot)
         && at.elapsed() < READING_TTL
     {
         return reading.clone();
     }
     let reading = match provider(cli) {
-        Some(provider) => dir.map(|dir| match &quota {
-            Some(quota) => gateway(quota, home, provider, dir, hooks),
-            None => native(provider, (hooks.account_usage)(provider, dir)),
-        }),
+        Some(provider) => match (&quota, dir) {
+            (Some(quota), Some(dir)) => {
+                Some(gateway(quota, home, provider, Some(dir), gateway_routed, hooks))
+            }
+            (Some(quota), None) if gateway_routed => {
+                Some(gateway(quota, home, provider, None, true, hooks))
+            }
+            (Some(_), None) => None,
+            (None, dir) if gateway_routed && is_neutral_dir(provider, home, dir) => {
+                Some(SessionUsage {
+                    source: "Home gateway".into(),
+                    read_at: None,
+                    windows: Vec::new(),
+                    reason: Some(
+                        "Home gateway dashboard is not configured: no usage reading.".into(),
+                    ),
+                })
+            }
+            (None, Some(dir)) => Some(native(provider, (hooks.account_usage)(provider, dir))),
+            (None, None) => None,
+        },
         None => match cli {
             SupervisorCli::Grok => Some(read("Grok's usage panel", (hooks.grok_usage)(home))),
             SupervisorCli::Agy => Some(read("agy usage", (hooks.antigravity_usage)())),
@@ -117,23 +146,58 @@ pub(super) fn usage(
     reading
 }
 
-/// The gateway's number for this login, matched the way the Accounts panel
-/// matches it, or why the gateway has none.
+/// True when a supervisor has no local OAuth account folder: either `None` or
+/// the shared neutral base directory (`~/.cas/claude-base`, `~/.cas/codex-base`).
+fn is_neutral_dir(provider: Provider, home: &Path, dir: Option<&Path>) -> bool {
+    let Some(dir) = dir else {
+        return true;
+    };
+    let base = provider.base_dir(home);
+    dir == base
+        || (dir.exists()
+            && base.exists()
+            && std::fs::canonicalize(dir).ok() == std::fs::canonicalize(&base).ok())
+}
+
+/// The gateway's number for this supervisor: exact local login match first when
+/// running on a named account folder, falling back to the hub's live pool for
+/// neutral-dir or gateway-routed supervisors with no local OAuth folder match.
 fn gateway(
     quota: &SharedQuota,
     home: &Path,
     provider: Provider,
-    dir: &Path,
+    dir: Option<&Path>,
+    gateway_routed: bool,
     hooks: &HubRuntimeHooks,
 ) -> SessionUsage {
-    let mut accounts = [crate::account_registry::account(provider, home, dir.to_path_buf())];
-    quota.apply(&mut accounts);
-    let [account] = accounts;
+    let neutral = is_neutral_dir(provider, home, dir);
+    if let Some(dir) = dir.filter(|_| !neutral) {
+        let mut accounts = [crate::account_registry::account(provider, home, dir.to_path_buf())];
+        quota.apply(&mut accounts);
+        let [account] = accounts;
+        if account.usage_source == UsageSource::Hub || !gateway_routed {
+            return SessionUsage {
+                source: "Home gateway".into(),
+                read_at: account.usage_observed_at,
+                reason: (hooks.gateway_reason)(&account.usage_source),
+                windows: account.windows,
+            };
+        }
+    }
+    if gateway_routed || neutral {
+        let (windows, read_at, source) = quota.provider_reading(provider, Utc::now());
+        return SessionUsage {
+            source: "Home gateway".into(),
+            read_at,
+            reason: (hooks.gateway_reason)(&source),
+            windows,
+        };
+    }
     SessionUsage {
         source: "Home gateway".into(),
-        read_at: account.usage_observed_at,
-        reason: (hooks.gateway_reason)(&account.usage_source),
-        windows: account.windows,
+        read_at: None,
+        reason: (hooks.gateway_reason)(&UsageSource::NotOnHub),
+        windows: Vec::new(),
     }
 }
 
@@ -153,4 +217,126 @@ fn native(provider: Provider, usage: UsageReading) -> SessionUsage {
 
 fn read(source: &str, usage: UsageReading) -> SessionUsage {
     SessionUsage { source: source.into(), read_at: usage.observed_at, windows: usage.windows, reason: usage.note }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::server::gateway_accounts::quotas;
+
+    fn test_hooks() -> HubRuntimeHooks {
+        HubRuntimeHooks {
+            #[cfg(unix)]
+            socket_path: |p| p.to_path_buf(),
+            authoritative_agents: |agents| agents,
+            supervisor_live: |_| true,
+            worker_stale_secs: 30,
+            quality_reports: |_, _| Ok(serde_json::Value::Null),
+            end_session: |_| Ok(None),
+            validate_profile: |_, _| Ok(()),
+            summarize_account: |_, _| None,
+            check_usage: |_, _, _| axum::response::IntoResponse::into_response(()),
+            gateway_reason: |source| match source {
+                UsageSource::NotOnHub => Some("not_on_hub".into()),
+                UsageSource::HubUnreachable { reason, .. } => {
+                    Some(format!("hub_unreachable:{reason}"))
+                }
+                _ => None,
+            },
+            account_usage: |_, _| UsageReading {
+                observed_at: None,
+                windows: Vec::new(),
+                rejected: false,
+                note: None,
+            },
+            grok_usage: |_| UsageReading {
+                observed_at: None,
+                windows: Vec::new(),
+                rejected: false,
+                note: None,
+            },
+            antigravity_usage: || UsageReading {
+                observed_at: None,
+                windows: Vec::new(),
+                rejected: false,
+                note: None,
+            },
+        }
+    }
+
+    /// cas-e8ac: neutral-dir (`~/.cas/claude-base`, `~/.cas/codex-base`, or
+    /// unset) gateway supervisor sessions match live Home Gateway usage without
+    /// requiring a local OAuth folder match, picking the active non-Team hub
+    /// account with the most headroom; direct-mode unlinked folders still
+    /// report `NotOnHub`.
+    #[test]
+    fn neutral_dir_gateway_supervisor_matches_live_hub_pool_without_local_oauth_cas_e8ac() {
+        let home = tempfile::tempdir().unwrap();
+        let claude_base = Provider::Claude.base_dir(home.path());
+        let codex_base = Provider::Codex.base_dir(home.path());
+        std::fs::create_dir_all(&claude_base).unwrap();
+        std::fs::create_dir_all(&codex_base).unwrap();
+        let unlinked_codex = home.path().join(".codex");
+        std::fs::create_dir_all(&unlinked_codex).unwrap();
+
+        let future = (Utc::now() + chrono::Duration::hours(4)).timestamp();
+        let hub = SharedQuota::Read(quotas(
+            &serde_json::json!({"files": [
+                {"provider": "claude", "email": "disabled@example.com", "disabled": true, "quota": {
+                    "observed_at": "2026-12-18T14:00:00Z",
+                    "signals": {"Anthropic-Ratelimit-Unified-5h-Utilization": "0.0", "Anthropic-Ratelimit-Unified-5h-Reset": future}
+                }},
+                {"provider": "claude", "email": "busy@example.com", "quota": {
+                    "observed_at": "2026-12-18T14:00:00Z",
+                    "signals": {"Anthropic-Ratelimit-Unified-5h-Utilization": "0.85", "Anthropic-Ratelimit-Unified-5h-Reset": future}
+                }},
+                {"provider": "claude", "email": "headroom@example.com", "quota": {
+                    "observed_at": "2026-12-18T14:05:00Z",
+                    "signals": {"Anthropic-Ratelimit-Unified-5h-Utilization": "0.18", "Anthropic-Ratelimit-Unified-5h-Reset": future}
+                }},
+                {"provider": "codex", "email": "team@example.com", "id_token": {"plan_type": "team", "chatgpt_account_id": "acct-team"}, "quota": {
+                    "observed_at": "2026-12-18T14:00:00Z",
+                    "signals": {"X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "5", "X-Codex-Primary-Reset-At": future}
+                }},
+                {"provider": "codex", "email": "pro@example.com", "id_token": {"plan_type": "pro", "chatgpt_account_id": "acct-pro"}, "quota": {
+                    "observed_at": "2026-12-18T14:06:00Z",
+                    "signals": {"X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "42", "X-Codex-Primary-Reset-At": future}
+                }},
+            ]}),
+            None,
+        ));
+        let hooks = test_hooks();
+
+        // Neutral base dir AND dir=None both match the active Claude account with most headroom (18%), skipping disabled (0%) and busy (85%).
+        for dir in [Some(claude_base.as_path()), None] {
+            let reading = gateway(&hub, home.path(), Provider::Claude, dir, true, &hooks);
+            assert_eq!(reading.source, "Home gateway");
+            assert!(reading.reason.is_none(), "{reading:?}");
+            assert_eq!(reading.windows.len(), 1);
+            assert_eq!(reading.windows[0].used_percent.map(f64::round), Some(18.0));
+        }
+
+        // Neutral Codex base dir matches the active non-Team Codex account (42%), skipping Team (5%).
+        let codex_reading = gateway(&hub, home.path(), Provider::Codex, Some(&codex_base), true, &hooks);
+        assert_eq!(codex_reading.source, "Home gateway");
+        assert!(codex_reading.reason.is_none(), "{codex_reading:?}");
+        assert_eq!(codex_reading.windows[0].used_percent.map(f64::round), Some(42.0));
+
+        // Unreachable hub still reports its outage reason cleanly for neutral-dir supervisors.
+        let offline = SharedQuota::Unreachable {
+            reason: "dashboard_down".into(),
+            last_read: None,
+        };
+        let offline_reading = gateway(&offline, home.path(), Provider::Claude, Some(&claude_base), true, &hooks);
+        assert!(offline_reading.windows.is_empty());
+        assert_eq!(
+            offline_reading.reason.as_deref(),
+            Some("hub_unreachable:dashboard_down"),
+        );
+
+        // Negative control: a direct (non-gateway) session with an unlinked local folder stays NotOnHub.
+        let direct = gateway(&hub, home.path(), Provider::Codex, Some(&unlinked_codex), false, &hooks);
+        assert!(direct.windows.is_empty(), "{direct:?}");
+        assert_eq!(direct.reason.as_deref(), Some("not_on_hub"));
+    }
 }

@@ -201,11 +201,21 @@ pub async fn cas_7bcb_operator_reply_backoff_caps_and_resets() {
         },
     );
     let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+    let terminal = queue.record_terminal_operator_turn("provision-test", "Status?").unwrap();
+    let send = |text| queue.enqueue_operator_message("commander:Alice@phone", "supervisor",
+        text, Some("provision-test"), None, None, false, None,
+        &cas_store::OperatorStamp { operator: "Alice".into(), device_id: "phone".into(),
+            device_label: "phone".into(), scopes: vec!["message:send".into()], verified: true }
+    ).unwrap().id();
+    let earlier = send("Also check CI");
+    let latest = send("And tests");
+    let payload = serde_json::json!({"schema_version":2,"kind":"answer","message":"pending reply",
+        "summary":"reply","device_id":"*","reply_to":latest,"answered_ids":[terminal,earlier]});
     let id = queue
         .enqueue_with_session(
             "supervisor",
             "operator",
-            &crate::supervisor_notices::operator_prompt("pending reply", "reply").unwrap(),
+            &payload.to_string(),
             "provision-test",
         )
         .unwrap();
@@ -220,6 +230,15 @@ pub async fn cas_7bcb_operator_reply_backoff_caps_and_resets() {
     )
     .unwrap()
     .remove(0);
+    let crate::factory::DaemonMessage::ConversationHistory { messages, .. } = daemon
+        .conversation_history_page("earlier".into(), "phone", Some(id), 3).unwrap()
+    else { panic!("expected older page") };
+    assert_eq!(messages.len(), 3);
+    assert!(messages.iter().all(|message| message.state == "replied"));
+    let crate::factory::DaemonMessage::ConversationHistory { replies, .. } = daemon
+        .conversation_history_page("latest".into(), "phone", None, 1).unwrap()
+    else { panic!("expected reply page") };
+    assert_eq!(replies[0].answered_ids, [terminal, earlier]);
     // Selection may finish after its Commander client disconnects.
     let disconnected = daemon.ws_clients.remove(&0).unwrap();
     daemon.forward_operator_replies(vec![reply.clone()]);
@@ -247,7 +266,11 @@ pub async fn cas_7bcb_operator_reply_backoff_caps_and_resets() {
     tokio::time::pause();
     daemon.forward_operator_replies(vec![reply.clone()]);
     daemon.flush_ws_client_output().await;
-    assert!(client.next().await.unwrap().unwrap().is_binary());
+    let wire = client.next().await.unwrap().unwrap().into_data();
+    let crate::factory::DaemonMessage::OperatorReply { reply_to, answered_ids, .. } =
+        serde_json::from_slice(&wire).unwrap() else { panic!("expected live reply") };
+    assert_eq!(reply_to, Some(latest));
+    assert_eq!(answered_ids, [terminal, earlier]);
     assert_eq!(log_count(), 1);
     let forwarded = queue.message_delivery_report(id).unwrap().unwrap();
     assert_eq!(forwarded.retry.delivery_attempts, 1);

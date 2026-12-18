@@ -918,7 +918,7 @@ fn surface_factory_inbox_with_transport_delivery(
         *budget = budget.saturating_sub(line.chars().count());
     }
     Some(SurfacingOutcome {
-        text: render_block(Some(cas_root), &block_notes, &rows, &lanes, digest_line, compact, &polled_unacked),
+        text: render_block(Some((cas_root, queue.as_ref())), &block_notes, &rows, &lanes, digest_line, compact, &polled_unacked),
         complete,
     })
 }
@@ -929,7 +929,7 @@ fn surface_factory_inbox_with_transport_delivery(
 /// cas-bf890: `rows` arrive lane-ordered with their `lanes`; the digest row,
 /// when there is one, closes the block as a single line.
 pub fn render_block(
-    root: Option<&Path>,
+    root: Option<(&Path, &dyn PromptQueueStore)>,
     notes: &[String],
     rows: &[QueuedPrompt],
     lanes: &[InboxLane],
@@ -1279,7 +1279,7 @@ pub fn render_surfaced(rows: &[QueuedPrompt]) -> String {
 }
 
 fn render_rows(
-    root: Option<&Path>,
+    root: Option<(&Path, &dyn PromptQueueStore)>,
     out: &mut String,
     rows: &[QueuedPrompt],
     lanes: &[InboxLane],
@@ -1302,7 +1302,12 @@ fn render_rows(
             }
             continue;
         }
-        let mut reply_hint = integration::commander_reply_framing(root, row).unwrap_or_default();
+        let route = root.and_then(|(path, queue)| {
+            queue.record_supervisor_body(row).map_err(|error| {
+                tracing::warn!(%error, id = row.id, "could not record Commander hook render");
+            }).ok().map(|()| path)
+        });
+        let mut reply_hint = integration::commander_reply_framing(route, row).unwrap_or_default();
         if !reply_hint.is_empty() && let Some(lookup) = super::prompt_capture::meeting_lookup(&row.prompt) {
             reply_hint.push_str(lookup);
             reply_hint.push('\n');

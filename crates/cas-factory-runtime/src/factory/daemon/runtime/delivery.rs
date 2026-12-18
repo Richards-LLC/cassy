@@ -168,6 +168,7 @@ fn queue_team_tree_incident(
     let queue = crate::store::open_prompt_queue_store(cas_dir)?;
     let summary = "Claude team delivery files disappeared";
     let payload = serde_json::to_string(&crate::factory::OperatorReplyPayload {
+        answered_ids: Vec::new(),
         schema_version: 2,
         reply_to: None,
         message: format!(

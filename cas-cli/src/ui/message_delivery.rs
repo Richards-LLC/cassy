@@ -123,6 +123,7 @@ static FACTORY_MESSAGES: MessageDelivery = MessageDelivery {
             )
         })?;
         serde_json::to_string(&OperatorReplyPayload {
+            answered_ids: Vec::new(),
             schema_version: 2,
             reply_to: reply.reply_to,
             message: reply.message,

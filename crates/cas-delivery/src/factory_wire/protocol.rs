@@ -187,6 +187,9 @@ pub struct OperatorReplyPayload {
     pub schema_version: u32,
     #[serde(default)]
     pub reply_to: Option<i64>,
+    /// Other verified inputs settled by this answer, in ascending queue order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answered_ids: Vec<i64>,
     pub message: String,
     pub summary: String,
     pub device_id: String,
@@ -265,6 +268,9 @@ pub struct ConversationHistoryReply {
     pub notification_id: i64,
     #[serde(default)]
     pub reply_to: Option<i64>,
+    /// Other verified inputs settled by this answer, in ascending queue order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answered_ids: Vec<i64>,
     pub message: String,
     pub summary: String,
     pub device_id: String,
@@ -806,6 +812,8 @@ daemon_message! {
         notification_id: i64,
         #[serde(default)]
         reply_to: Option<i64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        answered_ids: Vec<i64>,
         message: String,
         summary: String,
         device_id: String,
@@ -1512,8 +1520,10 @@ mod tests {
         assert_eq!(legacy.kind, OperatorTurnKind::Answer);
         assert!(legacy.attachments.is_empty());
         assert!(legacy.options.is_empty());
+        assert!(legacy.answered_ids.is_empty());
 
         let current = OperatorReplyPayload {
+            answered_ids: Vec::new(),
             schema_version: 2,
             reply_to: None,
             message: "Build is green".into(),
@@ -1534,6 +1544,7 @@ mod tests {
         };
         let encoded = serde_json::to_string(&current).unwrap();
         assert!(!encoded.contains("reply_to_session"), "{encoded}");
+        assert!(!encoded.contains("answered_ids"), "{encoded}");
         assert!(
             !encoded.contains("options"),
             "empty choices stay absent: {encoded}"

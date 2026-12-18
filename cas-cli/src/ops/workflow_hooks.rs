@@ -109,6 +109,7 @@ impl NoticeHooks for Host {
 
     fn operator_blocker(&self, message: &str, summary: &str) -> serde_json::Result<String> {
         serde_json::to_string(&OperatorReplyPayload {
+            answered_ids: Vec::new(),
             schema_version: 2,
             reply_to: None,
             message: message.to_string(),

@@ -144,6 +144,7 @@ pub struct MirrorScanState {
     activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
     receipt_next_poll: HashMap<i64, Instant>,
     published_inputs: HashSet<i64>,
+    published_answers: HashSet<String>,
     pub(super) operator_messages: Vec<crate::factory::ConversationHistoryMessage>,
     pub(super) pending_operator_receipts: HashSet<i64>,
     pub(super) finished_operator_receipts: Vec<i64>,
@@ -545,21 +546,19 @@ fn scan_transcripts(
             // terminal threads under that question, and is mirrored even if it
             // completed before mirroring started; other turns are not
             // backfilled, so first activation never floods an old transcript.
-            let terminal_question = turn.prompt.as_deref()
-                // cas-8737: harness envelopes are never operator questions,
-                // and skipping them keeps the per-poll lookups to real ones.
+            let terminal_question = match turn.prompt.as_deref()
                 .filter(|prompt| !hooks().is_harness_prompt(prompt))
-                .and_then(|prompt| {
-                    queue
-                        .terminal_operator_turn_near(
-                            session,
-                            prompt,
-                            turn.started_at,
-                            TERMINAL_TURN_MATCH_SECS,
-                        )
-                        .ok()
-                        .flatten()
-                });
+                .map(|prompt| queue.terminal_operator_turn_near(
+                    session, prompt, turn.started_at, TERMINAL_TURN_MATCH_SECS,
+                )).transpose()
+            {
+                Ok(id) => id.flatten(),
+                Err(error) => {
+                    tracing::warn!(%error, "could not verify terminal question");
+                    written = false;
+                    continue;
+                }
+            };
             let before_activation = turn.completed_at < active_since && terminal_question.is_none();
             // A first verified question can complete in its activation
             // second. agy's whole-second stamp loses the fractional part.
@@ -568,7 +567,11 @@ fn scan_transcripts(
                 continue;
             }
             let mut prior = None;
+            let mut answered = std::collections::BTreeSet::from_iter(terminal_question);
             for id in turn.commander_ids.iter().rev() {
+                if answered.contains(id) {
+                    continue;
+                }
                 let row = match queue.queued_prompt(*id) {
                     Ok(Some(row)) => row,
                     Ok(None) => continue,
@@ -583,8 +586,8 @@ fn scan_transcripts(
                     && row.source.starts_with("commander:")
                     && (row.target == "supervisor" || row.target == agent.name)
                 {
-                    prior = Some(row);
-                    break;
+                    answered.insert(*id);
+                    prior.get_or_insert(row);
                 }
             }
             if before_activation && prior.is_none() {
@@ -615,9 +618,14 @@ fn scan_transcripts(
             } else {
                 crate::factory::OperatorTurnKind::Status
             };
+            let reply_to = prior.as_ref().map(|row| row.id).or(terminal_question);
+            if let Some(primary) = reply_to {
+                answered.remove(&primary);
+            }
             let payload = crate::factory::OperatorReplyPayload {
                 schema_version: 2,
-                reply_to: prior.as_ref().map(|row| row.id).or(terminal_question),
+                reply_to,
+                answered_ids: answered.into_iter().collect(),
                 message: text,
                 summary: summary.clone(),
                 device_id: device.to_owned(),
@@ -628,23 +636,35 @@ fn scan_transcripts(
                 reply_to_session: None,
                 task_id: None,
             };
-            let Ok(payload) = serde_json::to_string(&payload) else {
+            let Ok(encoded) = serde_json::to_string(&payload) else {
+                written = false;
                 continue;
             };
             let key = format!("commander-mirror:{}:{}:{}", session, agent.id, scoped(&turn.key));
             // gate[N-34 notice]: Commander supervisor-turn mirror
-            if let Err(error) = queue.mirror_supervisor_turn(
+            match queue.mirror_supervisor_turn(
                 session,
                 &key,
                 turn.started_at,
                 turn.completed_at,
-                &payload,
+                &encoded,
                 &summary,
                 device,
                 kind.as_str(),
             ) {
-                written = false;
-                tracing::warn!(%error, "supervisor Commander mirror queue write failed");
+                Err(error) => {
+                    written = false;
+                    tracing::warn!(%error, "supervisor Commander mirror queue write failed");
+                }
+                // An explicit answer may already have reached the device.
+                // Refresh its inputs without changing that immutable reply.
+                Ok(created) if reply_to.is_some() && state.published_answers.insert(key) => {
+                    if created.is_none() {
+                        state.pending_operator_receipts.extend(reply_to);
+                        state.pending_operator_receipts.extend(payload.answered_ids);
+                    }
+                }
+                Ok(_) => {}
             }
         }
         // Only acknowledge a snapshot once its rows are durable. A failed
@@ -679,13 +699,13 @@ fn bind_agy_deliveries(
     let (Some(first), Some(last)) = (turns.first(), turns.last()) else { return Ok(()) };
     let end = last.completed_at + chrono::Duration::seconds(1);
     let receipts = queue.supervisor_body_receipts(session, name, first.started_at, end)?;
-    for (at, id) in receipts.into_iter().rev() {
+    for (at, id) in receipts {
         let index = turns.partition_point(|turn| turn.started_at <= at);
         if let Some(turn) = turns[..index].last_mut()
             && at.timestamp() <= turn.completed_at.timestamp()
         {
-            // Direct pane envelopes take precedence, then the newest receipt.
-            turn.commander_ids.insert(0, id);
+            // Body renders follow the original pane envelope, oldest first.
+            turn.commander_ids.push(id);
         }
     }
     Ok(())

@@ -295,6 +295,71 @@ async fn cas_bfef_named_poll_after_a_wake_line_is_the_first_delivery() {
     assert!(header(&second).contains(&format!("[{id}]")), "{second}");
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn commander_named_recovery_records_only_rendered_bodies_and_fails_safe() {
+    use crate::factory_daemon_health::{CommanderMirror, MirrorAttachment};
+    use crate::hooks::handlers::handlers_middle::factory_inbox::render_block;
+    use chrono::Utc;
+
+    let mut env = TestEnvGuard::temp_home();
+    env.set("CAS_FACTORY_SESSION", "factory-a");
+    env.set("CAS_AGENT_NAME", "supervisor-a");
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    env.set("CAS_FACTORY_SUPERVISOR_CLI", "agy");
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+    let agents = core.open_agent_store().unwrap();
+    let mut owner = Agent::new_with_role("owner".into(), "supervisor-a".into(), AgentRole::Supervisor);
+    owner.factory_session = Some("factory-a".into());
+    agents.register(&owner).unwrap();
+    core.set_agent_id_for_testing(owner.id);
+    let service = gh_1171_service(&core);
+    let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+    let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    let transcript = root.join("transcript.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    CommanderMirror::default().publish(&root, "factory-a", Some(MirrorAttachment {
+        name: owner.name, transcript, agy_session: None,
+    })).unwrap();
+    let send = || queue.enqueue_operator_message("commander:Alice@phone", "supervisor", "Build status?",
+        Some("factory-a"), None, None, false, None, &cas_store::OperatorStamp {
+            operator: "Alice".into(), device_id: "phone".into(), device_label: "phone".into(),
+            scopes: vec!["message:send".into()], verified: true,
+        }).unwrap().id();
+    let poll = async |id: i64| response_text(service.inbox_poll(serde_json::from_value(
+        serde_json::json!({"action":"inbox_poll", "notification_id":id, "limit":1})
+    ).unwrap()).await.unwrap());
+    let id = send();
+    let rows = queue.surface_unseen_for_recipient("supervisor", Some("factory-a"), 1).unwrap();
+    let seen = || db.query_row("SELECT seen_at FROM prompt_queue_recipient_seen WHERE prompt_id=?1",
+        [id], |r| r.get::<_, String>(0)).unwrap();
+    let original = seen();
+    let renders = || queue.supervisor_body_receipts("factory-a", "supervisor-a",
+        chrono::DateTime::UNIX_EPOCH, Utc::now() + chrono::Duration::seconds(1)).unwrap();
+    assert!(renders().is_empty(), "a drain alone is not a body render");
+    let hook = render_block(Some((&root, queue.as_ref())), &[], &rows, &[], None, false, &[]).unwrap();
+    assert!(hook.contains("Build status?"));
+    assert_eq!(renders().len(), 1);
+    db.execute("UPDATE commander_body_renders SET rendered_at='2001-01-01T00:00:00+00:00'", []).unwrap();
+    let later = Utc::now();
+    let recovery = poll(id).await;
+    assert!(recovery.contains("Build status?") && recovery.contains("Reply once in this pane"), "{recovery}");
+    assert_eq!(seen(), original);
+    assert_eq!(renders().len(), 2);
+    assert!(renders()[1].0 >= later && renders()[1].1 == id);
+    assert!(!poll(id).await.contains("Build status?"));
+    assert_eq!(renders().len(), 2, "references do not settle another turn");
+
+    db.execute_batch("CREATE TRIGGER fail_render BEFORE INSERT ON commander_body_renders
+        BEGIN SELECT RAISE(ABORT, 'fixture receipt write failure'); END;").unwrap();
+    let failed = send();
+    let fallback = poll(failed).await;
+    assert!(fallback.contains(&format!("target=operator in_reply_to={failed}")), "{fallback}");
+    assert!(!fallback.contains("Reply once in this pane"));
+    assert_eq!(renders().len(), 2);
+}
+
 fn assert_queued_receipt(response: &str) {
     // pin: ordinary successful sends expose one compact id, target, and current stage.
     assert!(response.starts_with("queued #"), "{response}");

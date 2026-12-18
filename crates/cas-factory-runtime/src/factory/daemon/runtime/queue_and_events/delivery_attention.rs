@@ -356,6 +356,7 @@ pub(in super::super) fn record_undelivered_relay_alerts(
             message.push_str(&format!(" Current delivery hold: {detail}."));
         }
         let payload = match serde_json::to_string(&crate::factory::OperatorReplyPayload {
+            answered_ids: Vec::new(),
             schema_version: 2,
             reply_to: None,
             message,

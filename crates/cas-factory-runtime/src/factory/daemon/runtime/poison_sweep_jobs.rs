@@ -337,6 +337,7 @@ pub fn page_operator_for_stalled_message(
         candidate.notice
     );
     let payload = match serde_json::to_string(&crate::factory::OperatorReplyPayload {
+        answered_ids: Vec::new(),
         schema_version: 2,
         reply_to: None,
         message,

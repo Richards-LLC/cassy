@@ -179,6 +179,7 @@ pub(super) fn commander_history_turns(
                 continue;
             }
             replies.push(crate::factory::ConversationHistoryReply {
+                answered_ids: payload.answered_ids,
                 notification_id: row.id,
                 reply_to: payload.reply_to,
                 message: payload.message,
@@ -229,7 +230,13 @@ pub(in super::super) fn commander_history_send(
         // Cleanup or unrelated activity is not receipt evidence. An actual
         // body read or the recipient's own acknowledgement is stronger than
         // a transport handoff and must also retire the queue label.
-        state: if terminal || delivery.is_some_and(|report|
+        state: if queue.supervisor_answered(row.factory_session.as_deref().unwrap_or(fallback_session), row.id)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, id = row.id, "could not check durable Commander answers");
+                false
+            }) {
+            "replied".to_string()
+        } else if terminal || delivery.is_some_and(|report|
             report.delivered_at.is_some()
                 || report.recipient_receipt.is_some_and(cas_store::SurfacingSource::is_surfaced)
                 || report.confirmation_source.is_recipient_claim()) {
@@ -450,6 +457,7 @@ impl FactoryDaemon {
                 self.open_operator_notices.insert(queued.id, subject);
             }
             let reply = crate::factory::DaemonMessage::OperatorReply {
+                answered_ids: payload.answered_ids,
                 notification_id: queued.id,
                 reply_to: payload.reply_to,
                 message: payload.message,

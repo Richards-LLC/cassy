@@ -231,6 +231,7 @@ pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
     // The supervisor's ask, stored exactly as message.rs stores a
     // target='operator' Commander turn.
     let ask_payload = serde_json::to_string(&crate::factory::OperatorReplyPayload {
+        answered_ids: Vec::new(),
         schema_version: 2,
         reply_to: None,
         message: "Fix in-train or ship with allowlist?".to_string(),

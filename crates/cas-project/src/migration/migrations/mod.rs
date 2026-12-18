@@ -289,6 +289,7 @@ mod m312_memory_sync;
 mod m313_memory_recall;
 mod m314_entries_add_changed_at;
 mod m315_verification_dispatch_owner_binding;
+mod m316_commander_turn_receipts;
 pub(super) use m303_entries_purge_session_noise::purge_queue as purge_session_noise_queue;
 pub use m262_tasks_normalize_proof_targets::normalize_legacy_proof_targets;
 
@@ -625,6 +626,7 @@ pub const MIGRATIONS: &[Migration] = &[
     m313_memory_recall::MIGRATION,
     m314_entries_add_changed_at::MIGRATION,
     m315_verification_dispatch_owner_binding::MIGRATION,
+    m316_commander_turn_receipts::MIGRATION,
 ];
 
 #[cfg(test)]

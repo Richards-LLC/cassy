@@ -287,6 +287,7 @@ mod workflow_hooks {
             options: Vec<String>,
         ) -> serde_json::Result<String> {
             serde_json::to_string(&OperatorReplyPayload {
+                answered_ids: Vec::new(),
                 schema_version: 2,
                 reply_to: None,
                 message,

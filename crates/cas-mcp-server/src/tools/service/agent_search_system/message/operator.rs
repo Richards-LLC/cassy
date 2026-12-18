@@ -54,6 +54,22 @@ fn commander_alias_reply_hint() -> String {
     format!("Follow the reply instructions on the verified message.\n{COMMANDER_REPLY_CONTRACT_POINTER}")
 }
 
+/// Call only from inbox branches that actually include the full body.
+pub(super) fn inbox_body_framing(
+    root: &std::path::Path,
+    queue: &dyn cas_store::PromptQueueStore,
+    message: &cas_store::QueuedPrompt,
+) -> String {
+    let route = match queue.record_supervisor_body(message) {
+        Ok(()) => Some(root),
+        Err(error) => {
+            tracing::warn!(%error, id = message.id, "could not record Commander inbox render");
+            None
+        }
+    };
+    commander_reply_framing(route, message).unwrap_or_default()
+}
+
 /// A verified question needs one answer. The daemon owns attachment evidence,
 /// including account selection and the ownership check for unbound Codex.
 pub fn commander_reply_framing(root: Option<&std::path::Path>, message: &cas_store::QueuedPrompt) -> Option<String> {

@@ -210,6 +210,7 @@ fn record_secret_request(cas_dir: &std::path::Path, kind: OperatorTurnKind, name
 
 fn record_secret_request_because(cas_dir: &std::path::Path, kind: OperatorTurnKind, name: &str, reason: &str) -> i64 {
     let payload = serde_json::to_string(&OperatorReplyPayload {
+        answered_ids: Vec::new(),
         schema_version: 2,
         reply_to: None,
         message: reason.into(),

@@ -1434,6 +1434,7 @@ pub fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply()
     .pop()
     .unwrap();
     let payload = serde_json::to_string(&crate::factory::OperatorReplyPayload {
+        answered_ids: Vec::new(),
         schema_version: 2,
         reply_to: Some(message.id()),
         message: turn.text.clone(),
@@ -1502,6 +1503,9 @@ pub fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply()
         .enqueue_with_session("supervisor", "operator", &payload, "factory-1")
         .unwrap();
     let end = explicit_at + chrono::Duration::seconds(2);
+    let extra = queue.record_terminal_operator_turn("factory-1", "One more question").unwrap();
+    let mut mixed: Value = serde_json::from_str(&payload).unwrap();
+    mixed["answered_ids"] = serde_json::json!([extra]);
     assert!(
         queue
             .mirror_supervisor_turn(
@@ -1509,7 +1513,7 @@ pub fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply()
                 "turn-2",
                 explicit_at - chrono::Duration::seconds(1),
                 end,
-                &payload,
+                &mixed.to_string(),
                 "Ready",
                 "phone",
                 "answer"
@@ -1517,6 +1521,8 @@ pub fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply()
             .unwrap()
             .is_none()
     );
+    assert!(queue.supervisor_answered("factory-1", extra).unwrap());
+    assert!(!queue.supervisor_answered("factory-other", extra).unwrap());
     let different = payload.replace(
         "**Ready**\\n- Next step is clear.",
         "A separate final answer",
@@ -1909,20 +1915,25 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
         let logs = state_dir.join("brain").join(channel).join(".system_generated/logs");
         std::fs::create_dir_all(&logs).unwrap();
         let path = logs.join("transcript.jsonl");
+        let prompt = format!("Check the build via {channel}");
+        let terminal = queue.record_terminal_operator_turn("factory-1", &prompt).unwrap();
         let input = serde_json::json!({"type":"USER_INPUT","source":"USER_EXPLICIT","step_index":1,
             "created_at":Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            "content":"<USER_REQUEST>Check the build</USER_REQUEST>"});
+            "content":format!("<USER_REQUEST>{prompt}</USER_REQUEST>")});
         std::fs::write(&path, format!("{input}\n")).unwrap();
         cas_pty::record_agy_conversation_in(&state_dir, "agy-supervisor-1", channel).unwrap();
         scan(&agent, &mut state);
         assert!(attached());
+        let earlier = send();
         let question = send();
         let delivered = if channel == "hook" {
             queue.surface_unseen_for_recipient("supervisor", Some("factory-1"), 20)
         } else {
             queue.poll_unseen_for_recipient("supervisor", Some("factory-1"), 20)
         }.unwrap();
-        assert!(delivered.iter().any(|row| row.id == question));
+        for id in [earlier, earlier, question] {
+            queue.record_supervisor_body(delivered.iter().find(|row| row.id == id).unwrap()).unwrap();
+        }
         let transport = send();
         queue.record_recipient_transport_delivered(transport, "supervisor").unwrap();
         let tool = serde_json::json!({"type":"GENERIC","source":"MODEL","step_index":2,
@@ -1936,6 +1947,15 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
         scan(&agent, &mut state);
         expected.push(Some(question));
         assert_eq!(bound(), expected, "{channel} must thread once to the surfaced body");
+        let replies = operator_replies(&queue);
+        let reply = replies.iter().find(|r| r.reply_to == Some(question)).unwrap();
+        assert!(reply.answered_ids.windows(2).all(|ids| ids[0] < ids[1]));
+        for id in [terminal, earlier] {
+            assert!(reply.answered_ids.contains(&id), "{channel}: {reply:?}");
+            assert!(queue.supervisor_answered("factory-1", id).unwrap());
+        }
+        assert!(!reply.answered_ids.contains(&question));
+        assert!(!queue.supervisor_answered("factory-1", transport).unwrap());
     }
 }
 

@@ -3143,6 +3143,7 @@ mod workflow_bindings {
 
         fn morning_reply(&self, message: String) -> serde_json::Result<String> {
             serde_json::to_string(&ui::OperatorReplyPayload {
+                answered_ids: Vec::new(),
                 schema_version: 2,
                 reply_to: None,
                 message,

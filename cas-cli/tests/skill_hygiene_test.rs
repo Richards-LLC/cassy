@@ -30,20 +30,23 @@ fn optional_stack_skills_follow_detection_and_explicit_enable() {
             SupervisorCli::Agy => ".agents",
             SupervisorCli::OpenCode => unreachable!(),
         };
-        assert!(
-            !rust_project
-                .path()
-                .join(prefix)
-                .join("skills/fallow")
-                .exists()
-        );
-        assert!(
-            !rust_project
-                .path()
-                .join(prefix)
-                .join("skills/cas-nuxt-playwright")
-                .exists()
-        );
+        for skill in [
+            "fallow",
+            "cas-tdd",
+            "cas-nuxt-playwright",
+            "cas-frontend-engineering",
+            "cas-technical-drawing",
+        ] {
+            assert!(
+                !rust_project
+                    .path()
+                    .join(prefix)
+                    .join("skills")
+                    .join(skill)
+                    .exists(),
+                "{harness:?} default Rust project must omit {skill}"
+            );
+        }
 
         fs::write(
             rust_project.path().join("package.json"),
@@ -62,32 +65,52 @@ fn optional_stack_skills_follow_detection_and_explicit_enable() {
             rust_project
                 .path()
                 .join(prefix)
-                .join("skills/cas-nuxt-playwright/SKILL.md")
+                .join("skills/cas-frontend-engineering/SKILL.md")
                 .is_file()
         );
+        for omitted in ["cas-tdd", "cas-nuxt-playwright", "cas-technical-drawing"] {
+            assert!(
+                !rust_project
+                    .path()
+                    .join(prefix)
+                    .join("skills")
+                    .join(omitted)
+                    .exists(),
+                "{harness:?} frontend project must still omit {omitted}"
+            );
+        }
 
         let explicit_project = TempDir::new().unwrap();
         fs::create_dir_all(explicit_project.path().join(".cas")).unwrap();
         fs::write(
             explicit_project.path().join(".cas/config.toml"),
-            "[skills]\noptional = [\"fallow\"]\n",
+            "[skills]\noptional = [\"fallow\", \"cas-frontend-engineering\", \"cas-technical-drawing\"]\n",
         )
         .unwrap();
         sync_all_builtins_for_project(harness, explicit_project.path()).unwrap();
-        assert!(
-            explicit_project
-                .path()
-                .join(prefix)
-                .join("skills/fallow/SKILL.md")
-                .is_file()
-        );
-        assert!(
-            !explicit_project
-                .path()
-                .join(prefix)
-                .join("skills/cas-nuxt-playwright")
-                .exists()
-        );
+        for opted_in in ["fallow", "cas-frontend-engineering", "cas-technical-drawing"] {
+            assert!(
+                explicit_project
+                    .path()
+                    .join(prefix)
+                    .join("skills")
+                    .join(opted_in)
+                    .join("SKILL.md")
+                    .is_file(),
+                "{harness:?} explicit opt-in must install {opted_in}"
+            );
+        }
+        for retired in ["cas-tdd", "cas-nuxt-playwright"] {
+            assert!(
+                !explicit_project
+                    .path()
+                    .join(prefix)
+                    .join("skills")
+                    .join(retired)
+                    .exists(),
+                "{harness:?} retired {retired} must not install"
+            );
+        }
     }
 }
 

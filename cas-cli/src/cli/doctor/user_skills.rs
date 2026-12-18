@@ -339,9 +339,15 @@ pub(super) fn divergent_user_skills_check(divergent: &[DivergentUserSkill]) -> C
 /// `CLAUDE_CONFIG_DIR`. Several of those commonly symlink one shared
 /// `skills/`, which [`scan_user_skill_dirs`] deduplicates.
 pub(super) fn user_skill_scan_targets() -> Vec<(PathBuf, std::collections::HashSet<String>)> {
-    let claude = catalog_skill_names(crate::builtins::BUILTIN_SKILLS);
-    let codex = catalog_skill_names(crate::builtins::CODEX_BUILTIN_SKILLS);
-    let grok = catalog_skill_names(crate::builtins::GROK_BUILTIN_SKILLS);
+    let claude = catalog_skill_names(&crate::builtins::user_skill_catalog_for_harness(
+        cas_mux::SupervisorCli::Claude,
+    ));
+    let codex = catalog_skill_names(&crate::builtins::user_skill_catalog_for_harness(
+        cas_mux::SupervisorCli::Codex,
+    ));
+    let grok = catalog_skill_names(&crate::builtins::user_skill_catalog_for_harness(
+        cas_mux::SupervisorCli::Grok,
+    ));
 
     let mut targets = Vec::new();
     if let Some(configured) = std::env::var_os("CLAUDE_CONFIG_DIR") {

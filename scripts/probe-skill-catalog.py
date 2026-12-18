@@ -382,7 +382,7 @@ def opencode_probe(executable, mode, audience, named, capture_dir):
                    "OPENCODE_CONFIG_CONTENT": json.dumps(config), "OPENCODE_DISABLE_AUTOUPDATE": "1",
                    "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_LSP_DOWNLOAD": "1"}
             argv = [str(executable), "run", "--agent", "cassy-worker", "-m", "fixture/model", "--dir", str(repo)]
-            argv += ["--command", "cas-technical-drawing", "go"] if named else ["Reply with fixture done."]
+            argv += ["--command", "cas-test-audit", "go"] if named else ["Reply with fixture done."]
             result = subprocess.run(argv, env=env, cwd=repo, text=True, capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
             requests = [r for r in stub.requests if "messages" in r]
             if not requests:
@@ -529,7 +529,7 @@ context_window = 200000
                 node_script = binary.read(50).startswith(b"#!/usr/bin/env node")
             if node_script:
                 argv.insert(0, shutil.which("node"))
-            invoked = invoke or ("fixture-skill-49" if inventory == "synthetic" else "cas-technical-drawing")
+            invoked = invoke or ("fixture-skill-49" if inventory == "synthetic" else "cas-test-audit")
             prompt = (f"Use ${invoked}." if harness == "codex" else f"/{invoked}") if named else "Reply with fixture done."
             if harness == "codex":
                 argv += ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--json", "-C", str(repo)]
@@ -673,7 +673,7 @@ def main():
     parser.add_argument("--named", choices=["yes", "no"])
     parser.add_argument("--inventory", choices=["synthetic", "builtin"], default="synthetic")
     parser.add_argument("--audience", choices=["worker", "reviewer"], default="worker")
-    parser.add_argument("--invoke", choices=["cas-technical-drawing", "init", "cas-writing-tests", "cas-playwright-tests"])
+    parser.add_argument("--invoke", choices=["cas-test-audit", "cas-technical-drawing", "init", "cas-writing-tests", "cas-playwright-tests"])
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--verifier-child", action="store_true", help="script a native verifier spawn and measure the child")
     args = parser.parse_args()

@@ -1,0 +1,40 @@
+diff --git a/crates/cas-mcp-server/src/server/mod.rs b/crates/cas-mcp-server/src/server/mod.rs
+index 6cb24d14fa..7777777777 100644
+--- a/crates/cas-mcp-server/src/server/mod.rs
++++ b/crates/cas-mcp-server/src/server/mod.rs
+@@ -208,14 +208,31 @@ impl CasCore {
+         }) || (row.is_alive() && EmbeddedDaemon::owns_current_supervisor(&self.cas_root, row))
+     }
+ 
++    fn harness_incarnation(agent: &crate::types::Agent) -> Option<(u32, Option<u64>)> {
++        use crate::daemon::PPID_STARTTIME_KEY;
++        if let Some(parent_pid) = agent.ppid {
++            let parent_start = agent
++                .metadata
++                .get(PPID_STARTTIME_KEY)
++                .and_then(|raw| raw.parse::<u64>().ok());
++            Some((parent_pid, parent_start))
++        } else {
++            agent.pid.map(|pid| (pid, agent.pid_starttime))
++        }
++    }
++
+     /// A Codex native child's first tool call starts another MCP transport
+     /// under the same harness, which re-registers the inherited session
+     /// (cas-df56). Its live backend is a sibling of this core, not a
+     /// successor: same harness incarnation and conversation, no recorded end.
+     fn sibling_transport(&self, pinned: &crate::types::Agent, row: &crate::types::Agent) -> bool {
+-        use crate::daemon::{LivenessOutcome, PPID_STARTTIME_KEY};
+-        pinned.ppid == row.ppid
+-            && pinned.metadata.get(PPID_STARTTIME_KEY) == row.metadata.get(PPID_STARTTIME_KEY)
++        use crate::daemon::LivenessOutcome;
++        let same_harness = match (Self::harness_incarnation(pinned), Self::harness_incarnation(row))
++        {
++            (Some(a), Some(b)) => a == b,
++            _ => false,
++        };
++        same_harness
+             && pinned.cc_session_id == row.cc_session_id
+             && matches!(
+                 crate::daemon::evaluate_liveness(
+

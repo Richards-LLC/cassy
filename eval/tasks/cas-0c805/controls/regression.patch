@@ -1,0 +1,14 @@
+diff --git a/crates/cas-mcp-server/src/server/mod.rs b/crates/cas-mcp-server/src/server/mod.rs
+index 39a7b906ab..9999999999 100644
+--- a/crates/cas-mcp-server/src/server/mod.rs
++++ b/crates/cas-mcp-server/src/server/mod.rs
+@@ -188,8 +188,7 @@ impl CasCore {
+             .is_none_or(|machine| machine == crate::types::Agent::get_or_generate_machine_id());
+         let Some(pinned) = pinned else { return !repair || local };
+         let same_epoch = pinned.registered_at == row.registered_at
+-            && pinned.factory_session == row.factory_session
+-            && pinned.machine_id == row.machine_id;
++            || pinned.factory_session == row.factory_session;
+         let same_process = pinned.pid == row.pid
+             && pinned.pid_starttime == row.pid_starttime
+             && pinned.ppid == row.ppid;

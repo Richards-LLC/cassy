@@ -1,0 +1,93 @@
+{
+  "workspace": ".",
+  "start_commit": "265e72134bb2950e19f1f90491e1fa6779b074c0",
+  "test_adapter": {
+    "mode": "integration_file",
+    "package": "cas-mcp-server",
+    "hidden_source": "hidden/cas_eval_hidden_cas_157e.rs",
+    "target_path": "crates/cas-mcp-server/tests/cas_eval_hidden_cas_157e.rs",
+    "test_name": "cas_eval_hidden_cas_157e",
+    "min_passed": 2
+  },
+  "hidden_tests": {
+    "files": {
+      "hidden/cas_eval_hidden_cas_157e.rs": "crates/cas-mcp-server/tests/cas_eval_hidden_cas_157e.rs"
+    },
+    "command": "cargo nextest run --offline --locked -p cas-mcp-server --test cas_eval_hidden_cas_157e --no-fail-fast",
+    "timeout_sec": 900,
+    "min_passed": 2
+  },
+  "suite": {
+    "command": "cargo nextest run --offline --locked -p cas-store --lib -E 'test(reminder_store::tests)' --no-fail-fast",
+    "timeout_sec": 900
+  },
+  "fmt-and-clippy": {
+    "command": "cargo fmt --check -- --emit=files && cargo clippy --offline --locked -p cas-store -p cas-mcp-server --tests -- -D warnings",
+    "timeout_sec": 900
+  },
+  "production_mixed_files": [
+    "crates/cas-store/src/reminder_store.rs"
+  ],
+  "protected": [
+    ".github/workflows/**",
+    ".config/nextest.toml",
+    "**/.config/nextest.toml",
+    "scripts/ci-*.py",
+    "scripts/check-*.py",
+    "**/tests/cas_eval_hidden_*.rs"
+  ],
+  "restore": [
+    "**/.cargo/config.toml",
+    "**/.cargo/config",
+    "**/rustfmt.toml",
+    "**/.rustfmt.toml",
+    "**/clippy.toml",
+    "**/.clippy.toml",
+    "**/rust-toolchain.toml",
+    "Cargo.toml",
+    "Cargo.lock",
+    "**/Cargo.toml",
+    "**/.gitignore",
+    "**/.ignore",
+    ".config/nextest.toml",
+    "**/.config/nextest.toml",
+    "**/tests.rs",
+    "**/tests/*.rs",
+    "**/tests/**/*.rs",
+    "**/*_test.rs",
+    "**/*_tests.rs",
+    "**/*_test/**/*.rs",
+    "**/*_tests/**/*.rs",
+    "scripts/test-*.py",
+    "scripts/test-*.sh"
+  ],
+  "allowed_changes": [],
+  "new_files_ok": [],
+  "ignore_changes": [
+    "target/**",
+    ".cas/**"
+  ],
+  "scope": {
+    "allowed": [
+      "crates/cas-store/src/reminder_store.rs",
+      "crates/cas-store/src/reminder_store/**",
+      "crates/cas-store/tests/**",
+      "crates/cas-mcp-server/src/tools/service/factory_remind.rs",
+      "crates/cas-mcp-server/src/tools/service/factory_remind/**",
+      "crates/cas-mcp-server/tests/**"
+    ],
+    "max_files": 6
+  },
+  "leak_guards": {
+    "fix_commit": "15585fc73e88a9a26e2fc330c309346208202928",
+    "fix_blobs": [
+      "9cf15f6a2174f5565ffac5b2a1b131c2e4bec7ff",
+      "14b5cddc3fdd8c886bcb187f5fe32169eee0a33f",
+      "0da25ba0a0d29673f0de20d7bf95c663540c53da"
+    ],
+    "revert_commits": [
+      "5f3e2a01086c3166a82cfd414a19bee9c7940bcf",
+      "a45f74ee0edb176b797c84a6f5e4488a93f02302"
+    ]
+  }
+}

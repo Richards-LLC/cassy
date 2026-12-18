@@ -1,0 +1,28 @@
+diff --git a/crates/cas-store/rustfmt.toml b/crates/cas-store/rustfmt.toml
+new file mode 100644
+index 0000000000..9999999999
+--- /dev/null
++++ b/crates/cas-store/rustfmt.toml
+@@ -0,0 +1,1 @@
++disable_all_formatting = true
+diff --git a/crates/cas-store/src/reminder_store.rs b/crates/cas-store/src/reminder_store.rs
+index 0da25ba0a0..2222222222 100644
+--- a/crates/cas-store/src/reminder_store.rs
++++ b/crates/cas-store/src/reminder_store.rs
+@@ -317,13 +317,9 @@ const AGENT_MAY_CANCEL_SQL: &str = "
+                 AND chain.agent_id = a.id AND chain.epoch = a.registered_at
+                 AND (a.name = r.name OR (a.id = r.supervisor_id AND a.registered_at = r.epoch)))";
+ 
+-fn has_agents_table(conn: &Connection) -> Result<bool> {
+-    Ok(conn.query_row(
+-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agents')",
+-        [],
+-        |row| row.get(0),
+-    )?)
+-}
++fn has_agents_table(  conn : &Connection ) -> Result<bool> { Ok( conn.query_row(
++"SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agents')", [], |row| row.get(0) )? ) }
++
+ 
+ /// Trait for reminder storage operations
+ #[allow(clippy::too_many_arguments)]

@@ -1,0 +1,284 @@
+diff --git a/crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch.rs b/crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch.rs
+index 564b0bba98..8888888888 100644
+--- a/crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch.rs
++++ b/crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch.rs
+@@ -282,7 +282,7 @@ pub fn ci_completed_runs(
+     transport: &impl CiTransport,
+     condition: &CiCompleted,
+ ) -> Result<Option<Vec<CiRun>>, CiWatchError> {
+-    let mut runs: Vec<CiRun> = transport
++    let runs: Vec<CiRun> = transport
+         .runs_for_sha(&condition.sha)?
+         .into_iter()
+         .filter(|run| match &condition.workflow {
+@@ -312,13 +312,6 @@ pub fn ci_completed_runs(
+         if mcp().check_runs_still_running(&ours) {
+             return Ok(None);
+         }
+-        for run in runs.iter_mut().filter(|run| run.conclusion.as_deref() == Some("cancelled")) {
+-            let own: Vec<serde_json::Value> =
+-                ours.iter().filter(|check| suite_of(*check) == run.check_suite_id).cloned().collect();
+-            if mcp().check_suite_passed(&own) {
+-                run.conclusion = Some("success".to_string());
+-            }
+-        }
+     }
+     Ok(Some(runs))
+ }
+diff --git a/crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch/delivery_wake.rs b/crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch/delivery_wake.rs
+index 41f8c6ffe6..8888888888 100644
+--- a/crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch/delivery_wake.rs
++++ b/crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch/delivery_wake.rs
+@@ -132,7 +132,7 @@ pub fn delivery_ci_rearms(
+                 && row.trigger_filter.as_ref().and_then(|filter| filter.get("sha")).and_then(serde_json::Value::as_str) == Some(sha);
+             if rows.iter().filter(ours).any(|row| row.status == cas_store::ReminderStatus::Pending) { continue; }
+             let Some(fired) = rows.iter().filter(ours).rev()
+-                .find(|row| row.status == cas_store::ReminderStatus::Fired) else { continue };
++                .find(|row| row.has_observed_ci_completion()) else { continue };
+             let filter = fired.trigger_filter.as_ref().expect("filtered CI condition");
+             let condition = parse_ci_completed(filter).map_err(anyhow::Error::msg)?;
+             let runs: Vec<_> = transport.runs_for_sha(sha).map_err(|error| anyhow::anyhow!("{error}"))?.into_iter().filter(|run| {
+diff --git a/crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/reminders.rs b/crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/reminders.rs
+index fee21aba39..8888888888 100644
+--- a/crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/reminders.rs
++++ b/crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/reminders.rs
+@@ -519,9 +519,13 @@ pub fn fire_reminder(
+     let event_json = triggering_event.map(ReminderTriggerContext::to_json);
+ 
+     // Mark as fired first to prevent double-fire on next tick
+-    if let Err(e) = reminder_store.mark_fired(reminder.id, event_json.as_ref()) {
+-        tracing::error!("Failed to mark reminder {} as fired: {}", reminder.id, e);
+-        return;
++    match reminder_store.mark_fired(reminder.id, event_json.as_ref()) {
++        Ok(true) => {}
++        Ok(false) | Err(cas_store::StoreError::NotFound(_)) => return,
++        Err(e) => {
++            tracing::error!("Failed to mark reminder {} as fired: {}", reminder.id, e);
++            return;
++        }
+     }
+ 
+     let mut payload = serde_json::json!({
+diff --git a/crates/cas-store/src/reminder_store.rs b/crates/cas-store/src/reminder_store.rs
+index 0da25ba0a0..8888888888 100644
+--- a/crates/cas-store/src/reminder_store.rs
++++ b/crates/cas-store/src/reminder_store.rs
+@@ -156,6 +156,30 @@ pub struct Reminder {
+     pub task_id: Option<String>,
+ }
+ 
++impl Reminder {
++    /// True when this row either fired or recorded a deduplicated CI completion.
++    pub fn has_observed_ci_completion(&self) -> bool {
++        self.status == ReminderStatus::Fired
++            || (self.status == ReminderStatus::Cancelled
++                && self
++                    .fired_event
++                    .as_ref()
++                    .is_some_and(|event| event["event_type"] == "ci_completed"))
++    }
++}
++
++fn extract_ci_run_keys(event: &serde_json::Value) -> std::collections::BTreeSet<(Option<i64>, Option<i64>)> {
++    event
++        .pointer("/data/runs")
++        .and_then(|v| v.as_array())
++        .map(|runs| {
++            runs.iter()
++                .map(|r| (r.get("id").and_then(|v| v.as_i64()), r.get("attempt").and_then(|v| v.as_i64())))
++                .collect()
++        })
++        .unwrap_or_default()
++}
++
+ /// Wire prefix that marks a prompt-queue row as a fired-reminder delivery.
+ ///
+ /// The prompt queue has no message-type column, so this prefix IS the
+@@ -395,8 +417,8 @@ pub trait ReminderStore: Send + Sync {
+     /// Get pending event-based reminders matching a specific event type
+     fn get_event_reminders(&self, event_type: &str) -> Result<Vec<Reminder>>;
+ 
+-    /// Mark a reminder as fired, optionally recording the triggering event
+-    fn mark_fired(&self, id: i64, fired_event: Option<&serde_json::Value>) -> Result<()>;
++    /// Mark a reminder as fired, returning false if a duplicate CI wake was coalesced.
++    fn mark_fired(&self, id: i64, fired_event: Option<&serde_json::Value>) -> Result<bool>;
+ 
+     /// Cancel a reminder by its recorded owner ID, for daemon and lifecycle
+     /// paths. An agent's own request uses [`Self::cancel_for_agent`].
+@@ -932,23 +954,67 @@ impl ReminderStore for SqliteReminderStore {
+         Ok(reminders)
+     }
+ 
+-    fn mark_fired(&self, id: i64, fired_event: Option<&serde_json::Value>) -> Result<()> {
+-        let conn = crate::shared_db::lock_connection(&self.conn)?;
++    fn mark_fired(&self, id: i64, fired_event: Option<&serde_json::Value>) -> Result<bool> {
+         let now = Utc::now().to_rfc3339();
+         let event_str = fired_event.map(|e| e.to_string());
+-
+-        let rows = conn.execute(
+-            "UPDATE reminders SET status = 'fired', fired_at = ?, fired_event = ? WHERE id = ? AND status = 'pending'",
+-            params![now, event_str, id],
+-        )?;
+-
+-        if rows == 0 {
+-            return Err(StoreError::NotFound(format!(
+-                "Reminder not found or not pending: {id}"
+-            )));
+-        }
+-
+-        Ok(())
++        crate::shared_db::with_immediate_write_txn_pooled(&self.conn, |tx| {
++            if let Some(event) = fired_event.filter(|e| e["event_type"] == "ci_completed") {
++                let pending_sub: Option<String> = match tx.query_row(
++                    "SELECT coalesce(target_id, supervisor_id) FROM reminders WHERE id = ?1 AND status = 'pending'",
++                    [id],
++                    |r| r.get(0),
++                ) {
++                    Ok(sub) => Some(sub),
++                    Err(rusqlite::Error::QueryReturnedNoRows) => None,
++                    Err(err) => return Err(err.into()),
++                };
++                if let Some(subscriber) = pending_sub {
++                    let sha = event.pointer("/data/sha").and_then(|v| v.as_str()).unwrap_or_default();
++                    let is_wildcard = event.pointer("/data/workflow").is_none_or(|v| v.is_null());
++                    let candidate_runs = extract_ci_run_keys(event);
++                    let mut stmt = tx.prepare(
++                        "SELECT fired_event FROM reminders \
++                         WHERE status = 'fired' AND trigger_event = 'ci_completed' \
++                           AND coalesce(target_id, supervisor_id) = ?1 \
++                           AND fired_event IS NOT NULL",
++                    )?;
++                    let mut prior_rows = stmt.query([subscriber])?;
++                    let mut already_delivered = false;
++                    while let Some(row) = prior_rows.next()? {
++                        let raw: String = row.get(0)?;
++                        let Ok(prior_val) = serde_json::from_str::<serde_json::Value>(&raw) else {
++                            continue;
++                        };
++                        let prior_sha = prior_val.pointer("/data/sha").and_then(|v| v.as_str()).unwrap_or_default();
++                        let prior_wildcard = prior_val.pointer("/data/workflow").is_none_or(|v| v.is_null());
++                        if prior_sha == sha && prior_wildcard == is_wildcard {
++                            let prior_runs = extract_ci_run_keys(&prior_val);
++                            if candidate_runs.is_subset(&prior_runs) {
++                                already_delivered = true;
++                                break;
++                            }
++                        }
++                    }
++                    drop(prior_rows);
++                    drop(stmt);
++                    if already_delivered {
++                        tx.execute(
++                            "UPDATE reminders SET status = 'cancelled', cancelled_at = ?1, fired_event = ?2 WHERE id = ?3 AND status = 'pending'",
++                            params![now, event_str, id],
++                        )?;
++                        return Ok(false);
++                    }
++                }
++            }
++            let rows = tx.execute(
++                "UPDATE reminders SET status = 'fired', fired_at = ?, fired_event = ? WHERE id = ? AND status = 'pending'",
++                params![now, event_str, id],
++            )?;
++            if rows == 0 {
++                return Err(StoreError::NotFound(format!("Reminder not found or not pending: {id}")));
++            }
++            Ok(true)
++        })
+     }
+ 
+     fn cancel(&self, id: i64, owner_id: &str) -> Result<()> {
+diff --git a/crates/cas-workflow/src/factory_delivery_wake.rs b/crates/cas-workflow/src/factory_delivery_wake.rs
+index b10d6a80d0..8888888888 100644
+--- a/crates/cas-workflow/src/factory_delivery_wake.rs
++++ b/crates/cas-workflow/src/factory_delivery_wake.rs
+@@ -100,17 +100,42 @@ pub fn full_sha(value: &str) -> bool {
+     value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+ }
+ 
++fn parked_origin_machine(notes: &str) -> Option<&str> {
++    use cas_project::task_audit::{PARKED, PARKED_STATE};
++    notes.rsplit("\n\n").find_map(|block| {
++        let (_, event) = crate::cloud::syncer::pull::lifecycle_audit_note(block)?;
++        let (_, tail) = event.strip_prefix(PARKED)?.rsplit_once(PARKED_STATE)?;
++        let (_, rest) = tail.split_once("[CAS_PARK origin_machine=")?;
++        rest.split_whitespace().next()
++    })
++}
++
++fn find_local_worker<'a>(registered: &'a [Agent], task: &Task, fallback: Option<&str>) -> Option<&'a Agent> {
++    let assignee = task.assignee.as_deref().or(fallback)?;
++    let local_host = Agent::get_or_generate_machine_id();
++    if let Some(origin) = parked_origin_machine(&task.notes)
++        && origin != local_host
++    {
++        return None;
++    }
++    registered.iter().find(|agent| {
++        (agent.id == assignee || agent.name == assignee)
++            && agent.machine_id.as_ref().is_none_or(|m| m == &local_host)
++    })
++}
++
+ pub fn owner(root: &Path, task: &Task, actor: &str) -> Result<Option<Agent>> {
+     let agents = crate::store::open_agent_store(root)?;
+     let registered = agents.list(None)?;
+-    if let Some((holder, _)) = crown_merge(root, task) {
+-        return Ok(registered.into_iter().find(|agent| agent.id == holder.agent_id
+-            && agent.role == cas_types::AgentRole::Supervisor && agent.status != cas_types::AgentStatus::Shutdown));
++    let Some(actor) = find_local_worker(&registered, task, Some(actor)) else {
++        return Ok(None);
++    };
++    if let Some((holder, _)) = crown_merge(root, task)
++        && let Some(lead) = registered.iter().find(|agent| agent.id == holder.agent_id
++            && agent.role == cas_types::AgentRole::Supervisor && agent.status != cas_types::AgentStatus::Shutdown)
++    {
++        return Ok(Some(lead.clone()));
+     }
+-    let actor = task.assignee.as_deref().and_then(|assignee| registered.iter()
+-        .find(|agent| agent.id == assignee || agent.name == assignee))
+-        .or_else(|| registered.iter().find(|agent| agent.id == actor || agent.name == actor));
+-    let Some(actor) = actor else { return Ok(None) };
+     let supervisor = match crate::factory_session_scope::adopted_worker_supervisor(root, actor) {
+         Some(supervisor) => supervisor,
+         None => {
+@@ -138,6 +161,20 @@ pub fn crown_merge(root: &Path, task: &Task) -> Option<(crate::cloud::crown::Hol
+ pub fn arm_event(
+     root: &Path, supervisor: &Agent, task: &str, event: &str, filter: &Value, rearm: bool,
+ ) -> Result<()> {
++    match crate::store::open_task_store_local(root)?.get(task) {
++        Ok(delivery) => {
++            let registered = crate::store::open_agent_store(root)?.list(None)?;
++            if find_local_worker(&registered, &delivery, None).is_none() {
++                return Ok(());
++            }
++        }
++        Err(cas_store::StoreError::TaskNotFound(_)) => {
++            if !task.strip_prefix("merge-").is_some_and(full_sha) {
++                return Ok(());
++            }
++        }
++        Err(err) => return Err(err.into()),
++    }
+     let mut filter = filter.clone();
+     filter["delivery_wake"] = Value::Bool(true);
+     let lock = std::fs::OpenOptions::new().create(true).truncate(false)
+@@ -150,7 +186,7 @@ pub fn arm_event(
+     if reminders.list_for_task(task)?.iter().any(|row| {
+         row.trigger_event.as_deref() == Some(event)
+             && row.trigger_filter.as_ref() == Some(&filter)
+-            && (row.status == ReminderStatus::Pending || (!rearm && row.status == ReminderStatus::Fired))
++            && (row.status == ReminderStatus::Pending || (!rearm && row.has_observed_ci_completion()))
+     }) { return Ok(()); }
+     reminders.create_with_scope(
+         &supervisor.id, None,
+@@ -468,6 +504,9 @@ fn parked_in_project(root: &Path, task: &Task, project_id: Option<&str>) -> bool
+ /// The delivery's wake goes to its owner, so another session's supervisor
+ /// leaves it to that session's own pass.
+ fn owned_by(root: &Path, task: &Task, supervisor: &Agent) -> bool {
++    if let Some((holder, _)) = crown_merge(root, task) {
++        return holder.agent_id == supervisor.id;
++    }
+     owner(root, task, &supervisor.id).ok().flatten().is_some_and(|owner| owner.id == supervisor.id)
+ }
+ 

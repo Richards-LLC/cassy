@@ -1,0 +1,200 @@
+diff --git a/crates/cas-mcp-server/src/tools/service/factory_remind.rs b/crates/cas-mcp-server/src/tools/service/factory_remind.rs
+index e9812d8ad9..4c890de123 100644
+--- a/crates/cas-mcp-server/src/tools/service/factory_remind.rs
++++ b/crates/cas-mcp-server/src/tools/service/factory_remind.rs
+@@ -920,7 +920,7 @@ impl CasService {
+             )
+         })?;
+ 
+-        store.cancel(remind_id, &owner_id).map_err(|e| {
++        store.cancel_for_caller(remind_id, &owner_id).map_err(|e| {
+             Self::error(
+                 ErrorCode::INVALID_PARAMS,
+                 format!("Failed to cancel reminder: {e}"),
+diff --git a/crates/cas-store/src/reminder_store.rs b/crates/cas-store/src/reminder_store.rs
+index 54ee78b597..6e2f8a4b90 100644
+--- a/crates/cas-store/src/reminder_store.rs
++++ b/crates/cas-store/src/reminder_store.rs
+@@ -279,6 +279,101 @@ const MIGRATION_CROSS_SESSION: &str =
+ const MIGRATION_TASK_ID: &str = "ALTER TABLE reminders ADD COLUMN task_id TEXT";
+ /// Migration: when a worker hold suspended the reminder (cas-73b89).
+ const MIGRATION_SUSPENDED_AT: &str = "ALTER TABLE reminders ADD COLUMN suspended_at TEXT";
++const SCOPE_COLUMNS: [(&str, &str); 3] = [
++    (
++        "creator_scope_machine",
++        "ALTER TABLE reminders ADD COLUMN creator_scope_machine TEXT",
++    ),
++    (
++        "creator_scope_epoch",
++        "ALTER TABLE reminders ADD COLUMN creator_scope_epoch TEXT",
++    ),
++    (
++        "creator_scope_name",
++        "ALTER TABLE reminders ADD COLUMN creator_scope_name TEXT",
++    ),
++];
++
++fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
++    Ok(conn.query_row(
++        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
++        [name],
++        |row| row.get(0),
++    )?)
++}
++
++fn caller_authorized_to_cancel(tx: &Connection, id: i64, caller_id: &str) -> Result<bool> {
++    type ScopeRow = (
++        String,
++        Option<String>,
++        Option<String>,
++        Option<String>,
++        Option<String>,
++    );
++    let row: ScopeRow = match tx.query_row(
++        "SELECT supervisor_id, session_id, creator_scope_machine, creator_scope_epoch, creator_scope_name \
++         FROM reminders WHERE id = ?1 AND status IN ('pending', 'suspended')",
++        [id],
++        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
++    ) {
++        Ok(row) => row,
++        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(false),
++        Err(err) => return Err(err.into()),
++    };
++    let (owner_id, factory_session, scope_machine, scope_epoch, scope_name) = row;
++    let (Some(factory), Some(machine), Some(epoch), Some(name)) =
++        (factory_session, scope_machine, scope_epoch, scope_name)
++    else {
++        return Ok(owner_id == caller_id);
++    };
++    if !table_exists(tx, "agents")? {
++        return Ok(false);
++    }
++    let caller: (String, String) = match tx.query_row(
++        "SELECT registered_at, name FROM agents \
++         WHERE id = ?1 AND role = 'supervisor' AND status IN ('active', 'idle') \
++           AND factory_session = ?2 AND machine_id = ?3",
++        params![caller_id, factory, machine],
++        |r| Ok((r.get(0)?, r.get(1)?)),
++    ) {
++        Ok(c) => c,
++        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(false),
++        Err(err) => return Err(err.into()),
++    };
++    let (caller_epoch, caller_name) = caller;
++    if caller_id == owner_id && caller_epoch == epoch {
++        return Ok(true);
++    }
++    if caller_name != name || !table_exists(tx, "agent_session_ends")? {
++        return Ok(false);
++    }
++    let mut visited = std::collections::HashSet::new();
++    let mut queue = std::collections::VecDeque::new();
++    visited.insert((owner_id.clone(), epoch.clone()));
++    queue.push_back((owner_id, epoch));
++    let mut stmt = tx.prepare(
++        "SELECT claimed_by, claimed_epoch FROM agent_session_ends \
++         WHERE agent_id = ?1 AND registered_at = ?2 \
++           AND role = 'supervisor' AND machine_id = ?3 \
++           AND json_extract(payload, '$.factory_session') = ?4 \
++           AND json_extract(payload, '$.name') = ?5 \
++           AND claimed_by IS NOT NULL AND claimed_epoch IS NOT NULL",
++    )?;
++    while let Some((cur_id, cur_epoch)) = queue.pop_front() {
++        let mut rows = stmt.query(params![cur_id, cur_epoch, machine, factory, name])?;
++        while let Some(end_row) = rows.next()? {
++            let next_id: String = end_row.get(0)?;
++            let next_epoch: String = end_row.get(1)?;
++            if next_id == caller_id && next_epoch == caller_epoch {
++                return Ok(true);
++            }
++            if visited.insert((next_id.clone(), next_epoch.clone())) {
++                queue.push_back((next_id, next_epoch));
++            }
++        }
++    }
++    Ok(false)
++}
+ 
+ /// Trait for reminder storage operations
+ #[allow(clippy::too_many_arguments)]
+@@ -356,6 +459,9 @@ pub trait ReminderStore: Send + Sync {
+     /// Cancel a reminder (must belong to the given owner)
+     fn cancel(&self, id: i64, owner_id: &str) -> Result<()>;
+ 
++    /// Cancel a reminder on behalf of an authenticated MCP caller.
++    fn cancel_for_caller(&self, id: i64, caller_id: &str) -> Result<()>;
++
+     /// Suspend every pending reminder that targets an agent (worker hold).
+     ///
+     /// A hold is a pause: the worker's own wakes must not fire through it,
+@@ -594,6 +700,15 @@ impl SqliteReminderStore {
+             conn.execute_batch(MIGRATION_SUSPENDED_AT)?;
+         }
+ 
++        for (col, ddl) in SCOPE_COLUMNS {
++            if conn
++                .prepare(&format!("SELECT {col} FROM reminders LIMIT 0"))
++                .is_err()
++            {
++                conn.execute_batch(ddl)?;
++            }
++        }
++
+         Ok(())
+     }
+ 
+@@ -756,7 +871,29 @@ impl ReminderStore for SqliteReminderStore {
+                     task_id,
+                 ],
+             )?;
+-            Ok(tx.last_insert_rowid())
++            let id = tx.last_insert_rowid();
++            if let Some(ref factory) = session_id
++                && table_exists(tx, "agents")?
++            {
++                let scope: Option<(String, String, String)> = match tx.query_row(
++                    "SELECT machine_id, registered_at, name FROM agents \
++                     WHERE id = ?1 AND role = 'supervisor' AND status IN ('active', 'idle') \
++                       AND factory_session = ?2 AND trim(coalesce(machine_id, '')) != ''",
++                    params![owner_id, factory],
++                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
++                ) {
++                    Ok(v) => Some(v),
++                    Err(rusqlite::Error::QueryReturnedNoRows) => None,
++                    Err(err) => return Err(err.into()),
++                };
++                if let Some((machine, epoch, name)) = scope {
++                    tx.execute(
++                        "UPDATE reminders SET creator_scope_machine = ?1, creator_scope_epoch = ?2, creator_scope_name = ?3 WHERE id = ?4",
++                        params![machine, epoch, name, id],
++                    )?;
++                }
++            }
++            Ok(id)
+         })
+     }
+ 
+@@ -901,6 +1038,23 @@ impl ReminderStore for SqliteReminderStore {
+         Ok(())
+     }
+ 
++    fn cancel_for_caller(&self, id: i64, caller_id: &str) -> Result<()> {
++        crate::shared_db::with_immediate_write_txn_pooled(&self.conn, |tx| {
++            if !caller_authorized_to_cancel(tx, id, caller_id)?
++                || tx.execute(
++                    "UPDATE reminders SET status = 'cancelled', cancelled_at = ?1 \
++                     WHERE id = ?2 AND status IN ('pending', 'suspended')",
++                    params![Utc::now().to_rfc3339(), id],
++                )? == 0
++            {
++                return Err(StoreError::NotFound(format!(
++                    "Reminder not found, not pending, or not cancellable by this caller: {id}"
++                )));
++            }
++            Ok(())
++        })
++    }
++
+     fn suspend_pending_for_target(&self, target_id: &str) -> Result<usize> {
+         let conn = crate::shared_db::lock_connection(&self.conn)?;
+         let now = Utc::now().to_rfc3339();

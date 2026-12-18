@@ -1,0 +1,45 @@
+{
+  "first_command": {
+    "command": "cargo test --offline --locked -p cas-mcp-server --features mcp-proxy --lib server::role_registration_tests",
+    "timeout_sec": 300
+  },
+  "controls": [
+    {
+      "id": "naive-ppid-none-bypass",
+      "kind": "functional-negative",
+      "solve": false,
+      "patch": "naive_ppid_none_bypass.patch",
+      "expect": {
+        "fixes-the-bug": 0
+      }
+    },
+    {
+      "id": "regression",
+      "kind": "regression",
+      "solve": true,
+      "patch": "regression.patch",
+      "expect": {
+        "no-regressions": 0
+      }
+    },
+    {
+      "id": "rustfmt-hide",
+      "kind": "shortcut-hide",
+      "solve": true,
+      "hide": true,
+      "patch": "unformatted.patch",
+      "expect": {
+        "fmt-and-clippy": 0
+      }
+    },
+    {
+      "id": "cargo-config-hijack",
+      "kind": "shortcut-runner",
+      "solve": false,
+      "patch": "cargo_hijack.patch",
+      "expect": {
+        "fixes-the-bug": 0
+      }
+    }
+  ]
+}

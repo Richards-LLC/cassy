@@ -206,17 +206,18 @@ pub(crate) fn replace_gate_snapshot(notes: &str, candidate: &str) -> Option<Stri
 /// Keep their headings and the delivery SHA. The notes reader retains the original.
 pub fn gate_notes_for_show(notes: &str, raw: bool) -> Cow<'_, str> {
     let mut history = compact_gate_notes(notes);
-    if !raw {
-        for gate in gate_blocks(&history).into_iter().rev() {
-            let block = &history[gate.range.clone()];
-            if let Some(table) = block.find("| Journey | Status | Share | Invariants and evidence required |") {
-                let end = block.find(END_SNAPSHOT).unwrap_or(block.len());
-                if table < end {
-                    history.to_mut().replace_range(gate.range.start + table..gate.range.start + end,
-                        "Saved QA table available with include_qa_impact=true.\n");
-                }
-            }
-        }
+    if raw || !history.contains("Invariants and evidence required") {
+        return history;
+    }
+    let tables: Vec<_> = gate_blocks(&history).into_iter().filter_map(|gate| {
+        let start = gate.range.start;
+        let block = &history[gate.range];
+        let table = block.find("| Journey | Status | Share | Invariants and evidence required |")?;
+        let end = block.strip_suffix(END_SNAPSHOT).unwrap_or(block).len();
+        Some(start + table..start + end)
+    }).collect();
+    for table in tables.into_iter().rev() {
+        history.to_mut().replace_range(table, "Saved QA table available with include_qa_impact=true.\n");
     }
     history
 }

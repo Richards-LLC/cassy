@@ -173,6 +173,29 @@ pub(crate) fn same_factory_session(factory: Option<&str>) -> bool {
     factory == std::env::var("CAS_FACTORY_SESSION").ok().as_deref()
 }
 
+/// An eager MCP registration may name the front or backend before a
+/// harness fingerprint exists. Trace the registered process *up* to agy,
+/// never the incoming hook up to a potentially shared ancestor.
+#[cfg(unix)]
+fn agy_owns_mcp(registered: u32, recorded_parent: Option<u32>, harness: u32) -> bool {
+    use crate::agent_id::{get_parent_of_pid, agy_harness_above_wrappers, is_cas_serve, process_commandline};
+    let is_mcp = |pid| process_commandline(pid).is_some_and(|raw| is_cas_serve(&raw));
+    let Some(parent) = get_parent_of_pid(registered) else { return false };
+    if !is_mcp(registered) {
+        return false;
+    }
+    let launcher = if is_mcp(parent) {
+        let Some(launcher) = get_parent_of_pid(parent) else { return false };
+        launcher
+    } else {
+        parent
+    };
+    // The backend's control socket records the front's launcher, which
+    // may itself be a shell between agy and the front.
+    recorded_parent.is_none_or(|pid| pid == harness || pid == parent || pid == launcher)
+        && agy_harness_above_wrappers(launcher) == Some(harness)
+}
+
 /// Inherited factory environment identifies a pane, not a nested harness.
 /// Only that pane's registered process or its MCP child may refresh a live
 /// identity. A replacement MCP under the same fingerprinted harness is valid;
@@ -235,6 +258,22 @@ pub fn ensure_factory_process_owner(
             "Factory identity {id} belongs to another machine"
         )));
     }
+    #[cfg(unix)]
+    if prior.role == AgentRole::Supervisor
+        && prior.is_alive()
+        && verified
+        && !prior.metadata.contains_key(PPID_STARTTIME_KEY)
+        && prior.factory_session.as_deref().is_some_and(|s| !s.is_empty())
+        && same_factory_session(prior.factory_session.as_deref())
+        && (!reconnect || (prior.machine_id.is_some()
+            && incoming_pid == Some(std::process::id())
+            && std::env::var("CAS_SESSION_ID").is_ok_and(|session| session == id)
+            && incoming_ppid == Some(crate::agent_id::get_cc_pid_for_mcp())))
+        && let (Some(registered), Some(harness)) = (owner_pid, incoming_ppid.or(incoming_pid))
+        && agy_owns_mcp(registered, prior.ppid, harness)
+    {
+        return Ok(());
+    }
     // A provisioned row with no process yet can bind its first MCP. Once it
     // had an owner, losing the backend never establishes a new owner's rights.
     if reconnect && prior.pid.is_none() && prior.ppid.is_none() && prior.machine_id.is_none() {
@@ -258,7 +297,7 @@ pub fn ensure_factory_process_owner(
         let front = std::os::unix::process::parent_id();
         if front > 1
             && crate::agent_id::get_parent_of_pid(cc_pid) == Some(front)
-            && crate::agent_id::get_parent_of_pid(front) == Some(harness)
+            && crate::agent_id::get_parent_of_pid(front).map(crate::agent_id::mcp_front_harness) == Some(harness)
         {
             return Ok(());
         }

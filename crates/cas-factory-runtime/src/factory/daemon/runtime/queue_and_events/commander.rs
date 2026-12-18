@@ -158,10 +158,10 @@ pub(super) fn commander_history_turns(
     rows: Vec<cas_store::QueuedPrompt>,
     fallback_session: &str,
     notices: &std::collections::HashMap<i64, crate::factory::OperatorNotice>,
-) -> (
+) -> cas_store::Result<(
     Vec<crate::factory::ConversationHistoryMessage>,
     Vec<crate::factory::ConversationHistoryReply>,
-) {
+)> {
     let mut messages = Vec::new();
     let mut replies = Vec::new();
     for row in rows {
@@ -179,6 +179,7 @@ pub(super) fn commander_history_turns(
                 continue;
             }
             replies.push(crate::factory::ConversationHistoryReply {
+                answered_ids: payload.answered_ids,
                 notification_id: row.id,
                 reply_to: payload.reply_to,
                 message: payload.message,
@@ -199,22 +200,22 @@ pub(super) fn commander_history_turns(
             });
             continue;
         }
-        if let Some(message) = commander_history_send(queue, row, fallback_session) {
+        if let Some(message) = commander_history_send(queue, row, fallback_session)? {
             messages.push(message);
         }
     }
-    (messages, replies)
+    Ok((messages, replies))
 }
 
 pub(in super::super) fn commander_history_send(
     queue: &dyn cas_store::PromptQueueStore,
     row: cas_store::QueuedPrompt,
     fallback_session: &str,
-) -> Option<crate::factory::ConversationHistoryMessage> {
+) -> cas_store::Result<Option<crate::factory::ConversationHistoryMessage>> {
     let terminal = row.source == "terminal";
     let operator = row.operator.as_ref();
     if !terminal && !operator.is_some_and(|stamp| stamp.verified) {
-        return None;
+        return Ok(None);
     }
     let (reply_to, text) = commander_history_message_text(&row.prompt);
     let delivery = if terminal { None } else { queue.message_delivery_report(row.id).ok().flatten() };
@@ -229,7 +230,9 @@ pub(in super::super) fn commander_history_send(
         // Cleanup or unrelated activity is not receipt evidence. An actual
         // body read or the recipient's own acknowledgement is stronger than
         // a transport handoff and must also retire the queue label.
-        state: if terminal || delivery.is_some_and(|report|
+        state: if queue.supervisor_answered(row.factory_session.as_deref().unwrap_or(fallback_session), row.id)? {
+            "replied".to_string()
+        } else if terminal || delivery.is_some_and(|report|
             report.delivered_at.is_some()
                 || report.recipient_receipt.is_some_and(cas_store::SurfacingSource::is_surfaced)
                 || report.confirmation_source.is_recipient_claim()) {
@@ -258,7 +261,7 @@ pub(in super::super) fn commander_history_send(
     if message.state == "acknowledged" && held_by_draft {
         message.pane_hold = Some(COMMANDER_PANE_HOLD.to_string());
     }
-    Some(message)
+    Ok(Some(message))
 }
 
 /// Remove the durable reply marker from the operator's visible message while
@@ -316,7 +319,7 @@ impl FactoryDaemon {
                 self.open_operator_notices.insert(*id, subject);
             }
         }
-        let (messages, replies) = commander_history_turns(queue.as_ref(), rows, &self.session_name, &notices);
+        let (messages, replies) = commander_history_turns(queue.as_ref(), rows, &self.session_name, &notices)?;
         for message in &messages {
             if message.state == "acknowledged" {
                 self.queue_jobs.watch_operator_receipt(message.notification_id);
@@ -326,7 +329,7 @@ impl FactoryDaemon {
             let released = hooks().released_requests(self.app.cas_dir(), &self.session_name);
             let mut decisions = queue.conversation_open_attention_released(&self.session_name, device_id, &released)?;
             decisions.retain(|row| !is_operator_notice(row));
-            Some(commander_history_turns(queue.as_ref(), decisions, &self.session_name, &std::collections::HashMap::new()).1)
+            Some(commander_history_turns(queue.as_ref(), decisions, &self.session_name, &std::collections::HashMap::new())?.1)
         } else {
             None
         };
@@ -345,7 +348,7 @@ impl FactoryDaemon {
             // Another session's plumbing notices are its own business: they
             // are never part of this session's history, earlier or not.
             earlier.retain(|row| !is_operator_notice(row));
-            commander_history_turns(queue.as_ref(), earlier, "", &std::collections::HashMap::new())
+            commander_history_turns(queue.as_ref(), earlier, "", &std::collections::HashMap::new())?
         } else {
             (Vec::new(), Vec::new())
         };
@@ -371,8 +374,8 @@ impl FactoryDaemon {
         notification_id: i64,
     ) -> anyhow::Result<Option<crate::factory::ConversationHistoryMessage>> {
         let queue = crate::store::open_prompt_queue_store(self.app.cas_dir())?;
-        Ok(queue.queued_prompt(notification_id)?
-            .and_then(|row| commander_history_send(queue.as_ref(), row, &self.session_name)))
+        let Some(row) = queue.queued_prompt(notification_id)? else { return Ok(None) };
+        Ok(commander_history_send(queue.as_ref(), row, &self.session_name)?)
     }
 
     /// The selecting job's operator-reply step and its forwarding, in one
@@ -450,6 +453,7 @@ impl FactoryDaemon {
                 self.open_operator_notices.insert(queued.id, subject);
             }
             let reply = crate::factory::DaemonMessage::OperatorReply {
+                answered_ids: payload.answered_ids,
                 notification_id: queued.id,
                 reply_to: payload.reply_to,
                 message: payload.message,

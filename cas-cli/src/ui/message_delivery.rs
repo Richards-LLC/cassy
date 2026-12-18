@@ -94,7 +94,7 @@ static FACTORY_MESSAGES: MessageDelivery = MessageDelivery {
             .get("worker_account_dir")
             .map(String::as_str);
         let view = teams.view_for_config_dir(config_dir);
-        let body = queue_and_events::teams_body_fallback_text(row);
+        let body = queue_and_events::teams_body_fallback_text(None, row);
         view.as_ref().unwrap_or(&teams).write_to_inbox(
             &worker.name,
             &row.source,
@@ -123,6 +123,7 @@ static FACTORY_MESSAGES: MessageDelivery = MessageDelivery {
             )
         })?;
         serde_json::to_string(&OperatorReplyPayload {
+            answered_ids: Vec::new(),
             schema_version: 2,
             reply_to: reply.reply_to,
             message: reply.message,
@@ -475,7 +476,7 @@ impl FactoryOpsUiHooks for Host {
         from: &str,
         row: &cas_store::QueuedPrompt,
     ) -> bool {
-        let body = queue_and_events::teams_body_fallback_text(row);
+        let body = queue_and_events::teams_body_fallback_text(None, row);
         TeamsManager::new(session).inbox_has_unread_copy(worker, from, &body)
     }
 

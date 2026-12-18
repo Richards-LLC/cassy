@@ -51,25 +51,43 @@ pub(crate) fn operator_class(message: &cas_store::QueuedPrompt) -> Option<Operat
 }
 
 fn commander_alias_reply_hint() -> String {
-    format!(
-        "Reply once in this pane; completed supervisor answers mirror to Commander. \
-         Use explicit routing only for disabled or unmirrored delivery.\n\
-         {COMMANDER_REPLY_CONTRACT_POINTER}"
-    )
+    format!("Follow the reply instructions on the verified message.\n{COMMANDER_REPLY_CONTRACT_POINTER}")
 }
 
-/// A verified question needs one answer. Completed supervisor pane replies
-/// already enter the durable Commander lane, including offline catch-up.
-/// Keep the explicit-routing exception in the shared reference, rather than
-/// printing a second-send command beside every mirrored question.
-pub fn commander_reply_framing(message: &cas_store::QueuedPrompt) -> Option<String> {
-    matches!(operator_class(message), Some(OperatorClass::Verified { .. })).then(|| {
-        format!(
-            "Reply once in this pane; completed supervisor answers mirror to Commander. \
-             For disabled or unmirrored delivery, follow the reply contract below.\n\
-             {COMMANDER_REPLY_CONTRACT_POINTER}\n"
-        )
-    })
+/// Call only from inbox branches that actually include the full body.
+pub(super) fn inbox_body_framing(
+    root: &std::path::Path,
+    queue: &dyn cas_store::PromptQueueStore,
+    message: &cas_store::QueuedPrompt,
+) -> String {
+    let route = match queue.record_supervisor_body(message) {
+        Ok(()) => Some(root),
+        Err(error) => {
+            tracing::warn!(%error, id = message.id, "could not record Commander inbox render");
+            None
+        }
+    };
+    commander_reply_framing(route, message).unwrap_or_default()
+}
+
+/// A verified question needs one answer. The daemon owns attachment evidence,
+/// including account selection and the ownership check for unbound Codex.
+pub fn commander_reply_framing(root: Option<&std::path::Path>, message: &cas_store::QueuedPrompt) -> Option<String> {
+    if !matches!(operator_class(message), Some(OperatorClass::Verified { .. })) {
+        return None;
+    }
+    let attached = root.zip(message.factory_session.as_deref()).is_some_and(|(root, session)| {
+        crate::factory_daemon_health::CommanderMirror::attached(root, session, &message.target)
+            && crate::config::Config::load(root).is_ok_and(|c| c.factory().commander_mirror_enabled)
+            && crate::config::commander_mirror_resume_floor(root).is_ok()
+    });
+    let directive = if attached {
+        "Reply once in this pane. Completed supervisor answers mirror to Commander.".to_owned()
+    } else {
+        format!("Reply once via `coordination action=message target=operator in_reply_to={} summary=<summary> message=<answer>`. \
+            Do not repeat the answer in this pane.", message.id)
+    };
+    Some(format!("{directive}\n{COMMANDER_REPLY_CONTRACT_POINTER}\n"))
 }
 
 pub(super) struct OperatorRoute<'a> {

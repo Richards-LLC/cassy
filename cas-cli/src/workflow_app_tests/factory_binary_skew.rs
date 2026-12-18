@@ -55,7 +55,8 @@ fn confirmed_front_reports_backend_version_and_rejects_reused_pid_cas_81c4() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut report = serde_json::json!({"front_pid":front, "harness_pid":harness,
         "backend_pid":child.0.id(), "front_version":"9.99.1", "backend_version":"9.99.7",
-        "deferred":null,
+        "deferred":"busy",
+        "harness_starttime":cas_runtime::server_signals::read_pid_starttime(harness).unwrap(),
         "front_starttime":cas_runtime::server_signals::read_pid_starttime(front).unwrap(),
         "backend_starttime":cas_runtime::server_signals::read_pid_starttime(child.0.id()).unwrap()});
     for (front_version, current) in [("9.99.1", false), ("9.99.7", true), ("9.99.9", false)] {
@@ -71,11 +72,32 @@ fn confirmed_front_reports_backend_version_and_rejects_reused_pid_cas_81c4() {
             assert!(badge.contains("9.99.7") && badge.contains(front_version), "{badge}");
         }
     }
-    report["front_starttime"] = serde_json::json!(u64::MAX);
-    std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
-    let stale = snapshot_with_installed(&root, "9.99.7", Utc::now()).unwrap();
-    assert!(stale.servers.iter().all(|server| server.version.as_deref() != Some("9.99.7")),
-        "a recycled front must not lend its committed serving version: {stale:?}");
+    // An old front may still be serving while its replacement is deferred.
+    let mut legacy = report.clone();
+    legacy.as_object_mut().unwrap().remove("harness_starttime");
+    for state in [&report, &legacy] {
+        std::fs::write(&path, serde_json::to_vec(state).unwrap()).unwrap();
+        let serving = crate::mcp::serving_state(&root, front).unwrap();
+        assert_eq!(serving.backend_version, "9.99.7");
+        assert_eq!(serving.front_version, "9.99.9");
+        assert_eq!(serving.deferred.as_deref(), Some("busy"));
+    }
+    // Invalid present fields may never silently opt into legacy handling.
+    let stamp = &report["harness_starttime"];
+    let duplicate = format!(r#"{stamp},"harness_starttime":{stamp}"#);
+    for invalid in ["null", "1.5", "0", &duplicate] {
+        let json = legacy.to_string().replacen('{', &format!(r#"{{"harness_starttime":{invalid},"#), 1);
+        std::fs::write(&path, json).unwrap();
+        assert!(crate::mcp::serving_state(&root, front).is_none());
+    }
+    for stamp in ["front_starttime", "backend_starttime", "harness_starttime"] {
+        let mut report = report.clone();
+        report[stamp] = serde_json::json!(u64::MAX);
+        std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
+        let stale = snapshot_with_installed(&root, "9.99.7", Utc::now()).unwrap();
+        assert!(stale.servers.iter().all(|server| server.version.as_deref() != Some("9.99.7")),
+            "a recycled {stamp} must not lend its committed serving version: {stale:?}");
+    }
 }
 
 #[test]

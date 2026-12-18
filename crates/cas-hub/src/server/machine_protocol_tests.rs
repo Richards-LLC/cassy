@@ -161,40 +161,44 @@ fn message_queued_reaches_only_the_socket_that_submitted_its_ref() {
 }
 
 #[test]
-fn live_operator_send_reaches_only_other_authenticated_viewers() {
+fn single_and_machine_ws_only_echo_progress_to_the_authenticated_sender() {
     let temp = crate::test_paths::private_hub_tempdir();
     let store = AuthStore::open(temp.path().join("hub"), "machine-test").unwrap();
     let scopes: std::collections::BTreeSet<Scope> = [Scope::PaneRead].into_iter().collect();
     let sender = AuthContext::test_fixture("phone", "https://controller.example", scopes.clone());
     let viewer = AuthContext::test_fixture("desktop", "https://controller.example", scopes);
-    let frame = serde_json::to_vec(&DaemonMessage::OperatorMessage(
-        crate::hub::factory_wire::ConversationHistoryMessage {
-            notification_id: 41,
-            client_ref: None,
-            target: "supervisor".into(),
-            text: "Question".into(),
-            state: "sending".into(),
-            pane_hold: None,
-            stamped: true,
-            reply_to: None,
-            device_id: "phone".into(),
-            operator_label: Some("Pixel 10".into()),
-            session: "factory-a".into(),
-            at: "2026-09-29T16:00:00Z".into(),
-        },
-    )).unwrap();
-    assert!(!operator_message_allowed(&None, &frame));
-    assert!(!operator_message_allowed(&Some((store.clone(), sender.clone())), &frame));
-    assert!(operator_message_allowed(&Some((store.clone(), viewer)), &frame));
-    let mut delivered: serde_json::Value = serde_json::from_slice(&frame).unwrap();
-    delivered["OperatorMessage"]["state"] = serde_json::json!("delivered");
-    let delivered = serde_json::to_vec(&delivered).unwrap();
-    assert!(operator_message_allowed(&Some((store.clone(), sender.clone())), &delivered));
-    // cas-062b: the sender also learns its turn is held behind its pane draft.
-    let mut held: serde_json::Value = serde_json::from_slice(&frame).unwrap();
-    held["OperatorMessage"]["pane_hold"] = serde_json::json!("Held: your pane draft is unsent");
-    assert!(operator_message_allowed(&Some((store.clone(), sender)), &serde_json::to_vec(&held).unwrap()));
     let no_read = AuthContext::test_fixture("phone", "https://controller.example", Default::default());
-    assert!(!operator_message_allowed(&Some((store, no_read)), &delivered));
-
+    let sender = Some((store.clone(), sender));
+    let viewer = Some((store.clone(), viewer));
+    let no_read = Some((store, no_read));
+    for (state, hold, echo) in [
+        ("sending", None, false),
+        ("acknowledged", None, false),
+        ("acknowledged", Some("Held: your pane draft is unsent"), true),
+        ("delivered", None, true),
+        ("replied", None, true),
+    ] {
+        let frame = proxy_frame(DaemonMessage::OperatorMessage(
+            crate::hub::factory_wire::ConversationHistoryMessage {
+                notification_id: 41,
+                client_ref: None,
+                target: "supervisor".into(),
+                text: "Question".into(),
+                state: state.into(),
+                pane_hold: hold.map(String::from),
+                stamped: true,
+                reply_to: None,
+                device_id: "phone".into(),
+                operator_label: Some("Pixel 10".into()),
+                session: "factory-a".into(),
+                at: "2026-09-29T16:00:00Z".into(),
+            },
+        ));
+        // Both sockets filter the raw frame before the machine JSON envelope.
+        assert!(machine_binary_frame("factory-a", &frame).unwrap().is_none());
+        assert_eq!(operator_message_allowed(&sender, &frame.bytes), echo, "{state} {hold:?}");
+        assert!(operator_message_allowed(&viewer, &frame.bytes));
+        assert!(!operator_message_allowed(&no_read, &frame.bytes));
+        assert!(!operator_message_allowed(&None, &frame.bytes));
+    }
 }

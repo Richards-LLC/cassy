@@ -329,7 +329,7 @@ pub use prompt_queue_store::{
     EnqueueIdempotentResult, EnqueueOutcome, HOOK_SURFACE_BUDGET_CHARS,
     HOOK_SURFACE_ROW_OVERHEAD_CHARS, HookDrain, InboxHandoffState, MessageDeliveryReport,
     MessageStatus, NOTICE_DIGEST_KIND, OPERATOR_CLOUD_SCHEMA_STATEMENTS,
-    OPERATOR_DELIVERY_SCHEMA_STATEMENTS, OPERATOR_REPLY_RECEIPTS_SCHEMA_STATEMENTS,
+    COMMANDER_TURN_SCHEMA_STATEMENTS, OPERATOR_DELIVERY_SCHEMA_STATEMENTS, OPERATOR_REPLY_RECEIPTS_SCHEMA_STATEMENTS,
     ObservationStatus, OperatorCloudBacklog, OperatorCloudClaim, OperatorCloudSettlement,
     OperatorCommandAdmission, OperatorDeliveryClaim, OperatorDeliveryEvent,
     OperatorDeliveryTransport, OperatorDrainLimits, OperatorDrainReport, OperatorFeedBinding,

@@ -1434,6 +1434,7 @@ pub fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply()
     .pop()
     .unwrap();
     let payload = serde_json::to_string(&crate::factory::OperatorReplyPayload {
+        answered_ids: Vec::new(),
         schema_version: 2,
         reply_to: Some(message.id()),
         message: turn.text.clone(),
@@ -1502,6 +1503,9 @@ pub fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply()
         .enqueue_with_session("supervisor", "operator", &payload, "factory-1")
         .unwrap();
     let end = explicit_at + chrono::Duration::seconds(2);
+    let extra = queue.record_terminal_operator_turn("factory-1", "One more question").unwrap();
+    let mut mixed: Value = serde_json::from_str(&payload).unwrap();
+    mixed["answered_ids"] = serde_json::json!([extra]);
     assert!(
         queue
             .mirror_supervisor_turn(
@@ -1509,7 +1513,7 @@ pub fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply()
                 "turn-2",
                 explicit_at - chrono::Duration::seconds(1),
                 end,
-                &payload,
+                &mixed.to_string(),
                 "Ready",
                 "phone",
                 "answer"
@@ -1517,6 +1521,8 @@ pub fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply()
             .unwrap()
             .is_none()
     );
+    assert!(queue.supervisor_answered("factory-1", extra).unwrap());
+    assert!(!queue.supervisor_answered("factory-other", extra).unwrap());
     let different = payload.replace(
         "**Ready**\\n- Next step is clear.",
         "A separate final answer",
@@ -1813,10 +1819,10 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
     let store = SqliteAgentStore::open(&root).unwrap();
     let mut agent = store.get("supervisor-id").unwrap();
     agent.cc_session_id = Some("agy-supervisor-1".into());
-    agent.metadata.insert("supervisor_cli".into(), "agy".into());
+    agent.metadata.remove("supervisor_cli");
     store.update(&agent).unwrap();
-    let send = || queue.enqueue_operator_message(
-        "commander:Alice@phone", "supervisor", "hello", Some("factory-1"),
+    let send = |body: &str| queue.enqueue_operator_message(
+        "commander:Alice@phone", "supervisor", body, Some("factory-1"),
         None, None, false, None,
         &OperatorStamp { operator: "Alice".into(), device_id: "phone".into(),
             device_label: "phone".into(), scopes: vec!["message:send".into()], verified: true },
@@ -1844,8 +1850,10 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
         std::fs::write(logs.join("transcript.jsonl"), transcript).unwrap();
         cas_pty::record_agy_conversation_in(&state_dir, "agy-supervisor-1", conversation).unwrap();
     };
-    let scan = |state: &mut MirrorScanState| scan_supervisor_replies(
-        &root, temp.path(), "factory-1", &queue, std::slice::from_ref(&agent), state);
+    let scan = |agent: &Agent, state: &mut MirrorScanState| scan_supervisor_replies(
+        &root, temp.path(), "factory-1", &queue, std::slice::from_ref(agent), state);
+    let attached = || crate::factory_daemon_health::CommanderMirror::attached(
+        &root, "factory-1", "supervisor");
     let bound = || {
         let replies = operator_replies(&queue);
         assert!(replies.iter().all(|reply| reply.kind == crate::factory::OperatorTurnKind::Answer
@@ -1855,12 +1863,19 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
         ids
     };
 
-    let first = send();
-    converse("conv-1", first);
+    let first = send("hello");
     let mut state = MirrorScanState::default();
-    scan(&mut state);
+    scan(&agent, &mut state);
+    assert!(!attached());
+    assert!(bound().is_empty());
+    converse("conv-1", first);
+    scan(&agent, &mut state);
+    assert!(attached(), "the launch id selects agy before MCP metadata arrives");
     assert_eq!(bound(), [Some(first)]);
-    scan(&mut MirrorScanState::default());
+    agent.metadata.insert("supervisor_cli".into(), "agy".into());
+    store.update(&agent).unwrap();
+    state = MirrorScanState::default();
+    scan(&agent, &mut state);
     assert_eq!(bound(), [Some(first)], "a daemon restart must not mirror it again");
 
     // cas-461f: each agy turn is one turn row: its planner responses' usage,
@@ -1882,11 +1897,113 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
 
     // `/clear`: a new conversation under the same Cassy session, with the
     // same step indexes and stamps: its answer is still its own turn.
-    let second = send();
+    let second = send("after clear");
+    cas_pty::record_agy_conversation_in(&state_dir, "agy-supervisor-1", "conv-2").unwrap();
+    assert!(!attached(), "the hook drains mail before the next scan");
+    scan(&agent, &mut state);
+    assert!(!attached(), "the old log still exists but no longer belongs to this pane");
     converse("conv-2", second);
-    scan(&mut state);
+    scan(&agent, &mut state);
+    assert!(attached());
     assert_eq!(bound(), [Some(first), Some(second)]);
     assert_eq!(turns().len(), 4, "the new conversation's turns are their own rows");
+
+    // A typed prompt may pick up Commander mail from PreInvocation or
+    // inbox_poll. Neither body appears in the original USER_INPUT.
+    let mut expected = vec![Some(first), Some(second)];
+    for channel in ["hook", "poll"] {
+        let logs = state_dir.join("brain").join(channel).join(".system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let path = logs.join("transcript.jsonl");
+        let prompt = format!("Check the build via {channel}");
+        let terminal = queue.record_terminal_operator_turn("factory-1", &prompt).unwrap();
+        let input = serde_json::json!({"type":"USER_INPUT","source":"USER_EXPLICIT","step_index":1,
+            "created_at":Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "content":format!("<USER_REQUEST>{prompt}</USER_REQUEST>")});
+        std::fs::write(&path, format!("{input}\n")).unwrap();
+        cas_pty::record_agy_conversation_in(&state_dir, "agy-supervisor-1", channel).unwrap();
+        scan(&agent, &mut state);
+        assert!(attached());
+        let earlier = send(&format!("first via {channel}"));
+        let question = send(&format!("second via {channel}"));
+        let delivered = if channel == "hook" {
+            queue.surface_unseen_for_recipient("supervisor", Some("factory-1"), 20)
+        } else {
+            queue.poll_unseen_for_recipient("supervisor", Some("factory-1"), 20)
+        }.unwrap();
+        for id in [earlier, earlier, question] {
+            queue.record_supervisor_body(delivered.iter().find(|row| row.id == id).unwrap()).unwrap();
+        }
+        // An exact resend after inbox_poll would reuse the unacked question.
+        let transport = send(&format!("transport only via {channel}"));
+        assert_ne!(transport, question);
+        queue.record_recipient_transport_delivered(transport, "supervisor").unwrap();
+        let tool = serde_json::json!({"type":"GENERIC","source":"MODEL","step_index":2,
+            "created_at":Utc::now(), "content":format!("[cas #{transport} operator Alice@phone verified]")});
+        let answer = serde_json::json!({"type":"PLANNER_RESPONSE","source":"MODEL","step_index":3,
+            "status":"DONE","created_at":Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "content":format!("Answered via {channel}")});
+        std::fs::write(&path, format!("{input}\n{tool}\n{answer}\n")).unwrap();
+        scan(&agent, &mut state);
+        state = MirrorScanState::default();
+        scan(&agent, &mut state);
+        expected.push(Some(question));
+        assert_eq!(bound(), expected, "{channel} must thread once to the surfaced body");
+        let replies = operator_replies(&queue);
+        let reply = replies.iter().find(|r| r.reply_to == Some(question)).unwrap();
+        assert!(reply.answered_ids.windows(2).all(|ids| ids[0] < ids[1]));
+        for id in [terminal, earlier] {
+            assert!(reply.answered_ids.contains(&id), "{channel}: {reply:?}");
+            assert!(queue.supervisor_answered("factory-1", id).unwrap());
+        }
+        assert!(!reply.answered_ids.contains(&question));
+        assert!(!queue.supervisor_answered("factory-1", transport).unwrap());
+    }
+
+    // An explicit reply already reached the phone. One input is on slow
+    // polling and the other watch retired at delivery.
+    let slow = send("Check tests");
+    let retired = send("Check build");
+    queue.mark_processed(slow).unwrap();
+    queue.mark_transport_delivered(retired).unwrap();
+    let mut state = MirrorScanState { poll_clock: Some(Instant::now()), ..Default::default() };
+    state.pending_operator_receipts.extend([slow, retired]);
+    scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &[], &mut state);
+    assert!(state.receipt_next_poll.contains_key(&slow));
+    assert_eq!(state.finished_operator_receipts.pop(), Some(retired));
+    state.operator_messages.clear();
+
+    let input = serde_json::json!({"type":"USER_INPUT","source":"USER_EXPLICIT","step_index":1,
+        "created_at":Utc::now(), "content":format!("[cas #{slow} operator Alice@phone verified] Check tests\n[cas #{retired} operator Alice@phone verified] Check build")});
+    let payload = serde_json::json!({"schema_version":2, "message":"Both passed", "summary":"Passed",
+        "device_id":"phone", "reply_to":retired});
+    queue.enqueue_with_session("supervisor", "operator", &payload.to_string(), "factory-1").unwrap();
+    let answer = serde_json::json!({"type":"PLANNER_RESPONSE","source":"MODEL","step_index":2,
+        "status":"DONE","created_at":Utc::now(), "content":"Both passed"});
+    let logs = state_dir.join("brain/explicit/.system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(logs.join("transcript.jsonl"), format!("{input}\n{answer}\n")).unwrap();
+    cas_pty::record_agy_conversation_in(&state_dir, "agy-supervisor-1", "explicit").unwrap();
+    scan(&agent, &mut state);
+    let mut updates = state.operator_messages.drain(..)
+        .map(|m| (m.notification_id, m.state)).collect::<Vec<_>>();
+    updates.sort();
+    assert_eq!(updates, [(slow, "replied".into()), (retired, "replied".into())]);
+    assert_eq!(operator_replies(&queue).len(), expected.len() + 1);
+
+    // Lose only the answer lookup. Delivery evidence alone must not end
+    // a refresh when the turn key has already been published.
+    let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    db.execute_batch("ALTER TABLE commander_explicit_answers RENAME TO unavailable").unwrap();
+    state.pending_operator_receipts.insert(retired);
+    state.finished_operator_receipts.clear();
+    scan(&agent, &mut state);
+    assert!(state.pending_operator_receipts.contains(&retired));
+    assert!(state.operator_messages.is_empty() && state.finished_operator_receipts.is_empty());
+    db.execute_batch("ALTER TABLE unavailable RENAME TO commander_explicit_answers").unwrap();
+    scan(&agent, &mut state);
+    assert_eq!(state.finished_operator_receipts, [retired]);
+    assert_eq!(state.operator_messages[0].state, "replied");
 }
 
 // app-test #[test]

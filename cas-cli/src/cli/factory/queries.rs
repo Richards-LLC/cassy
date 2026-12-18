@@ -835,6 +835,7 @@ pub(super) fn execute_message(
             "ask options must be non-empty labels"
         );
         let payload = serde_json::to_string(&crate::ui::factory::OperatorReplyPayload {
+            answered_ids: Vec::new(),
             schema_version: 2,
             reply_to: None,
             message: message.to_owned(),

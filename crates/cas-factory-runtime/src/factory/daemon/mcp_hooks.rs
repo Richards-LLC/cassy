@@ -224,7 +224,7 @@ pub trait DaemonMcpHooks: Send + Sync {
     ) -> Result<Option<std::thread::JoinHandle<()>>, String>;
     fn waiting_on_exhausted_accounts(&self, verification: &Verification) -> bool;
 
-    fn commander_reply_framing(&self, row: &QueuedPrompt) -> Option<String>;
+    fn commander_reply_framing(&self, root: Option<&Path>, row: &QueuedPrompt) -> Option<String>;
     fn first_message_provenance(&self, row: &QueuedPrompt) -> String;
     fn operator_clock_at(&self, at: DateTime<Utc>) -> String;
     fn parse_peer_copy<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str, &'a str)>;

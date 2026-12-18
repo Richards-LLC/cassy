@@ -451,10 +451,12 @@ describe("atomic Commander journal", () => {
   });
   it("a committed reply is durable before ACK authorization and dedupes after lost ACK", async () => {
     const { a, make } = journals();
-    expect(await a.persistReply(scope, reply, fence)).toBe(true);
+    const mixed = { ...reply, reply_to: 41, answered_ids: [39, 40] };
+    expect(await a.persistReply(scope, { ...mixed, answered_ids: [-1] }, fence)).toBe(false);
+    expect(await a.persistReply(scope, mixed, fence)).toBe(true);
     const reload = make();
-    expect((await reload.read(scope)).replies[0].reply.message).toBe("Reply");
-    expect(await reload.persistReply(scope, reply, fence)).toBe(true);
+    expect((await reload.read(scope)).replies[0].reply).toMatchObject(mixed);
+    expect(await reload.persistReply(scope, mixed, fence)).toBe(true);
     expect(await reload.persistReply(scope, { ...reply, message: "conflicting replay" }, fence)).toBe(false);
     const stored = (await reload.read(scope)).replies;
     expect(stored).toHaveLength(1);

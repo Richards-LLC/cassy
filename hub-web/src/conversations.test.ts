@@ -214,6 +214,21 @@ describe('conversation evidence', () => {
     expect([...view.element.querySelectorAll('.conversation-send-origin')].map(node => node.textContent)).toEqual([expect.stringContaining('Daniel'), expect.stringContaining('Ben')]);
     expect(history.events.map(event => event.kind === 'send' ? event.value.text : event.value.message)).toEqual(['Mine', 'Question', 'Answer']);
   });
+  it('merges a replied send with its queue receipt in either arrival order', () => {
+    const receipt = { client_ref: 'own', notification_id: 41, target: 'supervisor', stamped: true, device_label: 'Phone' };
+    for (const order of ['receipt first', 'reply with ref', 'reply without ref']) {
+      const history = new ConversationHistory();
+      history.submit('own', 'supervisor', 'Question', Date.now(), 12);
+      if (order === 'receipt first') history.acknowledge(receipt);
+      history.hydrateSend({ notification_id: 41, target: 'supervisor', text: 'Question', state: 'replied',
+        ...(order === 'reply with ref' ? { client_ref: 'own' } : {}),
+        stamped: true, device_id: 'phone', operator_label: 'Alice', session: 'factory-a', at: '2026-09-29T16:00:00Z' });
+      if (order !== 'receipt first') history.acknowledge(receipt);
+      expect(history.events, order).toMatchObject([{ kind: 'send', session: 'factory-a',
+        value: { id: 'own', notificationId: 41, deviceLabel: 'Alice', replyTo: 12, state: 'replied' } }]);
+      expect(history.awaitingReply()).toBe(false);
+    }
+  });
   it('does not acknowledge socket submission, foreign references, or foreign targets', () => {
     const history = new ConversationHistory();
     history.submit('own', 'supervisor', 'Instruction');
@@ -934,7 +949,21 @@ describe("supervisor working indicator (cas-5a8f, cas-3f40, cas-a252)", () => {
     expect(supervisorWorking(history, live, true)).toBe(true);
     expect(supervisorWorking(history, { phase: "backoff" }, true)).toBe(false);
     expect(supervisorWorking(history, { phase: "live", authFailure: "revoked" }, true)).toBe(false);
-    history.receive({ notification_id: 8, reply_to: 7, message: "Reconciled.", summary: "", device_id: "*", kind: "status", attachments: [] });
+    const terminal = { notification_id: 5, target: "terminal-history", text: "Check CI", state: "delivered" as const, stamped: false, device_id: "terminal", at: "2026-10-27T03:37:00Z" };
+    history.hydrateSend(terminal);
+    history.submit("late", "supervisor", "Also check the build");
+    const answer = { notification_id: 8, reply_to: 7, answered_ids: [5, 6], message: "Reconciled.", summary: "", device_id: "phone", kind: "answer" as const, attachments: [] };
+    history.receive(answer);
+    history.acknowledge({ client_ref: "late", notification_id: 6, target: "supervisor", stamped: true });
+    expect(history.awaitingReply()).toBe(false);
+    const reload = new ConversationHistory();
+    reload.hydrateSend(terminal);
+    reload.hydrateSend({ ...terminal, state: "replied" });
+    expect(reload.awaitingReply()).toBe(false);
+    reload.hydrateKeptReply({ ...answer, at: terminal.at });
+    reload.hydrateSend({ ...terminal, notification_id: 6, target: "supervisor" });
+    reload.hydrateSend({ ...terminal, notification_id: 7, target: "supervisor" });
+    expect(reload.awaitingReply()).toBe(false);
     expect(history.awaitingReply()).toBe(false);
     expect(supervisorWorking(history, live, true)).toBe(false);
   });

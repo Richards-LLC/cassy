@@ -19,6 +19,7 @@ mod recipient_delivery;
 pub use recipient_delivery::RecipientDelivery;
 mod schema;
 pub use schema::{
+    COMMANDER_TURN_SCHEMA_STATEMENTS,
     PROMPT_QUEUE_DEDUPE_SCHEMA_DETECT, PROMPT_QUEUE_HEALTH_SCHEMA_DETECT,
     migrate_prompt_queue_dedupe, missing_prompt_queue_columns, repair_legacy_prompt_queue_schema,
 };
@@ -3857,6 +3858,22 @@ pub trait PromptQueueStore: Send + Sync {
         at: DateTime<Utc>,
         window_secs: i64,
     ) -> Result<Option<i64>>;
+
+    /// Only the hook or inbox branch rendering a full body calls this.
+    fn record_supervisor_body(&self, row: &QueuedPrompt) -> Result<()>;
+
+    /// A durable answer may be outside the current history page.
+    fn supervisor_answered(&self, session: &str, prompt_id: i64) -> Result<bool>;
+
+    /// Verified Commander bodies delivered by hook or inbox to this supervisor
+    /// in [start, end), ordered by receipt time and queue id.
+    fn supervisor_body_receipts(
+        &self,
+        factory_session: &str,
+        supervisor: &str,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Result<Vec<(DateTime<Utc>, i64)>>;
 
     /// Atomically mirror a completed supervisor turn unless that turn already
     /// sent an explicit operator reply. The turn key also makes daemon replay
@@ -10218,6 +10235,76 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             .map(|(id, _)| id))
     }
 
+    fn record_supervisor_body(&self, row: &QueuedPrompt) -> Result<()> {
+        if row.reference_only || !row.source.starts_with("commander:")
+            || row.origin.as_ref().and_then(QueueOrigin::verified_device_id).is_none()
+        {
+            return Ok(());
+        }
+        crate::shared_db::with_write_retry(|| {
+            let conn = crate::shared_db::lock_connection(&self.conn)?;
+            let added = conn.execute(
+                "INSERT INTO commander_body_renders(prompt_id, recipient, rendered_at)
+                 SELECT id, target, ?4 FROM prompt_queue
+                  WHERE id = ?1 AND target = ?2 AND factory_session = ?3
+                    AND source LIKE 'commander:%' AND origin_kind = 'paired_device'
+                    AND operator_verified = 1 AND origin_agent_id IS NOT NULL",
+                params![row.id, row.target, row.factory_session, Utc::now().to_rfc3339()],
+            )?;
+            if added == 0 {
+                return Err(StoreError::Other("Commander render has no verified input".into()));
+            }
+            Ok(())
+        })
+    }
+
+    fn supervisor_answered(&self, session: &str, prompt_id: i64) -> Result<bool> {
+        let conn = crate::shared_db::lock_connection(&self.conn)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT EXISTS (
+                SELECT 1 FROM prompt_queue r
+                 WHERE r.factory_session = ?1 AND r.source = 'supervisor'
+                   AND r.target = 'operator' AND r.id > ?2
+                   AND CASE WHEN json_valid(r.prompt) THEN
+                       (json_extract(r.prompt, '$.reply_to') = ?2
+                        AND coalesce(json_extract(r.prompt, '$.reply_to_session'), ?1) = ?1)
+                       OR EXISTS (SELECT 1 FROM json_each(r.prompt, '$.answered_ids') WHERE value = ?2)
+                   END
+                UNION ALL
+                SELECT 1 FROM commander_explicit_answers a JOIN prompt_queue r ON r.id = a.reply_id
+                 WHERE a.prompt_id = ?2 AND r.factory_session = ?1
+            )",
+        )?;
+        Ok(stmt.query_row(params![session, prompt_id], |row| row.get(0))?)
+    }
+
+    fn supervisor_body_receipts(
+        &self,
+        factory_session: &str,
+        supervisor: &str,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Result<Vec<(DateTime<Utc>, i64)>> {
+        let conn = crate::shared_db::lock_connection(&self.conn)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT b.rendered_at, q.id FROM commander_body_renders b
+               JOIN prompt_queue q ON q.id = b.prompt_id AND b.recipient = q.target
+              WHERE q.factory_session = ?1 AND q.target IN ('supervisor', ?2)
+                AND q.source LIKE 'commander:%' AND q.origin_kind = 'paired_device'
+                AND q.operator_verified = 1 AND q.origin_agent_id IS NOT NULL
+                AND b.rendered_at >= ?3 AND b.rendered_at < ?4
+              ORDER BY b.rendered_at, q.id",
+        )?;
+        let mut rows = stmt.query(params![factory_session, supervisor, start.to_rfc3339(), end.to_rfc3339()])?;
+        let mut receipts = Vec::new();
+        while let Some(row) = rows.next()? {
+            if let Some(at) = Self::parse_datetime(&row.get::<_, String>(0)?) {
+                receipts.push((at, row.get(1)?));
+            }
+        }
+        Ok(receipts)
+    }
+
     fn mirror_supervisor_turn(
         &self,
         factory_session: &str,
@@ -10234,14 +10321,14 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         let outcome = crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let tx = ImmediateTx::new(&conn)?;
-            let explicit: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM prompt_queue
+            let explicit: Option<i64> = tx.query_row(
+                "SELECT id FROM prompt_queue
                     WHERE factory_session = ?1 AND lower(target) = 'operator'
                       AND source = 'supervisor' AND dedupe_key IS NULL
                       AND created_at >= ?2 AND created_at <= ?3
                       AND CASE WHEN json_valid(prompt)
                           THEN json_extract(prompt, '$.message') = json_extract(?4, '$.message')
-                          ELSE 0 END)",
+                          ELSE 0 END ORDER BY id DESC LIMIT 1",
                 params![
                     factory_session,
                     started_at.to_rfc3339(),
@@ -10249,8 +10336,17 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                     payload
                 ],
                 |row| row.get(0),
-            )?;
-            if explicit {
+            ).optional()?;
+            if let Some(reply_id) = explicit {
+                tx.execute(
+                    "INSERT OR IGNORE INTO commander_explicit_answers(prompt_id, reply_id)
+                     SELECT id, ?1 FROM prompt_queue WHERE factory_session = ?2 AND id IN (
+                         SELECT json_extract(?3, '$.reply_to')
+                         UNION ALL SELECT value FROM json_each(?3, '$.answered_ids')
+                     )",
+                    params![reply_id, factory_session, payload],
+                )?;
+                tx.commit()?;
                 return Ok(None);
             }
             let outcome = Self::insert_complete_operator_turn(

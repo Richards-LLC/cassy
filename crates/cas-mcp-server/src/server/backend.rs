@@ -130,8 +130,8 @@ fn control_socket(fd: i32) -> Result<tokio::net::UnixStream> {
     if !is_front_process(&executable, &std::env::current_exe()?, &command) {
         bail!("private MCP backend parent is not a stable cas serve front");
     }
-    let harness = crate::agent_id::get_parent_of_pid(parent).context("owning front's harness is unavailable")?;
-    crate::agent_id::bind_mcp_front_harness(harness)?;
+    let launcher = crate::agent_id::get_parent_of_pid(parent).context("owning front's harness is unavailable")?;
+    crate::agent_id::bind_mcp_front_harness(crate::agent_id::mcp_front_harness(launcher))?;
     Ok(stream)
 }
 
@@ -264,8 +264,7 @@ pub(crate) async fn run(fd: i32, standby: bool, hooks: ServerHooks) -> Result<()
     if !retire && switchable.active.get().is_some()
         && !crate::daemon::pid_alive(front_pid)
         && !super::runtime::live_factory_worker_harness(harness_pid, harness_starttime)
-        && super::front::reported_state(&root, front_pid)
-            .is_some_and(|state| state.backend_pid == std::process::id()) {
+        && owns_orphaned_backend(&root, front_pid) {
         if let Ok(id) = crate::agent_id::read_session_for_mcp(&root) {
             super::runtime::release_agent_tasks(&root, &id, end_reason)?;
         }
@@ -273,9 +272,36 @@ pub(crate) async fn run(fd: i32, standby: bool, hooks: ServerHooks) -> Result<()
     Ok(())
 }
 
+// The front is gone, so only this backend's recorded process lifetime can
+// identify the session that cleanup may release.
+fn owns_orphaned_backend(root: &Path, front_pid: u32) -> bool {
+    super::front::reported_state(root, front_pid).is_some_and(|state| {
+        state.backend_pid == std::process::id()
+            && crate::daemon::pid_matches_fingerprint(state.backend_pid, state.backend_starttime)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orphan_cleanup_checks_the_legacy_backend_fingerprint() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp-fronts/42.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let pid = std::process::id();
+        let start = crate::daemon::read_pid_starttime(pid).unwrap();
+        for stamp in [start, u64::MAX] {
+            let report = json!({
+                "front_pid":42, "harness_pid":41, "backend_pid":pid,
+                "front_version":"1", "backend_version":"2",
+                "front_starttime":1, "backend_starttime":stamp,
+            });
+            std::fs::write(&path, report.to_string()).unwrap();
+            assert_eq!(owns_orphaned_backend(dir.path(), 42), stamp == start);
+        }
+    }
 
     #[test]
     fn front_ownership_requires_cas_serve_without_backend() {

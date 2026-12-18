@@ -231,6 +231,7 @@ pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
     // The supervisor's ask, stored exactly as message.rs stores a
     // target='operator' Commander turn.
     let ask_payload = serde_json::to_string(&crate::factory::OperatorReplyPayload {
+        answered_ids: Vec::new(),
         schema_version: 2,
         reply_to: None,
         message: "Fix in-train or ship with allowlist?".to_string(),
@@ -260,7 +261,7 @@ pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
     queue.stamp_operator_reply(ask_id, "ask", &[]).unwrap();
     let (_, history) = super::commander_history_turns(
         queue.as_ref(), vec![queue.queued_prompt(ask_id).unwrap().unwrap()], "factory-1", &Default::default(),
-    );
+    ).unwrap();
     assert_eq!(history[0].notification_id, ask_id);
     assert_eq!(history[0].task_id.as_deref(), Some("cas-operator-decision"));
     assert_eq!(history[0].options, ["Fix in-train", "Ship with allowlist"]);

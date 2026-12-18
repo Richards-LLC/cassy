@@ -1,6 +1,22 @@
 //! Canonical queue schema and metadata for deferred runtime compatibility.
 use super::*;
 
+/// Actual full-body renders are repeatable. Initial delivery timestamps
+/// remain in prompt_queue_recipient_seen for latency accounting.
+pub const COMMANDER_TURN_SCHEMA_STATEMENTS: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS commander_body_renders (
+        prompt_id INTEGER NOT NULL, recipient TEXT NOT NULL, rendered_at TEXT NOT NULL
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_commander_body_renders
+        ON commander_body_renders(recipient, rendered_at, prompt_id)",
+    // An explicit reply may already be in a device journal or cloud outbox.
+    // Keep later transcript correlations separate from its immutable bytes.
+    "CREATE TABLE IF NOT EXISTS commander_explicit_answers (
+        prompt_id INTEGER NOT NULL, reply_id INTEGER NOT NULL,
+        PRIMARY KEY(prompt_id, reply_id)
+    )",
+];
+
 // A reserved, versioned snapshot. CREATE deliberately refuses name collisions;
 // copying metadata must never overwrite a previous snapshot or unrelated table.
 const LEGACY_PROCESSED_SNAPSHOT_SCHEMA: &str = "CREATE TABLE cas_prompt_queue_legacy_processed (
@@ -205,7 +221,7 @@ pub(super) fn hydrate_legacy_processed(conn: &Connection) -> Result<()> {
 pub(super) fn ensure_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(PROMPT_QUEUE_SCHEMA)?;
     crate::communication_slo::ensure_schema(&conn)?;
-    for sql in OPERATOR_REPLY_RECEIPTS_SCHEMA_STATEMENTS {
+    for sql in OPERATOR_REPLY_RECEIPTS_SCHEMA_STATEMENTS.iter().chain(COMMANDER_TURN_SCHEMA_STATEMENTS) {
         conn.execute(sql, [])?;
     }
 

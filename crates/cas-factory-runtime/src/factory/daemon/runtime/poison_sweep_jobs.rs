@@ -204,7 +204,7 @@ pub fn file_pointer(work: &PointerWork) -> bool {
     match view.as_ref().unwrap_or(&work.primary).write_to_inbox(
         pane,
         &work.source,
-        &teams_body_fallback_text(&row),
+        &teams_body_fallback_text(Some(&work.cas_dir), &row),
         row.summary.as_deref(),
         None,
     ) {
@@ -337,6 +337,7 @@ pub fn page_operator_for_stalled_message(
         candidate.notice
     );
     let payload = match serde_json::to_string(&crate::factory::OperatorReplyPayload {
+        answered_ids: Vec::new(),
         schema_version: 2,
         reply_to: None,
         message,

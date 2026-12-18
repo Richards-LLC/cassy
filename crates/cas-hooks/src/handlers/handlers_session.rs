@@ -102,8 +102,7 @@ pub fn handle_session_start(
         // Notify daemon via socket for instant agent registration
         // Daemon tracks PID → session mapping in memory (no files needed)
         // Pass agent_name and agent_role from this process's env (set by factory mode)
-        use crate::agent_id::get_cc_pid_for_hook;
-        let cc_pid = get_cc_pid_for_hook();
+        let cc_pid = crate::hook_harness_pid();
         let agent_name = std::env::var("CAS_AGENT_NAME").ok();
         let agent_role = std::env::var("CAS_AGENT_ROLE").ok();
         let clone_path = std::env::var("CAS_CLONE_PATH").ok();
@@ -1121,9 +1120,8 @@ pub fn handle_session_end(
 
     // Notify daemon via socket that session ended
     {
-        use crate::agent_id::get_cc_pid_for_hook;
         use crate::integration::{DaemonEvent, send_event};
-        let cc_pid = get_cc_pid_for_hook();
+        let cc_pid = crate::hook_harness_pid();
         let event = DaemonEvent::SessionEnd {
             session_id: input.session_id.clone(),
             cc_pid: Some(cc_pid),

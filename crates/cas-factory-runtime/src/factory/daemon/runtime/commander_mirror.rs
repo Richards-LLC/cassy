@@ -4,6 +4,7 @@
 
 use crate::factory::daemon::mcp_hooks::mcp;
 use crate::factory::daemon::hooks;
+use crate::factory_daemon_health::MirrorAttachment;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -133,6 +134,7 @@ type TranscriptSource = (String, cas_mux::SupervisorCli, Option<String>);
 
 #[derive(Default)]
 pub struct MirrorScanState {
+    attachment: crate::factory_daemon_health::CommanderMirror,
     turns: super::quality_turns::Scanner,
     cursors: HashMap<String, TranscriptCursor>,
     resolution_misses: HashMap<String, (TranscriptSource, Option<i64>, Instant, Duration)>,
@@ -142,6 +144,7 @@ pub struct MirrorScanState {
     activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
     receipt_next_poll: HashMap<i64, Instant>,
     published_inputs: HashSet<i64>,
+    published_answers: HashSet<String>,
     pub(super) operator_messages: Vec<crate::factory::ConversationHistoryMessage>,
     pub(super) pending_operator_receipts: HashSet<i64>,
     pub(super) finished_operator_receipts: Vec<i64>,
@@ -270,6 +273,7 @@ pub(super) fn scan_supervisor_replies(
     let now = Instant::now();
     #[cfg(any(test, feature = "test-support"))]
     let now = state.poll_clock.unwrap_or(now);
+    let attached = scan_transcripts(root, project_path, session, queue, agents, state, now);
     // Inbox reads and explicit answers can settle a message in another
     // process. Publish those durable changes to connected devices as well as
     // history pages, independently of optional assistant-reply mirroring.
@@ -290,8 +294,14 @@ pub(super) fn scan_supervisor_replies(
         };
         let finalized = row.as_ref().is_some_and(|row| row.processed_at.is_some());
         let message = row.filter(|row| row.factory_session.as_deref() == Some(session))
-            .and_then(|row| super::queue_and_events::commander_history_send(queue, row, session));
-        match message {
+            .map(|row| super::queue_and_events::commander_history_send(queue, row, session))
+            .transpose();
+        let Ok(message) = message else {
+            // A failed answer lookup must not retire the only live refresh.
+            state.pending_operator_receipts.insert(id);
+            continue;
+        };
+        match message.flatten() {
             Some(message) if message.state == "acknowledged" => {
                 // Old cleanup-only rows have no active transport left to
                 // watch every second. Keep watching slowly: a later genuine
@@ -308,14 +318,26 @@ pub(super) fn scan_supervisor_replies(
             None => state.finished_operator_receipts.push(id),
         }
     }
-    let Ok(config) = crate::config::Config::load(root) else {
-        return;
-    };
+    if let Err(error) = state.attachment.publish(root, session, attached) {
+        tracing::warn!(%error, "could not publish Commander mirror attachment");
+    }
+}
+
+fn scan_transcripts(
+    root: &Path,
+    project_path: &Path,
+    session: &str,
+    queue: &dyn PromptQueueStore,
+    agents: &[cas_types::Agent],
+    state: &mut MirrorScanState,
+    now: Instant,
+) -> Option<MirrorAttachment> {
+    let config = crate::config::Config::load(root).ok()?;
     if !config.factory().commander_mirror_enabled {
         state.cursors.clear();
         state.resolution_misses.clear();
         let _ = resume_floor(root, session, false, None);
-        return;
+        return None;
     }
     let mut supervisors = agents
         .iter()
@@ -329,7 +351,7 @@ pub(super) fn scan_supervisor_replies(
     supervisors.sort_by(|a, b| (a.registered_at, &a.id).cmp(&(b.registered_at, &b.id)));
     let mut mirrored_paths = HashSet::new();
     if supervisors.is_empty() {
-        return;
+        return None;
     }
     // P3: the local operator lane exists before its reader first sends a
     // message. Enrollment gates remote delivery, not local capture. Final
@@ -341,30 +363,32 @@ pub(super) fn scan_supervisor_replies(
         .unwrap_or_else(|| Utc::now() - chrono::Duration::minutes(2));
     // Config saves persist this project-wide boundary even when the daemon
     // never observed false. A pending disable fails closed during the write.
-    let Ok(policy_floor) = crate::config::commander_mirror_resume_floor(root) else {
-        return;
-    };
-    let Ok(local_floor) = resume_floor(root, session, true, policy_floor) else {
-        return;
-    };
+    let policy_floor = crate::config::commander_mirror_resume_floor(root).ok()?;
+    let local_floor = resume_floor(root, session, true, policy_floor).ok()?;
     let resumed_since = local_floor.into_iter().chain(policy_floor).max();
-    let Some(active_since) = activation_time(root, session, first_operator_at, &mut state.activation) else {
-        return;
-    };
+    let active_since = activation_time(root, session, first_operator_at, &mut state.activation)?;
     state
         .cursors
         .retain(|id, _| supervisors.iter().any(|agent| &agent.id == id));
     state.resolution_misses.retain(|id, _| supervisors.iter().any(|agent| &agent.id == id));
     state.unresolved_warned.retain(|id, _| supervisors.iter().any(|agent| &agent.id == id));
+    let current = supervisors.iter().rev().find(|agent| agent.is_alive()).copied();
+    let mut attachment = None;
     for agent in supervisors {
         // Supervisor registration persists its own harness under
         // `supervisor_cli`; `worker_cli` names the default child harness.
+        // Eager registration can precede the MCP metadata write. The agy
+        // launch ID already names the hook's conversation record.
+        let session_id = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
         let cli = agent
             .metadata
             .get("supervisor_cli")
             .and_then(|value| value.parse::<cas_mux::SupervisorCli>().ok())
-            .unwrap_or(cas_mux::SupervisorCli::Claude);
-        let session_id = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
+            .unwrap_or_else(|| if session_id.starts_with("agy-") {
+                cas_mux::SupervisorCli::Agy
+            } else {
+                cas_mux::SupervisorCli::Claude
+            });
         let account = agent.metadata.get("supervisor_account_dir").cloned();
         let source = (session_id.to_owned(), cli, account.clone());
         // Keep resolution out of the steady-state poll as well: scan-based
@@ -440,6 +464,13 @@ pub(super) fn scan_supervisor_replies(
         };
         state.resolution_misses.remove(&agent.id);
         state.unresolved_warned.remove(&agent.id);
+        if current.is_some_and(|active| active.id == agent.id) {
+            attachment = Some(MirrorAttachment {
+                name: agent.name.clone(),
+                transcript: path.clone(),
+                agy_session: (cli == cas_mux::SupervisorCli::Agy).then(|| session_id.to_owned()),
+            });
+        }
         if !mirrored_paths.insert(path.clone()) {
             state.cursors.remove(&agent.id);
             continue;
@@ -488,8 +519,10 @@ pub(super) fn scan_supervisor_replies(
                 Ok(id) if !state.published_inputs.contains(&id) => {
                     // Hook-created rows also need their first live broadcast.
                     // Read on this job's store lane, just like QueueStamp.
-                    match queue.queued_prompt(id).map(|row| row.and_then(|row|
-                        super::queue_and_events::commander_history_send(queue, row, session))) {
+                    match queue.queued_prompt(id).and_then(|row| match row {
+                        Some(row) => super::queue_and_events::commander_history_send(queue, row, session),
+                        None => Ok(None),
+                    }) {
                         Ok(Some(message)) => {
                             state.operator_messages.push(message);
                             state.published_inputs.insert(id);
@@ -504,7 +537,16 @@ pub(super) fn scan_supervisor_replies(
                 }
             }
         }
-        for turn in completed_turns(&values, cli) {
+        let mut turns = completed_turns(&values, cli);
+        if cli == cas_mux::SupervisorCli::Agy
+            && let Err(error) = bind_agy_deliveries(queue, session, &agent.name, &mut turns)
+        {
+            // Retry this snapshot before persisting a turn with no reply_to.
+            tracing::warn!(%error, "could not read Commander delivery receipts");
+            state.cursors.remove(&agent.id);
+            continue;
+        }
+        'turn: for turn in turns {
             if resumed_since.is_some_and(|floor| turn.completed_at < floor) {
                 continue;
             }
@@ -512,37 +554,53 @@ pub(super) fn scan_supervisor_replies(
             // terminal threads under that question, and is mirrored even if it
             // completed before mirroring started; other turns are not
             // backfilled, so first activation never floods an old transcript.
-            let terminal_question = turn.prompt.as_deref()
-                // cas-8737: harness envelopes are never operator questions,
-                // and skipping them keeps the per-poll lookups to real ones.
+            let terminal_question = match turn.prompt.as_deref()
                 .filter(|prompt| !hooks().is_harness_prompt(prompt))
-                .and_then(|prompt| {
-                    queue
-                        .terminal_operator_turn_near(
-                            session,
-                            prompt,
-                            turn.started_at,
-                            TERMINAL_TURN_MATCH_SECS,
-                        )
-                        .ok()
-                        .flatten()
-                });
-            if turn.completed_at < active_since && terminal_question.is_none() {
+                .map(|prompt| queue.terminal_operator_turn_near(
+                    session, prompt, turn.started_at, TERMINAL_TURN_MATCH_SECS,
+                )).transpose()
+            {
+                Ok(id) => id.flatten(),
+                Err(error) => {
+                    tracing::warn!(%error, "could not verify terminal question");
+                    written = false;
+                    continue;
+                }
+            };
+            let before_activation = turn.completed_at < active_since && terminal_question.is_none();
+            // A first verified question can complete in its activation
+            // second. agy's whole-second stamp loses the fractional part.
+            if before_activation && (cli != cas_mux::SupervisorCli::Agy
+                || turn.completed_at.timestamp() != active_since.timestamp()) {
                 continue;
             }
-            let prior = turn
-                .commander_ids.iter().rev()
-                .filter_map(|id| queue.queued_prompt(*id).ok().flatten())
-                .find(|row| {
-                    row.factory_session.as_deref() == Some(session)
-                        && row
-                            .origin
-                            .as_ref()
-                            .and_then(cas_store::QueueOrigin::verified_device_id)
-                            .is_some()
-                        && row.source.starts_with("commander:")
-                        && (row.target == "supervisor" || row.target == agent.name)
-                });
+            let mut prior = None;
+            let mut answered = std::collections::BTreeSet::from_iter(terminal_question);
+            for id in turn.commander_ids.iter().rev() {
+                if answered.contains(id) {
+                    continue;
+                }
+                let row = match queue.queued_prompt(*id) {
+                    Ok(Some(row)) => row,
+                    Ok(None) => continue,
+                    Err(error) => {
+                        tracing::warn!(%error, "could not verify Commander question");
+                        written = false;
+                        continue 'turn;
+                    }
+                };
+                if row.factory_session.as_deref() == Some(session)
+                    && row.origin.as_ref().and_then(cas_store::QueueOrigin::verified_device_id).is_some()
+                    && row.source.starts_with("commander:")
+                    && (row.target == "supervisor" || row.target == agent.name)
+                {
+                    answered.insert(*id);
+                    prior.get_or_insert(row);
+                }
+            }
+            if before_activation && prior.is_none() {
+                continue;
+            }
             let device = prior
                 .as_ref()
                 .and_then(|row| {
@@ -568,9 +626,14 @@ pub(super) fn scan_supervisor_replies(
             } else {
                 crate::factory::OperatorTurnKind::Status
             };
+            let reply_to = prior.as_ref().map(|row| row.id).or(terminal_question);
+            if let Some(primary) = reply_to {
+                answered.remove(&primary);
+            }
             let payload = crate::factory::OperatorReplyPayload {
                 schema_version: 2,
-                reply_to: prior.as_ref().map(|row| row.id).or(terminal_question),
+                reply_to,
+                answered_ids: answered.into_iter().collect(),
                 message: text,
                 summary: summary.clone(),
                 device_id: device.to_owned(),
@@ -581,23 +644,37 @@ pub(super) fn scan_supervisor_replies(
                 reply_to_session: None,
                 task_id: None,
             };
-            let Ok(payload) = serde_json::to_string(&payload) else {
+            let Ok(encoded) = serde_json::to_string(&payload) else {
+                written = false;
                 continue;
             };
             let key = format!("commander-mirror:{}:{}:{}", session, agent.id, scoped(&turn.key));
             // gate[N-34 notice]: Commander supervisor-turn mirror
-            if let Err(error) = queue.mirror_supervisor_turn(
+            match queue.mirror_supervisor_turn(
                 session,
                 &key,
                 turn.started_at,
                 turn.completed_at,
-                &payload,
+                &encoded,
                 &summary,
                 device,
                 kind.as_str(),
             ) {
-                written = false;
-                tracing::warn!(%error, "supervisor Commander mirror queue write failed");
+                Err(error) => {
+                    written = false;
+                    tracing::warn!(%error, "supervisor Commander mirror queue write failed");
+                }
+                // An explicit answer may already have reached the device.
+                // Refresh its inputs without changing that immutable reply.
+                Ok(created) if reply_to.is_some() && state.published_answers.insert(key) => {
+                    if created.is_none() {
+                        for id in reply_to.into_iter().chain(payload.answered_ids) {
+                            state.receipt_next_poll.remove(&id);
+                            state.pending_operator_receipts.insert(id);
+                        }
+                    }
+                }
+                Ok(_) => {}
             }
         }
         // Only acknowledge a snapshot once its rows are durable. A failed
@@ -616,6 +693,32 @@ pub(super) fn scan_supervisor_replies(
             state.cursors.remove(&agent.id);
         }
     }
+    // The oldest registration may own the current pane's shared cursor.
+    attachment.filter(|pane| state.cursors.values().any(|cursor| cursor.path == pane.transcript))
+}
+
+/// PreInvocation and inbox_poll deliver outside USER_INPUT. Never interpret
+/// arbitrary tool output as a Commander envelope. Match the queue's body
+/// receipts to the latest turn covering their second (agy truncates stamps).
+fn bind_agy_deliveries(
+    queue: &dyn PromptQueueStore,
+    session: &str,
+    name: &str,
+    turns: &mut [transcript::CompletedTurn],
+) -> cas_store::Result<()> {
+    let (Some(first), Some(last)) = (turns.first(), turns.last()) else { return Ok(()) };
+    let end = last.completed_at + chrono::Duration::seconds(1);
+    let receipts = queue.supervisor_body_receipts(session, name, first.started_at, end)?;
+    for (at, id) in receipts {
+        let index = turns.partition_point(|turn| turn.started_at <= at);
+        if let Some(turn) = turns[..index].last_mut()
+            && at.timestamp() <= turn.completed_at.timestamp()
+        {
+            // Body renders follow the original pane envelope, oldest first.
+            turn.commander_ids.push(id);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(any(test, feature = "test-support"))]

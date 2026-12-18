@@ -891,9 +891,7 @@ impl FactoryDaemon {
                     &queued
                 ),
                 supervisor_label.unwrap_or_default(),
-                mcp().commander_reply_framing(
-                    &queued,
-                )
+                mcp().commander_reply_framing(Some(self.app.cas_dir()), &queued)
                 .unwrap_or_default()
                 .trim_end(),
                 prompt_with_instructions,

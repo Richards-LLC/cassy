@@ -60,6 +60,8 @@ function normalizedReply(value: unknown): OperatorReply | undefined {
   if (!object(value) || (value.notice !== undefined && value.notice !== null) || !Number.isSafeInteger(value.notification_id) || (value.notification_id as number) <= 0
     || !(value.reply_to === null || (Number.isSafeInteger(value.reply_to) && (value.reply_to as number) > 0))
     || !boundedText(value.message) || !boundedText(value.summary) || !boundedText(value.device_id, 2_000)) return undefined;
+  const ids = value.answered_ids ?? [];
+  if (!Array.isArray(ids) || ids.some(id => !Number.isSafeInteger(id) || id <= 0 || id === value.reply_to)) return undefined;
   const kind = value.kind ?? "answer";
   if (!["answer", "status", "receipt", "ask", "blocker", "secret"].includes(kind as string)) return undefined;
   const attachments = value.attachments ?? [];
@@ -74,6 +76,7 @@ function normalizedReply(value: unknown): OperatorReply | undefined {
   if (value.reply_to_session !== undefined && value.reply_to_session !== null && !boundedText(value.reply_to_session, 2_000)) return undefined;
   const reply: OperatorReply = {
     notification_id: value.notification_id as number, reply_to: value.reply_to as number | null,
+    ...(ids.length ? { answered_ids: [...ids] } : {}),
     message: value.message, summary: value.summary, device_id: value.device_id, kind: kind as OperatorReply["kind"],
     attachments: attachments.map(a => ({ artifact_id: a.artifact_id, name: a.name, mime: a.mime, size_bytes: a.size_bytes, sha256: a.sha256 })),
     ...(operatorLabel === undefined ? {} : { operator_label: operatorLabel as string }),

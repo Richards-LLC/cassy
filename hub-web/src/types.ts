@@ -160,6 +160,7 @@ export interface OperatorReply {
   device_store_failed?: boolean;
   notification_id: number;
   reply_to: number | null;
+  answered_ids?: number[];
   message: string;
   summary: string;
   device_id: string;
@@ -205,7 +206,7 @@ export interface ConversationHistoryMessage {
   target: string;
   text: string;
   /** acknowledged = durable queue acceptance; delivered = actual supervisor transport proof. */
-  state: "sending" | "acknowledged" | "delivered";
+  state: "sending" | "acknowledged" | "delivered" | "replied";
   /** Why an acknowledged turn is held on the machine, e.g. behind the
    * operator's own unsent pane draft (cas-062b). Absent on older daemons. */
   pane_hold?: string;

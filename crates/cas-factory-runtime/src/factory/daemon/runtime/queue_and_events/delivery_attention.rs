@@ -26,7 +26,7 @@ pub(super) fn prompt_poison_sweep_due(last: Option<Instant>, now: Instant) -> bo
 /// cas-1f0c: the full Teams copy of `queued`, framed as the queue loop frames
 /// it (provenance line, reply hint, body), so the teammate turn that renders it
 /// carries the `[cas #N …]` envelope and body the turn recorder matches.
-pub fn teams_body_fallback_text(queued: &cas_store::QueuedPrompt) -> String {
+pub fn teams_body_fallback_text(root: Option<&std::path::Path>, queued: &cas_store::QueuedPrompt) -> String {
     // A reference is not a first body delivery. Keep body provenance and
     // reply framing out of the wire consumed by transcript correlation.
     if queued.reference_only {
@@ -35,7 +35,7 @@ pub fn teams_body_fallback_text(queued: &cas_store::QueuedPrompt) -> String {
     format!(
         "{}\n{}\n{}",
         mcp().first_message_provenance(queued),
-        mcp().commander_reply_framing(queued).unwrap_or_default().trim_end(),
+        mcp().commander_reply_framing(root, queued).unwrap_or_default().trim_end(),
         queued.prompt,
     )
 }
@@ -356,6 +356,7 @@ pub(in super::super) fn record_undelivered_relay_alerts(
             message.push_str(&format!(" Current delivery hold: {detail}."));
         }
         let payload = match serde_json::to_string(&crate::factory::OperatorReplyPayload {
+            answered_ids: Vec::new(),
             schema_version: 2,
             reply_to: None,
             message,

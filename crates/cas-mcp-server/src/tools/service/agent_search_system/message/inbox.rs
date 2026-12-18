@@ -1,5 +1,5 @@
 use super::{
-    INBOX_REDELIVERY_MARKER, INBOX_REPLAY_AFTER_SECS, InboxRedelivery, commander_reply_framing,
+    INBOX_REDELIVERY_MARKER, INBOX_REPLAY_AFTER_SECS, InboxRedelivery, operator::inbox_body_framing,
     first_message_provenance, inbox_redelivery_decision, inbox_row_is_stale_replay,
     queued_message_provenance, withhold_lifecycle_at_inbox_pop,
 };
@@ -459,7 +459,7 @@ impl CasService {
                             .unwrap_or_else(|| "earlier".to_string()),
                         message.summary.as_deref().unwrap_or("(no summary)"),
                         queued_message_provenance(message),
-                        commander_reply_framing(message).unwrap_or_default(),
+                        inbox_body_framing(&self.inner.cas_root, queue.as_ref(), message),
                         message.prompt,
                     ));
                 }
@@ -470,7 +470,7 @@ impl CasService {
                         message.source,
                         message.summary.as_deref().unwrap_or("(no summary)"),
                         first_message_provenance(message),
-                        commander_reply_framing(message).unwrap_or_default(),
+                        inbox_body_framing(&self.inner.cas_root, queue.as_ref(), message),
                         message.prompt,
                     ));
                 }

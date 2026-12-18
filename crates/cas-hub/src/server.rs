@@ -1939,7 +1939,7 @@ pub fn operator_reply_allowed(
 }
 
 /// A live send belongs in every other authenticated viewer's thread. The
-/// sender already has its optimistic bubble and receives MessageQueued.
+/// sender already has its optimistic bubble and needs only holds and progress.
 fn operator_message_allowed(auth: &Option<(AuthStore, AuthContext)>, bytes: &[u8]) -> bool {
     let Ok(DaemonMessage::OperatorMessage(message)) =
         serde_json::from_slice::<DaemonMessage>(bytes)
@@ -1949,7 +1949,7 @@ fn operator_message_allowed(auth: &Option<(AuthStore, AuthContext)>, bytes: &[u8
     auth.as_ref().is_some_and(|(_, context)| {
         context.has(Scope::PaneRead)
             && (context.device_id != message.device_id
-                || message.state == "delivered"
+                || matches!(message.state.as_str(), "delivered" | "replied")
                 || message.pane_hold.is_some())
     })
 }

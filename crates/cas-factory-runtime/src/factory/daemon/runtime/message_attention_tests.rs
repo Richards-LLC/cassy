@@ -1514,7 +1514,7 @@ pub fn cas_afe0_reference_wire_never_becomes_a_body_receipt() {
             let projected = f.queue.recipient_delivery(id, SUPERVISOR).unwrap().unwrap();
             assert!(!projected.is_full());
             let projected = projected.into_prompt();
-            let wire = super::teams_body_fallback_text(&projected);
+            let wire = super::teams_body_fallback_text(None, &projected);
             // References carry no body provenance or reply hint.
             assert_eq!(wire, projected.prompt);
             let wire = if cli == "codex" {
@@ -1578,7 +1578,7 @@ pub fn cas_ad3d_consumed_injection_is_durable_and_transport_only_stays_unread() 
             );
         }
         let row = f.queue.queued_prompt(id).unwrap().unwrap();
-        let wire = super::teams_body_fallback_text(&row);
+        let wire = super::teams_body_fallback_text(None, &row);
         let wire = if cli == "codex" {
             super::super::delivery::frame_pty_payload(
                 cas_mux::SupervisorCli::Codex,
@@ -1646,7 +1646,7 @@ pub fn cas_c1598_unbound_codex_supervisor_turn_consumes_the_message() {
     let wire = super::super::delivery::frame_pty_payload(
         cas_mux::SupervisorCli::Codex,
         "worker",
-        &super::teams_body_fallback_text(&row),
+        &super::teams_body_fallback_text(None, &row),
     );
     let account = f.root.path().join("codex-supervisor");
     let rollout_id = "019f84af-3121-7950-ba14-b01db2da1199";

@@ -190,7 +190,7 @@ pub trait HooksHost: Any + Send + Sync {
         name: &str,
     ) -> bool;
     fn verifier_is_running(&self, agent: &Agent) -> bool;
-    fn commander_reply_framing(&self, row: &QueuedPrompt) -> Option<String>;
+    fn commander_reply_framing(&self, root: Option<&Path>, row: &QueuedPrompt) -> Option<String>;
     fn first_message_provenance(&self, row: &QueuedPrompt) -> String;
     fn collect_worker_git_status(&self, worktree: &Path) -> WorkerGitStatus;
     fn head_sha_for_display<'a>(&self, sha: &'a str) -> &'a str;
@@ -310,8 +310,8 @@ pub(super) fn verifier_is_running(agent: &Agent) -> bool {
     host().verifier_is_running(agent)
 }
 
-pub(super) fn commander_reply_framing(row: &QueuedPrompt) -> Option<String> {
-    host().commander_reply_framing(row)
+pub(super) fn commander_reply_framing(root: Option<&Path>, row: &QueuedPrompt) -> Option<String> {
+    host().commander_reply_framing(root, row)
 }
 
 pub(super) fn first_message_provenance(row: &QueuedPrompt) -> String {

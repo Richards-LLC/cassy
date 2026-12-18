@@ -307,8 +307,8 @@ impl DaemonMcpHooks for McpHost {
         premerge_verification::waiting_on_exhausted_accounts(verification)
     }
 
-    fn commander_reply_framing(&self, row: &QueuedPrompt) -> Option<String> {
-        message::commander_reply_framing(row)
+    fn commander_reply_framing(&self, root: Option<&Path>, row: &QueuedPrompt) -> Option<String> {
+        message::commander_reply_framing(root, row)
     }
 
     fn first_message_provenance(&self, row: &QueuedPrompt) -> String {

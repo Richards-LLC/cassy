@@ -124,3 +124,116 @@ fn cas_2aab_freshness_uses_worktree_task_target_instead_of_stale_store() {
     // gate in cas-4b33 (5e5df4d02d); freshness is measured, not enforced.
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn session_start_suppresses_codemap_nag_with_journey_registry_while_status_stays_truthful() {
+    if std::env::var("CAS_14ED_STATUS_CAPTURE").is_ok() {
+        super::fixtures::run_cli(&["cas", "codemap", "status"]).unwrap();
+        return;
+    }
+    use crate::bounded_process::Command;
+    use crate::hooks::{HookInput, handle_session_start};
+    use crate::store::init_cas_dir;
+
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    env.remove("CAS_CLONE_PATH");
+    env.remove("CAS_AGENT_NAME");
+
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path().canonicalize().unwrap();
+    let cas_root = init_cas_dir(&repo).unwrap();
+    std::fs::create_dir_all(repo.join(".claude")).unwrap();
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(repo.join(".gitignore"), ".cas/\n").unwrap();
+    std::fs::write(repo.join(".claude/CODEMAP.md"), "# Initial map\n").unwrap();
+
+    let git = |args: &[&str]| {
+        let out = Command::new("git").args(args).current_dir(&repo).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.name", "Fixture"]);
+    git(&["config", "user.email", "fixture@example.test"]);
+    git(&["add", ".gitignore", ".claude/CODEMAP.md"]);
+    git(&["commit", "-qm", "initial"]);
+
+    std::fs::write(repo.join("src/later.rs"), "pub fn later() {}\n").unwrap();
+    git(&["add", "src/later.rs"]);
+    git(&["commit", "-qm", "add later source"]);
+
+    env.set("CAS_ROOT", &cas_root);
+    env.set_current_dir(&repo);
+
+    let run_session_start = |session_id: &str| {
+        let input = HookInput {
+            session_id: session_id.to_string(),
+            cwd: repo.to_string_lossy().into_owned(),
+            hook_event_name: "SessionStart".to_string(),
+            ..HookInput::default()
+        };
+        serde_json::to_value(handle_session_start(&input, Some(&cas_root)).unwrap())
+            .unwrap()
+            .pointer("/hookSpecificOutput/additionalContext")
+            .and_then(|v| v.as_str())
+            .expect("SessionStart additionalContext")
+            .to_string()
+    };
+
+    // Negative control: without a journey registry, SessionStart still injects the codemap nag.
+    let without_registry = run_session_start("cas-14ed-no-registry");
+    assert!(
+        without_registry.contains("<codemap-freshness")
+            && without_registry.contains("src/later.rs"),
+        "repo without journey registry must keep SessionStart codemap warning: {without_registry}"
+    );
+    assert!(matches!(
+        evaluate_codemap_freshness(&cas_root).and_then(|e| e.staleness),
+        Some(CodemapStaleness::Stale { total_changes: 1, .. })
+    ));
+
+    // With a journey registry, SessionStart suppresses the codemap nag completely...
+    std::fs::create_dir_all(repo.join("docs/qa")).unwrap();
+    std::fs::write(
+        repo.join("docs/qa/journeys.yaml"),
+        "version: 1\nupdated: '2026-12-18'\njourneys: []\n",
+    )
+    .unwrap();
+    git(&["add", "docs/qa/journeys.yaml"]);
+    git(&["commit", "-qm", "add journey registry"]);
+
+    let with_registry = run_session_start("cas-14ed-with-registry");
+    assert!(
+        !with_registry.contains("<codemap-freshness"),
+        "repo with journey registry must suppress SessionStart codemap warning: {with_registry}"
+    );
+
+    // ...while evaluate_codemap_freshness and `cas codemap status` still report real drift.
+    assert!(matches!(
+        evaluate_codemap_freshness(&cas_root).and_then(|e| e.staleness),
+        Some(CodemapStaleness::Stale { total_changes: 2, .. })
+    ));
+    let name = concat!(
+        module_path!(),
+        "::session_start_suppresses_codemap_nag_with_journey_registry_while_status_stays_truthful"
+    );
+    let name = name.strip_prefix("cas::").unwrap_or(name);
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .current_dir(&repo)
+        .env("CAS_14ED_STATUS_CAPTURE", "1")
+        .env("CAS_ROOT", &cas_root)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{stdout} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    crate::test_child::assert_passed(&stdout, name);
+    assert!(
+        stdout.contains("+src/later.rs") && stdout.contains("+docs/qa/journeys.yaml"),
+        "`cas codemap status` must still report real staleness when a journey registry exists: {stdout}"
+    );
+}

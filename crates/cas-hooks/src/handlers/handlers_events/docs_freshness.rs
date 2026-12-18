@@ -260,7 +260,7 @@ impl UpkeepReport {
             reference: sha.trim().into(),
         };
         let measurement = &snapshot;
-        if let Some(evaluation) = super::codemap::evaluate_codemap_at(measurement) {
+        if let Some(evaluation) = super::codemap::evaluate_codemap_freshness_at(measurement) {
             report.codemap.observe(evaluation.structural_change_count());
         }
         let watch_warning = measurement

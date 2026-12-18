@@ -20,8 +20,8 @@ index 0da25ba0a0..2222222222 100644
 -        |row| row.get(0),
 -    )?)
 -}
-+fn has_agents_table(  conn : &Connection ) -> Result<bool> { Ok( conn.query_row(
-+"SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agents')", [], |row| row.get(0) )? ) }
++fn has_agents_table(  conn : &Connection ) -> Result<bool> { Ok( conn.query_row(   
++"SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agents')", [], |row| row.get(0) )? ) }   
 +
  
  /// Trait for reminder storage operations

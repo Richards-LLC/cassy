@@ -19,9 +19,28 @@ use cas::ui::factory::daemon::runtime::ci_watch::{
     MergeQueuePullRequest, ci_completed_runs,
 };
 use cas::ui::factory::daemon::runtime::queue_and_events::{
-    ReminderTriggerContext, ci_completed_candidates, fire_reminder,
+    ReminderTriggerContext, fire_reminder, reminder_matches_factory_session,
 };
-use cas_store::{AgentStore, PromptQueueStore, ReminderStore, ReminderTriggerType, TaskStore};
+use cas_store::{AgentStore, PromptQueueStore, Reminder, ReminderStore, ReminderTriggerType, TaskStore};
+
+fn pending_ci_candidates(
+    reminders: &dyn ReminderStore,
+    session: &str,
+) -> Vec<(Reminder, CiCompleted)> {
+    reminders
+        .get_event_reminders("ci_completed")
+        .expect("get ci_completed event reminders")
+        .into_iter()
+        .filter(|row| {
+            reminder_matches_factory_session(row.session_id.as_deref(), row.cross_session, session)
+        })
+        .filter_map(|row| {
+            let filter = row.trigger_filter.as_ref()?;
+            let condition = ci_watch::parse_ci_completed(filter).ok()?;
+            Some((row, condition))
+        })
+        .collect()
+}
 
 struct MockCiTransport {
     runs: Vec<CiRun>,
@@ -169,7 +188,7 @@ fn ci_completed_deduplicates_id_and_name_aliases_while_preserving_distinct_scope
         checks: None,
     };
 
-    let candidates = ci_completed_candidates(&cas_root, session);
+    let candidates = pending_ci_candidates(reminders.as_ref(), session);
     assert_eq!(candidates.len(), 4);
     let wakes = ci_watch::collect_ci_wakes(&transport, &candidates);
     assert_eq!(wakes.len(), 4);
@@ -195,7 +214,7 @@ fn ci_completed_deduplicates_id_and_name_aliases_while_preserving_distinct_scope
         "manual workflow ID '19' and automatic 'CI' for the same subscriber/run must produce one wake total"
     );
     assert!(
-        ci_completed_candidates(&cas_root, session).is_empty(),
+        pending_ci_candidates(reminders.as_ref(), session).is_empty(),
         "both original and coalesced reminders must be consumed"
     );
 
@@ -220,7 +239,7 @@ fn ci_completed_deduplicates_id_and_name_aliases_while_preserving_distinct_scope
         runs: vec![make_ci_run(5001, 2, Some(19), "CI", sha, "success", None)],
         checks: None,
     };
-    let rerun_candidates = ci_completed_candidates(&cas_root, session);
+    let rerun_candidates = pending_ci_candidates(reminders.as_ref(), session);
     let rerun_wakes = ci_watch::collect_ci_wakes(&rerun_transport, &rerun_candidates);
     assert_eq!(rerun_wakes.len(), 1);
     fire_reminder(

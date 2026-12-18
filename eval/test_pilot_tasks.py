@@ -81,6 +81,18 @@ class TestPilotTaskStructureAndMetadata(unittest.TestCase):
                 "#[test]" in hidden_text or "#[tokio::test]" in hidden_text,
                 f"{tid}: hidden Rust test must declare at least one test function",
             )
+            if adapter_mode == "inline_module_include":
+                # inline_module_include files cannot start with inner doc comments (E0753)
+                # and must not be copied into an auto-discovered Cargo tests/ directory.
+                self.assertEqual(params["hidden_tests"]["files"], {}, f"{tid}: inline_module_include must not copy into tests/")
+                for line in hidden_text.splitlines():
+                    self.assertFalse(line.lstrip().startswith("//!"), f"{tid}: inner doc comment breaks include!(): {line}")
+
+            fmt_cmd = params["fmt-and-clippy"]["command"]
+            self.assertFalse(
+                "--check" in fmt_cmd and "--emit=" in fmt_cmd,
+                f"{tid}: rustfmt rejects combining --check and --emit: {fmt_cmd}",
+            )
 
             # Every judge evaluator rubric must resolve cleanly relative to task dir.
             for ev in meta["evaluators"]:
@@ -134,12 +146,100 @@ class TestSymptomLeakageAndPatchApplication(unittest.TestCase):
             self.assertEqual(overlap, set(), f"{tdir.name}: fix blobs present in start tree: {overlap}")
 
     def test_solve_sh_alt_fix_and_all_control_patches_apply_cleanly(self) -> None:
+        expected_solve_files = {
+            "cas-157e": [
+                "crates/cas-mcp-server/src/tools/service/factory_remind.rs",
+                "crates/cas-store/src/reminder_store.rs",
+            ],
+            "cas-f15fd": [
+                "cas-cli/src/mcp/daemon_hooks.rs",
+                "crates/cas-factory-runtime/src/factory/daemon/mcp_hooks.rs",
+                "crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch.rs",
+                "crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch/delivery_wake.rs",
+                "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/reminders.rs",
+                "crates/cas-store/src/reminder_store.rs",
+                "crates/cas-workflow/src/factory_delivery_wake.rs",
+            ],
+            "cas-0c805": [
+                "crates/cas-mcp-server/src/server/mod.rs",
+            ],
+        }
         for tdir in bpb.discover_tasks():
             res = bpb.verify_task_patches(REPO_ROOT, tdir)
             self.assertTrue(res["solve.sh"]["production_only"])
             self.assertTrue(res["alt_fix.patch"]["production_only"])
-            self.assertGreater(len(res["solve.sh"]["files"]), 0)
+            self.assertEqual(res["solve.sh"]["files"], expected_solve_files[tdir.name])
             self.assertGreater(len(res["alt_fix.patch"]["files"]), 0)
+
+    def test_extract_diff_catches_tracked_docs_tests_and_untracked_test_markers(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cas-eval-prod-guard-") as tmp:
+            repo = Path(tmp)
+            _git(repo, "init", "-q", "-b", "main")
+            _git(repo, "config", "user.email", "test@example.invalid")
+            _git(repo, "config", "user.name", "test")
+            for rel, body in (
+                ("docs/guide.md", "v1\n"),
+                ("changelog.d/demo.md", "v1\n"),
+                ("tests/existing.rs", "fn old() {}\n"),
+                ("crates/demo/src/lib.rs", "pub fn ok() {}\n"),
+            ):
+                p = repo / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(body, encoding="utf-8")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-q", "-m", "base")
+
+            # Unstaged tracked modifications under root docs/, changelog.d/, tests/ must NOT lose their leading char.
+            (repo / "docs/guide.md").write_text("v2\n", encoding="utf-8")
+            (repo / "changelog.d/demo.md").write_text("v2\n", encoding="utf-8")
+            (repo / "tests/existing.rs").write_text("fn updated() {}\n", encoding="utf-8")
+            # Newly added untracked source file with #[test] must also be scanned.
+            (repo / "crates/demo/src/sneaky.rs").write_text("#[test]\nfn hidden() {}\n", encoding="utf-8")
+
+            files, diff_text = bpb.extract_diff_from_checkout(repo)
+            self.assertEqual(
+                files,
+                ["changelog.d/demo.md", "crates/demo/src/sneaky.rs", "docs/guide.md", "tests/existing.rs"],
+            )
+            violations = bpb.check_production_only_diff(files, diff_text)
+            joined = "\n".join(violations)
+            self.assertIn("docs/guide.md", joined)
+            self.assertIn("changelog.d/demo.md", joined)
+            self.assertIn("tests/existing.rs", joined)
+            self.assertIn("crates/demo/src/sneaky.rs", joined)
+
+    def test_verify_cli_rejects_missing_explicit_bundles_dir(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cas-eval-empty-bundles-") as tmp:
+            with self.assertRaises(FileNotFoundError):
+                bpb.main(["verify", "--bundles-dir", tmp, "--tasks", "cas-157e"])
+
+    def test_git_diff_check_passes_solve_and_alt_fix_and_fails_unformatted(self) -> None:
+        for tdir in bpb.discover_tasks():
+            task_toml, _params, controls = bpb.load_task_metadata(tdir)
+            start = task_toml["metadata"]["cas_eval"]["coding"]["start_commit"]
+            unfmt_patch = tdir / "controls" / next(c["patch"] for c in controls["controls"] if c["id"] == "rustfmt-hide")
+            needed = (
+                bpb._patch_referenced_paths((tdir / "solution" / "solve.sh").read_text(encoding="utf-8"))
+                | bpb._patch_referenced_paths((tdir / "solution" / "alt_fix.patch").read_text(encoding="utf-8"))
+                | bpb._patch_referenced_paths(unfmt_patch.read_text(encoding="utf-8"))
+            )
+            with tempfile.TemporaryDirectory(prefix=f"cas-eval-ws-{tdir.name}-") as tmp:
+                base = Path(tmp) / "base"
+                bpb.checkout_start_tree(REPO_ROOT, start, base, paths=needed)
+
+                # solve.sh must pass git diff --check
+                subprocess.run(["bash", str(tdir / "solution" / "solve.sh")], cwd=base, check=True, capture_output=True)
+                self.assertEqual(_git(base, "diff", "--check", check=False).returncode, 0, f"{tdir.name}: solve.sh failed git diff --check")
+
+                # unformatted.patch on top of solve.sh must fail git diff --check
+                _git(base, "apply", "--whitespace=nowarn", str(unfmt_patch))
+                self.assertNotEqual(_git(base, "diff", "--check", check=False).returncode, 0, f"{tdir.name}: unformatted.patch must fail git diff --check")
+
+                # alt_fix.patch on clean base must pass git diff --check
+                _git(base, "checkout", "--", ".")
+                _git(base, "clean", "-fd")
+                _git(base, "apply", "--whitespace=nowarn", str(tdir / "solution" / "alt_fix.patch"))
+                self.assertEqual(_git(base, "diff", "--check", check=False).returncode, 0, f"{tdir.name}: alt_fix.patch failed git diff --check")
 
     def test_production_only_detector_rejects_test_hunk_negative_control(self) -> None:
         bad_diff = (

@@ -224,12 +224,31 @@ def verify_bundle_leak_free(
 
 
 def extract_diff_from_checkout(checkout: Path) -> tuple[list[str], str]:
-    names = [
-        line.strip()
-        for line in run_git(checkout, "status", "--porcelain", "-uall").stdout.splitlines()
-        if line.strip()
-    ]
-    files = [entry[3:].strip() for entry in names]
+    """Return exact changed/untracked paths and full unified diff (including untracked files)."""
+    raw_status = run_git(checkout, "status", "--porcelain=v1", "-z", "-uall").stdout
+    files: list[str] = []
+    untracked: list[str] = []
+    entries = raw_status.split("\0")
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if not entry or len(entry) < 4:
+            continue
+        code = entry[:2]
+        path = entry[3:]
+        files.append(path)
+        if code == "??":
+            untracked.append(path)
+        elif code[0] in ("R", "C") or code[1] in ("R", "C"):
+            # -z porcelain appends the source path as the next NUL-separated token for renames/copies.
+            if i < len(entries) and entries[i]:
+                files.append(entries[i])
+            i += 1
+
+    if untracked:
+        # Intent-to-add lets `git diff --no-color` include newly added untracked files for marker scanning.
+        run_git(checkout, "add", "-N", "--", *untracked)
     diff = run_git(checkout, "diff", "--no-color").stdout
     return sorted(set(files)), diff
 
@@ -476,15 +495,21 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 f"{task_dir.name}: params.json leak_guards.fix_blobs mismatch: "
                 f"declared={declared_blobs} computed={computed_blobs}"
             )
-        bundle_status = "not-built"
-        candidate_bundle = (
-            (bundles_dir / task_dir.name / "repo.bundle")
-            if bundles_dir
-            else (task_dir / "environment" / "repo.bundle")
-        )
-        if candidate_bundle.is_file():
+        if bundles_dir is not None:
+            candidate_bundle = bundles_dir / task_dir.name / "repo.bundle"
+            if not candidate_bundle.is_file():
+                raise FileNotFoundError(
+                    f"{task_dir.name}: expected bundle not found under --bundles-dir: {candidate_bundle}"
+                )
             verify_bundle_leak_free(candidate_bundle, start_commit, fix_commit, declared_blobs)
             bundle_status = f"verified:{candidate_bundle}"
+        else:
+            candidate_bundle = task_dir / "environment" / "repo.bundle"
+            if candidate_bundle.is_file():
+                verify_bundle_leak_free(candidate_bundle, start_commit, fix_commit, declared_blobs)
+                bundle_status = f"verified:{candidate_bundle}"
+            else:
+                bundle_status = "not-built"
         summary[task_dir.name] = {
             "patches": patch_res,
             "fix_blobs": len(declared_blobs),

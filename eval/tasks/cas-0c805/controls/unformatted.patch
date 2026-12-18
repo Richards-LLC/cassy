@@ -18,7 +18,7 @@ index 39a7b906ab..2222222222 100644
 -                .and_then(|start| start.parse::<u64>().ok())),
 -            None => (agent.pid, agent.pid_starttime),
 -        };
-+        let harness = |agent:&crate::types::Agent| match agent.ppid { Some(parent)=>(Some(parent),agent.metadata.get(PPID_STARTTIME_KEY).and_then(|start|start.parse::<u64>().ok())), None=>(agent.pid,agent.pid_starttime) };
++        let harness = |agent:&crate::types::Agent| match agent.ppid { Some(parent)=>(Some(parent),agent.metadata.get(PPID_STARTTIME_KEY).and_then(|start|start.parse::<u64>().ok())), None=>(agent.pid,agent.pid_starttime) };   
 +
          harness(pinned) == harness(row)
              && pinned.cc_session_id == row.cc_session_id

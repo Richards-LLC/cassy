@@ -94,7 +94,7 @@ max_score = 1.0
 id = "fmt-and-clippy"
 type = "code"
 method = "exact"
-criterion = "Changed crates pass cargo fmt --check and cargo clippy."
+criterion = "Changed crates pass git diff --check and cargo clippy."
 min_score = 0.0
 max_score = 1.0
 

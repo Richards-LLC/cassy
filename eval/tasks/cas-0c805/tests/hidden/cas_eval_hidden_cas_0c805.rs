@@ -1,9 +1,9 @@
-//! Hidden PR-replay evaluation test for cas-0c805 (Pilot T09).
-//!
-//! Included via `inline_module_include` inside `crates/cas-mcp-server/src/server/mod.rs`
-//! as `#[cfg(test)] mod cas_eval_hidden_cas_0c805 { include!("..."); }`.
-//! Tests strictly through public `CasCore` methods so any requirement-consistent
-//! implementation passes without depending on private helper names.
+// Hidden PR-replay evaluation test for cas-0c805 (Pilot T09).
+//
+// Included via `inline_module_include` inside `crates/cas-mcp-server/src/server/mod.rs`
+// as `#[cfg(test)] mod cas_eval_hidden_cas_0c805 { include!("..."); }`.
+// Tests strictly through public `CasCore` methods so any requirement-consistent
+// implementation passes without depending on private helper names.
 
 use super::*;
 use crate::store::{init_cas_dir, open_agent_store};

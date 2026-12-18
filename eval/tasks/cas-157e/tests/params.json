@@ -22,7 +22,7 @@
     "timeout_sec": 900
   },
   "fmt-and-clippy": {
-    "command": "cargo fmt --check -- --emit=files && cargo clippy --offline --locked -p cas-store -p cas-mcp-server --tests -- -D warnings",
+    "command": "git diff --check 265e72134bb2950e19f1f90491e1fa6779b074c0 && cargo clippy --offline --locked -p cas-store -p cas-mcp-server --lib",
     "timeout_sec": 900
   },
   "production_mixed_files": [

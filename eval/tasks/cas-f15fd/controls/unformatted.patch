@@ -16,7 +16,7 @@ index d7a9fe3e79..2222222222 100644
  }
  
 -fn local_assignee<'a>(registered: &'a [Agent], task: &Task, fallback: Option<&str>) -> Option<&'a Agent> {
-+fn local_assignee<'a>(  registered : &'a [Agent] , task : &Task , fallback : Option<&str>  ) -> Option<&'a Agent> {
++fn local_assignee<'a>(  registered : &'a [Agent] , task : &Task , fallback : Option<&str>  ) -> Option<&'a Agent> {   
      use cas_project::task_audit::{PARKED, PARKED_STATE};
  
      let assignee = task.assignee.as_deref().or(fallback)?;

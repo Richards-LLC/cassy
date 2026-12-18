@@ -1600,12 +1600,14 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let argv_file = home.join("respawn-argv.txt");
-    for binary in ["codex", "claude", "grok"] {
+    for binary in ["cas", "codex", "claude", "grok"] {
         let script = bin.join(binary);
-        std::fs::write(
-            &script,
-            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\nexec /bin/sleep 30\n", argv_file.display()),
-        ).unwrap();
+        let body = if binary == "cas" {
+            "#!/bin/sh\nexit 0\n".to_string()
+        } else {
+            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\nexec /bin/sleep 30\n", argv_file.display())
+        };
+        std::fs::write(&script, body).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     let agy_script = bin.join("agy");
@@ -1617,7 +1619,7 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
         ),
     ).unwrap();
     std::fs::set_permissions(&agy_script, std::fs::Permissions::from_mode(0o700)).unwrap();
-    env.set("PATH", &bin);
+    env.set("PATH", format!("{}:/usr/bin:/bin", bin.display()));
     env.set("CAS_FACTORY_CLAUDE_SUPPORTED_FLAGS", "--effort");
 
     // Seed account model caches for Codex and Grok so Commander accepts their picks.

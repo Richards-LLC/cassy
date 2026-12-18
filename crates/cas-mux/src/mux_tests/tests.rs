@@ -4360,19 +4360,20 @@ async fn set_supervisor_model_persists_across_handoff_and_restart_across_harness
     let bin = home.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let argv_file = home.join("argv.txt");
-    for name in ["codex", "claude", "grok", "agy"] {
+    for name in ["cas", "codex", "claude", "grok", "agy"] {
         let script = bin.join(name);
-        std::fs::write(
-            &script,
+        let body = if name == "cas" {
+            "#!/bin/sh\nexit 0\n".to_string()
+        } else {
             format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\nexec /bin/sleep 30\n",
                 argv_file.display()
-            ),
-        )
-        .unwrap();
+            )
+        };
+        std::fs::write(&script, body).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
-    env.set("PATH", &bin);
+    env.set("PATH", format!("{}:/usr/bin:/bin", bin.display()));
     env.set("CAS_FACTORY_CLAUDE_SUPPORTED_FLAGS", "--effort");
 
     let cases: &[(

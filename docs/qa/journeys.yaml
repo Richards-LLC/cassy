@@ -3878,6 +3878,11 @@ bug_families:
     tasks: [cas-0c80c]
     journeys: [HUB-J14, HUB-J16]
     invariants: [HUB-J14-SUPERVISOR-ONLY-PROJECT-CARD, HUB-J16-GOAL]
+  gateway-authoritative-accounts-and-doctor:
+    title: Gateway-enabled accounts, limits, Commander Accounts panel, and factory doctor treat the Home Gateway as authoritative without flagging unused local OAuth logins
+    tasks: [cas-c4d9]
+    journeys: [HUB-J13]
+    invariants: [HUB-J13-ACCOUNT-MANAGEMENT]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

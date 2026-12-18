@@ -7,6 +7,58 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.7.0] - 2026-12-18
+
+### Fixed — Factory
+
+- **Avoid same-second landing candidate SHA collisions** — Previously,
+  rebuilding a retired or failed landing candidate within the same 1-second Git
+  timestamp could reproduce the retired commit SHA and inherit its stale red
+  check runs. Cassy now remembers retired candidate commits and builds a
+  distinct commit when a rebuild would collide.
+- **Cargo cache cleanup under disk pressure** — Was: one large cache could consume the entire scan budget and leave later slots marked unsafe. Now: slots share scan time, incomplete measurements stay marked, and cleanup reclaims the largest verified idle caches first until free space reaches the low watermark.
+- **Director merge alerts honor live `worktree_merge` pipeline state** — Was:
+  Director `READY TO MERGE` / `MERGE REQUIRED` idle alerts for tasks targeting
+  `main` or `master` emitted manual `gh pr create` and `gh pr merge`
+  instructions even after `worktree_merge` had already queued a verification
+  dispatch, prepared a merge receipt, or recorded a verifier rejection. Now:
+  Director snapshots load live verification dispatch and merge pipeline state,
+  report it in the alert, and point to `factory action=worktree_merge` instead
+  of manual PR commands.
+- **cas-state reflects the latest review dispatch and branch tip** — Was:
+  `merge:` kept showing `changes requested` after an amended or re-parked
+  delivery moved to a new review dispatch or armed an approved CI merge retry,
+  and `ci:` kept listing superseded red runs from older commits on the same
+  branch. Now: `merge:` follows the latest dispatch, approval, amendment and
+  armed CI retry, and `ci:` drops red runs superseded by a newer tip or run
+  while keeping active red runs visible.
+- **Approved merges wait for pending checks** — A pending check on a documentation tip or a failed lookup for code could let an approved merge through. Direct and queued merges now wait for pending checks and block code when CI cannot be read. A green landing receipt still proves the combined change on branches that require one.
+- **Supervisor auto-clear deferral and handoff receipt size cap** — Was: automatic
+  supervisor context clear could fire while a delivered operator ask was still
+  unanswered or a release reconciliation lock was held, and handoff receipts
+  could grow to 200–700 KB. Now: auto-clear defers within a 15-minute bound
+  while an operator ask is unanswered (still firing once answered or when the
+  bound expires, while respecting active merge and release locks), and both
+  auto-clear and session-end handoff receipts enforce a 64 KiB cap while
+  preserving open operator asks, active tasks, and live workers.
+- **CI reminders** — Was: duplicate watches could wake the same subscriber twice, peer hosts could watch another host’s deliveries, and a cancelled run could appear successful. Now: only the worker’s host arms delivery watches. Each subscriber gets one wake per commit and workflow for each new run or attempt, with GitHub’s conclusion.
+- **Retry a failed landing after the target advances** — Previously, a failed
+  candidate could block a delivery even after a fix landed on the target branch.
+  Cassy now rebuilds the candidate on the new target commit without asking the
+  worker to park the delivery again.
+
+### Added — Factory
+
+- **Home Gateway verifier routing and Antigravity (`agy`) pre-merge verifier** — When `factory.gateway.enabled = true` (or the session route is pinned to `gateway`), daemon-owned pre-merge verification now routes Claude, Codex, and Antigravity (`agy`) through the Home Gateway without requiring local `~/.claude-*` or `~/.codex-*` OAuth logins and fails closed if the gateway is unreachable. Antigravity (`agy` / `gemini-4-neon-xhigh`) is now a first-class verifier backend (`[Agy, Claude, Codex]` for Agy deliveries and third fallback for Claude/Codex) with workspace-trust pre-settling and `stream-json` progress streaming while keeping direct mode working when gateway mode is off.
+
+### Changed — Factory
+
+- **Shorter supervisor reads** — Task reports used to repeat QA prose and Fixy images, and worker polls included past session ends. Reports now show invariant IDs, Fixy saves WebP images as task artifacts, and worker history is available on request. Supervisors can acknowledge several notices in one call.
+
+### Fixed — Factory & Commander
+
+- **Home Gateway authoritative accounts, limits, and doctor readiness** — Was: with `factory.gateway.enabled = true`, `cas accounts list` flagged unused local OAuth folders as `stale login / credential rejected`, `cas limits` only enumerated local directories, Commander's Accounts panel listed local folders and stale-login cleanup banners ahead of the hub with outdated direct-fallback copy, and `cas factory doctor` failed on logged-out local OAuth folders. Now: when gateway mode is enabled, `cas accounts list`, `cas limits`, and Commander's Accounts panel lead with hub-hosted accounts and live quota meters (including fused Antigravity `agy usage` headroom), suppress local stale-login banners and direct-fallback copy, fail clearly when the gateway is unreachable, and `cas factory doctor` treats a healthy Home Gateway as satisfying Claude, Codex, Antigravity, and Grok auth readiness while preserving direct mode when gateway mode is off.
+
 ## [5.6.0] - 2026-12-18
 
 ### Fixed — Commander

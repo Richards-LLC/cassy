@@ -28,6 +28,13 @@ pub trait AccountWorkflowHooks {
     fn quota_on(&self, home: &Path) -> bool;
     fn gateway_enabled(&self, home: &Path) -> bool;
     fn shared_quota(&self, home: &Path) -> Box<dyn QuotaReading + Send>;
+    fn provider_quota(
+        &self,
+        home: &Path,
+        cas_root: Option<&Path>,
+        threshold: u8,
+        use_cache: bool,
+    ) -> crate::provider_quota::ProviderQuotaSnapshot;
     fn probe_login_state(&self, account: &Account) -> LoginState;
     fn session_for_pid(&self, root: &Path, cc_pid: u32) -> std::io::Result<DaemonSession>;
 }

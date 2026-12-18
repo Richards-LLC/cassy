@@ -407,6 +407,7 @@ fn render_snapshot(
     recipient: &str,
     stall_windows: &[(&str, i64)],
     answered_blocker: fn(&Path, &cas_store::QueuedPrompt) -> bool,
+    quota_summary: fn(&Path) -> Option<String>,
 ) -> anyhow::Result<Snapshot> {
     let db = Connection::open_with_flags(root.join("cas.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.busy_timeout(std::time::Duration::from_millis(50))?;
@@ -726,11 +727,14 @@ fn render_snapshot(
         params![session, recipient],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
+    let quota = quota_summary(root)
+        .map(|summary| format!("\n{}", short(&format!("quota: {summary}"), 100)))
+        .unwrap_or_default();
     let watchdog = oldest
         .map(|oldest| format!("\nwatchdog: {unread} unread, unchanged · oldest msg {oldest}"))
         .unwrap_or_default();
     let text = format!(
-        "<cas-state>\n{}\n{}\n{}\nworkers: {executing} executing · {idle} idle · {blocked} blocked · {stalled} stalled\n{}\n{}{watchdog}\n</cas-state>",
+        "<cas-state>\n{}\n{}\n{}\nworkers: {executing} executing · {idle} idle · {blocked} blocked · {stalled} stalled\n{}\n{}{quota}{watchdog}\n</cas-state>",
         line("asks", &asks, 240),
         merge_error
             .map(|error| format!("merge: unavailable ({error})"))
@@ -958,6 +962,10 @@ pub mod host {
             recipient,
             Application.stall_windows(),
             |root, row| Application.answered_blocker_alert(root, row),
+            |root| {
+                crate::provider_quota::read_for_root(Some(root), true)
+                    .format_compact_summary(chrono::Utc::now())
+            },
         )
     }
 

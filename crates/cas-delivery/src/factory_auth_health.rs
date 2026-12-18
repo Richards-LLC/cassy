@@ -363,6 +363,47 @@ pub fn codex_home_path(account_dir: Option<&str>) -> Option<std::path::PathBuf> 
 /// local Codex account catalogue.
 pub const HUB_CATALOGUE_EVIDENCE: &str = "hub-catalogue";
 
+/// Compute preferred and excluded harnesses for a lane from live Home Gateway
+/// quota headroom, plus mark any model-cooled-down recipes as unavailable in
+/// `snapshot`. Non-frontier lanes and non-Ok snapshots leave ordering unchanged.
+pub fn apply_frontier_quota_preference(
+    lane: &str,
+    snapshot: &mut cas_factory::CapabilitySnapshot,
+    quota: Option<&cas_workflow::provider_quota::ProviderQuotaSnapshot>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(Vec<cas_mux::SupervisorCli>, Vec<(cas_mux::SupervisorCli, String)>), String> {
+    if !cas_factory::is_frontier_balanced_lane(lane) {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let Some(quota) = quota.filter(|quota| quota.is_ok()) else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let registry = cas_factory::registry().map_err(|error| error.to_string())?;
+    let now_ms = cas_factory::CapabilitySnapshot::now_ms();
+    for recipe in registry.recipes.values() {
+        let Some(provider) = cas_workflow::provider_quota::QuotaProvider::from_cli(recipe.harness)
+        else {
+            continue;
+        };
+        if let Some(until) = quota.model_cooldown_until(provider, &recipe.model, now) {
+            snapshot.record(
+                cas_factory::recipe_route_identity(recipe, "default"),
+                cas_factory::CapabilityEvidence::new(
+                    cas_factory::CapabilityAvailability::Unavailable,
+                    now_ms,
+                )
+                .with_reason(format!("hub model cooldown until {}", until.to_rfc3339())),
+            );
+        }
+    }
+    let candidates = cas_factory::lane_candidate_harnesses(lane).map_err(|error| error.to_string())?;
+    let refs: Vec<(cas_mux::SupervisorCli, Option<&str>)> = candidates
+        .iter()
+        .map(|(cli, model)| (*cli, Some(model.as_str())))
+        .collect();
+    Ok(quota.order_harnesses(&refs, now))
+}
+
 /// Resolve a lane only after its account has been selected. General capability
 /// evidence can describe another Codex home; replace it with this account's
 /// model evidence before applying the registry's fallback order. Unverified
@@ -378,9 +419,21 @@ pub fn resolve_lane_account_models(
     snapshot: &cas_factory::CapabilitySnapshot,
     hub_models: Option<&[String]>,
 ) -> Result<(String, Vec<String>), String> {
+    resolve_lane_account_models_with_quota(lane, specs, snapshot, hub_models, None, chrono::Utc::now())
+}
+
+/// Same as [`resolve_lane_account_models`], incorporating live Home Gateway
+/// provider quota headroom for frontier lanes (`standard`/`heavy`).
+pub fn resolve_lane_account_models_with_quota(
+    lane: &str,
+    specs: &mut [cas_mux::WorkerSpec],
+    snapshot: &cas_factory::CapabilitySnapshot,
+    hub_models: Option<&[String]>,
+    quota: Option<&cas_workflow::provider_quota::ProviderQuotaSnapshot>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(String, Vec<String>), String> {
     use cas_factory::{CapabilityAvailability, CapabilityEvidence, CapabilitySnapshot};
     let registry = cas_factory::registry().map_err(|error| error.to_string())?;
-    let now = chrono::Utc::now();
     let version = std::cell::OnceCell::new();
     let installed = || version.get_or_init(|| installed_codex_version(
         crate::bounded_process::Deadline::after(std::time::Duration::from_secs(3)),
@@ -389,9 +442,14 @@ pub fn resolve_lane_account_models(
     for spec in specs.iter() {
         let mut account_snapshot = snapshot.clone();
         if spec.cli == cas_mux::SupervisorCli::Codex {
-            let account_dir = spec.config_dir.as_deref().or(spec.requester_config_dir.as_deref());
-            let home = codex_home_path(account_dir).ok_or("spawn refused: Codex account home is unavailable")?;
-            let binary_available = installed().is_some();
+            let local_home = if hub_models.is_none() {
+                let account_dir = spec.config_dir.as_deref().or(spec.requester_config_dir.as_deref());
+                let home = codex_home_path(account_dir).ok_or("spawn refused: Codex account home is unavailable")?;
+                let binary_available = installed().is_some();
+                Some((home, binary_available))
+            } else {
+                None
+            };
             account_snapshot.availability.retain(|identity, _| identity.harness != "codex");
             for recipe in registry.recipes.values().filter(|recipe| recipe.harness == cas_mux::SupervisorCli::Codex) {
                 let (availability, reason) = if let Some(listed) = hub_models {
@@ -399,8 +457,9 @@ pub fn resolve_lane_account_models(
                     let availability = if listed_here { CapabilityAvailability::Available } else { CapabilityAvailability::Unavailable };
                     (availability, format!("{HUB_CATALOGUE_EVIDENCE}: {} {}", if listed_here { "lists" } else { "does not list" }, recipe.model))
                 } else {
-                    let support = if binary_available {
-                        codex_account_model_support(&home, &recipe.model, now, &installed)
+                    let (home, binary_available) = local_home.as_ref().expect("direct mode resolved local codex home");
+                    let support = if *binary_available {
+                        codex_account_model_support(home, &recipe.model, now, &installed)
                     } else {
                         CodexModelSupport::Unverified("installed Codex version is unavailable".into())
                     };
@@ -414,8 +473,15 @@ pub fn resolve_lane_account_models(
                     CapabilityEvidence::new(availability, CapabilitySnapshot::now_ms()).with_reason(reason));
             }
         }
-        let mut decision = cas_factory::resolve_lane(lane, &account_snapshot)
-            .map_err(|error| format!("spawn refused before queueing: {error}"))?;
+        let (preferred, excluded) =
+            apply_frontier_quota_preference(lane, &mut account_snapshot, quota, now)?;
+        let mut decision = cas_factory::resolve_lane_with_preference(
+            lane,
+            &account_snapshot,
+            &preferred,
+            &excluded,
+        )
+        .map_err(|error| format!("spawn refused before queueing: {error}"))?;
         decision.spec.name = spec.name.clone();
         if decision.spec.cli == spec.cli {
             decision.spec.config_dir = spec.config_dir.clone();
@@ -1072,5 +1138,161 @@ mod tests {
         );
         assert!(gateway.contains("zen-eagle-20") && gateway.contains("factory.gateway"), "{gateway}");
         assert!(!gateway.contains("CLAUDE_CONFIG_DIR"), "{gateway}");
+    }
+
+    /// cas-df20e: frontier lanes (`standard`/`heavy`) pick the eligible provider
+    /// with the highest live headroom (skipping exhausted or cooled-down
+    /// providers), while non-frontier `light` keeps its static Codex order.
+    #[test]
+    fn frontier_lane_quota_balancing_picks_headroom_and_preserves_light_lane_cas_df20e() {
+        use cas_workflow::account_registry::UsageWindow;
+        use cas_workflow::provider_quota::{
+            HubAccountQuotaInput, ProviderQuotaSource, QuotaProvider, score_hub_accounts,
+        };
+
+        let now = chrono::Utc::now();
+        let reset = Some(now + chrono::Duration::hours(6));
+        let account = |provider, used, cooldown: Option<chrono::DateTime<chrono::Utc>>| {
+            HubAccountQuotaInput {
+                provider,
+                routable: true,
+                disabled: false,
+                cooldown_until: cooldown,
+                model_cooldowns: Vec::new(),
+                windows: vec![UsageWindow {
+                    name: "weekly".into(),
+                    used_percent: Some(used),
+                    resets_at: reset,
+                }],
+                observed_at: Some(now),
+                source: ProviderQuotaSource::Hub,
+            }
+        };
+
+        let registry = cas_factory::registry().unwrap();
+        let now_ms = cas_factory::CapabilitySnapshot::now_ms();
+        let mut snapshot = cas_factory::CapabilitySnapshot::default();
+        for id in [
+            "claude_opus_5_5_xhigh",
+            "claude_fable_5_2_high",
+            "claude_opus_5_5_max",
+            "codex_astra_6_3_high",
+            "codex_astra_6_3_max",
+            "codex_sol_6_2_medium",
+            "agy_default",
+        ] {
+            snapshot.record(
+                cas_factory::recipe_route_identity(&registry.recipes[id], "default"),
+                cas_factory::CapabilityEvidence::new(cas_factory::CapabilityAvailability::Available, now_ms),
+            );
+        }
+        let hub_models: Vec<String> = ["claude-opus-5-5", "claude-fable-5-2", "gpt-6.3-astra", "gpt-6.2-sol", "gemini-4-neon-xhigh"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+
+        // Agy has most headroom (80% left) -> standard & heavy pick agy_default.
+        let agy_wins = score_hub_accounts(
+            &[
+                account(QuotaProvider::Claude, 80.0, None),
+                account(QuotaProvider::Codex, 50.0, None),
+                account(QuotaProvider::Agy, 20.0, None),
+            ],
+            90,
+            now,
+        );
+        for lane in ["standard", "heavy"] {
+            let mut specs = vec![cas_mux::WorkerSpec::builtin_default()];
+            let (recipe, _) = resolve_lane_account_models_with_quota(
+                lane,
+                &mut specs,
+                &snapshot,
+                Some(&hub_models),
+                Some(&agy_wins),
+                now,
+            )
+            .unwrap();
+            assert_eq!(recipe, "agy_default", "{lane}");
+            assert_eq!(specs[0].cli, cas_mux::SupervisorCli::Agy, "{lane}");
+            assert_eq!(specs[0].model.as_deref(), Some("gemini-4-neon-xhigh"), "{lane}");
+        }
+
+        // Light lane is NOT frontier-balanced: stays Codex even when Agy/Claude have more headroom.
+        let mut light_specs = vec![cas_mux::WorkerSpec {
+            cli: cas_mux::SupervisorCli::Codex,
+            ..Default::default()
+        }];
+        let (light_recipe, _) = resolve_lane_account_models_with_quota(
+            "light",
+            &mut light_specs,
+            &snapshot,
+            Some(&hub_models),
+            Some(&agy_wins),
+            now,
+        )
+        .unwrap();
+        assert_eq!(light_recipe, "codex_sol_6_2_medium");
+
+        // Claude exhausted (95%) + Agy in cooldown -> Codex wins standard & heavy.
+        let codex_wins = score_hub_accounts(
+            &[
+                account(QuotaProvider::Claude, 95.0, None),
+                account(QuotaProvider::Codex, 40.0, None),
+                account(QuotaProvider::Agy, 10.0, Some(now + chrono::Duration::minutes(10))),
+            ],
+            90,
+            now,
+        );
+        let mut std_specs = vec![cas_mux::WorkerSpec::builtin_default()];
+        let (std_recipe, _) = resolve_lane_account_models_with_quota(
+            "standard",
+            &mut std_specs,
+            &snapshot,
+            Some(&hub_models),
+            Some(&codex_wins),
+            now,
+        )
+        .unwrap();
+        assert_eq!(std_recipe, "codex_astra_6_3_high");
+        assert_eq!(std_specs[0].cli, cas_mux::SupervisorCli::Codex);
+
+        // All three exhausted/cooldown -> fails closed before queueing.
+        let all_blocked = score_hub_accounts(
+            &[
+                account(QuotaProvider::Claude, 95.0, None),
+                account(QuotaProvider::Codex, 92.0, None),
+                account(QuotaProvider::Agy, 10.0, Some(now + chrono::Duration::minutes(10))),
+            ],
+            90,
+            now,
+        );
+        let mut blocked_snapshot = snapshot.clone();
+        let (preferred, excluded) = apply_frontier_quota_preference(
+            "standard",
+            &mut blocked_snapshot,
+            Some(&all_blocked),
+            now,
+        )
+        .unwrap();
+        assert!(preferred.is_empty());
+        let excluded_clis: Vec<_> = excluded.iter().map(|(cli, _)| *cli).collect();
+        assert_eq!(
+            excluded_clis,
+            vec![
+                cas_mux::SupervisorCli::Claude,
+                cas_mux::SupervisorCli::Codex,
+                cas_mux::SupervisorCli::Agy,
+            ]
+        );
+        let mut blocked_specs = vec![cas_mux::WorkerSpec::builtin_default()];
+        assert!(resolve_lane_account_models_with_quota(
+            "standard",
+            &mut blocked_specs,
+            &snapshot,
+            Some(&hub_models),
+            Some(&all_blocked),
+            now,
+        )
+        .is_err());
     }
 }

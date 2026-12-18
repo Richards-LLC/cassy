@@ -7,7 +7,7 @@ use cas_project::{ai_enrichment, store};
 use cas_runtime::{bounded_process, config, harness_policy, timings};
 use cas_workflow::{
     account_lifecycle, account_registry, account_selection, accounts, cloud, factory_binary_skew,
-    quality_ledger,
+    provider_quota, quality_ledger,
 };
 
 #[cfg(test)]

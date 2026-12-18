@@ -86,20 +86,78 @@ pub fn build_lane_spawn_specs(
     workers_json: Option<&str>,
     snapshot: &cas_factory::CapabilitySnapshot,
 ) -> Result<(Vec<cas_mux::WorkerSpec>, String, Vec<String>), String> {
+    build_lane_spawn_specs_with_quota(
+        slots,
+        lane,
+        config_dir,
+        workers_json,
+        snapshot,
+        None,
+        chrono::Utc::now(),
+    )
+}
+
+/// Same as [`build_lane_spawn_specs`], incorporating live Home Gateway quota
+/// headroom for frontier lanes (`standard`/`heavy`).
+pub fn build_lane_spawn_specs_with_quota(
+    slots: usize,
+    lane: &str,
+    config_dir: Option<&str>,
+    workers_json: Option<&str>,
+    snapshot: &cas_factory::CapabilitySnapshot,
+    quota: Option<&crate::provider_quota::ProviderQuotaSnapshot>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(Vec<cas_mux::WorkerSpec>, String, Vec<String>), String> {
     let worker_spec_jsons = parse_spawn_worker_specs(workers_json, slots)?;
     if slots == 0 {
         return Err("lane spawn requires at least one worker slot".to_string());
     }
     validate_lane_request(lane, false, false, false).map_err(|error| error.to_string())?;
 
-    // Bind Codex accounts before consulting model availability. A default or
-    // different account must not select or refuse this account's recipe.
-    let primary = resolve_lane_specs(lane, slots, &Default::default()).map_err(|error| error.to_string())?;
-    let decisions = if primary[0].spec.cli == cas_mux::SupervisorCli::Codex {
+    let mut effective_snapshot = snapshot.clone();
+    let (preferred, excluded) = crate::factory_auth_health::apply_frontier_quota_preference(
+        lane,
+        &mut effective_snapshot,
+        quota,
+        now,
+    )?;
+
+    // Bind direct-mode Codex accounts before consulting local model
+    // availability. When hub-catalogue evidence is already in `snapshot`, use
+    // it immediately so gateway-routed lanes pick a hub-served recipe up front.
+    let mut empty_snapshot = cas_factory::CapabilitySnapshot::default();
+    let _ = crate::factory_auth_health::apply_frontier_quota_preference(
+        lane,
+        &mut empty_snapshot,
+        quota,
+        now,
+    );
+    let primary = cas_factory::resolve_lane_with_preference(
+        lane,
+        &empty_snapshot,
+        &preferred,
+        &excluded,
+    )
+    .map_err(|error| error.to_string())?;
+    let codex_uses_hub_catalogue = effective_snapshot.availability.iter().any(|(identity, evidence)| {
+        identity.harness == "codex"
+            && evidence
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.starts_with(crate::factory_auth_health::HUB_CATALOGUE_EVIDENCE))
+    });
+    let decision = if primary.spec.cli == cas_mux::SupervisorCli::Codex && !codex_uses_hub_catalogue {
         primary
     } else {
-        resolve_lane_specs(lane, slots, snapshot).map_err(|error| error.to_string())?
+        cas_factory::resolve_lane_with_preference(
+            lane,
+            &effective_snapshot,
+            &preferred,
+            &excluded,
+        )
+        .map_err(|error| error.to_string())?
     };
+    let decisions: Vec<_> = (0..slots).map(|_| decision.clone()).collect();
     let recipe_id = decisions
         .first()
         .ok_or_else(|| "lane spawn has no worker slots".to_string())?
@@ -194,6 +252,31 @@ pub(super) fn resolve_spawn_specs_with_project_config(
     workers_json: Option<&str>,
     project_config: Option<std::path::PathBuf>,
 ) -> Result<(Vec<cas_mux::WorkerSpec>, String, Vec<bool>), String> {
+    resolve_spawn_specs_with_project_config_and_quota(
+        slots,
+        cli,
+        model,
+        effort,
+        config_dir,
+        workers_json,
+        project_config,
+        None,
+        chrono::Utc::now(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
+    slots: usize,
+    cli: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
+    config_dir: Option<&str>,
+    workers_json: Option<&str>,
+    project_config: Option<std::path::PathBuf>,
+    quota: Option<&crate::provider_quota::ProviderQuotaSnapshot>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(Vec<cas_mux::WorkerSpec>, String, Vec<bool>), String> {
     let worker_spec_jsons = parse_spawn_worker_specs(workers_json, slots)?;
     let parsed_cli = parse_spawn_cli(cli)?;
     let parsed_effort = parse_spawn_effort(effort)?;
@@ -272,6 +355,39 @@ pub(super) fn resolve_spawn_specs_with_project_config(
             spec.cli = cli;
         }
         if !cli_explicit
+            && !configured_cli
+            && llm.cli.is_none()
+            && !model_explicit
+            && let Some(quota) = quota.filter(|quota| quota.is_ok())
+        {
+            let frontier = [
+                (
+                    cas_mux::SupervisorCli::Claude,
+                    Some(default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)),
+                ),
+                (
+                    cas_mux::SupervisorCli::Codex,
+                    Some(default_worker_model_for_cli(cas_mux::SupervisorCli::Codex)),
+                ),
+                (
+                    cas_mux::SupervisorCli::Agy,
+                    Some(default_worker_model_for_cli(cas_mux::SupervisorCli::Agy)),
+                ),
+            ];
+            let (ordered, excluded) = quota.order_harnesses(&frontier, now);
+            let Some(&chosen) = ordered.first() else {
+                let reasons = excluded
+                    .into_iter()
+                    .map(|(_, reason)| reason)
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                return Err(format!(
+                    "spawn refused: no frontier provider has remaining quota headroom ({reasons})"
+                ));
+            };
+            spec.cli = chosen;
+            cli_source = "quota";
+        } else if !cli_explicit
             && !configured_cli
             && llm.cli.is_none()
             && spec.cli == cas_mux::SupervisorCli::Claude
@@ -595,7 +711,34 @@ pub fn resolve_spawn_lane_accounts(
     now: chrono::DateTime<chrono::Utc>,
     collect: impl FnOnce() -> std::io::Result<Vec<crate::account_registry::Account>>,
 ) -> Result<(String, Vec<String>), String> {
-    let original = match resolve_lane_account_models(lane, specs, snapshot, hub_models) {
+    resolve_spawn_lane_accounts_with_quota(
+        lane,
+        specs,
+        automatic,
+        snapshot,
+        hub_models,
+        None,
+        policy,
+        now,
+        collect,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_spawn_lane_accounts_with_quota(
+    lane: &str,
+    specs: &mut [cas_mux::WorkerSpec],
+    automatic: &[bool],
+    snapshot: &cas_factory::CapabilitySnapshot,
+    hub_models: Option<&[String]>,
+    quota: Option<&crate::provider_quota::ProviderQuotaSnapshot>,
+    policy: &crate::config::AccountsConfig,
+    now: chrono::DateTime<chrono::Utc>,
+    collect: impl FnOnce() -> std::io::Result<Vec<crate::account_registry::Account>>,
+) -> Result<(String, Vec<String>), String> {
+    let original = match crate::factory_auth_health::resolve_lane_account_models_with_quota(
+        lane, specs, snapshot, hub_models, quota, now,
+    ) {
         Ok(decision) => return Ok(decision),
         Err(error) => error,
     };
@@ -612,14 +755,24 @@ pub fn resolve_spawn_lane_accounts(
             let mut candidate = spec.clone();
             candidate.config_dir = Some(account.folder.to_string_lossy().into_owned());
             account.provider == crate::accounts::Provider::Codex
-                && resolve_lane_account_models(lane, std::slice::from_mut(&mut candidate), snapshot, hub_models).is_ok()
+                && crate::factory_auth_health::resolve_lane_account_models_with_quota(
+                    lane,
+                    std::slice::from_mut(&mut candidate),
+                    snapshot,
+                    hub_models,
+                    quota,
+                    now,
+                )
+                .is_ok()
         }).cloned().collect::<Vec<_>>();
         if let Some(choice) = crate::account_selection::launch_choice(&supported, crate::accounts::Provider::Codex, now, policy).recommended {
             account_notices.push(format!("Automatic Codex account {} verifies lane {lane}", choice.account.folder.display()));
             spec.config_dir = Some(choice.account.folder.to_string_lossy().into_owned());
         }
     }
-    let (recipe, mut warnings) = resolve_lane_account_models(lane, specs, snapshot, hub_models)?;
+    let (recipe, mut warnings) = crate::factory_auth_health::resolve_lane_account_models_with_quota(
+        lane, specs, snapshot, hub_models, quota, now,
+    )?;
     warnings.extend(account_notices);
     Ok((recipe, warnings))
 }

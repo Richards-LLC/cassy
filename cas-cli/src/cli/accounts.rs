@@ -42,6 +42,22 @@ impl AccountWorkflowHooks for Host {
         Box::new(crate::hub::shared_quota(home))
     }
 
+    fn provider_quota(
+        &self,
+        home: &Path,
+        cas_root: Option<&Path>,
+        threshold: u8,
+        use_cache: bool,
+    ) -> crate::provider_quota::ProviderQuotaSnapshot {
+        crate::hub::provider_quota(
+            home,
+            cas_root,
+            threshold,
+            use_cache,
+            || Some(super::limits::antigravity_usage().into()),
+        )
+    }
+
     fn probe_login_state(&self, account: &Account) -> LoginState {
         match account.provider {
             Provider::Claude => super::claude::probe_login_state(&account.name, &account.folder),

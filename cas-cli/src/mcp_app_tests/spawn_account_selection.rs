@@ -453,3 +453,268 @@ async fn gateway_enabled_spawn_skips_local_oauth_and_fails_closed_cas_2940() {
         .expect_err("direct mode must still reject a Codex folder missing auth.json");
     assert!(direct_err.message.contains("auth.json"), "{}", direct_err.message);
 }
+
+/// cas-df20e: end-to-end quota-aware frontier balancing on a clean machine with
+/// zero local ~/.claude-*/~/.codex-* folders, fusing local `agy usage` when the
+/// hub omits Antigravity quota signals, respecting hub cooldowns, surfacing one
+/// compact headroom line in `worker_status` and `<cas-state>`, and honoring
+/// explicit `cli=` overrides (failing closed when gateway=on and unreachable).
+#[cfg(unix)]
+#[tokio::test]
+async fn gateway_quota_aware_frontier_worker_balancing_visibility_and_explicit_override_cas_df20e() {
+    use cas_store::SpawnQueueStore;
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Arc, Mutex};
+
+    let mut env = TestEnvGuard::temp_home();
+    let bin = env.home().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let codex = bin.join("codex");
+    std::fs::write(
+        &codex,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 99.0.0'; exit 0; fi\n\
+         if [ \"$1\" = sandbox ]; then exit 0; fi\n\
+         echo 'Not logged in'; exit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(&claude, "#!/bin/sh\necho '{\"loggedIn\":false}'\n").unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Fake `agy usage --json` returning Gemini 20% used (80% left).
+    let agy = bin.join("agy");
+    std::fs::write(
+        &agy,
+        r#"#!/bin/sh
+if [ "$1" = usage ]; then
+  printf '%s\n' '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini models","buckets":[{"window":"weekly","remaining_fraction":0.8,"reset_time":"2027-01-01T00:00:00Z"}]}]}}}'
+  exit 0
+fi
+exit 1
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let test_name = "mcp_app_tests::spawn_account_selection::gateway_quota_aware_frontier_worker_balancing_visibility_and_explicit_override_cas_df20e";
+    if std::env::var_os("GATEWAY_QUOTA_BALANCE_CHILD").is_none() {
+        let paths = std::env::join_paths(
+            std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test_name, "--nocapture"])
+            .env("PATH", paths)
+            .env("GATEWAY_QUOTA_BALANCE_CHILD", "1")
+            .env_remove(cas_mux::gateway::ROUTE_ENV)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        crate::test_child::assert_passed(&String::from_utf8_lossy(&output.stdout), test_name);
+        return;
+    }
+
+    env.set("CAS_TEST_CLAUDE_BIN", &claude);
+    env.remove("CODEX_HOME");
+    env.remove("CLAUDE_CONFIG_DIR");
+    env.remove(cas_mux::gateway::ROUTE_ENV);
+
+    let project = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = crate::bounded_process::Command::new("git")
+            .args(args)
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    };
+    git(&["init", "-b", "main"]);
+    git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "fixture"]);
+    let root = crate::store::init_cas_dir(project.path()).unwrap();
+    let tasks = crate::store::open_task_store(&root).unwrap();
+    let mut epic = cas_types::Task::new("cas-qb-epic".into(), "Quota balancing".into());
+    epic.task_type = cas_types::TaskType::Epic;
+    tasks.add(&epic).unwrap();
+
+    let key = env.home().join("gateway.key");
+    std::fs::write(&key, "fixture-gateway-key\n").unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Mock gateway /v1/models serving Claude, Codex, and Antigravity frontier models.
+    let gw_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", gw_listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let body = r#"{"data":[{"id":"claude-opus-5-5"},{"id":"claude-fable-5-2"},{"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#;
+        for mut stream in gw_listener.incoming().flatten() {
+            let mut req = [0u8; 2048];
+            let n = stream.read(&mut req).unwrap_or(0);
+            let ok = String::from_utf8_lossy(&req[..n]).contains("Bearer fixture-gateway-key");
+            let status = if ok { "200 OK" } else { "401 Unauthorized" };
+            let _ = stream.write_all(
+                format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+            );
+        }
+    });
+
+    // Mock dashboard /v0/management/auth-files with mutable response body so we can
+    // exercise both Agy-wins and Codex-wins (Claude exhausted + Agy in cooldown).
+    let now = chrono::Utc::now();
+    let reset = (now + chrono::Duration::hours(6)).timestamp();
+    let observed = now.to_rfc3339();
+    let cooldown = (now + chrono::Duration::minutes(20)).to_rfc3339();
+    let dash_body = Arc::new(Mutex::new(
+        serde_json::json!({"files": [
+            {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
+                "Anthropic-Ratelimit-Unified-7d-Utilization": "0.85", "Anthropic-Ratelimit-Unified-7d-Reset": reset
+            }}},
+            {"provider": "codex", "email": "x@example.com", "id_token": {"plan_type": "pro"}, "quota": {"observed_at": observed, "signals": {
+                "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "60", "X-Codex-Primary-Reset-At": reset
+            }}},
+            {"provider": "antigravity", "email": "a@example.com", "disabled": false, "unavailable": false},
+        ]})
+        .to_string(),
+    ));
+    let dash_body_srv = dash_body.clone();
+    let dash_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let dashboard = format!("http://{}", dash_listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in dash_listener.incoming().flatten() {
+            let mut req = [0u8; 2048];
+            let n = stream.read(&mut req).unwrap_or(0);
+            let line = String::from_utf8_lossy(&req[..n]).lines().next().unwrap_or_default().to_string();
+            let body = if line.starts_with("GET /v0/management/auth-files ") {
+                dash_body_srv.lock().unwrap().clone()
+            } else {
+                r#"{"items":[]}"#.to_string()
+            };
+            let _ = stream.write_all(
+                format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+            );
+        }
+    });
+
+    std::fs::create_dir_all(env.home().join(".cas")).unwrap();
+    std::fs::write(
+        env.home().join(".cas/config.toml"),
+        format!(
+            "[factory.gateway]\ndashboard = \"{dashboard}\"\ndashboard_key_file = \"{}\"\n",
+            key.display()
+        ),
+    )
+    .unwrap();
+    let write_project_gw = |url: &str| {
+        std::fs::write(
+            root.join("config.toml"),
+            format!("[factory.gateway]\nenabled = true\nendpoint = \"{url}\"\nkey_file = \"{}\"\n", key.display()),
+        )
+        .unwrap();
+    };
+    write_project_gw(&endpoint);
+
+    let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+    #[cfg(feature = "mcp-proxy")]
+    let service = crate::mcp::tools::service::CasService::new(core, None);
+    #[cfg(not(feature = "mcp-proxy"))]
+    let service = crate::mcp::tools::service::CasService::new(core);
+    let ctx = crate::mcp::fleet::FleetContext::operator("qb-fixture");
+    let queue = crate::store::open_spawn_queue_store(&root).unwrap();
+
+    // 1. Zero local OAuth folders: Claude 15% left, Codex 40% left, Agy 80% left (fused) ->
+    //    unpinned standard, heavy, and bare spawns all pick Agy automatically.
+    for (name, req) in [
+        ("qb-std-agy", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-std-agy","lane":"standard"})),
+        ("qb-hvy-agy", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-hvy-agy","lane":"heavy"})),
+        ("qb-bare-agy", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-bare-agy"})),
+    ] {
+        service
+            .factory_spawn_workers_in_with_name_source(&ctx, serde_json::from_value(req).unwrap(), None, &mut || panic!("explicit"))
+            .await
+            .unwrap_or_else(|e| panic!("{name} failed: {e}"));
+        let rows = queue.peek(32).unwrap();
+        let spec: cas_mux::WorkerSpec = serde_json::from_str(rows.last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
+        assert_eq!(spec.cli, cas_mux::SupervisorCli::Agy, "{name}");
+        assert_eq!(spec.model.as_deref(), Some("gemini-4-neon-xhigh"), "{name}");
+    }
+
+    // 2. Visibility: worker_status (summary=true & default) and <cas-state> surface compact headroom line.
+    let status_res = service
+        .factory_worker_status(serde_json::from_value(serde_json::json!({"action":"worker_status","summary":true})).unwrap())
+        .await
+        .unwrap();
+    let status_text = status_res
+        .content
+        .iter()
+        .filter_map(|block| block.as_text())
+        .map(|text| text.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        status_text.contains("Quota headroom: claude 15% left · codex 40% left · agy 80% left"),
+        "{status_text}"
+    );
+    let snap = crate::state_snapshot::render(&root, "qb-fixture", "sup").unwrap();
+    assert!(
+        snap.text.contains("quota: claude 15% left · codex 40% left · agy 80% left"),
+        "{}",
+        snap.text
+    );
+
+    // 3. Explicit cli=claude override stays honored even when Agy has 80% headroom.
+    service
+        .factory_spawn_workers_in_with_name_source(
+            &ctx,
+            serde_json::from_value(serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-explicit-claude","cli":"claude"})).unwrap(),
+            None,
+            &mut || panic!("explicit"),
+        )
+        .await
+        .unwrap();
+    let spec: cas_mux::WorkerSpec = serde_json::from_str(queue.peek(32).unwrap().last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
+
+    // 4. Claude exhausted (95%) + Agy in hub cooldown -> lane=standard shifts to Codex automatically.
+    *dash_body.lock().unwrap() = serde_json::json!({"files": [
+        {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.95", "Anthropic-Ratelimit-Unified-7d-Reset": reset
+        }}},
+        {"provider": "codex", "email": "x@example.com", "id_token": {"plan_type": "pro"}, "quota": {"observed_at": observed, "signals": {
+            "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "45", "X-Codex-Primary-Reset-At": reset
+        }}},
+        {"provider": "antigravity", "email": "a@example.com", "next_retry_after": cooldown},
+    ]})
+    .to_string();
+    service
+        .factory_spawn_workers_in_with_name_source(
+            &ctx,
+            serde_json::from_value(serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-std-codex","lane":"standard"})).unwrap(),
+            None,
+            &mut || panic!("explicit"),
+        )
+        .await
+        .unwrap();
+    let spec: cas_mux::WorkerSpec = serde_json::from_str(queue.peek(32).unwrap().last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
+    assert_eq!(spec.model.as_deref(), Some("gpt-6.3-astra"));
+
+    // 5. Explicit cli= override fails closed when gateway=on and hub is unreachable.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    write_project_gw(&format!("http://{closed}"));
+    let before = queue.peek(32).unwrap().len();
+    let err = service
+        .factory_spawn_workers_in_with_name_source(
+            &ctx,
+            serde_json::from_value(serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-down-claude","cli":"claude"})).unwrap(),
+            None,
+            &mut || panic!("explicit"),
+        )
+        .await
+        .expect_err("explicit cli= must fail closed when gateway=on and unreachable");
+    assert!(!err.message.is_empty());
+    assert_eq!(queue.peek(32).unwrap().len(), before);
+}

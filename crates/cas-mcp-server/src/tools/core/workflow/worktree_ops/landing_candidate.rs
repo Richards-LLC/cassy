@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 /// A candidate with no required job running and no receipt is unproven once
 /// this old: its CI never started, or it skipped the suite.
 const START_GRACE_MINUTES: i64 = 10;
+const MAX_RETIRED_COMMITS: usize = 64;
 
 /// `worktree_merge` refusals that hold a merge on the delivery's own review.
 pub const REVIEW_HOLD_REASONS: [&str; 5] = [
@@ -135,6 +136,7 @@ struct State {
     /// Tasks whose review waits for the build of their candidate, whichever
     /// candidate that turns out to be.
     unreviewed: Vec<String>,
+    retired_commits: Vec<String>,
 }
 
 impl State {
@@ -168,6 +170,19 @@ impl State {
         self.singles.extend(alone);
         self.waiting.splice(0..0, rest);
         Some(candidate)
+    }
+
+    fn remember_retired(&mut self, commits: &[String]) {
+        for commit in commits {
+            if commit.is_empty() {
+                continue;
+            }
+            self.retired_commits.retain(|seen| seen != commit);
+            self.retired_commits.push(commit.clone());
+        }
+        if let Some(excess) = self.retired_commits.len().checked_sub(MAX_RETIRED_COMMITS) {
+            self.retired_commits.drain(..excess);
+        }
     }
 }
 
@@ -421,7 +436,8 @@ impl Engine<'_> {
         landing_receipt::check_runs(self.repo, sha, self.slug)
     }
 
-    fn retire(&self, candidate: &Candidate) {
+    fn retire(&self, state: &mut State, candidate: &Candidate) {
+        state.remember_retired(&candidate.commits);
         crate::factory_ci_retry::retire_candidate_ci(self.repo, &candidate.reference, candidate.head());
     }
 
@@ -432,6 +448,32 @@ impl Engine<'_> {
         }).map(|(index, _)| index);
         let first = red.next()?;
         red.next().is_none().then_some(first)
+    }
+
+    fn commit_merge(
+        &self,
+        retired: &[String],
+        tree: &str,
+        head: &str,
+        source: &str,
+        base_message: &str,
+    ) -> Result<String, String> {
+        let mut attempt = 0u32;
+        loop {
+            let message = if attempt == 0 {
+                base_message.to_string()
+            } else {
+                format!("{base_message}\n\nCandidate rebuild {}.", attempt + 1)
+            };
+            let commit = landing_receipt::git_line(
+                self.repo,
+                &["commit-tree", tree, "-p", head, "-p", source, "-m", &message],
+            )?;
+            if !retired.iter().any(|old| old == &commit) {
+                return Ok(commit);
+            }
+            attempt += 1;
+        }
     }
 
     /// Merge `members` onto `tip` in order and publish the head. A member that
@@ -450,7 +492,7 @@ impl Engine<'_> {
                 message.push_str("\n\nCandidate republished after a cancelled CI run.");
             }
             let merged = super::super::premerge_verification::regenerated_merge_tree(self.repo, &head, &member.sha)
-                .and_then(|tree| landing_receipt::git_line(self.repo, &["commit-tree", &tree, "-p", &head, "-p", &member.sha, "-m", &message]));
+                .and_then(|tree| self.commit_merge(&state.retired_commits, &tree, &head, &member.sha, &message));
             let error = match merged {
                 Ok(commit) => {
                     head = commit;
@@ -510,7 +552,11 @@ impl Engine<'_> {
         state.unbuilt.retain(|unbuilt| standing(&unbuilt.member));
         // Enqueue already counted these deliveries as queued. Give them a
         // fresh proof on the new base without consulting the old head's CI.
-        state.waiting.extend(state.red.extract_if(.., |red| red.base != tip).map(|red| red.member));
+        let stale_red: Vec<Red> = state.red.extract_if(.., |red| red.base != tip).collect();
+        for red in stale_red {
+            state.remember_retired(std::slice::from_ref(&red.head));
+            state.waiting.push(red.member);
+        }
         state.waiting.retain(&standing);
         state.singles.retain(&standing);
         // A red run that was rerun is red no longer: the delivery is forgiven
@@ -527,17 +573,17 @@ impl Engine<'_> {
                 // A member left, the target moved or the candidate landed: the
                 // proof is spent. What still stands is proven again, first.
                 if !git.is_ancestor(&head, tip) {
-                    self.retire(&candidate);
+                    self.retire(state, &candidate);
                 }
                 state.waiting.splice(0..0, live);
             } else {
                 match self.runs(&head).map(|runs| proof(self.policy, &runs, candidate.published_at)) {
                     Some(Proof::Cancelled { .. }) if !candidate.republished => {
-                        self.retire(&candidate);
+                        self.retire(state, &candidate);
                         next = Some((candidate.members, candidate.reproof, true));
                     }
                     Some(Proof::Red { job, url, reason }) => {
-                        self.retire(&candidate);
+                        self.retire(state, &candidate);
                         let red = |member: &Member| Red {
                             member: member.clone(), base: candidate.base.clone(), head: head.clone(),
                             job: job.clone(), url: url.clone(), reason: reason.clone(),
@@ -576,7 +622,7 @@ impl Engine<'_> {
         let keep = |own: &Member| own.task != member.task || own == member;
         if state.candidate.as_ref().is_some_and(|candidate| candidate.members.iter().any(|own| !keep(own))) {
             let spent = state.dissolve(|_| false).expect("candidate in flight");
-            self.retire(&spent);
+            self.retire(state, &spent);
         }
         state.waiting.retain(keep);
         state.singles.retain(keep);
@@ -674,7 +720,7 @@ impl Engine<'_> {
             return candidate.members.iter().try_for_each(|own| self.measure(own));
         };
         let spent = state.dissolve(|_| false).expect("candidate in flight");
-        self.retire(&spent);
+        self.retire(state, &spent);
         state.waiting.retain(|own| own != &gone);
         Err(Hold { code: Some(code::PROOF_SPENT), ..pending(&member.sha, None, format!(
             "Landing candidate {}: {} is no longer parked at its commit for {} in this repository, so the proof is spent. The next pass proves what still stands.\n\n",
@@ -803,7 +849,7 @@ impl Engine<'_> {
         let head = proven.receipt.head.as_str();
         if proven.batch() && let Err(error) = covers {
             let spent = state.dissolve(|own| own.task == member.task).expect("candidate in flight");
-            self.retire(&spent);
+            self.retire(state, &spent);
             return Err(pending(&member.sha, None, format!(
                 "Landing candidate {head}: this delivery cannot land behind its batch ({error}). It is proven alone.\n\n",
             )));
@@ -1308,7 +1354,9 @@ mod tests {
     /// build still waits for the reduced candidate's.
     #[test]
     fn red_batch_reproves_without_its_culprit() {
-        let fixture = Fixture::new();
+        let mut fixture = Fixture::new();
+        fixture._env.set("GIT_AUTHOR_DATE", "1700000000 +0000");
+        fixture._env.set("GIT_COMMITTER_DATE", "1700000000 +0000");
         let (a, b) = (fixture.delivery("a"), fixture.delivery("b"));
         fixture.stage(&[a.clone(), b.clone()]);
         let batch = fixture.candidate();
@@ -1322,6 +1370,7 @@ mod tests {
         fixture.stage(&[]);
         let reduced = fixture.candidate();
         assert_eq!((reduced.members.as_slice(), reduced.reproof), ([a.clone()].as_slice(), true));
+        assert_ne!(reduced.head(), batch.commits[0], "reduced candidate must not reuse a retired batch commit");
         assert_eq!(fixture.retry(&a), CiStatus::Pending);
         fixture.checks(reduced.head(), &complete_except("suite shard 2/3", None));
         assert_eq!(fixture.retry(&a), CiStatus::Green { sha: reduced.head().to_string() }, "its review starts on the reduced candidate's build");
@@ -1342,6 +1391,7 @@ mod tests {
         let rebuilt = fixture.candidate();
         assert_eq!(rebuilt.base, reduced.head());
         assert_eq!(rebuilt.members, [b.clone()]);
+        assert_ne!(rebuilt.head(), batch.head(), "rebuilt candidate must not collide with the retired red batch head");
         assert_eq!(waits_on(&hold), rebuilt.head());
         fixture.checks(rebuilt.head(), &complete());
         assert_eq!(fixture.merge(&b).unwrap(), rebuilt.head());

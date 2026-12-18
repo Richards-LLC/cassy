@@ -51,6 +51,46 @@ fn skill_body_is_managed_and_covers_the_workflow() {
     assert!(body.starts_with("---\n"), "SKILL.md lacks frontmatter");
 }
 
+#[test]
+fn skill_installs_only_when_opted_in_via_optional_skills() {
+    let default_project = TempDir::new().expect("temp dir");
+    fs::create_dir_all(default_project.path().join(".cas")).unwrap();
+    cas::builtins::sync_all_builtins_for_project(
+        cas_mux::SupervisorCli::Claude,
+        default_project.path(),
+    )
+    .unwrap();
+    assert!(
+        !default_project
+            .path()
+            .join(format!(".claude/skills/{SKILL}"))
+            .exists(),
+        "{SKILL} must be omitted from default project installs"
+    );
+
+    let opted_in = TempDir::new().expect("temp dir");
+    fs::create_dir_all(opted_in.path().join(".cas")).unwrap();
+    fs::write(
+        opted_in.path().join(".cas/config.toml"),
+        format!("[skills]\noptional = [\"{SKILL}\"]\n"),
+    )
+    .unwrap();
+    cas::builtins::sync_all_builtins_for_project(
+        cas_mux::SupervisorCli::Claude,
+        opted_in.path(),
+    )
+    .unwrap();
+    for file in skill_files() {
+        assert!(
+            opted_in
+                .path()
+                .join(format!(".claude/skills/{SKILL}/{file}"))
+                .is_file(),
+            "opt-in project install missing {SKILL}/{file}"
+        );
+    }
+}
+
 fn node() -> Option<PathBuf> {
     let output = Command::new("node").arg("--version").output().ok()?;
     if !output.status.success() {

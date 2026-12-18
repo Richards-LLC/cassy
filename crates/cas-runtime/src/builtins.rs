@@ -293,7 +293,6 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
     BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/configuration.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/locators-and-accessibility.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/locators-and-accessibility.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/current-api.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/current-api.md") },
-    BuiltinFile { path: "skills/cas-tdd/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-tdd/SKILL.md") },
     BuiltinFile {
         path: "skills/finish/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/finish/SKILL.md"),
@@ -932,11 +931,7 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-github-issues/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-github-issues/SKILL.md"),
     },
-    // Legacy Nuxt redirect and corrected stack reference; authoring is stack-neutral.
-    BuiltinFile {
-        path: "skills/cas-nuxt-playwright/SKILL.md",
-        content: include_str!("../../../cas-cli/src/builtins/skills/cas-nuxt-playwright/SKILL.md"),
-    },
+    // Stack-specific reference under cas-playwright-tests; authoring is stack-neutral.
     BuiltinFile {
         path: "skills/cas-playwright-tests/references/nuxt-quasar-firebase.md",
         content: include_str!(
@@ -1219,10 +1214,8 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
     BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/configuration.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/locators-and-accessibility.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/locators-and-accessibility.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/current-api.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/current-api.md") },
-    BuiltinFile { path: "skills/cas-tdd/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-tdd/SKILL.md") },
     BuiltinFile { path: "skills/cas-writing-tests/agents/openai.yaml", content: include_str!("../../../cas-cli/src/builtins/codex/skills/cas-writing-tests/agents/openai.yaml") },
     BuiltinFile { path: "skills/cas-playwright-tests/agents/openai.yaml", content: include_str!("../../../cas-cli/src/builtins/codex/skills/cas-playwright-tests/agents/openai.yaml") },
-    BuiltinFile { path: "skills/cas-tdd/agents/openai.yaml", content: include_str!("../../../cas-cli/src/builtins/codex/skills/cas-tdd/agents/openai.yaml") },
     BuiltinFile {
         path: "skills/finish/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/finish/SKILL.md"),
@@ -1843,22 +1836,11 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-github-issues/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-github-issues/SKILL.md"),
     },
-    // cas-nuxt-playwright skill — codex mirror.
-    BuiltinFile {
-        path: "skills/cas-nuxt-playwright/SKILL.md",
-        content: include_str!("../../../cas-cli/src/builtins/skills/cas-nuxt-playwright/SKILL.md"),
-    },
     BuiltinFile {
         path: "skills/cas-playwright-tests/references/nuxt-quasar-firebase.md",
         content: include_str!(
             "../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/nuxt-quasar-firebase.md"
         ),
-    },
-    // Codex ignores `disable-model-invocation`; `agents/openai.yaml` is its
-    // opt-out from implicit invocation.
-    BuiltinFile {
-        path: "skills/cas-nuxt-playwright/agents/openai.yaml",
-        content: include_str!("../../../cas-cli/src/builtins/codex/skills/cas-nuxt-playwright/agents/openai.yaml"),
     },
     // cas-playwright-debug skill (cas-5e54) — codex mirror, byte-identical.
     BuiltinFile {
@@ -2133,7 +2115,7 @@ pub const GROK_BUILTIN_AGENTS: &[BuiltinFile] = &[
 /// Covers every factory-critical required capability (see
 /// `REQUIRED_FACTORY_CAPABILITIES`) AND every general Cassy skill Claude/Codex
 /// expose (see `GENERAL_PARITY_CAPABILITIES`: session-learn, codemap,
-/// project-overview, fallow, cas-nuxt-playwright, cas-codex-exec) in its OWN
+/// project-overview, fallow, cas-codex-exec) in its OWN
 /// right. A Grok session MUST NOT depend on implicitly inheriting `~/.claude`
 /// for ANY skill: the factory can run against a project-local `.grok` mirror or
 /// a `~/.grok` home with no Claude tree present, so every twin is installed here
@@ -2147,7 +2129,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
     BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/configuration.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/locators-and-accessibility.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/locators-and-accessibility.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/current-api.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/current-api.md") },
-    BuiltinFile { path: "skills/cas-tdd/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-tdd/SKILL.md") },
     BuiltinFile {
         path: "skills/finish/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/finish/SKILL.md"),
@@ -2431,10 +2412,10 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
     },
     // cas-20f2: full GENERAL-skill parity — Grok now owns twins for every
     // general Cassy skill Claude/Codex expose (session-learn, codemap,
-    // project-overview, fallow, cas-nuxt-playwright, cas-codex-exec), so a Grok
+    // project-overview, fallow, cas-codex-exec), so a Grok
     // session never has to fall back to `~/.claude`. Twins are the Claude
-    // sources with the `mcp__cas__` → `cas__` swap; fallow/cas-nuxt-playwright/
-    // cas-codex-exec make no CAS MCP calls so their twins are byte-identical.
+    // sources with the `mcp__cas__` → `cas__` swap; fallow/cas-codex-exec
+    // make no CAS MCP calls so their twins are byte-identical.
     BuiltinFile {
         path: "skills/session-learn/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/session-learn/SKILL.md"),
@@ -2774,10 +2755,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
     BuiltinFile {
         path: "skills/cas-github-issues/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-github-issues/SKILL.md"),
-    },
-    BuiltinFile {
-        path: "skills/cas-nuxt-playwright/SKILL.md",
-        content: include_str!("../../../cas-cli/src/builtins/skills/cas-nuxt-playwright/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-playwright-tests/references/nuxt-quasar-firebase.md",
@@ -3341,15 +3318,6 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability {
-        // cas-f0f0: technical drawings render from one model with a Node script and
-        // make no CAS MCP calls, so the twins are byte-identical to the Claude source.
-        id: "cas-technical-drawing",
-        claude: Some("skills/cas-technical-drawing"),
-        codex: Some("skills/cas-technical-drawing"),
-        grok: Some("skills/cas-technical-drawing"),
-        note: "",
-    },
-    RequiredCapability {
         // cas-1e7e: all harnesses need the same claim-first visualization guidance.
         id: "cas-dataviz",
         claude: Some("skills/cas-dataviz"),
@@ -3378,28 +3346,12 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
     RequiredCapability { id: "cas-writing-tests", claude: Some("skills/cas-writing-tests"), codex: Some("skills/cas-writing-tests"), grok: Some("skills/cas-writing-tests"), note: "" },
     RequiredCapability { id: "cas-playwright-tests", claude: Some("skills/cas-playwright-tests"), codex: Some("skills/cas-playwright-tests"), grok: Some("skills/cas-playwright-tests"), note: "" },
     RequiredCapability {
-        id: "cas-nuxt-playwright",
-        claude: Some("skills/cas-nuxt-playwright"),
-        codex: Some("skills/cas-nuxt-playwright"),
-        grok: Some("skills/cas-nuxt-playwright"),
-        note: "",
-    },
-    RequiredCapability {
         // cas-5e54: failure triage is tool-neutral shell work, so every
         // harness ships the same byte-identical procedure.
         id: "cas-playwright-debug",
         claude: Some("skills/cas-playwright-debug"),
         codex: Some("skills/cas-playwright-debug"),
         grok: Some("skills/cas-playwright-debug"),
-        note: "",
-    },
-    RequiredCapability {
-        // Project-agnostic implementation guidance belongs in every harness;
-        // the skill has no harness-specific tool syntax.
-        id: "cas-frontend-engineering",
-        claude: Some("skills/cas-frontend-engineering"),
-        codex: Some("skills/cas-frontend-engineering"),
-        grok: Some("skills/cas-frontend-engineering"),
         note: "",
     },
     RequiredCapability {
@@ -3837,6 +3789,12 @@ pub fn mark_missing_owned_references_for_replacement(
     let mut state = BuiltinReferenceState::load(target_dir)?;
     let mut marked = 0;
     for builtin in skills {
+        if let Some((skill_dir, _)) = skill_dir_child(builtin.path)
+            && OPTIONAL_PROJECT_SKILLS.contains(&skill_dir)
+            && !target_dir.join("skills").join(skill_dir).is_dir()
+        {
+            continue;
+        }
         if is_file_owned_by_managed_skill(builtin, skills)
             && !target_dir.join(builtin.path).exists()
             && state
@@ -4398,10 +4356,11 @@ fn sync_workflows(
 /// Sync all built-in files to .claude/ directory
 pub fn sync_all_builtins(claude_dir: &Path) -> std::io::Result<SyncResult> {
     let install_finish = prepare_claude_finish(claude_dir)?;
+    let skills = filtered_user_skills(BUILTIN_SKILLS);
     let mut result = sync_all_builtins_with_finish_policy(
         claude_dir,
         BUILTIN_AGENTS,
-        BUILTIN_SKILLS,
+        &skills,
         install_finish,
         &[],
     )?;
@@ -4414,7 +4373,8 @@ pub fn sync_all_builtins(claude_dir: &Path) -> std::io::Result<SyncResult> {
 /// Sync all built-in files to .codex/ directory
 pub fn sync_all_codex_builtins(codex_dir: &Path) -> std::io::Result<SyncResult> {
     let (install, policy) = prepare_finish(SupervisorCli::Codex, codex_dir)?;
-    let mut result = sync_all_builtins_with_finish_policy(codex_dir, CODEX_BUILTIN_AGENTS, CODEX_BUILTIN_SKILLS, install, &[])?;
+    let skills = filtered_user_skills(CODEX_BUILTIN_SKILLS);
+    let mut result = sync_all_builtins_with_finish_policy(codex_dir, CODEX_BUILTIN_AGENTS, &skills, install, &[])?;
     result.pruned_files.extend(policy.pruned_files);
     result.warnings.extend(policy.warnings);
     Ok(result)
@@ -4423,7 +4383,8 @@ pub fn sync_all_codex_builtins(codex_dir: &Path) -> std::io::Result<SyncResult> 
 /// Sync all built-in files to .grok/ directory (EPIC cas-8888, Phase 5).
 pub fn sync_all_grok_builtins(grok_dir: &Path) -> std::io::Result<SyncResult> {
     remove_legacy_grok_finish(grok_dir)?;
-    sync_all_builtins_inner(grok_dir, GROK_BUILTIN_AGENTS, GROK_BUILTIN_SKILLS)
+    let skills = filtered_user_skills(GROK_BUILTIN_SKILLS);
+    sync_all_builtins_inner(grok_dir, GROK_BUILTIN_AGENTS, &skills)
 }
 
 /// Sync all built-ins for a specific harness.
@@ -4441,20 +4402,46 @@ pub fn sync_all_builtins_for_harness(
         // user-level skill tree is written by the sync command.
         SupervisorCli::OpenCode => Ok(SyncResult::default()),
         // agy's global customization root is `~/.gemini/config`.
-        SupervisorCli::Agy => sync_all_builtins_inner(target_dir, NO_AGENTS, agy_builtin_skills()),
+        SupervisorCli::Agy => {
+            let skills = filtered_user_skills(agy_builtin_skills());
+            sync_all_builtins_inner(target_dir, NO_AGENTS, &skills)
+        }
     }
 }
 
-const OPTIONAL_PROJECT_SKILLS: &[&str] = &["fallow", "cas-nuxt-playwright", "cas-playwright-debug"];
+/// Optional builtin skills omitted from default project sync unless selected by
+/// stack detection or `[skills].optional`.
+const OPTIONAL_PROJECT_SKILLS: &[&str] = &[
+    "fallow",
+    "cas-playwright-debug",
+    "cas-frontend-engineering",
+    "cas-technical-drawing",
+];
 
-/// Sync project builtins while keeping stack-specific skills opt-in.
+/// Optional builtin skills also omitted from default user-level installs
+/// (`~/.claude`, `~/.codex`, `~/.grok`, `~/.gemini/config`, shared bases)
+/// unless explicitly opted in via `~/.cas/config.toml` `[skills].optional`.
+const USER_OPTIONAL_SKILLS: &[&str] = &[
+    "cas-frontend-engineering",
+    "cas-technical-drawing",
+];
+
+/// The user-level skill catalog for `harness` (omits [`USER_OPTIONAL_SKILLS`]
+/// unless enabled in `~/.cas/config.toml` `[skills].optional`).
+pub fn user_skill_catalog_for_harness(harness: SupervisorCli) -> Vec<BuiltinFile> {
+    filtered_user_skills(skill_catalog_for_harness(harness))
+}
+
+/// Sync project builtins while keeping stack-specific and opt-in skills out of
+/// default installs.
 ///
-/// The user-level sync functions intentionally retain the complete catalog.
-/// Test authoring skills are installed for every project. `fallow` belongs in JavaScript/TypeScript
-/// projects, the legacy `cas-nuxt-playwright` redirect remains in Nuxt projects, and
-/// `cas-playwright-debug` belongs in projects that run Playwright Test. A
-/// project can explicitly enable any of these ids in `[skills].optional` when
-/// detection cannot see an indirect or generated dependency.
+/// Test authoring skills are installed for every project. `fallow` belongs in
+/// JavaScript/TypeScript projects, `cas-playwright-debug` belongs in projects
+/// that run Playwright Test, `cas-frontend-engineering` belongs in frontend web
+/// projects, and `cas-technical-drawing` is explicit opt-in only. A project can
+/// explicitly enable any of these ids in `.cas/config.toml` `[skills].optional`
+/// (and `~/.cas/config.toml` `[skills].optional` opts `cas-frontend-engineering`
+/// and `cas-technical-drawing` into user-level installs).
 pub fn sync_all_builtins_for_project(
     harness: SupervisorCli,
     project_root: &Path,
@@ -4630,26 +4617,14 @@ fn builtin_skill_id(path: &str) -> Option<&str> {
     path.strip_prefix("skills/")?.split('/').next()
 }
 
-fn enabled_optional_project_skills(project_root: &Path) -> HashSet<&'static str> {
-    let mut enabled = HashSet::new();
-    let explicit = Config::load(&project_root.join(".cas"))
-        .ok()
-        .and_then(|config| config.skills)
-        .map(|skills| skills.optional)
-        .unwrap_or_default();
-
-    let explicit = explicit
+fn parse_explicit_optional_skills(ids: &[String]) -> HashSet<&'static str> {
+    let explicit: HashSet<String> = ids
         .iter()
         .map(|id| id.trim().to_ascii_lowercase())
-        .collect::<HashSet<_>>();
+        .collect();
+    let mut enabled = HashSet::new();
     if explicit.iter().any(|id| id == "fallow" || id == "cas-fallow") {
         enabled.insert("fallow");
-    }
-    if explicit
-        .iter()
-        .any(|id| id == "cas-nuxt-playwright" || id == "nuxt-playwright" || id == "nuxt")
-    {
-        enabled.insert("cas-nuxt-playwright");
     }
     if explicit
         .iter()
@@ -4657,6 +4632,50 @@ fn enabled_optional_project_skills(project_root: &Path) -> HashSet<&'static str>
     {
         enabled.insert("cas-playwright-debug");
     }
+    if explicit.iter().any(|id| {
+        id == "cas-frontend-engineering" || id == "frontend-engineering" || id == "frontend"
+    }) {
+        enabled.insert("cas-frontend-engineering");
+    }
+    if explicit
+        .iter()
+        .any(|id| id == "cas-technical-drawing" || id == "technical-drawing")
+    {
+        enabled.insert("cas-technical-drawing");
+    }
+    enabled
+}
+
+fn enabled_optional_user_skills() -> HashSet<&'static str> {
+    let explicit = Config::load(&crate::config::host_config_dir())
+        .ok()
+        .and_then(|config| config.skills)
+        .map(|skills| skills.optional)
+        .unwrap_or_default();
+    parse_explicit_optional_skills(&explicit)
+}
+
+fn filtered_user_skills(skills: &[BuiltinFile]) -> Vec<BuiltinFile> {
+    let optional = enabled_optional_user_skills();
+    skills
+        .iter()
+        .copied()
+        .filter(|builtin| {
+            let Some(skill_id) = builtin_skill_id(builtin.path) else {
+                return true;
+            };
+            !USER_OPTIONAL_SKILLS.contains(&skill_id) || optional.contains(skill_id)
+        })
+        .collect()
+}
+
+fn enabled_optional_project_skills(project_root: &Path) -> HashSet<&'static str> {
+    let explicit = Config::load(&project_root.join(".cas"))
+        .ok()
+        .and_then(|config| config.skills)
+        .map(|skills| skills.optional)
+        .unwrap_or_default();
+    let mut enabled = parse_explicit_optional_skills(&explicit);
 
     let package_path = project_root.join("package.json");
     let package = std::fs::read_to_string(&package_path)
@@ -4664,9 +4683,6 @@ fn enabled_optional_project_skills(project_root: &Path) -> HashSet<&'static str>
         .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok());
     if package_path.is_file() || project_contains_js_ts(project_root) {
         enabled.insert("fallow");
-    }
-    if package.as_ref().is_some_and(package_declares_nuxt) {
-        enabled.insert("cas-nuxt-playwright");
     }
     if package.as_ref().is_some_and(package_declares_playwright) {
         enabled.insert("cas-playwright-debug");
@@ -4684,11 +4700,30 @@ fn enabled_optional_project_skills(project_root: &Path) -> HashSet<&'static str>
     {
         enabled.insert("cas-playwright-debug");
     }
-    if ["nuxt.config.ts", "nuxt.config.js", "nuxt.config.mjs"]
+    if package.as_ref().is_some_and(package_declares_frontend)
+        || [
+            "nuxt.config.ts",
+            "nuxt.config.js",
+            "nuxt.config.mjs",
+            "next.config.js",
+            "next.config.mjs",
+            "next.config.ts",
+            "vite.config.ts",
+            "vite.config.js",
+            "vite.config.mts",
+            "vite.config.mjs",
+            "svelte.config.js",
+            "svelte.config.ts",
+            "astro.config.mjs",
+            "astro.config.ts",
+            "angular.json",
+            "quasar.config.js",
+            "quasar.config.ts",
+        ]
         .iter()
         .any(|name| project_root.join(name).is_file())
     {
-        enabled.insert("cas-nuxt-playwright");
+        enabled.insert("cas-frontend-engineering");
     }
     enabled
 }
@@ -4715,8 +4750,27 @@ fn project_contains_js_ts(project_root: &Path) -> bool {
         })
 }
 
-fn package_declares_nuxt(package: &serde_json::Value) -> bool {
-    package_declares_any(package, &["nuxt"])
+fn package_declares_frontend(package: &serde_json::Value) -> bool {
+    package_declares_any(
+        package,
+        &[
+            "nuxt",
+            "vue",
+            "react",
+            "react-dom",
+            "next",
+            "svelte",
+            "@sveltejs/kit",
+            "solid-js",
+            "@angular/core",
+            "astro",
+            "preact",
+            "@builder.io/qwik",
+            "quasar",
+            "vite",
+            "tailwindcss",
+        ],
+    )
 }
 
 fn package_declares_playwright(package: &serde_json::Value) -> bool {
@@ -5218,15 +5272,15 @@ pub fn prune_stale_user_skills_for_harness(
     harness_dir: &Path,
 ) -> std::io::Result<Vec<String>> {
     let builtins = match harness {
-        SupervisorCli::Claude => BUILTIN_SKILLS,
-        SupervisorCli::Codex => CODEX_BUILTIN_SKILLS,
-        SupervisorCli::Grok => GROK_BUILTIN_SKILLS,
+        SupervisorCli::Claude => filtered_user_skills(BUILTIN_SKILLS),
+        SupervisorCli::Codex => filtered_user_skills(CODEX_BUILTIN_SKILLS),
+        SupervisorCli::Grok => filtered_user_skills(GROK_BUILTIN_SKILLS),
         // OpenCode has no user-level skill tree; the process-local projection
         // is installed by its generated primary-agent config.
-        SupervisorCli::OpenCode => &[],
-        SupervisorCli::Agy => GROK_BUILTIN_SKILLS,
+        SupervisorCli::OpenCode => Vec::new(),
+        SupervisorCli::Agy => filtered_user_skills(GROK_BUILTIN_SKILLS),
     };
-    let keep = builtin_skill_dir_names(builtins);
+    let keep = builtin_skill_dir_names(&builtins);
     prune_stale_cas_skill_dirs(&harness_dir.join("skills"), &keep)
 }
 
@@ -5264,22 +5318,29 @@ pub fn install_parity_for_harness(harness: SupervisorCli, target_dir: &Path) -> 
     match harness {
         SupervisorCli::Claude => {
             let custom_command = custom_finish_command(target_dir).unwrap_or(true);
-            let skills: Vec<_> = BUILTIN_SKILLS
-                .iter()
-                .copied()
+            let skills: Vec<_> = filtered_user_skills(BUILTIN_SKILLS)
+                .into_iter()
                 .filter(|file| !custom_command || !is_finish_entrypoint(file))
                 .collect();
             install_parity(target_dir, BUILTIN_AGENTS, &skills)
         }
         SupervisorCli::Codex => {
             let personal = personal_codex_finish().is_some();
-            let skills: Vec<_> = CODEX_BUILTIN_SKILLS.iter().copied()
-                .filter(|file| !personal || !is_finish_entrypoint(file)).collect();
+            let skills: Vec<_> = filtered_user_skills(CODEX_BUILTIN_SKILLS)
+                .into_iter()
+                .filter(|file| !personal || !is_finish_entrypoint(file))
+                .collect();
             install_parity(target_dir, CODEX_BUILTIN_AGENTS, &skills)
         }
-        SupervisorCli::Grok => install_parity(target_dir, GROK_BUILTIN_AGENTS, GROK_BUILTIN_SKILLS),
+        SupervisorCli::Grok => {
+            let skills = filtered_user_skills(GROK_BUILTIN_SKILLS);
+            install_parity(target_dir, GROK_BUILTIN_AGENTS, &skills)
+        }
         SupervisorCli::OpenCode => InstallParity::default(),
-        SupervisorCli::Agy => install_parity(target_dir, NO_AGENTS, agy_builtin_skills()),
+        SupervisorCli::Agy => {
+            let skills = filtered_user_skills(agy_builtin_skills());
+            install_parity(target_dir, NO_AGENTS, &skills)
+        }
     }
 }
 
@@ -5388,9 +5449,10 @@ pub fn preview_all_builtins(claude_dir: &Path) -> std::io::Result<Vec<BuiltinCha
     let mut changes = Vec::new();
 
     let custom_command = custom_finish_command(claude_dir)?;
+    let skills = filtered_user_skills(BUILTIN_SKILLS);
     let all_builtins = BUILTIN_AGENTS
         .iter()
-        .chain(BUILTIN_SKILLS.iter())
+        .chain(skills.iter())
         .filter(|file| !custom_command || !is_finish_entrypoint(file));
 
     for builtin in all_builtins {
@@ -5411,9 +5473,10 @@ pub fn preview_all_builtins(claude_dir: &Path) -> std::io::Result<Vec<BuiltinCha
 pub fn preview_all_codex_builtins(codex_dir: &Path) -> std::io::Result<Vec<BuiltinChange>> {
     let mut changes = Vec::new();
 
+    let skills = filtered_user_skills(CODEX_BUILTIN_SKILLS);
     let all_builtins = CODEX_BUILTIN_AGENTS
         .iter()
-        .chain(CODEX_BUILTIN_SKILLS.iter())
+        .chain(skills.iter())
         .filter(|file| personal_codex_finish().is_none() || !is_finish_entrypoint(file));
 
     for builtin in all_builtins {
@@ -5435,7 +5498,8 @@ pub fn preview_all_codex_builtins(codex_dir: &Path) -> std::io::Result<Vec<Built
 pub fn preview_all_grok_builtins(grok_dir: &Path) -> std::io::Result<Vec<BuiltinChange>> {
     let mut changes = Vec::new();
 
-    let all_builtins = GROK_BUILTIN_AGENTS.iter().chain(GROK_BUILTIN_SKILLS.iter());
+    let skills = filtered_user_skills(GROK_BUILTIN_SKILLS);
+    let all_builtins = GROK_BUILTIN_AGENTS.iter().chain(skills.iter());
 
     for builtin in all_builtins {
         if let Some((old, new)) = preview_builtin(builtin, grok_dir)? {
@@ -5463,7 +5527,10 @@ pub fn preview_all_builtins_for_harness(
         // OpenCode has no user-level skill tree to preview; its process-local
         // projection is rendered at launch.
         SupervisorCli::OpenCode => Ok(Vec::new()),
-        SupervisorCli::Agy => preview_catalog_changes(NO_AGENTS, agy_builtin_skills(), target_dir),
+        SupervisorCli::Agy => {
+            let skills = filtered_user_skills(agy_builtin_skills());
+            preview_catalog_changes(NO_AGENTS, &skills, target_dir)
+        }
     }
 }
 
@@ -5887,8 +5954,8 @@ This is the body content."#;
             for name in ["cas-worker", "cas-task-tracking", "cas-qa-craft", "cas-writing-tests", "cas-playwright-tests"] {
                 assert!(visible.iter().any(|(listed, _)| *listed == name), "{harness:?}: {name}");
             }
-            assert!(catalog.iter().any(|(name, _)| *name == "cas-technical-drawing"));
-            assert!(!visible.iter().any(|(name, _)| *name == "cas-technical-drawing"));
+            assert!(catalog.iter().any(|(name, _)| *name == "cas-test-audit"));
+            assert!(!visible.iter().any(|(name, _)| *name == "cas-test-audit"));
             let chars: usize = visible.iter()
                 .map(|(name, description)| format!("- {name}: {description}\n").chars().count())
                 .sum();
@@ -7857,8 +7924,9 @@ This is the body content."#;
             );
             assert_eq!(
                 parity.checked,
-                agent_catalog_for_harness(harness).len() + skill_catalog_for_harness(harness).len(),
-                "{harness:?} clean install must compare the complete catalog"
+                agent_catalog_for_harness(harness).len()
+                    + user_skill_catalog_for_harness(harness).len(),
+                "{harness:?} clean install must compare the complete user-level catalog"
             );
         }
 
@@ -7975,16 +8043,18 @@ This is the body content."#;
             (SupervisorCli::OpenCode, ".opencode"),
         ] {
             let project = tempfile::tempdir().unwrap();
-            let legacy_refs = project.path().join(dir).join("skills/cas-tdd/references");
-            std::fs::create_dir_all(&legacy_refs).unwrap();
-            std::fs::write(legacy_refs.join("tests.md"),
-                include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/references/tests.md")).unwrap();
-            let custom = [35_u8, 32_u8, 88_u8, 10_u8];
-            std::fs::write(legacy_refs.join("custom.md"), custom).unwrap();
+            let retired_managed = project.path().join(dir).join("skills/cas-tdd");
+            std::fs::create_dir_all(&retired_managed).unwrap();
+            std::fs::write(
+                retired_managed.join("SKILL.md"),
+                "---\nname: cas-tdd\nmetadata:\n  managed_by: cas\n---\nretired\n",
+            )
+            .unwrap();
             sync_all_builtins_for_project(harness, project.path()).unwrap();
-            assert!(!legacy_refs.join("tests.md").exists());
-            assert_eq!(std::fs::read(legacy_refs.join("custom.md")).unwrap(), custom);
-            assert!(project.path().join(dir).join("skills/cas-tdd/SKILL.md").is_file());
+            assert!(
+                !retired_managed.exists(),
+                "{harness:?}: retired managed cas-tdd stub must be pruned"
+            );
             for name in ["cas-writing-tests", "cas-playwright-tests", "cas-browser-audit"] {
                 let skill_dir = project.path().join(dir).join("skills").join(name);
                 let body = std::fs::read_to_string(skill_dir.join("SKILL.md")).unwrap();
@@ -8004,55 +8074,194 @@ This is the body content."#;
     }
 
     #[test]
-    fn test_builtin_skills_contains_cas_nuxt_playwright() {
-        let expected = [
+    fn test_retired_skill_stubs_stay_out_of_every_catalog_and_nuxt_reference_remains() {
+        for retired in [
+            "skills/cas-tdd/SKILL.md",
+            "skills/cas-tdd/agents/openai.yaml",
             "skills/cas-nuxt-playwright/SKILL.md",
-            "skills/cas-playwright-tests/references/nuxt-quasar-firebase.md",
-        ];
-        for p in expected {
-            assert!(
-                BUILTIN_SKILLS.iter().any(|b| b.path == p),
-                "{p} missing from BUILTIN_SKILLS"
-            );
-            assert!(
-                CODEX_BUILTIN_SKILLS.iter().any(|b| b.path == p),
-                "{p} missing from CODEX_BUILTIN_SKILLS"
-            );
+            "skills/cas-nuxt-playwright/agents/openai.yaml",
+        ] {
+            for (name, catalog) in [
+                ("BUILTIN_SKILLS", BUILTIN_SKILLS),
+                ("CODEX_BUILTIN_SKILLS", CODEX_BUILTIN_SKILLS),
+                ("GROK_BUILTIN_SKILLS", GROK_BUILTIN_SKILLS),
+            ] {
+                assert!(
+                    !catalog.iter().any(|b| b.path == retired),
+                    "{name} still ships expired redirect stub {retired}"
+                );
+            }
         }
 
-        let entry = BUILTIN_SKILLS
-            .iter()
-            .find(|b| b.path == "skills/cas-nuxt-playwright/SKILL.md")
-            .unwrap();
-    }
-
-    #[test]
-    fn test_cas_nuxt_playwright_mirrors_are_identical() {
-        let claude = BUILTIN_SKILLS
-            .iter()
-            .find(|b| b.path == "skills/cas-nuxt-playwright/SKILL.md")
-            .expect("BUILTIN_SKILLS missing cas-nuxt-playwright SKILL.md");
-        let codex = CODEX_BUILTIN_SKILLS
-            .iter()
-            .find(|b| b.path == "skills/cas-nuxt-playwright/SKILL.md")
-            .expect("CODEX_BUILTIN_SKILLS missing cas-nuxt-playwright SKILL.md");
-        assert_eq!(
-            claude.content, codex.content,
-            "cas-nuxt-playwright SKILL.md .claude and .codex copies must be byte-identical",
-        );
-
+        let nuxt_ref = "skills/cas-playwright-tests/references/nuxt-quasar-firebase.md";
         let claude_ref = BUILTIN_SKILLS
             .iter()
-            .find(|b| b.path == "skills/cas-playwright-tests/references/nuxt-quasar-firebase.md")
+            .find(|b| b.path == nuxt_ref)
             .expect("BUILTIN_SKILLS missing nuxt-quasar-firebase.md");
         let codex_ref = CODEX_BUILTIN_SKILLS
             .iter()
-            .find(|b| b.path == "skills/cas-playwright-tests/references/nuxt-quasar-firebase.md")
+            .find(|b| b.path == nuxt_ref)
             .expect("CODEX_BUILTIN_SKILLS missing nuxt-quasar-firebase.md");
-        assert_eq!(
-            claude_ref.content, codex_ref.content,
-            "nuxt-quasar-firebase.md .claude and .codex copies must be byte-identical",
-        );
+        let grok_ref = GROK_BUILTIN_SKILLS
+            .iter()
+            .find(|b| b.path == nuxt_ref)
+            .expect("GROK_BUILTIN_SKILLS missing nuxt-quasar-firebase.md");
+        assert_eq!(claude_ref.content, codex_ref.content);
+        assert_eq!(claude_ref.content, grok_ref.content);
+    }
+
+    /// Wave C1 (cas-47e9): default project and user-level installs omit the
+    /// deleted redirect stubs (`cas-tdd`, `cas-nuxt-playwright`) and the opt-in
+    /// skills (`cas-frontend-engineering`, `cas-technical-drawing`), while
+    /// explicit opt-in and frontend stack detection install them cleanly.
+    #[test]
+    fn default_installs_omit_retired_and_opt_in_skills_while_opt_in_provides_them() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let all_four = [
+            "cas-tdd",
+            "cas-nuxt-playwright",
+            "cas-frontend-engineering",
+            "cas-technical-drawing",
+        ];
+
+        for (harness, dir) in [
+            (SupervisorCli::Claude, ".claude"),
+            (SupervisorCli::Codex, ".codex"),
+            (SupervisorCli::Grok, ".grok"),
+            (SupervisorCli::Agy, ".agents"),
+            (SupervisorCli::OpenCode, ".opencode"),
+        ] {
+            let project = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(project.path().join(".cas")).unwrap();
+            sync_all_builtins_for_project(harness, project.path()).unwrap();
+            for skill in all_four {
+                assert!(
+                    !project.path().join(dir).join("skills").join(skill).exists(),
+                    "{harness:?} default project install must omit {skill}"
+                );
+            }
+
+            // Frontend stack detection enables cas-frontend-engineering only.
+            let frontend = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(frontend.path().join(".cas")).unwrap();
+            std::fs::write(
+                frontend.path().join("package.json"),
+                r#"{"dependencies":{"react":"^19.0.0"}}"#,
+            )
+            .unwrap();
+            sync_all_builtins_for_project(harness, frontend.path()).unwrap();
+            assert!(
+                frontend
+                    .path()
+                    .join(dir)
+                    .join("skills/cas-frontend-engineering/SKILL.md")
+                    .is_file(),
+                "{harness:?} frontend stack must install cas-frontend-engineering"
+            );
+            assert!(
+                !frontend
+                    .path()
+                    .join(dir)
+                    .join("skills/cas-technical-drawing")
+                    .exists(),
+                "{harness:?} frontend stack must not install cas-technical-drawing"
+            );
+
+            // Explicit project opt-in enables both opt-in skills even without package.json.
+            let opt_in = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(opt_in.path().join(".cas")).unwrap();
+            std::fs::write(
+                opt_in.path().join(".cas/config.toml"),
+                "[skills]\noptional = [\"cas-frontend-engineering\", \"cas-technical-drawing\"]\n",
+            )
+            .unwrap();
+            sync_all_builtins_for_project(harness, opt_in.path()).unwrap();
+            for skill in ["cas-frontend-engineering", "cas-technical-drawing"] {
+                assert!(
+                    opt_in
+                        .path()
+                        .join(dir)
+                        .join("skills")
+                        .join(skill)
+                        .join("SKILL.md")
+                        .is_file(),
+                    "{harness:?} project opt-in must install {skill}"
+                );
+            }
+            for retired in ["cas-tdd", "cas-nuxt-playwright"] {
+                assert!(
+                    !opt_in.path().join(dir).join("skills").join(retired).exists(),
+                    "{harness:?} retired {retired} must stay absent"
+                );
+            }
+        }
+
+        // User-level installs omit all four by default and prune stale managed copies.
+        for harness in [
+            SupervisorCli::Claude,
+            SupervisorCli::Codex,
+            SupervisorCli::Grok,
+            SupervisorCli::Agy,
+        ] {
+            let user_dir = tempfile::tempdir().unwrap();
+            for skill in all_four {
+                let stale = user_dir.path().join("skills").join(skill);
+                std::fs::create_dir_all(&stale).unwrap();
+                std::fs::write(
+                    stale.join("SKILL.md"),
+                    format!("---\nname: {skill}\nmetadata:\n  managed_by: cas\n---\nold\n"),
+                )
+                .unwrap();
+            }
+            sync_all_builtins_for_harness(harness, user_dir.path()).unwrap();
+            let pruned = prune_stale_user_skills_for_harness(harness, user_dir.path()).unwrap();
+            for skill in all_four {
+                assert!(
+                    pruned.iter().any(|name| name == skill),
+                    "{harness:?} default user prune must drop stale managed {skill}: {pruned:?}"
+                );
+                assert!(
+                    !user_dir.path().join("skills").join(skill).exists(),
+                    "{harness:?} default user install must omit {skill}"
+                );
+            }
+            assert!(install_parity_for_harness(harness, user_dir.path()).is_current());
+        }
+
+        // User-level opt-in via ~/.cas/config.toml installs both opt-in skills cleanly.
+        let host_cas = env.home().join(".cas");
+        std::fs::create_dir_all(&host_cas).unwrap();
+        std::fs::write(
+            host_cas.join("config.toml"),
+            "[skills]\noptional = [\"cas-frontend-engineering\", \"cas-technical-drawing\"]\n",
+        )
+        .unwrap();
+        for harness in [
+            SupervisorCli::Claude,
+            SupervisorCli::Codex,
+            SupervisorCli::Grok,
+            SupervisorCli::Agy,
+        ] {
+            let user_dir = tempfile::tempdir().unwrap();
+            sync_all_builtins_for_harness(harness, user_dir.path()).unwrap();
+            let pruned = prune_stale_user_skills_for_harness(harness, user_dir.path()).unwrap();
+            assert!(pruned.is_empty(), "{harness:?} opted-in skills must not be pruned: {pruned:?}");
+            for skill in ["cas-frontend-engineering", "cas-technical-drawing"] {
+                assert!(
+                    user_dir
+                        .path()
+                        .join("skills")
+                        .join(skill)
+                        .join("SKILL.md")
+                        .is_file(),
+                    "{harness:?} user opt-in must install {skill}"
+                );
+            }
+            for retired in ["cas-tdd", "cas-nuxt-playwright"] {
+                assert!(!user_dir.path().join("skills").join(retired).exists());
+            }
+            assert!(install_parity_for_harness(harness, user_dir.path()).is_current());
+        }
     }
 
 
@@ -8519,17 +8728,21 @@ This is the body content."#;
     // cas-e0d1: builtin_skill_dir_names extracts `<dir>` from `skills/<dir>/...`
     // paths so the real builtin set protects those dirs from the prune.
     #[test]
-    fn test_builtin_skill_dir_names_extracts_dirs_and_protects_nuxt_playwright() {
+    fn test_builtin_skill_dir_names_extracts_dirs_and_excludes_retired_stubs() {
         let names = builtin_skill_dir_names(BUILTIN_SKILLS);
         assert!(
-            names.contains("cas-nuxt-playwright"),
-            "builtin skill dir set should contain cas-nuxt-playwright"
+            names.contains("cas-playwright-tests"),
+            "builtin skill dir set should contain cas-playwright-tests"
         );
         // cas-5e54: the formerly orphaned cas-playwright-debug is a managed
         // builtin again, so the prune keep set must protect it.
         assert!(
             names.contains("cas-playwright-debug"),
             "builtin skill dir set should contain cas-playwright-debug"
+        );
+        assert!(
+            !names.contains("cas-tdd") && !names.contains("cas-nuxt-playwright"),
+            "retired redirect stubs must not be protected from pruning"
         );
         assert!(
             !names.contains("cas-local-user-skill"),
@@ -8808,7 +9021,7 @@ This is the body content."#;
     /// cas-20f2: every GENERAL-parity skill also resolves to a present `SKILL.md`
     /// in each harness's own catalog — the operator-requested full parity. Grok
     /// owns twins for session-learn, codemap, project-overview, fallow,
-    /// cas-nuxt-playwright, and cas-codex-exec rather than inheriting `~/.claude`.
+    /// and cas-codex-exec rather than inheriting `~/.claude`.
     #[test]
     fn test_general_parity_capabilities_resolved_by_every_harness() {
         for harness in [

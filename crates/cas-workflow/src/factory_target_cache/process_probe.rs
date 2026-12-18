@@ -22,12 +22,55 @@ pub(super) fn linux_evidence_many(
     if worktree.as_os_str().is_empty() || cache.as_os_str().is_empty() {
         return Evidence::Opaque { pid: None };
     }
+    visit_processes(proc_root, own_lock_fds, None, false, |path, argument| {
+        if argument {
+            [worktree, cache].iter().any(|root| {
+                let bytes = root.as_os_str().as_encoded_bytes();
+                path.as_os_str().as_encoded_bytes().windows(bytes.len()).any(|part| part == bytes)
+            })
+        } else {
+            path.starts_with(worktree) || path.starts_with(cache)
+        }
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn live_slots(
+    proc_root: &Path,
+    slots: &Path,
+    descriptors: &[i32],
+    deadline: Option<Instant>,
+) -> Option<HashSet<PathBuf>> {
+    let mut live = HashSet::new();
+    let evidence = visit_processes(proc_root, descriptors, deadline, true, |path, argument| {
+        if argument {
+            mark_slot_arguments(&mut live, slots, path.as_os_str().as_encoded_bytes());
+        } else {
+            mark_slot_path(&mut live, slots, path);
+        }
+        false // Collect every match, including multiple slots in one PID.
+    });
+    // As in linux_process_block, opaque unrelated PIDs are only tolerated
+    // for slots with a verified lifetime lease.
+    (!matches!(evidence, Evidence::Opaque { pid: None })).then_some(live)
+}
+
+fn visit_processes(
+    proc_root: &Path,
+    own_lock_fds: &[i32],
+    deadline: Option<Instant>,
+    check_target_env: bool,
+    mut uses: impl FnMut(&Path, bool) -> bool,
+) -> Evidence {
     let Ok(processes) = fs::read_dir(proc_root) else {
         return Evidence::Opaque { pid: None };
     };
     let mut opaque = None;
     let mut unavailable = false;
     for entry in processes {
+        if deadline.is_some_and(|end| Instant::now() >= end) {
+            return Evidence::Opaque { pid: None };
+        }
         let Ok(entry) = entry else {
             unavailable = true;
             continue;
@@ -40,7 +83,7 @@ pub(super) fn linux_evidence_many(
             continue;
         };
         let process = entry.path();
-        match process_evidence(&process, pid, worktree, cache, own_lock_fds) {
+        match process_evidence(&process, pid, own_lock_fds, check_target_env, &mut uses) {
             Ok(evidence @ Evidence::Live { .. }) => return evidence,
             Ok(Evidence::Opaque { .. }) => {
                 opaque = Some(pid);
@@ -103,10 +146,11 @@ fn vanished(path: &Path) -> bool {
 fn process_evidence(
     process: &Path,
     pid: u32,
-    worktree: &Path,
-    cache: &Path,
     own_lock_fds: &[i32],
+    check_target_env: bool,
+    uses: &mut impl FnMut(&Path, bool) -> bool,
 ) -> io::Result<Evidence> {
+    use std::os::unix::ffi::OsStrExt;
     let stat = fs::read_to_string(process.join("stat"))?;
     let fields: Vec<_> = stat
         .rsplit_once(')')
@@ -127,7 +171,7 @@ fn process_evidence(
     let mut unknown = false;
     for link in ["cwd", "exe"] {
         match fs::read_link(process.join(link)) {
-            Ok(path) if path.starts_with(worktree) || path.starts_with(cache) => {
+            Ok(path) if uses(&path, false) => {
                 return Ok(Evidence::Live {
                     pid: Some(pid),
                     field: link,
@@ -141,26 +185,21 @@ fn process_evidence(
         unknown = true;
         Vec::new()
     });
-    let worktree_bytes = worktree.as_os_str().as_encoded_bytes();
-    let cache_bytes = cache.as_os_str().as_encoded_bytes();
-    if cmdline.split(|byte| *byte == 0).any(|argument| {
-        argument
-            .windows(worktree_bytes.len())
-            .any(|window| window == worktree_bytes)
-            || argument
-                .windows(cache_bytes.len())
-                .any(|window| window == cache_bytes)
-    }) {
-        return Ok(Evidence::Live {
-            pid: Some(pid),
-            field: "cmdline",
-        });
+    if cmdline.split(|byte| *byte == 0).any(|arg| uses(Path::new(std::ffi::OsStr::from_bytes(arg)), true)) {
+        return Ok(Evidence::Live { pid: Some(pid), field: "cmdline" });
+    }
+    if check_target_env && let Ok(env) = fs::read(process.join("environ")) {
+        for entry in env.split(|byte| *byte == 0) {
+            if let Some(path) = entry.strip_prefix(b"CARGO_TARGET_DIR=") {
+                uses(Path::new(std::ffi::OsStr::from_bytes(path)), false);
+            }
+        }
     }
     let maps = fs::read(process.join("maps")).unwrap_or_else(|_| {
         unknown = true;
         Vec::new()
     });
-    if maps_use(&maps, worktree, cache) {
+    if maps_use(&maps, uses) {
         return Ok(Evidence::Live {
             pid: Some(pid),
             field: "maps",
@@ -189,7 +228,7 @@ fn process_evidence(
             continue; // Exempt only the eviction lock descriptor, never the PID.
         }
         match fs::read_link(fd.path()) {
-            Ok(path) if path.starts_with(worktree) || path.starts_with(cache) => {
+            Ok(path) if uses(&path, false) => {
                 return Ok(Evidence::Live {
                     pid: Some(pid),
                     field: "fd",
@@ -210,7 +249,7 @@ fn process_evidence(
 }
 
 #[cfg(any(target_os = "linux", all(test, unix)))]
-fn maps_use(maps: &[u8], worktree: &Path, cache: &Path) -> bool {
+fn maps_use(maps: &[u8], uses: &mut impl FnMut(&Path, bool) -> bool) -> bool {
     use std::os::unix::ffi::OsStrExt;
     for line in maps.split(|byte| *byte == b'\n') {
         let Some(start) = line.iter().position(|byte| *byte == b'/') else {
@@ -243,8 +282,7 @@ fn maps_use(maps: &[u8], worktree: &Path, cache: &Path) -> bool {
         }
         // Match both kernel-escaped and literal names conservatively.
         if [raw, decoded.as_slice()].into_iter().any(|bytes| {
-            let path = Path::new(std::ffi::OsStr::from_bytes(bytes));
-            path.starts_with(worktree) || path.starts_with(cache)
+            uses(Path::new(std::ffi::OsStr::from_bytes(bytes)), false)
         }) {
             return true;
         }

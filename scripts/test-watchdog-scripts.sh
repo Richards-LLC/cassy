@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Behavioral fixtures for both GitHub Actions cancellation watchdogs.
+# Behavioral fixtures for the queued-run cancellation watchdog.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-merge_script="$repo_root/scripts/cancel-stale-merge-group-runs.sh"
 queued_script="$repo_root/scripts/cancel-stale-non-merge-group-queued-runs.sh"
 pass=0
 fail=0
@@ -71,10 +70,6 @@ if [[ "$*" == *'--jq .status'* && -f "${FAKE_GH_STATE:?}/cancel-rejected-${2##*/
     if [[ "${FAKE_GH_FAILURE:-}" == cancel-unknown ]]; then echo 'gh: status unavailable' >&2; exit 1; fi
 fi
 case "$*" in
-  *'event=merge_group&status=in_progress&per_page=100'*)
-    printf '%s\n' '{"workflow_runs":[{"id":201,"name":"CI","run_started_at":"1970-01-01T00:00:00Z","created_at":"1970-01-01T00:00:00Z","head_branch":"queue","status":"in_progress"},{"id":202,"name":"CI","run_started_at":"1970-01-01T00:31:00Z","created_at":"1970-01-01T00:31:00Z","head_branch":"fresh","status":"in_progress"},{"id":203,"name":"Other workflow","run_started_at":"1970-01-01T00:00:00Z","created_at":"1970-01-01T00:00:00Z","head_branch":"other","status":"in_progress"}]}' ;;
-  *'event=merge_group&status=queued&per_page=100'*)
-    printf '%s\n' '{"workflow_runs":[{"id":204,"name":"CI","run_started_at":null,"created_at":"1970-01-01T00:00:00Z","head_branch":"queued","status":"queued"},{"id":205,"name":"CI","run_started_at":null,"created_at":"1970-01-01T00:00:00Z","head_branch":"raced","status":"queued"}]}' ;;
   *'actions/runs?status=queued&per_page=100'*)
     printf '%s\n' '{"workflow_runs":[{"id":101,"run_attempt":1,"created_at":"1970-01-01T00:00:00Z","event":"push","head_branch":"main"},{"id":102,"created_at":"1970-01-01T00:00:00Z","event":"merge_group","head_branch":"queue"},{"id":103,"created_at":"1970-01-01T00:31:00Z","event":"pull_request","head_branch":"fresh"},{"id":104,"created_at":"1970-01-01T00:00:00Z","event":"workflow_dispatch","head_branch":"raced"},{"id":105,"created_at":"not-a-date","event":"push","head_branch":"invalid"},{"id":106,"created_at":"1970-01-01T00:00:00Z","event":"push","head_branch":"next"},{"id":107,"run_attempt":3,"created_at":"1970-01-01T00:00:00Z","run_started_at":"1970-01-01T00:31:00Z","event":"push","head_branch":"factory/rerun"},{"id":108,"run_attempt":2,"created_at":"1970-01-01T00:00:00Z","run_started_at":null,"event":"push","head_branch":"factory/unknown-attempt"},{"id":109,"run_attempt":1,"created_at":"1970-01-01T00:00:00Z","event":"push","head_branch":"factory/backlog"}]}' ;;
   # cas-a49f: one light-lane runner is online and busy; no heavy-lane runner is.
@@ -88,20 +83,6 @@ case "$*" in
     printf '%s\n' '{"jobs":[{"status":"queued","runner_name":null,"labels":["ubuntu-latest"]}]}' ;;
   *'actions/runs/109/jobs?filter=latest&per_page=100'*)
     printf '%s\n' '{"jobs":[{"status":"completed","runner_name":"soundwave-cas-lane-4","labels":["self-hosted"]},{"status":"queued","runner_name":null,"labels":["Self-Hosted","CAS-Lane-Light"]}]}' ;;
-  # cas-dab7: queue runs name the job through full-validation.yml's caller.
-  *'actions/runs/201/jobs?filter=latest&per_page=100'*)
-    printf '%s\n' '{"jobs":[{"name":"Fast Validation — suite archive build (heavy slot)","status":"completed","started_at":"1970-01-01T00:31:00Z","created_at":"1970-01-01T00:31:00Z"},{"name":"Merge queue proof / Fast Validation — suite archive build","status":"in_progress","started_at":"1970-01-01T00:00:00Z","created_at":"1970-01-01T00:00:00Z"}]}' ;;
-  *'actions/runs/204/jobs?filter=latest&per_page=100'*)
-    printf '%s\n' '{"jobs":[{"name":"Fast Validation — suite archive build","status":"in_progress","started_at":"1970-01-01T00:00:00Z","created_at":"1970-01-01T00:00:00Z"}]}' ;;
-  *'actions/runs/202/jobs?filter=latest&per_page=100'*)
-    printf '%s\n' '{"jobs":[{"name":"Fast Validation — suite archive build","status":"in_progress","started_at":"1970-01-01T00:31:00Z","created_at":"1970-01-01T00:31:00Z"}]}' ;;
-  *'actions/runs/205/jobs?filter=latest&per_page=100'*)
-    count_file="${FAKE_GH_STATE:?}/205-count"; count=0; [[ -f "$count_file" ]] && count="$(<"$count_file")"; echo $((count + 1)) >"$count_file"
-    if (( count == 0 )); then status=queued; else status=completed; fi
-    printf '{"jobs":[{"name":"Fast Validation — suite archive build","status":"%s","started_at":null,"created_at":"1970-01-01T00:00:00Z"}]}' "$status" ;;
-  *'actions/runs/201 --jq .status'*) printf 'in_progress\n' ;;
-  *'actions/runs/204 --jq .status'*) printf 'queued\n' ;;
-  *'actions/runs/205 --jq .status'*) printf 'queued\n' ;;
   *'actions/runs/101 --jq .status'*) printf 'queued\n' ;;
   *'actions/runs/106 --jq .status'*|*'actions/runs/107 --jq .status'*|*'actions/runs/108 --jq .status'*|*'actions/runs/109 --jq .status'*) printf 'queued\n' ;;
   *'actions/runs/104 --jq .status'*) printf 'completed\n' ;;
@@ -119,20 +100,6 @@ chmod +x "$tmp/bin/sleep"
 
 run_env=(GITHUB_REPOSITORY=example/repo CASSY_NOW_EPOCH=2000 GITHUB_STEP_SUMMARY="$tmp/summary" FAKE_GH_LOG="$tmp/gh.log" FAKE_GH_STATE="$tmp/state" FAKE_SLEEP_LOG="$tmp/sleep.log" PATH="$tmp/bin:$PATH")
 mkdir -p "$tmp/state"
-merge_output="$tmp/merge-output"
-if env "${run_env[@]}" "$merge_script" >"$merge_output" 2>&1; then
-    merge_text="$(<"$merge_output")"; gh_log="$(<"$tmp/gh.log")"
-    expect_text "$gh_log" 'actions/runs/201/cancel' 'merge watchdog cancels stale in-progress CI archive job'
-    expect_text "$gh_log" 'actions/runs/204/cancel' 'merge watchdog falls back to created_at for queued archive job'
-    expect_absent "$gh_log" 'actions/runs/202/cancel' 'merge watchdog preserves fresh archive job'
-    expect_absent "$gh_log" 'actions/runs/203/jobs' 'merge watchdog ignores non-CI merge-group workflows'
-    expect_absent "$gh_log" 'actions/runs/205/cancel' 'merge watchdog does not cancel a completed job'
-else
-    printf 'FAIL merge watchdog fixture exits successfully\n' >&2
-    cat "$merge_output" >&2
-    fail=$((fail + 1))
-fi
-
 : >"$tmp/gh.log"
 queued_output="$tmp/queued-output"
 if env "${run_env[@]}" "$queued_script" >"$queued_output" 2>&1; then
@@ -222,36 +189,29 @@ expect_count "$sleep_text" '1' 1 'first queued-list retry backs off one second'
 expect_count "$sleep_text" '2' 1 'second queued-list retry backs off two seconds'
 expect_absent "$list_log" 'actions/runs/101' 'failed list performs no per-run calls'
 
-for script in "$merge_script" "$queued_script"; do
-    dry_output="$tmp/$(basename "$script").dry-output"
-    : >"$tmp/gh.log"
-    if env "${run_env[@]}" CASSY_WATCHDOG_DRY_RUN=true "$script" >"$dry_output" 2>&1; then
-        if [[ "$script" == "$merge_script" ]]; then run_id=201; else run_id=101; fi
-        expect_absent "$(<"$tmp/gh.log")" '--method POST' "$(basename "$script") dry-run sends no cancellation"
-        if [[ "$script" == "$queued_script" ]]; then
-            expect_text "$(<"$dry_output")" 'selected=2 cancel_accepted=0 cancel_rejected=0 unresolved=0 status_failed=0 dry_run=2' 'dry-run does not claim accepted cancellations'
-        fi
-    else
-        printf 'FAIL %s dry-run fixture exits successfully\n' "$(basename "$script")" >&2; fail=$((fail + 1))
-    fi
-done
+dry_output="$tmp/$(basename "$queued_script").dry-output"
+: >"$tmp/gh.log"
+if env "${run_env[@]}" CASSY_WATCHDOG_DRY_RUN=true "$queued_script" >"$dry_output" 2>&1; then
+    expect_absent "$(<"$tmp/gh.log")" '--method POST' "$(basename "$queued_script") dry-run sends no cancellation"
+    expect_text "$(<"$dry_output")" 'selected=2 cancel_accepted=0 cancel_rejected=0 unresolved=0 status_failed=0 dry_run=2' 'dry-run does not claim accepted cancellations'
+else
+    printf 'FAIL %s dry-run fixture exits successfully\n' "$(basename "$queued_script")" >&2; fail=$((fail + 1))
+fi
 
-for script in "$merge_script" "$queued_script"; do
-    if env -u GITHUB_REPOSITORY CASSY_NOW_EPOCH=2000 "$script" >/dev/null 2>&1; then
-        printf 'FAIL %s rejects missing repository\n' "$(basename "$script")" >&2; fail=$((fail + 1))
-    elif [[ $? -eq 2 ]]; then
-        printf 'ok   %s requires an explicit repository\n' "$(basename "$script")"; pass=$((pass + 1))
-    else
-        printf 'FAIL %s missing repository exits 2\n' "$(basename "$script")" >&2; fail=$((fail + 1))
-    fi
-    if env GITHUB_REPOSITORY=example/repo CASSY_WATCHDOG_STALE_SECONDS=invalid "$script" >/dev/null 2>&1; then
-        printf 'FAIL %s rejects invalid threshold\n' "$(basename "$script")" >&2; fail=$((fail + 1))
-    elif [[ $? -eq 2 ]]; then
-        printf 'ok   %s invalid threshold exits 2\n' "$(basename "$script")"; pass=$((pass + 1))
-    else
-        printf 'FAIL %s invalid threshold exits 2\n' "$(basename "$script")" >&2; fail=$((fail + 1))
-    fi
-done
+if env -u GITHUB_REPOSITORY CASSY_NOW_EPOCH=2000 "$queued_script" >/dev/null 2>&1; then
+    printf 'FAIL %s rejects missing repository\n' "$(basename "$queued_script")" >&2; fail=$((fail + 1))
+elif [[ $? -eq 2 ]]; then
+    printf 'ok   %s requires an explicit repository\n' "$(basename "$queued_script")"; pass=$((pass + 1))
+else
+    printf 'FAIL %s missing repository exits 2\n' "$(basename "$queued_script")" >&2; fail=$((fail + 1))
+fi
+if env GITHUB_REPOSITORY=example/repo CASSY_WATCHDOG_STALE_SECONDS=invalid "$queued_script" >/dev/null 2>&1; then
+    printf 'FAIL %s rejects invalid threshold\n' "$(basename "$queued_script")" >&2; fail=$((fail + 1))
+elif [[ $? -eq 2 ]]; then
+    printf 'ok   %s invalid threshold exits 2\n' "$(basename "$queued_script")"; pass=$((pass + 1))
+else
+    printf 'FAIL %s invalid threshold exits 2\n' "$(basename "$queued_script")" >&2; fail=$((fail + 1))
+fi
 
 # Exercise the BSD fallback on every host, including GNU-date Linux runners.
 # The default fixture runs above still exercise the host's native date parser.
@@ -294,18 +254,14 @@ if epoch="$(PATH="$tmp/bin:$PATH" FAKE_GNU_DATE_RESULT=1 watchdog_timestamp_epoc
 else
     printf 'FAIL native GNU date success keeps its exact result\n' >&2; fail=$((fail + 1))
 fi
-for script in "$merge_script" "$queued_script"; do
-    if [[ "$script" == "$merge_script" ]]; then run_id=201; else run_id=101; fi
-    output="$tmp/$(basename "$script").bsd-output"
-    : >"$tmp/gh.log"
-    if env "${run_env[@]}" REAL_DATE="$real_date" FAKE_BSD_DATE=1 "$script" >"$output" 2>&1; then
-        if [[ "$script" == "$merge_script" ]]; then kind=merge_group; else kind=queued; fi
-        expect_text "$(<"$tmp/gh.log")" "actions/runs/$run_id/cancel" "$(basename "$script") BSD fallback sends the cancellation"
-    else
-        printf 'FAIL %s BSD-date fixture exits successfully\n' "$(basename "$script")" >&2; fail=$((fail + 1))
-    fi
-    : >"$tmp/gh.log"
-done
+output="$tmp/$(basename "$queued_script").bsd-output"
+: >"$tmp/gh.log"
+if env "${run_env[@]}" REAL_DATE="$real_date" FAKE_BSD_DATE=1 "$queued_script" >"$output" 2>&1; then
+    expect_text "$(<"$tmp/gh.log")" "actions/runs/101/cancel" "$(basename "$queued_script") BSD fallback sends the cancellation"
+else
+    printf 'FAIL %s BSD-date fixture exits successfully\n' "$(basename "$queued_script")" >&2; fail=$((fail + 1))
+fi
+: >"$tmp/gh.log"
 
 printf 'test result: %s passed; %s failed\n' "$pass" "$fail"
 (( fail == 0 ))

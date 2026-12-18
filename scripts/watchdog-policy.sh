@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Shared safety policy for GitHub Actions watchdogs. Successful suite archive
+# Safety policy for the queued-run watchdog. Successful suite archive
 # builds measured 288–576s, so this 20-minute limit stays above twice that p95.
-# Keep the timeout here so each watchdog uses the same reviewed value instead
-# of drifting independently.
 
 # shellcheck source=scripts/release-portable.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/release-portable.sh"

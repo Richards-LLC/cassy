@@ -1,31 +1,20 @@
 #!/usr/bin/env bash
 # Main-push, factory-push and merge-queue suite archive on a soundwave heavy
-# slot with a hosted takeover (cas-dab7, cas-4d76, cas-ceca). Every mode reads
-# job state from the Actions API and fails toward the hosted build, so no run
-# waits on the slot.
+# slot with a sequential hosted fallback. A main or queue run counts only
+# other main or queue archives. A candidate yields to them, and running
+# shards may finish during the pickup grace.
 #
-#   route  ci-diff: print archive-mode=self-hosted only while fewer than
-#          the heavy slot count (count_slots) heavy jobs and suite shards of other
-#          main-push, factory-push (or, with SELF_HOSTED_ENABLED=local,
-#          merge-queue) runs are queued, waiting or running on the slots
-#          (cas-4939). Full slots or an unreadable API route this run hosted,
-#          so the slots never queue a backlog and the newest idle-time push is
-#          the one they build. A main or queue run counts only main holders:
-#          when shards fill the rest it routes to a slot with
-#          heavy-pickup-seconds=$shard_pickup_seconds (cas-3daae), and when
-#          factory builds do, with heavy-pickup-seconds=$yield_pickup_seconds,
-#          the time a factory build needs to yield.
+#   route  ci-diff: choose hosted when no heavy slot is available or the
+#          active runs cannot be read.
 #   build  heavy job: run $BUILD. On a factory ref, stop it and print
 #          yielded=true as soon as a main or queue heavy job waits for the
 #          slot; this run's hosted job then builds the archive.
 #   late   heavy job, first step: skip=true when the slot picked the job up
 #          HEAVY_PICKUP_SECONDS or more after it was queued; the hosted job
 #          has already taken over by then.
-#   adopt  hosted archive job: print adopted=true only when the heavy job
-#          succeeded and the run holds the archive. A job not picked up within
-#          HEAVY_PICKUP_SECONDS (busy or offline slot), unfinished after
-#          HEAVY_TOTAL_SECONDS (both from its creation), or ending any other
-#          way prints adopted=false and the hosted job builds the archive.
+#   adopt  hosted archive job: wait for an on-time pickup to finish, then
+#          adopt its upload or build hosted if it failed or yielded. An
+#          offline slot misses the same deadline that late enforces.
 #   slots  hosted archive job, last step: print the shards that run on the
 #          slots, one per slot that starts a probe job, at most two and at
 #          most the slot count less what other runs keep. Each
@@ -41,16 +30,8 @@ mode="${1:-}"
 : "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_OUTPUT:?}"
 export HEAVY_JOB='Fast Validation — suite archive build (heavy slot)'
 artifact='fast-validation-suite-archive'
-# cas-4d76: a live idle slot picks up in seconds, and the hosted job's own
-# checkout outlasts this grace, so a busy or offline slot costs no wait.
-pickup_seconds="${HEAVY_PICKUP_SECONDS:-15}"
-total_seconds="${HEAVY_TOTAL_SECONDS:-600}"
+pickup_seconds="${HEAVY_PICKUP_SECONDS:-90}"
 poll_seconds="${HEAVY_POLL_SECONDS:-10}"
-yield_pickup_seconds=60
-# cas-3daae: on 2026-12-11 nine main archive jobs waited 42 to 214 seconds
-# behind suite shards and lost the slot at 15. 240 covers them and leaves 360
-# of total_seconds for a build that took 172 to 346.
-shard_pickup_seconds=240
 # cas-4939: the heavy slots are the org's online cas-ci-32core runners, read
 # with CI_RUNNER_READ_TOKEN (fine-grained, org "Self-hosted runners: read"),
 # because GITHUB_TOKEN cannot list org runners. Without the token, or when the
@@ -102,7 +83,7 @@ active_runs() {
     fi
     jq -rs --arg self "$GITHUB_RUN_ID" '[.[].workflow_runs[] | select(.name == "CI" and (.id | tostring) != $self)
         | if .event == "merge_group" or .head_branch == "main" then "main \(.id)"
-          elif ((.head_branch // "") | startswith("factory/")) then "factory \(.id)"
+          elif ((.head_branch // "") | startswith("factory/candidate/")) then "factory \(.id)"
           else empty end] | .[]' <<<"$lists"
 }
 
@@ -137,7 +118,6 @@ case "$mode" in
             busy='active runs unreadable'
         else
             mains="$(grep -c '^main ' <<<"$holders" || true)"
-            shards="$(grep -c '^shard ' <<<"$holders" || true)"
             all="$(grep -c -E '^(main|factory|shard) ' <<<"$holders" || true)"
             # A main or queue run counts only main holders: factory builds
             # yield to it and shards finish.
@@ -147,16 +127,8 @@ case "$mode" in
         if [[ -n "$busy" ]]; then
             echo "::notice title=heavy archive route::heavy slots busy ($busy); building on the hosted runner"
             echo 'archive-mode=hosted' >>"$GITHUB_OUTPUT"
-        elif ! "$factory" && (( mains + shards >= heavy_slots )); then
-            echo "::notice title=heavy archive route::suite shards hold the free heavy slots ($(grep -m 1 '^shard ' <<<"$holders" || true)); waiting up to ${shard_pickup_seconds}s for one"
-            echo 'archive-mode=self-hosted' >>"$GITHUB_OUTPUT"
-            echo "heavy-pickup-seconds=$shard_pickup_seconds" >>"$GITHUB_OUTPUT"
-        elif ! "$factory" && (( all >= heavy_slots )); then
-            echo "a factory build holds the heavy slot and yields; routing the suite archive there"
-            echo 'archive-mode=self-hosted' >>"$GITHUB_OUTPUT"
-            echo "heavy-pickup-seconds=$yield_pickup_seconds" >>"$GITHUB_OUTPUT"
         else
-            echo 'heavy slot idle; routing the suite archive there'
+            echo "routing the suite archive to a heavy slot"
             echo 'archive-mode=self-hosted' >>"$GITHUB_OUTPUT"
         fi
         ;;
@@ -202,16 +174,16 @@ case "$mode" in
         fi
         ;;
     adopt)
-        begun="$(date -u +%s)"
+        # An API outage is no evidence that the slot stopped. The workflow
+        # bounds this poll separately from the runner timeout.
         while :; do
             state="$(heavy_state)" || state=''
             IFS='|' read -r status conclusion created started <<<"$state"
-            if [[ -n "$created" ]]; then age="$(age_of "$created")"; else age=$(( $(date -u +%s) - begun )); fi
             reason=''
             case "$status" in
                 completed)
                     if [[ "$conclusion" == success ]] && archive_present; then
-                        echo "adopted the heavy-slot archive ${age}s after the job was queued"
+                        echo "adopted the heavy-slot archive"
                         echo 'adopted=true' >>"$GITHUB_OUTPUT"
                         exit 0
                     fi
@@ -221,12 +193,14 @@ case "$mode" in
                     # The same pickup test as `late`: a late pickup skips its build.
                     if [[ -n "$started" ]] && (( $(epoch "$started") - $(epoch "$created") >= pickup_seconds )); then
                         reason="heavy job picked up late"
-                    elif (( age >= total_seconds )); then
-                        reason="heavy job unfinished after ${age}s"
                     fi
+                    # The runner enforces the ten-minute job timeout from
+                    # pickup. An age measured from queueing can race it.
                     ;;
-                *)
-                    (( age < pickup_seconds )) || reason="heavy job ${status:-unreadable} after ${age}s"
+                queued|waiting|pending|requested)
+                    if [[ -n "$created" ]] && (( $(age_of "$created") >= pickup_seconds )); then
+                        reason="heavy job still $status after ${pickup_seconds}s"
+                    fi
                     ;;
             esac
             if [[ -n "$reason" ]]; then
@@ -238,6 +212,8 @@ case "$mode" in
         done
         ;;
     slots)
+        # A shard probe is independent of the archive pickup grace.
+        pickup_seconds="${HEAVY_PICKUP_SECONDS:-15}"
         : "${SHARDS:?}"
         count_slots
         if ! holders="$(slot_holders)"; then

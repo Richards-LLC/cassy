@@ -47,9 +47,9 @@ case "$*" in
     *'actions/runs?event=push&status=in_progress'*)
         [[ "${FAKE_RUNS:-}" == error ]] && exit 1
         # Run 70 is the same push's release workflow: it never uses the slots.
-        printf '{"workflow_runs":[{"id":77,"name":"CI","event":"push","head_branch":"main"},{"id":70,"name":"Release Prebuild","event":"push","head_branch":"main"}'
+        printf '{"workflow_runs":[{"id":77,"name":"CI","event":"push","head_branch":"main"},{"id":71,"name":"CI","event":"push","head_branch":"factory/worker"},{"id":70,"name":"Release Prebuild","event":"push","head_branch":"main"}'
         for run in ${FAKE_RUNS:-}; do printf ',{"id":%s,"name":"CI","event":"push","head_branch":"main"}' "${run%%:*}"; done
-        for run in ${FAKE_FACTORY_RUNS:-}; do printf ',{"id":%s,"name":"CI","event":"push","head_branch":"factory/x"}' "${run%%:*}"; done
+        for run in ${FAKE_FACTORY_RUNS:-}; do printf ',{"id":%s,"name":"CI","event":"push","head_branch":"factory/candidate/x/abc"}' "${run%%:*}"; done
         printf ']}\n' ;;
     *'actions/runs?event=merge_group&status=in_progress'*)
         printf '{"workflow_runs":[{"id":9,"name":"CI","event":"merge_group","head_branch":"gh-readonly-queue/main/pr-1"}]}\n' ;;
@@ -105,39 +105,39 @@ expect 'ignores queue runs unless the queue opted in' 'archive-mode=self-hosted'
 expect 'routes hosted when the run list is unreadable' 'archive-mode=hosted' "$(FAKE_RUNS=error run route 0)"
 expect 'routes hosted when a run'"'"'s jobs are unreadable' 'archive-mode=hosted' "$(FAKE_RUNS='6:error' run route 0)"
 # cas-ceca: a main push keeps priority over factory builds on the one slot.
-expect 'a main push routes to a slot a factory build holds, with the yield grace' \
-    $'archive-mode=self-hosted\nheavy-pickup-seconds=60' "$(FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
+expect 'a main push routes to a slot a factory build holds, waiting for it to yield' \
+    'archive-mode=self-hosted' "$(FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
 expect 'a factory push routes hosted while another factory build holds the slot' 'archive-mode=hosted' \
-    "$(REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
+    "$(REF=refs/heads/factory/candidate/y/def FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
 # cas-4939: soundwave-cas-ci-2 sat idle while one factory build held soundwave-cas-ci.
 expect 'a factory push routes to a free second slot while one factory build holds the other' $'heavy-slots=2\narchive-mode=self-hosted' \
-    "$(CI_HEAVY_SLOTS=2 REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
+    "$(CI_HEAVY_SLOTS=2 REF=refs/heads/factory/candidate/y/def FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
 expect 'a factory push routes hosted while two builds hold both slots' $'heavy-slots=2\narchive-mode=hosted' \
-    "$(CI_HEAVY_SLOTS=2 REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:in_progress 7:queued' run route 0)"
+    "$(CI_HEAVY_SLOTS=2 REF=refs/heads/factory/candidate/y/def FAKE_FACTORY_RUNS='6:in_progress 7:queued' run route 0)"
 expect 'two slots still route hosted when the run list is unreadable' $'heavy-slots=2\narchive-mode=hosted' \
-    "$(CI_HEAVY_SLOTS=2 REF=refs/heads/factory/y FAKE_RUNS=error run route 0)"
+    "$(CI_HEAVY_SLOTS=2 REF=refs/heads/factory/candidate/y/def FAKE_RUNS=error run route 0)"
 expect 'the slot count is the online heavy runners, over CI_HEAVY_SLOTS' $'heavy-slots=2\narchive-mode=self-hosted' \
     "$(CI_RUNNER_READ_TOKEN=read-token FAKE_RUNNERS='online:cas-ci-32core online:cas-ci-32core offline:cas-ci-32core online:macos' \
-        CI_HEAVY_SLOTS=1 REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
+        CI_HEAVY_SLOTS=1 REF=refs/heads/factory/candidate/y/def FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
 expect 'an unreadable runner list falls back to CI_HEAVY_SLOTS' $'heavy-slots=2\narchive-mode=self-hosted' \
-    "$(CI_RUNNER_READ_TOKEN=read-token FAKE_RUNNERS=error CI_HEAVY_SLOTS=2 REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
+    "$(CI_RUNNER_READ_TOKEN=read-token FAKE_RUNNERS=error CI_HEAVY_SLOTS=2 REF=refs/heads/factory/candidate/y/def FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
 expect 'no online heavy runner routes hosted past a run holding no slot' $'heavy-slots=0\narchive-mode=hosted' \
-    "$(CI_RUNNER_READ_TOKEN=read-token FAKE_RUNNERS='offline:cas-ci-32core' REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:completed' run route 0)"
+    "$(CI_RUNNER_READ_TOKEN=read-token FAKE_RUNNERS='offline:cas-ci-32core' REF=refs/heads/factory/candidate/y/def FAKE_FACTORY_RUNS='6:completed' run route 0)"
 expect 'a main build runs to completion' '' "$(BUILD='true' FAKE_RUNS='6:queued' run build 0)"
 # cas-3daae: run 48865209932's archive job waited 214 s behind another run's
 # suite shards, lost the slot at 15 s and built hosted in 856 s.
-expect 'a main push waits out suite shards on the slots, with the shard grace' \
-    $'archive-mode=self-hosted\nheavy-pickup-seconds=240' "$(FAKE_FACTORY_RUNS='6:completed:in_progress' run route 0)"
+expect 'a main push waits out suite shards on the slots, within the pickup grace' \
+    'archive-mode=self-hosted' "$(FAKE_FACTORY_RUNS='6:completed:in_progress' run route 0)"
 expect 'a factory push routes hosted while suite shards hold the slots' 'archive-mode=hosted' \
-    "$(REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:completed:in_progress' run route 0)"
+    "$(REF=refs/heads/factory/candidate/y/def FAKE_FACTORY_RUNS='6:completed:in_progress' run route 0)"
 
 # cas-2759: the suite shards collapse onto the slots that started the probe run.
 slots() { CI_HEAVY_SLOTS="${CI_HEAVY_SLOTS:-2}" FAKE_CALLS="$tmp/calls" HEAVY_PICKUP_SECONDS="${HEAVY_PICKUP_SECONDS:-1}" HEAVY_POLL_SECONDS="${HEAVY_POLL_SECONDS:-0}" SHARDS="${SHARDS:-[1, 2, 3, 4, 5, 6]}" run slots 0; }
 : >"$tmp/calls"
 expect 'two free slots take two shards, on a probe of the pushed branch' $'shards=[1,2]\nshard-slots=true' \
-    "$(REF=refs/heads/factory/y FAKE_PROBE='7:0 8:0' slots)"
+    "$(REF=refs/heads/factory/candidate/y/def FAKE_PROBE='7:0 8:0' slots)"
 expect 'the probe run is dispatched for the Linux slots on the branch' 1 \
-    "$(grep -c 'mac-ci-runner-probe.yml/dispatches -f ref=factory/y -f inputs\[linux\]=true' "$tmp/calls")"
+    "$(grep -c 'mac-ci-runner-probe.yml/dispatches -f ref=factory/candidate/y/def -f inputs\[linux\]=true' "$tmp/calls")"
 expect 'one configured slot takes one shard though two probes start' $'shards=[1]\nshard-slots=true' \
     "$(CI_HEAVY_SLOTS=1 FAKE_PROBE='7:0 8:0' slots)"
 expect 'one free slot takes one shard' $'shards=[1]\nshard-slots=true' "$(FAKE_PROBE='7:0 -' slots)"
@@ -170,30 +170,21 @@ if [[ "$(uname -s)" == Linux ]]; then
         "$(run adopt 1 'completed failure 120')"
     expect 'takes over when the heavy job was skipped' 'adopted=false' \
         "$(run adopt 0 'completed skipped 5')"
-    expect 'waits for a slot inside the pickup grace' 'adopted=true' \
-        "$(run adopt 1 'queued - 10' 'completed success 400 5')"
-    expect 'takes over at once from a busy or offline slot' 'adopted=false' \
-        "$(run adopt 1 'queued - 15')"
+    expect 'waits past the old 15s cutoff for an on-time slot' 'adopted=true' \
+        "$(run adopt 1 'queued - 60' 'completed success 400 89')"
+    expect 'takes over at the 90s deadline for an offline slot' 'adopted=false' \
+        "$(run adopt 1 'queued - 90')"
     expect 'takes over a job picked up after the grace (the slot skips it)' 'adopted=false' \
-        "$(run adopt 1 'in_progress - 40 20')"
+        "$(run adopt 1 'in_progress - 100 90')"
     expect 'reads the heavy job under a merge-queue caller prefix' 'adopted=true' \
         "$(FAKE_PREFIX='Merge queue proof / ' run adopt 1 'completed success 200 3')"
-    expect 'takes over a job still running after the total budget' 'adopted=false' \
-        "$(run adopt 1 'in_progress - 600 3')"
-    expect 'keeps polling through API errors, then takes over' 'adopted=false' \
-        "$(HEAVY_PICKUP_SECONDS=1 run adopt 1 error)"
-    expect 'builds when picked up inside the grace' 'skip=false' "$(run late 0 'in_progress - 30 5')"
-    expect 'skips a pickup after the grace' 'skip=true' "$(run late 0 'in_progress - 300 200')"
+    expect 'a transient API error and 600s since queueing never race a running slot' 'adopted=true' \
+        "$(run adopt 1 'in_progress - 600 80' error 'completed success 610 80')"
+    expect 'builds when picked up inside the grace' 'skip=false' "$(run late 0 'in_progress - 100 89')"
+    expect 'skips at the same deadline as hosted takeover' 'skip=true' "$(run late 0 'in_progress - 100 90')"
     expect 'skips when its own state is unreadable' 'skip=true' "$(run late 0 error)"
-    grace="$(FAKE_FACTORY_RUNS='6:completed:in_progress' run route 0 | sed -n 's/^heavy-pickup-seconds=//p')"
-    expect 'a slot freed by a shard inside the shard grace builds' 'skip=false' \
-        "$(HEAVY_PICKUP_SECONDS="$grace" run late 0 'in_progress - 220 214')"
-    expect 'adopts the archive built after waiting out a shard' 'adopted=true' \
-        "$(HEAVY_PICKUP_SECONDS="$grace" run adopt 1 'queued - 200' 'in_progress - 300 214' 'completed success 450 214')"
-    expect 'takes over when no slot frees inside the shard grace' 'adopted=false' \
-        "$(HEAVY_PICKUP_SECONDS="$grace" run adopt 1 'queued - 200' 'queued - 240')"
     expect 'a factory build yields the slot to a waiting main heavy job' 'yielded=true' \
-        "$(REF=refs/heads/factory/y BUILD='sleep 47; true' HEAVY_POLL_SECONDS=1 FAKE_RUNS='6:queued' run build 0)"
+        "$(REF=refs/heads/factory/candidate/y/def BUILD='sleep 47; true' HEAVY_POLL_SECONDS=1 FAKE_RUNS='6:queued' run build 0)"
 else
     printf 'SKIP heavy archive adoption, pickup timing and yield: GNU date and setsid required\n'
 fi

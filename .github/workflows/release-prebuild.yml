@@ -21,6 +21,13 @@ name: Release Prebuild
 on:
   push:
     branches: [main]
+    paths:
+      - Cargo.lock
+      - rust-toolchain.toml
+      - cas-cli/Cargo.toml
+      - scripts/release-cache-key.py
+      - scripts/bootstrap-zig.sh
+      - .github/workflows/release-prebuild.yml
   workflow_call:
     inputs:
       platform:

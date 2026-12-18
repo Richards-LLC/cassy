@@ -73,7 +73,7 @@ fork can persistently compromise the machine. This runner therefore has three
 layered restrictions:
 
 1. `ci.yml` selects a Linux slot only for a canonical-repository push to
-   `main` or `factory/**`, a merge-queue entry while `CI_RUNNER_ROUTE` is
+   `main` or `factory/candidate/**`, a merge-queue entry while `CI_RUNNER_ROUTE` is
    `local`, or the one Fast Validation job of a same-repository `release/v*`
    pull request into `main` (`CI_RUNNER_ROUTE` not `hosted`). Every other
    pull-request, pull-request-target, workflow-run, and comment event always
@@ -112,9 +112,8 @@ changing runner routing or retiring the merge-queue acceleration.
 ### Light lane slots
 
 Slots above `HEAVY_SLOTS` (with the default of 2, `soundwave-cas-lane-3` through
-`soundwave-cas-lane-8`) are light listeners. They ran the slim factory lane, which cas-ceca retired:
-`.github/workflows/lane.yml` now calls `ci.yml`, so no job selects these slots
-and they stay off. They carry the
+`soundwave-cas-lane-8`) are light listeners. Worker checkpoints run on GitHub-hosted
+Ubuntu in `.github/workflows/lane.yml`, so these slots stay off. They carry the
 `cas-lane-light` label and never `cas-ci-32core`, so merge-queue and release
 jobs cannot select them. Slots 3 and 4 were registered on 2026-10-19 with a repository
 registration token (`RUNNER_REGISTRATION=repo`), because the available token
@@ -163,13 +162,13 @@ The heavy slot count is the organization's online `cas-ci-32core` runners,
 read with the `CI_RUNNER_READ_TOKEN` secret (a fine-grained token with only
 organization "Self-hosted runners: read"), because `GITHUB_TOKEN` cannot list
 organization runners (cas-4939). `ci.yml` declares it as an optional
-`workflow_call` secret, and `lane.yml` and `full-validation.yml` pass it.
+`workflow_call` secret, and `candidate.yml` and `full-validation.yml` pass it.
 Without the secret, or when the list is unreadable, the repository variable
 `CI_HEAVY_SLOTS` sets the count, then 1. An archive build routes to the slots
 while other runs' heavy jobs and slot shards hold fewer than that count. With
 more than one slot each run's heavy job gets its own concurrency group, so the
 route's count is the admission, and the late skip and hosted takeover cover a
-race. Each other active `main`, `factory/**` or opted-in merge-queue CI run
+race. Each other active `main`, `factory/candidate/**` or opted-in merge-queue CI run
 keeps the slots its heavy job and shards hold, and at least one for its
 archive. So with one slot the shards (cas-2759) use it only while no such run
 is active (cas-3daae), and
@@ -178,7 +177,7 @@ build's tail: `scripts/heavy-suite-archive.sh slots` dispatches a Linux probe ru
 (`mac-ci-runner-probe.yml`, `linux=true`), counts the distinct slots that
 start a probe job within 15 seconds of its queueing, and cancels the rest. The shard matrix then shrinks to that
 many shards (at most two), each on a `cas-ci-32core` slot; with no free slot the
-six hosted shards run as before. Only canonical `main` and `factory/**` pushes,
+six hosted shards run as before. Only canonical `main` and `factory/candidate/**` pushes,
 and merge-queue entries while `CI_RUNNER_ROUTE=local`, probe.
 
 Archive builds come first on the slots (cas-3daae). On 2026-12-11 nine `main`
@@ -186,12 +185,8 @@ archive jobs waited 42 to 214 seconds behind suite shards and lost the slot at
 15 seconds. Seven built hosted in a median 856 seconds against 238 adopted, and
 two were cancelled at 30 minutes. Two slot shards save about half a minute over
 six hosted ones (median 349 seconds against 377) and one slot shard is slower
-(502), so with another run active the shards stay hosted. A `main` push or
-queue entry that still meets shards on the slots waits up to four minutes for
-one before the hosted build takes over; the 10-minute limit is unchanged. That
-run's hosted archive job gets 29 minutes instead of 25, so the takeover keeps
-the budget it had: the slowest hosted build that day took 1313 seconds after
-its adopt step.
+(502), so with another run active the shards stay hosted. The hosted archive job allows 30 minutes
+when it waits for the heavy slot and 26 minutes when it builds directly.
 
 A same-repository `release/v*` PR into `main` runs no other job: the classifier
 and the pipeline behind it are skipped, so the rollup is its only job. It runs
@@ -203,9 +198,10 @@ before stopping the listeners.
 GitHub cannot reassign a job after it has been scheduled on an offline
 self-hosted label, so a busy, offline or slow slot must never hold a required
 check: `fast-validation-suite-build` adopts the slot's upload, or builds the
-archive hosted itself when the slot job is not picked up within 15 seconds
-(four minutes while suite shards hold the slots) or
-is unfinished at 10 minutes (`scripts/heavy-suite-archive.sh`). Stopping a
+archive hosted itself if the slot misses its 90-second pickup deadline or
+finishes without a usable archive. The slot skips late pickups. An on-time
+build has a ten-minute runner timeout, and hosted compilation waits for the
+result (`scripts/heavy-suite-archive.sh`). Stopping a
 listener therefore needs no route change.
 
 Heavy listeners (slots 1 through `HEAVY_SLOTS`, default 2) run as the non-login

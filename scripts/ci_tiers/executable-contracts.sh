@@ -10,7 +10,6 @@ fallback="$repo_root/scripts/sccache-unavailable.sh"
 verified="$repo_root/scripts/run-verified-tests.sh"
 scoped_surface="$repo_root/scripts/check-scoped-test-surface.sh"
 scoped_surface_test="$repo_root/scripts/test-check-scoped-test-surface.sh"
-watchdog_script="$repo_root/scripts/cancel-stale-merge-group-runs.sh"
 runner_isolation="$repo_root/scripts/check-cassy-actions-runner-isolation.sh"
 runner_pruner="$repo_root/scripts/prune-cassy-actions-cache.sh"
 runner_pruner_test="$repo_root/scripts/test-prune-cassy-actions-cache.sh"
@@ -133,11 +132,11 @@ else
     fail=$((fail + 1))
 fi
 
-if [[ -x "$watchdog_script" ]]; then
-    :
-else
-    printf 'FAIL merge-queue watchdog script is executable\n'
+if [[ -e "$repo_root/.github/workflows/merge-queue-watchdog.yml" ]]; then
+    printf 'FAIL unused merge-queue watchdog is scheduled again\n'
     fail=$((fail + 1))
+else
+    pass=$((pass + 1))
 fi
 
 impact_fixture_log="$(mktemp "${TMPDIR:-/tmp}/executable-contracts.XXXXXX")"
@@ -393,10 +392,10 @@ fi
 
 if [[ -x "$watchdog_policy" && -x "$watchdog_behavior_test" ]]; then
     if "$watchdog_behavior_test"; then
-        printf 'ok   watchdog behavior fixtures pass for both scripts\n'
+        printf 'ok   queued-run watchdog behavior fixtures pass\n'
         pass=$((pass + 1))
     else
-        printf 'FAIL watchdog behavior fixtures pass for both scripts\n'
+        printf 'FAIL queued-run watchdog behavior fixtures pass\n'
         fail=$((fail + 1))
     fi
 else
@@ -447,6 +446,7 @@ case "${FAKE_GH_MODE:?}:$*" in
   factory-*:*actions/artifacts*) printf '%s\n' '{"artifacts":[{"expired":false,"workflow_run":{"id":792}}]}' ;;
   factory-cancelled-optional:*actions/runs/792/jobs*) jobs_fixture cancelled-optional ;;
   factory-cancelled-optional:*actions/runs/792*) printf '%s\n' '{"event":"push","head_branch":"factory/candidate/loyal-owl-35/abc","status":"completed","conclusion":"cancelled","html_url":"https://example.test/actions/runs/792"}' ;;
+  factory-checkpoint:*actions/runs/792/jobs*) printf '%s\n' '{"jobs":[{"name":"Scoped Validation (fast)","status":"completed","conclusion":"success"}]}' ;;
   factory-*:*actions/runs/792/jobs*) jobs_fixture "${FAKE_GH_MODE#factory-}" ;;
   factory-*:*actions/runs/792*) printf '%s\n' '{"event":"push","head_branch":"factory/loyal-owl-35","status":"completed","conclusion":"success","html_url":"https://example.test/actions/runs/792"}' ;;
   miss:*actions/artifacts*) printf '%s\n' '{"artifacts":[]}' ;;
@@ -489,7 +489,7 @@ run_merge_queue_guard() {
 run_merge_queue_guard merge-hit >/dev/null
 require_text "$(<"$guard_tmp/gh.log")" "merge-queue-validated-tree-$guard_tree" 'merge-queue lookup queries the exact current Git tree'
 # cas-46b9: only a qualifying full factory proof skips the main-push suite.
-for mode in miss merge-hit merge-in-progress merge-wrong-event error factory-lint-only factory-cancelled-shard factory-missing-shard; do
+for mode in miss merge-hit merge-in-progress merge-wrong-event error factory-checkpoint factory-lint-only factory-cancelled-shard factory-missing-shard; do
     output_path="$(run_merge_queue_guard "$mode")"
     require_text "$output_path" 'run-fast-validation=true' "$mode receipt evidence fails closed to Fast Validation"
     require_absent "$output_path" 'run-fast-validation=false' "$mode receipt evidence never dedupes"

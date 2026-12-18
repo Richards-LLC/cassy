@@ -1,28 +1,13 @@
-# Factory-branch lane CI (cas-32e9, cas-ceca).
-#
-# Every push to refs/heads/factory/** lands here; ci.yml no longer triggers on
-# those pushes directly. The one job calls ci.yml, so a factory push runs the
-# same build-once pipeline as a main push: the suite archive on the soundwave
-# heavy slot (hosted takeover when the slot is busy or offline), the hosted
-# shards and journeys, then the Fast Validation fan-in. worktree_merge admits
-# the delivery only when that tip is green. A main push keeps priority on the
-# heavy slot (scripts/heavy-suite-archive.sh). The lane runners stay off.
-# scripts/ci_tiers/test-policy.py pins this.
-#
-# The workflow name stays "CI": ci_completed reminders and the factory CI
-# watcher select runs by that name.
+# Checkpoints never issue landing receipts. Only candidate.yml runs the
+# full graph on factory/candidate/**. CI reminders select both by name.
 name: CI
 
 on:
   push:
     branches:
       - "factory/**"
-      # cas-46b9: candidate refs run candidate.yml, the full landing proof, so
-      # a lighter job added here can never answer for a candidate.
       - "!factory/candidate/**"
 
-# A newer worker push supersedes its branch's older run. Standalone candidate
-# CI uses a separate factory/candidate/<worker>/<sha> ref (candidate.yml).
 concurrency:
   group: lane-${{ github.ref }}
   cancel-in-progress: true
@@ -32,20 +17,40 @@ permissions:
   actions: read
 
 jobs:
-  full:
-    name: Full lane
+  light:
+    name: Scoped Validation (fast)
     if: github.event.deleted != true
-    permissions:
-      # Reusable-workflow ceiling: GitHub validates even skipped queue jobs.
-      # ci.yml defaults to read-only; its hosted rollup requests write access
-      # for repair publication on merge-group and frozen-train runs, and its
-      # merge-queue fail-fast jobs cancel a red queue run (cas-e722). The lane
-      # inherits that ceiling even when those jobs are skipped.
-      contents: write
-      issues: write
-      actions: write
-      pull-requests: read
-      statuses: write
-    uses: ./.github/workflows/ci.yml
-    secrets:
-      CI_RUNNER_READ_TOKEN: ${{ secrets.CI_RUNNER_READ_TOKEN }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+
+      - id: classify-diff
+        uses: ./.github/actions/classify-required-diff
+        with:
+          base-sha: ${{ github.event.before }}
+          zero-base-ref: origin/${{ github.event.repository.default_branch }}
+
+      # Fast rows include markdownlint and the change-scoped CI policy tests.
+      - name: Check diff formatting and policy
+        env:
+          BASE_SHA: ${{ steps.classify-diff.outputs.comparison-base }}
+          ZERO_BASE_REF: origin/${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base="${BASE_SHA:-$(git merge-base "$ZERO_BASE_REF" HEAD)}"
+          git diff --check "$base" HEAD
+          python3 scripts/check-process-spawn-allowlist.py --base "$base"
+          npm ci --no-audit --no-fund
+          ./scripts/release-gate.sh --fast-rows --base "$base"
+
+      - name: Check drafts and instruction files
+        if: steps.classify-diff.outputs.class == 'docs-only'
+        env:
+          BASE_SHA: ${{ steps.classify-diff.outputs.comparison-base }}
+          GH_TOKEN: ${{ github.token }}
+          CAS_SKIP_FACTORY_TOOLING: "1"
+        run: bash scripts/ci-docs-only.sh

@@ -1,4 +1,0 @@
-title: Antigravity supervisor answers settle every verified input once across reconnects
-tasks: [cas-c091]
-journeys: [HUB-J12, HUB-J26]
-invariants: [HUB-J12-TRUTHFUL-WORKING, HUB-J26-READONLY-OWNER]

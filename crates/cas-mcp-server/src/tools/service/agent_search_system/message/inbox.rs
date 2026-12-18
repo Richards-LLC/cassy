@@ -426,7 +426,7 @@ impl CasService {
                 // at the recipient's next turn boundary. A poll right after the
                 // wake names it instead of paying for the body twice.
                 InboxRedelivery::MarkRedelivery
-                    if !named.contains(&message.id) && !cas_store::fits_hook_surface(&message.prompt)
+                    if !cas_store::fits_hook_surface(&message.prompt)
                         && message.processed_at.is_some_and(|at| {
                             (now - at).num_seconds() <= INBOX_REPLAY_AFTER_SECS
                         }) =>

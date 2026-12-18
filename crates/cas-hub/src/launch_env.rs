@@ -220,6 +220,69 @@ pub fn resolve_for_launch(
     })
 }
 
+/// Resolve only the verified executable and launch PATH for a gateway-routed
+/// headless verifier, without requiring any local provider profile or OAuth login.
+pub fn resolve_gateway_verifier(cli: SupervisorCli) -> Result<LaunchEnvironment, LaunchError> {
+    let name = cli_name(cli);
+    let home = dirs::home_dir().ok_or_else(|| LaunchError::ProbeFailed {
+        cli: name,
+        detail: "home directory is unavailable".into(),
+    })?;
+    let candidates = launch_path(&home);
+    let executable = launch_executable(name, &home, &candidates)?;
+    let path = provider_path(&executable, &candidates);
+    let set = vec![
+        (
+            OsString::from("PATH"),
+            std::env::join_paths(&path).map_err(|error| LaunchError::ProbeFailed {
+                cli: name,
+                detail: format!("invalid launch PATH: {error}"),
+            })?,
+        ),
+        (OsString::from("TERM"), OsString::from("xterm-256color")),
+        (
+            OsString::from("LANG"),
+            std::env::var_os("LANG")
+                .filter(|value| {
+                    let locale = value.to_string_lossy();
+                    locale != "C" && locale != "POSIX" && !locale.is_empty()
+                })
+                .unwrap_or_else(|| {
+                    OsString::from(if cfg!(target_os = "macos") {
+                        "en_US.UTF-8"
+                    } else {
+                        "C.UTF-8"
+                    })
+                }),
+        ),
+    ];
+    let mut remove = vec![OsString::from("CAS_ROOT")];
+    match cli {
+        SupervisorCli::Claude => remove.extend(
+            [
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "CLAUDE_CODE_OAUTH_TOKEN",
+                "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+                "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+                "CLAUDE_CONFIG_DIR",
+                "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+            ]
+            .map(OsString::from),
+        ),
+        SupervisorCli::Codex => remove.extend(
+            ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_HOME"]
+                .map(OsString::from),
+        ),
+        _ => {}
+    }
+    Ok(LaunchEnvironment {
+        executable,
+        set,
+        remove,
+    })
+}
+
 /// cas-05cee: before Commander starts a Claude or Codex supervisor, link the
 /// launched account's empty shared slots. Returns the notices for the launch
 /// response; real items and retired folders are reported, never changed.

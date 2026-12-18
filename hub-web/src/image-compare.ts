@@ -12,17 +12,25 @@ export function imageCompare(before: HTMLElement, after: HTMLElement): HTMLEleme
   toggle.textContent = "Side by side"; toggle.setAttribute("aria-pressed", "false");
   toolbar.append(labels, toggle);
   const stage = document.createElement("span"); stage.className = "image-compare-stage";
+  const pane = (side: "before" | "after", image: HTMLElement, label: string) => {
+    const layer = document.createElement("span"); layer.className = "image-compare-pane"; layer.dataset.side = side;
+    const badge = document.createElement("span"); badge.className = "image-compare-badge";
+    badge.setAttribute("aria-hidden", "true"); badge.textContent = label;
+    layer.append(image, badge);
+    return layer;
+  };
   const handle = document.createElement("span"); handle.className = "image-compare-handle";
   handle.setAttribute("aria-hidden", "true"); handle.textContent = "↔";
-  stage.append(before, after, handle);
+  stage.append(pane("before", before, "Before"), pane("after", after, "After"), handle);
   const divider = field(document, {
     kind: "range", label: "Before and after divider", name: "compare-position", hideLabel: true,
     controlClass: "image-compare-slider", value: "50", attrs: { min: "0", max: "100" },
   });
   const slider = divider.control;
   const draw = () => {
-    stage.style.setProperty("--compare-position", `${slider.value}%`);
-    slider.setAttribute("aria-valuetext", `${slider.value}% Before, ${100 - Number(slider.value)}% After`);
+    const afterPercent = Number(slider.value);
+    stage.style.setProperty("--compare-position", `${afterPercent}%`);
+    slider.setAttribute("aria-valuetext", `${afterPercent}% After, ${100 - afterPercent}% Before`);
   };
   slider.oninput = draw;
   toggle.onclick = () => {

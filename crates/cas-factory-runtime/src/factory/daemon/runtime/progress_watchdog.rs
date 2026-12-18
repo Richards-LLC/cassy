@@ -530,21 +530,28 @@ pub mod tests {
         let mut delivery = task.clone();
         let mut worker = Agent::new_with_role("worker-id".into(), "worker".into(), AgentRole::Worker);
         worker.factory_session = Some(SESSION.into());
+        worker.machine_id = Some(Agent::get_or_generate_machine_id());
         agents.register(&worker).unwrap();
         delivery.assignee = Some(worker.name.clone());
         delivery.id = "cas-peer-trunk".into();
         delivery.origin_project = Some("fixture".into());
-        crate::store::open_task_store_local(&root).unwrap().add(&delivery).unwrap();
+        let local_park = cas_project::task_audit::parked_note(now, "MERGE REQUIRED");
+        delivery.notes = local_park.clone();
+        store.add(&delivery).unwrap();
+        crate::factory_delivery_wake::arm_task(&root, &delivery, &owner.id).unwrap();
+        delivery.notes = local_park.replace("origin_machine=", "origin_machine=peer-");
         peer_tasks.add(&delivery).unwrap();
         let mut topic = delivery.clone();
         topic.id = "cas-peer-topic".into();
         topic.deliverables.work_target.as_mut().unwrap().target_branch = "topic".into();
         peer_tasks.add(&topic).unwrap();
 
-        crate::factory_delivery_wake::arm_task(&root, &delivery, &owner.id).unwrap();
-        for _ in 0..2 {
-            crate::factory_delivery_wake::reconcile_contained(&peer_root, "remote-factory").await.unwrap();
-        }
+        crate::factory_delivery_wake::reconcile_contained(&peer_root, "remote-factory").await.unwrap();
+        worker.id = "retired-namesake".into();
+        worker.status = cas_types::AgentStatus::Shutdown;
+        worker.factory_session = Some("remote-factory".into());
+        crate::store::open_agent_store(&peer_root).unwrap().register(&worker).unwrap();
+        crate::factory_delivery_wake::reconcile_contained(&peer_root, "remote-factory").await.unwrap();
         let source_watches = crate::store::open_reminder_store(&root).unwrap();
         let peer_watches = crate::store::open_reminder_store(&peer_root).unwrap();
         let local = source_watches.list_for_task(&delivery.id).unwrap();
@@ -554,7 +561,8 @@ pub mod tests {
         assert!(peer_watches.list_for_task(&topic.id).unwrap().is_empty());
         assert!(peer_watches.list_for_task(&delivery.id).unwrap().is_empty(),
             "the crown alone must not arm watches for a peer worker");
-        crate::store::open_agent_store(&peer_root).unwrap().register(&worker).unwrap();
+        delivery.notes.push_str(&format!("\n\n{local_park}"));
+        peer_tasks.update(&delivery).unwrap();
         crate::factory_delivery_wake::reconcile_contained(&peer_root, "remote-factory").await.unwrap();
         let watches = peer_watches.list_for_task(&delivery.id).unwrap();
         assert_eq!(watches.len(), 2);

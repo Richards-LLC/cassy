@@ -100,8 +100,18 @@ pub fn full_sha(value: &str) -> bool {
     value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn local_assignee<'a>(registered: &'a [Agent], assignee: &str) -> Option<&'a Agent> {
+fn local_assignee<'a>(registered: &'a [Agent], task: &Task, fallback: Option<&str>) -> Option<&'a Agent> {
+    use cas_project::task_audit::{PARKED, PARKED_STATE};
+
+    let assignee = task.assignee.as_deref().or(fallback)?;
     let machine = Agent::get_or_generate_machine_id();
+    let origin = task.notes.rsplit("\n\n").find_map(|block| {
+        let (_, event) = crate::cloud::syncer::pull::lifecycle_audit_note(block)?;
+        let (_, state) = event.strip_prefix(PARKED)?.rsplit_once(PARKED_STATE)?;
+        let (_, park) = state.split_once("[CAS_PARK origin_machine=")?;
+        park.split_whitespace().next()
+    });
+    if origin.is_some_and(|host| host != machine) { return None; }
     registered.iter().find(|agent| (agent.id == assignee || agent.name == assignee)
         && agent.machine_id.as_ref().is_none_or(|id| id == &machine))
 }
@@ -111,7 +121,7 @@ fn local_assignee<'a>(registered: &'a [Agent], assignee: &str) -> Option<&'a Age
 pub fn owner(root: &Path, task: &Task, actor: &str) -> Result<Option<Agent>> {
     let agents = crate::store::open_agent_store(root)?;
     let registered = agents.list(None)?;
-    let Some(actor) = local_assignee(&registered, task.assignee.as_deref().unwrap_or(actor))
+    let Some(actor) = local_assignee(&registered, task, Some(actor))
         else { return Ok(None) };
     if let Some((holder, _)) = crown_merge(root, task)
         && let Some(lead) = registered.iter().find(|agent| agent.id == holder.agent_id
@@ -145,13 +155,9 @@ pub fn crown_merge(root: &Path, task: &Task) -> Option<(crate::cloud::crown::Hol
 pub fn arm_event(
     root: &Path, supervisor: &Agent, task: &str, event: &str, filter: &Value, rearm: bool,
 ) -> Result<()> {
-    // A crown holder can see a peer's park and merge it. Only the host
-    // with the assignee's registration may subscribe to its completion.
-    // Merge retries without a task have no delivery worker.
     match crate::store::open_task_store_local(root)?.get(task) {
         Ok(delivery) => {
-            let Some(worker) = delivery.assignee.as_deref() else { return Ok(()) };
-            if local_assignee(&crate::store::open_agent_store(root)?.list(None)?, worker).is_none() {
+            if local_assignee(&crate::store::open_agent_store(root)?.list(None)?, &delivery, None).is_none() {
                 return Ok(());
             }
         }

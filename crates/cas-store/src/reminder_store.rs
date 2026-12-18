@@ -946,9 +946,6 @@ impl ReminderStore for SqliteReminderStore {
         let now = Utc::now().to_rfc3339();
         let event_str = fired_event.map(|e| e.to_string());
         crate::shared_db::with_immediate_write_txn_pooled(&self.conn, |tx| {
-            // Competing daemons can claim different rows for the same target.
-            // Compare the observed run/attempt pairs independent of list order.
-            // A new attempt must still wake, even at the same commit.
             if fired_event.is_some_and(|event| event["event_type"] == "ci_completed")
                 && tx.execute(
                     "UPDATE reminders AS pending
@@ -959,7 +956,8 @@ impl ReminderStore for SqliteReminderStore {
                            AND coalesce(prior.target_id, prior.supervisor_id)
                                = coalesce(pending.target_id, pending.supervisor_id)
                            AND json_extract(prior.fired_event, '$.data.sha') = json_extract(?2, '$.data.sha')
-                           AND json_extract(prior.fired_event, '$.data.workflow') IS json_extract(?2, '$.data.workflow')
+                           AND (json_extract(prior.fired_event, '$.data.workflow') IS NULL)
+                               = (json_extract(?2, '$.data.workflow') IS NULL)
                            AND NOT EXISTS (
                                SELECT json_extract(value, '$.id'), json_extract(value, '$.attempt')
                                FROM json_each(?2, '$.data.runs')

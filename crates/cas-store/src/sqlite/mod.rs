@@ -647,35 +647,6 @@ impl SqliteStore {
         Ok(())
     }
 
-    /// Update all session signals at once (for batch updates)
-    pub fn update_session_signals(
-        &self,
-        session_id: &str,
-        outcome: Option<cas_types::SessionOutcome>,
-        friction_score: Option<f32>,
-        delight_count: Option<u32>,
-    ) -> Result<()> {
-        let conn = crate::shared_db::lock_connection(&self.conn)?;
-
-        // Single UPDATE using COALESCE to only set provided values,
-        // replacing up to 3 separate UPDATEs.
-        conn.execute(
-            "UPDATE sessions SET
-                outcome = COALESCE(?1, outcome),
-                friction_score = COALESCE(?2, friction_score),
-                delight_count = COALESCE(?3, delight_count)
-             WHERE session_id = ?4",
-            params![
-                outcome.map(|o| o.to_string()),
-                friction_score.map(|s| s.clamp(0.0, 1.0) as f64),
-                delight_count.map(|c| c as i32),
-                session_id,
-            ],
-        )?;
-
-        Ok(())
-    }
-
     // ========================================================================
     // Signals Aggregation Queries (Factory Signals)
     // ========================================================================

@@ -1,0 +1,4 @@
+title: Gateway-enabled accounts, limits, Commander Accounts panel, and factory doctor treat the Home Gateway as authoritative without flagging unused local OAuth logins
+tasks: [cas-c4d9]
+journeys: [HUB-J13]
+invariants: [HUB-J13-ACCOUNT-MANAGEMENT]

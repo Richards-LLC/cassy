@@ -57,7 +57,10 @@ mod worker_gate;
 
 pub use attention::spawn_attention_enricher;
 pub use server::secret_request::{find_saved_secret, save_secret};
-pub use server::gateway_accounts::{SharedQuota, quota_on, shared_quota};
+pub use server::gateway_accounts::{
+    GatewayInventory, HubAccount, SharedQuota, effective_gateway_settings, inventory_for_cli,
+    inventory_with, machine_gateway_enabled, quota_on, shared_quota,
+};
 pub use auth::{
     AUDIT_HEALTH_FILE, AUDIT_LOG_FILE, AuditHealth, AuditWriterReport, AuthRefusal, AuthStoreUnavailable,
     audit_writer_report,

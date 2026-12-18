@@ -164,7 +164,12 @@ pub(super) async fn gateway<R: SessionReadModel>(
     if let Err(error) = authorize(&state, HubAction::MachineRead, Scope::MachineRead, &headers, "GET", "/v1/accounts/gateway") {
         return with_cors(unauthorized_for(&error), &headers);
     }
-    let response = match tokio::task::spawn_blocking(super::gateway_accounts::inventory).await {
+    let hooks = state.hooks;
+    let response = match tokio::task::spawn_blocking(move || {
+        super::gateway_accounts::inventory_with_hooks(&hooks)
+    })
+    .await
+    {
         Ok(inventory) => Json(inventory).into_response(),
         Err(_) => launch_error(StatusCode::SERVICE_UNAVAILABLE, "gateway_unavailable", "Could not read the home gateway. Retry on this machine."),
     };

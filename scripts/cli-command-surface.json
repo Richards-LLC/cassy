@@ -217,6 +217,9 @@
     "codex": {
       "args": true,
       "subcommands": {
+        "exec": {
+          "args": true
+        },
         "login": {
           "args": true
         }

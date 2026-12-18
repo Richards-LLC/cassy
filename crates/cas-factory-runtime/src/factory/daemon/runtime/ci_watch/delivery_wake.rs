@@ -131,8 +131,10 @@ pub fn delivery_ci_rearms(
                 && row.trigger_filter.as_ref().is_some_and(|filter| filter["delivery_wake"] == true)
                 && row.trigger_filter.as_ref().and_then(|filter| filter.get("sha")).and_then(serde_json::Value::as_str) == Some(sha);
             if rows.iter().filter(ours).any(|row| row.status == cas_store::ReminderStatus::Pending) { continue; }
+            // A manual reminder or another task may have delivered this
+            // observation. Its coalesced watch still tracks future attempts.
             let Some(fired) = rows.iter().filter(ours).rev()
-                .find(|row| row.status == cas_store::ReminderStatus::Fired) else { continue };
+                .find(|row| row.observed_completion()) else { continue };
             let filter = fired.trigger_filter.as_ref().expect("filtered CI condition");
             let condition = parse_ci_completed(filter).map_err(anyhow::Error::msg)?;
             let runs: Vec<_> = transport.runs_for_sha(sha).map_err(|error| anyhow::anyhow!("{error}"))?.into_iter().filter(|run| {

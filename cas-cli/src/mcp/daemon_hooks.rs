@@ -286,10 +286,6 @@ impl DaemonMcpHooks for McpHost {
         workflow::check_runs_still_running(runs)
     }
 
-    fn check_suite_passed(&self, runs: &[Value]) -> bool {
-        workflow::check_suite_passed(runs)
-    }
-
     fn direct_verdict(&self, dispatch: &VerificationDispatch) -> String {
         premerge_verification::direct_verdict(dispatch)
     }

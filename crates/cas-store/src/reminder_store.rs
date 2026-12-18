@@ -132,8 +132,8 @@ pub struct Reminder {
     pub fired_at: Option<DateTime<Utc>>,
     /// When the reminder was cancelled (if it was)
     pub cancelled_at: Option<DateTime<Utc>>,
-    /// JSON snapshot of the DirectorEvent that triggered this reminder
-    /// (only set for event-based reminders after firing)
+    /// Event observed by this reminder, including a CI observation
+    /// already delivered through another subscription.
     pub fired_event: Option<serde_json::Value>,
     /// Factory session that registered this reminder (`CAS_FACTORY_SESSION`).
     /// Event-based fires only match in this session (cas-fcd4 multi-factory).
@@ -154,6 +154,15 @@ pub struct Reminder {
     /// explicitly set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
+}
+
+impl Reminder {
+    /// A duplicate CI watch records the observation without issuing a wake.
+    pub fn observed_completion(&self) -> bool {
+        self.status == ReminderStatus::Fired
+            || (self.status == ReminderStatus::Cancelled
+                && self.fired_event.as_ref().is_some_and(|event| event["event_type"] == "ci_completed"))
+    }
 }
 
 /// Wire prefix that marks a prompt-queue row as a fired-reminder delivery.
@@ -395,8 +404,9 @@ pub trait ReminderStore: Send + Sync {
     /// Get pending event-based reminders matching a specific event type
     fn get_event_reminders(&self, event_type: &str) -> Result<Vec<Reminder>>;
 
-    /// Mark a reminder as fired, optionally recording the triggering event
-    fn mark_fired(&self, id: i64, fired_event: Option<&serde_json::Value>) -> Result<()>;
+    /// Claim delivery and record the event. False consumes a duplicate CI
+    /// observation without delivering another wake.
+    fn mark_fired(&self, id: i64, fired_event: Option<&serde_json::Value>) -> Result<bool>;
 
     /// Cancel a reminder by its recorded owner ID, for daemon and lifecycle
     /// paths. An agent's own request uses [`Self::cancel_for_agent`].
@@ -932,23 +942,46 @@ impl ReminderStore for SqliteReminderStore {
         Ok(reminders)
     }
 
-    fn mark_fired(&self, id: i64, fired_event: Option<&serde_json::Value>) -> Result<()> {
-        let conn = crate::shared_db::lock_connection(&self.conn)?;
+    fn mark_fired(&self, id: i64, fired_event: Option<&serde_json::Value>) -> Result<bool> {
         let now = Utc::now().to_rfc3339();
         let event_str = fired_event.map(|e| e.to_string());
-
-        let rows = conn.execute(
-            "UPDATE reminders SET status = 'fired', fired_at = ?, fired_event = ? WHERE id = ? AND status = 'pending'",
-            params![now, event_str, id],
-        )?;
-
-        if rows == 0 {
-            return Err(StoreError::NotFound(format!(
-                "Reminder not found or not pending: {id}"
-            )));
-        }
-
-        Ok(())
+        crate::shared_db::with_immediate_write_txn_pooled(&self.conn, |tx| {
+            if fired_event.is_some_and(|event| event["event_type"] == "ci_completed")
+                && tx.execute(
+                    "UPDATE reminders AS pending
+                     SET status = 'cancelled', cancelled_at = ?1, fired_event = ?2
+                     WHERE id = ?3 AND status = 'pending' AND EXISTS (
+                         SELECT 1 FROM reminders AS prior
+                         WHERE prior.status = 'fired' AND prior.trigger_event = 'ci_completed'
+                           AND coalesce(prior.target_id, prior.supervisor_id)
+                               = coalesce(pending.target_id, pending.supervisor_id)
+                           AND json_extract(prior.fired_event, '$.data.sha') = json_extract(?2, '$.data.sha')
+                           AND (json_extract(prior.fired_event, '$.data.workflow') IS NULL)
+                               = (json_extract(?2, '$.data.workflow') IS NULL)
+                           AND NOT EXISTS (
+                               SELECT json_extract(value, '$.id'), json_extract(value, '$.attempt')
+                               FROM json_each(?2, '$.data.runs')
+                               EXCEPT
+                               SELECT json_extract(value, '$.id'), json_extract(value, '$.attempt')
+                               FROM json_each(prior.fired_event, '$.data.runs')
+                           )
+                     )",
+                    params![now, event_str, id],
+                )? != 0
+            {
+                return Ok(false);
+            }
+            let rows = tx.execute(
+                "UPDATE reminders SET status = 'fired', fired_at = ?, fired_event = ? WHERE id = ? AND status = 'pending'",
+                params![now, event_str, id],
+            )?;
+            if rows == 0 {
+                return Err(StoreError::NotFound(format!(
+                    "Reminder not found or not pending: {id}"
+                )));
+            }
+            Ok(true)
+        })
     }
 
     fn cancel(&self, id: i64, owner_id: &str) -> Result<()> {

@@ -106,9 +106,10 @@ pub(super) fn admit_branch_ci(state: &BranchCiState) -> Result<(), String> {
             url.as_deref().unwrap_or("run URL unavailable")
         )));
     }
-    // cas-6c13: never merge code on pending lane CI. A pending run can still
-    // fail (cas-38e7 went red 7 min after a merge on pending); no override.
-    if let BranchCiState::CodePending { sha, url, waiting_for_rerun } = state {
+    // cas-775e: an unfinished run can still fail, even on a docs-only tip.
+    if let BranchCiState::Pending { sha, url, waiting_for_rerun }
+        | BranchCiState::CodePending { sha, url, waiting_for_rerun } = state
+    {
         let detail = if *waiting_for_rerun {
             "was cancelled and awaits a rerun"
         } else {
@@ -125,7 +126,7 @@ pub(super) fn admit_branch_ci(state: &BranchCiState) -> Result<(), String> {
 pub(super) fn ci_refusal_reason(state: &BranchCiState) -> cas_store::DeliveryReason {
     use cas_store::DeliveryReason;
     match state {
-        BranchCiState::CodePending { .. } => DeliveryReason::CiPending,
+        BranchCiState::Pending { .. } | BranchCiState::CodePending { .. } => DeliveryReason::CiPending,
         BranchCiState::Red { .. } => DeliveryReason::CiRed,
         BranchCiState::MissingCommit { .. } => DeliveryReason::held("G-107"),
         _ => DeliveryReason::held("G-108"),
@@ -399,12 +400,11 @@ pub(super) fn require_code_validation(state: BranchCiState) -> BranchCiState {
                     .unwrap_or_default(),
             ),
         ),
-        BranchCiState::Unknown { sha, reason } => (sha, reason),
-        BranchCiState::GhFailure {
-            sha,
-            status,
-            stderr,
-        } => (sha, format!("CI lookup failed ({status}): {stderr}")),
+        // An empty check list is evidence of no checks. A failed read is not.
+        BranchCiState::Unknown { sha, reason } => return BranchCiState::UnvalidatedCode { sha, reason },
+        BranchCiState::GhFailure { sha, status, stderr } => return BranchCiState::UnvalidatedCode {
+            sha, reason: format!("CI lookup failed ({status}): {stderr}"),
+        },
     };
     BranchCiState::CodeValidationUnconfirmed { sha, reason }
 }
@@ -504,7 +504,7 @@ pub(super) fn lookup_branch_ci(branch: &str, target: &str, cwd: &Path) -> Branch
         Ok(selected) => selected,
         Err(reason) => {
             return BranchCiLookup {
-                state: BranchCiState::CodeValidationUnconfirmed {
+                state: BranchCiState::UnvalidatedCode {
                     sha: "unresolved".to_string(),
                     reason,
                 },
@@ -519,14 +519,16 @@ pub(super) fn lookup_branch_ci(branch: &str, target: &str, cwd: &Path) -> Branch
     let repo = match crate::github_repo::resolve_origin(cwd, &binary, BRANCH_CI_LOOKUP_TIMEOUT) {
         Ok(repo) => repo.canonical,
         Err(reason) => {
+            let unavailable = !matches!(crate::github_repo::origin_slug(cwd, BRANCH_CI_LOOKUP_TIMEOUT), Ok(None));
             return BranchCiLookup {
                 state: match code_sha {
+                    Some(sha) if unavailable => BranchCiState::UnvalidatedCode { sha, reason },
                     Some(sha) => BranchCiState::CodeValidationUnconfirmed { sha, reason },
                     None => BranchCiState::Unknown { sha: tip, reason },
                 },
                 repo: None,
                 repository_lookup_attempted: true,
-                gh_failed: false,
+                gh_failed: unavailable,
             };
         }
     };
@@ -539,8 +541,8 @@ pub(super) fn lookup_branch_ci(branch: &str, target: &str, cwd: &Path) -> Branch
         classify_branch_ci_response(branch, &tip, tip_output)
     };
     let state = match code_sha {
-        // An older green code receipt cannot publish a missing docs tip.
-        _ if matches!(&tip_state, BranchCiState::MissingCommit { .. }) => tip_state,
+        // An older green code receipt cannot clear a refusal on the push tip.
+        _ if matches!(&tip_state, BranchCiState::MissingCommit { .. } | BranchCiState::Red { .. }) => tip_state,
         None => tip_state,
         Some(code_sha) => {
             let state = if code_sha == tip || tip_has_code_checks {
@@ -556,19 +558,17 @@ pub(super) fn lookup_branch_ci(branch: &str, target: &str, cwd: &Path) -> Branch
                     .flatten();
                 let own = settled
                     .unwrap_or_else(|| classify_code_ci_response(branch, &code_sha, output));
-                // cas-f9bf: the tip's push cancelled this commit's run and the
-                // tip's own run is still going. That run replaces it; watch it.
-                let awaiting_rerun = |state: &BranchCiState| matches!(state,
-                    BranchCiState::Pending { waiting_for_rerun: true, .. }
-                        | BranchCiState::CodePending { waiting_for_rerun: true, .. });
-                let running = |state: &BranchCiState| matches!(state,
-                    BranchCiState::Pending { waiting_for_rerun: false, .. }
-                        | BranchCiState::CodePending { waiting_for_rerun: false, .. });
-                if awaiting_rerun(&own) && running(&tip_state) {
+                // A pending tip replaces a cancelled run (cas-f9bf), and an
+                // earlier green run cannot clear a pending or unreadable tip.
+                if matches!(own, BranchCiState::Red { .. }) {
+                    own
+                } else if matches!(tip_state, BranchCiState::Pending { .. } | BranchCiState::CodePending { .. }) {
                     tip_state
                 } else if matches!(own, BranchCiState::NoChecks { .. }) {
                     covering_code_ci(branch, &code_sha, &tip, tip_state, cwd, &repo, &binary)
                         .unwrap_or(own)
+                } else if matches!(tip_state, BranchCiState::GhFailure { .. } | BranchCiState::Unknown { .. }) {
+                    tip_state
                 } else {
                     own
                 }
@@ -615,9 +615,13 @@ fn covering_code_ci(
     }
     let deadline = crate::bounded_process::Deadline::after(BRANCH_CI_LOOKUP_TIMEOUT);
     let range = format!("{code_sha}..{tip}");
-    let descendants =
-        ci_git(cwd, &["rev-list", "--topo-order", "--ancestry-path", &range], deadline).ok()?;
-    String::from_utf8_lossy(&descendants)
+    let descendants = match ci_git(cwd, &["rev-list", "--topo-order", "--ancestry-path", &range], deadline) {
+        Ok(commits) => commits,
+        Err(reason) => return Some(BranchCiState::UnvalidatedCode { sha: tip.to_string(), reason }),
+    };
+    let mut failed = matches!(tip_state, BranchCiState::GhFailure { .. } | BranchCiState::Unknown { .. })
+        .then_some(tip_state);
+    let covering = String::from_utf8_lossy(&descendants)
         .lines()
         .filter(|commit| *commit != tip)
         .take(COVERING_CI_MAX_DESCENDANTS)
@@ -625,7 +629,16 @@ fn covering_code_ci(
             let output = fetch_branch_ci(commit, cwd, repo, binary);
             classify_code_ci_response(branch, commit, output)
         })
-        .find(|state| covers(state))
+        .find(|state| {
+            if failed.is_none() && matches!(state, BranchCiState::GhFailure { .. } | BranchCiState::Unknown { .. }) {
+                failed = Some(state.clone());
+            }
+            covers(state)
+        });
+    match covering {
+        Some(BranchCiState::Green { .. }) | None => failed.or(covering),
+        _ => covering,
+    }
 }
 
 /// A green docs tip cannot replace cancelled code checks. Reuse code evidence
@@ -1354,7 +1367,7 @@ pub(super) fn describe_branch_ci_state(branch: &str, state: &BranchCiState) -> S
                     .map(|url| format!(": {url}"))
                     .unwrap_or_default()
             ),
-            "CI check-run (pending; advisory)",
+            "CI check-run (pending; merge refused)",
             url.as_deref().unwrap_or("unavailable"),
         ),
         BranchCiState::CodePending { sha, url, waiting_for_rerun } => (
@@ -1423,7 +1436,7 @@ pub(super) fn describe_branch_ci_state(branch: &str, state: &BranchCiState) -> S
     format!(
         "gh endpoint queried: GET {}\nCI SHA: {sha}\n{detail}\n\
          Branch: {branch}\nAdmission path: {admission_path}\nReceipt id: {receipt_id}\n\
-         Merge policy: missing commits must be pushed first; pending code CI must finish; rerun or repair red CI; unvalidated code requires validation. Unavailable and no-checks receipts remain advisory.\n\n",
+         Merge policy: missing commits must be pushed first; pending CI must finish; rerun or repair red CI; unvalidated code requires validation. An empty check list remains advisory.\n\n",
         BRANCH_CI_ENDPOINT.replace("{sha}", sha)
     )
 }

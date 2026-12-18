@@ -1654,6 +1654,13 @@ fn approved_train_delivery_for(target: &str, owner_session: Option<&str>, in_rev
 /// A parked train delivery whose review dispatch has no verdict yet. It edits
 /// README.md and, when named, also adds `also_delivered`.
 fn train_delivery(target: &str, owner_session: Option<&str>, also_delivered: Option<&str>) -> ApprovedTrainDelivery {
+    train_delivery_with_origin(target, owner_session, also_delivered, TrainOrigin::Local)
+}
+
+enum TrainOrigin { Local, Lane, Receipt }
+
+fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_delivered: Option<&str>, origin: TrainOrigin)
+    -> ApprovedTrainDelivery {
     let mut env = TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
@@ -1663,6 +1670,11 @@ fn train_delivery(target: &str, owner_session: Option<&str>, also_delivered: Opt
     let root = crate::store::init_cas_dir(repo).unwrap();
     std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
     std::fs::write(root.join("config.toml"), "[worktrees]\nenabled = true\n[verification]\nenabled = true\n").unwrap();
+    if matches!(origin, TrainOrigin::Receipt) {
+        std::fs::create_dir(repo.join(".github")).unwrap();
+        std::fs::write(repo.join(".github/landing-receipt.json"),
+            r#"{"version":1,"branches":["main"],"workflow":"CI","required_jobs":["Validation"]}"#).unwrap();
+    }
     commit_file(repo, "README.md", &train_readme("heading", "base"), "base");
     let lane = root.join("worktrees/worker");
     run(repo, &["worktree", "add", "-q", "-b", "factory/worker", lane.to_str().unwrap()]);
@@ -1678,7 +1690,16 @@ fn train_delivery(target: &str, owner_session: Option<&str>, also_delivered: Opt
     core.open_agent_store().unwrap().register(&owner).unwrap();
     core.set_agent_id_for_testing(owner.id.clone());
     let mut task = Task::new("cas-f638".into(), "Approved delivery".into());
-    task.delivery_mode = cas_types::DeliveryMode::LocalMerge;
+    if matches!(origin, TrainOrigin::Local) {
+        task.delivery_mode = cas_types::DeliveryMode::LocalMerge;
+    } else {
+        let remote = "git@github.com:org/verdict.git";
+        let bare = repo.join(".git/origin.git");
+        run(repo, &["init", "-q", "--bare", "-b", target, bare.to_str().unwrap()]);
+        run(repo, &["config", &format!("url.{}.insteadOf", bare.display()), remote]);
+        run(repo, &["remote", "add", "origin", remote]);
+        run(repo, &["push", "-q", "origin", target, "factory/worker"]);
+    }
     task.status = cas_types::TaskStatus::AwaitingMerge;
     task.deliverables.factory_branch_anchor = Some(source.clone());
     task.deliverables.parked_branch = Some("factory/worker".into());
@@ -1710,6 +1731,106 @@ fn record_approval(root: &Path, dispatch: &VerificationDispatch, approver: &str)
     verdict.issuer_agent_id = Some(approver.to_string());
     verdict.dispatch_id = Some(dispatch.id.clone());
     record_supervisor_rejection(root, &verdict, dispatch);
+}
+
+/// Replay a queued approval against the real merge handler, Git origin and retry queue.
+#[test]
+fn queued_approval_obeys_merge_gates_cas_775e() {
+    use crate::factory_ci_retry;
+    use cas_store::DeliveryReason;
+    use TrainOrigin::{Lane, Receipt};
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let session = "train-factory";
+    for (case, origin, code) in [
+        ("pending", Lane, true), ("pending", Lane, false), ("red", Lane, true),
+        ("outage", Lane, true), ("hold", Lane, true), ("receipt", Receipt, true),
+    ] {
+        let ApprovedTrainDelivery { _env: mut env, dir, root, core, task, source, dispatch, .. } =
+            train_delivery_with_origin("main", Some(session), code.then_some("worker.rs"), origin);
+        let repo = dir.path();
+        let gh = root.join("gh");
+        let checks = root.join("lane.json");
+        let publish = |result: Option<&str>| {
+            let runs = serde_json::json!({"check_runs": [{"name": "Validation",
+                "status": if result.is_some() { "completed" } else { "in_progress" }, "conclusion": result}]});
+            std::fs::write(&checks, runs.to_string()).unwrap();
+        };
+        match case {
+            "pending" => publish(None),
+            "red" | "receipt" => publish(Some("failure")),
+            "outage" => {} // A missing response makes gh exit unsuccessfully.
+            _ => publish(Some("success")),
+        }
+        crate::test_paths::warm_stub(&gh, r#"#!/bin/sh
+if [ "$1 $2" = 'repo view' ]; then echo '{"nameWithOwner":"org/verdict"}'; exit 0; fi
+if [ "$1 $2" = 'api graphql' ]; then echo '{"data":{"repository":{"mergeQueue":null}}}'; exit 0; fi
+case "$4" in
+  */commits/"$CAS_TEST_LANE_SHA"/check-runs) cat "$CAS_ROOT/lane.json" ;;
+  */commits/*/check-runs)
+    head=${4%/check-runs}
+    git show -s --format=%P "${head##*/}" | grep -q " $CAS_TEST_LANE_SHA$" || exit 1
+    echo '{"check_runs":[{"name":"Validation","status":"completed","conclusion":"success"}]}' ;;
+  *) exit 1 ;;
+esac
+"#);
+        env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
+        env.set("CAS_TEST_LANE_SHA", &source);
+        assert!(record_queued_merge(&root, &dispatch.id));
+        let trunk = root.join("verification-held-allow-trunk");
+        std::fs::create_dir_all(&trunk).unwrap();
+        std::fs::write(trunk.join(&task.id), b"").unwrap();
+        if case == "hold" {
+            hold_main(&root, session);
+        }
+        record_approval(&root, &dispatch, &dispatch.owner_agent_id);
+        let detail = runtime.block_on(core.continue_premerge_after_verdict(&dispatch, VerificationStatus::Approved)).unwrap();
+        let on_main = || landed(repo, &source, "origin/main");
+        let armed = || factory_ci_retry::is_armed(&root, &task.id);
+        assert_eq!(on_main(), case == "receipt", "{case}: {detail}");
+        assert_eq!(armed(), case == "pending", "{case}: {detail}");
+        let reasons = cas_store::delivery_reasons_for_task(&root, &task.id).unwrap();
+        let saw = |reason: DeliveryReason, sha: &str| reasons.iter().any(|row|
+            row.reason == reason.code() && row.detail.as_deref() == Some(sha));
+        match case {
+            "pending" => {
+                assert!(saw(DeliveryReason::CiPending, &source));
+                publish(Some("success"));
+                runtime.block_on(factory_ci_retry::retry_pending(&root, session)).unwrap();
+                assert!(on_main() && !armed(), "{reasons:?}");
+            }
+            "receipt" => assert!(saw(DeliveryReason::CiGreen, &run(repo, &["rev-parse", "origin/main"]))),
+            "outage" => assert!(saw(DeliveryReason::held("G-108"), &source), "{detail}"),
+            "hold" => assert!(crate::gates::codes_in(&detail).contains(&"G-179"), "{detail}"),
+            "red" => {
+                assert!(saw(DeliveryReason::CiRed, &source), "{detail}");
+                let rows = crate::store::open_supervisor_queue_store(&root).unwrap().poll("owner", 10).unwrap();
+                let notices = rows.iter().filter(|row| {
+                    let notice: serde_json::Value = serde_json::from_str(&row.payload).unwrap();
+                    notice["kind"] == "merge_outcome" && notice["context"]["dispatch_id"] == dispatch.id
+                }).count();
+                assert_eq!(notices, 1, "{rows:?}");
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+fn hold_main(root: &Path, session: &str) {
+    use crate::deterministic_red::{self, FailedLogSource};
+    use crate::ui::factory::daemon::runtime::ci_watch::CiRun;
+    struct Logs;
+    impl FailedLogSource for Logs {
+        fn failed_run_log(&self, _: u64) -> Result<Option<String>, String> {
+            Ok(Some(include_str!("../../tests/fixtures/ci_deterministic/pr-gate-47416508714.log").into()))
+        }
+    }
+    let runs = [1, 2].map(|id| serde_json::from_value::<CiRun>(serde_json::json!({
+        "id": id, "name": "CI", "head_branch": "main", "head_sha": format!("{id:0>40}"),
+        "html_url": format!("https://github.test/runs/{id}"), "status": "completed",
+        "conclusion": "failure", "event": "push",
+    })).unwrap());
+    deterministic_red::observe(root, session, &Logs, &runs);
+    assert!(deterministic_red::active_hold(root, "main").is_some());
 }
 
 /// cas-e4d3 (AC4): lane A lands on main while lane B's merge is queued on its

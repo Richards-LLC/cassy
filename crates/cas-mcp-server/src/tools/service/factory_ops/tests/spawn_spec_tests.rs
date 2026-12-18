@@ -933,7 +933,7 @@ fn spawn_defaults_honor_worker_llm_config_and_report_actual_sources() {
     let (specs, sources, _) =
         resolve_spawn_specs_with_project_config(1, None, None, None, None, None, Some(config))
             .unwrap();
-    assert_eq!(specs[0].model.as_deref(), Some("gpt-6.1-sol"));
+    assert_eq!(specs[0].model.as_deref(), Some(crate::config::STOCK_WORKER_MODEL));
     assert_eq!(specs[0].effort, Some(cas_mux::Effort::High));
     assert!(
         sources.contains("cli=registry, model=registry, effort=registry"),

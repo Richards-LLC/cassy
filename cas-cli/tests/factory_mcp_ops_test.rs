@@ -2722,7 +2722,10 @@ async fn test_spawn_workers_worker_llm_config_reaches_queue_and_receipt_in_isola
     env.create_epic("Worker defaults Epic");
     std::fs::write(
         env.cas_root.join("config.toml"),
-        "[llm.worker]\nharness = \"codex\"\nmodel = \"gpt-6.1-sol\"\nreasoning_effort = \"high\"\n",
+        format!(
+            "[llm.worker]\nharness = \"codex\"\nmodel = \"{}\"\nreasoning_effort = \"high\"\n",
+            cas::config::STOCK_WORKER_MODEL
+        ),
     )
     .expect("write worker overrides");
     let mut req = factory_req("spawn_workers");
@@ -2735,7 +2738,7 @@ async fn test_spawn_workers_worker_llm_config_reaches_queue_and_receipt_in_isola
         .expect("configured spawn");
     let text = get_text(&result);
     assert!(
-        text.contains("codex model=gpt-6.1-sol effort=high"),
+        text.contains(&format!("codex model={} effort=high", cas::config::STOCK_WORKER_MODEL)),
         "{text}"
     );
     assert!(
@@ -2752,7 +2755,7 @@ async fn test_spawn_workers_worker_llm_config_reaches_queue_and_receipt_in_isola
     )
     .expect("valid WorkerSpec");
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
-    assert_eq!(spec.model.as_deref(), Some("gpt-6.1-sol"));
+    assert_eq!(spec.model.as_deref(), Some(cas::config::STOCK_WORKER_MODEL));
     assert_eq!(spec.effort, Some(cas_mux::Effort::High));
 }
 
@@ -6267,7 +6270,7 @@ async fn test_clear_context_uses_current_idle_harness_cas_1114() {
     if run_authenticated_recycle_child("test_clear_context_uses_current_idle_harness_cas_1114") { return; }
     for (cli, model) in [
         ("codex", None),
-        ("claude", Some("gpt-6.1-sol")),
+        ("claude", Some(cas::config::STOCK_WORKER_MODEL)),
         ("grok", None),
         ("opencode", None),
     ] {

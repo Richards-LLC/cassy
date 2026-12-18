@@ -540,9 +540,11 @@ for (const variant of variants) {
   });
 }
 
-for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }]) {
-  test.describe(`reply screenshot comparison ${variant.name}`, () => {
-    test.use({ viewport: { width: variant.width, height: variant.height }, hasTouch: variant.name === "phone" });
+for (const variant of variants) {
+  const isPhone = variant.name.startsWith("phone");
+  const slug = variant.name.replaceAll(" ", "-");
+  test.describe(`reply screenshot comparison · ${variant.name}`, () => {
+    test.use({ viewport: { width: variant.width, height: variant.height }, colorScheme: variant.scheme, hasTouch: isPhone });
     test(`HUB-J22 before and after screenshots compare by drag, keyboard and side by side · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
       const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: new URL(baseURL!).origin } });
       const before = readFileSync(new URL("../media/evidence.png", import.meta.url));
@@ -552,7 +554,7 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
         canvas.getContext("2d")!.drawImage(image, 0, 0, 320, 360);
         return canvas.toDataURL("image/png").split(",")[1]!;
       }, `data:image/png;base64,${before.toString("base64")}`), "base64");
-      const refs = variant.name === "phone" ? ["/repo/before.png", "/repo/after.png"] : ["cas-d7e6/before.png", "artifact:art-compare-after"];
+      const refs = isPhone ? ["/repo/before.png", "/repo/after.png"] : ["cas-d7e6/before.png", "artifact:art-compare-after"];
       const ids = refs.map(ref => ref.startsWith("artifact:") ? ref.slice(9) : `${ref.startsWith("/") ? "file" : "local"}-${Buffer.from(ref).toString("base64url")}`);
       let releaseBytes!: () => void;
       const held = new Promise<void>(resolve => { releaseBytes = resolve; });
@@ -566,6 +568,14 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
       const log = page.getByRole("log");
       const compare = log.getByRole("group", { name: "Before and after screenshots" });
       const slider = compare.getByRole("slider", { name: "Before and after divider" });
+      const capture = async (suffix: string) => {
+        const filename = `compare-${slug}-${suffix}.png`;
+        await page.screenshot({ path: testInfo.outputPath(filename) });
+        if (process.env.REPLY_COMPARE_QA) {
+          mkdirSync(process.env.REPLY_COMPARE_QA, { recursive: true });
+          await page.screenshot({ path: `${process.env.REPLY_COMPARE_QA}/${filename}` });
+        }
+      };
       await journey.stage("Read one comparison while different-sized screenshots load without moving the reply", async () => {
         await journey.open(); await conversationRow(page).click();
         await expect(connection(page)).toHaveAttribute("data-phase", "live"); await hub.socketOpen(PELICAN);
@@ -588,10 +598,31 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
       });
       await journey.stage("Drag the divider with mouse or touch, then use the keyboard", async () => {
         const handle = compare.locator(".image-compare-handle");
-        const stage = (await compare.locator(".image-compare-stage").boundingBox())!;
+        const stageEl = compare.locator(".image-compare-stage");
+        const beforeBadge = compare.locator('.image-compare-pane[data-side="before"] > .image-compare-badge');
+        const afterBadge = compare.locator('.image-compare-pane[data-side="after"] > .image-compare-badge');
+        const stage = (await stageEl.boundingBox())!;
+        const sampleStage = async (fx: number, fy: number) => {
+          const shot = await stageEl.screenshot();
+          return page.evaluate(async ([data, px, py]: [string, number, number]) => {
+            const img = new Image(); img.src = data; await img.decode();
+            const canvas = document.createElement("canvas");
+            canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+            const ctx = canvas.getContext("2d")!;
+            ctx.drawImage(img, 0, 0);
+            const [r, g, b] = ctx.getImageData(Math.round(img.naturalWidth * px), Math.round(img.naturalHeight * py), 1, 1).data;
+            return [r!, g!, b!] as const;
+          }, [`data:image/png;base64,${shot.toString("base64")}`, fx, fy] as [string, number, number]);
+        };
+        // Before (640x360) paints purple on the left and dark green on the right edge-to-edge;
+        // After (320x360, object-fit: contain) shows neutral --bg-raised bars on both outer quarters.
+        const isPurple = ([r, g, b]: readonly [number, number, number]) => b - g > 80 && r < 150;
+        const isGreen = ([r, g, b]: readonly [number, number, number]) => g - r > 35 && g - b > 20;
+        const isNeutralBar = ([r, g, b]: readonly [number, number, number]) => Math.max(r, g, b) - Math.min(r, g, b) <= 25;
+
         const start = (await handle.boundingBox())!;
         const x = stage.x + stage.width * 0.75, y = start.y + start.height / 2;
-        if (variant.name === "phone") {
+        if (isPhone) {
           const touch = await page.context().newCDPSession(page);
           await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: start.x + start.width / 2, y }] });
           await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] });
@@ -602,17 +633,39 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
           await page.mouse.move(x, y); await page.mouse.up();
         }
         await expect(slider).toHaveValue("75");
+        await expect(slider).toHaveAttribute("aria-valuetext", "75% After, 25% Before");
         const moved = (await handle.boundingBox())!;
         expect(Math.abs(moved.x + moved.width / 2 - x)).toBeLessThanOrEqual(1);
-        await slider.focus(); await page.keyboard.press("Home"); await expect(slider).toHaveValue("0");
-        await page.keyboard.press("End"); await expect(slider).toHaveValue("100");
+        await slider.focus(); await page.keyboard.press("Home");
+        await expect(slider).toHaveValue("0");
+        await expect(slider).toHaveAttribute("aria-valuetext", "0% After, 100% Before");
+        expect(isPurple(await sampleStage(0.12, 0.75))).toBe(true);
+        expect(isGreen(await sampleStage(0.88, 0.75))).toBe(true);
+        await capture("swipe-0");
+        await page.keyboard.press("End");
+        await expect(slider).toHaveValue("100");
+        await expect(slider).toHaveAttribute("aria-valuetext", "100% After, 0% Before");
+        expect(isNeutralBar(await sampleStage(0.12, 0.75))).toBe(true);
+        expect(isNeutralBar(await sampleStage(0.88, 0.75))).toBe(true);
+        await capture("swipe-100");
         await page.keyboard.press("ArrowLeft"); await expect(slider).toHaveValue("99");
         await page.keyboard.press("Home");
         for (let step = 0; step < 5; step++) await page.keyboard.press("PageUp");
         await expect(slider).toHaveValue("50");
+        await expect(slider).toHaveAttribute("aria-valuetext", "50% After, 50% Before");
+        expect(isNeutralBar(await sampleStage(0.12, 0.75))).toBe(true);
+        expect(isGreen(await sampleStage(0.88, 0.75))).toBe(true);
+        await expect(beforeBadge).toBeVisible(); await expect(beforeBadge).toHaveText("Before");
+        await expect(afterBadge).toBeVisible(); await expect(afterBadge).toHaveText("After");
+        const afterSwipeBox = (await afterBadge.boundingBox())!;
+        const beforeSwipeBox = (await beforeBadge.boundingBox())!;
+        const centerHandle = (await handle.boundingBox())!;
+        expect(afterSwipeBox.x).toBeGreaterThanOrEqual(stage.x);
+        expect(afterSwipeBox.x + afterSwipeBox.width).toBeLessThan(centerHandle.x);
+        expect(beforeSwipeBox.x).toBeGreaterThan(centerHandle.x + centerHandle.width);
+        expect(beforeSwipeBox.x + beforeSwipeBox.width).toBeLessThanOrEqual(stage.x + stage.width);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`compare-${variant.name}-swipe.png`) });
-        if (process.env.REPLY_COMPARE_QA) await page.screenshot({ path: `${process.env.REPLY_COMPARE_QA}/compare-${variant.name}-swipe.png` });
+        await capture("swipe");
       });
       await journey.stage("Choose side by side, tap an image, and close the existing viewer", async () => {
         const toggle = compare.getByRole("button", { name: "Side by side", exact: true });
@@ -623,10 +676,20 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
         const right = (await compare.getByRole("img", { name: "After: conversation" }).boundingBox())!;
         expect(Math.abs(left.x + left.width - right.x)).toBeLessThanOrEqual(1);
         expect(Math.abs(left.width - right.width)).toBeLessThanOrEqual(1);
-        await page.screenshot({ path: testInfo.outputPath(`compare-${variant.name}-side.png`) });
-        if (process.env.REPLY_COMPARE_QA) await page.screenshot({ path: `${process.env.REPLY_COMPARE_QA}/compare-${variant.name}-side.png` });
+        const beforeSideBadge = compare.locator('.image-compare-pane[data-side="before"] > .image-compare-badge');
+        const afterSideBadge = compare.locator('.image-compare-pane[data-side="after"] > .image-compare-badge');
+        await expect(beforeSideBadge).toBeVisible(); await expect(beforeSideBadge).toHaveText("Before");
+        await expect(afterSideBadge).toBeVisible(); await expect(afterSideBadge).toHaveText("After");
+        const beforeSideBox = (await beforeSideBadge.boundingBox())!;
+        const afterSideBox = (await afterSideBadge.boundingBox())!;
+        expect(beforeSideBox.x).toBeGreaterThanOrEqual(left.x);
+        expect(beforeSideBox.x + beforeSideBox.width).toBeLessThan(left.x + left.width);
+        expect(afterSideBox.x).toBeGreaterThanOrEqual(right.x);
+        expect(afterSideBox.x + afterSideBox.width).toBeLessThan(right.x + right.width);
+        expect(beforeSideBox.x + beforeSideBox.width).toBeLessThan(afterSideBox.x);
+        await capture("side");
         const opener = compare.getByRole("button", { name: "After: conversation. Enlarge image" });
-        if (variant.name === "phone") await opener.tap(); else await opener.click();
+        if (isPhone) await opener.tap(); else await opener.click();
         const viewer = page.getByRole("dialog", { name: "Image viewer" });
         await expect(viewer).toBeVisible(); await expect(viewer.getByRole("img", { name: "After: conversation" })).toBeVisible();
         await page.keyboard.press("Escape"); await expect(viewer).toBeHidden(); await expect(opener).toBeFocused();

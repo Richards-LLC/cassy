@@ -67,6 +67,7 @@ fn stalled_data_for(agent: AgentSummary) -> DirectorData {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     }
 }
 
@@ -98,6 +99,7 @@ fn assigned_unstarted_data(
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     }
 }
 
@@ -396,6 +398,7 @@ pub fn test_728b_worker_stalled_suppressed_within_grace_window_then_fires_once_e
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&open_data);
 

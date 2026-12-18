@@ -29,7 +29,7 @@ pub fn render(impact: &Value) -> String {
     {
         out.push_str(&format!("> {}\n", cell(&safety.brief())));
     }
-    out.push_str("\n| Journey | Status | Share | Invariants and evidence required |\n| --- | --- | --- | --- |\n");
+    out.push_str("\n| Journey | Status | Share | Invariant IDs and evidence |\n| --- | --- | --- | --- |\n");
     if let Some(journeys) = impact["journeys"].as_array() {
         for journey in journeys {
             let invariants = journey["invariants"]
@@ -37,16 +37,9 @@ pub fn render(impact: &Value) -> String {
                 .map(|items| {
                     items
                         .iter()
-                        .map(|i| {
-                            format!(
-                                "{}: {} — {}",
-                                text(&i["id"]),
-                                text(&i["statement"]),
-                                text(&i["check"])
-                            )
-                        })
+                        .filter_map(|i| i["id"].as_str())
                         .collect::<Vec<_>>()
-                        .join("; ")
+                        .join(", ")
                 })
                 .unwrap_or_default();
             let share = journey["share_pct"]
@@ -77,7 +70,7 @@ pub fn render(impact: &Value) -> String {
         .filter(|items| !items.is_empty())
     {
         out.push_str(&format!(
-            "\n{} unowned file(s); see state_patch.qa_impact for the full impact.\n",
+            "\n{} unowned file(s); use task show full=true include_qa_impact=true for the full impact.\n",
             unowned.len()
         ));
     }

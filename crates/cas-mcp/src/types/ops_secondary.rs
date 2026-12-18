@@ -1393,6 +1393,10 @@ pub struct CoordinationRequest {
     #[serde(default, deserialize_with = "deser::option_i64")]
     pub notification_id: Option<i64>,
 
+    /// message_ack only. Explicitly acknowledge these IDs instead of notification_id.
+    #[serde(default)]
+    pub notification_ids: Option<Vec<i64>>,
+
     // ========== Factory Fields ==========
     /// Number of workers (for spawn/shutdown)
     #[schemars(

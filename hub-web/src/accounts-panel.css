@@ -23,7 +23,7 @@
 .accounts-quiet { margin: 0; color: var(--ink-mid); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
 .accounts-flag { color: var(--state-warn); font-size: var(--fs-meta); font-weight: var(--weight-medium); }
 .accounts-cols { display: grid; grid-template-columns: var(--accounts-grid); gap: var(--space-4); padding: 0 var(--space-3) var(--space-2); border-bottom: var(--line-width) var(--line-style) var(--line-subtle); color: var(--ink-mid); font: var(--weight-semibold) var(--fs-xs)/var(--line-ui) var(--font-ui); letter-spacing: var(--tracking-label); font-variant-caps: all-small-caps; }
-.accounts-provider-group, .accounts-gateway { margin-top: var(--space-4); }
+.accounts-provider-group, .accounts-gateway, .accounts-local-secondary { margin-top: var(--space-4); }
 .accounts-provider { margin: 0 0 var(--space-1); padding-inline: var(--space-3); color: var(--ink-mid); font: var(--weight-semibold) var(--fs-xs)/var(--line-ui) var(--font-ui); letter-spacing: var(--tracking-label); font-variant-caps: all-small-caps; }
 .accounts-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-2); }
 .accounts-group-head .accounts-provider { margin: 0; }
@@ -95,8 +95,6 @@ code.accounts-sub { font-family: var(--font-mono); }
   .accounts-menu > .account-usage-menu { display: contents; }
   .accounts-cleanup-banner { flex-wrap: nowrap; }
   .accounts-cleanup-banner p { min-width: 0; }
-  .accounts-hub-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .accounts-hub-row .accounts-who { grid-column: 1 / -1; }
   .accounts-menu button, .accounts-login button, .accounts-more-toggle, .accounts-cleanup-banner button { min-height: var(--rail-item-min); }
   .accounts-more-toggle { min-width: var(--rail-item-min); }
 }

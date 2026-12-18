@@ -71,6 +71,64 @@ enum CliProbe {
     TimedOut { path: PathBuf },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum GatewayReadiness {
+    Off,
+    Ready {
+        host: Option<&'static str>,
+        clients: Option<Vec<String>>,
+    },
+    Unavailable {
+        reason: String,
+        host: Option<&'static str>,
+        clients: Option<Vec<String>>,
+    },
+}
+
+impl GatewayReadiness {
+    fn covers(&self, harness: SupervisorCli) -> bool {
+        let clients = match self {
+            Self::Off => return false,
+            Self::Ready { clients, .. } | Self::Unavailable { clients, .. } => clients,
+        };
+        let names: &[&str] = match harness {
+            SupervisorCli::Claude => &["claude"],
+            SupervisorCli::Codex => &["codex"],
+            SupervisorCli::Agy => &["agy", "antigravity"],
+            SupervisorCli::Grok => &["grok", "xai"],
+            SupervisorCli::OpenCode => return false,
+        };
+        clients.as_ref().is_none_or(|configured| {
+            configured
+                .iter()
+                .any(|item| names.iter().any(|name| item.trim().eq_ignore_ascii_case(name)))
+        })
+    }
+}
+
+fn resolve_gateway_readiness(home: &Path, cas_root: Option<&Path>) -> GatewayReadiness {
+    let settings = crate::hub::effective_gateway_settings(home, cas_root);
+    if !settings.enabled {
+        return GatewayReadiness::Off;
+    }
+    let host = settings
+        .endpoint
+        .as_deref()
+        .filter(|endpoint| !endpoint.trim().is_empty())
+        .and_then(cas_mux::gateway::host_kind);
+    match cas_mux::gateway::readiness(&settings) {
+        Ok(()) => GatewayReadiness::Ready {
+            host,
+            clients: settings.clients,
+        },
+        Err(reason) => GatewayReadiness::Unavailable {
+            reason: reason.replace(&home.display().to_string(), "~"),
+            host,
+            clients: settings.clients,
+        },
+    }
+}
+
 /// Execute the narrowly-scoped, no-spawn factory readiness report.
 pub(super) fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&Path>, fix: bool) -> Result<()> {
     let project_root = std::env::current_dir()?;
@@ -82,14 +140,23 @@ pub(super) fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&Path>, fi
         .copied()
         .map(|harness| (harness, probe_cli(harness_binary(harness))))
         .collect::<BTreeMap<_, _>>();
+    let effective_cas_root = cas_root
+        .map(Path::to_path_buf)
+        .or_else(|| crate::store::find_cas_root_ignoring_env(&project_root).ok());
+    let gateway = dirs::home_dir()
+        .as_deref()
+        .map(|home| resolve_gateway_readiness(home, effective_cas_root.as_deref()))
+        .unwrap_or(GatewayReadiness::Off);
     let receipts = harness_conformance_receipts().unwrap_or_default();
-    let capability_snapshot = collect_capability_snapshot(&catalog, &probes, &receipts);
-    let mut report = collect_report(
+    let capability_snapshot =
+        collect_capability_snapshot_with_gateway(&catalog, &probes, &receipts, &gateway);
+    let mut report = collect_report_with_gateway(
         &project_root,
         &required,
         &probes,
         &capability_snapshot,
         cas_mcp_registration(&project_root, cas_root),
+        &gateway,
     );
     report.rows.extend(worktree_config_row(&project_root, fix));
 
@@ -100,6 +167,9 @@ pub(super) fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&Path>, fi
     }
 
     if report.has_required_failure() {
+        if matches!(gateway, GatewayReadiness::Unavailable { .. }) {
+            anyhow::bail!("Home Gateway is unavailable. Fix it; rerun `cas factory doctor`.");
+        }
         anyhow::bail!("{REQUIRED_BACKEND_FAILURE}");
     }
     Ok(())
@@ -173,6 +243,7 @@ fn parse_cli(value: &str) -> Result<SupervisorCli> {
     })
 }
 
+#[cfg(test)]
 fn collect_report(
     project_root: &Path,
     required: &[SupervisorCli],
@@ -180,23 +251,84 @@ fn collect_report(
     capability_snapshot: &CapabilitySnapshot,
     cas_mcp_registered: bool,
 ) -> FactoryDoctorReport {
+    collect_report_with_gateway(
+        project_root,
+        required,
+        probes,
+        capability_snapshot,
+        cas_mcp_registered,
+        &GatewayReadiness::Off,
+    )
+}
+
+fn gateway_row(gateway: &GatewayReadiness) -> Option<DoctorRow> {
+    match gateway {
+        GatewayReadiness::Off => None,
+        GatewayReadiness::Ready { host, .. } => Some(DoctorRow {
+            name: "Gateway",
+            state: DoctorState::Ok,
+            required: true,
+            capability: CapabilityAvailability::Available,
+            capability_stale: false,
+            capability_observed_at_ms: None,
+            capability_expires_at_ms: None,
+            detail: match host {
+                Some(where_) => format!("Home Gateway ready ({where_})"),
+                None => "Home Gateway ready".to_string(),
+            },
+            remediation: None,
+        }),
+        GatewayReadiness::Unavailable { reason, host, .. } => Some(DoctorRow {
+            name: "Gateway",
+            state: DoctorState::Missing,
+            required: true,
+            capability: CapabilityAvailability::Unavailable,
+            capability_stale: false,
+            capability_observed_at_ms: None,
+            capability_expires_at_ms: None,
+            detail: match host {
+                Some(where_) => format!("Home Gateway unavailable ({where_}): {reason}"),
+                None => format!("Home Gateway unavailable: {reason}"),
+            },
+            remediation: Some(
+                "Verify the Home Gateway service, endpoint, and key file, then rerun `cas factory doctor`."
+                    .to_string(),
+            ),
+        }),
+    }
+}
+
+fn collect_report_with_gateway(
+    project_root: &Path,
+    required: &[SupervisorCli],
+    probes: &BTreeMap<SupervisorCli, CliProbe>,
+    capability_snapshot: &CapabilitySnapshot,
+    cas_mcp_registered: bool,
+    gateway: &GatewayReadiness,
+) -> FactoryDoctorReport {
     // A project-local Codex registration is required only when Codex is one
     // of the resolved harnesses. Claude reads `.mcp.json` instead, so a
     // Claude-only factory must not fail this Codex-specific setup check.
     let cas_mcp_required = required.contains(&SupervisorCli::Codex);
-    let mut rows = cas_factory::registered_harnesses()
-        .expect("harness catalog was loaded before report collection")
-        .into_iter()
-        .map(|harness| {
-            let probe = probes.get(&harness).cloned().unwrap_or(CliProbe::Missing);
-            harness_row(
-                harness,
-                required.contains(&harness),
-                &probe,
-                capability_snapshot,
-            )
-        })
-        .collect::<Vec<_>>();
+    let mut rows = Vec::new();
+    if let Some(row) = gateway_row(gateway) {
+        rows.push(row);
+    }
+    rows.extend(
+        cas_factory::registered_harnesses()
+            .expect("harness catalog was loaded before report collection")
+            .into_iter()
+            .map(|harness| {
+                let probe = probes.get(&harness).cloned().unwrap_or(CliProbe::Missing);
+                harness_row(
+                    harness,
+                    required.contains(&harness),
+                    &probe,
+                    capability_snapshot,
+                    gateway,
+                )
+            }),
+    );
     rows.push(cas_mcp_row(
         project_root,
         cas_mcp_required,
@@ -210,6 +342,7 @@ fn harness_row(
     required: bool,
     probe: &CliProbe,
     capability_snapshot: &CapabilitySnapshot,
+    gateway: &GatewayReadiness,
 ) -> DoctorRow {
     let pty_harness = pty_harness(harness);
     let model = cas_factory::default_worker_model_for_cli(harness);
@@ -315,6 +448,13 @@ fn harness_row(
             |existing| format!("{existing} {upgrade}"),
         ));
     }
+    if matches!(gateway, GatewayReadiness::Ready { .. })
+        && gateway.covers(harness)
+        && matches!(probe, CliProbe::Ok { .. })
+        && row.state == DoctorState::Ok
+    {
+        row.detail = format!("{} · Home Gateway", row.detail);
+    }
     row
 }
 
@@ -360,38 +500,59 @@ fn account_dir_for_harness(harness: Harness) -> Option<String> {
         .filter(|value| !value.trim().is_empty())
 }
 
-fn collect_capability_snapshot(
+fn collect_capability_snapshot_with_gateway(
     catalog: &[SupervisorCli],
     probes: &BTreeMap<SupervisorCli, CliProbe>,
     receipts: &[HarnessConformanceReceipt],
+    gateway: &GatewayReadiness,
 ) -> CapabilitySnapshot {
-    let jobs = catalog
-        .iter()
-        .copied()
-        .map(|harness| {
-            let pty = pty_harness(harness);
-            let binary = match probes.get(&harness) {
-                Some(CliProbe::Ok { version, .. }) => {
-                    crate::capability::BinaryObservation::Observed(version.clone())
-                }
-                Some(CliProbe::TimedOut { .. }) => crate::capability::BinaryObservation::TimedOut,
-                Some(CliProbe::Missing) | None => crate::capability::BinaryObservation::Unavailable,
-            };
-            let model = cas_factory::default_worker_model_for_cli(harness).to_string();
-            let account_dir = account_dir_for_harness(pty);
-            let receipt = receipts
-                .iter()
-                .find(|receipt| receipt.harness == pty)
-                .cloned();
-            (pty, model, account_dir, binary, receipt)
-        })
-        .collect::<Vec<_>>();
-
     let now_ms = CapabilitySnapshot::now_ms();
-    let deadline = crate::bounded_process::Deadline::after(Duration::from_secs(6));
     let mut snapshot = CapabilitySnapshot::default();
+    let mut local_jobs = Vec::new();
+    for &harness in catalog {
+        let pty = pty_harness(harness);
+        let binary = match probes.get(&harness) {
+            Some(CliProbe::Ok { version, .. }) => {
+                crate::capability::BinaryObservation::Observed(version.clone())
+            }
+            Some(CliProbe::TimedOut { .. }) => crate::capability::BinaryObservation::TimedOut,
+            Some(CliProbe::Missing) | None => crate::capability::BinaryObservation::Unavailable,
+        };
+        let model = cas_factory::default_worker_model_for_cli(harness).to_string();
+        let account_dir = account_dir_for_harness(pty);
+        if gateway.covers(harness) && matches!(binary, crate::capability::BinaryObservation::Observed(_)) {
+            let profile = account_dir.as_deref().unwrap_or("default");
+            let identity = crate::capability::harness_route_identity(pty, &model, profile);
+            let evidence = match gateway {
+                GatewayReadiness::Ready { .. } => {
+                    cas_factory::CapabilityEvidence::new(CapabilityAvailability::Available, now_ms)
+                        .with_reason("Home Gateway ready (local OAuth login not required)")
+                }
+                GatewayReadiness::Unavailable { reason, .. } => {
+                    cas_factory::CapabilityEvidence::new(
+                        CapabilityAvailability::Unavailable,
+                        now_ms,
+                    )
+                    .with_reason(format!("Home Gateway unavailable: {reason}"))
+                    .with_remediation(
+                        "Verify the Home Gateway service, endpoint, and key file, then rerun `cas factory doctor`.",
+                    )
+                }
+                GatewayReadiness::Off => unreachable!(),
+            };
+            snapshot.record(identity, evidence);
+            continue;
+        }
+        let receipt = receipts
+            .iter()
+            .find(|receipt| receipt.harness == pty)
+            .cloned();
+        local_jobs.push((pty, model, account_dir, binary, receipt));
+    }
+
+    let deadline = crate::bounded_process::Deadline::after(Duration::from_secs(6));
     std::thread::scope(|scope| {
-        let handles = jobs
+        let handles = local_jobs
             .into_iter()
             .map(|(harness, model, account_dir, binary, receipt)| {
                 scope.spawn(move || {
@@ -1199,5 +1360,135 @@ effort = "high"
             )
             .is_err()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn doctor_gateway_readiness_satisfies_all_four_harnesses_fails_closed_when_down_and_preserves_direct() {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let home = env.home().to_path_buf();
+        env.remove(cas_mux::gateway::ROUTE_ENV);
+        env.remove("CLAUDE_CONFIG_DIR");
+        env.remove("CODEX_HOME");
+        env.remove("GROK_HOME");
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0u8; 1024]);
+                let body = r#"{"data":[{"id":"claude-opus-5-5"},{"id":"gemini-4-neon"}]}"#;
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+
+        let key = home.join("client.key");
+        std::fs::write(&key, "gateway-key\n").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(project.path().join(".cas")).unwrap();
+        let write_project_gateway = |enabled: bool, url: &str| {
+            std::fs::write(
+                project.path().join(".cas/config.toml"),
+                format!(
+                    "[factory.gateway]\nenabled = {enabled}\nendpoint = \"{url}\"\nkey_file = \"{}\"\n",
+                    key.display()
+                ),
+            )
+            .unwrap();
+        };
+
+        let all_probes: BTreeMap<SupervisorCli, CliProbe> = [
+            (SupervisorCli::Claude, ready("/bin/claude")),
+            (SupervisorCli::Codex, ready("/bin/codex")),
+            (SupervisorCli::Grok, ready("/bin/grok")),
+            (SupervisorCli::Agy, ready("/bin/agy")),
+        ]
+        .into_iter()
+        .collect();
+        let all_harnesses = [
+            SupervisorCli::Claude,
+            SupervisorCli::Codex,
+            SupervisorCli::Grok,
+            SupervisorCli::Agy,
+        ];
+
+        write_project_gateway(true, &endpoint);
+        let ready_gw = resolve_gateway_readiness(&home, Some(&project.path().join(".cas")));
+        assert!(matches!(ready_gw, GatewayReadiness::Ready { host: Some("loopback"), .. }), "{ready_gw:?}");
+        let snap = collect_capability_snapshot_with_gateway(&all_harnesses, &all_probes, &[], &ready_gw);
+        let report = collect_report_with_gateway(
+            project.path(),
+            &all_harnesses,
+            &all_probes,
+            &snap,
+            true,
+            &ready_gw,
+        );
+        assert!(!report.has_required_failure(), "{report:?}");
+        assert_eq!(report.rows[0].name, "Gateway");
+        assert_eq!(report.rows[0].state, DoctorState::Ok);
+        for name in ["Claude", "Codex", "Grok", "Antigravity"] {
+            let row = report.rows.iter().find(|row| row.name == name).unwrap();
+            assert_eq!(row.state, DoctorState::Ok, "{name}: {row:?}");
+            assert_eq!(row.capability, CapabilityAvailability::Available, "{name}");
+            assert!(row.remediation.is_none(), "{name}: {:?}", row.remediation);
+        }
+
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        write_project_gateway(true, &format!("http://{closed}"));
+        let down_gw = resolve_gateway_readiness(&home, Some(&project.path().join(".cas")));
+        assert!(matches!(down_gw, GatewayReadiness::Unavailable { .. }), "{down_gw:?}");
+        let down_snap = collect_capability_snapshot_with_gateway(&all_harnesses, &all_probes, &[], &down_gw);
+        let down_report = collect_report_with_gateway(
+            project.path(),
+            &all_harnesses,
+            &all_probes,
+            &down_snap,
+            true,
+            &down_gw,
+        );
+        assert!(down_report.has_required_failure());
+        assert_eq!(down_report.rows[0].name, "Gateway");
+        assert_eq!(down_report.rows[0].state, DoctorState::Missing);
+        assert_eq!(down_report.rows[0].capability, CapabilityAvailability::Unavailable);
+        assert!(down_report.rows[0].required);
+        assert!(down_report.rows[0].remediation.is_some());
+        for name in ["Claude", "Codex", "Grok", "Antigravity"] {
+            let row = down_report.rows.iter().find(|row| row.name == name).unwrap();
+            assert_eq!(row.state, DoctorState::Missing, "{name}: {row:?}");
+            assert_eq!(row.capability, CapabilityAvailability::Unavailable, "{name}");
+            assert_eq!(row.remediation, down_report.rows[0].remediation, "{name}");
+        }
+
+        write_project_gateway(false, &endpoint);
+        let off_gw = resolve_gateway_readiness(&home, Some(&project.path().join(".cas")));
+        assert_eq!(off_gw, GatewayReadiness::Off);
+        let direct_report = collect_report_with_gateway(
+            project.path(),
+            &[SupervisorCli::Codex],
+            &all_probes,
+            &capabilities(CapabilityAvailability::Unavailable),
+            true,
+            &off_gw,
+        );
+        assert!(direct_report.has_required_failure());
+        assert!(!direct_report.rows.iter().any(|row| row.name == "Gateway"));
+        let codex = direct_report.rows.iter().find(|row| row.name == "Codex").unwrap();
+        assert_eq!(codex.state, DoctorState::Missing);
+        assert_eq!(codex.capability, CapabilityAvailability::Unavailable);
+        assert_ne!(codex.remediation, down_report.rows[0].remediation);
     }
 }

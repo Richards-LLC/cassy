@@ -18,8 +18,8 @@ mod templates;
 
 use merge_alerts::is_merge_required_idle;
 pub use merge_alerts::{
-    fresh_merge_alert_tip_evidence, pr_publication_guidance, refresh_ci_merge_signal,
-    resolve_merge_target_for_task, target_is_protected_default,
+    fresh_merge_alert_tip_evidence, merge_pipeline_action_guidance, pr_publication_guidance,
+    refresh_ci_merge_signal, resolve_merge_target_for_task, target_is_protected_default,
 };
 pub use merge_alerts::{
     MergeAlertEvidence, MergeAlertFreshness, check_merge_alert_freshness,

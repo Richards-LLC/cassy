@@ -42,6 +42,11 @@ fn cas_33fb_throttled_ci_lookup_is_distinct_from_missing_ci() {
 }
 
 #[test]
+fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_main() {
+    real::cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_main();
+}
+
+#[test]
 fn cas_3f728_release_uses_original_delivery_and_labels_request_changes() {
     real::cas_3f728_release_uses_original_delivery_and_labels_request_changes();
 }

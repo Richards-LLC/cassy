@@ -19,13 +19,18 @@ export interface AccountRow {
 export type UsageSource = "hub" | "not_on_hub" | "hub_unreachable";
 /** Where this machine's capacity numbers come from. Older hubs omit it. */
 export interface QuotaSource { state: "off" | "hub" | "unreachable"; reason?: string; /** When an unreachable hub last answered this machine. */ last_read_at?: string }
-export interface AccountsCatalog { accounts: AccountRow[]; quota_source?: QuotaSource }
+export interface AccountsCatalog { accounts: AccountRow[]; quota_source?: QuotaSource; gateway_enabled?: boolean }
 /** One account on the machine's home gateway hub (GET /v1/accounts/gateway). Read-only; Team plans never appear. */
-export interface HubAccount { provider: string; label: string; state: "active" | "disabled" | "unavailable"; recent_requests: number; recent_failed: number; recent_minutes?: number }
+export interface HubAccount {
+  provider: string; label: string; state: "active" | "disabled" | "unavailable";
+  recent_requests: number; recent_failed: number; recent_minutes?: number;
+  plan?: string | null; windows?: AccountWindow[]; usage_observed_at?: string | null;
+  usage_source?: string | null; reason?: string | null;
+}
 export interface GatewayInventory {
-  status: "off" | "ready" | "unavailable"; reason?: string; host?: "loopback" | "tailnet";
+  status: "off" | "ready" | "unavailable"; enabled?: boolean; reason?: string; host?: "loopback" | "tailnet";
   inventory: "ok" | "off" | "unavailable"; inventory_reason?: string;
-  accounts: HubAccount[]; team_accounts: number;
+  accounts: HubAccount[]; team_accounts: number; last_read_at?: string;
 }
 export interface AccountChange { operation: AccountOperation; account: string; confirmation?: string; new_name?: string }
 

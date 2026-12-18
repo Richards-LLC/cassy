@@ -133,9 +133,8 @@ impl CasService {
                     crate::cloud::presence::render_line(Some(&record), chrono::Utc::now())
                 })
                 .unwrap_or_default();
-            let shutdown = crate::cloud::shutdown::health(&self.inner.cas_root, chrono::Utc::now());
-            let session_ends = crate::supervisor_continuity::status_section(&self.inner.cas_root);
-            let mailbox_health = format!("{presence}{shutdown}{mailbox_health}{session_ends}");
+            let shutdown = crate::cloud::shutdown::shutdown_health(&self.inner.cas_root, now, false);
+            let mailbox_health = format!("{presence}{shutdown}{mailbox_health}");
             let answer = if health.is_empty() {
                 format!("{summary}\n{}", mailbox_health.trim_end())
             } else {
@@ -146,16 +145,21 @@ impl CasService {
 
         // cas-e477: supervisors of this repo on other machines or sessions,
         // from Cassy Cloud. Not on the summary fast path, which stays local.
-        let (idle_peer_hint, peers_section) = {
+        let full = req.full == Some(true);
+        let (idle_peer_hint, mut peers_section) = {
             let cas_root = self.inner.cas_root.clone();
             // Read-only: never auto-register or revive the caller for a lookup.
             let self_id = self.inner.get_registered_agent_id_read_only().ok();
             tokio::task::spawn_blocking(move || {
-                crate::cloud::peers::peers_section_cached(&cas_root, self_id.as_deref())
+                crate::cloud::peers::peers_section_cached(&cas_root, self_id.as_deref(), full)
             })
             .await
             .unwrap_or_default()
         };
+
+        if full {
+            peers_section.push_str(&crate::supervisor_continuity::status_section(&self.inner.cas_root));
+        }
 
         // Opportunistically prune stale agents so status output stays actionable.
         // Worker threshold tightened from 120s → 30s per cas-2749 so a dead CC
@@ -1558,7 +1562,6 @@ impl CasService {
         }
 
         output.push_str(&format!("\n{binary_versions}\n"));
-        output.push_str(&crate::supervisor_continuity::status_section(&self.inner.cas_root));
         Ok(Self::success(if compact {
             // cas-cce1: live workers are the answer, so they are never cut;
             // only the context after them is bounded.

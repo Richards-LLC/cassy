@@ -1294,15 +1294,20 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     // cas-a79e (#597615): a Codex supervisor's or worker's delivery is
     // reviewed by Codex first and a Claude delivery by Claude. Once every
     // Claude account is spent, a Claude delivery falls back to Codex.
-    use cas_mux::SupervisorCli::{Claude, Codex};
+    use cas_mux::SupervisorCli::{Agy, Claude, Codex};
     let (task, dispatch) = quota_dispatches.last().unwrap();
     let mut supervisor = cas_types::Agent::new_with_role("codex-supervisor".into(), "codex-supervisor".into(), cas_types::AgentRole::Supervisor);
     supervisor.metadata.insert("supervisor_cli".into(), "codex".into());
     core.open_agent_store().unwrap().register(&supervisor).unwrap();
+    let mut agy_worker = cas_types::Agent::new_with_role("agy-delivery".into(), "agy-delivery".into(), cas_types::AgentRole::Worker);
+    agy_worker.metadata.insert("worker_cli".into(), "agy".into());
+    core.open_agent_store().unwrap().register(&agy_worker).unwrap();
     let supervised = Task { assignee: Some(supervisor.name.clone()), ..task.clone() };
-    assert_eq!(verifier_order(delivery_harness(&core, &supervised)), [Codex, Claude]);
-    assert_eq!(verifier_order(delivery_harness(&core, &codex(task))), [Codex, Claude]);
-    assert_eq!(verifier_order(delivery_harness(&core, task)), [Claude, Codex]);
+    let agy_task = Task { assignee: Some(agy_worker.name.clone()), ..task.clone() };
+    assert_eq!(verifier_order(delivery_harness(&core, &supervised)), [Codex, Claude, Agy]);
+    assert_eq!(verifier_order(delivery_harness(&core, &codex(task))), [Codex, Claude, Agy]);
+    assert_eq!(verifier_order(delivery_harness(&core, task)), [Claude, Codex, Agy]);
+    assert_eq!(verifier_order(delivery_harness(&core, &agy_task)), [Agy, Claude, Codex]);
     for folder in [".codex", ".codex-review", ".claude-review"] {
         let _ = std::fs::remove_file(env.home().join(folder).join(crate::account_selection::EXHAUSTION_MARKER));
     }

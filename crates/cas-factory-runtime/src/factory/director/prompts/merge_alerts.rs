@@ -9,7 +9,7 @@ use crate::git_evidence::{
 };
 
 use super::{Prompt, prompt_is_still_deliverable};
-use super::super::data::{ActiveLeaseSummary, DirectorData};
+use super::super::data::{ActiveLeaseSummary, DirectorData, MergePipelineState};
 use super::super::events::{self, DirectorEvent};
 
 /// cas-6883: send-time freshness re-check for MERGE REQUIRED alerts.
@@ -338,23 +338,168 @@ pub fn refresh_ci_merge_signal(
     ) {
         MergeAlertFreshness::Stale | MergeAlertFreshness::Unavailable => false,
         MergeAlertFreshness::Fresh(current) => {
-            // Render every field derived from live Git evidence together.
+            // Render every field derived from live Git and pipeline evidence together.
             // Preserve the CI identity, liveness and response instructions.
+            let worker = task
+                .as_ref()
+                .and_then(|t| t.assignee.as_deref())
+                .map(|assignee| {
+                    data.agent_id_to_name
+                        .get(assignee)
+                        .map(String::as_str)
+                        .unwrap_or(assignee)
+                })
+                .unwrap_or_else(|| {
+                    current
+                        .factory_branch
+                        .strip_prefix("factory/")
+                        .unwrap_or(&current.factory_branch)
+                });
+            let prefix = detected_tool_prefix(&prompt.text);
+            let pipeline_render = data.merge_pipeline_states.get(&original.task_id).map(|pipeline| {
+                (
+                    merge_pipeline_state_summary(pipeline),
+                    merge_pipeline_action_guidance(
+                        pipeline,
+                        &original.task_id,
+                        worker,
+                        target,
+                        prefix,
+                    ),
+                )
+            });
+            let has_merge_pipeline_line = prompt
+                .text
+                .lines()
+                .any(|line| line.starts_with("Merge pipeline: "));
+            let had_pipeline_guidance = has_merge_pipeline_line
+                || prompt.text.lines().any(|line| {
+                    line.starts_with("2. Merge pipeline state: ")
+                        || line.starts_with("Merge pipeline state: ")
+                });
             let mut text = String::with_capacity(prompt.text.len());
+            let mut replaced_local_merge_step = false;
+            let mut restored_local_worktree_merge_step = false;
             for line in prompt.text.split_inclusive('\n') {
+                let newline = if line.ends_with('\n') { "\n" } else { "" };
                 if line.starts_with("Live evidence: ") {
                     text.push_str(&merge_alert_evidence_line(&current, target));
                 } else if line.starts_with("Git ref disagreement detected: ") {
                     // Included above only when it is still true in current evidence.
+                } else if let Some((summary, action)) = &pipeline_render {
+                    if line.starts_with("Merge target: ")
+                        && line.contains("(use the repository's PR admission path)")
+                    {
+                        text.push_str(&format!(
+                            "Merge target: {target}\nMerge pipeline: {summary}{newline}"
+                        ));
+                    } else if line.starts_with("Merge target: ")
+                        && !has_merge_pipeline_line
+                        && !line.trim_end().ends_with('.')
+                    {
+                        text.push_str(&format!(
+                            "Merge target: {target}\nMerge pipeline: {summary}{newline}"
+                        ));
+                    } else if line.starts_with("Merge pipeline: ") {
+                        text.push_str(&format!("Merge pipeline: {summary}{newline}"));
+                    } else if line.starts_with("2. Generate the body: ")
+                        || line.starts_with("2. Merge pipeline state: ")
+                    {
+                        text.push_str(&format!("2. {action}{newline}"));
+                    } else if line.starts_with("2. Push required: ")
+                        || line.starts_with("2. Merge ")
+                    {
+                        replaced_local_merge_step = true;
+                        text.push_str(&format!("2. {action}{newline}"));
+                    } else if replaced_local_merge_step
+                        && line.starts_with("3. Run `")
+                        && line.contains("factory action=worktree_merge")
+                    {
+                        // Superseded by the live pipeline action above.
+                    } else if replaced_local_merge_step
+                        && let Some(rest) = line.strip_prefix("4. The merge verdict ")
+                    {
+                        text.push_str(&format!("3. The merge verdict {rest}"));
+                    } else if replaced_local_merge_step
+                        && let Some(rest) = line.strip_prefix("5. Then clear context ")
+                    {
+                        text.push_str(&format!("4. Then clear context {rest}"));
+                    } else if line.starts_with("Generate the body: ")
+                        || line.starts_with("Merge pipeline state: ")
+                        || line.starts_with("Merge now: ")
+                    {
+                        text.push_str(&format!("{action}{newline}"));
+                    } else if line.starts_with("Read `gh pr view ")
+                        || line.starts_with("Once eligible, merge with ")
+                        || line.contains("gh pr create")
+                        || line.contains("gh pr merge")
+                    {
+                        // Strip manual PR instructions once a worktree_merge pipeline exists.
+                    } else {
+                        text.push_str(line);
+                    }
+                } else if line.starts_with("Merge pipeline: ") {
+                    // Pipeline cleared (Some -> None): drop stale pipeline line.
+                } else if had_pipeline_guidance
+                    && target_is_protected_default(target)
+                    && line.starts_with("Merge target: ")
+                    && !line.trim_end().ends_with('.')
+                    && !line.contains("(use the repository's PR admission path)")
+                {
+                    text.push_str(&format!(
+                        "Merge target: {target} (use the repository's PR admission path){newline}"
+                    ));
+                } else if line.starts_with("2. Merge pipeline state: ") {
+                    if target_is_protected_default(target) {
+                        let pr_path = pr_publication_guidance(
+                            &original.task_id,
+                            &current.factory_branch,
+                            target,
+                            &current.factory_tip,
+                        );
+                        text.push_str(&format!("2. {pr_path}{newline}"));
+                    } else {
+                        restored_local_worktree_merge_step = true;
+                        let merge_step = merge_alert_action_line(
+                            &current.factory_branch,
+                            target,
+                            current.push_required,
+                        );
+                        text.push_str(&format!(
+                            "{merge_step}\n3. Run `{prefix}factory action=worktree_merge id={worker} task_id={}`; it publishes {target}. `factory action=worktree_merge` is the only worker merge path.{newline}",
+                            original.task_id
+                        ));
+                    }
+                } else if line.starts_with("Merge pipeline state: ") {
+                    if target_is_protected_default(target) {
+                        let pr_path = pr_publication_guidance(
+                            &original.task_id,
+                            &current.factory_branch,
+                            target,
+                            &current.factory_tip,
+                        );
+                        text.push_str(&format!("{pr_path}{newline}"));
+                    } else {
+                        text.push_str(&format!(
+                            "Merge now: `{prefix}factory action=worktree_merge id={worker} task_id={}` into {target}.{newline}",
+                            original.task_id
+                        ));
+                    }
+                } else if restored_local_worktree_merge_step
+                    && let Some(rest) = line.strip_prefix("3. The merge verdict ")
+                {
+                    text.push_str(&format!("4. The merge verdict {rest}"));
+                } else if restored_local_worktree_merge_step
+                    && let Some(rest) = line.strip_prefix("4. Then clear context ")
+                {
+                    text.push_str(&format!("5. Then clear context {rest}"));
                 } else if line.starts_with("2. Push required: ") || line.starts_with("2. Merge ") {
                     text.push_str(&merge_alert_action_line(
                         &current.factory_branch,
                         target,
                         current.push_required,
                     ));
-                    if line.ends_with('\n') {
-                        text.push('\n');
-                    }
+                    text.push_str(newline);
                 } else {
                     text.push_str(line);
                 }
@@ -529,6 +674,134 @@ pub fn target_is_protected_default(target: &str) -> bool {
     )
 }
 
+fn detected_tool_prefix(text: &str) -> &'static str {
+    for prefix in ["mcp__cas__", "mcp__cs__", "mcp_cas_", "cas__", "cas_"] {
+        if text.contains(&format!("{prefix}task action="))
+            || text.contains(&format!("{prefix}factory action="))
+        {
+            return prefix;
+        }
+    }
+    ""
+}
+
+/// One-line description of the live verification dispatch / `worktree_merge`
+/// pipeline state for a task (cas-3d12).
+fn merge_pipeline_state_summary(pipeline: &MergePipelineState) -> String {
+    match pipeline {
+        MergePipelineState::VerificationDispatchActive {
+            dispatch_id,
+            state,
+            queued_on_verdict: true,
+        } => format!("queued_on_verdict (verification dispatch {dispatch_id} is {state})"),
+        MergePipelineState::VerificationDispatchActive {
+            dispatch_id,
+            state,
+            queued_on_verdict: false,
+        } => format!("verification dispatch {dispatch_id} is {state}"),
+        MergePipelineState::VerificationDispatchResolved {
+            dispatch_id,
+            verdict: Some(verdict),
+        } => format!("verification dispatch {dispatch_id} resolved ({verdict})"),
+        MergePipelineState::VerificationDispatchResolved {
+            dispatch_id,
+            verdict: None,
+        } => format!("verification dispatch {dispatch_id} is resolved"),
+        MergePipelineState::VerificationDispatchTimedOut { dispatch_id } => {
+            format!("verification dispatch {dispatch_id} is timed_out")
+        }
+        MergePipelineState::MergeInFlight {
+            state,
+            detail: Some(detail),
+        } => format!("worktree_merge pipeline is {state} ({detail})"),
+        MergePipelineState::MergeInFlight {
+            state,
+            detail: None,
+        } => format!("worktree_merge pipeline is {state}"),
+    }
+}
+
+/// Action guidance when a `worktree_merge` verification dispatch or merge
+/// pipeline state exists for the task (cas-3d12). Reports the live state and
+/// points to `factory action=worktree_merge` — never manual `gh pr create` or
+/// `gh pr merge` instructions.
+pub fn merge_pipeline_action_guidance(
+    pipeline: &MergePipelineState,
+    task_id: &str,
+    worker: &str,
+    target: &str,
+    supervisor_prefix: &str,
+) -> String {
+    let summary = merge_pipeline_state_summary(pipeline);
+    let merge_cmd = format!(
+        "`{supervisor_prefix}factory action=worktree_merge id={worker} task_id={task_id}`"
+    );
+    match pipeline {
+        MergePipelineState::VerificationDispatchActive {
+            queued_on_verdict: true,
+            ..
+        } => format!(
+            "Merge pipeline state: {summary}. `worktree_merge` already queued this delivery on the verifier verdict; wait for the verdict to land or fail the merge automatically instead of opening a manual pull request. Only run {merge_cmd} if you need to reconcile after the dispatch finishes."
+        ),
+        MergePipelineState::VerificationDispatchActive {
+            queued_on_verdict: false,
+            ..
+        } => format!(
+            "Merge pipeline state: {summary}. Wait for the active verification dispatch to reach a verdict, then land or reconcile through {merge_cmd} (into {target}); do not open a manual pull request."
+        ),
+        MergePipelineState::VerificationDispatchResolved {
+            verdict: Some(cas_types::VerificationStatus::Rejected),
+            ..
+        } => format!(
+            "Merge pipeline state: {summary}. Verification rejected this delivery; do not merge or open a manual pull request. Review the rejection findings, return the task with `{supervisor_prefix}task action=request_changes id={task_id} reason=\"...\"`, and run {merge_cmd} only after a repaired delivery is pushed."
+        ),
+        MergePipelineState::VerificationDispatchResolved {
+            verdict: Some(cas_types::VerificationStatus::Approved),
+            ..
+        } => format!(
+            "Merge pipeline state: {summary}. Verification approved this delivery; land or reconcile it with {merge_cmd} (into {target}) instead of opening a manual pull request."
+        ),
+        MergePipelineState::VerificationDispatchResolved {
+            verdict: Some(cas_types::VerificationStatus::SupervisorCall),
+            ..
+        } => format!(
+            "Merge pipeline state: {summary}. Resolve the verifier's supervisor call first, then continue through {merge_cmd} (into {target}); do not open a manual pull request."
+        ),
+        MergePipelineState::VerificationDispatchResolved { .. }
+        | MergePipelineState::VerificationDispatchTimedOut { .. } => format!(
+            "Merge pipeline state: {summary}. Inspect the verification state and continue through {merge_cmd} (into {target}); do not open a manual pull request."
+        ),
+        MergePipelineState::MergeInFlight { state, .. }
+            if matches!(
+                state.as_str(),
+                "preparing"
+                    | "queued_on_verdict"
+                    | "held"
+                    | "merged"
+                    | "ci_pending_retry_armed"
+                    | "landing_candidate_admitted"
+            ) =>
+        {
+            format!(
+                "Merge pipeline state: {summary}. `worktree_merge` is already handling this delivery; wait for it to finish or reconcile through {merge_cmd} (into {target}) instead of opening a manual pull request."
+            )
+        }
+        MergePipelineState::MergeInFlight { state, .. }
+            if matches!(
+                state.as_str(),
+                "landing_candidate_proving" | "landing_candidate_queued"
+            ) =>
+        {
+            format!(
+                "Merge pipeline state: {summary}. This target uses the landing-candidate pipeline; run {merge_cmd} (into {target}) instead of opening a manual pull request."
+            )
+        }
+        MergePipelineState::MergeInFlight { .. } => format!(
+            "Merge pipeline state: {summary}. Inspect the pipeline failure and continue through {merge_cmd} (into {target}); do not open a manual pull request."
+        ),
+    }
+}
+
 /// PR routing does not establish hosted protection or a queue. Both active
 /// readiness and parked relays require the repository's current-head policy.
 pub fn pr_publication_guidance(task: &str, source: &str, target: &str, head: &str) -> String {
@@ -589,6 +862,35 @@ pub(super) fn merge_required_idle_prompt_text(
     let evidence_line = evidence
         .map(|e| merge_alert_evidence_line(e, target))
         .unwrap_or_default();
+    // cas-3d12: when a worktree_merge verification dispatch or merge pipeline
+    // state already exists for this task, report that live state and route
+    // through worktree_merge — never emit manual gh pr create/merge commands.
+    if let Some(pipeline) = data.merge_pipeline_states.get(&task.task_id) {
+        let pipeline_summary = merge_pipeline_state_summary(pipeline);
+        let pipeline_action = merge_pipeline_action_guidance(
+            pipeline,
+            &task.task_id,
+            worker,
+            target,
+            supervisor_prefix,
+        );
+        return format!(
+            "⚠️ MERGE REQUIRED — supervisor action needed (not a task completion).\n\
+             Worker {worker} is idle while task {} ({}) is {} (close rejected: {rejection}).\n\
+             {evidence_line}\
+             Source branch: {factory_branch}\n\
+             Merge target: {target}\n\
+             Merge pipeline: {pipeline_summary}\n\
+             Next action:\n\
+             1. Confirm: {epic_status} and/or {list_awaiting}\n\
+             2. {pipeline_action}\n\
+             3. The merge verdict closes or reopens the task; wait for its result.\n\
+             4. Then clear context / hand the worker their next task if more work is ready\n\
+             Live task state: {show}\n\
+             This is a push-based WorkerIdle close-rejected signal — do not poll or sleep.",
+            task.task_id, task.task_title, task.task_status
+        );
+    }
     // Default targets use the PR route. Repository CI/queue evidence, not
     // the target's spelling, determines when GitHub may publish the merge.
     if target_is_protected_default(target) {

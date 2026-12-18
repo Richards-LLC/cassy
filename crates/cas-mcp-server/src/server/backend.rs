@@ -326,6 +326,12 @@ mod tests {
             standby.serve(server_io).await.unwrap().waiting().await.unwrap();
         });
         let client = ().serve(client_io).await.unwrap();
+        let peer_info = client.peer_info().expect("server initialize result");
+        assert_eq!(
+            peer_info.capabilities.tools.as_ref().and_then(|tools| tools.list_changed),
+            Some(true),
+            "server must advertise tools.listChanged for additive hot-swap refreshes"
+        );
         let tools = client.list_tools(None).await.unwrap();
         assert!(!tools.tools.is_empty());
         assert!(!root.exists(), "standby handshake/tools must not create a store or register an agent");

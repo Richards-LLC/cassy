@@ -1,7 +1,7 @@
 //! Stable client transport; only the private backend is replaced on an update.
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -117,9 +117,21 @@ where
                     // activation and private ping have both succeeded. Nothing
                     // mutating is ever retried on either child.
                     let mut old = std::mem::replace(&mut serving, candidate);
+                    let notify_tools = old.tools != serving.tools
+                        && serving.supports_tools_list_changed();
+                    let notified = if notify_tools {
+                        write_json(
+                            &mut output,
+                            &json!({"jsonrpc":"2.0", "method":"notifications/tools/list_changed"}),
+                        )
+                        .await
+                    } else {
+                        Ok(())
+                    };
                     let _ = events.send(serving.event()).await;
                     let _ = timeout(DRAIN_TIMEOUT, old.control("retire")).await;
                     old.stop().await;
+                    notified?;
                 }
                 result => {
                     candidate.stop().await;
@@ -175,15 +187,16 @@ where
             result = async { preparing.as_mut().unwrap().await }, if preparing.is_some() => {
                 preparing.take();
                 match result {
-                    Ok(Ok(candidate)) if serving.incompatibility(&candidate).is_none() => {
-                        prepared = Some((candidate, Instant::now() + DRAIN_TIMEOUT));
-                        let _ = events.send(Event::Prepared).await;
-                    }
-                    Ok(Ok(mut candidate)) => {
-                        let reason = serving.incompatibility(&candidate).unwrap();
-                        candidate.stop().await;
-                        let _ = events.send(Event::Deferred(reason)).await;
-                    }
+                    Ok(Ok(mut candidate)) => match serving.incompatibility(&candidate) {
+                        None => {
+                            prepared = Some((candidate, Instant::now() + DRAIN_TIMEOUT));
+                            let _ = events.send(Event::Prepared).await;
+                        }
+                        Some(reason) => {
+                            candidate.stop().await;
+                            let _ = events.send(Event::Deferred(reason)).await;
+                        }
+                    },
                     result => {
                         let reason = match result {
                             Ok(Err(error)) => error.to_string(),
@@ -331,6 +344,10 @@ impl Connection {
         Ok(tools)
     }
 
+    fn supports_tools_list_changed(&self) -> bool {
+        self.info["capabilities"]["tools"]["listChanged"].as_bool() == Some(true)
+    }
+
     fn incompatibility(&self, candidate: &Self) -> Option<String> {
         if self.info["protocolVersion"] != candidate.info["protocolVersion"] {
             return Some(format!("candidate protocolVersion {} differs from negotiated {}",
@@ -342,16 +359,7 @@ impl Connection {
         if self.info["serverInfo"]["name"] != candidate.info["serverInfo"]["name"] {
             return Some("candidate server identity differs from the initialized session".into());
         }
-        if self.tools != candidate.tools {
-            let changed = self.tools.iter().chain(&candidate.tools).find(|tool| {
-                let name = &tool["name"];
-                self.tools.iter().find(|entry| &entry["name"] == name)
-                    != candidate.tools.iter().find(|entry| &entry["name"] == name)
-            });
-            let name = changed.and_then(|tool| tool["name"].as_str()).unwrap_or("<unnamed>");
-            return Some(format!("candidate tools/list schema differs for tool {name} from the initialized session"));
-        }
-        None
+        tools_incompatibility(&self.tools, &candidate.tools)
     }
 
     async fn control(&mut self, action: &str) -> Result<()> {
@@ -420,6 +428,515 @@ impl Connection {
         if let Some(child) = self.child.as_mut() {
             if timeout(Duration::from_secs(2), child.wait()).await.is_err() { let _ = child.kill().await; }
         }
+    }
+}
+
+const MAX_SCHEMA_DEPTH: usize = 32;
+
+const TYPE_NULL: u8 = 1 << 0;
+const TYPE_BOOL: u8 = 1 << 1;
+const TYPE_OBJECT: u8 = 1 << 2;
+const TYPE_ARRAY: u8 = 1 << 3;
+const TYPE_INTEGER: u8 = 1 << 4;
+const TYPE_NUMBER: u8 = 1 << 5;
+const TYPE_STRING: u8 = 1 << 6;
+const TYPE_ALL: u8 = (1 << 7) - 1;
+
+const EXACT_CONSTRAINT_KEYWORDS: &[&str] = &[
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "multipleOf",
+    "pattern",
+    "format",
+    "default",
+];
+
+fn tools_incompatibility(old_tools: &[Value], new_tools: &[Value]) -> Option<String> {
+    if old_tools == new_tools {
+        return None;
+    }
+    let old_map = match index_tools(old_tools, "initialized session") {
+        Ok(map) => map,
+        Err(reason) => return Some(reason),
+    };
+    let new_map = match index_tools(new_tools, "candidate") {
+        Ok(map) => map,
+        Err(reason) => return Some(reason),
+    };
+    for (name, old_tool) in &old_map {
+        let Some(new_tool) = new_map.get(name) else {
+            return Some(format!(
+                "candidate tools/list removed tool {name} from the initialized session"
+            ));
+        };
+        if let Err(reason) = tool_compatible(old_tool, new_tool) {
+            return Some(format!(
+                "candidate tools/list schema differs for tool {name} from the initialized session: {reason}"
+            ));
+        }
+    }
+    None
+}
+
+fn index_tools<'a>(
+    tools: &'a [Value],
+    who: &str,
+) -> std::result::Result<BTreeMap<&'a str, &'a serde_json::Map<String, Value>>, String> {
+    let mut indexed = BTreeMap::new();
+    for tool in tools {
+        let Some(obj) = tool.as_object() else {
+            return Err(format!("{who} tools/list contains a non-object tool"));
+        };
+        let Some(name) = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+        else {
+            return Err(format!("{who} tools/list contains an unnamed tool"));
+        };
+        if !obj.get("inputSchema").is_some_and(Value::is_object) {
+            return Err(format!(
+                "{who} tools/list tool {name} lacks an object inputSchema"
+            ));
+        }
+        if indexed.insert(name, obj).is_some() {
+            return Err(format!("{who} tools/list contains duplicate tool {name}"));
+        }
+    }
+    Ok(indexed)
+}
+
+fn tool_compatible(
+    old: &serde_json::Map<String, Value>,
+    new: &serde_json::Map<String, Value>,
+) -> std::result::Result<(), String> {
+    if old == new {
+        return Ok(());
+    }
+    for key in old.keys().chain(new.keys()) {
+        match key.as_str() {
+            "name" | "inputSchema" => {}
+            "description" | "title" => {
+                if let Some(value) = new.get(key)
+                    && !value.is_string()
+                {
+                    return Err(format!("tool field '{key}' is not a string"));
+                }
+            }
+            other => {
+                if old.get(other) != new.get(other) {
+                    return Err(format!("tool field '{other}' changed"));
+                }
+            }
+        }
+    }
+    let old_schema = old
+        .get("inputSchema")
+        .filter(|value| value.is_object())
+        .ok_or_else(|| "initialized inputSchema is not an object".to_string())?;
+    let new_schema = new
+        .get("inputSchema")
+        .filter(|value| value.is_object())
+        .ok_or_else(|| "candidate inputSchema is not an object".to_string())?;
+    let mut ctx = SchemaCheckCtx {
+        old_root: old_schema,
+        new_root: new_schema,
+        active_refs: BTreeSet::new(),
+    };
+    ctx.check(old_schema, new_schema, "inputSchema", 0)
+}
+
+struct SchemaCheckCtx<'a> {
+    old_root: &'a Value,
+    new_root: &'a Value,
+    active_refs: BTreeSet<(Option<String>, Option<String>)>,
+}
+
+impl<'a> SchemaCheckCtx<'a> {
+    fn check(
+        &mut self,
+        old: &'a Value,
+        new: &'a Value,
+        path: &str,
+        depth: usize,
+    ) -> std::result::Result<(), String> {
+        if depth > MAX_SCHEMA_DEPTH {
+            return Err(format!("schema nesting depth exceeded at {path}"));
+        }
+        // Only short-circuit equality when no nested $ref can resolve to a
+        // modified $defs entry.
+        if old == new && !contains_ref(old) {
+            return Ok(());
+        }
+
+        let old_ref = extract_ref(old, path, false)?;
+        let new_ref = extract_ref(new, path, true)?;
+        if old_ref.is_some() || new_ref.is_some() {
+            let key = (old_ref.map(str::to_owned), new_ref.map(str::to_owned));
+            if !self.active_refs.insert(key.clone()) {
+                return Err(format!("cyclic $ref at {path}"));
+            }
+            let resolved_old = match old_ref {
+                Some(reference) => resolve_local_ref(self.old_root, reference)
+                    .ok_or_else(|| format!("unresolvable $ref '{reference}' at {path}"))?,
+                None => old,
+            };
+            let resolved_new = match new_ref {
+                Some(reference) => resolve_local_ref(self.new_root, reference)
+                    .ok_or_else(|| format!("unresolvable $ref '{reference}' at {path}"))?,
+                None => new,
+            };
+            let result = self.check(resolved_old, resolved_new, path, depth + 1);
+            self.active_refs.remove(&key);
+            return result;
+        }
+
+        let (old_obj, new_obj) = match (old, new) {
+            (Value::Object(old_obj), Value::Object(new_obj)) => (old_obj, new_obj),
+            (Value::Object(_) | Value::Bool(_), Value::Bool(true)) => return Ok(()),
+            _ => return Err(format!("incompatible non-object schema at {path}")),
+        };
+
+        let old_is_root = std::ptr::eq(old, self.old_root);
+        let new_is_root = std::ptr::eq(new, self.new_root);
+        check_known_keywords(old_obj, path, old_is_root, false)?;
+        check_known_keywords(new_obj, path, new_is_root, true)?;
+
+        if old_obj.contains_key("anyOf") {
+            if !has_only_any_of_and_meta(old_obj, old_is_root) {
+                return Err(format!("unsupported keyword combination with anyOf at {path}"));
+            }
+            let branches = old_obj["anyOf"]
+                .as_array()
+                .filter(|branches| !branches.is_empty())
+                .ok_or_else(|| format!("invalid anyOf at {path}"))?;
+            for (index, branch) in branches.iter().enumerate() {
+                self.check(branch, new, &format!("{path}.anyOf[{index}]"), depth + 1)?;
+            }
+            return Ok(());
+        }
+        if new_obj.contains_key("anyOf") {
+            if !has_only_any_of_and_meta(new_obj, new_is_root) {
+                return Err(format!("unsupported keyword combination with anyOf at {path}"));
+            }
+            let branches = new_obj["anyOf"]
+                .as_array()
+                .filter(|branches| !branches.is_empty())
+                .ok_or_else(|| format!("invalid anyOf at {path}"))?;
+            let mut last_err = None;
+            for branch in branches {
+                match self.check(old, branch, path, depth + 1) {
+                    Ok(()) => return Ok(()),
+                    Err(error) => last_err = Some(error),
+                }
+            }
+            return Err(last_err.unwrap_or_else(|| format!("incompatible anyOf at {path}")));
+        }
+
+        let old_values = extract_enum_or_const(old_obj, path)?;
+        let new_values = extract_enum_or_const(new_obj, path)?;
+        let old_types = effective_types(old_obj, old_values.as_deref(), path)?;
+        let new_types = parse_type_mask(new_obj.get("type"), path)?;
+        if (old_types & !new_types) != 0 {
+            return Err(format!("incompatible type at {path}"));
+        }
+
+        if let Some(new_vals) = &new_values {
+            let Some(old_vals) = &old_values else {
+                return Err(format!("added enum/const restriction at {path}"));
+            };
+            for value in old_vals {
+                if !new_vals.iter().any(|candidate| candidate == value) {
+                    return Err(format!("removed enum value {value} at {path}"));
+                }
+            }
+        }
+
+        for &keyword in EXACT_CONSTRAINT_KEYWORDS {
+            if old_obj.get(keyword) != new_obj.get(keyword) {
+                return Err(format!("schema constraint '{keyword}' changed at {path}"));
+            }
+        }
+
+        let old_required = parse_required(old_obj.get("required"), path)?;
+        let new_required = parse_required(new_obj.get("required"), path)?;
+        for req in &new_required {
+            if !old_required.contains(req) {
+                return Err(format!("newly required property '{req}' at {path}"));
+            }
+        }
+
+        let old_props = parse_properties(old_obj.get("properties"), path)?;
+        let new_props = parse_properties(new_obj.get("properties"), path)?;
+        for (prop_name, old_prop) in &old_props {
+            let Some(new_prop) = new_props.get(prop_name) else {
+                return Err(format!("removed property '{prop_name}' at {path}"));
+            };
+            let child_path = format!("{path}.properties.{prop_name}");
+            self.check(old_prop, new_prop, &child_path, depth + 1)?;
+        }
+
+        match (old_obj.get("additionalProperties"), new_obj.get("additionalProperties")) {
+            (Some(Value::Bool(false)), None | Some(Value::Bool(_)) | Some(Value::Object(_))) => {}
+            (None | Some(Value::Bool(true)), None | Some(Value::Bool(true))) => {}
+            (None | Some(Value::Bool(true)), Some(Value::Bool(false)) | Some(Value::Object(_)))
+            | (Some(Value::Object(_)), Some(Value::Bool(false))) => {
+                return Err(format!("additionalProperties narrowed at {path}"));
+            }
+            (Some(old_sub @ Value::Object(_)), None | Some(Value::Bool(true))) => {
+                for (prop_name, new_prop) in &new_props {
+                    if !old_props.contains_key(prop_name) {
+                        let child_path = format!("{path}.properties.{prop_name}");
+                        self.check(old_sub, new_prop, &child_path, depth + 1)?;
+                    }
+                }
+            }
+            (Some(old_sub @ Value::Object(_)), Some(new_sub @ Value::Object(_))) => {
+                let ap_path = format!("{path}.additionalProperties");
+                self.check(old_sub, new_sub, &ap_path, depth + 1)?;
+                for (prop_name, new_prop) in &new_props {
+                    if !old_props.contains_key(prop_name) {
+                        let child_path = format!("{path}.properties.{prop_name}");
+                        self.check(old_sub, new_prop, &child_path, depth + 1)?;
+                    }
+                }
+            }
+            _ => return Err(format!("invalid additionalProperties at {path}")),
+        }
+
+        match (old_obj.get("items"), new_obj.get("items")) {
+            (None, None) => {}
+            (Some(old_item), None) => {
+                if !matches!(old_item, Value::Object(_) | Value::Bool(_)) {
+                    return Err(format!("unsupported items schema at {path}"));
+                }
+            }
+            (None, Some(_)) => {
+                return Err(format!("items schema narrowed at {path}"));
+            }
+            (Some(old_item), Some(new_item)) => {
+                if !matches!(old_item, Value::Object(_) | Value::Bool(_))
+                    || !matches!(new_item, Value::Object(_) | Value::Bool(_))
+                {
+                    return Err(format!("unsupported items schema at {path}"));
+                }
+                let item_path = format!("{path}.items");
+                self.check(old_item, new_item, &item_path, depth + 1)?;
+            }
+        }
+
+        Ok(())
+    }
+}
+
+fn contains_ref(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.contains_key("$ref") || map.values().any(contains_ref),
+        Value::Array(items) => items.iter().any(contains_ref),
+        _ => false,
+    }
+}
+
+fn extract_ref<'a>(
+    schema: &'a Value,
+    path: &str,
+    check_prose_types: bool,
+) -> std::result::Result<Option<&'a str>, String> {
+    let Some(obj) = schema.as_object() else {
+        return Ok(None);
+    };
+    let Some(ref_value) = obj.get("$ref") else {
+        return Ok(None);
+    };
+    let Some(reference) = ref_value.as_str() else {
+        return Err(format!("non-string $ref at {path}"));
+    };
+    for (key, value) in obj {
+        match key.as_str() {
+            "$ref" => {}
+            "description" | "title" => {
+                if check_prose_types && !value.is_string() {
+                    return Err(format!("schema field '{key}' is not a string at {path}"));
+                }
+            }
+            other => {
+                return Err(format!(
+                    "unsupported sibling keyword '{other}' alongside $ref at {path}"
+                ));
+            }
+        }
+    }
+    Ok(Some(reference))
+}
+
+fn resolve_local_ref<'a>(root: &'a Value, reference: &str) -> Option<&'a Value> {
+    let (table, raw_name) = if let Some(name) = reference.strip_prefix("#/$defs/") {
+        ("$defs", name)
+    } else if let Some(name) = reference.strip_prefix("#/definitions/") {
+        ("definitions", name)
+    } else {
+        return None;
+    };
+    if raw_name.is_empty() || raw_name.contains('/') {
+        return None;
+    }
+    let name = raw_name.replace("~1", "/").replace("~0", "~");
+    root.get(table)?.as_object()?.get(&name)
+}
+
+fn check_known_keywords(
+    obj: &serde_json::Map<String, Value>,
+    path: &str,
+    is_root: bool,
+    check_prose_types: bool,
+) -> std::result::Result<(), String> {
+    for (key, value) in obj {
+        match key.as_str() {
+            "description" | "title" => {
+                if check_prose_types && !value.is_string() {
+                    return Err(format!("schema field '{key}' is not a string at {path}"));
+                }
+            }
+            "$defs" | "definitions" if is_root => {
+                if !value.is_object() {
+                    return Err(format!("schema field '{key}' is not an object at {path}"));
+                }
+            }
+            "type"
+            | "properties"
+            | "required"
+            | "additionalProperties"
+            | "enum"
+            | "const"
+            | "items"
+            | "anyOf" => {}
+            keyword if EXACT_CONSTRAINT_KEYWORDS.contains(&keyword) => {}
+            other => {
+                return Err(format!("unrecognized schema keyword '{other}' at {path}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn has_only_any_of_and_meta(obj: &serde_json::Map<String, Value>, is_root: bool) -> bool {
+    obj.contains_key("anyOf")
+        && obj.keys().all(|key| {
+            matches!(key.as_str(), "anyOf" | "description" | "title")
+                || (is_root && matches!(key.as_str(), "$defs" | "definitions"))
+        })
+}
+
+fn extract_enum_or_const<'a>(
+    obj: &'a serde_json::Map<String, Value>,
+    path: &str,
+) -> std::result::Result<Option<Vec<&'a Value>>, String> {
+    if obj.contains_key("enum") && obj.contains_key("const") {
+        return Err(format!("unsupported combination of enum and const at {path}"));
+    }
+    if let Some(enum_val) = obj.get("enum") {
+        let Some(values) = enum_val.as_array().filter(|values| !values.is_empty()) else {
+            return Err(format!("invalid enum at {path}"));
+        };
+        return Ok(Some(values.iter().collect()));
+    }
+    if let Some(const_val) = obj.get("const") {
+        return Ok(Some(vec![const_val]));
+    }
+    Ok(None)
+}
+
+fn effective_types(
+    obj: &serde_json::Map<String, Value>,
+    enum_or_const: Option<&[&Value]>,
+    path: &str,
+) -> std::result::Result<u8, String> {
+    if let Some(schema_type) = obj.get("type") {
+        return parse_type_mask(Some(schema_type), path);
+    }
+    if let Some(values) = enum_or_const {
+        let mut mask = 0u8;
+        for value in values {
+            mask |= match value {
+                Value::Null => TYPE_NULL,
+                Value::Bool(_) => TYPE_BOOL,
+                Value::Object(_) => TYPE_OBJECT,
+                Value::Array(_) => TYPE_ARRAY,
+                Value::String(_) => TYPE_STRING,
+                Value::Number(num) if num.is_i64() || num.is_u64() => TYPE_INTEGER,
+                Value::Number(_) => TYPE_NUMBER,
+            };
+        }
+        return Ok(mask);
+    }
+    Ok(TYPE_ALL)
+}
+
+fn parse_type_mask(value: Option<&Value>, path: &str) -> std::result::Result<u8, String> {
+    fn bit(name: &str, path: &str) -> std::result::Result<u8, String> {
+        match name {
+            "null" => Ok(TYPE_NULL),
+            "boolean" => Ok(TYPE_BOOL),
+            "object" => Ok(TYPE_OBJECT),
+            "array" => Ok(TYPE_ARRAY),
+            "integer" => Ok(TYPE_INTEGER),
+            "number" => Ok(TYPE_NUMBER | TYPE_INTEGER),
+            "string" => Ok(TYPE_STRING),
+            other => Err(format!("unrecognized schema type '{other}' at {path}")),
+        }
+    }
+    match value {
+        None => Ok(TYPE_ALL),
+        Some(Value::String(name)) => bit(name, path),
+        Some(Value::Array(items)) if !items.is_empty() => {
+            let mut mask = 0u8;
+            for item in items {
+                let Some(name) = item.as_str() else {
+                    return Err(format!("non-string entry in schema type array at {path}"));
+                };
+                mask |= bit(name, path)?;
+            }
+            Ok(mask)
+        }
+        Some(_) => Err(format!("invalid schema type at {path}")),
+    }
+}
+
+fn parse_required<'a>(
+    value: Option<&'a Value>,
+    path: &str,
+) -> std::result::Result<BTreeSet<&'a str>, String> {
+    match value {
+        None => Ok(BTreeSet::new()),
+        Some(Value::Array(items)) => {
+            let mut set = BTreeSet::new();
+            for item in items {
+                let Some(name) = item.as_str() else {
+                    return Err(format!("non-string entry in required at {path}"));
+                };
+                set.insert(name);
+            }
+            Ok(set)
+        }
+        Some(_) => Err(format!("invalid required field at {path}")),
+    }
+}
+
+fn parse_properties<'a>(
+    value: Option<&'a Value>,
+    path: &str,
+) -> std::result::Result<BTreeMap<&'a str, &'a Value>, String> {
+    match value {
+        None => Ok(BTreeMap::new()),
+        Some(Value::Object(map)) => Ok(map.iter().map(|(k, v)| (k.as_str(), v)).collect()),
+        Some(_) => Err(format!("invalid properties at {path}")),
     }
 }
 

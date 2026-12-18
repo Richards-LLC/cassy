@@ -1606,7 +1606,7 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
             "#!/bin/sh\nexit 0\n".to_string()
         } else {
             format!(
-                "#!/bin/sh\ncase \"$1\" in\n  --version) printf '%s 1.0.0\\n' '{binary}'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\nesac\nprintf '%s\\n' \"$@\" > \"{}\"\nexec /bin/sleep 30\n",
+                "#!/bin/sh\ncase \"$1\" in\n  --version) printf '%s 1.0.0\\n' '{binary}'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\nesac\nfor a in \"$@\"; do [ \"$a\" = \"features\" ] && exit 0; done\nprintf '%s\\n' \"$@\" > \"{0}.tmp\" && mv \"{0}.tmp\" \"{0}\"\nexec /bin/sleep 30\n",
                 argv_file.display()
             )
         };
@@ -1617,7 +1617,7 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
     std::fs::write(
         &agy_script,
         format!(
-            "#!/bin/sh\ncase \"$1\" in\n  --version) printf 'agy 1.5.26\\n'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\n  models) printf 'gemini-4-neon-xhigh\\tGemini 4 Neon (XHigh)\\ngemini-4-hydrogen-medium\\tGemini 4 Hydrogen (Medium)\\n'; exit 0 ;;\nesac\nprintf '%s\\n' \"$@\" > \"{}\"\nexec /bin/sleep 30\n",
+            "#!/bin/sh\ncase \"$1\" in\n  --version) printf 'agy 1.5.26\\n'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\n  models) printf 'gemini-4-neon-xhigh\\tGemini 4 Neon (XHigh)\\ngemini-4-hydrogen-medium\\tGemini 4 Hydrogen (Medium)\\n'; exit 0 ;;\nesac\nprintf '%s\\n' \"$@\" > \"{0}.tmp\" && mv \"{0}.tmp\" \"{0}\"\nexec /bin/sleep 30\n",
             argv_file.display()
         ),
     ).unwrap();

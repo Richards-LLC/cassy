@@ -4366,7 +4366,7 @@ async fn set_supervisor_model_persists_across_handoff_and_restart_across_harness
             "#!/bin/sh\nexit 0\n".to_string()
         } else {
             format!(
-                "#!/bin/sh\ncase \"$1\" in\n  --version) printf '%s 1.0.0\\n' '{name}'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\nesac\nprintf '%s\\n' \"$@\" > \"{}\"\nexec /bin/sleep 30\n",
+                "#!/bin/sh\ncase \"$1\" in\n  --version) printf '%s 1.0.0\\n' '{name}'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\nesac\nfor a in \"$@\"; do [ \"$a\" = \"features\" ] && exit 0; done\nprintf '%s\\n' \"$@\" > \"{0}.tmp\" && mv \"{0}.tmp\" \"{0}\"\nexec /bin/sleep 30\n",
                 argv_file.display()
             )
         };

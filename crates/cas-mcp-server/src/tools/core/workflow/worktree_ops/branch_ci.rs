@@ -163,13 +163,19 @@ impl BranchCiState {
 /// again fresh before the retry acts on it.
 pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, sha: &str, target: &str, cwd: &Path, ci_sha: &str) -> crate::factory_ci_retry::CiStatus {
     use crate::factory_ci_retry::CiStatus;
+    // An origin-only target has no local branch until the merge reconciles it.
+    let fetched = crate::git_evidence::resolve_ref_commit_sha(cwd, &format!("refs/remotes/origin/{target}"));
     let read = || lane.and_then(|lane| fast_lane_ci(lane, sha, cwd))
-        .unwrap_or_else(|| lookup_branch_ci(sha, target, cwd));
+        .unwrap_or_else(|| lookup_branch_ci(sha, fetched.as_deref().unwrap_or(target), cwd));
+    // A green docs tip can leave its own delivery's code check outstanding.
+    // Follow that result only when the request watched the exact source tip.
+    let tracked = |lookup: &BranchCiLookup| [ci_sha, sha].contains(&lookup.state.sha())
+        || (ci_sha == sha && lookup.tip_green);
     let shared = standing_ci_reads(&read);
     let waiting = shared.gh_failed
         || (matches!(shared.state,
             BranchCiState::Pending { waiting_for_rerun: false, .. } | BranchCiState::CodePending { waiting_for_rerun: false, .. })
-            && [ci_sha, sha].contains(&shared.state.sha()));
+            && tracked(&shared));
     let lookup = if waiting { shared } else { read() };
     // GH #1899: a timed-out or failed gh api call is no CI answer. Stay armed
     // for the next watch pass; the two-hour cap still bounds the wait.
@@ -177,16 +183,11 @@ pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, sha: &st
         tracing::warn!(%sha, state = ?lookup.state, "CI merge retry lookup failed; still waiting");
         return CiStatus::Pending;
     }
-    let state = lookup.state;
-    // If the watched tip ran only docs checks, both that exact tip and
-    // the delivery's code must be green before re-entering admission.
-    if ci_sha == sha && lookup.tip_green && matches!(state, BranchCiState::Green { .. }) {
-        return CiStatus::Green { sha: sha.to_string() };
+    if !tracked(&lookup) {
+        return CiStatus::Stopped(format!("CI evidence moved to {}; request a fresh exact-SHA merge", lookup.state.sha()));
     }
-    if state.sha() != ci_sha && state.sha() != sha {
-        return CiStatus::Stopped(format!("CI evidence moved to {}; request a fresh exact-SHA merge", state.sha()));
-    }
-    match state {
+    match lookup.state {
+        BranchCiState::Green { .. } if ci_sha == sha && lookup.tip_green => CiStatus::Green { sha: sha.to_string() },
         BranchCiState::Green { sha, .. } => CiStatus::Green { sha },
         BranchCiState::Red { sha, .. } => CiStatus::Red { sha },
         BranchCiState::Pending { waiting_for_rerun: true, ref sha, .. }
@@ -552,7 +553,8 @@ pub(super) fn lookup_branch_ci(branch: &str, target: &str, cwd: &Path) -> Branch
     let tip_green = matches!(tip_state, BranchCiState::Green { .. });
     let state = match code_sha {
         // An older green code receipt cannot clear a refusal on the push tip.
-        _ if matches!(&tip_state, BranchCiState::MissingCommit { .. } | BranchCiState::Red { .. }) => tip_state,
+        _ if matches!(&tip_state, BranchCiState::MissingCommit { .. } | BranchCiState::Red { .. }
+            | BranchCiState::UnvalidatedCode { .. }) => tip_state,
         None => tip_state,
         Some(code_sha) => {
             let state = if code_sha == tip || tip_has_code_checks {

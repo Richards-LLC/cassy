@@ -319,11 +319,13 @@ fn retry_rebinds_to_the_tip_run_that_cancelled_the_watched_run_cas_f9bf() {
     let (repo, code_sha, tip) = delivery_ci_fixture_with(true, &cancelled, "");
     let fake_gh = repo.path().join("gh-fixture");
     let green = r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"success"}]}"#;
+    let docs_green = r#"{"check_runs":[{"name":"Docs Lint","status":"completed","conclusion":"success"}]}"#;
     // An earlier green code run cannot clear a pending or red docs tip.
     for (tip_response, code_response, expected) in [
         (r#"{"check_runs":[{"name":"Docs Lint","status":"in_progress","conclusion":null}]}"#, green, CiStatus::Pending),
         (r#"{"check_runs":[{"name":"Docs Lint","status":"completed","conclusion":"failure"}]}"#, green, CiStatus::Red { sha: tip.clone() }),
-        (r#"{"check_runs":[{"name":"Docs Lint","status":"completed","conclusion":"success"}]}"#, green, CiStatus::Green { sha: tip.clone() }),
+        (docs_green, green, CiStatus::Green { sha: tip.clone() }),
+        (docs_green, r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, CiStatus::Red { sha: code_sha.clone() }),
         (r#"{"check_runs":[{"name":"Classify CI diff","status":"in_progress","conclusion":null,"html_url":"https://github.com/acme/cas/actions/runs/41910920188/job/2"}]}"#, cancelled.as_str(), CiStatus::Pending),
         (r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, cancelled.as_str(), CiStatus::Red { sha: tip.clone() }),
         (r#"{"check_runs":[]}"#, r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, CiStatus::Red { sha: code_sha.clone() }),
@@ -334,7 +336,7 @@ fn retry_rebinds_to_the_tip_run_that_cancelled_the_watched_run_cas_f9bf() {
             "#!/bin/sh\nif [ \"$1 $2\" = 'repo view' ]; then printf '%s\\n' '{{\"nameWithOwner\":\"acme/cas\"}}'; exit 0; fi\ncase \"$4\" in\n*/{code_sha}/check-runs) printf '%s\\n' '{code_response}' ;;\n*/{tip}/check-runs) printf '%s\\n' '{tip_response}' ;;\n*) exit 97 ;;\nesac\n"
         ));
         env.set(crate::github_issue_attach::GH_BIN_ENV, &fake_gh);
-        let watched = if code_response == green { &tip } else { &code_sha };
+        let watched = if code_response == green || tip_response == docs_green { &tip } else { &code_sha };
         assert_eq!(super::retry_ci_status(None, &tip, "main", repo.path(), watched), expected, "tip CI: {tip_response}");
     }
 }

@@ -1657,7 +1657,7 @@ fn train_delivery(target: &str, owner_session: Option<&str>, also_delivered: Opt
     train_delivery_with_origin(target, owner_session, also_delivered, TrainOrigin::Local)
 }
 
-enum TrainOrigin { Local, Lane, Receipt }
+enum TrainOrigin { Local, Lane, DocsTip, Receipt }
 
 fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_delivered: Option<&str>, origin: TrainOrigin)
     -> ApprovedTrainDelivery {
@@ -1679,7 +1679,11 @@ fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_de
     let lane = root.join("worktrees/worker");
     run(repo, &["worktree", "add", "-q", "-b", "factory/worker", lane.to_str().unwrap()]);
     if let Some(path) = also_delivered {
-        std::fs::write(lane.join(path), "delivered too\n").unwrap();
+        if matches!(origin, TrainOrigin::DocsTip) {
+            commit_file(&lane, path, "delivered too\n", "code before docs");
+        } else {
+            std::fs::write(lane.join(path), "delivered too\n").unwrap();
+        }
     }
     let source = commit_file(&lane, "README.md", &train_readme("heading", "delivery"), "delivery");
     env.set("CAS_ROOT", &root);
@@ -1738,34 +1742,44 @@ fn record_approval(root: &Path, dispatch: &VerificationDispatch, approver: &str)
 fn queued_approval_obeys_merge_gates_cas_775e() {
     use crate::factory_ci_retry;
     use cas_store::DeliveryReason;
-    use TrainOrigin::{Lane, Receipt};
+    use TrainOrigin::{DocsTip, Lane, Receipt};
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let session = "train-factory";
     for (case, origin, code) in [
-        ("pending", Lane, true), ("pending", Lane, false), ("red", Lane, true),
+        ("pending", Lane, true), ("pending", Lane, false), ("pending", DocsTip, true),
+        ("red", Lane, true), ("classifier", DocsTip, true),
         ("outage", Lane, true), ("hold", Lane, true), ("receipt", Receipt, true),
     ] {
+        let docs_tip = matches!(origin, DocsTip);
         let ApprovedTrainDelivery { _env: mut env, dir, root, core, task, source, dispatch, .. } =
             train_delivery_with_origin("main", Some(session), code.then_some("worker.rs"), origin);
         let repo = dir.path();
         let gh = root.join("gh");
-        let checks = root.join("lane.json");
-        let publish = |result: Option<&str>| {
-            let runs = serde_json::json!({"check_runs": [{"name": "Validation",
+        let publish = |file: &str, name: &str, result: Option<&str>| {
+            let runs = serde_json::json!({"check_runs": [{"name": name,
                 "status": if result.is_some() { "completed" } else { "in_progress" }, "conclusion": result}]});
-            std::fs::write(&checks, runs.to_string()).unwrap();
+            std::fs::write(root.join(file), runs.to_string()).unwrap();
         };
+        let tip = |result| publish("lane.json", if docs_tip { "Docs Lint" } else { "Validation" }, result);
+        if docs_tip {
+            env.set("CAS_TEST_CODE_SHA", run(repo, &["rev-parse", &format!("{source}^")]));
+            publish("code.json", "Validation", (case == "classifier").then_some("success"));
+        }
         match case {
-            "pending" => publish(None),
-            "red" | "receipt" => publish(Some("failure")),
+            "pending" => tip(None),
+            "red" | "receipt" => tip(Some("failure")),
+            "classifier" => std::fs::write(root.join("lane.json"), r#"{"check_runs":[
+                {"name":"Classify CI diff","status":"completed","conclusion":"failure"},
+                {"name":"Validation","status":"completed","conclusion":"skipped"}]}"#).unwrap(),
             "outage" => {} // A missing response makes gh exit unsuccessfully.
-            _ => publish(Some("success")),
+            _ => tip(Some("success")),
         }
         crate::test_paths::warm_stub(&gh, r#"#!/bin/sh
 if [ "$1 $2" = 'repo view' ]; then echo '{"nameWithOwner":"org/verdict"}'; exit 0; fi
 if [ "$1 $2" = 'api graphql' ]; then echo '{"data":{"repository":{"mergeQueue":null}}}'; exit 0; fi
 case "$4" in
   */commits/"$CAS_TEST_LANE_SHA"/check-runs) cat "$CAS_ROOT/lane.json" ;;
+  */commits/"$CAS_TEST_CODE_SHA"/check-runs) cat "$CAS_ROOT/code.json" ;;
   */commits/*/check-runs)
     head=${4%/check-runs}
     git show -s --format=%P "${head##*/}" | grep -q " $CAS_TEST_LANE_SHA$" || exit 1
@@ -1794,15 +1808,21 @@ esac
         match case {
             "pending" => {
                 assert!(saw(DeliveryReason::CiPending, &source));
-                publish(Some("success"));
+                tip(Some("success"));
+                if docs_tip {
+                    runtime.block_on(factory_ci_retry::retry_pending(&root, session)).unwrap();
+                    assert!(!on_main() && armed(), "docs passed while code was still pending");
+                    publish("code.json", "Validation", Some("success"));
+                }
                 runtime.block_on(factory_ci_retry::retry_pending(&root, session)).unwrap();
                 assert!(on_main() && !armed(), "{reasons:?}");
             }
             "receipt" => assert!(saw(DeliveryReason::CiGreen, &run(repo, &["rev-parse", "origin/main"]))),
             "outage" => assert!(saw(DeliveryReason::held("G-108"), &source), "{detail}"),
             "hold" => assert!(crate::gates::codes_in(&detail).contains(&"G-179"), "{detail}"),
-            "red" => {
-                assert!(saw(DeliveryReason::CiRed, &source), "{detail}");
+            "red" | "classifier" => {
+                let reason = if case == "red" { DeliveryReason::CiRed } else { DeliveryReason::held("G-108") };
+                assert!(saw(reason, &source), "{detail}");
                 let rows = crate::store::open_supervisor_queue_store(&root).unwrap().poll("owner", 10).unwrap();
                 let notices = rows.iter().filter(|row| {
                     let notice: serde_json::Value = serde_json::from_str(&row.payload).unwrap();

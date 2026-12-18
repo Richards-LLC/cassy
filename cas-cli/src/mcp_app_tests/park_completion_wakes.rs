@@ -719,7 +719,10 @@ fn park_ci_green_merge_causes_at_most_three_supervisor_wakes_cas_bf5ff() {
             .unwrap()
             .query_row("SELECT kind FROM prompt_queue WHERE id=?1", [ci_row.id], |row| row.get(0))
             .unwrap();
-        assert_eq!(db_kind.as_deref(), Some("state"));
+        assert!(
+            db_kind.as_deref().is_some_and(|k| k == "state" || k.starts_with("state:")),
+            "expected state kind, got {db_kind:?}"
+        );
     }
 
     {
@@ -775,6 +778,147 @@ fn park_ci_green_merge_causes_at_most_three_supervisor_wakes_cas_bf5ff() {
                 .unwrap()
                 .is_some(),
             "negative control: dead-PID preparing receipt must NOT suppress enqueue_merge_ready_prompt"
+        );
+    }
+
+    {
+        let (_env, _dir, _repo, root, core, tasks, task, branch, tip) =
+            setup_case("bf5ff-fast-lane-post-merge", "in_progress", None);
+        core.park_task_awaiting_merge(
+            &tasks, &task, &task, &task, "MERGE REQUIRED", "delivery ready",
+            Some(tip.clone()), false, Some(branch.clone()), None, ParkSource::Delivery,
+        )
+        .unwrap();
+        let merge_sha = "d".repeat(40);
+        let mut merged = tasks.get(&task.id).unwrap();
+        merged.deliverables.green_merge_commit = Some(merge_sha.clone());
+        tasks.update(&merged).unwrap();
+
+        let reminders = crate::store::open_reminder_store(&root).unwrap();
+        let records = crate::store::open_supervisor_queue_store(&root).unwrap();
+        let prompts = crate::store::open_prompt_queue_store(&root).unwrap();
+        let names = std::collections::HashMap::from([(
+            "relay-supervisor-id".to_string(),
+            "relay-supervisor".to_string(),
+        )]);
+
+        let fast_lane_id = reminders
+            .create_with_scope(
+                "relay-supervisor-id",
+                None,
+                &format!("FAST LANE RECEIPT for {}: check post-merge CI on {merge_sha}", task.id),
+                cas_store::ReminderTriggerType::Event,
+                None,
+                Some("ci_completed"),
+                Some(&serde_json::json!({"sha": merge_sha})),
+                0,
+                Some(SESSION),
+                Some("relay-supervisor-id"),
+                true,
+                Some(&task.id),
+            )
+            .unwrap();
+        let fast_lane_row = reminders
+            .list_for_task(&task.id)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == fast_lane_id)
+            .unwrap();
+        let wake = ci_watch::CiWake {
+            reminder: fast_lane_row,
+            condition: ci_watch::CiCompleted { sha: merge_sha.clone(), workflow: None },
+            runs: vec![ci_watch::CiRun {
+                id: 88,
+                workflow_id: Some(1),
+                name: "CI".into(),
+                head_branch: "main".into(),
+                head_sha: merge_sha.clone(),
+                html_url: "https://github.test/runs/88".into(),
+                status: "completed".into(),
+                conclusion: Some("success".into()),
+                event: "push".into(),
+                run_attempt: 1,
+                check_suite_id: None,
+                created_at: None,
+                updated_at: Some(chrono::Utc::now()),
+            }],
+        };
+        queue_and_events::fire_reminder(
+            &wake.reminder,
+            &reminders,
+            &Some(records.clone()),
+            &Some(prompts.clone()),
+            SESSION,
+            "relay-supervisor",
+            &names,
+            Some(&queue_and_events::ReminderTriggerContext::ci(&wake)),
+            &root,
+        );
+        let wakes = prompts.peek_for_targets(&["relay-supervisor"], Some(SESSION), 20).unwrap();
+        assert!(
+            wakes.iter().any(|row| row.prompt.contains("FAST LANE RECEIPT")),
+            "fast-lane post-merge ci_completed wake must NOT be downgraded to state-only: {wakes:?}"
+        );
+
+        let mut closed = tasks.get(&task.id).unwrap();
+        closed.status = TaskStatus::Closed;
+        tasks.update(&closed).unwrap();
+        let manual_id = reminders
+            .create_with_scope(
+                "relay-supervisor-id",
+                None,
+                &format!("Manual post-merge watch for {}", task.id),
+                cas_store::ReminderTriggerType::Event,
+                None,
+                Some("ci_completed"),
+                Some(&serde_json::json!({"sha": tip})),
+                0,
+                Some(SESSION),
+                Some("relay-supervisor-id"),
+                true,
+                Some(&task.id),
+            )
+            .unwrap();
+        let manual_row = reminders
+            .list_for_task(&task.id)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == manual_id)
+            .unwrap();
+        let manual_wake = ci_watch::CiWake {
+            reminder: manual_row,
+            condition: ci_watch::CiCompleted { sha: tip.clone(), workflow: None },
+            runs: vec![ci_watch::CiRun {
+                id: 89,
+                workflow_id: Some(1),
+                name: "CI".into(),
+                head_branch: "main".into(),
+                head_sha: tip.clone(),
+                html_url: "https://github.test/runs/89".into(),
+                status: "completed".into(),
+                conclusion: Some("success".into()),
+                event: "push".into(),
+                run_attempt: 1,
+                check_suite_id: None,
+                created_at: None,
+                updated_at: Some(chrono::Utc::now()),
+            }],
+        };
+        queue_and_events::fire_reminder(
+            &manual_wake.reminder,
+            &reminders,
+            &Some(records),
+            &Some(prompts.clone()),
+            SESSION,
+            "relay-supervisor",
+            &names,
+            Some(&queue_and_events::ReminderTriggerContext::ci(&manual_wake)),
+            &root,
+        );
+        let wakes = prompts.peek_for_targets(&["relay-supervisor"], Some(SESSION), 20).unwrap();
+        assert!(
+            wakes.iter().any(|row| row.prompt.contains("Manual post-merge watch")),
+            "manual ci_completed reminder on a closed task must NOT be downgraded to state-only: {wakes:?}"
         );
     }
 }

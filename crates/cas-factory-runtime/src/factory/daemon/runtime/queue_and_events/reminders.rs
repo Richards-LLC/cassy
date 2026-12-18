@@ -697,7 +697,37 @@ fn reminder_is_state_only(
         None => cas_factory::task_id_merge_in_flight(cas_dir, task_id),
     };
     match reminder.trigger_event.as_deref() {
-        Some("ci_completed") => in_flight() || (delivery_wake && task.is_some_and(cas_types::Task::is_terminal)),
+        Some("ci_completed") => {
+            if delivery_wake {
+                in_flight() || task.is_some_and(cas_types::Task::is_terminal)
+            } else {
+                let Some(task) = task else {
+                    return false;
+                };
+                if task.is_terminal() {
+                    return false;
+                }
+                let Some(filter_sha) = reminder
+                    .trigger_filter
+                    .as_ref()
+                    .and_then(|filter| filter.get("sha"))
+                    .and_then(serde_json::Value::as_str)
+                else {
+                    return false;
+                };
+                let watches_delivery_anchor = task
+                    .deliverables
+                    .factory_branch_anchor
+                    .as_deref()
+                    .is_some_and(|anchor| anchor.eq_ignore_ascii_case(filter_sha))
+                    && task
+                        .deliverables
+                        .green_merge_commit
+                        .as_deref()
+                        .is_none_or(|merge| !merge.eq_ignore_ascii_case(filter_sha));
+                watches_delivery_anchor && in_flight()
+            }
+        }
         Some("branch_contained_in") if delivery_wake => {
             in_flight() || task.is_some_and(cas_types::Task::is_terminal)
         }

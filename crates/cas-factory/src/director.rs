@@ -273,6 +273,9 @@ impl MergePipelineState {
 
 /// Whether a merge is already in flight or landed for `task`.
 pub fn task_merge_in_flight(cas_dir: &Path, task: &Task) -> bool {
+    if task.is_terminal() {
+        return false;
+    }
     if task.deliverables.green_merge_commit.is_some() && !task.deliverables.merge_conflicted {
         return true;
     }
@@ -1469,6 +1472,7 @@ fn load_landing_candidate_states(
             .as_deref()
             .is_none_or(|anchor| anchor == sha)
     };
+    let mut matched = HashSet::<String>::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
@@ -1502,7 +1506,7 @@ fn load_landing_candidate_states(
                     continue;
                 };
                 if let Some(task) = remaining.get(task_id)
-                    && !states.contains_key(task_id)
+                    && !matched.contains(task_id)
                     && matches_anchor(task, member)
                 {
                     let state = if admitted.contains(task_id) {
@@ -1510,6 +1514,7 @@ fn load_landing_candidate_states(
                     } else {
                         "landing_candidate_proving"
                     };
+                    matched.insert(task_id.to_string());
                     states.insert(
                         task_id.to_string(),
                         MergePipelineState::MergeInFlight {
@@ -1531,9 +1536,10 @@ fn load_landing_candidate_states(
                     continue;
                 };
                 if let Some(task) = remaining.get(task_id)
-                    && !states.contains_key(task_id)
+                    && !matched.contains(task_id)
                     && matches_anchor(task, member)
                 {
+                    matched.insert(task_id.to_string());
                     states.insert(
                         task_id.to_string(),
                         MergePipelineState::MergeInFlight {
@@ -1561,7 +1567,7 @@ fn load_landing_candidate_states(
                     continue;
                 };
                 if let Some(task) = remaining.get(task_id)
-                    && !states.contains_key(task_id)
+                    && !matched.contains(task_id)
                     && matches_anchor(task, member)
                 {
                     let reason = item
@@ -1569,6 +1575,7 @@ fn load_landing_candidate_states(
                         .and_then(|v| v.as_str())
                         .filter(|s| !s.is_empty())
                         .map(str::to_string);
+                    matched.insert(task_id.to_string());
                     states.insert(
                         task_id.to_string(),
                         MergePipelineState::MergeInFlight {
@@ -2431,5 +2438,58 @@ mod tests {
         )
         .unwrap();
         assert!(!task_merge_in_flight(cas_dir, &task));
+
+        std::fs::remove_file(retries.join("cas-flight.json")).unwrap();
+        let candidates = cas_dir.join("landing-candidates");
+        std::fs::create_dir_all(&candidates).unwrap();
+        let cand_path = candidates.join("main.json");
+        std::fs::write(
+            &cand_path,
+            serde_json::json!({
+                "candidate": {
+                    "reference": "refs/heads/cas/candidate/main",
+                    "members": [{"task": "cas-flight", "sha": anchor}],
+                    "admitted": [{"task": "cas-flight", "sha": anchor}]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(task_merge_in_flight(cas_dir, &task));
+        let loaded = load_merge_pipeline_states(cas_dir, std::slice::from_ref(&task));
+        assert_eq!(
+            loaded.get("cas-flight"),
+            Some(&MergePipelineState::MergeInFlight {
+                state: "landing_candidate_admitted".to_string(),
+                detail: Some("refs/heads/cas/candidate/main".to_string()),
+            })
+        );
+
+        std::fs::write(
+            &cand_path,
+            serde_json::json!({
+                "candidate": {
+                    "reference": "refs/heads/cas/candidate/main",
+                    "members": [{"task": "cas-flight", "sha": anchor}],
+                    "admitted": []
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(!task_merge_in_flight(cas_dir, &task));
+        let loaded = load_merge_pipeline_states(cas_dir, std::slice::from_ref(&task));
+        assert_eq!(
+            loaded.get("cas-flight"),
+            Some(&MergePipelineState::MergeInFlight {
+                state: "landing_candidate_proving".to_string(),
+                detail: Some("refs/heads/cas/candidate/main".to_string()),
+            })
+        );
+
+        let mut closed = task.clone();
+        closed.status = TaskStatus::Closed;
+        closed.deliverables.green_merge_commit = Some("c".repeat(40));
+        assert!(!task_merge_in_flight(cas_dir, &closed));
     }
 }

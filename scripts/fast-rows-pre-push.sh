@@ -2,7 +2,7 @@
 # Git pre-push gate for factory worker and epic branches (cas-043b, cas-1efb).
 #
 # Cassy installs a pre-push hook in worker worktrees that delegates here. A
-# push of refs/heads/factory/* or refs/heads/epic/* must carry a fast-rows PASS
+# worker or epic branch push must carry a fast-rows PASS
 # for the pushed tip as early local feedback; CI owns the authoritative
 # proof and park ignores this receipt. An existing same-tip receipt makes a repeat
 # push free for the same comparison base. Other refs (including main) pass through.
@@ -82,6 +82,12 @@ PY
 # gate[H-38 git-hook]: Pre-push fast rows (worker and main checkout; factory ref needs a same-tip fast-rows PASS)
 while read -r _local_ref local_sha remote_ref remote_sha; do
     [[ ( "$remote_ref" == refs/heads/factory/* || "$remote_ref" == refs/heads/epic/* ) && "$local_sha" != "$zero" ]] || continue
+    # Landing candidates include regenerated output. Candidate CI checks the pinned commit.
+    if [[ "$remote_ref" =~ ^refs/heads/factory/candidate/[A-Za-z0-9._-]+/[0-9a-f]{40}$ \
+        && "${remote_ref##*/}" == "$local_sha" ]]; then
+        printf 'pre-push: allowing exact-SHA landing candidate %s\n' "${remote_ref#refs/heads/}" >&2
+        continue
+    fi
     # The merge engine sets these only after checking its pinned delivery.
     # Bind the exemption to this exact epic update, never the parent receipt
     # or ambient factory identity: a new supervisor commit must run its checks.

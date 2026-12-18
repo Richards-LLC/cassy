@@ -71,25 +71,254 @@ fn attribute<'a>(body: &'a str, name: &str) -> Option<&'a str> {
         .map(|(value, _)| value)
 }
 
-fn delivery_closed(
-    task: &crate::types::Task,
-    row: &cas_store::QueuedPrompt,
-    branch: &str,
-    head: &str,
-) -> bool {
-    task.is_terminal()
-        && task.branch.as_deref() == Some(branch)
-        && task.deliverables.factory_branch_anchor.as_deref() == Some(head)
-        && task.closed_at.is_some_and(|at| at > row.created_at)
+fn table_exists(db: &Connection, name: &str) -> anyhow::Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        [name],
+        |row| row.get(0),
+    )?)
 }
 
+fn same_commit(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a.eq_ignore_ascii_case(b) {
+        return true;
+    }
+    let min = a.len().min(b.len());
+    min >= 7
+        && a.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && b.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && a[..min].eq_ignore_ascii_case(&b[..min])
+}
 
-/// The repair flag outlives a re-park; it is live only while the delivery
-/// still sits at the tip that review rejected.
-fn changes_requested(task: &crate::types::Task) -> bool {
-    task.deliverables.premerge_repair.as_ref().is_some_and(|repair| {
-        task.deliverables.factory_branch_anchor.as_deref() == Some(repair.rejected_anchor.as_str())
-    })
+fn parse_utc(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+}
+
+fn task_on_branch(task: &crate::types::Task, branch: &str) -> bool {
+    task.branch.as_deref() == Some(branch)
+        || task.deliverables.parked_branch.as_deref() == Some(branch)
+}
+
+fn task_cycles(
+    db: &Connection,
+    task_id: &str,
+) -> anyhow::Result<Vec<(Vec<String>, String, String, Option<String>)>> {
+    let mut stmt = db.prepare(
+        "SELECT anchors, created_at, updated_at, ended_at
+         FROM delivery_cycles
+         WHERE task_id=?1
+         ORDER BY cycle ASC",
+    )?;
+    Ok(stmt
+        .query_map([task_id], |r| {
+            let raw_anchors: String = r.get(0)?;
+            let anchors: Vec<String> = serde_json::from_str(&raw_anchors).unwrap_or_default();
+            Ok((anchors, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn ci_superseded_by_task(
+    db: &Connection,
+    has_cycles: bool,
+    task: &crate::types::Task,
+    row: &cas_store::QueuedPrompt,
+    head: &str,
+) -> anyhow::Result<bool> {
+    if task.is_terminal() {
+        if !task.closed_at.is_some_and(|at| at > row.created_at) {
+            return Ok(false);
+        }
+        if task
+            .deliverables
+            .factory_branch_anchor
+            .as_deref()
+            .is_some_and(|anchor| same_commit(anchor, head))
+            || task
+                .deliverables
+                .historical_factory_branch_anchors
+                .iter()
+                .any(|old| same_commit(old, head))
+        {
+            return Ok(true);
+        }
+        if has_cycles {
+            return Ok(task_cycles(db, &task.id)?
+                .iter()
+                .flat_map(|(anchors, ..)| anchors.iter())
+                .any(|anchor| same_commit(anchor, head)));
+        }
+        return Ok(false);
+    }
+    let current_anchor = task
+        .deliverables
+        .factory_branch_anchor
+        .as_deref()
+        .map(str::trim)
+        .filter(|anchor| !anchor.is_empty());
+    if current_anchor.is_some_and(|anchor| same_commit(anchor, head)) {
+        return Ok(false);
+    }
+    if current_anchor.is_some()
+        && task
+            .deliverables
+            .historical_factory_branch_anchors
+            .iter()
+            .any(|old| same_commit(old, head))
+    {
+        return Ok(true);
+    }
+    if has_cycles {
+        let cycles = task_cycles(db, &task.id)?;
+        if !cycles.is_empty() {
+            let latest_cycle =
+                cycles
+                    .iter()
+                    .rev()
+                    .find_map(|(anchors, created_at, updated_at, ended_at)| {
+                        let latest = anchors
+                            .last()
+                            .map(|anchor| anchor.trim())
+                            .filter(|anchor| !anchor.is_empty())?;
+                        Some((
+                            latest,
+                            created_at.as_str(),
+                            updated_at.as_str(),
+                            ended_at.is_some(),
+                        ))
+                    });
+            if let Some((latest, created_at, updated_at, ended)) = latest_cycle
+                && !same_commit(latest, head)
+            {
+                let head_was_earlier = cycles
+                    .iter()
+                    .flat_map(|(anchors, ..)| anchors.iter())
+                    .any(|anchor| same_commit(anchor, head));
+                if head_was_earlier {
+                    return Ok(true);
+                }
+                let anchor_at = if ended {
+                    parse_utc(created_at)
+                } else {
+                    parse_utc(updated_at)
+                };
+                if anchor_at.is_some_and(|at| at > row.created_at) {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+    }
+    Ok(current_anchor.is_some() && task.updated_at > row.created_at)
+}
+
+fn changes_requested(
+    db: &Connection,
+    has_dispatches: bool,
+    has_verifications: bool,
+    has_events: bool,
+    task: &crate::types::Task,
+) -> anyhow::Result<bool> {
+    let Some(repair) = task.deliverables.premerge_repair.as_ref() else {
+        return Ok(false);
+    };
+    if task.deliverables.delivery_cycle > repair.repair_cycle {
+        return Ok(false);
+    }
+    let Some(anchor) = task.deliverables.factory_branch_anchor.as_deref() else {
+        return Ok(false);
+    };
+    if !same_commit(anchor, &repair.rejected_anchor) {
+        return Ok(false);
+    }
+    if task
+        .deliverables
+        .premerge_approval
+        .as_ref()
+        .is_some_and(|approval| {
+            approval.dispatch_id != repair.dispatch_id
+                && same_commit(&approval.approved_anchor, anchor)
+                && (task.deliverables.delivery_cycle == 0
+                    || approval.delivery_cycle == task.deliverables.delivery_cycle)
+        })
+    {
+        return Ok(false);
+    }
+    if !has_dispatches {
+        return Ok(true);
+    }
+    let latest: Option<(String, String, Option<String>)> = db
+        .query_row(
+            "SELECT id, state, resolved_at FROM verification_dispatches
+             WHERE task_id=?1
+             ORDER BY julianday(requested_at) DESC, requested_at DESC, rowid DESC
+             LIMIT 1",
+            [&task.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((latest_id, latest_state, latest_resolved_at)) = latest else {
+        return Ok(true);
+    };
+    if latest_id != repair.dispatch_id {
+        let supersedes = latest_state != "invalidated"
+            || db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM verification_dispatches WHERE id=?1 AND task_id=?2)",
+                params![&repair.dispatch_id, &task.id],
+                |row| row.get::<_, bool>(0),
+            )?;
+        if supersedes {
+            if matches!(latest_state.as_str(), "pending" | "claimed" | "timed_out") {
+                return Ok(false);
+            }
+            if !has_verifications {
+                return Ok(false);
+            }
+            let verdict: Option<String> = db
+                .query_row(
+                    "SELECT status FROM verifications
+                     WHERE dispatch_id=?1
+                     ORDER BY julianday(created_at) DESC, created_at DESC, rowid DESC
+                     LIMIT 1",
+                    [&latest_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            return Ok(verdict.as_deref() == Some("rejected"));
+        }
+    } else if let (Some(rejected_acceptance), Some(resolved_at)) = (
+        repair.acceptance.as_deref(),
+        latest_resolved_at.as_deref().and_then(parse_utc),
+    ) && has_events
+    {
+        let current_acceptance = cas_types::acceptance_digest(&task.acceptance_criteria);
+        if current_acceptance != rejected_acceptance {
+            let mut stmt = db.prepare(
+                "SELECT created_at FROM events
+                 WHERE entity_type='task' AND entity_id=?1 AND event_type='task_note_added'
+                   AND json_valid(metadata)
+                   AND json_type(metadata, '$.supervisor_decision')='text'
+                   AND json_extract(metadata, '$.acceptance')=?2",
+            )?;
+            let amended = stmt
+                .query_map(params![&task.id, &current_acceptance], |row| {
+                    row.get::<_, String>(0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .into_iter()
+                .any(|created_at| parse_utc(&created_at).is_some_and(|at| at > resolved_at));
+            if amended {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 fn ci_resolved(
@@ -113,31 +342,47 @@ fn ci_resolved(
     )?)
 }
 
-
-fn merge_held_automatically(db: &Connection, root: &Path, task: &str) -> anyhow::Result<bool> {
+fn merge_held_automatically(
+    db: &Connection,
+    has_dispatches: bool,
+    root: &Path,
+    task: &str,
+) -> anyhow::Result<bool> {
     let noticed = db
         .query_row(
-            "SELECT COALESCE(json_extract(payload,'$.context.no_action'),0) FROM supervisor_queue
+            "SELECT json_extract(payload,'$.kind'),
+                    COALESCE(json_extract(payload,'$.context.no_action'),0),
+                    CASE WHEN json_type(payload,'$.context.reason')='text'
+                         THEN json_extract(payload,'$.context.reason') END
+             FROM supervisor_queue
              WHERE event_type='supervisor_notice' AND json_valid(payload)
-               AND json_extract(payload,'$.kind')='merge_outcome'
+               AND json_extract(payload,'$.kind') IN ('merge_outcome','premerge_verification')
                AND json_extract(payload,'$.context.task_id')=?1
              ORDER BY id DESC LIMIT 1",
             [task],
-            |row| row.get::<_, bool>(0),
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
         )
         .optional()?
-        .unwrap_or(false);
+        .is_some_and(|(kind, no_action, reason)| match kind.as_deref() {
+            Some("merge_outcome") => no_action,
+            Some("premerge_verification") => reason
+                .as_deref()
+                .is_some_and(crate::supervisor_notices::hold_continues_automatically),
+            _ => false,
+        });
     if !noticed {
         return Ok(false);
     }
     if crate::factory_ci_retry::is_armed(root, task) {
         return Ok(true);
     }
-    let dispatch_table: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='verification_dispatches')",
-        [], |row| row.get(0),
-    )?;
-    if !dispatch_table {
+    if !has_dispatches {
         return Ok(false);
     }
     Ok(db.query_row(
@@ -173,9 +418,23 @@ fn render_snapshot(
         .iter()
         .find(|agent| agent.name == recipient && agent.factory_session.as_deref() == Some(session));
     let aliases = harness_policy::inbox_aliases(recipient, true);
-    let has_outbox: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='peer_message_outbox')", [], |row| row.get(0))?;
+    let has_outbox = table_exists(&db, "peer_message_outbox")?;
+    let has_notices = table_exists(&db, "supervisor_queue")?;
+    let has_dispatches = table_exists(&db, "verification_dispatches")?;
+    let has_verifications = table_exists(&db, "verifications")?;
+    let has_events = table_exists(&db, "events")?;
+    let has_cycles = table_exists(&db, "delivery_cycles")?;
+    let has_reminders = table_exists(&db, "reminders")?;
     let mut asks = Vec::new();
     let mut ci = Vec::new();
+    struct RedRun {
+        row: cas_store::QueuedPrompt,
+        envelope: cas_types::CiRedRunEnvelope,
+        head: String,
+        run: u64,
+        handle: String,
+    }
+    let mut red_runs = Vec::new();
     let mut query = db.prepare(
         r#"SELECT q.id FROM prompt_queue q
          WHERE (q.factory_session=?1 OR q.factory_session IS NULL)
@@ -273,27 +532,88 @@ fn render_snapshot(
                 handle,
             ));
         } else if let Some(red) = cas_types::parse_ci_red_run_envelope(&row.prompt) {
-            let head = attribute(&row.prompt, "head_sha").unwrap_or_default();
+            let head = attribute(&row.prompt, "head_sha")
+                .unwrap_or_default()
+                .to_string();
             let run = attribute(&row.prompt, "run_id")
                 .unwrap_or_default()
                 .parse::<u64>()?;
-            let closed = all_tasks.iter().any(|task| {
-                red.task_id.as_deref().is_none_or(|id| id == task.id)
-                    && delivery_closed(task, &row, &red.branch, head)
+            red_runs.push(RedRun {
+                row,
+                envelope: red,
+                head,
+                run,
+                handle,
             });
-            if !closed && !ci_resolved(&db, &row, &red.branch, run)? {
-                ci.push((format!("{} ({handle})", short(&red.branch, 45)), handle));
-            }
         }
     }
 
-    let has_notices: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='supervisor_queue')", [], |row| row.get(0))?;
+    for (index, item) in red_runs.iter().enumerate() {
+        let superseded_by_newer_run = red_runs.iter().enumerate().any(|(other_index, other)| {
+            other_index != index
+                && other.envelope.branch == item.envelope.branch
+                && (item.envelope.task_id.is_none()
+                    || other.envelope.task_id.is_none()
+                    || other.envelope.task_id == item.envelope.task_id)
+                && (other.run > item.run
+                    || (other.run == item.run
+                        && other.row.id > item.row.id
+                        && !same_commit(&other.head, &item.head)))
+        });
+        if superseded_by_newer_run {
+            continue;
+        }
+        let owned_by_active_task = all_tasks.iter().any(|task| {
+            !task.is_terminal()
+                && item
+                    .envelope
+                    .task_id
+                    .as_deref()
+                    .is_none_or(|id| id == task.id)
+                && task_on_branch(task, &item.envelope.branch)
+                && task
+                    .deliverables
+                    .factory_branch_anchor
+                    .as_deref()
+                    .is_some_and(|anchor| same_commit(anchor, &item.head))
+        });
+        let superseded_by_task = if owned_by_active_task {
+            false
+        } else {
+            all_tasks
+                .iter()
+                .try_fold(false, |found, task| -> anyhow::Result<bool> {
+                    if found
+                        || !item
+                            .envelope
+                            .task_id
+                            .as_deref()
+                            .is_none_or(|id| id == task.id)
+                        || !task_on_branch(task, &item.envelope.branch)
+                    {
+                        return Ok(found);
+                    }
+                    ci_superseded_by_task(&db, has_cycles, task, &item.row, &item.head)
+                })?
+        };
+        if !superseded_by_task
+            && !(has_reminders && ci_resolved(&db, &item.row, &item.envelope.branch, item.run)?)
+        {
+            ci.push((
+                format!("{} ({})", short(&item.envelope.branch, 45), item.handle),
+                item.handle.clone(),
+            ));
+        }
+    }
+
     let mut merge = Vec::new();
     let mut merge_error = None;
-    for task in all_tasks.iter().filter(|task| {
-        !task.is_terminal()
-            && (task.status == TaskStatus::AwaitingMerge || changes_requested(task))
-    }) {
+    for task in all_tasks.iter().filter(|task| !task.is_terminal()) {
+        let repair_active =
+            changes_requested(&db, has_dispatches, has_verifications, has_events, task)?;
+        if task.status != TaskStatus::AwaitingMerge && !repair_active {
+            continue;
+        }
         let state = match tasks.get_execution_state(&task.id) {
             Ok(state) => state.unwrap_or_default(),
             Err(error) => {
@@ -305,10 +625,12 @@ fn render_snapshot(
             }
         };
         let held = state.get("merge_hold").filter(|hold| !hold.is_null());
-        let held_automatically = has_notices && task.status == TaskStatus::AwaitingMerge && merge_held_automatically(&db, root, &task.id)?;
+        let held_automatically = has_notices
+            && task.status == TaskStatus::AwaitingMerge
+            && merge_held_automatically(&db, has_dispatches, root, &task.id)?;
         let reason = if task.deliverables.merge_conflicted {
             Some("conflict")
-        } else if changes_requested(task) {
+        } else if repair_active {
             Some("changes requested")
         } else {
             held.filter(|hold| {

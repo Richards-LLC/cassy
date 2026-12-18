@@ -2079,7 +2079,10 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 if replay {
                     std::fs::write(&request, serde_json::to_vec(&saved).unwrap()).unwrap();
                     retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, &session).await;
-                    assert!(!request.exists());
+                    assert!(!request.exists(), "{outcome}: landed replay retained retry");
+                    let task = open_task_store(&fixture.cas_root).unwrap().get(&fixture.task_id).unwrap();
+                    assert_eq!(task.deliverables.merge_ci_admission, Some(cas_types::MergeCiAdmission::Green),
+                        "{outcome}: replay must preserve the original green admission");
                 }
                 let receipts: Vec<_> = queue.peek_all(100).unwrap().into_iter()
                     .filter(|row| row.source.starts_with("merge-ci-retry-landed:")).collect();

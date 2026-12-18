@@ -1167,7 +1167,7 @@ fn run_command(cli: &Cli, cas_root: Option<&Path>) -> anyhow::Result<()> {
         Commands::Codemap(cmd) => codemap_cmd::execute(cmd, cli, require_cas_root(cas_root)?),
         Commands::Gates(cmd) => gates_cmd::execute(cmd, cli, cas_root),
         Commands::History(cmd) => history_cmd::execute(cmd, cli, require_cas_root(cas_root)?),
-        Commands::Fixy(cmd) => fixy_cmd::execute(cmd, require_cas_root(cas_root)?, cli.json),
+        Commands::Fixy(cmd) => fixy_cmd::execute(cmd, require_cas_root(cas_root)?, cli.json, cli.full),
         Commands::Ci(cmd) => ci_audit::execute(cmd, cli),
         Commands::Index(cmd) => index_cmd::execute(cmd, cli, require_cas_root(cas_root)?),
         Commands::Artifact(cmd) => artifact_cmd::execute(cmd, cli, require_cas_root(cas_root)?),

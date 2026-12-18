@@ -638,7 +638,7 @@ fn notice(root: &Path, request: &Retry, session: &str, detail: &str, red: Option
 
 /// Recover the exact recorded landing, including after enqueue failed or the
 /// daemon exited before consuming its intent. Never substitute today's HEAD.
-fn landing_notice(root: &Path, request: &Retry, supervisor: &cas_types::Agent) -> Result<()> {
+fn published_landing(root: &Path, request: &Retry) -> Result<Option<String>> {
     let transactional = cas_store::get_latest_worker_delivery(root, &request.task)?
         .filter(|(receipt, transaction)| {
             receipt.commit_sha == request.sha
@@ -650,8 +650,13 @@ fn landing_notice(root: &Path, request: &Retry, supervisor: &cas_types::Agent) -
                     | cas_types::WorkerDeliveryState::Delivered)
         })
         .and_then(|(_, transaction)| transaction.merge_commit_sha);
+    let git = crate::worktree::GitOperations::new(request.repo.clone());
+    let origin = format!("refs/remotes/origin/{}", request.target);
     let landed = match transactional {
         Some(sha) => Some(sha),
+        // An observed merge contains the source. Avoid scanning the target's
+        // entire history of observations on every poll of an unmerged lane.
+        None if !git.is_ancestor(&request.sha, &origin) => None,
         None => cas_store::observed_delivery_merges_into(root, &request.target)?
             .into_iter().rev()
             .find(|merge| merge.task_id == request.task
@@ -659,13 +664,13 @@ fn landing_notice(root: &Path, request: &Retry, supervisor: &cas_types::Agent) -
                 && merge.source_commit_sha == request.sha)
             .map(|merge| merge.merge_commit_sha),
     };
-    let Some(landed) = landed else { return Ok(()); };
-    // A local merge record alone does not prove publication. The normal push
-    // updates this tracking ref; no notice is sent for an unpublished merge.
-    let git = crate::worktree::GitOperations::new(request.repo.clone());
-    if !git.is_ancestor(&landed, &format!("refs/remotes/origin/{}", request.target)) {
-        return Ok(());
-    }
+    // A local record alone does not prove publication.
+    Ok(landed.filter(|merge| git.is_ancestor(merge, &origin)))
+}
+
+/// True only when the exact landing is published and its quiet receipt is durable.
+fn landing_notice(root: &Path, request: &Retry, supervisor: &cas_types::Agent) -> Result<bool> {
+    let Some(landed) = published_landing(root, request)? else { return Ok(false); };
     let key = format!("merge-ci-retry-landed:{}:{}:{}:{}",
         request.task, request.sha, request.target, request.supervisor);
     let body = format!(
@@ -677,7 +682,7 @@ fn landing_notice(root: &Path, request: &Retry, supervisor: &cas_types::Agent) -
         Some("Automatic merge landed"), Some(cas_store::NotificationPriority::Normal),
         &key, Some(&cas_store::QueueOrigin::Daemon),
     )?;
-    Ok(())
+    Ok(true)
 }
 
 /// Re-enter the real merge handler for one durable session's ready requests.
@@ -788,37 +793,6 @@ fn moved_on(root: &Path, request: &Retry) -> bool {
             .ok()
             .and_then(|tasks| tasks.get(&request.task).ok())
             .is_some_and(|task| obsolete(&task, request))
-}
-
-fn delivery_landed(root: &Path, task: &cas_types::Task, request: &Retry) -> Result<bool> {
-    let transactional = cas_store::get_latest_worker_delivery(root, &request.task)?
-        .is_some_and(|(receipt, transaction)| {
-            receipt.commit_sha == request.sha
-                && matches!(
-                    transaction.state,
-                    cas_types::WorkerDeliveryState::Merged
-                        | cas_types::WorkerDeliveryState::CloseReady
-                        | cas_types::WorkerDeliveryState::Delivered
-                )
-        });
-    if transactional {
-        return Ok(true);
-    }
-    let target_ref = if task.delivery_mode == cas_types::DeliveryMode::LocalMerge {
-        format!("refs/heads/{}", request.target)
-    } else {
-        format!("refs/remotes/origin/{}", request.target)
-    };
-    let git = crate::worktree::GitOperations::new(request.repo.clone());
-    Ok(cas_store::observed_delivery_merges_into(root, &request.target)?
-        .into_iter()
-        .rev()
-        .any(|merge| {
-            merge.task_id == request.task
-                && merge.source_branch == request.branch
-                && merge.source_commit_sha == request.sha
-                && git.is_ancestor(&merge.merge_commit_sha, &target_ref)
-        }))
 }
 
 /// Remember which cancelled checks the replacement covers. False when a newer
@@ -986,12 +960,9 @@ async fn attempt(
             }
             Err(error) => return Err(error.into()),
         };
-        if task.is_terminal() {
-            landing_notice(root, request, &supervisor)?;
-            return Ok(true);
-        }
-        if delivery_landed(root, &task, request)? {
-            landing_notice(root, request, &supervisor)?;
+        // A replay can arrive while a published fast-lane merge still awaits
+        // deferred checks at close. Never run admission again for that landing.
+        if landing_notice(root, request, &supervisor)? || task.is_terminal() {
             return Ok(true);
         }
         // request_changes or a newer park already owns the next action. Retiring

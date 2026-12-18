@@ -175,6 +175,7 @@ fn sync_pages_links_items_once_and_reports_unassigned_or_deleted_items() {
     let mut done = item("a5", "Shipped already");
     done["status"] = json!("S-DONE");
     let items = Arc::new(Mutex::new(vec![item("a1", "Fix login"), item("a2", "Add export"), item("a3", "Tidy footer"), draft, done]));
+    items.lock().unwrap()[1]["description"] = json!("![view](data:image/webp;base64,UklGRg==) end");
     let fake = Fake::start({
         let items = items.clone();
         move |request| {
@@ -205,6 +206,9 @@ fn sync_pages_links_items_once_and_reports_unassigned_or_deleted_items() {
         }
     });
     let root = tempfile::tempdir().unwrap();
+    let artifacts = root.path().join("artifacts");
+    std::fs::write(root.path().join("config.toml"),
+        format!("[factory]\nartifacts_root={artifacts:?}\n[fixy]\nworkspace='w1'\nproject='p1'\n")).unwrap();
     let store = cas_store::SqliteTaskStore::open(root.path()).unwrap();
     store.init().unwrap();
     let client = FixyClient::new(&fake.url, "good-key").unwrap();
@@ -225,6 +229,16 @@ fn sync_pages_links_items_once_and_reports_unassigned_or_deleted_items() {
     let task = linked("a1");
     assert_eq!((task.title.as_str(), task.description.as_str()), ("Fix login", "Fix login details"));
     assert_eq!(task.labels, ["fixy", "fixy-status:todo", "fixy-due:2026-12-10"]);
+
+    let image = linked("a2");
+    let path = Path::new(image.description.strip_prefix("![view](").unwrap().strip_suffix(") end").unwrap());
+    let scoped = cas_runtime::config::project_factory_artifacts_root(root.path(), &artifacts).join(&image.id);
+    assert_eq!(path.parent(), Some(scoped.as_path()));
+    assert_eq!(std::fs::read(path).unwrap(), b"RIFF");
+    let config = Config::load(root.path()).unwrap();
+    let rows = crate::cli::fixy_cmd::list_items(&client, &config, root.path(), None, &["assignee=u1".into()], true).unwrap();
+    assert_eq!(rows.len(), 5);
+    assert!(rows.iter().all(|row| row.get("description").is_none() && row["projectId"] == "p1"));
 
     let again = sync(&client, &store, root.path(), &mapping).unwrap();
     assert!(again.created.is_empty() && again.updated.is_empty() && again.unassigned.is_empty() && again.deleted.is_empty());
@@ -951,7 +965,7 @@ async fn fixy_mcp_creates_and_links_a_ticket_and_refuses_an_edit_at_a_stale_vers
     let edited = call(json!({"action": "edit", "item": "a1", "fields": fields})).await;
     assert_eq!(edited.is_error, Some(false));
     let edited = edited.structured_content.unwrap();
-    assert_eq!(edited["item"]["version"], 2);
+    assert_eq!(edited, json!({"external_ref":"fixy:w1/a1","item":{"id":"a1","version":2}}));
     {
         let mut board = board.lock().unwrap();
         let item = board.item();
@@ -1059,7 +1073,7 @@ fn a_worker_reaches_its_tickets_attachments_by_task_id_and_a_delete_asks_first()
     let (brief, sheet, saved) = (file("brief.txt", "first draft"), file("sheet.csv", "a,b\n1,2\n"), file("saved.csv", "local edits"));
     let cas = |args: &[&str], confirm: &dyn Fn(&str) -> anyhow::Result<bool>| {
         let parsed = <Fixy as clap::Parser>::try_parse_from(std::iter::once("fixy").chain(args.iter().copied())).unwrap();
-        crate::cli::fixy_cmd::run(&parsed.command, &cas_dir, false, confirm)
+        crate::cli::fixy_cmd::run(&parsed.command, &cas_dir, false, false, confirm)
     };
     let unasked = |_: &str| -> anyhow::Result<bool> { panic!("--yes deletes without asking") };
     let refuse = |_: &str| -> anyhow::Result<bool> { Ok(false) };

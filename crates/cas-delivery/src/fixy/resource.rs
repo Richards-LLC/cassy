@@ -150,7 +150,8 @@ fn read_item(client: &FixyClient, cas_dir: &Path, item: &ItemRef) -> anyhow::Res
 
 /// PATCH `fields` onto the item.
 pub fn edit_item(client: &FixyClient, cas_dir: &Path, item: &ItemRef, fields: Map<String, Value>) -> anyhow::Result<Value> {
-    versioned(client, cas_dir, item, "PATCH", &item.path(), fields)
+    let value = versioned(client, cas_dir, item, "PATCH", &item.path(), fields)?;
+    Ok(json!({"id": item.item, "version": value["version"]}))
 }
 
 /// Move the item in an assignee's queue: `position` and optional `anchorId`

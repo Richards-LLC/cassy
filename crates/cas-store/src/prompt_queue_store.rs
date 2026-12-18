@@ -3687,7 +3687,7 @@ pub trait PromptQueueStore: Send + Sync {
 
     /// Acknowledge a terminal lifecycle relay by the ID embedded in its
     /// `lifecycle-wake:<id>` source marker. These IDs are not prompt IDs.
-    fn ack_lifecycle_wake(&self, lifecycle_wake_id: i64) -> Result<Option<i64>>;
+    fn ack_lifecycle_wake(&self, lifecycle_wake_id: i64, supervisor: &str, session: Option<&str>) -> Result<Option<i64>>;
 
     /// Rewrite a not-yet-terminal prompt before its first bounded delivery.
     ///
@@ -11102,16 +11102,18 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         Ok(count.try_into().unwrap_or(usize::MAX))
     }
 
-    fn ack_lifecycle_wake(&self, lifecycle_wake_id: i64) -> Result<Option<i64>> {
+    fn ack_lifecycle_wake(&self, lifecycle_wake_id: i64, supervisor: &str, session: Option<&str>) -> Result<Option<i64>> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
         let prompt_id = conn
             .query_row(
                 // cas-5871: a kind-prefixed relay (`lifecycle-wake:integration:<id>`,
                 // a sweep notice) is acknowledged by the same durable id.
                 "SELECT id FROM prompt_queue
-                 WHERE source = ?1 OR source LIKE 'lifecycle-wake:%:' || ?2
+                 WHERE (source = ?1 OR source LIKE 'lifecycle-wake:%:' || ?2)
+                   AND target IN ('supervisor', ?3)
+                   AND (factory_session IS NULL OR factory_session = ?4)
                  ORDER BY id DESC LIMIT 1",
-                params![format!("lifecycle-wake:{lifecycle_wake_id}"), lifecycle_wake_id.to_string()],
+                params![format!("lifecycle-wake:{lifecycle_wake_id}"), lifecycle_wake_id.to_string(), supervisor, session],
                 |row| row.get(0),
             )
             .optional()?;
@@ -14894,7 +14896,7 @@ mod tests {
                 "historical terminal relay",
             )
             .unwrap();
-        assert_eq!(store.ack_lifecycle_wake(4401).unwrap(), Some(prompt_id));
+        assert_eq!(store.ack_lifecycle_wake(4401, "lead", None).unwrap(), Some(prompt_id));
         assert!(
             store
                 .message_delivery_report(prompt_id)
@@ -18428,7 +18430,8 @@ mod tests {
         let near_miss = store
             .enqueue_with_session("lifecycle-wake:integration:111259", "supervisor", "another", "s")
             .unwrap();
-        assert_eq!(store.ack_lifecycle_wake(11259).unwrap(), Some(id));
+        assert_eq!(store.ack_lifecycle_wake(11259, "other", Some("elsewhere")).unwrap(), None);
+        assert_eq!(store.ack_lifecycle_wake(11259, "lead", Some("s")).unwrap(), Some(id));
         assert!(store.queued_prompt(id).unwrap().unwrap().acked_at.is_some());
         assert!(store.queued_prompt(near_miss).unwrap().unwrap().acked_at.is_none());
     }

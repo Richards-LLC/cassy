@@ -323,6 +323,11 @@ fn retain_expired(root: &Path, file: &Path, intent: &Intent) -> std::io::Result<
 /// Local status includes failed and expired intents even after the ended
 /// agent row is gone. Expired failures remain visible and are never retried.
 pub fn health(root: &Path, now: DateTime<Utc>) -> String {
+    shutdown_health(root, now, true)
+}
+
+/// Compact polls still show pending cleanup and read failures.
+pub fn shutdown_health(root: &Path, now: DateTime<Utc>, include_expired: bool) -> String {
     let status = || -> std::io::Result<String> {
         let mut pending = 0;
         let mut expired = 0;
@@ -349,6 +354,7 @@ pub fn health(root: &Path, now: DateTime<Utc>) -> String {
                 continue;
             }
             if now >= intent.expires_at {
+                if !include_expired { continue; }
                 expired += 1;
             } else {
                 pending += 1;
@@ -357,7 +363,8 @@ pub fn health(root: &Path, now: DateTime<Utc>) -> String {
                 causes.push(format!("{}: {}", intent.agent_id, intent.cause));
             }
         }
-        for file in json_paths(&root.join(DIR).join("expired"))? {
+        let archived = if include_expired { json_paths(&root.join(DIR).join("expired"))? } else { Vec::new() };
+        for file in archived {
             // A crash between durable health and unlink must not double-count.
             if root
                 .join(DIR)
@@ -380,8 +387,9 @@ pub fn health(root: &Path, now: DateTime<Utc>) -> String {
         } else {
             "Retry: automatic when a daemon runs, for up to 24h."
         };
+        let history = if include_expired { format!(", expired {expired}") } else { String::new() };
         let mut out = super::presence::wrap_line(&format!(
-            "Cloud presence: shutdown pending {pending}, expired {expired}."
+            "Cloud presence: shutdown pending {pending}{history}."
         ));
         out.push_str(&super::presence::wrap_line(action));
         let causes = causes.join("; ");

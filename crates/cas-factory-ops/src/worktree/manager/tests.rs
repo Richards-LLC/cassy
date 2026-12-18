@@ -649,9 +649,9 @@ fn parked_local_delivery_merges_without_origin_proof_gh2151() {
     std::fs::write(path.join("delivered.txt"), "next task in progress").unwrap();
     worktree.parent_branch = epic_branch.clone();
 
-    let pushed = manager.merge_parked_delivery_preserving_worktree(&mut worktree, &anchor, SourceProof::PushedRef, None);
+    let pushed = manager.merge_parked_delivery_preserving_worktree(&mut worktree, &anchor, SourceProof::PushedRef, None, None);
     assert!(matches!(pushed, Err(WorktreeError::UncommittedChanges(_))), "{pushed:?}");
-    manager.merge_parked_delivery_preserving_worktree(&mut worktree, &anchor, SourceProof::LocalAnchor, None)
+    manager.merge_parked_delivery_preserving_worktree(&mut worktree, &anchor, SourceProof::LocalAnchor, None, None)
         .expect("a local_merge delivery needs no origin source ref");
     let contained = Command::new("git").args(["merge-base", "--is-ancestor", &anchor, &epic_branch])
         .current_dir(&repo_path).status().unwrap();
@@ -1939,6 +1939,91 @@ fn merge_refuses_when_shared_checkout_residue_intersects_merge_paths() {
         }
         other => panic!("expected MergeCheckoutDirty, got {other:?}"),
     }
+}
+
+/// cas-8ac3: a proven landing candidate takes every check of a merge, measured
+/// on all it brings. Operator residue on a path only the candidate's
+/// regenerated output writes refuses it before publication, and so does an
+/// untracked file its cleanup would destroy. Then the target fast-forwards to
+/// the candidate itself.
+#[test]
+fn proven_candidate_takes_every_merge_check() {
+    let (_temp, repo_path) = create_test_repo();
+    let mut config = WorktreeConfig::default();
+    config.auto_merge = true;
+    let mut manager = WorktreeManager::new(&repo_path, config).unwrap();
+    let old = " old\tname.rs ";
+    commit_file(&repo_path, old, "before\n", "tracked source");
+    let epic_branch = manager.create_epic_branch("Proven Candidate").unwrap();
+    manager.git().checkout(&epic_branch).unwrap();
+    let mut worktree = manager.create_for_worker("candidate-worker").unwrap();
+    let wt_path = worktree.path.clone();
+    worktree.parent_branch = epic_branch.clone();
+    let git = |dir: &Path, args: &[&str]| {
+        let output = Command::new("git").args(args).current_dir(dir).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    };
+    let target_tip = git(&repo_path, &["rev-parse", &epic_branch]);
+    commit_file(&wt_path, "worker.txt", "worker\n", "worker work");
+    let source = git(&wt_path, &["rev-parse", "HEAD"]);
+    // The candidate: the delivery on the target's tip, with regenerated output.
+    git(&wt_path, &["checkout", "-q", "--detach"]);
+    git(&wt_path, &["mv", old, "new.rs"]);
+    commit_file(&wt_path, "generated.txt", "generated\n", "regenerate");
+    let candidate = git(&wt_path, &["rev-parse", "HEAD"]);
+    git(&wt_path, &["checkout", "-q", &worktree.branch]);
+
+    let published = std::cell::Cell::new(false);
+    let mut publish = |head: &str, _: &str| -> Result<String, GitError> {
+        published.set(true);
+        Ok(head.to_string())
+    };
+    std::fs::write(repo_path.join("generated.txt"), "operator edit\n").unwrap();
+    git(&repo_path, &["add", "generated.txt"]);
+    let residue = manager
+        .merge_preserving_worktree_at_with_publication(&mut worktree, false, false, &source, Some(&mut publish), Some(&candidate))
+        .expect_err("residue on a path only the candidate writes must refuse");
+    assert!(
+        matches!(&residue, WorktreeError::Git(GitError::MergeCheckoutDirty(details)) if details.contains("generated.txt")),
+        "{residue:?}"
+    );
+    git(&repo_path, &["rm", "-q", "-f", "--cached", "generated.txt"]);
+    std::fs::remove_file(repo_path.join("generated.txt")).unwrap();
+
+    for staged in [false, true] {
+        if staged {
+            git(&repo_path, &["mv", old, "operator.rs"]);
+        } else {
+            std::fs::write(repo_path.join(old), "operator edit\n").unwrap();
+        }
+        let conflict = manager
+            .merge_preserving_worktree_at_with_publication(&mut worktree, false, false, &source, Some(&mut publish), Some(&candidate))
+            .expect_err("both renames and edits at the incoming rename source must block publication");
+        assert!(matches!(&conflict, WorktreeError::Git(GitError::MergeCheckoutDirty(_))), "{conflict:?}");
+        assert!(!published.get());
+        if staged {
+            git(&repo_path, &["mv", "operator.rs", old]);
+        } else {
+            git(&repo_path, &["restore", "--", old]);
+        }
+    }
+
+    let unsaved = wt_path.join("new_module.rs");
+    std::fs::write(&unsaved, "pub fn not_yet_committed() {}").unwrap();
+    let cleanup = manager
+        .merge_preserving_worktree_at_with_publication(&mut worktree, false, true, &source, Some(&mut publish), Some(&candidate))
+        .expect_err("cleanup must not destroy an untracked file");
+    assert!(cleanup.to_string().contains("new_module.rs"), "{cleanup}");
+    assert!(unsaved.exists() && !published.get(), "nothing was published or removed");
+    assert_eq!(git(&repo_path, &["rev-parse", &epic_branch]), target_tip);
+
+    let landed = manager
+        .merge_preserving_worktree_at_with_publication(&mut worktree, false, false, &source, Some(&mut publish), Some(&candidate))
+        .expect("a clean candidate lands");
+    assert_eq!(landed.as_deref(), Some(candidate.as_str()), "the target takes the candidate itself, not a new merge");
+    assert_eq!(git(&repo_path, &["rev-parse", &epic_branch]), candidate);
+    assert!(published.get() && repo_path.join("generated.txt").exists() && unsaved.exists());
 }
 
 /// cas-4702 / GH #68: merging into a branch the main checkout is NOT on must

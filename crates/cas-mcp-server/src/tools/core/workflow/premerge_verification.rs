@@ -1368,6 +1368,15 @@ impl Candidate {
 }
 
 impl Approval {
+    pub(super) fn for_batch_recheck(root: &Path, dispatch: &VerificationDispatch, verdict: &str) -> Option<Self> {
+        let (candidate, target_catch_up) = bound_candidate(root, dispatch).ok()??;
+        Some(Self {
+            candidate, dispatch_id: dispatch.id.clone(), verdict_id: verdict.into(), target_catch_up,
+            target_advance: TargetAdvancePolicy::ExistingProof,
+        })
+    }
+
+
     fn promotion(&self) -> Result<Option<Promotion>, String> {
         let path = self.candidate.directory()?.join("promotion.json");
         let bytes = match std::fs::read(&path) {
@@ -1549,6 +1558,15 @@ impl Approval {
         }
         Ok(())
     }
+    /// cas-8ac3: record this delivery's own commit in a published batch as
+    /// its landing; the batch head above it is later target progress.
+    pub(crate) fn promote_batch_landing(&self, landed: &str) -> Result<(), String> {
+        if self.promotion()?.is_none() {
+            self.promote(landed)?;
+        }
+        Ok(())
+    }
+
     /// Persist only a confirmed landing. An unconfirmed first publication
     /// restores our own target ref, so another lane cannot ship a held source.
     pub(crate) fn finish_publication(
@@ -1789,6 +1807,9 @@ impl CasCore {
         {
             return Ok(Some("\nThis verdict reviewed a superseded delivery and was discarded; the current tip was re-dispatched.".into()));
         }
+        if held.as_ref().is_err_and(|held| held.data.as_ref().is_some_and(|data| data["reason"] == super::worktree_ops::REVIEW_AWAITS_BUILD)) {
+            return Ok(Some("\nThis verdict reviewed a superseded delivery and was discarded; the current tip is reviewed once its landing candidate builds.".into()));
+        }
         held.map(|_| None)
     }
 
@@ -1883,8 +1904,29 @@ impl CasCore {
 
     /// Return a reusable approval, or dispatch this delivery's existing task
     /// verifier and return a hold. This runs before acquiring the target lock.
-    // gate[G-104 merge-admission as-of]: Pre-merge verification hold on the candidate
+    ///
+    /// cas-8ac3: every review entry comes through here. On a target that takes
+    /// landing receipts a review waits for the build of the delivery's landing
+    /// candidate, whoever asks for it.
     pub fn prepare_premerge_verification(
+        &self,
+        task: &Task,
+        repo: &Path,
+        source: &str,
+        target: &str,
+    ) -> Result<Option<Approval>, McpError> {
+        if let Some(held) = super::worktree_ops::review_hold(&self.cas_root, repo, target, task, source) {
+            let mut error = fail(held);
+            error.data = Some(serde_json::json!({"reason": super::worktree_ops::REVIEW_AWAITS_BUILD}));
+            return Err(error);
+        }
+        self.review_delivery(task, repo, source, target)
+    }
+
+    /// [`Self::prepare_premerge_verification`] once the build of the
+    /// delivery's landing candidate is known green, or its target takes none.
+    // gate[G-104 merge-admission as-of]: Pre-merge verification hold on the candidate
+    pub(crate) fn review_delivery(
         &self,
         task: &Task,
         repo: &Path,

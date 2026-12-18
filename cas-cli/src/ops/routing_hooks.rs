@@ -61,6 +61,16 @@ impl CiRetryHooks for Host {
     }
 
     fn ci_status(&self, root: &Path, request: &Retry) -> CiStatus {
+        // cas-8ac3: on a receipt target the retry waits on its landing candidate.
+        if let Some(status) = workflow::candidate_ci_status(
+            root,
+            &request.repo,
+            &request.target,
+            &request.task,
+            &request.ci_sha,
+        ) {
+            return status;
+        }
         let lane = request
             .fast_lane
             .then(|| crate::fast_lane::configured(root))
@@ -109,6 +119,9 @@ impl CiRetryHooks for Host {
                     Some(CI_PENDING_RETRY_ARMED) => MergeOutcome::Pending,
                     Some(gate_hold::GATE_HOLD_QUEUED) => {
                         MergeOutcome::Held(error.message.into_owned())
+                    }
+                    Some(reason) if workflow::REVIEW_HOLD_REASONS.contains(&reason) => {
+                        MergeOutcome::Reviewing
                     }
                     _ => MergeOutcome::Refused(format!(
                         "merge admission refused: {}",

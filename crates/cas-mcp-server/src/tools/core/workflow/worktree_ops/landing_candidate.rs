@@ -89,10 +89,12 @@ struct Admitted {
     review: Option<(String, String)>,
 }
 
-/// A delivery whose proof went red. It stands until the delivery changes.
+/// A red proof holds only for the delivery and target tip it tested.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Red {
     member: Member,
+    #[serde(default)] // Older queues have no known base, so prove them again.
+    base: String,
     head: String,
     job: Option<String>,
     url: Option<String>,
@@ -506,6 +508,9 @@ impl Engine<'_> {
         state.unbuilt = held;
         state.waiting.extend(again.into_iter().map(|unbuilt| unbuilt.member));
         state.unbuilt.retain(|unbuilt| standing(&unbuilt.member));
+        // Enqueue already counted these deliveries as queued. Give them a
+        // fresh proof on the new base without consulting the old head's CI.
+        state.waiting.extend(state.red.extract_if(.., |red| red.base != tip).map(|red| red.member));
         state.waiting.retain(&standing);
         state.singles.retain(&standing);
         // A red run that was rerun is red no longer: the delivery is forgiven
@@ -534,7 +539,8 @@ impl Engine<'_> {
                     Some(Proof::Red { job, url, reason }) => {
                         self.retire(&candidate);
                         let red = |member: &Member| Red {
-                            member: member.clone(), head: head.clone(), job: job.clone(), url: url.clone(), reason: reason.clone(),
+                            member: member.clone(), base: candidate.base.clone(), head: head.clone(),
+                            job: job.clone(), url: url.clone(), reason: reason.clone(),
                         };
                         // A red batch gets one re-proof, without its culprit.
                         let culprit = if candidate.reproof { None } else { self.culprit(&candidate) };
@@ -1329,6 +1335,27 @@ mod tests {
         fixture.checks(reduced.head(), &complete());
         assert_eq!(fixture.merge(&a).unwrap(), reduced.head());
         assert_eq!(fixture.generated(&fixture.tip()), "a.rs\nbase.rs");
+
+        // Landing a moves main. The same b that was refused on the old
+        // base gets a fresh candidate on the first retry, without re-parking.
+        let hold = fixture.merge(&b).unwrap_err();
+        let rebuilt = fixture.candidate();
+        assert_eq!(rebuilt.base, reduced.head());
+        assert_eq!(rebuilt.members, [b.clone()]);
+        assert_eq!(waits_on(&hold), rebuilt.head());
+        fixture.checks(rebuilt.head(), &complete());
+        assert_eq!(fixture.merge(&b).unwrap(), rebuilt.head());
+    }
+
+    #[test]
+    fn legacy_red_without_base_loads_for_reproof() {
+        let state: State = serde_json::from_value(serde_json::json!({
+            "red": [{
+                "member": {"task": "cas-a", "branch": "factory/a", "sha": "a", "parked": true},
+                "head": "failed", "reason": "build failed"
+            }]
+        })).unwrap();
+        assert!(state.red[0].base.is_empty());
     }
 
     /// cas-8ac3: a proven batch lands as one fast-forward, and only once

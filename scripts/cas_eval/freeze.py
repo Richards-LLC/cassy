@@ -21,7 +21,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .coding_checks import CLEAN_GIT_ENV, check_restore_completeness
+from .coding_checks import CLEAN_GIT_ENV, check_restore_completeness, load_merged_params
 from .controls import controls_record_path, dir_digest, load_json, load_toml, task_key
 
 
@@ -164,7 +164,7 @@ def run_task_leak_guards(
     """Run bundle/tree leak guards, instruction leak guards, and restore-completeness check for one task."""
     task = Path(task_dir).resolve()
     task_toml = load_toml(task / "task.toml")
-    params = load_json(task / "tests" / "params.json")
+    params = load_merged_params(task / "tests" / "params.json", task / "task.toml")
     meta = (task_toml.get("metadata") or {}).get("cas_eval") or {}
 
     start_commit = str(params.get("start_commit") or meta.get("start_commit") or "")
@@ -245,12 +245,31 @@ def controls_problem(
     controls_paths: list[Path] | tuple[Path, ...] = (),
 ) -> str | None:
     """Return why a task's controls record does not satisfy --require-controls, or None when green."""
-    paths = [Path(p).resolve() for p in controls_paths] or [controls_record_path(eval_root, key)]
-    for path in paths:
+    explicit = [Path(p).resolve() for p in controls_paths]
+    if explicit:
+        matched: list[tuple[Path, dict]] = []
+        unreadable: list[str] = []
+        for path in explicit:
+            try:
+                record = load_json(path)
+            except (OSError, ValueError):
+                unreadable.append(str(path))
+                continue
+            if isinstance(record, dict) and record.get("task") == key:
+                matched.append((path, record))
+        if not matched:
+            extra = f" (unreadable: {', '.join(unreadable)})" if unreadable else ""
+            return f"no controls record matching task {key!r} in {[str(p) for p in explicit]}{extra}"
+        to_check = matched
+    else:
+        default_path = controls_record_path(eval_root, key)
         try:
-            record = load_json(path)
+            record = load_json(default_path)
         except (OSError, ValueError):
-            return f"no controls record at {path}: run `cas_eval controls` first"
+            return f"no controls record at {default_path}: run `cas_eval controls` first"
+        to_check = [(default_path, record)]
+
+    for path, record in to_check:
         if record.get("task") != key or record.get("digest") != digest:
             return (
                 f"{path} was recorded for {record.get('task')} at digest "

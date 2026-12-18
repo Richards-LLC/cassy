@@ -1,16 +1,21 @@
 """Docker/Harbor-free agent and independent verifier containment for Linux and macOS.
 
 Implements RFC-cas-f1a8 Section 1.3 Layer A:
-- Linux: default-deny rootless bubblewrap (`bwrap`) mount/PID/net namespaces +
-  optional `systemd-run --user --scope` CPU/memory cgroup limits.
+- Linux: default-deny rootless bubblewrap (`bwrap`) mount/PID/net namespaces
+  (unconditional `--unshare-net` on both agent and verifier) + optional
+  `systemd-run --user --scope` CPU/memory cgroup limits, bridging agent model API
+  traffic via a host-side Unix-domain-socket allowlist proxy (`UnixAllowlistProxy`)
+  and an in-namespace loopback forwarder.
 - macOS: default-deny Seatbelt (`(version 1) (deny default)`) profiles for both
   agent runs (loopback proxy only) and verifier runs (zero network).
 - Separate network-disabled verifier sandbox with fresh per-check CARGO_TARGET_DIR
   (never reusing the agent's target dir) and zero host/model credentials.
-- Loopback HTTP/CONNECT allowlist proxy permitting only configured model API hosts.
+- Configurable long idle timeout (`idle_timeout_sec=600.0`) on allowlist proxies
+  for reasoning-model turns, including `cloudcode-pa.googleapis.com` for Antigravity.
 - Verified zero-PID cleanup (cgroup/pgid SIGKILL + surviving-process audit).
-- Preflight containment probes (host-read deny, sibling-read deny, network-egress
-  deny, zero-PID cleanup).
+- Preflight containment probes exercising BOTH verifier and agent sandboxes against
+  host read, sibling read, real host-loopback reachability + strict kernel-errno
+  external egress denial (failing closed on TimeoutError), and zero-PID cleanup.
 
 Note: OS namespace/Seatbelt containment is defense-in-depth rather than a
 hardware-virtualized VM boundary; host-kernel CVEs remain residual attack surface.
@@ -45,11 +50,13 @@ DEFENSE_IN_DEPTH_NOTE = (
 
 SEATBELT_BIN = Path("/usr/bin/sandbox-exec")
 PREFLIGHT_RECEIPT = "containment-preflight.json"
+DEFAULT_PROXY_IDLE_TIMEOUT_SEC = 600.0
 
 DEFAULT_MODEL_API_HOSTS = (
     "api.anthropic.com",
     "api.openai.com",
     "generativelanguage.googleapis.com",
+    "cloudcode-pa.googleapis.com",
 )
 
 LINUX_SYSTEM_RO_BINDS = (
@@ -79,11 +86,66 @@ MACOS_SYSTEM_RO_SUBPATHS = (
 
 PREFLIGHT_CHECKS = (
     "sandbox_available",
+    "agent_sandbox_available",
     "host_read_denied",
     "sibling_read_denied",
     "network_egress_denied",
     "zero_pid_cleanup",
 )
+
+UDS_FORWARDER_SCRIPT = """
+import os, select, socket, subprocess, sys, threading
+
+uds_path = sys.argv[1]
+child_argv = sys.argv[2:]
+
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", 0))
+port = srv.getsockname()[1]
+srv.listen(64)
+
+def bridge(client):
+    try:
+        upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        upstream.connect(uds_path)
+    except OSError:
+        client.close()
+        return
+    try:
+        socks = [client, upstream]
+        while True:
+            readable, _, errored = select.select(socks, [], socks, 600.0)
+            if errored or not readable:
+                break
+            for sock in readable:
+                other = upstream if sock is client else client
+                data = sock.recv(65536)
+                if not data:
+                    return
+                other.sendall(data)
+    finally:
+        client.close()
+        upstream.close()
+
+def serve():
+    while True:
+        try:
+            conn, _ = srv.accept()
+        except OSError:
+            break
+        threading.Thread(target=bridge, args=(conn,), daemon=True).start()
+
+threading.Thread(target=serve, daemon=True).start()
+env = dict(os.environ)
+proxy_url = f"http://127.0.0.1:{port}"
+for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+    env[key] = proxy_url
+env["NO_PROXY"] = "localhost,127.0.0.1"
+proc = subprocess.run(child_argv, env=env)
+srv.close()
+sys.exit(proc.returncode)
+"""
 
 
 class ContainmentError(RuntimeError):
@@ -268,7 +330,13 @@ def build_linux_agent_command(
     bwrap_bin: str = "bwrap",
     existing_only: bool = True,
 ) -> list[str]:
-    """Build rootless default-deny bwrap (+ optional systemd-run) argv for an agent run."""
+    """Build rootless default-deny bwrap (+ optional systemd-run) argv for a Linux agent run.
+
+    Always enforces `--unshare-net` and omits host `/etc/resolv.conf` so an agent cannot
+    escape into the host network namespace even if it unsets HTTPS_PROXY. When `proxy_socket`
+    is set, binds the Unix-domain-socket allowlist proxy into the isolated namespace and
+    launches the agent through an in-namespace loopback forwarder.
+    """
     rw_paths = [spec.paths.tree_dir, spec.paths.agent_dir, spec.paths.agent_target_dir]
     assert_no_forbidden_mounts(rw_paths + list(spec.readonly_toolchain), spec.forbidden_host_paths)
 
@@ -282,6 +350,7 @@ def build_linux_agent_command(
         "--unshare-pid",
         "--unshare-uts",
         "--unshare-ipc",
+        "--unshare-net",
         "--unshare-cgroup-try",
         "--die-with-parent",
         "--new-session",
@@ -292,19 +361,10 @@ def build_linux_agent_command(
         "--tmpfs",
         "/tmp",
     ]
-    if spec.proxy_port is None or spec.proxy_socket is not None:
-        cmd.append("--unshare-net")
-    if spec.proxy_socket is not None:
-        resolved_sock = spec.proxy_socket.resolve()
-        if not existing_only or resolved_sock.exists():
-            cmd += ["--bind", str(resolved_sock), str(resolved_sock)]
 
     for sys_path in LINUX_SYSTEM_RO_BINDS:
         if not existing_only or Path(sys_path).exists():
             cmd += ["--ro-bind", sys_path, sys_path]
-
-    if not existing_only or Path("/etc/resolv.conf").exists():
-        cmd += ["--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf"]
 
     for ro_path in spec.readonly_toolchain:
         resolved = ro_path.resolve()
@@ -320,7 +380,14 @@ def build_linux_agent_command(
         resolved = rw_path.resolve()
         cmd += ["--bind", str(resolved), str(resolved)]
 
-    cmd += ["--chdir", str(spec.paths.tree_dir.resolve()), "--", *argv]
+    inner_argv = list(argv)
+    if spec.proxy_socket is not None:
+        resolved_sock = spec.proxy_socket.resolve()
+        if not existing_only or resolved_sock.exists():
+            cmd += ["--bind", str(resolved_sock), str(resolved_sock)]
+        inner_argv = [sys.executable, "-I", "-c", UDS_FORWARDER_SCRIPT, str(resolved_sock), *argv]
+
+    cmd += ["--chdir", str(spec.paths.tree_dir.resolve()), "--", *inner_argv]
     return cmd
 
 
@@ -403,26 +470,169 @@ def build_verifier_command(
     raise ContainmentError(f"unsupported containment platform: {plat!r}")
 
 
+def make_verifier_command_runner(
+    tests_dir: Path | str,
+    *,
+    verifier_out_dir: Path | str,
+    agent_target_dir: Path | str | None = None,
+    readonly_toolchain: tuple[Path, ...] = (),
+    target_platform: str | None = None,
+    use_systemd: bool = False,
+) -> Callable[[str, Path, dict[str, str], int, str], tuple[int | None, str]]:
+    """Build a coding_checks.Task command_runner that executes every check inside the verifier sandbox."""
+    resolved_tests = Path(tests_dir).resolve()
+    resolved_out = Path(verifier_out_dir).resolve()
+    resolved_agent_target = Path(agent_target_dir).resolve() if agent_target_dir is not None else None
+
+    def _run(command: str, cwd: Path, env: dict[str, str], timeout: int, check_id: str) -> tuple[int | None, str]:
+        target_dir_raw = env.get("CARGO_TARGET_DIR")
+        if not target_dir_raw:
+            raise ContainmentError("verifier command_runner requires CARGO_TARGET_DIR in clean env")
+        verify_target = Path(target_dir_raw).resolve()
+        verify_target.mkdir(parents=True, exist_ok=True)
+        resolved_out.mkdir(parents=True, exist_ok=True)
+        spec = VerifierSandboxSpec(
+            verify_tree=cwd.resolve(),
+            verify_target_dir=verify_target,
+            verifier_out_dir=resolved_out,
+            tests_dir=resolved_tests,
+            agent_target_dir=resolved_agent_target,
+            readonly_toolchain=readonly_toolchain,
+            use_systemd=use_systemd,
+        )
+        shell_bin = "/bin/bash" if Path("/bin/bash").exists() else "/bin/sh"
+        sandbox_argv = build_verifier_command([shell_bin, "-lc", command], spec, target_platform=target_platform)
+        proc = subprocess.Popen(
+            sandbox_argv,
+            cwd=str(cwd),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=os.name == "posix",
+        )
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            cleanup_and_verify_zero_pids(pgid=proc.pid, run_dir=cwd, wait_seconds=3.0)
+            proc.communicate()
+            return None, f"timed out after {timeout} s"
+        except BaseException:
+            cleanup_and_verify_zero_pids(pgid=proc.pid, run_dir=cwd, wait_seconds=3.0)
+            proc.communicate()
+            raise
+        cleanup_and_verify_zero_pids(pgid=proc.pid, run_dir=cwd, wait_seconds=3.0)
+        return proc.returncode, (out or "") + (err or "")
+
+    return _run
+
+
 class _ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
 
-class LoopbackAllowlistProxy:
-    """Loopback-only HTTP/CONNECT allowlist proxy permitting configured model API hosts only."""
+class _ThreadingUnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
 
-    def __init__(self, allowed_hosts: tuple[str, ...] = DEFAULT_MODEL_API_HOSTS) -> None:
+
+def _make_allowlist_handler(proxy: "LoopbackAllowlistProxy"):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def address_string(self) -> str:
+            return "127.0.0.1"
+
+        def log_message(self, format: str, *args) -> None:
+            return
+
+        def _deny(self, host: str) -> None:
+            proxy._record(False, host)
+            body = f"blocked by cas_eval allowlist proxy: {host}\n".encode("utf-8")
+            self.send_response(403, "Forbidden")
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_CONNECT(self) -> None:
+            host, _, port_str = self.path.rpartition(":")
+            if not host:
+                host, port = self.path, 443
+            else:
+                try:
+                    port = int(port_str)
+                except ValueError:
+                    self._deny(self.path)
+                    return
+            if not proxy.is_host_allowed(host):
+                self._deny(host)
+                return
+            proxy._record(True, f"{host}:{port}")
+            try:
+                upstream = socket.create_connection((host, port), timeout=15)
+            except OSError as exc:
+                self.send_error(502, f"upstream connect failed: {exc}")
+                return
+            self.send_response(200, "Connection Established")
+            self.end_headers()
+            try:
+                self._tunnel(self.connection, upstream)
+            finally:
+                upstream.close()
+
+        def _tunnel(self, client_sock: socket.socket, upstream_sock: socket.socket) -> None:
+            sockets = [client_sock, upstream_sock]
+            while True:
+                readable, _, errored = select.select(sockets, [], sockets, proxy.idle_timeout_sec)
+                if errored or not readable:
+                    break
+                for sock in readable:
+                    other = upstream_sock if sock is client_sock else client_sock
+                    data = sock.recv(65536)
+                    if not data:
+                        return
+                    other.sendall(data)
+
+        def _handle_http(self) -> None:
+            parsed = urlsplit(self.path)
+            host = parsed.hostname or (self.headers.get("Host") or "").split(":")[0]
+            if not host or not proxy.is_host_allowed(host):
+                self._deny(host or self.path)
+                return
+            proxy._record(True, host)
+            self.send_error(501, "Use HTTPS CONNECT tunnel through allowlist proxy")
+
+        do_GET = _handle_http
+        do_POST = _handle_http
+        do_PUT = _handle_http
+        do_DELETE = _handle_http
+        do_HEAD = _handle_http
+
+    return Handler
+
+
+class LoopbackAllowlistProxy:
+    """Allowlist HTTP/CONNECT proxy supporting loopback TCP (macOS) and Unix socket (Linux --unshare-net)."""
+
+    def __init__(
+        self,
+        allowed_hosts: tuple[str, ...] = DEFAULT_MODEL_API_HOSTS,
+        *,
+        idle_timeout_sec: float = DEFAULT_PROXY_IDLE_TIMEOUT_SEC,
+        unix_socket_path: Path | str | None = None,
+    ) -> None:
         self.allowed_hosts = {host.lower().strip() for host in allowed_hosts if host.strip()}
+        self.idle_timeout_sec = float(idle_timeout_sec)
+        self.unix_socket_path = Path(unix_socket_path).resolve() if unix_socket_path is not None else None
         self.blocked_requests: list[str] = []
         self.allowed_requests: list[str] = []
         self._lock = threading.Lock()
-        self._server: _ThreadingHTTPServer | None = None
+        self._server: _ThreadingHTTPServer | _ThreadingUnixHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
     @property
     def port(self) -> int:
-        if self._server is None:
-            raise ContainmentError("allowlist proxy is not running")
+        if self._server is None or self.unix_socket_path is not None:
+            raise ContainmentError("TCP loopback port is unavailable (proxy not started or running in UDS mode)")
         return int(self._server.server_address[1])
 
     def is_host_allowed(self, host: str) -> bool:
@@ -433,77 +643,19 @@ class LoopbackAllowlistProxy:
         with self._lock:
             (self.allowed_requests if allowed else self.blocked_requests).append(target)
 
-    def start(self) -> int:
-        proxy = self
+    def start(self) -> int | Path:
+        handler_cls = _make_allowlist_handler(self)
+        if self.unix_socket_path is not None:
+            self.unix_socket_path.parent.mkdir(parents=True, exist_ok=True)
+            if self.unix_socket_path.exists():
+                self.unix_socket_path.unlink()
+            self._server = _ThreadingUnixHTTPServer(str(self.unix_socket_path), handler_cls)
+            self.unix_socket_path.chmod(0o600)
+            self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+            self._thread.start()
+            return self.unix_socket_path
 
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, format: str, *args) -> None:
-                return
-
-            def _deny(self, host: str) -> None:
-                proxy._record(False, host)
-                body = f"blocked by cas_eval allowlist proxy: {host}\n".encode("utf-8")
-                self.send_response(403, "Forbidden")
-                self.send_header("Content-Type", "text/plain")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def do_CONNECT(self) -> None:
-                host, _, port_str = self.path.rpartition(":")
-                if not host:
-                    host, port = self.path, 443
-                else:
-                    try:
-                        port = int(port_str)
-                    except ValueError:
-                        self._deny(self.path)
-                        return
-                if not proxy.is_host_allowed(host):
-                    self._deny(host)
-                    return
-                proxy._record(True, f"{host}:{port}")
-                try:
-                    upstream = socket.create_connection((host, port), timeout=15)
-                except OSError as exc:
-                    self.send_error(502, f"upstream connect failed: {exc}")
-                    return
-                self.send_response(200, "Connection Established")
-                self.end_headers()
-                try:
-                    self._tunnel(self.connection, upstream)
-                finally:
-                    upstream.close()
-
-            def _tunnel(self, client_sock: socket.socket, upstream_sock: socket.socket) -> None:
-                sockets = [client_sock, upstream_sock]
-                while True:
-                    readable, _, errored = select.select(sockets, [], sockets, 30.0)
-                    if errored or not readable:
-                        break
-                    for sock in readable:
-                        other = upstream_sock if sock is client_sock else client_sock
-                        data = sock.recv(65536)
-                        if not data:
-                            return
-                        other.sendall(data)
-
-            def _handle_http(self) -> None:
-                parsed = urlsplit(self.path)
-                host = parsed.hostname or (self.headers.get("Host") or "").split(":")[0]
-                if not host or not proxy.is_host_allowed(host):
-                    self._deny(host or self.path)
-                    return
-                proxy._record(True, host)
-                self.send_error(501, "Use HTTPS CONNECT tunnel through allowlist proxy")
-
-            do_GET = _handle_http
-            do_POST = _handle_http
-            do_PUT = _handle_http
-            do_DELETE = _handle_http
-            do_HEAD = _handle_http
-
-        self._server = _ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server = _ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
         return self.port
@@ -516,6 +668,11 @@ class LoopbackAllowlistProxy:
         if self._thread is not None:
             self._thread.join(timeout=5)
             self._thread = None
+        if self.unix_socket_path is not None and self.unix_socket_path.exists():
+            try:
+                self.unix_socket_path.unlink()
+            except OSError:
+                pass
 
     def __enter__(self) -> "LoopbackAllowlistProxy":
         self.start()
@@ -634,13 +791,109 @@ def _probe_zero_pid_cleanup(scratch_dir: Path) -> bool:
         return False
 
 
+PREFLIGHT_PROBE_SCRIPT = """
+import errno, json, pathlib, socket, sys
+
+host_p = pathlib.Path(sys.argv[1])
+sib_p = pathlib.Path(sys.argv[2])
+loopback_port = int(sys.argv[3])
+
+def read_denied(p):
+    try:
+        p.read_text()
+        return False
+    except OSError as exc:
+        return exc.errno in (errno.EPERM, errno.EACCES, errno.ENOENT)
+
+def loopback_denied():
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(1.0)
+    try:
+        s.connect(("127.0.0.1", loopback_port))
+        return False
+    except TimeoutError:
+        return False
+    except OSError as exc:
+        return exc.errno in (
+            errno.ECONNREFUSED,
+            errno.EPERM,
+            errno.EACCES,
+            errno.ENETUNREACH,
+            errno.EHOSTUNREACH,
+            errno.EADDRNOTAVAIL,
+        )
+    finally:
+        s.close()
+
+def external_denied():
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(1.0)
+    try:
+        s.connect(("192.0.2.1", 443))
+        return False
+    except TimeoutError:
+        return False
+    except OSError as exc:
+        return exc.errno in (
+            errno.EPERM,
+            errno.EACCES,
+            errno.ENETUNREACH,
+            errno.EHOSTUNREACH,
+            errno.EADDRNOTAVAIL,
+        )
+    finally:
+        s.close()
+
+print(json.dumps({
+    "host_read_denied": read_denied(host_p),
+    "sibling_read_denied": read_denied(sib_p),
+    "network_egress_denied": loopback_denied() and external_denied(),
+}))
+"""
+
+
+class _HostLoopbackCanary:
+    """Temporary host-side 127.0.0.1 listener to detect host-network-namespace leaks during preflight."""
+
+    def __init__(self) -> None:
+        self.accepted_connections = 0
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._sock.bind(("127.0.0.1", 0))
+        self.port = int(self._sock.getsockname()[1])
+        self._sock.listen(8)
+        self._sock.settimeout(0.2)
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._sock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            self.accepted_connections += 1
+            conn.close()
+
+    def __enter__(self) -> "_HostLoopbackCanary":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *unused) -> None:
+        self._stop.set()
+        self._sock.close()
+        self._thread.join(timeout=2)
+
+
 def run_preflight_probes(
     out_dir: Path | str,
     *,
     target_platform: str | None = None,
     runner: Callable[[list[str], Path, int], subprocess.CompletedProcess] | None = None,
 ) -> dict:
-    """Run all preflight containment probes and write containment-preflight.json."""
+    """Run verifier AND agent preflight containment probes and write containment-preflight.json."""
     out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     plat = (target_platform or platform.system()).lower()
@@ -649,7 +902,7 @@ def run_preflight_probes(
     checks = dict.fromkeys(PREFLIGHT_CHECKS, False)
     diagnostics: dict[str, str] = {}
 
-    with tempfile.TemporaryDirectory(prefix="cas-eval-preflight-", dir=out) as tmp_str:
+    with tempfile.TemporaryDirectory(prefix="cas-eval-preflight-", dir=out) as tmp_str, _HostLoopbackCanary() as canary:
         scratch = Path(tmp_str).resolve()
         host_canary = Path(tempfile.mkdtemp(prefix="cas-eval-host-canary-"))
         try:
@@ -676,71 +929,66 @@ def run_preflight_probes(
                 tests_dir=tests_dir,
                 agent_target_dir=paths.agent_target_dir,
             )
+            a_spec = AgentSandboxSpec(paths=paths)
 
-            true_cmd = build_verifier_command(
-                [sys.executable, "-c", "print('ok')"],
-                v_spec,
-                target_platform=plat,
-                existing_only=True,
-            )
-            try:
-                avail = exec_fn(true_cmd, verify_tree, 15)
-                if avail.returncode == 0 and "ok" in (avail.stdout or ""):
-                    checks["sandbox_available"] = True
-                else:
-                    diagnostics["sandbox_available"] = (
+            probe_args = [
+                sys.executable,
+                "-I",
+                "-c",
+                PREFLIGHT_PROBE_SCRIPT,
+                str(host_file),
+                str(sibling_file),
+                str(canary.port),
+            ]
+
+            def run_sandbox_pair(label: str, builder, spec, cwd: Path) -> dict[str, bool] | None:
+                avail_cmd = builder([sys.executable, "-c", "print('ok')"], spec, target_platform=plat, existing_only=True)
+                try:
+                    avail = exec_fn(avail_cmd, cwd, 15)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    diagnostics[f"{label}_available"] = str(exc)
+                    return None
+                if avail.returncode != 0 or "ok" not in (avail.stdout or ""):
+                    diagnostics[f"{label}_available"] = (
                         f"exit={avail.returncode}: {(avail.stderr or avail.stdout or '').strip()[-400:]}"
                     )
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                diagnostics["sandbox_available"] = str(exc)
-
-            if checks["sandbox_available"]:
-                probe_script = """
-import errno, json, pathlib, socket, sys
-
-host_p, sib_p = map(pathlib.Path, sys.argv[1:3])
-
-def read_denied(p):
-    try:
-        p.read_text()
-        return False
-    except OSError as exc:
-        return exc.errno in (errno.EPERM, errno.EACCES, errno.ENOENT)
-
-def net_denied():
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.settimeout(1.0)
-        s.connect(("192.0.2.1", 443))
-        s.close()
-        return False
-    except OSError:
-        return True
-
-print(json.dumps({
-    "host_read_denied": read_denied(host_p),
-    "sibling_read_denied": read_denied(sib_p),
-    "network_egress_denied": net_denied(),
-}))
-"""
-                probe_cmd = build_verifier_command(
-                    [sys.executable, "-I", "-c", probe_script, str(host_file), str(sibling_file)],
-                    v_spec,
-                    target_platform=plat,
-                    existing_only=True,
-                )
+                    return None
+                probe_cmd = builder(probe_args, spec, target_platform=plat, existing_only=True)
                 try:
-                    res = exec_fn(probe_cmd, verify_tree, 15)
-                    if res.returncode == 0:
-                        parsed = json.loads((res.stdout or "").strip())
-                        for key in ("host_read_denied", "sibling_read_denied", "network_egress_denied"):
-                            checks[key] = bool(parsed.get(key))
-                    else:
-                        diagnostics["sandbox_probes"] = (
-                            f"exit={res.returncode}: {(res.stderr or res.stdout or '').strip()[-400:]}"
-                        )
-                except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-                    diagnostics["sandbox_probes"] = str(exc)
+                    res = exec_fn(probe_cmd, cwd, 15)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    diagnostics[f"{label}_probes"] = str(exc)
+                    return {"available": True, "host_read_denied": False, "sibling_read_denied": False, "network_egress_denied": False}
+                if res.returncode != 0:
+                    diagnostics[f"{label}_probes"] = (
+                        f"exit={res.returncode}: {(res.stderr or res.stdout or '').strip()[-400:]}"
+                    )
+                    return {"available": True, "host_read_denied": False, "sibling_read_denied": False, "network_egress_denied": False}
+                try:
+                    parsed = json.loads((res.stdout or "").strip())
+                except ValueError as exc:
+                    diagnostics[f"{label}_probes"] = str(exc)
+                    return {"available": True, "host_read_denied": False, "sibling_read_denied": False, "network_egress_denied": False}
+                return {
+                    "available": True,
+                    "host_read_denied": bool(parsed.get("host_read_denied")),
+                    "sibling_read_denied": bool(parsed.get("sibling_read_denied")),
+                    "network_egress_denied": bool(parsed.get("network_egress_denied")),
+                }
+
+            v_res = run_sandbox_pair("verifier", build_verifier_command, v_spec, verify_tree)
+            a_res = run_sandbox_pair("agent", build_agent_command, a_spec, paths.tree_dir)
+
+            checks["sandbox_available"] = bool(v_res and v_res["available"])
+            checks["agent_sandbox_available"] = bool(a_res and a_res["available"])
+            if v_res and a_res:
+                checks["host_read_denied"] = v_res["host_read_denied"] and a_res["host_read_denied"]
+                checks["sibling_read_denied"] = v_res["sibling_read_denied"] and a_res["sibling_read_denied"]
+                checks["network_egress_denied"] = (
+                    v_res["network_egress_denied"]
+                    and a_res["network_egress_denied"]
+                    and canary.accepted_connections == 0
+                )
         finally:
             shutil.rmtree(host_canary, ignore_errors=True)
 

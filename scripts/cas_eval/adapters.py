@@ -430,21 +430,29 @@ class CodexAdapter:
 
 
 class AgyAdapter:
-    """Headless adapter for Antigravity (`agy`) transcript JSONL (`PLANNER_RESPONSE`)."""
+    """Headless adapter for Antigravity (`agy` print mode + transcript JSONL `PLANNER_RESPONSE`)."""
 
     harness = "agy"
 
     def build_command(
         self,
         model: str,
-        workspace_dir: Path | str,
         *,
-        prompt_file: Path | str | None = None,
+        prompt: str | None = None,
         extra_args: tuple[str, ...] = (),
     ) -> list[str]:
-        cmd = ["agy", "run", "--headless", "--model", model, "--cwd", str(workspace_dir)]
-        if prompt_file is not None:
-            cmd += ["--prompt-file", str(prompt_file)]
+        cmd = [
+            "agy",
+            "--model",
+            model,
+            "--no-server",
+            "--output-format",
+            "stream-json",
+            "--dangerously-skip-permissions",
+            "-p",
+        ]
+        if prompt is not None:
+            cmd.append(prompt)
         cmd.extend(extra_args)
         return cmd
 

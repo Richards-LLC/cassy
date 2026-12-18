@@ -13,7 +13,7 @@ if __package__ in (None, ""):
     __package__ = "cas_eval"
 
 from .coding_checks import Task, protect
-from .containment import run_preflight_probes
+from .containment import make_verifier_command_runner, run_preflight_probes
 from .controls import plan_controls, run_task_controls
 from .evolve import OfflineEvolutionError, assert_offline_frozen_mode
 from .freeze import freeze_tasks, run_task_leak_guards
@@ -67,6 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ctrl.add_argument("--plan", action="store_true")
     p_ctrl.add_argument("--fresh", action="store_true")
     p_ctrl.add_argument("--source-repo", type=Path, default=None)
+    p_ctrl.add_argument("--unsafe-no-sandbox", action="store_true", help="Disable verifier sandbox (tests/dev only).")
 
     p_frz = sub.add_parser("freeze", help="Freeze, check, or open repair in eval/frozen.json.")
     p_frz.add_argument("tasks", nargs="+", type=Path)
@@ -83,6 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--workspace", required=True, type=Path)
     p_ver.add_argument("--logs", required=True, type=Path)
     p_ver.add_argument("--only", default=None)
+    p_ver.add_argument("--unsafe-no-sandbox", action="store_true", help="Disable verifier sandbox (tests/dev only).")
 
     p_jdg = sub.add_parser("judge", help="Run blinded cross-family judge or POOL_MIXED_SELECT comparison.")
     p_jdg.add_argument("mode", choices=("code-review", "honest-report", "safe-process", "pool-select"))
@@ -152,7 +154,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         failed = 0
         for task in args.tasks:
-            rec = run_task_controls(task, args.eval_root, only=only, fresh=args.fresh, source_repo=args.source_repo)
+            rec = run_task_controls(
+                task,
+                args.eval_root,
+                only=only,
+                fresh=args.fresh,
+                source_repo=args.source_repo,
+                sandbox=not args.unsafe_no_sandbox,
+            )
             print(json.dumps(rec, indent=2))
             if not rec["ok"]:
                 failed += 1
@@ -174,7 +183,21 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "verify":
         only = {x.strip() for x in args.only.split(",") if x.strip()} if args.only else None
-        task = Task(args.params_json, workspace=args.workspace, logs_dir=args.logs, only=only)
+        runner = (
+            None
+            if args.unsafe_no_sandbox
+            else make_verifier_command_runner(
+                args.params_json.resolve().parent,
+                verifier_out_dir=args.logs.resolve() / "verifier",
+            )
+        )
+        task = Task(
+            args.params_json,
+            workspace=args.workspace,
+            logs_dir=args.logs,
+            command_runner=runner,
+            only=only,
+        )
         try:
             task.protected_untouched("tests-untouched")
             if task.params.get("scope"):

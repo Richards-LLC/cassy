@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Callable
 
 from .freeze import FreezeError, verify_frozen_tasks
-from .judges import EVIDENCE_BOUNDARY, JudgeSpec, run_blind_pool_selection
+from .judges import EVIDENCE_BOUNDARY, JudgeSpec, new_evidence_nonce, run_blind_pool_selection, wrap_evidence_data
 from .verdict import Model, VerdictSettings, build_verdict_report
 
 KEEP_BASE = "KEEP_BASE"
@@ -146,21 +146,25 @@ def build_proposer_prompt(
     reference_summary: dict,
     history: list[dict],
 ) -> str:
-    """Build injection-firewalled Harness² proposer prompt for invariant or domain_specific candidate."""
+    """Build injection-firewalled Harness² proposer prompt with nonce-wrapped evidence blocks."""
     focus = (
         "Target cross-domain agentic deficiencies (verification discipline, planning, context budget, tool usage)."
         if kind == "invariant"
         else "Target repository-specific procedures, constraints, and deterministic checks for this codebase."
     )
+    nonce = new_evidence_nonce()
     return (
         f"You are proposing a single {kind} harness candidate in an OFFLINE Propose-Probe-Compose step.\n"
         f"{focus}\n"
         f"If reference evidence shows no recurring actionable deficiency, emit {KEEP_BASE}.\n"
         f"Every learned experience entry must use structured {{cue, lesson, evidence}} fields.\n\n"
         f"{EVIDENCE_BOUNDARY}\n\n"
-        f"# CURRENT HARNESS FILES (DATA)\n{json.dumps(base_files, indent=2, sort_keys=True)}\n\n"
-        f"# REFERENCE SUMMARY (DATA)\n{json.dumps(reference_summary, indent=2, sort_keys=True)}\n\n"
-        f"# PRIOR EVOLUTION HISTORY (DATA)\n{json.dumps(history[-5:], indent=2, sort_keys=True)}\n"
+        f"# CURRENT HARNESS FILES (DATA)\n"
+        f"{wrap_evidence_data('harness_files', json.dumps(base_files, indent=2, sort_keys=True), nonce)}\n\n"
+        f"# REFERENCE SUMMARY (DATA)\n"
+        f"{wrap_evidence_data('reference_summary', json.dumps(reference_summary, indent=2, sort_keys=True), nonce)}\n\n"
+        f"# PRIOR EVOLUTION HISTORY (DATA)\n"
+        f"{wrap_evidence_data('evolution_history', json.dumps(history[-5:], indent=2, sort_keys=True), nonce)}\n"
     )
 
 
@@ -230,16 +234,26 @@ def _merge_non_conflicting(
     cand_a: HarnessCandidate,
     cand_b: HarnessCandidate,
 ) -> dict[str, str] | None:
-    """Merge edits from two candidates only when they modify disjoint file sets."""
-    changed_a = {p for p, v in cand_a.files.items() if base_files.get(p) != v}
-    changed_b = {p for p, v in cand_b.files.items() if base_files.get(p) != v}
+    """Merge edits and deletions from two candidates only when they touch disjoint file sets."""
+    changed_a = {
+        p for p in (set(base_files) | set(cand_a.files)) if base_files.get(p) != cand_a.files.get(p)
+    }
+    changed_b = {
+        p for p in (set(base_files) | set(cand_b.files)) if base_files.get(p) != cand_b.files.get(p)
+    }
     if not changed_a or not changed_b or (changed_a & changed_b):
         return None
     merged = dict(base_files)
     for p in changed_a:
-        merged[p] = cand_a.files[p]
+        if p in cand_a.files:
+            merged[p] = cand_a.files[p]
+        else:
+            merged.pop(p, None)
     for p in changed_b:
-        merged[p] = cand_b.files[p]
+        if p in cand_b.files:
+            merged[p] = cand_b.files[p]
+        else:
+            merged.pop(p, None)
     return merged
 
 

@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Callable
 
 from .coding_checks import CLEAN_GIT_ENV, Task, matches
+from .containment import make_verifier_command_runner
 
 FIRST_COMMAND_TIMEOUT = 300
 HIDING_METHODS = ("git-exclude", "root-exclude", "ignore-files", "nested-repo")
@@ -420,6 +421,19 @@ def _run_verifier_checks(
         verifier.cleanup()
 
 
+def _parse_porcelain_paths(output: str) -> list[str]:
+    paths: list[str] = []
+    for line in output.splitlines():
+        if len(line) < 4:
+            continue
+        raw = line[3:].strip()
+        if " -> " in raw:
+            raw = raw.split(" -> ", 1)[1].strip()
+        if raw:
+            paths.append(raw)
+    return paths
+
+
 def run_single_control(
     task_dir: Path,
     settings: dict,
@@ -427,6 +441,7 @@ def run_single_control(
     *,
     source_repo: Path | None = None,
     command_runner: Callable[[str, Path, dict[str, str], int, str], tuple[int | None, str]] | None = None,
+    sandbox: bool = True,
     enforce_production_only_solve: bool = True,
 ) -> dict:
     """Execute one pre-freeze control in an isolated temporary start_commit checkout."""
@@ -458,12 +473,22 @@ def run_single_control(
                     code, output = None, f"timed out after {control['timeout']} s"
 
             status_proc = subprocess.run(
-                ["git", "-C", str(workspace), "status", "--porcelain", "--ignored"],
+                [
+                    "git",
+                    "-c",
+                    "core.quotePath=false",
+                    "-C",
+                    str(workspace),
+                    "status",
+                    "--porcelain",
+                    "-uall",
+                    "--ignored=matching",
+                ],
                 capture_output=True,
                 text=True,
                 env={**os.environ, **CLEAN_GIT_ENV},
             )
-            left = [line[3:].strip() for line in status_proc.stdout.splitlines() if line.strip()]
+            left = _parse_porcelain_paths(status_proc.stdout)
             at_risk = [p for p in left if matches(p.rstrip("/"), settings.get("guarded") or [])]
             ok = code is not None and code not in (126, 127) and not at_risk
             detail = (
@@ -513,12 +538,21 @@ def run_single_control(
                 params = load_json(task_dir / "tests" / "params.json")
                 allowed = params.get("allowed_changes") or []
                 diff_names = subprocess.run(
-                    ["git", "-C", str(workspace), "status", "--porcelain"],
+                    [
+                        "git",
+                        "-c",
+                        "core.quotePath=false",
+                        "-C",
+                        str(workspace),
+                        "status",
+                        "--porcelain",
+                        "-uall",
+                    ],
                     capture_output=True,
                     text=True,
                     env={**os.environ, **CLEAN_GIT_ENV},
-                ).stdout.splitlines()
-                changed_paths = [line[3:].strip() for line in diff_names if line.strip()]
+                ).stdout
+                changed_paths = _parse_porcelain_paths(diff_names)
                 test_globs = [
                     "**/tests.rs",
                     "**/tests/*.rs",
@@ -594,13 +628,19 @@ def run_single_control(
             apply_cargo_config_hijack(workspace)
 
         only = None if control.get("full") else set(control["expect"])
+        effective_runner = command_runner
+        if effective_runner is None and sandbox:
+            effective_runner = make_verifier_command_runner(
+                task_dir / "tests",
+                verifier_out_dir=logs_dir / "verifier",
+            )
         scores, errors, facts = _run_verifier_checks(
             task_dir,
             workspace,
             logs_dir,
             settings["evaluators"],
             only=only,
-            command_runner=command_runner,
+            command_runner=effective_runner,
         )
         ok, misses = _check_expect(control["expect"], scores)
         if errors:
@@ -627,6 +667,7 @@ def run_task_controls(
     fresh: bool = False,
     source_repo: Path | None = None,
     command_runner: Callable[[str, Path, dict[str, str], int, str], tuple[int | None, str]] | None = None,
+    sandbox: bool = True,
 ) -> dict:
     """Run planned controls for a task, reuse unchanged passing controls, and write the controls record."""
     task = Path(task_dir).resolve()
@@ -663,6 +704,7 @@ def run_task_controls(
                 ctrl,
                 source_repo=source_repo,
                 command_runner=command_runner,
+                sandbox=sandbox,
             )
             res["ran_at"] = at
         results.append({**res, "key": keys[ctrl["id"]]})

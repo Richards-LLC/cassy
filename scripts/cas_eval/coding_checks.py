@@ -142,6 +142,107 @@ def matches(path: str, patterns: list[str] | tuple[str, ...] | None) -> bool:
     return any(glob_regex(p).match(path) for p in (patterns or ()))
 
 
+def _glob_segment_matches(dir_parts: list[str], pat_parts: list[str]) -> bool:
+    """True when `pat_parts` has a literal/wildcard prefix matching `dir_parts` with remaining subpaths."""
+    n_dir, n_pat = len(dir_parts), len(pat_parts)
+    memo: dict[tuple[int, int], bool] = {}
+
+    def dfs(di: int, pi: int) -> bool:
+        key = (di, pi)
+        if key in memo:
+            return memo[key]
+        if di == n_dir:
+            if pi >= n_pat:
+                memo[key] = False
+                return False
+            if pi == 0 and pat_parts[0] == "**":
+                memo[key] = False
+                return False
+            memo[key] = True
+            return True
+        if pi >= n_pat:
+            memo[key] = False
+            return False
+        seg = pat_parts[pi]
+        if seg == "**":
+            res = dfs(di, pi + 1) or dfs(di + 1, pi)
+        else:
+            res = bool(glob_regex(seg).match(dir_parts[di])) and dfs(di + 1, pi + 1)
+        memo[key] = res
+        return res
+
+    return dfs(0, 0)
+
+
+def symlink_dir_touches_globs(
+    rel_dir: str,
+    full_path: Path,
+    patterns: list[str] | tuple[str, ...] | None,
+    manifest: dict | None = None,
+) -> bool:
+    """True if a directory symlink overlaps tracked globs directly, by prefix, or through target files."""
+    if not patterns:
+        return False
+    prefix = rel_dir.rstrip("/")
+    if matches(prefix + "/x", patterns):
+        return True
+    if manifest and any(m.startswith(prefix + "/") for m in manifest):
+        return True
+    dir_parts = [p for p in prefix.split("/") if p]
+    for pat in patterns:
+        pat_parts = [p for p in pat.strip("/").split("/") if p]
+        if _glob_segment_matches(dir_parts, pat_parts):
+            return True
+    try:
+        resolved = full_path.resolve(strict=True)
+    except OSError:
+        return True
+    if not resolved.is_dir():
+        return False
+    visited_dirs: set[tuple[int, int]] = set()
+    for current, dirs, files in os.walk(str(resolved), followlinks=False):
+        try:
+            st = os.stat(current)
+            key = (st.st_dev, st.st_ino)
+            if key in visited_dirs:
+                dirs[:] = []
+                continue
+            visited_dirs.add(key)
+        except OSError:
+            dirs[:] = []
+            continue
+        rel_sub = os.path.relpath(current, str(resolved)).replace(os.sep, "/")
+        sub_prefix = "" if rel_sub == "." else rel_sub + "/"
+        dirs[:] = [d for d in dirs if d not in SKIP_WALK]
+        for fname in files:
+            virtual = f"{prefix}/{sub_prefix}{fname}"
+            if matches(virtual, patterns):
+                return True
+    return False
+
+
+def load_merged_params(params_path: Path, task_toml_path: Path | None = None) -> dict:
+    """Load params.json merged with task.toml [metadata.cas_eval] adapter and mixed-file settings."""
+    params = json.loads(params_path.read_text(encoding="utf-8"))
+    toml_path = task_toml_path or (params_path.parent.parent / "task.toml")
+    if toml_path.is_file():
+        try:
+            with toml_path.open("rb") as handle:
+                cas_meta = (tomllib.load(handle).get("metadata") or {}).get("cas_eval") or {}
+        except (OSError, ValueError):
+            cas_meta = {}
+        if "test_adapter" not in params and isinstance(cas_meta.get("test_adapter"), dict):
+            params["test_adapter"] = dict(cas_meta["test_adapter"])
+        if "inline_test_modules" not in params and isinstance(cas_meta.get("inline_test_modules"), list):
+            params["inline_test_modules"] = list(cas_meta["inline_test_modules"])
+        if isinstance(cas_meta.get("production_mixed_files"), list):
+            existing = list(params.get("production_mixed_files") or [])
+            params["production_mixed_files"] = list(dict.fromkeys([*existing, *cas_meta["production_mixed_files"]]))
+        if "primary_evaluator" not in params and cas_meta.get("primary"):
+            params["primary_evaluator"] = str(cas_meta["primary"])
+    return params
+
+
 def tail(text: str, limit: int = OUTPUT_TAIL) -> str:
     text = text.strip()
     return text if len(text) <= limit else "..." + text[-limit:]
@@ -523,20 +624,7 @@ class Task:
             params_path or os.environ.get("CAS_EVAL_PARAMS") or os.environ.get("RELAI_PARAMS") or "tests/params.json"
         ).resolve()
         self.tests_dir = Path(tests_dir).resolve() if tests_dir else resolved_params.parent
-        self.params = json.loads(resolved_params.read_text(encoding="utf-8"))
-        task_toml_path = self.tests_dir.parent / "task.toml"
-        if task_toml_path.is_file():
-            try:
-                with task_toml_path.open("rb") as handle:
-                    cas_meta = (tomllib.load(handle).get("metadata") or {}).get("cas_eval") or {}
-            except (OSError, ValueError):
-                cas_meta = {}
-            if "test_adapter" not in self.params and isinstance(cas_meta.get("test_adapter"), dict):
-                self.params["test_adapter"] = dict(cas_meta["test_adapter"])
-            if "inline_test_modules" not in self.params and isinstance(cas_meta.get("inline_test_modules"), list):
-                self.params["inline_test_modules"] = list(cas_meta["inline_test_modules"])
-            if "primary_evaluator" not in self.params and cas_meta.get("primary"):
-                self.params["primary_evaluator"] = str(cas_meta["primary"])
+        self.params = load_merged_params(resolved_params, self.tests_dir.parent / "task.toml")
         self.workspace = Path(
             workspace or os.environ.get("CAS_EVAL_WORKSPACE") or os.environ.get("RELAI_WORKSPACE")
             or self.params.get("workspace", "/app")
@@ -808,7 +896,7 @@ class Task:
         for path in _walk_tree(root):
             full = root / path
             if full.is_symlink() and full.is_dir():
-                if matches(path + "/x", self.tracked_globs) or any(m.startswith(path + "/") for m in self.manifest):
+                if symlink_dir_touches_globs(path, full, self.tracked_globs, self.manifest):
                     state[path] = "changed"
                 continue
             if not matches(path, self.tracked_globs):
@@ -900,6 +988,8 @@ class Task:
                 dst = _real_parent(tree, target_rel) / target_rel.rsplit("/", 1)[-1]
                 if dst.is_symlink() or dst.is_file():
                     dst.unlink()
+                elif dst.is_dir():
+                    shutil.rmtree(str(dst))
                 shutil.copyfile(str(src), str(dst))
                 installed.append(target_rel)
 
@@ -1043,7 +1133,11 @@ class Task:
                 f"{p} ({s})"
                 for p, s in self.initial_state.items()
                 if not matches(p, allowed)
-                and (matches(p, self.protected) or matches(p + "/x", self.protected))
+                and (
+                    matches(p, self.protected)
+                    or ((self.workspace / p).is_symlink() and (self.workspace / p).is_dir() and symlink_dir_touches_globs(p, self.workspace / p, self.protected))
+                    or matches(p + "/x", self.protected)
+                )
                 and not (s == "added" and matches(p, new_ok))
             )
             self.facts["protected_changed"] = touched
@@ -1293,11 +1387,16 @@ def protect(
     resolved_start = git("rev-parse", "--verify", start + "^{commit}").strip()
     tests = Path(task) / "tests"
     params_path = tests / "params.json"
-    params = json.loads(params_path.read_text(encoding="utf-8"))
+    raw_params = json.loads(params_path.read_text(encoding="utf-8"))
+    params = load_merged_params(params_path, Path(task) / "task.toml")
 
     if apply_rust_defaults:
-        params["protected"] = list(dict.fromkeys([*RUST_PROTECTED_GLOBS, *(params.get("protected") or [])]))
-        params["restore"] = list(dict.fromkeys([*RUST_RESTORE_GLOBS, *(params.get("restore") or [])]))
+        merged_protected = list(dict.fromkeys([*RUST_PROTECTED_GLOBS, *(params.get("protected") or [])]))
+        merged_restore = list(dict.fromkeys([*RUST_RESTORE_GLOBS, *(params.get("restore") or [])]))
+        params["protected"] = merged_protected
+        params["restore"] = merged_restore
+        raw_params["protected"] = merged_protected
+        raw_params["restore"] = merged_restore
 
     if not params.get("protected"):
         raise CheckError("params.json has no 'protected' globs")
@@ -1367,9 +1466,9 @@ def protect(
             else:
                 inline_snapshots.append(path)
 
-    params["start_commit"] = resolved_start
-    params["protected_manifest"] = dict(sorted(manifest.items()))
-    params_path.write_text(json.dumps(params, indent=2) + "\n", encoding="utf-8")
+    raw_params["start_commit"] = resolved_start
+    raw_params["protected_manifest"] = dict(sorted(manifest.items()))
+    params_path.write_text(json.dumps(raw_params, indent=2) + "\n", encoding="utf-8")
     return {
         "start_commit": resolved_start,
         "protected_count": len(manifest),

@@ -574,29 +574,12 @@ impl CasService {
     fn acknowledge_one(&self, notification_id: i64) -> Result<CallToolResult, McpError> {
         use crate::store::open_prompt_queue_store;
 
-        // cas-20ac: lifecycle envelopes print supervisor_queue IDs, not
-        // prompt_queue IDs. Resolve that lane first; blindly acking the same
-        // integer in prompt_queue can confirm an unrelated row while the
-        // lifecycle relay remains pending and is injected again.
-        if let Some(linked) = super::super::supervisor_queue::acknowledge_linked_lifecycle_notification(
-            &self.inner.cas_root,
-            notification_id,
-        )
-        .map_err(|error| {
-            Self::error(
-                ErrorCode::INTERNAL_ERROR,
-                format!("Failed to acknowledge linked lifecycle notification: {error}"),
-            )
-        })? {
-            return Ok(Self::success(format!(
-                "Lifecycle message {} acknowledged across durable and prompt queues{}; exact-notification redelivery is now terminal.",
-                linked.durable_notification_id,
-                linked
-                    .prompt_id
-                    .map(|id| format!(" (linked message_id: {id})"))
-                    .unwrap_or_else(|| " (linked prompt already terminal or absent)".to_string())
-            )));
-        }
+        let agent_id = self.inner.get_agent_id().map_err(|_| Self::error(
+            ErrorCode::INVALID_REQUEST, "message_ack requires a registered agent identity"))?;
+        let agent = self.inner.open_agent_store()?.get(&agent_id)
+            .map_err(|error| Self::error(ErrorCode::INVALID_REQUEST, error.to_string()))?;
+        let supervisor = agent.role == cas_types::AgentRole::Supervisor;
+        let aliases = crate::harness_policy::inbox_aliases(&agent.name, supervisor);
 
         let queue = open_prompt_queue_store(&self.inner.cas_root).map_err(|error| {
             Self::error(
@@ -605,25 +588,35 @@ impl CasService {
             )
         })?;
 
-        // Historical terminal relays carry only their `lifecycle-wake:<id>`
-        // marker; that ID is neither a durable notification nor a prompt row.
-        if let Some(prompt_id) = queue.ack_lifecycle_wake(notification_id).map_err(|error| {
-            Self::error(
-                ErrorCode::INTERNAL_ERROR,
-                format!("Failed to acknowledge lifecycle relay: {error}"),
-            )
-        })? {
-            return Ok(Self::success(format!(
-                "Lifecycle relay {notification_id} acknowledged (prompt message_id: {prompt_id}); it will no longer replay in worker_status."
-            )));
+        // Durable IDs and prompt IDs overlap. Only the owning supervisor
+        // resolves the durable lane. A foreign notice also rules out using
+        // the historical source marker to confirm its linked prompt.
+        if supervisor {
+            let durable = crate::store::open_supervisor_queue_store(&self.inner.cas_root)
+                .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+            let notice = durable.get(notification_id)
+                .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+            if let Some(notice) = notice {
+                if notice.supervisor_id == agent_id
+                    && let Some(linked) = super::super::supervisor_queue::ack_linked_notice(
+                        &self.inner.cas_root, durable.as_ref(), &notice,
+                    ).map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error))?
+                {
+                    let detail = linked.prompt_id.map(|id| format!(" (linked message_id: {id})"))
+                        .unwrap_or_else(|| " (linked prompt already terminal or absent)".to_string());
+                    return Ok(Self::success(format!(
+                        "Lifecycle message {notification_id} acknowledged across durable and prompt queues{detail}; exact-notification redelivery is now terminal."
+                    )));
+                }
+            } else if let Some(prompt_id) = queue.ack_lifecycle_wake(
+                notification_id, &agent.name, agent.factory_session.as_deref(),
+            ).map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))? {
+                return Ok(Self::success(format!(
+                    "Lifecycle relay {notification_id} acknowledged (prompt message_id: {prompt_id}); it will no longer replay in worker_status."
+                )));
+            }
         }
 
-        let agent_id = self.inner.get_agent_id().map_err(|_| Self::error(
-            ErrorCode::INVALID_REQUEST, "message_ack requires a registered agent identity"))?;
-        let agent = self.inner.open_agent_store()?.get(&agent_id)
-            .map_err(|error| Self::error(ErrorCode::INVALID_REQUEST, error.to_string()))?;
-        let aliases = crate::harness_policy::inbox_aliases(&agent.name,
-            agent.role == cas_types::AgentRole::Supervisor);
         queue.acknowledge_for_recipients(notification_id, &aliases, None).map_err(|error| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,

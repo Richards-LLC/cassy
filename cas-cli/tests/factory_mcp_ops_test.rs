@@ -5465,21 +5465,22 @@ fn worker_died_prompt_rows(cas_root: &std::path::Path) -> Vec<cas_store::QueuedP
 async fn test_20ac_lifecycle_ack_actions_terminate_both_queue_lanes_without_replay() {
     let _guard = EnvGuard::set(&[]);
 
-    for action in ["message_ack", "queue_ack"] {
-        let env = FactoryTestEnv::new();
+    for action in ["message_ack", "queue_ack", "worker_batch", "other_supervisor_batch"] {
+        let env = FactoryTestEnv::with_server_supervisor();
         let prompt_queue = env.prompt_queue();
         let durable_queue =
             cas::store::open_supervisor_queue_store(&env.cas_root).expect("durable queue");
 
         // Reproduce the live ambiguity: visible durable notification 1 exists
         // alongside unrelated prompt 1; its actual relay is prompt 2.
+        let recipient = if action.ends_with("_batch") { "reader" } else { "supervisor" };
         let unrelated = prompt_queue
-            .enqueue("worker", "supervisor", "unrelated ordinary message")
+            .enqueue("worker", recipient, "unrelated ordinary message")
             .expect("unrelated prompt");
         assert_eq!(unrelated, 1);
         let durable_id = durable_queue
             .notify(
-                "supervisor-id",
+                "test-supervisor-id",
                 "worker_died",
                 r#"{"worker_name":"duplicate-worker"}"#,
                 cas_store::NotificationPriority::Critical,
@@ -5506,6 +5507,23 @@ async fn test_20ac_lifecycle_ack_actions_terminate_both_queue_lanes_without_repl
         prompt_queue
             .mark_transport_delivered(linked_prompt)
             .expect("simulate first injection");
+
+        if action.ends_with("_batch") {
+            let core = CasCore::with_daemon(env.cas_root.clone(), None, None);
+            core.set_agent_id_for_testing(if action == "worker_batch" {
+                env.register_worker("reader")
+            } else {
+                env.register_supervisor("reader")
+            });
+            let reader = CasService::new(core, None);
+            let mut ack = coord_req("message_ack");
+            ack.notification_ids = Some(vec![unrelated]);
+            reader.coordination(Parameters(ack)).await.unwrap();
+            assert_eq!(prompt_queue.message_status(unrelated).unwrap(), Some(cas_store::MessageStatus::Confirmed));
+            assert!(durable_queue.get(durable_id).unwrap().unwrap().processed_at.is_none());
+            assert!(prompt_queue.message_delivery_report(linked_prompt).unwrap().unwrap().confirmed_at.is_none());
+            continue;
+        }
 
         let mut request = coord_req(action);
         request.notification_id = Some(durable_id);
@@ -5557,7 +5575,7 @@ async fn test_20ac_lifecycle_ack_actions_terminate_both_queue_lanes_without_repl
         );
         assert!(
             durable_queue
-                .peek("supervisor-id", 10)
+                .peek("test-supervisor-id", 10)
                 .expect("durable replay poll")
                 .is_empty(),
             "{action} left the durable notification eligible for replay"

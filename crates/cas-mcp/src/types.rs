@@ -155,7 +155,7 @@ pub struct TaskRequest {
     /// Action to perform
     #[schemars(
         schema_with = "crate::actions::task_action_schema",
-        description = "`get` is an alias of `show`. start for work; claim manual lease (600s default); reset drops dead lease and assignee, reopens."
+        description = "get=show. start work, claim manual lease (600s), reset reopens and clears dead lease/assignee."
     )]
     pub action: String,
 
@@ -165,7 +165,7 @@ pub struct TaskRequest {
 
     /// Update: replace the assignee's pending task queue in this order.
     #[serde(default)]
-    #[schemars(description = "update queue in order; expected_generation is revision.")]
+    #[schemars(description = "Ordered queue update at expected_generation.")]
     pub task_ids: Option<Vec<String>>,
 
     // Worker queue revision precondition for update with task_ids.
@@ -173,7 +173,7 @@ pub struct TaskRequest {
     pub expected_generation: Option<u64>,
 
     /// Brief start is the default; false explicitly includes sibling/epic context.
-    #[schemars(description = "start default true; false/full adds epic/siblings.")]
+    #[schemars(description = "start false/full adds epic/siblings.")]
     #[serde(default, deserialize_with = "deser::option_bool")]
     pub brief: Option<bool>,
 
@@ -181,7 +181,7 @@ pub struct TaskRequest {
     #[serde(default, deserialize_with = "deser::option_bool")]
     pub full: Option<bool>,
 
-    /// Show raw stored and predicted QA impact with full=true.
+    /// Raw QA with full=true.
     #[serde(default, deserialize_with = "deser::option_bool")]
     pub include_qa_impact: Option<bool>,
 
@@ -198,7 +198,7 @@ pub struct TaskRequest {
     pub title: Option<String>,
 
     /// Explicit target canonical project ID for cross-project proposal actions.
-    #[schemars(description = "Canonical target ID selects Cloud proposal on create.")]
+    #[schemars(description = "create Cloud proposal for project ID.")]
     #[serde(default)]
     pub project: Option<String>,
 
@@ -214,7 +214,7 @@ pub struct TaskRequest {
     pub proposal_id: Option<String>,
 
     /// Optional local origin task blocked by the proposed target task.
-    #[schemars(description = "Local task blocked until proposed task closes.")]
+    #[schemars(description = "Local task blocked by proposal.")]
     #[serde(default)]
     pub blocks_origin_task_id: Option<String>,
 
@@ -244,7 +244,7 @@ pub struct TaskRequest {
 
     /// Priority 0-4 (for create, update). Accepts numeric (0-4), numeric
     /// string ("0"-"4"), or named alias (critical, high, medium, low, backlog).
-    #[schemars(description = "0 critical, 1 high, 2 medium (default), 3 low, 4 backlog.")]
+    #[schemars(description = "0 critical|1 high|2 medium (default)|3 low|4 backlog.")]
     #[serde(default, deserialize_with = "deser::option_priority")]
     pub priority: Option<u8>,
 

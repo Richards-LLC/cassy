@@ -23,6 +23,15 @@ pub(crate) fn acknowledge_linked_lifecycle_notification(
     else {
         return Ok(None);
     };
+    ack_linked_notice(cas_root, supervisor_queue.as_ref(), &notification)
+}
+
+pub(super) fn ack_linked_notice(
+    cas_root: &std::path::Path,
+    supervisor_queue: &dyn cas_store::SupervisorQueueStore,
+    notification: &cas_store::SupervisorNotification,
+) -> Result<Option<LinkedLifecycleAck>, String> {
+    let notification_id = notification.id;
     let dedupe_key = match notification.event_type.as_str() {
         "task_lifecycle" => {
             crate::tools::core::task::lifecycle::supervisor_push::lifecycle_prompt_dedupe_key(

@@ -105,6 +105,9 @@ async fn cas_598f_show_and_start_read_assigned_checkout_metadata() {
         })).unwrap())).await.unwrap();
         let wire = serde_json::to_string(&answer).unwrap();
         assert_eq!(wire.contains("Long invariant statement"), raw);
+        if !full {
+            assert!(wire.contains("WORKER-J[ARRIVED]"), "{wire}");
+        }
         if !raw {
             assert!(wire.len() < 16_384, "{} bytes", wire.len());
         }

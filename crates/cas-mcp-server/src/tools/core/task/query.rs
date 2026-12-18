@@ -161,19 +161,25 @@ pub(super) fn task_show_notes(notes: &str, task_id: &str, clipping: &mut ReadCli
     result
 }
 
-/// The default read's QA line: counts, live journey ids and where the detail
-/// is, within 160 bytes (cas-3a2b). full=true carries the whole impact.
+/// The default read's QA line: counts and live journey/invariant IDs
+/// within 160 bytes (cas-3a2b).
 fn qa_summary(current: &anyhow::Result<serde_json::Value>) -> String {
     let Ok(impact) = current else {
         return "Current QA impact unavailable; full=true includes the diagnostic.\n".into();
     };
     let count = |field: &str| impact[field].as_array().map_or(0, Vec::len);
-    let live: Vec<&str> = impact["journeys"]
+    let live: Vec<String> = impact["journeys"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|journey| journey["status"] == "live")
-        .filter_map(|journey| journey["id"].as_str())
+        .filter_map(|journey| {
+            let id = journey["id"].as_str()?;
+            let ids = journey["invariants"].as_array().into_iter().flatten()
+                .filter_map(|invariant| invariant["id"].as_str())
+                .collect::<Vec<_>>().join(",");
+            Some(if ids.is_empty() { id.to_owned() } else { format!("{id}[{ids}]") })
+        })
         .collect();
     let line = format!(
         "Current QA impact (full=true for detail): registry present={}, {} unowned, {} journeys, {} live{}{}",

@@ -1007,6 +1007,16 @@ pub async fn native_dispatch_refuses_busy_and_foreign_callers_and_recovers_a_clo
     quiet_for(&mut codex, &name, COMMAND_SETTLE);
     agent.metadata.insert("supervisor_model".into(), "old-model".into());
     store.update(&agent).unwrap();
+    codex.app.mux.set_supervisor_launch(cas_mux::SupervisorLaunch {
+        name: name.clone(),
+        cwd: root.path().to_path_buf(),
+        cas_root: Some(codex.app.cas_dir().to_path_buf()),
+        cli: cas_mux::SupervisorCli::Codex,
+        worker_cli: cas_mux::SupervisorCli::Codex,
+        model: Some("old-model".into()),
+        effort: Some("high".into()),
+        teams: None,
+    });
     // Only a model and effort the account's list holds reach the pane (cas-b8cf).
     std::fs::write(root.path().join("models_cache.json"), serde_json::json!({"models":[
         {"slug":"gpt-6.1-sol","display_name":"GPT-6.1-Sol","visibility":"list","supported_reasoning_levels":[{"effort":"high"},{"effort":"xhigh"}]},
@@ -1025,6 +1035,7 @@ pub async fn native_dispatch_refuses_busy_and_foreign_callers_and_recovers_a_clo
     let waiting = codex.dispatch_supervisor_command(Request::Status, "cmd-select".into(), owner.clone()).await.unwrap();
     assert!(matches!(waiting, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Submitted));
     assert_eq!(store.get("single-sup").unwrap().metadata.get("supervisor_model").map(String::as_str), Some("old-model"));
+    assert_eq!(codex.app.mux.supervisor_launch().and_then(|l| l.model.as_deref()), Some("old-model"));
     let changed = "\x1bc\x1b[19;1H• Model changed to gpt-6.1-sol xhigh for this session only\r\n›";
     codex.app.mux.get_mut(&name).unwrap().feed(changed.as_bytes()).unwrap();
     codex.buffer_pane_output(&name, changed.as_bytes());
@@ -1033,6 +1044,9 @@ pub async fn native_dispatch_refuses_busy_and_foreign_callers_and_recovers_a_clo
     let observed = store.get("single-sup").unwrap();
     assert_eq!(observed.metadata.get("supervisor_model").map(String::as_str), Some("gpt-6.1-sol"));
     assert_eq!(observed.metadata.get("supervisor_effort").map(String::as_str), Some("xhigh"));
+    let launch = codex.app.mux.supervisor_launch().expect("supervisor launch updated");
+    assert_eq!(launch.model.as_deref(), Some("gpt-6.1-sol"));
+    assert_eq!(launch.effort.as_deref(), Some("xhigh"));
     // cas-47995: a headless 80x24 daemon left this pane 22 columns beside one worker, where
     // codex-cli 0.177.3 cuts its faint placeholder one column short of the edge. Finish is
     // still typed there.
@@ -1570,4 +1584,253 @@ pub fn prompt_readiness_refuses_busy_and_modal_screens() {
     assert!(!idle_prompt("› Ask\n──"));
     assert!(!idle_prompt("❯\nreply\n❯ draft\n? for shortcuts"), "a prompt in history above a draft");
     assert!(!idle_prompt("› Ask Codex to do anything\n──\n› fix it\n──"), "a placeholder in history above a draft");
+}
+/// cas-ef1d: live model and effort switches (via Commander `/model` on Claude,
+/// Codex, Grok, and Agy, or via observed transcript/hook metadata) update
+/// `Mux::supervisor_launch` and survive `restart_supervisor_pane` / auto-clear.
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_cas_ef1d() {
+    use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
+    use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
+    use std::os::unix::fs::PermissionsExt;
+
+    if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::supervisor_model_switches_persist_across_restart_for_all_harnesses_cas_ef1d") { return; }
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let home = env.home().to_path_buf();
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let argv_file = home.join("respawn-argv.txt");
+    for (binary, version) in [
+        ("cas", "cas 9.99.0"),
+        ("codex", "codex-cli 0.177.3"),
+        ("claude", "2.1.320 (Claude Code)"),
+        ("grok", "grok 2.0.0"),
+    ] {
+        let script = bin.join(binary);
+        let body = if binary == "cas" {
+            "#!/bin/sh\nexit 0\n".to_string()
+        } else {
+            format!(
+                "#!/bin/sh\ncase \"$1\" in\n  --version) printf '%s\\n' '{version}'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\nesac\nfor a in \"$@\"; do [ \"$a\" = \"features\" ] && exit 0; done\nprintf '%s\\n' \"$@\" > \"{0}.tmp\" && mv \"{0}.tmp\" \"{0}\"\nexec /bin/sleep 30\n",
+                argv_file.display()
+            )
+        };
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let agy_script = bin.join("agy");
+    std::fs::write(
+        &agy_script,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in\n  --version) printf 'agy 1.5.26\\n'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\n  models) printf 'gemini-4-neon-xhigh\\tGemini 4 Neon (XHigh)\\ngemini-4-hydrogen-medium\\tGemini 4 Hydrogen (Medium)\\n'; exit 0 ;;\nesac\nprintf '%s\\n' \"$@\" > \"{0}.tmp\" && mv \"{0}.tmp\" \"{0}\"\nexec /bin/sleep 30\n",
+            argv_file.display()
+        ),
+    ).unwrap();
+    std::fs::set_permissions(&agy_script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    env.set("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+    env.set("CAS_FACTORY_CLAUDE_SUPPORTED_FLAGS", "--effort");
+
+    // Seed account model caches for Codex and Grok so Commander accepts their picks.
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    std::fs::write(home.join(".codex/models_cache.json"), serde_json::json!({"models":[
+        {"slug":"gpt-6.3-astra","display_name":"GPT-6.3-Astra","visibility":"list","supported_reasoning_levels":[{"effort":"high"},{"effort":"xhigh"}]},
+    ]}).to_string()).unwrap();
+    std::fs::create_dir_all(home.join(".grok")).unwrap();
+    std::fs::write(home.join(".grok/models_cache.json"), serde_json::json!({"models":{
+        "grok-4.6":{"info":{"id":"grok-4.6","name":"Grok 4.6","hidden":false,"reasoning_efforts":[{"id":"high"},{"id":"low"}]}},
+    }}).to_string()).unwrap();
+
+    let owner = MessageAttribution { device_id: Some("device-ef1d".into()), operator_verified: true, ..Default::default() };
+
+    let cases: &[(
+        cas_mux::SupervisorCli,
+        (&str, &str),
+        &str,
+        Vec<(ModelPick, &str, bool)>,
+        (&str, Option<&str>),
+        Vec<&str>,
+    )] = &[
+        (
+            Codex,
+            ("gpt-6.1-sol", "high"),
+            "\x1bc\x1b[19;1H›",
+            vec![
+                (
+                    ModelPick { id: Some("gpt-6.3-astra".into()), effort: Some(ModelEffort::Xhigh), speed: None },
+                    "\x1bc\x1b[19;1H■ Model 'gpt-6.3-astra' is unavailable.\r\n›",
+                    false,
+                ),
+                (
+                    ModelPick { id: Some("gpt-6.3-astra".into()), effort: Some(ModelEffort::Xhigh), speed: None },
+                    "\x1bc\x1b[19;1H• Model changed to gpt-6.3-astra xhigh for this session only\r\n›",
+                    true,
+                ),
+            ],
+            ("gpt-6.3-astra", Some("xhigh")),
+            vec!["--model", "gpt-6.3-astra", "model_reasoning_effort=xhigh"],
+        ),
+        (
+            Claude,
+            ("claude-opus-5-5", "xhigh"),
+            "\x1bc\x1b[19;1H❯",
+            vec![
+                (
+                    ModelPick { id: Some("claude-fable-5-2".into()), effort: None, speed: None },
+                    "\x1bc\x1b[19;1HSet model to Fable 5.2 and saved\r\n❯",
+                    true,
+                ),
+                (
+                    ModelPick { id: None, effort: Some(ModelEffort::Medium), speed: None },
+                    "\x1bc\x1b[19;1HSet effort level to medium\r\n❯",
+                    true,
+                ),
+            ],
+            ("claude-fable-5-2", Some("medium")),
+            vec!["--model", "claude-fable-5-2", "--effort", "medium"],
+        ),
+        (
+            Grok,
+            ("grok-4.5", "high"),
+            "\x1bc\x1b[19;1H╭──╮\r\n│ ❯ │\r\n╰──╯",
+            vec![(
+                ModelPick { id: Some("grok-4.6".into()), effort: Some(ModelEffort::Low), speed: None },
+                "\x1bc\x1b[19;1HSwitched to Grok 4.6 (low effort)\r\n╭──╮\r\n│ ❯ │\r\n╰──╯",
+                true,
+            )],
+            ("grok-4.6", Some("low")),
+            vec!["-m", "grok-4.6", "--reasoning-effort", "low"],
+        ),
+        (
+            Agy,
+            ("gemini-4-neon-xhigh", "xhigh"),
+            "\x1bc\x1b[19;1H──\r\n>\r\n──",
+            vec![(
+                ModelPick { id: Some("gemini-4-hydrogen".into()), effort: Some(ModelEffort::Medium), speed: None },
+                "\x1bc\x1b[19;1HModel set to Gemini 4 Hydrogen (Medium)\r\n──\r\n>\r\n──",
+                true,
+            )],
+            ("gemini-4-hydrogen", Some("medium")),
+            vec!["--model", "gemini-4-hydrogen-medium"],
+        ),
+    ];
+
+    for (case_idx, (cli, (boot_model, boot_effort), idle_screen, picks, (want_model, want_effort), want_args)) in cases.iter().enumerate() {
+        let _ = std::fs::remove_file(&argv_file);
+        let (root, mut daemon) = fixture_for(*cli).await;
+        let name = daemon.app.supervisor_name().to_owned();
+        let cas = daemon.app.cas_dir().to_path_buf();
+        let store = crate::store::open_agent_store(&cas).unwrap();
+        let mut agent = store.get("single-sup").unwrap();
+        agent.metadata.insert("supervisor_model".into(), (*boot_model).into());
+        agent.metadata.insert("supervisor_effort".into(), (*boot_effort).into());
+        store.update(&agent).unwrap();
+        daemon.app.mux.set_supervisor_launch(cas_mux::SupervisorLaunch {
+            name: name.clone(),
+            cwd: root.path().to_path_buf(),
+            cas_root: Some(cas.clone()),
+            cli: *cli,
+            worker_cli: *cli,
+            model: Some((*boot_model).into()),
+            effort: Some((*boot_effort).into()),
+            teams: None,
+        });
+        daemon.app.mux.get_mut(&name).unwrap().feed(idle_screen.as_bytes()).unwrap();
+        for (step_idx, (pick, reply, expect_observed)) in picks.iter().enumerate() {
+            quiet_for(&mut daemon, &name, COMMAND_SETTLE);
+            let before_len = std::fs::read(root.path().join("input")).unwrap_or_default().len();
+            let client_ref = format!("ef1d-{case_idx}-{step_idx}");
+            daemon.dispatch_supervisor_command(Request::Model { pick: pick.clone() }, client_ref.clone(), owner.clone()).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !std::fs::read(root.path().join("input")).unwrap_or_default()[before_len..].ends_with(b"\r") {
+                    tokio::task::yield_now().await;
+                }
+            }).await.unwrap();
+            daemon.app.mux.get_mut(&name).unwrap().feed(reply.as_bytes()).unwrap();
+            daemon.buffer_pane_output(&name, reply.as_bytes());
+            let settled = daemon.dispatch_supervisor_command(Request::Status, client_ref, owner.clone()).await.unwrap();
+            let expected_phase = if *expect_observed { Phase::Observed } else { Phase::Rejected };
+            assert!(
+                matches!(settled, DaemonMessage::SupervisorCommandReceipt { ref receipt } if receipt.phase == expected_phase),
+                "{cli:?} step {step_idx}: {settled:?}"
+            );
+            if !*expect_observed {
+                let launch = daemon.app.mux.supervisor_launch().unwrap();
+                assert_eq!(launch.model.as_deref(), Some(*boot_model), "rejected pick must not mutate launch");
+                assert_eq!(store.get("single-sup").unwrap().metadata.get("supervisor_model").map(String::as_str), Some(*boot_model));
+            }
+        }
+        let observed = store.get("single-sup").unwrap();
+        assert_eq!(observed.metadata.get("supervisor_model").map(String::as_str), Some(*want_model), "{cli:?}");
+        assert_eq!(observed.metadata.get("supervisor_effort").map(String::as_str), *want_effort, "{cli:?}");
+
+        // Restart the supervisor pane (same path as auto-clear / restart_supervisor).
+        let previous = daemon.app.restart_supervisor_pane(&format!("restarted-{case_idx}")).unwrap();
+        drop(previous);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !argv_file.exists() || std::fs::read_to_string(&argv_file).unwrap_or_default().is_empty() {
+            assert!(Instant::now() < deadline, "{cli:?}: restarted supervisor stub did not run");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let spawned_args: Vec<String> = std::fs::read_to_string(&argv_file)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        for expected in want_args {
+            assert!(
+                spawned_args.iter().any(|arg| arg == expected),
+                "{cli:?}: expected {expected:?} in restarted supervisor args {spawned_args:?}"
+            );
+        }
+        assert!(
+            !spawned_args.iter().any(|arg| arg == boot_model),
+            "{cli:?}: restarted supervisor must not revert to boot model {boot_model:?}: {spawned_args:?}"
+        );
+        daemon.app.mux.remove_pane(&name);
+    }
+
+    // Manual pane /model switch observed via transcript/hook metadata (`agent_model::record`)
+    // also updates `mux.supervisor_launch` before `restart_supervisor_pane`, while un-observed
+    // boot metadata never reverts a live switch.
+    let _ = std::fs::remove_file(&argv_file);
+    let (root, mut daemon) = fixture_for(Codex).await;
+    let name = daemon.app.supervisor_name().to_owned();
+    let cas = daemon.app.cas_dir().to_path_buf();
+    daemon.app.mux.set_supervisor_launch(cas_mux::SupervisorLaunch {
+        name: name.clone(),
+        cwd: root.path().to_path_buf(),
+        cas_root: Some(cas.clone()),
+        cli: Codex,
+        worker_cli: Codex,
+        model: Some("gpt-6.1-sol".into()),
+        effort: Some("high".into()),
+        teams: None,
+    });
+    // Boot-seeded (un-observed) metadata must not clobber a newer launch recipe.
+    let store = crate::store::open_agent_store(&cas).unwrap();
+    let mut agent = store.get("single-sup").unwrap();
+    agent.metadata.insert("supervisor_model".into(), "gpt-6.1-sol".into());
+    store.update(&agent).unwrap();
+    daemon.app.mux.set_supervisor_model(Some("gpt-6.2-sol"), Some("medium"));
+    daemon.app.sync_supervisor_launch_from_store();
+    assert_eq!(daemon.app.mux.supervisor_launch().and_then(|l| l.model.as_deref()), Some("gpt-6.2-sol"));
+    assert_eq!(daemon.app.mux.supervisor_launch().and_then(|l| l.effort.as_deref()), Some("medium"));
+
+    // Observed switch recorded by transcript/hook (`agent_model::record`) wins on restart.
+    crate::agent_model::record(&cas, "single-sup", Some("gpt-6.3-astra"), Some("xhigh"));
+    let previous = daemon.app.restart_supervisor_pane("manual-switch-restart").unwrap();
+    drop(previous);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !argv_file.exists() || std::fs::read_to_string(&argv_file).unwrap_or_default().is_empty() {
+        assert!(Instant::now() < deadline, "manual-switch restarted supervisor stub did not run");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let spawned_args: Vec<String> = std::fs::read_to_string(&argv_file)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert!(spawned_args.iter().any(|arg| arg == "gpt-6.3-astra"), "{spawned_args:?}");
+    assert!(spawned_args.iter().any(|arg| arg == "model_reasoning_effort=xhigh"), "{spawned_args:?}");
+    daemon.app.mux.remove_pane(&name);
 }

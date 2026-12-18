@@ -663,7 +663,7 @@ fn worker_stock_default_kicks_in_when_nothing_configured() {
     );
     // Sanity-check the constant values match the shipped routing policy.
     assert_eq!(STOCK_WORKER_HARNESS, "codex");
-    assert_eq!(STOCK_WORKER_MODEL, "gpt-6.1-sol");
+    assert_eq!(STOCK_WORKER_MODEL, "gpt-6.3-astra");
     assert_eq!(STOCK_WORKER_REASONING_EFFORT, "high");
 }
 

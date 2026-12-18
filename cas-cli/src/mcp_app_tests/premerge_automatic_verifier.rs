@@ -1214,7 +1214,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     let second = env.home().join(".codex-spare");
     std::fs::create_dir_all(second.join("sessions")).unwrap();
     std::fs::write(second.join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
-    for (folder, slug) in [(&account, "gpt-6.2-sol"), (&second, "gpt-6-sol")] {
+    for (folder, slug) in [(&account, "gpt-6-astra"), (&second, "gpt-6-sol")] {
         std::fs::write(folder.join("models_cache.json"), serde_json::json!({
             "fetched_at": chrono::Utc::now(), "client_version": "0.174.0",
             "models": [{"slug": slug}],

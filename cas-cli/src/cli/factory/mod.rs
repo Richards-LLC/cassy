@@ -558,6 +558,28 @@ fn normalize_supervisor_spec(
         .map_err(|error| anyhow::anyhow!(error.to_string()))
 }
 
+fn apply_config_cli_defaults(
+    args: &FactoryArgs,
+    effective_cas_dir: Option<&std::path::Path>,
+) -> (FactoryArgs, bool, bool) {
+    let worker_cli_explicit = args.worker_cli.is_some();
+    let supervisor_cli_from_cli = args.supervisor_cli_is_explicit();
+    let mut effective_args = args.clone();
+    if let Some(cas_dir) = effective_cas_dir {
+        if let Ok(cfg) = Config::load(cas_dir) {
+            let llm = cfg.llm();
+            if !supervisor_cli_from_cli {
+                effective_args.supervisor_cli =
+                    Some(llm.harness_for_role("supervisor").to_string());
+            }
+            if effective_args.worker_cli.is_none() {
+                effective_args.worker_cli = Some(llm.harness_for_role("worker").to_string());
+            }
+        }
+    }
+    (effective_args, supervisor_cli_from_cli, worker_cli_explicit)
+}
+
 /// Convert a resolved recipe into the scalar fields consumed by the pane
 /// launcher. Keeping this derived from the spec prevents a stale role-level
 /// LLM value from re-entering after normalization.
@@ -720,7 +742,10 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 *tabbed,
                 *record,
                 !*no_phone_home,
-                parse_supervisor_cli(supervisor_cli)?,
+                supervisor_cli
+                    .as_deref()
+                    .map(parse_supervisor_cli)
+                    .transpose()?,
                 parse_supervisor_cli(worker_cli)?,
                 *foreground,
                 *boot_progress,
@@ -941,20 +966,14 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         return Ok(());
     }
 
-    // Apply [llm] config harness defaults when CLI args are at their defaults.
+    // Apply [llm] config harness defaults when CLI args were not supplied.
     // CLI args explicitly set by the user take precedence over config values.
     //
-    // cas-7f2c: use `supervisor_cli_explicit` (not string-equals-"claude") to
-    // distinguish "user explicitly chose claude" from "default 'claude' that
-    // should be overridden by the persisted config value".  The old check
-    // (`== "claude"`) silently ignored an explicit `--supervisor-cli=claude`
-    // invocation when `[llm.supervisor] harness = "codex"` was
-    // persisted — the config value always won, even though the user asked for
-    // Claude.
-    // cas-2567: remembered before the config fill below turns an absent
-    // flag into a concrete harness.
-    let worker_cli_explicit = args.worker_cli.is_some();
-    let mut effective_args = args.clone();
+    // cas-7f2c / cas-ef1d: `supervisor_cli` is `Option<String>` (plus
+    // `supervisor_cli_explicit` for provider shortcuts), so an explicit
+    // `--supervisor-cli claude` is distinguishable from omission even when
+    // `[llm.supervisor]` or `[factory.supervisor]` sets another harness.
+    // Remembered before the config fill turns an absent flag into a harness.
     let cas_dir_buf = project_root.join(".cas");
     let effective_cas_dir = resolved_cas_root.as_deref().or_else(|| {
         if cas_dir_buf.exists() {
@@ -963,17 +982,8 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
             None
         }
     });
-    if let Some(cas_dir) = effective_cas_dir {
-        if let Ok(cfg) = Config::load(cas_dir) {
-            let llm = cfg.llm();
-            if !effective_args.supervisor_cli_explicit {
-                effective_args.supervisor_cli = llm.harness_for_role("supervisor").to_string();
-            }
-            if effective_args.worker_cli.is_none() {
-                effective_args.worker_cli = Some(llm.harness_for_role("worker").to_string());
-            }
-        }
-    }
+    let (mut effective_args, supervisor_cli_from_cli, worker_cli_explicit) =
+        apply_config_cli_defaults(args, effective_cas_dir);
 
     // cas-7f2c: persist the chosen provider to ~/.cas/config.toml when
     // --default is set.
@@ -988,14 +998,12 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
             // Do not turn a malformed host config into defaults before this
             // mutation: saving those defaults would destroy the original.
             let mut global_cfg = Config::load(&host_dir)?;
-            set_supervisor_harness(&mut global_cfg, &effective_args.supervisor_cli);
+            let chosen = effective_args.supervisor_cli_or_default().to_string();
+            set_supervisor_harness(&mut global_cfg, &chosen);
             if let Err(e) = global_cfg.save(&host_dir) {
                 eprintln!("Warning: could not persist supervisor default: {e}");
             } else {
-                println!(
-                    "supervisor default set to {}",
-                    effective_args.supervisor_cli
-                );
+                println!("supervisor default set to {chosen}");
             }
         }
     }
@@ -1211,19 +1219,13 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
     // Resolve supervisor spec from the cascade (cas-1948): [factory.supervisor] TOML
     // + --supervisor-cli/model/effort CLI flags + --supervisor-spec JSON override.
     let (mut resolved_supervisor_spec, supervisor_fallback_model) = {
-        // EPIC cas-8888 (cas-9a31, Phase 1) SILENT SITE — audited, same as
-        // resolved_worker_specs above: harness-agnostic, Grok flows through
-        // as Some(Grok) correctly.
+        // Resolve supervisor spec from the full cascade: user/project [llm] +
+        // [llm.supervisor] + [factory.defaults] + [factory.supervisor] +
+        // explicit CLI flag + --supervisor-spec JSON override.
         let sources = ConfigSources {
-            cli_flag: if preflight.supervisor_cli != cas_mux::SupervisorCli::Claude {
-                Some(preflight.supervisor_cli)
-            } else {
-                None
-            },
-            model_flag: llm.model_for_role("supervisor").map(String::from),
-            effort_flag: llm
-                .reasoning_effort_for_role("supervisor")
-                .and_then(|s| s.parse().ok()),
+            cli_flag: supervisor_cli_from_cli.then_some(preflight.supervisor_cli),
+            model_flag: None,
+            effort_flag: None,
             config_dir_flag: None,
             worker_spec_jsons: vec![],
             supervisor_spec_json: args.supervisor_spec.clone(),
@@ -1588,7 +1590,7 @@ fn prepare_factory_session(
     cas_root: Option<&std::path::Path>,
 ) -> Result<FactorySessionAction> {
     let mut replacement = None;
-    let codex_home = codex_account_home_suffix(&args.supervisor_cli);
+    let codex_home = codex_account_home_suffix(args.supervisor_cli_or_default());
     if !codex_home.is_empty() {
         let theme = crate::ui::theme::ActiveTheme::default();
         let mut stdout = std::io::stdout();
@@ -1846,7 +1848,7 @@ fn check_factory_launch(
 
     let supervisor_cli = match resolve_cli_choice(
         "Supervisor CLI",
-        &args.supervisor_cli,
+        args.supervisor_cli_or_default(),
         claude_installed || args.worker_host.is_some(),
         grok_installed || args.worker_host.is_some(),
         || args.worker_host.is_some() || cas_factory::probe::codex_available(),
@@ -2118,7 +2120,7 @@ mod tests {
         let mut args = FactoryArgs {
             attach: true,
             // Attaching reuses a daemon; it must not probe a new launch's harness.
-            supervisor_cli: "invalid-harness".into(),
+            supervisor_cli: Some("invalid-harness".into()),
             no_worktrees: true,
             ..Default::default()
         };
@@ -2192,7 +2194,7 @@ mod tests {
         .unwrap();
         let args = FactoryArgs {
             name: Some("preflight-diagnostics".into()),
-            supervisor_cli: "invalid-harness".into(),
+            supervisor_cli: Some("invalid-harness".into()),
             no_worktrees: true,
             ..Default::default()
         };
@@ -2465,8 +2467,8 @@ mod tests {
         normalize_supervisor_spec(&mut spec, &sources).unwrap();
 
         assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
-        assert_eq!(spec.model.as_deref(), Some("gpt-6.1-sol"));
-        // Repairing the inherited Claude model also selects Sol 6.1's
+        assert_eq!(spec.model.as_deref(), Some("gpt-6.3-astra"));
+        // Repairing the inherited Claude model also selects Astra 6.3's
         // default effort; the inherited medium value is not explicit here.
         assert_eq!(spec.effort, Some(cas_mux::Effort::High));
 
@@ -2493,7 +2495,7 @@ mod tests {
             .expect("Codex supervisor must receive a model argument");
         assert_eq!(
             supervisor.args.get(model_idx + 1).map(String::as_str),
-            Some("gpt-6.1-sol")
+            Some("gpt-6.3-astra")
         );
         assert!(
             supervisor
@@ -2803,6 +2805,49 @@ mod tests {
             Some("claude")
         );
         assert_eq!(parse_factory_flags(&[]).worker_cli_or_default(), "claude");
+    }
+
+    #[test]
+    fn explicit_supervisor_cli_claude_is_distinguishable_from_omission_cas_ef1d() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let host_cas = env.home().join(".cas");
+        std::fs::create_dir_all(&host_cas).unwrap();
+        std::fs::write(
+            host_cas.join("config.toml"),
+            "[llm.supervisor]\nharness = \"codex\"\nmodel = \"gpt-6.3-astra\"\n",
+        )
+        .unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let project_cas = project.path().join(".cas");
+        std::fs::create_dir_all(&project_cas).unwrap();
+
+        let omitted = parse_factory_flags(&[]);
+        assert_eq!(omitted.supervisor_cli, None);
+        assert!(!omitted.supervisor_cli_is_explicit());
+        assert_eq!(omitted.supervisor_cli_or_default(), "claude");
+        let (effective_omitted, from_cli_omitted, _) =
+            apply_config_cli_defaults(&omitted, Some(&project_cas));
+        assert!(!from_cli_omitted);
+        assert_eq!(effective_omitted.supervisor_cli.as_deref(), Some("codex"));
+
+        let explicit = parse_factory_flags(&["--supervisor-cli", "claude"]);
+        assert_eq!(explicit.supervisor_cli.as_deref(), Some("claude"));
+        assert!(explicit.supervisor_cli_is_explicit());
+        let (effective_explicit, from_cli_explicit, _) =
+            apply_config_cli_defaults(&explicit, Some(&project_cas));
+        assert!(from_cli_explicit);
+        assert_eq!(effective_explicit.supervisor_cli.as_deref(), Some("claude"));
+
+        let sources = ConfigSources {
+            cli_flag: from_cli_explicit.then_some(cas_mux::SupervisorCli::Claude),
+            user_config: Some(host_cas.join("config.toml")),
+            project_config: Some(project_cas.join("config.toml")),
+            ..ConfigSources::default()
+        };
+        let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
+        normalize_supervisor_spec(&mut spec, &sources).unwrap();
+        assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
+        assert_eq!(spec.model.as_deref(), Some("claude-opus-5-5"));
     }
 
     /// cas-2567 (AC1): an explicit Claude reaches the cascade as a flag; an

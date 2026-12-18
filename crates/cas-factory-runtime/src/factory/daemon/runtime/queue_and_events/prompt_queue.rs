@@ -278,6 +278,17 @@ impl FactoryDaemon {
         // This prevents us from consuming messages meant for a different factory
         // session running in the same project directory.
         let supervisor_name = self.app.supervisor_name().to_string();
+        if let Some(supervisor) = registered_agents
+            .iter()
+            .filter(|agent| {
+                (agent.name == supervisor_name || agent.id == supervisor_name)
+                    && agent.role == cas_types::AgentRole::Supervisor
+                    && agent.factory_session.as_deref() == Some(self.session_name.as_str())
+            })
+            .max_by_key(|agent| (agent.status == cas_types::AgentStatus::Active, agent.registered_at))
+        {
+            self.app.sync_supervisor_launch_from_agent(supervisor);
+        }
         let worker_names = self.app.worker_names().to_vec();
         let valid_target_names = prompt_poison_sweep_targets(
             &supervisor_name,

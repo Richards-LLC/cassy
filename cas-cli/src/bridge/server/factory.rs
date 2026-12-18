@@ -69,50 +69,20 @@ pub(crate) fn handle_factory_start(
         .name
         .clone()
         .unwrap_or_else(|| BridgeServerHost::generate_session_name(&project_dir.to_string_lossy()));
-    let supervisor_cli = start
-        .supervisor_cli
-        .clone()
-        .unwrap_or_else(|| "claude".to_string());
-    let worker_cli = start
-        .worker_cli
-        .clone()
-        .unwrap_or_else(|| "claude".to_string());
 
     // Spawn the internal daemon command as a detached child process.
     // We use .spawn() (not .status()) because the daemon is long-running.
     let exe = std::env::current_exe()?;
     let mut cmd = Command::new(&exe);
-    cmd.arg("factory")
-        .arg("daemon")
-        .arg("--session")
-        .arg(&session_name)
-        .arg("--cwd")
-        .arg(&project_dir)
-        .arg("--workers")
-        .arg(workers.to_string())
-        .arg("--supervisor-cli")
-        .arg(&supervisor_cli)
-        .arg("--worker-cli")
-        .arg(&worker_cli)
-        .current_dir(&project_dir)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-
-    if start.no_worktrees {
-        cmd.arg("--no-worktrees");
-    }
-    if let Some(root) = start.worktree_root.as_ref().filter(|s| !s.is_empty()) {
-        cmd.arg("--worktree-root").arg(root);
-    }
-    if start.notify {
-        cmd.arg("--notify");
-    }
-    if start.tabbed {
-        cmd.arg("--tabbed");
-    }
-    if start.record {
-        cmd.arg("--record");
-    }
+    cmd.args(build_factory_daemon_args(
+        &start,
+        &session_name,
+        &project_dir,
+        workers,
+    ))
+    .current_dir(&project_dir)
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
 
     let _child = cmd
         .spawn()
@@ -150,4 +120,108 @@ pub(crate) fn handle_factory_start(
         },
         cors_allow_origin,
     ))
+}
+
+fn build_factory_daemon_args(
+    start: &StartFactoryRequest,
+    session_name: &str,
+    project_dir: &std::path::Path,
+    workers: u8,
+) -> Vec<std::ffi::OsString> {
+    let worker_cli = start
+        .worker_cli
+        .clone()
+        .unwrap_or_else(|| "claude".to_string());
+    let mut args: Vec<std::ffi::OsString> = vec![
+        "factory".into(),
+        "daemon".into(),
+        "--session".into(),
+        session_name.into(),
+        "--cwd".into(),
+        project_dir.as_os_str().to_os_string(),
+        "--workers".into(),
+        workers.to_string().into(),
+    ];
+    // cas-ef1d: omit --supervisor-cli when unspecified so `cas factory daemon`
+    // inherits user/project [llm.supervisor] and [factory.supervisor] config
+    // instead of treating a synthetic default as an explicit Claude override.
+    if let Some(supervisor_cli) = start
+        .supervisor_cli
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        args.push("--supervisor-cli".into());
+        args.push(supervisor_cli.into());
+    }
+    args.push("--worker-cli".into());
+    args.push(worker_cli.into());
+    if start.no_worktrees {
+        args.push("--no-worktrees".into());
+    }
+    if let Some(root) = start.worktree_root.as_ref().filter(|s| !s.is_empty()) {
+        args.push("--worktree-root".into());
+        args.push(root.into());
+    }
+    if start.notify {
+        args.push("--notify".into());
+    }
+    if start.tabbed {
+        args.push("--tabbed".into());
+    }
+    if start.record {
+        args.push("--record".into());
+    }
+    args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(supervisor_cli: Option<&str>) -> StartFactoryRequest {
+        StartFactoryRequest {
+            project_dir: "/tmp/project".to_string(),
+            workers: Some(0),
+            name: Some("test-session".to_string()),
+            supervisor_cli: supervisor_cli.map(str::to_string),
+            worker_cli: None,
+            no_worktrees: false,
+            worktree_root: None,
+            notify: false,
+            tabbed: false,
+            record: false,
+            reuse_existing: false,
+        }
+    }
+
+    #[test]
+    fn factory_start_omits_supervisor_cli_when_unspecified_cas_ef1d() {
+        for omitted in [None, Some(""), Some("   ")] {
+            let args = build_factory_daemon_args(
+                &req(omitted),
+                "test-session",
+                std::path::Path::new("/tmp/project"),
+                0,
+            );
+            assert!(
+                !args.iter().any(|arg| arg == "--supervisor-cli"),
+                "omitted supervisor_cli ({omitted:?}) must not emit --supervisor-cli: {args:?}"
+            );
+        }
+
+        for explicit in ["claude", "codex"] {
+            let args = build_factory_daemon_args(
+                &req(Some(explicit)),
+                "test-session",
+                std::path::Path::new("/tmp/project"),
+                0,
+            );
+            let idx = args
+                .iter()
+                .position(|arg| arg == "--supervisor-cli")
+                .expect("explicit supervisor_cli must emit --supervisor-cli");
+            assert_eq!(args.get(idx + 1).and_then(|s| s.to_str()), Some(explicit));
+        }
+    }
 }

@@ -205,6 +205,7 @@ pub(crate) fn set_config_value(
 fn inherit_user_layer(config: &mut Config, user: &Config) {
     config.user_max_workers = user.user_max_workers;
     config.user_supervisor_context_budget_percent = user.user_supervisor_context_budget_percent;
+    config.user_llm = user.user_llm.clone();
 }
 
 fn explicit_empty_item(key: &str) -> Option<toml_edit::Item> {

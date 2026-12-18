@@ -4349,3 +4349,118 @@ fn workers_launch_with_disjoint_port_ranges_cas_1163() {
     assert!(first.end <= second.start || second.end <= first.start, "{first:?} overlaps {second:?}");
     assert_eq!(range("worker-a"), first);
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn set_supervisor_model_persists_across_handoff_and_restart_across_harnesses_cas_ef1d() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut env = TestEnvGuard::temp_home();
+    let home = env.home().to_path_buf();
+    let bin = home.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let argv_file = home.join("argv.txt");
+    for (name, version) in [
+        ("cas", "cas 9.99.0"),
+        ("codex", "codex-cli 0.177.3"),
+        ("claude", "2.1.320 (Claude Code)"),
+        ("grok", "grok 2.0.0"),
+        ("agy", "agy 1.5.26"),
+    ] {
+        let script = bin.join(name);
+        let body = if name == "cas" {
+            "#!/bin/sh\nexit 0\n".to_string()
+        } else {
+            format!(
+                "#!/bin/sh\ncase \"$1\" in\n  --version) printf '%s\\n' '{version}'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\nesac\nfor a in \"$@\"; do [ \"$a\" = \"features\" ] && exit 0; done\nprintf '%s\\n' \"$@\" > \"{0}.tmp\" && mv \"{0}.tmp\" \"{0}\"\nexec /bin/sleep 30\n",
+                argv_file.display()
+            )
+        };
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    env.set("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+    env.set("CAS_FACTORY_CLAUDE_SUPPORTED_FLAGS", "--effort");
+
+    let cases: &[(
+        SupervisorCli,
+        (&str, &str),
+        Vec<(Option<&str>, Option<&str>)>,
+        (&str, Option<&str>),
+        Vec<&str>,
+    )] = &[
+        (
+            SupervisorCli::Codex,
+            ("gpt-6.1-sol", "high"),
+            vec![(Some("gpt-6.3-astra"), Some("xhigh"))],
+            ("gpt-6.3-astra", Some("xhigh")),
+            vec!["--model", "gpt-6.3-astra", "model_reasoning_effort=xhigh"],
+        ),
+        (
+            SupervisorCli::Claude,
+            ("claude-opus-5-5", "xhigh"),
+            vec![(Some("claude-fable-5-2"), None), (None, Some("medium"))],
+            ("claude-fable-5-2", Some("medium")),
+            vec!["--model", "claude-fable-5-2", "--effort", "medium"],
+        ),
+        (
+            SupervisorCli::Grok,
+            ("grok-4.5", "high"),
+            vec![(Some("grok-4.6"), Some("low"))],
+            ("grok-4.6", Some("low")),
+            vec!["-m", "grok-4.6", "--reasoning-effort", "low"],
+        ),
+        (
+            SupervisorCli::Agy,
+            ("gemini-4-neon-xhigh", "xhigh"),
+            vec![(None, Some("medium"))],
+            ("gemini-4-neon", Some("medium")),
+            vec!["--model", "gemini-4-neon-medium"],
+        ),
+    ];
+
+    for (cli, (boot_model, boot_effort), updates, (want_model, want_effort), want_args) in cases {
+        let _ = std::fs::remove_file(&argv_file);
+        let mut mux = Mux::factory_state_for_test(&MuxConfig {
+            cwd: home.clone(),
+            workers: 0,
+            supervisor_name: "lead".into(),
+            supervisor_cli: *cli,
+            supervisor_model: Some((*boot_model).into()),
+            supervisor_effort: Some((*boot_effort).into()),
+            include_director: false,
+            ..Default::default()
+        });
+        for (model, effort) in updates {
+            mux.set_supervisor_model(*model, *effort);
+        }
+        let handoff = mux.prepare_handoff().await.unwrap();
+        let mut restored = Mux::from_handoff(&handoff).unwrap();
+        let launch = restored.supervisor_launch().expect("supervisor launch survives handoff");
+        assert_eq!(launch.model.as_deref(), Some(*want_model), "{cli:?}");
+        assert_eq!(launch.effort.as_deref(), *want_effort, "{cli:?}");
+
+        let _prev = restored.restart_supervisor(&[], None).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !argv_file.exists() || std::fs::read_to_string(&argv_file).unwrap_or_default().is_empty() {
+            assert!(std::time::Instant::now() < deadline, "{cli:?}: stub did not write argv");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let spawned_args: Vec<String> = std::fs::read_to_string(&argv_file)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        for expected in want_args {
+            assert!(
+                spawned_args.iter().any(|arg| arg == expected),
+                "{cli:?}: expected {expected:?} in spawned args {spawned_args:?}"
+            );
+        }
+        assert!(
+            !spawned_args.iter().any(|arg| arg == boot_model),
+            "{cli:?}: restarted pane must not revert to boot model {boot_model:?}: {spawned_args:?}"
+        );
+        restored.remove_pane("lead");
+    }
+}

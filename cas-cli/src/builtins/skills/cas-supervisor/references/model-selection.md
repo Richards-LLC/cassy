@@ -22,7 +22,7 @@ Pay for reasoning only where reasoning is the bottleneck. You own each worker's 
 | `— (explicit only)` | `codex_luna_6` | `openai` | `codex` | `gpt-6-luna` | `xhigh` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `codex_sol` | `openai` | `codex` | `gpt-5.6-sol` | `high` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `codex_sol_6` | `openai` | `codex` | `gpt-6-sol` | `medium` | `active` | `not lane-routed` |  |
-| `— (explicit only)` | `codex_sol_6_1` | `openai` | `codex` | `gpt-6.1-sol` | `high` | `active` | `not lane-routed` | Deprecated upstream; no lane routes to it. Stays active so the stock default and explicit gpt-6.1-sol spawns keep working. |
+| `— (explicit only)` | `codex_sol_6_1` | `openai` | `codex` | `gpt-6.1-sol` | `high` | `active` | `not lane-routed` | Deprecated upstream; no lane routes to it. Stays active for older account catalogue fallbacks and explicit gpt-6.1-sol spawns. |
 | `— (explicit only)` | `codex_sol_6_2_high` | `openai` | `codex` | `gpt-6.2-sol` | `high` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `codex_sol_6_2_low` | `openai` | `codex` | `gpt-6.2-sol` | `low` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `codex_terra` | `openai` | `codex` | `gpt-5.6-terra` | `xhigh` | `suspended` | `not lane-routed` | Standing operator suspension (2026-08-27) |
@@ -58,7 +58,7 @@ The automatic pre-merge verifier reviews each delivery on its own provider: `cla
 
 ```text
 # Codex stock fallback
-factory action=spawn_workers count=1 isolate=true cli=codex model=gpt-6.1-sol effort=high
+factory action=spawn_workers count=1 isolate=true cli=codex model=gpt-6.3-astra effort=high
 # Claude stock fallback
 factory action=spawn_workers count=1 isolate=true cli=claude model=opus effort=high
 ```

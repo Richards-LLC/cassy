@@ -138,7 +138,7 @@ pub(super) fn register_llm(registry: &mut ConfigRegistry) {
         key: "llm.worker.model",
         section: "llm",
         name: "Worker Model",
-        description: "Override model for worker agents. Fallback chain: [llm.worker.model] → [llm.model] → stock worker default (gpt-6.1-sol at effort=high). Terra is suspended pending operator re-enable.",
+        description: "Override model for worker agents. Fallback chain: [llm.worker.model] → [llm.model] → stock worker default (gpt-6.3-astra at effort=high). Terra is suspended pending operator re-enable.",
         value_type: ConfigType::String,
         default: "(inherit)",
         constraint: Constraint::None,

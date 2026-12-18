@@ -263,19 +263,20 @@ fn test_plain_factory_picks_up_persisted_default() {
     project_cfg.save(cas_dir.path()).unwrap();
 
     // Default FactoryArgs — no explicit flag.
-    let args = FactoryArgs::default(); // supervisor_cli_explicit = false
+    let args = FactoryArgs::default(); // supervisor_cli = None, supervisor_cli_explicit = false
 
     let mut effective = args.clone();
     if let Ok(cfg) = Config::load(cas_dir.path()) {
         let llm = cfg.llm();
-        if !effective.supervisor_cli_explicit {
-            effective.supervisor_cli = llm.harness_for_role("supervisor").to_string();
+        if !effective.supervisor_cli_explicit && effective.supervisor_cli.is_none() {
+            effective.supervisor_cli = Some(llm.harness_for_role("supervisor").to_string());
         }
     }
 
     assert_eq!(
-        effective.supervisor_cli, "codex",
-        "plain `cas factory` should pick up persisted codex default; got {}",
+        effective.supervisor_cli.as_deref(),
+        Some("codex"),
+        "plain `cas factory` should pick up persisted codex default; got {:?}",
         effective.supervisor_cli
     );
 }

@@ -109,6 +109,7 @@ impl FactoryApp {
 
     pub async fn prepare_handoff(&mut self) -> anyhow::Result<AppHandoff> {
         self.ensure_reexec_jobs_idle(Vec::new(), [])?;
+        self.sync_supervisor_launch_from_store();
         Ok(AppHandoff {
             cas_dir: self.cas_dir.clone(),
             project_dir: self.project_dir.clone(),

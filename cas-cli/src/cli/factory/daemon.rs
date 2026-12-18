@@ -18,7 +18,7 @@ pub(super) fn execute_daemon(
     tabbed: bool,
     record: bool,
     phone_home: bool,
-    supervisor_cli: cas_mux::SupervisorCli,
+    supervisor_cli: Option<cas_mux::SupervisorCli>,
     worker_cli: cas_mux::SupervisorCli,
     foreground: bool,
     boot_progress: bool,
@@ -104,18 +104,10 @@ pub(super) fn execute_daemon(
 
     // Resolve supervisor spec from the cascade (cas-1948).
     let mut resolved_supervisor_spec = {
-        // EPIC cas-8888 (cas-9a31, Phase 1) SILENT SITE — audited, same as
-        // resolved_worker_specs above.
         let sources = ConfigSources {
-            cli_flag: if supervisor_cli != cas_mux::SupervisorCli::Claude {
-                Some(supervisor_cli)
-            } else {
-                None
-            },
-            model_flag: llm.model_for_role("supervisor").map(String::from),
-            effort_flag: llm
-                .reasoning_effort_for_role("supervisor")
-                .and_then(|s| s.parse().ok()),
+            cli_flag: supervisor_cli,
+            model_flag: None,
+            effort_flag: None,
             config_dir_flag: None,
             worker_spec_jsons: vec![],
             supervisor_spec_json,

@@ -111,6 +111,9 @@ struct Record {
     birth: Birth,
     /// A `!` line, kept in memory only to find its own output in the transcript.
     shell: Option<ShellInput>,
+    /// The requested model/effort pick for `Command::Model`, kept in memory so
+    /// observed outcomes across all harnesses persist to agent metadata and mux launch.
+    model_pick: Option<ModelPick>,
     /// Reload Cassy's walk through Grok's or agy's MCP panel.
     menu: Option<Menu>,
     /// The harness's own reload did not start a new Cassy: the supervisor restarts once its prompt is quiet.
@@ -274,7 +277,7 @@ impl FactoryDaemon {
             self.supervisor_commands.records.insert(owner, Record { receipt: saved.receipt,
                 started: Instant::now().checked_sub(elapsed).unwrap_or_else(Instant::now), at: saved.at,
                 before: saved.before, before_command: saved.before_command, reload_before: saved.reload_before.into_iter().collect(), sent: None, birth: saved.birth,
-                write: None, hook: None, last_key: None, output_from: 0, shell: None, menu: panel.then(Menu::restored), reload_restart: false });
+                write: None, hook: None, last_key: None, output_from: 0, shell: None, model_pick: None, menu: panel.then(Menu::restored), reload_restart: false });
         }
         self.persist_supervisor_commands()?;
         self.supervisor_commands.restored = true;
@@ -337,6 +340,7 @@ impl FactoryDaemon {
     /// replaces it. `Ok(false)`: no live pane to replace.
     fn begin_supervisor_restart(&mut self, requester: &str) -> Result<bool, String> {
         if self.supervisor_commands.restart.is_some() { return Ok(true); }
+        self.app.sync_supervisor_launch_from_store();
         if let Err(error) = self.app.mux.preflight_supervisor_restart(self.app.worker_names()) {
             let detail = format!("Supervisor restart refused; this session keeps running: {error}");
             tracing::warn!(%requester, "{detail}");
@@ -672,11 +676,9 @@ fn model_line(cli: cas_mux::SupervisorCli, pick: &ModelPick, models: &[ModelOpti
     }
 }
 
-fn record_supervisor_model(root: &std::path::Path, session: &str, supervisor: &str, model: &str, effort: Option<&str>) {
-    let Some(agent) = crate::store::open_agent_store(root).ok().and_then(|store| store.list(None).ok())
-        .and_then(|agents| agents.into_iter().filter(|agent| agent.role == cas_types::AgentRole::Supervisor
-            && agent.name == supervisor && agent.factory_session.as_deref() == Some(session)).max_by_key(|agent| agent.registered_at)) else { return };
-    crate::agent_model::record(root, &agent.id, Some(model), effort);
+fn record_supervisor_model(root: &std::path::Path, session: &str, supervisor: &str, model: Option<&str>, effort: Option<&str>) {
+    let Some(agent) = registered_supervisor(root, session, supervisor) else { return };
+    crate::agent_model::record(root, &agent.id, model, effort);
 }
 
 /// A recorded request alone is still only submission. Observe its own native
@@ -1275,7 +1277,7 @@ impl FactoryDaemon {
     fn record_command(&mut self, owner: Owner, command: Command, reload_before: Vec<u32>, phase: Phase, detail: String, replaces: Option<&Owner>) -> anyhow::Result<DaemonMessage> {
         let queued = phase == Phase::Queued;
         let receipt = Receipt { device_id: owner.0.clone(), client_ref: owner.1.clone(), command, phase, detail, output: String::new(), interactive: false };
-        let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: None, hook: None, last_key: None, output_from: 0, reload_before, sent: None, birth: current_birth(), shell: None, menu: None, reload_restart: false };
+        let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: None, hook: None, last_key: None, output_from: 0, reload_before, sent: None, birth: current_birth(), shell: None, model_pick: None, menu: None, reload_restart: false };
         anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &record.saved()?, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
         if let Some(replaced) = replaces { self.cancel_held(replaced, &format!(" by {}", slash(command))); }
         self.supervisor_commands.records.insert(owner.clone(), record);
@@ -1398,8 +1400,8 @@ impl FactoryDaemon {
             anyhow::ensure!((*command == Command::Shell) == shell_input.is_some(), "A ! command needs its text.");
             let pick = match &request { Request::Model { pick } => Some(pick.clone()), _ => None };
             anyhow::ensure!((*command == Command::Model) == pick.is_some(), "A model change needs a model or an effort.");
-            let model_text = match pick {
-                Some(pick) => Some(self.checked_model_line(pick).await?),
+            let model_text = match pick.as_ref() {
+                Some(pick) => Some(self.checked_model_line(pick.clone()).await?),
                 None => None,
             };
             let harness = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
@@ -1438,7 +1440,7 @@ impl FactoryDaemon {
             let write = pane.inject_prompt_tracked(&text)?;
             let sent = (*command == Command::ReloadCassy).then(|| Sent::Key(write.clone()));
             if let Some(replaced) = &replaced { self.cancel_held(replaced, &format!(" by {}", slash(*command))); }
-            self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Some(write), hook: None, last_key: None, output_from, reload_before, sent, birth: current_birth(), shell: shell_input, menu: None, reload_restart: false });
+            self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Some(write), hook: None, last_key: None, output_from, reload_before, sent, birth: current_birth(), shell: shell_input, model_pick: pick, menu: None, reload_restart: false });
             return Ok(DaemonMessage::SupervisorCommandReceipt { receipt });
         }
         anyhow::ensure!(self.supervisor_commands.records.contains_key(&owner), "The original command receipt is unavailable. Do not resend an uncertain command.");
@@ -1482,6 +1484,7 @@ impl FactoryDaemon {
             record.receipt.interactive = false;
             record.receipt.detail = "Selection submitted; awaiting the harness's response.".into();
         }
+        let mut observed_model_switch: Option<(Option<String>, Option<String>)> = None;
         if record.receipt.phase == Phase::Submitted || record.receipt.interactive
             // Finish may complete after the short confirmation deadline. A
             // caller-owned Status can still observe it without typing again.
@@ -1506,10 +1509,32 @@ impl FactoryDaemon {
                 // The pane's own reply to the typed line: its confirmation or its error.
                 let output = self.pane_buffers.get(pane.id()).and_then(|buffer| buffer.plain_text_since(record.output_from)).unwrap_or_default();
                 if let Some((phase, detail)) = model_outcome(pane.harness(), &record.before, &current, &output) {
-                    if phase == Phase::Observed && pane.harness() == cas_mux::SupervisorCli::Codex
-                        && let Some((model, effort)) = codex_model_selection(&current)
-                    {
-                        record_supervisor_model(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &model, effort.as_deref());
+                    if phase == Phase::Observed {
+                        let pick_selection = || {
+                            record.model_pick.as_ref().map(|pick| {
+                                (
+                                    pick.id.clone(),
+                                    pick.effort.map(|effort| effort.as_str().to_owned()),
+                                )
+                            })
+                        };
+                        let selection = if pane.harness() == cas_mux::SupervisorCli::Codex {
+                            codex_model_selection(&current)
+                                .map(|(model, effort)| (Some(model), effort))
+                                .or_else(pick_selection)
+                        } else {
+                            pick_selection()
+                        };
+                        if let Some((model, effort)) = selection {
+                            record_supervisor_model(
+                                self.app.cas_dir(),
+                                &self.session_name,
+                                self.app.supervisor_name(),
+                                model.as_deref(),
+                                effort.as_deref(),
+                            );
+                            observed_model_switch = Some((model, effort));
+                        }
                     }
                     record.receipt.phase = phase;
                     record.receipt.detail = detail;
@@ -1576,7 +1601,11 @@ impl FactoryDaemon {
                 } else { "The harness outcome was not observed. Check Raw output before sending another command." }.into();
             }
         }
-        Ok(DaemonMessage::SupervisorCommandReceipt { receipt: record.receipt.clone() })
+        let receipt = record.receipt.clone();
+        if let Some((model, effort)) = observed_model_switch {
+            self.app.mux.set_supervisor_model(model.as_deref(), effort.as_deref());
+        }
+        Ok(DaemonMessage::SupervisorCommandReceipt { receipt })
     }
 }
 

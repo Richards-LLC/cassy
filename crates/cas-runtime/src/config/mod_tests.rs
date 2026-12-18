@@ -1839,3 +1839,55 @@ fn qa_user_defaults_apply_without_project_section_and_project_keys_win() {
     std::fs::write(fallback.join("config.toml"), "[qa]\nmode='invalid-project'\n").unwrap();
     assert!(Config::load(&fallback).is_err(), "invalid project policy must still be reported");
 }
+
+#[test]
+fn user_llm_inherits_into_project_without_serializing_and_project_overrides_win_cas_ef1d() {
+    let env = TestEnvGuard::temp_home();
+    let host = env.home().join(".cas");
+    let project = env.home().join("goaldone/.cas");
+    std::fs::create_dir_all(&host).unwrap();
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        host.join("config.toml"),
+        "[llm]\nreasoning_effort = \"medium\"\n[llm.supervisor]\nharness = \"codex\"\nmodel = \"gpt-6.3-astra\"\nreasoning_effort = \"high\"\n[llm.worker]\nmodel = \"gpt-6.2-sol\"\n",
+    )
+    .unwrap();
+
+    // Project with no local [llm] inherits user [llm] / [llm.supervisor] / [llm.worker].
+    let mut inherited = Config::load(&project).unwrap();
+    assert!(inherited.llm.is_none(), "user [llm] must stay out of local serialized fields");
+    let llm = inherited.llm();
+    assert_eq!(llm.harness_for_role("supervisor"), "codex");
+    assert_eq!(llm.model_for_role("supervisor"), Some("gpt-6.3-astra"));
+    assert_eq!(llm.reasoning_effort_for_role("supervisor"), Some("high"));
+    assert_eq!(llm.model_for_role("worker"), Some("gpt-6.2-sol"));
+    assert_eq!(inherited.get("llm.supervisor.model").as_deref(), Some("gpt-6.3-astra"));
+
+    // Saving an unrelated project setting must not serialize user [llm] into project config.
+    inherited.set("sync.min_helpful", "4").unwrap();
+    inherited.save(&project).unwrap();
+    let saved_toml = std::fs::read_to_string(project.join("config.toml")).unwrap();
+    assert!(!saved_toml.contains("gpt-6.3-astra"), "user [llm] must not leak on save:\n{saved_toml}");
+
+    // Project [llm.supervisor] overrides matching fields while keeping unset user fields.
+    std::fs::write(
+        project.join("config.toml"),
+        "[llm.supervisor]\nmodel = \"gpt-6.2-sol\"\n",
+    )
+    .unwrap();
+    let partial = Config::load(&project).unwrap().llm();
+    assert_eq!(partial.harness_for_role("supervisor"), "codex");
+    assert_eq!(partial.model_for_role("supervisor"), Some("gpt-6.2-sol"));
+    assert_eq!(partial.reasoning_effort_for_role("supervisor"), Some("high"));
+
+    // Project top-level [llm] wins over user [llm.supervisor].
+    std::fs::write(
+        project.join("config.toml"),
+        "[llm]\nharness = \"claude\"\nmodel = \"claude-opus-5-5\"\n",
+    )
+    .unwrap();
+    let top_override = Config::load(&project).unwrap().llm();
+    assert_eq!(top_override.harness_for_role("supervisor"), "claude");
+    assert_eq!(top_override.model_for_role("supervisor"), Some("claude-opus-5-5"));
+    assert_eq!(top_override.reasoning_effort_for_role("supervisor"), Some("high"));
+}

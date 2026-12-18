@@ -195,6 +195,11 @@ pub struct Config {
     #[serde(skip)]
     pub user_supervisor_context_budget_percent: Option<u8>,
 
+    /// `[llm]` from `~/.cas/config.toml`, applied by `llm()` only for fields
+    /// the project leaves unset; never serialized.
+    #[serde(skip)]
+    pub user_llm: Option<LlmConfig>,
+
     /// `[staging]` — durable staging, configured agent scratch paths, and
     /// tmpfs/ramfs warning thresholds for hook-side write guardrails.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -709,14 +709,7 @@ async fn premerge_record_then_merge(rows: &[(&str, &str, Option<&str>, bool)]) {
             &repo.root,
         );
         let cas_root = init_cas_dir(&repo.root).expect("init CAS");
-        let gh = if conclusion == "no-checks" {
-            let path = cas_root.join("no-checks-ci-gh");
-            cas::test_paths::warm_stub(
-                &path,
-                "#!/bin/sh\nif [ \"$1 $2\" = 'repo view' ]; then printf '{\"nameWithOwner\":\"org/cas\"}\\n'; exit 0; fi\nif [ \"$1 $2\" = 'api graphql' ]; then printf '%s\\n' '{\"data\":{\"repository\":{\"mergeQueue\":null}}}'; exit 0; fi\nprintf '{\"check_runs\":[]}\\n'\n",
-            );
-            path
-        } else if conclusion == "pending" {
+        let gh = if conclusion == "pending" {
             let path = cas_root.join("pending-ci-gh");
             cas::test_paths::warm_stub(
                 &path,

@@ -4216,7 +4216,7 @@ async fn cas_01dc_empty_checkpoint_proves_task_content_but_not_empty_only_delive
 }
 #[tokio::test]
 async fn cas_8045_retries_failed_observation_and_dispatches_verification() {
-    for conclusion in ["success", "neutral"] {
+    for conclusion in ["success", "no-checks"] {
         check_observation_recovery(conclusion).await;
     }
 }
@@ -4356,7 +4356,7 @@ async fn check_observation_recovery(conclusion: &str) {
     let current = dispatch.as_ref().expect("pre-merge approval remains recorded");
     assert_eq!(current.id, prepared.id);
     assert_eq!(current.state, cas::types::VerificationDispatchState::Resolved);
-    if conclusion == "neutral" {
+    if conclusion == "no-checks" {
         assert!(tasks.get(task_id).unwrap().notes.contains("CI unconfirmed"), "{text}");
     }
     let self_handoffs: i64 = conn.query_row(

@@ -760,7 +760,7 @@ mod cases {
         let send = |bytes: &[u8]| deliver(bytes, UserInputKind::KeyStream);
 
         for reply in [
-            b"\x1bP>|xterm.js(5.5.0)\x1b\\".as_slice(),
+            b"\x1bP>|xterm.js(9.99.0)\x1b\\".as_slice(),
             b"\x1b]11;rgb:1e1e/1e1e/2e2e\x07".as_slice(),
             b"\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\".as_slice(),
         ] {
@@ -790,7 +790,7 @@ mod cases {
         // draft's length, an encoded Ctrl+U clears it, and a cursor move, a meta key,
         // an encoded yank or pasted text leaves it protected.
         for (input, dirty) in [
-            (b"\x1bP>|xterm.js(5.5.0)\x1b\\".as_slice(), false),
+            (b"\x1bP>|xterm.js(9.99.0)\x1b\\".as_slice(), false),
             (b"\x1b]11;rgb:1e1e/1e1e/2e2e\x07".as_slice(), false),
             (b"\x1b[?2026;2$y".as_slice(), false),
             (b"\x1b[24;80R".as_slice(), false),

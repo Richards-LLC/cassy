@@ -62,6 +62,7 @@ pub(super) fn make_data(ready_count: usize) -> DirectorData {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     }
 }
 

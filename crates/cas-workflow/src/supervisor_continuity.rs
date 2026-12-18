@@ -1,9 +1,12 @@
 //! Durable supervisor succession. Registry liveness and lane history are separate:
 //! a successor receives evidence; workers keep their identities and task leases.
+use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::path::Path;
 
 use cas_store::{AgentStore, NotificationPriority, QueueOrigin, SqliteAgentStore};
 use cas_types::{Agent, AgentRole};
+use serde_json::Value;
 
 use crate::worker_lifecycle::Application;
 
@@ -15,6 +18,13 @@ pub trait ContinuityHooks {
 
 const SOURCE: &str = "supervisor-handoff";
 const RECOVERY_SOURCE: &str = "integrated-delivery-recovery";
+/// Hard byte cap for serialized supervisor handoff receipts written to
+/// `.cas/supervisor-handoffs/` (both session-end and auto-clear receipts).
+/// Prevents 200–700 KB receipts while preserving open operator asks, active
+/// tasks, and live workers.
+pub const MAX_HANDOFF_RECEIPT_BYTES: usize = 64 * 1024;
+const RECEIPT_CAP_NOTE: &str = "; receipt capped to fit size budget; full history in stores";
+const DIRECTION_RECEIPT_LIMIT: usize = 40;
 /// Prefix of the one-line pointer to an older unread handoff receipt.
 const EARLIER_RECEIPT: &str = "- Earlier receipt: ";
 /// cas-1dbd: the predecessor's same-session human directions.
@@ -128,6 +138,245 @@ pub fn compact_startup(text: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+pub(crate) fn clip_text(text: &str, limit: usize) -> String {
+    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out: String = clean.chars().filter(|c| !c.is_control()).take(limit).collect();
+    if clean.chars().count() > limit {
+        out.push_str("...");
+    }
+    out
+}
+
+pub(crate) fn is_operator_approval(line: &str) -> bool {
+    line.contains("DECISION") && line.to_ascii_lowercase().contains("operator")
+}
+
+/// Keep live workers and active tasks (`awaiting_merge`, or `in_progress` /
+/// `blocked` not exclusively owned by dead workers). A worker respawned under
+/// an old shutdown row's name keeps its task (cas-7d06).
+pub(crate) fn prune_inactive_workers_and_tasks(snapshot: &mut cas_store::SupervisorLaneSnapshot) {
+    let (live, dead): (Vec<Value>, Vec<Value>) = std::mem::take(&mut snapshot.workers)
+        .into_iter()
+        .partition(|worker| matches!(worker["status"].as_str(), Some("active" | "idle")));
+    let owners = |workers: &[Value]| {
+        workers
+            .iter()
+            .flat_map(|worker| ["id", "name"].map(|key| worker[key].as_str().map(str::to_owned)))
+            .flatten()
+            .collect::<BTreeSet<_>>()
+    };
+    let dead_owners = &owners(&dead) - &owners(&live);
+    snapshot.workers = live;
+    snapshot.tasks.retain(|task| match task["status"].as_str() {
+        Some("awaiting_merge") => true,
+        Some("in_progress" | "blocked") => {
+            !task["assignee"].as_str().is_some_and(|owner| dead_owners.contains(owner))
+        }
+        _ => false,
+    });
+}
+
+pub(crate) fn compact_task_fields(task: &mut Value) {
+    let decisions: Vec<&str> = task["notes"]
+        .as_str()
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains("DECISION"))
+        .collect();
+    // The last three decisions, and the last three operator approvals even behind newer decisions.
+    let approvals: Vec<usize> = (0..decisions.len())
+        .rev()
+        .filter(|index| is_operator_approval(decisions[*index]))
+        .take(3)
+        .collect();
+    let notes = decisions
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| index + 3 >= decisions.len() || approvals.contains(index))
+        .map(|(_, line)| clip_text(line, 320))
+        .collect::<Vec<_>>()
+        .join("\n");
+    task["notes"] = Value::String(notes);
+    for (key, limit) in [("title", 90), ("external_ref", 180)] {
+        if let Some(text) = task[key].as_str() {
+            task[key] = Value::String(clip_text(text, limit));
+        }
+    }
+    // Long proof histories remain in the task store, not each new context.
+    let mut refs = serde_json::Map::new();
+    for key in ["parked_branch", "parked_head", "factory_branch_anchor", "pr_url", "target_branch"] {
+        if let Some(text) = task["deliverables"][key].as_str() {
+            refs.insert(key.into(), Value::String(clip_text(text, 180)));
+        }
+    }
+    task["deliverables"] = Value::Object(refs);
+    if let Some(obj) = task.as_object_mut() {
+        for (key, value) in obj.iter_mut() {
+            if key != "notes"
+                && let Some(text) = value.as_str()
+                && text.chars().count() > 240
+            {
+                *value = Value::String(clip_text(text, 240));
+            }
+        }
+    }
+}
+
+pub(crate) fn compact_operator_asks(asks: &mut [Value]) {
+    for ask in asks {
+        if let Some(obj) = ask.as_object_mut() {
+            // `key` is an unbounded dedup copy of the full prompt text; nothing reads it after capture.
+            obj.remove("key");
+            for (field, limit) in [("ask", 140), ("next_step", 120)] {
+                if let Some(text) = obj.get(field).and_then(Value::as_str)
+                    && text.chars().count() > limit
+                {
+                    obj.insert(field.into(), Value::String(clip_text(text, limit)));
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn compact_directions(directions: &mut Vec<Value>) {
+    directions.truncate(DIRECTION_RECEIPT_LIMIT);
+    for direction in directions {
+        if let Some(obj) = direction.as_object_mut()
+            && let Some(text) = obj.get("prompt").and_then(Value::as_str)
+            && text.chars().count() > 240
+        {
+            obj.insert("prompt".into(), Value::String(clip_text(text, 240)));
+        }
+    }
+}
+
+fn compact_pending_value(row: &mut Value) {
+    if row["inherited_handoff"].is_string() {
+        return;
+    }
+    if let Some(obj) = row.as_object_mut() {
+        for value in obj.values_mut() {
+            if let Some(text) = value.as_str()
+                && text.chars().count() > 160
+            {
+                *value = Value::String(clip_text(text, 160));
+            }
+        }
+    }
+}
+
+fn encode_json(snapshot: &cas_store::SupervisorLaneSnapshot, pretty: bool) -> anyhow::Result<Vec<u8>> {
+    Ok(if pretty {
+        serde_json::to_vec_pretty(snapshot)?
+    } else {
+        serde_json::to_vec(snapshot)?
+    })
+}
+
+fn shrink_vec(vec: &mut Vec<Value>, excess: usize, from_front: bool, pretty: bool) {
+    if vec.is_empty() {
+        return;
+    }
+    let current = if pretty {
+        serde_json::to_vec_pretty(vec).map_or(0, |b| b.len())
+    } else {
+        serde_json::to_vec(vec).map_or(0, |b| b.len())
+    };
+    let avg = (current / vec.len()).max(1);
+    let drop = (excess.div_ceil(avg) / 2).max(1).min(vec.len());
+    if from_front {
+        vec.drain(..drop);
+    } else {
+        vec.truncate(vec.len() - drop);
+    }
+}
+
+/// Serialize a supervisor handoff receipt within [`MAX_HANDOFF_RECEIPT_BYTES`].
+/// Small receipts stay untouched; oversized snapshots progressively compact
+/// dead/inactive rows, history, and verbose fields while preserving open
+/// operator asks, active tasks, and live workers.
+pub(crate) fn encode_bounded_receipt(
+    snapshot: &mut cas_store::SupervisorLaneSnapshot,
+) -> anyhow::Result<Vec<u8>> {
+    let max_bytes = MAX_HANDOFF_RECEIPT_BYTES;
+    let mut encoded = encode_json(snapshot, true)?;
+    if encoded.len() <= max_bytes {
+        return Ok(encoded);
+    }
+
+    prune_inactive_workers_and_tasks(snapshot);
+    for task in &mut snapshot.tasks {
+        compact_task_fields(task);
+    }
+    compact_operator_asks(&mut snapshot.operator_asks);
+    compact_directions(&mut snapshot.directions);
+    for row in &mut snapshot.pending {
+        compact_pending_value(row);
+    }
+    if !snapshot.reason.contains("receipt capped") {
+        snapshot.reason.push_str(RECEIPT_CAP_NOTE);
+    }
+    encoded = encode_json(snapshot, true)?;
+    if encoded.len() <= max_bytes {
+        return Ok(encoded);
+    }
+
+    while encoded.len() > max_bytes && !snapshot.directions.is_empty() {
+        shrink_vec(&mut snapshot.directions, encoded.len() - max_bytes, false, true);
+        encoded = encode_json(snapshot, true)?;
+    }
+    if encoded.len() > max_bytes {
+        snapshot.operator_asks.retain(|ask| ask["answered_at"].is_null());
+        encoded = encode_json(snapshot, true)?;
+    }
+    if encoded.len() > max_bytes && !snapshot.pending.is_empty() {
+        snapshot.pending.sort_by_key(|row| !row["inherited_handoff"].is_string());
+        while encoded.len() > max_bytes && !snapshot.pending.is_empty() {
+            shrink_vec(&mut snapshot.pending, encoded.len() - max_bytes, false, true);
+            encoded = encode_json(snapshot, true)?;
+        }
+    }
+    if encoded.len() <= max_bytes {
+        return Ok(encoded);
+    }
+
+    encoded = encode_json(snapshot, false)?;
+    if encoded.len() <= max_bytes {
+        return Ok(encoded);
+    }
+    for task in &mut snapshot.tasks {
+        if let Some(obj) = task.as_object_mut() {
+            obj.remove("notes");
+            obj.remove("retired_lease");
+        }
+    }
+    snapshot.tasks.sort_by_key(|task| task["status"].as_str() != Some("awaiting_merge"));
+    encoded = encode_json(snapshot, false)?;
+    while encoded.len() > max_bytes {
+        let excess = encoded.len() - max_bytes;
+        let asks_bytes = serde_json::to_vec(&snapshot.operator_asks).map_or(0, |b| b.len());
+        let tasks_bytes = serde_json::to_vec(&snapshot.tasks).map_or(0, |b| b.len());
+        let workers_bytes = serde_json::to_vec(&snapshot.workers).map_or(0, |b| b.len());
+        if !snapshot.operator_asks.is_empty()
+            && ((snapshot.tasks.is_empty() && snapshot.workers.is_empty()) || asks_bytes > max_bytes / 3)
+        {
+            shrink_vec(&mut snapshot.operator_asks, excess, true, false);
+        } else if !snapshot.tasks.is_empty() && (tasks_bytes >= workers_bytes || snapshot.workers.is_empty()) {
+            shrink_vec(&mut snapshot.tasks, excess, false, false);
+        } else if !snapshot.workers.is_empty() {
+            shrink_vec(&mut snapshot.workers, excess, false, false);
+        } else if !snapshot.operator_asks.is_empty() {
+            shrink_vec(&mut snapshot.operator_asks, excess, true, false);
+        } else if snapshot.reason.len() > 64 {
+            snapshot.reason = clip_text(&snapshot.reason, 64);
+        } else {
+            break;
+        }
+        encoded = encode_json(snapshot, false)?;
+    }
+    Ok(encoded)
 }
 
 fn preview(value: &serde_json::Value) -> serde_json::Value {
@@ -286,12 +535,13 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
         )?;
         rerouted.insert(predecessor.id, moved);
     }
-    for handoff in claimed {
+    for mut handoff in claimed {
         let dir = root.join("supervisor-handoffs");
         std::fs::create_dir_all(&dir)?;
         let path = dir.join(format!("{}.json", handoff.id));
+        let receipt_bytes = encode_bounded_receipt(&mut handoff)?;
         let temporary = tempfile::NamedTempFile::new_in(&dir)?;
-        serde_json::to_writer_pretty(temporary.as_file(), &handoff)?;
+        temporary.as_file().write_all(&receipt_bytes)?;
         temporary.as_file().sync_all()?;
         temporary.persist(&path)?;
         #[cfg(unix)]
@@ -536,4 +786,196 @@ pub fn status_section(root: &Path) -> String {
         Ok(text)
     })();
     result.unwrap_or_else(|error| format!("\nSession-end history unavailable: {error}\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_HANDOFF_RECEIPT_BYTES, encode_bounded_receipt, record_end, resume};
+    use cas_store::{AgentStore, OperatorStamp, PromptQueueStore, SqliteAgentStore, SqlitePromptQueueStore};
+    use cas_types::{Agent, AgentRole, Task, TaskStatus};
+    use serde_json::json;
+
+    /// cas-a865: oversized handoffs (200-700 KB) stay strictly within the hard
+    /// receipt byte cap across both `resume` and pathological active-task load
+    /// while preserving open operator asks, active tasks, and live workers.
+    #[test]
+    fn handoff_receipt_enforces_size_cap_preserving_asks_active_tasks_and_live_workers() {
+        // 1. Real store-to-disk `record_end` -> `resume` path with >300 KB of bloat.
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join(".cas");
+        std::fs::create_dir_all(&root).unwrap();
+        let agents = SqliteAgentStore::open(&root).unwrap();
+        agents.init().unwrap();
+        let queue = SqlitePromptQueueStore::open(&root).unwrap();
+        queue.init().unwrap();
+        let tasks = crate::store::open_task_store(&root).unwrap();
+        let machine = Agent::get_or_generate_machine_id();
+
+        let mut predecessor = Agent::new_with_role("sup-old".into(), "calm-heron".into(), AgentRole::Supervisor);
+        predecessor.machine_id = Some(machine.clone());
+        predecessor.factory_session = Some("factory-a865".into());
+        agents.register(&predecessor).unwrap();
+
+        let mut live_worker = Agent::new_with_role("w-live".into(), "swift-owl".into(), AgentRole::Worker);
+        live_worker.parent_id = Some(predecessor.id.clone());
+        live_worker.factory_session = Some("factory-a865".into());
+        agents.register(&live_worker).unwrap();
+
+        for i in 0..40 {
+            let mut dead = Agent::new_with_role(format!("w-dead-{i}"), format!("dead-otter-{i}"), AgentRole::Worker);
+            dead.parent_id = Some(predecessor.id.clone());
+            dead.factory_session = Some("factory-a865".into());
+            dead.status = cas_types::AgentStatus::Shutdown;
+            agents.register(&dead).unwrap();
+        }
+
+        let mut active_task = Task::new("cas-active-1".into(), "Active worker task".into());
+        active_task.status = TaskStatus::InProgress;
+        active_task.assignee = Some("swift-owl".into());
+        active_task.notes = format!(
+            "[2026-12-16 11:00] ✅ DECISION OPERATOR APPROVED: keep this approval\n{}",
+            "verbose progress log line ".repeat(2_000)
+        );
+        tasks.add(&active_task).unwrap();
+
+        let mut parked_task = Task::new("cas-parked-1".into(), "Parked delivery".into());
+        parked_task.status = TaskStatus::AwaitingMerge;
+        parked_task.assignee = Some("dead-otter-0".into());
+        parked_task.deliverables.parked_branch = Some("factory/dead-otter-0".into());
+        tasks.add(&parked_task).unwrap();
+
+        for i in 0..35 {
+            let mut stale = Task::new(format!("cas-stale-{i}"), format!("Stale backlog {i}"));
+            stale.assignee = Some(predecessor.id.clone());
+            stale.notes = "stale task history ".repeat(400);
+            tasks.add(&stale).unwrap();
+        }
+
+        let stamp = OperatorStamp {
+            operator: "Operator".into(),
+            device_id: "phone-1".into(),
+            device_label: "Phone".into(),
+            scopes: vec!["message:send".into()],
+            verified: true,
+        };
+        let open_ask_prompt = format!("Check abundant-mines release status {}", "log ".repeat(3_000));
+        let open_ask_id = queue
+            .enqueue_operator_message(
+                "commander:op@Phone",
+                "calm-heron",
+                &open_ask_prompt,
+                Some("factory-a865"),
+                None,
+                None,
+                false,
+                None,
+                &stamp,
+            )
+            .unwrap()
+            .id();
+        queue.mark_processed(open_ask_id).unwrap();
+
+        for i in 0..25 {
+            let prompt = format!("Old pasted log #{i}: {}", "trace_frame ".repeat(800));
+            queue
+                .record_terminal_transcript_turn(
+                    "factory-a865",
+                    "pane",
+                    &format!("t-{i}"),
+                    &prompt,
+                    chrono::Utc::now() - chrono::Duration::minutes(30 - i),
+                )
+                .unwrap();
+        }
+
+        // Verify raw snapshot before capping exceeds 200 KB (reproducing the incident).
+        let raw = agents.supervisor_lane_snapshot(&predecessor.id, "prompt_input_exit").unwrap().unwrap();
+        let raw_bytes = serde_json::to_vec_pretty(&raw).unwrap().len();
+        assert!(raw_bytes > 200_000, "fixture must exceed 200 KB before capping, got {raw_bytes}");
+
+        record_end(&root, &predecessor.id, Some("prompt_input_exit")).unwrap();
+        agents.unregister(&predecessor.id).unwrap();
+
+        let mut successor = Agent::new_with_role("sup-new".into(), "bright-fox".into(), AgentRole::Supervisor);
+        successor.machine_id = Some(machine);
+        successor.factory_session = Some("factory-a865-next".into());
+        successor.registered_at = predecessor.registered_at + chrono::Duration::seconds(5);
+        agents.register(&successor).unwrap();
+
+        resume(&root, &successor).unwrap();
+
+        let receipt_path = std::fs::read_dir(root.join("supervisor-handoffs"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let bytes = std::fs::read(&receipt_path).unwrap();
+        assert!(
+            bytes.len() <= MAX_HANDOFF_RECEIPT_BYTES,
+            "receipt bytes {} exceeded cap {}",
+            bytes.len(),
+            MAX_HANDOFF_RECEIPT_BYTES
+        );
+        let parsed: cas_store::SupervisorLaneSnapshot = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            parsed.operator_asks.iter().any(|ask| ask["id"] == open_ask_id && ask["answered_at"].is_null()),
+            "open operator ask #{open_ask_id} must survive receipt cap"
+        );
+        assert!(
+            parsed.tasks.iter().any(|task| task["id"] == "cas-active-1")
+                && parsed.tasks.iter().any(|task| task["id"] == "cas-parked-1"),
+            "active and parked tasks must survive receipt cap"
+        );
+        assert!(
+            !parsed.tasks.iter().any(|task| task["id"].as_str().is_some_and(|id| id.starts_with("cas-stale-"))),
+            "stale open tasks must be pruned when over cap"
+        );
+        assert_eq!(parsed.workers.len(), 1, "only live workers survive when over cap");
+        assert_eq!(parsed.workers[0]["name"], "swift-owl");
+
+        // 2. Extreme pathological load: 500 active tasks + live workers + open asks.
+        let mut extreme: cas_store::SupervisorLaneSnapshot = serde_json::from_value(json!({
+            "id": "extreme",
+            "agent_id": "sup",
+            "name": "heron",
+            "reason": "automatic context clear",
+            "registered_at": "2026-12-16T12:00:00Z",
+            "tasks": (0..500).map(|i| json!({
+                "id": format!("cas-run-{i}"),
+                "title": format!("Active task {i} {}", "x".repeat(60)),
+                "status": if i < 3 { "awaiting_merge" } else { "in_progress" },
+                "assignee": "swift-owl",
+                "notes": format!("[2026-12-16 12:00] ✅ DECISION note {i} {}", "y".repeat(250)),
+            })).collect::<Vec<_>>(),
+            "workers": [
+                {"id": "w-1", "name": "swift-owl", "status": "active"},
+                {"id": "w-2", "name": "calm-badger", "status": "idle"},
+            ],
+            "pending": (0..100).map(|i| json!({"id": i, "prompt": "pending ".repeat(100)})).collect::<Vec<_>>(),
+            "directions": (0..100).map(|i| json!({"id": i, "prompt": "dir ".repeat(100)})).collect::<Vec<_>>(),
+            "operator_asks": [
+                {"id": 99, "key": "k".repeat(20_000), "ask": "Do not drop this ask", "at": "2026-12-16T11:51:00Z", "status": "unanswered", "answered_at": null, "next_step": "answer it or do it now"},
+                {"id": 100, "key": "done", "ask": "Already answered", "at": "2026-12-16T11:00:00Z", "status": "answered", "answered_at": "2026-12-16T11:05:00Z", "next_step": "confirm it is done"},
+            ],
+        }))
+        .unwrap();
+        let extreme_bytes = encode_bounded_receipt(&mut extreme).unwrap();
+        assert!(
+            extreme_bytes.len() <= MAX_HANDOFF_RECEIPT_BYTES,
+            "extreme receipt {} exceeded cap {}",
+            extreme_bytes.len(),
+            MAX_HANDOFF_RECEIPT_BYTES
+        );
+        let parsed_extreme: cas_store::SupervisorLaneSnapshot = serde_json::from_slice(&extreme_bytes).unwrap();
+        assert!(
+            parsed_extreme.operator_asks.iter().any(|ask| ask["id"] == 99 && ask["answered_at"].is_null()),
+            "unanswered ask must survive extreme truncation"
+        );
+        assert_eq!(parsed_extreme.workers.len(), 2, "live workers must survive extreme task bloat");
+        assert!(
+            (0..3).all(|i| parsed_extreme.tasks.iter().any(|t| t["id"] == format!("cas-run-{i}"))),
+            "parked awaiting_merge tasks must sort ahead of trimmed in_progress tasks"
+        );
+    }
 }

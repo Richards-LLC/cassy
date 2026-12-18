@@ -36,6 +36,7 @@ pub use integration::{ProcessGroup, TargetCacheHooks};
 pub use named::ProcessFixture;
 pub use lane::LanePreviewRecord;
 
+const INVENTORY_BUDGET: Duration = Duration::from_secs(8);
 const QUARANTINE_PREFIX: &str = ".cas-target-gc-";
 const MANAGED_BRANCH_PREFIXES: [&str; 2] = ["epic/", "release/"];
 const MANAGED_WORKTREE_PREFIXES: [&str; 2] = ["epic-", "release-"];
@@ -173,7 +174,7 @@ impl TargetCacheReport {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct ScannedCache {
     path: PathBuf,
     worktree: PathBuf,
@@ -183,6 +184,7 @@ struct ScannedCache {
     newest_write: Option<SystemTime>,
     interrupted_cleanup: bool,
     unsafe_reason: Option<String>,
+    blocked: Option<(CacheDisposition, String)>,
     ownership: CacheOwnership,
     git_admin_dir: Option<PathBuf>,
     git_branch: Option<String>,
@@ -285,19 +287,6 @@ pub fn reclaim_scratch_for_admission(
 ) -> io::Result<TargetCacheReport> {
     let review_bytes = crate::factory_review_scratch::reclaim_targets(cas_root, None);
     let mut report = inspect_scoped_with_probe(cas_root, policy, &[], &[], false, true, &probe, None, None)?;
-    // Apparent file sizes may include hard-linked seed data. Keep the idle
-    // fallback candidates available and stop on measured free space instead.
-    for cache in &mut report.caches {
-        if report.filesystem.pressure && cache.disposition == CacheDisposition::Eligible {
-            cache.disposition = CacheDisposition::Selected;
-        }
-    }
-    report.selected_bytes = report
-        .caches
-        .iter()
-        .filter(|cache| cache.disposition == CacheDisposition::Selected)
-        .map(|cache| cache.bytes)
-        .sum();
     cleanup_selected_with_capacity(
         cas_root,
         &mut report,
@@ -383,7 +372,8 @@ fn inspect_scoped_with_probe(
     let reserved_builders = config.max_concurrent_builders;
     capacity.pressure = crate::factory_build_guard::disk_pressure(&capacity, reserved_builders);
     let now = SystemTime::now();
-    let deadline = deadline.or_else(|| dry_run.then(|| Instant::now() + Duration::from_secs(8)));
+    let deadline = (dry_run || named.is_some())
+        .then(|| deadline.unwrap_or_else(|| Instant::now() + INVENTORY_BUDGET));
     let mut scanned = discover_caches_scoped(
         repo_root,
         cas_root,
@@ -392,11 +382,21 @@ fn inspect_scoped_with_probe(
         deadline,
         named,
     );
-    let mut inventory_complete = scanned.iter().all(|cache| cache.snapshot.is_some());
     let canonical_live_roots: HashSet<PathBuf> = live_worktree_roots
         .iter()
         .filter_map(|path| path.canonicalize().ok())
         .collect();
+    if named.is_none() {
+        #[cfg(unix)]
+        preflight_slots(cas_root, &mut scanned, &canonical_live_roots, policy, now, deadline);
+        scanned.sort_by_key(|cache| cache.blocked.is_some());
+        let first_busy = scanned.partition_point(|cache| cache.blocked.is_none());
+        let (idle, busy) = scanned.split_at_mut(first_busy);
+        for group in [idle, busy] {
+            measure_inventory(group, || deadline.is_some_and(|end| Instant::now() >= end));
+        }
+    }
+    let mut inventory_complete = scanned.iter().all(|cache| cache.snapshot.is_some());
     let report_probe: CacheProcessProbe = if cfg!(target_os = "macos") && named.is_some() {
         |_, _, _, _, _| None
     } else {
@@ -411,12 +411,13 @@ fn inspect_scoped_with_probe(
             .map(|age| age.as_secs());
         let (disposition, reason) = if let Some(reason) = cache.unsafe_reason {
             (CacheDisposition::UnsafePath, reason)
-        } else if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            inventory_complete = false;
-            (
-                CacheDisposition::Indeterminate,
-                "report inventory budget exhausted; retained".into(),
-            )
+        } else if let Some((state, mut reason)) = cache.blocked {
+            if cache.snapshot.is_none() {
+                reason.push_str(", size unmeasured");
+            }
+            (state, reason)
+        } else if cache.snapshot.is_none() {
+            (CacheDisposition::Indeterminate, "inventory budget exhausted, size unmeasured, cache retained".into())
         } else if cache.ownership == CacheOwnership::Unknown {
             (
                 CacheDisposition::OwnershipUncertain,
@@ -426,6 +427,17 @@ fn inspect_scoped_with_probe(
                     "unknown owner; review-only. Remediation: manual review, then gc_cleanup reclaim_unknown_target=<exact absolute cache path> force=true dry_run=false; positive quiet window and native/build guards remain mandatory; no ownership adoption".into()
                 },
             )
+        } else if slot_path(&cache.path) && named.is_none() {
+            if !cache.snapshot.as_ref().is_some_and(legacy::Snapshot::admissible) {
+                (CacheDisposition::UnsafePath, "unsafe scratch target snapshot".into())
+            } else if cache.newest_write.is_some_and(|time| recent(now, time, policy)) {
+                (CacheDisposition::RecentWrite, format!("newest write is younger than {}s", policy.min_idle_secs))
+            } else {
+                (CacheDisposition::Eligible, "idle released build slot".into())
+            }
+        } else if deadline.is_some_and(|end| Instant::now() >= end) {
+            inventory_complete = false;
+            (CacheDisposition::Indeterminate, "inventory budget exhausted before process check".into())
         } else if let Err((disposition, reason)) = cache_admission_at(
             cas_root,
             &cache.worktree,
@@ -438,10 +450,7 @@ fn inspect_scoped_with_probe(
             report_probe,
         ) {
             (disposition, reason)
-        } else if cache.newest_write.is_some_and(|modified| {
-            now.duration_since(modified).unwrap_or_default()
-                < Duration::from_secs(policy.min_idle_secs)
-        }) {
+        } else if cache.newest_write.is_some_and(|modified| recent(now, modified, policy)) {
             (
                 CacheDisposition::RecentWrite,
                 format!("newest write is younger than {}s", policy.min_idle_secs),
@@ -463,11 +472,12 @@ fn inspect_scoped_with_probe(
         };
         let release_warm_on_pressure = capacity.pressure
             && disposition == CacheDisposition::Eligible
-            && (crate::factory_scratch::removed_worker(cas_root, &cache.worktree)
-                && relocated_target(&cache.worktree, &cache.path)
-                || legacy::lane_target(cas_root, &cache.worktree, &cache.path)
-                    && !relocated_target(&cache.worktree, &cache.path)
-                    && legacy::terminal_dead_owner(cas_root, &cache.worktree));
+            && if relocated_target(&cache.worktree, &cache.path) {
+                crate::factory_scratch::removed_worker(cas_root, &cache.worktree)
+            } else {
+                legacy::lane_target(cas_root, &cache.worktree, &cache.path)
+                    && legacy::terminal_dead_owner(cas_root, &cache.worktree)
+            };
         let named_identity = named.and_then(|_| cache.snapshot.as_ref()?.root_identity());
         records.push(TargetCacheRecord {
             path: cache.path,
@@ -633,7 +643,7 @@ fn cleanup_selected_using(
         live_worktree_roots,
         reclaim_unknown_target,
         proc_root,
-        None,
+        if reclaim_unknown_target.is_none() { Some(&capacity_status) } else { None },
     )
 }
 
@@ -714,23 +724,44 @@ fn cleanup_selected_with_capacity(
         .checked_sub(Duration::from_secs(policy.min_idle_secs))
         .unwrap_or(UNIX_EPOCH);
     let mut ordinal = 0u64;
-    report
-        .caches
-        .sort_by_key(|record| record.newest_write_unix_secs);
-    let low_available = report
-        .filesystem
-        .total_bytes
-        .saturating_mul(u64::from(100 - policy.low_watermark_percent))
-        / 100;
-
-    for record in report
-        .caches
-        .iter_mut()
-        .filter(|record| record.disposition == CacheDisposition::Selected)
-    {
-        if capacity_probe.is_some() && report.filesystem.available_bytes >= low_available {
-            record.disposition = CacheDisposition::Eligible;
-            record.reason = "low watermark reached by measured free space".into();
+    report.caches.sort_by_key(reclaim_order);
+    let mut pressure = HashMap::new();
+    let main_device = crate::factory_scratch::filesystem_id(&report.filesystem_path)?;
+    if let Some(probe) = capacity_probe {
+        for record in &report.caches {
+            if record.disposition == CacheDisposition::Selected {
+                let device = crate::factory_scratch::filesystem_id(&record.path)?;
+                if let std::collections::hash_map::Entry::Vacant(entry) = pressure.entry(device) {
+                    entry.insert(if device == main_device {
+                        report.filesystem.clone()
+                    } else {
+                        probe(&record.path, policy)?
+                    });
+                }
+            }
+        }
+    }
+    for record in &mut report.caches {
+        let mut device = None;
+        if capacity_probe.is_some() && matches!(record.disposition, CacheDisposition::Selected | CacheDisposition::Eligible) {
+            let Ok(id) = crate::factory_scratch::filesystem_id(&record.path) else {
+                record.disposition = CacheDisposition::Indeterminate;
+                record.reason = "filesystem identity unavailable before cleanup".into();
+                continue;
+            };
+            let Some(status) = pressure.get(&id) else { continue };
+            if status.available_bytes >= low_available(status, policy) {
+                record.disposition = CacheDisposition::Eligible;
+                record.reason = "low watermark reached by measured free space".into();
+                continue;
+            }
+            if record.disposition == CacheDisposition::Eligible {
+                record.disposition = CacheDisposition::Selected;
+                report.selected_bytes = report.selected_bytes.saturating_add(record.bytes);
+            }
+            device = Some(id);
+        }
+        if record.disposition != CacheDisposition::Selected {
             continue;
         }
         let explicit_unknown =
@@ -768,6 +799,14 @@ fn cleanup_selected_with_capacity(
             record.reason = format!("newest write is younger than {}s", policy.min_idle_secs);
             continue;
         }
+        #[cfg(unix)]
+        let process_probe: CacheProcessProbe = if reclaim_unknown_target.is_none()
+            && slot_path(&record.path) && relocated_target(&record.worktree, &record.path)
+        {
+            slot_process_probe
+        } else {
+            process_probe
+        };
         let mut guard = match cache_admission_at(
             cas_root,
             &rescanned.worktree,
@@ -930,8 +969,17 @@ fn cleanup_selected_with_capacity(
                 record.disposition = CacheDisposition::Reclaimed;
                 record.reason = "reclaimed regenerable Cargo artifacts".to_string();
                 report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(record.bytes);
-                if let Some(probe) = capacity_probe {
-                    report.filesystem = probe(&report.filesystem_path, policy)?;
+                if let (Some(probe), Some(id)) = (capacity_probe, device) {
+                    let status = if id == main_device {
+                        report.filesystem = probe(&report.filesystem_path, policy)?;
+                        report.filesystem.pressure = crate::factory_build_guard::disk_pressure(
+                            &report.filesystem, report.reserved_builders,
+                        );
+                        report.filesystem.clone()
+                    } else {
+                        probe(record.path.parent().unwrap(), policy)?
+                    };
+                    pressure.insert(id, status);
                 }
             }
             Err(error) => {
@@ -966,6 +1014,14 @@ fn cleanup_selected_with_capacity(
     Ok(())
 }
 
+fn low_available(capacity: &FilesystemCapacity, policy: TargetCachePolicy) -> u64 {
+    capacity.total_bytes.saturating_mul(100u64.saturating_sub(policy.low_watermark_percent as u64)) / 100
+}
+
+fn reclaim_order(record: &TargetCacheRecord) -> (std::cmp::Reverse<u64>, Option<u64>) {
+    (std::cmp::Reverse(record.bytes), record.newest_write_unix_secs)
+}
+
 fn plan_records(
     records: &mut [TargetCacheRecord],
     capacity: &FilesystemCapacity,
@@ -995,12 +1051,8 @@ fn plan_records(
         return;
     }
 
-    let target_available = capacity
-        .total_bytes
-        .saturating_mul(100u64.saturating_sub(policy.low_watermark_percent as u64))
-        / 100;
-    let mut bytes_needed = target_available.saturating_sub(capacity.available_bytes);
-    eligible.sort_by_key(|index| records[*index].newest_write_unix_secs);
+    let mut bytes_needed = low_available(capacity, policy).saturating_sub(capacity.available_bytes);
+    eligible.sort_by_key(|index| reclaim_order(&records[*index]));
     for index in eligible {
         if bytes_needed == 0 || records[index].disposition != CacheDisposition::Eligible {
             continue;
@@ -1009,7 +1061,7 @@ fn plan_records(
         records[index].reason = if records[index].release_warm_on_pressure {
             "selected dead lane under pressure; warm reservation released; cleanup revalidates provenance, owner and locks".into()
         } else {
-            "selected oldest-first to reach the low watermark".into()
+            "selected largest-first to reach the low watermark".into()
         };
         bytes_needed = bytes_needed.saturating_sub(records[index].bytes);
     }
@@ -1021,7 +1073,9 @@ fn discover_caches(
     cas_root: &Path,
     known_worktree_roots: &[PathBuf],
 ) -> Vec<ScannedCache> {
-    discover_caches_scoped(repo_root, cas_root, known_worktree_roots, false, None, None)
+    let mut caches = discover_caches_scoped(repo_root, cas_root, known_worktree_roots, false, None, None);
+    measure_inventory(&mut caches, || false);
+    caches
 }
 
 fn discover_caches_scoped(
@@ -1100,7 +1154,7 @@ fn discover_caches_scoped(
         let git_identity = git_identities.get(&root);
         let target = root.join("target");
         if fs::symlink_metadata(&target).is_ok() {
-            let mut cache = scan_cache_until(&root, &target, false, deadline)
+            let mut cache = scan_root(&root, &target, false)
                 .unwrap_or_else(|error| scan_error_record(root.clone(), target, false, error));
             cache.ownership = ownership;
             cache.git_admin_dir = git_identity.and_then(|identity| identity.git_admin_dir.clone());
@@ -1116,7 +1170,7 @@ fn discover_caches_scoped(
                     .starts_with(QUARANTINE_PREFIX)
                 {
                     let path = entry.path();
-                    let mut cache = scan_cache_until(&root, &path, true, deadline)
+                    let mut cache = scan_root(&root, &path, true)
                         .unwrap_or_else(|error| scan_error_record(root.clone(), path, true, error));
                     cache.ownership = ownership;
                     cache.git_admin_dir =
@@ -1168,7 +1222,7 @@ fn discover_caches_scoped(
             {
                 ownership = CacheOwnership::Durable;
             }
-            let mut cache = scan_cache_until(&worktree, &path, interrupted, deadline)
+            let mut cache = scan_root(&worktree, &path, interrupted)
                 .unwrap_or_else(|error| {
                     scan_error_record(worktree.clone(), path, interrupted, error)
                 });
@@ -1186,14 +1240,14 @@ fn discover_caches_scoped(
         let path = entry.path();
         let Some(worktree) = owner::slot_worktree(cas_root, &path) else { continue };
         let interrupted = path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(QUARANTINE_PREFIX));
-        let cache = scan_cache_until(&worktree, &path, interrupted, deadline)
+        let cache = scan_root(&worktree, &path, interrupted)
             .unwrap_or_else(|error| scan_error_record(worktree, path, interrupted, error));
         caches.push(cache);
     }
     let retired = cas_root.join("merge-sweeps/assembly-target");
     if !scratch_only && fs::symlink_metadata(&retired).is_ok() {
         let worktree = cas_root.join("merge-sweeps");
-        let mut cache = scan_cache_until(&worktree, &retired, false, deadline)
+        let mut cache = scan_root(&worktree, &retired, false)
             .unwrap_or_else(|error| scan_error_record(worktree, retired, false, error));
         cache.ownership = CacheOwnership::Unknown;
         caches.push(cache);
@@ -1435,16 +1489,10 @@ fn scan_error_record(
     ScannedCache {
         path,
         worktree,
-        bytes: 0,
-        scan_elapsed_ms: 0,
-        snapshot: None,
-        newest_write: None,
         interrupted_cleanup,
         unsafe_reason: Some(format!("scan failed closed: {error}")),
         ownership: CacheOwnership::Durable,
-        git_admin_dir: None,
-        git_branch: None,
-        git_commit: None,
+        ..ScannedCache::default()
     }
 }
 
@@ -1486,7 +1534,20 @@ fn scan_cache_until(
     interrupted_cleanup: bool,
     deadline: Option<Instant>,
 ) -> io::Result<ScannedCache> {
-    let started = Instant::now();
+    let mut cache = scan_root(worktree, path, interrupted_cleanup)?;
+    if cache.unsafe_reason.is_none() {
+        measure_inventory(std::slice::from_mut(&mut cache), || deadline.is_some_and(|end| Instant::now() >= end));
+        if let Some(reason) = cache.unsafe_reason {
+            return Err(io::Error::other(reason));
+        }
+        if cache.snapshot.is_none() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "inventory budget exhausted"));
+        }
+    }
+    Ok(cache)
+}
+
+fn scan_root(worktree: &Path, path: &Path, interrupted_cleanup: bool) -> io::Result<ScannedCache> {
     let relocated = relocated_target(worktree, path);
     let worktree_metadata = fs::symlink_metadata(worktree);
     let missing_scratch_owner = relocated
@@ -1503,16 +1564,10 @@ fn scan_cache_until(
         return Ok(ScannedCache {
             path: path.to_path_buf(),
             worktree: worktree.to_path_buf(),
-            bytes: 0,
-            scan_elapsed_ms: 0,
-            snapshot: None,
-            newest_write: None,
             interrupted_cleanup,
             unsafe_reason: Some("worktree root is a symlink or not a directory".to_string()),
             ownership: CacheOwnership::Durable,
-            git_admin_dir: None,
-            git_branch: None,
-            git_commit: None,
+            ..ScannedCache::default()
         });
     }
     let metadata = fs::symlink_metadata(path)?;
@@ -1520,16 +1575,10 @@ fn scan_cache_until(
         return Ok(ScannedCache {
             path: path.to_path_buf(),
             worktree: worktree.to_path_buf(),
-            bytes: 0,
-            scan_elapsed_ms: 0,
-            snapshot: None,
-            newest_write: None,
             interrupted_cleanup,
             unsafe_reason: Some("cache root is a symlink or not a directory".to_string()),
             ownership: CacheOwnership::Durable,
-            git_admin_dir: None,
-            git_branch: None,
-            git_commit: None,
+            ..ScannedCache::default()
         });
     }
     let canonical_worktree = if missing_scratch_owner {
@@ -1547,56 +1596,226 @@ fn scan_cache_until(
         return Ok(ScannedCache {
             path: path.to_path_buf(),
             worktree: canonical_worktree,
-            bytes: 0,
-            scan_elapsed_ms: 0,
-            snapshot: None,
-            newest_write: None,
             interrupted_cleanup,
             unsafe_reason: Some("cache path escaped its exact worktree parent".to_string()),
             ownership: CacheOwnership::Durable,
-            git_admin_dir: None,
-            git_branch: None,
-            git_commit: None,
+            ..ScannedCache::default()
         });
     }
 
     if relocated && canonical_path != path {
         return Err(io::Error::other("scratch target has a symlinked ancestor"));
     }
-    let mut snapshot = legacy::Snapshot::new();
-    let mut bytes = 0u64;
-    let mut newest_write = metadata.modified().ok();
-    for entry in WalkDir::new(&canonical_path).follow_links(false) {
-        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "report inventory budget exhausted; size and idle evidence incomplete",
-            ));
-        }
-        let entry = entry.map_err(io::Error::other)?;
-        let metadata = entry.metadata().map_err(io::Error::other)?;
-        snapshot.record(&canonical_path, &entry, &metadata)?;
-        if metadata.is_file() {
-            bytes = bytes.saturating_add(metadata.len());
-        }
-        if let Ok(modified) = metadata.modified() {
-            newest_write = Some(newest_write.map_or(modified, |current| current.max(modified)));
-        }
-    }
     Ok(ScannedCache {
         path: canonical_path,
         worktree: canonical_worktree,
-        bytes,
-        scan_elapsed_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
-        snapshot: Some(snapshot),
-        newest_write,
+        newest_write: metadata.modified().ok(),
         interrupted_cleanup,
-        unsafe_reason: None,
         ownership: CacheOwnership::Durable,
-        git_admin_dir: None,
-        git_branch: None,
-        git_commit: None,
+        ..ScannedCache::default()
     })
+}
+
+fn measure_inventory(caches: &mut [ScannedCache], mut expired: impl FnMut() -> bool) {
+    let mut pending = std::collections::VecDeque::new();
+    for cache in caches.iter_mut().filter(|cache| cache.unsafe_reason.is_none()) {
+        let walk = WalkDir::new(&cache.path).follow_links(false).max_open(1).into_iter();
+        pending.push_back((cache, walk, legacy::Snapshot::new(), 0u64, Duration::ZERO));
+    }
+    while let Some((cache, mut walk, mut snapshot, mut bytes, mut elapsed)) = pending.pop_front() {
+        let started = Instant::now();
+        let result = (|| -> io::Result<bool> {
+            for _ in 0..256 {
+                if expired() {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                let Some(entry) = walk.next() else { return Ok(true) };
+                let entry = entry.map_err(io::Error::other)?;
+                let metadata = entry.metadata().map_err(io::Error::other)?;
+                snapshot.record(&cache.path, &entry, &metadata)?;
+                if metadata.is_file() {
+                    bytes = bytes.saturating_add(metadata.len());
+                }
+                let modified = metadata.modified()?;
+                cache.newest_write = Some(cache.newest_write.map_or(modified, |time| time.max(modified)));
+            }
+            Ok(false)
+        })();
+        elapsed += started.elapsed();
+        cache.scan_elapsed_ms = elapsed.as_millis() as u64;
+        match result {
+            Ok(true) => {
+                cache.bytes = bytes;
+                cache.snapshot = Some(snapshot);
+            }
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => break,
+            Ok(false) => pending.push_back((cache, walk, snapshot, bytes, elapsed)),
+            Err(error) => cache.unsafe_reason = Some(format!("scan failed closed: {error}")),
+        }
+    }
+}
+
+fn recent(now: SystemTime, modified: SystemTime, policy: TargetCachePolicy) -> bool {
+    now.duration_since(modified).unwrap_or_default() < Duration::from_secs(policy.min_idle_secs)
+}
+
+fn slot_path(path: &Path) -> bool {
+    #[cfg(unix)]
+    return owner::slot_key(path).is_some();
+    #[cfg(not(unix))]
+    { let _ = path; false }
+}
+
+#[cfg(unix)]
+fn preflight_slots(
+    cas_root: &Path,
+    caches: &mut [ScannedCache],
+    live: &HashSet<PathBuf>,
+    policy: TargetCachePolicy,
+    now: SystemTime,
+    deadline: Option<Instant>,
+) {
+    let slots = owner::slot_directory(cas_root);
+    let mut candidates = Vec::new();
+    for cache in caches.iter_mut().filter(|cache| slot_path(&cache.path) && cache.unsafe_reason.is_none()) {
+        cache.blocked = if live.contains(&cache.worktree) {
+            Some((CacheDisposition::LiveProcess, "registered live slot owner".into()))
+        } else if deadline.is_some_and(|end| Instant::now() >= end) {
+            Some((CacheDisposition::Indeterminate, "slot lease unverified within inventory budget".into()))
+        } else if let Err(block) = slot_lease(cas_root, &cache.worktree, &cache.path) {
+            Some(block)
+        } else if cache.newest_write.is_some_and(|time| recent(now, time, policy)) {
+            Some((CacheDisposition::RecentWrite, "recent write to slot root".into()))
+        } else {
+            None
+        };
+        if cache.blocked.is_none() {
+            candidates.push(cache);
+        }
+    }
+    if candidates.is_empty() {
+        return;
+    }
+    #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
+    let fixture = named::fixture_process_root(cas_root);
+    let proc_root = Path::new("/proc");
+    #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
+    let proc_root = fixture.as_deref().unwrap_or(proc_root);
+    let registered = crate::store::open_agent_store(cas_root).ok()
+        .and_then(|store| store.list(None).ok())
+        .map(|agents| agents.iter().filter_map(|agent| {
+            let path = Path::new(agent.metadata.get("clone_path")?);
+            Some(path.canonicalize().unwrap_or_else(|_| path.to_owned()))
+        }).collect::<HashSet<_>>());
+    let busy = live_slots(proc_root, &slots, &[], deadline);
+    for cache in candidates {
+        cache.blocked = if let Some(state) = slot_process_block(busy.as_ref(), &cache.path, &cache.path) {
+            Some((state, "process evidence does not establish an idle slot".into()))
+        } else if let Some(owners) = &registered {
+            if owners.contains(&cache.worktree) {
+                legacy::owner_gate(cas_root, &cache.worktree).err()
+            } else {
+                None
+            }
+        } else {
+            Some((CacheDisposition::Indeterminate, "slot owner registry unavailable".into()))
+        };
+    }
+}
+
+#[cfg(unix)]
+fn slot_lease(cas_root: &Path, worktree: &Path, cache: &Path) -> Result<(), (CacheDisposition, String)> {
+    match owner::for_gc(cas_root, worktree, cache) {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err((CacheDisposition::Indeterminate, "missing scratch target provenance".into())),
+        Err(error) => Err((
+            if error.kind() == io::ErrorKind::WouldBlock {
+                CacheDisposition::LiveProcess
+            } else {
+                CacheDisposition::Indeterminate
+            },
+            error.to_string(),
+        )),
+    }
+}
+
+#[cfg(unix)]
+fn slot_process_block(
+    live: Option<&HashSet<PathBuf>>, original: &Path, current: &Path,
+) -> Option<CacheDisposition> {
+    match live {
+        None => Some(CacheDisposition::Indeterminate),
+        Some(paths) if paths.contains(original) || paths.contains(current) => Some(CacheDisposition::LiveProcess),
+        Some(_) => None,
+    }
+}
+
+#[cfg(unix)]
+fn slot_process_probe(
+    original: &Path, current: &Path, descriptors: &[i32], _: bool, proc_root: &Path,
+) -> Option<CacheDisposition> {
+    let Some(slots) = current.parent() else { return Some(CacheDisposition::Indeterminate) };
+    let live = live_slots(proc_root, slots, descriptors, None);
+    slot_process_block(live.as_ref(), original, current)
+}
+
+#[cfg(target_os = "linux")]
+use process_probe::live_slots;
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn live_slots(_: &Path, _: &Path, _: &[i32], _: Option<Instant>) -> Option<HashSet<PathBuf>> {
+    None
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn mark_slot_path(live: &mut HashSet<PathBuf>, slots: &Path, path: &Path) {
+    if let Ok(relative) = path.strip_prefix(slots)
+        && let Some(name) = relative.iter().next()
+    {
+        live.insert(slots.join(name));
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn mark_slot_arguments(live: &mut HashSet<PathBuf>, slots: &Path, bytes: &[u8]) {
+    use std::os::unix::ffi::OsStrExt;
+    let prefix = slots.as_os_str().as_bytes();
+    for arg in bytes.split(|byte| *byte == 0) {
+        for (offset, _) in arg.iter().enumerate().filter(|(_, byte)| **byte == b'/') {
+            if arg[offset..].starts_with(prefix) {
+                mark_slot_path(live, slots, Path::new(std::ffi::OsStr::from_bytes(&arg[offset..])));
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
+fn visit_cargo_targets(
+    bytes: &[u8],
+    cwd: Option<&Path>,
+    mut visit: impl FnMut(&Path),
+) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut args = bytes.split(|byte| *byte == 0);
+    while let Some(arg) = args.next() {
+        let value = if arg == b"--target-dir" {
+            args.next()
+        } else {
+            arg.strip_prefix(b"--target-dir=").or_else(|| arg.strip_prefix(b"CARGO_TARGET_DIR="))
+        };
+        let Some(value) = value.filter(|value| !value.is_empty()) else { continue };
+        let path = Path::new(std::ffi::OsStr::from_bytes(value));
+        let resolved = if path.is_absolute() {
+            path.to_owned()
+        } else {
+            cwd.ok_or_else(|| io::Error::other("relative Cargo target without process cwd"))?.join(path)
+        };
+        visit(&resolved);
+        if let Ok(canonical) = resolved.canonicalize() {
+            visit(&canonical);
+        }
+    }
+    Ok(())
 }
 
 type CacheProcessProbe = fn(&Path, &Path, &[i32], bool, &Path) -> Option<CacheDisposition>;
@@ -1667,20 +1886,7 @@ fn cache_admission_at(
                 )
             })?;
         if !lock && (owner::slot_key(cache).is_some() || cache.join(owner::MARKER).exists()) {
-            let _lease = owner::for_gc(cas_root, worktree, cache)
-                .and_then(|lease| {
-                    lease.ok_or_else(|| io::Error::other("missing scratch target provenance"))
-                })
-                .map_err(|error| {
-                    (
-                        if error.kind() == io::ErrorKind::WouldBlock {
-                            CacheDisposition::LiveProcess
-                        } else {
-                            CacheDisposition::Indeterminate
-                        },
-                        error.to_string(),
-                    )
-                })?;
+            slot_lease(cas_root, worktree, cache)?;
         }
         // cas-49163: a relocated target is in use only by a process using the
         // target itself (cargo's lock, rustc output, a test binary). A worker's
@@ -1891,6 +2097,162 @@ fn live_process_uses(worktree: &Path, cache: &Path) -> bool {
 fn process_uses(worktree: &Path, cache: &Path, own_lock_fd: Option<i32>) -> bool {
     let descriptors: Vec<_> = own_lock_fd.into_iter().collect();
     process_uses_many(worktree, cache, &descriptors)
+}
+
+#[cfg(target_os = "macos")]
+fn live_slots(
+    _: &Path, slots: &Path, descriptors: &[i32], deadline: Option<Instant>,
+) -> Option<HashSet<PathBuf>> {
+    let pids = macos_process_ids().ok()?;
+    let own = std::process::id() as libc::pid_t;
+    if !pids.contains(&own) || pids.iter().any(|pid| *pid < 0) {
+        return None;
+    }
+    // SAFETY: these calls query process constants and take no pointers.
+    let uid = unsafe { libc::geteuid() };
+    let mut args = vec![0u8; usize::try_from(unsafe { libc::sysconf(libc::_SC_ARG_MAX) }).ok()?];
+    let mut live = HashSet::new();
+    for pid in pids.into_iter().filter(|pid| *pid != 0) {
+        if deadline.is_some_and(|end| Instant::now() >= end) {
+            return None;
+        }
+        let exempt = if pid == own { descriptors } else { &[] };
+        if macos_slot_paths(pid, slots, exempt, &mut args, &mut live, deadline).is_none()
+            && !macos_unreadable_process_is_irrelevant(pid, uid)
+        {
+            return None;
+        }
+    }
+    Some(live)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_slot_paths(
+    pid: libc::pid_t, slots: &Path, exempt: &[i32], args: &mut [u8],
+    live: &mut HashSet<PathBuf>, deadline: Option<Instant>,
+) -> Option<()> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut size = args.len();
+    // SAFETY: the MIB and writable buffer live through this bounded call.
+    if unsafe {
+        libc::sysctl(mib.as_mut_ptr(), mib.len() as u32, args.as_mut_ptr().cast(),
+            &mut size, std::ptr::null_mut(), 0)
+    } != 0 || size <= 4 {
+        return None;
+    }
+    let args = args.get(4..size)?;
+    mark_slot_arguments(live, slots, args);
+    fn vnode_path(info: &libc::vnode_info_path) -> Option<PathBuf> {
+        use std::os::unix::ffi::OsStrExt;
+        let bytes = info.vip_path.as_flattened();
+        let end = bytes.iter().position(|c| *c == 0)?;
+        if end == 0 || end + 1 == bytes.len() { return None; }
+        let path = bytes[..end].iter().map(|c| *c as u8).collect::<Vec<_>>();
+        let path = PathBuf::from(std::ffi::OsStr::from_bytes(&path));
+        path.is_absolute().then_some(path)
+    }
+    // SAFETY: the native structs contain integers only. Each buffer has
+    // the size passed to libproc and is read only after an exact fill.
+    let mut cwd: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of_val(&cwd) as i32;
+    if unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, (&raw mut cwd).cast(), size) } != size {
+        return None;
+    }
+    let cwd = vnode_path(&cwd.pvi_cdir)?;
+    mark_slot_path(live, slots, &cwd);
+    visit_cargo_targets(args, Some(&cwd), |path| mark_slot_path(live, slots, path)).ok()?;
+
+    // SAFETY: null/zero requests a size. Keep headroom for newly opened fds
+    // and refuse an apparently full (possibly truncated) result.
+    let needed = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+    if needed <= 0 { return None; }
+    let row = libc::PROC_PIDLISTFD_SIZE;
+    let mut fds = vec![libc::proc_fdinfo { proc_fd: 0, proc_fdtype: 0 }; (needed / row + 32) as usize];
+    let capacity = i32::try_from(std::mem::size_of_val(fds.as_slice())).ok()?;
+    let filled = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), capacity) };
+    if filled <= 0 || filled >= capacity || filled % row != 0 { return None; }
+    // SAFETY: mirrors Darwin sys/proc_info.h vnode_fdinfowithpath, including proc_fileinfo.
+    #[repr(C)]
+    struct VnodeFd {
+        flags: [u32; 2],
+        offset: i64,
+        kind_and_guard: [u32; 2],
+        path: libc::vnode_info_path,
+    }
+    const PROC_PIDFDVNODEPATHINFO: i32 = 2;
+    for fd in &fds[..(filled / row) as usize] {
+        if fd.proc_fdtype != libc::PROX_FDTYPE_VNODE as u32 || exempt.contains(&fd.proc_fd) {
+            continue;
+        }
+        // SAFETY: integer fields, exact-sized writable result as above.
+        let mut info: VnodeFd = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of_val(&info) as i32;
+        let read = unsafe {
+            libc::proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, (&raw mut info).cast(), size)
+        };
+        if read != size {
+            if read == 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EBADF) {
+                continue; // Descriptor closed between list and lookup.
+            }
+            return None;
+        }
+        mark_slot_path(live, slots, &vnode_path(&info.path)?);
+    }
+
+    // SAFETY: Darwin sys/proc_info.h proc_regionwithpathinfo starts with
+    // proc_regioninfo (80 bytes before pri_address and pri_size).
+    #[repr(C)]
+    struct RegionWithPath {
+        attributes: [u64; 10],
+        address: u64,
+        size: u64,
+        vnode: libc::vnode_info_path,
+    }
+    const PROC_PIDREGIONPATHINFO: i32 = 8;
+    mark_mapped_slots(live, slots, |address| {
+        if deadline.is_some_and(|end| Instant::now() >= end) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let mut region = std::mem::MaybeUninit::<RegionWithPath>::uninit();
+        let size = std::mem::size_of::<RegionWithPath>() as i32;
+        // SAFETY: libproc receives an aligned writable result of the indicated size.
+        let read = unsafe {
+            libc::proc_pidinfo(pid, PROC_PIDREGIONPATHINFO, address, region.as_mut_ptr().cast(), size)
+        };
+        if read == 0 { return Err(io::Error::last_os_error()); }
+        if read != size { return Err(io::ErrorKind::UnexpectedEof.into()); }
+        // SAFETY: exact fill of an integer-only result.
+        let region = unsafe { region.assume_init() };
+        let path = if region.vnode.vip_vi.vi_type == 0 {
+            None
+        } else {
+            Some(vnode_path(&region.vnode).ok_or(io::ErrorKind::InvalidData)?)
+        };
+        Ok((region.address, region.size, path))
+    })
+}
+
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+fn mark_mapped_slots(
+    live: &mut HashSet<PathBuf>,
+    slots: &Path,
+    mut region: impl FnMut(u64) -> io::Result<(u64, u64, Option<PathBuf>)>,
+) -> Option<()> {
+    let mut cursor = 0;
+    let mut saw_file = false;
+    loop {
+        let (address, size, path) = match region(cursor) {
+            Ok(row) => row,
+            Err(error) if saw_file && error.raw_os_error() == Some(libc::EINVAL) => return Some(()),
+            Err(_) => return None,
+        };
+        if address < cursor || size == 0 { return None; }
+        cursor = address.checked_add(size)?;
+        if let Some(path) = path {
+            saw_file = true;
+            mark_slot_path(live, slots, &path);
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]

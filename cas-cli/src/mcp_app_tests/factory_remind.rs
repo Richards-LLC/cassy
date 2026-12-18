@@ -109,6 +109,30 @@ async fn ci_workflow_selector_is_resolved_before_registration_cas_4329e() {
     let bound: Vec<_> = reminders.list_pending_for_target(&agent.id).unwrap().into_iter()
         .map(|reminder| reminder.trigger_filter.unwrap()["workflow"].clone()).collect();
     assert!(bound.contains(&serde_json::json!("19")), "{bound:?}");
+
+    use cas_factory_runtime::factory::daemon::runtime::{ci_watch, queue_and_events};
+    let mut task = cas_types::Task::new("cas-ci".into(), "Parked delivery".into());
+    task.status = cas_types::TaskStatus::AwaitingMerge;
+    task.assignee = Some(agent.id.clone());
+    task.deliverables.factory_branch_anchor = Some(sha.clone());
+    crate::store::open_task_store_local(&cas_root).unwrap().add(&task).unwrap();
+    crate::factory_delivery_wake::arm_event(&cas_root, &agent, &task.id, "ci_completed",
+        &serde_json::json!({"sha": sha, "workflow": "CI"}), false).unwrap();
+    let candidates: Vec<_> = reminders.list_pending_for_target(&agent.id).unwrap().into_iter().map(|row| {
+        let condition = ci_watch::parse_ci_completed(row.trigger_filter.as_ref().unwrap()).unwrap();
+        (row, condition)
+    }).collect();
+    let transport = FactoryTestHost::ci_transport(temp.path()).unwrap();
+    let wakes = ci_watch::collect_ci_wakes(&transport, &candidates);
+    assert_eq!(wakes.len(), 5);
+    let prompts = crate::store::open_prompt_queue_store(&cas_root).unwrap();
+    let agents = std::collections::HashMap::from([(agent.id.clone(), agent.name.clone())]);
+    for wake in wakes {
+        queue_and_events::fire_reminder(&wake.reminder, &reminders, &None, &Some(prompts.clone()),
+            "factory", &agent.name, &agents, Some(&queue_and_events::ReminderTriggerContext::ci(&wake)), &cas_root);
+    }
+    assert_eq!(prompts.peek_all(10).unwrap().len(), 2, "one wake each for workflows 17 and 19");
+    assert!(reminders.list_pending_for_target(&agent.id).unwrap().is_empty());
 }
 
 #[test]

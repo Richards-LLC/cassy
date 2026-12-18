@@ -151,6 +151,7 @@ pub fn test_worker_idle_payload_includes_close_rejected_task_state() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data);
 
@@ -213,6 +214,7 @@ pub fn test_worker_idle_awaiting_merge_close_rejected_debounces_after_first_fire
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data);
 
@@ -340,6 +342,7 @@ pub fn test_idle_events_suppressed_for_removed_workers() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -372,6 +375,7 @@ pub fn test_idle_events_suppressed_for_removed_workers() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     // Two idle ticks are required to cross the consecutive-tick debounce.
@@ -424,6 +428,7 @@ pub fn test_idle_rate_limit_longer_than_general_debounce() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data1);
 
@@ -442,6 +447,7 @@ pub fn test_idle_rate_limit_longer_than_general_debounce() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     // Two idle ticks are required to cross the consecutive-tick debounce.
@@ -518,6 +524,7 @@ pub fn test_no_worker_idle_while_pending_messages_in_queue() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data_with_pending);
 
@@ -962,6 +969,7 @@ fn active_agent_data(agent: AgentSummary) -> DirectorData {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     }
 }
 
@@ -1030,6 +1038,7 @@ pub fn test_supervisor_never_emits_worker_idle() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     detector.initialize(&data_both_idle);
 

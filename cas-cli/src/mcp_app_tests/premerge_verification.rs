@@ -2947,6 +2947,466 @@ fn worktree_merge_parallel_journey_families_cas_ded57() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn agy_verifier_fallback_and_own_delivery_failover_cas_3c8b() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let child = std::env::var_os("CAS_TEST_AGY_CHILD").is_some();
+    let mut env = TestEnvGuard::temp_home();
+    let bin = env.home().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let claude_home = env.home().join(".claude-review");
+    let codex_home = env.home().join(".codex-review");
+    std::fs::create_dir_all(&claude_home).unwrap();
+    std::fs::create_dir_all(codex_home.join("sessions")).unwrap();
+    std::fs::write(codex_home.join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
+    let reset = (chrono::Utc::now() + chrono::Duration::hours(3)).to_rfc3339();
+    std::fs::write(
+        claude_home.join(".cas-claude-usage.json"),
+        serde_json::json!({"identity": null, "observed_at": chrono::Utc::now(), "windows": [
+            {"name": "5h", "used_percent": 10.0, "reset_at": reset, "spend_dollars": null},
+            {"name": "weekly", "used_percent": 20.0, "reset_at": reset, "spend_dollars": null},
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        bin.join("claude"),
+        r#"#!/bin/sh
+[ "$1" = --version ] && { echo '9.9.9 (Claude Code)'; exit 0; }
+if [ "$1" = -p ]; then
+    printf 'claude\n' >> "$CAS_TEST_AGY_LOG"
+    if [ "$CAS_TEST_CLAUDE_MODE" = approve ]; then
+        echo '{"status":"approved","summary":"Claude fallback verdict","confidence":0.9,"files_reviewed":"automatic.rs","issues":"[]"}'
+        exit 0
+    fi
+    echo "You've hit your weekly limit"
+    exit 1
+fi
+echo '{"loggedIn":true}'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        bin.join("codex"),
+        r#"#!/bin/sh
+[ "$1" = --version ] && { echo 'codex-cli 0.174.0'; exit 0; }
+if [ "$1" = login ]; then
+    echo 'Logged in using ChatGPT'
+    exit 0
+fi
+printf 'codex\n' >> "$CAS_TEST_AGY_LOG"
+echo 'ERROR: Your workspace is out of credits. Add credits to continue.' >&2
+exit 1
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(bin.join("bwrap"), "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(bin.join("bwrap"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let agy_bin = bin.join("agy");
+    std::fs::write(
+        &agy_bin,
+        r#"#!/bin/sh
+printf 'agy\n' >> "$CAS_TEST_AGY_LOG"
+[ "$CAS_INTERNAL_LLM" = 1 ] && [ -z "$AGY_LLM_GATEWAY_URL$AGY_LLM_GATEWAY_API_KEY$AGY_LLM_GATEWAY_MODELS" ] || {
+    echo 'gateway env leaked' >&2
+    exit 2
+}
+has_model=0; has_sandbox=0; has_disable=0; has_add_dir=0; has_prompt=0
+prev=""
+for arg in "$@"; do
+    case "$arg" in
+        --effort|--effort=*) echo "forbidden --effort" >&2; exit 2 ;;
+        --sandbox) has_sandbox=1 ;;
+        --disable-slash-commands) has_disable=1 ;;
+        -p=) echo "empty -p" >&2; exit 2 ;;
+        -p=*) has_prompt=1 ;;
+    esac
+    [ "$prev" = --model ] && [ "$arg" = gemini-4-neon-xhigh ] && has_model=1
+    [ "$prev" = --add-dir ] && [ -n "$arg" ] && has_add_dir=1
+    prev="$arg"
+done
+[ "$has_model$has_sandbox$has_disable$has_add_dir$has_prompt" = 11111 ] || {
+    printf 'unexpected agy args: %s\n' "$*" >&2
+    exit 2
+}
+if [ "$CAS_TEST_AGY_MODE" = quota ]; then
+    echo '{"event":"result","result":{"conversation_id":"c1","status":"ERROR","response":"","error":"RESOURCE_EXHAUSTED: weekly limit reached"}}'
+    exit 1
+fi
+if [ "$CAS_TEST_AGY_MODE" = auth ]; then
+    echo 'Error: Please sign in to Antigravity' >&2
+    exit 1
+fi
+printf '%s\n' '{"event":"init","conversation_id":"c1","init":{"model":"gemini-4-neon-xhigh"}}'
+printf '%s\n' '{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE"}}'
+printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"Reviewed.\n```json\n{\"status\":\"approved\",\"summary\":\"Agy verdict recorded\",\"confidence\":0.95,\"files_reviewed\":\"automatic.rs\",\"issues\":\"[]\"}\n```\n"}}'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&agy_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    if !child {
+        let path = std::env::join_paths([bin.clone(), "/usr/bin".into(), "/bin".into()]).unwrap();
+        let module = module_path!().split_once("::").unwrap().1;
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{module}::agy_verifier_fallback_and_own_delivery_failover_cas_3c8b"), "--nocapture"])
+            .env("PATH", path)
+            .env("CAS_TEST_AGY_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+
+    env.set("CAS_TEST_HUB_PATH", &bin);
+    env.set("AGY_LLM_GATEWAY_URL", "http://127.0.0.1:8317");
+    env.set("AGY_LLM_GATEWAY_API_KEY", "test-key");
+    env.set("AGY_LLM_GATEWAY_MODELS", "gemini-3-flash");
+    let log = env.home().join("verifier-log");
+    env.set("CAS_TEST_AGY_LOG", &log);
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(dir.path()).unwrap();
+    env.set("CAS_ROOT", &root);
+    let core = CasCore::with_daemon(root.clone(), None, None);
+    let owner = cas_types::Agent::new_with_role("owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
+    let mut agy_worker = cas_types::Agent::new_with_role("agy-worker".into(), "agy-worker".into(), cas_types::AgentRole::Worker);
+    agy_worker.metadata.insert("worker_cli".into(), "agy".into());
+    let agents = core.open_agent_store().unwrap();
+    agents.register(&owner).unwrap();
+    agents.register(&agy_worker).unwrap();
+
+    let make_dispatch = |id: &str, assignee: Option<&str>| {
+        let mut task = Task::new(id.into(), id.into());
+        task.assignee = assignee.map(str::to_string);
+        core.open_task_store().unwrap().add(&task).unwrap();
+        let dispatch = cas_store::create_verification_dispatch_bound(
+            &root,
+            &task.id,
+            &owner.id,
+            &owner.id,
+            &cas_types::VerificationProofBoundary::task(),
+            chrono::Utc::now() + chrono::Duration::minutes(10),
+            false,
+        )
+        .unwrap();
+        (task, dispatch)
+    };
+
+    let (task_fallback, dispatch_fallback) = make_dispatch("cas-3c8b-fallback", None);
+    std::fs::write(&log, "").unwrap();
+    env.set("CAS_TEST_CLAUDE_MODE", "exhausted");
+    env.set("CAS_TEST_AGY_MODE", "approve");
+    automatic::launch_local(&core, &task_fallback, &dispatch_fallback).unwrap().unwrap().join().unwrap();
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().collect::<Vec<_>>(), ["claude", "codex", "agy"]);
+    let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch_fallback.id)
+        .unwrap()
+        .unwrap_or_else(|| {
+            panic!(
+                "missing agy fallback verdict; notices={:?}",
+                crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap()
+            )
+        });
+    assert_eq!(verdict.status, VerificationStatus::Approved);
+    assert_eq!(verdict.provenance, VerificationProvenance::TaskVerifier);
+    assert_eq!(verdict.summary, "Agy verdict recorded");
+    let trust: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(env.home().join(".gemini/antigravity-cli/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(trust["trustedWorkspaces"].as_array().unwrap().iter().any(|p| p.as_str() == Some(dir.path().to_string_lossy().as_ref())));
+
+    let (task_all_spent, dispatch_all_spent) = make_dispatch("cas-3c8b-spent", None);
+    std::fs::write(&log, "").unwrap();
+    env.set("CAS_TEST_AGY_MODE", "quota");
+    automatic::launch_local(&core, &task_all_spent, &dispatch_all_spent).unwrap().unwrap().join().unwrap();
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().collect::<Vec<_>>(), ["agy"]);
+    let spent_verdict = cas_store::get_verification_for_dispatch(&root, &dispatch_all_spent.id).unwrap().unwrap();
+    assert_eq!(spent_verdict.status, VerificationStatus::SupervisorCall);
+    assert!(automatic::waiting_on_exhausted_accounts(&spent_verdict));
+
+    let _ = std::fs::remove_file(env.home().join(".gemini/antigravity-cli").join(crate::account_selection::EXHAUSTION_MARKER));
+    let _ = std::fs::remove_file(claude_home.join(crate::account_selection::EXHAUSTION_MARKER));
+    let (task_agy_auth, dispatch_agy_auth) = make_dispatch("cas-3c8b-agy-auth", Some(&agy_worker.name));
+    std::fs::write(&log, "").unwrap();
+    env.set("CAS_TEST_AGY_MODE", "auth");
+    env.set("CAS_TEST_CLAUDE_MODE", "approve");
+    automatic::launch_local(&core, &task_agy_auth, &dispatch_agy_auth).unwrap().unwrap().join().unwrap();
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().collect::<Vec<_>>(), ["agy", "claude"]);
+    let fallback_verdict = cas_store::get_verification_for_dispatch(&root, &dispatch_agy_auth.id).unwrap().unwrap();
+    assert_eq!(fallback_verdict.status, VerificationStatus::Approved);
+    assert_eq!(fallback_verdict.summary, "Claude fallback verdict");
+
+    std::fs::remove_file(&agy_bin).unwrap();
+    crate::account_selection::mark_exhausted(&claude_home, chrono::Utc::now()).unwrap();
+    let (task_missing_agy, dispatch_missing_agy) = make_dispatch("cas-3c8b-missing-agy", Some(&agy_worker.name));
+    std::fs::write(&log, "").unwrap();
+    automatic::launch_local(&core, &task_missing_agy, &dispatch_missing_agy).unwrap().unwrap().join().unwrap();
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
+    let missing_verdict = cas_store::get_verification_for_dispatch(&root, &dispatch_missing_agy.id).unwrap().unwrap();
+    assert_eq!(missing_verdict.status, VerificationStatus::SupervisorCall);
+    assert!(automatic::waiting_on_exhausted_accounts(&missing_verdict));
+}
+
+#[cfg(unix)]
+#[test]
+fn gateway_enabled_verifier_routes_all_harnesses_and_fails_closed_cas_3c8b() {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+
+    let child = std::env::var_os("CAS_TEST_GW_CHILD").is_some();
+    let mut env = TestEnvGuard::temp_home();
+    let bin = env.home().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let secret = "gw-verifier-secret-3c8b";
+    let key_file = env.home().join("gateway.key");
+    std::fs::write(&key_file, format!("{secret}\n")).unwrap();
+    std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    let stale_claude = env.home().join(".claude-stale");
+    std::fs::create_dir_all(&stale_claude).unwrap();
+    std::fs::write(stale_claude.join(".cas-flags.json"), r#"{"stale_login":true}"#).unwrap();
+
+    std::fs::write(
+        bin.join("claude"),
+        r#"#!/bin/sh
+[ "$1" = --version ] && { echo '9.9.9 (Claude Code)'; exit 0; }
+[ "$1" = auth ] && { echo '{"loggedIn":false}'; exit 1; }
+printf 'claude\n' >> "$CAS_TEST_GW_LOG"
+[ "$ANTHROPIC_BASE_URL" = "$CAS_TEST_GW_ENDPOINT" ] && [ "$ANTHROPIC_AUTH_TOKEN" = "$CAS_TEST_GW_SECRET" ] && [ -z "$ANTHROPIC_API_KEY" ] || {
+    echo 'missing claude gateway env' >&2
+    exit 2
+}
+case "$CLAUDE_CONFIG_DIR" in
+    *"/claude-home") ;;
+    *) echo "non-neutral CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR" >&2; exit 2 ;;
+esac
+echo '{"status":"approved","summary":"Gateway Claude verdict","confidence":0.95,"files_reviewed":"automatic.rs","issues":"[]"}'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    std::fs::write(
+        bin.join("codex"),
+        r#"#!/bin/sh
+[ "$1" = --version ] && { echo 'codex-cli 0.174.0'; exit 0; }
+[ "$1" = login ] && { echo 'Not logged in' >&2; exit 1; }
+printf 'codex\n' >> "$CAS_TEST_GW_LOG"
+[ "$CAS_GATEWAY_API_KEY" = "$CAS_TEST_GW_SECRET" ] && [ -z "$OPENAI_API_KEY$CODEX_API_KEY$CODEX_ACCESS_TOKEN" ] || {
+    echo 'missing codex gateway env' >&2
+    exit 2
+}
+case "$CODEX_HOME" in
+    *"/codex-home") ;;
+    *) echo "non-neutral CODEX_HOME=$CODEX_HOME" >&2; exit 2 ;;
+esac
+has_provider=0; has_provider_table=0; last=""
+for arg in "$@"; do
+    [ "$arg" = 'model_provider="cas_gateway"' ] && has_provider=1
+    case "$arg" in
+        model_providers.cas_gateway=*) has_provider_table=1 ;;
+    esac
+    last="$arg"
+done
+[ "$has_provider$has_provider_table" = 11 ] && [ "$last" = - ] || {
+    printf 'unexpected codex gateway args: %s\n' "$*" >&2
+    exit 2
+}
+echo '{"status":"approved","summary":"Gateway Codex verdict","confidence":0.95,"files_reviewed":"automatic.rs","issues":"[]"}'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    std::fs::write(
+        bin.join("agy"),
+        r#"#!/bin/sh
+printf 'agy\n' >> "$CAS_TEST_GW_LOG"
+[ "$AGY_LLM_GATEWAY_URL" = "$CAS_TEST_GW_ENDPOINT" ] && [ "$AGY_LLM_GATEWAY_API_KEY" = "$CAS_TEST_GW_SECRET" ] || {
+    echo 'missing agy gateway env' >&2
+    exit 2
+}
+case "$AGY_LLM_GATEWAY_MODELS" in
+    *gemini-4-neon-xhigh*) ;;
+    *) echo "missing model in AGY_LLM_GATEWAY_MODELS=$AGY_LLM_GATEWAY_MODELS" >&2; exit 2 ;;
+esac
+for arg in "$@"; do
+    case "$arg" in
+        --effort|--effort=*) echo "forbidden --effort" >&2; exit 2 ;;
+    esac
+done
+printf '%s\n' '{"event":"result","result":{"conversation_id":"gw1","status":"SUCCESS","response":"{\"status\":\"approved\",\"summary\":\"Gateway Agy verdict\",\"confidence\":0.95,\"files_reviewed\":\"automatic.rs\",\"issues\":\"[]\"}\n"}}'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("agy"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(bin.join("bwrap"), "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(bin.join("bwrap"), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    if !child {
+        let path = std::env::join_paths([bin.clone(), "/usr/bin".into(), "/bin".into()]).unwrap();
+        let module = module_path!().split_once("::").unwrap().1;
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{module}::gateway_enabled_verifier_routes_all_harnesses_and_fails_closed_cas_3c8b"), "--nocapture"])
+            .env("PATH", path)
+            .env("CAS_TEST_GW_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let expected_auth = format!("Authorization: Bearer {secret}");
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_flag = stop.clone();
+    listener.set_nonblocking(true).unwrap();
+    let server = std::thread::spawn(move || {
+        let body = r#"{"data":[{"id":"claude-opus-5-5"},{"id":"gpt-6.3-astra"},{"id":"gemini-4-neon"},{"id":"gemini-4-neon-xhigh"}]}"#;
+        while !stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let resp = if req.contains(&expected_auth) {
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    } else {
+                        "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+                    };
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    env.set("CAS_TEST_HUB_PATH", &bin);
+    env.set("CAS_TEST_GW_ENDPOINT", &endpoint);
+    env.set("CAS_TEST_GW_SECRET", secret);
+    let log = env.home().join("gw-verifier-log");
+    env.set("CAS_TEST_GW_LOG", &log);
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(dir.path()).unwrap();
+    std::fs::write(
+        root.join("config.toml"),
+        format!("[factory.gateway]\nenabled = true\nendpoint = {endpoint:?}\nkey_file = {:?}\n", key_file.display().to_string()),
+    )
+    .unwrap();
+    env.set("CAS_ROOT", &root);
+    let core = CasCore::with_daemon(root.clone(), None, None);
+    let owner = cas_types::Agent::new_with_role("owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
+    let mut codex_worker = cas_types::Agent::new_with_role("gw-codex".into(), "gw-codex".into(), cas_types::AgentRole::Worker);
+    codex_worker.metadata.insert("worker_cli".into(), "codex".into());
+    let mut agy_worker = cas_types::Agent::new_with_role("gw-agy".into(), "gw-agy".into(), cas_types::AgentRole::Worker);
+    agy_worker.metadata.insert("worker_cli".into(), "agy".into());
+    let agents = core.open_agent_store().unwrap();
+    agents.register(&owner).unwrap();
+    agents.register(&codex_worker).unwrap();
+    agents.register(&agy_worker).unwrap();
+
+    let make_dispatch = |id: &str, assignee: Option<&str>| {
+        let mut task = Task::new(id.into(), id.into());
+        task.assignee = assignee.map(str::to_string);
+        core.open_task_store().unwrap().add(&task).unwrap();
+        let dispatch = cas_store::create_verification_dispatch_bound(
+            &root,
+            &task.id,
+            &owner.id,
+            &owner.id,
+            &cas_types::VerificationProofBoundary::task(),
+            chrono::Utc::now() + chrono::Duration::minutes(10),
+            false,
+        )
+        .unwrap();
+        (task, dispatch)
+    };
+
+    for (id, assignee, expected_cli, expected_summary) in [
+        ("cas-3c8b-gw-claude", None, "claude", "Gateway Claude verdict"),
+        ("cas-3c8b-gw-codex", Some(codex_worker.name.as_str()), "codex", "Gateway Codex verdict"),
+        ("cas-3c8b-gw-agy", Some(agy_worker.name.as_str()), "agy", "Gateway Agy verdict"),
+    ] {
+        let (task, dispatch) = make_dispatch(id, assignee);
+        std::fs::write(&log, "").unwrap();
+        automatic::launch_local(&core, &task, &dispatch).unwrap().unwrap().join().unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().collect::<Vec<_>>(), [expected_cli], "{id}");
+        let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id)
+            .unwrap()
+            .unwrap_or_else(|| {
+                panic!(
+                    "{id}: missing gateway verdict; notices={:?}",
+                    crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap()
+                )
+            });
+        assert_eq!(verdict.status, VerificationStatus::Approved, "{id}");
+        assert_eq!(verdict.provenance, VerificationProvenance::TaskVerifier, "{id}");
+        assert_eq!(verdict.summary, expected_summary, "{id}");
+        assert!(!automatic::waiting_on_exhausted_accounts(&verdict), "{id}");
+    }
+
+    std::fs::write(
+        root.join("config.toml"),
+        format!("[factory.gateway]\nenabled = false\nendpoint = {endpoint:?}\nkey_file = {:?}\n", key_file.display().to_string()),
+    )
+    .unwrap();
+    env.set(cas_mux::gateway::ROUTE_ENV, "gateway");
+    let (pinned_task, pinned_dispatch) = make_dispatch("cas-3c8b-gw-pinned", None);
+    std::fs::write(&log, "").unwrap();
+    automatic::launch_local(&core, &pinned_task, &pinned_dispatch).unwrap().unwrap().join().unwrap();
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().collect::<Vec<_>>(), ["claude"]);
+    assert_eq!(
+        cas_store::get_verification_for_dispatch(&root, &pinned_dispatch.id).unwrap().unwrap().status,
+        VerificationStatus::Approved
+    );
+    env.remove(cas_mux::gateway::ROUTE_ENV);
+
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    server.join().unwrap();
+
+    let closed_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead_endpoint = format!("http://{}", closed_listener.local_addr().unwrap());
+    drop(closed_listener);
+    std::fs::write(
+        root.join("config.toml"),
+        format!("[factory.gateway]\nenabled = true\nendpoint = {dead_endpoint:?}\nkey_file = {:?}\n", key_file.display().to_string()),
+    )
+    .unwrap();
+    let (dead_task, dead_dispatch) = make_dispatch("cas-3c8b-gw-dead", None);
+    std::fs::write(&log, "").unwrap();
+    automatic::launch_local(&core, &dead_task, &dead_dispatch).unwrap().unwrap().join().unwrap();
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "", "unreachable gateway must not fall back to direct");
+    assert!(cas_store::get_verification_for_dispatch(&root, &dead_dispatch.id).unwrap().is_none());
+    let prompts = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap();
+    let notice = prompts
+        .iter()
+        .find(|row| row.prompt.contains(&dead_dispatch.id))
+        .expect("fail-closed gateway notice");
+    assert!(notice.prompt.contains("verifier_gateway_unavailable"), "{notice:?}");
+    assert!(!notice.prompt.contains(&dead_endpoint) && !notice.prompt.contains(secret), "{notice:?}");
+}
+
 /// Dec 16 (cas-6eb5): an approved dispatch for tip A with an armed CI-retry
 /// must retire without attempting any merge once `factory_branch_anchor`
 /// advances to tip B, emitting one notice stating the approval was for

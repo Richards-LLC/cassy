@@ -693,6 +693,7 @@ fn data_from_tasks(tasks: Vec<TaskSummary>) -> DirectorData {
         reminders: Vec::new(),
         epic_closed_counts: std::collections::HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     }
 }
 

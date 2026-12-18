@@ -397,31 +397,39 @@ pub fn ci_completed_reminder_fires_once_with_run_conclusions() {
     let filter = serde_json::json!({"sha": sha, "workflow": "CI"});
     let (event, scope) = (Some("ci_completed"), Some("factory-a"));
     let kind = cas_store::ReminderTriggerType::Event;
-    let message = "CI done";
-    reminders
-        .create_with_scope(
-            "sup", None, message, kind, None, event, Some(&filter), 0, scope, None, true, None,
-        )
-        .unwrap();
-
-    let mut candidates = super::ci_completed_candidates(cas_dir.as_path(), "factory-a");
-    assert_eq!(candidates.len(), 1);
-    let (reminder, condition) = candidates.remove(0);
-    let run = serde_json::from_value(serde_json::json!({"id": 1, "name": "CI",
+    let prompts = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
+    let agents = HashMap::from([
+        ("sup".to_string(), "supervisor".to_string()),
+        ("peer".to_string(), "other".to_string()),
+    ]);
+    let run: super::super::ci_watch::CiRun = serde_json::from_value(serde_json::json!({"id": 1, "name": "CI",
         "head_branch": "main", "head_sha": sha, "html_url": "https://github.test/runs/1",
         "status": "completed", "conclusion": "failure", "event": "push"}))
     .unwrap();
-    let wake = super::super::ci_watch::CiWake { reminder, condition, runs: vec![run] };
-    let context = super::ReminderTriggerContext::ci(&wake);
-    let agents = HashMap::from([("sup".to_string(), "supervisor".to_string())]);
-    for _ in 0..2 {
-        let (sup, wake_ref) = (&None, &wake.reminder);
-        super::fire_reminder(wake_ref, &reminders, sup, &None, "factory-a", "supervisor",
-            &agents, Some(&context), cas_dir.as_path());
+    // Distinct rows across polls, including a delegated reminder and an
+    // independent all-workflows subscription. Replay each stale scan too.
+    for (target, condition, count) in [
+        ("sup", filter.clone(), 1),
+        ("sup", filter.clone(), 1),
+        ("peer", filter, 2),
+        ("sup", serde_json::json!({"sha": sha}), 3),
+    ] {
+        reminders.create_with_scope("sup", Some(target), "CI done", kind, None, event,
+            Some(&condition), 0, scope, None, true, None).unwrap();
+        let mut candidates = super::ci_completed_candidates(&cas_dir, "factory-a");
+        assert_eq!(candidates.len(), 1);
+        let (reminder, condition) = candidates.remove(0);
+        let wake = super::super::ci_watch::CiWake { reminder, condition, runs: vec![run.clone()] };
+        let context = super::ReminderTriggerContext::ci(&wake);
+        for _ in 0..2 {
+            super::fire_reminder(&wake.reminder, &reminders, &None, &Some(prompts.clone()),
+                "factory-a", "supervisor", &agents, Some(&context), &cas_dir);
+        }
+        assert_eq!(prompts.peek_all(10).unwrap().len(), count);
     }
 
     let fired = reminders.list_recently_fired(60).unwrap();
-    assert_eq!(fired.len(), 1);
+    assert_eq!(fired.len(), 3);
     let event = fired[0].fired_event.as_ref().unwrap();
     assert_eq!(event["event_type"], "ci_completed");
     assert_eq!(event["data"]["outcome"], "failure");

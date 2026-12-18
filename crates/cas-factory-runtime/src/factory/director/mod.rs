@@ -16,7 +16,10 @@ pub mod mission_epic;
 pub mod mission_workers;
 pub mod panel;
 pub mod prompts;
-pub use prompts::{refresh_ci_merge_signal, fresh_merge_alert_tip_evidence, resolve_merge_target_for_task, target_is_protected_default, pr_publication_guidance};
+pub use prompts::{
+    fresh_merge_alert_tip_evidence, merge_pipeline_action_guidance, pr_publication_guidance,
+    refresh_ci_merge_signal, resolve_merge_target_for_task, target_is_protected_default,
+};
 pub mod reminders;
 #[cfg(any(test, feature = "test-support"))]
 pub mod supervisor_stall_tests;
@@ -443,6 +446,7 @@ pub mod tests {
             reminders: Vec::new(),
             epic_closed_counts: HashMap::new(),
             start_gated_task_ids: Default::default(),
+            merge_pipeline_states: Default::default(),
         }
     }
 
@@ -459,6 +463,7 @@ pub mod tests {
             reminders: Vec::new(),
             epic_closed_counts: HashMap::new(),
             start_gated_task_ids: Default::default(),
+            merge_pipeline_states: Default::default(),
         }
     }
 
@@ -626,6 +631,7 @@ pub mod tests {
             reminders: Vec::new(),
             epic_closed_counts: HashMap::new(),
             start_gated_task_ids: Default::default(),
+            merge_pipeline_states: Default::default(),
         };
         let backend = TestBackend::new(90, 24);
         let mut terminal = Terminal::new(backend).unwrap();

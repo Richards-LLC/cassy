@@ -851,3 +851,314 @@ fn notice_wake_line_names_kind_and_task_within_the_cap() {
         );
     }
 }
+
+#[test]
+fn re_parked_and_approved_delivery_drops_stale_changes_requested_and_ci_red_run() {
+    let temp = tempfile::tempdir().unwrap();
+    let _env = env(temp.path());
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+    let tasks = crate::store::open_task_store_local(&root).unwrap();
+    let events = crate::store::open_event_store(&root).unwrap();
+    let db = Connection::open(root.join("cas.db")).unwrap();
+
+    let mut supervisor = crate::types::Agent::new_with_role(
+        "snapshot-supervisor-id".into(),
+        "snapshot-supervisor".into(),
+        AgentRole::Supervisor,
+    );
+    supervisor.factory_session = Some("snapshot-factory".into());
+    crate::store::open_agent_store(&root)
+        .unwrap()
+        .register(&supervisor)
+        .unwrap();
+
+    let branch = "factory/keen-crow-65";
+    let old_tip = "48db0cbdb1000000000000000000000000000001";
+    let new_tip = "9dc3ffe5b733494d01824459916c9a717ff9b7e0";
+    let final_tip = "5d461492ec5454e6fefac00729e86de9a8a59109";
+    let unparked_tip = "7777777777777777777777777777777777777777";
+
+    let mut prior = crate::types::Task::new("cas-68d8-prior".into(), "older closed task".into());
+    prior.branch = Some(branch.into());
+    prior.deliverables.parked_branch = Some(branch.into());
+    prior.deliverables.factory_branch_anchor =
+        Some("1111111111111111111111111111111111111111".into());
+    prior.status = TaskStatus::Closed;
+    prior.closed_at = Some(chrono::Utc::now() - chrono::Duration::hours(2));
+    tasks.add(&prior).unwrap();
+
+    let mut delivery =
+        crate::types::Task::new("cas-68d8-delivery".into(), "re-parked delivery".into());
+    delivery.branch = Some(branch.into());
+    delivery.deliverables.parked_branch = Some(branch.into());
+    delivery.acceptance_criteria = "original AC1".into();
+    delivery.status = TaskStatus::AwaitingMerge;
+    delivery.deliverables.factory_branch_anchor = Some(old_tip.into());
+    tasks.add(&delivery).unwrap();
+
+    let enqueue_red = |red_branch: &str, head: &str, run_id: u64, age_secs: i64| -> i64 {
+        let id = queue
+            .enqueue_with_session(
+                &format!("lifecycle-wake:ci-red-run:{red_branch}:{head}"),
+                "supervisor",
+                &format!(
+                    "<ci-red-run branch=\"{red_branch}\" head_sha=\"{head}\" run_id=\"{run_id}\">CI failed</ci-red-run>"
+                ),
+                "snapshot-factory",
+            )
+            .unwrap();
+        if age_secs > 0 {
+            db.execute(
+                "UPDATE prompt_queue SET created_at=?1 WHERE id=?2",
+                params![
+                    (chrono::Utc::now() - chrono::Duration::seconds(age_secs)).to_rfc3339(),
+                    id
+                ],
+            )
+            .unwrap();
+        }
+        id
+    };
+
+    let finish_dispatch = |dispatch_id: &str, state: &str, verdict_id: &str, status: &str| {
+        let now = chrono::Utc::now().to_rfc3339();
+        db.execute(
+            "UPDATE verification_dispatches SET state=?1, resolved_at=?2 WHERE id=?3",
+            params![state, now, dispatch_id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO verifications (id,task_id,agent_id,verification_type,status,summary,files_reviewed,created_at,dispatch_id)
+             VALUES (?1,?2,'reviewer','task',?3,'verdict','[]',?4,?5)",
+            params![verdict_id, delivery.id, status, now, dispatch_id],
+        )
+        .unwrap();
+    };
+
+    let field_line = |prefix: &str| -> String {
+        render(&root, "snapshot-factory", "snapshot-supervisor")
+            .unwrap()
+            .text
+            .lines()
+            .find(|line| line.starts_with(prefix))
+            .unwrap()
+            .to_string()
+    };
+
+    let red_old = enqueue_red(branch, old_tip, 100, 120);
+    let d1 = cas_store::create_verification_dispatch_bound(
+        &root,
+        &delivery.id,
+        &supervisor.id,
+        &supervisor.id,
+        &cas_types::VerificationProofBoundary::task(),
+        chrono::Utc::now() + chrono::Duration::minutes(10),
+        false,
+    )
+    .unwrap();
+    finish_dispatch(&d1.id, "invalidated", "ver-d1", "rejected");
+    delivery.deliverables.delivery_cycle = 1;
+    delivery.deliverables.premerge_repair = Some(cas_types::PremergeRepair {
+        dispatch_id: d1.id.clone(),
+        rejected_anchor: old_tip.into(),
+        repair_cycle: 1,
+        acceptance: Some(cas_types::acceptance_digest(&delivery.acceptance_criteria)),
+    });
+    tasks.update(&delivery).unwrap();
+
+    let merge = field_line("merge:");
+    let ci = field_line("ci:");
+    assert!(
+        merge.contains("cas-68d8-delivery changes requested"),
+        "{merge}"
+    );
+    assert!(ci.contains(&format!("msg {red_old}")), "{ci}");
+
+    delivery.deliverables.factory_branch_anchor = Some(new_tip.into());
+    tasks.update(&delivery).unwrap();
+    assert_eq!(field_line("merge:"), "merge: none");
+    assert_eq!(field_line("ci:"), "ci: none");
+
+    let red_new = enqueue_red(branch, new_tip, 101, 60);
+    let d2 = cas_store::create_verification_dispatch_bound(
+        &root,
+        &delivery.id,
+        &supervisor.id,
+        &supervisor.id,
+        &cas_types::VerificationProofBoundary::task(),
+        chrono::Utc::now() + chrono::Duration::minutes(10),
+        false,
+    )
+    .unwrap();
+    finish_dispatch(&d2.id, "invalidated", "ver-d2", "rejected");
+    crate::supervisor_notices::publish_merge_outcome(
+        &root,
+        Some(&supervisor.id),
+        "Review rejected the delivery, so its queued merge was dropped.",
+        &format!("{}:retired", d2.id),
+        serde_json::json!({"task_id": delivery.id, "dispatch_id": d2.id}),
+    )
+    .unwrap();
+    delivery.deliverables.delivery_cycle = 2;
+    delivery.deliverables.premerge_repair = Some(cas_types::PremergeRepair {
+        dispatch_id: d2.id.clone(),
+        rejected_anchor: new_tip.into(),
+        repair_cycle: 2,
+        acceptance: Some(cas_types::acceptance_digest(&delivery.acceptance_criteria)),
+    });
+    tasks.update(&delivery).unwrap();
+
+    let merge = field_line("merge:");
+    let ci = field_line("ci:");
+    assert!(
+        merge.contains("cas-68d8-delivery changes requested"),
+        "{merge}"
+    );
+    assert!(ci.contains(&format!("msg {red_new}")), "{ci}");
+    assert!(!ci.contains(&format!("msg {red_old}")), "{ci}");
+
+    delivery.acceptance_criteria = "amended AC1".into();
+    tasks.update(&delivery).unwrap();
+    let decision = cas_types::Event::new(
+        cas_types::EventType::TaskNoteAdded,
+        cas_types::EventEntityType::Task,
+        &delivery.id,
+        "Amended AC1",
+    )
+    .with_metadata(serde_json::json!({
+        "note_type": "decision",
+        "supervisor_decision": "re-review against amended AC1",
+        "acceptance": cas_types::acceptance_digest(&delivery.acceptance_criteria),
+    }));
+    events.record(&decision).unwrap();
+    assert_eq!(field_line("merge:"), "merge: none");
+
+    let d3 = cas_store::create_verification_dispatch_bound(
+        &root,
+        &delivery.id,
+        &supervisor.id,
+        &supervisor.id,
+        &cas_types::VerificationProofBoundary::task(),
+        chrono::Utc::now() + chrono::Duration::minutes(10),
+        false,
+    )
+    .unwrap();
+    assert_eq!(field_line("merge:"), "merge: none");
+    finish_dispatch(&d3.id, "resolved", "ver-d3", "rejected");
+    assert!(
+        field_line("merge:").contains("cas-68d8-delivery changes requested"),
+        "{}",
+        field_line("merge:")
+    );
+
+    let d4 = cas_store::create_verification_dispatch_bound(
+        &root,
+        &delivery.id,
+        &supervisor.id,
+        &supervisor.id,
+        &cas_types::VerificationProofBoundary::task(),
+        chrono::Utc::now() + chrono::Duration::minutes(10),
+        false,
+    )
+    .unwrap();
+    assert_eq!(field_line("merge:"), "merge: none");
+    finish_dispatch(&d4.id, "resolved", "ver-d4", "approved");
+    crate::supervisor_notices::enqueue_once(
+        &root,
+        &crate::supervisor_notices::Recipient::agent(&supervisor),
+        "premerge_verification",
+        &format!(
+            "Task {} dispatch {}: Approved; automatic merge held on CI.",
+            delivery.id, d4.id
+        ),
+        &format!("{}:approved", d4.id),
+        Some(serde_json::json!({
+            "task_id": delivery.id,
+            "dispatch_id": d4.id,
+            "delivery_status": "approved",
+            "reason": cas_types::CI_PENDING_RETRY_ARMED,
+        })),
+    )
+    .unwrap();
+    let retry = root
+        .join("merge-ci-retries")
+        .join(format!("{}.json", delivery.id));
+    fs::create_dir_all(retry.parent().unwrap()).unwrap();
+    fs::write(&retry, "{}").unwrap();
+
+    let merge = field_line("merge:");
+    assert!(!merge.contains("changes requested"), "{merge}");
+    assert!(
+        merge.contains("cas-68d8-delivery held, continues automatically"),
+        "{merge}"
+    );
+    fs::remove_file(&retry).unwrap();
+    assert_eq!(field_line("merge:"), "merge: none");
+
+    delivery.deliverables.factory_branch_anchor = Some(final_tip.into());
+    tasks.update(&delivery).unwrap();
+    assert_eq!(field_line("ci:"), "ci: none");
+
+    let red_unparked = enqueue_red(branch, unparked_tip, 102, 0);
+    delivery.notes = "progress note without moving anchor".into();
+    tasks.update(&delivery).unwrap();
+    let ci = field_line("ci:");
+    assert!(ci.contains(&format!("msg {red_unparked}")), "{ci}");
+
+    let serial_branch = "factory/serial-worker";
+    let sha_a = "aaaaaaa000000000000000000000000000000001";
+    let sha_b = "bbbbbbb000000000000000000000000000000002";
+    let sha_c = "ccccccc000000000000000000000000000000003";
+    let sha_b2 = "bbbbbbb000000000000000000000000000000004";
+
+    let mut serial_a =
+        crate::types::Task::new("cas-68d8-serial-a".into(), "serial task A".into());
+    serial_a.branch = Some(serial_branch.into());
+    serial_a.deliverables.parked_branch = Some(serial_branch.into());
+    serial_a.status = TaskStatus::AwaitingMerge;
+    serial_a.deliverables.factory_branch_anchor = Some(sha_a.into());
+    tasks.add(&serial_a).unwrap();
+
+    let mut serial_b =
+        crate::types::Task::new("cas-68d8-serial-b".into(), "serial task B".into());
+    serial_b.branch = Some(serial_branch.into());
+    serial_b.status = TaskStatus::InProgress;
+    tasks.add(&serial_b).unwrap();
+
+    let red_serial_b = enqueue_red(serial_branch, sha_b, 200, 30);
+    serial_a.status = TaskStatus::Closed;
+    serial_a.closed_at = Some(chrono::Utc::now());
+    tasks.update(&serial_a).unwrap();
+    let ci = field_line("ci:");
+    assert!(ci.contains(&format!("msg {red_serial_b}")), "{ci}");
+
+    serial_b.status = TaskStatus::AwaitingMerge;
+    serial_b.deliverables.parked_branch = Some(serial_branch.into());
+    serial_b.deliverables.factory_branch_anchor = Some(sha_b.into());
+    tasks.update(&serial_b).unwrap();
+
+    let mut serial_c =
+        crate::types::Task::new("cas-68d8-serial-c".into(), "serial task C".into());
+    serial_c.branch = Some(serial_branch.into());
+    serial_c.status = TaskStatus::AwaitingMerge;
+    tasks.add(&serial_c).unwrap();
+    serial_c.deliverables.factory_branch_anchor = Some(sha_c.into());
+    tasks.update(&serial_c).unwrap();
+    let ci = field_line("ci:");
+    assert!(ci.contains(&format!("msg {red_serial_b}")), "{ci}");
+
+    serial_b.deliverables.factory_branch_anchor = Some(sha_b2.into());
+    tasks.update(&serial_b).unwrap();
+    let ci = field_line("ci:");
+    assert!(!ci.contains(&format!("msg {red_serial_b}")), "{ci}");
+
+    let order_branch = "factory/order-worker";
+    let red_higher_run =
+        enqueue_red(order_branch, "ddddddd000000000000000000000000000000001", 300, 0);
+    let red_lower_run =
+        enqueue_red(order_branch, "eeeeeee000000000000000000000000000000002", 250, 0);
+    let ci = field_line("ci:");
+    assert!(ci.contains(&format!("msg {red_higher_run}")), "{ci}");
+    assert!(!ci.contains(&format!("msg {red_lower_run}")), "{ci}");
+}

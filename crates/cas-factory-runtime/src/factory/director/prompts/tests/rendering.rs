@@ -439,6 +439,7 @@ pub fn test_task_completed_prompt_lease_expired_still_open() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     let config = default_config();
 
@@ -498,6 +499,7 @@ pub fn test_task_completed_prompt_still_in_progress_suppressed() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     let config = default_config();
 

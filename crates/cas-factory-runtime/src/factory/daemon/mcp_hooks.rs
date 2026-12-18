@@ -213,7 +213,6 @@ pub trait DaemonMcpHooks: Send + Sync {
     fn resolve_repo_root(&self, root: &Path, target: &WorkTarget) -> Option<PathBuf>;
 
     fn check_runs_still_running(&self, runs: &[Value]) -> bool;
-    fn check_suite_passed(&self, runs: &[Value]) -> bool;
 
     fn direct_verdict(&self, dispatch: &VerificationDispatch) -> String;
     fn launch_factory_verifier(

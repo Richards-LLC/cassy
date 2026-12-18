@@ -121,17 +121,20 @@ pub fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
     task.deliverables.factory_branch_anchor = Some(FIXTURE_SHA.into());
     task.deliverables.work_target = Some(cas_types::WorkTarget { repo_selector: "project:fixture".into(), target_branch: "main".into() });
     crate::store::open_task_store_local(&root).unwrap().add(&task).unwrap();
-    crate::factory_delivery_wake::arm_task(&root, &task, &owner.id).unwrap();
     let reminders = crate::store::open_reminder_store(&root).unwrap();
+    // A manual subscription can deliver attempt 1 before the automatic one.
+    reminders.create_with_scope(&owner.id, None, "manual", cas_store::ReminderTriggerType::Event,
+        None, Some("ci_completed"), Some(&serde_json::json!({"sha": FIXTURE_SHA, "workflow": "CI"})),
+        0, Some("rerun-session"), None, true, Some(&task.id)).unwrap();
+    crate::factory_delivery_wake::arm_task(&root, &task, &owner.id).unwrap();
     let prompts = crate::store::open_prompt_queue_store(&root).unwrap();
     let records = crate::store::open_supervisor_queue_store(&root).unwrap();
     let names = std::collections::HashMap::from([(owner.id.clone(), owner.name.clone())]);
     let fire = |transport: &FakeTransport| {
         let candidates = queue_and_events::ci_completed_candidates(&root, "rerun-session");
         let wakes = collect_ci_wakes(transport, &candidates);
-        assert_eq!(wakes.len(), 1);
-        for _ in 0..2 {
-            let wake = &wakes[0];
+        assert_eq!(wakes.len(), if transport.runs[0].run_attempt == 1 { 2 } else { 1 });
+        for wake in &wakes {
             queue_and_events::fire_reminder(&wake.reminder, &reminders, &Some(records.clone()), &Some(prompts.clone()),
                 "rerun-session", "supervisor", &names, Some(&ReminderTriggerContext::ci(wake)), &root);
         }
@@ -141,6 +144,11 @@ pub fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
     transport.runs.retain(|run| run.id == 38603274883);
     assert_eq!(transport.runs.len(), 1);
     fire(&transport);
+    assert_eq!(prompts.peek_all(20).unwrap().len(), 1);
+    assert!(reminders.list_for_task(&task.id).unwrap().iter().any(|row|
+        row.status == cas_store::ReminderStatus::Cancelled && row.fired_event.is_some()));
+    crate::factory_delivery_wake::arm_task(&root, &task, &owner.id).unwrap();
+    assert!(queue_and_events::ci_completed_candidates(&root, "rerun-session").is_empty());
     reminders.create_with_scope(&owner.id, None, "unrelated workflow", cas_store::ReminderTriggerType::Event,
         None, Some("ci_completed"), Some(&serde_json::json!({"sha": FIXTURE_SHA, "workflow": "Release"})),
         0, Some("rerun-session"), None, true, Some(&task.id)).unwrap();
@@ -260,6 +268,7 @@ pub fn delivery_wake_arms_no_ci_watch_that_cannot_fire_cas_be96() {
     assert_eq!(arm("cas-be96-parked", &parked), 0, "a name containing CI is not CI");
     // The incident's pre-existing watch, and two daemon ticks over it:
     // GitHub sees no per-commit run read for either delivery.
+    assert_eq!(arm("cas-be96-legacy", &merged), 0);
     crate::factory_delivery_wake::arm_event(&root, &owner, "cas-be96-legacy", "ci_completed",
         &serde_json::json!({"sha": merged, "workflow": "CI"}), false).unwrap();
     struct Counting(std::cell::Cell<u32>);
@@ -312,8 +321,12 @@ pub fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
     const PARKED: usize = 40;
     const POLLS: usize = 10;
     let shas: Vec<String> = (1..=PARKED).map(|n| format!("{n:040x}")).collect();
+    let tasks = crate::store::open_task_store_local(&root).unwrap();
     for (n, sha) in shas.iter().enumerate() {
-        crate::factory_delivery_wake::arm_event(&root, &owner, &format!("cas-0bc1-{n}"), "ci_completed",
+        let mut task = cas_types::Task::new(format!("cas-0bc1-{n}"), "Parked commit".into());
+        task.assignee = Some(owner.id.clone());
+        tasks.add(&task).unwrap();
+        crate::factory_delivery_wake::arm_event(&root, &owner, &task.id, "ci_completed",
             &serde_json::json!({"sha": sha, "workflow": "CI"}), false).unwrap();
     }
     let dir = env.home().join("gh");
@@ -437,10 +450,10 @@ pub fn ci_completed_settles_on_check_runs_through_gh_cas_ae6a() {
     };
     let rows: [(&str, &str, Vec<serde_json::Value>, Option<&str>); 6] = [
         (
-            "a run cancelled only by a displaced job wakes as success (cas-7dd2d)",
+            "a displaced job does not change GitHub's cancelled conclusion",
             "cancelled",
             incident(None),
-            Some("success"),
+            Some("cancelled"),
         ),
         (
             "a second cancelled job keeps the run cancelled (cas-7dd2d)",

@@ -734,6 +734,7 @@ pub mod tests {
             reminders: Vec::new(),
             epic_closed_counts: HashMap::new(),
             start_gated_task_ids: Default::default(),
+            merge_pipeline_states: Default::default(),
         }
     }
 
@@ -1007,6 +1008,7 @@ pub mod tests {
             reminders: Vec::new(),
             epic_closed_counts: HashMap::new(),
             start_gated_task_ids: Default::default(),
+            merge_pipeline_states: Default::default(),
         }
     }
 
@@ -1223,6 +1225,7 @@ pub mod tests {
             reminders: Vec::new(),
             epic_closed_counts: HashMap::new(),
             start_gated_task_ids: Default::default(),
+            merge_pipeline_states: Default::default(),
         }
     }
 

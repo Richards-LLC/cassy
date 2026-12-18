@@ -286,6 +286,19 @@ impl cas_workflow::accounts::FinalRootCleanupHooks for crate::ops::workflow_host
             remove: environment.remove,
         })
     }
+
+    fn gateway_verifier_environment(
+        &self,
+        cli: cas_mux::SupervisorCli,
+    ) -> Result<crate::accounts::LaunchEnvironment, String> {
+        let environment = crate::hub::launch_env::resolve_gateway_verifier(cli)
+            .map_err(|error| error.to_string())?;
+        Ok(crate::accounts::LaunchEnvironment {
+            executable: environment.executable,
+            set: environment.set,
+            remove: environment.remove,
+        })
+    }
 }
 
 impl crate::factory_target_cache::TargetCacheHooks for crate::ops::workflow_host::Host {

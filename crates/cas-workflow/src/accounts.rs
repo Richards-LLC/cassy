@@ -35,6 +35,10 @@ pub trait FinalRootCleanupHooks {
         profile: &str,
         root: &Path,
     ) -> Result<LaunchEnvironment, String>;
+    fn gateway_verifier_environment(
+        &self,
+        cli: cas_mux::SupervisorCli,
+    ) -> Result<LaunchEnvironment, String>;
 }
 
 /// The environment a CLI launched for one account profile runs under.

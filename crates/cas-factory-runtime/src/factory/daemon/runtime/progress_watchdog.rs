@@ -516,8 +516,10 @@ pub mod tests {
         git(&["clone", "-q", project.to_str().unwrap(), peer.to_str().unwrap()]);
         let peer_root = crate::store::init_cas_dir(&peer).unwrap();
         std::fs::write(peer_root.join("config.toml"), "[project]\ncanonical_id = 'fixture'\n").unwrap();
-        std::fs::create_dir_all(peer.join(".github/workflows")).unwrap();
-        std::fs::write(peer.join(".github/workflows/ci.yml"), "name: CI\n").unwrap();
+        for repo in [&project, &peer] {
+            std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
+            std::fs::write(repo.join(".github/workflows/ci.yml"), "name: CI\n").unwrap();
+        }
         let mut holder = Agent::new_with_role("remote-holder".into(), "remote-holder".into(), AgentRole::Supervisor);
         holder.factory_session = Some("remote-factory".into());
         crate::store::open_agent_store(&peer_root).unwrap().register(&holder).unwrap();
@@ -526,23 +528,42 @@ pub mod tests {
 
         let peer_tasks = crate::store::open_task_store_local(&peer_root).unwrap();
         let mut delivery = task.clone();
+        let mut worker = Agent::new_with_role("worker-id".into(), "worker".into(), AgentRole::Worker);
+        worker.factory_session = Some(SESSION.into());
+        worker.machine_id = Some(Agent::get_or_generate_machine_id());
+        agents.register(&worker).unwrap();
+        delivery.assignee = Some(worker.name.clone());
         delivery.id = "cas-peer-trunk".into();
         delivery.origin_project = Some("fixture".into());
-        crate::store::open_task_store_local(&root).unwrap().add(&delivery).unwrap();
+        let local_park = cas_project::task_audit::parked_note(now, "MERGE REQUIRED");
+        delivery.notes = local_park.clone();
+        store.add(&delivery).unwrap();
+        crate::factory_delivery_wake::arm_task(&root, &delivery, &owner.id).unwrap();
+        delivery.notes = local_park.replace("origin_machine=", "origin_machine=peer-");
         peer_tasks.add(&delivery).unwrap();
         let mut topic = delivery.clone();
         topic.id = "cas-peer-topic".into();
         topic.deliverables.work_target.as_mut().unwrap().target_branch = "topic".into();
         peer_tasks.add(&topic).unwrap();
 
-        crate::factory_delivery_wake::arm_task(&root, &delivery, &owner.id).unwrap();
-        for _ in 0..2 {
-            crate::factory_delivery_wake::reconcile_contained(&peer_root, "remote-factory").await.unwrap();
-        }
+        crate::factory_delivery_wake::reconcile_contained(&peer_root, "remote-factory").await.unwrap();
+        worker.id = "retired-namesake".into();
+        worker.status = cas_types::AgentStatus::Shutdown;
+        worker.factory_session = Some("remote-factory".into());
+        crate::store::open_agent_store(&peer_root).unwrap().register(&worker).unwrap();
+        crate::factory_delivery_wake::reconcile_contained(&peer_root, "remote-factory").await.unwrap();
         let source_watches = crate::store::open_reminder_store(&root).unwrap();
         let peer_watches = crate::store::open_reminder_store(&peer_root).unwrap();
-        assert!(source_watches.list_for_task(&delivery.id).unwrap().is_empty());
+        let local = source_watches.list_for_task(&delivery.id).unwrap();
+        assert_eq!(local.len(), 2, "a remote crown must not lose the worker's local watches");
+        assert!(local.iter().all(|row| row.target_id == owner.id));
+        assert!(crate::factory_delivery_wake::owner(&peer_root, &delivery, "").unwrap().is_none());
         assert!(peer_watches.list_for_task(&topic.id).unwrap().is_empty());
+        assert!(peer_watches.list_for_task(&delivery.id).unwrap().is_empty(),
+            "the crown alone must not arm watches for a peer worker");
+        delivery.notes.push_str(&format!("\n\n{local_park}"));
+        peer_tasks.update(&delivery).unwrap();
+        crate::factory_delivery_wake::reconcile_contained(&peer_root, "remote-factory").await.unwrap();
         let watches = peer_watches.list_for_task(&delivery.id).unwrap();
         assert_eq!(watches.len(), 2);
         assert!(watches.iter().all(|row| row.target_id == holder.id && row.owner_id == holder.id));

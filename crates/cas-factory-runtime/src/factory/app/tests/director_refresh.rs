@@ -11,6 +11,7 @@ fn data_with_changes(git_loaded: bool, changes: Vec<SourceChangesInfo>) -> Direc
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     }
 }
 
@@ -27,6 +28,7 @@ fn data_with_epics(epics: Vec<TaskSummary>) -> DirectorData {
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     }
 }
 
@@ -104,6 +106,7 @@ pub fn test_a91b_non_closed_task_ids_excludes_closed_epics() {
         reminders: vec![],
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let ids = non_closed_task_ids(&data);
@@ -318,6 +321,7 @@ pub fn epic_state_update_before_filter_retains_new_epic_tasks() {
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     // Start with stale epic_state pointing to old epic
@@ -342,6 +346,7 @@ pub fn epic_state_update_before_filter_retains_new_epic_tasks() {
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     });
 
     let events = detector.detect_changes(&data, None);
@@ -438,6 +443,7 @@ pub fn cas_dbbe_stale_filtered_snapshot_falsely_completes_other_epic_task() {
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     // Simulate `filter_director_agents_to_current_session` scoping the
@@ -519,6 +525,7 @@ pub fn cas_dbbe_filter_leaves_unfiltered_snapshot_untouched() {
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let mut app = super::FactoryApp::for_test();
@@ -609,6 +616,7 @@ pub fn branch_visible_epics_for_ahead_behind_selects_current_and_referenced_epic
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
     // "epic-no-branch" has no task referencing it either, so it must be
     // reachable only via the current_epic_id path to prove the
@@ -681,6 +689,7 @@ pub fn branch_visible_epics_for_ahead_behind_dedupes_current_epic_referenced_by_
         reminders: Vec::new(),
         epic_closed_counts: HashMap::new(),
         start_gated_task_ids: Default::default(),
+        merge_pipeline_states: Default::default(),
     };
 
     let visible = app.branch_visible_epics_for_ahead_behind();

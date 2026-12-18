@@ -1928,11 +1928,15 @@ check_journey_catalog() {
 
 check_builtin_skill_limits() {
     if ! lane_touches crates/cas-runtime/src/builtins.rs cas-cli/src/builtins.rs cas-cli/src/builtins AGENTS.md CLAUDE.md \
-        scripts/check-builtin-skill-limits.py; then
+        scripts/check-builtin-skill-limits.py scripts/cas_eval/experience.py scripts/test-check-harness-surface.py; then
         printf 'builtin-skill-limits: no builtin skill change\n'
         return 0
     fi
-    python3 scripts/check-builtin-skill-limits.py .
+    python3 scripts/check-builtin-skill-limits.py . || return 1
+    if [[ -f scripts/test-check-harness-surface.py ]] && lane_touches \
+        scripts/check-builtin-skill-limits.py scripts/cas_eval/experience.py scripts/test-check-harness-surface.py; then
+        python3 -m unittest scripts/test-check-harness-surface.py || return 1
+    fi
 }
 
 
@@ -2615,7 +2619,7 @@ gate_row doc-identifiers 'python3 scripts/check-doc-identifiers.py (docs and inj
     check_doc_identifiers
 gate_row journey-catalog 'journeys-for-diff.py --check (catalog steps); doc-fragments.py check; cas qa journeys --check --base (registry upkeep)' \
     check_journey_catalog
-gate_row builtin-skill-limits 'python3 scripts/check-builtin-skill-limits.py (description, size and line limits)' \
+gate_row builtin-skill-limits 'python3 scripts/check-builtin-skill-limits.py (always-on byte cap, triggers, helper scripts, description, size and line limits)' \
     check_builtin_skill_limits
 # cas-7e24: <5s fixture measurement in existing no-build fast/integration stage.
 gate_row communication-slos 'five communication SLOs against fixture factory session' \
@@ -2656,7 +2660,7 @@ fast_row_fix() {
         test-env) printf 'hold a TestEnvGuard for env/cwd mutation in tests (rule-026), or record a reviewed entry in scripts/test-env-baseline.json, as the row log names' ;;
         builtin-doc-hygiene) printf 'remove the private operator data identified by the row log' ;;
         journey-catalog) printf 'make the docs/qa/journeys.md steps match the spec test.step titles (python3 scripts/journeys-for-diff.py --check) fix what python3 scripts/doc-fragments.py check reports, and own new surface files that cas qa journeys --check --base <ref> names' ;;
-        builtin-skill-limits) printf 'shorten the skill description, size or line count under the limits the row log prints' ;;
+        builtin-skill-limits) printf 'fix the always-on byte budget, skill trigger/opt-in classification, missing helper-script/reference path, or description/size/line limit printed in the row log' ;;
         migration-registry) printf 'declare the migration module and register it in order in crates/cas-project/src/migration/migrations/mod.rs' ;;
         ci-script-tests-changed) printf 'run the failing script test the row log names directly and fix it' ;;
         *) printf 'read the row log and rerun this command after fixing' ;;

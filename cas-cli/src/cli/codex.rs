@@ -138,6 +138,12 @@ pub enum CodexCommand {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
+    /// Run `codex exec` routed through the Home Gateway when enabled (direct when off).
+    Exec {
+        /// Arguments forwarded to `codex exec`.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
 }
 
 /// Resolve a convention-based profile name under `home`.
@@ -533,7 +539,7 @@ static SELECTED_PROFILE: std::sync::OnceLock<String> = std::sync::OnceLock::new(
 /// under `--bare`, profile listing under `--list-profiles`.
 pub fn execute(args: &CodexArgs, cli: &Cli, cas_root: Option<&Path>) -> Result<()> {
     if let Some(command) = &args.command {
-        return execute_command(command);
+        return execute_command(command, cli, cas_root);
     }
 
     if args.list_profiles {
@@ -626,7 +632,7 @@ fn execute_bare(args: &CodexArgs) -> Result<()> {
     exec_codex(&mut command)
 }
 
-fn execute_command(command: &CodexCommand) -> Result<()> {
+fn execute_command(command: &CodexCommand, cli: &Cli, cas_root: Option<&Path>) -> Result<()> {
     match command {
         CodexCommand::Login { profile, args } => {
             let home =
@@ -634,7 +640,121 @@ fn execute_command(command: &CodexCommand) -> Result<()> {
             login_profile(&home, profile, args)?;
             Ok(())
         }
+        CodexCommand::Exec { args } => {
+            let mut forwarded = Vec::with_capacity(args.len() + usize::from(cli.json));
+            if cli.json && !args.iter().any(|arg| arg == "--json") {
+                forwarded.push(OsString::from("--json"));
+            }
+            forwarded.extend(args.iter().cloned());
+            let mut command = build_codex_exec_command(&forwarded, cas_root)?;
+            run_codex_exec(&mut command)
+        }
     }
+}
+
+#[cfg(unix)]
+fn run_codex_exec(command: &mut Command) -> Result<()> {
+    exec_codex(command)
+}
+
+#[cfg(not(unix))]
+fn run_codex_exec(command: &mut Command) -> Result<()> {
+    let status = command
+        .status()
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                anyhow::anyhow!("could not find `codex` on PATH; install the Codex CLI or add it to PATH")
+            } else {
+                anyhow::Error::new(error).context("failed to launch `codex`")
+            }
+        })?;
+    if status.success() {
+        Ok(())
+    } else {
+        anyhow::bail!("`codex exec` exited with {status}")
+    }
+}
+
+/// Extract `-C <dir>` / `--cd <dir>` from `codex exec` arguments so gateway
+/// config resolves from the target project before falling back to cwd.
+fn codex_exec_cd_arg(args: &[OsString]) -> Option<PathBuf> {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--" {
+            break;
+        }
+        if arg == "-C" || arg == "--cd" {
+            return iter.next().map(PathBuf::from);
+        }
+        if let Some(text) = arg.to_str() {
+            if let Some(dir) = text.strip_prefix("--cd=").filter(|dir| !dir.is_empty()) {
+                return Some(PathBuf::from(dir));
+            }
+            if let Some(dir) = text.strip_prefix("-C").filter(|dir| !dir.is_empty()) {
+                return Some(PathBuf::from(dir));
+            }
+        }
+    }
+    None
+}
+
+fn find_cas_root_from(dir: &Path) -> Option<PathBuf> {
+    let resolved = if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(dir)
+    };
+    resolved
+        .ancestors()
+        .map(|ancestor| ancestor.join(".cas"))
+        .find(|candidate| candidate.is_dir())
+}
+
+/// Build the `codex exec` command, routing through Home Gateway when enabled
+/// and failing closed if the hub is unreachable or misconfigured. When gateway
+/// mode is off, passes through to plain `codex exec` unchanged.
+pub(crate) fn build_codex_exec_command(
+    args: &[OsString],
+    cas_root: Option<&Path>,
+) -> Result<Command> {
+    let target_root = codex_exec_cd_arg(args).and_then(|dir| find_cas_root_from(&dir));
+    let effective_root = target_root.as_deref().or(cas_root);
+    let gateway = cas_mux::gateway::resolve_for_oneshot(effective_root, "codex")
+        .map_err(|reason| anyhow::anyhow!("refusing to run `codex exec`: {reason}"))?;
+    Ok(build_codex_exec_command_with(
+        args,
+        gateway.as_ref(),
+        dirs::home_dir().as_deref(),
+        std::env::var_os("CODEX_HOME").is_some(),
+    ))
+}
+
+pub(crate) fn build_codex_exec_command_with(
+    args: &[OsString],
+    gateway: Option<&cas_mux::gateway::VerifierTransport>,
+    home: Option<&Path>,
+    codex_home_set: bool,
+) -> Command {
+    let mut command = Command::new("codex");
+    command.arg("exec");
+    if let Some(transport) = gateway {
+        command.args(transport.codex_provider_args());
+        command
+            .env_remove("OPENAI_API_KEY")
+            .env_remove("CODEX_API_KEY")
+            .env_remove("CODEX_ACCESS_TOKEN");
+        command.env(cas_pty::gateway_key::CODEX_GATEWAY_KEY_ENV, transport.key());
+        command.env("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "cassy/codex-exec");
+        if !codex_home_set
+            && let Some(base) = home
+                .map(|home| crate::accounts::Provider::Codex.base_dir(home))
+                .filter(|dir| dir.is_dir())
+        {
+            command.env("CODEX_HOME", base);
+        }
+    }
+    command.args(args);
+    command
 }
 
 #[cfg(unix)]
@@ -837,5 +957,89 @@ mod tests {
         assert_eq!(explicit.workers, 3);
         assert!(explicit.start_new);
         assert!(explicit.no_worktrees);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn codex_exec_routes_through_gateway_fails_closed_and_keeps_direct_mode() {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        env.remove("CODEX_HOME");
+        env.remove(cas_mux::gateway::ROUTE_ENV);
+        let project = TempDir::new().unwrap();
+        let cas_root = project.path().join(".cas");
+        std::fs::create_dir_all(&cas_root).unwrap();
+        let codex_base = env.home().join(".cas/codex-base");
+        std::fs::create_dir_all(&codex_base).unwrap();
+
+        let key = env.home().join("gw.key");
+        std::fs::write(&key, "codex-exec-gw-key\n").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let body = r#"{"data":[{"id":"gpt-6.2-sol"}]}"#;
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let ok = String::from_utf8_lossy(&buf[..n]).contains("Bearer codex-exec-gw-key");
+                let status = if ok { "200 OK" } else { "401 Unauthorized" };
+                let _ = stream.write_all(
+                    format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+                );
+            }
+        });
+
+        let write_gw = |enabled: bool, url: &str| {
+            std::fs::write(
+                cas_root.join("config.toml"),
+                format!("[factory.gateway]\nenabled = {enabled}\nendpoint = \"{url}\"\nkey_file = \"{}\"\n", key.display()),
+            )
+            .unwrap();
+        };
+
+        // CLI parse keeps --json and forwards read-only exec flags cleanly.
+        let parsed = crate::cli::try_parse_from_with_wordmark([
+            "cas", "codex", "exec", "--json", "-s", "read-only", "-C", project.path().to_str().unwrap(), "inspect",
+        ])
+        .unwrap();
+        assert!(parsed.json);
+        let Some(crate::cli::Commands::Codex(codex_args)) = parsed.command else {
+            panic!("expected Codex command");
+        };
+        let Some(CodexCommand::Exec { args: parsed_args }) = codex_args.command else {
+            panic!("expected CodexCommand::Exec");
+        };
+
+        // Gateway enabled + healthy: routes through cas_gateway with zero local auth.json.
+        write_gw(true, &endpoint);
+        let cmd = build_codex_exec_command(&parsed_args, None).unwrap();
+        assert_eq!(cmd.get_program(), OsStr::new("codex"));
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args[0], "exec");
+        assert!(args.iter().any(|a| a == r#"model_provider="cas_gateway""#), "{args:?}");
+        assert!(args.iter().any(|a| a.starts_with("model_providers.cas_gateway=") && a.contains(&format!("{endpoint}/v1"))), "{args:?}");
+        assert!(args.windows(2).any(|pair| pair == ["-s", "read-only"]), "{args:?}");
+        let envs: Vec<_> = cmd.get_envs().collect();
+        assert!(envs.contains(&(OsStr::new(cas_pty::gateway_key::CODEX_GATEWAY_KEY_ENV), Some(OsStr::new("codex-exec-gw-key")))));
+        assert!(envs.contains(&(OsStr::new("CODEX_INTERNAL_ORIGINATOR_OVERRIDE"), Some(OsStr::new("cassy/codex-exec")))));
+        assert!(envs.contains(&(OsStr::new("CODEX_HOME"), Some(codex_base.as_os_str()))));
+        assert!(envs.contains(&(OsStr::new("OPENAI_API_KEY"), None)));
+
+        // Gateway enabled + unreachable: fails closed.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        write_gw(true, &format!("http://{closed}"));
+        assert!(build_codex_exec_command(&parsed_args, None).is_err());
+
+        // Negative control: gateway disabled runs direct `codex exec` untouched.
+        write_gw(false, &endpoint);
+        let direct = build_codex_exec_command(&parsed_args, None).unwrap();
+        let direct_args: Vec<String> = direct.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(direct_args[0], "exec");
+        assert!(!direct_args.iter().any(|a| a.contains("cas_gateway")), "{direct_args:?}");
+        assert!(!direct.get_envs().any(|(k, _)| k == OsStr::new(cas_pty::gateway_key::CODEX_GATEWAY_KEY_ENV)));
     }
 }

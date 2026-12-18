@@ -1112,6 +1112,9 @@ pub fn model_harness(model: &str) -> Option<SupervisorCli> {
     if model.starts_with("gpt") || model.starts_with("codex") || model.starts_with("o3") {
         return Some(SupervisorCli::Codex);
     }
+    if model.starts_with("gemini-") || model == "gemini" {
+        return Some(SupervisorCli::Agy);
+    }
     if model.contains('/') {
         return Some(SupervisorCli::OpenCode);
     }

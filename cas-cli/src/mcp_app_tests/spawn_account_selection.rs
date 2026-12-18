@@ -261,3 +261,195 @@ fn recommended_spawn_accounts_preserve_explicit_and_override_inherited() {
         assert_eq!(lane_slot.requester_config_dir, lane_specs[0].requester_config_dir);
     }
 }
+
+/// cas-2940: when factory.gateway.enabled = true, worker spawns (Claude, Codex,
+/// Agy via inferred gemini-*, and lanes) skip all 4 local OAuth preflight gates
+/// (auth.json, .credentials.json/Keychain, models_cache.json, local login probes),
+/// succeed with zero or stale local OAuth folders, fail closed when the hub is
+/// unreachable, and preserve direct local checks when gateway is disabled.
+#[cfg(unix)]
+#[tokio::test]
+async fn gateway_enabled_spawn_skips_local_oauth_and_fails_closed_cas_2940() {
+    use cas_store::SpawnQueueStore;
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut env = TestEnvGuard::temp_home();
+    let bin = env.home().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    // Both fake binaries affirm "logged out" if a local login probe ever runs.
+    let codex = bin.join("codex");
+    std::fs::write(
+        &codex,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 99.0.0'; exit 0; fi\n\
+         if [ \"$1\" = sandbox ]; then exit 0; fi\n\
+         echo 'Not logged in'; exit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(&claude, "#!/bin/sh\necho '{\"loggedIn\":false}'\n").unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let test_name = "mcp_app_tests::spawn_account_selection::gateway_enabled_spawn_skips_local_oauth_and_fails_closed_cas_2940";
+    if std::env::var_os("GATEWAY_SPAWN_FIXTURE_CHILD").is_none() {
+        let paths = std::env::join_paths(
+            std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test_name, "--nocapture"])
+            .env("PATH", paths)
+            .env("GATEWAY_SPAWN_FIXTURE_CHILD", "1")
+            .env_remove(cas_mux::gateway::ROUTE_ENV)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        crate::test_child::assert_passed(&String::from_utf8_lossy(&output.stdout), test_name);
+        return;
+    }
+
+    env.set("CAS_TEST_CLAUDE_BIN", &claude);
+    env.remove("CODEX_HOME");
+    env.remove("CLAUDE_CONFIG_DIR");
+    env.remove(cas_mux::gateway::ROUTE_ENV);
+
+    let project = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = crate::bounded_process::Command::new("git")
+            .args(args)
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    };
+    git(&["init", "-b", "main"]);
+    git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "fixture"]);
+    let root = crate::store::init_cas_dir(project.path()).unwrap();
+    let tasks = crate::store::open_task_store(&root).unwrap();
+    let mut epic = cas_types::Task::new("cas-gw-epic".into(), "Gateway spawn".into());
+    epic.task_type = cas_types::TaskType::Epic;
+    tasks.add(&epic).unwrap();
+
+    let key = env.home().join("gateway.key");
+    std::fs::write(&key, "fixture-gateway-key\n").unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let body = r#"{"data":[{"id":"claude-opus-5-5"},{"id":"claude-fable-5-2"},{"id":"gpt-6.2-sol"},{"id":"gpt-6.1-sol"},{"id":"gemini-4-neon-xhigh"}]}"#;
+        for mut stream in listener.incoming().flatten() {
+            let mut req = [0u8; 2048];
+            let n = stream.read(&mut req).unwrap_or(0);
+            let ok = String::from_utf8_lossy(&req[..n]).contains("Bearer fixture-gateway-key");
+            let status = if ok { "200 OK" } else { "401 Unauthorized" };
+            let _ = stream.write_all(
+                format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+            );
+        }
+    });
+
+    let write_gateway = |enabled: bool, url: &str| {
+        std::fs::write(
+            root.join("config.toml"),
+            format!("[factory.gateway]\nenabled = {enabled}\nendpoint = \"{url}\"\nkey_file = \"{}\"\n", key.display()),
+        )
+        .unwrap();
+    };
+    write_gateway(true, &endpoint);
+
+    let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+    #[cfg(feature = "mcp-proxy")]
+    let service = crate::mcp::tools::service::CasService::new(core, None);
+    #[cfg(not(feature = "mcp-proxy"))]
+    let service = crate::mcp::tools::service::CasService::new(core);
+    let ctx = crate::mcp::fleet::FleetContext::operator("gw-fixture");
+    let queue = crate::store::open_spawn_queue_store(&root).unwrap();
+
+    // A: Zero local ~/.claude* / ~/.codex* folders — all three harnesses + lanes succeed via gateway.
+    for (label, req) in [
+        ("claude-zero", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-claude","cli":"claude","model":"claude-opus-5-5"})),
+        ("codex-zero", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-codex","cli":"codex","model":"gpt-6.1-sol"})),
+        ("agy-gemini-inferred", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-agy","model":"gemini-4-neon-xhigh"})),
+        ("lane-light", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-light","lane":"light"})),
+        ("lane-taste", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-taste","lane":"taste"})),
+    ] {
+        let before = queue.peek(32).unwrap().len();
+        service
+            .factory_spawn_workers_in_with_name_source(&ctx, serde_json::from_value(req).unwrap(), None, &mut || panic!("explicit"))
+            .await
+            .unwrap_or_else(|e| panic!("{label} must succeed with zero local OAuth folders: {e}"));
+        let rows = queue.peek(32).unwrap();
+        assert_eq!(rows.len(), before + 1, "{label}");
+        let spec: cas_mux::WorkerSpec = serde_json::from_str(rows.last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
+        if label == "agy-gemini-inferred" {
+            assert_eq!(spec.cli, cas_mux::SupervisorCli::Agy);
+            assert_eq!(spec.model.as_deref(), Some("gemini-4-neon-xhigh"));
+        }
+    }
+
+    // B: Neutral shared base dirs + stale local folders lacking auth.json / .credentials.json / fresh models_cache.json.
+    let claude_base = env.home().join(".cas/claude-base");
+    let codex_base = env.home().join(".cas/codex-base");
+    let stale_claude = env.home().join(".claude-stale");
+    let stale_codex = env.home().join(".codex-stale");
+    for dir in [&claude_base, &codex_base, &stale_claude, &stale_codex] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(
+        stale_codex.join("models_cache.json"),
+        serde_json::json!({"fetched_at": chrono::Utc::now(), "client_version": "99.0.0", "models": [{"slug": "gpt-5.6-sol"}]}).to_string(),
+    )
+    .unwrap();
+    for (label, req, expected_dir) in [
+        ("claude-neutral-base", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-cbase","cli":"claude","model":"claude-opus-5-5"}), &claude_base),
+        ("codex-neutral-base", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-xbase","cli":"codex","model":"gpt-6.1-sol"}), &codex_base),
+        ("claude-stale-explicit", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-cstale","cli":"claude","model":"claude-opus-5-5","config_dir":stale_claude}), &stale_claude),
+        ("codex-stale-explicit", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-xstale","cli":"codex","model":"gpt-6.1-sol","config_dir":stale_codex}), &stale_codex),
+    ] {
+        service
+            .factory_spawn_workers_in_with_name_source(&ctx, serde_json::from_value(req).unwrap(), None, &mut || panic!("explicit"))
+            .await
+            .unwrap_or_else(|e| panic!("{label} must succeed via gateway without local credentials: {e}"));
+        let rows = queue.peek(32).unwrap();
+        let spec: cas_mux::WorkerSpec = serde_json::from_str(rows.last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
+        assert_eq!(spec.config_dir.as_deref(), expected_dir.to_str(), "{label}");
+    }
+
+    // C: Unreachable gateway fails closed before queueing anything.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    write_gateway(true, &format!("http://{closed}"));
+    let before = queue.peek(32).unwrap().len();
+    for (label, req) in [
+        ("down-claude", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-down-c","cli":"claude","model":"claude-opus-5-5"})),
+        ("down-codex", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-down-x","cli":"codex","model":"gpt-6.1-sol"})),
+        ("down-agy", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-down-a","model":"gemini-4-neon-xhigh"})),
+        ("down-lane", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-down-l","lane":"light"})),
+    ] {
+        let err = service
+            .factory_spawn_workers_in_with_name_source(&ctx, serde_json::from_value(req).unwrap(), None, &mut || panic!("explicit"))
+            .await
+            .expect_err(&format!("{label} must fail closed when gateway is unreachable"));
+        assert!(!err.message.is_empty(), "{label}");
+    }
+    assert_eq!(queue.peek(32).unwrap().len(), before, "failed gateway spawns must queue nothing");
+
+    // D: Negative control — gateway disabled restores direct local auth preflight.
+    write_gateway(false, &endpoint);
+    let direct_err = service
+        .factory_spawn_workers_in_with_name_source(
+            &ctx,
+            serde_json::from_value(serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"direct-codex","cli":"codex","model":"gpt-6.1-sol","config_dir":stale_codex})).unwrap(),
+            None,
+            &mut || panic!("explicit"),
+        )
+        .await
+        .expect_err("direct mode must still reject a Codex folder missing auth.json");
+    assert!(direct_err.message.contains("auth.json"), "{}", direct_err.message);
+}

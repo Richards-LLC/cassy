@@ -34,6 +34,7 @@ pub struct Selection<'a> {
     /// Each excluded account and the reason automatic selection cannot use it.
     pub excluded: Vec<(&'a Account, String)>,
     pub exhausted: Vec<&'a Account>,
+    gateway_enabled: bool,
 }
 
 impl Selection<'_> {
@@ -47,7 +48,7 @@ impl Selection<'_> {
     pub fn excluded_notice(&self, now: DateTime<Utc>) -> String {
         self.excluded.iter()
             .filter(|(account, _)| account.flags.duplicate_of.is_none())
-            .map(|(account, why)| format!("{}: {why}{}", account.folder.display(), evidence(account, now)))
+            .map(|(account, why)| format!("{}: {why}{}", account.folder.display(), evidence_for(account, now, self.gateway_enabled)))
             .collect::<Vec<_>>().join("; ")
     }
 
@@ -68,10 +69,14 @@ impl Selection<'_> {
 }
 
 pub fn evidence(account: &Account, now: DateTime<Utc>) -> String {
+    evidence_for(account, now, false)
+}
+
+pub fn evidence_for(account: &Account, now: DateTime<Utc>, gateway_enabled: bool) -> String {
     if account.flags.disabled {
         return String::new();
     }
-    let (label, key, at) = if account.login_state == LoginState::LoggedIn {
+    let (label, key, at) = if gateway_enabled || account.login_state == LoginState::LoggedIn {
         match &account.usage_source {
             UsageSource::Local => (format!("usage source={}", match account.provider {
                 Provider::Claude => "claude_statusline",
@@ -119,12 +124,26 @@ pub fn recommend<'a>(
     now: DateTime<Utc>,
     config: &AccountsConfig,
 ) -> Selection<'a> {
+    recommend_with_gateway(accounts, provider, now, config, false)
+}
+
+/// Same policy as [`recommend`], with explicit Home Gateway unified mode.
+/// When `gateway_enabled` is true, local OAuth login flags (`stale_login`,
+/// `never_logged_in`, `logged_out`, `unknown`) never exclude accounts because
+/// upstream authentication is held by the Home Gateway.
+pub fn recommend_with_gateway<'a>(
+    accounts: &'a [Account],
+    provider: Provider,
+    now: DateTime<Utc>,
+    config: &AccountsConfig,
+    gateway_enabled: bool,
+) -> Selection<'a> {
     let threshold = if (1..=100).contains(&config.threshold) {
         config.threshold
     } else {
         90
     };
-    let mut result = Selection::default();
+    let mut result = Selection { gateway_enabled, ..Selection::default() };
     let mut candidates = Vec::new();
     for account in accounts.iter().filter(|a| a.provider == provider) {
         if let Some(folder) = &account.flags.duplicate_of {
@@ -144,7 +163,7 @@ pub fn recommend<'a>(
                 .push((account, format!("duplicate of {alias}")));
             continue;
         }
-        match capacity(account, now, threshold) {
+        match capacity(account, now, threshold, gateway_enabled) {
             Ok(capacity) => candidates.push((account, capacity.reset, capacity.weekly, capacity.five, capacity.five_reset, capacity.assumed)),
             Err(CapacityExclusion::Unavailable(reason)) => result.excluded.push((account, reason)),
             Err(CapacityExclusion::Exhausted(reason)) => {
@@ -244,8 +263,20 @@ pub fn launch_choice<'a>(
     now: DateTime<Utc>,
     config: &AccountsConfig,
 ) -> Selection<'a> {
-    let mut selection = recommend(accounts, provider, now, config);
-    if selection.recommended.is_none() && provider == Provider::Codex {
+    launch_choice_with_gateway(accounts, provider, now, config, false)
+}
+
+/// Same as [`launch_choice`], skipping local OAuth login rejections when
+/// `gateway_enabled` is true.
+pub fn launch_choice_with_gateway<'a>(
+    accounts: &'a [Account],
+    provider: Provider,
+    now: DateTime<Utc>,
+    config: &AccountsConfig,
+    gateway_enabled: bool,
+) -> Selection<'a> {
+    let mut selection = recommend_with_gateway(accounts, provider, now, config, gateway_enabled);
+    if selection.recommended.is_none() && (gateway_enabled || provider == Provider::Codex) {
         let inconclusive = |account: &Account, reason: &str| {
             // recommend() already gave disabled, stale and duplicate homes
             // their own exclusion reasons.
@@ -256,8 +287,11 @@ pub fn launch_choice<'a>(
         selection.recommended = selection
             .excluded
             .iter()
-            .find(|(_, reason)| reason == "usage unknown")
-            .or_else(|| selection.excluded.iter().find(|(account, reason)| inconclusive(account, reason)))
+            .find(|(account, reason)| {
+                reason == "usage unknown"
+                    && (!gateway_enabled || !matches!(account.usage_source, UsageSource::HubUnreachable { .. }))
+            })
+            .or_else(|| (!gateway_enabled).then(|| selection.excluded.iter().find(|(account, reason)| inconclusive(account, reason))).flatten())
             .map(|(account, reason)| Recommendation { account, reason: reason.clone() });
     }
     selection
@@ -285,6 +319,7 @@ fn capacity(
     account: &Account,
     now: DateTime<Utc>,
     threshold: u8,
+    gateway_enabled: bool,
 ) -> Result<Capacity, CapacityExclusion> {
     use CapacityExclusion::{Exhausted, Unavailable};
     if account.flags.disabled {
@@ -293,11 +328,13 @@ fn capacity(
     if let Some(until) = account.flags.exhausted_until.filter(|until| *until > now) {
         return Err(Exhausted(format!("provider reported exhausted credits or usage; {}", format_reset(Some(until), now))));
     }
-    if account.flags.stale_login || account.login_state == LoginState::StaleLogin {
-        return Err(Unavailable("stale login".into()));
-    }
-    if account.login_state != LoginState::LoggedIn {
-        return Err(Unavailable(LOGIN_UNAVAILABLE_REASON.into()));
+    if !gateway_enabled {
+        if account.flags.stale_login || account.login_state == LoginState::StaleLogin {
+            return Err(Unavailable("stale login".into()));
+        }
+        if account.login_state != LoginState::LoggedIn {
+            return Err(Unavailable(LOGIN_UNAVAILABLE_REASON.into()));
+        }
     }
     // A successful usage response can omit an unopened window. No usage data
     // at all is different: never interpret a failed probe as spare capacity.
@@ -787,6 +824,58 @@ pub mod tests {
                     assert!(result.excluded.iter().all(|(_, why)| !why.is_empty()));
                 }
             }
+        }
+    }
+
+    /// cas-2940: when gateway mode is on, local stale_login / never_logged_in
+    /// never exclude accounts backed by the Home Gateway; direct mode keeps
+    /// rejecting them.
+    #[test]
+    fn gateway_mode_ignores_local_stale_and_never_logged_in_while_direct_rejects_them() {
+        let now: DateTime<Utc> = "2026-10-27T12:00:00Z".parse().unwrap();
+        let config = AccountsConfig::default();
+        for provider in Provider::ALL {
+            let mut stale = row(provider, "hello@gabber.studio", 24, 83.0, 20.0);
+            stale.login_state = LoginState::StaleLogin;
+            stale.flags.stale_login = true;
+            stale.usage_source = UsageSource::Hub;
+            stale.usage_observed_at = Some(now - chrono::Duration::minutes(2));
+
+            let mut never = row(provider, "fresh@gabber.studio", 48, 20.0, 10.0);
+            never.login_state = LoginState::NeverLoggedIn;
+            never.flags.never_logged_in = true;
+            never.usage_source = UsageSource::Hub;
+            never.usage_observed_at = Some(now - chrono::Duration::minutes(1));
+
+            let mut disabled = row(provider, "disabled@gabber.studio", 12, 0.0, 0.0);
+            disabled.flags.disabled = true;
+            disabled.usage_source = UsageSource::Hub;
+
+            let mut full = row(provider, "full@gabber.studio", 12, 95.0, 0.0);
+            full.login_state = LoginState::StaleLogin;
+            full.flags.stale_login = true;
+            full.usage_source = UsageSource::Hub;
+
+            // Gateway mode picks the hub-active account with most headroom even
+            // when local OAuth is never_logged_in or stale_login, while still
+            // respecting disabled and threshold exhaustion.
+            let rows = vec![disabled.clone(), full.clone(), stale.clone(), never.clone()];
+            let gw = recommend_with_gateway(&rows, provider, now, &config, true);
+            let chosen = gw.recommended.as_ref().expect("gateway mode must select hub-active account");
+            assert_eq!(chosen.account.name, "fresh@gabber.studio", "{provider:?}");
+            assert!(evidence_for(chosen.account, now, true).contains("usage source=gateway"));
+
+            // With only the 83% stale_login account under threshold, gateway selects it.
+            let stale_rows = [stale.clone(), full.clone()];
+            let gw_stale = launch_choice_with_gateway(&stale_rows, provider, now, &config, true);
+            assert_eq!(gw_stale.recommended.as_ref().map(|r| r.account.name.as_str()), Some("hello@gabber.studio"));
+            assert!(evidence_for(&stale, now, true).contains("usage source=gateway"));
+
+            // Negative control: direct mode still rejects stale_login and never_logged_in.
+            let direct = recommend(&rows, provider, now, &config);
+            assert!(direct.recommended.is_none(), "{provider:?}: direct mode must reject stale/never_logged_in");
+            assert!(direct.excluded.iter().any(|(a, why)| a.name == "hello@gabber.studio" && why == "stale login"));
+            assert!(direct.excluded.iter().any(|(a, why)| a.name == "fresh@gabber.studio" && why == LOGIN_UNAVAILABLE_REASON));
         }
     }
 }

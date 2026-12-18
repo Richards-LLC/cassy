@@ -31,6 +31,19 @@ pub fn tool_prefix() -> io::Result<&'static str> {
     Ok(route.spec.cli.backend().capabilities().tool_prefix)
 }
 
+fn project_cas_root(cwd: &Path) -> Option<std::path::PathBuf> {
+    let resolved = if cwd.is_absolute() {
+        cwd.to_path_buf()
+    } else {
+        std::env::current_dir().ok().map(|base| base.join(cwd)).unwrap_or_else(|| cwd.to_path_buf())
+    };
+    resolved
+        .ancestors()
+        .map(|ancestor| ancestor.join(".cas"))
+        .find(|candidate| candidate.is_dir())
+        .or_else(|| std::env::var_os("CAS_ROOT").map(std::path::PathBuf::from))
+}
+
 fn command(prompt: &str, cwd: &Path) -> io::Result<Command> {
     let route = cas_factory::resolve_lane("light", &cas_factory::CapabilitySnapshot::default())
         .map_err(|error| io::Error::other(format!("light lane unavailable: {error}")))?;
@@ -42,7 +55,21 @@ fn command(prompt: &str, cwd: &Path) -> io::Result<Command> {
         .spec
         .effort
         .ok_or_else(|| io::Error::other("light lane has no effort"))?;
-    let mut command = match route.spec.cli {
+    let cas_root = project_cas_root(cwd);
+    let gateway = cas_mux::gateway::resolve_for_oneshot(cas_root.as_deref(), route.spec.cli.backend().name())
+        .map_err(|reason| io::Error::other(format!("light lane refused: {reason}")))?;
+    build_command_with(route.spec.cli, &model, effort.as_str(), prompt, cwd, gateway.as_ref())
+}
+
+fn build_command_with(
+    cli: SupervisorCli,
+    model: &str,
+    effort: &str,
+    prompt: &str,
+    cwd: &Path,
+    gateway: Option<&cas_mux::gateway::VerifierTransport>,
+) -> io::Result<Command> {
+    let mut command = match cli {
         SupervisorCli::Codex => {
             let mut command = Command::new("codex");
             // Maintenance jobs need unattended MCP writes. Codex's regular
@@ -55,10 +82,19 @@ fn command(prompt: &str, cwd: &Path) -> io::Result<Command> {
             command.arg("--model").arg(model);
             command
                 .arg("-c")
-                .arg(format!("model_reasoning_effort=\"{}\"", effort.as_str()));
+                .arg(format!("model_reasoning_effort=\"{effort}\""));
             // Job bodies carry their own instructions; repository AGENTS.md
             // can otherwise turn a one-shot extraction into a factory worker.
             command.arg("-c").arg("project_doc_max_bytes=0");
+            if let Some(transport) = gateway {
+                command.args(transport.codex_provider_args());
+                command
+                    .env_remove("OPENAI_API_KEY")
+                    .env_remove("CODEX_API_KEY")
+                    .env_remove("CODEX_ACCESS_TOKEN");
+                command.env(cas_pty::gateway_key::CODEX_GATEWAY_KEY_ENV, transport.key());
+                command.env("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "cassy/light-lane");
+            }
             command.arg("-C").arg(cwd).arg("--").arg(prompt);
             command
         }
@@ -67,9 +103,22 @@ fn command(prompt: &str, cwd: &Path) -> io::Result<Command> {
             command.args(["-p", "--model"]).arg(model);
             command.args([
                 "--effort",
-                effort.as_str(),
+                effort,
                 "--dangerously-skip-permissions",
             ]);
+            if let Some(transport) = gateway {
+                for key in [
+                    "ANTHROPIC_API_KEY",
+                    "CLAUDE_CODE_OAUTH_TOKEN",
+                    "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+                    "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+                ] {
+                    command.env_remove(key);
+                }
+                command.env("ANTHROPIC_BASE_URL", transport.endpoint());
+                command.env("ANTHROPIC_AUTH_TOKEN", transport.key());
+                command.env("CLAUDE_AGENT_SDK_CLIENT_APP", "cassy/light-lane");
+            }
             command.arg("--").arg(prompt);
             command.current_dir(cwd);
             command
@@ -278,4 +327,73 @@ pub fn run(prompt: &str, cwd: &Path, timeout: Duration) -> io::Result<String> {
         )));
     }
     Ok(String::from_utf8_lossy(&stdout).into_owned())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn light_lane_codex_exec_routes_through_gateway_fails_closed_and_keeps_direct_mode() {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        env.remove(cas_mux::gateway::ROUTE_ENV);
+        env.remove("CAS_ROOT");
+
+        let project = tempfile::tempdir().unwrap();
+        let cas_root = project.path().join(".cas");
+        std::fs::create_dir_all(&cas_root).unwrap();
+        let key = env.home().join("light.key");
+        std::fs::write(&key, "light-lane-gw-key\n").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let body = r#"{"data":[{"id":"gpt-6.2-sol"}]}"#;
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let ok = String::from_utf8_lossy(&buf[..n]).contains("Bearer light-lane-gw-key");
+                let status = if ok { "200 OK" } else { "401 Unauthorized" };
+                let _ = stream.write_all(
+                    format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+                );
+            }
+        });
+
+        let write_gw = |enabled: bool, url: &str| {
+            std::fs::write(
+                cas_root.join("config.toml"),
+                format!("[factory.gateway]\nenabled = {enabled}\nendpoint = \"{url}\"\nkey_file = \"{}\"\n", key.display()),
+            )
+            .unwrap();
+        };
+
+        // Gateway enabled + ready: routes through cas_gateway.
+        write_gw(true, &endpoint);
+        let routed = command("summarize", project.path()).unwrap();
+        let args: Vec<String> = routed.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args[0], "exec");
+        assert!(args.iter().any(|a| a == r#"model_provider="cas_gateway""#), "{args:?}");
+        assert!(args.iter().any(|a| a.starts_with("model_providers.cas_gateway=") && a.contains(&format!("{endpoint}/v1"))), "{args:?}");
+        let envs: Vec<_> = routed.get_envs().collect();
+        assert!(envs.contains(&(OsStr::new(cas_pty::gateway_key::CODEX_GATEWAY_KEY_ENV), Some(OsStr::new("light-lane-gw-key")))));
+        assert!(envs.contains(&(OsStr::new("OPENAI_API_KEY"), None)));
+
+        // Gateway enabled + unreachable: fails closed.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        write_gw(true, &format!("http://{closed}"));
+        assert!(command("summarize", project.path()).is_err());
+
+        // Negative control: gateway disabled keeps direct codex exec.
+        write_gw(false, &endpoint);
+        let direct = command("summarize", project.path()).unwrap();
+        let direct_args: Vec<String> = direct.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(direct_args[0], "exec");
+        assert!(!direct_args.iter().any(|a| a.contains("cas_gateway")), "{direct_args:?}");
+        assert!(!direct.get_envs().any(|(k, _)| k == OsStr::new(cas_pty::gateway_key::CODEX_GATEWAY_KEY_ENV)));
+    }
 }

@@ -866,6 +866,10 @@ impl CasService {
                             if first_gateway_err.is_none() {
                                 first_gateway_err = Some(reason.clone());
                             }
+                            let hub_reason = format!(
+                                "{}: {reason}",
+                                crate::factory_auth_health::HUB_CATALOGUE_EVIDENCE,
+                            );
                             snapshot.availability.retain(|identity, _| identity.harness != cli.backend().name());
                             for recipe in registry.recipes.values().filter(|recipe| recipe.harness == cli) {
                                 snapshot.record(
@@ -874,7 +878,7 @@ impl CasService {
                                         cas_factory::CapabilityAvailability::Unavailable,
                                         now_ms,
                                     )
-                                    .with_reason(reason.clone()),
+                                    .with_reason(hub_reason.clone()),
                                 );
                             }
                         }

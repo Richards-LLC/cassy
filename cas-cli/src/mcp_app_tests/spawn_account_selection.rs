@@ -802,6 +802,96 @@ exit 1
         "{status_no_agy_text}"
     );
 
+    // 4d. End-to-end lane=heavy model cooldown fallback:
+    //     - claude-fable-5-2 cooled down -> intra-harness fallback to claude-opus-5-5
+    //     - when claude-opus-5-5 is also unlisted on /v1/models -> cross-harness fallback to Codex
+    *gw_body.lock().unwrap() =
+        r#"{"data":[{"id":"claude-opus-5-5"},{"id":"claude-fable-5-2"},{"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#.to_string();
+    *dash_body.lock().unwrap() = serde_json::json!({"files": [
+        {"provider": "claude", "email": "c@example.com",
+         "cooldowns": [{"scope": "model", "model_key": "claude-fable-5-2", "retry_at": cooldown}],
+         "quota": {"observed_at": observed, "signals": {
+             "Anthropic-Ratelimit-Unified-7d-Utilization": "0.20", "Anthropic-Ratelimit-Unified-7d-Reset": reset
+         }}},
+        {"provider": "codex", "email": "x@example.com", "id_token": {"plan_type": "pro"}, "quota": {"observed_at": observed, "signals": {
+            "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "50", "X-Codex-Primary-Reset-At": reset
+        }}},
+        {"provider": "antigravity", "email": "a@example.com", "next_retry_after": cooldown},
+    ]})
+    .to_string();
+    service
+        .factory_spawn_workers_in_with_name_source(
+            &ctx,
+            serde_json::from_value(serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-heavy-intra-claude","lane":"heavy"})).unwrap(),
+            None,
+            &mut || panic!("explicit"),
+        )
+        .await
+        .unwrap();
+    let spec: cas_mux::WorkerSpec = serde_json::from_str(queue.peek(32).unwrap().last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
+    assert_eq!(spec.model.as_deref(), Some("claude-opus-5-5"));
+
+    *gw_body.lock().unwrap() =
+        r#"{"data":[{"id":"claude-fable-5-2"},{"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#.to_string();
+    service
+        .factory_spawn_workers_in_with_name_source(
+            &ctx,
+            serde_json::from_value(serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-heavy-cross-codex","lane":"heavy"})).unwrap(),
+            None,
+            &mut || panic!("explicit"),
+        )
+        .await
+        .unwrap();
+    let spec: cas_mux::WorkerSpec = serde_json::from_str(queue.peek(32).unwrap().last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
+    assert_eq!(spec.model.as_deref(), Some("gpt-6.3-astra"));
+
+    // 4e. End-to-end lane=standard model cooldown fallback:
+    //     - gpt-6.3-astra cooled down -> intra-harness fallback to gpt-6.2-sol
+    //     - when gpt-6.2-sol is also unlisted on /v1/models -> cross-harness fallback to Claude
+    *gw_body.lock().unwrap() =
+        r#"{"data":[{"id":"claude-opus-5-5"},{"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#.to_string();
+    *dash_body.lock().unwrap() = serde_json::json!({"files": [
+        {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.70", "Anthropic-Ratelimit-Unified-7d-Reset": reset
+        }}},
+        {"provider": "codex", "email": "x@example.com", "id_token": {"plan_type": "pro"},
+         "cooldowns": [{"scope": "model", "model_key": "gpt-6.3-astra", "retry_at": cooldown}],
+         "quota": {"observed_at": observed, "signals": {
+             "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "30", "X-Codex-Primary-Reset-At": reset
+         }}},
+        {"provider": "antigravity", "email": "a@example.com", "next_retry_after": cooldown},
+    ]})
+    .to_string();
+    service
+        .factory_spawn_workers_in_with_name_source(
+            &ctx,
+            serde_json::from_value(serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-std-intra-codex","lane":"standard"})).unwrap(),
+            None,
+            &mut || panic!("explicit"),
+        )
+        .await
+        .unwrap();
+    let spec: cas_mux::WorkerSpec = serde_json::from_str(queue.peek(32).unwrap().last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
+    assert_eq!(spec.model.as_deref(), Some("gpt-6.2-sol"));
+
+    *gw_body.lock().unwrap() =
+        r#"{"data":[{"id":"claude-opus-5-5"},{"id":"gpt-6.3-astra"},{"id":"gemini-4-neon-xhigh"}]}"#.to_string();
+    service
+        .factory_spawn_workers_in_with_name_source(
+            &ctx,
+            serde_json::from_value(serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-std-cross-claude","lane":"standard"})).unwrap(),
+            None,
+            &mut || panic!("explicit"),
+        )
+        .await
+        .unwrap();
+    let spec: cas_mux::WorkerSpec = serde_json::from_str(queue.peek(32).unwrap().last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
+    assert_eq!(spec.model.as_deref(), Some("claude-opus-5-5"));
+
     // 5. Explicit cli= override fails closed when gateway=on and hub is unreachable.
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     write_project_gw(&format!("http://{closed}"));

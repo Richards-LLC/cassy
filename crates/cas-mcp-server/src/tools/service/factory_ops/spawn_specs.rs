@@ -123,23 +123,18 @@ pub fn build_lane_spawn_specs_with_quota(
     )?;
 
     // Bind direct-mode Codex accounts before consulting local model
-    // availability. When hub-catalogue evidence is already in `snapshot`, use
-    // it immediately so gateway-routed lanes pick a hub-served recipe up front.
-    let mut empty_snapshot = cas_factory::CapabilitySnapshot::default();
-    let _ = crate::factory_auth_health::apply_frontier_quota_preference(
-        lane,
-        &mut empty_snapshot,
-        quota,
-        now,
-    );
+    // availability. Pass an empty snapshot ONLY to detect direct-mode Codex
+    // pre-binding; per-model cooldown fallback resolves strictly against
+    // populated snapshots (`effective_snapshot` below or `account_snapshot` in
+    // `resolve_lane_account_models_with_quota`).
     let primary = cas_factory::resolve_lane_with_preference(
         lane,
-        &empty_snapshot,
+        &cas_factory::CapabilitySnapshot::default(),
         &preferred,
         &excluded,
     )
     .map_err(|error| error.to_string())?;
-    let codex_uses_hub_catalogue = effective_snapshot.availability.iter().any(|(identity, evidence)| {
+    let codex_uses_hub_catalogue = snapshot.availability.iter().any(|(identity, evidence)| {
         identity.harness == "codex"
             && evidence
                 .reason
@@ -374,6 +369,7 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
             && !configured_cli
             && llm.cli.is_none()
             && !model_explicit
+            && !configured_model
             && let Some(quota) = quota.filter(|quota| quota.is_ok())
         {
             let claude_model = canonical_frontier_model_for_cli(cas_mux::SupervisorCli::Claude);

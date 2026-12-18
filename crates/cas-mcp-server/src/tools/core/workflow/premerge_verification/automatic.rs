@@ -224,11 +224,42 @@ fn launch_account(
 
 type LaunchEnvironment = crate::accounts::LaunchEnvironment;
 
-/// A verifier launch: the account, the model when it is not the recipe's, and
-/// the notice naming any fallback (a Claude account or a fallback model).
+enum LaunchTarget {
+    Account(crate::account_registry::Account),
+    Agy,
+    Gateway(cas_mux::SupervisorCli),
+}
+
+impl LaunchTarget {
+    fn key(&self) -> LaunchKey {
+        match self {
+            Self::Account(account) => LaunchKey::Account(account.folder.clone()),
+            Self::Agy => LaunchKey::Agy,
+            Self::Gateway(cli) => LaunchKey::Gateway(*cli),
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Self::Account(account) => format!("{} account {}", account.provider.name(), account.name),
+            Self::Agy => "Antigravity (agy)".to_string(),
+            Self::Gateway(cli) => format!("{cli:?} (gateway)"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum LaunchKey {
+    Account(PathBuf),
+    Agy,
+    Gateway(cas_mux::SupervisorCli),
+}
+
+/// A verifier launch: the target account or harness, the model when it is not
+/// the recipe's, and the notice naming any fallback.
 struct Launch {
     cli: cas_mux::SupervisorCli,
-    account: crate::account_registry::Account,
+    target: LaunchTarget,
     environment: LaunchEnvironment,
     model: Option<String>,
     notice: Option<String>,
@@ -258,12 +289,17 @@ enum LaunchFailure {
     Environment(String),
 }
 
-/// Operator decision #597615 (2026-12-16): the verifier runs on the delivery's
-/// own provider and falls back to the other provider only when its own cannot
-/// run it. This reverts the cross-provider order of decision #8070.
-pub fn verifier_order(delivery: cas_mux::SupervisorCli) -> [cas_mux::SupervisorCli; 2] {
-    use cas_mux::SupervisorCli::{Claude, Codex};
-    if delivery == Codex { [Codex, Claude] } else { [Claude, Codex] }
+/// Operator decision #597615 (2026-12-16) and #4336700 (2026-12-18): the
+/// verifier runs on the delivery's own provider and falls back to the other
+/// providers only when its own cannot run it, with Antigravity (`Agy`)
+/// verifying its own deliveries first and acting as third exhaustion fallback.
+pub fn verifier_order(delivery: cas_mux::SupervisorCli) -> [cas_mux::SupervisorCli; 3] {
+    use cas_mux::SupervisorCli::{Agy, Claude, Codex};
+    match delivery {
+        Agy => [Agy, Claude, Codex],
+        Codex => [Codex, Claude, Agy],
+        _ => [Claude, Codex, Agy],
+    }
 }
 
 /// The harness that wrote the delivery: a supervisor assignee's registered
@@ -282,12 +318,50 @@ pub fn delivery_harness(core: &CasCore, task: &Task) -> cas_mux::SupervisorCli {
         })
 }
 
-fn launch_accounts(root: &Path, worktree: &Path, delivery: cas_mux::SupervisorCli) -> Result<Launch, LaunchFailure> {
+fn launch_accounts(
+    root: &Path,
+    worktree: &Path,
+    delivery: cas_mux::SupervisorCli,
+    agy_refusal: Option<(&str, bool)>,
+) -> Result<Launch, LaunchFailure> {
     use crate::accounts::Provider;
     use cas_mux::SupervisorCli;
     let mut refusals = Vec::new();
     let mut exhausted = false;
     for cli in verifier_order(delivery) {
+        if cli == SupervisorCli::Agy {
+            if let Some((reason, spent)) = agy_refusal {
+                refusals.push(format!("agy: {reason}"));
+                exhausted |= spent;
+                continue;
+            }
+            let now = chrono::Utc::now();
+            if let Some(until) = cas_pty::agy_state_dir()
+                .and_then(|dir| crate::account_selection::exhausted_until(&dir))
+                .filter(|until| *until > now)
+            {
+                refusals.push(format!("agy: exhausted until {}", until.to_rfc3339()));
+                exhausted = true;
+                continue;
+            }
+            let environment = match cas_workflow::host::host().launch_environment(cli, "default", root) {
+                Ok(environment) => environment,
+                Err(error) => {
+                    refusals.push(format!("agy: {error}"));
+                    continue;
+                }
+            };
+            let notice = (!refusals.is_empty()).then(|| {
+                format!("Automatic verifier ran on Antigravity (agy): {}.", refusals.join("; "))
+            });
+            return Ok(Launch {
+                cli,
+                target: LaunchTarget::Agy,
+                environment,
+                model: None,
+                notice,
+            });
+        }
         let (provider, label) = if cli == SupervisorCli::Codex { (Provider::Codex, "Codex") } else { (Provider::Claude, "Claude") };
         let Some(mut accounts) = dirs::home_dir()
             .and_then(|home| crate::account_registry::collect_for(provider, &home, false).ok())
@@ -342,16 +416,73 @@ fn launch_accounts(root: &Path, worktree: &Path, delivery: cas_mux::SupervisorCl
                 ));
             }
             let notice = (!notices.is_empty()).then(|| notices.join(" "));
-            return Ok(Launch { cli, account, environment, model, notice });
+            return Ok(Launch { cli, target: LaunchTarget::Account(account), environment, model, notice });
         }
     }
     Err(LaunchFailure::Accounts { detail: refusals.join("; "), exhausted })
+}
+
+fn launch_gateway(
+    delivery: cas_mux::SupervisorCli,
+    gateway: &cas_mux::gateway::VerifierTransport,
+    gateway_refusals: &HashMap<cas_mux::SupervisorCli, (String, bool)>,
+) -> Result<Launch, LaunchFailure> {
+    use cas_mux::SupervisorCli;
+    let mut refusals = Vec::new();
+    let mut exhausted = false;
+    for cli in verifier_order(delivery) {
+        let label = match cli {
+            SupervisorCli::Agy => "Antigravity (agy)",
+            SupervisorCli::Codex => "Codex",
+            _ => "Claude",
+        };
+        if let Some((reason, spent)) = gateway_refusals.get(&cli) {
+            refusals.push(format!("{label}: {reason}"));
+            exhausted |= *spent;
+            continue;
+        }
+        let recipe = match verifier_recipe(cli) {
+            Ok(recipe) => recipe,
+            Err(error) => {
+                refusals.push(format!("{label}: {error}"));
+                continue;
+            }
+        };
+        if cli == SupervisorCli::Agy
+            && let Some(reason) = gateway.unserved_agy_model(&recipe.model)
+        {
+            refusals.push(format!("agy: {reason}"));
+            continue;
+        }
+        let environment = match cas_workflow::host::host().gateway_verifier_environment(cli) {
+            Ok(environment) => environment,
+            Err(error) => {
+                refusals.push(format!("{label}: {error}"));
+                continue;
+            }
+        };
+        let notice = (!refusals.is_empty()).then(|| {
+            format!("Automatic verifier ran on {label} via home gateway: {}.", refusals.join("; "))
+        });
+        return Ok(Launch {
+            cli,
+            target: LaunchTarget::Gateway(cli),
+            environment,
+            model: None,
+            notice,
+        });
+    }
+    Err(LaunchFailure::Accounts {
+        detail: format!("verifier_gateway_unavailable: {}", refusals.join("; ")),
+        exhausted,
+    })
 }
 
 fn verifier_recipe(cli: cas_mux::SupervisorCli) -> Result<&'static cas_factory::RouteRecipe, String> {
     let recipe_name = match cli {
         cas_mux::SupervisorCli::Codex => "codex_astra_6_3_high",
         cas_mux::SupervisorCli::Claude => "claude_opus_5_5_xhigh",
+        cas_mux::SupervisorCli::Agy => "agy_default",
         other => return Err(format!("unsupported verifier harness: {other:?}")),
     };
     cas_factory::registry()
@@ -375,12 +506,109 @@ fn verifier_process(environment: &LaunchEnvironment, worktree: &Path) -> Command
     command
 }
 
+const AGY_VERIFIER_SETTINGS: &str = r#"{"permissions":{"allow":["command(*)"]}}"#;
+
+const AGY_DIRECT_STRIPPED_ENV: [&str; 3] = [
+    "AGY_LLM_GATEWAY_URL",
+    cas_pty::gateway_key::AGY_GATEWAY_KEY_ENV,
+    "AGY_LLM_GATEWAY_MODELS",
+];
+
+const AGY_COMMON_STRIPPED_ENV: [&str; 5] = [
+    cas_pty::gateway_key::GATEWAY_KEY_FILE_ENV,
+    cas_mux::gateway::TRANSPORT_ENV,
+    "ANTIGRAVITY_SOURCE_METADATA",
+    "ANTIGRAVITY_APP_DATA_DIR",
+    "ANTIGRAVITY_AGENTAPI_EXE",
+];
+
+const CLAUDE_GATEWAY_STRIPPED_ENV: [&str; 4] = [
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+];
+
+const CODEX_GATEWAY_STRIPPED_ENV: [&str; 3] = [
+    "OPENAI_API_KEY",
+    "CODEX_API_KEY",
+    "CODEX_ACCESS_TOKEN",
+];
+
+const VERIFIER_GATEWAY_CLIENT: &str = "cassy/premerge-verifier";
+
+fn prepare_agy_workspace(worktree: &Path, state_dir: Option<&Path>) -> Result<(), String> {
+    let state = match state_dir {
+        Some(dir) => dir.to_path_buf(),
+        None => cas_pty::agy_state_dir()
+            .ok_or_else(|| "refusing to launch agy verifier: HOME is not set".to_string())?,
+    };
+    cas_pty::ensure_agy_workspace_ready_in(&state, worktree)
+        .map(|_| ())
+        .map_err(|error| format!("refusing to launch agy verifier: {error}"))
+}
+
+fn push_unique_add_dir(dirs: &mut Vec<PathBuf>, worktree: &Path, candidate: PathBuf) {
+    if candidate.as_os_str().is_empty() || candidate == worktree || candidate.starts_with(worktree) {
+        return;
+    }
+    if dirs.iter().any(|existing| existing == &candidate || candidate.starts_with(existing)) {
+        return;
+    }
+    dirs.retain(|existing| !existing.starts_with(&candidate));
+    dirs.push(candidate);
+}
+
+fn agy_add_dirs(
+    root: &Path,
+    worktree: &Path,
+    dispatch: &VerificationDispatch,
+    input: &Path,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    push_unique_add_dir(&mut dirs, worktree, root.join("verification-runs").join(&dispatch.id));
+    if let Some(parent) = input.parent() {
+        push_unique_add_dir(&mut dirs, worktree, parent.to_path_buf());
+    }
+    let configured = crate::config::Config::load(root)
+        .ok()
+        .and_then(|config| config.factory().artifacts_root.clone());
+    let artifacts = crate::config::resolved_factory_artifact_paths(root, configured.as_deref());
+    push_unique_add_dir(&mut dirs, worktree, artifacts.project_root);
+    let legacy = artifacts.base.join(&dispatch.task_id);
+    if legacy.is_dir() {
+        push_unique_add_dir(&mut dirs, worktree, legacy);
+    }
+    dirs
+}
+
+#[allow(clippy::too_many_arguments)]
 fn command(
+    root: &Path,
+    dispatch: &VerificationDispatch,
     environment: &LaunchEnvironment,
     worktree: &Path,
+    input: &Path,
     output: &Path,
     cli: cas_mux::SupervisorCli,
     model: Option<&str>,
+    gateway: Option<&cas_mux::gateway::VerifierTransport>,
+) -> Result<Command, String> {
+    command_with_agy_state(root, dispatch, environment, worktree, input, output, cli, model, gateway, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn command_with_agy_state(
+    root: &Path,
+    dispatch: &VerificationDispatch,
+    environment: &LaunchEnvironment,
+    worktree: &Path,
+    input: &Path,
+    output: &Path,
+    cli: cas_mux::SupervisorCli,
+    model: Option<&str>,
+    gateway: Option<&cas_mux::gateway::VerifierTransport>,
+    agy_state: Option<&Path>,
 ) -> Result<Command, String> {
     let recipe = verifier_recipe(cli)?;
     let model = model.unwrap_or(&recipe.model);
@@ -389,9 +617,37 @@ fn command(
     match cli {
         cas_mux::SupervisorCli::Codex => {
             sandbox_preflight()?;
-            command.args(codex_exec_args(model, effort.as_str(), output));
+            let mut args = codex_exec_args(model, effort.as_str(), output);
+            if let Some(gateway) = gateway {
+                let codex_home = output.with_file_name("codex-home");
+                std::fs::create_dir_all(&codex_home).map_err(|e| e.to_string())?;
+                for key in CODEX_GATEWAY_STRIPPED_ENV {
+                    command.env_remove(key);
+                }
+                command.env("CODEX_HOME", &codex_home);
+                command.env(cas_pty::gateway_key::CODEX_GATEWAY_KEY_ENV, gateway.key());
+                command.env("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", VERIFIER_GATEWAY_CLIENT);
+                let insert_at = args.len().saturating_sub(3);
+                args.splice(
+                    insert_at..insert_at,
+                    gateway.codex_provider_args().into_iter().map(std::ffi::OsString::from),
+                );
+            }
+            command.args(args);
         }
         cas_mux::SupervisorCli::Claude => {
+            if let Some(gateway) = gateway {
+                let claude_home = output.with_file_name("claude-home");
+                std::fs::create_dir_all(&claude_home).map_err(|e| e.to_string())?;
+                for key in CLAUDE_GATEWAY_STRIPPED_ENV {
+                    command.env_remove(key);
+                }
+                command.env("CLAUDE_CONFIG_DIR", &claude_home);
+                command.env("CLAUDE_SECURESTORAGE_CONFIG_DIR", &claude_home);
+                command.env("ANTHROPIC_BASE_URL", gateway.endpoint());
+                command.env("ANTHROPIC_AUTH_TOKEN", gateway.key());
+                command.env("CLAUDE_AGENT_SDK_CLIENT_APP", VERIFIER_GATEWAY_CLIENT);
+            }
             command.args(["-p", "--model"]).arg(model).args([
                 "--effort",
                 effort.as_str(),
@@ -404,9 +660,59 @@ fn command(
                 r#"{"autoMemoryEnabled":false,"claudeMdExcludes":["**/skills/exa-search/**"]}"#,
             ]);
         }
+        cas_mux::SupervisorCli::Agy => {
+            prepare_agy_workspace(worktree, agy_state)?;
+            for key in AGY_COMMON_STRIPPED_ENV {
+                command.env_remove(key);
+            }
+            command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+            if let Some(gateway) = gateway {
+                command.env("AGY_LLM_GATEWAY_URL", gateway.endpoint());
+                command.env(cas_pty::gateway_key::AGY_GATEWAY_KEY_ENV, gateway.key());
+                command.env("AGY_LLM_GATEWAY_MODELS", gateway.agy_models_env(model));
+            } else {
+                for key in AGY_DIRECT_STRIPPED_ENV {
+                    command.env_remove(key);
+                }
+            }
+            let add_dirs = agy_add_dirs(root, worktree, dispatch, input);
+            command.args(agy_exec_args(model, input, &add_dirs));
+        }
         _ => unreachable!(),
     }
     Ok(command)
+}
+
+/// The Antigravity (`agy`) verifier's headless print-mode arguments.
+pub fn agy_exec_args(
+    model: &str,
+    prompt_file: &Path,
+    add_dirs: &[PathBuf],
+) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = [
+        "--model",
+        model,
+        "--sandbox",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--settings",
+        AGY_VERIFIER_SETTINGS,
+    ]
+    .map(std::ffi::OsString::from)
+    .into();
+    for dir in add_dirs {
+        args.push("--add-dir".into());
+        args.push(dir.as_os_str().to_owned());
+    }
+    args.push(
+        format!(
+            "-p=Read the complete pre-merge verification instructions and review inputs from {} (read the whole file in sections if needed) and follow them strictly. Do not edit files or call MCP tools. Return only the single final JSON verdict object.",
+            prompt_file.display()
+        )
+        .into(),
+    );
+    args
 }
 
 /// The Codex verifier's `exec` arguments, after the sandbox preflight.
@@ -1051,51 +1357,218 @@ fn run_with_failover(
     input: &Path,
     output: &mut PathBuf,
 ) -> Result<(HarnessRun, Option<String>), String> {
+    let gateway = cas_mux::gateway::resolve_for_verifier(root)?;
     let mut attempted = std::collections::HashSet::new();
+    let mut agy_refusal: Option<(String, bool)> = None;
+    let mut gateway_refusals: HashMap<cas_mux::SupervisorCli, (String, bool)> = HashMap::new();
     loop {
-        let Launch { cli, account, environment, model, notice } = match launch_accounts(root, worktree, delivery) {
+        let launch = match gateway.as_ref() {
+            Some(gateway) => launch_gateway(delivery, gateway, &gateway_refusals),
+            None => launch_accounts(
+                root,
+                worktree,
+                delivery,
+                agy_refusal.as_ref().map(|(reason, spent)| (reason.as_str(), *spent)),
+            ),
+        };
+        let Launch { cli, target, environment, model, notice } = match launch {
             Ok(candidate) => candidate,
             Err(LaunchFailure::Accounts { detail, exhausted }) if exhausted || !attempted.is_empty() => {
                 return Ok((HarnessRun::AccountsExhausted(detail), None));
             }
             Err(LaunchFailure::Accounts { detail, .. } | LaunchFailure::Environment(detail)) => return Err(detail),
         };
-        if !attempted.insert(account.folder.clone()) {
+        if !attempted.insert(target.key()) {
             return Ok((HarnessRun::AccountsExhausted(format!(
-                "{} account {} reported exhausted credits or usage and was selected again",
-                account.provider.name(), account.name,
+                "{} reported exhausted credits or usage and was selected again",
+                target.label(),
             )), None));
         }
         if attempted.len() > 1 {
             *output = attempt_output(root, dispatch)?;
             std::fs::copy(input, output.with_file_name("prompt.txt")).map_err(|e| e.to_string())?;
         }
-        let mut command = command(&environment, worktree, output, cli, model.as_deref())?;
+        let mut command = command(
+            root,
+            dispatch,
+            &environment,
+            worktree,
+            input,
+            output,
+            cli,
+            model.as_deref(),
+            gateway.as_ref(),
+        )?;
         // Codex streams its transcript to stderr; Claude prints nothing until
         // it exits, so its session transcript is the progress signal.
-        let transcript = matches!(cli, cas_mux::SupervisorCli::Claude).then(|| {
+        let claude_dir = match (&cli, &target) {
+            (cas_mux::SupervisorCli::Claude, LaunchTarget::Account(account)) => Some(account.folder.clone()),
+            (cas_mux::SupervisorCli::Claude, LaunchTarget::Gateway(_)) => Some(output.with_file_name("claude-home")),
+            _ => None,
+        };
+        let transcript = claude_dir.map(|folder| {
             let session = uuid::Uuid::new_v4().to_string();
             command.args(["--session-id", &session]);
             let cwd = worktree.canonicalize().unwrap_or_else(|_| worktree.to_path_buf());
-            account.folder.join("projects")
+            folder
+                .join("projects")
                 .join(crate::factory_context_reset::claude_project_slug(&cwd.to_string_lossy()))
                 .join(format!("{session}.jsonl"))
         });
         let result = run_harness(root, dispatch, &mut command, input, output, transcript.as_deref())?;
-        if !result.status.success()
-            && (transcript.as_deref().is_some_and(usage_refusal_recorded)
-                || [result.stderr.as_slice(), result.stdout.as_slice()].into_iter().any(quota_refusal))
-        {
-            if let Err(error) = crate::account_selection::mark_exhausted(&account.folder, chrono::Utc::now()) {
-                return Ok((HarnessRun::AccountsExhausted(format!(
-                    "{} account {} reported exhausted credits or usage, but could not be marked unavailable: {error}",
-                    account.provider.name(), account.name,
-                )), None));
+        match target {
+            LaunchTarget::Account(account) => {
+                if !result.status.success()
+                    && (transcript.as_deref().is_some_and(usage_refusal_recorded)
+                        || [result.stderr.as_slice(), result.stdout.as_slice()].into_iter().any(quota_refusal))
+                {
+                    if let Err(error) = crate::account_selection::mark_exhausted(&account.folder, chrono::Utc::now()) {
+                        return Ok((HarnessRun::AccountsExhausted(format!(
+                            "{} account {} reported exhausted credits or usage, but could not be marked unavailable: {error}",
+                            account.provider.name(), account.name,
+                        )), None));
+                    }
+                    continue;
+                }
             }
-            continue;
+            LaunchTarget::Agy => {
+                if let Some(refusal) = agy_failover_refusal(&result) {
+                    match refusal {
+                        AgyRefusal::Quota(detail) => {
+                            if let Some(state_dir) = cas_pty::agy_state_dir() {
+                                let _ = std::fs::create_dir_all(&state_dir);
+                                let _ = crate::account_selection::mark_exhausted(&state_dir, chrono::Utc::now());
+                            }
+                            agy_refusal = Some((detail, true));
+                        }
+                        AgyRefusal::Auth(detail) => {
+                            agy_refusal = Some((detail, false));
+                        }
+                    }
+                    continue;
+                }
+            }
+            LaunchTarget::Gateway(cli) => {
+                if cli == cas_mux::SupervisorCli::Agy {
+                    if let Some(refusal) = agy_failover_refusal(&result) {
+                        let (detail, spent) = match refusal {
+                            AgyRefusal::Quota(detail) => (detail, true),
+                            AgyRefusal::Auth(detail) => (detail, false),
+                        };
+                        gateway_refusals.insert(cli, (detail, spent));
+                        continue;
+                    }
+                } else if !result.status.success()
+                    && (transcript.as_deref().is_some_and(usage_refusal_recorded)
+                        || [result.stderr.as_slice(), result.stdout.as_slice()].into_iter().any(quota_refusal))
+                {
+                    gateway_refusals.insert(cli, ("quota or usage limit exhausted".to_string(), true));
+                    continue;
+                }
+            }
         }
         return Ok((HarnessRun::Exited(result), notice));
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum AgyRefusal {
+    Quota(String),
+    Auth(String),
+}
+
+fn non_stream_lines(output: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(output)
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            !trimmed.starts_with(r#"{"event":"init""#) && !trimmed.starts_with(r#"{"event":"step_update""#)
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+fn first_nonempty_line(output: &[u8]) -> Option<String> {
+    non_stream_lines(output)
+        .into_iter()
+        .map(|line| line.trim().to_string())
+        .find(|line| !line.is_empty() && !line.starts_with(r#"{"event":"result""#))
+}
+
+fn agy_quota_refusal(output: &[u8]) -> bool {
+    if quota_refusal(output) {
+        return true;
+    }
+    non_stream_lines(output).into_iter().any(|line| {
+        let lower = line.trim_start().to_ascii_lowercase();
+        [
+            "resource_exhausted",
+            "resource exhausted",
+            "quota exceeded",
+            "quota exhausted",
+            "out of quota",
+            "insufficient quota",
+            "quota limit",
+            "weekly limit",
+            "five hour limit",
+            "5-hour limit",
+            "usage limit reached",
+            "usage_limit_reached",
+            "rate limit exceeded",
+        ]
+        .into_iter()
+        .any(|needle| lower.contains(needle))
+    })
+}
+
+fn agy_auth_refusal(output: &[u8]) -> bool {
+    non_stream_lines(output).into_iter().any(|line| {
+        let lower = line.trim_start().to_ascii_lowercase();
+        [
+            "please sign in",
+            "not signed in",
+            "not logged in",
+            "authentication required",
+            "unauthenticated",
+            "login required",
+            "401 unauthorized",
+            "no credentials",
+            "invalid credentials",
+            "auth required",
+        ]
+        .into_iter()
+        .any(|needle| lower.contains(needle))
+    })
+}
+
+fn agy_failover_refusal(result: &std::process::Output) -> Option<AgyRefusal> {
+    let envelope_error = match agy_envelope(&result.stdout) {
+        Some(AgyEnvelope::Error(detail)) => Some(detail),
+        _ => None,
+    };
+    if result.status.success() && envelope_error.is_none() {
+        return None;
+    }
+    let sources: [&[u8]; 3] = [
+        envelope_error.as_deref().map(str::as_bytes).unwrap_or_default(),
+        result.stderr.as_slice(),
+        result.stdout.as_slice(),
+    ];
+    if sources.into_iter().any(agy_quota_refusal) {
+        let detail = envelope_error
+            .or_else(|| first_nonempty_line(&result.stderr))
+            .or_else(|| first_nonempty_line(&result.stdout))
+            .unwrap_or_else(|| "quota or usage limit exhausted".to_string());
+        return Some(AgyRefusal::Quota(detail));
+    }
+    if sources.into_iter().any(agy_auth_refusal) {
+        let detail = envelope_error
+            .or_else(|| first_nonempty_line(&result.stderr))
+            .or_else(|| first_nonempty_line(&result.stdout))
+            .unwrap_or_else(|| "not signed in or unauthorized".to_string());
+        return Some(AgyRefusal::Auth(detail));
+    }
+    None
 }
 
 /// cas-7323: Claude Code records a usage refusal as an API-error row in the
@@ -1259,7 +1732,11 @@ fn review(
                     stderr_log.display(),
                 )}).to_string().into_bytes()
             } else if !result.status.success() {
-                return Err(format!("harness exited {}; stderr tail ({}):\n{}", result.status, stderr_log.display(), tail(&result.stderr)));
+                let detail = match agy_envelope(&result.stdout) {
+                    Some(AgyEnvelope::Error(error)) => format!("; error: {error}"),
+                    _ => String::new(),
+                };
+                return Err(format!("harness exited {}{detail}; stderr tail ({}):\n{}", result.status, stderr_log.display(), tail(&result.stderr)));
             } else if output.exists() {
                 std::fs::read(output).map_err(|e| e.to_string())?
             } else {
@@ -1268,7 +1745,19 @@ fn review(
             (bytes, result.stderr, refused)
         }
     };
-    let mut arguments = final_json_object(&bytes).ok_or_else(|| {
+    let verdict_bytes = match agy_envelope(&bytes) {
+        Some(AgyEnvelope::Error(error)) => {
+            return Err(format!(
+                "harness reported error: {error}; stdout tail ({}):\n{}",
+                stdout_log.display(),
+                tail(&bytes),
+            ));
+        }
+        Some(AgyEnvelope::Success(response)) => response.into_bytes(),
+        Some(AgyEnvelope::IncompleteStream) => Vec::new(),
+        None => bytes.clone(),
+    };
+    let mut arguments = final_json_object(&verdict_bytes).ok_or_else(|| {
         format!(
             "invalid verifier response: no JSON object in {} bytes; stdout tail ({}):\n{}\nstderr tail ({}):\n{}",
             bytes.len(),
@@ -1292,7 +1781,7 @@ fn review(
     ) {
         return Err("invalid terminal verifier status".into());
     }
-    std::fs::write(output, &bytes).map_err(|e| e.to_string())?;
+    std::fs::write(output, &verdict_bytes).map_err(|e| e.to_string())?;
     let verifier = CasCore::with_daemon(core.cas_root.clone(), None, core.daemon.clone());
     verifier
         .bind_agent_identity(
@@ -1366,9 +1855,57 @@ fn tail(bytes: &[u8]) -> String {
     if tail.trim().is_empty() { "(empty)".into() } else { tail }
 }
 
-/// The last top-level JSON object a harness printed. `claude -p` returns the
-/// model's final text, which may put prose or a Markdown fence around it.
-fn final_json_object(bytes: &[u8]) -> Option<serde_json::Map<String, serde_json::Value>> {
+enum AgyEnvelope {
+    Success(String),
+    Error(String),
+    IncompleteStream,
+}
+
+fn agy_envelope(bytes: &[u8]) -> Option<AgyEnvelope> {
+    let object = last_json_object(bytes)?;
+    if let Some(event) = object.get("event").and_then(serde_json::Value::as_str) {
+        if event == "result" {
+            let result = object.get("result")?.as_object()?;
+            let status = result.get("status").and_then(serde_json::Value::as_str)?;
+            if status == "ERROR" {
+                let detail = result
+                    .get("error")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("agy result reported status ERROR");
+                return Some(AgyEnvelope::Error(detail.to_string()));
+            }
+            if status == "SUCCESS" {
+                let response = result.get("response").and_then(serde_json::Value::as_str)?;
+                return Some(AgyEnvelope::Success(response.to_string()));
+            }
+        }
+        if matches!(event, "init" | "step_update") {
+            return Some(AgyEnvelope::IncompleteStream);
+        }
+        return None;
+    }
+    if object.contains_key("conversation_id")
+        && let Some(status) = object.get("status").and_then(serde_json::Value::as_str)
+    {
+        if status == "ERROR" {
+            let detail = object
+                .get("error")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("agy result reported status ERROR");
+            return Some(AgyEnvelope::Error(detail.to_string()));
+        }
+        if status == "SUCCESS"
+            && let Some(response) = object.get("response").and_then(serde_json::Value::as_str)
+        {
+            return Some(AgyEnvelope::Success(response.to_string()));
+        }
+    }
+    None
+}
+
+fn last_json_object(bytes: &[u8]) -> Option<serde_json::Map<String, serde_json::Value>> {
     let mut found = None;
     let mut start = 0;
     while let Some(offset) = bytes[start..].iter().position(|byte| *byte == b'{') {
@@ -1384,6 +1921,16 @@ fn final_json_object(bytes: &[u8]) -> Option<serde_json::Map<String, serde_json:
         }
     }
     found
+}
+
+/// The last top-level JSON object a harness printed, unwrapping an Antigravity
+/// (`agy`) `stream-json` or `json` result envelope when present.
+fn final_json_object(bytes: &[u8]) -> Option<serde_json::Map<String, serde_json::Value>> {
+    match agy_envelope(bytes) {
+        Some(AgyEnvelope::Success(response)) => last_json_object(response.as_bytes()),
+        Some(AgyEnvelope::Error(_) | AgyEnvelope::IncompleteStream) => None,
+        None => last_json_object(bytes),
+    }
 }
 
 // gate[N-16 notice]: Automatic verifier could not start
@@ -1632,4 +2179,276 @@ fn approval_receipt(core: &CasCore, dispatch: &VerificationDispatch, actor: &str
     };
     queue.mark_prompt_delivered(id).map_err(fail)?;
     Ok(detail)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture_dispatch(id: &str, task_id: &str) -> VerificationDispatch {
+        let now = chrono::Utc::now();
+        VerificationDispatch {
+            id: id.into(),
+            task_id: task_id.into(),
+            receipt_id: None,
+            delivery_transaction_id: None,
+            repository: None,
+            requester_agent_id: "worker".into(),
+            owner_agent_id: "owner".into(),
+            owner_factory_session: None,
+            owner_machine_id: None,
+            verifier_agent_id: None,
+            capability_id: None,
+            state: cas_types::VerificationDispatchState::Pending,
+            requested_at: now,
+            deadline_at: now + chrono::Duration::minutes(10),
+            resolved_at: None,
+            recovery_action: Default::default(),
+        }
+    }
+
+    #[test]
+    fn agy_verifier_order_recipe_and_command_contract_cas_3c8b() {
+        use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
+        assert_eq!(verifier_order(Agy), [Agy, Claude, Codex]);
+        assert_eq!(verifier_order(Codex), [Codex, Claude, Agy]);
+        assert_eq!(verifier_order(Claude), [Claude, Codex, Agy]);
+        assert_eq!(verifier_order(Grok), [Claude, Codex, Agy]);
+        assert_eq!(verifier_order(OpenCode), [Claude, Codex, Agy]);
+
+        let recipe = verifier_recipe(Agy).expect("agy_default recipe");
+        assert_eq!(recipe.model, "gemini-4-neon-xhigh");
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(".cas");
+        let worktree = dir.path().join("candidate");
+        let state_dir = dir.path().join("agy-state");
+        let artifacts_base = dir.path().join("artifacts");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(
+            root.join("config.toml"),
+            format!("[factory]\nartifacts_root = {:?}\n", artifacts_base.display().to_string()),
+        )
+        .unwrap();
+        let dispatch = fixture_dispatch("vdispatch-agy-1", "cas-3c8b");
+        let run_dir = root.join("verification-runs").join(&dispatch.id);
+        let attempt_dir = run_dir.join("attempt-1");
+        std::fs::create_dir_all(&attempt_dir).unwrap();
+        let prompt_file = attempt_dir.join("prompt.txt");
+        let output = attempt_dir.join("verdict.json");
+        let env = LaunchEnvironment {
+            executable: PathBuf::from("/usr/local/bin/agy"),
+            set: vec![("PATH".into(), "/usr/local/bin".into())],
+            remove: vec!["CAS_ROOT".into()],
+        };
+        let built = command_with_agy_state(
+            &root,
+            &dispatch,
+            &env,
+            &worktree,
+            &prompt_file,
+            &output,
+            Agy,
+            None,
+            None,
+            Some(&state_dir),
+        )
+        .expect("agy verifier command");
+
+        let args: Vec<String> = built
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.windows(2).any(|pair| pair == ["--model", "gemini-4-neon-xhigh"]), "{args:?}");
+        assert!(!args.iter().any(|arg| arg == "--effort" || arg.starts_with("--effort=")), "{args:?}");
+        assert!(!args.windows(2).any(|pair| pair == ["--mode", "plan"]), "{args:?}");
+        assert!(args.iter().any(|arg| arg == "--sandbox"), "{args:?}");
+        assert!(args.iter().any(|arg| arg == "--disable-slash-commands"), "{args:?}");
+        assert!(args.windows(2).any(|pair| pair == ["--output-format", "stream-json"]), "{args:?}");
+        let settings = args
+            .windows(2)
+            .find(|pair| pair[0] == "--settings")
+            .map(|pair| pair[1].as_str())
+            .expect("agy settings");
+        let parsed_settings: serde_json::Value = serde_json::from_str(settings).unwrap();
+        assert!(parsed_settings.get("mcpServers").is_none(), "{parsed_settings}");
+        assert_eq!(parsed_settings["permissions"]["allow"], serde_json::json!(["command(*)"]));
+
+        let add_dirs: Vec<&str> = args
+            .windows(2)
+            .filter(|pair| pair[0] == "--add-dir")
+            .map(|pair| pair[1].as_str())
+            .collect();
+        let expected_artifacts = crate::config::project_factory_artifacts_root(&root, &artifacts_base);
+        assert!(add_dirs.contains(&run_dir.to_string_lossy().as_ref()), "{add_dirs:?}");
+        assert!(add_dirs.contains(&expected_artifacts.to_string_lossy().as_ref()), "{add_dirs:?}");
+        assert_eq!(add_dirs.len(), 2, "nested attempt dir deduplicates under dispatch dir: {add_dirs:?}");
+
+        let prompt_arg = args
+            .iter()
+            .find(|arg| arg.starts_with("-p="))
+            .expect("non-empty -p=<prompt>");
+        assert!(prompt_arg.contains(&prompt_file.display().to_string()), "{prompt_arg}");
+        assert_ne!(prompt_arg, "-p=");
+
+        let envs: std::collections::HashMap<String, Option<String>> = built
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
+            .collect();
+        for stripped in AGY_COMMON_STRIPPED_ENV.into_iter().chain(AGY_DIRECT_STRIPPED_ENV) {
+            assert_eq!(envs.get(stripped), Some(&None), "{stripped} must be removed");
+        }
+        assert_eq!(envs.get("AGY_CLI_DISABLE_AUTO_UPDATE"), Some(&Some("true".to_string())));
+
+        let trust: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(state_dir.join("settings.json")).unwrap()).unwrap();
+        let trusted: Vec<&str> = trust["trustedWorkspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        assert!(trusted.contains(&worktree.to_string_lossy().as_ref()), "{trusted:?}");
+        let onboarding: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(state_dir.join("cache/onboarding.json")).unwrap()).unwrap();
+        assert_eq!(onboarding["onboardingComplete"], serde_json::json!(true));
+
+        let gateway = cas_mux::gateway::VerifierTransport::new_for_test(
+            "http://127.0.0.1:8317".into(),
+            "secret-gateway-token".into(),
+            vec![
+                "claude-opus-5-5".into(),
+                "gpt-6.3-astra".into(),
+                "gemini-4-neon".into(),
+                "gemini-4-neon-xhigh".into(),
+                "gemini-3-flash".into(),
+            ],
+        );
+        let debug = format!("{gateway:?}");
+        assert!(!debug.contains("127.0.0.1") && !debug.contains("secret-gateway-token"), "{debug}");
+
+        let agy_gw = command_with_agy_state(
+            &root,
+            &dispatch,
+            &env,
+            &worktree,
+            &prompt_file,
+            &output,
+            Agy,
+            None,
+            Some(&gateway),
+            Some(&state_dir),
+        )
+        .expect("agy gateway verifier command");
+        let agy_gw_envs: std::collections::HashMap<String, Option<String>> = agy_gw
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
+            .collect();
+        assert_eq!(agy_gw_envs.get("AGY_LLM_GATEWAY_URL"), Some(&Some("http://127.0.0.1:8317".into())));
+        assert_eq!(
+            agy_gw_envs.get(cas_pty::gateway_key::AGY_GATEWAY_KEY_ENV),
+            Some(&Some("secret-gateway-token".into()))
+        );
+        assert_eq!(
+            agy_gw_envs.get("AGY_LLM_GATEWAY_MODELS"),
+            Some(&Some("gemini-4-neon-xhigh,gemini-3-flash,gemini-4-neon".into()))
+        );
+
+        let claude_gw = command_with_agy_state(
+            &root,
+            &dispatch,
+            &env,
+            &worktree,
+            &prompt_file,
+            &output,
+            Claude,
+            None,
+            Some(&gateway),
+            None,
+        )
+        .expect("claude gateway verifier command");
+        let claude_gw_envs: std::collections::HashMap<String, Option<String>> = claude_gw
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
+            .collect();
+        assert_eq!(claude_gw_envs.get("ANTHROPIC_BASE_URL"), Some(&Some("http://127.0.0.1:8317".into())));
+        assert_eq!(claude_gw_envs.get("ANTHROPIC_AUTH_TOKEN"), Some(&Some("secret-gateway-token".into())));
+        assert_eq!(
+            claude_gw_envs.get("CLAUDE_CONFIG_DIR"),
+            Some(&Some(output.with_file_name("claude-home").to_string_lossy().into_owned()))
+        );
+        for stripped in CLAUDE_GATEWAY_STRIPPED_ENV {
+            assert_eq!(claude_gw_envs.get(stripped), Some(&None), "{stripped}");
+        }
+
+        let codex_gw_args = gateway.codex_provider_args();
+        assert!(codex_gw_args.iter().any(|arg| arg == r#"model_provider="cas_gateway""#), "{codex_gw_args:?}");
+        assert!(
+            codex_gw_args.iter().any(|arg| arg.contains("CAS_GATEWAY_API_KEY") && !arg.contains("secret-gateway-token")),
+            "{codex_gw_args:?}"
+        );
+    }
+
+    #[test]
+    fn agy_verdict_extraction_and_failover_classification_cas_3c8b() {
+        let verdict_json = r#"{"status":"approved","summary":"All criteria met","confidence":0.95,"files_reviewed":"automatic.rs","issues":"[]"}"#;
+        let stream_bare = format!(
+            "{{\"event\":\"init\",\"conversation_id\":\"c1\",\"init\":{{}}}}\n\
+             {{\"event\":\"step_update\",\"step_update\":{{\"step_index\":1}}}}\n\
+             {{\"event\":\"result\",\"result\":{{\"conversation_id\":\"c1\",\"status\":\"SUCCESS\",\"response\":{}}}}}\n",
+            serde_json::to_string(&format!("{verdict_json}\n")).unwrap()
+        );
+        let parsed = final_json_object(stream_bare.as_bytes()).expect("stream-json bare verdict");
+        assert_eq!(parsed["status"], "approved");
+        assert_eq!(parsed["summary"], "All criteria met");
+
+        let stream_fenced = format!(
+            "{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"c2\",\"status\":\"SUCCESS\",\"response\":{}}}}}\n",
+            serde_json::to_string(&format!("Review finished.\n\n```json\n{verdict_json}\n```\n")).unwrap()
+        );
+        let parsed = final_json_object(stream_fenced.as_bytes()).expect("stream-json fenced verdict");
+        assert_eq!(parsed["status"], "approved");
+
+        let plain_text = format!("Verdict:\n```json\n{verdict_json}\n```\n");
+        let parsed = final_json_object(plain_text.as_bytes()).expect("plain text verdict");
+        assert_eq!(parsed["status"], "approved");
+
+        let stream_error = r#"{"event":"result","result":{"conversation_id":"c3","status":"ERROR","response":"","error":"RESOURCE_EXHAUSTED: weekly limit reached"}}"#;
+        assert!(final_json_object(stream_error.as_bytes()).is_none());
+
+        let stream_empty = r#"{"event":"result","result":{"conversation_id":"c4","status":"SUCCESS","response":"","denied_actions":[{"action":"command"}]}}"#;
+        assert!(final_json_object(stream_empty.as_bytes()).is_none());
+
+        let truncated = r#"{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE"}}"#;
+        assert!(final_json_object(truncated.as_bytes()).is_none());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            let output = |code: i32, stdout: &str, stderr: &str| std::process::Output {
+                status: std::process::ExitStatus::from_raw(code << 8),
+                stdout: stdout.as_bytes().to_vec(),
+                stderr: stderr.as_bytes().to_vec(),
+            };
+            assert!(matches!(
+                agy_failover_refusal(&output(1, stream_error, "")),
+                Some(AgyRefusal::Quota(_))
+            ));
+            assert!(matches!(
+                agy_failover_refusal(&output(0, stream_error, "")),
+                Some(AgyRefusal::Quota(_))
+            ));
+            assert!(matches!(
+                agy_failover_refusal(&output(1, "", "Error: Please sign in to Antigravity")),
+                Some(AgyRefusal::Auth(_))
+            ));
+            let unrelated_step = "{\"event\":\"step_update\",\"step_update\":{\"output\":\"quota_refusal helper\"}}\n";
+            assert_eq!(
+                agy_failover_refusal(&output(1, unrelated_step, "internal server error")),
+                None
+            );
+            assert_eq!(agy_failover_refusal(&output(0, &stream_bare, "")), None);
+        }
+    }
 }

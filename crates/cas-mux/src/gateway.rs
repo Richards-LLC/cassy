@@ -449,6 +449,98 @@ fn codex_hub_models_with(
     (matches!(routed, Plan::Gateway { .. }) && !listed.is_empty()).then_some(listed)
 }
 
+/// Resolved Home Gateway transport for a headless daemon-owned verifier.
+/// Never formats or logs the endpoint URL or client key.
+#[derive(Clone)]
+pub struct VerifierTransport {
+    endpoint: String,
+    key: String,
+    listed_models: Vec<String>,
+}
+
+impl std::fmt::Debug for VerifierTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VerifierTransport")
+            .field("endpoint", &"<redacted>")
+            .field("key", &"<redacted>")
+            .field("listed_models_count", &self.listed_models.len())
+            .finish()
+    }
+}
+
+impl VerifierTransport {
+    pub fn new_for_test(endpoint: String, key: String, listed_models: Vec<String>) -> Self {
+        Self { endpoint, key, listed_models }
+    }
+
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// Codex `-c` overrides routing `codex exec` through `cas_gateway`.
+    pub fn codex_provider_args(&self) -> Vec<String> {
+        let provider = toml::Value::Table(toml::map::Map::from_iter([
+            ("name".to_string(), toml::Value::String("Cassy gateway".into())),
+            ("base_url".to_string(), toml::Value::String(format!("{}/v1", self.endpoint))),
+            ("env_key".to_string(), toml::Value::String(CODEX_GATEWAY_KEY_ENV.into())),
+            ("wire_api".to_string(), toml::Value::String("responses".into())),
+        ]));
+        vec![
+            "-c".into(),
+            format!("model_provider=\"{CODEX_PROVIDER}\""),
+            "-c".into(),
+            format!("model_providers.{CODEX_PROVIDER}={provider}"),
+        ]
+    }
+
+    /// `AGY_LLM_GATEWAY_MODELS` catalogue pinned for `model` and the hub's Gemini models.
+    pub fn agy_models_env(&self, model: &str) -> String {
+        let args = ["--model".to_string(), model.to_string()];
+        agy_catalogue(&args, &self.listed_models)
+    }
+
+    /// Refusal when `model` is not served by this gateway for `agy`.
+    pub fn unserved_agy_model(&self, model: &str) -> Option<String> {
+        let args = ["--model".to_string(), model.to_string()];
+        unserved_agy_model(&args, &self.listed_models)
+    }
+}
+
+/// Resolve the Home Gateway for a daemon-owned pre-merge verifier.
+/// Returns `Ok(None)` in direct mode; fails closed (`Err`) without logging the
+/// endpoint URL or client key when gateway mode is enabled and not ready.
+pub fn resolve_for_verifier(cas_root: &Path) -> Result<Option<VerifierTransport>, String> {
+    let settings = load(Some(cas_root), pinned_route().as_deref());
+    resolve_verifier_with(&settings, models)
+}
+
+fn resolve_verifier_with(
+    settings: &FactoryGatewayConfig,
+    fetch: impl Fn(&str, &str) -> Result<Vec<String>, String>,
+) -> Result<Option<VerifierTransport>, String> {
+    if !settings.enabled {
+        return Ok(None);
+    }
+    let endpoint = validate_endpoint(settings.endpoint.as_deref().unwrap_or_default())
+        .map_err(|reason| format!("verifier_gateway_unavailable: {reason}"))?;
+    let key_file = settings
+        .key_file
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(cas_pty::expand_codex_home(path)))
+        .ok_or_else(|| "verifier_gateway_unavailable: factory.gateway.key_file is not set".to_string())?;
+    let key = read_gateway_key(&key_file)
+        .map_err(|reason| format!("verifier_gateway_unavailable: {reason}"))?;
+    let listed_models = fetch(&endpoint, &key)
+        .map_err(|reason| format!("verifier_gateway_unavailable: the home gateway is not ready: {reason}"))?;
+    Ok(Some(VerifierTransport { endpoint, key, listed_models }))
+}
+
 #[cfg(test)]
 #[path = "gateway_tests.rs"]
 mod tests;

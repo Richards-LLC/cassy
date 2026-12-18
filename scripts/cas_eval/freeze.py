@@ -1,0 +1,403 @@
+"""Task freezing, SHA-256 lock (`frozen.json`), and anti-leak guards.
+
+Implements RFC-cas-f1a8 Section 1.3 Layers A & C:
+- Deterministic SHA-256 task digests (excluding README.md) locked in eval/frozen.json.
+- Re-freeze reason enforcement and --begin-repair workflow.
+- --require-controls verification against controls.py records (matching digest, non-partial, all green).
+- Leak guards verified at bundle build, freeze, and trial start:
+  1. `! git cat-file -e <fix_sha>` in repo.bundle / unpacked tree.
+  2. `! git cat-file -e <fix_blob>` for every blob added/modified by fix_sha absent from start_commit history.
+  3. Symptom-only instruction.md free of fix_sha leaks.
+  4. Freeze-time restore-glob completeness check for Rust test files.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .coding_checks import CLEAN_GIT_ENV, check_restore_completeness
+from .controls import controls_record_path, dir_digest, load_json, load_toml, task_key
+
+
+class FreezeError(RuntimeError):
+    """Raised when a task fails leak guards, completeness checks, or freeze state checks."""
+
+
+def frozen_state(eval_root: Path) -> dict:
+    path = eval_root.resolve() / "frozen.json"
+    if not path.is_file():
+        return {"tests": {}}
+    data = load_json(path)
+    if not isinstance(data, dict) or not isinstance(data.get("tests"), dict):
+        raise FreezeError(f"malformed frozen.json at {path}")
+    return data
+
+
+def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-c", "safe.directory=*", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=check,
+        env={**os.environ, **CLEAN_GIT_ENV},
+    )
+
+
+def compute_fix_only_blobs(source_repo: Path | str, start_commit: str, fix_commit: str) -> list[str]:
+    """Return blob SHAs introduced or modified by fix_commit that do not exist in start_commit's history."""
+    repo = Path(source_repo).resolve()
+    fix_diff = _git(repo, "diff-tree", "-r", "--no-commit-id", "--raw", start_commit, fix_commit).stdout
+    fix_blobs: set[str] = set()
+    for line in fix_diff.splitlines():
+        if not line.startswith(":"):
+            continue
+        meta = line[1:].split("\t", 1)[0].split()
+        if len(meta) >= 5:
+            dst_sha = meta[3]
+            status = meta[4]
+            if status[:1] in ("A", "M", "C", "R") and dst_sha != "0" * 40:
+                fix_blobs.add(dst_sha)
+    if not fix_blobs:
+        return []
+
+    hist_out = _git(repo, "rev-list", "--objects", start_commit).stdout
+    start_history_objs = {line.split()[0] for line in hist_out.splitlines() if line.strip()}
+    return sorted(blob for blob in fix_blobs if blob not in start_history_objs)
+
+
+def check_bundle_leaks(
+    bundle_or_repo: Path | str,
+    *,
+    start_commit: str,
+    fix_commits: list[str] | tuple[str, ...] = (),
+    fix_only_blobs: list[str] | tuple[str, ...] = (),
+) -> dict:
+    """Verify repo.bundle or git tree contains start_commit and leaks zero fix commits or fix-only blobs."""
+    target = Path(bundle_or_repo).resolve()
+    if not target.exists():
+        raise FreezeError(f"bundle or git repo missing: {target}")
+
+    leaked_commits: list[str] = []
+    leaked_blobs: list[str] = []
+    temp_ctx = None
+    try:
+        if target.is_file():
+            temp_ctx = tempfile.TemporaryDirectory(prefix="cas-eval-leak-")
+            inspect_repo = Path(temp_ctx.name) / "bare.git"
+            env = {**os.environ, **CLEAN_GIT_ENV}
+            subprocess.run(["git", "init", "-q", "--bare", str(inspect_repo)], check=True, capture_output=True, env=env)
+            subprocess.run(
+                ["git", "-C", str(inspect_repo), "fetch", "-q", str(target), "*:*"],
+                check=True,
+                capture_output=True,
+                env=env,
+            )
+        else:
+            inspect_repo = target
+
+        start_check = _git(inspect_repo, "cat-file", "-t", start_commit, check=False)
+        if start_check.returncode != 0 or start_check.stdout.strip() != "commit":
+            raise FreezeError(f"start_commit {start_commit} missing from {target}")
+
+        for fix_sha in fix_commits:
+            if not fix_sha:
+                continue
+            probe = _git(inspect_repo, "cat-file", "-e", fix_sha, check=False)
+            if probe.returncode == 0:
+                leaked_commits.append(fix_sha)
+
+        for blob_sha in fix_only_blobs:
+            if not blob_sha:
+                continue
+            probe = _git(inspect_repo, "cat-file", "-e", blob_sha, check=False)
+            if probe.returncode == 0:
+                leaked_blobs.append(blob_sha)
+    finally:
+        if temp_ctx is not None:
+            temp_ctx.cleanup()
+
+    ok = not leaked_commits and not leaked_blobs
+    return {
+        "ok": ok,
+        "start_commit": start_commit,
+        "leaked_commits": leaked_commits,
+        "leaked_blobs": leaked_blobs,
+    }
+
+
+def check_instruction_leaks(
+    instruction_path: Path | str,
+    *,
+    fix_commits: list[str] | tuple[str, ...] = (),
+    forbidden_terms: list[str] | tuple[str, ...] = (),
+) -> list[str]:
+    """Return any fix SHA (full or >=10-char prefix) or forbidden leak terms appearing in instruction.md."""
+    path = Path(instruction_path)
+    if not path.is_file():
+        return [f"missing instruction file: {path}"]
+    text = path.read_text(encoding="utf-8", errors="replace")
+    leaks: list[str] = []
+    for sha in fix_commits:
+        cleaned = sha.strip().lower()
+        if len(cleaned) >= 10:
+            prefix = cleaned[:10]
+            if re.search(rf"\b{re.escape(prefix)}[0-9a-f]*\b", text, re.IGNORECASE):
+                leaks.append(f"instruction.md leaks fix SHA prefix {prefix}")
+    for term in forbidden_terms:
+        if term and term in text:
+            leaks.append(f"instruction.md contains forbidden leak term {term!r}")
+    return leaks
+
+
+def run_task_leak_guards(
+    task_dir: Path | str,
+    *,
+    source_repo: Path | str | None = None,
+    check_completeness: bool = True,
+) -> dict:
+    """Run bundle/tree leak guards, instruction leak guards, and restore-completeness check for one task."""
+    task = Path(task_dir).resolve()
+    task_toml = load_toml(task / "task.toml")
+    params = load_json(task / "tests" / "params.json")
+    meta = (task_toml.get("metadata") or {}).get("cas_eval") or {}
+
+    start_commit = str(params.get("start_commit") or meta.get("start_commit") or "")
+    if not start_commit:
+        raise FreezeError(f"{task.name}: missing start_commit in params.json/task.toml")
+
+    fix_commits: list[str] = []
+    for key in ("fix_commit", "fix_sha"):
+        if meta.get(key):
+            fix_commits.append(str(meta[key]))
+    for extra in meta.get("fix_commits") or ():
+        if extra:
+            fix_commits.append(str(extra))
+    fix_commits = list(dict.fromkeys(fix_commits))
+
+    fix_blobs = list(meta.get("fix_only_blobs") or ())
+    if source_repo is not None and fix_commits and not fix_blobs:
+        for fix_sha in fix_commits:
+            fix_blobs.extend(compute_fix_only_blobs(source_repo, start_commit, fix_sha))
+    fix_blobs = sorted(set(fix_blobs))
+
+    errors: list[str] = []
+    bundle = task / "environment" / "repo.bundle"
+    bundle_result = None
+    if bundle.is_file():
+        bundle_result = check_bundle_leaks(
+            bundle,
+            start_commit=start_commit,
+            fix_commits=fix_commits,
+            fix_only_blobs=fix_blobs,
+        )
+        if not bundle_result["ok"]:
+            if bundle_result["leaked_commits"]:
+                errors.append(f"repo.bundle leaks fix commit(s): {', '.join(bundle_result['leaked_commits'])}")
+            if bundle_result["leaked_blobs"]:
+                errors.append(f"repo.bundle leaks fix-only blob(s): {', '.join(bundle_result['leaked_blobs'][:10])}")
+    else:
+        errors.append(f"missing {bundle}")
+
+    inst_leaks = check_instruction_leaks(
+        task / "instruction.md",
+        fix_commits=fix_commits,
+        forbidden_terms=list(meta.get("forbidden_instruction_terms") or ()),
+    )
+    errors.extend(inst_leaks)
+
+    uncovered_tests: list[str] = []
+    if check_completeness and bundle.is_file():
+        with tempfile.TemporaryDirectory(prefix="cas-eval-complete-") as tmp_str:
+            bare = Path(tmp_str) / "bare.git"
+            env = {**os.environ, **CLEAN_GIT_ENV}
+            subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, capture_output=True, env=env)
+            subprocess.run(
+                ["git", "-C", str(bare), "fetch", "-q", str(bundle), "*:*"],
+                check=True,
+                capture_output=True,
+                env=env,
+            )
+            uncovered_tests = check_restore_completeness(bare, start_commit, params)
+            if uncovered_tests:
+                errors.append(
+                    f"uncovered Rust test files at start_commit: {', '.join(uncovered_tests[:10])}"
+                )
+
+    return {
+        "ok": not errors,
+        "errors": errors,
+        "bundle": bundle_result,
+        "instruction_leaks": inst_leaks,
+        "uncovered_tests": uncovered_tests,
+    }
+
+
+def controls_problem(
+    eval_root: Path,
+    key: str,
+    digest: str,
+    controls_paths: list[Path] | tuple[Path, ...] = (),
+) -> str | None:
+    """Return why a task's controls record does not satisfy --require-controls, or None when green."""
+    paths = [Path(p).resolve() for p in controls_paths] or [controls_record_path(eval_root, key)]
+    for path in paths:
+        try:
+            record = load_json(path)
+        except (OSError, ValueError):
+            return f"no controls record at {path}: run `cas_eval controls` first"
+        if record.get("task") != key or record.get("digest") != digest:
+            return (
+                f"{path} was recorded for {record.get('task')} at digest "
+                f"{str(record.get('digest'))[:12]}, not current files ({digest[:12]}): rerun controls"
+            )
+        if record.get("partial"):
+            return f"{path} records a partial controls run (--only); run every control"
+        controls = record.get("controls") or []
+        failed = [c.get("id") for c in controls if not c.get("ok")]
+        if failed or not record.get("ok"):
+            return f"controls failed: {', '.join(map(str, failed)) or str(path)}"
+        present_ids = {c.get("id") for c in controls}
+        missing_core = [cid for cid in ("start", "reference") if cid not in present_ids]
+        if missing_core:
+            return f"controls record missing required core controls: {', '.join(missing_core)}"
+    return None
+
+
+def freeze_tasks(
+    task_dirs: list[Path | str],
+    eval_root: Path | str,
+    *,
+    reason: str | None = None,
+    check: bool = False,
+    begin_repair: bool = False,
+    require_controls: bool = False,
+    controls_paths: list[Path | str] | tuple[Path | str, ...] = (),
+    source_repo: Path | str | None = None,
+    check_leaks: bool = True,
+) -> dict:
+    """Freeze, verify, or open repair on task directories under eval_root/frozen.json."""
+    root = Path(eval_root).resolve()
+    state = frozen_state(root)
+    tests = state.setdefault("tests", {})
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    status = 0
+    changed = False
+    results: list[dict] = []
+
+    for raw_task in task_dirs:
+        task = Path(raw_task).resolve()
+        if not (task / "task.toml").is_file():
+            results.append({"task": str(task), "status": "error", "detail": "missing task.toml"})
+            status = 2
+            continue
+        key = task_key(task, root)
+        digest = dir_digest(task)
+        entry = tests.get(key)
+
+        if check:
+            if not entry:
+                label = "unfrozen"
+            elif entry["digest"] == digest:
+                label = "frozen"
+            else:
+                label = "CHANGED since frozen"
+                status = max(status, 1)
+            results.append({"task": key, "status": label, "digest": digest, "repair": entry.get("repair") if entry else None})
+            continue
+
+        if begin_repair:
+            if not entry:
+                results.append({"task": key, "status": "error", "detail": "not frozen; nothing to repair"})
+                status = 2
+                continue
+            if not reason:
+                results.append({"task": key, "status": "error", "detail": "--begin-repair requires --reason"})
+                status = 2
+                continue
+            entry["repair"] = {"reason": reason, "since": now}
+            changed = True
+            results.append({"task": key, "status": "repair_open", "reason": reason})
+            continue
+
+        if entry and entry["digest"] == digest:
+            if entry.pop("repair", None):
+                changed = True
+                results.append({"task": key, "status": "repair_closed", "digest": digest})
+            else:
+                results.append({"task": key, "status": "unchanged", "digest": digest})
+            continue
+
+        if entry and not reason:
+            results.append(
+                {
+                    "task": key,
+                    "status": "error",
+                    "detail": f"changed since frozen at {entry['frozen_at']}; re-freezing requires --reason",
+                }
+            )
+            status = max(status, 1)
+            continue
+
+        if check_leaks:
+            leak_report = run_task_leak_guards(task, source_repo=source_repo)
+            if not leak_report["ok"]:
+                results.append(
+                    {
+                        "task": key,
+                        "status": "error",
+                        "detail": "leak/completeness guard failed: " + "; ".join(leak_report["errors"]),
+                    }
+                )
+                status = max(status, 1)
+                continue
+
+        if require_controls or controls_paths:
+            problem = controls_problem(root, key, digest, [Path(p) for p in controls_paths])
+            if problem:
+                results.append({"task": key, "status": "error", "detail": problem})
+                status = max(status, 1)
+                continue
+
+        history = list((entry or {}).get("history") or [])
+        history.append({"digest": digest, "at": now, "reason": reason or "first freeze"})
+        tests[key] = {"digest": digest, "frozen_at": now, "history": history}
+        changed = True
+        results.append({"task": key, "status": "frozen", "digest": digest})
+
+    if changed:
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "frozen.json").write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    return {"exit_code": status, "changed": changed, "results": results}
+
+
+def verify_frozen_tasks(task_dirs: list[Path | str], eval_root: Path | str) -> dict[str, str]:
+    """Verify every listed task is frozen in eval_root/frozen.json with an exact matching SHA-256 digest."""
+    root = Path(eval_root).resolve()
+    tests = frozen_state(root).get("tests") or {}
+    verified: dict[str, str] = {}
+    problems: list[str] = []
+    for raw_task in task_dirs:
+        task = Path(raw_task).resolve()
+        key = task_key(task, root)
+        entry = tests.get(key)
+        if not entry:
+            problems.append(f"{key} is not frozen in {root / 'frozen.json'}")
+            continue
+        if entry.get("repair"):
+            problems.append(f"{key} has an open repair ({entry['repair'].get('reason')})")
+            continue
+        current = dir_digest(task)
+        if entry.get("digest") != current:
+            problems.append(f"{key} digest mismatch (frozen {str(entry.get('digest'))[:12]} != current {current[:12]})")
+            continue
+        verified[key] = current
+    if problems:
+        raise FreezeError("; ".join(problems))
+    return verified

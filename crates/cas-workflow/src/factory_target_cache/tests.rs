@@ -107,7 +107,7 @@ fn scratch_root_gc_inventories_and_reclaims_dead_targets_cas_9725() {
         assert_eq!(path, scratch, "GC must probe the admission filesystem");
         Ok(capacity_from_bytes(
             100 * 1024u64.pow(3),
-            16 * 1024u64.pow(3),
+            (if targets[0].1.exists() { 16 } else { 18 }) * 1024u64.pow(3),
             policy,
         ))
     };
@@ -148,7 +148,9 @@ fn scratch_root_gc_inventories_and_reclaims_dead_targets_cas_9725() {
     assert!(targets[0].1.exists(), "contended Cargo output must survive");
     drop(cargo);
     report = inspect_with_probe(&cas, policy, &[], &live, false, probe).unwrap();
-    cleanup_selected(&cas, &mut report, policy, &live).unwrap();
+    cleanup_selected_with_capacity(&cas, &mut report, policy, &live, None, Path::new("/proc"), Some(&probe)).unwrap();
+    assert_eq!(report.filesystem.used_percent, 82);
+    assert!(report.filesystem.pressure, "four builder reservations still exceed available space");
     assert!(!targets[0].1.exists(), "dead scratch target must be reclaimed");
     assert!(report.reclaimed_bytes >= 32);
     assert!(targets[1].1.exists(), "warm cache retained");
@@ -330,8 +332,15 @@ fn native_slot_evidence_blocks_original_or_quarantined_paths_and_unavailable_inv
     mark_slot_arguments(&mut live, slots, b"CARGO_TARGET_DIR=/repo/.cas/targets/slot-01\0");
     assert_eq!(block(Some(&live)), Some(CacheDisposition::LiveProcess));
     live.clear();
-    mark_slot_path(&mut live, slots, &renamed.join("debug/deps/test"));
+    mark_mapped_slots(&mut live, slots, |cursor| match cursor {
+        0 => Ok((4096, 4096, None)),
+        8192 => Ok((8192, 4096, Some(renamed.join("debug/deps/libtest.dylib")))),
+        12288 => Err(io::Error::from_raw_os_error(libc::EINVAL)),
+        _ => panic!("incorrect region cursor"),
+    }).unwrap();
     assert_eq!(block(Some(&live)), Some(CacheDisposition::LiveProcess));
+    assert!(mark_mapped_slots(&mut live, slots, |_| Err(io::ErrorKind::PermissionDenied.into())).is_none());
+    assert!(mark_mapped_slots(&mut live, slots, |_| Ok((0, 0, None))).is_none());
 }
 
 #[cfg(target_os = "linux")]
@@ -346,8 +355,6 @@ fn pressure_reclaims_largest_idle_slots_and_preserves_live_output_cas_1cf7() {
     let _fixture = ProcessFixture::new(&cas, &proc_root);
     let slots = owner::slot_directory(&cas);
     let slot = |i: usize| slots.join(format!("slot-{i:032x}"));
-    // The assigned slot, process cwd and recent nested write each outrank
-    // every idle cache by size. Oldest-first would remove #3.
     let mut total = 0;
     for i in 0..105 {
         let path = slot(i);
@@ -357,7 +364,8 @@ fn pressure_reclaims_largest_idle_slots_and_preserves_live_output_cas_1cf7() {
             lease.release_slot(None).unwrap();
         }
         let bytes = match i {
-            0..=2 | 4 => 500_000,
+            0..=2 | 4 | 5 => 500_000,
+            6 => 340_000,
             103 => 320_000,
             104 => 350_000,
             _ => 1_000,
@@ -365,7 +373,7 @@ fn pressure_reclaims_largest_idle_slots_and_preserves_live_output_cas_1cf7() {
         let output = path.join("debug/incremental/output");
         fs::create_dir_all(output.parent().unwrap()).unwrap();
         fs::write(&output, vec![0; bytes]).unwrap();
-        if i == 3 {
+        if matches!(i, 3 | 103 | 104) {
             for n in 0..1024 {
                 fs::write(path.join(format!("unit-{n}")), []).unwrap();
             }
@@ -383,9 +391,7 @@ fn pressure_reclaims_largest_idle_slots_and_preserves_live_output_cas_1cf7() {
             }
         }
     }
-    // A fixed work budget smaller than the first tree proves a later
-    // tree completes independently, without timing the host filesystem.
-    let mut pair = [3, 104].map(|i| scan_root(&worker(i), &slot(i), false).unwrap());
+    let mut pair = [3, 102].map(|i| scan_root(&worker(i), &slot(i), false).unwrap());
     let mut visits = 0;
     measure_inventory(&mut pair, || {
         visits += 1;
@@ -393,13 +399,19 @@ fn pressure_reclaims_largest_idle_slots_and_preserves_live_output_cas_1cf7() {
     });
     assert!(pair[0].snapshot.is_none());
     assert_eq!(pair[0].bytes, 0);
-    assert_eq!(pair[1].bytes, 350_036);
+    assert_eq!(pair[1].bytes, 1_036);
 
     fs::write(pid.join("stat"), "4000001 (cargo) S 0 0 0 0 0 0").unwrap();
     std::os::unix::fs::symlink(slot(1).join("debug"), pid.join("cwd")).unwrap();
-    fs::write(pid.join("environ"), format!("CARGO_TARGET_DIR={}\0", slot(4).display())).unwrap();
+    let cargo = proc_root.join("4000002");
+    fs::create_dir_all(cargo.join("fd")).unwrap();
+    fs::write(cargo.join("stat"), "4000002 (cargo) S 0 0 0 0 0 0").unwrap();
+    let repo = cas.parent().unwrap();
+    std::os::unix::fs::symlink(repo, cargo.join("cwd")).unwrap();
+    let relative = |i| slot(i).strip_prefix(repo).unwrap().display().to_string();
+    fs::write(cargo.join("environ"), format!("CARGO_TARGET_DIR={}\0", relative(4))).unwrap();
+    fs::write(cargo.join("cmdline"), format!("cargo\0--target-dir\0{}\0", relative(5))).unwrap();
     let policy = TargetCachePolicy { retention_count: 0, ..policy() };
-    // Shared seed data means removing #104 alone doesn't clear the watermark.
     let probe = |_: &Path, policy| {
         let free = match (slot(104).exists(), slot(103).exists()) {
             (true, true) => 100_000,
@@ -418,9 +430,18 @@ fn pressure_reclaims_largest_idle_slots_and_preserves_live_output_cas_1cf7() {
     assert_eq!(preview.caches[1].disposition, CacheDisposition::LiveProcess);
     assert_eq!(preview.caches[2].disposition, CacheDisposition::RecentWrite);
     assert_eq!(preview.caches[4].disposition, CacheDisposition::LiveProcess);
+    assert_eq!(preview.caches[5].disposition, CacheDisposition::LiveProcess);
 
-    let mut report = inspect_with_probe(&cas, policy, &[], &[], false, probe).unwrap();
+    let expired = Some(Instant::now());
+    let mut report = inspect_scoped_with_probe(
+        &cas, policy, &[], &[], false, false, probe, expired, None,
+    ).unwrap();
+    assert!(report.inventory_complete);
+    assert_eq!(report.candidate_bytes, total);
+    assert_eq!(report.selected_bytes, 350_036);
+    fs::write(cargo.join("cmdline"), format!("cargo\0--target-dir={}\0", relative(6))).unwrap();
     cleanup_selected_with_capacity(&cas, &mut report, policy, &[], None, &proc_root, Some(&probe)).unwrap();
+    assert_eq!(report.caches.iter().find(|r| r.path == slot(6)).unwrap().disposition, CacheDisposition::LiveProcess);
     assert_eq!(report.reclaimed_bytes, 670_072);
     assert_eq!(report.filesystem.available_bytes, 400_000);
     assert!(!slot(104).exists() && !slot(103).exists());

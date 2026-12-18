@@ -50,8 +50,6 @@ pub(super) fn live_slots(
         }
         false // Collect every match, including multiple slots in one PID.
     });
-    // As in linux_process_block, opaque unrelated PIDs are only tolerated
-    // for slots with a verified lifetime lease.
     (!matches!(evidence, Evidence::Opaque { pid: None })).then_some(live)
 }
 
@@ -169,6 +167,7 @@ fn process_evidence(
         return Ok(Evidence::Idle);
     }
     let mut unknown = false;
+    let mut cwd = None;
     for link in ["cwd", "exe"] {
         match fs::read_link(process.join(link)) {
             Ok(path) if uses(&path, false) => {
@@ -177,6 +176,7 @@ fn process_evidence(
                     field: link,
                 });
             }
+            Ok(path) if link == "cwd" => cwd = Some(path),
             Ok(_) => {}
             Err(_) => unknown = true,
         }
@@ -188,11 +188,11 @@ fn process_evidence(
     if cmdline.split(|byte| *byte == 0).any(|arg| uses(Path::new(std::ffi::OsStr::from_bytes(arg)), true)) {
         return Ok(Evidence::Live { pid: Some(pid), field: "cmdline" });
     }
-    if check_target_env && let Ok(env) = fs::read(process.join("environ")) {
-        for entry in env.split(|byte| *byte == 0) {
-            if let Some(path) = entry.strip_prefix(b"CARGO_TARGET_DIR=") {
-                uses(Path::new(std::ffi::OsStr::from_bytes(path)), false);
-            }
+    if check_target_env {
+        let mut mark = |path: &Path| { uses(path, false); };
+        visit_cargo_targets(&cmdline, cwd.as_deref(), &mut mark)?;
+        if let Ok(env) = fs::read(process.join("environ")) {
+            visit_cargo_targets(&env, cwd.as_deref(), mark)?;
         }
     }
     let maps = fs::read(process.join("maps")).unwrap_or_else(|_| {

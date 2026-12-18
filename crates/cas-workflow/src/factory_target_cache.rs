@@ -372,7 +372,8 @@ fn inspect_scoped_with_probe(
     let reserved_builders = config.max_concurrent_builders;
     capacity.pressure = crate::factory_build_guard::disk_pressure(&capacity, reserved_builders);
     let now = SystemTime::now();
-    let deadline = deadline.or_else(|| (!scratch_only).then(|| Instant::now() + INVENTORY_BUDGET));
+    let deadline = (dry_run || named.is_some())
+        .then(|| deadline.unwrap_or_else(|| Instant::now() + INVENTORY_BUDGET));
     let mut scanned = discover_caches_scoped(
         repo_root,
         cas_root,
@@ -388,8 +389,6 @@ fn inspect_scoped_with_probe(
     if named.is_none() {
         #[cfg(unix)]
         preflight_slots(cas_root, &mut scanned, &canonical_live_roots, policy, now, deadline);
-        // Give reclaimable trees the first use of the budget. Measure
-        // busy slots for reporting only after the idle inventory finishes.
         scanned.sort_by_key(|cache| cache.blocked.is_some());
         let first_busy = scanned.partition_point(|cache| cache.blocked.is_none());
         let (idle, busy) = scanned.split_at_mut(first_busy);
@@ -726,8 +725,6 @@ fn cleanup_selected_with_capacity(
         .unwrap_or(UNIX_EPOCH);
     let mut ordinal = 0u64;
     report.caches.sort_by_key(reclaim_order);
-    // Apparent bytes can include shared seed data. Only continue past the
-    // estimate on devices with a pressure plan, using measured free space.
     let mut pressure = HashMap::new();
     let main_device = crate::factory_scratch::filesystem_id(&report.filesystem_path)?;
     if let Some(probe) = capacity_probe {
@@ -802,8 +799,6 @@ fn cleanup_selected_with_capacity(
             record.reason = format!("newest write is younger than {}s", policy.min_idle_secs);
             continue;
         }
-        // Only a managed slot with the durable generation and lifetime
-        // lease checks below may use the native slot probe.
         #[cfg(unix)]
         let process_probe: CacheProcessProbe = if reclaim_unknown_target.is_none()
             && slot_path(&record.path) && relocated_target(&record.worktree, &record.path)
@@ -977,6 +972,9 @@ fn cleanup_selected_with_capacity(
                 if let (Some(probe), Some(id)) = (capacity_probe, device) {
                     let status = if id == main_device {
                         report.filesystem = probe(&report.filesystem_path, policy)?;
+                        report.filesystem.pressure = crate::factory_build_guard::disk_pressure(
+                            &report.filesystem, report.reserved_builders,
+                        );
                         report.filesystem.clone()
                     } else {
                         probe(record.path.parent().unwrap(), policy)?
@@ -1618,9 +1616,6 @@ fn scan_root(worktree: &Path, path: &Path, interrupted_cleanup: bool) -> io::Res
     })
 }
 
-/// Let small trees finish even beside a multi-gigabyte incremental tree.
-/// A suspended walk owns at most one directory descriptor. Only completed
-/// walks publish bytes or a snapshot usable for destructive admission.
 fn measure_inventory(caches: &mut [ScannedCache], mut expired: impl FnMut() -> bool) {
     let mut pending = std::collections::VecDeque::new();
     for cache in caches.iter_mut().filter(|cache| cache.unsafe_reason.is_none()) {
@@ -1706,9 +1701,6 @@ fn preflight_slots(
     let proc_root = Path::new("/proc");
     #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
     let proc_root = fixture.as_deref().unwrap_or(proc_root);
-    // Most slots outlive their agent. Read the registry once to identify
-    // surviving owners that need the full task gate. Destructive admission
-    // always reopens and checks the registry under the build guards.
     let registered = crate::store::open_agent_store(cas_root).ok()
         .and_then(|store| store.list(None).ok())
         .map(|agents| agents.iter().filter_map(|agent| {
@@ -1795,6 +1787,35 @@ fn mark_slot_arguments(live: &mut HashSet<PathBuf>, slots: &Path, bytes: &[u8]) 
             }
         }
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
+fn visit_cargo_targets(
+    bytes: &[u8],
+    cwd: Option<&Path>,
+    mut visit: impl FnMut(&Path),
+) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut args = bytes.split(|byte| *byte == 0);
+    while let Some(arg) = args.next() {
+        let value = if arg == b"--target-dir" {
+            args.next()
+        } else {
+            arg.strip_prefix(b"--target-dir=").or_else(|| arg.strip_prefix(b"CARGO_TARGET_DIR="))
+        };
+        let Some(value) = value.filter(|value| !value.is_empty()) else { continue };
+        let path = Path::new(std::ffi::OsStr::from_bytes(value));
+        let resolved = if path.is_absolute() {
+            path.to_owned()
+        } else {
+            cwd.ok_or_else(|| io::Error::other("relative Cargo target without process cwd"))?.join(path)
+        };
+        visit(&resolved);
+        if let Ok(canonical) = resolved.canonicalize() {
+            visit(&canonical);
+        }
+    }
+    Ok(())
 }
 
 type CacheProcessProbe = fn(&Path, &Path, &[i32], bool, &Path) -> Option<CacheDisposition>;
@@ -2078,8 +2099,6 @@ fn process_uses(worktree: &Path, cache: &Path, own_lock_fd: Option<i32>) -> bool
     process_uses_many(worktree, cache, &descriptors)
 }
 
-/// A single native inventory for released slots. Never run lsof on the
-/// automatic route. Any incomplete same-user inventory retains every slot.
 #[cfg(target_os = "macos")]
 fn live_slots(
     _: &Path, slots: &Path, descriptors: &[i32], deadline: Option<Instant>,
@@ -2098,7 +2117,7 @@ fn live_slots(
             return None;
         }
         let exempt = if pid == own { descriptors } else { &[] };
-        if macos_slot_paths(pid, slots, exempt, &mut args, &mut live).is_none()
+        if macos_slot_paths(pid, slots, exempt, &mut args, &mut live, deadline).is_none()
             && !macos_unreadable_process_is_irrelevant(pid, uid)
         {
             return None;
@@ -2109,10 +2128,9 @@ fn live_slots(
 
 #[cfg(target_os = "macos")]
 fn macos_slot_paths(
-    pid: libc::pid_t, slots: &Path, exempt: &[i32], args: &mut [u8], live: &mut HashSet<PathBuf>,
+    pid: libc::pid_t, slots: &Path, exempt: &[i32], args: &mut [u8],
+    live: &mut HashSet<PathBuf>, deadline: Option<Instant>,
 ) -> Option<()> {
-    // KERN_PROCARGS2 includes executable, argv and environment. Match paths
-    // in place without retaining or logging any command or environment.
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
     let mut size = args.len();
     // SAFETY: the MIB and writable buffer live through this bounded call.
@@ -2122,16 +2140,17 @@ fn macos_slot_paths(
     } != 0 || size <= 4 {
         return None;
     }
-    mark_slot_arguments(live, slots, args.get(4..size)?);
-    let mut mark_vnode = |info: &libc::vnode_info_path| {
+    let args = args.get(4..size)?;
+    mark_slot_arguments(live, slots, args);
+    fn vnode_path(info: &libc::vnode_info_path) -> Option<PathBuf> {
         use std::os::unix::ffi::OsStrExt;
         let bytes = info.vip_path.as_flattened();
         let end = bytes.iter().position(|c| *c == 0)?;
         if end == 0 || end + 1 == bytes.len() { return None; }
         let path = bytes[..end].iter().map(|c| *c as u8).collect::<Vec<_>>();
-        mark_slot_path(live, slots, Path::new(std::ffi::OsStr::from_bytes(&path)));
-        Some(())
-    };
+        let path = PathBuf::from(std::ffi::OsStr::from_bytes(&path));
+        path.is_absolute().then_some(path)
+    }
     // SAFETY: the native structs contain integers only. Each buffer has
     // the size passed to libproc and is read only after an exact fill.
     let mut cwd: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
@@ -2139,7 +2158,9 @@ fn macos_slot_paths(
     if unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, (&raw mut cwd).cast(), size) } != size {
         return None;
     }
-    mark_vnode(&cwd.pvi_cdir)?;
+    let cwd = vnode_path(&cwd.pvi_cdir)?;
+    mark_slot_path(live, slots, &cwd);
+    visit_cargo_targets(args, Some(&cwd), |path| mark_slot_path(live, slots, path)).ok()?;
 
     // SAFETY: null/zero requests a size. Keep headroom for newly opened fds
     // and refuse an apparently full (possibly truncated) result.
@@ -2150,7 +2171,7 @@ fn macos_slot_paths(
     let capacity = i32::try_from(std::mem::size_of_val(fds.as_slice())).ok()?;
     let filled = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), capacity) };
     if filled <= 0 || filled >= capacity || filled % row != 0 { return None; }
-    // Darwin sys/proc_info.h vnode_fdinfowithpath, including proc_fileinfo.
+    // SAFETY: mirrors Darwin sys/proc_info.h vnode_fdinfowithpath, including proc_fileinfo.
     #[repr(C)]
     struct VnodeFd {
         flags: [u32; 2],
@@ -2175,9 +2196,63 @@ fn macos_slot_paths(
             }
             return None;
         }
-        mark_vnode(&info.path)?;
+        mark_slot_path(live, slots, &vnode_path(&info.path)?);
     }
-    Some(())
+
+    // SAFETY: Darwin sys/proc_info.h proc_regionwithpathinfo starts with
+    // proc_regioninfo (80 bytes before pri_address and pri_size).
+    #[repr(C)]
+    struct RegionWithPath {
+        attributes: [u64; 10],
+        address: u64,
+        size: u64,
+        vnode: libc::vnode_info_path,
+    }
+    const PROC_PIDREGIONPATHINFO: i32 = 8;
+    mark_mapped_slots(live, slots, |address| {
+        if deadline.is_some_and(|end| Instant::now() >= end) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let mut region = std::mem::MaybeUninit::<RegionWithPath>::uninit();
+        let size = std::mem::size_of::<RegionWithPath>() as i32;
+        // SAFETY: libproc receives an aligned writable result of the indicated size.
+        let read = unsafe {
+            libc::proc_pidinfo(pid, PROC_PIDREGIONPATHINFO, address, region.as_mut_ptr().cast(), size)
+        };
+        if read == 0 { return Err(io::Error::last_os_error()); }
+        if read != size { return Err(io::ErrorKind::UnexpectedEof.into()); }
+        // SAFETY: exact fill of an integer-only result.
+        let region = unsafe { region.assume_init() };
+        let path = if region.vnode.vip_vi.vi_type == 0 {
+            None
+        } else {
+            Some(vnode_path(&region.vnode).ok_or(io::ErrorKind::InvalidData)?)
+        };
+        Ok((region.address, region.size, path))
+    })
+}
+
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+fn mark_mapped_slots(
+    live: &mut HashSet<PathBuf>,
+    slots: &Path,
+    mut region: impl FnMut(u64) -> io::Result<(u64, u64, Option<PathBuf>)>,
+) -> Option<()> {
+    let mut cursor = 0;
+    let mut saw_file = false;
+    loop {
+        let (address, size, path) = match region(cursor) {
+            Ok(row) => row,
+            Err(error) if saw_file && error.raw_os_error() == Some(libc::EINVAL) => return Some(()),
+            Err(_) => return None,
+        };
+        if address < cursor || size == 0 { return None; }
+        cursor = address.checked_add(size)?;
+        if let Some(path) = path {
+            saw_file = true;
+            mark_slot_path(live, slots, &path);
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]

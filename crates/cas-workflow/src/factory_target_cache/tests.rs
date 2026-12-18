@@ -339,8 +339,7 @@ fn native_slot_evidence_blocks_original_or_quarantined_paths_and_unavailable_inv
 fn pressure_reclaims_largest_idle_slots_and_preserves_live_output_cas_1cf7() {
     let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let cas = env.home().join("repo/.cas");
-    let worker = cas.join("worktrees/retired");
-    fs::create_dir_all(&worker).unwrap();
+    let worker = |i| cas.join(format!("worktrees/retired-{i}"));
     let proc_root = env.home().join("proc");
     let pid = proc_root.join("4000001");
     fs::create_dir_all(pid.join("fd")).unwrap();
@@ -352,12 +351,13 @@ fn pressure_reclaims_largest_idle_slots_and_preserves_live_output_cas_1cf7() {
     let mut total = 0;
     for i in 0..105 {
         let path = slot(i);
-        let mut lease = owner::open_target(&cas, &worker, &path, true).unwrap().unwrap();
+        fs::create_dir_all(worker(i)).unwrap();
+        let mut lease = owner::open_target(&cas, &worker(i), &path, true).unwrap().unwrap();
         if i != 0 {
             lease.release_slot(None).unwrap();
         }
         let bytes = match i {
-            0..=2 => 500_000,
+            0..=2 | 4 => 500_000,
             103 => 320_000,
             104 => 350_000,
             _ => 1_000,
@@ -365,6 +365,11 @@ fn pressure_reclaims_largest_idle_slots_and_preserves_live_output_cas_1cf7() {
         let output = path.join("debug/incremental/output");
         fs::create_dir_all(output.parent().unwrap()).unwrap();
         fs::write(&output, vec![0; bytes]).unwrap();
+        if i == 3 {
+            for n in 0..1024 {
+                fs::write(path.join(format!("unit-{n}")), []).unwrap();
+            }
+        }
         let time = filetime::FileTime::from_system_time(
             SystemTime::now() - Duration::from_secs(600 - i as u64),
         );
@@ -378,12 +383,30 @@ fn pressure_reclaims_largest_idle_slots_and_preserves_live_output_cas_1cf7() {
             }
         }
     }
+    // A fixed work budget smaller than the first tree proves a later
+    // tree completes independently, without timing the host filesystem.
+    let mut pair = [3, 104].map(|i| scan_root(&worker(i), &slot(i), false).unwrap());
+    let mut visits = 0;
+    measure_inventory(&mut pair, || {
+        visits += 1;
+        visits > 512
+    });
+    assert!(pair[0].snapshot.is_none());
+    assert_eq!(pair[0].bytes, 0);
+    assert_eq!(pair[1].bytes, 350_036);
+
     fs::write(pid.join("stat"), "4000001 (cargo) S 0 0 0 0 0 0").unwrap();
     std::os::unix::fs::symlink(slot(1).join("debug"), pid.join("cwd")).unwrap();
+    fs::write(pid.join("environ"), format!("CARGO_TARGET_DIR={}\0", slot(4).display())).unwrap();
     let policy = TargetCachePolicy { retention_count: 0, ..policy() };
     // Shared seed data means removing #104 alone doesn't clear the watermark.
     let probe = |_: &Path, policy| {
-        let free = if slot(104).exists() { 100_000 } else if slot(103).exists() { 220_000 } else { 400_000 };
+        let free = match (slot(104).exists(), slot(103).exists()) {
+            (true, true) => 100_000,
+            (false, true) => 220_000,
+            (false, false) => 400_000,
+            (true, false) => panic!("smaller cache was reclaimed first"),
+        };
         Ok(capacity_from_bytes(1_000_000, free, policy))
     };
     let preview = inspect_with_probe(&cas, policy, &[], &[], true, probe).unwrap();
@@ -394,6 +417,7 @@ fn pressure_reclaims_largest_idle_slots_and_preserves_live_output_cas_1cf7() {
     assert_eq!(preview.caches[0].disposition, CacheDisposition::LiveProcess);
     assert_eq!(preview.caches[1].disposition, CacheDisposition::LiveProcess);
     assert_eq!(preview.caches[2].disposition, CacheDisposition::RecentWrite);
+    assert_eq!(preview.caches[4].disposition, CacheDisposition::LiveProcess);
 
     let mut report = inspect_with_probe(&cas, policy, &[], &[], false, probe).unwrap();
     cleanup_selected_with_capacity(&cas, &mut report, policy, &[], None, &proc_root, Some(&probe)).unwrap();

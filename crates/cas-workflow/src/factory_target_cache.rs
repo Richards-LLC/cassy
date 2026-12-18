@@ -174,7 +174,7 @@ impl TargetCacheReport {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct ScannedCache {
     path: PathBuf,
     worktree: PathBuf,
@@ -372,7 +372,7 @@ fn inspect_scoped_with_probe(
     let reserved_builders = config.max_concurrent_builders;
     capacity.pressure = crate::factory_build_guard::disk_pressure(&capacity, reserved_builders);
     let now = SystemTime::now();
-    let deadline = deadline.or_else(|| (!scratch_only || dry_run).then(|| Instant::now() + INVENTORY_BUDGET));
+    let deadline = deadline.or_else(|| (!scratch_only).then(|| Instant::now() + INVENTORY_BUDGET));
     let mut scanned = discover_caches_scoped(
         repo_root,
         cas_root,
@@ -388,7 +388,14 @@ fn inspect_scoped_with_probe(
     if named.is_none() {
         #[cfg(unix)]
         preflight_slots(cas_root, &mut scanned, &canonical_live_roots, policy, now, deadline);
-        measure_inventory(&mut scanned, deadline);
+        // Give reclaimable trees the first use of the budget. Measure
+        // busy slots for reporting only after the idle inventory finishes.
+        scanned.sort_by_key(|cache| cache.blocked.is_some());
+        let first_busy = scanned.partition_point(|cache| cache.blocked.is_none());
+        let (idle, busy) = scanned.split_at_mut(first_busy);
+        for group in [idle, busy] {
+            measure_inventory(group, || deadline.is_some_and(|end| Instant::now() >= end));
+        }
     }
     let mut inventory_complete = scanned.iter().all(|cache| cache.snapshot.is_some());
     let report_probe: CacheProcessProbe = if cfg!(target_os = "macos") && named.is_some() {
@@ -444,10 +451,7 @@ fn inspect_scoped_with_probe(
             report_probe,
         ) {
             (disposition, reason)
-        } else if cache.newest_write.is_some_and(|modified| {
-            now.duration_since(modified).unwrap_or_default()
-                < Duration::from_secs(policy.min_idle_secs)
-        }) {
+        } else if cache.newest_write.is_some_and(|modified| recent(now, modified, policy)) {
             (
                 CacheDisposition::RecentWrite,
                 format!("newest write is younger than {}s", policy.min_idle_secs),
@@ -469,11 +473,12 @@ fn inspect_scoped_with_probe(
         };
         let release_warm_on_pressure = capacity.pressure
             && disposition == CacheDisposition::Eligible
-            && (crate::factory_scratch::removed_worker(cas_root, &cache.worktree)
-                && relocated_target(&cache.worktree, &cache.path)
-                || legacy::lane_target(cas_root, &cache.worktree, &cache.path)
-                    && !relocated_target(&cache.worktree, &cache.path)
-                    && legacy::terminal_dead_owner(cas_root, &cache.worktree));
+            && if relocated_target(&cache.worktree, &cache.path) {
+                crate::factory_scratch::removed_worker(cas_root, &cache.worktree)
+            } else {
+                legacy::lane_target(cas_root, &cache.worktree, &cache.path)
+                    && legacy::terminal_dead_owner(cas_root, &cache.worktree)
+            };
         let named_identity = named.and_then(|_| cache.snapshot.as_ref()?.root_identity());
         records.push(TargetCacheRecord {
             path: cache.path,
@@ -1071,7 +1076,7 @@ fn discover_caches(
     known_worktree_roots: &[PathBuf],
 ) -> Vec<ScannedCache> {
     let mut caches = discover_caches_scoped(repo_root, cas_root, known_worktree_roots, false, None, None);
-    measure_inventory(&mut caches, None);
+    measure_inventory(&mut caches, || false);
     caches
 }
 
@@ -1486,17 +1491,10 @@ fn scan_error_record(
     ScannedCache {
         path,
         worktree,
-        bytes: 0,
-        scan_elapsed_ms: 0,
-        snapshot: None,
-        newest_write: None,
         interrupted_cleanup,
-        blocked: None,
         unsafe_reason: Some(format!("scan failed closed: {error}")),
         ownership: CacheOwnership::Durable,
-        git_admin_dir: None,
-        git_branch: None,
-        git_commit: None,
+        ..ScannedCache::default()
     }
 }
 
@@ -1540,7 +1538,7 @@ fn scan_cache_until(
 ) -> io::Result<ScannedCache> {
     let mut cache = scan_root(worktree, path, interrupted_cleanup)?;
     if cache.unsafe_reason.is_none() {
-        measure_inventory(std::slice::from_mut(&mut cache), deadline);
+        measure_inventory(std::slice::from_mut(&mut cache), || deadline.is_some_and(|end| Instant::now() >= end));
         if let Some(reason) = cache.unsafe_reason {
             return Err(io::Error::other(reason));
         }
@@ -1568,17 +1566,10 @@ fn scan_root(worktree: &Path, path: &Path, interrupted_cleanup: bool) -> io::Res
         return Ok(ScannedCache {
             path: path.to_path_buf(),
             worktree: worktree.to_path_buf(),
-            bytes: 0,
-            scan_elapsed_ms: 0,
-            snapshot: None,
-            newest_write: None,
             interrupted_cleanup,
-            blocked: None,
             unsafe_reason: Some("worktree root is a symlink or not a directory".to_string()),
             ownership: CacheOwnership::Durable,
-            git_admin_dir: None,
-            git_branch: None,
-            git_commit: None,
+            ..ScannedCache::default()
         });
     }
     let metadata = fs::symlink_metadata(path)?;
@@ -1586,17 +1577,10 @@ fn scan_root(worktree: &Path, path: &Path, interrupted_cleanup: bool) -> io::Res
         return Ok(ScannedCache {
             path: path.to_path_buf(),
             worktree: worktree.to_path_buf(),
-            bytes: 0,
-            scan_elapsed_ms: 0,
-            snapshot: None,
-            newest_write: None,
             interrupted_cleanup,
-            blocked: None,
             unsafe_reason: Some("cache root is a symlink or not a directory".to_string()),
             ownership: CacheOwnership::Durable,
-            git_admin_dir: None,
-            git_branch: None,
-            git_commit: None,
+            ..ScannedCache::default()
         });
     }
     let canonical_worktree = if missing_scratch_owner {
@@ -1614,17 +1598,10 @@ fn scan_root(worktree: &Path, path: &Path, interrupted_cleanup: bool) -> io::Res
         return Ok(ScannedCache {
             path: path.to_path_buf(),
             worktree: canonical_worktree,
-            bytes: 0,
-            scan_elapsed_ms: 0,
-            snapshot: None,
-            newest_write: None,
             interrupted_cleanup,
-            blocked: None,
             unsafe_reason: Some("cache path escaped its exact worktree parent".to_string()),
             ownership: CacheOwnership::Durable,
-            git_admin_dir: None,
-            git_branch: None,
-            git_commit: None,
+            ..ScannedCache::default()
         });
     }
 
@@ -1634,36 +1611,28 @@ fn scan_root(worktree: &Path, path: &Path, interrupted_cleanup: bool) -> io::Res
     Ok(ScannedCache {
         path: canonical_path,
         worktree: canonical_worktree,
-        bytes: 0,
-        scan_elapsed_ms: 0,
-        snapshot: None,
         newest_write: metadata.modified().ok(),
         interrupted_cleanup,
-        unsafe_reason: None,
-        blocked: None,
         ownership: CacheOwnership::Durable,
-        git_admin_dir: None,
-        git_branch: None,
-        git_commit: None,
+        ..ScannedCache::default()
     })
 }
 
 /// Let small trees finish even beside a multi-gigabyte incremental tree.
 /// A suspended walk owns at most one directory descriptor. Only completed
 /// walks publish bytes or a snapshot usable for destructive admission.
-fn measure_inventory(caches: &mut [ScannedCache], deadline: Option<Instant>) {
+fn measure_inventory(caches: &mut [ScannedCache], mut expired: impl FnMut() -> bool) {
     let mut pending = std::collections::VecDeque::new();
-    caches.sort_by_key(|cache| cache.blocked.is_some());
     for cache in caches.iter_mut().filter(|cache| cache.unsafe_reason.is_none()) {
         let walk = WalkDir::new(&cache.path).follow_links(false).max_open(1).into_iter();
-        pending.push_back((cache, walk, legacy::Snapshot::new(), 0u64));
+        pending.push_back((cache, walk, legacy::Snapshot::new(), 0u64, Duration::ZERO));
     }
-    while let Some((cache, mut walk, mut snapshot, mut bytes)) = pending.pop_front() {
+    while let Some((cache, mut walk, mut snapshot, mut bytes, mut elapsed)) = pending.pop_front() {
         let started = Instant::now();
         let result = (|| -> io::Result<bool> {
             for _ in 0..256 {
-                if deadline.is_some_and(|end| Instant::now() >= end) {
-                    return Ok(false);
+                if expired() {
+                    return Err(io::ErrorKind::TimedOut.into());
                 }
                 let Some(entry) = walk.next() else { return Ok(true) };
                 let entry = entry.map_err(io::Error::other)?;
@@ -1677,14 +1646,15 @@ fn measure_inventory(caches: &mut [ScannedCache], deadline: Option<Instant>) {
             }
             Ok(false)
         })();
-        cache.scan_elapsed_ms += started.elapsed().as_millis() as u64;
+        elapsed += started.elapsed();
+        cache.scan_elapsed_ms = elapsed.as_millis() as u64;
         match result {
             Ok(true) => {
                 cache.bytes = bytes;
                 cache.snapshot = Some(snapshot);
             }
-            Ok(false) if deadline.is_some_and(|end| Instant::now() >= end) => break,
-            Ok(false) => pending.push_back((cache, walk, snapshot, bytes)),
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => break,
+            Ok(false) => pending.push_back((cache, walk, snapshot, bytes, elapsed)),
             Err(error) => cache.unsafe_reason = Some(format!("scan failed closed: {error}")),
         }
     }
@@ -1722,7 +1692,7 @@ fn preflight_slots(
         } else if cache.newest_write.is_some_and(|time| recent(now, time, policy)) {
             Some((CacheDisposition::RecentWrite, "recent write to slot root".into()))
         } else {
-            legacy::owner_gate(cas_root, &cache.worktree).err()
+            None
         };
         if cache.blocked.is_none() {
             candidates.push(cache);
@@ -1736,10 +1706,28 @@ fn preflight_slots(
     let proc_root = Path::new("/proc");
     #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
     let proc_root = fixture.as_deref().unwrap_or(proc_root);
+    // Most slots outlive their agent. Read the registry once to identify
+    // surviving owners that need the full task gate. Destructive admission
+    // always reopens and checks the registry under the build guards.
+    let registered = crate::store::open_agent_store(cas_root).ok()
+        .and_then(|store| store.list(None).ok())
+        .map(|agents| agents.iter().filter_map(|agent| {
+            let path = Path::new(agent.metadata.get("clone_path")?);
+            Some(path.canonicalize().unwrap_or_else(|_| path.to_owned()))
+        }).collect::<HashSet<_>>());
     let busy = live_slots(proc_root, &slots, &[], deadline);
     for cache in candidates {
-        cache.blocked = slot_process_block(busy.as_ref(), &cache.path, &cache.path)
-            .map(|state| (state, "process evidence does not establish an idle slot".into()));
+        cache.blocked = if let Some(state) = slot_process_block(busy.as_ref(), &cache.path, &cache.path) {
+            Some((state, "process evidence does not establish an idle slot".into()))
+        } else if let Some(owners) = &registered {
+            if owners.contains(&cache.worktree) {
+                legacy::owner_gate(cas_root, &cache.worktree).err()
+            } else {
+                None
+            }
+        } else {
+            Some((CacheDisposition::Indeterminate, "slot owner registry unavailable".into()))
+        };
     }
 }
 

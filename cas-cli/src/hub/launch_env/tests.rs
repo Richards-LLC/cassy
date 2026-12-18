@@ -219,11 +219,14 @@ fn a_gateway_carried_supervisor_needs_no_sign_in_but_direct_does_cas_8604() {
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     crate::test_paths::warm_stub(&bin.join("codex"), "#!/bin/sh\necho 'Not logged in'\nexit 1\n");
+    crate::test_paths::warm_stub(&bin.join("claude"), "#!/bin/sh\n[ \"$1\" != --version ] || echo '2.1.316 (Claude Code)'\necho '{\"loggedIn\":false}'\nexit 0\n");
     env.set("CAS_TEST_HUB_PATH", &bin);
-    std::fs::create_dir_all(home.join(format!("{}w@x.com", crate::accounts::Provider::Codex.prefix()))).unwrap();
     let routed = |environment: &LaunchEnvironment| {
-        environment.set.iter().any(|(key, value)| key == cas_mux::gateway::SUPERVISOR_ROUTE_ENV && value == "gateway")
+        environment.set.iter().any(|(key, value)| key == cas_mux::gateway::ROUTE_ENV && value == "gateway")
     };
+    assert!(routed(&resolve_for_launch(SupervisorCli::Codex, None, None, true).unwrap()));
+    assert!(routed(&resolve_for_launch(SupervisorCli::Claude, None, None, true).unwrap()));
+    std::fs::create_dir_all(home.join(format!("{}w@x.com", crate::accounts::Provider::Codex.prefix()))).unwrap();
     assert!(matches!(
         resolve_for_launch(SupervisorCli::Codex, Some("w@x.com"), None, false),
         Err(LaunchError::NotLoggedIn { .. })

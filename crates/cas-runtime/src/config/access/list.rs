@@ -1003,6 +1003,32 @@ impl Config {
         factory.supervisor_context_budget_percent = factory
             .supervisor_context_budget_percent
             .or(self.user_supervisor_context_budget_percent);
+        if let Some(user_gateway) = &self.user_gateway {
+            let local_enabled = self
+                .local_gateway_enabled
+                .or(factory.gateway.enabled.then_some(true));
+            factory.gateway.enabled = local_enabled.unwrap_or(user_gateway.enabled);
+            factory.gateway.endpoint = factory
+                .gateway
+                .endpoint
+                .or_else(|| user_gateway.endpoint.clone());
+            factory.gateway.key_file = factory
+                .gateway
+                .key_file
+                .or_else(|| user_gateway.key_file.clone());
+            factory.gateway.clients = factory
+                .gateway
+                .clients
+                .or_else(|| user_gateway.clients.clone());
+            factory.gateway.dashboard = user_gateway
+                .dashboard
+                .clone()
+                .or(factory.gateway.dashboard);
+            factory.gateway.dashboard_key_file = user_gateway
+                .dashboard_key_file
+                .clone()
+                .or(factory.gateway.dashboard_key_file);
+        }
         factory
     }
 

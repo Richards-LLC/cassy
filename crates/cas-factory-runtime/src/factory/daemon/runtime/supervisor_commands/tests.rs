@@ -411,7 +411,7 @@ pub async fn reload_cassy_recovers_a_disconnected_or_duplicated_supervisor_mcp_c
             let first = daemon.app.mux.pane_process_group_id(&name);
             if cli == cas_mux::SupervisorCli::Codex {
                 daemon.app.mux.set_supervisor_launch(cas_mux::SupervisorLaunch { name: name.clone(), cwd: root.path().into(), cas_root: Some(cas.clone()),
-                    cli, worker_cli: cli, model: None, effort: None, teams: None });
+                    cli, worker_cli: cli, model: None, effort: None, teams: None, gateway_routed: false });
             }
             let stale = process();
             // A later clock tick, so `current` is the newest by start time.
@@ -1016,6 +1016,7 @@ pub async fn native_dispatch_refuses_busy_and_foreign_callers_and_recovers_a_clo
         model: Some("old-model".into()),
         effort: Some("high".into()),
         teams: None,
+        gateway_routed: false,
     });
     // Only a model and effort the account's list holds reach the pane (cas-b8cf).
     std::fs::write(root.path().join("models_cache.json"), serde_json::json!({"models":[
@@ -1733,6 +1734,7 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
             model: Some((*boot_model).into()),
             effort: Some((*boot_effort).into()),
             teams: None,
+            gateway_routed: false,
         });
         daemon.app.mux.get_mut(&name).unwrap().feed(idle_screen.as_bytes()).unwrap();
         for (step_idx, (pick, reply, expect_observed)) in picks.iter().enumerate() {
@@ -1805,6 +1807,7 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
         model: Some("gpt-6.1-sol".into()),
         effort: Some("high".into()),
         teams: None,
+        gateway_routed: false,
     });
     // Boot-seeded (un-observed) metadata must not clobber a newer launch recipe.
     let store = crate::store::open_agent_store(&cas).unwrap();

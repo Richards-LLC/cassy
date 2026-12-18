@@ -331,6 +331,7 @@ impl Config {
             "factory.gateway.enabled" => {
                 let enabled = value.parse().map_err(|_| MemError::Other(format!("Invalid boolean value for {key}: {value}")))?;
                 self.factory.get_or_insert_with(FactoryConfig::default).gateway.enabled = enabled;
+                self.local_gateway_enabled = Some(enabled);
             }
             "factory.gateway.endpoint" => {
                 let endpoint = value.trim();

@@ -205,6 +205,7 @@ struct UserConfigLayer {
     max_workers: Option<usize>,
     supervisor_context_budget_percent: Option<u8>,
     llm: Option<LlmConfig>,
+    gateway: Option<cas_types::factory_gateway::FactoryGatewayConfig>,
 }
 
 impl UserConfigLayer {
@@ -214,8 +215,17 @@ impl UserConfigLayer {
             max_workers: None,
             supervisor_context_budget_percent: None,
             llm: None,
+            gateway: None,
         }
     }
+}
+
+fn gateway_enabled_in_document(document: &toml::Value) -> Option<bool> {
+    document
+        .get("factory")
+        .and_then(|factory| factory.get("gateway"))
+        .and_then(|gateway| gateway.get("enabled"))
+        .and_then(toml::Value::as_bool)
 }
 
 /// The user layer is `[qa]`, `[llm]`, plus the machine-wide `factory.max_workers`
@@ -265,11 +275,30 @@ fn read_user_source(dir: &Path) -> Result<UserConfigLayer, MemError> {
         },
         None => None,
     };
+    let gateway = match document
+        .get("factory")
+        .and_then(|factory| factory.get("gateway"))
+        .cloned()
+    {
+        Some(value) => match value.try_into::<cas_types::factory_gateway::FactoryGatewayConfig>() {
+            Ok(gateway) => Some(gateway),
+            Err(error) => {
+                static WARNED: std::sync::Once = std::sync::Once::new();
+                WARNED.call_once(|| crate::logging::write_diagnostic(std::io::stderr(), format_args!(
+                    "Warning: invalid [factory.gateway] in {}: {error}; ignoring user gateway defaults.",
+                    dir.display()
+                )));
+                None
+            }
+        },
+        None => None,
+    };
     Ok(UserConfigLayer {
         qa,
         max_workers,
         supervisor_context_budget_percent,
         llm,
+        gateway,
     })
 }
 
@@ -361,6 +390,19 @@ impl Config {
         }
     }
 
+    /// Explicit project-local `[factory.gateway] enabled` value, if set.
+    pub fn local_gateway_enabled(&self) -> Option<bool> {
+        self.local_gateway_enabled
+    }
+
+    /// Populate [`local_gateway_enabled`](Self::local_gateway_enabled) from raw project TOML.
+    pub fn set_local_gateway_enabled_from_toml(&mut self, raw: &str) {
+        self.local_gateway_enabled = toml::from_str::<toml::Value>(raw)
+            .ok()
+            .as_ref()
+            .and_then(gateway_enabled_in_document);
+    }
+
     /// Load configuration from .cas directory
     ///
     /// Tries TOML first (config.toml), falls back to YAML (config.yaml),
@@ -403,6 +445,7 @@ impl Config {
         config.user_max_workers = user.max_workers;
         config.user_supervisor_context_budget_percent = user.supervisor_context_budget_percent;
         config.user_llm = user.llm;
+        config.user_gateway = user.gateway;
         if let Some(layers) = &mut config.qa_layers {
             layers.user = user.qa;
         } else {
@@ -431,10 +474,12 @@ impl Config {
                     "Failed to parse config.toml at line {line}: {e}. Restore a known-good config.toml backup, then rerun `cas doctor`."
                 ))
             })?;
+            let parsed_value = toml::from_str::<toml::Value>(&content)
+                .expect("same validated TOML document");
+            config.local_gateway_enabled = gateway_enabled_in_document(&parsed_value);
             config.qa_layers = Some(QaLayers {
                 user: empty_qa_table(),
-                local: toml::from_str::<toml::Value>(&content)
-                    .expect("same validated TOML document").get("qa").cloned().unwrap_or_else(empty_qa_table),
+                local: parsed_value.get("qa").cloned().unwrap_or_else(empty_qa_table),
                 baseline: qa_value(config.qa.as_ref()),
             });
             config.note_retired_sections(notice_root);
@@ -473,10 +518,11 @@ impl Config {
         if yaml_path.exists() {
             let content = std::fs::read_to_string(&yaml_path)?;
             let mut config: Self = serde_yaml::from_str(&content)?;
+            let yaml_value = serde_yaml::from_str::<toml::Value>(&content)?;
+            config.local_gateway_enabled = gateway_enabled_in_document(&yaml_value);
             config.qa_layers = Some(QaLayers {
                 user: empty_qa_table(),
-                local: serde_yaml::from_str::<toml::Value>(&content)?
-                    .get("qa").cloned().unwrap_or_else(empty_qa_table),
+                local: yaml_value.get("qa").cloned().unwrap_or_else(empty_qa_table),
                 baseline: qa_value(config.qa.as_ref()),
             });
             config.note_retired_sections(notice_root);
@@ -573,6 +619,32 @@ impl Config {
             } else {
                 document.as_table_mut().unwrap().insert("qa".into(), local);
             }
+        }
+        if self.local_gateway_enabled == Some(false)
+            && self.factory.as_ref().is_none_or(|f| !f.gateway.enabled)
+        {
+            let root = document.as_table_mut().unwrap();
+            let factory = root
+                .entry("factory".to_string())
+                .or_insert_with(|| toml::Value::Table(Default::default()))
+                .as_table_mut()
+                .expect("factory table");
+            let gateway = factory
+                .entry("gateway".to_string())
+                .or_insert_with(|| toml::Value::Table(Default::default()))
+                .as_table_mut()
+                .expect("gateway table");
+            gateway.insert("enabled".into(), toml::Value::Boolean(false));
+        } else if self.local_gateway_enabled.is_none()
+            && self.factory.as_ref().is_none_or(|f| !f.gateway.enabled)
+            && let Some(gateway) = document
+                .as_table_mut()
+                .and_then(|root| root.get_mut("factory"))
+                .and_then(toml::Value::as_table_mut)
+                .and_then(|factory| factory.get_mut("gateway"))
+                .and_then(toml::Value::as_table_mut)
+        {
+            gateway.remove("enabled");
         }
         let content = toml::to_string_pretty(&document)
             .map_err(|e| MemError::Parse(format!("Failed to serialize config to TOML: {e}")))?;

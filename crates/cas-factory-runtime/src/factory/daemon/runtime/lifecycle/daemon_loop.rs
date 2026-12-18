@@ -15,7 +15,9 @@ const WORKER_CLEANUP_EXIT_BUDGET: Duration = Duration::from_secs(10);
 /// come up. One that never does leaves an end receipt with the reason, which
 /// Commander shows instead of waiting out its launch.
 fn record_refused_start(session: &str, supervisor: &str, project_dir: &str, error: &anyhow::Error) {
-    if std::env::var(cas_mux::gateway::SUPERVISOR_ROUTE_ENV).as_deref() != Ok("gateway") {
+    let gateway_routed = std::env::var(cas_mux::gateway::ROUTE_ENV).as_deref() == Ok("gateway")
+        || cas_mux::gateway::pinned_route().as_deref() == Some("gateway");
+    if !gateway_routed {
         return;
     }
     let metadata = create_metadata(session, std::process::id(), supervisor, &[], None, Some(project_dir), None);

@@ -49,41 +49,198 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
         None
     };
     let hooks = state.hooks;
-    let claude_root = project_cas_root.clone();
     let gateway_root = project_cas_root.clone();
-    let (claude, codex, grok, agy, gateway) = tokio::join!(
-        tokio::task::spawn_blocking(move || crate::hub::launch_env::profiles_with_hooks(cas_mux::SupervisorCli::Claude, claude_root.as_deref(), &hooks)),
-        tokio::task::spawn_blocking(move || crate::hub::launch_env::profiles_with_hooks(cas_mux::SupervisorCli::Codex, project_cas_root.as_deref(), &hooks)),
-        tokio::task::spawn_blocking(|| {
-            crate::hub::launch_env::resolve(cas_mux::SupervisorCli::Grok, None).map(|_| Vec::new())
-        }),
-        tokio::task::spawn_blocking(|| {
-            crate::hub::launch_env::resolve(cas_mux::SupervisorCli::Agy, None).map(|_| Vec::new())
-        }),
-        // New Session's worker route for this project; absent without a target.
-        tokio::task::spawn_blocking(move || gateway_root.map(|root| gateway_route_option(&root))),
-    );
-    with_cors(
-        Json(serde_json::json!({
-            "claude": profile_envelope(claude),
-            "codex": profile_envelope(codex),
-            "grok": profile_envelope(grok),
-            "agy": profile_envelope(agy),
-            "gateway": gateway.ok().flatten(),
-        }))
-        .into_response(),
-        &headers,
-    )
+    let gateway = tokio::task::spawn_blocking(move || match gateway_root {
+        Some(root) => Some(gateway_route_option(&root)),
+        None => machine_gateway_route_option(),
+    })
+    .await
+    .ok()
+    .flatten();
+    let gateway_enforced = gateway.as_ref().is_some_and(|option| option.preselected == "gateway");
+    let (claude, codex, grok, agy, inventory) = if gateway_enforced {
+        let (claude, codex, grok, agy, inventory) = tokio::join!(
+            tokio::task::spawn_blocking(|| {
+                crate::hub::launch_env::resolve_gateway_verifier(cas_mux::SupervisorCli::Claude).map(|_| Vec::new())
+            }),
+            tokio::task::spawn_blocking(|| {
+                crate::hub::launch_env::resolve_gateway_verifier(cas_mux::SupervisorCli::Codex).map(|_| Vec::new())
+            }),
+            tokio::task::spawn_blocking(|| {
+                crate::hub::launch_env::resolve_gateway_verifier(cas_mux::SupervisorCli::Grok).map(|_| Vec::new())
+            }),
+            tokio::task::spawn_blocking(|| {
+                crate::hub::launch_env::resolve_gateway_verifier(cas_mux::SupervisorCli::Agy).map(|_| Vec::new())
+            }),
+            tokio::task::spawn_blocking(move || super::gateway_accounts::inventory_with_hooks(&hooks)),
+        );
+        (claude, codex, grok, agy, inventory.ok())
+    } else {
+        let claude_root = project_cas_root.clone();
+        let (claude, codex, grok, agy) = tokio::join!(
+            tokio::task::spawn_blocking(move || crate::hub::launch_env::profiles_with_hooks(cas_mux::SupervisorCli::Claude, claude_root.as_deref(), &hooks)),
+            tokio::task::spawn_blocking(move || crate::hub::launch_env::profiles_with_hooks(cas_mux::SupervisorCli::Codex, project_cas_root.as_deref(), &hooks)),
+            tokio::task::spawn_blocking(|| {
+                crate::hub::launch_env::resolve(cas_mux::SupervisorCli::Grok, None).map(|_| Vec::new())
+            }),
+            tokio::task::spawn_blocking(|| {
+                crate::hub::launch_env::resolve(cas_mux::SupervisorCli::Agy, None).map(|_| Vec::new())
+            }),
+        );
+        (claude, codex, grok, agy, None)
+    };
+    let claude = profile_envelope(claude);
+    let codex = profile_envelope(codex);
+    let grok = profile_envelope(grok);
+    let agy = profile_envelope(agy);
+    let recommended_cli = gateway
+        .as_ref()
+        .filter(|option| option.preselected == "gateway")
+        .and_then(|option| {
+            let installed = [
+                ("claude", claude.installed && claude.error.is_none()),
+                ("codex", codex.installed && codex.error.is_none()),
+                ("agy", agy.installed && agy.error.is_none()),
+                ("grok", grok.installed && grok.error.is_none()),
+            ];
+            select_frontier_supervisor_cli(
+                &installed,
+                &option.supervisor_clients,
+                inventory.as_ref(),
+                chrono::Utc::now(),
+            )
+        });
+    let mut payload = serde_json::json!({
+        "claude": claude,
+        "codex": codex,
+        "grok": grok,
+        "agy": agy,
+        "gateway": gateway,
+    });
+    if let Some(cli) = recommended_cli {
+        payload["recommended_cli"] = serde_json::json!(cli);
+    }
+    with_cors(Json(payload).into_response(), &headers)
+}
+
+fn sanitize_gateway_option(
+    mut option: cas_mux::gateway::SessionRouteOption,
+) -> cas_mux::gateway::SessionRouteOption {
+    if let (Some(reason), Some(home)) = (option.reason.as_mut(), dirs::home_dir()) {
+        *reason = reason.replace(&home.display().to_string(), "~");
+    }
+    option
 }
 
 /// The gateway choice New Session offers, with any readiness reason made
 /// home-relative so no absolute path crosses the wire.
 fn gateway_route_option(project_cas_root: &std::path::Path) -> cas_mux::gateway::SessionRouteOption {
-    let mut option = cas_mux::gateway::session_route_option(project_cas_root);
-    if let (Some(reason), Some(home)) = (option.reason.as_mut(), dirs::home_dir()) {
-        *reason = reason.replace(&home.display().to_string(), "~");
+    sanitize_gateway_option(cas_mux::gateway::session_route_option(project_cas_root))
+}
+
+fn machine_gateway_route_option() -> Option<cas_mux::gateway::SessionRouteOption> {
+    cas_mux::gateway::session_route_option_for_machine().map(sanitize_gateway_option)
+}
+
+fn account_headroom(
+    account: &super::gateway_accounts::HubAccount,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<f64> {
+    if account.windows.is_empty() {
+        return None;
     }
-    option
+    let peak_used = account
+        .windows
+        .iter()
+        .filter(|window| window.resets_at.is_none_or(|at| at > now))
+        .filter_map(|window| window.used_percent)
+        .fold(None, |peak: Option<f64>, used| {
+            Some(peak.map_or(used, |current| current.max(used)))
+        });
+    match peak_used {
+        Some(used) => Some((100.0 - used).clamp(0.0, 100.0)),
+        None if account.windows.iter().any(|window| window.resets_at.is_some_and(|at| at <= now)) => {
+            Some(100.0)
+        }
+        None => None,
+    }
+}
+
+fn cli_matches_hub_provider(cli: &str, provider: &str) -> bool {
+    match cli {
+        "claude" => provider.eq_ignore_ascii_case("claude"),
+        "codex" => provider.eq_ignore_ascii_case("codex"),
+        "agy" => provider.eq_ignore_ascii_case("antigravity") || provider.eq_ignore_ascii_case("agy"),
+        "grok" => provider.eq_ignore_ascii_case("xai") || provider.eq_ignore_ascii_case("grok"),
+        _ => false,
+    }
+}
+
+/// Pick the frontier supervisor CLI with the most live hub quota headroom among
+/// installed, gateway-routed harnesses (`claude`, `codex`, `agy`, falling back
+/// to `grok` only when none of those three are available).
+pub(crate) fn select_frontier_supervisor_cli(
+    installed: &[(&'static str, bool)],
+    supervisor_clients: &[String],
+    inventory: Option<&super::gateway_accounts::GatewayInventory>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<&'static str> {
+    let eligible = |candidates: &[&'static str]| -> Vec<&'static str> {
+        candidates
+            .iter()
+            .copied()
+            .filter(|cli| {
+                installed.iter().any(|(name, ok)| name == cli && *ok)
+                    && supervisor_clients.iter().any(|routed| routed == cli)
+            })
+            .collect()
+    };
+    let mut candidates = eligible(&["claude", "codex", "agy"]);
+    if candidates.is_empty() {
+        candidates = eligible(&["grok"]);
+    }
+    let fallback = *candidates.first()?;
+    let Some(inventory) = inventory.filter(|inv| inv.inventory == "ok" && !inv.accounts.is_empty()) else {
+        return Some(fallback);
+    };
+    let mut best: Option<(&'static str, u8, f64, usize)> = None;
+    for (rank, cli) in candidates.into_iter().enumerate() {
+        let mut has_listed = false;
+        let mut active_count = 0usize;
+        let mut best_headroom: Option<f64> = None;
+        for account in &inventory.accounts {
+            if !cli_matches_hub_provider(cli, &account.provider) {
+                continue;
+            }
+            has_listed = true;
+            if account.state != "active" {
+                continue;
+            }
+            active_count += 1;
+            if let Some(headroom) = account_headroom(account, now) {
+                best_headroom = Some(best_headroom.map_or(headroom, |cur| cur.max(headroom)));
+            }
+        }
+        let (tier, score) = match (active_count > 0, best_headroom) {
+            (true, Some(headroom)) if headroom > 0.0 => (3u8, headroom),
+            (true, None) => (2u8, 0.0),
+            (true, Some(headroom)) => (1u8, headroom),
+            (false, _) if !has_listed => (1u8, -1.0),
+            (false, _) => (0u8, -2.0),
+        };
+        let better = match best {
+            None => true,
+            Some((_, best_tier, best_score, best_rank)) => {
+                tier > best_tier
+                    || (tier == best_tier && score > best_score)
+                    || (tier == best_tier && score == best_score && rank < best_rank)
+            }
+        };
+        if better {
+            best = Some((cli, tier, score, rank));
+        }
+    }
+    best.map(|(cli, _, _, _)| cli).or(Some(fallback))
 }
 
 #[derive(Serialize)]
@@ -294,6 +451,67 @@ mod launch_profile_tests {
             );
         }
     }
+
+    #[test]
+    fn frontier_supervisor_selection_balances_by_live_hub_headroom_cas_1d28() {
+        let now = chrono::Utc::now();
+        let account = |provider: &str, state: &'static str, used: Option<f64>| {
+            super::super::gateway_accounts::HubAccount {
+                provider: provider.into(),
+                label: format!("{provider}@example.com"),
+                raw_label: format!("{provider}@example.com"),
+                state,
+                recent_requests: 0,
+                recent_failed: 0,
+                recent_minutes: None,
+                plan: None,
+                windows: used
+                    .map(|pct| vec![crate::account_registry::UsageWindow {
+                        name: "weekly".into(),
+                        used_percent: Some(pct),
+                        resets_at: Some(now + chrono::Duration::hours(24)),
+                    }])
+                    .unwrap_or_default(),
+                usage_observed_at: Some(now),
+                usage_source: Some("hub"),
+                reason: None,
+            }
+        };
+        let installed = [("claude", true), ("codex", true), ("agy", true), ("grok", true)];
+        let routed = vec!["claude".into(), "codex".into(), "agy".into(), "grok".into()];
+        let inv = |accounts| super::super::gateway_accounts::GatewayInventory {
+            status: "ready",
+            enabled: true,
+            inventory: "ok",
+            accounts,
+            ..Default::default()
+        };
+
+        let agy_wins = inv(vec![
+            account("claude", "active", Some(88.0)),
+            account("codex", "active", Some(62.0)),
+            account("antigravity", "active", Some(20.0)),
+        ]);
+        assert_eq!(
+            super::select_frontier_supervisor_cli(&installed, &routed, Some(&agy_wins), now),
+            Some("agy")
+        );
+
+        let codex_wins = inv(vec![
+            account("claude", "active", Some(90.0)),
+            account("codex", "active", Some(15.0)),
+            account("antigravity", "disabled", Some(5.0)),
+        ]);
+        assert_eq!(
+            super::select_frontier_supervisor_cli(&installed, &routed, Some(&codex_wins), now),
+            Some("codex")
+        );
+
+        assert_eq!(
+            super::select_frontier_supervisor_cli(&installed, &routed, None, now),
+            Some("claude")
+        );
+    }
 }
 
 fn launch_session_blocking(
@@ -352,26 +570,63 @@ fn launch_session_blocking(
     };
     trace.mark("resolve_target");
     let project_cas_root = root.join(".cas");
-    // A supervisor the ready gateway carries needs no direct sign-in.
-    let mut supervisor_routed = false;
-    match request.routing.as_deref() {
-        None | Some("direct") => {}
-        Some("gateway") => {
-            let option = gateway_route_option(&project_cas_root);
-            if !option.available {
+    let gateway_option = gateway_route_option(&project_cas_root);
+    let gateway_enforced = gateway_option.preselected == "gateway";
+    let (effective_routing, supervisor_routed) = match request.routing.as_deref() {
+        Some("direct") if gateway_enforced => {
+            return launch_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "gateway_unavailable",
+                "home gateway is enabled; direct launches are disabled",
+            );
+        }
+        Some("gateway") | None if gateway_enforced => {
+            if !gateway_option.available {
                 return launch_error(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "gateway_unavailable",
-                    option.reason.as_deref().unwrap_or("the home gateway is not ready"),
+                    gateway_option.reason.as_deref().unwrap_or("the home gateway is not ready"),
                 );
             }
-            supervisor_routed = option.supervisor_clients.iter().any(|cli| cli == supervisor_cli.backend().name());
+            if !gateway_option
+                .supervisor_clients
+                .iter()
+                .any(|cli| cli == supervisor_cli.backend().name())
+            {
+                return launch_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "gateway_unavailable",
+                    &format!(
+                        "factory.gateway.clients does not route {}",
+                        supervisor_cli.backend().name()
+                    ),
+                );
+            }
+            (Some("gateway"), true)
         }
+        Some("gateway") => {
+            if !gateway_option.available {
+                return launch_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "gateway_unavailable",
+                    gateway_option.reason.as_deref().unwrap_or("the home gateway is not ready"),
+                );
+            }
+            let routed = gateway_option
+                .supervisor_clients
+                .iter()
+                .any(|cli| cli == supervisor_cli.backend().name());
+            (Some("gateway"), routed)
+        }
+        None => (None, false),
+        Some("direct") => (Some("direct"), false),
         Some(_) => {
             return launch_error(StatusCode::BAD_REQUEST, "invalid_routing", "routing must be direct or gateway");
         }
-    }
-    let chosen_profile = if let Some(profile) = request.profile.as_deref() {
+    };
+    let chosen_profile = if supervisor_routed {
+        request.profile.clone().unwrap_or_else(|| "gateway".to_string())
+    } else if let Some(profile) = request.profile.as_deref() {
         let profiles = match crate::hub::launch_env::profiles_with_hooks(supervisor_cli, Some(&project_cas_root), hooks) {
             Ok(profiles) => profiles,
             Err(error) => {
@@ -382,7 +637,7 @@ fn launch_session_blocking(
                 );
             }
         };
-        match selected_profile(profile, &profiles, supervisor_routed) {
+        match selected_profile(profile, &profiles, false) {
             Ok(name) => name.to_owned(),
             Err((status, code)) => {
                 return launch_error(status, code, "selected profile is unavailable for this CLI");
@@ -455,7 +710,17 @@ fn launch_session_blocking(
     }
     pending.remove(&root);
 
-    let mut environment = match crate::hub::launch_env::resolve_for_launch(supervisor_cli, Some(&chosen_profile), Some(&project_cas_root), supervisor_routed) {
+    let launch_profile = if supervisor_routed {
+        request.profile.as_deref()
+    } else {
+        Some(chosen_profile.as_str())
+    };
+    let mut environment = match crate::hub::launch_env::resolve_for_launch(
+        supervisor_cli,
+        launch_profile,
+        Some(&project_cas_root),
+        supervisor_routed,
+    ) {
         Ok(environment) => environment,
         Err(error) => {
             let code = match error {
@@ -470,8 +735,9 @@ fn launch_session_blocking(
         }
     };
     trace.mark("probe_environment");
-    // The daemon and every worker it spawns read this pin, never a later config edit.
-    if let Some(routing) = request.routing.as_deref() {
+    if let Some(routing) = effective_routing
+        && !environment.set.iter().any(|(key, _)| key == cas_mux::gateway::ROUTE_ENV)
+    {
         environment.set.push((cas_mux::gateway::ROUTE_ENV.into(), routing.into()));
     }
     let name = request
@@ -535,8 +801,11 @@ fn launch_session_blocking(
             );
         }
     }
-    // cas-05cee: the supervisor starts with its account's shared links.
-    let account_links = crate::hub::launch_env::ensure_account_links(supervisor_cli, &environment);
+    let account_links = if supervisor_routed {
+        Vec::new()
+    } else {
+        crate::hub::launch_env::ensure_account_links(supervisor_cli, &environment)
+    };
     for notice in &account_links {
         tracing::info!(session = %name, %notice, "account links before launch");
     }

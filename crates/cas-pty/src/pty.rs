@@ -2912,29 +2912,34 @@ impl Pty {
         // token the child holds is this one, and no config, argv or log ever
         // carries it.
         cmd.env_remove(crate::gateway_key::GATEWAY_KEY_FILE_ENV);
-        cmd.env_remove(crate::gateway_key::SUPERVISOR_ROUTE_ENV);
+        cmd.env_remove("CAS_FACTORY_SUPERVISOR_ROUTE");
         if let Some(path) = config.env.iter().rev().find_map(|(key, value)| {
             (key == crate::gateway_key::GATEWAY_KEY_FILE_ENV).then_some(value)
         }) {
             let key = crate::gateway_key::read_gateway_key(std::path::Path::new(path))
                 .map_err(|error| Error::pty(format!("gateway worker cannot start: {error}")))?;
-            let name = match config.effective_command() {
+            match config.effective_command() {
                 "codex" => {
                     cmd.env_remove("OPENAI_API_KEY");
                     cmd.env_remove("CODEX_API_KEY");
                     cmd.env_remove("CODEX_ACCESS_TOKEN");
-                    crate::gateway_key::CODEX_GATEWAY_KEY_ENV
+                    cmd.env(crate::gateway_key::CODEX_GATEWAY_KEY_ENV, key);
                 }
-                "agy" => crate::gateway_key::AGY_GATEWAY_KEY_ENV,
+                "agy" => {
+                    cmd.env(crate::gateway_key::AGY_GATEWAY_KEY_ENV, key);
+                }
+                "grok" => {
+                    cmd.env_remove("XAI_API_KEY");
+                    cmd.env_remove("GROK_CODE_XAI_API_KEY");
+                }
                 _ => {
                     cmd.env_remove("ANTHROPIC_API_KEY");
                     cmd.env_remove("CLAUDE_CODE_OAUTH_TOKEN");
                     cmd.env_remove("CLAUDE_CODE_OAUTH_REFRESH_TOKEN");
                     cmd.env_remove("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR");
-                    "ANTHROPIC_AUTH_TOKEN"
+                    cmd.env("ANTHROPIC_AUTH_TOKEN", key);
                 }
-            };
-            cmd.env(name, key);
+            }
         }
 
         // Spawn the child process
@@ -5347,6 +5352,42 @@ echo SMOKE_DONE
         let (environment, argv) = seen.split_once('\n').unwrap();
         assert_eq!(environment, "key=fixture-gateway-key file=unset");
         assert!(!argv.contains("fixture-gateway-key"), "the key must never reach argv");
+
+        let grok_seen = temp.path().join("grok-seen");
+        let grok = temp.path().join("grok");
+        std::fs::write(
+            &grok,
+            format!(
+                "#!/bin/sh\nprintf 'xai=%s anth=%s file=%s\\n' \"${{XAI_API_KEY-unset}}\" \"${{ANTHROPIC_AUTH_TOKEN-unset}}\" \"${{CAS_FACTORY_GATEWAY_KEY_FILE-unset}}\" > {}\n",
+                shell_quote(&grok_seen.to_string_lossy())
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&grok, std::fs::Permissions::from_mode(0o700)).unwrap();
+        env.set("XAI_API_KEY", "ambient-xai-secret");
+        let mut grok_cfg = PtyConfig::grok(
+            "gateway-grok", "supervisor", temp.path().to_path_buf(), None, None, None, None, None, None,
+        );
+        grok_cfg.env.push((
+            crate::gateway_key::GATEWAY_KEY_FILE_ENV.into(),
+            key.to_string_lossy().into_owned(),
+        ));
+        let mut grok_pty = Pty::spawn("gateway-grok", grok_cfg).unwrap();
+        let grok_deadline = tokio::time::Instant::now() + PTY_CONTROL_EVENT_TIMEOUT;
+        loop {
+            match next_pty_event_until(&mut grok_pty, grok_deadline).await {
+                Some(PtyEvent::Exited(code)) => {
+                    assert_eq!(code, Some(0));
+                    break;
+                }
+                Some(PtyEvent::Output(_)) => {}
+                event => panic!("grok gateway launch did not complete: {event:?}"),
+            }
+        }
+        assert_eq!(
+            std::fs::read_to_string(&grok_seen).unwrap().trim(),
+            "xai=unset anth=unset file=unset"
+        );
     }
 
     #[tokio::test]

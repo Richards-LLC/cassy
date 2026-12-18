@@ -206,6 +206,7 @@ fn inherit_user_layer(config: &mut Config, user: &Config) {
     config.user_max_workers = user.user_max_workers;
     config.user_supervisor_context_budget_percent = user.user_supervisor_context_budget_percent;
     config.user_llm = user.user_llm.clone();
+    config.user_gateway = user.user_gateway.clone();
 }
 
 fn explicit_empty_item(key: &str) -> Option<toml_edit::Item> {
@@ -235,7 +236,9 @@ pub(crate) fn update_config_in_place<T>(
     let mut before: Config = if raw.is_empty() {
         config.clone()
     } else {
-        toml::from_str(&raw)?
+        let mut parsed: Config = toml::from_str(&raw)?;
+        parsed.set_local_gateway_enabled_from_toml(&raw);
+        parsed
     };
     // GH #2922: report and keep the inherited value, as reset does.
     inherit_user_layer(&mut before, config);
@@ -246,6 +249,10 @@ pub(crate) fn update_config_in_place<T>(
     let after_document = toml_edit::Document::parse(serialized_after)?;
     let replacement = config_document_item(after_document.as_item(), serialized_path)
         .cloned()
+        .or_else(|| {
+            (key == "factory.gateway.enabled" && after.local_gateway_enabled() == Some(false))
+                .then(|| toml_edit::value(false))
+        })
         .or_else(|| explicit_empty_item(key));
     set_config_document_item(&mut document, stored_path, replacement)?;
     if let Some(alternate_path) = alternate_path {
@@ -256,6 +263,7 @@ pub(crate) fn update_config_in_place<T>(
     }
     let contents = document.to_string();
     let mut saved: Config = toml::from_str(&contents)?;
+    saved.set_local_gateway_enabled_from_toml(&contents);
     inherit_user_layer(&mut saved, config);
     guard(&before, &saved)?;
     if contents != raw {
@@ -581,9 +589,11 @@ pub(in crate::cli) fn reset_config_value(
     } = load_config_key_document(key, cas_root)?;
     let user = Config::load(&config_root)?;
     let mut before: Config = toml::from_str(&raw)?;
+    before.set_local_gateway_enabled_from_toml(&raw);
     let removed = remove_config_document_key(&mut document, stored_path, alternate_path)?;
     let contents = document.to_string();
     let mut after: Config = toml::from_str(&contents)?;
+    after.set_local_gateway_enabled_from_toml(&contents);
     // Report the value the project resolves after reset, including inheritance.
     for config in [&mut before, &mut after] {
         inherit_user_layer(config, &user);
@@ -1445,6 +1455,22 @@ mod tests {
         assert!(document["hub"].get("transport_mode").is_none(), "reset persisted an override: {saved}");
         assert_eq!(Config::load(&root).unwrap().hub.unwrap().transport_mode(), crate::config::HubTransportMode::Loopback);
         assert_eq!(saved, original, "reset must preserve unrelated settings and comments");
+    }
+
+    #[test]
+    fn config_reset_gateway_enabled_reports_local_false_before_global_true_cas_1d28() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let host = env.home().join(".cas");
+        std::fs::create_dir_all(&host).unwrap();
+        std::fs::write(host.join("config.toml"), "[factory.gateway]\nenabled = true\n").unwrap();
+        let project = env.home().join("repo/.cas");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("config.toml"), "[factory.gateway]\nenabled = false\n").unwrap();
+
+        let (old_value, new_value) = reset_config_value("factory.gateway.enabled", &project).unwrap();
+        assert_eq!(old_value, "false");
+        assert_eq!(new_value, "true");
+        assert!(Config::load(&project).unwrap().factory().gateway.enabled);
     }
 
     #[test]

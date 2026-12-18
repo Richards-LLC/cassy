@@ -52,15 +52,39 @@ pub fn resolve_for_project(
 }
 
 /// `gateway`: Commander routes this supervisor's model traffic through the
-/// project's ready home gateway. The profile is still resolved and validated
-/// for its hooks, MCP and sessions, but needs no direct sign-in, and the
-/// daemon is told to route its supervisor ([`cas_mux::gateway::SUPERVISOR_ROUTE_ENV`]).
+/// project's ready home gateway. Local OAuth logins and local profile folders
+/// are never required; the daemon is pinned via [`cas_mux::gateway::ROUTE_ENV`].
 pub fn resolve_for_launch(
     cli: SupervisorCli,
     profile: Option<&str>,
     cas_root: Option<&Path>,
     gateway: bool,
 ) -> Result<LaunchEnvironment, LaunchError> {
+    if gateway {
+        let mut environment = resolve_gateway_verifier(cli)?;
+        if let Some(explicit) = profile.map(str::trim).filter(|name| !name.is_empty() && *name != "gateway")
+            && valid_profile_name(explicit)
+            && let Some(home) = dirs::home_dir()
+            && let Some(provider) = provider(cli)
+            && let Ok(account) = crate::account_registry::resolve_existing(provider, &home, explicit)
+            && account.folder.is_dir()
+        {
+            match cli {
+                SupervisorCli::Claude if !(account.name == "main" && account.folder == home.join(".claude")) => {
+                    environment.remove.retain(|key| key != "CLAUDE_CONFIG_DIR" && key != "CLAUDE_SECURESTORAGE_CONFIG_DIR");
+                    environment.set.push(("CLAUDE_CONFIG_DIR".into(), account.folder.as_os_str().to_owned()));
+                    environment.set.push(("CLAUDE_SECURESTORAGE_CONFIG_DIR".into(), account.folder.as_os_str().to_owned()));
+                }
+                SupervisorCli::Codex if !(account.name == "main" && account.folder == home.join(".codex")) => {
+                    environment.remove.retain(|key| key != "CODEX_HOME");
+                    environment.set.push(("CODEX_HOME".into(), account.folder.as_os_str().to_owned()));
+                }
+                _ => {}
+            }
+        }
+        environment.set.push((cas_mux::gateway::ROUTE_ENV.into(), "gateway".into()));
+        return Ok(environment);
+    }
     let name = match cli {
         SupervisorCli::Claude => "claude",
         SupervisorCli::Codex => "codex",
@@ -201,9 +225,7 @@ pub fn resolve_for_launch(
             _ => {}
         }
     }
-    if gateway {
-        set.push((cas_mux::gateway::SUPERVISOR_ROUTE_ENV.into(), "gateway".into()));
-    } else if matches!(cli, SupervisorCli::Claude | SupervisorCli::Codex) {
+    if matches!(cli, SupervisorCli::Claude | SupervisorCli::Codex) {
         if !probe_login(cli, &executable, &set, &remove)? {
             return Err(LaunchError::NotLoggedIn {
                 cli: name,
@@ -273,6 +295,9 @@ pub fn resolve_gateway_verifier(cli: SupervisorCli) -> Result<LaunchEnvironment,
         SupervisorCli::Codex => remove.extend(
             ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_HOME"]
                 .map(OsString::from),
+        ),
+        SupervisorCli::Grok => remove.extend(
+            ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"].map(OsString::from),
         ),
         _ => {}
     }

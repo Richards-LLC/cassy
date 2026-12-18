@@ -200,6 +200,16 @@ pub struct Config {
     #[serde(skip)]
     pub user_llm: Option<LlmConfig>,
 
+    /// `[factory.gateway]` from `~/.cas/config.toml`, applied by `factory()`
+    /// for fields the project leaves unset; never serialized.
+    #[serde(skip)]
+    pub user_gateway: Option<cas_types::factory_gateway::FactoryGatewayConfig>,
+
+    /// Explicit local `[factory.gateway] enabled` from the project config or
+    /// `Config::set`, distinguishing an explicit `false` override from omission.
+    #[serde(skip)]
+    pub local_gateway_enabled: Option<bool>,
+
     /// `[staging]` — durable staging, configured agent scratch paths, and
     /// tmpfs/ramfs warning thresholds for hook-side write guardrails.
     #[serde(default, skip_serializing_if = "Option::is_none")]

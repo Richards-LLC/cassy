@@ -186,8 +186,40 @@ fn candidate_source_sha(
         .map(str::to_owned)
 }
 
+/// Whether `approved_tip` has been superseded by `current_anchor`.
+///
+/// Equal tips are current. A post-park correction commit reviewed ahead of the
+/// recorded anchor already contains `current_anchor` (`cas-b811`) and is not
+/// superseded unless `approved_tip` was explicitly retired into
+/// `historical_factory_branch_anchors`.
+pub fn tip_superseded_by_anchor(
+    repo: Option<&Path>,
+    task: &cas_types::Task,
+    approved_tip: &str,
+    current_anchor: &str,
+) -> bool {
+    if approved_tip == current_anchor {
+        return false;
+    }
+    if task
+        .deliverables
+        .historical_factory_branch_anchors
+        .iter()
+        .any(|old| old == approved_tip)
+    {
+        return true;
+    }
+    if let Some(repo) = repo
+        && git_isolated(repo, &["merge-base", "--is-ancestor", current_anchor, approved_tip]).is_ok()
+    {
+        return false;
+    }
+    true
+}
+
 /// The tip `dispatch` approved when the task's current `factory_branch_anchor`
-/// has since advanced past it; `None` when the anchor still matches or the
+/// has since advanced past it; `None` when the anchor still matches, the
+/// approval covers a post-park correction containing the anchor, or the
 /// approval was validly carried forward to the current anchor.
 pub fn superseded_approved_tip(
     root: &Path,
@@ -195,6 +227,10 @@ pub fn superseded_approved_tip(
     dispatch: &cas_types::VerificationDispatch,
 ) -> Option<String> {
     let current_anchor = task.deliverables.factory_branch_anchor.as_deref()?;
+    let repo = dispatch
+        .repository
+        .as_ref()
+        .map(|proof| Path::new(&proof.repository_root));
     let approved_tip = if let Some(proof) = dispatch.repository.as_ref() {
         git_isolated(
             Path::new(&proof.repository_root),
@@ -234,7 +270,7 @@ pub fn superseded_approved_tip(
         })
         .flatten()
     })?;
-    (approved_tip != current_anchor).then_some(approved_tip)
+    tip_superseded_by_anchor(repo, task, &approved_tip, current_anchor).then_some(approved_tip)
 }
 
 fn superseded_approval_notice(
@@ -754,8 +790,8 @@ fn moved_on(root: &Path, request: &Retry) -> bool {
             .is_some_and(|task| obsolete(&task, request))
 }
 
-fn delivery_landed(root: &Path, request: &Retry) -> Result<bool> {
-    Ok(cas_store::get_latest_worker_delivery(root, &request.task)?
+fn delivery_landed(root: &Path, task: &cas_types::Task, request: &Retry) -> Result<bool> {
+    let transactional = cas_store::get_latest_worker_delivery(root, &request.task)?
         .is_some_and(|(receipt, transaction)| {
             receipt.commit_sha == request.sha
                 && matches!(
@@ -764,6 +800,24 @@ fn delivery_landed(root: &Path, request: &Retry) -> Result<bool> {
                         | cas_types::WorkerDeliveryState::CloseReady
                         | cas_types::WorkerDeliveryState::Delivered
                 )
+        });
+    if transactional {
+        return Ok(true);
+    }
+    let target_ref = if task.delivery_mode == cas_types::DeliveryMode::LocalMerge {
+        format!("refs/heads/{}", request.target)
+    } else {
+        format!("refs/remotes/origin/{}", request.target)
+    };
+    let git = crate::worktree::GitOperations::new(request.repo.clone());
+    Ok(cas_store::observed_delivery_merges_into(root, &request.target)?
+        .into_iter()
+        .rev()
+        .any(|merge| {
+            merge.task_id == request.task
+                && merge.source_branch == request.branch
+                && merge.source_commit_sha == request.sha
+                && git.is_ancestor(&merge.merge_commit_sha, &target_ref)
         }))
 }
 
@@ -936,7 +990,7 @@ async fn attempt(
             landing_notice(root, request, &supervisor)?;
             return Ok(true);
         }
-        if delivery_landed(root, request)? {
+        if delivery_landed(root, &task, request)? {
             landing_notice(root, request, &supervisor)?;
             return Ok(true);
         }

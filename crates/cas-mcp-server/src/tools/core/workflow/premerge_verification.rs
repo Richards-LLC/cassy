@@ -756,8 +756,19 @@ fn drop_queued_merge(core: &CasCore, dispatch: &VerificationDispatch) {
             core.open_task_store()
                 .ok()
                 .and_then(|tasks| tasks.get(&dispatch.task_id).ok())
-                .and_then(|task| task.deliverables.factory_branch_anchor)
-                .is_some_and(|anchor| anchor != old_candidate.source_sha)
+                .is_some_and(|task| {
+                    task.deliverables
+                        .factory_branch_anchor
+                        .as_deref()
+                        .is_some_and(|anchor| {
+                            crate::factory_ci_retry::tip_superseded_by_anchor(
+                                Some(&old_candidate.repository),
+                                &task,
+                                &old_candidate.source_sha,
+                                anchor,
+                            )
+                        })
+                })
                 && crate::factory_ci_retry::retire_if_sha(
                     &core.cas_root,
                     &dispatch.task_id,

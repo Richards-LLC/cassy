@@ -1530,21 +1530,21 @@ pub(super) fn retire_superseded_approval(
     dispatch: &VerificationDispatch,
     candidate: &Candidate,
 ) -> Option<String> {
-    let current_anchor = core
-        .open_task_store()
-        .ok()?
-        .get(&dispatch.task_id)
-        .ok()?
-        .deliverables
-        .factory_branch_anchor?;
-    if current_anchor == candidate.source_sha {
+    let task = core.open_task_store().ok()?.get(&dispatch.task_id).ok()?;
+    let current_anchor = task.deliverables.factory_branch_anchor.as_deref()?;
+    if !crate::factory_ci_retry::tip_superseded_by_anchor(
+        Some(&candidate.repository),
+        &task,
+        &candidate.source_sha,
+        current_anchor,
+    ) {
         return None;
     }
     Some(crate::factory_ci_retry::retire_superseded_approved_dispatch(
         &core.cas_root,
         dispatch,
         &candidate.source_sha,
-        &current_anchor,
+        current_anchor,
     ))
 }
 

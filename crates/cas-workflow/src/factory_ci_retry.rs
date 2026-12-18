@@ -104,6 +104,286 @@ pub fn is_armed(root: &Path, task: &str) -> bool {
     directory(root).join(format!("{task}.json")).exists()
 }
 
+/// Retire an armed CI merge retry only while its recorded delivery SHA still
+/// matches `superseded_sha`, never touching a fresh retry armed for a newer tip.
+pub fn retire_if_sha(root: &Path, task: &str, superseded_sha: &str) -> bool {
+    if task.is_empty() || !task.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return false;
+    }
+    let path = directory(root).join(format!("{task}.json"));
+    let Some(current) = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Retry>(&bytes).ok())
+    else {
+        return false;
+    };
+    if current.sha != superseded_sha {
+        return false;
+    }
+    retire_unless_replaced(&path, &current);
+    !path.exists()
+}
+
+const PREMERGE_CANDIDATE_PREFIX: &str = "CAS_PREMERGE_CANDIDATE_V1 ";
+
+fn git_isolated(repo: &Path, args: &[&str]) -> Result<String> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(repo)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .args(args);
+    let timeout = Duration::from_secs(5);
+    let output = run_command(&mut command, Deadline::after(timeout), timeout)
+        .map_err(|e| anyhow::anyhow!("retry Git lookup failed: {e:?}"))?;
+    anyhow::ensure!(
+        output.status.success(),
+        "retry Git lookup failed: {}",
+        output.status
+    );
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+fn candidate_source_sha(
+    root: &Path,
+    task: &cas_types::Task,
+    dispatch_id: &str,
+    key: &str,
+) -> Option<String> {
+    if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let dir = root.join("verification-candidates").join(key);
+    if let Ok(bytes) = std::fs::read(dir.join("carryover.json"))
+        && let Ok(mapping) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        && mapping["authorization"]["dispatch_id"].as_str() == Some(dispatch_id)
+        && mapping["authorization"]["cycle"].as_u64()
+            == Some(u64::from(task.deliverables.delivery_cycle))
+        && let Some(carried_key) = mapping["candidate_key"].as_str()
+        && carried_key.len() == 64
+        && carried_key.bytes().all(|b| b.is_ascii_hexdigit())
+        && let Ok(carried_bytes) = std::fs::read(
+            root.join("verification-candidates")
+                .join(carried_key)
+                .join("candidate.json"),
+        )
+        && let Ok(carried) = serde_json::from_slice::<serde_json::Value>(&carried_bytes)
+        && let Some(sha) = carried["source_sha"].as_str()
+        && !sha.is_empty()
+        && task.deliverables.factory_branch_anchor.as_deref() == Some(sha)
+    {
+        return Some(sha.to_owned());
+    }
+    let bytes = std::fs::read(dir.join("candidate.json")).ok()?;
+    let candidate: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    candidate["source_sha"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+/// The tip `dispatch` approved when the task's current `factory_branch_anchor`
+/// has since advanced past it; `None` when the anchor still matches or the
+/// approval was validly carried forward to the current anchor.
+pub fn superseded_approved_tip(
+    root: &Path,
+    task: &cas_types::Task,
+    dispatch: &cas_types::VerificationDispatch,
+) -> Option<String> {
+    let current_anchor = task.deliverables.factory_branch_anchor.as_deref()?;
+    let approved_tip = if let Some(proof) = dispatch.repository.as_ref() {
+        git_isolated(
+            Path::new(&proof.repository_root),
+            &["show", "-s", "--format=%B", &proof.head_commit],
+        )
+        .ok()
+        .and_then(|message| {
+            let key = message.strip_prefix(PREMERGE_CANDIDATE_PREFIX)?;
+            candidate_source_sha(root, task, &dispatch.id, key.trim())
+        })
+        .or_else(|| match proof.anchor_commits.as_slice() {
+            [only] => Some(only.clone()),
+            _ => None,
+        })
+    } else {
+        None
+    }
+    .or_else(|| {
+        task.deliverables
+            .premerge_approval
+            .as_ref()
+            .filter(|approval| {
+                approval.dispatch_id == dispatch.id && !approval.approved_anchor.is_empty()
+            })
+            .map(|approval| approval.approved_anchor.clone())
+    })
+    .or_else(|| {
+        matches!(
+            dispatch.receipt(),
+            Ok(cas_types::VerificationReceipt::TransactionReceipt { .. })
+        )
+        .then(|| {
+            cas_store::get_latest_worker_delivery(root, &task.id)
+                .ok()
+                .flatten()
+                .map(|(receipt, _)| receipt.commit_sha)
+        })
+        .flatten()
+    })?;
+    (approved_tip != current_anchor).then_some(approved_tip)
+}
+
+fn superseded_approval_notice(
+    task_id: &str,
+    dispatch_id: &str,
+    superseded_tip: &str,
+    current_anchor: &str,
+    replacement: Option<&str>,
+) -> String {
+    let next = match replacement {
+        Some(latest) => format!("Review {latest} replaced it and now holds this delivery."),
+        None => format!("Request a fresh review for {current_anchor} before merging."),
+    };
+    format!(
+        "Task {task_id} dispatch {dispatch_id}: approval was for superseded tip {superseded_tip} \
+         (delivery anchor is now {current_anchor}), so its stale approval and any armed retry were \
+         retired and its queued merge was dropped; no merge was attempted. {next}"
+    )
+}
+
+/// Publish one idempotent `merge_outcome` notice stating that `dispatch`'s
+/// approval was for `superseded_tip` and has been retired without merging.
+pub fn publish_superseded_approval_notice(
+    root: &Path,
+    dispatch: &cas_types::VerificationDispatch,
+    superseded_tip: &str,
+    current_anchor: &str,
+    replacement: Option<&str>,
+) -> String {
+    let detail = superseded_approval_notice(
+        &dispatch.task_id,
+        &dispatch.id,
+        superseded_tip,
+        current_anchor,
+        replacement,
+    );
+    if let Err(error) = crate::supervisor_notices::publish_merge_outcome(
+        root,
+        Some(&dispatch.owner_agent_id),
+        &detail,
+        &format!("{}:retired", dispatch.id),
+        serde_json::json!({
+            "task_id": dispatch.task_id,
+            "dispatch_id": dispatch.id,
+            "superseded_tip": superseded_tip,
+            "current_anchor": current_anchor,
+            "retired": true,
+        }),
+    ) {
+        tracing::warn!(
+            dispatch_id = %dispatch.id,
+            %error,
+            "superseded approval notice not recorded"
+        );
+    }
+    detail
+}
+
+/// Retire a stale approved dispatch for `superseded_tip`, clear any armed
+/// CI-retry for that same tip and stale queued-merge marker, and emit one
+/// idempotent `merge_outcome` notice without attempting a merge.
+pub fn retire_superseded_approved_dispatch(
+    root: &Path,
+    dispatch: &cas_types::VerificationDispatch,
+    superseded_tip: &str,
+    current_anchor: &str,
+) -> String {
+    let latest = cas_store::get_latest_verification_dispatch(root, &dispatch.task_id)
+        .ok()
+        .flatten();
+    if latest.as_ref().is_some_and(|live| {
+        live.id == dispatch.id && live.state != cas_types::VerificationDispatchState::Invalidated
+    }) {
+        let retired = if matches!(
+            dispatch.receipt(),
+            Ok(cas_types::VerificationReceipt::TransactionReceipt { .. })
+        ) || dispatch.repository.is_none()
+        {
+            cas_store::invalidate_verification_dispatch_for_new_cycle(root, &dispatch.task_id)
+                .map(|_| ())
+        } else {
+            cas_store::invalidate_verification_dispatch_for_repository_drift(root, &dispatch.id)
+                .map(|_| ())
+        };
+        if let Err(error) = retired {
+            tracing::warn!(
+                task = %dispatch.task_id,
+                dispatch_id = %dispatch.id,
+                %error,
+                "cannot retire superseded approved dispatch"
+            );
+        }
+    }
+    let _ = retire_if_sha(root, &dispatch.task_id, superseded_tip);
+    let marker = root.join("verification-queued-merges").join(&dispatch.id);
+    if let Err(error) = std::fs::remove_file(&marker)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            path = %marker.display(),
+            %error,
+            "cannot remove stale queued merge marker"
+        );
+    }
+    let replacement = latest
+        .as_ref()
+        .filter(|live| live.id != dispatch.id)
+        .map(|live| live.id.as_str());
+    publish_superseded_approval_notice(root, dispatch, superseded_tip, current_anchor, replacement)
+}
+
+/// cas-6eb5: when an armed retry for tip A sees `factory_branch_anchor` has
+/// advanced to tip B, retire any stale approved dispatch for tip A and notify
+/// the supervisor once instead of dropping it silently or attempting a merge.
+fn retire_superseded_approval_for_retry(root: &Path, request: &Retry) {
+    if request.unparked.is_some() {
+        return;
+    }
+    let Some(task) = crate::store::open_task_store(root)
+        .ok()
+        .and_then(|tasks| tasks.get(&request.task).ok())
+    else {
+        return;
+    };
+    if task.status != cas_types::TaskStatus::AwaitingMerge {
+        return;
+    }
+    let Some(current_anchor) = task.deliverables.factory_branch_anchor.as_deref() else {
+        return;
+    };
+    if current_anchor == request.sha {
+        return;
+    }
+    let Ok(Some(dispatch)) = cas_store::get_latest_verification_dispatch(root, &task.id) else {
+        return;
+    };
+    let approved = cas_store::get_verification_for_dispatch(root, &dispatch.id)
+        .ok()
+        .flatten()
+        .is_some_and(|verdict| verdict.status == cas_types::VerificationStatus::Approved);
+    if !approved {
+        return;
+    }
+    let Some(approved_tip) = superseded_approved_tip(root, &task, &dispatch) else {
+        return;
+    };
+    let _ = retire_superseded_approved_dispatch(root, &dispatch, &approved_tip, current_anchor);
+}
+
 pub fn arm(root: &Path, request: &Retry) -> Result<()> {
     anyhow::ensure!(
         request
@@ -408,6 +688,7 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
             }
         };
         if moved_on(root, &request) {
+            retire_superseded_approval_for_retry(root, &request);
             retire_unless_replaced(&path, &request);
             continue;
         }
@@ -661,7 +942,10 @@ async fn attempt(
         }
         // request_changes or a newer park already owns the next action. Retiring
         // this obsolete intent is not a worker blocker, even after its timeout.
-        if obsolete(&task, request) { return Ok(true); }
+        if obsolete(&task, request) {
+            retire_superseded_approval_for_retry(root, request);
+            return Ok(true);
+        }
         Some(task)
     };
     if expired(request) {

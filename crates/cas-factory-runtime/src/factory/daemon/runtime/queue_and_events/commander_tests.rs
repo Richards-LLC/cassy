@@ -676,7 +676,7 @@ pub fn operator_notices_mark_daemon_alerts_and_follow_their_relay() {
     assert!(!notices.contains_key(&reply));
     queue.mark_transport_delivered(relay).unwrap();
     assert!(super::commander::operator_notices(queue, "acct-52", &rows)[&alert].resolved);
-    let (_, replies) = super::commander::commander_history_turns(queue, rows, "acct-52", &notices);
+    let (_, replies) = super::commander::commander_history_turns(queue, rows, "acct-52", &notices).unwrap();
     assert_eq!(replies.iter().filter(|reply| reply.notice.is_some()).count(), 1);
 }
 
@@ -760,7 +760,7 @@ pub fn commander_history_turns_keep_each_rows_own_session() {
         .unwrap();
     rows.reverse();
     let (messages, replies) =
-        super::commander::commander_history_turns(queue, rows, "", &std::collections::HashMap::new());
+        super::commander::commander_history_turns(queue, rows, "", &std::collections::HashMap::new()).unwrap();
     assert_eq!(
         replies
             .iter()

@@ -273,6 +273,7 @@ pub(super) fn scan_supervisor_replies(
     let now = Instant::now();
     #[cfg(any(test, feature = "test-support"))]
     let now = state.poll_clock.unwrap_or(now);
+    let attached = scan_transcripts(root, project_path, session, queue, agents, state, now);
     // Inbox reads and explicit answers can settle a message in another
     // process. Publish those durable changes to connected devices as well as
     // history pages, independently of optional assistant-reply mirroring.
@@ -293,8 +294,14 @@ pub(super) fn scan_supervisor_replies(
         };
         let finalized = row.as_ref().is_some_and(|row| row.processed_at.is_some());
         let message = row.filter(|row| row.factory_session.as_deref() == Some(session))
-            .and_then(|row| super::queue_and_events::commander_history_send(queue, row, session));
-        match message {
+            .map(|row| super::queue_and_events::commander_history_send(queue, row, session))
+            .transpose();
+        let Ok(message) = message else {
+            // A failed answer lookup must not retire the only live refresh.
+            state.pending_operator_receipts.insert(id);
+            continue;
+        };
+        match message.flatten() {
             Some(message) if message.state == "acknowledged" => {
                 // Old cleanup-only rows have no active transport left to
                 // watch every second. Keep watching slowly: a later genuine
@@ -311,7 +318,6 @@ pub(super) fn scan_supervisor_replies(
             None => state.finished_operator_receipts.push(id),
         }
     }
-    let attached = scan_transcripts(root, project_path, session, queue, agents, state, now);
     if let Err(error) = state.attachment.publish(root, session, attached) {
         tracing::warn!(%error, "could not publish Commander mirror attachment");
     }
@@ -513,8 +519,10 @@ fn scan_transcripts(
                 Ok(id) if !state.published_inputs.contains(&id) => {
                     // Hook-created rows also need their first live broadcast.
                     // Read on this job's store lane, just like QueueStamp.
-                    match queue.queued_prompt(id).map(|row| row.and_then(|row|
-                        super::queue_and_events::commander_history_send(queue, row, session))) {
+                    match queue.queued_prompt(id).and_then(|row| match row {
+                        Some(row) => super::queue_and_events::commander_history_send(queue, row, session),
+                        None => Ok(None),
+                    }) {
                         Ok(Some(message)) => {
                             state.operator_messages.push(message);
                             state.published_inputs.insert(id);
@@ -660,8 +668,10 @@ fn scan_transcripts(
                 // Refresh its inputs without changing that immutable reply.
                 Ok(created) if reply_to.is_some() && state.published_answers.insert(key) => {
                     if created.is_none() {
-                        state.pending_operator_receipts.extend(reply_to);
-                        state.pending_operator_receipts.extend(payload.answered_ids);
+                        for id in reply_to.into_iter().chain(payload.answered_ids) {
+                            state.receipt_next_poll.remove(&id);
+                            state.pending_operator_receipts.insert(id);
+                        }
                     }
                 }
                 Ok(_) => {}

@@ -1259,9 +1259,9 @@ impl QueueJobs {
             {
                 job_thread_prompt_queue(&cas_dir).ok().and_then(|queue| {
                     queue.queued_prompt(row).ok().flatten().and_then(|prompt| {
-                        super::queue_and_events::commander_history_send(queue.as_ref(), prompt, "")
+                        super::queue_and_events::commander_history_send(queue.as_ref(), prompt, "").ok().flatten()
                     })
-                }).filter(|message| message.state == "delivered" || message.pane_hold.is_some())
+                }).filter(|message| matches!(message.state.as_str(), "delivered" | "replied") || message.pane_hold.is_some())
             } else { None };
             QueueJobOutcome::Stamped(StampDone {
                 row,
@@ -1596,7 +1596,7 @@ impl QueueJobs {
                     self.stamp_landed(&done);
                     if let Some(message) = done.operator_message {
                         // A held turn still awaits its delivery receipt.
-                        if message.state == "delivered" {
+                        if matches!(message.state.as_str(), "delivered" | "replied") {
                             self.operator_receipt_watches.remove(&message.notification_id);
                         } else {
                             self.operator_receipt_watches.insert(message.notification_id);

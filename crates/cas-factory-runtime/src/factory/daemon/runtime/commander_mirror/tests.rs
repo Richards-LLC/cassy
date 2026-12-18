@@ -1959,6 +1959,51 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
         assert!(!reply.answered_ids.contains(&question));
         assert!(!queue.supervisor_answered("factory-1", transport).unwrap());
     }
+
+    // An explicit reply already reached the phone. One input is on slow
+    // polling and the other watch retired at delivery.
+    let slow = send("Check tests");
+    let retired = send("Check build");
+    queue.mark_processed(slow).unwrap();
+    queue.mark_transport_delivered(retired).unwrap();
+    let mut state = MirrorScanState { poll_clock: Some(Instant::now()), ..Default::default() };
+    state.pending_operator_receipts.extend([slow, retired]);
+    scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &[], &mut state);
+    assert!(state.receipt_next_poll.contains_key(&slow));
+    assert_eq!(state.finished_operator_receipts.pop(), Some(retired));
+    state.operator_messages.clear();
+
+    let input = serde_json::json!({"type":"USER_INPUT","source":"USER_EXPLICIT","step_index":1,
+        "created_at":Utc::now(), "content":format!("[cas #{slow} operator Alice@phone verified] Check tests\n[cas #{retired} operator Alice@phone verified] Check build")});
+    let payload = serde_json::json!({"schema_version":2, "message":"Both passed", "summary":"Passed",
+        "device_id":"phone", "reply_to":retired});
+    queue.enqueue_with_session("supervisor", "operator", &payload.to_string(), "factory-1").unwrap();
+    let answer = serde_json::json!({"type":"PLANNER_RESPONSE","source":"MODEL","step_index":2,
+        "status":"DONE","created_at":Utc::now(), "content":"Both passed"});
+    let logs = state_dir.join("brain/explicit/.system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(logs.join("transcript.jsonl"), format!("{input}\n{answer}\n")).unwrap();
+    cas_pty::record_agy_conversation_in(&state_dir, "agy-supervisor-1", "explicit").unwrap();
+    scan(&agent, &mut state);
+    let mut updates = state.operator_messages.drain(..)
+        .map(|m| (m.notification_id, m.state)).collect::<Vec<_>>();
+    updates.sort();
+    assert_eq!(updates, [(slow, "replied".into()), (retired, "replied".into())]);
+    assert_eq!(operator_replies(&queue).len(), expected.len() + 1);
+
+    // Lose only the answer lookup. Delivery evidence alone must not end
+    // a refresh when the turn key has already been published.
+    let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    db.execute_batch("ALTER TABLE commander_explicit_answers RENAME TO unavailable").unwrap();
+    state.pending_operator_receipts.insert(retired);
+    state.finished_operator_receipts.clear();
+    scan(&agent, &mut state);
+    assert!(state.pending_operator_receipts.contains(&retired));
+    assert!(state.operator_messages.is_empty() && state.finished_operator_receipts.is_empty());
+    db.execute_batch("ALTER TABLE unavailable RENAME TO commander_explicit_answers").unwrap();
+    scan(&agent, &mut state);
+    assert_eq!(state.finished_operator_receipts, [retired]);
+    assert_eq!(state.operator_messages[0].state, "replied");
 }
 
 // app-test #[test]

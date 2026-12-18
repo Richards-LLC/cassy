@@ -1605,7 +1605,10 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
         let body = if binary == "cas" {
             "#!/bin/sh\nexit 0\n".to_string()
         } else {
-            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\nexec /bin/sleep 30\n", argv_file.display())
+            format!(
+                "#!/bin/sh\ncase \"$1\" in\n  --version) printf '%s 1.0.0\\n' '{binary}'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\nesac\nprintf '%s\\n' \"$@\" > \"{}\"\nexec /bin/sleep 30\n",
+                argv_file.display()
+            )
         };
         std::fs::write(&script, body).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -1614,7 +1617,7 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
     std::fs::write(
         &agy_script,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = \"models\" ]; then\n  printf 'gemini-4-neon-xhigh\\tGemini 4 Neon (XHigh)\\ngemini-4-hydrogen-medium\\tGemini 4 Hydrogen (Medium)\\n'\n  exit 0\nfi\nprintf '%s\\n' \"$@\" > \"{}\"\nexec /bin/sleep 30\n",
+            "#!/bin/sh\ncase \"$1\" in\n  --version) printf 'agy 1.5.26\\n'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\n  models) printf 'gemini-4-neon-xhigh\\tGemini 4 Neon (XHigh)\\ngemini-4-hydrogen-medium\\tGemini 4 Hydrogen (Medium)\\n'; exit 0 ;;\nesac\nprintf '%s\\n' \"$@\" > \"{}\"\nexec /bin/sleep 30\n",
             argv_file.display()
         ),
     ).unwrap();

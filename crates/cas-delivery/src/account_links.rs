@@ -58,6 +58,9 @@ pub fn inspect(provider: Provider, home: &Path, folder: &Path) -> LinkStatus {
     if !base.is_dir() {
         return status;
     }
+    if folder == base || folder.canonicalize().ok().is_some_and(|path| base.canonicalize().ok() == Some(path)) {
+        return status;
+    }
     status.retired = retired(provider, home, folder);
     for item in provider.shared() {
         let target = base.join(item);

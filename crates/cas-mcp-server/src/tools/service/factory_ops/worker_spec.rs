@@ -362,7 +362,7 @@ pub(super) fn resolve_worker_recipe(
 pub(super) fn parse_spawn_cli(cli: Option<&str>) -> Result<Option<cas_mux::SupervisorCli>, String> {
     cli.map(|s| {
         s.parse::<cas_mux::SupervisorCli>().map_err(|_| {
-            format!("invalid cli value {s:?}: expected 'claude', 'codex', 'grok', or 'opencode'")
+            format!("invalid cli value {s:?}: expected 'claude', 'codex', 'grok', 'opencode', or 'agy'")
         })
     })
     .transpose()

@@ -1136,9 +1136,11 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         crate::account_registry::resolve_worker_accounts(&mut resolved_worker_specs, &home)?;
     }
     if let Some(lane) = args.lane.as_deref() {
+        let codex_hub_models = cas_mux::gateway::verify_worker_route(&preflight.cas_root, "codex", None)
+            .map_err(|reason| anyhow::anyhow!("spawn refused: {reason}"))?;
         let (recipe, warnings) = crate::factory_auth_health::resolve_lane_account_models(
             lane, &mut resolved_worker_specs, &preflight.capability_snapshot,
-            cas_mux::gateway::codex_hub_models(&preflight.cas_root).as_deref(),
+            codex_hub_models.as_deref(),
         ).map_err(anyhow::Error::msg)?;
         lane_route_notice = Some(format!("lane={lane} resolved recipe={recipe}{}",
             warnings.into_iter().map(|warning| format!("; Warning: {warning}")).collect::<String>()));
@@ -1163,11 +1165,29 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
     // strict_cli bails instead. An incompatible Codex model is replaced by
     // the cascaded `[factory.defaults].model`, if configured.
     let strict_cli = args.strict_cli || cas_config.factory().strict_cli;
+    let codex_via_gateway = cas_mux::gateway::routes_worker_client(&preflight.cas_root, "codex");
     let codex_fallback_notices = if args.lane.is_some() {
         // Lane resolution owns capability-aware substitution and warning
         // semantics. The legacy Codex-only fallback must not rewrite a lane
         // decision behind the lane receipt's back.
         Vec::new()
+    } else if codex_via_gateway
+        && resolved_worker_specs.iter().any(|spec| spec.cli == cas_mux::SupervisorCli::Codex)
+    {
+        // Home Gateway routes Codex workers without requiring local auth.json;
+        // fail closed if the hub is unreachable or the codex binary is absent.
+        cas_mux::gateway::verify_worker_route(&preflight.cas_root, "codex", None)
+            .map_err(|reason| anyhow::anyhow!("spawn refused: {reason}"))?;
+        if !cas_factory::probe::codex_binary_present() {
+            cas_factory::apply_codex_fallback(
+                &mut resolved_worker_specs,
+                strict_cli,
+                worker_fallback_model.as_deref(),
+            )
+            .map_err(|e| anyhow::anyhow!("{e}"))?
+        } else {
+            Vec::new()
+        }
     } else {
         cas_factory::apply_codex_fallback(
             &mut resolved_worker_specs,

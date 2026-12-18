@@ -15,11 +15,15 @@ This is the canonical `codex exec` recipe; every other Cassy skill that shells
 out to Codex points here rather than restating its own variant.
 
 ```bash
-/usr/bin/timeout 600 codex exec -s read-only -C "$PWD" "<prompt>" < /dev/null
+/usr/bin/timeout 600 cas codex exec -s read-only -C "$PWD" "<prompt>" < /dev/null
 ```
 
-`< /dev/null` closes stdin: when stdin is piped, `codex exec` appends it to
-the prompt as a `<stdin>` block, and an open terminal stdin can stall the run.
+`cas codex exec` routes through the Home Gateway automatically when
+`factory.gateway.enabled = true` (requiring no local `~/.codex/auth.json` and
+failing closed if the hub is unreachable), and runs direct `codex exec` when
+gateway mode is off. `< /dev/null` closes stdin: when stdin is piped,
+`codex exec` appends it to the prompt as a `<stdin>` block, and an open terminal
+stdin can stall the run.
 
 Useful flags:
 
@@ -35,7 +39,7 @@ For long sweeps, run in the background and poll an output file:
 
 ```bash
 out=/tmp/codex-exec-investigation.txt
-/usr/bin/timeout 1800 codex exec -s read-only -C "$PWD" -o "$out" "<prompt>" < /dev/null &
+/usr/bin/timeout 1800 cas codex exec -s read-only -C "$PWD" -o "$out" "<prompt>" < /dev/null &
 ```
 
 ## Prompt Shape

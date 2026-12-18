@@ -1,12 +1,10 @@
 //! Opt-in home-gateway transport for Claude, Codex and agy workers, and for
 //! a Claude or Codex supervisor that Commander's New Session routed.
 //!
-//! An overlay on the natively selected account: the agent keeps its account
-//! directory (hooks, MCP, sessions) and only its model traffic goes to the
-//! hub. Absent or disabled config leaves the launch untouched. A failed
-//! spawn-time readiness check drops the overlay, so the worker starts direct
-//! on the account native selection already chose, and says so. A routed
-//! supervisor has no direct sign-in to fall back on, so it refuses instead.
+//! When enabled, model traffic goes strictly to the hub (no local OAuth logins
+//! required). Absent or disabled config leaves the launch untouched. A failed
+//! readiness check fails closed (`Plan::Refused`) instead of falling back to
+//! direct mode.
 
 pub use cas_pty::gateway_key::SUPERVISOR_ROUTE_ENV;
 use cas_pty::gateway_key::{CODEX_GATEWAY_KEY_ENV, GATEWAY_KEY_FILE_ENV, read_gateway_key};
@@ -48,7 +46,6 @@ const REFUSED: &str = "refused: ";
 enum Plan {
     Off,
     Gateway { endpoint: String, key_file: PathBuf },
-    Fallback(String),
     Refused(String),
 }
 
@@ -78,7 +75,6 @@ fn route_supervisor(config: &mut PtyConfig, cas_root: Option<&PathBuf>, name: &s
     }
     let settings = load(cas_root.map(PathBuf::as_path), Some("gateway"));
     let planned = match plan(&settings, &cli, probe) {
-        Plan::Fallback(reason) => Plan::Refused(format!("the home gateway is not ready: {reason}")),
         Plan::Off => Plan::Refused(format!("factory.gateway.clients no longer routes {cli}")),
         planned => planned,
     };
@@ -111,7 +107,7 @@ fn decide(config: &PtyConfig, cas_root: Option<&PathBuf>, cli: &str) -> (Plan, V
         let ids = models(endpoint, key)?;
         let no_gemini = cli == "agy" && agy_default_model(&ids).is_none();
         *listed.borrow_mut() = Some(ids);
-        // agy runs Gemini; a hub with none leaves it on its own sign-in.
+        // agy runs Gemini; a hub with none refuses instead of falling back to direct.
         if no_gemini {
             return Err("hub lists no Gemini model for agy".to_string());
         }
@@ -125,10 +121,11 @@ fn decide(config: &PtyConfig, cas_root: Option<&PathBuf>, cli: &str) -> (Plan, V
 }
 
 fn unserved_agy_model(args: &[String], listed: &[String]) -> Option<String> {
-    let model = args.windows(2).find(|pair| pair[0] == "--model").map(|pair| agy_base_model(&pair[1]))?;
+    let raw = args.windows(2).find(|pair| pair[0] == "--model").map(|pair| pair[1].as_str())?;
+    let model = agy_base_model(raw);
     let served = agy_models(listed);
     let served = if served.is_empty() { "no Gemini model".to_string() } else { served.join(", ") };
-    (!listed.iter().any(|id| id == model)).then(|| format!("hub does not serve agy model {model}; it serves {served}"))
+    (!listed.iter().any(|id| id == raw || id == model)).then(|| format!("hub does not serve agy model {model}; it serves {served}"))
 }
 
 /// Under the hub agy's catalogue is the hub's whole listing in no fixed
@@ -174,11 +171,10 @@ fn take_effort(args: &mut Vec<String>) -> Option<String> {
 fn apply_plan(config: &mut PtyConfig, cli: &str, worker: &str, plan: Plan, listed: &[String]) {
     let transport = match plan {
         Plan::Off => return,
-        Plan::Fallback(reason) => {
-            tracing::warn!(worker, cli, %reason, "factory worker gateway fallback: starting direct");
-            format!("direct (gateway fallback: {reason})")
+        Plan::Refused(reason) => {
+            tracing::warn!(worker, cli, %reason, "factory worker gateway refused");
+            format!("{REFUSED}{reason}")
         }
-        Plan::Refused(reason) => format!("{REFUSED}{reason}"),
         Plan::Gateway { endpoint, key_file } => {
             // The hub's address stays in the request config only: never logged or recorded (operator, 6:46 PM).
             tracing::info!(worker, cli, "factory worker gateway transport");
@@ -346,7 +342,66 @@ fn plan(settings: &FactoryGatewayConfig, cli: &str, probe: impl Fn(&str, &str) -
     if !routed {
         return Plan::Off;
     }
-    ready(settings, probe).unwrap_or_else(Plan::Fallback)
+    ready(settings, probe).unwrap_or_else(|reason| Plan::Refused(format!("the home gateway is not ready: {reason}")))
+}
+
+/// Whether `cli` (`claude`, `codex`, `agy`) routes through the Home Gateway for
+/// this project/session.
+pub fn routes_worker_client(cas_root: &Path, cli: &str) -> bool {
+    let settings = load(Some(cas_root), pinned_route().as_deref());
+    settings.enabled
+        && matches!(cli, "claude" | "codex" | "agy")
+        && settings.clients.as_ref().is_none_or(|clients| clients.iter().any(|c| c.trim() == cli))
+}
+
+/// Verify Home Gateway readiness for a worker spawn and return the hub's model
+/// listing. Returns `Ok(None)` when gateway routing is off for `cli`,
+/// `Ok(Some(models))` when ready, and `Err(reason)` (fail closed) when enabled
+/// and unreachable, misconfigured, or unable to serve the requested `agy` model.
+pub fn verify_worker_route(
+    cas_root: &Path,
+    cli: &str,
+    model: Option<&str>,
+) -> Result<Option<Vec<String>>, String> {
+    let settings = load(Some(cas_root), pinned_route().as_deref());
+    verify_worker_route_with(&settings, cli, model, models)
+}
+
+fn verify_worker_route_with(
+    settings: &FactoryGatewayConfig,
+    cli: &str,
+    model: Option<&str>,
+    fetch: impl Fn(&str, &str) -> Result<Vec<String>, String>,
+) -> Result<Option<Vec<String>>, String> {
+    if !settings.enabled || !matches!(cli, "claude" | "codex" | "agy") {
+        return Ok(None);
+    }
+    if !settings.clients.as_ref().is_none_or(|clients| clients.iter().any(|c| c.trim() == cli)) {
+        return Ok(None);
+    }
+    let listed = std::cell::RefCell::new(Vec::new());
+    let planned = plan(settings, cli, |endpoint, key| {
+        let ids = fetch(endpoint, key)?;
+        let no_gemini = cli == "agy" && agy_default_model(&ids).is_none();
+        *listed.borrow_mut() = ids;
+        if no_gemini {
+            return Err("hub lists no Gemini model for agy".to_string());
+        }
+        Ok(())
+    });
+    let ids = listed.into_inner();
+    if cli == "agy"
+        && let Some(requested) = model.map(str::trim).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("default"))
+        && !ids.is_empty()
+        && let Some(reason) = unserved_agy_model(&["--model".into(), requested.into()], &ids)
+    {
+        return Err(reason);
+    }
+    match planned {
+        Plan::Off => Ok(None),
+        Plan::Gateway { .. } => Ok(Some(ids)),
+        Plan::Refused(reason) => Err(reason),
+    }
 }
 
 fn ready(settings: &FactoryGatewayConfig, probe: impl Fn(&str, &str) -> Result<(), String>) -> Result<Plan, String> {
@@ -538,6 +593,55 @@ fn resolve_verifier_with(
         .map_err(|reason| format!("verifier_gateway_unavailable: {reason}"))?;
     let listed_models = fetch(&endpoint, &key)
         .map_err(|reason| format!("verifier_gateway_unavailable: the home gateway is not ready: {reason}"))?;
+    Ok(Some(VerifierTransport { endpoint, key, listed_models }))
+}
+
+/// Resolve the Home Gateway for a one-shot CLI runner (such as read-only
+/// `codex exec` or internal light-lane jobs). Returns `Ok(None)` when gateway
+/// mode is off or does not route `cli`; fails closed (`Err`) without logging
+/// the endpoint URL or client key when enabled and not ready.
+pub fn resolve_for_oneshot(cas_root: Option<&Path>, cli: &str) -> Result<Option<VerifierTransport>, String> {
+    let settings = load_for_oneshot(cas_root, pinned_route().as_deref());
+    resolve_oneshot_with(&settings, cli, models)
+}
+
+fn load_for_oneshot(cas_root: Option<&Path>, pin: Option<&str>) -> FactoryGatewayConfig {
+    if let Some(root) = cas_root {
+        return load(Some(root), pin);
+    }
+    if pin.map(str::trim) == Some("gateway") {
+        let user = dirs::home_dir()
+            .map(|home| read_table(&home.join(".cas/config.toml")))
+            .unwrap_or_default();
+        return FactoryGatewayConfig { enabled: true, ..user };
+    }
+    FactoryGatewayConfig::default()
+}
+
+fn resolve_oneshot_with(
+    settings: &FactoryGatewayConfig,
+    cli: &str,
+    fetch: impl Fn(&str, &str) -> Result<Vec<String>, String>,
+) -> Result<Option<VerifierTransport>, String> {
+    if !settings.enabled {
+        return Ok(None);
+    }
+    if settings.clients.as_ref().is_some_and(|clients| !clients.iter().any(|c| c.trim() == cli)) {
+        return Ok(None);
+    }
+    let endpoint = validate_endpoint(settings.endpoint.as_deref().unwrap_or_default())
+        .map_err(|reason| format!("the home gateway is not ready: {reason}"))?;
+    let key_file = settings
+        .key_file
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(cas_pty::expand_codex_home(path)))
+        .ok_or_else(|| "the home gateway is not ready: factory.gateway.key_file is not set".to_string())?;
+    let key = read_gateway_key(&key_file)
+        .map_err(|reason| format!("the home gateway is not ready: {reason}"))?;
+    let listed_models = fetch(&endpoint, &key)
+        .map_err(|reason| format!("the home gateway is not ready: {reason}"))?;
     Ok(Some(VerifierTransport { endpoint, key, listed_models }))
 }
 

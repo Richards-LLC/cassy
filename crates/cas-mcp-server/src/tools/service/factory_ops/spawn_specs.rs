@@ -9,37 +9,16 @@ use super::*;
 /// (a Claude slug queued onto Codex), not to police the model catalog and
 /// reject a model the day it ships.
 pub(super) fn cli_for_model_slug(model: &str) -> Option<cas_mux::SupervisorCli> {
-    let model = model.trim().to_ascii_lowercase();
-    if model.is_empty() {
-        return None;
-    }
-    if model.starts_with("grok") {
-        return Some(cas_mux::SupervisorCli::Grok);
-    }
-    if model.starts_with("claude")
-        || model.starts_with("opus")
-        || model.starts_with("sonnet")
-        || model.starts_with("fable")
-    {
-        return Some(cas_mux::SupervisorCli::Claude);
-    }
-    if model.starts_with("gpt") || model.starts_with("codex") || model.starts_with("o3") {
-        return Some(cas_mux::SupervisorCli::Codex);
-    }
-    // OpenCode preserves provider/model selectors such as
-    // `local/qwen3.8` and `alibaba-cn/qwen3.8-max` verbatim. A slash is the
-    // selector boundary used by OpenCode's multi-provider catalog; recognize
-    // it only for harness inference, while explicit cli=opencode remains the
-    // authoritative path for arbitrary provider strings.
-    if model.contains('/') {
-        return Some(cas_mux::SupervisorCli::OpenCode);
-    }
-    None
+    cas_factory::model_harness(model)
 }
 
 /// cas-28a4 (GH #71): reject a model slug that belongs to a different CLI than
 /// the one being spawned, naming both sides and the fix.
 pub(super) fn validate_model_matches_cli(cli: cas_mux::SupervisorCli, model: &str) -> Result<(), String> {
+    // Antigravity serves Gemini, Claude and open models under one route.
+    if cli == cas_mux::SupervisorCli::Agy {
+        return Ok(());
+    }
     match cli_for_model_slug(model) {
         Some(model_cli) if model_cli != cli => Err(format!(
             "invalid spawn_workers combination: model {model:?} is a {} model but \
@@ -483,10 +462,28 @@ pub(super) fn spawn_worker_entries_len(raw: Option<&str>) -> Result<Option<usize
 pub fn recommend_spawn_accounts(
     specs: &mut [cas_mux::WorkerSpec], lane_request: bool, factory: &crate::config::FactoryConfig, policy: &crate::config::AccountsConfig,
     now: chrono::DateTime<chrono::Utc>,
+    collect: impl FnMut(crate::accounts::Provider) -> std::io::Result<Vec<crate::account_registry::Account>>,
+) -> Result<String, String> {
+    recommend_spawn_accounts_with_gateway(specs, lane_request, factory, policy, now, |_| false, None, collect)
+}
+
+/// Same as [`recommend_spawn_accounts`], skipping local OAuth account discovery
+/// and selection for harnesses routed through the Home Gateway. Those workers
+/// authenticate with the hub client key and use a neutral shared base directory
+/// (`~/.cas/<provider>-base`, when present) or default config directory for
+/// hooks/MCP/sessions only.
+#[allow(clippy::too_many_arguments)]
+pub fn recommend_spawn_accounts_with_gateway(
+    specs: &mut [cas_mux::WorkerSpec], lane_request: bool, factory: &crate::config::FactoryConfig, policy: &crate::config::AccountsConfig,
+    now: chrono::DateTime<chrono::Utc>,
+    gateway_routed: impl Fn(cas_mux::SupervisorCli) -> bool,
+    home: Option<&std::path::Path>,
     mut collect: impl FnMut(crate::accounts::Provider) -> std::io::Result<Vec<crate::account_registry::Account>>,
 ) -> Result<String, String> {
     let mut notices = Vec::new();
-    if let Some(directory) = factory.codex_home.as_deref().map(str::trim).filter(|dir| !dir.is_empty()) {
+    if !gateway_routed(cas_mux::SupervisorCli::Codex)
+        && let Some(directory) = factory.codex_home.as_deref().map(str::trim).filter(|dir| !dir.is_empty())
+    {
         for (slot, spec) in specs.iter_mut().enumerate() {
             if spec.cli == cas_mux::SupervisorCli::Codex && spec.config_dir.is_none() {
                 spec.config_dir = Some(directory.to_string());
@@ -496,6 +493,49 @@ pub fn recommend_spawn_accounts(
     }
     for (provider, cli) in [(crate::accounts::Provider::Claude, cas_mux::SupervisorCli::Claude),
         (crate::accounts::Provider::Codex, cas_mux::SupervisorCli::Codex)] {
+        if gateway_routed(cli) {
+            if !specs.iter().any(|spec| spec.cli == cli) {
+                continue;
+            }
+            let neutral_base = home
+                .map(|home| provider.base_dir(home))
+                .filter(|dir| dir.is_dir());
+            let mut used_neutral = false;
+            let mut used_default = false;
+            let mut kept_explicit = false;
+            for spec in specs.iter_mut().filter(|spec| spec.cli == cli) {
+                if spec.config_dir.is_none() {
+                    spec.requester_config_dir = None;
+                    spec.requester_secure_storage_dir = None;
+                    if let Some(base) = neutral_base.as_ref() {
+                        spec.config_dir = Some(base.to_string_lossy().into_owned());
+                        used_neutral = true;
+                    } else {
+                        used_default = true;
+                    }
+                } else {
+                    kept_explicit = true;
+                }
+            }
+            if let Some(base) = neutral_base.filter(|_| used_neutral) {
+                notices.push(format!(
+                    "{} routed via home gateway (neutral base {}; local OAuth skipped)",
+                    provider.name(),
+                    base.display(),
+                ));
+            } else if used_default {
+                notices.push(format!(
+                    "{} routed via home gateway (default config dir; local OAuth skipped)",
+                    provider.name(),
+                ));
+            } else if kept_explicit {
+                notices.push(format!(
+                    "{} routed via home gateway (explicit config_dir; local OAuth skipped)",
+                    provider.name(),
+                ));
+            }
+            continue;
+        }
         let automatic = |spec: &cas_mux::WorkerSpec| spec.cli == cli && spec.config_dir.is_none();
         if !specs.iter().any(automatic) { continue }
         let accounts = match collect(provider) {
@@ -559,7 +599,9 @@ pub fn resolve_spawn_lane_accounts(
         Ok(decision) => return Ok(decision),
         Err(error) => error,
     };
-    if !specs.iter().zip(automatic).any(|(spec, automatic)| *automatic && spec.cli == cas_mux::SupervisorCli::Codex) {
+    if hub_models.is_some()
+        || !specs.iter().zip(automatic).any(|(spec, automatic)| *automatic && spec.cli == cas_mux::SupervisorCli::Codex)
+    {
         return Err(original);
     }
     let accounts = collect().map_err(|_| original.clone())?;

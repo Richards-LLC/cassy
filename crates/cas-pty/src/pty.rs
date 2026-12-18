@@ -2919,9 +2919,20 @@ impl Pty {
             let key = crate::gateway_key::read_gateway_key(std::path::Path::new(path))
                 .map_err(|error| Error::pty(format!("gateway worker cannot start: {error}")))?;
             let name = match config.effective_command() {
-                "codex" => crate::gateway_key::CODEX_GATEWAY_KEY_ENV,
+                "codex" => {
+                    cmd.env_remove("OPENAI_API_KEY");
+                    cmd.env_remove("CODEX_API_KEY");
+                    cmd.env_remove("CODEX_ACCESS_TOKEN");
+                    crate::gateway_key::CODEX_GATEWAY_KEY_ENV
+                }
                 "agy" => crate::gateway_key::AGY_GATEWAY_KEY_ENV,
-                _ => "ANTHROPIC_AUTH_TOKEN",
+                _ => {
+                    cmd.env_remove("ANTHROPIC_API_KEY");
+                    cmd.env_remove("CLAUDE_CODE_OAUTH_TOKEN");
+                    cmd.env_remove("CLAUDE_CODE_OAUTH_REFRESH_TOKEN");
+                    cmd.env_remove("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR");
+                    "ANTHROPIC_AUTH_TOKEN"
+                }
             };
             cmd.env(name, key);
         }

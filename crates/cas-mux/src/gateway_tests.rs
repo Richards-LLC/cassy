@@ -34,16 +34,6 @@ fn snapshot(config: &PtyConfig) -> (Vec<(String, String)>, Vec<String>, Vec<Stri
     (config.env.clone(), config.args.clone(), config.env_remove.clone())
 }
 
-fn without_transport(config: &PtyConfig) -> (Vec<(String, String)>, Vec<String>, Vec<String>) {
-    let mut config = config.clone();
-    config.env.retain(|(k, _)| k != TRANSPORT_ENV);
-    let forwarded = format!("mcp_servers.cs.env.{TRANSPORT_ENV}=");
-    if let Some(index) = config.args.iter().position(|arg| arg.starts_with(&forwarded)) {
-        config.args.drain(index - 1..=index);
-    }
-    (config.env, config.args, config.env_remove)
-}
-
 fn transport(config: &PtyConfig) -> Option<&str> {
     config.env.iter().rev().find_map(|(k, v)| (k == TRANSPORT_ENV).then_some(v.as_str()))
 }
@@ -111,11 +101,32 @@ fn codex_hub_models_are_offered_only_when_a_codex_worker_would_route_through_the
     assert_eq!(listed(settings(true, &good, Some("codex"))), Some(vec!["gpt-6.1-sol".to_string()]));
     assert_eq!(listed(settings(false, &good, None)), None, "direct route");
     assert_eq!(listed(settings(true, &good, Some("claude"))), None, "codex not routed");
-    assert_eq!(listed(settings(true, &wrong, None)), None, "hub refuses the key: the worker starts direct");
+    assert_eq!(listed(settings(true, &wrong, None)), None, "hub refuses the key: no hub models offered");
+
+    // Pre-enqueue verification and one-shot resolution fail closed when enabled
+    // and return Ok(None) when disabled or when the client is not routed.
+    assert_eq!(
+        verify_worker_route_with(&settings(true, &good, None), "codex", None, models),
+        Ok(Some(vec!["gpt-6.1-sol".to_string()]))
+    );
+    assert_eq!(verify_worker_route_with(&settings(false, &good, None), "codex", None, models), Ok(None));
+    assert_eq!(verify_worker_route_with(&settings(true, &good, Some("claude")), "codex", None, models), Ok(None));
+    let refused = verify_worker_route_with(&settings(true, &wrong, None), "codex", None, models).unwrap_err();
+    assert!(refused.contains("401"), "{refused}");
+
+    let oneshot = resolve_oneshot_with(&settings(true, &good, None), "codex", models).unwrap().unwrap();
+    assert_eq!(oneshot.endpoint(), endpoint);
+    assert_eq!(oneshot.key(), KEY);
+    assert!(resolve_oneshot_with(&settings(false, &good, None), "codex", models).unwrap().is_none());
+    assert!(resolve_oneshot_with(&settings(true, &good, Some("claude")), "codex", models).unwrap().is_none());
+    let oneshot_err = resolve_oneshot_with(&settings(true, &wrong, None), "codex", models).unwrap_err();
+    assert!(oneshot_err.contains("401"), "{oneshot_err}");
 }
 
 #[test]
 fn absent_or_disabled_gateway_config_leaves_worker_launch_byte_identical() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.remove(ROUTE_ENV);
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().join(".cas");
     let account = temp.path().join("account");
@@ -136,7 +147,9 @@ fn absent_or_disabled_gateway_config_leaves_worker_launch_byte_identical() {
 }
 
 #[test]
-fn ready_hub_routes_the_worker_and_failed_readiness_starts_direct_on_the_same_account() {
+fn ready_hub_routes_the_worker_and_failed_readiness_fails_closed() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.remove(ROUTE_ENV);
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().join(".cas");
     let account = temp.path().join("account");
@@ -186,13 +199,14 @@ fn ready_hub_routes_the_worker_and_failed_readiness_starts_direct_on_the_same_ac
             (format!("endpoint = \"http://127.0.0.1:9\"\nkey_file = \"{}\"\n", good.display()), None),
         ] {
             write_config(&cas_root, &format!("enabled = true\n{gateway}"));
-            let fallback = build(cli, &cas_root, &account);
-            let shown = transport(&fallback).unwrap_or_default();
-            assert!(shown.starts_with("direct"), "{cli:?}: {shown}");
+            let refused = build(cli, &cas_root, &account);
+            let why = refusal(&refused).expect("gateway failure must fail closed, never start direct");
             if let Some(status) = status {
-                assert!(shown.contains(status), "{cli:?}: {shown}");
+                assert!(why.contains(status), "{cli:?}: {why}");
             }
-            assert_eq!(without_transport(&fallback), direct, "{cli:?}: fallback must keep the native launch");
+            assert!(!refused.env.iter().any(|(k, _)| k == GATEWAY_KEY_FILE_ENV || k == "ANTHROPIC_BASE_URL"), "{cli:?}");
+            assert!(!refused.args.iter().any(|a| a.contains("cas_gateway")), "{cli:?}");
+            assert!(ensure_served(&refused, cli.backend().name()).is_err(), "{cli:?}");
         }
     }
 }
@@ -204,6 +218,8 @@ fn ready_hub_routes_the_worker_and_failed_readiness_starts_direct_on_the_same_ac
 #[test]
 fn a_commander_routed_supervisor_goes_through_the_hub_or_refuses_cas_8604() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.remove(ROUTE_ENV);
+    env.remove(SUPERVISOR_ROUTE_ENV);
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).unwrap();
@@ -251,7 +267,9 @@ fn a_commander_routed_supervisor_goes_through_the_hub_or_refuses_cas_8604() {
 /// listing, so an unpinned launch must land on a Gemini model; a hub with none is not
 /// an agy route.
 #[test]
-fn agy_routes_through_the_hub_on_a_gemini_model_and_starts_direct_when_the_hub_has_none() {
+fn agy_routes_through_the_hub_on_a_gemini_model_and_refuses_when_the_hub_has_none() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.remove(ROUTE_ENV);
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).unwrap();
@@ -292,15 +310,18 @@ fn agy_routes_through_the_hub_on_a_gemini_model_and_starts_direct_when_the_hub_h
         Some("hub does not serve agy model gemini-4-neon; it serves no Gemini model")
     );
 
-    let direct = route(hub(), None);
-    assert!(transport(&direct).unwrap().starts_with("direct"), "{:?}", transport(&direct));
-    assert!(!direct.env.iter().any(|(k, _)| k == "AGY_LLM_GATEWAY_URL") && model_args(&direct).is_empty());
+    let no_gemini = route(hub(), None);
+    assert!(refusal(&no_gemini).is_some(), "agy with gateway enabled and no Gemini model must fail closed");
+    assert!(!no_gemini.env.iter().any(|(k, _)| k == "AGY_LLM_GATEWAY_URL") && model_args(&no_gemini).is_empty());
+    assert!(ensure_served(&no_gemini, "agy").is_err());
 }
 
 /// cas-a253: the hub's recorded listing has 96 models with gemini-4-neon-xhigh past
 /// agy's 32-model limit, so agy rejected the override and ran Neon at its default tier.
 #[test]
 fn agy_gateway_catalogue_keeps_the_requested_tier_inside_agys_custom_model_limit() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.remove(ROUTE_ENV);
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).unwrap();
@@ -340,6 +361,8 @@ fn agy_gateway_catalogue_keeps_the_requested_tier_inside_agys_custom_model_limit
 
 #[test]
 fn agy_gateway_default_model_carries_the_effort_in_its_id_and_never_beside_it() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.remove(ROUTE_ENV);
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).unwrap();

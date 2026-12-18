@@ -868,10 +868,36 @@ fn model_slug_families_are_classified_conservatively() {
     );
     assert_eq!(cli_for_model_slug("grok-4.5"), Some(SupervisorCli::Grok));
     assert_eq!(
+        cli_for_model_slug("gemini-4-neon-xhigh"),
+        Some(SupervisorCli::Agy)
+    );
+    assert_eq!(
+        cli_for_model_slug("GEMINI-3-FLASH"),
+        Some(SupervisorCli::Agy)
+    );
+    assert_eq!(
         cli_for_model_slug("mystery-model-9"),
         None,
         "unknown slugs must not be guessed into a harness"
     );
+
+    // cas-2940: gemini-* infers cli=agy when omitted, rejects non-agy clis,
+    // and cli=agy continues accepting both Gemini and cross-provider slugs.
+    let _home = TestEnvGuard::temp_home();
+    let inferred = decoded_spawn_spec(&build_spawn_spec_json(None, Some("gemini-4-neon-xhigh"), None).unwrap());
+    assert_eq!(inferred.cli, SupervisorCli::Agy);
+    assert_eq!(inferred.model.as_deref(), Some("gemini-4-neon-xhigh"));
+    for wrong in ["claude", "codex", "grok", "opencode"] {
+        assert!(
+            build_spawn_spec_json(Some(wrong), Some("gemini-4-neon-xhigh"), None).is_err(),
+            "gemini-* must be rejected on cli={wrong}"
+        );
+    }
+    let agy_gemini = decoded_spawn_spec(&build_spawn_spec_json(Some("agy"), Some("gemini-4-neon-xhigh"), None).unwrap());
+    assert_eq!(agy_gemini.cli, SupervisorCli::Agy);
+    let agy_claude = decoded_spawn_spec(&build_spawn_spec_json(Some("agy"), Some("claude-opus-5-5"), None).unwrap());
+    assert_eq!(agy_claude.cli, SupervisorCli::Agy);
+    assert_eq!(agy_claude.model.as_deref(), Some("claude-opus-5-5"));
 }
 
 #[test]

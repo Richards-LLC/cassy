@@ -893,13 +893,23 @@ impl CasService {
         // affirmative probe verdict refuses.
         let deadline = crate::bounded_process::Deadline::after(ACCOUNT_PREFLIGHT_BUDGET);
         let specs = std::slice::from_ref(&spec);
-        preflight_account_auth_with(
-            specs,
-            |cli, account_dir| crate::capability::probe_account_auth(cli, account_dir, deadline),
-            || installed_codex_version(deadline),
-        )
-        .and_then(|()| preflight_codex_exec_host(specs, deadline))
-        .map_err(|error| {
+        let preflight = if cas_mux::gateway::routes_worker_client(&self.inner.cas_root, spec.cli.backend().name()) {
+            cas_mux::gateway::verify_worker_route(
+                &self.inner.cas_root,
+                spec.cli.backend().name(),
+                spec.model.as_deref(),
+            )
+            .map(|_| ())
+            .and_then(|()| preflight_codex_exec_host(specs, deadline))
+        } else {
+            preflight_account_auth_with(
+                specs,
+                |cli, account_dir| crate::capability::probe_account_auth(cli, account_dir, deadline),
+                || installed_codex_version(deadline),
+            )
+            .and_then(|()| preflight_codex_exec_host(specs, deadline))
+        };
+        preflight.map_err(|error| {
             Self::error(
                 ErrorCode::INVALID_PARAMS,
                 format!("recycle_worker refused for {worker_name}: {error} Nothing was stopped or queued."),

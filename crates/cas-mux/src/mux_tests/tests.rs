@@ -4360,13 +4360,19 @@ async fn set_supervisor_model_persists_across_handoff_and_restart_across_harness
     let bin = home.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let argv_file = home.join("argv.txt");
-    for name in ["cas", "codex", "claude", "grok", "agy"] {
+    for (name, version) in [
+        ("cas", "cas 5.6.0"),
+        ("codex", "codex-cli 0.177.3"),
+        ("claude", "2.1.320 (Claude Code)"),
+        ("grok", "grok 2.0.0"),
+        ("agy", "agy 1.5.26"),
+    ] {
         let script = bin.join(name);
         let body = if name == "cas" {
             "#!/bin/sh\nexit 0\n".to_string()
         } else {
             format!(
-                "#!/bin/sh\ncase \"$1\" in\n  --version) printf '%s 1.0.0\\n' '{name}'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\nesac\nfor a in \"$@\"; do [ \"$a\" = \"features\" ] && exit 0; done\nprintf '%s\\n' \"$@\" > \"{0}.tmp\" && mv \"{0}.tmp\" \"{0}\"\nexec /bin/sleep 30\n",
+                "#!/bin/sh\ncase \"$1\" in\n  --version) printf '%s\\n' '{version}'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\nesac\nfor a in \"$@\"; do [ \"$a\" = \"features\" ] && exit 0; done\nprintf '%s\\n' \"$@\" > \"{0}.tmp\" && mv \"{0}.tmp\" \"{0}\"\nexec /bin/sleep 30\n",
                 argv_file.display()
             )
         };

@@ -1600,13 +1600,18 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let argv_file = home.join("respawn-argv.txt");
-    for binary in ["cas", "codex", "claude", "grok"] {
+    for (binary, version) in [
+        ("cas", "cas 5.6.0"),
+        ("codex", "codex-cli 0.177.3"),
+        ("claude", "2.1.320 (Claude Code)"),
+        ("grok", "grok 2.0.0"),
+    ] {
         let script = bin.join(binary);
         let body = if binary == "cas" {
             "#!/bin/sh\nexit 0\n".to_string()
         } else {
             format!(
-                "#!/bin/sh\ncase \"$1\" in\n  --version) printf '%s 1.0.0\\n' '{binary}'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\nesac\nfor a in \"$@\"; do [ \"$a\" = \"features\" ] && exit 0; done\nprintf '%s\\n' \"$@\" > \"{0}.tmp\" && mv \"{0}.tmp\" \"{0}\"\nexec /bin/sleep 30\n",
+                "#!/bin/sh\ncase \"$1\" in\n  --version) printf '%s\\n' '{version}'; exit 0 ;;\n  --help) printf '  --effort <level>\\n'; exit 0 ;;\nesac\nfor a in \"$@\"; do [ \"$a\" = \"features\" ] && exit 0; done\nprintf '%s\\n' \"$@\" > \"{0}.tmp\" && mv \"{0}.tmp\" \"{0}\"\nexec /bin/sleep 30\n",
                 argv_file.display()
             )
         };

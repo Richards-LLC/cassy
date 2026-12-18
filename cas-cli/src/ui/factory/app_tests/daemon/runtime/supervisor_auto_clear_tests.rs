@@ -11,6 +11,11 @@ fn agy_declared_model_context_window_sets_the_budget_until_the_model_changes() {
 }
 
 #[test]
+fn auto_clear_handoff_receipt_enforces_hard_size_cap_preserving_live_state() {
+    real::auto_clear_handoff_receipt_enforces_hard_size_cap_preserving_live_state();
+}
+
+#[test]
 fn cached_wake_replay_uses_latest_call_and_reported_window() {
     real::cached_wake_replay_uses_latest_call_and_reported_window();
 }
@@ -38,6 +43,11 @@ fn handoff_receipt_and_injection_keep_only_live_work_and_readable_pending_rows()
 #[test]
 fn over_budget_wake_at_idle_boundary_hands_off_and_clears_once() {
     real::over_budget_wake_at_idle_boundary_hands_off_and_clears_once();
+}
+
+#[test]
+fn over_budget_wake_defers_for_unanswered_operator_ask_within_bounded_limit() {
+    real::over_budget_wake_defers_for_unanswered_operator_ask_within_bounded_limit();
 }
 
 #[test]

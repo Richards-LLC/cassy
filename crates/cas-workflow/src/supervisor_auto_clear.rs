@@ -13,7 +13,6 @@
 //! Cassy saves a handoff memory from the session-end lane snapshot
 //! (cas-790e): owned epics and tasks, task decision notes (operator approvals
 //! first), pending asks, and workers. It writes the full JSON receipt before restarting the pane.
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
@@ -23,6 +22,10 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::supervisor_continuity::{
+    clip_text, compact_directions, compact_operator_asks, compact_task_fields,
+    encode_bounded_receipt, is_operator_approval, prune_inactive_workers_and_tasks,
+};
 use crate::worker_lifecycle::Application;
 
 pub trait AutoClearHooks {
@@ -39,6 +42,9 @@ pub struct ContextOccupancy {
 }
 
 pub const SOURCE: &str = "supervisor-auto-clear";
+/// Maximum time auto-clear defers while an operator ask is unanswered before
+/// clearing anyway with the open asks preserved in the handoff receipt.
+pub const MAX_OPERATOR_ASK_DEFERRAL_SECS: i64 = 15 * 60;
 const ROLE: &str = "supervisor";
 /// A turn read back from an old transcript is history, not a wake.
 const FRESH_MINUTES: i64 = 30;
@@ -74,6 +80,8 @@ struct State {
     latest_call: bool,
     budget: u64,
     triggered_at: DateTime<Utc>,
+    #[serde(default)]
+    ask_deferred_since: Option<DateTime<Utc>>,
     #[serde(default)]
     hard_limit: bool,
     #[serde(default)]
@@ -184,60 +192,86 @@ fn tokens(n: u64) -> String {
     out
 }
 
-/// Why this is not an idle boundary. Empty means the clear may proceed.
+struct IdleBlockers {
+    hard: Vec<String>,
+    operator_asks: Vec<String>,
+    snapshot: Option<cas_store::SupervisorLaneSnapshot>,
+}
+
+fn has_held_lock(dir: &Path, suffix: Option<&str>) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Some(ext) = suffix
+            && !path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(ext))
+        {
+            continue;
+        }
+        let Ok(file) = std::fs::File::open(&path) else { continue };
+        if matches!(fs2::FileExt::try_lock_exclusive(&file), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock) {
+            return true;
+        }
+        let _ = fs2::FileExt::unlock(&file);
+    }
+    false
+}
+
+/// Why this is not an idle boundary. Hard blockers (active merge/release locks,
+/// running turn) never time out; unanswered operator asks defer within
+/// [`MAX_OPERATOR_ASK_DEFERRAL_SECS`].
 fn idle_blockers(
     root: &Path,
     queue: &dyn PromptQueueStore,
     agent: &Agent,
     factory_session: &str,
     hard_limit: bool,
-) -> Vec<String> {
-    let mut blockers = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(root.join("locks").join("delivery-target")) {
-        for entry in entries.flatten() {
-            let Ok(file) = std::fs::File::open(entry.path()) else { continue };
-            if matches!(fs2::FileExt::try_lock_exclusive(&file), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock) {
-                blockers.push("a worktree_merge holds a delivery-target lock".to_string());
-                break;
-            }
-            let _ = fs2::FileExt::unlock(&file);
-        }
+) -> IdleBlockers {
+    let mut hard = Vec::new();
+    if has_held_lock(&root.join("locks").join("delivery-target"), None) {
+        hard.push("a worktree_merge holds a delivery-target lock".to_string());
+    }
+    if has_held_lock(&root.join("release-reconcile"), Some(".lock")) {
+        hard.push("a release reconciliation is in flight".to_string());
     }
     if hard_limit {
-        return blockers;
+        return IdleBlockers { hard, operator_asks: Vec::new(), snapshot: None };
     }
+    let mut operator_asks = Vec::new();
     match crate::store::open_reminder_store(root).and_then(|store| Ok(store.list_pending(&agent.id)?)) {
         Ok(reminders) => {
             for reminder in reminders {
                 if let Some(ask) = reminder.trigger_filter.as_ref().and_then(|f| f.get("operator_ask")) {
-                    blockers.push(format!("operator ask #{ask} is unanswered"));
+                    operator_asks.push(format!("operator ask #{ask} is unanswered"));
                 }
             }
         }
-        Err(error) => blockers.push(format!("reminders unreadable: {error}")),
+        Err(error) => operator_asks.push(format!("reminders unreadable: {error}")),
     }
     match queue.peek_for_targets(&["supervisor", &agent.name], Some(factory_session), 50) {
         Ok(rows) => {
             if rows.iter().any(|row| matches!(row.origin, Some(QueueOrigin::PairedDevice { .. }))) {
-                blockers.push("an operator message is waiting for the supervisor".to_string());
+                operator_asks.push("an operator message is waiting for the supervisor".to_string());
             }
         }
-        Err(error) => blockers.push(format!("queue unreadable: {error}")),
+        Err(error) => operator_asks.push(format!("queue unreadable: {error}")),
     }
-    blockers
-}
-
-fn clip(text: &str, limit: usize) -> String {
-    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut out: String = clean.chars().filter(|c| !c.is_control()).take(limit).collect();
-    if clean.chars().count() > limit {
-        out.push_str("...");
+    let mut snapshot = None;
+    match cas_store::SqliteAgentStore::open(root)
+        .and_then(|store| store.supervisor_lane_snapshot(&agent.id, "automatic context clear"))
+    {
+        Ok(Some(lane)) => {
+            for ask in &lane.operator_asks {
+                if ask["answered_at"].is_null() {
+                    let id = ask["id"].as_i64().map(|id| format!("#{id}")).unwrap_or_else(|| "open".into());
+                    operator_asks.push(format!("unanswered operator ask {id}"));
+                }
+            }
+            snapshot = Some(lane);
+        }
+        Ok(None) => {}
+        Err(error) => operator_asks.push(format!("operator asks unreadable: {error}")),
     }
-    out
-}
-
-fn is_approval(line: &str) -> bool {
-    line.contains("DECISION") && line.to_ascii_lowercase().contains("operator")
+    IdleBlockers { hard, operator_asks, snapshot }
 }
 
 fn section(out: &mut String, label: &str, lines: &[String]) {
@@ -260,41 +294,12 @@ fn section(out: &mut String, label: &str, lines: &[String]) {
 /// Returns how many stale idle/lifecycle notices were pending; they sort after
 /// live rows so truncation drops them first.
 fn compact_snapshot(snapshot: &mut cas_store::SupervisorLaneSnapshot, now: DateTime<Utc>) -> usize {
-    let (live, dead): (Vec<Value>, Vec<Value>) = std::mem::take(&mut snapshot.workers).into_iter()
-        .partition(|worker| matches!(worker["status"].as_str(), Some("active" | "idle")));
-    let owners = |workers: &[Value]| workers.iter()
-        .flat_map(|worker| ["id", "name"].map(|key| worker[key].as_str().map(str::to_owned)))
-        .flatten().collect::<BTreeSet<_>>();
-    // cas-7d06: a worker respawned under its old name owns its task, whatever its shutdown rows say.
-    let dead_owners = &owners(&dead) - &owners(&live);
-    snapshot.workers = live;
-    snapshot.tasks.retain(|task| match task["status"].as_str() {
-        Some("awaiting_merge") => true, // A parked delivery survives its worker.
-        Some("in_progress") => !task["assignee"].as_str().is_some_and(|owner| dead_owners.contains(owner)),
-        _ => false,
-    });
+    prune_inactive_workers_and_tasks(snapshot);
     for task in &mut snapshot.tasks {
-        let decisions: Vec<&str> = task["notes"].as_str().unwrap_or_default().lines()
-            .filter(|line| line.contains("DECISION")).collect();
-        // The last three decisions, and the last three operator approvals even behind newer decisions.
-        let approvals: Vec<usize> = (0..decisions.len()).rev()
-            .filter(|index| is_approval(decisions[*index])).take(3).collect();
-        let notes = decisions.iter().enumerate()
-            .filter(|(index, _)| index + 3 >= decisions.len() || approvals.contains(index))
-            .map(|(_, line)| clip(line, 320)).collect::<Vec<_>>().join("\n");
-        task["notes"] = Value::String(notes);
-        for (key, limit) in [("title", 90), ("external_ref", 180)] {
-            if let Some(text) = task[key].as_str() { task[key] = Value::String(clip(text, limit)); }
-        }
-        // Long proof histories remain in the task store, not each new context.
-        let mut refs = serde_json::Map::new();
-        for key in ["parked_branch", "parked_head", "pr_url", "target_branch"] {
-            if let Some(text) = task["deliverables"][key].as_str() {
-                refs.insert(key.into(), Value::String(clip(text, 180)));
-            }
-        }
-        task["deliverables"] = Value::Object(refs);
+        compact_task_fields(task);
     }
+    compact_operator_asks(&mut snapshot.operator_asks);
+    compact_directions(&mut snapshot.directions);
     for row in &mut snapshot.pending {
         let payload: Value = row["payload"].as_str()
             .and_then(|text| serde_json::from_str(text).ok()).unwrap_or(Value::Null);
@@ -313,12 +318,13 @@ fn compact_snapshot(snapshot: &mut cas_store::SupervisorLaneSnapshot, now: DateT
         let age_minutes = created.map(|at| (now - at).num_minutes().max(0));
         let summary = [payload.get("message"), row.get("prompt"), row.get("message")].into_iter()
             .flatten().find_map(Value::as_str).filter(|text| !text.trim_start().starts_with(['{', '[']))
-            .map(|text| clip(text, 100)).unwrap_or_default();
-        *row = serde_json::json!({"id":row["id"], "actor":clip(actor, 60), "kind":clip(kind, 60),
-            "task_id":clip(task, 80), "age_minutes":age_minutes, "summary":summary});
+            .map(|text| clip_text(text, 100)).unwrap_or_default();
+        *row = serde_json::json!({"id":row["id"], "actor":clip_text(actor, 60), "kind":clip_text(kind, 60),
+            "task_id":clip_text(task, 80), "age_minutes":age_minutes, "summary":summary});
     }
     let stale_notices = snapshot.pending.iter().filter(|row| is_stale_notice(row)).count();
     snapshot.pending.sort_by_key(is_stale_notice);
+    snapshot.tasks.sort_by_key(|task| task["status"].as_str() != Some("awaiting_merge"));
     let omitted = [snapshot.tasks.len().saturating_sub(RECEIPT_ROWS),
         snapshot.workers.len().saturating_sub(RECEIPT_ROWS), snapshot.pending.len().saturating_sub(RECEIPT_ROWS)];
     snapshot.tasks.truncate(RECEIPT_ROWS);
@@ -344,14 +350,23 @@ fn annotate_liveness(root: &Path, agent: &Agent, snapshot: &mut cas_store::Super
     }
 }
 
-/// Render the lane snapshot. Approvals come first so a truncated injection
-/// keeps them.
+/// Render the lane snapshot. Open operator asks and approvals come first so a
+/// truncated injection keeps them.
 fn render(snapshot: &cas_store::SupervisorLaneSnapshot, state: &State, receipt: &Path, stale_notices: usize) -> String {
     let field = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_string();
+    let unanswered_asks: Vec<String> = snapshot
+        .operator_asks
+        .iter()
+        .filter(|ask| ask["answered_at"].is_null())
+        .map(|ask| {
+            let id = ask["id"].as_i64().map(|id| format!("#{id}")).unwrap_or_else(|| "open".into());
+            format!("- {id}: {}\n", clip_text(ask["ask"].as_str().unwrap_or_default(), 140))
+        })
+        .collect();
     // Compacted notes hold only decisions; the stable sort puts operator approvals first.
     let mut decisions: Vec<(bool, String)> = snapshot.tasks.iter()
         .flat_map(|task| field(task, "notes").lines()
-            .map(|line| (!is_approval(line), format!("- {}: {}\n", field(task, "id"), clip(line, 320))))
+            .map(|line| (!is_operator_approval(line), format!("- {}: {}\n", field(task, "id"), clip_text(line, 320))))
             .collect::<Vec<_>>())
         .collect();
     decisions.sort_by_key(|(other, _)| *other);
@@ -374,7 +389,7 @@ fn render(snapshot: &cas_store::SupervisorLaneSnapshot, state: &State, receipt: 
         .tasks
         .iter()
         .map(|task| {
-            let mut line = format!("- {} [{}] {}", field(task, "id"), field(task, "status"), clip(&field(task, "title"), 90));
+            let mut line = format!("- {} [{}] {}", field(task, "id"), field(task, "status"), clip_text(&field(task, "title"), 90));
             if !field(task, "assignee").is_empty() {
                 line.push_str(&format!("; assignee {}", field(task, "assignee")));
             }
@@ -403,6 +418,9 @@ fn render(snapshot: &cas_store::SupervisorLaneSnapshot, state: &State, receipt: 
         snapshot.reason,
         receipt.display(),
     );
+    if !unanswered_asks.is_empty() {
+        section(&mut out, "Open operator asks (unanswered)", &unanswered_asks);
+    }
     section(&mut out, "Task decisions, operator approvals first", &decisions);
     section(&mut out, "Pending operator decisions, peer asks and reminders", &pending);
     section(&mut out, "Owned epics and tasks", &tasks);
@@ -429,16 +447,26 @@ fn add_handoff(root: &Path, title: &str, content: String, agent: &Agent) -> anyh
     Ok(())
 }
 
-fn save_handoff(root: &Path, agent: &Agent, state: &State) -> anyhow::Result<()> {
-    let mut snapshot = cas_store::SqliteAgentStore::open(root)?
-        .supervisor_lane_snapshot(&agent.id, "automatic context clear")?
-        .context("supervisor row missing")?;
-    let stale_notices = compact_snapshot(&mut snapshot, Utc::now());
+fn save_handoff(
+    root: &Path,
+    agent: &Agent,
+    state: &State,
+    now: DateTime<Utc>,
+    snapshot: Option<cas_store::SupervisorLaneSnapshot>,
+) -> anyhow::Result<()> {
+    let mut snapshot = match snapshot {
+        Some(snapshot) => snapshot,
+        None => cas_store::SqliteAgentStore::open(root)?
+            .supervisor_lane_snapshot(&agent.id, "automatic context clear")?
+            .context("supervisor row missing")?,
+    };
+    let stale_notices = compact_snapshot(&mut snapshot, now);
     annotate_liveness(root, agent, &mut snapshot);
     let dir = root.join("supervisor-handoffs");
     std::fs::create_dir_all(&dir)?;
     let receipt = dir.join(format!("auto-clear-{}-{}.json", agent.name, state.triggered_at.timestamp()));
-    std::fs::write(&receipt, serde_json::to_vec_pretty(&snapshot)?)?;
+    let encoded = encode_bounded_receipt(&mut snapshot)?;
+    std::fs::write(&receipt, encoded)?;
     let title = format!(
         "Supervisor handoff before automatic context clear ({}, {})",
         agent.name,
@@ -449,11 +477,12 @@ fn save_handoff(root: &Path, agent: &Agent, state: &State) -> anyhow::Result<()>
 
 /// Advance the state machine for one newly recorded supervisor turn.
 pub fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>) -> anyhow::Result<bool> {
+    let now = Utc::now();
     let mut state = load(root, &turn.agent.id)?;
     if state.as_ref().is_some_and(|s| {
         !s.latest_call || s.harness_session != turn.harness_session
             || matches!(s.phase, Phase::RestartQueued { queued_at }
-                if Utc::now() - queued_at > Duration::seconds(crate::factory_daemon_health::SUPERVISOR_RESTART_REQUEST_TTL_SECS))
+                if now - queued_at > Duration::seconds(crate::factory_daemon_health::SUPERVISOR_RESTART_REQUEST_TTL_SECS))
     }) {
         // A different session or a legacy cumulative trigger cannot clear this one.
         clear_state(root, &turn.agent.id);
@@ -473,7 +502,7 @@ pub fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>
             }
             let factory = crate::config::Config::load(root)?.factory();
             let cap = factory.supervisor_wake_input_budget;
-            if cap == Some(0) || Utc::now() - turn.at > Duration::minutes(FRESH_MINUTES) {
+            if cap == Some(0) || now - turn.at > Duration::minutes(FRESH_MINUTES) {
                 return Ok(false);
             }
             let (trigger_tokens, window) = turn
@@ -493,6 +522,7 @@ pub fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>
                 latest_call: true,
                 budget,
                 triggered_at: turn.at,
+                ask_deferred_since: None,
                 hard_limit: turn.hard_limit,
                 blockers: Vec::new(),
                 phase: Phase::Deferred,
@@ -503,26 +533,48 @@ pub fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>
         return Ok(false);
     }
     state.hard_limit |= turn.hard_limit;
+    let previous_ask_deferred_since = state.ask_deferred_since;
     let mut blockers = idle_blockers(root, queue, turn.agent, turn.factory_session, state.hard_limit);
     if turn.mid_turn {
-        blockers.insert(0, "a newer supervisor turn is running".to_string());
+        blockers.hard.insert(0, "a newer supervisor turn is running".to_string());
     }
-    if !blockers.is_empty() {
-        if state.blockers != blockers {
+    let ask_deferral_expired = if !blockers.operator_asks.is_empty() {
+        let since = *state.ask_deferred_since.get_or_insert(now);
+        now - since >= Duration::seconds(MAX_OPERATOR_ASK_DEFERRAL_SECS)
+    } else {
+        false
+    };
+    let mut active = blockers.hard;
+    if !ask_deferral_expired {
+        active.extend(blockers.operator_asks.iter().cloned());
+    }
+    if !active.is_empty() {
+        if state.blockers != active || state.ask_deferred_since != previous_ask_deferred_since {
             tracing::info!(target: "cas::coordination", stage = "supervisor_auto_clear_deferred",
-                agent = %turn.agent.name, blockers = %blockers.join("; "), "automatic context clear waits for an idle boundary");
-            state.blockers = blockers;
+                agent = %turn.agent.name, blockers = %active.join("; "), "automatic context clear waits for an idle boundary");
+            state.blockers = active;
             save(root, &state)?;
         }
         return Ok(true);
     }
+    if ask_deferral_expired {
+        let deferred_secs = state.ask_deferred_since.map_or(0, |since| (now - since).num_seconds().max(0));
+        tracing::info!(
+            target: "cas::coordination",
+            stage = "supervisor_auto_clear_deferral_expired",
+            agent = %turn.agent.name,
+            deferred_secs,
+            deferred_blockers = %blockers.operator_asks.join("; "),
+            "operator ask deferral limit reached; proceeding with automatic context clear"
+        );
+    }
     if matches!(state.phase, Phase::Deferred) {
-        save_handoff(root, turn.agent, &state)?;
+        save_handoff(root, turn.agent, &state, now, blockers.snapshot)?;
         state.phase = Phase::HandoffSaved;
         save(root, &state)?;
     }
     crate::factory_daemon_health::request_supervisor_restart(root, turn.factory_session, SOURCE)?;
-    state.phase = Phase::RestartQueued { queued_at: Utc::now() };
+    state.phase = Phase::RestartQueued { queued_at: now };
     save(root, &state)?;
     tracing::info!(target: "cas::coordination", stage = "supervisor_auto_clear_queued",
         agent = %turn.agent.name, trigger_tokens = state.trigger_tokens, "automatic supervisor restart queued");
@@ -572,7 +624,8 @@ mod tests {
 
         let state = State {
             agent_id: "sup".into(), harness_session: "s".into(), trigger_tokens: 1, latest_call: true,
-            budget: 1, triggered_at: Utc::now(), hard_limit: false, blockers: Vec::new(), phase: Phase::Deferred,
+            budget: 1, triggered_at: Utc::now(), ask_deferred_since: None, hard_limit: false,
+            blockers: Vec::new(), phase: Phase::Deferred,
         };
         let content = render(&snapshot, &state, Path::new("receipt.json"), 0);
         let listed: Vec<&str> = content.lines().filter_map(|line| line.strip_prefix("- cas-respawned: ")).collect();

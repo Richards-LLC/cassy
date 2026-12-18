@@ -956,3 +956,42 @@ effort = "medium"
     assert_eq!(spec.model.as_deref(), Some("gpt-6.3-astra"));
     assert_eq!(spec.effort, Some(Effort::Max));
 }
+
+#[test]
+fn supervisor_spec_json_cli_override_repairs_lower_layer_model_and_effort_cas_ef1d() {
+    use cas_factory::spec_resolver::{supervisor_effort_configured, supervisor_model_configured};
+
+    let user_factory = toml_file(
+        r#"
+[factory.supervisor]
+cli = "codex"
+model = "gpt-6.3-astra"
+effort = "xhigh"
+"#,
+    );
+    let empty_project = toml_file("");
+
+    // Changing harness via --supervisor-spec JSON (rank 10) unlocks lower-layer
+    // [factory.supervisor] model/effort so harness normalization repairs them.
+    let json_cli_override = ConfigSources {
+        user_config: Some(user_factory.path().to_path_buf()),
+        project_config: Some(empty_project.path().to_path_buf()),
+        supervisor_spec_json: Some(r#"{"cli":"claude"}"#.to_string()),
+        ..Default::default()
+    };
+    let spec = resolve_supervisor_spec(json_cli_override.clone()).unwrap();
+    assert_eq!(spec.cli, SupervisorCli::Claude);
+    assert!(!supervisor_model_configured(&json_cli_override).unwrap());
+    assert!(!supervisor_effort_configured(&json_cli_override).unwrap());
+
+    // A --supervisor-spec JSON without a `cli` field preserves lower-layer
+    // explicit [factory.supervisor] model/effort ownership.
+    let json_effort_only = ConfigSources {
+        user_config: Some(user_factory.path().to_path_buf()),
+        project_config: Some(empty_project.path().to_path_buf()),
+        supervisor_spec_json: Some(r#"{"effort":"high"}"#.to_string()),
+        ..Default::default()
+    };
+    assert!(supervisor_model_configured(&json_effort_only).unwrap());
+    assert!(supervisor_effort_configured(&json_effort_only).unwrap());
+}

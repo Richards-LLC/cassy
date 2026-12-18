@@ -591,6 +591,13 @@ fn supervisor_slot_configured(
     if sources.cli_flag.is_some() {
         cli_rank = 9;
     }
+    if let Some(ref json_str) = sources.supervisor_spec_json {
+        let parsed: WorkerSpecJson = serde_json::from_str(json_str)
+            .map_err(|e| SpecResolverError::InvalidWorkerSpec(e.to_string()))?;
+        if parsed.cli.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            cli_rank = 10;
+        }
+    }
 
     Ok(field_is_factory && field_rank >= cli_rank)
 }

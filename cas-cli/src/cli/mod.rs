@@ -1102,13 +1102,13 @@ fn run_command(cli: &Cli, cas_root: Option<&Path>) -> anyhow::Result<()> {
         Commands::Codex(args) => codex::execute(args, cli, cas_root),
         Commands::Grok(args) => {
             let mut a = args.clone();
-            a.supervisor_cli = "grok".to_string();
+            a.supervisor_cli = Some("grok".to_string());
             a.supervisor_cli_explicit = true;
             factory::execute(&a, cli, cas_root)
         }
         Commands::Agy(args) => {
             let mut a = args.clone();
-            a.supervisor_cli = "agy".to_string();
+            a.supervisor_cli = Some("agy".to_string());
             a.supervisor_cli_explicit = true;
             factory::execute(&a, cli, cas_root)
         }

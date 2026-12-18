@@ -67,9 +67,14 @@ pub struct FactoryArgs {
     #[arg(long, global = true)]
     pub record: bool,
 
-    /// Supervisor CLI to use (claude, codex, grok, opencode or agy)
-    #[arg(long, default_value = "claude")]
-    pub supervisor_cli: String,
+    // cas-ef1d: an `Option`, not a `"claude"` default (mirroring `worker_cli`
+    // below), so an explicit `--supervisor-cli claude` can be told apart from
+    // no flag at all when `[llm.supervisor]` or `[factory.supervisor]` sets
+    // another harness.
+    /// Supervisor CLI to use (claude, codex, grok, opencode or agy). Default: [llm.supervisor]
+    /// harness, else claude.
+    #[arg(long, value_name = "CLI")]
+    pub supervisor_cli: Option<String>,
 
     // cas-2567: an `Option`, not a `"claude"` default, so an explicit
     // `--worker-cli claude` can be told apart from no flag at all. The old
@@ -148,6 +153,17 @@ pub struct FactoryArgs {
 }
 
 impl FactoryArgs {
+    /// The `--supervisor-cli` value, or `claude` when the flag was not given.
+    pub(crate) fn supervisor_cli_or_default(&self) -> &str {
+        self.supervisor_cli.as_deref().unwrap_or("claude")
+    }
+
+    /// Whether the supervisor CLI was explicitly supplied via `--supervisor-cli`
+    /// or a provider shortcut (`cas claude`, `cas codex`, `cas grok`, `cas agy`).
+    pub(crate) fn supervisor_cli_is_explicit(&self) -> bool {
+        self.supervisor_cli_explicit || self.supervisor_cli.is_some()
+    }
+
     /// The `--worker-cli` value, or `claude` when the flag was not given.
     pub(crate) fn worker_cli_or_default(&self) -> &str {
         self.worker_cli.as_deref().unwrap_or("claude")
@@ -173,7 +189,7 @@ impl Default for FactoryArgs {
             bell: false,
             tabbed: false,
             record: false,
-            supervisor_cli: "claude".to_string(),
+            supervisor_cli: None,
             worker_cli: None,
             no_phone_home: false,
             worker_spec: vec![],

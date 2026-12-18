@@ -110,7 +110,7 @@ pub(super) fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&Path>, fi
 /// explicitly requests it, rather than hiding the condition it is reporting.
 fn required_harnesses(args: &FactoryArgs, project_root: &Path) -> Result<Vec<SupervisorCli>> {
     let worker_cli = parse_cli(args.worker_cli_or_default())?;
-    let supervisor_cli = parse_cli(&args.supervisor_cli)?;
+    let supervisor_cli = parse_cli(args.supervisor_cli_or_default())?;
     let project_config = Some(project_root.join(".cas").join("config.toml"));
     let sources = ConfigSources {
         cli_flag: super::worker_cli_cascade_flag(worker_cli, args.worker_cli.is_some()),
@@ -139,13 +139,16 @@ fn required_harnesses(args: &FactoryArgs, project_root: &Path) -> Result<Vec<Sup
         })?;
     }
     let sources = ConfigSources {
-        cli_flag: super::worker_cli_cascade_flag(supervisor_cli, args.supervisor_cli_explicit),
+        cli_flag: args.supervisor_cli_is_explicit().then_some(supervisor_cli),
         supervisor_spec_json: args.supervisor_spec.clone(),
         project_config,
         ..ConfigSources::default()
     };
-    let supervisor = resolve_supervisor_spec(sources).map_err(|error| {
+    let mut supervisor = resolve_supervisor_spec(sources.clone()).map_err(|error| {
         anyhow::anyhow!("failed to resolve supervisor config for factory doctor: {error}")
+    })?;
+    super::normalize_supervisor_spec(&mut supervisor, &sources).map_err(|error| {
+        anyhow::anyhow!("failed to validate supervisor config for factory doctor: {error}")
     })?;
     cas_factory::validate_explicit(&supervisor, &CapabilitySnapshot::default()).map_err(
         |error| anyhow::anyhow!("failed to validate supervisor config for factory doctor: {error}"),
@@ -1138,5 +1141,63 @@ effort = "high"
             doctor_routing_error(r#"{"cli":"codex","model":"gpt-5.6-terra","effort":"xhigh"}"#);
 
         assert!(error.contains("codex_luna"), "{error}");
+    }
+
+    #[test]
+    fn doctor_normalizes_inherited_supervisor_model_on_harness_override_cas_ef1d() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let host_cas = env.home().join(".cas");
+        std::fs::create_dir_all(&host_cas).unwrap();
+        std::fs::write(
+            host_cas.join("config.toml"),
+            "[factory.supervisor]\ncli = \"codex\"\nmodel = \"gpt-6.3-astra\"\neffort = \"xhigh\"\n",
+        )
+        .unwrap();
+
+        let project = tempfile::tempdir().unwrap();
+        let base = FactoryArgs {
+            worker_cli: Some("claude".into()),
+            ..FactoryArgs::default()
+        };
+
+        // Omitted --supervisor-cli inherits user Codex supervisor.
+        let inherited = required_harnesses(&base, project.path()).unwrap();
+        assert!(inherited.contains(&SupervisorCli::Codex), "{inherited:?}");
+
+        // Explicit --supervisor-cli claude overrides user Codex and repairs
+        // the inherited Codex model instead of failing validate_explicit.
+        let cli_override = required_harnesses(
+            &FactoryArgs {
+                supervisor_cli: Some("claude".into()),
+                ..base.clone()
+            },
+            project.path(),
+        )
+        .unwrap();
+        assert_eq!(cli_override, vec![SupervisorCli::Claude]);
+
+        // --supervisor-spec JSON harness override also repairs the lower-layer
+        // user [factory.supervisor] model/effort before validate_explicit.
+        let json_override = required_harnesses(
+            &FactoryArgs {
+                supervisor_spec: Some(r#"{"cli":"claude"}"#.into()),
+                ..base.clone()
+            },
+            project.path(),
+        )
+        .unwrap();
+        assert_eq!(json_override, vec![SupervisorCli::Claude]);
+
+        // An explicit same-layer mismatch in --supervisor-spec still fails closed.
+        assert!(
+            required_harnesses(
+                &FactoryArgs {
+                    supervisor_spec: Some(r#"{"cli":"claude","model":"gpt-6.3-astra"}"#.into()),
+                    ..base
+                },
+                project.path(),
+            )
+            .is_err()
+        );
     }
 }

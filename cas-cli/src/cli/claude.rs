@@ -613,7 +613,7 @@ fn build_factory_args(
     home: Option<&Path>,
 ) -> FactoryArgs {
     let mut factory_args = parse_factory_args(args);
-    factory_args.supervisor_cli = "claude".to_string();
+    factory_args.supervisor_cli = Some("claude".to_string());
     factory_args.supervisor_cli_explicit = true;
     factory_args.supervisor_config_dir = profile
         .zip(home)
@@ -1016,7 +1016,7 @@ mod tests {
         let picked = build_factory_args(&args, picked_profile, Some(home));
 
         assert_eq!(explicit, picked);
-        assert_eq!(explicit.supervisor_cli, "claude");
+        assert_eq!(explicit.supervisor_cli.as_deref(), Some("claude"));
         assert!(explicit.supervisor_cli_explicit);
         assert_eq!(
             explicit.supervisor_config_dir,

@@ -1,3 +1,0 @@
-### Added — Factory
-
-- **Home Gateway verifier routing and Antigravity (`agy`) pre-merge verifier** — When `factory.gateway.enabled = true` (or the session route is pinned to `gateway`), daemon-owned pre-merge verification now routes Claude, Codex, and Antigravity (`agy`) through the Home Gateway without requiring local `~/.claude-*` or `~/.codex-*` OAuth logins and fails closed if the gateway is unreachable. Antigravity (`agy` / `gemini-4-neon-xhigh`) is now a first-class verifier backend (`[Agy, Claude, Codex]` for Agy deliveries and third fallback for Claude/Codex) with workspace-trust pre-settling and `stream-json` progress streaming while keeping direct mode working when gateway mode is off.

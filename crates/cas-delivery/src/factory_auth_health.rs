@@ -539,10 +539,132 @@ fn claude_text_is_auth_failure(text: &str) -> bool {
     names_auth && names_failure
 }
 
-/// What the operator has to do, naming the account the worker actually used.
-/// A remedy that does not name the directory is unactionable on a host with
-/// several accounts, which is exactly the host this runs on.
+/// Extract the error message from an Antigravity (`agy`) harness/model error
+/// record. Only structured error steps count; `USER_INPUT`, `SYSTEM_MESSAGE`,
+/// and `GENERIC` (tool results, even with `status: "ERROR"`) return `None` so
+/// user prose or failing tool output can never masquerade as a harness outage.
+pub fn agy_error_record_text(record: &serde_json::Value) -> Option<String> {
+    let kind = record.get("type").and_then(serde_json::Value::as_str);
+    let status = record.get("status").and_then(serde_json::Value::as_str);
+    let result_error = record.get("event").and_then(serde_json::Value::as_str) == Some("result")
+        && record
+            .pointer("/result/status")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|s| s.eq_ignore_ascii_case("error"));
+    let is_error = result_error
+        || matches!(kind, Some("ERROR_MESSAGE" | "ERROR" | "error"))
+        || (kind == Some("PLANNER_RESPONSE")
+            && status.is_some_and(|s| s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed")));
+    if !is_error {
+        return None;
+    }
+    if result_error
+        && let Some(text) = record
+            .pointer("/result/error")
+            .and_then(innermost_error_message)
+    {
+        return Some(text);
+    }
+    for key in ["error", "message", "content"] {
+        if let Some(value) = record.get(key)
+            && let Some(text) = innermost_error_message(value)
+        {
+            return Some(text);
+        }
+    }
+    None
+}
+
+/// True when an Antigravity (`agy`) transcript step is a completed, non-error
+/// model response, proving the harness reached the model and recovered from
+/// any earlier transient auth or quota error.
+pub fn agy_is_healthy_response(record: &serde_json::Value) -> bool {
+    record.get("type").and_then(serde_json::Value::as_str) == Some("PLANNER_RESPONSE")
+        && record.get("status").and_then(serde_json::Value::as_str) == Some("DONE")
+        && record.get("error").is_none_or(serde_json::Value::is_null)
+}
+
+/// Antigravity (`agy`) writes one step per JSONL line under
+/// `brain/<conversation>/.system_generated/logs/transcript.jsonl`.
+/// Latest terminal step wins: an auth error step fails the worker until a
+/// subsequent healthy `PLANNER_RESPONSE` closes the episode.
+pub fn agy_transcript_auth_failure(tail: &str) -> AuthFailureEvidence {
+    let mut latest: Option<AuthFailureEvidence> = None;
+    for (index, line) in tail.lines().enumerate() {
+        let Ok(record) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if agy_is_healthy_response(&record) {
+            latest = Some(AuthFailureEvidence::Healthy);
+            continue;
+        }
+        let Some(text) = agy_error_record_text(&record) else {
+            continue;
+        };
+        if !agy_text_is_auth_failure(&text) {
+            continue;
+        }
+        let occurrence = record
+            .get("created_at")
+            .or_else(|| record.get("timestamp"))
+            .and_then(serde_json::Value::as_str)
+            .map_or_else(|| format!("line-{index}"), str::to_owned);
+        latest = Some(AuthFailureEvidence::Failed {
+            message: text,
+            occurrence,
+        });
+    }
+    latest.unwrap_or(AuthFailureEvidence::Unavailable)
+}
+
+fn agy_text_is_auth_failure(text: &str) -> bool {
+    if claude_text_is_auth_failure(text) {
+        return true;
+    }
+    let lowered = text.to_ascii_lowercase();
+    [
+        "please sign in",
+        "not signed in",
+        "not logged in",
+        "authentication required",
+        "unauthenticated",
+        "login required",
+        "401 unauthorized",
+        "no credentials",
+        "invalid credentials",
+        "auth required",
+        "api_key_invalid",
+        "api key not valid",
+    ]
+    .into_iter()
+    .any(|needle| lowered.contains(needle))
+}
+
+/// What the operator has to do in direct mode, naming the account the worker
+/// actually used. A remedy that does not name the directory is unactionable on
+/// a host with several accounts, which is exactly the host this runs on.
 pub fn auth_failure_remedy(cli: cas_mux::SupervisorCli, account_dir: Option<&str>) -> String {
+    auth_failure_remedy_for_route(cli, account_dir, false)
+}
+
+/// What the operator has to do when a harness fails authentication.
+/// When `gateway_enabled` is true, workers authenticate through the Home Gateway
+/// rather than local `~/.claude-*` / `~/.codex-*` OAuth logins, so remedies
+/// point to Home Gateway / hub diagnostics instead of local `claude login` /
+/// `codex login`.
+pub fn auth_failure_remedy_for_route(
+    cli: cas_mux::SupervisorCli,
+    account_dir: Option<&str>,
+    gateway_enabled: bool,
+) -> String {
+    if gateway_enabled {
+        return format!(
+            "Home Gateway (factory.gateway) is enabled; inspect hub diagnostics (`cas accounts list`, \
+             `cas factory doctor`, and the hub dashboard's {} account status and client key), \
+             then re-issue the spawn.",
+            harness_label(cli),
+        );
+    }
     match cli {
         cas_mux::SupervisorCli::Codex => match account_dir {
             Some(dir) if !dir.trim().is_empty() => format!(
@@ -581,13 +703,28 @@ pub fn auth_failure_detail(
     cli: cas_mux::SupervisorCli,
     account_dir: Option<&str>,
     message: &str,
+    gateway_enabled: bool,
 ) -> String {
     // cas-5e3c: an account that cannot use the requested model is not fixed
     // by logging in again; name the remedy that actually works.
     let (cause, remedy) = if message_is_model_refusal(message) {
-        ("a model its account cannot use", model_refusal_remedy(account_dir))
+        (
+            if gateway_enabled {
+                "a model the Home Gateway could not serve"
+            } else {
+                "a model its account cannot use"
+            },
+            model_refusal_remedy_for_route(account_dir, gateway_enabled),
+        )
     } else {
-        ("an account failure", auth_failure_remedy(cli, account_dir))
+        (
+            if gateway_enabled {
+                "a Home Gateway authentication failure"
+            } else {
+                "an account failure"
+            },
+            auth_failure_remedy_for_route(cli, account_dir, gateway_enabled),
+        )
     };
     format!(
         "Worker '{worker}' never started work: its {} harness ended the first turn with {cause} — {message} \
@@ -596,8 +733,19 @@ pub fn auth_failure_detail(
     )
 }
 
-/// What to do when the account behind a worker refuses its model.
+/// What to do when the account behind a worker refuses its model in direct mode.
 pub fn model_refusal_remedy(account_dir: Option<&str>) -> String {
+    model_refusal_remedy_for_route(account_dir, false)
+}
+
+/// What to do when a worker's model is refused in gateway or direct mode.
+pub fn model_refusal_remedy_for_route(account_dir: Option<&str>, gateway_enabled: bool) -> String {
+    if gateway_enabled {
+        return "Home Gateway (factory.gateway) is enabled; inspect hub diagnostics (`cas factory doctor` \
+                and the hub's `/v1/models` catalogue), then re-issue the spawn with a hub-served model \
+                (explicit `model=`, or another lane)."
+            .to_string();
+    }
     let account = account_dir
         .map(str::trim)
         .filter(|dir| !dir.is_empty())
@@ -644,10 +792,14 @@ mod tests {
             "The 'gpt-5.6-sol' model is not supported when using Codex with a ChatGPT account."
         );
         assert_eq!(occurrence, "2026-08-18T16:12:37.830Z");
-        let detail = auth_failure_detail("w", cas_mux::SupervisorCli::Codex, Some("~/.codex-alt"), &message);
+        let detail = auth_failure_detail("w", cas_mux::SupervisorCli::Codex, Some("~/.codex-alt"), &message, false);
 
         assert!(detail.contains("CODEX_HOME=~/.codex-alt"), "{detail}");
         assert!(!detail.contains("codex login"), "{detail}");
+
+        let gw_detail = auth_failure_detail("w", cas_mux::SupervisorCli::Codex, Some("~/.codex-alt"), &message, true);
+        assert!(gw_detail.contains("factory.gateway") && gw_detail.contains("/v1/models"), "{gw_detail}");
+        assert!(!gw_detail.contains("models_cache.json") && !gw_detail.contains("CODEX_HOME"), "{gw_detail}");
     }
 
     #[test]
@@ -841,7 +993,33 @@ mod tests {
     }
 
     #[test]
-    fn the_remedy_names_the_account_directory_the_worker_used() {
+    fn agy_auth_error_step_is_a_failure_until_a_healthy_planner_response_cas_e8ac() {
+        let failure = r#"{"step_index":1,"source":"MODEL","type":"ERROR_MESSAGE","status":"ERROR","created_at":"2026-12-18T14:00:00Z","content":"UNAUTHENTICATED: Please sign in to Antigravity"}"#;
+        assert_eq!(
+            agy_transcript_auth_failure(failure),
+            AuthFailureEvidence::Failed {
+                message: "UNAUTHENTICATED: Please sign in to Antigravity".into(),
+                occurrence: "2026-12-18T14:00:00Z".into(),
+            }
+        );
+
+        let recovered = format!(
+            "{failure}\n{}",
+            r#"{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-18T14:01:00Z","content":"Working on it."}"#
+        );
+        assert_eq!(agy_transcript_auth_failure(&recovered), AuthFailureEvidence::Healthy);
+
+        // User text and failing tool output (GENERIC) quoting auth errors must not fire.
+        let non_harness = concat!(
+            r#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-18T14:00:00Z","content":"check 401 unauthorized / Please sign in"}"#,
+            "\n",
+            r#"{"step_index":1,"source":"MODEL","type":"GENERIC","status":"ERROR","created_at":"2026-12-18T14:00:05Z","content":"Error: 401 unauthorized from upstream test fixture"}"#,
+        );
+        assert_eq!(agy_transcript_auth_failure(non_harness), AuthFailureEvidence::Unavailable);
+    }
+
+    #[test]
+    fn the_remedy_names_the_account_directory_in_direct_mode_and_home_gateway_when_enabled() {
         let remedy = auth_failure_remedy(cas_mux::SupervisorCli::Codex, Some("~/.codex-alt"));
         assert!(remedy.contains("CODEX_HOME=~/.codex-alt"), "{remedy}");
         assert!(remedy.contains("codex login"), "{remedy}");
@@ -851,18 +1029,48 @@ mod tests {
 
         let claude = auth_failure_remedy(cas_mux::SupervisorCli::Claude, Some("~/.claude-alt"));
         assert!(claude.contains("CLAUDE_CONFIG_DIR=~/.claude-alt"), "{claude}");
+        assert!(claude.contains("claude login"), "{claude}");
+
+        for cli in [
+            cas_mux::SupervisorCli::Claude,
+            cas_mux::SupervisorCli::Codex,
+            cas_mux::SupervisorCli::Agy,
+        ] {
+            let gw = auth_failure_remedy_for_route(cli, Some("~/.claude-alt"), true);
+            let direct = auth_failure_remedy_for_route(cli, Some("~/.claude-alt"), false);
+            assert_ne!(gw, direct, "{cli:?}");
+            assert!(gw.contains("factory.gateway"), "{cli:?}: {gw}");
+            assert!(
+                !gw.contains("CLAUDE_CONFIG_DIR")
+                    && !gw.contains("CODEX_HOME")
+                    && !gw.contains("~/.claude-alt"),
+                "{cli:?}: {gw}"
+            );
+        }
     }
 
     #[test]
     fn the_supervisor_detail_names_the_worker_the_cause_and_the_remedy() {
-        let detail = auth_failure_detail(
+        let direct = auth_failure_detail(
             "zen-eagle-20",
             cas_mux::SupervisorCli::Codex,
             None,
             "Your access token could not be refreshed because your refresh token was revoked.",
+            false,
         );
-        assert!(detail.contains("zen-eagle-20"), "{detail}");
-        assert!(detail.contains("refresh token was revoked"), "{detail}");
-        assert!(detail.contains("codex login"), "{detail}");
+        assert!(direct.contains("zen-eagle-20"), "{direct}");
+        assert!(direct.contains("refresh token was revoked"), "{direct}");
+        assert!(direct.contains("codex login"), "{direct}");
+        assert!(!direct.contains("factory.gateway"), "{direct}");
+
+        let gateway = auth_failure_detail(
+            "zen-eagle-20",
+            cas_mux::SupervisorCli::Claude,
+            Some("~/.cas/claude-base"),
+            "401 Unauthorized",
+            true,
+        );
+        assert!(gateway.contains("zen-eagle-20") && gateway.contains("factory.gateway"), "{gateway}");
+        assert!(!gateway.contains("CLAUDE_CONFIG_DIR"), "{gateway}");
     }
 }

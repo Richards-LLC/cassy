@@ -1125,7 +1125,7 @@ pub fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSes
     });
     let account_key = account.as_ref().zip(home.as_deref()).and_then(|(account, home)| session_account::key(account.cli, home, selector));
     let usage = account.as_ref().zip(home.as_deref()).filter(|_| session.is_running)
-        .and_then(|(account, home)| session_account::usage(account.cli, home, selector, hooks));
+        .and_then(|(account, home)| session_account::usage(account.cli, home, selector, account.gateway, hooks));
     let agents = session_agent_models(session, hooks);
     let supervisor = agents.iter().find(|agent| agent.role == "supervisor" && agent.name == session.metadata.supervisor.name);
     let model = supervisor.and_then(|agent| agent.model.clone());

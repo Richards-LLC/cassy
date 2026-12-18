@@ -658,6 +658,9 @@ pub(super) fn auth_failure_evidence_at(
         cas_mux::SupervisorCli::Claude => {
             crate::factory_auth_health::claude_transcript_auth_failure(&tail)
         }
+        cas_mux::SupervisorCli::Agy => {
+            crate::factory_auth_health::agy_transcript_auth_failure(&tail)
+        }
         // Harnesses without a transcript reader must not be reported as
         // failing on evidence nobody collected.
         _ => AuthFailureEvidence::Unavailable,
@@ -701,7 +704,12 @@ pub(super) fn codex_rollout_usage_limit_evidence(
     rollout: Option<&std::path::Path>,
     cli: cas_mux::SupervisorCli,
 ) -> UsageLimitEvidence {
-    if !matches!(cli, cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Claude) {
+    if !matches!(
+        cli,
+        cas_mux::SupervisorCli::Codex
+            | cas_mux::SupervisorCli::Claude
+            | cas_mux::SupervisorCli::Agy
+    ) {
         return UsageLimitEvidence::Recovered;
     }
     let Some(rollout) = rollout else {
@@ -721,23 +729,37 @@ pub(super) fn codex_rollout_usage_limit_evidence(
     for (line_index, line) in tail.lines().enumerate() {
         // Read only harness records. A user quoting a limit is not an outage.
         let record = serde_json::from_str::<serde_json::Value>(line).ok();
-        let (limited, completed) = if cli == cas_mux::SupervisorCli::Claude {
-            let assistant = record.as_ref().and_then(|r| r.get("type")).and_then(|v| v.as_str()) == Some("assistant");
-            let api_error = record.as_ref().and_then(|r| r.get("isApiErrorMessage")).and_then(|v| v.as_bool()) == Some(true);
-            let text = line.to_ascii_lowercase();
-            (assistant && api_error && (text.contains("you've hit your limit") || text.contains("you've hit your usage limit")
-                || record.as_ref().and_then(|r| r.get("error")).and_then(|v| v.as_str()) == Some("rate_limit")), assistant && !api_error)
-        } else {
-            (line.contains("You've hit your usage limit")
-                && (line.contains("\"has_credits\":false") || line.contains("\"has_credits\": false")),
-             line.contains("\"type\":\"task_complete\"") || line.contains("\"type\": \"task_complete\""))
+        let (limited, completed) = match cli {
+            cas_mux::SupervisorCli::Claude => {
+                let assistant = record.as_ref().and_then(|r| r.get("type")).and_then(|v| v.as_str()) == Some("assistant");
+                let api_error = record.as_ref().and_then(|r| r.get("isApiErrorMessage")).and_then(|v| v.as_bool()) == Some(true);
+                let text = line.to_ascii_lowercase();
+                (assistant && api_error && (text.contains("you've hit your limit") || text.contains("you've hit your usage limit")
+                    || record.as_ref().and_then(|r| r.get("error")).and_then(|v| v.as_str()) == Some("rate_limit")), assistant && !api_error)
+            }
+            cas_mux::SupervisorCli::Agy => {
+                let limited = record
+                    .as_ref()
+                    .and_then(crate::factory_auth_health::agy_error_record_text)
+                    .is_some_and(|text| agy_text_is_usage_limit(&text));
+                let completed = record
+                    .as_ref()
+                    .is_some_and(crate::factory_auth_health::agy_is_healthy_response);
+                (limited, completed)
+            }
+            _ => (
+                line.contains("You've hit your usage limit")
+                    && (line.contains("\"has_credits\":false") || line.contains("\"has_credits\": false")),
+                line.contains("\"type\":\"task_complete\"") || line.contains("\"type\": \"task_complete\""),
+            ),
         };
         if limited {
-            let timestamp = serde_json::from_str::<serde_json::Value>(line)
-                .ok()
+            let timestamp = record
+                .as_ref()
                 .and_then(|value| {
                     value
                         .get("timestamp")
+                        .or_else(|| value.get("created_at"))
                         .and_then(serde_json::Value::as_str)
                         .map(str::to_owned)
                 })
@@ -750,6 +772,29 @@ pub(super) fn codex_rollout_usage_limit_evidence(
         }
     }
     latest_terminal.unwrap_or(UsageLimitEvidence::Recovered)
+}
+
+fn agy_text_is_usage_limit(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "resource_exhausted",
+        "resource exhausted",
+        "quota exceeded",
+        "quota exhausted",
+        "out of quota",
+        "insufficient quota",
+        "quota limit",
+        "weekly limit",
+        "five hour limit",
+        "5-hour limit",
+        "usage limit reached",
+        "usage_limit_reached",
+        "rate limit exceeded",
+        "you've hit your limit",
+        "you've hit your usage limit",
+    ]
+    .into_iter()
+    .any(|needle| lower.contains(needle))
 }
 
 pub(super) fn synthesized_codex_transcript_path(clone_path: &str, session_id: &str) -> String {

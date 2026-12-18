@@ -164,9 +164,37 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
         .map(|row| (row.name, serde_json::to_value(row.usage).unwrap())).collect();
     assert_eq!(on_gateway["default-claude"], serde_json::json!({"source":"Home gateway","read_at":"2026-12-10T12:00:00Z",
         "windows":[{"name":"5h","used_percent":25.0,"resets_at":"2100-01-01T00:00:00Z"}]}));
+    assert_eq!(on_gateway["claude"], on_gateway["default-claude"],
+        "gateway-routed supervisor without a matching local OAuth folder still shows live gateway usage");
     assert_eq!(on_gateway["default-codex"], serde_json::json!({"source":"Home gateway","windows":[],"reason":"Not on the home gateway: no usage reading."}));
     assert_eq!(on_gateway["grok"]["source"], "Grok's usage panel", "Grok has no gateway");
     assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1, "one dashboard read for every session");
+
+    // cas-e8ac: neutral-dir (`~/.cas/claude-base`) gateway supervisor with zero local OAuth files
+    // shows live Home Gateway usage on Commander's Usage card without extra dashboard reads.
+    let claude_base = crate::accounts::Provider::Claude.base_dir(&home);
+    std::fs::create_dir_all(&claude_base).unwrap();
+    let mut neutral = cas_types::Agent::new("catalog-neutral-gw".into(), "neutral-gw".into());
+    neutral.role = cas_types::AgentRole::Supervisor;
+    neutral.factory_session = Some("neutral-gw".into());
+    neutral.metadata.insert("supervisor_cli".into(), "claude".into());
+    neutral.metadata.insert("supervisor_account_harness".into(), "claude".into());
+    neutral.metadata.insert("supervisor_account_dir".into(), claude_base.to_string_lossy().into_owned());
+    neutral.metadata.insert("supervisor_transport".into(), "gateway".into());
+    agents.register(&neutral).unwrap();
+    let neutral_session = SessionInfo {
+        name: "neutral-gw".into(),
+        metadata: create_metadata("neutral-gw", std::process::id(), "neutral-gw", &[], None, project.to_str(), Some(4173)),
+        is_running: true,
+        socket_exists: true,
+    };
+    let projected_neutral = LocalSessionReadModel::default().project(&[neutral_session]);
+    assert_eq!(projected_neutral[0].supervisor_route.as_deref(), Some("gateway"));
+    assert_eq!(
+        serde_json::to_value(&projected_neutral[0].usage).unwrap(),
+        on_gateway["default-claude"],
+    );
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1, "reuses cached dashboard read");
 }
 
 /// Native model observations reach both read APIs without borrowing another role/session.

@@ -6,6 +6,11 @@ pub use cas_factory_runtime::factory::daemon::runtime::queue_and_events::usage_l
 use cas_factory_runtime::factory::daemon::runtime::queue_and_events::usage_limit_relay_tests as real;
 
 #[test]
+fn gateway_auth_failure_remedies_and_agy_usage_limit_relay_cas_e8ac() {
+    real::gateway_auth_failure_remedies_and_agy_usage_limit_relay_cas_e8ac();
+}
+
+#[test]
 fn limit_notice_reports_reset_once_without_switch_even_after_daemon_restart() {
     real::limit_notice_reports_reset_once_without_switch_even_after_daemon_restart();
 }

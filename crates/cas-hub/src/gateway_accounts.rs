@@ -157,6 +157,8 @@ pub struct HubQuota {
     account_id: Option<String>,
     windows: Vec<UsageWindow>,
     observed_at: DateTime<Utc>,
+    /// Active, non-disabled, non-unavailable, non-Team hub account eligible for pool routing.
+    routable: bool,
 }
 
 /// When this machine last read the hub's quota, for an unreachable hub's age.
@@ -283,6 +285,69 @@ impl SharedQuota {
             account.usage_source = source;
         }
     }
+
+    /// Live hub pool usage for a provider when a gateway-routed supervisor runs
+    /// on a neutral directory with no local OAuth identity (`~/.cas/claude-base`,
+    /// `~/.cas/codex-base`, or unset). Picks the active, routable hub account
+    /// with the lowest peak utilization (most headroom).
+    pub(crate) fn provider_reading(
+        &self,
+        provider: crate::accounts::Provider,
+        now: DateTime<Utc>,
+    ) -> (Vec<UsageWindow>, Option<DateTime<Utc>>, UsageSource) {
+        match self {
+            SharedQuota::Off => (Vec::new(), None, UsageSource::Local),
+            SharedQuota::Unreachable { reason, last_read } => (
+                Vec::new(),
+                None,
+                UsageSource::HubUnreachable {
+                    reason: reason.clone(),
+                    last_read: *last_read,
+                },
+            ),
+            SharedQuota::Read(quotas) => {
+                let best = quotas
+                    .iter()
+                    .filter(|quota| {
+                        quota.provider == provider.name()
+                            && quota.routable
+                            && !quota.windows.is_empty()
+                    })
+                    .min_by(|left, right| {
+                        peak_used_percent(left, now)
+                            .total_cmp(&peak_used_percent(right, now))
+                            .then_with(|| right.observed_at.cmp(&left.observed_at))
+                            .then_with(|| left.email.cmp(&right.email))
+                    });
+                match best {
+                    Some(quota) => (quota.windows.clone(), Some(quota.observed_at), UsageSource::Hub),
+                    None => (Vec::new(), None, UsageSource::NotOnHub),
+                }
+            }
+        }
+    }
+}
+
+fn peak_used_percent(quota: &HubQuota, now: DateTime<Utc>) -> f64 {
+    quota
+        .windows
+        .iter()
+        .filter(|window| window.resets_at.is_none_or(|at| at > now))
+        .filter_map(|window| window.used_percent)
+        .fold(None, |peak: Option<f64>, used| {
+            Some(peak.map_or(used, |current| current.max(used)))
+        })
+        .unwrap_or_else(|| {
+            if quota
+                .windows
+                .iter()
+                .any(|window| window.resets_at.is_some_and(|at| at <= now))
+            {
+                0.0
+            } else {
+                100.0
+            }
+        })
 }
 
 /// Auth-file `quota.signals` → usage windows, per provider's header family,
@@ -328,7 +393,11 @@ pub fn quotas(files: &serde_json::Value, inspection: Option<&serde_json::Value>)
         };
         let Some((windows, observed_at)) = newest else { continue };
         let account_id = file["id_token"]["chatgpt_account_id"].as_str().map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
-        out.push(HubQuota { provider: provider.into(), email: email.trim().to_lowercase(), account_id, windows, observed_at });
+        let plan = file["id_token"]["plan_type"].as_str().unwrap_or_default();
+        let routable = file["disabled"].as_bool() != Some(true)
+            && file["unavailable"].as_bool() != Some(true)
+            && !(provider == "codex" && plan.eq_ignore_ascii_case("team"));
+        out.push(HubQuota { provider: provider.into(), email: email.trim().to_lowercase(), account_id, windows, observed_at, routable });
     }
     out
 }

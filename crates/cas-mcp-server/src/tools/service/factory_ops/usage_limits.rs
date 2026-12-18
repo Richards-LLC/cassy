@@ -27,46 +27,51 @@ pub fn record_usage_limit(
     // Grok has no reader: `grok usage` prints the plan's limit only on Grok's
     // background-service route, and Cassy's workers run its shell route, where it
     // exits 1 (docs/notes/grok-changelog-diary.md). The notice says so.
-    let provider = match worker_cli_from_agent(&agent) {
-        cas_mux::SupervisorCli::Claude => Some(crate::accounts::Provider::Claude),
-        cas_mux::SupervisorCli::Codex => Some(crate::accounts::Provider::Codex),
-        cas_mux::SupervisorCli::Grok => None,
-        _ => anyhow::bail!("unsupported usage-limit provider"),
-    };
-    let (who, windows, none_why) = match provider {
-        Some(provider) => {
-            let home =
-                dirs::home_dir().ok_or_else(|| anyhow::anyhow!("account home unavailable"))?;
-            let folder = agent
-                .metadata
-                .get("worker_account_dir")
-                .map(|raw| normalized_worker_account_path(raw))
-                .unwrap_or_else(|| {
-                    home.join(if provider == crate::accounts::Provider::Claude {
-                        ".claude"
-                    } else {
-                        ".codex"
-                    })
-                });
-            let account = crate::account_registry::account(provider, &home, folder);
-            let account_name = if account.display_name == account.name {
-                account.name.clone()
-            } else {
-                format!("{} ({})", account.display_name, account.name)
-            };
-            // The same reader as spawn selection: the home gateway's, when it's on.
-            let windows =
-                match crate::account_registry::gateway_reading(&home, provider, &account.folder) {
-                    Some(read) => read.windows,
-                    None => crate::account_registry::usage::account_usage(provider, &account.folder).windows,
-                };
-            (
-                format!("{} account {account_name}", provider.name()),
-                windows,
-                "provider usage unavailable",
-            )
+    // Antigravity (`agy`) has no per-account folder; use any fresh in-process
+    // cached reading without blocking the store worker on a live CLI spawn.
+    let (who, windows, none_why) = match worker_cli_from_agent(&agent) {
+        cas_mux::SupervisorCli::Claude => {
+            provider_usage_context(&agent, crate::accounts::Provider::Claude)?
         }
-        None => ("grok".to_owned(), Vec::new(), "not reported by Grok"),
+        cas_mux::SupervisorCli::Codex => {
+            provider_usage_context(&agent, crate::accounts::Provider::Codex)?
+        }
+        cas_mux::SupervisorCli::Grok => ("grok".to_owned(), Vec::new(), "not reported by Grok"),
+        cas_mux::SupervisorCli::Agy => {
+            let now = chrono::Utc::now();
+            let windows = crate::account_registry::usage::usage_cache()
+                .lock()
+                .ok()
+                .and_then(|cache| {
+                    cache
+                        .get(&("antigravity", std::path::PathBuf::new()))
+                        .cloned()
+                })
+                .filter(|usage| {
+                    usage.observed_at.is_some_and(|at| {
+                        (0..crate::account_registry::usage::CLAUDE_SNAPSHOT_MAX_AGE)
+                            .contains(&now.signed_duration_since(at).num_seconds())
+                    })
+                })
+                .map(|usage| usage.windows)
+                .unwrap_or_default();
+            let gateway = agent
+                .metadata
+                .get("worker_transport")
+                .is_some_and(|route| route == "gateway");
+            let who = if gateway {
+                "antigravity (Home Gateway)".to_owned()
+            } else {
+                "antigravity".to_owned()
+            };
+            let none_why = if gateway {
+                "Home Gateway / Antigravity usage unavailable"
+            } else {
+                "Antigravity usage unavailable"
+            };
+            (who, windows, none_why)
+        }
+        _ => anyhow::bail!("unsupported usage-limit provider"),
     };
     let task_ids: Vec<_> = crate::store::open_task_store(root)?
         .list(None)?
@@ -109,43 +114,96 @@ pub fn record_usage_limit(
     })
 }
 
+fn provider_usage_context(
+    agent: &cas_types::Agent,
+    provider: crate::accounts::Provider,
+) -> anyhow::Result<(String, Vec<crate::account_registry::UsageWindow>, &'static str)> {
+    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("account home unavailable"))?;
+    let folder = agent
+        .metadata
+        .get("worker_account_dir")
+        .map(|raw| normalized_worker_account_path(raw))
+        .unwrap_or_else(|| {
+            home.join(if provider == crate::accounts::Provider::Claude {
+                ".claude"
+            } else {
+                ".codex"
+            })
+        });
+    let account = crate::account_registry::account(provider, &home, folder);
+    let account_name = if account.display_name == account.name {
+        account.name.clone()
+    } else {
+        format!("{} ({})", account.display_name, account.name)
+    };
+    // The same reader as spawn selection: the home gateway's, when it's on.
+    let windows =
+        match crate::account_registry::gateway_reading(&home, provider, &account.folder) {
+            Some(read) => read.windows,
+            None => crate::account_registry::usage::account_usage(provider, &account.folder).windows,
+        };
+    Ok((
+        format!("{} account {account_name}", provider.name()),
+        windows,
+        "provider usage unavailable",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// cas-3c50: a Grok worker's limit used to fail with "unsupported usage-limit
-    /// provider", so the supervisor got a bare error instead of a notice.
+    /// cas-3c50 & cas-e8ac: Grok and Antigravity (`agy`) workers used to fail
+    /// with "unsupported usage-limit provider", giving the supervisor a bare
+    /// error instead of a durable notice naming their held task.
     #[test]
-    fn grok_worker_limit_is_reported_with_its_held_task() {
+    fn grok_and_agy_worker_limits_are_reported_with_held_tasks() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::TempDir::new().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
-        let mut worker = cas_types::Agent::new_with_role(
-            "grok-id".into(),
-            "grok-worker".into(),
-            cas_types::AgentRole::Worker,
-        );
-        worker.metadata.insert("worker_cli".into(), "grok".into());
-        crate::store::open_agent_store(&root)
-            .unwrap()
-            .register(&worker)
-            .unwrap();
-        let mut task = cas_types::Task::new("cas-held".into(), "held task".into());
-        task.assignee = Some("grok-worker".into());
-        crate::store::open_task_store(&root)
-            .unwrap()
-            .add(&task)
-            .unwrap();
+        for (id, name, cli, transport, expected_who) in [
+            ("grok-id", "grok-worker", "grok", None, "(grok)"),
+            ("agy-id", "agy-worker", "agy", None, "(antigravity)"),
+            (
+                "agy-gw-id",
+                "agy-gw-worker",
+                "agy",
+                Some("gateway"),
+                "(antigravity (Home Gateway))",
+            ),
+        ] {
+            let mut worker = cas_types::Agent::new_with_role(
+                id.into(),
+                name.into(),
+                cas_types::AgentRole::Worker,
+            );
+            worker.metadata.insert("worker_cli".into(), cli.into());
+            if let Some(route) = transport {
+                worker.metadata.insert("worker_transport".into(), route.into());
+            }
+            crate::store::open_agent_store(&root)
+                .unwrap()
+                .register(&worker)
+                .unwrap();
+            let task_id = format!("cas-held-{id}");
+            let mut task = cas_types::Task::new(task_id.clone(), "held task".into());
+            task.assignee = Some(name.into());
+            crate::store::open_task_store(&root)
+                .unwrap()
+                .add(&task)
+                .unwrap();
 
-        let occurrence = episode_key("session", "grok-worker", "first");
-        let notice = record_usage_limit(&root, "grok-id", &occurrence).unwrap();
-        assert!(
-            notice.contains("grok-worker") && notice.contains("cas-held"),
-            "{notice}"
-        );
-        assert_eq!(
-            record_usage_limit(&root, "grok-id", &occurrence).unwrap(),
-            notice
-        );
+            let occurrence = episode_key("session", name, "first");
+            let notice = record_usage_limit(&root, id, &occurrence).unwrap();
+            assert!(
+                notice.contains(name) && notice.contains(&task_id) && notice.contains(expected_who),
+                "{cli}: {notice}"
+            );
+            assert!(notice.contains("No restart queued."), "{cli}: {notice}");
+            assert_eq!(
+                record_usage_limit(&root, id, &occurrence).unwrap(),
+                notice
+            );
+        }
     }
 }

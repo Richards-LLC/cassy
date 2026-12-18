@@ -245,7 +245,7 @@ fn projects_from_rows(
     let until = |budget| deadline.min(Instant::now() + budget);
     let (live, registered) = pool.install(|| rayon::join(
         || sessions.par_iter()
-            .filter(|session| session.liveness == DaemonLiveness::Live)
+            .filter(|session| session.worker_host.is_none() && session.liveness == DaemonLiveness::Live)
             .filter_map(|session| {
                 let path = Path::new(session.project_dir.as_deref()?);
                 let main = bounded_registry_read(path, until(ROW_BUDGET), |path| {
@@ -544,6 +544,12 @@ mod tests {
         sessions[1].name = "stale-unregistered".into();
         sessions[1].project_dir = Some(unregistered.join("..").join("main").to_string_lossy().into_owned());
         sessions[1].liveness = DaemonLiveness::StaleMetadata;
+        let mut host = sessions[1].clone();
+        host.liveness = DaemonLiveness::Live;
+        host.worker_host = Some(crate::hub::WorkerHostOwner {
+            machine: "Mac".into(), name: "supervisor".into(), session: "owner".into(),
+        });
+        sessions.push(host);
         let projects = projects_from_rows(Vec::new(), &sessions, true).unwrap();
         let listed: Vec<_> = projects.iter().map(|p| (p.path.clone(), p.running_session.as_deref())).collect();
         assert_eq!(listed, vec![(unregistered.canonicalize().unwrap(), Some("live-unregistered"))]);

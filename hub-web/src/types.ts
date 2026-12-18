@@ -49,6 +49,8 @@ export interface SessionUsage {
 }
 
 export interface HubSession {
+  /** A worker-only daemon carries its remote supervisor's identity. */
+  worker_host?: { machine: string; session: string; name: string };
   ended?: SessionEndOutcome;
   /** Hub-persisted dismissal for this session generation, shared by paired devices. */
   dismissed?: boolean;

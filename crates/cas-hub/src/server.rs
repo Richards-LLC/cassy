@@ -788,6 +788,8 @@ async fn health<R: SessionReadModel>(
 struct MachineResponse {
     schema_version: u32,
     machine_id: String,
+    /// WorkerHost.machine is a factory peer ID, distinct from the hub UUID.
+    factory_machine: String,
     version: &'static str,
     /// The installed binary a restart would load; omitted when unreadable.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -821,6 +823,7 @@ async fn machine<R: SessionReadModel>(
         Json(MachineResponse {
             schema_version: super::HUB_SCHEMA_VERSION,
             machine_id: state.machine.id,
+            factory_machine: cas_types::Agent::get_or_generate_machine_id(),
             version: cas_types::CAS_VERSION,
             installed_version,
             capabilities: &[
@@ -997,6 +1000,9 @@ struct SessionsResponse {
     /// Positive stop evidence is separate from navigation. An omitted name
     /// may be filtered or unknown, and must never retire a live attachment.
     stopped_sessions: Vec<HubSession>,
+    /// Keep the roster available without advertising a conversation to older clients.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    worker_hosts: Vec<HubSession>,
 }
 
 #[cfg(test)]
@@ -1103,6 +1109,8 @@ async fn sessions<R: SessionReadModel>(
                     }
                 }
             }
+            let (worker_hosts, sessions): (Vec<_>, Vec<_>) = sessions.into_iter()
+                .partition(|session| session.worker_host.is_some());
             let stopped_sessions = sessions.iter().filter(|session| {
                 session.ended.is_some() || session.liveness == super::DaemonLiveness::StaleMetadata
             }).cloned().collect();
@@ -1113,6 +1121,7 @@ async fn sessions<R: SessionReadModel>(
                 schema_version: super::HUB_SCHEMA_VERSION,
                 freshness_threshold_secs: state.hooks.worker_stale_secs,
                 stopped_sessions,
+                worker_hosts,
                 sessions,
             })
             .into_response(),
@@ -1439,7 +1448,7 @@ pub fn supervisor_sessions(sessions: Vec<HubSession>, _reveal_dormant: bool) -> 
         .filter(|session| {
             session.ended.is_none() && session.liveness == super::DaemonLiveness::Live
         })
-        .filter(|session| !session.supervisor.trim().is_empty())
+        .filter(|session| session.worker_host.is_none() && !session.supervisor.trim().is_empty())
         .collect()
 }
 
@@ -2893,7 +2902,13 @@ mod catalog_visibility_tests {
             workers_stopped: vec![], orphans: vec![], unverified: vec![],
             worker_states: vec![],
         });
-        let all = vec![live, dead, empty, missing, crashed, ended];
+        let mut host = empty.clone();
+        host.name = "worker-host".into();
+        host.dormant = true;
+        host.worker_host = Some(crate::hub::WorkerHostOwner {
+            machine: "Mac".into(), session: live.name.clone(), name: live.supervisor.clone(),
+        });
+        let all = vec![live, dead, empty, missing, crashed, ended, host];
         let visible = supervisor_sessions(all.clone(), false);
         assert_eq!(
             visible.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),

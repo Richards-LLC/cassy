@@ -366,6 +366,7 @@ export function validCachedSession(raw: unknown): HubSession | undefined {
   const row = raw as Record<string, unknown>;
   const text = (key: string) => (typeof row[key] === "string" ? (row[key] as string) : undefined);
   const name = text("name");
+  if (row.worker_host) return undefined;
   const supervisor = text("supervisor");
   const liveness = text("liveness");
   if (!name || supervisor === undefined || !liveness || !LIVENESS.has(liveness)) return undefined;
@@ -397,7 +398,7 @@ export function validCachedSession(raw: unknown): HubSession | undefined {
  * cas-9846: each machine's last session catalog, so a reload while the
  * machine is unreachable shows its conversations (and opens the last one)
  * at once instead of "0 conversations" until it answers. Keyed
- * `<machine>:catalog`, so removing or revoking the machine's pairing purges
+ * `<machine>:catalog-owners`, so removing or revoking the machine's pairing purges
  * it with every other conversation namespace.
  */
 export function catalogCacheStore(storage: StorageLike | undefined): {
@@ -414,7 +415,8 @@ export function catalogCacheStore(storage: StorageLike | undefined): {
     },
     { maxConversations: 20, maxValueChars: 64_000 },
   );
-  const key = (machineId: string) => `${machineId}:catalog`;
+  // The legacy cache stripped ownership, so it cannot safely supply actionable rows.
+  const key = (machineId: string) => `${machineId}:catalog-owners`;
   return {
     load: (machineId) => store.get(key(machineId)),
     save: (machineId, sessions) => {

@@ -265,7 +265,7 @@ describe("grouped project sessions (cas-55a4)", () => {
     await Promise.resolve();
     const retry = control.querySelector<HTMLButtonElement>(".conversation-end-ask")!;
     const error = control.querySelector<HTMLElement>(".conversation-end-error")!;
-    expect(error.textContent).toBeTruthy();
+    expect(error.textContent).toContain(rows[1]!.supervisor);
     // cas-9ae6: focus is back on End session, which reads the failure as its
     // description; the line is not also an alert, so it is said once.
     expect(error.hasAttribute("role")).toBe(false);

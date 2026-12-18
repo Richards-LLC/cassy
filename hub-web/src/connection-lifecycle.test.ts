@@ -1414,7 +1414,7 @@ describe("Commander live connection lifecycle", () => {
     expect(TransportSocket.instances).toHaveLength(1);
   });
 
-  it("retains omitted sessions until explicit stop evidence, then resumes a running replacement", async () => {
+  it.each(["stop", "worker host"])("retains omitted sessions until an explicit %s, then resumes a running replacement", async evidence => {
     transport(true);
     TransportSocket.instances = [];
     vi.stubGlobal("WebSocket", TransportSocket);
@@ -1434,7 +1434,9 @@ describe("Commander live connection lifecycle", () => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
       new URL(String(input)).pathname === "/v1/sessions"
         ? Promise.resolve(Response.json({ sessions: listed ? [{ name: "session-a", supervisor: "supervisor", workers: [], liveness: "live" }] : [],
-          stopped_sessions: stopped ? [{ name: "session-a", supervisor: "supervisor", workers: [], liveness: "stale_metadata" }] : [] }))
+          stopped_sessions: stopped && evidence === "stop" ? [{ name: "session-a", supervisor: "supervisor", workers: [], liveness: "stale_metadata" }] : [],
+          worker_hosts: stopped && !listed && evidence === "worker host" ? [{ name: "session-a", supervisor: "supervisor", workers: [], liveness: "live",
+            worker_host: { machine: "other", session: "session-a", name: "supervisor" } }] : [] }))
         : fetchNow(input, init)));
     await connection.refreshSessions();
     expect(connection.hasLiveAttach("session-a")).toBe(true);

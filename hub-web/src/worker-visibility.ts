@@ -18,7 +18,7 @@ export function readablePanes(panes: readonly PaneInfo[]): PaneInfo[] {
 
 /** A running daemon is distinct from a machine link that cannot be reached. */
 export function sessionRunning(session: HubSession): boolean {
-  return !session.ended && session.liveness === "live" && Boolean(session.supervisor.trim());
+  return !session.worker_host && !session.ended && session.liveness === "live" && Boolean(session.supervisor.trim());
 }
 
 export function sessionReachable(session: HubSession, catalogFresh = true): boolean {
@@ -39,12 +39,15 @@ export function reconcileCatalog(previous: readonly HubSession[], listed: readon
   const reported = new Set(listed.map(session => session.name));
   const known = new Map<string, HubSession>();
   for (const session of previous) {
+    if (session.worker_host) continue;
     if (session.unreachable && !reported.has(session.name)
         && Date.parse(session.last_activity_at ?? session.started_at ?? "") < expireCachedBefore) continue;
     known.set(session.name, { ...session, stale: true });
   }
   for (const session of stopped) if (sessionStopped(session)) known.set(session.name, session);
   for (const session of listed) {
+    // A host report supersedes even a cached supervisor with the same local name.
+    if (session.worker_host) { known.delete(session.name); continue; }
     if (session.liveness === "missing_endpoint" && known.has(session.name)) continue;
     known.set(session.name, session);
   }

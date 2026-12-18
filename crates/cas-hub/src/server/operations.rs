@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
@@ -33,10 +33,16 @@ pub enum EndSessionReceiptOutcome {
     CleanedStale,
 }
 
+#[derive(Deserialize)]
+pub(super) struct EndSessionTarget {
+    started_at: Option<String>,
+}
+
 pub(super) async fn end_session<R: SessionReadModel>(
     State(state): State<HubState<R>>,
     Path(session): Path<String>,
     headers: HeaderMap,
+    Query(expected): Query<EndSessionTarget>,
 ) -> Response {
     let uri = format!("/v1/sessions/{session}");
     let context = match authorize(
@@ -85,8 +91,24 @@ pub(super) async fn end_session<R: SessionReadModel>(
         );
     }
     let name = session.clone();
-    let outcome =
-        tokio::task::spawn_blocking(move || (state.hooks.end_session)(&name)).await;
+    let outcome = tokio::task::spawn_blocking(move || {
+        let host = factory_host();
+        let Some(birth) = host.recorded_birth(&name) else {
+            return Ok(None);
+        };
+        anyhow::ensure!(birth.worker_host.is_none(), "This machine only hosts remote workers.");
+        anyhow::ensure!(
+            expected.started_at.is_none_or(|at| at == birth.created_at),
+            "The selected session has been replaced."
+        );
+        let result = (state.hooks.end_session)(&birth)?;
+        // Check the original process even if shutdown already removed its metadata.
+        anyhow::ensure!(
+            !host.daemon_identity_is_live(&birth),
+            "The session is still running."
+        );
+        Ok::<_, anyhow::Error>(result)
+    }).await;
     if let Some((auth, context)) = audited.as_ref() {
         let (audit_outcome, detail) = match &outcome {
             Ok(Ok(None)) => ("not_found", None),

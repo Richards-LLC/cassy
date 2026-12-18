@@ -147,7 +147,7 @@ const pairingCancellations = new PairingCancellationTracker();
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const supervisorCommands = new Map<string, SupervisorCommandSession>();
 /** `asked`: the card already put this supervisor's own Reload question to the operator. */
-let pendingReload: { machineId: string; session: string; birth?: string; asked: boolean } | undefined;
+let pendingCardCommand: { machineId: string; session: string; birth?: string; command: "mcp" | "finish"; asked: boolean } | undefined;
 let slashCommands: { input: HTMLTextAreaElement; thread: string; palette: SlashCommands } | undefined;
 function supervisorCommandSession(machineId: string, session: string): SupervisorCommandSession {
   const key = sessionKey(machineId, session);
@@ -200,16 +200,16 @@ function supervisorCommandUnavailable(machineId: string, session: string): strin
 }
 /** A card click attaches its own supervisor, then uses the existing command
  * controller. A new selection or session birth cannot inherit that intent. */
-async function reloadCassy(row: ConversationRow): Promise<void> {
+async function requestCardCommand(row: ConversationRow, command: "mcp" | "finish"): Promise<void> {
   const item = sessions.get(row.machineId)?.find(item => item.name === row.session);
-  if (!item || item.ended) return;
-  pendingReload = { machineId: row.machineId, session: row.session, birth: item.started_at, asked: row.reloadCommand !== undefined };
+  if (!item || !sessionRunning(item)) return;
+  pendingCardCommand = { machineId: row.machineId, session: row.session, birth: item.started_at, command, asked: command === "mcp" && row.reloadCommand !== undefined };
   renderConversationList();
   try {
     if (selectedMachineId !== row.machineId || selectedSession !== row.session || conversationConnection(row.machineId, row.session)?.phase !== "live") await openSession(row.machineId, row.session);
-    runPendingReload(row.machineId, row.session);
+    runPendingCardCommand(row.machineId, row.session);
   } catch (error) {
-    if (pendingReload?.machineId === row.machineId && pendingReload.session === row.session) pendingReload = undefined;
+    if (pendingCardCommand?.machineId === row.machineId && pendingCardCommand.session === row.session) pendingCardCommand = undefined;
     toast(String(error), { failure: true }); renderConversationList();
   }
 }
@@ -226,25 +226,33 @@ async function resumeStandby(row: ConversationRow): Promise<void> {
     toast(String(error), { failure: true });
   }
 }
-function runPendingReload(machineId: string, session: string): void {
-  const intent = pendingReload;
+function runPendingCardCommand(machineId: string, session: string): void {
+  const intent = pendingCardCommand;
   if (!intent || intent.machineId !== machineId || intent.session !== session) return;
   const current = sessions.get(machineId)?.find(item => item.name === session);
   if (selectedMachineId !== machineId || selectedSession !== session || !current || current.ended || current.started_at !== intent.birth) {
-    pendingReload = undefined; renderConversationList(); return;
+    pendingCardCommand = undefined; renderConversationList(); return;
   }
   if (conversationConnection(machineId, session)?.phase !== "live") return;
-  pendingReload = undefined;
+  pendingCardCommand = undefined;
   // The supervisor's own command list decides, as it does for the Commands menu.
   const commands = supervisorCommandSession(machineId, session);
-  const entry = commands.entries.find(item => item.id === "mcp");
+  const entry = commands.entries.find(item => item.id === intent.command);
+  if (intent.command === "finish") {
+    const reason = supervisorCommandUnavailable(machineId, session);
+    if (reason || !entry?.available || commands.intent) {
+      toast(reason ?? entry?.reason ?? (commands.intent ? "Finish was not sent. Complete the pending command first." : "Finish is unavailable for this supervisor."), { failure: true });
+      renderConversationList();
+      return;
+    }
+  }
   if (entry && !entry.available) { toast(entry.reason ?? "Reload Cassy is not available for this supervisor."); renderConversationList(); return; }
   const asks = entry !== undefined && confirmText(entry, current.harness) !== undefined;
-  if (asks && !intent.asked) {
+  if (intent.command === "finish" || (asks && !intent.asked)) {
     // The card could not know the question before this supervisor was opened: ask it as the Commands menu does.
     const input = document.querySelector<HTMLTextAreaElement>("#message-text");
     if (input) bindSlashCommands(input);
-    commands.choose("mcp", true, "header");
+    commands.choose(intent.command, true, "header");
     return;
   }
   void commands.run("mcp", asks)
@@ -356,6 +364,7 @@ const installationAccess = new InstallationAccess(installationStore, catalog);
 const machines = new Map<string, StoredMachine>();
 let machineCatalogLoaded = false;
 const sessions = new Map<string, HubSession[]>();
+const workerHosts = new Map<string, HubSession[]>();
 const catalogExpiresAt = new Map<string, number>();
 const catalogExpiryTimers = new Map<string, number>();
 const fleetCatalogUpdatedAt = new Map<string, string>();
@@ -664,8 +673,6 @@ let messageDelivery: { session: string; target: string; clientRef: string } | un
 /** The refused send whose text Edit put back in the composer (F6): the next
  * composer send in that thread is its edited version and retires it. */
 let editingRefused: { threadKey: string; id: string } | undefined;
-/** Sessions this page ended (cas-55a4): they leave the list instead of reading "Unreachable". */
-const endedSessions = new Set<string>();
 // Why a send did not happen has to survive the render that follows it, and has
 // to sit beside the composer: a toast is gone before a phone operator has
 // finished reading it, and a disabled button says nothing at all.
@@ -936,6 +943,19 @@ function setDormantRevealed(next: boolean): void {
   location.assign(route);
 }
 
+/** Only the local roster is an action target. A peer reports capacity by owner. */
+function remoteWorkers(machineId: string, session: HubSession): { name: string; host: string }[] {
+  const owner = machineInfo.get(machineId)?.factory_machine;
+  if (!owner) return [];
+  return [...workerHosts].flatMap(([id, hosts]) => {
+    const machine = machines.get(id);
+    if (!machine || connectionStates.get(id)?.phase !== "live" || Date.now() >= (catalogExpiresAt.get(id) ?? 0)) return [];
+    return hosts.flatMap(({ worker_host, workers }) =>
+      worker_host?.machine === owner && worker_host.session === session.name && worker_host.name === session.supervisor
+        ? workers.map(name => ({ name, host: machineName(machine.label) })) : []);
+  });
+}
+
 function visibleSessions(machineId: string): HubSession[] {
   const fresh = Date.now() < (catalogExpiresAt.get(machineId) ?? Infinity);
   // A healthy transport can outlive catalog failures too. Expiry means
@@ -951,7 +971,7 @@ function selectionStorage(): SelectionStorage | undefined {
 }
 
 function applySelection(next: SessionSelection | undefined): void {
-  if (pendingReload && (next?.machineId !== pendingReload.machineId || next.session !== pendingReload.session)) pendingReload = undefined;
+  if (pendingCardCommand && (next?.machineId !== pendingCardCommand.machineId || next.session !== pendingCardCommand.session)) pendingCardCommand = undefined;
   if (selectedMachineId && selectedSession && (next?.machineId !== selectedMachineId || next.session !== selectedSession)) {
     supervisorCommands.get(sessionKey(selectedMachineId, selectedSession))?.cancel();
     releasePaneControl(selectedMachineId, selectedSession);
@@ -1205,9 +1225,10 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       if (state.phase !== "live") liveSendApprovals.delete(key);
       const attachWasLive = attachStates.get(key)?.phase === "live";
       attachStates.set(key, state);
-      if (state.phase === "live") queueMicrotask(() => runPendingReload(machine.id, session));
-      else if ((state.phase === "failed" || state.phase === "backoff") && pendingReload?.machineId === machine.id && pendingReload.session === session) {
-        pendingReload = undefined; toast("Reload Cassy was not sent. Try again once connected.", { failure: true }); renderConversationList();
+      if (state.phase === "live") queueMicrotask(() => runPendingCardCommand(machine.id, session));
+      else if ((state.phase === "failed" || state.phase === "backoff") && pendingCardCommand?.machineId === machine.id && pendingCardCommand.session === session) {
+        const label = pendingCardCommand.command === "finish" ? "Finish" : "Reload Cassy";
+        pendingCardCommand = undefined; toast(`${label} was not sent. Try again once connected.`, { failure: true }); renderConversationList();
       }
       // cas-ff22: answers in flight on the old socket never come; a live
       // attach re-reads the newest work of whatever shows it.
@@ -1269,6 +1290,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
     onSessions: (listed, freshnessThresholdSecs, stopped) => {
       const previous = new Map((sessions.get(machine.id) ?? []).map(item => [item.name, item]));
       const ttl = freshnessThresholdSecs !== undefined && Number.isFinite(freshnessThresholdSecs) && freshnessThresholdSecs > 0 ? freshnessThresholdSecs * 1000 : Infinity;
+      workerHosts.set(machine.id, listed.filter(item => item.worker_host && item.liveness === "live" && !item.ended));
       const items = reconcileCatalog([...previous.values()], listed, stopped, Date.now() - ttl);
       fleetCatalogUpdatedAt.set(machine.id, new Date().toISOString());
       // cas-9846: the machine answered; its cached catalog gives way, and the
@@ -4514,9 +4536,13 @@ function settleSendsForPairingLoss(machine: StoredMachine): void {
 function settleSendsForStoppedSessions(machine: StoredMachine, listed: readonly HubSession[]): void {
   const destinations = new Map(listed.map(item => [item.name, item]));
   const retired = (key: string, birth?: string) => {
-    const destination = destinations.get(key.slice(machine.id.length + 1));
-    return destination !== undefined && (sessionStopped(destination)
-      || (destination.started_at !== undefined && birth !== undefined && birth !== destination.started_at));
+    const name = key.slice(machine.id.length + 1);
+    const destination = destinations.get(name);
+    // A worker host retires the previous supervisor without leaving a row.
+    // The connection remembers this even if the journal restores after a later poll.
+    if (!destination) return connections.get(machine.id)?.isSessionEnded(name) ?? false;
+    return sessionStopped(destination)
+      || (destination.started_at !== undefined && birth !== undefined && birth !== destination.started_at);
   };
   // Capture the focused composer before the catalog removes its destination;
   // inactive conversations and drafts restored after reload need the same path.
@@ -5275,14 +5301,12 @@ async function endConversationSession(row: ConversationRow): Promise<void> {
   const connection = connections.get(row.machineId);
   if (!connection) throw new Error("this machine is not connected");
   const destination = sessions.get(row.machineId)?.find(item => item.name === row.session);
-  await connection.endSession(row.session);
+  if (!destination || !sessionRunning(destination) || destination.started_at !== row.birth) throw new Error("Session unavailable.");
+  await connection.endSession(row.session, destination.started_at);
   countUsage("session.end");
-  endedSessions.add(sessionKey(row.machineId, row.session));
-  // DELETE's successful response is positive stop evidence even if its
-  // following catalog omits the name, or that read fails altogether.
   const current = sessions.get(row.machineId)?.find(item => item.name === row.session);
   const machine = machines.get(row.machineId);
-  if (destination && current?.started_at === destination.started_at && machine) {
+  if (current?.started_at === destination.started_at && machine) {
     const stopped: HubSession = { ...destination, liveness: "stale_metadata" };
     connection.setSessionEnded(row.session, true);
     settleSendsForStoppedSessions(machine, [stopped]);
@@ -5290,8 +5314,11 @@ async function endConversationSession(row: ConversationRow): Promise<void> {
     if (!conversationPersistenceBlocked.has(row.machineId)) catalogCache.save(row.machineId, sessions.get(row.machineId)!);
   }
   if (selectedMachineId === row.machineId && selectedSession === row.session) commitSelection({ machineId: row.machineId });
-  await connection.refreshSessions().catch(() => undefined);
   render();
+  // The last row takes the whole project card and its inline notice with it.
+  if (!conversationRows.some(other => sessionProjectKey(other) === sessionProjectKey(row) && other.key !== row.key)) {
+    toast(`${row.supervisor} on ${machineName(row.host)} ended.`);
+  }
 }
 
 /**
@@ -5475,10 +5502,16 @@ function renderConversationList(): void {
     const history = conversationHistories.get(key);
     const working = history && supervisorWorking(history, connectionStates.get(machine.id), [...paneLastActivity].some(([paneId, at]) => paneId.startsWith(`${key}:`) && Date.now() - at < WORKING_WINDOW_MS));
     return {
+      birth: session.started_at,
+      finish: machine.scopes.includes("pane-input") && !session.dormant && hubSupports(machine.id, "supervisor_commands")
+        ? (row: ConversationRow) => void requestCardCommand(row, "finish") : undefined,
+      // The open thread already announces command outcomes. Keep the receipt
+      // on the list when the operator leaves that thread.
+      finishReceipt: selected ? undefined : supervisorCommands.get(key)?.finishReceipt,
       mcp_reload_needed: session.mcp_reload_needed,
       supervisor_build: session.supervisor_build,
       crown: projectCrown([session, { crown: bestowedCrowns.get(key) }]),
-      key, reloadCommand: supervisorCommands.get(key)?.entries.find(entry => entry.id === "mcp"), reloadReceipt: (supervisorCommands.get(key)?.visibleReceipts ?? []).filter(receipt => receipt.command === "mcp").at(-1), reloadPending: pendingReload?.machineId === machine.id && pendingReload.session === session.name, reloadUnavailable: !machine.scopes.includes("pane-input") ? "This browser was paired without command control. Pair again with pane:input." : undefined, mcp_version: !session.dormant && session.liveness === "live" ? session.mcp_version : undefined, mcp_loaded_at: !session.dormant && session.liveness === "live" ? session.mcp_loaded_at : undefined, installed_version: session.installed_version, installed_at: session.installed_at, ended: session.ended, dismissed: session.dismissed, harness: session.harness, account_email: session.account_email, supervisor_route: session.supervisor_route, project: session.project, projectName: session.project_name, machine_online: machineOnline, workerCount: session.workers.length, needsYou, operatorReason: waiting > 0 ? "Waiting for your answer" : undefined, operatorQuestion: waiting > 0 ? waitingQuestion(history) : undefined, statusLine: projectStatusLine(statuses.get(key), [session.supervisor, ...((statuses.get(key)?.agents as FleetAgent[] | undefined) ?? []).filter(agent => agent.name === session.supervisor).map(agent => agent.id)].filter((name): name is string => Boolean(name))),  supervisorState: needsYou ? "needs-you" : !machineOnline ? "offline" : working || (summary && !["idle", "blocked"].includes(summary.phase)) ? "working" : "idle", machineId: machine.id, session: session.name, supervisor: session.supervisor, projectDir: session.project_dir, host: machine.label, activityAt: active, ...(Number.isFinite(started) ? { startedAt: started } : {}), canEnd: !session.ended && fleetControlGate(machine.scopes, "end-session", location.origin).allowed, freshness: activityLabel ?? "No activity seen yet", when: time?.short, whenSpoken: time?.spoken, preview: conversationHistories.get(key)?.preview(), draft: conversationDrafts.get(key)?.text, activityLine: plainActivity(session.last_activity), unreachable: Boolean(session.unreachable), standby: session.standby === true, connection: machineOutage ? "Last known" : pendingSessionLabel(session, machineState?.phase === "live") ?? (session.dormant ? "Dormant" : session.liveness === "live" ? `${conversationStatusLabel(machine.id, session.name)}${session.stale ? " · last known" : ""}` : "Session unavailable"), interrupted: !machineOutage && session.liveness === "live" && (session.stale === true || INTERRUPTED_LABELS.has(conversationStatusLabel(machine.id, session.name))), attention: waiting, unread: unreadCount, selected };
+      key, reloadCommand: supervisorCommands.get(key)?.entries.find(entry => entry.id === "mcp"), reloadReceipt: (supervisorCommands.get(key)?.visibleReceipts ?? []).filter(receipt => receipt.command === "mcp").at(-1), reloadPending: pendingCardCommand?.command === "mcp" && pendingCardCommand.machineId === machine.id && pendingCardCommand.session === session.name, reloadUnavailable: !machine.scopes.includes("pane-input") ? "This browser was paired without command control. Pair again with pane:input." : undefined, mcp_version: !session.dormant && session.liveness === "live" ? session.mcp_version : undefined, mcp_loaded_at: !session.dormant && session.liveness === "live" ? session.mcp_loaded_at : undefined, installed_version: session.installed_version, installed_at: session.installed_at, ended: session.ended, dismissed: session.dismissed, harness: session.harness, account_email: session.account_email, supervisor_route: session.supervisor_route, project: session.project, projectName: session.project_name, machine_online: machineOnline, workerCount: session.workers.length + remoteWorkers(machine.id, session).length, needsYou, operatorReason: waiting > 0 ? "Waiting for your answer" : undefined, operatorQuestion: waiting > 0 ? waitingQuestion(history) : undefined, statusLine: projectStatusLine(statuses.get(key), [session.supervisor, ...((statuses.get(key)?.agents as FleetAgent[] | undefined) ?? []).filter(agent => agent.name === session.supervisor).map(agent => agent.id)].filter((name): name is string => Boolean(name))),  supervisorState: needsYou ? "needs-you" : !machineOnline ? "offline" : working || (summary && !["idle", "blocked"].includes(summary.phase)) ? "working" : "idle", machineId: machine.id, session: session.name, supervisor: session.supervisor, projectDir: session.project_dir, host: machine.label, activityAt: active, ...(Number.isFinite(started) ? { startedAt: started } : {}), canEnd: !session.ended && fleetControlGate(machine.scopes, "end-session", location.origin).allowed, freshness: activityLabel ?? "No activity seen yet", when: time?.short, whenSpoken: time?.spoken, preview: conversationHistories.get(key)?.preview(), draft: conversationDrafts.get(key)?.text, activityLine: plainActivity(session.last_activity), unreachable: Boolean(session.unreachable), standby: session.standby === true, connection: machineOutage ? "Last known" : pendingSessionLabel(session, machineState?.phase === "live") ?? (session.dormant ? "Dormant" : session.liveness === "live" ? `${conversationStatusLabel(machine.id, session.name)}${session.stale ? " · last known" : ""}` : "Session unavailable"), interrupted: !machineOutage && session.liveness === "live" && (session.stale === true || INTERRUPTED_LABELS.has(conversationStatusLabel(machine.id, session.name))), attention: waiting, unread: unreadCount, selected };
   }));
   conversationRows = rows;
   // Keep the phone's hidden list current without rebuilding rows in the
@@ -5520,12 +5553,7 @@ function renderConversationList(): void {
 }
 
 function renderConversationRows(container: HTMLElement, rows: ConversationRow[]): void {
-  // cas-55a4: a project's live sessions on one machine sit together, most
-  // recent first and marked; End session is offered there and on dormant rows.
-  const shown = groupConversationRows(filterConversationRows(rows, conversationSearchQuery)).map((row) => ({
-    ...row,
-    canEnd: row.canEnd === true && (row.group !== undefined || sessions.get(row.machineId)?.find((item) => item.name === row.session)?.dormant === true),
-  }));
+  const shown = groupConversationRows(filterConversationRows(rows, conversationSearchQuery));
   conversationList.render(container, shown, (row, event) => {
     // cas-537f: a result opened from the list search is a jump, as Enter is:
     // the full list is back for the next visit.
@@ -5539,7 +5567,7 @@ function renderConversationRows(container: HTMLElement, rows: ConversationRow[])
   }, endConversationSession, { bestow: bestowProjectCrown, canBestow: row => {
     const session = sessions.get(row.machineId)?.find(item => item.name === row.session);
     return session?.liveness === "live" && !session.dormant && fleetControlGate(machines.get(row.machineId)?.scopes ?? [], "bestow-crown", location.origin).allowed;
-  }, reload: row => { void reloadCassy(row); }, resume: row => { void resumeStandby(row); }, machines: [...machines.values()].map((machine) => {
+  }, reload: row => { void requestCardCommand(row, "mcp"); }, resume: row => { void resumeStandby(row); }, machines: [...machines.values()].map((machine) => {
     const state = reachableMachineState(machine.id);
     return { id: machine.id, label: machine.label, online: state?.phase === "live", offlineSince: state && state.phase !== "live" ? state.connectingSince ?? state.since : undefined, runtime: machineInfo.get(machine.id)?.version, installed: machineInstalledVersion(machine.id), latestRelease: latestRelease.version };
   }), restartHub, hubRestartDenied: id => {
@@ -6220,7 +6248,8 @@ function renderStatus(status?: Record<string, unknown>): void {
   const train = status ? releaseProgress(statusEpics, typeof status.focused_epic === "string" ? status.focused_epic : null, statusTasks,
     [session?.supervisor, ...statusAgents.filter(agent => agent.name === session?.supervisor).map(agent => agent.id)].filter((name): name is string => Boolean(name))) : undefined;
   const liveEpics = liveEpicsModel(train?.id);
-  const signature = JSON.stringify([liveEpics, phone, progressSheetOpen(), selectedMachineId, selectedSession, session?.ended, session?.workers, status ?? null, machine?.scopes ?? null, selectedMachineId && selectedSession ? sessionSummaries.get(sessionKey(selectedMachineId, selectedSession)) ?? null : null, statusPending.size, allProgressTasks.has(`${selectedMachineId}:${selectedSession}`), fleetOpsSignature(), selectedMachineId ? machineInfo.get(selectedMachineId)?.previews ?? null : null]);
+  const remote = selectedMachineId && session ? remoteWorkers(selectedMachineId, session) : [];
+  const signature = JSON.stringify([liveEpics, remote, phone, progressSheetOpen(), selectedMachineId, selectedSession, session?.ended, session?.workers, status ?? null, machine?.scopes ?? null, selectedMachineId && selectedSession ? sessionSummaries.get(sessionKey(selectedMachineId, selectedSession)) ?? null : null, statusPending.size, allProgressTasks.has(`${selectedMachineId}:${selectedSession}`), fleetOpsSignature(), selectedMachineId ? machineInfo.get(selectedMachineId)?.previews ?? null : null]);
   if (container.dataset.signature === signature && container.isConnected && fleetFocusNext === undefined) return;
   container.dataset.signature = signature;
   // A shell replacement preserves this selection's in-flight request ownership.
@@ -6388,7 +6417,8 @@ function renderStatus(status?: Record<string, unknown>): void {
     }
     container.append(headerControls(document, ops, fleetHeaderPanel));
   }
-  if (workers.length > 0) container.append(sectionLabel("Workers", workers.length));
+  const workerCount = workers.length + remote.length;
+  if (workerCount) container.append(sectionLabel("Workers", workerCount));
   for (const worker of workers) {
     const row = document.createElement("article"); row.className = "status-row status-agent"; row.dataset.testid = "status-agent";
     const line = document.createElement("div"); line.className = "status-line";
@@ -6408,6 +6438,12 @@ function renderStatus(status?: Record<string, unknown>): void {
     const at = metadata?.latest_activity?.created_at_rfc3339 ? Date.parse(metadata.latest_activity.created_at_rfc3339) : NaN;
     activity.textContent = Number.isFinite(at) ? `Last activity ${new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", hour12: true })}` : "Last activity not reported";
     row.append(activity);
+    container.append(row);
+  }
+  for (const worker of remote) {
+    const row = document.createElement("article");
+    row.className = "status-row status-agent";
+    row.append(identifier(worker.name), chip(worker.host));
     container.append(row);
   }
   const scopeKey = `${selectedMachineId}:${selectedSession}`;
@@ -6448,7 +6484,7 @@ function renderStatus(status?: Record<string, unknown>): void {
     empty.textContent = showAll ? "No tasks reported." : "No active tasks for this supervisor. All tasks opens the board.";
     container.append(empty);
   }
-  contextProgress = Boolean(release) || Boolean(summary) || workers.length > 0 || tasks.length > 0;
+  contextProgress = Boolean(release) || Boolean(summary) || workerCount > 0 || tasks.length > 0;
   scheduleConversationLayout();
   if (!contextProgress) {
     const empty = document.createElement("p");
@@ -7260,7 +7296,7 @@ async function forgetPairedMachine(id: string): Promise<void> {
   }
   catch { if (error) { error.hidden = false; error.textContent = 'Could not remove this pairing. Try again.'; } else toast('Could not remove this pairing. Try again.', { failure: true }); return; }
   connections.get(id)?.stop(); firstConnections.forget(id);
-  connections.delete(id); machines.delete(id); sessions.delete(id); cachedCatalogs.delete(id); themes.forget(id);
+  connections.delete(id); machines.delete(id); sessions.delete(id); workerHosts.delete(id); cachedCatalogs.delete(id); themes.forget(id);
   if (previewedSession?.machineId === id) previewedSession = undefined;
   // cas-093d: a removed machine has no start-sessions permission to re-allow.
   if (launchDroppedMachines.delete(id)) saveLaunchDropped(launchDroppedStorage, launchDroppedMachines);

@@ -20,6 +20,7 @@ const VISUAL_PAGE_CSP = runtime.visualPageCsp;
 export const SCOPES = ["machine-read", "session-read", "pane-read", "pane-input", "message-send", "pane-interrupt"];
 
 export type Session = {
+  worker_host?: { machine: string; name: string; session: string };
   name: string;
   supervisor: string;
   project_dir: string;
@@ -1221,7 +1222,7 @@ export class HubDouble {
       this.observed();
       const capabilities = ["session_index", "daemon_attach", "machine_events", "operator_pairing", ...(this.options.commands?.length ? ["supervisor_commands"] : []), ...(this.options.multiplex ? ["machine_multiplex_v2"] : [])];
       const defaultCli = this.options.launch?.[machineId]?.defaultCli;
-      return route.fulfill({ json: { schema_version: 1, version: this.options.versions?.[machineId] ?? "journey-double", ...(this.options.installedVersions?.[machineId] ? { installed_version: this.options.installedVersions[machineId] } : {}), capabilities, ...(defaultCli ? { default_supervisor_cli: defaultCli } : {}) } });
+      return route.fulfill({ json: { schema_version: 1, factory_machine: machineId, version: this.options.versions?.[machineId] ?? "journey-double", ...(this.options.installedVersions?.[machineId] ? { installed_version: this.options.installedVersions[machineId] } : {}), capabilities, ...(defaultCli ? { default_supervisor_cli: defaultCli } : {}) } });
     }
     if (path === "/v1/machine/restart" && method === "POST") {
       const scopes = this.scopesFor(machineId);
@@ -1264,6 +1265,9 @@ export class HubDouble {
       const sessions = this.machine(machineId).sessions;
       const index = sessions.findIndex((candidate) => candidate.name === session);
       if (index < 0) return route.fulfill({ status: 404 });
+      const target = sessions[index]!;
+      const birth = url.searchParams.get("started_at");
+      if (target.worker_host || (birth !== null && birth !== target.started_at)) return route.fulfill({ status: 500, json: { error: "end_failed" } });
       const [row] = sessions.splice(index, 1);
       // Only a running daemon is ended; with none, end_session just cleans up its metadata (EndSessionOutcome).
       return fulfillWire(route, "EndSessionReceipt", { json: { session, outcome: row!.liveness === "live" && !row!.ended ? "ended" : "cleaned_stale" } });
@@ -1279,9 +1283,10 @@ export class HubDouble {
         dismissed: session.dismissed ?? false,
         mcp_reload_needed: session.mcp_reload_needed ?? false,
       }));
-      const sessions = catalog.filter(session => !session.ended && session.liveness === "live" && session.ws_port !== null && session.supervisor.trim());
-      const stopped_sessions = catalog.filter(session => session.ended || session.liveness === "stale_metadata");
-      await fulfillWire(route, "SessionsResponse", { json: { schema_version: 1, freshness_threshold_secs: 30, sessions, stopped_sessions } });
+      const worker_hosts = catalog.filter(session => session.worker_host);
+      const sessions = catalog.filter(session => !session.worker_host && !session.ended && session.liveness === "live" && session.ws_port !== null && session.supervisor.trim());
+      const stopped_sessions = catalog.filter(session => !session.worker_host && (session.ended || session.liveness === "stale_metadata"));
+      await fulfillWire(route, "SessionsResponse", { json: { schema_version: 1, freshness_threshold_secs: 30, sessions, stopped_sessions, ...(worker_hosts.length ? { worker_hosts } : {}) } });
       // Counted once the page has the answer, so a waiter that resumes on it
       // never races the response it is waiting for.
       this.catalogFetches.set(machineId, (this.catalogFetches.get(machineId) ?? 0) + 1);

@@ -61,6 +61,7 @@ function revealDormant(): boolean {
 export type AuthFailureKind = "expired" | "revoked" | "scope-mismatch" | "needs-pairing";
 
 export interface HubMachineInfo {
+  factory_machine?: string;
   schema_version: number;
   version: string;
   /** The `cas` binary installed on the machine, when its hub can read it (cas-d786). */
@@ -764,16 +765,17 @@ export class HubConnectionSupervisor {
   async refreshSessions(signal: AbortSignal = AbortSignal.timeout(SOCKET_PROBE_TIMEOUT_MS)): Promise<HubSession[]> {
     signal.throwIfAborted();
     if (!this.catalogRequest) this.catalogRequest = (async () => {
-      const response = await this.request<{ sessions: HubSession[]; freshness_threshold_secs?: number; stopped_sessions?: HubSession[] }>("GET", sessionsPath(revealDormant()), undefined, signal);
+      const response = await this.request<{ sessions: HubSession[]; worker_hosts?: HubSession[]; freshness_threshold_secs?: number; stopped_sessions?: HubSession[] }>("GET", sessionsPath(revealDormant()), undefined, signal);
       signal.throwIfAborted();
       const stopped = (response.stopped_sessions ?? []).filter(sessionStopped);
-      for (const session of [...stopped, ...response.sessions]) {
+      const listed = [...response.sessions, ...(response.worker_hosts ?? [])];
+      for (const session of [...stopped, ...listed]) {
         const previous = this.sessionBirths.get(session.name);
-        if (sessionStopped(session) || (previous && session.started_at && previous !== session.started_at)) this.setSessionEnded(session.name, true);
+        if (session.worker_host || sessionStopped(session) || (previous && session.started_at && previous !== session.started_at)) this.setSessionEnded(session.name, true);
       }
       // Let the owner archive the old birth's words before any attach can
       // announce Live and flush. Missing rows never retire stream demand.
-      this.callbacks.onSessions(response.sessions, response.freshness_threshold_secs, stopped);
+      this.callbacks.onSessions(listed, response.freshness_threshold_secs, stopped);
       for (const session of response.sessions.filter(sessionRunning)) {
         if (session.started_at) this.sessionBirths.set(session.name, session.started_at);
         this.setSessionEnded(session.name, false);
@@ -1131,8 +1133,21 @@ export class HubConnectionSupervisor {
   }
 
   /** Stop the daemon through the hub; requires factory-manage. */
-  async endSession(session: string): Promise<{ session: string; outcome: "ended" | "cleaned_stale" }> {
-    return this.request("DELETE", `/v1/sessions/${encodeURIComponent(session)}`);
+  async endSession(session: string, startedAt?: string): Promise<void> {
+    const query = startedAt ? `?started_at=${encodeURIComponent(startedAt)}` : "";
+    const receipt = await this.request<{ session: string; outcome: string }>(
+      "DELETE", `/v1/sessions/${encodeURIComponent(session)}${query}`,
+    );
+    if (receipt?.session !== session || !["ended", "cleaned_stale"].includes(receipt.outcome)) {
+      throw new Error("Exit was not confirmed.");
+    }
+    // A read started before DELETE cannot confirm it. Pair the machine's
+    // process receipt with a new catalog read before retiring the row.
+    await this.catalogRequest?.catch(() => {});
+    const listed = await this.refreshSessions();
+    if (listed.some(item => item.name === session && !sessionStopped(item))) {
+      throw new Error("The session is still running.");
+    }
   }
 
   /** Restart this machine's hub on its installed binary (cas-b01a). The hub
@@ -1507,7 +1522,11 @@ export class HubConnectionSupervisor {
     else await installationLock(this.machine.id, rotate);
   }
 
-  /** A confirmed stop or catalog removal fences retries; transport closure alone does not. */
+  isSessionEnded(session: string): boolean {
+    return this.endedSessions.has(session);
+  }
+
+  /** A confirmed stop or worker-host replacement fences retries; omission alone does not. */
   setSessionEnded(session: string, ended: boolean): void {
     if (!ended) {
       if (this.endedSessions.delete(session) && this.endedAttachRequests.delete(session)) {

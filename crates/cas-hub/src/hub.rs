@@ -555,10 +555,21 @@ pub struct HubCrown {
     pub held_by_session: bool,
 }
 
+/// The remote supervisor a worker-only daemon serves. Keep train credentials local.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(test, derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
+pub struct WorkerHostOwner {
+    pub machine: String,
+    pub session: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(test, derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
 pub struct HubSession {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_host: Option<WorkerHostOwner>,
     /// The live supervisor's fingerprinted MCP daemon epoch, not the hub binary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_version: Option<String>,
@@ -944,6 +955,7 @@ impl LocalSessionReadModel {
             let project_name = cas_root.as_deref().and_then(project_display_name);
             rows.push(HubSession {
                 name: receipt.metadata.name,
+                worker_host: identity.worker_host,
                 mcp_version: None,
                 mcp_loaded_at: None,
                 installed_version: None,
@@ -1120,6 +1132,11 @@ pub fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSes
     let effort = supervisor.and_then(|agent| agent.effort.clone());
     HubSession {
         name: session.name.clone(),
+        worker_host: session.metadata.worker_host.as_ref().map(|owner| WorkerHostOwner {
+            machine: owner.machine.clone(),
+            session: owner.session.clone(),
+            name: owner.name.clone(),
+        }),
         mcp_version: None,
         mcp_loaded_at: None,
         installed_version: None,
@@ -1450,6 +1467,7 @@ impl SessionReadModel for RecordingReadModel {
 pub fn fixture_session(name: &str) -> HubSession {
     HubSession {
         name: name.to_owned(),
+        worker_host: None,
         mcp_version: None,
         mcp_loaded_at: None,
         installed_version: None,

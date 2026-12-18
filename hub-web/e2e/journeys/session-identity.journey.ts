@@ -66,8 +66,8 @@ for (const identity of ["resume", "replacement", "unknown"] as const) {
   });
 }
 
-for (const order of ["catalog-first", "journal-first"] as const) {
-test(`HUB-J14 a stopped catalog ${order === "catalog-first" ? "before" : "after"} journal restoration still exposes the saved message`, journeyPart, async ({ page, journey }) => {
+for (const [evidence, order] of [["stopped", "catalog-first"], ["stopped", "journal-first"], ["worker host", "catalog-first"]] as const) {
+test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "after"} journal restoration still exposes the saved message`, journeyPart, async ({ page, journey }) => {
   const machine: Machine = { id: "atlas", label: "Atlas", sessions: [{ name: "restore-test", project_dir: "/projects/cas-src", supervisor: "supervisor", workers: [], liveness: "live", started_at: journeyStamp(-60000) }] };
   const hub = await journey.hub({ machines: [machine], paired: [machine.id], multiplex: true });
   await journey.open(); await showConversationList(page); await projectRows(page, "cas-src").click();
@@ -77,7 +77,10 @@ test(`HUB-J14 a stopped catalog ${order === "catalog-first" ? "before" : "after"
   await composer(page).fill("Restore before retiring my words");
   await page.getByRole("button", { name: /^Send to the .+ supervisor$/ }).click();
   await expect(heldLine(page)).toHaveCount(1);
-  machine.sessions[0]!.liveness = "stale_metadata";
+  if (evidence === "worker host") {
+    await composer(page).fill("Draft for the former supervisor");
+    machine.sessions[0]!.worker_host = { machine: "boreal", session: "restore-test", name: "supervisor" };
+  } else machine.sessions[0]!.liveness = "stale_metadata";
   await page.addInitScript((order) => {
     // A cold catalog makes the initial empty list observable before the reply.
     if (order === "catalog-first") localStorage.removeItem("cas-commander-conversation:catalog:v1");
@@ -124,8 +127,11 @@ test(`HUB-J14 a stopped catalog ${order === "catalog-first" ? "before" : "after"
   await journey.stage("Saved words survive both catalog and journal arrival orders", async () => {
     const saved = page.getByRole("region", { name: "Saved messages" });
     await expect(saved).toBeVisible();
-    await saved.getByText("Details", { exact: true }).click();
+    const details = saved.getByText("Details", { exact: true });
+    await expect(details).toHaveCount(evidence === "worker host" ? 2 : 1);
+    for (const summary of await details.all()) await summary.click();
     await expect(saved).toContainText("Restore before retiring my words");
+    if (evidence === "worker host") await expect(saved).toContainText("Draft for the former supervisor");
     expect(hub.sends).toHaveLength(0);
   });
 });
@@ -518,9 +524,9 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
     await backToList();
     // cas-ade2: noble-cheetah-84 is the second row by supervisor name.
     const end = list.getByTestId("conversation-end").nth(1);
-    // cas-f60a: a double-click on End session opens the confirmation and
+    // cas-f60a: a double-click on Exit opens the confirmation and
     // nothing more. Its destructive button is never where the pointer was.
-    const ask = end.getByRole("button", { name: "End session noble-cheetah-84 on Atlas" });
+    const ask = end.getByRole("button", { name: "Exit noble-cheetah-84 on Atlas" });
     await expect(ask).toBeVisible();
     const box = (await ask.boundingBox())!;
     const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -528,20 +534,20 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
     await expect(end.getByTestId("conversation-end-question")).toContainText("noble-cheetah-84");
     expect(hub.ends).toEqual([]);
     // cas-488f: ask the hit test a yes/no question. Whatever is under the
-    // pointer (Cancel, the question, or nothing), it must not be End session.
+    // pointer (Cancel, the question, or nothing), it must not be Exit.
     const underPointer = await page.evaluate(({ x, y }) => {
       const hit = document.elementFromPoint(x, y);
       return { hit: hit ? `${hit.tagName.toLowerCase()}.${hit.className}` : "nothing", confirm: Boolean(hit?.closest(".conversation-end-confirm")) };
     }, point);
     expect(underPointer.confirm, `the confirm is not under the pointer (hit: ${underPointer.hit})`).toBe(false);
-    // Cancel comes first and End session's confirmation directly after it.
-    await expect(end.getByRole("button")).toHaveText(["Cancel", "End session"]);
+    // Cancel comes first and Exit's confirmation directly after it.
+    await expect(end.getByRole("button")).toHaveText(["Cancel", "Exit"]);
     // cas-d6bf: a lower row's confirmation is in view and focused, and the list stays whole.
     await expect(end.getByRole("button", { name: "Cancel" })).toBeFocused();
-    await expect(end.getByRole("button", { name: "End session", exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(end.getByRole("button", { name: "Exit", exact: true })).toBeInViewport({ ratio: 1 });
     await expect(rows).toHaveCount(3);
     expect(hub.ends).toEqual([]);
-    await end.getByRole("button", { name: "End session", exact: true }).click();
+    await end.getByRole("button", { name: "Exit", exact: true }).click();
     await expect(row("noble-cheetah-84")).toHaveCount(0);
     expect(hub.ends).toEqual([{ machine: "atlas", session: NOBLE, scopes: [...SCOPES, "factory-manage"] }]);
     await expect(list.getByTestId("conversation-group-head")).toContainText("2");

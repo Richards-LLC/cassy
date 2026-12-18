@@ -407,6 +407,18 @@ describe('conversation evidence', () => {
     const node = container.firstElementChild as HTMLButtonElement; node.focus();
     list.render(container, [{ ...row, freshness: 'Catalog checked 1m ago' }, { ...row, key: 'b:same', machineId: 'b' }], vi.fn());
     expect(document.activeElement).toBe(node); expect(container.children).toHaveLength(2);
+
+    const finish = vi.fn();
+    const end = vi.fn(async () => {});
+    const peer = { ...row, key: 'b:same', machineId: 'b', host: 'Boreal', canEnd: true, finish, birth: 'original' };
+    list.render(container, [{ ...row, finish }, peer], vi.fn(), end);
+    container.querySelectorAll<HTMLButtonElement>('.conversation-finish-ask')[1]!.click();
+    expect(finish).toHaveBeenCalledWith(peer);
+    container.querySelector<HTMLButtonElement>('.conversation-end-ask')!.click();
+    expect(container.querySelector('.conversation-end-confirm')).not.toBeNull();
+    list.render(container, [{ ...row, finish }, { ...peer, birth: 'replacement' }], vi.fn(), end);
+    expect(container.querySelector('.conversation-end-confirm')).toBeNull();
+    expect(end).not.toHaveBeenCalled();
   });
   describe('a tap opens the row it pressed while the list changes under it (cas-4646)', () => {
     const pointer = (type: string, target: Element, init: { pointerType?: string; x?: number; y?: number } = {}) => {

@@ -12,7 +12,9 @@
 //! from everything waiting then. A moved target or a changed member spends the
 //! proof and the candidate is rebuilt. A red batch drops the one member whose
 //! own tip run is red and proves the reduced batch once; with no single
-//! culprit, or a red re-proof, every member proves alone. A red proof never
+//! culprit, or a red re-proof, a multi-member batch bisects into halves until a
+//! failing member is isolated, and remaining queued halves re-batch with
+//! waiting deliveries once a red member is removed. A red proof never
 //! lands a member, and a batch lands only once each member passed its own
 //! merge gates.
 //!
@@ -127,9 +129,8 @@ struct Unbuilt {
 #[serde(default)]
 struct State {
     waiting: Vec<Member>,
-    /// Members that prove alone: a red batch had no clear culprit, or the
-    /// batch could not carry them.
     singles: Vec<Member>,
+    pending_batches: Vec<Vec<Member>>,
     candidate: Option<Candidate>,
     red: Vec<Red>,
     unbuilt: Vec<Unbuilt>,
@@ -143,6 +144,7 @@ impl State {
     fn members(&self) -> impl Iterator<Item = &Member> {
         self.waiting.iter()
             .chain(&self.singles)
+            .chain(self.pending_batches.iter().flatten())
             .chain(self.candidate.iter().flat_map(|candidate| &candidate.members))
             .chain(self.red.iter().map(|red| &red.member))
             .chain(self.unbuilt.iter().map(|unbuilt| &unbuilt.member))
@@ -163,11 +165,30 @@ impl State {
         }
     }
 
+    fn rebatch_pending(&mut self) {
+        let pending: Vec<Member> = self.pending_batches.drain(..).flatten().collect();
+        self.waiting.splice(0..0, pending);
+    }
+
+    fn retain_pending(&mut self, keep: impl Fn(&Member) -> bool) {
+        let mut changed = false;
+        for batch in &mut self.pending_batches {
+            let before = batch.len();
+            batch.retain(&keep);
+            changed |= batch.len() != before;
+        }
+        self.pending_batches.retain(|batch| !batch.is_empty());
+        if changed {
+            self.rebatch_pending();
+        }
+    }
+
     /// Spend the candidate in flight; its members go back to the queue.
     fn dissolve(&mut self, alone: impl Fn(&Member) -> bool) -> Option<Candidate> {
         let candidate = self.candidate.take()?;
         let (alone, rest): (Vec<Member>, Vec<Member>) = candidate.members.iter().cloned().partition(alone);
         self.singles.extend(alone);
+        self.rebatch_pending();
         self.waiting.splice(0..0, rest);
         Some(candidate)
     }
@@ -559,6 +580,7 @@ impl Engine<'_> {
         }
         state.waiting.retain(&standing);
         state.singles.retain(&standing);
+        state.retain_pending(&standing);
         // A red run that was rerun is red no longer: the delivery is forgiven
         // and proven again from the queue.
         state.red.retain(|red| standing(&red.member) && !self.runs(&red.head).is_some_and(|runs| {
@@ -574,6 +596,7 @@ impl Engine<'_> {
                 // proof is spent. What still stands is proven again, first.
                 if !git.is_ancestor(&head, tip) {
                     self.retire(state, &candidate);
+                    state.rebatch_pending();
                 }
                 state.waiting.splice(0..0, live);
             } else {
@@ -590,14 +613,19 @@ impl Engine<'_> {
                         };
                         // A red batch gets one re-proof, without its culprit.
                         let culprit = if candidate.reproof { None } else { self.culprit(&candidate) };
-                        if candidate.members.len() == 1 {
+                        if candidate.members.len() <= 1 {
                             state.red.extend(candidate.members.iter().map(red));
+                            state.rebatch_pending();
                         } else if let Some(culprit) = culprit {
                             let mut reduced = candidate.members;
                             state.red.push(red(&reduced.remove(culprit)));
+                            state.rebatch_pending();
                             next = Some((reduced, true, false));
                         } else {
-                            state.singles.splice(0..0, candidate.members);
+                            let mid = candidate.members.len().div_ceil(2);
+                            let mut left = candidate.members;
+                            let right = left.split_off(mid);
+                            state.pending_batches.splice(0..0, [left, right]);
                         }
                     }
                     // Unreadable CI is no answer; a running or complete proof stands.
@@ -609,6 +637,7 @@ impl Engine<'_> {
             let (members, reproof, republished) = match next {
                 Some(next) => next,
                 None if !state.singles.is_empty() => (vec![state.singles.remove(0)], false, false),
+                None if !state.pending_batches.is_empty() => (state.pending_batches.remove(0), false, false),
                 None => (std::mem::take(&mut state.waiting), false, false),
             };
             self.build(state, tip, members, reproof, republished);
@@ -626,6 +655,7 @@ impl Engine<'_> {
         }
         state.waiting.retain(keep);
         state.singles.retain(keep);
+        state.retain_pending(keep);
         state.red.retain(|red| keep(&red.member));
         state.unbuilt.retain(|unbuilt| keep(&unbuilt.member));
         if !state.members().any(|own| own == member) {
@@ -1052,7 +1082,10 @@ pub fn candidate_ci_status(root: &Path, repo: &Path, target: &str, task: &str, c
     let Some(candidate) = state.candidate.as_ref().filter(|candidate| holds(&candidate.members)) else {
         // Behind a candidate in flight it waits for that one to finish.
         // Anything else is the merge's own pass to build, or its gate to explain.
-        return Some(if state.candidate.is_some() && (holds(&state.waiting) || holds(&state.singles)) { CiStatus::Pending } else {
+        let queued = holds(&state.waiting)
+            || holds(&state.singles)
+            || state.pending_batches.iter().any(|batch| holds(batch));
+        return Some(if state.candidate.is_some() && queued { CiStatus::Pending } else {
             CiStatus::Green { sha: ci_sha.to_string() }
         });
     };
@@ -1275,6 +1308,15 @@ mod tests {
             landing.observe_others(self.root(), &self.repo, "main", &landed, "supervisor").unwrap();
             Ok(landed)
         }
+
+        fn land_batch(&self, members: &[Member]) -> String {
+            let (last, earlier) = members.split_last().expect("non-empty batch");
+            for member in earlier {
+                let hold = self.merge(member).unwrap_err();
+                assert!(hold.note.contains("still owed"), "{hold:?}");
+            }
+            self.merge(last).unwrap()
+        }
     }
 
     /// The commit a held merge waits on.
@@ -1400,12 +1442,164 @@ mod tests {
     #[test]
     fn legacy_red_without_base_loads_for_reproof() {
         let state: State = serde_json::from_value(serde_json::json!({
+            "waiting": [{"task": "cas-w", "branch": "factory/w", "sha": "w", "parked": true}],
+            "singles": [{"task": "cas-s", "branch": "factory/s", "sha": "s", "parked": true}],
             "red": [{
                 "member": {"task": "cas-a", "branch": "factory/a", "sha": "a", "parked": true},
                 "head": "failed", "reason": "build failed"
             }]
         })).unwrap();
         assert!(state.red[0].base.is_empty());
+        assert!(state.pending_batches.is_empty(), "old JSON without pending_batches defaults empty");
+        assert_eq!(state.waiting.len(), 1);
+        assert_eq!(state.singles.len(), 1);
+    }
+
+    #[test]
+    fn red_batch_without_culprit_bisects_and_rebatches_healthy_queue() {
+        let fixture = Fixture::new();
+        let members: Vec<Member> = (1..=12).map(|i| fixture.delivery(&format!("m{i:02}"))).collect();
+        let waiting = fixture.delivery("wait");
+        for member in members.iter().chain(std::iter::once(&waiting)) {
+            fixture.checks(&member.sha, &complete());
+        }
+        let red = complete_except("suite shard 2/3", Some("failure"));
+
+        fixture.stage(&members);
+        fixture.stage(std::slice::from_ref(&waiting));
+        let batch12 = fixture.candidate();
+        assert_eq!(batch12.members, members);
+        assert_eq!(fixture.state().waiting, vec![waiting.clone()]);
+
+        fixture.checks(batch12.head(), &red);
+        let refused = fixture.admit(&members[0]).unwrap_err();
+        assert!(matches!(&refused.refusal, Refusal::Ci(BranchCiState::Red { sha, .. }) if sha == batch12.head()), "{refused:?}");
+        assert_eq!(fixture.tip(), fixture.base, "red candidate must never land");
+
+        fixture.stage(&[]);
+        let left6 = fixture.candidate();
+        assert_eq!(left6.members, members[0..6]);
+        let state = fixture.state();
+        assert!(state.singles.is_empty(), "bisection must not explode into singles: {state:?}");
+        assert_eq!(state.pending_batches, vec![members[6..12].to_vec()]);
+        assert_eq!(state.waiting, vec![waiting.clone()]);
+        assert_eq!(fixture.retry(&members[6]), CiStatus::Pending, "queued bisection half waits behind active half");
+
+        fixture.checks(left6.head(), &complete());
+        assert_eq!(fixture.land_batch(&members[0..6]), left6.head());
+        assert_eq!(fixture.tip(), left6.head());
+
+        fixture.stage(&[]);
+        let right6 = fixture.candidate();
+        assert_eq!(right6.base, left6.head());
+        assert_eq!(right6.members, members[6..12]);
+        assert!(fixture.state().pending_batches.is_empty());
+        assert_eq!(fixture.state().waiting, vec![waiting.clone()]);
+        fixture.checks(right6.head(), &red);
+
+        fixture.stage(&[]);
+        let left3 = fixture.candidate();
+        assert_eq!(left3.members, members[6..9]);
+        assert_eq!(fixture.state().pending_batches, vec![members[9..12].to_vec()]);
+        fixture.checks(left3.head(), &red);
+
+        fixture.stage(&[]);
+        let pair = fixture.candidate();
+        assert_eq!(pair.members, members[6..8]);
+        assert_eq!(fixture.state().pending_batches, vec![vec![members[8].clone()], members[9..12].to_vec()]);
+        fixture.checks(pair.head(), &red);
+
+        fixture.stage(&[]);
+        let solo_m07 = fixture.candidate();
+        assert_eq!(solo_m07.members, vec![members[6].clone()]);
+        assert_eq!(
+            fixture.state().pending_batches,
+            vec![vec![members[7].clone()], vec![members[8].clone()], members[9..12].to_vec()],
+        );
+        fixture.checks(solo_m07.head(), &complete());
+        assert_eq!(fixture.land_batch(&members[6..7]), solo_m07.head());
+
+        fixture.stage(&[]);
+        let solo_m08 = fixture.candidate();
+        assert_eq!(solo_m08.base, solo_m07.head());
+        assert_eq!(solo_m08.members, vec![members[7].clone()]);
+        fixture.checks(solo_m08.head(), &red);
+
+        fixture.stage(&[]);
+        let rebatched = fixture.candidate();
+        let expected_tail = vec![
+            members[8].clone(),
+            members[9].clone(),
+            members[10].clone(),
+            members[11].clone(),
+            waiting.clone(),
+        ];
+        assert_eq!(rebatched.members, expected_tail);
+        let state = fixture.state();
+        assert!(state.pending_batches.is_empty(), "remaining halves must re-batch after Red isolation: {state:?}");
+        assert!(state.singles.is_empty());
+        assert!(state.waiting.is_empty());
+        assert_eq!(state.red.len(), 1);
+        assert_eq!(state.red[0].member, members[7]);
+        let refused_m08 = fixture.merge(&members[7]).unwrap_err();
+        assert!(matches!(&refused_m08.refusal, Refusal::Ci(BranchCiState::Red { sha, .. }) if sha == solo_m08.head()), "{refused_m08:?}");
+
+        fixture.checks(rebatched.head(), &complete());
+        assert_eq!(fixture.land_batch(&expected_tail), rebatched.head());
+        let generated = fixture.generated(&fixture.tip());
+        for member in members.iter().filter(|m| m.task != members[7].task).chain(std::iter::once(&waiting)) {
+            let file = format!("{}.rs", member.task.strip_prefix("cas-").unwrap());
+            assert!(generated.contains(&file), "{file} should have landed: {generated}");
+        }
+        assert!(!generated.contains("m08.rs"), "isolated red member must not land: {generated}");
+    }
+
+    #[test]
+    fn single_member_red_records_red_and_reopened_member_rebatches() {
+        let fixture = Fixture::new();
+        let solo = fixture.delivery("solo");
+        fixture.checks(&solo.sha, &complete());
+        let red = complete_except("suite shard 2/3", Some("failure"));
+
+        fixture.stage(std::slice::from_ref(&solo));
+        let solo_cand = fixture.candidate();
+        fixture.checks(solo_cand.head(), &red);
+        fixture.stage(&[]);
+        let state = fixture.state();
+        assert!(state.candidate.is_none());
+        assert!(state.pending_batches.is_empty());
+        assert!(state.singles.is_empty());
+        assert_eq!(state.red.len(), 1);
+        assert_eq!(state.red[0].member, solo);
+        let refused = fixture.merge(&solo).unwrap_err();
+        assert!(matches!(&refused.refusal, Refusal::Ci(BranchCiState::Red { sha, .. }) if sha == solo_cand.head()), "{refused:?}");
+        assert_eq!(fixture.tip(), fixture.base);
+
+        let mut solo_task = fixture.task(&solo);
+        solo_task.status = cas_types::TaskStatus::Open;
+        crate::store::open_task_store(fixture.root()).unwrap().update(&solo_task).unwrap();
+
+        let (a, b, c, d) = (fixture.delivery("a"), fixture.delivery("b"), fixture.delivery("c"), fixture.delivery("d"));
+        for m in [&a, &b, &c, &d] {
+            fixture.checks(&m.sha, &complete());
+        }
+        fixture.stage(&[a.clone(), b.clone(), c.clone(), d.clone()]);
+        let batch4 = fixture.candidate();
+        fixture.checks(batch4.head(), &red);
+        fixture.stage(&[]);
+        assert_eq!(fixture.candidate().members, [a.clone(), b.clone()]);
+        assert_eq!(fixture.state().pending_batches, vec![vec![c.clone(), d.clone()]]);
+
+        let mut task_a = fixture.task(&a);
+        task_a.status = cas_types::TaskStatus::Open;
+        crate::store::open_task_store(fixture.root()).unwrap().update(&task_a).unwrap();
+
+        fixture.stage(&[]);
+        let rebatched = fixture.candidate();
+        assert_eq!(rebatched.members, [b.clone(), c.clone(), d.clone()]);
+        assert!(fixture.state().pending_batches.is_empty());
+        fixture.checks(rebatched.head(), &complete());
+        assert_eq!(fixture.land_batch(&[b, c, d]), rebatched.head());
     }
 
     /// cas-8ac3: a proven batch lands as one fast-forward, and only once

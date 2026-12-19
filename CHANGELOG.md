@@ -7,6 +7,74 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.8.1] - 2026-12-19
+
+### Fixed — Factory
+
+- **Derive automatic verifier `verification_type` from `TaskType` on epic dispatches** — Was:
+  the automatic daemon verifier unconditionally overwrote `verification_type` with `"task"`
+  before recording a verdict (`premerge_verification/automatic.rs`), causing approved epic
+  verdicts to be rejected at epic close (`G-68`) and opening a duplicate verification dispatch.
+  Now: `review` derives `verification_type` from `required_verification_type(task.task_type)`
+  (`"epic"` for `TaskType::Epic`, `"task"` otherwise) so automatic epic verdicts satisfy epic
+  close without a redundant dispatch.
+- **Bisect red CI v2 landing batches instead of exploding into singles** — Was:
+  when a multi-member landing candidate failed CI without a single-tip culprit,
+  all `N` members exploded into `singles` and drained 1-by-1 sequentially ahead
+  of waiting deliveries. Now: red batches bisect into `ceil(N/2)` + `floor(N/2)`
+  `pending_batches` halves so healthy halves land in one CI round, only a
+  failing 2-member half isolates to size 1, remaining queued halves re-batch
+  with waiting deliveries once a red member is isolated or removed, and Director
+  surfaces queued `pending_batches` members as `landing_candidate_queued`.
+- **CLI `--lane` and build-routing work on gateway-only hosts** — Was: `cas factory --lane` and build-routing fallback always ran local OAuth capability probes, failing with `NoActiveRecipe` on hosts without local logins and skipping non-Codex gateway verification and frontier quota balancing. Now: both share the gateway-aware lane capability path with MCP `spawn_workers`, verifying routed harnesses fail-closed via Home Gateway and balancing frontier lanes when gateway routing is enabled.
+- **Direct mode ignores Home Gateway quota** — Was: setting `[factory.gateway] dashboard` with `enabled = false` still applied hub provider quota to direct-mode `spawn_workers` and daemon pre-merge verification, steering bare spawns to unprobed `agy` or excluding healthy local verifier accounts. Now: hub provider quota is strictly gated on Home Gateway routing being enabled.
+- **Preflight and project-only gateway dashboard** — Was: `cas factory preflight` emitted false local-OAuth `harness.capability_unavailable` warnings on gateway-only hosts, and `provider_quota::read_for_root` skipped project-only `[factory.gateway] dashboard` settings. Now: `cas factory preflight` mirrors `cas factory doctor`'s gateway readiness check (blocking with `gateway.unavailable` when down), and project-only gateway dashboard settings are honored without inheriting user-level key files.
+- **Trust enclosing repository root for linked Claude worktrees** — Was:
+  `ensure_claude_project_trusted_in` only wrote `projects[<workdir>].hasTrustDialogAccepted = true`
+  into `.claude.json`; when launching an isolated Claude worker in a linked git
+  worktree with a fresh `CLAUDE_CONFIG_DIR`, Claude Code 2.1.351 checked trust
+  against the enclosing main repository root, blocked on the interactive trust
+  dialog, and timed out on the 60s `SessionStart` hook canary. Now:
+  `candidate_keys` detects linked git worktrees from `workdir/.git` (`gitdir:`
+  via `<gitdir>/commondir` or `<repo>/.git/worktrees/<name>` fallback), ignores
+  unreadable or malformed `.git` files, and trusts both the worktree path and
+  the enclosing repository root (normalized/joined and canonicalized).
+
+### Fixed — Hooks
+
+- **Exclude uninstalled user-optional builtins from SessionStart skill catalogs** — Was:
+  `SessionStart` seeded `session_skill_catalogs` from the unfiltered static
+  `skill_catalog_for_harness` array, falsely recording uninstalled user-optional
+  builtins (`cas-frontend-engineering`, `cas-technical-drawing`) as installed and
+  model-visible in non-frontend repositories, while `cas-ui-craft` linked to
+  `cas-frontend-engineering` unconditionally. Now: `record_session_skill_catalog`
+  seeds from `user_skill_catalog_for_harness` (still recording optional skills
+  when enabled via `~/.cas/config.toml` `[skills].optional` or installed in the
+  project's harness skill directory) and `cas-ui-craft/SKILL.md` clarifies that
+  `cas-frontend-engineering` is optional/opt-in.
+
+### Fixed — Eval Harness
+
+- **Materialize per-harness skill catalogs and wire Antigravity telemetry in pilot trials** — Was:
+  `apply_setup_to_workspace()` only wrote `agent/setup-projection.json` without
+  installing declared skills or `disable-model-invocation` policies into isolated
+  Claude, Codex, or Antigravity homes; `AgyAdapter` and `run_adapter_command()`
+  ignored `agy --output-format stream-json` envelopes and never discovered
+  `<HOME>/.gemini/antigravity-cli/brain/<conv_id>/.system_generated/logs/transcript.jsonl`;
+  `isolated_agent_env()` leaked `ANTIGRAVITY_*` env vars; `cli.py` and `runner.py`
+  hardcoded `claude-sonnet-4` for all harnesses; and `eval/test_pilot_tasks.py`
+  leaked a `coding_checks.Task` temp directory. Now: `apply_setup_to_workspace()`
+  materializes all 3 builtin layouts (`<name>/SKILL.md`, flat `<name>.md`, hybrid
+  `<name>.md` + `<name>/references/`) into `agent_dir` (`claude/skills`,
+  `codex/skills` with `.agents/skills` cleared and `agents/openai.yaml` policies,
+  `.gemini/config/skills`) with committed `265e72134b` retired stubs as last-resort
+  fallback; `AgyAdapter` + `run_adapter_command()` parse `stream-json` and
+  auto-discovered `transcript.jsonl` without double-counting usage or dropping
+  `status=ERROR`; isolated `agy` trials strip `ANTIGRAVITY_*`, disable auto-update,
+  pre-seed `settings.json` + `cache/onboarding.json`, and default to per-harness
+  models (`claude-sonnet-4`, `gpt-5`, `gemini-4-neon-xhigh`).
+- **Unified Wave B1/B2/A3/C1 eval schemas, protected snapshots, and offline runner** — Was: `scripts/cas_eval/` and `eval/` disagreed on test adapter paths, inline module lists, leak-guard metadata, control kinds, experience validation, and post-Wave-C1 builtin counts, while `check_restore_completeness` flagged production `.rs` files and the pilot runner and offline evolve CLI were unwired. Now: all schemas align across `scripts/cas_eval/` and `eval/`, all three pilot tasks carry committed deterministic `tests/protected/snapshots.tar.gz` baselines, `controls --plan` and leak guards fail closed on real metadata, `evolve.py` calls `experience.validate_experience` directly, `S1-current-61` reconciles against the 59 live builtins, and `cas_eval pilot` and `cas_eval evolve` run end to end against recorded fixtures.
+
 ## [5.8.0] - 2026-12-19
 
 ### Changed — Hooks & QA

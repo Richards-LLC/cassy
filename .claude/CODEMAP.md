@@ -8,7 +8,7 @@
 - `hub-web/`, `slack-bridge/` — Commander browser client and TypeScript Slack routing services.
 - `contrib/`, `homebrew/` — shell integrations and package formulas.
 - `docs/`, `site/` — architecture, design, QA, release documents, website and system PDF.
-- `fixtures/`, `migration/` — retrieval/verifier fixtures and historical Cloud migration scripts.
+- `fixtures/`, `migration/`, `eval/` — retrieval/verifier fixtures, historical Cloud migration scripts and offline PR-replay eval pilot pack (`scripts/cas_eval/`).
 - `ops/`, `scripts/` — service units, host installation, proof runners and release tooling (`scripts/release.sh`, `scripts/worker-run.sh`, `scripts/cleanup-merged-epics.sh`).
 - `.cargo/`, `.config/` — Cargo settings and nextest profiles.
 - `vendor/` — vendored `blake3` and `crossterm` via `[patch.crates-io]` in `Cargo.toml`, plus `ghostty` for `crates/ghostty_vt_sys/`.

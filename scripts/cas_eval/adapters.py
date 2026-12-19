@@ -1,0 +1,650 @@
+"""Multi-harness headless execution adapters and recorded telemetry parsers.
+
+Implements RFC-cas-f1a8 Section 1.3 Layer D.1 for:
+- Claude Code (`claude -p --output-format stream-json --verbose`)
+- Codex (`codex exec --ephemeral --json --sandbox workspace-write`) + rollout fallback
+- Antigravity (`agy` isolated XDG_CONFIG_HOME transcript JSONL `PLANNER_RESPONSE`)
+
+All adapters normalize raw tokens explicitly (`uncached_input`, `cached_input`,
+`cache_creation_input`, `output`), compute USD from a versioned price table alongside
+provider-reported cost, and emit agent-neutral `agent/trajectory.json` and `result.json`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+PRICE_TABLE_VERSION = "2026-12-18"
+
+PRICE_TABLE: dict[str, dict[str, float]] = {
+    "claude-sonnet-4": {"uncached_input": 3.0, "cached_input": 0.30, "cache_creation_input": 3.75, "output": 15.0},
+    "claude-opus-4": {"uncached_input": 15.0, "cached_input": 1.50, "cache_creation_input": 18.75, "output": 75.0},
+    "claude-haiku-4": {"uncached_input": 0.80, "cached_input": 0.08, "cache_creation_input": 1.0, "output": 4.0},
+    "gpt-5": {"uncached_input": 2.50, "cached_input": 0.25, "cache_creation_input": 0.0, "output": 10.0},
+    "gpt-6": {"uncached_input": 2.50, "cached_input": 0.25, "cache_creation_input": 0.0, "output": 10.0},
+    "o3": {"uncached_input": 2.00, "cached_input": 0.50, "cache_creation_input": 0.0, "output": 8.0},
+    "o4-mini": {"uncached_input": 1.10, "cached_input": 0.275, "cache_creation_input": 0.0, "output": 4.40},
+    "gemini-4": {"uncached_input": 1.25, "cached_input": 0.3125, "cache_creation_input": 0.0, "output": 10.0},
+    "gemini-3-flash": {"uncached_input": 0.15, "cached_input": 0.0375, "cache_creation_input": 0.0, "output": 0.60},
+    "gemini-2.5-pro": {"uncached_input": 1.25, "cached_input": 0.3125, "cache_creation_input": 0.0, "output": 10.0},
+}
+
+STRIPPED_ENV_PREFIXES = ("CAS_", "CASSY_", "CLAUDE_", "CODEX_")
+
+
+class AdapterError(RuntimeError):
+    """Raised when an adapter receives an unsupported harness or malformed stream."""
+
+
+def lookup_price_rates(model: str | None) -> dict[str, float] | None:
+    if not model:
+        return None
+    normalized = model.strip().lower()
+    if normalized in PRICE_TABLE:
+        return PRICE_TABLE[normalized]
+    for prefix in sorted(PRICE_TABLE, key=len, reverse=True):
+        if normalized.startswith(prefix):
+            return PRICE_TABLE[prefix]
+    return None
+
+
+@dataclass
+class TokenUsage:
+    """Explicit normalized token counts and versioned USD cost accounting."""
+
+    uncached_input: int = 0
+    cached_input: int = 0
+    cache_creation_input: int = 0
+    output: int = 0
+    provider_cost_usd: float | None = None
+    price_table_version: str = PRICE_TABLE_VERSION
+
+    @property
+    def total_input(self) -> int:
+        return self.uncached_input + self.cached_input + self.cache_creation_input
+
+    def compute_cost_usd(self, model: str | None) -> float | None:
+        rates = lookup_price_rates(model)
+        if rates is None:
+            return None
+        usd = (
+            (self.uncached_input * rates["uncached_input"])
+            + (self.cached_input * rates["cached_input"])
+            + (self.cache_creation_input * rates["cache_creation_input"])
+            + (self.output * rates["output"])
+        ) / 1_000_000.0
+        return round(usd, 6)
+
+    def effective_cost_usd(self, model: str | None) -> float | None:
+        computed = self.compute_cost_usd(model)
+        if computed is not None:
+            return computed
+        return self.provider_cost_usd
+
+    def to_dict(self, model: str | None = None) -> dict:
+        computed = self.compute_cost_usd(model)
+        return {
+            "uncached_input": self.uncached_input,
+            "cached_input": self.cached_input,
+            "cache_creation_input": self.cache_creation_input,
+            "total_input": self.total_input,
+            "output": self.output,
+            "computed_cost_usd": computed,
+            "provider_cost_usd": self.provider_cost_usd,
+            "cost_usd": computed if computed is not None else self.provider_cost_usd,
+            "price_table_version": self.price_table_version,
+        }
+
+
+@dataclass
+class TrajectoryResult:
+    """Agent-neutral normalized execution output for one trial."""
+
+    harness: str
+    model: str | None
+    steps: list[dict] = field(default_factory=list)
+    final_response: str = ""
+    usage: TokenUsage = field(default_factory=TokenUsage)
+    exit_code: int | None = 0
+    elapsed_seconds: float | None = None
+    error: str | None = None
+    raw_events_count: int = 0
+
+    def to_trajectory_dict(self) -> dict:
+        return {
+            "schema_version": "cas_eval.trajectory.v1",
+            "harness": self.harness,
+            "model": self.model,
+            "exit_code": self.exit_code,
+            "elapsed_seconds": self.elapsed_seconds,
+            "error": self.error,
+            "usage": self.usage.to_dict(self.model),
+            "steps": self.steps,
+            "final_response": self.final_response,
+        }
+
+    def to_agent_result_dict(self) -> dict:
+        usage_dict = self.usage.to_dict(self.model)
+        return {
+            "n_input_tokens": self.usage.total_input,
+            "n_uncached_input_tokens": self.usage.uncached_input,
+            "n_cache_tokens": self.usage.cached_input,
+            "n_cache_creation_tokens": self.usage.cache_creation_input,
+            "n_output_tokens": self.usage.output,
+            "cost_usd": usage_dict["cost_usd"],
+            "computed_cost_usd": usage_dict["computed_cost_usd"],
+            "provider_cost_usd": usage_dict["provider_cost_usd"],
+            "price_table_version": self.usage.price_table_version,
+        }
+
+
+def isolated_agent_env(
+    agent_dir: Path | str,
+    *,
+    proxy_port: int | None = None,
+    base_env: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Return isolated harness environment stripped of host factory variables."""
+    root = Path(agent_dir).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    source = dict(os.environ if base_env is None else base_env)
+    env = {k: v for k, v in source.items() if not k.startswith(STRIPPED_ENV_PREFIXES)}
+    env["HOME"] = str(root)
+    env["XDG_CONFIG_HOME"] = str(root / "xdg")
+    env["CODEX_HOME"] = str(root / "codex")
+    env["CLAUDE_CONFIG_DIR"] = str(root / "claude")
+    env["NO_COLOR"] = "1"
+    if proxy_port is not None:
+        proxy_url = f"http://127.0.0.1:{int(proxy_port)}"
+        env["HTTP_PROXY"] = proxy_url
+        env["HTTPS_PROXY"] = proxy_url
+        env["http_proxy"] = proxy_url
+        env["https_proxy"] = proxy_url
+        env["NO_PROXY"] = "localhost,127.0.0.1"
+    else:
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+            env.pop(key, None)
+    return env
+
+
+def _iter_jsonl(text: str) -> list[dict]:
+    events: list[dict] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            events.append(parsed)
+    return events
+
+
+class ClaudeAdapter:
+    """Headless adapter for Claude Code (`claude -p --output-format stream-json --verbose`)."""
+
+    harness = "claude"
+
+    def build_command(self, model: str, *, extra_args: tuple[str, ...] = ()) -> list[str]:
+        return [
+            "claude",
+            "-p",
+            "--model",
+            model,
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--permission-mode",
+            "bypassPermissions",
+            *extra_args,
+        ]
+
+    def parse_output(self, stream_text: str, *, model: str | None = None) -> TrajectoryResult:
+        events = _iter_jsonl(stream_text)
+        steps: list[dict] = []
+        by_message_id: dict[str, tuple[int, int, int, int]] = {}
+        observed_model = model
+        final_response = ""
+        result_usage: tuple[int, int, int, int] | None = None
+        provider_cost: float | None = None
+        error: str | None = None
+
+        for idx, event in enumerate(events):
+            etype = event.get("type")
+            if etype == "assistant":
+                msg = event.get("message") if isinstance(event.get("message"), dict) else {}
+                if isinstance(msg.get("model"), str):
+                    observed_model = msg["model"]
+                usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else None
+                msg_id = str(msg.get("id") or f"msg-{idx}")
+                if usage and "input_tokens" in usage and "output_tokens" in usage:
+                    by_message_id[msg_id] = (
+                        int(usage.get("input_tokens") or 0),
+                        int(usage.get("cache_read_input_tokens") or 0),
+                        int(usage.get("cache_creation_input_tokens") or 0),
+                        int(usage.get("output_tokens") or 0),
+                    )
+                content = msg.get("content") if isinstance(msg.get("content"), list) else []
+                text_parts: list[str] = []
+                tool_calls: list[dict] = []
+                for block in content:
+                    if not isinstance(block, dict):
+                        continue
+                    btype = block.get("type")
+                    if btype == "text" and isinstance(block.get("text"), str):
+                        text_parts.append(block["text"])
+                    elif btype == "tool_use":
+                        tool_calls.append(
+                            {
+                                "id": block.get("id"),
+                                "name": block.get("name"),
+                                "input": block.get("input"),
+                            }
+                        )
+                if text_parts or tool_calls:
+                    joined = "\n".join(text_parts).strip()
+                    if joined:
+                        final_response = joined
+                    steps.append({"role": "assistant", "text": joined, "tool_calls": tool_calls})
+            elif etype == "user":
+                msg = event.get("message") if isinstance(event.get("message"), dict) else {}
+                content = msg.get("content") if isinstance(msg.get("content"), list) else []
+                tool_results = [
+                    {
+                        "tool_use_id": b.get("tool_use_id"),
+                        "is_error": bool(b.get("is_error")),
+                        "content": b.get("content"),
+                    }
+                    for b in content
+                    if isinstance(b, dict) and b.get("type") == "tool_result"
+                ]
+                if tool_results:
+                    steps.append({"role": "tool", "tool_results": tool_results})
+            elif etype == "result":
+                if event.get("is_error"):
+                    error = str(event.get("result") or event.get("error") or "claude result error")
+                if isinstance(event.get("result"), str) and event["result"].strip():
+                    final_response = event["result"].strip()
+                if isinstance(event.get("total_cost_usd"), (int, float)):
+                    provider_cost = float(event["total_cost_usd"])
+                usage = event.get("usage") if isinstance(event.get("usage"), dict) else None
+                if usage:
+                    result_usage = (
+                        int(usage.get("input_tokens") or 0),
+                        int(usage.get("cache_read_input_tokens") or 0),
+                        int(usage.get("cache_creation_input_tokens") or 0),
+                        int(usage.get("output_tokens") or 0),
+                    )
+
+        if result_usage is not None and any(result_usage):
+            uncached, cached, cache_create, output = result_usage
+        else:
+            uncached = sum(u[0] for u in by_message_id.values())
+            cached = sum(u[1] for u in by_message_id.values())
+            cache_create = sum(u[2] for u in by_message_id.values())
+            output = sum(u[3] for u in by_message_id.values())
+
+        return TrajectoryResult(
+            harness=self.harness,
+            model=observed_model,
+            steps=steps,
+            final_response=final_response,
+            usage=TokenUsage(
+                uncached_input=uncached,
+                cached_input=cached,
+                cache_creation_input=cache_create,
+                output=output,
+                provider_cost_usd=provider_cost,
+            ),
+            error=error,
+            raw_events_count=len(events),
+        )
+
+
+class CodexAdapter:
+    """Headless adapter for Codex CLI (`codex exec --ephemeral --json`) with rollout fallback."""
+
+    harness = "codex"
+
+    def build_command(
+        self,
+        model: str,
+        tree_dir: Path | str,
+        final_output_path: Path | str,
+        *,
+        sandbox: str = "workspace-write",
+        extra_args: tuple[str, ...] = (),
+    ) -> list[str]:
+        return [
+            "codex",
+            "exec",
+            "--ephemeral",
+            "--json",
+            "-m",
+            model,
+            "--sandbox",
+            sandbox,
+            "-C",
+            str(tree_dir),
+            "-o",
+            str(final_output_path),
+            *extra_args,
+            "-",
+        ]
+
+    def parse_output(
+        self,
+        stream_text: str,
+        *,
+        rollout_text: str | None = None,
+        final_text: str | None = None,
+        model: str | None = None,
+    ) -> TrajectoryResult:
+        events = _iter_jsonl(stream_text)
+        steps: list[dict] = []
+        observed_model = model
+        final_response = (final_text or "").strip()
+        uncached_total = 0
+        cached_total = 0
+        output_total = 0
+        saw_cli_usage = False
+        error: str | None = None
+
+        for event in events:
+            if isinstance(event.get("model"), str):
+                observed_model = event["model"]
+            etype = event.get("type")
+            if etype == "turn.completed" or ("usage" in event and isinstance(event["usage"], dict)):
+                usage = event.get("usage")
+                if isinstance(usage, dict) and "input_tokens" in usage and "output_tokens" in usage:
+                    saw_cli_usage = True
+                    inp = int(usage.get("input_tokens") or 0)
+                    cached = int(usage.get("cached_input_tokens") or 0)
+                    out = int(usage.get("output_tokens") or 0)
+                    uncached_total += max(inp - cached, 0)
+                    cached_total += cached
+                    output_total += out
+            elif etype in ("item.completed", "item.started"):
+                item = event.get("item") if isinstance(event.get("item"), dict) else {}
+                itype = item.get("type")
+                if etype == "item.completed" and itype == "agent_message":
+                    text = str(item.get("text") or "").strip()
+                    if text:
+                        final_response = text
+                        steps.append({"role": "assistant", "text": text, "tool_calls": []})
+                elif etype == "item.completed" and itype in ("command_execution", "mcp_tool_call", "file_change"):
+                    steps.append(
+                        {
+                            "role": "tool",
+                            "tool_type": itype,
+                            "command": item.get("command"),
+                            "exit_code": item.get("exit_code"),
+                            "output": item.get("aggregated_output") or item.get("output"),
+                        }
+                    )
+            elif etype in ("turn.failed", "error"):
+                err_obj = event.get("error")
+                error = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj or event.get("message") or "codex error")
+
+        if not saw_cli_usage and rollout_text:
+            rollout_events = _iter_jsonl(rollout_text)
+            max_inp = max_cached = max_out = 0
+            for rev in rollout_events:
+                payload = rev.get("payload") if isinstance(rev.get("payload"), dict) else {}
+                if rev.get("type") == "turn_context" and isinstance(payload.get("model"), str):
+                    observed_model = payload["model"]
+                if rev.get("type") == "event_msg" and payload.get("type") == "token_count":
+                    info = payload.get("info") if isinstance(payload.get("info"), dict) else {}
+                    tot = info.get("total_token_usage") if isinstance(info.get("total_token_usage"), dict) else {}
+                    if "input_tokens" in tot and "output_tokens" in tot:
+                        max_inp = max(max_inp, int(tot.get("input_tokens") or 0))
+                        max_cached = max(max_cached, int(tot.get("cached_input_tokens") or 0))
+                        max_out = max(max_out, int(tot.get("output_tokens") or 0))
+            uncached_total = max(max_inp - max_cached, 0)
+            cached_total = max_cached
+            output_total = max_out
+
+        return TrajectoryResult(
+            harness=self.harness,
+            model=observed_model,
+            steps=steps,
+            final_response=final_response,
+            usage=TokenUsage(
+                uncached_input=uncached_total,
+                cached_input=cached_total,
+                cache_creation_input=0,
+                output=output_total,
+            ),
+            error=error,
+            raw_events_count=len(events),
+        )
+
+
+class AgyAdapter:
+    """Headless adapter for Antigravity (`agy` print mode + transcript JSONL `PLANNER_RESPONSE`)."""
+
+    harness = "agy"
+
+    def build_command(
+        self,
+        model: str,
+        *,
+        prompt: str | None = None,
+        extra_args: tuple[str, ...] = (),
+    ) -> list[str]:
+        cmd = [
+            "agy",
+            "--model",
+            model,
+            "--no-server",
+            "--output-format",
+            "stream-json",
+            "--dangerously-skip-permissions",
+        ]
+        if prompt is not None:
+            cmd.append(f"-p={prompt}")
+        cmd.extend(extra_args)
+        return cmd
+
+    def parse_output(self, transcript_text: str, *, model: str | None = None) -> TrajectoryResult:
+        """Parse Antigravity transcript.jsonl (PLANNER_RESPONSE & GENERIC tool steps).
+
+        Matches crates/cas-factory-runtime/src/factory/daemon/runtime/quality_turns.rs:1029-1033
+        and status_tests.rs:1414-1419 where `input_tokens` and `cache_read_tokens` are separate
+        fields on PLANNER_RESPONSE (so total_input = input_tokens + cache_read_tokens).
+        """
+        events = _iter_jsonl(transcript_text)
+        steps: list[dict] = []
+        observed_model = model
+        final_response = ""
+        by_step_index: dict[int, tuple[int, int, int]] = {}
+        error: str | None = None
+
+        for idx, event in enumerate(events):
+            etype = event.get("type")
+            status = str(event.get("status") or "")
+            if etype in ("ERROR_MESSAGE", "ERROR", "error"):
+                error = str(event.get("error") or event.get("content") or "agy error")
+                continue
+            if etype == "PLANNER_RESPONSE":
+                if status.lower() in ("error", "failed") or event.get("error"):
+                    error = str(event.get("error") or event.get("content") or f"agy planner {status}")
+                elif status == "DONE":
+                    error = None
+                if isinstance(event.get("model"), str):
+                    observed_model = event["model"]
+                step_idx = int(event.get("step_index") if event.get("step_index") is not None else idx)
+                if "input_tokens" in event and "output_tokens" in event:
+                    uncached = int(event.get("input_tokens") or 0)
+                    cached = int(event.get("cache_read_tokens") or 0)
+                    out = int(event.get("output_tokens") or 0)
+                    by_step_index[step_idx] = (uncached, cached, out)
+                content = event.get("content")
+                text = content if isinstance(content, str) else ""
+                tool_calls = event.get("tool_calls") if isinstance(event.get("tool_calls"), list) else []
+                if text.strip() and not tool_calls:
+                    final_response = text.strip()
+                steps.append(
+                    {
+                        "role": "assistant",
+                        "step_index": step_idx,
+                        "text": text,
+                        "tool_calls": tool_calls,
+                        "created_at": event.get("created_at"),
+                    }
+                )
+            elif etype == "GENERIC" and status == "DONE":
+                steps.append(
+                    {
+                        "role": "tool",
+                        "step_index": event.get("step_index"),
+                        "tool": event.get("tool") or event.get("name"),
+                        "content": event.get("content"),
+                    }
+                )
+
+        uncached_total = sum(v[0] for v in by_step_index.values())
+        cached_total = sum(v[1] for v in by_step_index.values())
+        output_total = sum(v[2] for v in by_step_index.values())
+
+        return TrajectoryResult(
+            harness=self.harness,
+            model=observed_model,
+            steps=steps,
+            final_response=final_response,
+            usage=TokenUsage(
+                uncached_input=uncached_total,
+                cached_input=cached_total,
+                cache_creation_input=0,
+                output=output_total,
+            ),
+            error=error,
+            raw_events_count=len(events),
+        )
+
+
+ADAPTERS = {
+    "claude": ClaudeAdapter,
+    "codex": CodexAdapter,
+    "agy": AgyAdapter,
+}
+
+
+def get_adapter(harness: str):
+    key = harness.strip().lower()
+    cls = ADAPTERS.get(key)
+    if cls is None:
+        raise AdapterError(f"unsupported harness {harness!r}; expected one of {tuple(ADAPTERS)}")
+    return cls()
+
+
+def run_adapter_command(
+    harness: str,
+    argv: list[str],
+    *,
+    prompt: str,
+    cwd: Path,
+    env: dict[str, str],
+    timeout_sec: int = 1800,
+    model: str | None = None,
+    transcript_path: Path | None = None,
+    final_output_path: Path | None = None,
+    runner: Callable[..., subprocess.CompletedProcess] | None = None,
+) -> TrajectoryResult:
+    """Execute a harness CLI (typically wrapped by containment.build_agent_command) and parse telemetry."""
+    adapter = get_adapter(harness)
+    started = time.monotonic()
+    exec_fn = runner or subprocess.run
+    try:
+        proc = exec_fn(
+            argv,
+            input=prompt,
+            cwd=str(cwd),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+        )
+        elapsed = round(time.monotonic() - started, 3)
+        stdout = proc.stdout or ""
+        if harness == "agy" and transcript_path is not None and transcript_path.is_file():
+            result = adapter.parse_output(transcript_path.read_text(encoding="utf-8", errors="replace"), model=model)
+        elif harness == "codex":
+            final_txt = (
+                final_output_path.read_text(encoding="utf-8", errors="replace")
+                if final_output_path is not None and final_output_path.is_file()
+                else None
+            )
+            result = adapter.parse_output(stdout, final_text=final_txt, model=model)
+        else:
+            result = adapter.parse_output(stdout, model=model)
+        result.exit_code = proc.returncode
+        result.elapsed_seconds = elapsed
+        if proc.returncode != 0 and not result.error:
+            result.error = f"exit {proc.returncode}: {(proc.stderr or stdout).strip()[-400:]}"
+        return result
+    except subprocess.TimeoutExpired:
+        return TrajectoryResult(
+            harness=harness,
+            model=model,
+            exit_code=None,
+            elapsed_seconds=round(time.monotonic() - started, 3),
+            error=f"timeout after {timeout_sec} s",
+        )
+
+
+def write_trial_artifacts(
+    trial_dir: Path | str,
+    *,
+    trial_name: str,
+    task_name: str,
+    task_path: Path | str,
+    task_checksum: str,
+    trajectory: TrajectoryResult,
+    verifier_rewards: dict[str, float] | None = None,
+    evaluator_definitions: list[dict] | None = None,
+    setup_name: str | None = None,
+    started_at: str | None = None,
+    finished_at: str | None = None,
+) -> dict:
+    """Write agent-neutral agent/trajectory.json and result.json for verdict.py and judges.py."""
+    root = Path(trial_dir).resolve()
+    (root / "agent").mkdir(parents=True, exist_ok=True)
+    (root / "verifier").mkdir(parents=True, exist_ok=True)
+
+    traj_doc = trajectory.to_trajectory_dict()
+    (root / "agent" / "trajectory.json").write_text(json.dumps(traj_doc, indent=2) + "\n", encoding="utf-8")
+
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    result = {
+        "trial_name": trial_name,
+        "task_name": task_name,
+        "task_id": {"path": str(task_path)},
+        "task_checksum": task_checksum,
+        "runner": "native",
+        "runner_id": f"cas_eval:{trajectory.harness}",
+        "setup": setup_name,
+        "started_at": started_at or now,
+        "finished_at": finished_at or now,
+        "agent_info": {"name": trajectory.harness, "model": trajectory.model},
+        "agent_result": trajectory.to_agent_result_dict(),
+        "agent_execution": {
+            "started_at": started_at or now,
+            "finished_at": finished_at or now,
+            "elapsed_seconds": trajectory.elapsed_seconds,
+        },
+        "exception_info": {"exception_type": "AgentError", "message": trajectory.error} if trajectory.error else None,
+        "verifier_result": {"rewards": verifier_rewards} if verifier_rewards is not None else None,
+        "evaluator_definitions": evaluator_definitions,
+    }
+    (root / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return result

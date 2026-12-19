@@ -1178,7 +1178,7 @@ pub fn launch_with_runner(
             {
                 tracing::warn!(dispatch_id = %live.id, %error, "Verifier startup notice failed");
             }
-            match review(&worker, &live, &child.id, result, &output) {
+            match review(&worker, &task, &live, &child.id, result, &output) {
                 // One correction round on this dispatch; nothing was recorded.
                 Err(refusal) if refusal.contains(INVALID_VERIFICATION_ISSUES) => {
                     let previous = std::fs::read(&output).unwrap_or_default();
@@ -1189,7 +1189,7 @@ pub fn launch_with_runner(
                     let _ = std::fs::remove_file(&output);
                     let (result, _) = run(&live, &input, &mut output)
                         .map_err(|e| format!("{refusal}; the correction run failed: {e}"))?;
-                    review(&worker, &live, &child.id, result, &output)
+                    review(&worker, &task, &live, &child.id, result, &output)
                 }
                 settled => settled,
             }
@@ -1770,6 +1770,7 @@ fn holds_claim(live: &VerificationDispatch, attempt: &VerificationDispatch) -> b
 
 fn review(
     core: &CasCore,
+    task: &Task,
     dispatch: &VerificationDispatch,
     child: &str,
     run: HarnessRun,
@@ -1837,7 +1838,12 @@ fn review(
     arguments.insert("dispatch_id".into(), serde_json::json!(dispatch.id));
     arguments.insert("verifier_capability".into(), serde_json::Value::Null);
     arguments.insert("duration_ms".into(), serde_json::Value::Null);
-    arguments.insert("verification_type".into(), serde_json::json!("task"));
+    let verification_type =
+        crate::tools::core::task::lifecycle::close_ops::required_verification_type(task.task_type);
+    arguments.insert(
+        "verification_type".into(),
+        serde_json::json!(verification_type.to_string()),
+    );
     let request: crate::tools::VerificationAddRequest =
         serde_json::from_value(arguments.into())
             .map_err(|e| format!("invalid verifier response: {e}"))?;
@@ -2753,5 +2759,335 @@ mod tests {
             })
             .is_none()
         );
+    }
+
+    /// cas-0a65: automatic daemon verifier derives `verification_type` from the
+    /// dispatched task's `TaskType` (`VerificationType::Epic` for epics,
+    /// `VerificationType::Task` otherwise) instead of hardcoding `"task"`,
+    /// allowing epic close to succeed without opening a duplicate dispatch.
+    #[cfg(unix)]
+    #[test]
+    fn automatic_verifier_derives_verification_type_from_task_type_and_satisfies_epic_close_cas_0a65()
+    {
+        use std::os::unix::process::ExitStatusExt;
+        use cas_types::{
+            Agent, AgentRole, Dependency, DependencyType, TaskRisk, TaskStatus, TaskType,
+            VerificationType,
+        };
+
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let bare = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        let run_git = |cwd: &Path, args: &[&str]| {
+            let status = Command::new("git")
+                .args(args)
+                .current_dir(cwd)
+                .env("GIT_AUTHOR_NAME", "test")
+                .env("GIT_AUTHOR_EMAIL", "test@test")
+                .env("GIT_COMMITTER_NAME", "test")
+                .env("GIT_COMMITTER_EMAIL", "test@test")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        run_git(bare.path(), &["init", "-q", "--bare"]);
+        run_git(repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("seed.txt"), "seed\n").unwrap();
+        run_git(repo, &["add", "seed.txt"]);
+        run_git(repo, &["commit", "-q", "-m", "seed"]);
+        run_git(repo, &["remote", "add", "origin", bare.path().to_str().unwrap()]);
+        run_git(repo, &["push", "-q", "origin", "main"]);
+        run_git(repo, &["checkout", "-q", "-b", "factory/alpha"]);
+        std::fs::write(repo.join("delivery.rs"), "// shipped\n").unwrap();
+        run_git(repo, &["add", "delivery.rs"]);
+        run_git(repo, &["commit", "-q", "-m", "feat: delivery"]);
+        let anchor = String::from_utf8(
+            Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(repo)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string();
+        run_git(repo, &["checkout", "-q", "main"]);
+        run_git(repo, &["merge", "-q", "--no-ff", "-m", "ship alpha", "factory/alpha"]);
+        run_git(repo, &["push", "-q", "origin", "main"]);
+        run_git(repo, &["branch", "-D", "factory/alpha"]);
+
+        let cas_dir = repo.join(".cas");
+        std::fs::create_dir_all(&cas_dir).unwrap();
+        std::fs::write(
+            cas_dir.join("config.toml"),
+            "[project]\ncanonical_id = \"cas-0a65-fixture\"\n[verification]\nenabled = true\n",
+        )
+        .unwrap();
+        let cas_dir = crate::store::init_cas_dir(repo).unwrap();
+        env.set("CAS_ROOT", &cas_dir);
+        env.set("XDG_CONFIG_HOME", env.home().join(".config"));
+        let tasks = crate::store::open_task_store(&cas_dir).unwrap();
+        let agents = crate::store::open_agent_store(&cas_dir).unwrap();
+
+        let supervisor_id = "cas-0a65-supervisor";
+        let mut supervisor =
+            Agent::new_with_role(supervisor_id.into(), "live-sup".into(), AgentRole::Supervisor);
+        supervisor.pid = Some(std::process::id());
+        crate::daemon::stamp_pid_fingerprint(&mut supervisor, std::process::id());
+        agents.register(&supervisor).unwrap();
+
+        let core = CasCore::with_daemon(cas_dir.clone(), None, None);
+        core.bind_agent_identity(
+            supervisor_id.into(),
+            crate::AgentIdentitySource::ServerInternal,
+        )
+        .unwrap();
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dispatch_count = |task_id: &str| -> i64 {
+            let conn = rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap();
+            conn.query_row(
+                "SELECT COUNT(*) FROM verification_dispatches WHERE task_id = ?1",
+                [task_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        let run_verdict = |task: &Task, dispatch: &VerificationDispatch, body: serde_json::Value| {
+            let out_dir = cas_dir.join("verification-runs").join(&dispatch.id);
+            std::fs::create_dir_all(&out_dir).unwrap();
+            let payload = body.to_string().into_bytes();
+            launch_with_runner(
+                &core,
+                task,
+                dispatch,
+                out_dir.join("verdict.json"),
+                move |_, _, _| {
+                    Ok((
+                        HarnessRun::Exited(std::process::Output {
+                            status: std::process::ExitStatus::from_raw(0),
+                            stdout: payload.clone(),
+                            stderr: Vec::new(),
+                        }),
+                        None,
+                    ))
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .join()
+            .unwrap();
+            let failure_log = out_dir.join("failure.log");
+            assert!(
+                !failure_log.exists(),
+                "automatic verifier failed: {}",
+                std::fs::read_to_string(&failure_log).unwrap_or_default()
+            );
+        };
+        let close_epic = |id: &str| {
+            runtime
+                .block_on(core.cas_task_close(rmcp::handler::server::wrapper::Parameters(
+                    crate::tools::TaskCloseRequest {
+                        id: id.into(),
+                        reason: Some("All child tasks are closed and shipped to main.".into()),
+                        commit_receipt: None,
+                        supervisor_override: None,
+                        no_delivery: None,
+                        stranded_branch_override: None,
+                        search_manifest: None,
+                    },
+                )))
+                .unwrap()
+        };
+
+        // Case 1 (exact cas-e7ad incident): epic close opens a verification dispatch,
+        // automatic verifier approves with `"verification_type": "epic"`, verdict
+        // persists as `VerificationType::Epic`, and epic closes with 1 dispatch.
+        let epic = Task {
+            id: "cas-0a65-epic".into(),
+            title: "Finished epic".into(),
+            task_type: TaskType::Epic,
+            status: TaskStatus::Open,
+            branch: Some("epic/gone".into()),
+            epic_verification_owner: Some(supervisor_id.into()),
+            risk: vec![TaskRisk::None],
+            ..Default::default()
+        };
+        tasks.add(&epic).unwrap();
+        let mut child = Task {
+            id: "cas-0a65-child".into(),
+            title: "Shipped child".into(),
+            status: TaskStatus::Closed,
+            assignee: Some("alpha".into()),
+            ..Default::default()
+        };
+        child.deliverables.factory_branch_anchor = Some(anchor.clone());
+        child.deliverables.parked_branch = Some("factory/alpha".into());
+        tasks.add(&child).unwrap();
+        tasks
+            .add_dependency(&Dependency::new(
+                child.id.clone(),
+                epic.id.clone(),
+                DependencyType::ParentChild,
+            ))
+            .unwrap();
+
+        let first_close = close_epic(&epic.id);
+        assert_eq!(first_close.is_error, Some(true), "{first_close:?}");
+        let epic_dispatch = cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id)
+            .unwrap()
+            .expect("epic close must open a verification dispatch");
+        assert_eq!(dispatch_count(&epic.id), 1);
+
+        let pending_epic = tasks.get(&epic.id).unwrap();
+        run_verdict(
+            &pending_epic,
+            &epic_dispatch,
+            serde_json::json!({
+                "status": "approved",
+                "verification_type": "epic",
+                "summary": "All epic criteria verified on main.",
+                "confidence": 0.95,
+                "files_reviewed": "delivery.rs",
+                "issues": "[]",
+            }),
+        );
+        let recorded_epic = cas_store::get_verification_for_dispatch(&cas_dir, &epic_dispatch.id)
+            .unwrap()
+            .expect("automatic verifier verdict recorded");
+        assert_eq!(recorded_epic.status, VerificationStatus::Approved);
+        assert_eq!(recorded_epic.verification_type, VerificationType::Epic);
+        if tasks.get(&epic.id).unwrap().status != TaskStatus::Closed {
+            let retry_close = close_epic(&epic.id);
+            assert_ne!(retry_close.is_error, Some(true), "{retry_close:?}");
+        }
+        assert_eq!(tasks.get(&epic.id).unwrap().status, TaskStatus::Closed);
+        assert_eq!(dispatch_count(&epic.id), 1);
+        assert_eq!(
+            cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id)
+                .unwrap()
+                .unwrap()
+                .id,
+            epic_dispatch.id
+        );
+
+        // Case 2 (explicit close retry + server-derived override): even when the
+        // harness emits `"verification_type": "task"` on an epic dispatch and
+        // auto-close is inactive, the daemon persists `VerificationType::Epic`
+        // and retrying `task action=close` closes the epic without a duplicate dispatch.
+        let manual_epic = Task {
+            id: "cas-0a65-epic-manual".into(),
+            title: "Manual retry epic".into(),
+            task_type: TaskType::Epic,
+            status: TaskStatus::Open,
+            branch: Some("epic/gone".into()),
+            epic_verification_owner: Some(supervisor_id.into()),
+            risk: vec![TaskRisk::None],
+            ..Default::default()
+        };
+        tasks.add(&manual_epic).unwrap();
+        let mut child2 = Task {
+            id: "cas-0a65-child-2".into(),
+            title: "Shipped child 2".into(),
+            status: TaskStatus::Closed,
+            assignee: Some("alpha".into()),
+            ..Default::default()
+        };
+        child2.deliverables.factory_branch_anchor = Some(anchor);
+        child2.deliverables.parked_branch = Some("factory/alpha".into());
+        tasks.add(&child2).unwrap();
+        tasks
+            .add_dependency(&Dependency::new(
+                child2.id.clone(),
+                manual_epic.id.clone(),
+                DependencyType::ParentChild,
+            ))
+            .unwrap();
+
+        let manual_first = close_epic(&manual_epic.id);
+        assert_eq!(manual_first.is_error, Some(true), "{manual_first:?}");
+        let manual_dispatch =
+            cas_store::get_latest_verification_dispatch(&cas_dir, &manual_epic.id)
+                .unwrap()
+                .expect("manual epic dispatch");
+        let mut cleared = tasks.get(&manual_epic.id).unwrap();
+        cleared.pending_verification = false;
+        tasks.update(&cleared).unwrap();
+
+        run_verdict(
+            &cleared,
+            &manual_dispatch,
+            serde_json::json!({
+                "status": "approved",
+                "verification_type": "task",
+                "summary": "Epic verified; harness mislabelled type as task.",
+                "confidence": 0.95,
+                "files_reviewed": "delivery.rs",
+                "issues": "[]",
+            }),
+        );
+        let recorded_manual =
+            cas_store::get_verification_for_dispatch(&cas_dir, &manual_dispatch.id)
+                .unwrap()
+                .expect("manual epic verdict recorded");
+        assert_eq!(recorded_manual.verification_type, VerificationType::Epic);
+        assert_eq!(tasks.get(&manual_epic.id).unwrap().status, TaskStatus::Open);
+
+        let retry_close = close_epic(&manual_epic.id);
+        assert_ne!(retry_close.is_error, Some(true), "{retry_close:?}");
+        assert_eq!(tasks.get(&manual_epic.id).unwrap().status, TaskStatus::Closed);
+        assert_eq!(dispatch_count(&manual_epic.id), 1);
+        assert_eq!(
+            cas_store::get_latest_verification_dispatch(&cas_dir, &manual_epic.id)
+                .unwrap()
+                .unwrap()
+                .id,
+            manual_dispatch.id
+        );
+
+        // Case 3 (negative control): non-epic `TaskType::Task` persists
+        // `VerificationType::Task` even if the harness output claims `"epic"`.
+        let non_epic = Task {
+            id: "cas-0a65-task".into(),
+            title: "Regular non-epic task".into(),
+            task_type: TaskType::Task,
+            status: TaskStatus::InProgress,
+            ..Default::default()
+        };
+        tasks.add(&non_epic).unwrap();
+        let task_dispatch = cas_store::create_verification_dispatch_bound(
+            &cas_dir,
+            &non_epic.id,
+            supervisor_id,
+            supervisor_id,
+            &cas_types::VerificationProofBoundary::default(),
+            chrono::Utc::now() + chrono::Duration::minutes(10),
+            false,
+        )
+        .unwrap();
+        run_verdict(
+            &non_epic,
+            &task_dispatch,
+            serde_json::json!({
+                "status": "approved",
+                "verification_type": "epic",
+                "summary": "Regular task verified.",
+                "confidence": 0.95,
+                "files_reviewed": "delivery.rs",
+                "issues": "[]",
+            }),
+        );
+        let recorded_task = cas_store::get_verification_for_dispatch(&cas_dir, &task_dispatch.id)
+            .unwrap()
+            .expect("non-epic verdict recorded");
+        assert_eq!(recorded_task.status, VerificationStatus::Approved);
+        assert_eq!(recorded_task.verification_type, VerificationType::Task);
     }
 }

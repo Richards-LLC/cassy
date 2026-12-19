@@ -289,10 +289,9 @@ enum LaunchFailure {
     Environment(String),
 }
 
-/// Operator decision #597615 (2026-12-16) and #4336700 (2026-12-18): the
-/// verifier runs on the delivery's own provider and falls back to the other
-/// providers only when its own cannot run it, with Antigravity (`Agy`)
-/// verifying its own deliveries first and acting as third exhaustion fallback.
+/// Static tie-break / direct-fallback verifier order (operator decisions
+/// #597615 and #4336700): prefer the delivery's own provider when live Home
+/// Gateway quota headroom is off or unreachable.
 pub fn verifier_order(delivery: cas_mux::SupervisorCli) -> [cas_mux::SupervisorCli; 3] {
     use cas_mux::SupervisorCli::{Agy, Claude, Codex};
     match delivery {
@@ -300,6 +299,30 @@ pub fn verifier_order(delivery: cas_mux::SupervisorCli) -> [cas_mux::SupervisorC
         Codex => [Codex, Claude, Agy],
         _ => [Claude, Codex, Agy],
     }
+}
+
+/// Order daemon pre-merge verifier backends by live Home Gateway quota
+/// headroom (skipping providers at/above threshold or in hub cooldown), using
+/// [`verifier_order`] as the deterministic tie-breaker and fallback when live
+/// gateway quota is off or unreachable.
+pub fn quota_aware_verifier_order(
+    delivery: cas_mux::SupervisorCli,
+    quota: Option<&crate::provider_quota::ProviderQuotaSnapshot>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> (Vec<cas_mux::SupervisorCli>, Vec<(cas_mux::SupervisorCli, String)>) {
+    let base = verifier_order(delivery);
+    let Some(quota) = quota.filter(|quota| quota.is_ok()) else {
+        return (base.to_vec(), Vec::new());
+    };
+    let models: Vec<(cas_mux::SupervisorCli, Option<String>)> = base
+        .into_iter()
+        .map(|cli| (cli, verifier_recipe(cli).ok().map(|recipe| recipe.model.clone())))
+        .collect();
+    let refs: Vec<(cas_mux::SupervisorCli, Option<&str>)> = models
+        .iter()
+        .map(|(cli, model)| (*cli, model.as_deref()))
+        .collect();
+    quota.order_harnesses(&refs, now)
 }
 
 /// The harness that wrote the delivery: a supervisor assignee's registered
@@ -323,12 +346,18 @@ fn launch_accounts(
     worktree: &Path,
     delivery: cas_mux::SupervisorCli,
     agy_refusal: Option<(&str, bool)>,
+    quota: Option<&crate::provider_quota::ProviderQuotaSnapshot>,
 ) -> Result<Launch, LaunchFailure> {
     use crate::accounts::Provider;
     use cas_mux::SupervisorCli;
     let mut refusals = Vec::new();
     let mut exhausted = false;
-    for cli in verifier_order(delivery) {
+    let (ordered, quota_excluded) = quota_aware_verifier_order(delivery, quota, chrono::Utc::now());
+    for (_, reason) in quota_excluded {
+        refusals.push(reason);
+        exhausted = true;
+    }
+    for cli in ordered {
         if cli == SupervisorCli::Agy {
             if let Some((reason, spent)) = agy_refusal {
                 refusals.push(format!("agy: {reason}"));
@@ -426,11 +455,17 @@ fn launch_gateway(
     delivery: cas_mux::SupervisorCli,
     gateway: &cas_mux::gateway::VerifierTransport,
     gateway_refusals: &HashMap<cas_mux::SupervisorCli, (String, bool)>,
+    quota: Option<&crate::provider_quota::ProviderQuotaSnapshot>,
 ) -> Result<Launch, LaunchFailure> {
     use cas_mux::SupervisorCli;
     let mut refusals = Vec::new();
     let mut exhausted = false;
-    for cli in verifier_order(delivery) {
+    let (ordered, quota_excluded) = quota_aware_verifier_order(delivery, quota, chrono::Utc::now());
+    for (_, reason) in quota_excluded {
+        refusals.push(reason);
+        exhausted = true;
+    }
+    for cli in ordered {
         let label = match cli {
             SupervisorCli::Agy => "Antigravity (agy)",
             SupervisorCli::Codex => "Codex",
@@ -1380,17 +1415,20 @@ fn run_with_failover(
     output: &mut PathBuf,
 ) -> Result<(HarnessRun, Option<String>), String> {
     let gateway = cas_mux::gateway::resolve_for_verifier(root)?;
+    let provider_quota = crate::provider_quota::read_for_root(Some(root), false);
+    let live_quota = provider_quota.is_ok().then_some(&provider_quota);
     let mut attempted = std::collections::HashSet::new();
     let mut agy_refusal: Option<(String, bool)> = None;
     let mut gateway_refusals: HashMap<cas_mux::SupervisorCli, (String, bool)> = HashMap::new();
     loop {
         let launch = match gateway.as_ref() {
-            Some(gateway) => launch_gateway(delivery, gateway, &gateway_refusals),
+            Some(gateway) => launch_gateway(delivery, gateway, &gateway_refusals, live_quota),
             None => launch_accounts(
                 root,
                 worktree,
                 delivery,
                 agy_refusal.as_ref().map(|(reason, spent)| (reason.as_str(), *spent)),
+                live_quota,
             ),
         };
         let Launch { cli, target, environment, model, notice } = match launch {
@@ -2523,6 +2561,138 @@ mod tests {
                 None
             );
             assert_eq!(agy_failover_refusal(&output(0, &stream_bare, "")), None);
+        }
+    }
+
+    /// cas-df20e: daemon pre-merge verifier backend selection orders by live
+    /// quota headroom (skipping exhausted or hub-cooled-down providers),
+    /// breaks ties by reset proximity then delivery harness, and falls back to
+    /// static `verifier_order` when hub quota is off or unreachable.
+    #[test]
+    fn quota_aware_verifier_order_prefers_highest_headroom_and_skips_exhausted_or_cooldown_cas_df20e() {
+        use crate::account_registry::UsageWindow;
+        use crate::provider_quota::{
+            HubAccountQuotaInput, ProviderQuotaSnapshot, ProviderQuotaSource, QuotaProvider,
+            score_hub_accounts,
+        };
+        use cas_mux::SupervisorCli::{Agy, Claude, Codex};
+
+        let now = chrono::Utc::now();
+        let entry = |provider, used, reset_hours, cooldown: Option<chrono::DateTime<chrono::Utc>>, model_cd: Vec<(&str, chrono::DateTime<chrono::Utc>)>| {
+            HubAccountQuotaInput {
+                provider,
+                routable: true,
+                disabled: false,
+                cooldown_until: cooldown,
+                model_cooldowns: model_cd.into_iter().map(|(m, u)| (m.to_string(), u)).collect(),
+                windows: vec![UsageWindow {
+                    name: "weekly".into(),
+                    used_percent: Some(used),
+                    resets_at: Some(now + chrono::Duration::hours(reset_hours)),
+                }],
+                observed_at: Some(now),
+                source: ProviderQuotaSource::Hub,
+            }
+        };
+
+        // Claude delivery: Agy has most headroom (80% left), Codex 45%, Claude 15% -> Agy first!
+        let agy_best = score_hub_accounts(
+            &[
+                entry(QuotaProvider::Claude, 85.0, 24, None, vec![]),
+                entry(QuotaProvider::Codex, 55.0, 24, None, vec![]),
+                entry(QuotaProvider::Agy, 20.0, 24, None, vec![]),
+            ],
+            90,
+            now,
+        );
+        let (ordered, excluded) = quota_aware_verifier_order(Claude, Some(&agy_best), now);
+        assert_eq!(ordered, vec![Agy, Codex, Claude]);
+        assert!(excluded.is_empty(), "{excluded:?}");
+
+        // Exhausted Codex (92%) + Agy model cooldown on gemini-4-neon-xhigh -> only Claude eligible.
+        let only_claude = score_hub_accounts(
+            &[
+                entry(QuotaProvider::Claude, 30.0, 24, None, vec![]),
+                entry(QuotaProvider::Codex, 92.0, 12, None, vec![]),
+                entry(
+                    QuotaProvider::Agy,
+                    10.0,
+                    24,
+                    None,
+                    vec![("gemini-4-neon", now + chrono::Duration::minutes(20))],
+                ),
+            ],
+            90,
+            now,
+        );
+        let (ordered, excluded) = quota_aware_verifier_order(Codex, Some(&only_claude), now);
+        assert_eq!(ordered, vec![Claude]);
+        assert_eq!(excluded.len(), 2, "{excluded:?}");
+        assert!(excluded.iter().any(|(cli, _)| *cli == Codex));
+        assert!(excluded.iter().any(|(cli, _)| *cli == Agy));
+
+        // Equal headroom tie breaks by sooner reset (Codex resets in 2h vs Claude 48h).
+        let tie_reset = score_hub_accounts(
+            &[
+                entry(QuotaProvider::Claude, 40.0, 48, None, vec![]),
+                entry(QuotaProvider::Codex, 40.0, 2, None, vec![]),
+                entry(QuotaProvider::Agy, 60.0, 1, None, vec![]),
+            ],
+            90,
+            now,
+        );
+        let (ordered, _) = quota_aware_verifier_order(Claude, Some(&tie_reset), now);
+        assert_eq!(ordered, vec![Codex, Claude, Agy]);
+
+        // Strict weak ordering: 50.00%, 50.04%, 50.08% with increasing resets
+        // must sort transitively (50.08% > 50.00% == 50.04% broken by reset)
+        // regardless of input delivery permutation.
+        let transitive = score_hub_accounts(
+            &[
+                entry(QuotaProvider::Claude, 50.00, 1, None, vec![]),
+                entry(QuotaProvider::Codex, 49.96, 2, None, vec![]),
+                entry(QuotaProvider::Agy, 49.92, 3, None, vec![]),
+            ],
+            90,
+            now,
+        );
+        for delivery in [Claude, Codex, Agy] {
+            let (ordered, _) = quota_aware_verifier_order(delivery, Some(&transitive), now);
+            assert_eq!(ordered, vec![Agy, Claude, Codex], "{delivery:?}");
+        }
+
+        // All three exhausted / in cooldown -> empty ordered list; launch_gateway reports exhausted.
+        let all_spent = score_hub_accounts(
+            &[
+                entry(QuotaProvider::Claude, 95.0, 24, None, vec![]),
+                entry(QuotaProvider::Codex, 91.0, 24, None, vec![]),
+                entry(QuotaProvider::Agy, 10.0, 24, Some(now + chrono::Duration::minutes(10)), vec![]),
+            ],
+            90,
+            now,
+        );
+        let (ordered, excluded) = quota_aware_verifier_order(Claude, Some(&all_spent), now);
+        assert!(ordered.is_empty());
+        assert_eq!(excluded.len(), 3);
+        let gateway = cas_mux::gateway::VerifierTransport::new_for_test(
+            "http://127.0.0.1:8317".into(),
+            "k".into(),
+            vec!["claude-opus-5-5".into(), "gpt-6.3-astra".into(), "gemini-4-neon-xhigh".into()],
+        );
+        let err = launch_gateway(Claude, &gateway, &HashMap::new(), Some(&all_spent))
+            .err()
+            .expect("all-exhausted gateway verifier must fail");
+        assert!(matches!(err, LaunchFailure::Accounts { exhausted: true, .. }));
+
+        // Off or Unreachable hub quota falls back to static delivery-based order.
+        for fallback in [
+            None,
+            Some(ProviderQuotaSnapshot::off(90)),
+            Some(ProviderQuotaSnapshot::unreachable(90, "down".into(), None)),
+        ] {
+            let (ordered, excluded) = quota_aware_verifier_order(Codex, fallback.as_ref(), now);
+            assert_eq!(ordered, vec![Codex, Claude, Agy]);
+            assert!(excluded.is_empty());
         }
     }
 }

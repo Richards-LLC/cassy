@@ -74,6 +74,7 @@ pub mod factory_worker_runs;
 pub mod finding_triage;
 pub mod footprint_watchdog;
 pub mod issue_reconcile;
+pub mod provider_quota;
 pub mod qa_batch;
 pub mod qa_post_release;
 pub mod qa_walk_progress;

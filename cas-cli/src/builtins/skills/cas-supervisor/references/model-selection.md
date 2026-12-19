@@ -6,11 +6,10 @@ Pay for reasoning only where reasoning is the bottleneck. You own each worker's 
 | Lane | Recipe | Provider | CLI | Model | Effort | Status | Fallback | Notes |
 |---|---|---|---|---|---|---|---|---|
 | `light` | `codex_sol_6_2_medium` | `openai` | `codex` | `gpt-6.2-sol` | `medium` | `active` | `fallback: claude_fable_5_2_low` |  |
-| `standard` | `claude_opus_5_5_xhigh` | `anthropic` | `claude` | `claude-opus-5-5` | `xhigh` | `active` | `fallback: codex_astra_6_3_high, codex_sol_6_2` |  |
+| `standard` | `claude_opus_5_5_xhigh` | `anthropic` | `claude` | `claude-opus-5-5` | `xhigh` | `active` | `fallback: codex_astra_6_3_high, codex_sol_6_2, agy_default` |  |
 | `taste` | `claude_fable_5_2_high` | `anthropic` | `claude` | `claude-fable-5-2` | `high` | `active` | `fallback: claude_opus_5_5_xhigh` |  |
-| `heavy` | `claude_fable_5_2_high` | `anthropic` | `claude` | `claude-fable-5-2` | `high` | `active` | `fallback: claude_opus_5_5_max, codex_astra_6_3_max` |  |
+| `heavy` | `claude_fable_5_2_high` | `anthropic` | `claude` | `claude-fable-5-2` | `high` | `active` | `fallback: claude_opus_5_5_max, codex_astra_6_3_max, agy_default` |  |
 | `supervisor` | `claude_opus_5_5_xhigh` | `anthropic` | `claude` | `claude-opus-5-5` | `xhigh` | `active` | `fallback: claude_fable_5_2_medium` |  |
-| `— (explicit only)` | `agy_default` | `google` | `agy` | `gemini-4-neon-xhigh` | `xhigh` | `active` | `not lane-routed` | Gemini 4 Neon, spawned on demand only (operator, 2026-12-09); explicit recipe/model only |
 | `— (explicit only)` | `claude_fable` | `anthropic` | `claude` | `claude-fable-5-1` | `medium` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `claude_fable_high` | `anthropic` | `claude` | `claude-fable-5-1` | `high` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `claude_opus` | `anthropic` | `claude` | `claude-opus-5` | `high` | `active` | `not lane-routed` |  |
@@ -45,9 +44,9 @@ Score each task while breaking down the EPIC:
 
 Why: Oct 24 to Nov 24, 183 of 563 spawns were Opus 5.5 high, and about 20% of those were QA passes, release mechanics or docs.
 
-`effort=high` is the ceiling except for the standard and supervisor lanes' xhigh recipes (Opus 5.5, and Sol 6.2 as a standard fallback), the heavy lane's `max` fallbacks, and an explicit operator request for `max` on a recipe that lists it, after a task already failed at `high`/`xhigh`. No lane routes to Claude Sonnet. If a route is unavailable, report it and choose another active registry lane deliberately; never invent a fallback.
+`effort=high` is the ceiling except for the standard and supervisor lanes' xhigh recipes (Opus 5.5, `agy_default` / Gemini 4 Neon, and Sol 6.2 as a standard fallback), the heavy lane's `max` fallbacks, and an explicit operator request for `max` on a recipe that lists it, after a task already failed at `high`/`xhigh`. No lane routes to Claude Sonnet. If a route is unavailable, report it and choose another active registry lane deliberately; never invent a fallback.
 
-The automatic pre-merge verifier reviews each delivery on its own provider: `claude_opus_5_5_xhigh` for a Claude delivery and `codex_astra_6_3_high` for a Codex delivery. It moves to the other provider only when no account of the delivery's own provider can run it.
+In `standard` and `heavy` lanes, unpinned spawns balance automatically across Claude, Codex, and Antigravity (`agy_default` / `gemini-4-neon-xhigh`) using live Home Gateway quota headroom (skipping providers at or above the exhaustion threshold or in hub cooldown) without asking the operator; explicit `cli=` overrides stay honored. The automatic pre-merge verifier likewise orders `claude_opus_5_5_xhigh`, `codex_astra_6_3_high`, and `agy_default` by live quota headroom when gateway quota is available, falling back to the delivery's own provider first when gateway quota is off or unreachable.
 
 ## Workflow
 

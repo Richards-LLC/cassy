@@ -3,7 +3,9 @@ mod spawn_names;
 pub mod ui_hooks;
 use ui_hooks::{Application, OrphanReport, SessionMetadata, TrackedProcessGroup};
 use crate::factory_target_cache::missing_gitdir_checkouts;
-use crate::factory_auth_health::{codex_home_path, installed_codex_version, resolve_lane_account_models};
+use crate::factory_auth_health::{codex_home_path, installed_codex_version};
+#[cfg(test)]
+use crate::factory_auth_health::resolve_lane_account_models;
 use crate::fleet::FleetContext;
 use crate::tools::core::workflow::verification_tools::VERIFICATION_REJECTED_REOPEN_LABEL;
 use crate::tools::service::imports::*;
@@ -12,8 +14,7 @@ use crate::opencode_preflight::{
     preflight_hosted_from_env, require_supported_selector, validate_hosted_effort_for_lane,
 };
 use cas_factory::routing::{
-    default_worker_effort_for_cli, default_worker_model_for_cli, resolve_lane_specs,
-    validate_lane_request,
+    default_worker_effort_for_cli, default_worker_model_for_cli, validate_lane_request,
 };
 
 pub mod account_preflight;
@@ -212,6 +213,21 @@ fn resolve_sync_all_workers_target(
         .map(GitOperations::new)
         .map(|git| git.detect_default_branch())
         .unwrap_or_else(|| "main".to_string()))
+}
+
+fn hub_lists_recipe_model(cli: cas_mux::SupervisorCli, model: &str, listed: &[String]) -> bool {
+    let trimmed = model.trim();
+    if listed.iter().any(|slug| slug.eq_ignore_ascii_case(trimmed)) {
+        return true;
+    }
+    if cli == cas_mux::SupervisorCli::Agy {
+        let base = ["low", "medium", "high", "xhigh"]
+            .iter()
+            .find_map(|tier| trimmed.strip_suffix(&format!("-{tier}")))
+            .unwrap_or(trimmed);
+        return listed.iter().any(|slug| slug.eq_ignore_ascii_case(base));
+    }
+    false
 }
 
 impl CasService {
@@ -747,6 +763,23 @@ impl CasService {
         let gateway_routes = |cli: cas_mux::SupervisorCli| {
             cas_mux::gateway::routes_worker_client(&self.inner.cas_root, cli.backend().name())
         };
+        let needs_quota_balance = req
+            .lane
+            .as_deref()
+            .is_some_and(cas_factory::is_frontier_balanced_lane)
+            || (req.lane.is_none() && req.cli.is_none() && req.model.is_none());
+        let quota_now = chrono::Utc::now();
+        let provider_quota = if needs_quota_balance {
+            let root = self.inner.cas_root.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::provider_quota::read_for_root(Some(&root), false)
+            })
+            .await
+            .ok()
+            .filter(|snapshot| snapshot.is_ok())
+        } else {
+            None
+        };
         let mut gateway_models_by_cli: std::collections::HashMap<cas_mux::SupervisorCli, Vec<String>> =
             std::collections::HashMap::new();
         let mut lane_snapshot = None;
@@ -789,10 +822,12 @@ impl CasService {
                     cas_factory::CapabilitySnapshot::default()
                 };
                 let now_ms = cas_factory::CapabilitySnapshot::now_ms();
-                for cli in lane_harnesses {
+                let mut any_gateway_ok = false;
+                let mut first_gateway_err: Option<String> = None;
+                for &cli in &lane_harnesses {
                     let root = self.inner.cas_root.clone();
                     let cli_name = cli.backend().name().to_string();
-                    let listed = tokio::task::spawn_blocking(move || {
+                    let verified = tokio::task::spawn_blocking(move || {
                         cas_mux::gateway::verify_worker_route(&root, &cli_name, None)
                     })
                     .await
@@ -801,57 +836,157 @@ impl CasService {
                             ErrorCode::INTERNAL_ERROR,
                             format!("failed to verify home gateway for {cli:?}: {error}"),
                         )
-                    })?
-                    .map_err(|reason| {
-                        Self::error(
-                            ErrorCode::INVALID_PARAMS,
-                            format!("spawn refused: {reason}. No worktree was created and no task was assigned."),
-                        )
                     })?;
-                    if let Some(listed) = listed {
-                        snapshot.availability.retain(|identity, _| identity.harness != cli.backend().name());
-                        for recipe in registry.recipes.values().filter(|recipe| recipe.harness == cli) {
-                            let listed_here = listed.iter().any(|slug| slug.eq_ignore_ascii_case(recipe.model.trim()));
-                            let availability = if listed_here {
-                                cas_factory::CapabilityAvailability::Available
-                            } else {
-                                cas_factory::CapabilityAvailability::Unavailable
-                            };
-                            let reason = format!(
-                                "{}: {} {}",
-                                crate::factory_auth_health::HUB_CATALOGUE_EVIDENCE,
-                                if listed_here { "lists" } else { "does not list" },
-                                recipe.model,
-                            );
-                            snapshot.record(
-                                cas_factory::recipe_route_identity(recipe, "default"),
-                                cas_factory::CapabilityEvidence::new(availability, now_ms).with_reason(reason),
-                            );
+                    match verified {
+                        Ok(Some(listed)) => {
+                            any_gateway_ok = true;
+                            snapshot.availability.retain(|identity, _| identity.harness != cli.backend().name());
+                            for recipe in registry.recipes.values().filter(|recipe| recipe.harness == cli) {
+                                let listed_here = hub_lists_recipe_model(cli, &recipe.model, &listed);
+                                let availability = if listed_here {
+                                    cas_factory::CapabilityAvailability::Available
+                                } else {
+                                    cas_factory::CapabilityAvailability::Unavailable
+                                };
+                                let reason = format!(
+                                    "{}: {} {}",
+                                    crate::factory_auth_health::HUB_CATALOGUE_EVIDENCE,
+                                    if listed_here { "lists" } else { "does not list" },
+                                    recipe.model,
+                                );
+                                snapshot.record(
+                                    cas_factory::recipe_route_identity(recipe, "default"),
+                                    cas_factory::CapabilityEvidence::new(availability, now_ms).with_reason(reason),
+                                );
+                            }
+                            gateway_models_by_cli.insert(cli, listed);
                         }
-                        gateway_models_by_cli.insert(cli, listed);
+                        Ok(None) => {}
+                        Err(reason) => {
+                            if first_gateway_err.is_none() {
+                                first_gateway_err = Some(reason.clone());
+                            }
+                            let hub_reason = format!(
+                                "{}: {reason}",
+                                crate::factory_auth_health::HUB_CATALOGUE_EVIDENCE,
+                            );
+                            snapshot.availability.retain(|identity, _| identity.harness != cli.backend().name());
+                            for recipe in registry.recipes.values().filter(|recipe| recipe.harness == cli) {
+                                snapshot.record(
+                                    cas_factory::recipe_route_identity(recipe, "default"),
+                                    cas_factory::CapabilityEvidence::new(
+                                        cas_factory::CapabilityAvailability::Unavailable,
+                                        now_ms,
+                                    )
+                                    .with_reason(hub_reason.clone()),
+                                );
+                            }
+                        }
                     }
                 }
-                let (specs, recipe, warnings) = build_lane_spawn_specs(
+                if !lane_harnesses.is_empty()
+                    && !any_gateway_ok
+                    && let Some(reason) = first_gateway_err
+                {
+                    return Err(Self::error(
+                        ErrorCode::INVALID_PARAMS,
+                        format!("spawn refused: {reason}. No worktree was created and no task was assigned."),
+                    ));
+                }
+                let (specs, recipe, warnings) = build_lane_spawn_specs_with_quota(
                     slots,
                     lane,
                     req.config_dir.as_deref(),
                     req.workers.as_deref(),
                     &snapshot,
+                    provider_quota.as_ref(),
+                    quota_now,
                 )
                 .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
                 lane_snapshot = Some(snapshot);
                 (specs, recipe, warnings, String::new())
             } else {
-                let (specs, sources_notice, registry_models) = resolve_spawn_specs_with_project_config(
-                    slots,
-                    req.cli.as_deref(),
-                    req.model.as_deref(),
-                    req.effort.as_deref(),
-                    req.config_dir.as_deref(),
-                    req.workers.as_deref(),
-                    Some(self.inner.cas_root.join("config.toml")),
-                )
-                .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?;
+                const FRONTIER: [cas_mux::SupervisorCli; 3] = [
+                    cas_mux::SupervisorCli::Claude,
+                    cas_mux::SupervisorCli::Codex,
+                    cas_mux::SupervisorCli::Agy,
+                ];
+                let any_gateway_frontier = FRONTIER.iter().any(|&cli| gateway_routes(cli));
+                let mut unavailable_frontier: Vec<(cas_mux::SupervisorCli, String)> = Vec::new();
+                if provider_quota.is_some()
+                    && req.cli.is_none()
+                    && req.model.is_none()
+                    && any_gateway_frontier
+                {
+                    for cli in FRONTIER {
+                        let canonical_model = canonical_frontier_model_for_cli(cli);
+                        if !gateway_routes(cli) {
+                            unavailable_frontier.push((
+                                cli,
+                                format!(
+                                    "{}: excluded from factory.gateway.clients",
+                                    cli.backend().name()
+                                ),
+                            ));
+                            continue;
+                        }
+                        let root = self.inner.cas_root.clone();
+                        let cli_name = cli.backend().name().to_string();
+                        let agy_model = (cli == cas_mux::SupervisorCli::Agy)
+                            .then(|| canonical_model.clone());
+                        let verified = tokio::task::spawn_blocking(move || {
+                            cas_mux::gateway::verify_worker_route(
+                                &root,
+                                &cli_name,
+                                agy_model.as_deref(),
+                            )
+                        })
+                        .await
+                        .map_err(|error| {
+                            Self::error(
+                                ErrorCode::INTERNAL_ERROR,
+                                format!("failed to verify home gateway for {cli:?}: {error}"),
+                            )
+                        })?;
+                        match verified {
+                            Ok(Some(listed)) => {
+                                if hub_lists_recipe_model(cli, &canonical_model, &listed) {
+                                    gateway_models_by_cli.insert(cli, listed);
+                                } else {
+                                    unavailable_frontier.push((
+                                        cli,
+                                        format!(
+                                            "{}: {}: does not list {canonical_model}",
+                                            cli.backend().name(),
+                                            crate::factory_auth_health::HUB_CATALOGUE_EVIDENCE,
+                                        ),
+                                    ));
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(reason) => {
+                                unavailable_frontier.push((
+                                    cli,
+                                    format!("{}: {reason}", cli.backend().name()),
+                                ));
+                            }
+                        }
+                    }
+                }
+                let (specs, sources_notice, registry_models) =
+                    resolve_spawn_specs_with_project_config_and_quota(
+                        slots,
+                        req.cli.as_deref(),
+                        req.model.as_deref(),
+                        req.effort.as_deref(),
+                        req.config_dir.as_deref(),
+                        req.workers.as_deref(),
+                        Some(self.inner.cas_root.join("config.toml")),
+                        provider_quota.as_ref(),
+                        &unavailable_frontier,
+                        quota_now,
+                    )
+                    .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?;
                 registry_model = registry_models;
                 (specs, String::new(), Vec::new(), sources_notice)
             };
@@ -912,36 +1047,18 @@ impl CasService {
         ).map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
         if let (Some(lane), Some(snapshot)) = (req.lane.as_deref(), lane_snapshot.as_ref()) {
             let previous_harnesses = specs.iter().map(|spec| spec.cli).collect::<Vec<_>>();
-            let codex_hub_models = if gateway_routes(cas_mux::SupervisorCli::Codex) {
-                if !gateway_models_by_cli.contains_key(&cas_mux::SupervisorCli::Codex) {
-                    let root = self.inner.cas_root.clone();
-                    let listed = tokio::task::spawn_blocking(move || {
-                        cas_mux::gateway::verify_worker_route(&root, "codex", None)
-                    })
-                    .await
-                    .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
-                    .map_err(|reason| {
-                        Self::error(
-                            ErrorCode::INVALID_PARAMS,
-                            format!("spawn refused: {reason}. No worktree was created and no task was assigned."),
-                        )
-                    })?;
-                    if let Some(listed) = listed {
-                        gateway_models_by_cli.insert(cas_mux::SupervisorCli::Codex, listed);
-                    }
-                }
-                gateway_models_by_cli.get(&cas_mux::SupervisorCli::Codex).map(Vec::as_slice)
-            } else {
-                None
-            };
-            (lane_recipe, lane_warnings) = resolve_spawn_lane_accounts(
+            let codex_hub_models = gateway_models_by_cli
+                .get(&cas_mux::SupervisorCli::Codex)
+                .map(Vec::as_slice);
+            (lane_recipe, lane_warnings) = resolve_spawn_lane_accounts_with_quota(
                 lane,
                 &mut specs,
                 &lane_automatic_accounts,
                 snapshot,
                 codex_hub_models,
+                provider_quota.as_ref(),
                 &account_policy,
-                chrono::Utc::now(),
+                quota_now,
                 || {
                     let home = dirs::home_dir().ok_or_else(|| std::io::Error::other("home directory unavailable"))?;
                     crate::account_registry::collect_for(crate::accounts::Provider::Codex, &home, false)
@@ -969,6 +1086,12 @@ impl CasService {
                     },
                 ).map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?);
             }
+        }
+        if let Some(summary) = provider_quota
+            .as_ref()
+            .and_then(|quota| quota.format_compact_summary(quota_now))
+        {
+            account_selection_notice.push_str(&format!("\nQuota headroom: {summary}"));
         }
         let account_error = |error: String| Self::error(ErrorCode::INVALID_PARAMS,
             format!("{error}{account_selection_notice}{default_sources_notice}"));

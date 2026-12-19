@@ -58,6 +58,7 @@ pub use cas_workflow::account_lifecycle;
 pub(crate) use cas_delivery::account_links;
 pub use cas_workflow::account_registry;
 pub use cas_workflow::account_selection;
+pub use cas_workflow::provider_quota;
 /// Account policy from `cas_workflow`, with the static launch-environment
 /// hook this crate's callers name.
 pub mod accounts {

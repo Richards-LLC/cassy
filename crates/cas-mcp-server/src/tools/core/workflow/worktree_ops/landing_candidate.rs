@@ -129,11 +129,7 @@ struct Unbuilt {
 #[serde(default)]
 struct State {
     waiting: Vec<Member>,
-    /// Members that must prove alone (e.g. a batch could not carry them, or
-    /// legacy single-member queue entries).
     singles: Vec<Member>,
-    /// Halves queued from bisecting a red multi-member batch without a
-    /// single-tip culprit.
     pending_batches: Vec<Vec<Member>>,
     candidate: Option<Candidate>,
     red: Vec<Red>,
@@ -169,15 +165,11 @@ impl State {
         }
     }
 
-    /// Re-batch pending bisection halves back into `waiting` ahead of newly
-    /// parked deliveries, preserving order.
     fn rebatch_pending(&mut self) {
         let pending: Vec<Member> = self.pending_batches.drain(..).flatten().collect();
         self.waiting.splice(0..0, pending);
     }
 
-    /// Retain matching members in `pending_batches`; if any member left a
-    /// pending half, re-batch the remaining halves into `waiting`.
     fn retain_pending(&mut self, keep: impl Fn(&Member) -> bool) {
         let mut changed = false;
         for batch in &mut self.pending_batches {
@@ -1317,7 +1309,6 @@ mod tests {
             Ok(landed)
         }
 
-        /// Admit and confirm every member of the current green candidate so it lands.
         fn land_batch(&self, members: &[Member]) -> String {
             let (last, earlier) = members.split_last().expect("non-empty batch");
             for member in earlier {
@@ -1464,11 +1455,6 @@ mod tests {
         assert_eq!(state.singles.len(), 1);
     }
 
-    /// cas-4083: a red 12-member batch with a 2-branch interaction and no
-    /// single-tip culprit bisects into halves instead of exploding into 12
-    /// sequential singles; the healthy half lands in 1 CI round, the faulty
-    /// half bisects down to isolate the interacting member as Red, and
-    /// remaining queued halves re-batch with waiting deliveries.
     #[test]
     fn red_batch_without_culprit_bisects_and_rebatches_healthy_queue() {
         let fixture = Fixture::new();
@@ -1479,20 +1465,17 @@ mod tests {
         }
         let red = complete_except("suite shard 2/3", Some("failure"));
 
-        // Round 1: all 12 deliveries batch together; waiting arrives behind them.
         fixture.stage(&members);
         fixture.stage(std::slice::from_ref(&waiting));
         let batch12 = fixture.candidate();
         assert_eq!(batch12.members, members);
         assert_eq!(fixture.state().waiting, vec![waiting.clone()]);
 
-        // Negative control: red 12-member batch lands nothing and has no single-tip culprit.
         fixture.checks(batch12.head(), &red);
         let refused = fixture.admit(&members[0]).unwrap_err();
         assert!(matches!(&refused.refusal, Refusal::Ci(BranchCiState::Red { sha, .. }) if sha == batch12.head()), "{refused:?}");
         assert_eq!(fixture.tip(), fixture.base, "red candidate must never land");
 
-        // Round 2: splits 12 -> 6 + 6 (not 12 singles); queued half reports Pending.
         fixture.stage(&[]);
         let left6 = fixture.candidate();
         assert_eq!(left6.members, members[0..6]);
@@ -1502,12 +1485,10 @@ mod tests {
         assert_eq!(state.waiting, vec![waiting.clone()]);
         assert_eq!(fixture.retry(&members[6]), CiStatus::Pending, "queued bisection half waits behind active half");
 
-        // Green left half lands all 6 members in 1 CI round.
         fixture.checks(left6.head(), &complete());
         assert_eq!(fixture.land_batch(&members[0..6]), left6.head());
         assert_eq!(fixture.tip(), left6.head());
 
-        // Round 3: faulty right half (contains interacting pair m07 + m08) runs as a 6-member batch.
         fixture.stage(&[]);
         let right6 = fixture.candidate();
         assert_eq!(right6.base, left6.head());
@@ -1516,21 +1497,18 @@ mod tests {
         assert_eq!(fixture.state().waiting, vec![waiting.clone()]);
         fixture.checks(right6.head(), &red);
 
-        // Round 4: splits 6 -> 3 + 3.
         fixture.stage(&[]);
         let left3 = fixture.candidate();
         assert_eq!(left3.members, members[6..9]);
         assert_eq!(fixture.state().pending_batches, vec![members[9..12].to_vec()]);
         fixture.checks(left3.head(), &red);
 
-        // Round 5: splits 3 -> 2 + 1 (ceil(3/2)=2, floor(3/2)=1).
         fixture.stage(&[]);
         let pair = fixture.candidate();
         assert_eq!(pair.members, members[6..8]);
         assert_eq!(fixture.state().pending_batches, vec![vec![members[8].clone()], members[9..12].to_vec()]);
         fixture.checks(pair.head(), &red);
 
-        // Round 6: only after the 2-member half fails does it isolate to size 1.
         fixture.stage(&[]);
         let solo_m07 = fixture.candidate();
         assert_eq!(solo_m07.members, vec![members[6].clone()]);
@@ -1541,14 +1519,12 @@ mod tests {
         fixture.checks(solo_m07.head(), &complete());
         assert_eq!(fixture.land_batch(&members[6..7]), solo_m07.head());
 
-        // Round 7: m08 fails alone on main+m07 -> recorded Red; remaining queued halves re-batch with waiting.
         fixture.stage(&[]);
         let solo_m08 = fixture.candidate();
         assert_eq!(solo_m08.base, solo_m07.head());
         assert_eq!(solo_m08.members, vec![members[7].clone()]);
         fixture.checks(solo_m08.head(), &red);
 
-        // Round 8: m08 is quarantined in Red and [m09..m12, wait] re-batch into ONE candidate.
         fixture.stage(&[]);
         let rebatched = fixture.candidate();
         let expected_tail = vec![
@@ -1578,9 +1554,6 @@ mod tests {
         assert!(!generated.contains("m08.rs"), "isolated red member must not land: {generated}");
     }
 
-    /// cas-4083: single-member red still records Red immediately without
-    /// bisecting, and reopening a member mid-bisection re-batches remaining
-    /// healthy halves into a single candidate.
     #[test]
     fn single_member_red_records_red_and_reopened_member_rebatches() {
         let fixture = Fixture::new();
@@ -1602,7 +1575,6 @@ mod tests {
         assert!(matches!(&refused.refusal, Refusal::Ci(BranchCiState::Red { sha, .. }) if sha == solo_cand.head()), "{refused:?}");
         assert_eq!(fixture.tip(), fixture.base);
 
-        // Reopening a member during bisection retires the active half and re-batches all remaining healthy members.
         let mut solo_task = fixture.task(&solo);
         solo_task.status = cas_types::TaskStatus::Open;
         crate::store::open_task_store(fixture.root()).unwrap().update(&solo_task).unwrap();

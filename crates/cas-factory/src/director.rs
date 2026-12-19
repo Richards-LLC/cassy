@@ -1459,28 +1459,34 @@ fn load_landing_candidate_states(
                 }
             }
         }
-        for bucket in ["waiting", "singles"] {
-            for member in value
-                .get(bucket)
-                .and_then(|v| v.as_array())
-                .into_iter()
-                .flatten()
+        let queued_members = ["waiting", "singles"]
+            .into_iter()
+            .filter_map(|bucket| value.get(bucket).and_then(|v| v.as_array()))
+            .flatten()
+            .chain(
+                value
+                    .get("pending_batches")
+                    .and_then(|v| v.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|batch| batch.as_array())
+                    .flatten(),
+            );
+        for member in queued_members {
+            let Some(task_id) = member.get("task").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if let Some(task) = remaining.get(task_id)
+                && !states.contains_key(task_id)
+                && matches_anchor(task, member)
             {
-                let Some(task_id) = member.get("task").and_then(|v| v.as_str()) else {
-                    continue;
-                };
-                if let Some(task) = remaining.get(task_id)
-                    && !states.contains_key(task_id)
-                    && matches_anchor(task, member)
-                {
-                    states.insert(
-                        task_id.to_string(),
-                        MergePipelineState::MergeInFlight {
-                            state: "landing_candidate_queued".to_string(),
-                            detail: None,
-                        },
-                    );
-                }
+                states.insert(
+                    task_id.to_string(),
+                    MergePipelineState::MergeInFlight {
+                        state: "landing_candidate_queued".to_string(),
+                        detail: None,
+                    },
+                );
             }
         }
         for (bucket, label) in [
@@ -2259,5 +2265,78 @@ mod tests {
         assert!(live_groups.iter().any(|group| group.epic.id == "cas-empty" && group.subtasks.is_empty()));
         assert!(!data.is_live_queue_task(&terminal_child));
         assert!(data.is_live_queue_task(&live_child));
+    }
+
+    #[test]
+    fn load_landing_candidate_states_surfaces_pending_batches_as_queued() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let stores = DirectorStores::open(temp_dir.path()).unwrap();
+        stores.task_store.init().unwrap();
+        stores.agent_store.init().unwrap();
+        stores.event_store.init().unwrap();
+
+        let add_parked = |id: &str, sha: &str| {
+            let mut task = Task::new(id.to_string(), id.to_string());
+            task.status = TaskStatus::AwaitingMerge;
+            task.deliverables.factory_branch_anchor = Some(sha.to_string());
+            stores.task_store.add(&task).unwrap();
+        };
+        add_parked("cas-proving", "sha-proving");
+        add_parked("cas-bisect-a", "sha-a");
+        add_parked("cas-bisect-b", "sha-b");
+        add_parked("cas-stale", "sha-new");
+
+        let dir = temp_dir.path().join("landing-candidates");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("main.json"),
+            serde_json::json!({
+                "candidate": {
+                    "reference": "factory/candidate/a/head",
+                    "members": [{"task": "cas-proving", "sha": "sha-proving"}],
+                    "admitted": []
+                },
+                "waiting": [],
+                "singles": [],
+                "pending_batches": [
+                    [{"task": "cas-bisect-a", "sha": "sha-a"}],
+                    [
+                        {"task": "cas-bisect-b", "sha": "sha-b"},
+                        {"task": "cas-stale", "sha": "sha-old"}
+                    ]
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let data =
+            DirectorData::load_with_stores(temp_dir.path(), None, false, Some(&stores)).unwrap();
+        assert_eq!(
+            data.merge_pipeline_states.get("cas-proving"),
+            Some(&MergePipelineState::MergeInFlight {
+                state: "landing_candidate_proving".to_string(),
+                detail: Some("factory/candidate/a/head".to_string()),
+            })
+        );
+        assert_eq!(
+            data.merge_pipeline_states.get("cas-bisect-a"),
+            Some(&MergePipelineState::MergeInFlight {
+                state: "landing_candidate_queued".to_string(),
+                detail: None,
+            })
+        );
+        assert_eq!(
+            data.merge_pipeline_states.get("cas-bisect-b"),
+            Some(&MergePipelineState::MergeInFlight {
+                state: "landing_candidate_queued".to_string(),
+                detail: None,
+            })
+        );
+        assert_eq!(
+            data.merge_pipeline_states.get("cas-stale"),
+            None,
+            "stale pending_batches member must not surface as landing_candidate_queued"
+        );
     }
 }

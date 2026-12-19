@@ -81,4 +81,8 @@ workflow; `cas-dataviz` owns chart construction, number formatting, and palette 
 its brief is approved. This skill sits between the markdown and the render: it decides
 what the page is *for* and whether the result is good enough to carry the name.
 
-For app screens, check the [web platform index](../cas-frontend-engineering/references/web-platform/index.md) before hand-rolling a browser pattern.
+For app screens, when the optional/opt-in `cas-frontend-engineering` skill is installed (enabled
+via frontend stack detection or `[skills].optional`; not present as a sibling directory by default
+in non-frontend repos), check its
+[web platform index](../cas-frontend-engineering/references/web-platform/index.md) before
+hand-rolling a browser pattern.

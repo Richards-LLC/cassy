@@ -44,7 +44,7 @@ pub use config::{
 pub use core::{FactoryCore, FactoryError, FactoryEvent, PaneId, PaneInfo, Result};
 pub use director::{
     ActiveLeaseSummary, AgentSummary, DirectorData, DirectorStores, EpicGroup, MergePipelineState,
-    TaskSummary,
+    TaskSummary, task_id_merge_in_flight, task_merge_in_flight,
 };
 pub use notify::{DaemonNotifier, notify_daemon, notify_socket_path};
 pub use recording::RecordingManager;

@@ -271,7 +271,11 @@ impl FactoryApp {
             if !self.director_data.agents.iter().any(|agent| agent.name == worker)
                 || self.event_detector.is_worker_held(worker)
             { continue; }
-            if let Some(prompt) = merge_alert::ready_prompt(&ready, &unfiltered_data, &self.supervisor_name, self.supervisor_cli)
+            if !unfiltered_data
+                .merge_pipeline_states
+                .get(task_id)
+                .is_some_and(cas_factory::MergePipelineState::is_merge_in_flight)
+                && let Some(prompt) = merge_alert::ready_prompt(&ready, &unfiltered_data, &self.supervisor_name, self.supervisor_cli)
                 && merge_alert::admit_ready(&self.cas_dir, &ready)
                 && self.event_detector.merge_alert_should_emit(task_id, &ready.tip, ready.ci)
             {
@@ -347,7 +351,13 @@ impl FactoryApp {
                 if let Some(ready) = ready {
                     prompt.merge_ready = ready.ci == "success";
                     prompt.merge_alert = Some(ready.evidence.clone());
-                    if ready.ci == "success" && !merge_alert::admit_ready(&self.cas_dir, &ready) {
+                    if ready.ci == "success"
+                        && (unfiltered_data
+                            .merge_pipeline_states
+                            .get(&ready.evidence.task_id)
+                            .is_some_and(cas_factory::MergePipelineState::is_merge_in_flight)
+                            || !merge_alert::admit_ready(&self.cas_dir, &ready))
+                    {
                         continue;
                     }
                     if !self.event_detector.merge_alert_should_emit(

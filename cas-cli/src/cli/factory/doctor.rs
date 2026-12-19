@@ -193,7 +193,7 @@ fn required_harnesses(args: &FactoryArgs, project_root: &Path) -> Result<Vec<Sup
             lane,
             1,
             &[],
-            worker_cli,
+            args.worker_cli.is_some(),
             &args.worker_spec,
             &CapabilitySnapshot::default(),
         )?

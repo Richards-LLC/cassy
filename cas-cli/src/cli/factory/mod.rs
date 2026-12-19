@@ -320,7 +320,7 @@ fn resolve_lane_worker_specs(
     lane: &str,
     slots: usize,
     worker_names: &[String],
-    worker_cli: cas_mux::SupervisorCli,
+    worker_cli_explicit: bool,
     worker_spec_jsons: &[String],
     snapshot: &CapabilitySnapshot,
 ) -> Result<(Vec<cas_mux::WorkerSpec>, String)> {
@@ -328,7 +328,7 @@ fn resolve_lane_worker_specs(
         lane,
         slots,
         worker_names,
-        worker_cli,
+        worker_cli_explicit,
         worker_spec_jsons,
         snapshot,
         None,
@@ -344,7 +344,7 @@ fn resolve_lane_worker_specs_with_quota(
     lane: &str,
     slots: usize,
     worker_names: &[String],
-    worker_cli: cas_mux::SupervisorCli,
+    worker_cli_explicit: bool,
     worker_spec_jsons: &[String],
     snapshot: &CapabilitySnapshot,
     quota: Option<&crate::provider_quota::ProviderQuotaSnapshot>,
@@ -359,13 +359,8 @@ fn resolve_lane_worker_specs_with_quota(
             worker_spec_jsons.len()
         );
     }
-    validate_lane_request(
-        lane,
-        worker_cli != cas_mux::SupervisorCli::Claude,
-        false,
-        false,
-    )
-    .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    validate_lane_request(lane, worker_cli_explicit, false, false)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
 
     let mut effective_snapshot = snapshot.clone();
     let (preferred, excluded) = crate::factory_auth_health::apply_frontier_quota_preference(
@@ -481,7 +476,7 @@ fn resolve_cli_lane_specs(
     lane: &str,
     slots: usize,
     worker_names: &[String],
-    worker_cli: cas_mux::SupervisorCli,
+    worker_cli_explicit: bool,
     worker_spec_jsons: &[String],
     lane_capability: &crate::factory_auth_health::LaneCapabilityContext,
 ) -> Result<(Vec<cas_mux::WorkerSpec>, String)> {
@@ -494,7 +489,7 @@ fn resolve_cli_lane_specs(
         lane,
         slots,
         worker_names,
-        worker_cli,
+        worker_cli_explicit,
         worker_spec_jsons,
         &lane_capability.snapshot,
         provider_quota.as_ref(),
@@ -1240,7 +1235,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 lane,
                 args.workers as usize,
                 &worker_names,
-                preflight.worker_cli,
+                worker_cli_explicit,
                 &args.worker_spec,
                 &preflight.lane_capability,
             )?;
@@ -2485,7 +2480,7 @@ mod tests {
             "taste",
             1,
             &["taste-worker".to_string()],
-            cas_mux::SupervisorCli::Claude,
+            false,
             &[],
             &CapabilitySnapshot::default(),
         )
@@ -2521,7 +2516,7 @@ mod tests {
             "supervisor",
             1,
             &["supervisor-worker".to_string()],
-            cas_mux::SupervisorCli::Claude,
+            false,
             &[],
             &snapshot,
         )
@@ -3256,8 +3251,11 @@ mod tests {
         };
         write_project_gw(true, &endpoint);
 
-        // 1. Gateway-only host with zero local OAuth logins: all 5 lanes resolve
-        //    through Home Gateway, and frontier lanes pick Codex (75% left vs Claude 8%).
+        // 1. Gateway-only host with zero local OAuth logins on a stock project
+        //    (no `[llm.worker]` override): `apply_config_cli_defaults` fills
+        //    `effective_args.worker_cli = Some("codex")` with `worker_cli_explicit = false`,
+        //    all 5 lanes resolve through Home Gateway, and frontier lanes pick
+        //    Codex (75% left vs Claude 8%).
         for (lane, expected_cli, expected_model) in [
             ("standard", cas_mux::SupervisorCli::Codex, "gpt-6.3-astra"),
             ("heavy", cas_mux::SupervisorCli::Codex, "gpt-6.3-astra"),
@@ -3265,22 +3263,62 @@ mod tests {
             ("light", cas_mux::SupervisorCli::Codex, "gpt-6.2-sol"),
             ("supervisor", cas_mux::SupervisorCli::Claude, "claude-opus-5-5"),
         ] {
+            let raw_args = FactoryArgs {
+                lane: Some(lane.to_string()),
+                workers: 2,
+                ..Default::default()
+            };
+            let (effective_args, _, worker_cli_explicit) =
+                apply_config_cli_defaults(&raw_args, Some(&root));
+            assert_eq!(
+                effective_args.worker_cli.as_deref(),
+                Some("codex"),
+                "stock config must populate codex worker default without marking explicit"
+            );
+            assert!(!worker_cli_explicit, "{lane}");
             let ctx = crate::factory_auth_health::collect_lane_capability_context(&root, lane)
                 .unwrap_or_else(|e| panic!("lane {lane} failed on gateway-only host: {e}"));
             assert!(ctx.any_gateway_harness, "{lane}");
             let (specs, notice) = resolve_cli_lane_specs(
                 &root,
-                lane,
-                2,
+                effective_args.lane.as_deref().unwrap(),
+                effective_args.workers as usize,
                 &["w-1".into(), "w-2".into()],
-                cas_mux::SupervisorCli::Claude,
-                &[],
+                worker_cli_explicit,
+                &effective_args.worker_spec,
                 &ctx,
             )
             .unwrap_or_else(|e| panic!("resolve_cli_lane_specs({lane}) failed: {e}"));
             assert_eq!(specs.len(), 2, "{lane}");
             assert_eq!(specs[0].cli, expected_cli, "{lane}: {notice}");
             assert_eq!(specs[0].model.as_deref(), Some(expected_model), "{lane}: {notice}");
+        }
+
+        // Negative control: explicit `--worker-cli` (including `claude` or `codex`)
+        // combined with `--lane` MUST be rejected.
+        let std_ctx_for_reject =
+            crate::factory_auth_health::collect_lane_capability_context(&root, "standard").unwrap();
+        for explicit_cli in ["claude", "codex"] {
+            let explicit_args = FactoryArgs {
+                lane: Some("standard".to_string()),
+                worker_cli: Some(explicit_cli.to_string()),
+                workers: 1,
+                ..Default::default()
+            };
+            let (effective_explicit, _, worker_cli_explicit) =
+                apply_config_cli_defaults(&explicit_args, Some(&root));
+            assert!(worker_cli_explicit, "{explicit_cli}");
+            let err = resolve_cli_lane_specs(
+                &root,
+                effective_explicit.lane.as_deref().unwrap(),
+                effective_explicit.workers as usize,
+                &["w-reject".into()],
+                worker_cli_explicit,
+                &effective_explicit.worker_spec,
+                &std_ctx_for_reject,
+            )
+            .expect_err("explicit --worker-cli combined with --lane must be refused");
+            assert!(!err.to_string().is_empty(), "{explicit_cli}");
         }
 
         // Flip headroom so Claude leads -> standard and heavy shift to Claude.
@@ -3301,7 +3339,7 @@ mod tests {
             "standard",
             1,
             &["w-claude".into()],
-            cas_mux::SupervisorCli::Claude,
+            false,
             &[],
             &std_ctx,
         )
@@ -3353,7 +3391,7 @@ mod tests {
             "standard",
             1,
             &["w-direct".into()],
-            cas_mux::SupervisorCli::Claude,
+            false,
             &[],
             &direct_ctx,
         )

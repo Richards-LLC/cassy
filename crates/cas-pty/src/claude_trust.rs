@@ -30,9 +30,10 @@
 //! Trust is necessary but not sufficient: the factory's launch canary (the
 //! SessionStart marker) is what proves hooks actually run.
 
+use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use fs2::FileExt;
@@ -73,17 +74,109 @@ pub fn claude_global_config_path(config_dir: Option<&str>) -> Option<PathBuf> {
     }
 }
 
-/// The cwd as written and as canonicalized; Claude keys projects by the
-/// absolute working directory it starts in.
+/// The cwd as written and as canonicalized, plus the enclosing repository root
+/// (normalized/joined and canonicalized) when `workdir` is a linked git
+/// worktree. Claude Code keys worktree trust on the enclosing repository root
+/// as well as the working directory it starts in.
 fn candidate_keys(workdir: &Path) -> Vec<String> {
-    let mut keys = vec![workdir.to_string_lossy().to_string()];
-    if let Ok(canonical) = std::fs::canonicalize(workdir) {
+    let mut keys = Vec::new();
+    push_candidate_path(&mut keys, workdir);
+    if let Some(repo_root) = linked_worktree_repo_root(workdir) {
+        push_candidate_path(&mut keys, &repo_root);
+    }
+    keys
+}
+
+fn push_candidate_path(keys: &mut Vec<String>, path: &Path) {
+    let raw = path.to_string_lossy().to_string();
+    if !keys.contains(&raw) {
+        keys.push(raw);
+    }
+    if let Ok(canonical) = std::fs::canonicalize(path) {
         let canonical = canonical.to_string_lossy().to_string();
         if !keys.contains(&canonical) {
             keys.push(canonical);
         }
     }
-    keys
+}
+
+fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn clean_path_value(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    Some(trimmed)
+}
+
+fn repo_root_from_common_git_dir(common: &Path) -> Option<PathBuf> {
+    if common.file_name() != Some(OsStr::new(".git")) || !common.is_dir() {
+        return None;
+    }
+    let parent = common.parent()?;
+    if parent.as_os_str().is_empty() || !parent.is_dir() {
+        return None;
+    }
+    Some(parent.to_path_buf())
+}
+
+fn common_git_dir_from_worktrees_layout(gitdir: &Path) -> Option<PathBuf> {
+    let worktrees_dir = gitdir.parent()?;
+    if worktrees_dir.file_name() != Some(OsStr::new("worktrees")) {
+        return None;
+    }
+    let dot_git_dir = worktrees_dir.parent()?;
+    if dot_git_dir.file_name() != Some(OsStr::new(".git")) || !dot_git_dir.is_dir() {
+        return None;
+    }
+    Some(dot_git_dir.to_path_buf())
+}
+
+/// If `workdir` is a linked git worktree (its `.git` is a regular file
+/// pointing via `gitdir:` into a shared `.git` directory), return the
+/// enclosing repository root. Unreadable or malformed `.git` metadata is
+/// ignored so normal launches are never blocked.
+fn linked_worktree_repo_root(workdir: &Path) -> Option<PathBuf> {
+    let dot_git = workdir.join(".git");
+    if !dot_git.is_file() {
+        return None;
+    }
+    let pointer = std::fs::read_to_string(&dot_git).ok()?;
+    let gitdir_raw = clean_path_value(pointer.trim().strip_prefix("gitdir:")?)?;
+    let gitdir_joined = workdir.join(gitdir_raw);
+
+    let common_joined = match std::fs::read_to_string(gitdir_joined.join("commondir")) {
+        Ok(raw) => Some(gitdir_joined.join(clean_path_value(&raw)?)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let gitdir_norm = normalize_lexically(&gitdir_joined);
+            common_git_dir_from_worktrees_layout(&gitdir_norm).or_else(|| {
+                std::fs::canonicalize(&gitdir_joined)
+                    .ok()
+                    .and_then(|canon| common_git_dir_from_worktrees_layout(&canon))
+            })
+        }
+        Err(_) => None,
+    }?;
+
+    let common_norm = normalize_lexically(&common_joined);
+    repo_root_from_common_git_dir(&common_norm).or_else(|| {
+        std::fs::canonicalize(&common_joined)
+            .ok()
+            .and_then(|canon| repo_root_from_common_git_dir(&canon))
+    })
 }
 
 fn is_trusted(config: &Value, key: &str) -> bool {

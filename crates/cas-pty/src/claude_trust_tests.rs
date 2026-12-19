@@ -147,3 +147,137 @@ fn cas_0f5b_config_path_prefers_the_agent_config_dir() {
         Some(PathBuf::from("/x/cfg/.claude.json"))
     );
 }
+
+#[test]
+fn cas_d896_linked_worktree_trusts_both_worktree_and_enclosing_repo_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let repo = root.join("repo");
+
+    // 1. Absolute gitdir: without commondir (fallback via .git/worktrees/<name>).
+    let abs_gitdir = repo.join(".git/worktrees/w-abs");
+    let abs_wt = repo.join(".cas/worktrees/w-abs");
+    std::fs::create_dir_all(&abs_gitdir).unwrap();
+    std::fs::create_dir_all(&abs_wt).unwrap();
+    std::fs::write(
+        abs_wt.join(".git"),
+        format!("gitdir: {}\n", abs_gitdir.display()),
+    )
+    .unwrap();
+
+    let abs_config = root.join("abs.claude.json");
+    let abs_wt_key = abs_wt.to_string_lossy().to_string();
+    let repo_key = repo.to_string_lossy().to_string();
+    let outcome = ensure_claude_project_trusted_in(&abs_config, &abs_wt).unwrap();
+    assert_eq!(
+        outcome,
+        ClaudeTrustOutcome::Added(vec![abs_wt_key.clone(), repo_key.clone()])
+    );
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(&abs_config).unwrap()).unwrap();
+    assert!(is_trusted(&saved, &abs_wt_key));
+    assert!(is_trusted(&saved, &repo_key));
+    assert_eq!(
+        ensure_claude_project_trusted_in(&abs_config, &abs_wt).unwrap(),
+        ClaudeTrustOutcome::AlreadyPresent
+    );
+
+    // 2. Relative gitdir: + commondir (and symlinked path exercises both raw + canonical keys).
+    let rel_gitdir = repo.join(".git/worktrees/w-rel");
+    let rel_wt = repo.join(".cas/worktrees/w-rel");
+    std::fs::create_dir_all(&rel_gitdir).unwrap();
+    std::fs::create_dir_all(&rel_wt).unwrap();
+    std::fs::write(rel_gitdir.join("commondir"), "../..\n").unwrap();
+    std::fs::write(
+        rel_wt.join(".git"),
+        "gitdir: ../../../.git/worktrees/w-rel\n",
+    )
+    .unwrap();
+
+    let rel_config = root.join("rel.claude.json");
+    let rel_wt_key = rel_wt.to_string_lossy().to_string();
+    let outcome = ensure_claude_project_trusted_in(&rel_config, &rel_wt).unwrap();
+    assert_eq!(
+        outcome,
+        ClaudeTrustOutcome::Added(vec![rel_wt_key.clone(), repo_key.clone()])
+    );
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(&rel_config).unwrap()).unwrap();
+    assert!(is_trusted(&saved, &rel_wt_key));
+    assert!(is_trusted(&saved, &repo_key));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let linked_repo = root.join("repo-link");
+        symlink(&repo, &linked_repo).unwrap();
+        let linked_wt = linked_repo.join(".cas/worktrees/w-rel");
+        let sym_config = root.join("sym.claude.json");
+        let outcome = ensure_claude_project_trusted_in(&sym_config, &linked_wt).unwrap();
+        assert_eq!(
+            outcome,
+            ClaudeTrustOutcome::Added(vec![
+                linked_wt.to_string_lossy().to_string(),
+                rel_wt_key,
+                linked_repo.to_string_lossy().to_string(),
+                repo_key,
+            ])
+        );
+    }
+}
+
+#[test]
+fn cas_d896_malformed_git_file_and_non_worktree_dirs_trust_only_workdir() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+
+    // Real repo used as a target for submodule / broken-pointer negative controls.
+    let parent_repo = root.join("parent-repo");
+    std::fs::create_dir_all(parent_repo.join(".git/modules/sub")).unwrap();
+
+    let malformed_cases: &[(&str, &[u8])] = &[
+        ("empty", b""),
+        ("garbage", b"not a gitdir pointer\n"),
+        ("empty-target", b"gitdir:   \n"),
+        ("multiline-control", b"gitdir: /tmp/a\n/tmp/b\n"),
+        ("invalid-utf8", &[0xff, 0xfe, 0x00]),
+        (
+            "missing-target",
+            b"gitdir: /nonexistent-cas-d896/.git/worktrees/w\n",
+        ),
+        ("submodule", b"gitdir: ../parent-repo/.git/modules/sub\n"),
+    ];
+    for (name, contents) in malformed_cases {
+        let wt = root.join(format!("bad-{name}"));
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), contents).unwrap();
+        let config = root.join(format!("bad-{name}.claude.json"));
+        let wt_key = wt.to_string_lossy().to_string();
+        assert_eq!(
+            ensure_claude_project_trusted_in(&config, &wt).unwrap(),
+            ClaudeTrustOutcome::Added(vec![wt_key.clone()]),
+            "malformed case `{name}` must ignore `.git` and trust only workdir"
+        );
+        let saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+        assert_eq!(saved["projects"].as_object().unwrap().len(), 1);
+        assert!(is_trusted(&saved, &wt_key));
+    }
+
+    // Normal non-worktree git repo (.git is a directory) and plain directory (no .git).
+    let plain_dir = root.join("plain-dir");
+    std::fs::create_dir_all(&plain_dir).unwrap();
+    for (label, workdir) in [("normal-repo", &parent_repo), ("plain-dir", &plain_dir)] {
+        let config = root.join(format!("{label}.claude.json"));
+        let key = workdir.to_string_lossy().to_string();
+        assert_eq!(
+            ensure_claude_project_trusted_in(&config, workdir).unwrap(),
+            ClaudeTrustOutcome::Added(vec![key.clone()]),
+            "`{label}` must trust only workdir"
+        );
+        let saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+        assert_eq!(saved["projects"].as_object().unwrap().len(), 1);
+        assert!(is_trusted(&saved, &key));
+    }
+}

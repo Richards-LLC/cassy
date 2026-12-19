@@ -504,10 +504,15 @@ def cmd_verify(args: argparse.Namespace) -> int:
             verify_bundle_leak_free(candidate_bundle, start_commit, fix_commit, declared_blobs)
             bundle_status = f"verified:{candidate_bundle}"
         else:
-            candidate_bundle = task_dir / "environment" / "repo.bundle"
-            if candidate_bundle.is_file():
-                verify_bundle_leak_free(candidate_bundle, start_commit, fix_commit, declared_blobs)
-                bundle_status = f"verified:{candidate_bundle}"
+            candidates = [
+                task_dir / "environment" / "repo.bundle",
+                EVAL_DIR / "work" / "bundles" / task_dir.name / "repo.bundle",
+                DEFAULT_SCRATCH_DIR / task_dir.name / "repo.bundle",
+            ]
+            found_bundle = next((p for p in candidates if p.is_file()), None)
+            if found_bundle is not None:
+                verify_bundle_leak_free(found_bundle, start_commit, fix_commit, declared_blobs)
+                bundle_status = f"verified:{found_bundle}"
             else:
                 bundle_status = "not-built"
         summary[task_dir.name] = {

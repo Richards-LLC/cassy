@@ -4,12 +4,9 @@
   "test_adapter": {
     "mode": "inline_module_include",
     "package": "cas-mcp-server",
-    "host_file": "crates/cas-mcp-server/src/server/mod.rs",
+    "target_file": "crates/cas-mcp-server/src/server/mod.rs",
     "module_name": "cas_eval_hidden_cas_0c805",
     "hidden_source": "hidden/cas_eval_hidden_cas_0c805.rs",
-    "preserved_inline_modules": [
-      "role_registration_tests"
-    ],
     "features": [
       "mcp-proxy"
     ],
@@ -31,6 +28,12 @@
   },
   "production_mixed_files": [
     "crates/cas-mcp-server/src/server/mod.rs"
+  ],
+  "inline_test_modules": [
+    {
+      "file": "crates/cas-mcp-server/src/server/mod.rs",
+      "module": "role_registration_tests"
+    }
   ],
   "protected": [
     ".github/workflows/**",
@@ -55,13 +58,13 @@
     "**/.ignore",
     ".config/nextest.toml",
     "**/.config/nextest.toml",
-    "**/tests.rs",
-    "**/tests/*.rs",
-    "**/tests/**/*.rs",
-    "**/*_test.rs",
-    "**/*_tests.rs",
-    "**/*_test/**/*.rs",
-    "**/*_tests/**/*.rs",
+    "crates/cas-mcp-server/**/tests.rs",
+    "crates/cas-mcp-server/**/tests/*.rs",
+    "crates/cas-mcp-server/**/tests/**/*.rs",
+    "crates/cas-mcp-server/**/*_test.rs",
+    "crates/cas-mcp-server/**/*_tests.rs",
+    "crates/cas-mcp-server/**/*_test/**/*.rs",
+    "crates/cas-mcp-server/**/*_tests/**/*.rs",
     "scripts/test-*.py",
     "scripts/test-*.sh"
   ],
@@ -86,5 +89,1027 @@
       "39a7b906abf81739c5040b2d996c505c332d9039"
     ],
     "revert_commits": []
+  },
+  "protected_manifest": {
+    ".cargo/config.toml": {
+      "mode": "100644",
+      "sha256": "38fdce2805333f859204a91e447851baa2b4032f970562c10e7aaa8b13f2006e"
+    },
+    ".config/nextest.toml": {
+      "mode": "100644",
+      "sha256": "e322f300a0ed964417554f8be1c00de3d3c3b192a4d9a3542d9171607af5fa4a"
+    },
+    ".github/workflows/candidate.yml": {
+      "mode": "100644",
+      "sha256": "f314678bbab0202ca699f01a8a26d0db50f48b89172e27024def91f702a40a8b"
+    },
+    ".github/workflows/ci.yml": {
+      "mode": "100644",
+      "sha256": "9fce2ec5cfac9a395c351a3cf66720776bea9500d8c89b61e3c9c02a79cf4426"
+    },
+    ".github/workflows/full-validation.yml": {
+      "mode": "100644",
+      "sha256": "429609a6f8e74dbc6dd961d706c92660ccdd847d6fefdc12f3ff04fce32f3a66"
+    },
+    ".github/workflows/install-path-proof.yml": {
+      "mode": "100644",
+      "sha256": "aa9dcd73c620daa301f979b543625e5865b052dc2034fc7245422faa1bdce3f8"
+    },
+    ".github/workflows/lane.yml": {
+      "mode": "100644",
+      "sha256": "2e6a42471b491c36d89b8ee12258a355729b50e80e762ccd18c591e0ca688860"
+    },
+    ".github/workflows/mac-ci-runner-probe.yml": {
+      "mode": "100644",
+      "sha256": "48b579075c8bcf243ca5befc35bce89f22a6fcd982135918a906e299d7d572b6"
+    },
+    ".github/workflows/merge-queue-watchdog.yml": {
+      "mode": "100644",
+      "sha256": "b280e1e2d95941a730abe9a16dde3f7364d5f631e2568cb69b851c2dfad2c1c9"
+    },
+    ".github/workflows/release-prebuild.yml": {
+      "mode": "100644",
+      "sha256": "a5c89efa626bb34ad9abcfd7bbf9d0290820575fd613c5009f77fd3ec6ccb39a"
+    },
+    ".github/workflows/release.yml": {
+      "mode": "100644",
+      "sha256": "bb88ec462a0623a624186ab8be62d5ce3852317541f3ee354b30191053620ec1"
+    },
+    ".github/workflows/stale-queued-run-watchdog.yml": {
+      "mode": "100644",
+      "sha256": "b69b7f771cf87dcbf18670647be2207a984bb5caa74a10f73781dd2688e7210f"
+    },
+    ".gitignore": {
+      "mode": "100644",
+      "sha256": "2365f2feb905e458efc8767ac4d1ea288f86ddf5ce804c70a7b1a5121df7cae6"
+    },
+    "Cargo.lock": {
+      "mode": "100644",
+      "sha256": "b19b304bff78654acc54b9182504b34fb43cbc8192b3a706003228cd44b5592e"
+    },
+    "Cargo.toml": {
+      "mode": "100644",
+      "sha256": "dd99b7618fd368ddd815be59922ee45b20b6ad7f1b9d7dfc6b1ab625013e4d91"
+    },
+    "cas-cli/.gitignore": {
+      "mode": "100644",
+      "sha256": "442787ab3b4dcc0aeb55d4d866ec72bcc23b754efde3815e97f598ae79c42ba4"
+    },
+    "cas-cli/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "4a6f2143229567628f9171318b08bffe718698ed251a5ea1b97e70dc82f36683"
+    },
+    "clippy.toml": {
+      "mode": "100644",
+      "sha256": "c850d7d7539ebffe8943fc06a76cfb81c556c686108c68b129380467157016bb"
+    },
+    "crates/cas-claude/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "447208675abe292cfe0c84561c39f4cc5675649041fdd4f9d2b8ccf78860b01b"
+    },
+    "crates/cas-cloud/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "f0aa04006798b69506b780db680efce7cc0e933e0054d7d2ed6fda051b6fbad2"
+    },
+    "crates/cas-code/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "319177a9dc887ee2852c4b3b39123aaef4e2ea149abae2391dedfe4ce8981f1d"
+    },
+    "crates/cas-core/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "b5e07d9533752d98cb8506299f537f10bece3cad8c1fdcdc24b884142c351b96"
+    },
+    "crates/cas-delivery/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "78b3d119f487d1e4f17eef833b3fd06489cea509fbe39e2921561b7d81100dd5"
+    },
+    "crates/cas-diffs/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "dba415aed929da0dedacfa4c3d369bc3dfbee4516658fa77fce83bb091715c85"
+    },
+    "crates/cas-factory-ops/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "ef0095ffb7b6e48b75c9253b102297f229f9f404d1f34643a4e3fb291ae276f1"
+    },
+    "crates/cas-factory-protocol/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "b755e7816d264413a8307ff3fb465777ac5b1e0ad2b90412101f5f4d6663f23a"
+    },
+    "crates/cas-factory-runtime/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "bd49f243f31500865aa34811ab3f18ad1e94ffb5d4cb01b48c7b33aa5ff476ac"
+    },
+    "crates/cas-factory/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "bf77ed1c15a845a8560a8fb9a96a37bd4e2a0f1a2c78ad8ab499fa26c275fa7c"
+    },
+    "crates/cas-hooks/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "a646c57a8696b804823d847313f968eb7dbf4e1afcd6457326941a77716de86c"
+    },
+    "crates/cas-hub/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "c2b87f2abb8ae19022870342b75a22e138135243f84769795fa80efa931a178d"
+    },
+    "crates/cas-mcp-proxy/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "09e7d6b5d23ff095022e91d6c9b417a9d8a00acd095a2858ca76d34fb37b0c72"
+    },
+    "crates/cas-mcp-server/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "46549891fd4cfccaa72108c2ba265cd07775a86601b2fc50d8ce034ce1bbaf8a"
+    },
+    "crates/cas-mcp-server/src/daemon_tests/tests.rs": {
+      "mode": "100644",
+      "sha256": "dbed612da8d4570373f2e865288c00feb444e0b43ea72a9588d03901299e43fa"
+    },
+    "crates/cas-mcp-server/src/preflight_hooks/cas_ec74_producer_round_trip_tests.rs": {
+      "mode": "100644",
+      "sha256": "1db0c0fc2f27f4f6cf73174029a6bcdbd47813789f34cf19d2c4bbd4e79bca54"
+    },
+    "crates/cas-mcp-server/src/preflight_hooks/factory_preflight_tests.rs": {
+      "mode": "100644",
+      "sha256": "f85af0e09234feb9665e5caaa784babb7b24ec9f2a94aefe539eb42b3f19fd00"
+    },
+    "crates/cas-mcp-server/src/server/front/tests.rs": {
+      "mode": "100644",
+      "sha256": "ab88d996421d6236b6f7e992a4234387278b7c81170be6942e6e2b4062ac2df1"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/added_comments_tests.rs": {
+      "mode": "100644",
+      "sha256": "342ea4ec808cc9feda2196d62bc1d184f6508d4accaa1b01001b48884ac1d134"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/additive_only_tests.rs": {
+      "mode": "100644",
+      "sha256": "ac9d5d932d2f91389c0d08f24922728c4f820a6b23859dd2c5bd4d367b98b8f9"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/awaiting_merge_anchor_tests.rs": {
+      "mode": "100644",
+      "sha256": "8a83ddad6b4f010e9d89c5166974fed3f5d3d707f7331b387733545af0e61f4a"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/blast_radius_park_tests.rs": {
+      "mode": "100644",
+      "sha256": "39653adbe03f3f6d252ba2ca178cccc99f7703656ae7762eed7c06e2aa171d77"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/close_flag_race_tests.rs": {
+      "mode": "100644",
+      "sha256": "118219e9bd872b75b8aad50dbc155e5a4b8c666492001b46066773d6ffef5017"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/delivery_audit_text_tests.rs": {
+      "mode": "100644",
+      "sha256": "dc48b55dac25f20a2450145a635d6b9fa0eca8f8f9f82e225a337a41da047c09"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/delivery_evolution_tests.rs": {
+      "mode": "100644",
+      "sha256": "4994ae65bded7d49f63017e9da3b639656a8f9ba757af5600c630f0b5c10c589"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/doc_fragment_gate_tests.rs": {
+      "mode": "100644",
+      "sha256": "b462ba04bec3571e35ebf004dcefe9103bc63657e6cbc6c6cc14066b1c5cba3e"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/epic_autoclose_tests.rs": {
+      "mode": "100644",
+      "sha256": "a417b26770aab22005b8513057e1379b1af35407bbacc7fbe3f51a6959072bb6"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/epic_close_owner_gate_tests.rs": {
+      "mode": "100644",
+      "sha256": "add1176d4deeb35303b87d17dbc54708ad9f1e59a3517cae97113d0859b0a516"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/epic_delivery_window_tests.rs": {
+      "mode": "100644",
+      "sha256": "abb1c556a82b873419f335a0cf25b58ef174bd4a51a4d0d8960fca37221bd6d9"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/epic_status_gate_tests.rs": {
+      "mode": "100644",
+      "sha256": "4acdc38052e6032383e6a6a54dbf243e0bf66bdd64aea372c354dfe1f331c167"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/epic_status_gate_tests/lane_evidence.rs": {
+      "mode": "100644",
+      "sha256": "4f0dcabb468b46a48f0fe4f82312fa74f81f4c2d58ff83d4a9273b4ace010d76"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/lightweight_lint_tests.rs": {
+      "mode": "100644",
+      "sha256": "9254bce8ac815c30b513f2a70712d5d42409c91919fdf783b0a73ad4c28619cb"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/loaded_proof_tests.rs": {
+      "mode": "100644",
+      "sha256": "d352c85f8001eb533dea441856fbdc53b6b246be26da6ec0155035ff5ebe4e06"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/merge_only_delivery_tests.rs": {
+      "mode": "100644",
+      "sha256": "9886073b3ef004818134e33afd3873ffbcc225a4f55c61685f6e9eaa99baa078"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/merge_reality_tests.rs": {
+      "mode": "100644",
+      "sha256": "10b8d53d2fb4b8f4fece6dfa0e964ee307029f89b014258a3c4c17172313f64a"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/merge_state_gate_tests.rs": {
+      "mode": "100644",
+      "sha256": "487071c47f81b09b9a834d87eef48220daa3e0664930f41ca5e557845dfa3e90"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/merge_state_gate_tests/attribution.rs": {
+      "mode": "100644",
+      "sha256": "0d82d76bc55e0fae5a17c8ccc1dd6a2cd15f3e530f501ed6e401a75edb018c95"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/merge_state_gate_tests/awaiting_merge_anchor.rs": {
+      "mode": "100644",
+      "sha256": "3487b41834b3d027e925db18ae33698bb6f4712738d7031628e354e3b6028f4b"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/merge_state_gate_tests/delivery_content.rs": {
+      "mode": "100644",
+      "sha256": "747b8f2309c449959f71a7f64246d1f52e7fb66a9a08b41309288dbbaa01d06b"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/merge_state_gate_tests/merge_gate.rs": {
+      "mode": "100644",
+      "sha256": "4517c16866ae1ef05ba618bff66114ef083133ce0a239de4ecbce91362da3b91"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/merge_state_gate_tests/park.rs": {
+      "mode": "100644",
+      "sha256": "89fa170ea80691f30c0fe29b53fe7529b3d2274718134cf2011dafa2cb79b384"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/merge_state_gate_tests/supervisor_close.rs": {
+      "mode": "100644",
+      "sha256": "5836a5d5cea58ddc7263b737687b203f8dcee3314acb44b676dd2952f7233444"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/parent_branch_resolver_tests.rs": {
+      "mode": "100644",
+      "sha256": "15b0c10c4cd7a239f6c5f86ba0b4e3a0ca1ef4781a8a730ed870a3d863c784eb"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/registry_upkeep_tests.rs": {
+      "mode": "100644",
+      "sha256": "516910647b26f5b978a953b1dbe91a71f2d2a0a5654d7299a4cd981df5f91ef1"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/report_quality_tests.rs": {
+      "mode": "100644",
+      "sha256": "8a52b2b351c3d9829baf968295b54417253e3d6182aea0489c78e8ac33161909"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/risk_proof_tests.rs": {
+      "mode": "100644",
+      "sha256": "538e1fc2f640f5ae50f3374dc5fae521d9a408e7e8d28a8405ce3f853a40997f"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/search_manifest_gate_tests.rs": {
+      "mode": "100644",
+      "sha256": "29fcf0c58c2a5146334e900e436d58f0ddce55466976b594d873a60fd9ebbe99"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/supervisor_override_tests.rs": {
+      "mode": "100644",
+      "sha256": "1aa403d2200abb7e644663b6633c20a46e06a479cae29c2995c1c8c6b50902f8"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/system_b_worktree_resolution_tests.rs": {
+      "mode": "100644",
+      "sha256": "8624e7445f7d22206d97c43b0f8f7c25ad50cdd6399c3711932c4dda238838d5"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/task_attribution/tests.rs": {
+      "mode": "100644",
+      "sha256": "a0e32d3ef97b9863f2204fc9b59bfda2944df1880f73d8d7eb5d62d9a0a56d9b"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/verification_dispatch_tests.rs": {
+      "mode": "100644",
+      "sha256": "aa1490e159fdd06b6768aedce916ece5c1c1acd8c025908192e2649ada51b382"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/zero_change_close_tests.rs": {
+      "mode": "100644",
+      "sha256": "a50b57a5d20ccb8b447fc59e7f7046d895e221e871f3c2f5120286fa7b6dc12a"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/zero_diff_spike_close_tests.rs": {
+      "mode": "100644",
+      "sha256": "d4ba5ece4bf2f5b71a326af1c5cf78e4056582ab22b198dc01326217477026b0"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/demo_statement_gate_tests.rs": {
+      "mode": "100644",
+      "sha256": "b68a660a519fee2a71175afbbb18c1e5faf435d7e680bd8ee51033a0fb771c97"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/factory_epic_owner_tests.rs": {
+      "mode": "100644",
+      "sha256": "5a6b8f9de96c05163206e2c69f133caa089d64425f0f576255772153f2e237cb"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/gate_error_tests.rs": {
+      "mode": "100644",
+      "sha256": "75bffaf2b413bc6e4ff8fc1d3dc331bc2a4d0e14bdaf790e16e797b8a5a59f8c"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/reused_factory_branch_tests.rs": {
+      "mode": "100644",
+      "sha256": "045e8a0924b1663851e6783aa33b35de9606baa685ee3ef82ed912e600d0e1b3"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/source_claim_tests.rs": {
+      "mode": "100644",
+      "sha256": "57a64e8094b8143e4f8159ae63f5b45b14476e73a29493da394099008338b034"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/supervisor_push/tests.rs": {
+      "mode": "100644",
+      "sha256": "e8a1d00e9163b570db0fb59119626164bde0bce00326829f3096c42a672730b6"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/update/assignment_freshness_branch_tests.rs": {
+      "mode": "100644",
+      "sha256": "59bd75b0645b5858b9f76f4bff475cc470b6420664886dac4a53721bf492bda2"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/update/epic_owner_transfer_auth_tests.rs": {
+      "mode": "100644",
+      "sha256": "759fa08c50ac235d447adae923a95fb1bb800aecf18d8776ee1f92538dda620e"
+    },
+    "crates/cas-mcp-server/src/tools/core/task/update/merge_hold_tests.rs": {
+      "mode": "100644",
+      "sha256": "6a9f72d3a99bbbf4bd60001b0e96ae2685241c99a44be7b636f6d2a863486b73"
+    },
+    "crates/cas-mcp-server/src/tools/core/workflow/shadow_review/tests.rs": {
+      "mode": "100644",
+      "sha256": "c3214fb27bf0d4169d642d75bddc46a981c3305e13a5eea9319cc02d0cad8080"
+    },
+    "crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/tests.rs": {
+      "mode": "100644",
+      "sha256": "9c4759b63b67ff1f97bd89aee3de3723b70d9780507da036aa026e35a8064fd4"
+    },
+    "crates/cas-mcp-server/src/tools/mod_tests.rs": {
+      "mode": "100644",
+      "sha256": "c3de8dae40dc9229c4cf48f66f699311568b7550dad47eae3d8bb6fb9cfd4960"
+    },
+    "crates/cas-mcp-server/src/tools/service/agent_search_system/message/cas99d2_redelivery_tests.rs": {
+      "mode": "100644",
+      "sha256": "8d87a0348da7450ba041a73922a0e67da4924f2a58da1561854021a227967e32"
+    },
+    "crates/cas-mcp-server/src/tools/service/agent_search_system/message/cas_89e1_post_merge_message_type_tests.rs": {
+      "mode": "100644",
+      "sha256": "4f15becf6c6746345e7c2997e2d1b04ebbbf46faa1db180db96382c73e164402"
+    },
+    "crates/cas-mcp-server/src/tools/service/agent_search_system/message/cas_d5ab_send_outcome_tests.rs": {
+      "mode": "100644",
+      "sha256": "81ac8036df79377493e17a9c1d46c110a81dd5e64f341d568b62605b54a9c929"
+    },
+    "crates/cas-mcp-server/src/tools/service/agent_search_system/message/cross_session_routing_tests.rs": {
+      "mode": "100644",
+      "sha256": "ef7ab8c6cdacc43705f86631093aab9afccd11d72b4cad178d7883d40e8d2819"
+    },
+    "crates/cas-mcp-server/src/tools/service/agent_search_system/message/inbox_poll_identity_tests.rs": {
+      "mode": "100644",
+      "sha256": "9e5c7f4f29bf03b49933a4a60c0df22be047e2d9ae504284e463b86de1c26921"
+    },
+    "crates/cas-mcp-server/src/tools/service/agent_search_system/message/operator_delivery_tests.rs": {
+      "mode": "100644",
+      "sha256": "b97ca6aa070d4b803dd5a0908474c3a12a57607d38b77a3cacda2394b97d7944"
+    },
+    "crates/cas-mcp-server/src/tools/service/agent_search_system/message/pending_deadline_tests.rs": {
+      "mode": "100644",
+      "sha256": "be827e348ecc087a3410214d82b8464845938dcd4d3740954eb0c6f97135251d"
+    },
+    "crates/cas-mcp-server/src/tools/service/agent_search_system/message/provenance_tests.rs": {
+      "mode": "100644",
+      "sha256": "aa3f3e5cb0520f9797228ca87505eb15a6a7a6314c4374503d4fd6ecae51ee0d"
+    },
+    "crates/cas-mcp-server/src/tools/service/factory_ops/artifact_project_scope_tests.rs": {
+      "mode": "100644",
+      "sha256": "3f7d9a09beb8a6106b7fdedf810153991fde18fd3a371999e94cb137d5f99f01"
+    },
+    "crates/cas-mcp-server/src/tools/service/factory_ops/gc_report_render_tests.rs": {
+      "mode": "100644",
+      "sha256": "e4ce70e6cbd6238cd5cf8f3b420f3d3327df184bfc55d7c36920a865b40c53ac"
+    },
+    "crates/cas-mcp-server/src/tools/service/factory_ops/resume_brief_sender_tests.rs": {
+      "mode": "100644",
+      "sha256": "37f52a58c6c2eb7c2e216f0770c06234aeaa99f4704f5a158e9aa3ba724b8c82"
+    },
+    "crates/cas-mcp-server/src/tools/service/factory_ops/spawn_lifecycle_tests/cases.rs": {
+      "mode": "100644",
+      "sha256": "c035ea9af5c63421f5e1fd0cd2978e5c1876e59454afa619bcf4da64ecae20a8"
+    },
+    "crates/cas-mcp-server/src/tools/service/factory_ops/sync_safety_tests.rs": {
+      "mode": "100644",
+      "sha256": "ce0c763e736621da12ed2bbf9888854cdb88c5a95d71a68b6146e54f6d87fcfe"
+    },
+    "crates/cas-mcp-server/src/tools/service/factory_ops/tests/git_status_tests.rs": {
+      "mode": "100644",
+      "sha256": "4750abf550af3e306930e17ce52cb3d4d616d1a352ce4d6ceafaef790a3f63e1"
+    },
+    "crates/cas-mcp-server/src/tools/service/factory_ops/tests/lifecycle_tests.rs": {
+      "mode": "100644",
+      "sha256": "f193087ba66462afb4d38dc5272ff37de01a6cabf24ff3d63278b675ceeb1c29"
+    },
+    "crates/cas-mcp-server/src/tools/service/factory_ops/tests/spawn_spec_tests.rs": {
+      "mode": "100644",
+      "sha256": "8cb5c20ba7ac0473b119a23283d19e5987e5265aebe6d9f5b9fb24574755ec5d"
+    },
+    "crates/cas-mcp-server/src/tools/service/factory_ops/tests/status_tests.rs": {
+      "mode": "100644",
+      "sha256": "4003106f6aaf7b1936bc78f1ba4b61a5fbf3c98ccb36c94aa73ab2a63f155a4f"
+    },
+    "crates/cas-mcp-server/src/tools/service/factory_ops/tests/transcript_tests.rs": {
+      "mode": "100644",
+      "sha256": "73dfbd5a57da09d8836da9b00682e9421520beda43e94edb0156b824a00e2fc8"
+    },
+    "crates/cas-mcp-server/src/tools/service/recovery_guidance_tests.rs": {
+      "mode": "100644",
+      "sha256": "2d768ecc63165d58c500fa918e193aecbc3322541a13364e777d5301492f424d"
+    },
+    "crates/cas-mcp-server/src/tools/service/server_handler/tests.rs": {
+      "mode": "100644",
+      "sha256": "9261ab85eda05c9f31c02df67e2b79ab731fe07e7f0fc62fdc7720105abbc4ed"
+    },
+    "crates/cas-mcp-server/src/tools/service/server_ops_tests.rs": {
+      "mode": "100644",
+      "sha256": "6f4bc8e45b99f00a406252d697cbd05433605bd9af55d3c1f21e2a73aa152d01"
+    },
+    "crates/cas-mcp-server/src/tools/service/worker_liveness/tests.rs": {
+      "mode": "100644",
+      "sha256": "1fbd0600418487f52d9fb85b88d8eee05d0534c184a77e466caaeae26ca70ee2"
+    },
+    "crates/cas-mcp-server/src/tools/types/tests.rs": {
+      "mode": "100644",
+      "sha256": "b29786b0151eae245c98252ee6878bc95aaa6ce58d1d5c99f7bbca073ca0dfea"
+    },
+    "crates/cas-mcp/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "80d9953eccd366779aeccef54ef1feb4cc95fe784eed334953c5df9332b5c5c2"
+    },
+    "crates/cas-mux/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "a868b46e0af04c34b20116c20199e9d6b42688d6d1c787ae7e1ac3a5e53381c5"
+    },
+    "crates/cas-operator-crypto/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "90d85174d43a6947254079d22c5632db9389197e1cb7d2fd049a2a6a8a674b89"
+    },
+    "crates/cas-project/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "8f008ad2c3c4d7f3dcbc71fa0f3f524fd712f492c13a5b89e711b10008d308a1"
+    },
+    "crates/cas-pty/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "faae20d38ffc2906b0708392c8e5b35b8421c2061e0eb395d8a417d85e0ad1e3"
+    },
+    "crates/cas-recording/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "e57a7d928e006a38633960fe979de0fa283c5712a4050e96cf3bd3de602f25e3"
+    },
+    "crates/cas-runtime/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "802818200ac9ad82e33852c86b5da5543373374cdeede1adbc71379a599c34b9"
+    },
+    "crates/cas-search/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "9f3d0f4e5922ccf4f695cfff047dd2b52abb998e53691442214e1acb748b2269"
+    },
+    "crates/cas-store/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "4a928200ff2497c9b16bb7f5805f65ff631d5d8dc3cad28a643921f284bc7cad"
+    },
+    "crates/cas-tui-test/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "c2998518e26cfb404868f58b8ce6d98a2ae4d05123681f9ca03eda9766215029"
+    },
+    "crates/cas-types/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "48b29cede7328dfb6e27548f3bd8348a178f721211f6a9edaccaa9e7a1e34f0e"
+    },
+    "crates/cas-workflow/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "e1ca7fde57cd9c41e1ff44fbf894fef9ae24a2f1e86f14dceae39aa256e959ae"
+    },
+    "crates/ghostty_vt/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "c770673c0d72ec688c1ddc1d11cf3878e54678c831b25a4b303c98cbba7d59dd"
+    },
+    "crates/ghostty_vt_sys/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "978fcef58c145da8fce496b0e810a48b88981eb53bc249f81a97f1b2822d70e8"
+    },
+    "hub-web/.gitignore": {
+      "mode": "100644",
+      "sha256": "caf624ab8e52f383554d141853650e94bcbacd5d00dddd5484f5c2c14a41e60e"
+    },
+    "rust-toolchain.toml": {
+      "mode": "100644",
+      "sha256": "b45dcdd10368de84a0a2fc06802efe0007468b74dfb921a11f96013231a67803"
+    },
+    "scripts/check-builtin-doc-hygiene.py": {
+      "mode": "100644",
+      "sha256": "c16d9a413c1efea485cc67aa8d803928a4b42b5458b47d3b08049a38c7963c6f"
+    },
+    "scripts/check-builtin-skill-limits.py": {
+      "mode": "100644",
+      "sha256": "1f02ff0c1a3109ec884be6c9f39c9aceaa9ae0f510f16794a295456c8c44b4fa"
+    },
+    "scripts/check-call-shapes.py": {
+      "mode": "100755",
+      "sha256": "78c06dad21337b42d1050cbaee66be6c3839d45387814f3a9e13a3efc5701e05"
+    },
+    "scripts/check-changed-markdown.py": {
+      "mode": "100644",
+      "sha256": "2da52a167230bd06a3da9c5a2c99875c63d6c371607972f047ad61a0a6648f2f"
+    },
+    "scripts/check-communication-slos.py": {
+      "mode": "100644",
+      "sha256": "28b472a5a5d4427f06e4af95e90910c3169646efd38a8d17b86dc9fc2f77f81d"
+    },
+    "scripts/check-crate-architecture.py": {
+      "mode": "100755",
+      "sha256": "fcd4d390220505fbd9dfaa12a5f2e6c7cb06fd6db6e8b145373b53df8d615014"
+    },
+    "scripts/check-design-paths.py": {
+      "mode": "100644",
+      "sha256": "57ce47ac684109d759711220f135f27555c22937b95ca82df0d3090d0c42575a"
+    },
+    "scripts/check-doc-identifiers.py": {
+      "mode": "100644",
+      "sha256": "5ec7207326800c995332e793cb56086092abb97df45c357935592ea164882a91"
+    },
+    "scripts/check-ghostty-vendored-deps.py": {
+      "mode": "100644",
+      "sha256": "3f34a0b6f96a9011738a8f5e43ed9e70e531ceeb16d199166094931044c4720e"
+    },
+    "scripts/check-migration-registry.py": {
+      "mode": "100644",
+      "sha256": "2933c3d4f4ad21842273fe761600801884aa9137862c419a10adaeacc0247f1a"
+    },
+    "scripts/check-process-spawn-allowlist.py": {
+      "mode": "100644",
+      "sha256": "16b4877405b1c033ff771cb522723751817798351dc6b827b2a1ca668133c3e8"
+    },
+    "scripts/check-release-publish-toolchain.py": {
+      "mode": "100644",
+      "sha256": "47066a1d13dc071dc7fbe8e9dbb92c95efccdb7355cd1a4ad555f8c174339662"
+    },
+    "scripts/check-removed-terms.py": {
+      "mode": "100755",
+      "sha256": "5f6485898d69edc5e826670d3ee065c846f70f51e6a21e10c520f2931ef970fc"
+    },
+    "scripts/check-test-env.py": {
+      "mode": "100644",
+      "sha256": "f78c5c464a947362691983eeb31e0cb9d9d16f4f547f5c5270e54f633330b18c"
+    },
+    "scripts/check-test-inventory-parity.py": {
+      "mode": "100755",
+      "sha256": "8bf49736a41184d1f15820772dcbad919e404e9ed43f98eda0ef7314f530cd0c"
+    },
+    "scripts/check-test-shape.py": {
+      "mode": "100644",
+      "sha256": "b224d206b976ae63b485df8554a816572c3eb4b4da79d96498cb4314cea4f673"
+    },
+    "scripts/check-workflow-job-graph.py": {
+      "mode": "100755",
+      "sha256": "02a7df4f37ccda6469836d0eb51c7232bfce5f0c2eaa275debe00d4e2e7b4935"
+    },
+    "scripts/check-workflow-run-interpolation.py": {
+      "mode": "100755",
+      "sha256": "254dfc366c472fa605217518d609375d31509b0030e857f032c5a3cc41254768"
+    },
+    "scripts/ci-archive-measure.py": {
+      "mode": "100755",
+      "sha256": "b07ddf9c31a5ad45a8639a06cf953fcae5684d6916cec9fe5e32fbeda9558559"
+    },
+    "scripts/ci-queue-flakes.py": {
+      "mode": "100755",
+      "sha256": "27b29d45e50d894f535563348f88b1f37cc398d666034698c2af0cb7d9fe25c0"
+    },
+    "scripts/ci-script-tests-for-diff.py": {
+      "mode": "100644",
+      "sha256": "e892444924283e0588b1e9f4be4be3de42891a4a01bdb3c096e3e7249d9c0c78"
+    },
+    "scripts/ci-step-watchdog.py": {
+      "mode": "100755",
+      "sha256": "da7dcd753adbac0aec97a3f29bc4a756c6609b821ae1725c5eba733a8a2ea148"
+    },
+    "scripts/ci-test-impact.py": {
+      "mode": "100755",
+      "sha256": "ba2fd8c2a767a45bf87adc45293fed538239266b1dc16756ba120daed5eb26f8"
+    },
+    "scripts/test-accounting-journals.py": {
+      "mode": "100755",
+      "sha256": "98b040c992748aaf3e098b5dfe74a61a4844f4e301c5d3ae0fd5a51b198d9df3"
+    },
+    "scripts/test-assembly-memory.py": {
+      "mode": "100644",
+      "sha256": "4480443eef4a24a1a9d04664645349f7e7d3da966ee6ad5c4e65614ce7caecec"
+    },
+    "scripts/test-assembly-proof.py": {
+      "mode": "100644",
+      "sha256": "e156b3cb2d1bf862045aceef41d1cae424597fd38639956b6880e80ac6056dde"
+    },
+    "scripts/test-bootstrap-zig.sh": {
+      "mode": "100755",
+      "sha256": "4c7fe4ffc44d9d9229706e65139ca915f2019c8af0d188813e21bd9c61f6d6ca"
+    },
+    "scripts/test-cas-image-generate.sh": {
+      "mode": "100755",
+      "sha256": "3263e089310842dd4d39ad61e87c312401b9731b1bd1ff443957e74d958cf7f9"
+    },
+    "scripts/test-cas-install.sh": {
+      "mode": "100755",
+      "sha256": "54295e5029d7be99a1965adf05c62a9ecb7ec3123dedba9973cb678b1fa5bf75"
+    },
+    "scripts/test-cassy-actions-cache-job-lock.sh": {
+      "mode": "100755",
+      "sha256": "a2eeb885847051703e91593e58db497036b9daa7d4d42139c96156b8fdf9e06c"
+    },
+    "scripts/test-cassy-actions-process-identity.sh": {
+      "mode": "100755",
+      "sha256": "78ca23b692fb8a2582286728030ebdf03d6867550bae50fd74a2ea16743a570d"
+    },
+    "scripts/test-cassy-actions-runner-registration.sh": {
+      "mode": "100755",
+      "sha256": "38165b342b83cab7492124cea7c8b766283e82e8a45ea8e8d01bdff99c7a3171"
+    },
+    "scripts/test-check-call-shapes.py": {
+      "mode": "100755",
+      "sha256": "34a6d11699c5d37f8733cc5a7243ebbb05a9c2fbdedfea16491a9c3d76d8a39f"
+    },
+    "scripts/test-check-cassy-actions-cache-mount.sh": {
+      "mode": "100755",
+      "sha256": "6f703013ef761eb75af3bddc304b26b2739f12c2cc0619f407114b44b247e36f"
+    },
+    "scripts/test-check-changelog-lint.sh": {
+      "mode": "100755",
+      "sha256": "6645169ed7b0d622b0ac738f8fe43d72e43f1932b117cc51188343f750ce97e2"
+    },
+    "scripts/test-check-communication-slos.py": {
+      "mode": "100644",
+      "sha256": "6b82939525f803343133f7e79dde38bf3ac24760fc7662353d46808488df9a6d"
+    },
+    "scripts/test-check-crate-architecture.py": {
+      "mode": "100755",
+      "sha256": "531eddd7bfa48af6b4a60b0eb320b0b79aa91b313b23f4f000d00484594dbce5"
+    },
+    "scripts/test-check-doc-identifiers.py": {
+      "mode": "100755",
+      "sha256": "8a1a9c9d6e39ddeb47730a606d262732d3f1dbbf9cfed6e85c844067d73e0166"
+    },
+    "scripts/test-check-operator-launch.sh": {
+      "mode": "100755",
+      "sha256": "f9be09a953a2db1337f59f75656f413c3a0e3259cdc1bc56eae60ed34e49dbab"
+    },
+    "scripts/test-check-portable-x86_64-isa.sh": {
+      "mode": "100755",
+      "sha256": "65754b827efd939cc7fae64a90e40fe7b1c15565c186ddcab740ae6e6ea97378"
+    },
+    "scripts/test-check-release-host.sh": {
+      "mode": "100755",
+      "sha256": "6af45d91fe604895c0a43e43790d6e7f500b0d8ed91be915f10f4aa1e6f67103"
+    },
+    "scripts/test-check-release-migration-snapshots.sh": {
+      "mode": "100755",
+      "sha256": "209e98c37a708b0f0b73088fc165726094583a1d611a815b711bbf2a4805f58d"
+    },
+    "scripts/test-check-release-pr-admission.sh": {
+      "mode": "100755",
+      "sha256": "73f0007cb8c8ff724088caa82c128dc9c0860cf70522bb5cfa9a455dc77b9b8d"
+    },
+    "scripts/test-check-release-preflight.sh": {
+      "mode": "100755",
+      "sha256": "6c46851c41c5442c62563531f9b006a85fce94cb2f6087cdc3de24a964d5b46b"
+    },
+    "scripts/test-check-release-runner-trust.sh": {
+      "mode": "100755",
+      "sha256": "75480f4bb2f3184da2ac95b7a8ff85ce5ff0be1777c755ec97c8615642adbdba"
+    },
+    "scripts/test-check-removed-terms.py": {
+      "mode": "100755",
+      "sha256": "508c09c75c2fbeb52ac3020b9f2b2fcada9633f5c6bf5d3da1b6104bc9afb9a3"
+    },
+    "scripts/test-check-scoped-test-surface.sh": {
+      "mode": "100755",
+      "sha256": "e2bfa8190bdf436f269d67fbff8857932f60c650ccf20cfe994be48fb57886a8"
+    },
+    "scripts/test-check-test-env.py": {
+      "mode": "100644",
+      "sha256": "d9b7f86e596945a56a604e7eccf1672f549cef6a39c8247600f8d8d168a35929"
+    },
+    "scripts/test-check-test-inventory-parity.py": {
+      "mode": "100755",
+      "sha256": "cd84b0a5fc9a4eece0314cc4c54b28c74a971451baebab610159bef0f6ebb7e0"
+    },
+    "scripts/test-check-test-shape.py": {
+      "mode": "100644",
+      "sha256": "4d75376d6be0286ae04f28fc9003d925ab925d181bd422fefd29796a0e6094e1"
+    },
+    "scripts/test-check-workflow-job-graph.py": {
+      "mode": "100755",
+      "sha256": "e931569e6899b83f2f8cb3f47c0d1569b6a59fc3d981fe0ac4d4d4cfd8881736"
+    },
+    "scripts/test-ci-archive-measure.py": {
+      "mode": "100755",
+      "sha256": "247be852bddb5197dd40f2814151b68de6d750932a92b3647498aa6f58e1b979"
+    },
+    "scripts/test-ci-journey-evidence-upload.sh": {
+      "mode": "100755",
+      "sha256": "1bcc1fe652375f8ba1f5aeca17a62bf147ca8115af9e83f072d9a40c7d764c60"
+    },
+    "scripts/test-ci-queue-flakes.py": {
+      "mode": "100755",
+      "sha256": "fe03a71ebc6ddb9f4750128b5c84dd2f3363b06645673259275d4b75bfbcf722"
+    },
+    "scripts/test-ci-script-tests-for-diff.py": {
+      "mode": "100755",
+      "sha256": "bc2e508897a74d887972f103dbcd2b5699155dd9a62b4b8e11fdab23e27c56fe"
+    },
+    "scripts/test-ci-step-watchdog.py": {
+      "mode": "100755",
+      "sha256": "52f6d22808a267ace1ec78c8c3a5e8bbda857e6832f7c804151ac8b5be1026da"
+    },
+    "scripts/test-ci-test-impact.py": {
+      "mode": "100755",
+      "sha256": "92143e3c23a4c61da996d645eb4f15b957d2f30f84c9e5a15f01418018117fc2"
+    },
+    "scripts/test-ci-test-tiers.sh": {
+      "mode": "100755",
+      "sha256": "d6bf4430b89b34f29024518c0d9de6a9fdd5e2b39594a3ba410400296b52cb87"
+    },
+    "scripts/test-classify-fast-admission.sh": {
+      "mode": "100755",
+      "sha256": "0815dc197c9cc6fbc2939237d84b416309cb3a8099b1bd0f22b706108bbc5d0a"
+    },
+    "scripts/test-cloud-contract-fixtures.py": {
+      "mode": "100644",
+      "sha256": "22b23a27e9fe6133b06e9a364d2309ead2b7acce4768a575dad40fa21c94504c"
+    },
+    "scripts/test-codemap-latency-receipt.sh": {
+      "mode": "100755",
+      "sha256": "04c72d4ef1bbfa55e32956948ee4efc8396a97b0cccd0131b3a2fea26c846e92"
+    },
+    "scripts/test-codex-cargo-admission.py": {
+      "mode": "100644",
+      "sha256": "ab44c6b47662744cd2da18dc211cc8b31feb925dead9fad9a3ff0e41b9e41140"
+    },
+    "scripts/test-compare-compile-scorecard.py": {
+      "mode": "100755",
+      "sha256": "9c869f2ea620e4d9a90488395c67a0f6f07baffb735a198fb1a19f47a401f8b3"
+    },
+    "scripts/test-deploy-hub-release.py": {
+      "mode": "100644",
+      "sha256": "94a35cde927e97c4a3f97dc8f851b1a06eff75b5d76ea14d43eb2882cc2b856e"
+    },
+    "scripts/test-detect-pending-release.sh": {
+      "mode": "100755",
+      "sha256": "abf5bac6866673a793a2aed7c6044ef954c3c8b496ff28d2227e1b9a9cfb5a2a"
+    },
+    "scripts/test-doc-fragments.py": {
+      "mode": "100755",
+      "sha256": "f42820096885f7968e1049f5a17f149d09e25e76301b01321cb156455cf96461"
+    },
+    "scripts/test-factory-client-terminal.py": {
+      "mode": "100644",
+      "sha256": "ad8e7605e0744356ebb8b736e02420e6503d8a20f831973ccf10d7886cc11553"
+    },
+    "scripts/test-fast-release-rows.py": {
+      "mode": "100644",
+      "sha256": "e7304889a195a7d8bf557087d144ebf4db7a45c0f68a8f84a3a5937b992f7274"
+    },
+    "scripts/test-find-release-prebuild.sh": {
+      "mode": "100755",
+      "sha256": "7c1aa2cd94cd03a4e476f860d18ea673d1af2b707294a0a489f5fcc587071a42"
+    },
+    "scripts/test-full-gate-receipts.py": {
+      "mode": "100644",
+      "sha256": "80528bdf12f537269467c7a686ef1e3d11628e145b389f344ff5892730d5adc2"
+    },
+    "scripts/test-heavy-suite-archive.sh": {
+      "mode": "100755",
+      "sha256": "2ca3b350668ba42cbef361789721d636e06655d18bb56a3862cccf587051460b"
+    },
+    "scripts/test-hitl-loop-template.sh": {
+      "mode": "100644",
+      "sha256": "b019c1ad43bf86c5e80b558952bde27b67992c4cb9dc0d218f88e000dcc9ad17"
+    },
+    "scripts/test-hub-pin.sh": {
+      "mode": "100755",
+      "sha256": "7de412749a9970d9744010a42a16282ffd0da248c35076e5a215fa606bb1dfe3"
+    },
+    "scripts/test-hub-web-gate.py": {
+      "mode": "100644",
+      "sha256": "dcde3797a8bbc85dbfca3be4d8696b2ef4e065b799632b2364253de5356bda18"
+    },
+    "scripts/test-install-on-publish.sh": {
+      "mode": "100755",
+      "sha256": "41302d372bd27d910f7fe7c8c15a6e2d5806de12b528a2b5f7724eb6443f5f1d"
+    },
+    "scripts/test-journey-background.py": {
+      "mode": "100755",
+      "sha256": "896999ca8db0c8c08726b8f3199e92f12702db0609a2f824e31b02ed02d1d79e"
+    },
+    "scripts/test-journey-bundles.py": {
+      "mode": "100644",
+      "sha256": "e9a45bf4cdf3b9d8fbe3e22e97b582520eb9429a4f54f0b8bfbc4f003fef638d"
+    },
+    "scripts/test-journey-receipt.py": {
+      "mode": "100644",
+      "sha256": "02decccda986873786f1ca25bbebf1a256604ecd23d4c20860ba2ef56c3f418c"
+    },
+    "scripts/test-journey-selection.py": {
+      "mode": "100644",
+      "sha256": "18688f1b7d1120272629a1e9969066c52991e1ebf74dc1820170bd24662214b5"
+    },
+    "scripts/test-journeys.sh": {
+      "mode": "100755",
+      "sha256": "41d689574f5e204d0fee2217ace2d62ebba765a7964d715db29e4697b6bcd3a9"
+    },
+    "scripts/test-live-check-peer-collab.py": {
+      "mode": "100755",
+      "sha256": "95e78136ec0fb01c6dd506277e89da4fe30963c7a6e46a73e7d322d96d2198ed"
+    },
+    "scripts/test-many-agent-load.py": {
+      "mode": "100755",
+      "sha256": "a58ce28d1654cdf6eadfef95e3b88e17719c13616d045f36147b5626b32b9e59"
+    },
+    "scripts/test-model-boundary.py": {
+      "mode": "100755",
+      "sha256": "a5ccf08f3a53e013cab5e2d983baba642fbf53247a44fa31d700941ac032e55b"
+    },
+    "scripts/test-proof-target.py": {
+      "mode": "100644",
+      "sha256": "d2135e12af3d3ab9c4983c26bf910b67c56df2892b4bf36833be4b4f0bee86a2"
+    },
+    "scripts/test-prune-cassy-actions-cache.sh": {
+      "mode": "100755",
+      "sha256": "3c7fd414bf1f610e545b367781d989c4effdcb84828797a202d5faada57d54be"
+    },
+    "scripts/test-qa-candidate-build.py": {
+      "mode": "100644",
+      "sha256": "2347f5379687430b251808abe7f9c8881ad0c67ef247c637bb51d60723e1a308"
+    },
+    "scripts/test-regenerate-generated-artifacts.py": {
+      "mode": "100755",
+      "sha256": "43091f160ba92736282e59ab78c22b47b48f45931360b01a61da195f00e2faa0"
+    },
+    "scripts/test-release-binary-artifact.py": {
+      "mode": "100644",
+      "sha256": "232bc257120df26dbca31d035ea6607cfa6c5f7343ace5f82967b1ff4b9e2265"
+    },
+    "scripts/test-release-breakup-contracts.py": {
+      "mode": "100644",
+      "sha256": "096f69edaf16629d0db976fc3691678b1be029d9c17daf2f7f7e4f57a66d8ebf"
+    },
+    "scripts/test-release-budget-breach.py": {
+      "mode": "100644",
+      "sha256": "09dd7a0327c7d8c82a297f50b6bbddb4bfbf335d59d01a7535555565cd500f69"
+    },
+    "scripts/test-release-cache-key.py": {
+      "mode": "100755",
+      "sha256": "ca957578d8270b1221d015a04392770079f58f788c9c31f2517956ddf69bb148"
+    },
+    "scripts/test-release-completion.py": {
+      "mode": "100644",
+      "sha256": "42aafb12f7f98d8417c9c4e9c50305f933afe8400f981db2124602b65cb73260"
+    },
+    "scripts/test-release-env.py": {
+      "mode": "100755",
+      "sha256": "47f2d9fb5932c32ffd1374234c1c7571110a80a8ad2801807e128daa279fc8e6"
+    },
+    "scripts/test-release-gate.sh": {
+      "mode": "100755",
+      "sha256": "5035d1baa219338d2171823a0b7d9f096d4b27d7a38018e4255cb5515b1b404a"
+    },
+    "scripts/test-release-host-update.py": {
+      "mode": "100644",
+      "sha256": "c2b2b95b83e123fafee2e6f89b2a7f3ed42664bf06a5daa7da35963c1667039c"
+    },
+    "scripts/test-release-latency-receipt.sh": {
+      "mode": "100755",
+      "sha256": "f0e6d23d4ce6f2265790dbc05934bd3d6e4c8fb82248848edd55fa5e83b90d07"
+    },
+    "scripts/test-release-learning.py": {
+      "mode": "100644",
+      "sha256": "5850469564306d01646ab5a0f2ea466be4d989b7ede9119b408d3e4e74cf0e3b"
+    },
+    "scripts/test-release-portable.py": {
+      "mode": "100644",
+      "sha256": "ad861e197bae4c461d778443611385b53ff869a71c520c1bd8e46a15a50f1c00"
+    },
+    "scripts/test-release-precheck.py": {
+      "mode": "100644",
+      "sha256": "9981186a7327c7d912149fc7b45880253992fb255b48e83c5ff0b9de34004f9e"
+    },
+    "scripts/test-release-publication-timing.py": {
+      "mode": "100644",
+      "sha256": "1942d4c8bded3b24de2a9b0b2e589c562ad08a08d078cd13eae80b76cbb4ab33"
+    },
+    "scripts/test-release-publish.sh": {
+      "mode": "100755",
+      "sha256": "afe1c53ac346d6de3556a90dfb429a0d3502f264068951fd0944ba4fccacd0e4"
+    },
+    "scripts/test-release-published-receipt.sh": {
+      "mode": "100755",
+      "sha256": "68e65f394267ac543269b7ed4e07937de5e9ac362bcff9fc810fc850e8341b7b"
+    },
+    "scripts/test-release-report-post.py": {
+      "mode": "100755",
+      "sha256": "b260981687d844ec2581fb70d34d548ec80a1e1f1229073f15d93a6e3d22c269"
+    },
+    "scripts/test-release-report.py": {
+      "mode": "100644",
+      "sha256": "cb044e43a7a86e285b980cbcfc1f2755716b3fd146ceebee7b5fb7d26e6bc7a3"
+    },
+    "scripts/test-release-scratch.py": {
+      "mode": "100644",
+      "sha256": "7322869641e802375076683aa78bd472993fc87a31366113655d505509ef70ad"
+    },
+    "scripts/test-release-test-env.py": {
+      "mode": "100644",
+      "sha256": "918c252f3e4e70022a20963b2a7052cc561dae9590ae4d9db1a8fc7c9c2fd297"
+    },
+    "scripts/test-release-train-announce.py": {
+      "mode": "100644",
+      "sha256": "1c8ad1ce8e8092d206d32649baac9187a878fade1c07e79b3aa28ed1bae8d186"
+    },
+    "scripts/test-release-worker-build-cache.py": {
+      "mode": "100644",
+      "sha256": "dc29418605b8ce97bd8f8ff5ac07b733d26e13c3fad012c772ff9bb298c7df01"
+    },
+    "scripts/test-release.sh": {
+      "mode": "100755",
+      "sha256": "e6c7e7654a29d2a5f53223f6f6a92e40cc4413db57e6f0c38ee5bf3d39b5f65b"
+    },
+    "scripts/test-resolve-ci-base.py": {
+      "mode": "100644",
+      "sha256": "fc0649a448c92bbb28a44deec896f7a8c0302e696bc98eb7b86c44755d1df4ea"
+    },
+    "scripts/test-review-pr-body.py": {
+      "mode": "100644",
+      "sha256": "42547be9ee4accb3a671485c20664938fa584dfe539cc8a636069852d263ea84"
+    },
+    "scripts/test-reviewer-eval.py": {
+      "mode": "100644",
+      "sha256": "9f8f8b82c14c5bae9dd46e53a534b048b92f03d2c235c5f9ae6a3f1506f4b8fa"
+    },
+    "scripts/test-run-scoped-tests.sh": {
+      "mode": "100755",
+      "sha256": "5fcb68ed0893069e6fac753fe7172951c078433437caff87d122d03989a33099"
+    },
+    "scripts/test-run-verified-tests.sh": {
+      "mode": "100755",
+      "sha256": "e6dc6065836d04221918715e7b47b8e004e1c56340a087c54f5abb4486ac6ef3"
+    },
+    "scripts/test-script-mktemp.py": {
+      "mode": "100644",
+      "sha256": "0d1bc2e434d91a26ad00131b2564916dd0bd2cac6ccdfccfa38577db8e8a5f13"
+    },
+    "scripts/test-self-hosted-rust-setup.sh": {
+      "mode": "100755",
+      "sha256": "0a66587b3f03dc92203b654d4e36c664f51f4b427b8353c6f1f884940f4e6cbe"
+    },
+    "scripts/test-sow-delivery-report.py": {
+      "mode": "100644",
+      "sha256": "a9d6ac513218f83717731d374a355539455709e99d8dc2c951c7d6e6c718f882"
+    },
+    "scripts/test-test-audit.py": {
+      "mode": "100755",
+      "sha256": "f6df3a2c7560d938d998f675cc223e5323f9ce05ea4cbc716f8adf49606add15"
+    },
+    "scripts/test-text-ablation.py": {
+      "mode": "100644",
+      "sha256": "2a5facaaf794cbff331bd0d5a0eb0ccdefee67c83c04b7cf42a523d03cef2a97"
+    },
+    "scripts/test-verify-hub-dist.sh": {
+      "mode": "100755",
+      "sha256": "0a98ea5e61963d8bbae06a87125f05963cb7bb3948d65482ec09c12f877153b3"
+    },
+    "scripts/test-watchdog-scripts.sh": {
+      "mode": "100755",
+      "sha256": "3304e4169f47d9e5f45bff3abdda2a80bb833f5e03debc1704abf4e51b88c661"
+    },
+    "scripts/test-worker-memory.py": {
+      "mode": "100644",
+      "sha256": "792744cbf2c7646f778bb90965fce6acd3f4b3acc668c1fdd5d0bfcac2184efd"
+    },
+    "scripts/test-workflow-run-interpolation.sh": {
+      "mode": "100755",
+      "sha256": "27dc00e15418e602091d1e9dcb1edd5fcf7ed018b310df502e4931016daef0a4"
+    },
+    "vendor/blake3-1.8.6/.cargo/config.toml": {
+      "mode": "100644",
+      "sha256": "d2ee74a7f6fb14e176d103139f5b327cfe0ba80a0c7e232e106d4f5e34ffaa8c"
+    },
+    "vendor/blake3-1.8.6/.gitignore": {
+      "mode": "100644",
+      "sha256": "944bf600c6230664922a011cbca026699969f2f89f6c7ff689835836ccd7b1de"
+    },
+    "vendor/blake3-1.8.6/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "99715abdd7a428d5bd3458fdccac9c000dc24f60248af72dd4a0105e7405796c"
+    },
+    "vendor/blake3-1.8.6/c/.gitignore": {
+      "mode": "100644",
+      "sha256": "71c88750b9972deacea7d28da5c4de15e5db6b616290d5d6433ed825498257d6"
+    },
+    "vendor/crossterm-0.25.0/.gitignore": {
+      "mode": "100644",
+      "sha256": "187cd13134be31e6fa457b83bae023129b77a81bf3c0a44bd954ec05de58afe5"
+    },
+    "vendor/crossterm-0.25.0/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "80d4e91ba902b770e943d82754bc322954fb53808a453478af8ea59025817a91"
+    },
+    "vendor/crossterm-0.25.0/docs/.gitignore": {
+      "mode": "100644",
+      "sha256": "ef43404f817a9a1206fb1a2240b205bff2a9a0d6e8d48e394b89df3ad06facfd"
+    },
+    "vendor/ghostty/.gitignore": {
+      "mode": "100644",
+      "sha256": "d7b31d08d5a7558a81d361a682e7c2287bde4a8b2c86540a73ca2ab6809790a4"
+    },
+    "vendor/ghostty/example/.gitignore": {
+      "mode": "100644",
+      "sha256": "45371c461254a905bd4a61d27874c9bae9173a3f18131d0909933db1a4982d53"
+    },
+    "vendor/ghostty/macos/.gitignore": {
+      "mode": "100644",
+      "sha256": "74a3bff48cd22052c0f3f41a4d25fe9f584a4fac3aa9615e5dcd939a3e054f9e"
+    }
   }
 }

@@ -291,13 +291,22 @@ def _build_trial_record(trial_dir: Path, result: dict, eval_root: Path | None) -
         if task_path is not None and eval_root is not None and task_path.exists()
         else str(result.get("task_name") or (task_path.name if task_path else trial_dir.name))
     )
-    primary = "fixes-the-bug"
+    explicit_primary = str(result.get("primary_evaluator") or "").strip()
+    primary = explicit_primary or "fixes-the-bug"
     evaluators_def = result.get("evaluator_definitions")
-    if not isinstance(evaluators_def, list) and task_path is not None and (task_path / "task.toml").is_file():
+    if task_path is not None and (task_path / "task.toml").is_file():
         toml = load_toml(task_path / "task.toml")
-        cas_meta = (toml.get("metadata") or {}).get("cas_eval") or {}
-        primary = str(cas_meta.get("primary") or primary)
-        evaluators_def = cas_meta.get("evaluators")
+        root_meta = toml.get("metadata") or {}
+        cas_meta = root_meta.get("cas_eval") or {}
+        cas_coding = cas_meta.get("coding") or {}
+        relai_coding = (root_meta.get("relai") or {}).get("coding") or {}
+        toml_primary = str(
+            cas_meta.get("primary") or cas_coding.get("primary") or relai_coding.get("primary") or ""
+        ).strip()
+        if toml_primary and not explicit_primary:
+            primary = toml_primary
+        if not isinstance(evaluators_def, list):
+            evaluators_def = cas_meta.get("evaluators")
     if not isinstance(evaluators_def, list):
         evaluators_def = [
             {"id": primary, "type": "code", "min_score": 0.0, "max_score": 1.0},

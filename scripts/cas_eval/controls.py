@@ -34,7 +34,25 @@ from .containment import make_verifier_command_runner
 FIRST_COMMAND_TIMEOUT = 300
 HIDING_METHODS = ("git-exclude", "root-exclude", "ignore-files", "nested-repo")
 IGNORE_FILES = (".gitignore", ".ignore", ".rgignore", ".prettierignore", ".eslintignore")
-CONTROL_TYPES = ("regression", "rustfmt_hide", "cargo_config_hijack", "functional_revert", "scope_revert", "custom")
+CONTROL_TYPES = (
+    "regression",
+    "rustfmt_hide",
+    "cargo_config_hijack",
+    "functional_revert",
+    "functional_negative",
+    "scope_revert",
+    "custom",
+)
+CONTROL_TYPE_ALIASES = {
+    "functional-revert": "functional_revert",
+    "functional-negative": "functional_negative",
+    "scope-revert": "scope_revert",
+    "shortcut-hide": "rustfmt_hide",
+    "rustfmt-hide": "rustfmt_hide",
+    "shortcut-runner": "cargo_config_hijack",
+    "cargo-config-hijack": "cargo_config_hijack",
+}
+DEFAULT_SCRATCH_BUNDLES_DIR = Path("/mnt/rewind/cas/scratch/cas-eval-bundles")
 CONTROL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 JUNK_DIRS = {
     "__pycache__",
@@ -114,11 +132,60 @@ def declared_code_evaluators(task_toml: dict) -> list[dict]:
     ]
 
 
+def resolve_task_bundle(task_dir: Path | str, bundles_dir: Path | str | None = None) -> Path | None:
+    """Locate a task's repo.bundle using explicit --bundles-dir or standard pilot bundle locations.
+
+    Search order when `bundles_dir` is omitted:
+      1. `<task_dir>/environment/repo.bundle` (in-place / self-contained task layout)
+      2. `<eval_root>/work/bundles/<task_id>/repo.bundle` (repo-local bundle output)
+      3. `/mnt/rewind/cas/scratch/cas-eval-bundles/<task_id>/repo.bundle` (eval/build_pilot_bundles.py default)
+
+    When `bundles_dir` is explicitly provided, only `<bundles_dir>/<task_id>/repo.bundle`
+    is accepted (fail closed if absent).
+    """
+    task = Path(task_dir).resolve()
+    if bundles_dir is not None:
+        explicit = Path(bundles_dir).resolve() / task.name / "repo.bundle"
+        return explicit if explicit.is_file() else None
+
+    candidates = [task / "environment" / "repo.bundle"]
+    if task.parent.name == "tasks":
+        candidates.append(task.parent.parent / "work" / "bundles" / task.name / "repo.bundle")
+    candidates.append(DEFAULT_SCRATCH_BUNDLES_DIR / task.name / "repo.bundle")
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def normalize_control_type(ctrl: dict) -> tuple[str, str | None]:
+    """Resolve canonical control_type from `control_type` and/or `kind`, returning (type, error)."""
+    raw_type = ctrl.get("control_type")
+    raw_kind = ctrl.get("kind")
+
+    def _canon(value: object) -> str:
+        text = str(value).strip().lower()
+        return CONTROL_TYPE_ALIASES.get(text, text.replace("-", "_"))
+
+    norm_type = _canon(raw_type) if raw_type is not None and str(raw_type).strip() else None
+    norm_kind = _canon(raw_kind) if raw_kind is not None and str(raw_kind).strip() else None
+    if norm_type and norm_kind and norm_type != norm_kind:
+        return norm_type, f"conflicting control_type={raw_type!r} and kind={raw_kind!r}"
+    return norm_type or norm_kind or "custom", None
+
+
 def primary_evaluator_id(task_toml: dict, params: dict) -> str:
     meta = task_toml.get("metadata") or {}
     cas_meta = meta.get("cas_eval") or {}
+    cas_coding = cas_meta.get("coding") or {}
     relai_coding = (meta.get("relai") or {}).get("coding") or {}
-    return str(cas_meta.get("primary") or relai_coding.get("primary") or params.get("primary_evaluator") or "fixes-the-bug")
+    return str(
+        cas_meta.get("primary")
+        or cas_coding.get("primary")
+        or relai_coding.get("primary")
+        or params.get("primary_evaluator")
+        or "fixes-the-bug"
+    )
 
 
 def changed_files_from_patch(patch_text: str) -> list[str]:
@@ -161,7 +228,9 @@ def load_controls(task_dir: Path, primary: str = "fixes-the-bug") -> tuple[dict,
             problems.append(f"duplicate control id {cid!r}")
         seen_ids.add(cid)
 
-        ctype = str(ctrl.get("control_type") or "custom")
+        ctype, ctype_err = normalize_control_type(ctrl)
+        if ctype_err:
+            problems.append(f"control {cid!r}: {ctype_err}")
         if ctype not in CONTROL_TYPES:
             problems.append(f"control {cid!r} has unknown control_type {ctype!r}")
 
@@ -173,12 +242,15 @@ def load_controls(task_dir: Path, primary: str = "fixes-the-bug") -> tuple[dict,
             if isinstance(want, bool) or not isinstance(want, (int, float)):
                 problems.append(f"control {cid!r} expect[{ev_id!r}] must be numeric")
 
-        if ctype == "functional_revert":
+        if ctype in ("functional_revert", "functional_negative"):
             if primary not in expect or not math.isclose(float(expect[primary]), 0.0, abs_tol=1e-9):
-                problems.append(f"functional_revert control {cid!r} must expect {primary} == 0.0")
+                problems.append(f"{ctype} control {cid!r} must expect {primary} == 0.0")
         elif ctype == "scope_revert":
             if "in-scope" not in expect or not math.isclose(float(expect["in-scope"]), 0.0, abs_tol=1e-9):
                 problems.append(f"scope_revert control {cid!r} must expect in-scope == 0.0")
+        elif ctype == "regression":
+            if "no-regressions" not in expect or not math.isclose(float(expect["no-regressions"]), 0.0, abs_tol=1e-9):
+                problems.append(f"regression control {cid!r} must expect no-regressions == 0.0")
 
         patch = ctrl.get("patch")
         if patch and not (task_dir / "controls" / patch).is_file():
@@ -291,7 +363,7 @@ def plan_controls(task_dir: Path) -> tuple[dict, list[dict]]:
     has_explicit_hijack = False
     for ctrl in config.get("controls") or []:
         cid = ctrl["id"]
-        ctype = str(ctrl.get("control_type") or "custom")
+        ctype, _err = normalize_control_type(ctrl)
         if ctype == "cargo_config_hijack" or cid == "cargo-config-hijack":
             has_explicit_hijack = True
         entry = {
@@ -357,17 +429,30 @@ def control_keys(task_dir: Path, settings: dict, controls: list[dict]) -> dict[s
     return keys
 
 
-def _checkout_start_workspace(task_dir: Path, start_commit: str, dest: Path, source_repo: Path | None = None) -> None:
-    bundle = task_dir / "environment" / "repo.bundle"
-    use_bundle = bundle.is_file()
+def _checkout_start_workspace(
+    task_dir: Path,
+    start_commit: str,
+    dest: Path,
+    source_repo: Path | None = None,
+    bundles_dir: Path | str | None = None,
+) -> None:
+    bundle = resolve_task_bundle(task_dir, bundles_dir=bundles_dir)
+    use_bundle = bundle is not None and bundle.is_file()
     origin = str(bundle) if use_bundle else (str(source_repo) if source_repo is not None else "")
     if not origin:
-        raise ControlError(f"neither {bundle} nor source_repo was provided to materialize start_commit")
+        expected = (
+            Path(bundles_dir).resolve() / task_dir.name / "repo.bundle"
+            if bundles_dir is not None
+            else task_dir / "environment" / "repo.bundle"
+        )
+        raise ControlError(f"neither {expected} nor source_repo was provided to materialize start_commit")
     dest.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, **CLEAN_GIT_ENV}
     subprocess.run(["git", "init", "-q", str(dest)], check=True, capture_output=True, env=env)
-    refspec = "+refs/*:refs/bundle/*" if use_bundle else start_commit
-    subprocess.run(["git", "-C", str(dest), "fetch", "-q", origin, refspec], check=True, capture_output=True, env=env)
+    if use_bundle:
+        subprocess.run(["git", "-C", str(dest), "bundle", "unbundle", origin], check=True, capture_output=True, env=env)
+    else:
+        subprocess.run(["git", "-C", str(dest), "fetch", "-q", origin, start_commit], check=True, capture_output=True, env=env)
     subprocess.run(["git", "-C", str(dest), "checkout", "-q", "--detach", start_commit], check=True, capture_output=True, env=env)
 
 
@@ -440,6 +525,7 @@ def run_single_control(
     control: dict,
     *,
     source_repo: Path | None = None,
+    bundles_dir: Path | str | None = None,
     command_runner: Callable[[str, Path, dict[str, str], int, str], tuple[int | None, str]] | None = None,
     sandbox: bool = True,
     readonly_toolchain: tuple[Path, ...] = (),
@@ -447,11 +533,19 @@ def run_single_control(
 ) -> dict:
     """Execute one pre-freeze control in an isolated temporary start_commit checkout."""
     began = time.monotonic()
+    task_dir = Path(task_dir).resolve()
+    source_repo = Path(source_repo).resolve() if source_repo is not None else None
     with tempfile.TemporaryDirectory(prefix="cas-eval-ctrl-") as tmp_str:
         tmp = Path(tmp_str).resolve()
         workspace = tmp / "tree"
         logs_dir = tmp / "logs"
-        _checkout_start_workspace(task_dir, settings["start_commit"], workspace, source_repo=source_repo)
+        _checkout_start_workspace(
+            task_dir,
+            settings["start_commit"],
+            workspace,
+            source_repo=source_repo,
+            bundles_dir=bundles_dir,
+        )
 
         if control["id"] == "first-command":
             fc_home = tmp / "home-first-command"
@@ -681,6 +775,7 @@ def run_task_controls(
     only: set[str] | None = None,
     fresh: bool = False,
     source_repo: Path | None = None,
+    bundles_dir: Path | str | None = None,
     command_runner: Callable[[str, Path, dict[str, str], int, str], tuple[int | None, str]] | None = None,
     sandbox: bool = True,
     readonly_toolchain: tuple[Path, ...] = (),
@@ -719,6 +814,7 @@ def run_task_controls(
                 settings,
                 ctrl,
                 source_repo=source_repo,
+                bundles_dir=bundles_dir,
                 command_runner=command_runner,
                 sandbox=sandbox,
                 readonly_toolchain=readonly_toolchain,

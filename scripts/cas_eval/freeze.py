@@ -22,11 +22,84 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .coding_checks import CLEAN_GIT_ENV, check_restore_completeness, load_merged_params
-from .controls import controls_record_path, dir_digest, load_json, load_toml, task_key
+from .controls import (
+    DEFAULT_SCRATCH_BUNDLES_DIR,
+    controls_record_path,
+    dir_digest,
+    load_json,
+    load_toml,
+    resolve_task_bundle,
+    task_key,
+)
 
 
 class FreezeError(RuntimeError):
     """Raised when a task fails leak guards, completeness checks, or freeze state checks."""
+
+
+def _collect_strings(*values: object) -> list[str]:
+    out: list[str] = []
+    for val in values:
+        if isinstance(val, str) and val.strip():
+            out.append(val.strip())
+        elif isinstance(val, (list, tuple)):
+            for item in val:
+                if isinstance(item, str) and item.strip():
+                    out.append(item.strip())
+    return list(dict.fromkeys(out))
+
+
+def extract_leak_guard_config(task_toml: dict, params: dict) -> dict:
+    """Extract unified start_commit, fix_commits, fix_blobs, and revert_commits across schemas."""
+    root_meta = task_toml.get("metadata") or {}
+    meta = root_meta.get("cas_eval") or {}
+    coding = meta.get("coding") or {}
+    relai_coding = (root_meta.get("relai") or {}).get("coding") or {}
+    leak_guards = params.get("leak_guards") or {}
+
+    start_commit = str(
+        params.get("start_commit")
+        or coding.get("start_commit")
+        or meta.get("start_commit")
+        or relai_coding.get("start_commit")
+        or ""
+    ).strip()
+
+    fix_commits = _collect_strings(
+        meta.get("fix_commit"),
+        meta.get("fix_sha"),
+        meta.get("fix_commits"),
+        coding.get("fix_commit"),
+        coding.get("fix_sha"),
+        coding.get("fix_commits"),
+        relai_coding.get("fix_commit"),
+        leak_guards.get("fix_commit"),
+        leak_guards.get("fix_sha"),
+        leak_guards.get("fix_commits"),
+    )
+    fix_blobs = _collect_strings(
+        meta.get("fix_only_blobs"),
+        meta.get("fix_blobs"),
+        coding.get("fix_only_blobs"),
+        coding.get("fix_blobs"),
+        leak_guards.get("fix_blobs"),
+        leak_guards.get("fix_only_blobs"),
+    )
+    revert_commits = _collect_strings(
+        meta.get("revert_commits"),
+        coding.get("revert_commits"),
+        leak_guards.get("revert_commits"),
+    )
+    source_kind = str(coding.get("source") or relai_coding.get("source") or "").strip().lower()
+    is_pr_replay = source_kind == "pr" or bool(fix_commits) or bool(leak_guards)
+    return {
+        "start_commit": start_commit,
+        "fix_commits": fix_commits,
+        "fix_blobs": sorted(set(fix_blobs)),
+        "revert_commits": revert_commits,
+        "is_pr_replay": is_pr_replay,
+        "forbidden_terms": _collect_strings(meta.get("forbidden_instruction_terms"), coding.get("forbidden_instruction_terms")),
+    }
 
 
 def frozen_state(eval_root: Path) -> dict:
@@ -93,7 +166,7 @@ def check_bundle_leaks(
             env = {**os.environ, **CLEAN_GIT_ENV}
             subprocess.run(["git", "init", "-q", "--bare", str(inspect_repo)], check=True, capture_output=True, env=env)
             subprocess.run(
-                ["git", "-C", str(inspect_repo), "fetch", "-q", str(target), "*:*"],
+                ["git", "-C", str(inspect_repo), "bundle", "unbundle", str(target)],
                 check=True,
                 capture_output=True,
                 env=env,
@@ -135,20 +208,23 @@ def check_instruction_leaks(
     instruction_path: Path | str,
     *,
     fix_commits: list[str] | tuple[str, ...] = (),
+    revert_commits: list[str] | tuple[str, ...] = (),
+    fix_blobs: list[str] | tuple[str, ...] = (),
     forbidden_terms: list[str] | tuple[str, ...] = (),
 ) -> list[str]:
-    """Return any fix SHA (full or >=10-char prefix) or forbidden leak terms appearing in instruction.md."""
+    """Return any fix/revert/blob SHA (>=10-char prefix) or forbidden term appearing in instruction.md."""
     path = Path(instruction_path)
     if not path.is_file():
         return [f"missing instruction file: {path}"]
     text = path.read_text(encoding="utf-8", errors="replace")
     leaks: list[str] = []
-    for sha in fix_commits:
-        cleaned = sha.strip().lower()
-        if len(cleaned) >= 10:
-            prefix = cleaned[:10]
-            if re.search(rf"\b{re.escape(prefix)}[0-9a-f]*\b", text, re.IGNORECASE):
-                leaks.append(f"instruction.md leaks fix SHA prefix {prefix}")
+    for label, shas in (("fix SHA", fix_commits), ("revert SHA", revert_commits), ("fix blob", fix_blobs)):
+        for sha in shas:
+            cleaned = sha.strip().lower()
+            if len(cleaned) >= 10:
+                prefix = cleaned[:10]
+                if re.search(rf"\b{re.escape(prefix)}[0-9a-f]*\b", text, re.IGNORECASE):
+                    leaks.append(f"instruction.md leaks {label} prefix {prefix}")
     for term in forbidden_terms:
         if term and term in text:
             leaks.append(f"instruction.md contains forbidden leak term {term!r}")
@@ -159,37 +235,41 @@ def run_task_leak_guards(
     task_dir: Path | str,
     *,
     source_repo: Path | str | None = None,
+    bundles_dir: Path | str | None = None,
     check_completeness: bool = True,
 ) -> dict:
     """Run bundle/tree leak guards, instruction leak guards, and restore-completeness check for one task."""
     task = Path(task_dir).resolve()
     task_toml = load_toml(task / "task.toml")
     params = load_merged_params(task / "tests" / "params.json", task / "task.toml")
-    meta = (task_toml.get("metadata") or {}).get("cas_eval") or {}
+    cfg = extract_leak_guard_config(task_toml, params)
 
-    start_commit = str(params.get("start_commit") or meta.get("start_commit") or "")
+    start_commit = cfg["start_commit"]
     if not start_commit:
         raise FreezeError(f"{task.name}: missing start_commit in params.json/task.toml")
 
-    fix_commits: list[str] = []
-    for key in ("fix_commit", "fix_sha"):
-        if meta.get(key):
-            fix_commits.append(str(meta[key]))
-    for extra in meta.get("fix_commits") or ():
-        if extra:
-            fix_commits.append(str(extra))
-    fix_commits = list(dict.fromkeys(fix_commits))
-
-    fix_blobs = list(meta.get("fix_only_blobs") or ())
+    fix_commits = list(cfg["fix_commits"])
+    fix_blobs = list(cfg["fix_blobs"])
+    revert_commits = list(cfg["revert_commits"])
     if source_repo is not None and fix_commits and not fix_blobs:
         for fix_sha in fix_commits:
             fix_blobs.extend(compute_fix_only_blobs(source_repo, start_commit, fix_sha))
     fix_blobs = sorted(set(fix_blobs))
 
     errors: list[str] = []
-    bundle = task / "environment" / "repo.bundle"
+    if cfg["is_pr_replay"]:
+        if not fix_commits:
+            errors.append(
+                f"{task.name}: PR-replay task missing fix_commit in [metadata.cas_eval.coding] or params.json['leak_guards']"
+            )
+        if not fix_blobs:
+            errors.append(
+                f"{task.name}: PR-replay task missing fix_blobs in params.json['leak_guards'] (and no source_repo computed blobs)"
+            )
+
+    bundle = resolve_task_bundle(task, bundles_dir=bundles_dir)
     bundle_result = None
-    if bundle.is_file():
+    if bundle is not None and bundle.is_file():
         bundle_result = check_bundle_leaks(
             bundle,
             start_commit=start_commit,
@@ -202,23 +282,30 @@ def run_task_leak_guards(
             if bundle_result["leaked_blobs"]:
                 errors.append(f"repo.bundle leaks fix-only blob(s): {', '.join(bundle_result['leaked_blobs'][:10])}")
     else:
-        errors.append(f"missing {bundle}")
+        expected = (
+            Path(bundles_dir).resolve() / task.name / "repo.bundle"
+            if bundles_dir is not None
+            else task / "environment" / "repo.bundle"
+        )
+        errors.append(f"missing {expected} (build via eval/build_pilot_bundles.py or pass --bundles-dir)")
 
     inst_leaks = check_instruction_leaks(
         task / "instruction.md",
         fix_commits=fix_commits,
-        forbidden_terms=list(meta.get("forbidden_instruction_terms") or ()),
+        revert_commits=revert_commits,
+        fix_blobs=fix_blobs,
+        forbidden_terms=cfg["forbidden_terms"],
     )
     errors.extend(inst_leaks)
 
     uncovered_tests: list[str] = []
-    if check_completeness and bundle.is_file():
+    if check_completeness and bundle is not None and bundle.is_file():
         with tempfile.TemporaryDirectory(prefix="cas-eval-complete-") as tmp_str:
             bare = Path(tmp_str) / "bare.git"
             env = {**os.environ, **CLEAN_GIT_ENV}
             subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, capture_output=True, env=env)
             subprocess.run(
-                ["git", "-C", str(bare), "fetch", "-q", str(bundle), "*:*"],
+                ["git", "-C", str(bare), "bundle", "unbundle", str(bundle)],
                 check=True,
                 capture_output=True,
                 env=env,
@@ -232,6 +319,10 @@ def run_task_leak_guards(
     return {
         "ok": not errors,
         "errors": errors,
+        "bundle_path": str(bundle) if bundle is not None else None,
+        "checked_fix_commits": fix_commits,
+        "checked_fix_blobs": len(fix_blobs),
+        "checked_revert_commits": revert_commits,
         "bundle": bundle_result,
         "instruction_leaks": inst_leaks,
         "uncovered_tests": uncovered_tests,
@@ -298,6 +389,7 @@ def freeze_tasks(
     require_controls: bool = False,
     controls_paths: list[Path | str] | tuple[Path | str, ...] = (),
     source_repo: Path | str | None = None,
+    bundles_dir: Path | str | None = None,
     check_leaks: bool = True,
 ) -> dict:
     """Freeze, verify, or open repair on task directories under eval_root/frozen.json."""
@@ -364,7 +456,7 @@ def freeze_tasks(
             continue
 
         if check_leaks:
-            leak_report = run_task_leak_guards(task, source_repo=source_repo)
+            leak_report = run_task_leak_guards(task, source_repo=source_repo, bundles_dir=bundles_dir)
             if not leak_report["ok"]:
                 results.append(
                     {

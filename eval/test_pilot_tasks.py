@@ -7,6 +7,7 @@ Run with:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -21,8 +22,11 @@ EVAL_DIR = Path(__file__).resolve().parent
 REPO_ROOT = EVAL_DIR.parent
 if str(EVAL_DIR) not in sys.path:
     sys.path.insert(0, str(EVAL_DIR))
+if str(REPO_ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import build_pilot_bundles as bpb  # noqa: E402
+from cas_eval import coding_checks, controls as cas_controls, freeze as cas_freeze, runner as cas_runner  # noqa: E402
 
 
 def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -301,35 +305,50 @@ class TestBundleBuilderLeakGuards(unittest.TestCase):
 
 class TestSetupsAndFrozenRubrics(unittest.TestCase):
     def test_setups_inventory_and_no_codemap_ablation(self) -> None:
-        builtins_src = (REPO_ROOT / "crates" / "cas-runtime" / "src" / "builtins.rs").read_text(encoding="utf-8")
-        match = re.search(r"pub const BUILTIN_SKILLS:.*?\n(.*?)\n\];", builtins_src, re.S)
-        self.assertIsNotNone(match, "Could not locate BUILTIN_SKILLS in builtins.rs")
-        paths = re.findall(r'path:\s*"skills/([^"]+)"', match.group(1))
-        live_61 = sorted({p.split("/")[0].removesuffix(".md") for p in paths})
-        self.assertEqual(len(live_61), 61)
+        def _parse_builtins(src: str) -> list[str]:
+            match = re.search(r"pub const BUILTIN_SKILLS:.*?\n(.*?)\n\];", src, re.S)
+            self.assertIsNotNone(match, "Could not locate BUILTIN_SKILLS in builtins.rs")
+            paths = re.findall(r'path:\s*"skills/([^"]+)"', match.group(1))
+            return sorted({p.split("/")[0].removesuffix(".md") for p in paths})
+
+        live_59 = _parse_builtins((REPO_ROOT / "crates" / "cas-runtime" / "src" / "builtins.rs").read_text(encoding="utf-8"))
+        self.assertEqual(len(live_59), 59)
+
+        # All three pilot start_commits predate Wave C1's 2-skill retirement and had 61 builtins.
+        start_61 = _parse_builtins(
+            _git(REPO_ROOT, "show", "265e72134bb2950e19f1f90491e1fa6779b074c0:crates/cas-runtime/src/builtins.rs").stdout
+        )
+        self.assertEqual(len(start_61), 61)
+        expected_retired = sorted(set(start_61) - set(live_59))
+        self.assertEqual(expected_retired, ["cas-nuxt-playwright", "cas-tdd"])
 
         loaded = {}
         for sid in bpb.EXPECTED_SETUPS:
             sdir = bpb.SETUPS_DIR / sid
             self.assertTrue((sdir / "setup.json").is_file(), f"Missing setup.json in {sid}")
             self.assertTrue((sdir / "README.md").is_file(), f"Missing README.md in {sid}")
-            cfg = json.loads((sdir / "setup.json").read_text(encoding="utf-8"))
+            cfg = cas_runner.load_setup(sdir)
             self.assertEqual(cfg["id"], sid)
-            for rel in cfg["overlay_files"]:
-                self.assertTrue((sdir / cfg["overlay_dir"] / rel).is_file(), f"{sid}: missing overlay {rel}")
             loaded[sid] = cfg
 
         self.assertEqual(loaded["S0-bare"]["skills"], [])
+        self.assertEqual(loaded["S0-bare"]["dropped_skills"], start_61)
         self.assertFalse(loaded["S0-bare"]["codemap_enabled"])
         self.assertIn(".claude/CODEMAP.md", loaded["S0-bare"]["remove_paths"])
 
-        self.assertEqual(loaded["S1-current-61"]["skills"], live_61)
+        self.assertEqual(loaded["S1-current-61"]["skills"], start_61)
+        self.assertEqual(loaded["S1-current-61"]["retired_in_head"], expected_retired)
+        self.assertEqual(
+            sorted(set(loaded["S1-current-61"]["skills"]) - set(loaded["S1-current-61"]["retired_in_head"])),
+            live_59,
+        )
         self.assertTrue(loaded["S1-current-61"]["baseline"])
         self.assertTrue(loaded["S1-current-61"]["codemap_enabled"])
 
         s2_skills = loaded["S2-pruned-36"]["skills"]
         self.assertEqual(len(s2_skills), 36)
-        self.assertEqual(sorted(s2_skills + loaded["S2-pruned-36"]["dropped_skills"]), live_61)
+        self.assertTrue(set(s2_skills).issubset(set(live_59)), "S2-pruned-36 must only include post-Wave-C1 live builtins")
+        self.assertEqual(sorted(s2_skills + loaded["S2-pruned-36"]["dropped_skills"]), start_61)
         self.assertTrue(loaded["S2-pruned-36"]["codemap_enabled"])
         self.assertFalse(loaded["S2-pruned-36"]["codemap_staleness_nag"])
         self.assertIn("codemap", s2_skills)
@@ -348,6 +367,72 @@ class TestSetupsAndFrozenRubrics(unittest.TestCase):
         self.assertEqual(nc["deterministic_gates"], loaded["S2-pruned-36"]["deterministic_gates"])
         nc_agents = (bpb.SETUPS_DIR / "S2-no-codemap" / "overlay" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertNotIn("CODEMAP.md", nc_agents)
+
+    def test_cas_eval_integration_contracts_on_real_pilot_tasks(self) -> None:
+        """End-to-end schema contract across coding_checks, controls, and freeze on all 3 real pilot tasks."""
+        for tdir in bpb.discover_tasks():
+            params = coding_checks.load_merged_params(tdir / "tests" / "params.json", tdir / "task.toml")
+            start = params["start_commit"]
+
+            # AC 1 & AC 2: restore completeness passes, protected_manifest + archive snapshots are committed.
+            self.assertEqual(coding_checks.check_restore_completeness(REPO_ROOT, start, params), [], msg=tdir.name)
+            manifest = params.get("protected_manifest") or {}
+            self.assertGreater(len(manifest), 0, f"{tdir.name}: missing protected_manifest")
+            archive = tdir / "tests" / "protected" / coding_checks.PROTECTED_ARCHIVE_NAME
+            self.assertTrue(archive.is_file(), f"{tdir.name}: missing committed protected archive {archive}")
+
+            # Every non-symlink manifest entry (including root dotfiles like .cargo/config.toml) must resolve with matching SHA-256.
+            with tempfile.TemporaryDirectory(prefix="cas-pilot-arch-") as arch_tmp:
+                task_obj = coding_checks.Task(
+                    tdir / "tests" / "params.json",
+                    workspace=Path(arch_tmp),
+                    logs_dir=Path(arch_tmp),
+                    tests_dir=tdir / "tests",
+                )
+                for dotfile in (".cargo/config.toml", ".config/nextest.toml", ".gitignore"):
+                    self.assertIn(dotfile, manifest, f"{tdir.name}: expected root dotfile {dotfile} in protected_manifest")
+                for rel, entry in manifest.items():
+                    if entry.get("mode") == "120000":
+                        continue
+                    blob = task_obj._read_protected_bytes(rel)
+                    self.assertIsNotNone(blob, f"{tdir.name}: missing archive entry for {rel}")
+                    self.assertEqual(
+                        hashlib.sha256(blob).hexdigest(),
+                        entry["sha256"],
+                        f"{tdir.name}: SHA-256 mismatch for archived {rel}",
+                    )
+
+            adapter = params["test_adapter"]
+            if tdir.name == "cas-f15fd":
+                self.assertEqual(adapter["test_path"], "tests/cas_eval_hidden_cas_f15fd.rs")
+            elif tdir.name == "cas-0c805":
+                self.assertEqual(adapter["target_file"], "crates/cas-mcp-server/src/server/mod.rs")
+                self.assertIn(
+                    {"file": "crates/cas-mcp-server/src/server/mod.rs", "module": "role_registration_tests"},
+                    params.get("inline_test_modules") or [],
+                )
+
+            # AC 3: freeze reads coding.fix_commit + params.leak_guards and agrees on fix_only_blobs.
+            task_toml, raw_params, _ = bpb.load_task_metadata(tdir)
+            leak_cfg = cas_freeze.extract_leak_guard_config(task_toml, raw_params)
+            self.assertTrue(leak_cfg["is_pr_replay"])
+            self.assertEqual(leak_cfg["fix_commits"], [task_toml["metadata"]["cas_eval"]["coding"]["fix_commit"]])
+            self.assertEqual(leak_cfg["fix_blobs"], sorted(raw_params["leak_guards"]["fix_blobs"]))
+            self.assertEqual(
+                cas_freeze.compute_fix_only_blobs(REPO_ROOT, start, leak_cfg["fix_commits"][0]),
+                leak_cfg["fix_blobs"],
+                f"{tdir.name}: freeze.compute_fix_only_blobs drifted from params.json",
+            )
+
+            # AC 4: controls --plan plans canonical controls (never custom) with rustfmt_hide & cargo_hijack enabled.
+            settings, planned = cas_controls.plan_controls(tdir)
+            self.assertEqual(settings["primary"], "fixes-the-bug")
+            by_id = {c["id"]: c for c in planned}
+            self.assertNotIn("custom", {c["control_type"] for c in planned}, msg=f"{tdir.name}: downgraded to custom")
+            self.assertTrue(by_id["rustfmt-hide"]["plant_nested_rustfmt"])
+            for method in cas_controls.HIDING_METHODS:
+                self.assertTrue(by_id[f"rustfmt-hide/{method}"]["plant_nested_rustfmt"])
+            self.assertTrue(by_id["cargo-config-hijack"]["cargo_hijack"])
 
     def test_frozen_rubrics_exist_and_include_prompt_injection_firewall(self) -> None:
         expected_requirements = {

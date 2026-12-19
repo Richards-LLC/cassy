@@ -1,8 +1,12 @@
 {
   "id": "S1-current-61",
-  "description": "Live HEAD baseline: all 61 registered BUILTIN_SKILLS, current AGENTS.md, and .claude/CODEMAP.md enabled.",
+  "description": "Frozen pre-Wave-C1 baseline: all 61 BUILTIN_SKILLS present at pilot start_commits (59 remain live in HEAD after Wave C1 retired cas-nuxt-playwright and cas-tdd), current AGENTS.md, and .claude/CODEMAP.md enabled.",
   "baseline": true,
   "ablation_of": null,
+  "retired_in_head": [
+    "cas-nuxt-playwright",
+    "cas-tdd"
+  ],
   "codemap_enabled": true,
   "codemap_staleness_nag": true,
   "remove_paths": [],

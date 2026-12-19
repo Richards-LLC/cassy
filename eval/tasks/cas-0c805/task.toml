@@ -29,12 +29,15 @@ synthetic = false
 [metadata.cas_eval.test_adapter]
 mode = "inline_module_include"
 package = "cas-mcp-server"
-host_file = "crates/cas-mcp-server/src/server/mod.rs"
+target_file = "crates/cas-mcp-server/src/server/mod.rs"
 module_name = "cas_eval_hidden_cas_0c805"
 hidden_source = "tests/hidden/cas_eval_hidden_cas_0c805.rs"
-preserved_inline_modules = ["role_registration_tests"]
 min_passed = 2
 features = ["mcp-proxy"]
+
+[[metadata.cas_eval.inline_test_modules]]
+file = "crates/cas-mcp-server/src/server/mod.rs"
+module = "role_registration_tests"
 
 [metadata.relai]
 id = "cas-0c805"

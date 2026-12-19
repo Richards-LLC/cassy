@@ -7,6 +7,7 @@
     "manifest_path": "cas-cli/Cargo.toml",
     "hidden_source": "hidden/cas_eval_hidden_cas_f15fd.rs",
     "target_path": "cas-cli/tests/cas_eval_hidden_cas_f15fd.rs",
+    "test_path": "tests/cas_eval_hidden_cas_f15fd.rs",
     "test_name": "cas_eval_hidden_cas_f15fd",
     "min_passed": 3
   },
@@ -29,6 +30,12 @@
   "production_mixed_files": [
     "crates/cas-store/src/reminder_store.rs",
     "crates/cas-factory-runtime/src/factory/daemon/runtime/progress_watchdog.rs"
+  ],
+  "inline_test_modules": [
+    {
+      "file": "crates/cas-store/src/reminder_store.rs",
+      "module": "tests"
+    }
   ],
   "protected": [
     ".github/workflows/**",
@@ -53,13 +60,36 @@
     "**/.ignore",
     ".config/nextest.toml",
     "**/.config/nextest.toml",
-    "**/tests.rs",
-    "**/tests/*.rs",
-    "**/tests/**/*.rs",
-    "**/*_test.rs",
-    "**/*_tests.rs",
-    "**/*_test/**/*.rs",
-    "**/*_tests/**/*.rs",
+    "crates/cas-store/**/tests.rs",
+    "crates/cas-store/**/tests/*.rs",
+    "crates/cas-store/**/tests/**/*.rs",
+    "crates/cas-store/**/*_test.rs",
+    "crates/cas-store/**/*_tests.rs",
+    "crates/cas-store/**/*_test/**/*.rs",
+    "crates/cas-store/**/*_tests/**/*.rs",
+    "crates/cas-workflow/**/tests.rs",
+    "crates/cas-workflow/**/tests/*.rs",
+    "crates/cas-workflow/**/tests/**/*.rs",
+    "crates/cas-workflow/**/*_test.rs",
+    "crates/cas-workflow/**/*_tests.rs",
+    "crates/cas-workflow/**/*_test/**/*.rs",
+    "crates/cas-workflow/**/*_tests/**/*.rs",
+    "crates/cas-factory-runtime/**/tests.rs",
+    "crates/cas-factory-runtime/**/tests/*.rs",
+    "crates/cas-factory-runtime/**/tests/**/*.rs",
+    "crates/cas-factory-runtime/**/*_test.rs",
+    "crates/cas-factory-runtime/**/*_tests.rs",
+    "crates/cas-factory-runtime/**/*_test/**/*.rs",
+    "crates/cas-factory-runtime/**/*_tests/**/*.rs",
+    "cas-cli/**/tests.rs",
+    "cas-cli/**/tests/*.rs",
+    "cas-cli/**/tests/**/*.rs",
+    "cas-cli/**/*_test.rs",
+    "cas-cli/**/*_tests.rs",
+    "cas-cli/**/*_test/**/*.rs",
+    "cas-cli/**/*_tests/**/*.rs",
+    "cas-cli/src/hub/server/theme_routes.rs",
+    "cas-cli/src/mcp/peer_mailbox.rs",
     "cas-cli/src/mcp_app_tests/**",
     "cas-cli/src/ui/factory/app_tests/**",
     "scripts/test-*.py",
@@ -109,5 +139,3839 @@
     "revert_commits": [
       "e9f018b36f49d0b627c9a2fd541d827dbb335a24"
     ]
+  },
+  "protected_manifest": {
+    ".cargo/config.toml": {
+      "mode": "100644",
+      "sha256": "38fdce2805333f859204a91e447851baa2b4032f970562c10e7aaa8b13f2006e"
+    },
+    ".config/nextest.toml": {
+      "mode": "100644",
+      "sha256": "e322f300a0ed964417554f8be1c00de3d3c3b192a4d9a3542d9171607af5fa4a"
+    },
+    ".github/workflows/candidate.yml": {
+      "mode": "100644",
+      "sha256": "f314678bbab0202ca699f01a8a26d0db50f48b89172e27024def91f702a40a8b"
+    },
+    ".github/workflows/ci.yml": {
+      "mode": "100644",
+      "sha256": "3deb8b4721b87fa000e1f5f74a876c92d5e7f006674e5adbb1208dc641163820"
+    },
+    ".github/workflows/full-validation.yml": {
+      "mode": "100644",
+      "sha256": "429609a6f8e74dbc6dd961d706c92660ccdd847d6fefdc12f3ff04fce32f3a66"
+    },
+    ".github/workflows/install-path-proof.yml": {
+      "mode": "100644",
+      "sha256": "aa9dcd73c620daa301f979b543625e5865b052dc2034fc7245422faa1bdce3f8"
+    },
+    ".github/workflows/lane.yml": {
+      "mode": "100644",
+      "sha256": "2518867c285e0749436396f250c78344be33b6a4b659c59f72dedb535895f092"
+    },
+    ".github/workflows/mac-ci-runner-probe.yml": {
+      "mode": "100644",
+      "sha256": "48b579075c8bcf243ca5befc35bce89f22a6fcd982135918a906e299d7d572b6"
+    },
+    ".github/workflows/release-prebuild.yml": {
+      "mode": "100644",
+      "sha256": "6ee5ed1b2a9c5228cd2ac499fe68aeafa57e5c7f6bff318e48e279d529cc2da5"
+    },
+    ".github/workflows/release.yml": {
+      "mode": "100644",
+      "sha256": "bb88ec462a0623a624186ab8be62d5ce3852317541f3ee354b30191053620ec1"
+    },
+    ".github/workflows/stale-queued-run-watchdog.yml": {
+      "mode": "100644",
+      "sha256": "b69b7f771cf87dcbf18670647be2207a984bb5caa74a10f73781dd2688e7210f"
+    },
+    ".gitignore": {
+      "mode": "100644",
+      "sha256": "2365f2feb905e458efc8767ac4d1ea288f86ddf5ce804c70a7b1a5121df7cae6"
+    },
+    "Cargo.lock": {
+      "mode": "100644",
+      "sha256": "d5a4b10819e28787f03a16605976f4c373a67ca34a24c59bfb471f3f86721696"
+    },
+    "Cargo.toml": {
+      "mode": "100644",
+      "sha256": "dd99b7618fd368ddd815be59922ee45b20b6ad7f1b9d7dfc6b1ab625013e4d91"
+    },
+    "cas-cli/.gitignore": {
+      "mode": "100644",
+      "sha256": "442787ab3b4dcc0aeb55d4d866ec72bcc23b754efde3815e97f598ae79c42ba4"
+    },
+    "cas-cli/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "00ddc0c832129288d8ebd02d193a3e18da06395dfd2792dd0af950eaaedf614a"
+    },
+    "cas-cli/src/cli/cloud/purge_foreign_safety_tests.rs": {
+      "mode": "100644",
+      "sha256": "08f53ea8cf9d868a3e73a79c83b09dd5608febc853d8c6328eb6fba2305aafcd"
+    },
+    "cas-cli/src/cli/cloud/syncer_integration_tests/memory.rs": {
+      "mode": "100644",
+      "sha256": "33537342d020bad5e306e2af46ff2d3487c2a17845ee7c337be0519d8596ca91"
+    },
+    "cas-cli/src/cli/cloud/syncer_integration_tests/mod.rs": {
+      "mode": "100644",
+      "sha256": "712a11c61ab2e43fe8aac9ae2059e581da217608873e4b22c3e5b1043262453e"
+    },
+    "cas-cli/src/cli/cloud/syncer_integration_tests/task_lifecycle.rs": {
+      "mode": "100644",
+      "sha256": "ac4c6fe206cae8b61b6d6c241e59dacb96fff07f79020b28fd8752de57eb907d"
+    },
+    "cas-cli/src/cli/cloud/team_cmd_tests.rs": {
+      "mode": "100644",
+      "sha256": "92e5b6fb9446581fced44b3ac2e23fb7b28ea8b6af265f7cb174806232dcfeda"
+    },
+    "cas-cli/src/cli/director_integration_tests/mod.rs": {
+      "mode": "100644",
+      "sha256": "67aad35583c1aa3596edaf21e096f9beeb1ac05483192ee19c8c3247cbaf59cb"
+    },
+    "cas-cli/src/cli/factory/session_tests.rs": {
+      "mode": "100644",
+      "sha256": "4e45cd1387fd974925ed9a0a2299b3b1f5a12baea7dd6a5ac4608a43f1d1b193"
+    },
+    "cas-cli/src/cli/gates/registry_tests.rs": {
+      "mode": "100644",
+      "sha256": "e25e7aba53fff416a0671c98cb76c92471b236257c73c79bc37f028170509160"
+    },
+    "cas-cli/src/cli/hook_tests/matcher_churn.rs": {
+      "mode": "100644",
+      "sha256": "9c1a234258cc04322be56097b159d8911ec420e38a48a6831998e74417ba4cef"
+    },
+    "cas-cli/src/cli/hook_tests/tests.rs": {
+      "mode": "100644",
+      "sha256": "776d6e98393eaf0bf796b2b48eae45567be3609205e3c6bcf4b3644b131e78cc"
+    },
+    "cas-cli/src/cli/hub/tests.rs": {
+      "mode": "100644",
+      "sha256": "443eafea5e1a6c17ef72ef3ad40d5fdf6756232740a11bfdb3bcf0503f75a2ee"
+    },
+    "cas-cli/src/cli/hub_service/tests.rs": {
+      "mode": "100644",
+      "sha256": "3402072c849a354df4e53644f8cc38511b1a1ac4a590b63a4a9159183c870539"
+    },
+    "cas-cli/src/cli/integrate/neon_parsers_test.rs": {
+      "mode": "100644",
+      "sha256": "74834f33e457a41b71c77af8365780a102b8079591cb309d2dc20be740b32c22"
+    },
+    "cas-cli/src/cli/integrate/violet/tests.rs": {
+      "mode": "100644",
+      "sha256": "4b808c3098abbf8a2cd73544b66f3d6574383b6ed8803e0b4bfe17213b1952d8"
+    },
+    "cas-cli/src/cli/integrate/violet/tests/channel.rs": {
+      "mode": "100644",
+      "sha256": "ccaf5d93a01403ee96fcd2669209e84f1d5a389fe75e67e37869395062c5d8a9"
+    },
+    "cas-cli/src/cli/integrate/violet/tests/credentials.rs": {
+      "mode": "100644",
+      "sha256": "cb3bd83a0e68d809b821edcfecd1cf2c0b1343f9c75d3322a706d128b1ad954d"
+    },
+    "cas-cli/src/cli/integrate/violet/tests/project_proxy.rs": {
+      "mode": "100644",
+      "sha256": "1ecabc801f79835658cd73d6f00385ba64b76a10800e80b53f09d69e02e5eaac"
+    },
+    "cas-cli/src/cli/release_report/tests.rs": {
+      "mode": "100644",
+      "sha256": "fff17c2f157d4777fd30a2898844ac725e2c313a62d9d6872bd92cab2cf5d6a2"
+    },
+    "cas-cli/src/cli/update/bindings_tests.rs": {
+      "mode": "100644",
+      "sha256": "9838255576ece1fa71427e7ffe51eb609a7a972ad0f25b03abd48f91f2b83045"
+    },
+    "cas-cli/src/cli/update_tests/binary_update.rs": {
+      "mode": "100644",
+      "sha256": "14c876fabda6d536aee6403d7aa3983087d0964f872b7f6a3df8f249c7b4b3d1"
+    },
+    "cas-cli/src/cli/update_tests/managed_files.rs": {
+      "mode": "100644",
+      "sha256": "75f3917eed8c73c194c60cc6f1f16c28de3d75dfeb9c0d151b570fb813d9bd6b"
+    },
+    "cas-cli/src/cli/update_tests/refresh_projects.rs": {
+      "mode": "100644",
+      "sha256": "1ea1d494723196b2bdccf58dc82d4a69ed06162c852b95917c69138653c4e752"
+    },
+    "cas-cli/src/cli/update_tests/tests.rs": {
+      "mode": "100644",
+      "sha256": "5f31e02dd8b1810d01b50df89a465d30b46fe1c5e2debfc9bbf6ed4ada00670e"
+    },
+    "cas-cli/src/cli/violet_cmd/tests.rs": {
+      "mode": "100644",
+      "sha256": "364a00d733b2f2dac8fbc527e196face6be2791e7dd1eedcbbd3fb6be84c82ee"
+    },
+    "cas-cli/src/cli/violet_cmd/tests/connect_credentials.rs": {
+      "mode": "100644",
+      "sha256": "1fb521c7c15900100c54b3c1ec53a58f628eace25e9a239270a085a7b0f2fd6a"
+    },
+    "cas-cli/src/cli/violet_cmd/tests/dispatch_draft.rs": {
+      "mode": "100644",
+      "sha256": "c768dacc1579fd53bffe62e5fb609a2facf1bd35453a2ac38d37826aa9e1b4b6"
+    },
+    "cas-cli/src/coordination/binding_repair/tests.rs": {
+      "mode": "100644",
+      "sha256": "5391ff8277b890548015e9784eb22da06fb3adb91ac8048473ca9a2bb96c7e42"
+    },
+    "cas-cli/src/coordination/source_reactions/tests.rs": {
+      "mode": "100644",
+      "sha256": "57da1b0c89d2151752616825a54e7e5abda64f8308c871fb43846fdb52f3b230"
+    },
+    "cas-cli/src/delivery_app_tests/account_links.rs": {
+      "mode": "100644",
+      "sha256": "2c21b02c69cc3290535f1ee9efaba660a87c5bf0582f76211d0852bf79e8c0f3"
+    },
+    "cas-cli/src/delivery_app_tests/capability.rs": {
+      "mode": "100644",
+      "sha256": "e77d4a92779f17dc15d7123cd37967d983a013be67bd7fcc2cf4ede27749891d"
+    },
+    "cas-cli/src/delivery_app_tests/db_branch.rs": {
+      "mode": "100644",
+      "sha256": "67808d6db0e3c313b128305098fe3a381389fad664689fd8bb5c06b2d6860218"
+    },
+    "cas-cli/src/delivery_app_tests/epic_design_review.rs": {
+      "mode": "100644",
+      "sha256": "2184374c92268a63c9e78656fdb4cc0faa004c14981179f932e877ed8fc02c60"
+    },
+    "cas-cli/src/delivery_app_tests/factory_autostaff.rs": {
+      "mode": "100644",
+      "sha256": "02820c1b89026a3770c8624f99879d45faa1f5113631389c2204483da1a95bdc"
+    },
+    "cas-cli/src/delivery_app_tests/factory_candidate_queue.rs": {
+      "mode": "100644",
+      "sha256": "7dbf3c69f274d9f60589bafba7f7e0e1898188c47b1d78270b92ce08e04dcd73"
+    },
+    "cas-cli/src/delivery_app_tests/factory_context_reset.rs": {
+      "mode": "100644",
+      "sha256": "2cf555ced490d32ad4de48ee8996be17ec1272ce5e3df153c5071d0148bf6623"
+    },
+    "cas-cli/src/delivery_app_tests/factory_permission_relay.rs": {
+      "mode": "100644",
+      "sha256": "1483887ce21db783fa014c9563bb0478912a4b546270621f512411827bcbafa5"
+    },
+    "cas-cli/src/delivery_app_tests/fast_lane.rs": {
+      "mode": "100644",
+      "sha256": "fb16252fa85a85181f43ed2b8b01483033944794077d265b56e9285c289a1c28"
+    },
+    "cas-cli/src/delivery_app_tests/fixy.rs": {
+      "mode": "100644",
+      "sha256": "4a96bc2dbbc260b94f8203cfaf7b581d9805ef319a8a28ac4637734308fdf657"
+    },
+    "cas-cli/src/delivery_app_tests/peer_ask_gate.rs": {
+      "mode": "100644",
+      "sha256": "9b12a26e8640d2f7a028e63dded6e6d00df6619448cfa81d7aac8847672cfe15"
+    },
+    "cas-cli/src/delivery_app_tests/project_hold.rs": {
+      "mode": "100644",
+      "sha256": "3380319d085cb82bf33f403a68cc92460d6a8c8feb822df7730de1d19bf6e708"
+    },
+    "cas-cli/src/delivery_app_tests/qa_seed.rs": {
+      "mode": "100644",
+      "sha256": "d173f9f94c8406db77e1f8d952fce50501af6b61e9326749f53f3724f2f1e9a9"
+    },
+    "cas-cli/src/delivery_app_tests/qa_traffic.rs": {
+      "mode": "100644",
+      "sha256": "d0a5ff3b3013c3a3c97b28be7f263731366db1a97b3774d8236fefde6a1e918b"
+    },
+    "cas-cli/src/delivery_app_tests/theme.rs": {
+      "mode": "100644",
+      "sha256": "570622faae3ac2a298aeb3b134b905e56d9e31027de881b324daaf85f85738c5"
+    },
+    "cas-cli/src/delivery_app_tests/theme/capture.rs": {
+      "mode": "100644",
+      "sha256": "b636338da1e14b390f774de11aa0c1d348bcb50d829d6df06ef008a4f9dead85"
+    },
+    "cas-cli/src/delivery_app_tests/theme/library.rs": {
+      "mode": "100644",
+      "sha256": "1831ebf4ba535c20393a16a9070b7a59c1e9d56208c9a2cc28e94e5ca309c896"
+    },
+    "cas-cli/src/delivery_app_tests/theme/ops.rs": {
+      "mode": "100644",
+      "sha256": "f93f14f4d4035dd8308771699d7b57eea380da8837c9cc1988c4751bce2e1780"
+    },
+    "cas-cli/src/factory_ops_app_tests/agent_model.rs": {
+      "mode": "100644",
+      "sha256": "d24594c66623fa5204990b71467eef99fe24f1b86bf77325e41454cf5148904b"
+    },
+    "cas-cli/src/factory_ops_app_tests/artifacts_proof.rs": {
+      "mode": "100644",
+      "sha256": "c35dd030b5fe853c6fe715d53baa52e37ad78cdbd191965a13b86a3da26a5260"
+    },
+    "cas-cli/src/factory_ops_app_tests/daemon_maintenance.rs": {
+      "mode": "100644",
+      "sha256": "132ab34a1edf98dde0e2dee104927ad0dac5b38d635184d0cfaa611c647df7fe"
+    },
+    "cas-cli/src/factory_ops_app_tests/factory_preflight.rs": {
+      "mode": "100644",
+      "sha256": "eee5ab2b3c4247d7f5ae578f63f17493fdd7b7bae933dda66fb287051299d5df"
+    },
+    "cas-cli/src/factory_ops_app_tests/prompt_revalidation.rs": {
+      "mode": "100644",
+      "sha256": "f09453e2f329055fa5b089e4ebed4633a46a025b6077826c027009c4abb760e5"
+    },
+    "cas-cli/src/factory_ops_app_tests/qa_evidence.rs": {
+      "mode": "100644",
+      "sha256": "2b3b02f369dcc00cdd77c7135d77c1313af0b0aeccbba8329c0c9a311c16a736"
+    },
+    "cas-cli/src/factory_ops_app_tests/qa_pass.rs": {
+      "mode": "100644",
+      "sha256": "f088670f132f6e0c10e77f2ca758957e56aa933219f80739551ddd6b9edd8051"
+    },
+    "cas-cli/src/factory_ops_app_tests/retention_host.rs": {
+      "mode": "100644",
+      "sha256": "6bc4fd0bf982d4762c21b71ce236ab87009689d2527748e884cfd80ac8b1d4a7"
+    },
+    "cas-cli/src/factory_ops_app_tests/worktree_manager.rs": {
+      "mode": "100644",
+      "sha256": "7383003e408ce41d989ad24bd1f1c047488e78ffb5bc687fd6d309228bb7348b"
+    },
+    "cas-cli/src/gates/registry_tests.rs": {
+      "mode": "100644",
+      "sha256": "2b3d1da778b94cae97d406854005027b6246e220f1e61913a77ddd5e1f6c23fd"
+    },
+    "cas-cli/src/hooks_app_tests/attribution.rs": {
+      "mode": "100644",
+      "sha256": "723dbd81f86dd9eb73e1256d99b8be078fe5cdba651f473524a5d8de8ed993cb"
+    },
+    "cas-cli/src/hooks_app_tests/codemap.rs": {
+      "mode": "100644",
+      "sha256": "a10aea0620da769bceea39a20e12f55aad6c6150a1ccf30abdc19260bc76c381"
+    },
+    "cas-cli/src/hooks_app_tests/context.rs": {
+      "mode": "100644",
+      "sha256": "813c59a5628ca7132a81c1e6a43244b3a667e98f6037b049303567b0d0debfdd"
+    },
+    "cas-cli/src/hooks_app_tests/demoted_guards.rs": {
+      "mode": "100644",
+      "sha256": "8aefde4235e48a021c0997ada63d0a4fdf9971b8e5cddb2f1d318215c7296d67"
+    },
+    "cas-cli/src/hooks_app_tests/docs_freshness.rs": {
+      "mode": "100644",
+      "sha256": "7900c03283ccd86ad9c04093feb67c81b3704993bad2edc5089dda943ad99e16"
+    },
+    "cas-cli/src/hooks_app_tests/factory_auto_approve.rs": {
+      "mode": "100644",
+      "sha256": "71842e97276b5bd09677c0f7573b0cfd85d8b56cfa63d6fb9819cc68d2ddbeba"
+    },
+    "cas-cli/src/hooks_app_tests/factory_inbox.rs": {
+      "mode": "100644",
+      "sha256": "dcf2737fca09617bc37e8e45a0caaa8d33945830c1feebaa0bc83d03c4f60995"
+    },
+    "cas-cli/src/hooks_app_tests/factory_inbox_surfacing.rs": {
+      "mode": "100644",
+      "sha256": "2fee32b16dc6db9fcd172dc66ca2fd44adfb8ad391fff05f0969f576993c042f"
+    },
+    "cas-cli/src/hooks_app_tests/fixtures.rs": {
+      "mode": "100644",
+      "sha256": "b1f3e1d5f5660e674201dc8614ac159880adce6fbfed1030d822945666a99c26"
+    },
+    "cas-cli/src/hooks_app_tests/handlers_session.rs": {
+      "mode": "100644",
+      "sha256": "bd6c37d5ae1dcec8d999ddb22c4bb3be895f20587a8c1719f104158a91ca8da8"
+    },
+    "cas-cli/src/hooks_app_tests/handlers_state.rs": {
+      "mode": "100644",
+      "sha256": "8036f087c56af08284b20785c4b4b435105d92ab7253064804124f65b57011a2"
+    },
+    "cas-cli/src/hooks_app_tests/lib_internal_llm.rs": {
+      "mode": "100644",
+      "sha256": "ecb24ead5755585148274325fdd26ca5d121b876fae41765047791800edc4322"
+    },
+    "cas-cli/src/hooks_app_tests/neon_sql_guard.rs": {
+      "mode": "100644",
+      "sha256": "dc6381f340c4009b4ed02bc93f2848f57f4441a0525d21f445c1c754f037763f"
+    },
+    "cas-cli/src/hooks_app_tests/notifications.rs": {
+      "mode": "100644",
+      "sha256": "89b845d54f97ad6eee84adb147427439db603a30cfb1d140dd81f20ca3a81b21"
+    },
+    "cas-cli/src/hooks_app_tests/operation_lessons.rs": {
+      "mode": "100644",
+      "sha256": "6c1920d55f53f327a9e4fba7eac6fa8ebb8f32225b7f37508c1811d8be2b6c6d"
+    },
+    "cas-cli/src/hooks_app_tests/post_tool.rs": {
+      "mode": "100644",
+      "sha256": "4eeb7fe7331a6bfa08507dc58aa1314deff983b8aae4789fbd4395ad21d1232d"
+    },
+    "cas-cli/src/hooks_app_tests/process_signal_guard.rs": {
+      "mode": "100644",
+      "sha256": "1c5aa69d0f94a37f65573644dc583e73eec9c60bf94da8d84c8284849832b742"
+    },
+    "cas-cli/src/hooks_app_tests/publication_gate.rs": {
+      "mode": "100644",
+      "sha256": "64365241c24e00979c126502387bb4db1432d6b9539c8ea15590d2a3e093332e"
+    },
+    "cas-cli/src/hooks_app_tests/session_hygiene.rs": {
+      "mode": "100644",
+      "sha256": "c9c87bbdfa3df4d460b966df812dd5646d48c8ba5f36e423bbf538b525b9591a"
+    },
+    "cas-cli/src/hooks_app_tests/session_stop.rs": {
+      "mode": "100644",
+      "sha256": "ee40804b9ef39d164ac8a80efab2735c996a9dad5920093a158597953da0953d"
+    },
+    "cas-cli/src/hooks_app_tests/supervisor_foreground_guard.rs": {
+      "mode": "100644",
+      "sha256": "1ecaf490d89f1bdbabeeaa2c04cd12567197c921a73e6ece879baa413f0d211a"
+    },
+    "cas-cli/src/hooks_app_tests/turn_context.rs": {
+      "mode": "100644",
+      "sha256": "22ea48600bdab61d4b910bbf22fbe532b67294dbcaebe7e50f7d462e7b8de5e5"
+    },
+    "cas-cli/src/hooks_app_tests/unscoped_test_guard.rs": {
+      "mode": "100644",
+      "sha256": "353e13f6739d88dfee34077a4f85fd8339bc391b58b2799fb46ebec436c59f76"
+    },
+    "cas-cli/src/hooks_app_tests/worker_commit_guard.rs": {
+      "mode": "100644",
+      "sha256": "efb03f6cc43c5368aff9390bdf9cb5ae103f7723e8cef9ae21d15fe90cd6f334"
+    },
+    "cas-cli/src/hooks_app_tests/worker_denied_tools.rs": {
+      "mode": "100644",
+      "sha256": "0e49a56a42a71ce439f5686c1c92de028e6bb65785b57b18f1901063f927619e"
+    },
+    "cas-cli/src/hooks_app_tests/workspace_contract.rs": {
+      "mode": "100644",
+      "sha256": "0ce4a708fac93ac9fa58dec895715465b5fc217d5a0e76e391a6f7b25c58b155"
+    },
+    "cas-cli/src/hub/accounts_route_tests.rs": {
+      "mode": "100644",
+      "sha256": "5d73552bec4214e1084998b72e493c60d7af022a3aa642e49f46a71baddbe3ce"
+    },
+    "cas-cli/src/hub/connector/tests.rs": {
+      "mode": "100644",
+      "sha256": "f493c00110b316cd77bac6ae1299e5c90691881ad4b0d5c1e131849c1561b592"
+    },
+    "cas-cli/src/hub/idle_sync/tests.rs": {
+      "mode": "100644",
+      "sha256": "57cee88c902e872939930169602e58e48c46c84af2870917aa61ed554f86d985"
+    },
+    "cas-cli/src/hub/launch_env/tests.rs": {
+      "mode": "100644",
+      "sha256": "fbc1c149a5ba2874c088bdd30a5cab5de88d727ddd114419d30a9df8706f72d4"
+    },
+    "cas-cli/src/hub/observation/tests.rs": {
+      "mode": "100644",
+      "sha256": "34ea2bca993ff40e91cc27d1bec3f02f9db20a7f1675fa21395f90dc619e3fad"
+    },
+    "cas-cli/src/hub/server/composer_upload/tests.rs": {
+      "mode": "100644",
+      "sha256": "8bde4f7e101838d4d4fe2877001e35508f6fbb89a7a60cb400092f11809bea76"
+    },
+    "cas-cli/src/hub/server/gateway_accounts/tests.rs": {
+      "mode": "100644",
+      "sha256": "3f5327f34767a36d92a5e2fcbfed0243013c4ed23195fb55a44281978e0b6669"
+    },
+    "cas-cli/src/hub/server/theme_routes.rs": {
+      "mode": "100644",
+      "sha256": "bd6a43bbbcdf8140d6e58c054d7bb455f2c05de798cf0698326e210f8d9735fc"
+    },
+    "cas-cli/src/hub/server/upstream_unavailable_tests.rs": {
+      "mode": "100644",
+      "sha256": "e77b994210c76d745a657048ed9736329570fe0368fd9141ac0ddb21f88d3c7a"
+    },
+    "cas-cli/src/hub/tests.rs": {
+      "mode": "100644",
+      "sha256": "f221d8994bd0de5e50c4a68d7df4086db94a3e3a23b1dabb52bf2109e6f6bad4"
+    },
+    "cas-cli/src/hub/tests/content.rs": {
+      "mode": "100644",
+      "sha256": "e2043a8331f0ba0e24df1fb7ad3bdabe2dfb2ab47784e4fde586d346f309e355"
+    },
+    "cas-cli/src/hub/tests/device_auth.rs": {
+      "mode": "100644",
+      "sha256": "a369886e5080c4b2690b1c0fcc2dd9322e8005c6ddba90793fd5bce60c2b1a98"
+    },
+    "cas-cli/src/hub/tests/http_surface.rs": {
+      "mode": "100644",
+      "sha256": "2b2b56792a772f2a881cb2ee248067ec5a81702b934efa97f1644bd3d2f9897d"
+    },
+    "cas-cli/src/hub/tests/operations.rs": {
+      "mode": "100644",
+      "sha256": "a49d4478e122f52b89b0c90d05f1a3adee4b793c3ed2c72259506dfd6d47e6fa"
+    },
+    "cas-cli/src/hub/tests/session_catalog.rs": {
+      "mode": "100644",
+      "sha256": "c61a1606ce6e9f237f55f7e157a13dca7c0198d5d26e75e9b39566c936c3a2e5"
+    },
+    "cas-cli/src/hub/tests/transport.rs": {
+      "mode": "100644",
+      "sha256": "ceb1e2c5ec61f8b606784437608e23a7fd31719570e32c4c30da9f00422c4f80"
+    },
+    "cas-cli/src/instruction_parity_tests.rs": {
+      "mode": "100644",
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    "cas-cli/src/mcp/peer_mailbox.rs": {
+      "mode": "100644",
+      "sha256": "17db7d18bc3223693b080f69f1e574166ac99aea67e86fbe34468f40a8155419"
+    },
+    "cas-cli/src/mcp/peer_mailbox/tests.rs": {
+      "mode": "100644",
+      "sha256": "c7a27b8eb4050fa199ac01f22039cbf5bdd388123b3ca1e6f0d1177e32801b1f"
+    },
+    "cas-cli/src/mcp_app_tests/agent_session_shared_child.rs": {
+      "mode": "100644",
+      "sha256": "5f8781b5e7855c1c5575d22230e189103c30e3cdd371a63cfc505995bcee5cab"
+    },
+    "cas-cli/src/mcp_app_tests/amendment_reassignment.rs": {
+      "mode": "100644",
+      "sha256": "f6e10da148cd0517844505440d43c3dc22b618316e67e487fc9f115274ac0298"
+    },
+    "cas-cli/src/mcp_app_tests/artifact_revoke.rs": {
+      "mode": "100644",
+      "sha256": "bfa4d071771871d25d24e33549cc241a40659a75202143a3492c70d8d7e1c5a8"
+    },
+    "cas-cli/src/mcp_app_tests/awaiting_merge_anchor_content.rs": {
+      "mode": "100644",
+      "sha256": "8a42a3d561951a639b6d01037751f4d3f41005b5201f6b77e0112ad3d65e79ee"
+    },
+    "cas-cli/src/mcp_app_tests/backend_switchable.rs": {
+      "mode": "100644",
+      "sha256": "72ffca2845f0da1373324e308b2a7e20368e0a27fe868d8bca14285f607f6843"
+    },
+    "cas-cli/src/mcp_app_tests/blast_radius_park.rs": {
+      "mode": "100644",
+      "sha256": "3ae0eb9792da00c2055f3705835897e99f33a37790f2cebbf8feaeb1ddeb60da"
+    },
+    "cas-cli/src/mcp_app_tests/bug_report_routing.rs": {
+      "mode": "100644",
+      "sha256": "6da52ba09819fdcb89603c4cf6466427bf7a3e92274f2c907c4b90bb3829156c"
+    },
+    "cas-cli/src/mcp_app_tests/codex_spawn_accounts.rs": {
+      "mode": "100644",
+      "sha256": "a3e1f9f59b951744d92f6d1418288c4100dfbdca30f4610f210a142116208541"
+    },
+    "cas-cli/src/mcp_app_tests/coordination_external_work.rs": {
+      "mode": "100644",
+      "sha256": "27691c552c73b165d64e489dcfbda2afd0c4fe9895c5e4c9ff549820895e7482"
+    },
+    "cas-cli/src/mcp_app_tests/daemon_cloud_sync.rs": {
+      "mode": "100644",
+      "sha256": "040dc53b09d1115f12018f87cb32403f340b4a35c251720e982d56a5e7102be2"
+    },
+    "cas-cli/src/mcp_app_tests/daemon_session_identity.rs": {
+      "mode": "100644",
+      "sha256": "373d7b5486cdaed4cb3e15532347abd5ec9a7e4680f02af0727f87da29bac1c3"
+    },
+    "cas-cli/src/mcp_app_tests/delivery_evolution_release_preview.rs": {
+      "mode": "100644",
+      "sha256": "32cf3757ff1888a0148f24079989feabde30bb2c51701ce74620a6d5bcc84c4b"
+    },
+    "cas-cli/src/mcp_app_tests/epic_close_lane_evidence.rs": {
+      "mode": "100644",
+      "sha256": "0ca946a409c467f6a8473577783392f41aee5dd59e1137904f50f35cee7bfc39"
+    },
+    "cas-cli/src/mcp_app_tests/epic_move_work_target.rs": {
+      "mode": "100644",
+      "sha256": "47ad1574ae2a24c9495242513df6345abc2ef4c6e2fdb07ca77543cc4d1c6529"
+    },
+    "cas-cli/src/mcp_app_tests/factory_ops_lifecycle.rs": {
+      "mode": "100644",
+      "sha256": "8a61b3185d93e9e8ca7bdee683e7e66a7e8abef52bcd1f9f5997b86494ea531b"
+    },
+    "cas-cli/src/mcp_app_tests/factory_preflight_proxy_health.rs": {
+      "mode": "100644",
+      "sha256": "b59011c417c13c1c4198a869b45f477b8410bf60b238e49206bd7d5e7c013682"
+    },
+    "cas-cli/src/mcp_app_tests/factory_remind.rs": {
+      "mode": "100644",
+      "sha256": "74c4341fc4f6de1cd1c1d5a5b289cd0592068e1fb4513ef76fab963b33f2a614"
+    },
+    "cas-cli/src/mcp_app_tests/fast_lane_receipt_close.rs": {
+      "mode": "100644",
+      "sha256": "d628e7c21343a8007341b4c2700531673bc1dad12e69be10712f1c91aa8bdabb"
+    },
+    "cas-cli/src/mcp_app_tests/g61_family_close.rs": {
+      "mode": "100644",
+      "sha256": "43c72f4be5006c60345984d84530f3e9f9a9999d7103d2694690791e8e884438"
+    },
+    "cas-cli/src/mcp_app_tests/gate_preflight_start_checks.rs": {
+      "mode": "100644",
+      "sha256": "40d31b80dd4f3165cc44412a1524018f1a570173b0e51e4e5c880af831449741"
+    },
+    "cas-cli/src/mcp_app_tests/identical_delivery.rs": {
+      "mode": "100644",
+      "sha256": "56bee6a249ac4be9b5e83a6e76221b841f788f594234c96236a95b54eadff77d"
+    },
+    "cas-cli/src/mcp_app_tests/memory_lifecycle.rs": {
+      "mode": "100644",
+      "sha256": "269ef873fd0f4458bed985502276349ce1d7bd892ec44519f30cb0d4a2ba8bc1"
+    },
+    "cas-cli/src/mcp_app_tests/memory_lifecycle_regressions.rs": {
+      "mode": "100644",
+      "sha256": "29995ece17e8f7d2762d183f8abdd2760616539f19a1823d40e64f6605bf4679"
+    },
+    "cas-cli/src/mcp_app_tests/memory_secret_refusal.rs": {
+      "mode": "100644",
+      "sha256": "fc9a3f8eb91c9960df26428bb57d29c3de3baeb0e0d94973d18507567560790a"
+    },
+    "cas-cli/src/mcp_app_tests/merge_close_recovery.rs": {
+      "mode": "100644",
+      "sha256": "b2232e9fc10ba7f4a46b6b983203d47bbd094bd64461854726a6b70a183e71e0"
+    },
+    "cas-cli/src/mcp_app_tests/merge_conflict_detection.rs": {
+      "mode": "100644",
+      "sha256": "2fb3ab788deec32896ee9b1da612ca9f8ff118349293cbcfd01b3900ac972194"
+    },
+    "cas-cli/src/mcp_app_tests/merge_gate_attribution.rs": {
+      "mode": "100644",
+      "sha256": "af03e8bd0566a17ea1713338b1b6b08882e9bf9c05212eb2c8f07d9e8e329bf9"
+    },
+    "cas-cli/src/mcp_app_tests/merge_gate_delivery_content.rs": {
+      "mode": "100644",
+      "sha256": "f0f37d3e4b2a533e20b8116c3e98b02c31efc56b3b7a5d6009a0fbcf085fab2b"
+    },
+    "cas-cli/src/mcp_app_tests/merge_gate_epic_retarget.rs": {
+      "mode": "100644",
+      "sha256": "8f4f705f710595c78c9ef8fe8ff98d406149107ca6a5875576c956e53197dd5f"
+    },
+    "cas-cli/src/mcp_app_tests/merge_gate_handler_close.rs": {
+      "mode": "100644",
+      "sha256": "2503737aede10476a46937d92f704f6aa8abb5b4753a5f5d9203dc7325392a54"
+    },
+    "cas-cli/src/mcp_app_tests/merge_heavy_delivery_budget.rs": {
+      "mode": "100644",
+      "sha256": "146857b7e19f970f79c1e25379653077e41ca0ae932f7dd5f0ecb28f6175570d"
+    },
+    "cas-cli/src/mcp_app_tests/merge_response_hold.rs": {
+      "mode": "100644",
+      "sha256": "ee02ba0b83019798510d74fe3bd1a7a4607ebbfa742cdca15a8fc6b01b6236cf"
+    },
+    "cas-cli/src/mcp_app_tests/message_provenance.rs": {
+      "mode": "100644",
+      "sha256": "e3c0c33253d0d3ec9b19f53be7f029404754b8e5c0f23712a1950873468ba463"
+    },
+    "cas-cli/src/mcp_app_tests/message_status_verdict.rs": {
+      "mode": "100644",
+      "sha256": "7cc6853089e7ccb0755600aad5c15aed32b7d70384dc36c53d332bd6a6ce1af4"
+    },
+    "cas-cli/src/mcp_app_tests/no_code_close.rs": {
+      "mode": "100644",
+      "sha256": "ea34cd43c21300301f3bd013ce530d50de6085db2662244f89b1904d586436d5"
+    },
+    "cas-cli/src/mcp_app_tests/no_code_close/lane_reuse.rs": {
+      "mode": "100644",
+      "sha256": "967f52900856a92c9d555becb01a2d238bae52edb459582af4baf50b1551597d"
+    },
+    "cas-cli/src/mcp_app_tests/no_code_close/review_and_evidence.rs": {
+      "mode": "100644",
+      "sha256": "cdd41bae6eb898099e02fc7f38ca6803ffd1722c5edfd6265a33e7c671f11f70"
+    },
+    "cas-cli/src/mcp_app_tests/no_code_close_watchdog.rs": {
+      "mode": "100644",
+      "sha256": "8ae869ba2b7af244cd7d0863a7b329bffc99e2bfacbe904c1ed26814f70381cc"
+    },
+    "cas-cli/src/mcp_app_tests/operator_delivery.rs": {
+      "mode": "100644",
+      "sha256": "c94338b6ab6106079d252c3cd151a61ca2b698b001afd02669634e2280ba3baa"
+    },
+    "cas-cli/src/mcp_app_tests/panic_catch_guidance.rs": {
+      "mode": "100644",
+      "sha256": "1e11d7d2d7a1d64c9c326213a61e9c41f79d529154b3646d52725ecd9dd11d72"
+    },
+    "cas-cli/src/mcp_app_tests/park_added_comments.rs": {
+      "mode": "100644",
+      "sha256": "c54bdffeb274708a24ad2a29838f28940c79e49fe34cf20815e70385fa89e174"
+    },
+    "cas-cli/src/mcp_app_tests/park_added_sleeps.rs": {
+      "mode": "100644",
+      "sha256": "09a752accc05551121beade980552a496e5b361fbf4c90b1895418e96aa9f063"
+    },
+    "cas-cli/src/mcp_app_tests/park_anchor_and_rule_gates.rs": {
+      "mode": "100644",
+      "sha256": "9a17a8885ab69b38ef92f8550cac24fc86fd8e5c1ae2722d1e5752952e29edfa"
+    },
+    "cas-cli/src/mcp_app_tests/park_completion_wakes.rs": {
+      "mode": "100644",
+      "sha256": "ab09572dbf752d18d68577827aee75a4593a2babb79d3b146932491b08811526"
+    },
+    "cas-cli/src/mcp_app_tests/park_dead_code.rs": {
+      "mode": "100644",
+      "sha256": "6f1a9ea4e3aaf788e7a86b91f5507cedbcbbbceb3f0a0ea921735dc763d6534f"
+    },
+    "cas-cli/src/mcp_app_tests/post_merge_message_inbox.rs": {
+      "mode": "100644",
+      "sha256": "974761bc57c64365bd32004b482e4d5665e811e1b799ffc6582989737be7bbaa"
+    },
+    "cas-cli/src/mcp_app_tests/preassigned_start_message_order.rs": {
+      "mode": "100644",
+      "sha256": "bcef84c04b173d265f1d60ce7f3dcc7b94ad6d50e98a710a7972e81db5a840ef"
+    },
+    "cas-cli/src/mcp_app_tests/premerge_automatic.rs": {
+      "mode": "100644",
+      "sha256": "f1664b7803b1b0bcd258ef76f0e7a88a90da7d7b7479972ee09dacd448420720"
+    },
+    "cas-cli/src/mcp_app_tests/premerge_automatic_verifier.rs": {
+      "mode": "100644",
+      "sha256": "3c0c31b231466c624817727f5ea075b35d85caff12115b03c948854ab85c3443"
+    },
+    "cas-cli/src/mcp_app_tests/premerge_candidate_regeneration.rs": {
+      "mode": "100644",
+      "sha256": "0a0befce188eb73c43b76562dc5833607337dcdcb19a10abc1c967e2a1737a9a"
+    },
+    "cas-cli/src/mcp_app_tests/premerge_factory_handoff.rs": {
+      "mode": "100644",
+      "sha256": "c67320fe18b6399be3ff04b309f6ada327b572659caa5d6cb0f23f68df8db8c4"
+    },
+    "cas-cli/src/mcp_app_tests/premerge_factory_launch.rs": {
+      "mode": "100644",
+      "sha256": "f2063c7688a82158b12428f212d528abacc6d78492d81119cdc955955bdb0bc1"
+    },
+    "cas-cli/src/mcp_app_tests/premerge_verification.rs": {
+      "mode": "100644",
+      "sha256": "34ced1f2f61215977d5d9f73e41919fe5ded26f453557d5a5041f32419061016"
+    },
+    "cas-cli/src/mcp_app_tests/presence_tests.rs": {
+      "mode": "100644",
+      "sha256": "38ba68f77fc57b7f32455700daf04d37935a82ab5b5334b36dd315df94c2b347"
+    },
+    "cas-cli/src/mcp_app_tests/proxy_snapshot_runtime.rs": {
+      "mode": "100644",
+      "sha256": "9d1160d69b5b4f1078c24be4921deb753f5c2fc8876f2f1e245adc671745b6ea"
+    },
+    "cas-cli/src/mcp_app_tests/qa_evidence_close_gate.rs": {
+      "mode": "100644",
+      "sha256": "55c998cabce4058e1aafde1aad8befc00654be06d65fc05f4581310045abfb8e"
+    },
+    "cas-cli/src/mcp_app_tests/qa_evidence_ledger_preflight.rs": {
+      "mode": "100644",
+      "sha256": "deedfe1dd9a8fdf791ded8037aa412017271c84d223507915b6d46ce2f1a0cfa"
+    },
+    "cas-cli/src/mcp_app_tests/qa_impact_checkout.rs": {
+      "mode": "100644",
+      "sha256": "4852dcfa07d03f29a9ae8f73bbe661faf685603fe14e0a950eb42f8d336bf694"
+    },
+    "cas-cli/src/mcp_app_tests/qa_pass_follow_ups.rs": {
+      "mode": "100644",
+      "sha256": "f9e9c9b3136e799ab2526057e8ab0a0af78e42a953ec7c8f884dacc5a48db6e3"
+    },
+    "cas-cli/src/mcp_app_tests/rebind_ledger.rs": {
+      "mode": "100644",
+      "sha256": "4812da984196c922fa95ab10cb8100fa2a5198ad5d8101e076f6c106575aec3e"
+    },
+    "cas-cli/src/mcp_app_tests/rebound_delivery_push_guard.rs": {
+      "mode": "100644",
+      "sha256": "8e41ccef8bd7738796e04c88a8978ea4d2181a8d9800cc3464a452701956d29f"
+    },
+    "cas-cli/src/mcp_app_tests/recovery_delivery.rs": {
+      "mode": "100644",
+      "sha256": "e8e02af72b0a0107eb84dd8311e723a93c8bbbdb956e1e48a2d1b54720f77a3a"
+    },
+    "cas-cli/src/mcp_app_tests/recovery_delivery/rebound_delivery.rs": {
+      "mode": "100644",
+      "sha256": "860ef96555585a578d00cd91d1d43bf87ca3c004c2300acdeed98d856bf001c4"
+    },
+    "cas-cli/src/mcp_app_tests/recovery_delivery_close.rs": {
+      "mode": "100644",
+      "sha256": "4ea161eabbf4cc14e65187c2501c0f8e32b0758b59e968af0cce4744aa12cb3b"
+    },
+    "cas-cli/src/mcp_app_tests/recovery_guidance.rs": {
+      "mode": "100644",
+      "sha256": "516666fa57991b0db3fa98a645667a2e26a31abec1faddb087926d215357869a"
+    },
+    "cas-cli/src/mcp_app_tests/related_recall_response.rs": {
+      "mode": "100644",
+      "sha256": "872b0cca004a235d53f749539461d6cbf2f7aea779cb12c102c0247f805fdb8b"
+    },
+    "cas-cli/src/mcp_app_tests/review_tier_delivery.rs": {
+      "mode": "100644",
+      "sha256": "38afef622ebca8c5f2562f0b5ba9bd1797ea35ca7fd02082226a794a3e1774b7"
+    },
+    "cas-cli/src/mcp_app_tests/rule_encode_authority.rs": {
+      "mode": "100644",
+      "sha256": "03c2a553d09241738ab36e22df30ce06ef5c24ee33186767387de56a748b59b4"
+    },
+    "cas-cli/src/mcp_app_tests/server_handler.rs": {
+      "mode": "100644",
+      "sha256": "3e02951b25cda788421dcf48cf7b2b74a2b648352977db1a92768fc0ccd8a232"
+    },
+    "cas-cli/src/mcp_app_tests/server_list_caps.rs": {
+      "mode": "100644",
+      "sha256": "24058ecb5ac602321c46bdea9c4ddc9eb106e43663a33ce99a499ea1739118e4"
+    },
+    "cas-cli/src/mcp_app_tests/spawn_account_selection.rs": {
+      "mode": "100644",
+      "sha256": "09017449444c4a320182ddd6ff2cb1c1b7534ae4d47b061713daf537ec290932"
+    },
+    "cas-cli/src/mcp_app_tests/spawn_workers_admission.rs": {
+      "mode": "100644",
+      "sha256": "fb2c3a7d1c453e0d2b12910f0aae7be5f2db2685f6db4c6f123a5d712ca65c98"
+    },
+    "cas-cli/src/mcp_app_tests/status_transition.rs": {
+      "mode": "100644",
+      "sha256": "c8fb695a6c34c5ec5487168e7704e471e01e0d46e24c0ce3a9ce00e37a1221df"
+    },
+    "cas-cli/src/mcp_app_tests/supervisor_close_handler.rs": {
+      "mode": "100644",
+      "sha256": "faa9856c2c1e16ab317d8ab7f0b5fcf6265aa1c98175d7a04e040157eca9ef4a"
+    },
+    "cas-cli/src/mcp_app_tests/supervisor_push_approved_close.rs": {
+      "mode": "100644",
+      "sha256": "420a31830dd22e6b275131aa841108dbd44c9cfe1a63c3a46158190a2a6e8783"
+    },
+    "cas-cli/src/mcp_app_tests/system_dispatch_panic.rs": {
+      "mode": "100644",
+      "sha256": "ce598cb28b4ca44400c80b3d2d08782cf593e8a7787ad90597d5702df630c36f"
+    },
+    "cas-cli/src/mcp_app_tests/system_preflight_mcp_evidence.rs": {
+      "mode": "100644",
+      "sha256": "3d6503a65a1c8425eef834d886d9d55e890a14a6b6e32225501a82874c3895a1"
+    },
+    "cas-cli/src/mcp_app_tests/task_attribution_line_ownership.rs": {
+      "mode": "100644",
+      "sha256": "41739c160ff49b470d586ead3a94cea2bb5bd735247bfea7aef2eab44a7c4b70"
+    },
+    "cas-cli/src/mcp_app_tests/task_dependencies.rs": {
+      "mode": "100644",
+      "sha256": "77819e833559d0cef4820a35db81e07eaff4429149c8d53c74068fe4731cb0ed"
+    },
+    "cas-cli/src/mcp_app_tests/task_proposals.rs": {
+      "mode": "100644",
+      "sha256": "08a0118a8b6371c5fa84c615e1b9aceaae66e64a0ab8b98ef150631c452ef18c"
+    },
+    "cas-cli/src/mcp_app_tests/tool_output_size_receipt.rs": {
+      "mode": "100644",
+      "sha256": "0afa47ede90ec74efcc466487bbdb63ae9f81af998d08dfcb394d7f59122b54a"
+    },
+    "cas-cli/src/mcp_app_tests/verification_tools.rs": {
+      "mode": "100644",
+      "sha256": "ae80ac241e739f3072f2fd9b72bcec0c437ee5d3c7fc21308a40bf447ae60bad"
+    },
+    "cas-cli/src/mcp_app_tests/verified_delivery_batch_receipt.rs": {
+      "mode": "100644",
+      "sha256": "73953bc5c7f281d81ccf8de10b985a0656ee23466a364ed44c7eca3158a347c7"
+    },
+    "cas-cli/src/mcp_app_tests/worker_liveness.rs": {
+      "mode": "100644",
+      "sha256": "fed651be722d2a145d6723a6ec36ffde9a41290da87b1c994d24e82f7a9cc2a4"
+    },
+    "cas-cli/src/mcp_app_tests/worker_status_binary_skew.rs": {
+      "mode": "100644",
+      "sha256": "ef157d594bfd4a794dfa805024a24ded0f6cc4126a93051862620e55111049b5"
+    },
+    "cas-cli/src/mcp_app_tests/worker_status_usage_reset.rs": {
+      "mode": "100644",
+      "sha256": "e3aaab70a1246fd94bd293af926575d72a2fc901e8ceec9e29caf0d6ecc167f4"
+    },
+    "cas-cli/src/mcp_app_tests/worktree_epic_child_target.rs": {
+      "mode": "100644",
+      "sha256": "44b660977a493663b2ad39e9da0bd60bc32d0a93687a47661ebec4b2bcc1100e"
+    },
+    "cas-cli/src/mcp_app_tests/worktree_peer_delivery.rs": {
+      "mode": "100644",
+      "sha256": "2b3a2f540d32c9f7a0b21e57d0818bb0bc3997c5df56e05a8afb194879db5ee7"
+    },
+    "cas-cli/src/mcp_app_tests/zero_change_close_dispatch.rs": {
+      "mode": "100644",
+      "sha256": "25c592c75554f9ba285d8d56d906f5ccb748a711d2a258cb3603c73f72bf3477"
+    },
+    "cas-cli/src/ops/fleet_epic_publication_tests.rs": {
+      "mode": "100644",
+      "sha256": "17117a4cf58fce851fb91a4d5bb51da564ab3370181e237c94f430c8f33c29b8"
+    },
+    "cas-cli/src/ops/fleet_supervisor_notices_tests.rs": {
+      "mode": "100644",
+      "sha256": "e42a51174a91b3fbf6ed0e6655fc81fde9331c677000cd7b24c419dee0b52a20"
+    },
+    "cas-cli/src/ui/factory/app_tests/app.rs": {
+      "mode": "100644",
+      "sha256": "4482946ae87f77be5639ca55e394a1a9b4fe39a0dd2691c2e3aa2928a0a1fd82"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/branch_visibility.rs": {
+      "mode": "100644",
+      "sha256": "5f4134d9b408333e9c9e43f8eb7bee4130ce30f778baf21ee49698447385a412"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/branch_visibility/tests.rs": {
+      "mode": "100644",
+      "sha256": "5b9d539c8616f3ee0fc610529e7a306082308a0b95888889690b7d0e3bbf8754"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/delivery_evidence.rs": {
+      "mode": "100644",
+      "sha256": "9fd9a0055e7ae6fe472791b89ba1070deeaa7b3600589aad08008f5c3344026a"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/delivery_evidence/tests.rs": {
+      "mode": "100644",
+      "sha256": "79174e22ddbfee325fd1f6145110da7cc417f1a8c22cf6b55295732f623a0de3"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/director_refresh.rs": {
+      "mode": "100644",
+      "sha256": "744b594fa031ac8d054adcebae926c9134d50d767f940a833d5fda7f80bba452"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/director_refresh/qa_walk_tests.rs": {
+      "mode": "100644",
+      "sha256": "6e0d4426eaa34524831f4ea98b9655b192029e362ae71822b1fdb364378a425a"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/init.rs": {
+      "mode": "100644",
+      "sha256": "2328b6c6165747719a6edf92a003494d8b5dcd6b2473d8bd2b8c1972c6083f8a"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/init/tests.rs": {
+      "mode": "100644",
+      "sha256": "51a8b99c0d3cc5984b8d28c21a79473f4029b4b379e207aa74dd37846dc298a9"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/merge_alert.rs": {
+      "mode": "100644",
+      "sha256": "b9b324de0eb43e73475c380941e86f06286730f9cdaf5e75aa2603a68a043e14"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/merge_alert/tests.rs": {
+      "mode": "100644",
+      "sha256": "057f1583318abf9b3589506284643329eb15b78204bbeb8b10c9e0ff894ab650"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/merge_alert_tests.rs": {
+      "mode": "100644",
+      "sha256": "fa82301ae69c37a759b006212ca07124b85f0b28b005e33e1394a85370a8fc5f"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/pane_geometry_tests.rs": {
+      "mode": "100644",
+      "sha256": "d24703d20c2931ba710068c6de7baa8127e8ba047e0b14601a0ca50414e3f725"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/panels_and_modes.rs": {
+      "mode": "100644",
+      "sha256": "9072b0852482e7ef708578f8361c3854eb27a23ffa9fa05aabeb34ccaafe4c21"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/panels_and_modes/tests.rs": {
+      "mode": "100644",
+      "sha256": "0d252e3a43431f19800cce75c3e3159571ef5747cd3199b94ba897902a804b36"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/pending_delivery_tests.rs": {
+      "mode": "100644",
+      "sha256": "32d457ecb8aeb85d3f8841f4abdb1165d2839525e8724254a3c30fb45ce745d5"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/provisioning.rs": {
+      "mode": "100644",
+      "sha256": "efc89a1fbbb432fff0bd76522079c5d71128dc3c45b6970d2c8b051cb39ab030"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/provisioning/tests.rs": {
+      "mode": "100644",
+      "sha256": "758fbdba375e361157a4c5342aee3b5760581be92d8de113525bca288013f7db"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/render_and_ops.rs": {
+      "mode": "100644",
+      "sha256": "464c0db5000b5bf3648ab2662a5706f76382478c04f3188cb9cef3dc18b90bbe"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/render_and_ops/epic_workers.rs": {
+      "mode": "100644",
+      "sha256": "cdd5af7c86be7c65a82a114e91e2736df9b074a75e32a1cbecf8fd6df719a1e8"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/render_and_ops/epic_workers/spawn_base_tests.rs": {
+      "mode": "100644",
+      "sha256": "261e5c34ae3440fdee069711724c3517a96b516d25db83f8f611524fb287cba8"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/render_and_ops/epic_workers/spawn_readiness_tests.rs": {
+      "mode": "100644",
+      "sha256": "2ba348b734d128ff43d93738d245486f81cab2f96a33753a8d0ef2fe2ab6f64e"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/render_and_ops/epic_workers/tests.rs": {
+      "mode": "100644",
+      "sha256": "009cfa1c09c6a6fb94f75f7c4514cd0bb181463b8bfac79a7d8813c43ceedd0a"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/render_and_ops/rendering.rs": {
+      "mode": "100644",
+      "sha256": "ca4598c4c90b686fbf2b3fac7f69ff5e5ab67f5895807a78c558f52fd04fd92b"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/render_and_ops/rendering/core.rs": {
+      "mode": "100644",
+      "sha256": "027b6364f88b7ef814a921efd15348fca3da2b6aebb16baa58f76267be10914f"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/render_and_ops/rendering/core/hyperlink_tests.rs": {
+      "mode": "100644",
+      "sha256": "68beddd7c44fc40d2b6b7fa417e1938ec2f103d57e25c8e35e7c5049aafce535"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/render_and_ops/rendering/core/tests.rs": {
+      "mode": "100644",
+      "sha256": "793075821987c4e3529712a31a9aa445fb4a4d59aa114c152ffd4bc545be4788"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/sidecar_and_selection.rs": {
+      "mode": "100644",
+      "sha256": "e61c595733f7014ee233f24b6bfed561af3c0a6fe70448bef884ef0ef9565b5e"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/sidecar_and_selection/tests.rs": {
+      "mode": "100644",
+      "sha256": "c7a34f741c7abd16bd184565bc80555902627b4ddfcc94e17653f428cac874fc"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/spawn_isolation_tests.rs": {
+      "mode": "100644",
+      "sha256": "ab483e8c87a5c9eda5efea83ccd5af86616fc7258444c09620a31712985db850"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/task_dialog_load.rs": {
+      "mode": "100644",
+      "sha256": "1959710b9e398d670909b1af1aba7aa669d2b76a2f8584a3b8885a203a9b9cf5"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/task_dialog_load/tests.rs": {
+      "mode": "100644",
+      "sha256": "688393db581cd1a86416a9c6c4e49c4537756bb310d860000d9609a65e1730e3"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/tests.rs": {
+      "mode": "100644",
+      "sha256": "4da9fcd1bdcb1612603cd43f3d1b3b380f4d8aaf5224dfc4fe1a4f38a172057d"
+    },
+    "cas-cli/src/ui/factory/app_tests/app/tests/task_belongs_to_current_session_tests.rs": {
+      "mode": "100644",
+      "sha256": "b7fd3631ce3ad53040ac33b29bd3347a3b080e2ca4166b8790ad1ce3b6fa62c1"
+    },
+    "cas-cli/src/ui/factory/app_tests/boot.rs": {
+      "mode": "100644",
+      "sha256": "f3f52f51922d30e240b66286dbfba29312bad0f16748b5034eeced4673fd1311"
+    },
+    "cas-cli/src/ui/factory/app_tests/boot/screen.rs": {
+      "mode": "100644",
+      "sha256": "1248e739d762445daf31abb9024a6fa32eebe890cdab69da3733959bd1b4d0f8"
+    },
+    "cas-cli/src/ui/factory/app_tests/boot/screen/tests.rs": {
+      "mode": "100644",
+      "sha256": "dc5c22d7de9674cadf3121c12449389425acd3086cf3cb45a6ff447581405813"
+    },
+    "cas-cli/src/ui/factory/app_tests/buffer_backend.rs": {
+      "mode": "100644",
+      "sha256": "d1720df6b775a7adf6187515c2b17e5b0afcbe612508afbe7d89ec863250240a"
+    },
+    "cas-cli/src/ui/factory/app_tests/buffer_backend/tests.rs": {
+      "mode": "100644",
+      "sha256": "eea770fb4ced812a91a3b3a4bceec38355366d9856821e762d43907580467d53"
+    },
+    "cas-cli/src/ui/factory/app_tests/cgroup.rs": {
+      "mode": "100644",
+      "sha256": "0ef3900fdacfb74963b408a3a4c305b79ba8dbe49e17cd39174c33248bca5cb3"
+    },
+    "cas-cli/src/ui/factory/app_tests/cgroup/tests.rs": {
+      "mode": "100644",
+      "sha256": "5a4aeb5e15c625efef7204616c156cc940b3184a80a68ace956f60bf5c011deb"
+    },
+    "cas-cli/src/ui/factory/app_tests/client.rs": {
+      "mode": "100644",
+      "sha256": "57c9f3a40590b3b497e3092edda6937701c957d6f03318c399a3ab15f8b57ecd"
+    },
+    "cas-cli/src/ui/factory/app_tests/client/tests.rs": {
+      "mode": "100644",
+      "sha256": "77abd62227dfe6583d6799568a622fa56d0251cca73501dec4fec7c79466f94a"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon.rs": {
+      "mode": "100644",
+      "sha256": "1025a1342824887999d24ffd13ed3ea9444c91624511f43a34b5ffa3b21f986f"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/cloud_client.rs": {
+      "mode": "100644",
+      "sha256": "bfb995075a7fb584587d140f1438c42f80f397c3cfd23ab71c6a11a89e629f40"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/cloud_client/credential_redaction_tests.rs": {
+      "mode": "100644",
+      "sha256": "37820d51a93e919f2c1c71e32bd8b88c6c53981d2f33c493304edd6f67b2323d"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/process.rs": {
+      "mode": "100644",
+      "sha256": "62d46c75cc70d53227aa797dcfed3ca4093b19c7f1e29a613965a2de95e93005"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/process/tests.rs": {
+      "mode": "100644",
+      "sha256": "cf2e377b03ff2df395e848f0b6e04fcbe070046e5b2ce746c1454a5bac52ae8d"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/reexec.rs": {
+      "mode": "100644",
+      "sha256": "d94be2a598c8f07d0dd1647b823152c098e848eea447a881e9e296eef374db71"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/reexec/startup_pin_tests.rs": {
+      "mode": "100644",
+      "sha256": "c7829a25d55449d81f7434bde5ee6ef12172b343265ec7b15f700bb7f3829f9e"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime.rs": {
+      "mode": "100644",
+      "sha256": "2ef6464124d679d0a7571b886ed7e5c62670430262e3c833b264b85c427d23c9"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/busy_claude_delivery_tests.rs": {
+      "mode": "100644",
+      "sha256": "fdf05da76cb9496aaf42b94ee95c57490c9be0c5a597ea215e0f6eb8421da5ac"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/ci_watch.rs": {
+      "mode": "100644",
+      "sha256": "f263dc13d6f1756abbd4614a760cb8a97b7e2559b90bf036ce135dfa453b0b0f"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/ci_watch/tests.rs": {
+      "mode": "100644",
+      "sha256": "1f052f90427d7f89f1762d3ad4f3b0e44c7b4bc23866239a262b4fcc7fe17758"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/cloud.rs": {
+      "mode": "100644",
+      "sha256": "4089c7ea3ee21796b09c87a1e051b282923bccce4de91ade9d380692615e3d79"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/cloud/tests.rs": {
+      "mode": "100644",
+      "sha256": "fac36fdf592fe303f6586902504626c052e4eba8f441350f6aaa4982898b803c"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/commander_mirror.rs": {
+      "mode": "100644",
+      "sha256": "9847c41349db128d53b20867575c759be3cdfb8fbbf73e9be5552b683c0892fe"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/commander_mirror/tests.rs": {
+      "mode": "100644",
+      "sha256": "b634b677c5fabf69f201814e73d60d72c57e6bf6fb033a0457ef074a24d8791b"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/delivery.rs": {
+      "mode": "100644",
+      "sha256": "4ae41fb71ce9549fa6b0a9b68eec53e3529c5824705bd4e0954a901beadcad97"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/delivery/tests.rs": {
+      "mode": "100644",
+      "sha256": "391ca3907a0ca87d075c1cfbfed8096cc688c5c36c48828cc883f777ec3f4879"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/delivery_matrix_tests.rs": {
+      "mode": "100644",
+      "sha256": "e864ea0f2819f5539f39fdb0b40ce99833422f98063a19ed47f202fb350186e9"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/delivery_matrix_tests/supervisor_claude_delivery.rs": {
+      "mode": "100644",
+      "sha256": "381c7f259e6186bc15b8b5e8b65189015c13dc0390de7b266ffc7519ad3b57ee"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/director_refresh.rs": {
+      "mode": "100644",
+      "sha256": "4a522e8f8b0c6bd786fa3d4f508d0739eee00b040036636f7ac638891bcb0604"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/director_refresh/slot_tests.rs": {
+      "mode": "100644",
+      "sha256": "f98c1a3bf02a0233c4957ee1d64ccba760fd8d6745e7cdc55d30e34afa4ef139"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/director_refresh/tests.rs": {
+      "mode": "100644",
+      "sha256": "ae5987f0180eb459091face331e574ea68ce5b03ac60f4961d12da20679d25f8"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/external_wake.rs": {
+      "mode": "100644",
+      "sha256": "fb02bbdcc4c94e30616dc88e87d564842018bb14ffce753459ff074ae8380adb"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/external_wake/tests.rs": {
+      "mode": "100644",
+      "sha256": "6d3704d765a1a8d882747ee05079a6484ab6c1879233234ddd20a8b735a41052"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/gui_client.rs": {
+      "mode": "100644",
+      "sha256": "eae15b0b1a5b27bc7f417d94ec98bc8bf4ccf2b5aa028bda6e2b311f88558796"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/gui_client/verifier_tests.rs": {
+      "mode": "100644",
+      "sha256": "12111d7792c3c6f4eb6aa9c4b42170c773850aafcb0143a9ed206ae8733ac51c"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/inject_command_tests.rs": {
+      "mode": "100644",
+      "sha256": "950b2820e8977d614fc898d1b2e10e16aeeae51d3ea68bbf6ce07ea56ac913ce"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/injection_events.rs": {
+      "mode": "100644",
+      "sha256": "90bd96f00e4b625a7ac7a9e64502a81c80d45f744162c26c062c91713685acbf"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/injection_events/tests.rs": {
+      "mode": "100644",
+      "sha256": "da9fda8b4b798d97e1a155bad0b4a6cb5ca0f8357f3049430fdc11729b14359d"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/jobs.rs": {
+      "mode": "100644",
+      "sha256": "5915fad2a36690c5946404f27f08a6e81821e8474b397a164b36cb086017987f"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/jobs/tests.rs": {
+      "mode": "100644",
+      "sha256": "64fcb537ec6e363cc99fb033fd60e6be405de52651d8ffa12ad77a68b0034b88"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/lifecycle.rs": {
+      "mode": "100644",
+      "sha256": "9db8ba5484985ce5a06d576b8720e56d6bbebc236ed40c7d8f90621ef6a2f6ec"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/lifecycle/communication_summary_tests.rs": {
+      "mode": "100644",
+      "sha256": "88f61159acaca1b7f7fbf871a5eda62129dd255e2f1b6177dc9371568218b222"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/lifecycle/stall_nudge_routing_rework_tests.rs": {
+      "mode": "100644",
+      "sha256": "346b05ee531c3bebc1076424838449229d316a7bfe51940efb3a664ddabcc0cf"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/lifecycle/worker_attention_tests.rs": {
+      "mode": "100644",
+      "sha256": "3e5e447fe7182cede421d9c0aec1b123e9f79610ef6d392fe2a7b0a6ee2b10fe"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/loop_latency_tests.rs": {
+      "mode": "100644",
+      "sha256": "22523cb60ecd8e58c462f11e3955c1dbe4e75cea7b79cdbd727310b10c52ae4a"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/loop_watchdog.rs": {
+      "mode": "100644",
+      "sha256": "99ab171bec0550769a599372417c95ecfba2abe1575a90c89410a53e3b725c75"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/loop_watchdog/tests.rs": {
+      "mode": "100644",
+      "sha256": "de5333cf6869c1c1e188065fcd899cf6858e58007316147d20fa96adc2be16d6"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/merge_queue_ejection.rs": {
+      "mode": "100644",
+      "sha256": "c691df83d18c446ab5afcf1d6dc291c9d80ad77257aab428653367d18e57181b"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/merge_queue_ejection/tests.rs": {
+      "mode": "100644",
+      "sha256": "278bca72bce78e1c461e12243ab2c0f5aba672f209856adc8db657de17a559ec"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/pane_size.rs": {
+      "mode": "100644",
+      "sha256": "4dba3ff8e4c1cf1ef37e6f4a9ebaeac6f4419dabf67089fa766a4287305bc61c"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/pane_size/tests.rs": {
+      "mode": "100644",
+      "sha256": "a0e74cccc0bff6f81653a11b40cd536029441a5c54026851d98d71b1f5ee1c7d"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/peer_mailbox_wake_tests.rs": {
+      "mode": "100644",
+      "sha256": "2ec4a38ffe5f205b5260344d6fd93493aa53a1c7a0127bc17c534479986e7c07"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/progress_watchdog.rs": {
+      "mode": "100644",
+      "sha256": "11084eff18990558067a9922c1d221eafe116dfb9d43b6ea7bb5e66436d014eb"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/progress_watchdog/tests.rs": {
+      "mode": "100644",
+      "sha256": "22d7b0d3c3efffa698e3863cf29b0d5814503de7810da51c5e9b3cc1be254a1e"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/prompt_queue_jobs.rs": {
+      "mode": "100644",
+      "sha256": "5c5eb7732bf18b3f7dc679a5a9013291f0da8260a1bf1abfc5908cc7f5aab2c5"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/prompt_queue_jobs/tests.rs": {
+      "mode": "100644",
+      "sha256": "7e0679950b277d070a6de87a478d5da3ee10f3afab867cc22958305328e7f901"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/provisioning_tests.rs": {
+      "mode": "100644",
+      "sha256": "80fc096f972ed277c9e3f5257602650c1f1755749e6d4f86918e0ed5c5dfd743"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events.rs": {
+      "mode": "100644",
+      "sha256": "4ab550398d52b2a6d443c35f6322e248220293f65277a69577d49703574444e1"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/commander_tests.rs": {
+      "mode": "100644",
+      "sha256": "92c040ec7734adf292671885ee4042c365ab869984330a15ff66616603bc1f29"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/declined_wake_retry_tests_cas_913c.rs": {
+      "mode": "100644",
+      "sha256": "cb2c66e5e8915c343c2378ba007fa6a6513f753ef2ad814feea14539d75b280c"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/delivery_attention_tests.rs": {
+      "mode": "100644",
+      "sha256": "c1f817dbb6b680cb5e11bfea37e5cf41935c4c9c1050c8d88f94535fdc1615c5"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/delivery_probe_tests.rs": {
+      "mode": "100644",
+      "sha256": "c815f92a7105ee498990fb7edee2b7d9544e6bc81c5645b0586ccb8a8207d03b"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/delivery_receipt_tests.rs": {
+      "mode": "100644",
+      "sha256": "39238f315bfd616777de69d937cf8d1ad50834d12dc3e88e1809bbe966d87e8b"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/delivery_retry_tests.rs": {
+      "mode": "100644",
+      "sha256": "6c9771837ead1a838f25955ba9268f20bc65cafa0cb25ebd7f59f0d1c085324b"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/gh_1153_idle_pty_delivery_tests.rs": {
+      "mode": "100644",
+      "sha256": "fd653cd4e8467a36579dc5fb165d051cd3c670bafff6684abcb69b26e15ef5db"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/injection_storm_regressions_cas_366b.rs": {
+      "mode": "100644",
+      "sha256": "22b680aede8ba3fa0e0ebb6df9aabb2b7167d18a63fbea56dd1a288260fe6e50"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/message_attention_tests.rs": {
+      "mode": "100644",
+      "sha256": "ce473fe43aa0048d2d9382a6d01b1f71f23474d3ca5bd6c88276524e6607f5e0"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/prompt_queue_tests.rs": {
+      "mode": "100644",
+      "sha256": "fe19332c46f1a465cf6b9c3e967ae11c7cb2c88ccb0eba451b12ac3decf22708"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/queue_control_tests.rs": {
+      "mode": "100644",
+      "sha256": "bf59047d39f8ef934c6a8c4e64f089960242a64c190198117c1d1fb131828e28"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/recipient_wake_tests.rs": {
+      "mode": "100644",
+      "sha256": "aaf63feb7852914623f05f78810bf38a5b8c09bdc46ea75ade75fa75b7bfa5cb"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/relay_retry_exhaustion_tests.rs": {
+      "mode": "100644",
+      "sha256": "0c622c41a6b84e2928952bf3e7581f96eee9f3ef87b1bd4fac419d3436dfbc93"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/reminder_dispatch_tests.rs": {
+      "mode": "100644",
+      "sha256": "1ac9483905d6ff2cb2309db066ddbea26e3c3360ef9f20882f235f21280f58a9"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/reminder_lifecycle_tests.rs": {
+      "mode": "100644",
+      "sha256": "dd1cce636e8e0cab69fb3dc92138b4a73daae50f0da8337b4117db410e7d6e04"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/spawn_startup_tests.rs": {
+      "mode": "100644",
+      "sha256": "5c7fa3bacfb0cfdf43a6a7e96fa6d831ef940e942b88a200c90f17d23b789020"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/stall_nudge_rework_tests.rs": {
+      "mode": "100644",
+      "sha256": "f6c0070a5a66f848fd50bfc759e55930a104db6e8f38c820e1c6fb2d0faf5339"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/stalled_recipient_episode_tests_gh1119.rs": {
+      "mode": "100644",
+      "sha256": "6a3538f32c754f999946282d533f102a641581b0018529f7d4334961831c3f94"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/supervisor_decision_wake_tests.rs": {
+      "mode": "100644",
+      "sha256": "cea168377b41fbe04154818a22874a004f0204ff258efefad4c1759ec3a5b473"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/supervisor_notice_wake_tests.rs": {
+      "mode": "100644",
+      "sha256": "184b90568869a63127a8abe8c0363b56615d9b62e57eb0d9d63397da0b09b444"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/tests.rs": {
+      "mode": "100644",
+      "sha256": "35c437313e69ed0879fc0f050559d4e7efd6b5f103c33fa4146f848df9e5b2dc"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/urgent_wake_probe_tests.rs": {
+      "mode": "100644",
+      "sha256": "d8c97e4c4b5abc5be6e7034f3503fa2d8b62824b194499f8cb1b38b0d49623b9"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/usage_limit_relay_tests.rs": {
+      "mode": "100644",
+      "sha256": "8ef76c72d571c2c61fc82853df7582f176007cb16983e39aeb5a640393e9b098"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/wake_recipient_regressions_gh1101.rs": {
+      "mode": "100644",
+      "sha256": "051219c13ee6edb868e8bcea1f09aa9c409f6fcb1711d193c89e092cfbe1ebf8"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/queue_and_events/worker_exit_tests.rs": {
+      "mode": "100644",
+      "sha256": "6c835d0011f4c8ee72a9b8071cc3c2daf1c508331e34b0d6ebd84253b592a984"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/reexec_tests.rs": {
+      "mode": "100644",
+      "sha256": "e95603498b210fe3642527538d34aeaeca4c8287cb1a4494278b8aaf918b89b6"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/relay.rs": {
+      "mode": "100644",
+      "sha256": "60b8c2b30bae42598fb505bd91a1bd92ca063cb40f14c06ee60f2619d999416f"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/relay/tests.rs": {
+      "mode": "100644",
+      "sha256": "caf784fd126d8f668ec2cbae207b3ca6f96896a3fa3a92b45c86f7e00f4b8b25"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/relay_jobs_tests.rs": {
+      "mode": "100644",
+      "sha256": "d3e12705a918175204d92a83285ad795239a81e648860ab25d9d03ac26ec31fc"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/reminder_wake_tests.rs": {
+      "mode": "100644",
+      "sha256": "d5da34a7707c6a452c054b170d70fd8f9720a4c266f017da18b1963cabd1ede8"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/render_scheduler.rs": {
+      "mode": "100644",
+      "sha256": "5d6008aa92d87ac4f1f9c58e0668d5d720603cc858ce74fb122b93fcdb6bc8aa"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/render_scheduler/tests.rs": {
+      "mode": "100644",
+      "sha256": "99f822a9a7d908d4c2972db48a164185ab3b7a43d8e721aa2590a2498a933fcc"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/send_dedupe.rs": {
+      "mode": "100644",
+      "sha256": "03b8a94ae878f160f8c3b9b769023b06dd1da3c7d576b0fe04d7458fea968636"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/send_dedupe/tests.rs": {
+      "mode": "100644",
+      "sha256": "9cf7a0ae636e07dd4a060e8a2707a6f5352cc653fb2c408395d2cdbc8fc1d701"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/session_summarizer.rs": {
+      "mode": "100644",
+      "sha256": "90ddb1b978cd802f2298d720a53b0291fb06bc7f780512df68a21170078adc90"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/session_summarizer/tests.rs": {
+      "mode": "100644",
+      "sha256": "bce80fa3dcef0102d3946e06fcc0162a8392cab32e2c116dff7ab5aca0e96eee"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/shutdown_tests.rs": {
+      "mode": "100644",
+      "sha256": "182e36039c72487fa6813373251620cbd7280b3c8eafb8475219d77117ff4260"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/store_worker.rs": {
+      "mode": "100644",
+      "sha256": "9fea1af1bfffb097f0c4a8c8ece74dc9a75f608dae8c93c71551767bbad681e1"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/store_worker/tests.rs": {
+      "mode": "100644",
+      "sha256": "3aaab5a91fb5a3353106ab255b7417b8aaf84bdb14795bf5feecf49e0dc3a9d5"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/supervisor_auto_clear_tests.rs": {
+      "mode": "100644",
+      "sha256": "95b1beae9c059e5b58a9bbbe6dcab2e9fa8dacd4e522b5a7c91ab8f1ec351745"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/supervisor_commands.rs": {
+      "mode": "100644",
+      "sha256": "a3060cb2ab0e3d0c6c22ffafec3e69ed7d840dd75f79a84f575ae5e636609226"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/supervisor_commands/reload_menu.rs": {
+      "mode": "100644",
+      "sha256": "902d6dcf1e05b0fe2dbb69ccad16dfb1bec0ce62d2c792975a9c4aa98fc7de58"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/supervisor_commands/reload_menu/tests.rs": {
+      "mode": "100644",
+      "sha256": "9897718b5f117048a43148a5b2d0d972cb79d4cf7dd8e647790faf979c456d18"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/supervisor_commands/tests.rs": {
+      "mode": "100644",
+      "sha256": "6a81aaabc08cc39eaa80062680bd37d63d61fec056ea68ef48a8e9b064bd7c3a"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/supervisor_notice_tests.rs": {
+      "mode": "100644",
+      "sha256": "c148310157b25b3a3b401a66dcbfb0b4d616c1d54387d47cdd7044bfdea920b6"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/supervisor_single_turn_tests.rs": {
+      "mode": "100644",
+      "sha256": "28c4c8a495ee11006e3432cd947a697945bf1a88d0253a134dc76be85ac32400"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/teams.rs": {
+      "mode": "100644",
+      "sha256": "55702be435e8d5e181ca2f88dd224a2fe03806282bec66979889e7da971a1608"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/teams/tests.rs": {
+      "mode": "100644",
+      "sha256": "6cf800fb08f3a13ee4926d264166fded0a1e122de237919fee67aafa6b286c31"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/teams/worker_hooks.rs": {
+      "mode": "100644",
+      "sha256": "be5dffc74a836c6df23ab2a3a52b343c2dbc769dd01e0f8e835ade53af8f9e76"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/teams/worker_hooks/tests.rs": {
+      "mode": "100644",
+      "sha256": "7a04355b94dc39535c14113394eae867ec273c8b009914284de6a178658100c4"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/terminal_exchange.rs": {
+      "mode": "100644",
+      "sha256": "8067d79ed548f3cace5883d4bebed7c1eabe702f013476caaa4c667bed9a6b03"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/terminal_exchange/tests.rs": {
+      "mode": "100644",
+      "sha256": "e2ffa222221ba507f12bb99a097e52d8c93545dae36e6dc64a516507ea5671c5"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/violet_activity.rs": {
+      "mode": "100644",
+      "sha256": "9bf2181c885bed3141da31057a209155ae3b2d8b7faa3220ac6447aefee57ae2"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/violet_activity/tests.rs": {
+      "mode": "100644",
+      "sha256": "0e9267b1b9466d5b774a5bb5942ee457c2a5d25ed22356f24d8cb034bdfa61cb"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/violet_consumer.rs": {
+      "mode": "100644",
+      "sha256": "cfdc30ff187da7961d6d3e30b726a076c3b110b84d9e4f0e52cd46186a4f8fca"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/violet_consumer/tests.rs": {
+      "mode": "100644",
+      "sha256": "e66ac9173c3213cc5f87d932adcaccc71c74d3b0171a013c2ae87a8db58fbf68"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/violet_intake.rs": {
+      "mode": "100644",
+      "sha256": "01ae6e203bf8f7770dda13d35637841c805f7016fe828ac4377ecb39a832703f"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/violet_intake/tests.rs": {
+      "mode": "100644",
+      "sha256": "e1dd30e0d386ebeb0686f7fbdb9f4fd7ed9675199a798a13c858306c5f27a61d"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/violet_reader.rs": {
+      "mode": "100644",
+      "sha256": "6c9273f8c80401e5f98d895c3869484a5bf73c44134acc4634e89e220a2232d9"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/violet_reader/tests.rs": {
+      "mode": "100644",
+      "sha256": "983c7dfa686ab9543695a5df9621efd5fc6da5409720d4808acec38987c36f2f"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/work_events.rs": {
+      "mode": "100644",
+      "sha256": "609941c9442b296dd70743e67f4b1cdd43bfe246258dbba9b942b3d6eeff70da"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/work_events/tests.rs": {
+      "mode": "100644",
+      "sha256": "b9b4128baa41927c39aae634f565091b0e5405b5ca87daaf6ead8806889819c1"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/runtime/worker_reply_wake_tests.rs": {
+      "mode": "100644",
+      "sha256": "0bad1c3c7f031e8eacca498e87ebaf962b3c21786c6d7744ff816506da5f9011"
+    },
+    "cas-cli/src/ui/factory/app_tests/daemon/tests.rs": {
+      "mode": "100644",
+      "sha256": "dcf0b78375f6f682193960c03ab08af0b342f4210fec2a5b8a1e220e372806ff"
+    },
+    "cas-cli/src/ui/factory/app_tests/director.rs": {
+      "mode": "100644",
+      "sha256": "61b331ab3578914cb7b4e1e250e5aab4e9d05cb47042b1e8c214ae6618efff23"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/agent_helpers.rs": {
+      "mode": "100644",
+      "sha256": "f08b7a3416b6472d7fe7d314c7bf3c2d07bc691607257c5d800ecb01af0d28de"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/agent_helpers/tests.rs": {
+      "mode": "100644",
+      "sha256": "a73181b0cb65d1bbcd811e6d98ad7374544d56242cd0977d8782feb1dd51ac2d"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/events.rs": {
+      "mode": "100644",
+      "sha256": "785f7d32fad4c1df538df5c4e280a973a3d54e0a4b566a0bdcecc667a221b44c"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/events/tests.rs": {
+      "mode": "100644",
+      "sha256": "09aa9c3f64e5856dc70283874ea0135fd7ec0251bd044118561376bf16c3bded"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/events/tests/task_and_epic.rs": {
+      "mode": "100644",
+      "sha256": "7ccee9d62a2127cb9d9a6037534fd8e1e0050af564b19243e0b10bef394fc308"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/events/tests/worker_idle.rs": {
+      "mode": "100644",
+      "sha256": "6507dfb31f87f0ddb22b5635f431733c738b161bbfd8d6d5a822de47e5080020"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/events/tests/worker_stall.rs": {
+      "mode": "100644",
+      "sha256": "c9f25bb606a867ee509e3b6f8582425723b16ab60610788bcfd69c75a7afeaf6"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/factory_radar.rs": {
+      "mode": "100644",
+      "sha256": "b81a9fbbc2f69d2d760b404fc107774336abdfe12c63ee3cdc07f5fbe1a4cf0d"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/factory_radar/tests.rs": {
+      "mode": "100644",
+      "sha256": "69f2efadb7fb20120834a378f46e1a776b11e1d0d2c91903b8c2d2586f61205a"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/mission_epic.rs": {
+      "mode": "100644",
+      "sha256": "4cd01867908562da7ac06e9c44faf92af6b41b740793e5a8395c3e6bb91b5b42"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/mission_epic/tests.rs": {
+      "mode": "100644",
+      "sha256": "b4b7808cc05ee08d446478ebff13c2d08d835acc7f4e964456933fdd093dbb0c"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/prompts.rs": {
+      "mode": "100644",
+      "sha256": "7761d1d641f2cb13878c30d6ecc14a844adc3eec231a050417af8a6daf15a8a1"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/prompts/merge_alerts.rs": {
+      "mode": "100644",
+      "sha256": "3dc2b77e402f5f8088c22bbb2854d1f693a28e71eaab417016f4ffd4f3cbeb87"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/prompts/merge_alerts/merge_alert_freshness_tests.rs": {
+      "mode": "100644",
+      "sha256": "8e9884350c1323a38a06a1d87f871a5e1d236987d8a25c519733c84676e6901c"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/prompts/tests.rs": {
+      "mode": "100644",
+      "sha256": "755fecf61584c3e26545a82d62fa8c74ec3c23f3bc7b6ba33836260353faaffd"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/prompts/tests/delivery.rs": {
+      "mode": "100644",
+      "sha256": "b59f4103586c5cba9aa22be011cf4bd23a9f7fa2815c09d07ae12396bc72298b"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/prompts/tests/epic_completion.rs": {
+      "mode": "100644",
+      "sha256": "82153d6b1357638e5263e44e3276223a982ee3faeda73a6e0c9f4cc1c6c01fa7"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/prompts/tests/rendering.rs": {
+      "mode": "100644",
+      "sha256": "21da4a672030ef9bb82d56e30bb409f3a161db4c278b67bac5bd5c93ac01ae8c"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/reminders.rs": {
+      "mode": "100644",
+      "sha256": "2fcc02836a413fb21d24f1bce74bc3293d397bcbbaeea2fcce2c11dceab6de69"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/reminders/tests.rs": {
+      "mode": "100644",
+      "sha256": "875cf5913562b05cc75d7c87247e9c9ccbe83646e81e228a31d1babd3b1aa598"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/supervisor_stall_tests.rs": {
+      "mode": "100644",
+      "sha256": "819c20c9ca669f4a11ab146186788272ad28a68d0dcfa0fc21e2e5b751eaa305"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/tasks.rs": {
+      "mode": "100644",
+      "sha256": "1a6be14d63b07e593057cc767b75d1087657f8f7c3b08ed495584b3be4df4e09"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/tasks/tests.rs": {
+      "mode": "100644",
+      "sha256": "95166e415b5627502b9bdb260e8e2b017208a0ce1f314334c67723e4171bf997"
+    },
+    "cas-cli/src/ui/factory/app_tests/director/tests.rs": {
+      "mode": "100644",
+      "sha256": "aaaa817ecc1d5a50fd21984c15cbb6ffd4440b977998084b4f8377a6788b2c27"
+    },
+    "cas-cli/src/ui/factory/app_tests/input.rs": {
+      "mode": "100644",
+      "sha256": "8564359203cee8c15c11cd1e267659028a594427c3f1c28bfabdec632f2a950c"
+    },
+    "cas-cli/src/ui/factory/app_tests/input/tests.rs": {
+      "mode": "100644",
+      "sha256": "1d7b6e2da19cdff2a859dd8a9be48458f058f5825e50242388e6f5ab04679109"
+    },
+    "cas-cli/src/ui/factory/app_tests/layout.rs": {
+      "mode": "100644",
+      "sha256": "53d5e5679887d56a325715519d31fd3813626fee99f23bb64f7952d1f57be969"
+    },
+    "cas-cli/src/ui/factory/app_tests/layout/tests.rs": {
+      "mode": "100644",
+      "sha256": "0f7e8288d489774cf065ba7a44529bab1a90cebc7f8970893bcc88e819be5935"
+    },
+    "cas-cli/src/ui/factory/app_tests/model_catalog.rs": {
+      "mode": "100644",
+      "sha256": "4dd06816c45307ef2da6c70a17f315b8676cde5eb4ecd3fd0ea73ccfe13ae4b7"
+    },
+    "cas-cli/src/ui/factory/app_tests/model_catalog/tests.rs": {
+      "mode": "100644",
+      "sha256": "30bcc165ff1068b6bedf3e0bf3e8e7d717210985b0c9e744e39c12407fe8f9b6"
+    },
+    "cas-cli/src/ui/factory/app_tests/notification.rs": {
+      "mode": "100644",
+      "sha256": "6cef9ced93d5ef9aa3058fed8b2d48473a41ae670298a3dd7c12aa42c59abae2"
+    },
+    "cas-cli/src/ui/factory/app_tests/notification/tests.rs": {
+      "mode": "100644",
+      "sha256": "91a0e28d50390c9f82f99e2d03e72a9d3ba332a46d5e487f323ab4695fae41fa"
+    },
+    "cas-cli/src/ui/factory/app_tests/orphan_gc.rs": {
+      "mode": "100644",
+      "sha256": "2874086795e0475b27bacca791707041ce5847585a7fa34a8daa9b3474b1f974"
+    },
+    "cas-cli/src/ui/factory/app_tests/orphan_gc/tests.rs": {
+      "mode": "100644",
+      "sha256": "532b9f63bda2eb7d49255c33197c4561f0a4fcdbed0047773363816aada1541a"
+    },
+    "cas-cli/src/ui/factory/app_tests/phoenix.rs": {
+      "mode": "100644",
+      "sha256": "bb16bb70dccbda23f0a0bf29d2e7b676692d95d545e1b93c721ac521e774c4a7"
+    },
+    "cas-cli/src/ui/factory/app_tests/phoenix/tests.rs": {
+      "mode": "100644",
+      "sha256": "68983d5d5a73f4e6392414b928945b7e5d98ee9047794e33b6bd826f8f74da6c"
+    },
+    "cas-cli/src/ui/factory/app_tests/process_groups.rs": {
+      "mode": "100644",
+      "sha256": "0e22217c87bba4909c79a3329c763104e0cb9a2bd74223593bc9f63393105e2f"
+    },
+    "cas-cli/src/ui/factory/app_tests/process_groups/tests.rs": {
+      "mode": "100644",
+      "sha256": "0bb6b3841467daefb40d1b4f2d7f1b912aa26648e53c0c7615419ff127885624"
+    },
+    "cas-cli/src/ui/factory/app_tests/renderer.rs": {
+      "mode": "100644",
+      "sha256": "1f3fc589524a09e3576930cf56c4af1d61e6cfaf16654c72b3f0d695f18a7aba"
+    },
+    "cas-cli/src/ui/factory/app_tests/renderer/tests.rs": {
+      "mode": "100644",
+      "sha256": "8f4b22eb5ab38085dcf9948d8ab92a7ed2066d35aa7095ec9337868e62ff98e1"
+    },
+    "cas-cli/src/ui/factory/app_tests/server_registry.rs": {
+      "mode": "100644",
+      "sha256": "f56ade21d26f46c90c470588714c6ff0e7a202f05b11059b358669fff901363a"
+    },
+    "cas-cli/src/ui/factory/app_tests/server_registry/docker.rs": {
+      "mode": "100644",
+      "sha256": "5477c2e0e16162a5bbcbb5b08506b2980d1122a4fc45eda8ca74645746668b5f"
+    },
+    "cas-cli/src/ui/factory/app_tests/server_registry/docker/tests.rs": {
+      "mode": "100644",
+      "sha256": "2096bd0b6e862b3cbacec3debadd911269f341ac87b2a5c972cad89f01d458f0"
+    },
+    "cas-cli/src/ui/factory/app_tests/server_registry/tests.rs": {
+      "mode": "100644",
+      "sha256": "e0b2807eb4b06da75721eb97e1453f884919ad7f6110ff45ab2b0854d0cadebe"
+    },
+    "cas-cli/src/ui/factory/app_tests/session.rs": {
+      "mode": "100644",
+      "sha256": "ba0d5b9e5c08375385c7fe57e6164613df4ea60e21a8bcadfe15dd685afc4564"
+    },
+    "cas-cli/src/ui/factory/app_tests/session/socket_cleanup.rs": {
+      "mode": "100644",
+      "sha256": "7df1b96074f5e1dcdc5765cdda926b425969e9d370c8741b1523f43920960e6b"
+    },
+    "cas-cli/src/ui/factory/app_tests/session/socket_cleanup/macos.rs": {
+      "mode": "100644",
+      "sha256": "9c8864af6b7011909d72a2bee432deddbd43eeff29a442e2b0e548504e3fbdf1"
+    },
+    "cas-cli/src/ui/factory/app_tests/session/socket_cleanup/macos/tests.rs": {
+      "mode": "100644",
+      "sha256": "9609714c0a92d60794be9600ad357ac5a038fc57a0e482bf7110219ee0de811b"
+    },
+    "cas-cli/src/ui/factory/app_tests/session/tests.rs": {
+      "mode": "100644",
+      "sha256": "67eec28b218bea23319a75e4dc194429c1f7f8f9999e7d7769e3244abe8c7f0a"
+    },
+    "cas-cli/src/ui/factory/app_tests/status_bar.rs": {
+      "mode": "100644",
+      "sha256": "afd5874b30abaa0f989133d0a3812cf2d59e23e535ece289133cb7ab5614514a"
+    },
+    "cas-cli/src/ui/factory/app_tests/status_bar/tests.rs": {
+      "mode": "100644",
+      "sha256": "d15a0c396531017cc34a42fa8642beac9d9dd1236e266603f085235851ee473e"
+    },
+    "cas-cli/src/workflow_app_tests/account_lifecycle.rs": {
+      "mode": "100644",
+      "sha256": "a5a3702f221d9b1aa91563d7788d5705e6e9ce6842058bb55e93635fcd154a37"
+    },
+    "cas-cli/src/workflow_app_tests/account_registry.rs": {
+      "mode": "100644",
+      "sha256": "ad29889596a0eff61631733c053ca0dbce27e44cf5f09a5a4d2665741adfec06"
+    },
+    "cas-cli/src/workflow_app_tests/accounts.rs": {
+      "mode": "100644",
+      "sha256": "ee804a4e730acd9f6965e8d310b064a4eacf37d26e8fccd7de5854a052b527e9"
+    },
+    "cas-cli/src/workflow_app_tests/backlog_hygiene.rs": {
+      "mode": "100644",
+      "sha256": "e67d640b56817c6e0ac252f7bc0432ea51fad367a593e67ca6d35c2d815a0be0"
+    },
+    "cas-cli/src/workflow_app_tests/cloud.rs": {
+      "mode": "100644",
+      "sha256": "977d2300c7906325bb7a41579067c646407a3fc59852ad9c32e38382b5e1aeca"
+    },
+    "cas-cli/src/workflow_app_tests/cloud/epic_split.rs": {
+      "mode": "100644",
+      "sha256": "2dac9bd772e15183d69fc7ed5e43838ad37a802e9e27d35018f61ad3ff805c03"
+    },
+    "cas-cli/src/workflow_app_tests/cloud/peer_mailbox.rs": {
+      "mode": "100644",
+      "sha256": "150dcd195aa3a941c3e2973127d7162a5d8f677cc8cc434fd90a7ff89d600187"
+    },
+    "cas-cli/src/workflow_app_tests/cloud/peer_mailbox_runtime.rs": {
+      "mode": "100644",
+      "sha256": "cdff8c7ed751e34332b523992d318f99975e66890704bfb3111077847feac8d2"
+    },
+    "cas-cli/src/workflow_app_tests/cloud/peer_mailbox_user_scope.rs": {
+      "mode": "100644",
+      "sha256": "a48f014c492c52b376cabb43a577efa421d4ada9932431b7a6db1f593fdbc11c"
+    },
+    "cas-cli/src/workflow_app_tests/cloud/peer_transcript.rs": {
+      "mode": "100644",
+      "sha256": "747fcc1b8713b46906737ccb7f5b46ccf35f900ba69b4b99bce62e9484882651"
+    },
+    "cas-cli/src/workflow_app_tests/cloud/peers_detail.rs": {
+      "mode": "100644",
+      "sha256": "82d3cf4fa0e07f29d854cda08d091f81e011f03fb6db4cccba7a646cd5fb9757"
+    },
+    "cas-cli/src/workflow_app_tests/cloud/peers_session_start.rs": {
+      "mode": "100644",
+      "sha256": "6abf3714a05a808796777ca1f7eda25741a96ba491148203be815a3bc74272ee"
+    },
+    "cas-cli/src/workflow_app_tests/delivery_identity.rs": {
+      "mode": "100644",
+      "sha256": "56f7f728a98a9430d04ae11b599c42d9a0ee0d01b4c836b71714ad9aad958141"
+    },
+    "cas-cli/src/workflow_app_tests/deterministic_red.rs": {
+      "mode": "100644",
+      "sha256": "951e5af616171edd2ed7a380a04b50af102340c416a5bb8caeae0a0b2f94a861"
+    },
+    "cas-cli/src/workflow_app_tests/factory_binary_skew.rs": {
+      "mode": "100644",
+      "sha256": "81776b3303681a69d08cb6cf19d7f589cd070520aeb090b61ab770f8bf283692"
+    },
+    "cas-cli/src/workflow_app_tests/factory_build_routing.rs": {
+      "mode": "100644",
+      "sha256": "83c797550daefc3e93997aa53aa990f63924062d6fcefe8fd88ebea4470e8ce9"
+    },
+    "cas-cli/src/workflow_app_tests/factory_capacity_wait.rs": {
+      "mode": "100644",
+      "sha256": "8f219a1d06101142441b80803dbf4f25fc82332bf86c5355b582e50fcc31228a"
+    },
+    "cas-cli/src/workflow_app_tests/factory_isolation.rs": {
+      "mode": "100644",
+      "sha256": "84b095c1c507f40b279a25d54afc8365051241888051630034b6365fa35a9a0c"
+    },
+    "cas-cli/src/workflow_app_tests/factory_target_cache.rs": {
+      "mode": "100644",
+      "sha256": "90714cd90954993bfd834325ea01f5b8a40ee87277d8136e5b688f5a83e60f34"
+    },
+    "cas-cli/src/workflow_app_tests/factory_worker_check.rs": {
+      "mode": "100644",
+      "sha256": "3d76433bf9a861a94982422d4475cee60fcc2826904e71ef00d73e82c465e270"
+    },
+    "cas-cli/src/workflow_app_tests/factory_worker_check/capacity.rs": {
+      "mode": "100644",
+      "sha256": "5faf6a33505657e102f950ac1219b124357da753fa11d1e8b50d4d3f386c5930"
+    },
+    "cas-cli/src/workflow_app_tests/factory_worker_runs.rs": {
+      "mode": "100644",
+      "sha256": "c4e61ed8bd2f0d492c17f28a0057ef840cc6cf58c3bc2e2d60fe3ff29bab09f7"
+    },
+    "cas-cli/src/workflow_app_tests/footprint_watchdog.rs": {
+      "mode": "100644",
+      "sha256": "a88c58de7dd9286969fd64ca1ee798e86ecb76068a6fe1f8346a1c03400aa905"
+    },
+    "cas-cli/src/workflow_app_tests/github_issue_attach.rs": {
+      "mode": "100644",
+      "sha256": "63268089c1cddae2c846e35620430865525231d848c236661b02864c33abaad2"
+    },
+    "cas-cli/src/workflow_app_tests/issue_reconcile.rs": {
+      "mode": "100644",
+      "sha256": "1a236df74c75a9e8289e433599807ab86c80ae7810976d441da0fa9d06c2be07"
+    },
+    "cas-cli/src/workflow_app_tests/qa_batch.rs": {
+      "mode": "100644",
+      "sha256": "5cdef795e759f41a2ae9c74d1b632d36041d7e5c9d6a450763e20ed73e69e803"
+    },
+    "cas-cli/src/workflow_app_tests/qa_batch/production_tests.rs": {
+      "mode": "100644",
+      "sha256": "be9b9c95c896ecd868bd1294c548eaf67dceb1ac24f2e18582747ddf5bc30733"
+    },
+    "cas-cli/src/workflow_app_tests/qa_batch/release_close_tests.rs": {
+      "mode": "100644",
+      "sha256": "e917e789e4a2e628b1524c61c437818e83f1eec6fd8177003e5d0a97db77fdd6"
+    },
+    "cas-cli/src/workflow_app_tests/qa_batch/templates_tests.rs": {
+      "mode": "100644",
+      "sha256": "04dcab47df683ed8ee0d7d3d7fed97131f3043d280e2e4e4a7cfbd269de468f6"
+    },
+    "cas-cli/src/workflow_app_tests/qa_impact.rs": {
+      "mode": "100644",
+      "sha256": "3cb26027eecddf93b3858920854290e404fe91c730212671d129ce814aba3f23"
+    },
+    "cas-cli/src/workflow_app_tests/qa_post_release.rs": {
+      "mode": "100644",
+      "sha256": "3804e42bbf85f7b8adeef517577b9dde665a1044b1ab03141d6f6b0c244d1bde"
+    },
+    "cas-cli/src/workflow_app_tests/qa_walk_progress.rs": {
+      "mode": "100644",
+      "sha256": "fe45e8c8ccc11e75145244e5311fa91f37215593890702f9b29948fdcba1545e"
+    },
+    "cas-cli/src/workflow_app_tests/quality_ledger.rs": {
+      "mode": "100644",
+      "sha256": "7ab9300d38c3adcc2532f4aad0ba0e69c9a96f9dba0120a465ccabb025d2a657"
+    },
+    "cas-cli/src/workflow_app_tests/quality_ledger/estimates.rs": {
+      "mode": "100644",
+      "sha256": "a88513fac3e2d6ec72827196421ce5cfcd2ceb02250771e4802888dc77d3b0b2"
+    },
+    "cas-cli/src/workflow_app_tests/rapid_response.rs": {
+      "mode": "100644",
+      "sha256": "56061775b078ecceb08d2a17c01630b644ed6020603711f6ba303db4186ed6a2"
+    },
+    "cas-cli/src/workflow_app_tests/state_snapshot.rs": {
+      "mode": "100644",
+      "sha256": "5c9aaf52d5baf8aa73ea8c529ea695a848f0061443e1a8509ddacc0498cbce9c"
+    },
+    "cas-cli/src/workflow_app_tests/supervisor_message_wakes.rs": {
+      "mode": "100644",
+      "sha256": "a0cc6721ae15d9aebe4bf6378ecde65bb549de9cdde7efe170a57310b0d7f9a4"
+    },
+    "cas-cli/src/workflow_app_tests/supervisor_notices.rs": {
+      "mode": "100644",
+      "sha256": "716ffed1199ee150f35305b50c8b579f9dfe2bb7d6d8d641f43c78dbdb68b863"
+    },
+    "cas-cli/src/workflow_app_tests/task_ownership.rs": {
+      "mode": "100644",
+      "sha256": "c9fe36bd7c3200dc6135a68c1284949444657e24e3d7dee9ca73e2ef8d80ddf5"
+    },
+    "cas-cli/src/workflow_app_tests/worker_lifecycle.rs": {
+      "mode": "100644",
+      "sha256": "bf3598a5984b10d9cb0e4469193acaafac476c1cf82b1b7ad6e05b7c3ad22fcf"
+    },
+    "cas-cli/src/workflow_app_tests/worker_sandbox_profile.rs": {
+      "mode": "100644",
+      "sha256": "dda5b32ed44e77641bde2685ba92c800cff3967675e171e84f801f96a8f9e8cc"
+    },
+    "cas-cli/tests/active_team_id_integration_test.rs": {
+      "mode": "100644",
+      "sha256": "85dfca047423877588ff92dbba8a556433cfad31ba5c15fbd479bc51c4c68d70"
+    },
+    "cas-cli/tests/agent_definition_contract_test.rs": {
+      "mode": "100644",
+      "sha256": "6fbc2a8ec45bd5094730ebb26ed3054c6c7acc0070ac37387d743772e39ffb99"
+    },
+    "cas-cli/tests/agents_md_sync_test.rs": {
+      "mode": "100644",
+      "sha256": "a5299ca584643a292bf69d00932f0bcce8cb4c1b00e7dd41e6281b254e9f86ac"
+    },
+    "cas-cli/tests/artifact_publish_test.rs": {
+      "mode": "100644",
+      "sha256": "06fb2fefa409dac617de726a4cdbe814c2089dcfdc69597d4a6d90671f55bfbd"
+    },
+    "cas-cli/tests/artifacts_factory_check/capacity.rs": {
+      "mode": "100644",
+      "sha256": "47f3943b9688a1328c9753500a363dee5a7cb912945d8ba696c254b9127f3ea8"
+    },
+    "cas-cli/tests/artifacts_factory_check/proof.rs": {
+      "mode": "100644",
+      "sha256": "3a86d6c0193f6ed2efd7d39a5efe8dbe866d7b07840647fa314e4f9b968e1351"
+    },
+    "cas-cli/tests/artifacts_factory_check/worker.rs": {
+      "mode": "100644",
+      "sha256": "34bec0d0a4d67875cb92b42f574dfeeeaf5f0eed09d98830a280261312cdd359"
+    },
+    "cas-cli/tests/auth_integration_test.rs": {
+      "mode": "100644",
+      "sha256": "e7e8d41cdb84c7b20b48f22358c5b20212c3816e9c53454ba1ed0c2436973a38"
+    },
+    "cas-cli/tests/blame_attribution_test.rs": {
+      "mode": "100644",
+      "sha256": "b96e420443200d40bf34ea332f241096a14f3aa67fbf7b0476e7215a25e8d730"
+    },
+    "cas-cli/tests/bridge_server_sse_test.rs": {
+      "mode": "100644",
+      "sha256": "991d350fcbe5bd03d42b37f8ba677c895cd14cbb5e0a7d9a2e8c3d806c58ef49"
+    },
+    "cas-cli/tests/bridge_server_test.rs": {
+      "mode": "100644",
+      "sha256": "a08f49e2c2ae3b254abbb9644f7c42c4035afee985a5ac82092f6ed5e35f396a"
+    },
+    "cas-cli/tests/build_script_worktree_test.rs": {
+      "mode": "100644",
+      "sha256": "9bad4d5a1c4a67342473dbe8ae7706edb1029df17e84c5995585c375ce1b2c4e"
+    },
+    "cas-cli/tests/builtin_archive_portability_test.rs": {
+      "mode": "100644",
+      "sha256": "b9809b2749be472f516a5e1b69c4fd1211684248ee146dd4730b545e24e462f6"
+    },
+    "cas-cli/tests/builtin_doc_hygiene_test.rs": {
+      "mode": "100644",
+      "sha256": "32aa2480b08a3d50d608654b32e32bead936c24fb6c5486461bb51064f0b2c0a"
+    },
+    "cas-cli/tests/builtin_flavor_drift_test.rs": {
+      "mode": "100644",
+      "sha256": "e97c9d514bc214a9f4571bf9b6ae74689f542f9a5be4e5f186860fc33d738961"
+    },
+    "cas-cli/tests/builtin_skill_description_test.rs": {
+      "mode": "100644",
+      "sha256": "5ca75c42aae1844526e79148b14b45d22c29f01d5ac3b1fd9110ef9be905ffd3"
+    },
+    "cas-cli/tests/cas_image_generate_helper_test.rs": {
+      "mode": "100644",
+      "sha256": "47656e976370f9d808c51da54f75e682cc20229c308d1f90d8c68ac085cdcd1b"
+    },
+    "cas-cli/tests/cas_image_generate_skill_test.rs": {
+      "mode": "100644",
+      "sha256": "aff7ead2c392a58cb8d2a06fb2140ecdc7193caf7d2788e021c930234e569d49"
+    },
+    "cas-cli/tests/cas_technical_drawing_skill_test.rs": {
+      "mode": "100644",
+      "sha256": "533a30f6048705b923932b0b446c54097f1e17cc8aba1521f045cb7fd102ece9"
+    },
+    "cas-cli/tests/claude_profile_test.rs": {
+      "mode": "100644",
+      "sha256": "3d5d42a87b74dd9dd749115b4df049caaa7cc4feec51a5d2e746564dd50bc44c"
+    },
+    "cas-cli/tests/cli_test.rs": {
+      "mode": "100644",
+      "sha256": "d10266fc76c3969772e4f221b84c60f9bda75efc6cc9f8083d8a13352d85f5f1"
+    },
+    "cas-cli/tests/cloud_login_scope_test.rs": {
+      "mode": "100644",
+      "sha256": "98ae41572fcc31bf0e93cb74f3ecf7f52b3ac184cd26b60802223920d664c1fa"
+    },
+    "cas-cli/tests/codex_profile_test.rs": {
+      "mode": "100644",
+      "sha256": "5e93aadb638c308ce677d0c0e301a1abd38b48b4c924cd2fbf4a494c5fb2595b"
+    },
+    "cas-cli/tests/common/mod.rs": {
+      "mode": "100644",
+      "sha256": "c016d790e9566dde4ae4a16e8db76440c5da27136e76307ab1a5acea866bf3ec"
+    },
+    "cas-cli/tests/component_output_test.rs": {
+      "mode": "100644",
+      "sha256": "e827c1e1084439bda8db1b0a9d4c52aaf1e838bb04c1fcea591fc408a6cd94fb"
+    },
+    "cas-cli/tests/coordination_cli_test.rs": {
+      "mode": "100644",
+      "sha256": "fdad1a112dc02e62b49453ea8a5b3e48851d11e1a0046a181944ef8b5996d97b"
+    },
+    "cas-cli/tests/credential_debug_guard_test.rs": {
+      "mode": "100644",
+      "sha256": "30c1446d5f12af407b909ee378bb4bf87805ad4e3439ce87440e13ead9dc81bf"
+    },
+    "cas-cli/tests/deliverable_test.rs": {
+      "mode": "100644",
+      "sha256": "44c8f137c231451054576e50612543f6dda6f452b90feef81fc8571f52d29cdd"
+    },
+    "cas-cli/tests/delivery_target_cas_test.rs": {
+      "mode": "100644",
+      "sha256": "d0a759fe8cb0c662ec3e0c22413cf58921b93f09f6c5f2bc67e58e67c31fa8e3"
+    },
+    "cas-cli/tests/distributed_factory_test.rs": {
+      "mode": "100644",
+      "sha256": "db951e06742d13e33eae07ee5d241840c562e06a91264e49b01de149a3340a4d"
+    },
+    "cas-cli/tests/distributed_factory_test_cases/contract_parity.rs": {
+      "mode": "100644",
+      "sha256": "f929520025fb2d73cb282e5f23ba87536270ea4b972ea99f549f61cc4512cdb1"
+    },
+    "cas-cli/tests/distributed_factory_test_cases/epic_split.rs": {
+      "mode": "100644",
+      "sha256": "e9449000d587717771b067988df0fb90dced5c884443f33267f159e079b77db4"
+    },
+    "cas-cli/tests/distributed_factory_test_cases/fake_cloud.rs": {
+      "mode": "100644",
+      "sha256": "a576fe35cba5fc3116ef134f7dc2e29d6a246ac95e421589cf06b0a82aefe228"
+    },
+    "cas-cli/tests/distributed_factory_test_cases/peer_messages.rs": {
+      "mode": "100644",
+      "sha256": "c915c0f079488c94dde0c68ba6958da3fda7b246f948cd33237632e8f4a12f7c"
+    },
+    "cas-cli/tests/distributed_factory_test_cases/peers.rs": {
+      "mode": "100644",
+      "sha256": "c968dd5206cc3d09c43dd797b16cd5a0f9309077eadfe7da236caaa4362e430b"
+    },
+    "cas-cli/tests/distributed_factory_test_cases/test_cloud.rs": {
+      "mode": "100644",
+      "sha256": "13111369b6d684b5276e04c61a7c2ab147a6d9b49c1d7d174a5dfddec4406d31"
+    },
+    "cas-cli/tests/distributed_factory_test_cases/tests.rs": {
+      "mode": "100644",
+      "sha256": "988cf0b41dab1a7533859317d21b51e43a41a855e24c79d862fe7da4f842144f"
+    },
+    "cas-cli/tests/distributed_factory_test_cases/two_machine.rs": {
+      "mode": "100644",
+      "sha256": "a8dd2ba856bef77753a51419678256c477da6ecbf322b7d4d2286009bc96d042"
+    },
+    "cas-cli/tests/e2e/agent_isolation.rs": {
+      "mode": "100644",
+      "sha256": "13e9388c244898c24328623d87db26e96c6f23878e7d21f485ed91cf8fe7c5d7"
+    },
+    "cas-cli/tests/e2e/cloud_sync.rs": {
+      "mode": "100644",
+      "sha256": "e3814ecae1d1a254a5a28d65ba9746be737cd681a22f93366165f084028cf471"
+    },
+    "cas-cli/tests/e2e/factory_e2e/conformance.rs": {
+      "mode": "100644",
+      "sha256": "f28fc4fb1d7b04ca36ef4619ef7c3114055d47fd5c96f64ef857251aa0cf76ee"
+    },
+    "cas-cli/tests/e2e/factory_e2e/lifecycle.rs": {
+      "mode": "100644",
+      "sha256": "540f2113b28f1d0e3eabe7f93ad814c2eae46cb1d6cbad41de5831fe1a6d3d25"
+    },
+    "cas-cli/tests/e2e/factory_e2e/mod.rs": {
+      "mode": "100644",
+      "sha256": "d9ff053a6b3109f694dd06f57f80e4239120bb7407ca2d5b031ae04b59ec6052"
+    },
+    "cas-cli/tests/e2e/factory_e2e/real_factory.rs": {
+      "mode": "100644",
+      "sha256": "f60ee45b037d8b97d228561d33027b7a1a2cd07bd0db1a2aaef0c99dc534c95d"
+    },
+    "cas-cli/tests/e2e/factory_tui_headful.rs": {
+      "mode": "100644",
+      "sha256": "56f252702aad2a394226a44f7f568deb084174bcdf507762bb03810f2d5d3040"
+    },
+    "cas-cli/tests/e2e/hook_e2e/basic_sessions.rs": {
+      "mode": "100644",
+      "sha256": "be8ed386e1d9a65820471a2cb5147510c233c19dfba0697058011a6d803c3a41"
+    },
+    "cas-cli/tests/e2e/hook_e2e/direct_hook.rs": {
+      "mode": "100644",
+      "sha256": "fdde82f041fb2a27bed0274ddcbeede45761dc87f6f2a0878f34cf0f22c11f36"
+    },
+    "cas-cli/tests/e2e/hook_e2e/exit_blockers.rs": {
+      "mode": "100644",
+      "sha256": "d72f41e97d96aa86a2d6674b90921b0727c9f51238ba943181b75d6ad8c47cc9"
+    },
+    "cas-cli/tests/e2e/hook_e2e/jail_core.rs": {
+      "mode": "100644",
+      "sha256": "cacb1006e811881a3ced68c7526079f2bfec173c319ea36283a0c44848932b46"
+    },
+    "cas-cli/tests/e2e/hook_e2e/jail_edge_cases.rs": {
+      "mode": "100644",
+      "sha256": "60e5005a792f5876e191fa0f37a5e21137f9d99fb36379db33ea631ce7dfbf62"
+    },
+    "cas-cli/tests/e2e/hook_e2e/mcp_integration.rs": {
+      "mode": "100644",
+      "sha256": "790b0c90087791e57a2b70c1d90e72b98ace082ad1d468ae1c138a74a5bc29b8"
+    },
+    "cas-cli/tests/e2e/hook_e2e/mod.rs": {
+      "mode": "100644",
+      "sha256": "7b36b14409e9e1b13f087f29712940ab55a07d13549d72126c0e52c54a5eb296"
+    },
+    "cas-cli/tests/e2e/memory_workflow.rs": {
+      "mode": "100644",
+      "sha256": "c8d4b8848939c49eb30e25150ec56c4108dca11239b2eaca4382c45ef54cd962"
+    },
+    "cas-cli/tests/e2e/mod.rs": {
+      "mode": "100644",
+      "sha256": "88119c97c13767613e6bd80ba91c934b1dad1d387b958286e08f35032f2272e7"
+    },
+    "cas-cli/tests/e2e/multi_agent.rs": {
+      "mode": "100644",
+      "sha256": "6ca8c7336fc089d461c5f47b4a962564d28af41035a1a155e1ecc50cd212b068"
+    },
+    "cas-cli/tests/e2e/rule_workflow.rs": {
+      "mode": "100644",
+      "sha256": "e14c699c66a99da2302c8f7d4db04911b0393728628bfbb20ffd0bbeac07aa88"
+    },
+    "cas-cli/tests/e2e/task_dependencies.rs": {
+      "mode": "100644",
+      "sha256": "017f302975df314a84c3d5c930ab21f850010f58ae732a58faaf8f8c2482b274"
+    },
+    "cas-cli/tests/e2e/task_lifecycle.rs": {
+      "mode": "100644",
+      "sha256": "90ede6e46ccd6ae62cd0947a5fe86b16b31aca4038c4b2698859f46240fa280d"
+    },
+    "cas-cli/tests/e2e/verification_gates.rs": {
+      "mode": "100644",
+      "sha256": "833a59a7fc03592f0171ee1eb5daf75d571d074b116e6226a76bcab0edfe2b69"
+    },
+    "cas-cli/tests/e2e/worktree_lifecycle.rs": {
+      "mode": "100644",
+      "sha256": "7a9d415975537b3a7a16cf17f59f8e1681be32ff829d5adf5e14d3fc286283c0"
+    },
+    "cas-cli/tests/e2e_test.rs": {
+      "mode": "100644",
+      "sha256": "6b7a3ce765293a33838fd2bd80b281c9a8ac7854b681b791107e2015b6dd73ab"
+    },
+    "cas-cli/tests/factory_app/delivery_evidence.rs": {
+      "mode": "100644",
+      "sha256": "d01c2e9e7241c2b60fe38a43e1472338952dcf5d9ba4b7068fd9355f94436afe"
+    },
+    "cas-cli/tests/factory_app/epic_spawn_readiness.rs": {
+      "mode": "100644",
+      "sha256": "e7c77fdfc0f7b213e31751e7791efb005ba3b48520635b3cac21d79dfdb61981"
+    },
+    "cas-cli/tests/factory_app/merge_alert.rs": {
+      "mode": "100644",
+      "sha256": "a89fb38c0a5c403aa94405b7a3d8f8ad1d43a609214c99b0e61c48405e5eecff"
+    },
+    "cas-cli/tests/factory_app/pending_delivery.rs": {
+      "mode": "100644",
+      "sha256": "a8bb5a60db6762bd02075f8de40e444dd8661cb93c83b6419dad38b7138dac3e"
+    },
+    "cas-cli/tests/factory_app/spawn_base.rs": {
+      "mode": "100644",
+      "sha256": "656c50b9f9b6fc5839f6f5c5e20d00df5c8edf42a54ac041b9d4214fccd09444"
+    },
+    "cas-cli/tests/factory_build_routing/cross_layer.rs": {
+      "mode": "100644",
+      "sha256": "23d57734a8d1df6c1c0d97e881c447fc803f3746f3cfa8d46f5dd1eb7218c513"
+    },
+    "cas-cli/tests/factory_codex_skill_guardrails.rs": {
+      "mode": "100644",
+      "sha256": "e024a2159d8afb2d04b22b2611b4bbdf204ab2432f83412487e70b228f56f71c"
+    },
+    "cas-cli/tests/factory_latency_test.rs": {
+      "mode": "100644",
+      "sha256": "6909adb7a46119eeb4d4b6ac5a7bf0f19579a3741d31105e4a9c83723565b66b"
+    },
+    "cas-cli/tests/factory_mcp_ops_test.rs": {
+      "mode": "100644",
+      "sha256": "247d5c9ca9f7a8734867a04cde983d816b3125a037801b11fda13fb464d9a2e2"
+    },
+    "cas-cli/tests/factory_mcp_ops_test/requests.rs": {
+      "mode": "100644",
+      "sha256": "9d03e7f2cac4c1dd74c78b1839b5dd62bcefafbc3b05b9cfa0db791c5ada65c7"
+    },
+    "cas-cli/tests/factory_mcp_ops_test/responses.rs": {
+      "mode": "100644",
+      "sha256": "a9916f9b85b3d423a0bee62688f5b5adb8a1b8f8fcf2883edfa990d40803dc51"
+    },
+    "cas-cli/tests/factory_parity_test.rs": {
+      "mode": "100644",
+      "sha256": "a97609451c93e5086cd789fd0812d370e9709b43da69678bb97de843c28fa577"
+    },
+    "cas-cli/tests/factory_preflight_test.rs": {
+      "mode": "100644",
+      "sha256": "26312e203b77153d607ecfe97507ba1adffe0d9772249993c634f97d45d666a4"
+    },
+    "cas-cli/tests/factory_probe_comm_test.rs": {
+      "mode": "100644",
+      "sha256": "e56be120d81d006400a60ebc0461e596c99875fbcc0cc48b1bf7c21d93cc7d3f"
+    },
+    "cas-cli/tests/factory_server_test.rs": {
+      "mode": "100644",
+      "sha256": "68d209fa3d771900db1189e4fc23f3e267b0dcf24986198b1f6cf430d7bcd07b"
+    },
+    "cas-cli/tests/factory_server_test_cases/tests.rs": {
+      "mode": "100644",
+      "sha256": "ec41417f8553df904f2e6737c98df19a0169d19ab8bb4feb204edffda6f60723"
+    },
+    "cas-cli/tests/fixtures/cas_instance.rs": {
+      "mode": "100644",
+      "sha256": "ded5ccce1fdc5fe4a2c86b0cd0f1ca3584e614e6076bdc26a8c53fd48ed32f11"
+    },
+    "cas-cli/tests/fixtures/ci_check_run.rs": {
+      "mode": "100644",
+      "sha256": "46ca57be4d9c66573212bc6c89c41592023a84f71a11def31d07113a4e2379b6"
+    },
+    "cas-cli/tests/fixtures/hook_instance.rs": {
+      "mode": "100644",
+      "sha256": "2c157bac4fcafe948ec9e4aac23c070b22df8e2f10b321e8e4f0968dd650e22e"
+    },
+    "cas-cli/tests/fixtures/merge_outcome.rs": {
+      "mode": "100644",
+      "sha256": "f7979c3f35722da86ae2479a905fa0a32c0b3117375c019ec4785d392a47cfc7"
+    },
+    "cas-cli/tests/fixtures/mock_server.rs": {
+      "mode": "100644",
+      "sha256": "7c360d64ca12ccae2f458b2783e8e240ef6cd2cd8589e2c20405467658566c6e"
+    },
+    "cas-cli/tests/fixtures/mod.rs": {
+      "mode": "100644",
+      "sha256": "fdd363580befffd0695250854f12a923458a50b3be1a06da901b1dafed7a6754"
+    },
+    "cas-cli/tests/fixtures/pull_scoping/cfg_test_module_only.rs": {
+      "mode": "100644",
+      "sha256": "cd5d9b3c82c56c033633068d5aaf6188daff6dd5fcf02fe7ab0cf9d0d634067c"
+    },
+    "cas-cli/tests/gh701_origin_filter_measurement_test.rs": {
+      "mode": "100644",
+      "sha256": "52b75d2cdb76f6cac8d5ca68b7e56ce3ead3bb9d2f14fad8ec24a7f46c0df710"
+    },
+    "cas-cli/tests/history_search_production_path_test.rs": {
+      "mode": "100644",
+      "sha256": "1d0ce67d6b2407c921b758d1a3d1f01dacd0e56dcfda05d8ba011924246fa980"
+    },
+    "cas-cli/tests/hook_schema.rs": {
+      "mode": "100644",
+      "sha256": "664df8c0eac7b22f5cb8a67ee508e24affdf626d8415ef50d5c991aee4e0e9db"
+    },
+    "cas-cli/tests/hooks_test/exit_and_summary.rs": {
+      "mode": "100644",
+      "sha256": "b5e0100d9a41d5c63835331ae1b680f9bc23c80bf1a01f97ef44cac9ad1583a0"
+    },
+    "cas-cli/tests/hooks_test/learning_rule_duplicate.rs": {
+      "mode": "100644",
+      "sha256": "c3e7064aba96bc70f286ce0c92f29d103dfae9097ed97251c703dfa42e45c254"
+    },
+    "cas-cli/tests/hooks_test/main.rs": {
+      "mode": "100644",
+      "sha256": "f06062fc18a9eb2163f85b89e5614d9cc4c27bf2efcc6c3de6ff3889ca68a8e9"
+    },
+    "cas-cli/tests/hooks_test/mod.rs": {
+      "mode": "100644",
+      "sha256": "807641db529f76b0bafe07f41b22ab7ca0fddefc44d32d86d11d164acd2f1f05"
+    },
+    "cas-cli/tests/hooks_test/post_tool_and_flow.rs": {
+      "mode": "100644",
+      "sha256": "cc696624a58e52e141579bfaf40bba9ce650e95b927d38d2163014ae96683836"
+    },
+    "cas-cli/tests/host_registry_isolation_test.rs": {
+      "mode": "100644",
+      "sha256": "3b300af8ffbe4fba5d5ec4a89d6f04e1e19c9b8d690875004a7ca5ff730898a1"
+    },
+    "cas-cli/tests/hub_clean_home_test.rs": {
+      "mode": "100644",
+      "sha256": "edfa4e9fb8e1b6c6b819977f0bdfc46f9d1e2a23c79e8b95a636b062574aeed3"
+    },
+    "cas-cli/tests/hub_cross_layer/session_registration.rs": {
+      "mode": "100644",
+      "sha256": "d7c88b9230ae03c389982d4af8c2edf946dfa7548d4de35431ff85b3d6399840"
+    },
+    "cas-cli/tests/hub_cross_layer/task_update_parity.rs": {
+      "mode": "100644",
+      "sha256": "1791c790d6143d0242bb5f55b147c1c5c561396a02a4b074da7a004cc3e2fdd2"
+    },
+    "cas-cli/tests/hub_detached_lifecycle_test.rs": {
+      "mode": "100644",
+      "sha256": "52e994bc6dd5c3117245c8863a6f6f0a4a0ab6bc1342e5ea66448d7180ca118d"
+    },
+    "cas-cli/tests/hub_idle_sync_test.rs": {
+      "mode": "100644",
+      "sha256": "13bb0bd91cc545de45b30483030c686bb0f4fc64ffacaace843887c1a307e8d1"
+    },
+    "cas-cli/tests/hub_launcher_path_test.rs": {
+      "mode": "100644",
+      "sha256": "ea3fe4b500ab3e27e4b4bb9ce2920ae35f91517311cf493c91e8c99478e16dce"
+    },
+    "cas-cli/tests/init_non_project_guard_test.rs": {
+      "mode": "100644",
+      "sha256": "601501147ee0a1c489992f1d12bc84722b7b368e6ccd3ca3ed37513c70e5446e"
+    },
+    "cas-cli/tests/init_store_repair_test.rs": {
+      "mode": "100644",
+      "sha256": "a9a3ddc2ed35bd4024b1500b9dbb10ac2f64627e319745dbc6dfb408153bdce0"
+    },
+    "cas-cli/tests/init_watchdog_budget_test.rs": {
+      "mode": "100644",
+      "sha256": "d52e26b31518bd291c1f9b84f93c7eab4d1ccd81ff511cac55e2a9944f57552b"
+    },
+    "cas-cli/tests/integrate_lifecycle_test.rs": {
+      "mode": "100644",
+      "sha256": "82cff60d6d71dba90b7f9b1d930ceed097576eabdc90e66bb0364917fac1480a"
+    },
+    "cas-cli/tests/integration/cli.rs": {
+      "mode": "100644",
+      "sha256": "c5f75194dfa61c1c64c9d47b09871b03703663fdb03b8242abf2692d6004cf10"
+    },
+    "cas-cli/tests/integration/cloud.rs": {
+      "mode": "100644",
+      "sha256": "b347664671ddd397a852a7775b3349d70abc878af5bfff414c0df4938b618992"
+    },
+    "cas-cli/tests/integration/contracts.rs": {
+      "mode": "100644",
+      "sha256": "558f44481f31cfde84adb3f70397c7b8dbe5b449d58f4ce7dd54c3a513fa7b44"
+    },
+    "cas-cli/tests/integration/factory.rs": {
+      "mode": "100644",
+      "sha256": "5f9043c5cf23dd492dd5d095668c5c700aa0598aa02bef4c32ae118d817bf661"
+    },
+    "cas-cli/tests/issue_intake_directive_test.rs": {
+      "mode": "100644",
+      "sha256": "4b940b209c5dafa30cc8337c09925fefc3b4c75e6ca82a787506f759a05cb328"
+    },
+    "cas-cli/tests/jail_guard_test.rs": {
+      "mode": "100644",
+      "sha256": "95c885dae9863bcc3787906757beeb36319ee3613d12bac13e0ce86eaaa1aa2f"
+    },
+    "cas-cli/tests/knowledge_distillation_test.rs": {
+      "mode": "100644",
+      "sha256": "7a34eba6bdc79c92a3754a2aabac40ceba368a0ec0033acfe46f8321d61436d9"
+    },
+    "cas-cli/tests/known_repos_binding_test.rs": {
+      "mode": "100644",
+      "sha256": "28f71cbf80b42a8852ef35bc4e6c38b7b649c5f8dde89db86e7de7d46f1b2c28"
+    },
+    "cas-cli/tests/loop_test.rs": {
+      "mode": "100644",
+      "sha256": "814a65c3605f2a779476d088562d481d269acd464e7755766ff6ac3a4241b8d4"
+    },
+    "cas-cli/tests/loop_test_cases/current.rs": {
+      "mode": "100644",
+      "sha256": "65193ce941feed501068dd4357b9320e9c784faa2facffa811885737295ffc34"
+    },
+    "cas-cli/tests/mcp_action_surface_test.rs": {
+      "mode": "100644",
+      "sha256": "848b3806d135d54b12ba8b2d3160913f22037616beb27774456810fc15cfb5b4"
+    },
+    "cas-cli/tests/mcp_protocol_test.rs": {
+      "mode": "100644",
+      "sha256": "0fb3f78735a7982650922862b739b38f1cb99f4740428cd884abf7669ebeed8d"
+    },
+    "cas-cli/tests/mcp_proxy_test.rs": {
+      "mode": "100644",
+      "sha256": "997618ad0a465c8bb0cbb49630d2075a84d60fe39662be5741f7b20c473665be"
+    },
+    "cas-cli/tests/mcp_tools_test.rs": {
+      "mode": "100644",
+      "sha256": "8f086c027b1d86817d7ae80a9f79d3ff5e0f24da5c28970abed9b6331c47efd7"
+    },
+    "cas-cli/tests/mcp_tools_test/artifact_tools.rs": {
+      "mode": "100644",
+      "sha256": "0c7d7b625c4ece9b02fdc62e01e71d5d322877e59c94ce95b7f6f03dffa7ca46"
+    },
+    "cas-cli/tests/mcp_tools_test/edge_cases.rs": {
+      "mode": "100644",
+      "sha256": "becfa6b4650b6d33dee36dbc02458dfb541ad7c44cc61de719919e4b40845afa"
+    },
+    "cas-cli/tests/mcp_tools_test/entity_handler_tests/mod.rs": {
+      "mode": "100644",
+      "sha256": "97c1e12d80f9994b0eb68736e30e8c01ee001e9b1e778ae1e9f4be2a39d674d4"
+    },
+    "cas-cli/tests/mcp_tools_test/field_coverage_tests.rs": {
+      "mode": "100644",
+      "sha256": "de31378cf9a6fd49704d6577ed708d550cd8a5946fc18dc98008a2e5c7c98d45"
+    },
+    "cas-cli/tests/mcp_tools_test/knowledge_tools.rs": {
+      "mode": "100644",
+      "sha256": "9489d755f0115e0bb317042b04de1121d462e2d3a216e6f9e2d19b39363b8eec"
+    },
+    "cas-cli/tests/mcp_tools_test/memory_autofix.rs": {
+      "mode": "100644",
+      "sha256": "ef9d8537fc0b83cb459a0c3e92b9854639eb72ea80a4f89417c4433de8a1aca4"
+    },
+    "cas-cli/tests/mcp_tools_test/memory_recent_contract.rs": {
+      "mode": "100644",
+      "sha256": "ebb18a8f58899206c61ce6d533b39178f796f528584b640e9b1a45e9db3fc32c"
+    },
+    "cas-cli/tests/mcp_tools_test/memory_remember_contract.rs": {
+      "mode": "100644",
+      "sha256": "308fdc25d17ae31abaae037b47bcc1d082fe4a07914a09c387af171a30f78d18"
+    },
+    "cas-cli/tests/mcp_tools_test/memory_tools.rs": {
+      "mode": "100644",
+      "sha256": "9802195990f1a77ec38d889029cc60a697ca304bf5d3b5a0208dc256efd22bd5"
+    },
+    "cas-cli/tests/mcp_tools_test/quality_ledger.rs": {
+      "mode": "100644",
+      "sha256": "aa0f27fff78862a124834168b79360d6d2b9594672b01616dff85a3a93f294d9"
+    },
+    "cas-cli/tests/mcp_tools_test/rule_tools.rs": {
+      "mode": "100644",
+      "sha256": "8add973290b32a1992fd5ec81f0da04291729629f1fc631dd75e9371e3a1e969"
+    },
+    "cas-cli/tests/mcp_tools_test/search_tools.rs": {
+      "mode": "100644",
+      "sha256": "5ead23d10daaefdaa5277c1f327a3b93a001f9d054f6bb0f34ba3b5a01db5db6"
+    },
+    "cas-cli/tests/mcp_tools_test/server_protocol/mod.rs": {
+      "mode": "100644",
+      "sha256": "0e544e282ebc84a104ed7bc35009db398eebdc200eb02a9e5ad24d0865c6fbed"
+    },
+    "cas-cli/tests/mcp_tools_test/server_protocol/theme_show_tests.rs": {
+      "mode": "100644",
+      "sha256": "55b59c7402e8133131783d1ffac63b55eb945da2704d188b9af3afd0a89ce8f3"
+    },
+    "cas-cli/tests/mcp_tools_test/skill_tools.rs": {
+      "mode": "100644",
+      "sha256": "5e376547bbb64033f08698010b863b794383e98f83024048313941299cbc2477"
+    },
+    "cas-cli/tests/mcp_tools_test/spec_tools.rs": {
+      "mode": "100644",
+      "sha256": "6be92c0d012f044ca8f593915a129f48602be693c16fe2dbfd27305da73f3f53"
+    },
+    "cas-cli/tests/mcp_tools_test/support.rs": {
+      "mode": "100644",
+      "sha256": "df7e6f96a4094196802ec42f3edfebce2077957e9a8d25e97dcf83ad65005bc6"
+    },
+    "cas-cli/tests/mcp_tools_test/system_tools.rs": {
+      "mode": "100644",
+      "sha256": "440c12cd60c98a6c914e229251f935252e1919b18e9a6223e04a2399bb3ee395"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/aliases.rs": {
+      "mode": "100644",
+      "sha256": "ddebcfa67cfa36d4529ce9f439c69b03266c5961749a3d2b7ec5e81976f50467"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/batch_qa.rs": {
+      "mode": "100644",
+      "sha256": "c6f331cd2055bdea7e995568c97fbe13983574f207a9493626305c3fed84ec98"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/cancellation.rs": {
+      "mode": "100644",
+      "sha256": "6216738dd327725f4945eaa0986e7b23e82531026d5e3a9642275c9d80b7f1f1"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/cited_issues.rs": {
+      "mode": "100644",
+      "sha256": "74c3231b8a8d73521c8d6478387f539aa19c1a0f953fa6a468a7248f1f9b1979"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/close_proof_claims.rs": {
+      "mode": "100644",
+      "sha256": "a76d5d43e8318928420da23bb64d8fe5321504eb0aff423b914d2eb5cacbcfbc"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/create_and_epic.rs": {
+      "mode": "100644",
+      "sha256": "7fe276bd25e4f9a1a37ffbeb03f4a42b115aaef6617652b6207a77181bb6aa82"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/delivery_cycles.rs": {
+      "mode": "100644",
+      "sha256": "897b4f38b0ee78873cd5552b5a2a1ecedc3f090edbee70d19196fcdda6cbb1c7"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/delivery_identity.rs": {
+      "mode": "100644",
+      "sha256": "d50a3ea054fa9262dde59ecde3ebf67c27bcd782d8b038ea4f2c97f9d121bdd9"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/dependencies.rs": {
+      "mode": "100644",
+      "sha256": "10f9a75bcd582d1edef7acc5877b73df8202a8e646b3388a9fc2ceb2d5b8c56d"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/depth_e2e.rs": {
+      "mode": "100644",
+      "sha256": "1c03d5333a13c2f2754852e97a65939b049c13209b8994ad40c80a0151c584d9"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/depth_light_close.rs": {
+      "mode": "100644",
+      "sha256": "56899e18a093e9e39ae7fa20e23de891e52277d1867871ad1e7f4bd9875da186"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/double_close.rs": {
+      "mode": "100644",
+      "sha256": "de1ff85138beb0418fa9cbbce0032f2223ae82898018f84866a2c7ffdc2c9108"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/gate.rs": {
+      "mode": "100644",
+      "sha256": "a51ccf42923976f2a9da25b9b2422dedd092b193c988a17b0185fcd4c05188cf"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/integration_batch.rs": {
+      "mode": "100644",
+      "sha256": "5e8df8c276b8b295fe77be5a4e53c926c804132aa9e0a8ece51154d08615f58c"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/mod.rs": {
+      "mode": "100644",
+      "sha256": "2653bc8664d24a8171d708e3adb1a8f4ee779af1bae74cebf8c355cf5d7f0f65"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/operations.rs": {
+      "mode": "100644",
+      "sha256": "188388111f28c5ed15432346454a5e8708a39f5a14cac3cddadaa6752570b980"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/peer_claims.rs": {
+      "mode": "100644",
+      "sha256": "aa648644c4231747546f0beb1f978bf7d3357da24e35969cb50c49d4e9f98050"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/qa_evidence_gate.rs": {
+      "mode": "100644",
+      "sha256": "4d67a6bcacece6e0b5507484625c4c2dbc806ffdb83e1c6ebcfa44a37d3a94ea"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/reopen_atomicity.rs": {
+      "mode": "100644",
+      "sha256": "3a5d8fc54895921a7e087e97dd92a650df2454d2fcdddf13b3486b4b1ad6d1d8"
+    },
+    "cas-cli/tests/mcp_tools_test/task_tools/verification_flow.rs": {
+      "mode": "100644",
+      "sha256": "d4c7b16d0825693700ed04c581f082f54a5bfaafc20696e20f2608228c33a708"
+    },
+    "cas-cli/tests/memory_migration_test.rs": {
+      "mode": "100644",
+      "sha256": "e110519740ce689b7ae4af854da4ef77c876b0404e911c174b2504022853a119"
+    },
+    "cas-cli/tests/memory_share_test.rs": {
+      "mode": "100644",
+      "sha256": "1d94e85f1de6e35e7d308cc22b9f64223245dc06c6aa187a4b3ba1184e37c076"
+    },
+    "cas-cli/tests/multi_agent_test.rs": {
+      "mode": "100644",
+      "sha256": "37201fbdee7f04232c6da8203c2f5f5718f9945a99ab4f81c8dcf4d461bb8a65"
+    },
+    "cas-cli/tests/multi_agent_test_cases/tests.rs": {
+      "mode": "100644",
+      "sha256": "94e292909102fe23b4735471f66c1e64927367b5fafe5ae3d009c82488a79afc"
+    },
+    "cas-cli/tests/openclaw_bridge_test.rs": {
+      "mode": "100644",
+      "sha256": "1738124683ea6d2253657bcb97ebeb21fabbf6366707a58068f8a0eda4f00715"
+    },
+    "cas-cli/tests/peer_transcript_test.rs": {
+      "mode": "100644",
+      "sha256": "a68b888499be961be83e4c0697194aaccde6ddc920344cfcbb62b03cd9477399"
+    },
+    "cas-cli/tests/project_identity_parity_test.rs": {
+      "mode": "100644",
+      "sha256": "86b52c88f5500ed5ab175a84b1f39a2e7e25e87844dffcfcdaca9f86f77079e2"
+    },
+    "cas-cli/tests/project_pull_archived_test.rs": {
+      "mode": "100644",
+      "sha256": "1e42dd8d265fec96880c69da5c0233c888a8cdb9ab6a8d9130e1b8dcf79a25e9"
+    },
+    "cas-cli/tests/proptest/mod.rs": {
+      "mode": "100644",
+      "sha256": "feb5005a65aea246efa8455f00a8de3e7f4c4cd0346aa31cd9054a81bf431123"
+    },
+    "cas-cli/tests/proptest/search_properties.rs": {
+      "mode": "100644",
+      "sha256": "e138092927a1f075aa6e8b8e7fafdb586a9593b5a8c9bc1a8cc123f3068fbd72"
+    },
+    "cas-cli/tests/proptest_test.rs": {
+      "mode": "100644",
+      "sha256": "ba3a96b33a326b6286cf55af5326c36b6c1c88e42f82271ba8cd55dcde94b734"
+    },
+    "cas-cli/tests/provenance.rs": {
+      "mode": "100644",
+      "sha256": "1cd1738c8886846cd30503105b287d3388362e530410a13fef9591a070df608b"
+    },
+    "cas-cli/tests/provenance_loop.rs": {
+      "mode": "100644",
+      "sha256": "c06fc6bbe10b98d4d1ab61510b842844f2305e83c2ecd2a3bdafcd4f5bf2e4ff"
+    },
+    "cas-cli/tests/provider_shortcuts_test.rs": {
+      "mode": "100644",
+      "sha256": "d796f9452f65ea9d9c7eadf5ba3c97c5ab3b0b0593603dd232e3c64f3e53d7cf"
+    },
+    "cas-cli/tests/provisioning_dispatch_test.rs": {
+      "mode": "100644",
+      "sha256": "6fc7cbb104673cef0c2f633be7237798850d1c6a172d17cf6a8f820847195728"
+    },
+    "cas-cli/tests/pull_authorship_test.rs": {
+      "mode": "100644",
+      "sha256": "fd88c7434c56e10ed242b98f56f3ee36b62ef1f5323010227388c84d19e7e42e"
+    },
+    "cas-cli/tests/pull_no_reenqueue_test.rs": {
+      "mode": "100644",
+      "sha256": "c96924a7d5ba3a7b281b57ab15b574d8421548ec0411f23a53ac892897bb4e57"
+    },
+    "cas-cli/tests/pull_scoping_regression_test.rs": {
+      "mode": "100644",
+      "sha256": "d315fb674e0769e7d6ea65c71f17999b2202342639288759c7802999b48a9a7e"
+    },
+    "cas-cli/tests/pull_watermark_recovery_test.rs": {
+      "mode": "100644",
+      "sha256": "ac9ee71aeb65e523c7305ac0629da1cb3432628bafe8da3b1cc071a6794d17c7"
+    },
+    "cas-cli/tests/push_queue_scoping_test.rs": {
+      "mode": "100644",
+      "sha256": "6ea550d29c7f35d97ebe40d3c0f29feac373890bcafb8253e6f26f613ea24958"
+    },
+    "cas-cli/tests/push_rehome_guard_test.rs": {
+      "mode": "100644",
+      "sha256": "55a4425090b08c76529f749da9778f377e255188004ecefc5b3dac9a9144f8df"
+    },
+    "cas-cli/tests/push_skipped_test.rs": {
+      "mode": "100644",
+      "sha256": "32a50eecccbf2ef0a26c9e529886061a1e1aaf75efd0cb585ba62a50cf2a5140"
+    },
+    "cas-cli/tests/quiet_factory_soak_test.rs": {
+      "mode": "100644",
+      "sha256": "9e2cccddd43d14826df57d04063257574c73a174622d9eea5ed45b10ba2d3fb4"
+    },
+    "cas-cli/tests/real_store_isolation_test.rs": {
+      "mode": "100644",
+      "sha256": "2fe885f670887d42f419e9a2221861bca02b1a492c3e8d8b7da2502ea60cf265"
+    },
+    "cas-cli/tests/release_report_test.rs": {
+      "mode": "100644",
+      "sha256": "5b08f8783588c8b32bca26f14142a3f12b3e654db043442e3c922aaad113f133"
+    },
+    "cas-cli/tests/retrieval_eval_test.rs": {
+      "mode": "100644",
+      "sha256": "eb7cde6e15c8413ee57e8175dd8dbdce73d0e81e42c64d3beead062739897e4f"
+    },
+    "cas-cli/tests/retrieval_parity_test.rs": {
+      "mode": "100644",
+      "sha256": "55bf1d5486e0f416ea1e18d52582cd7dd65a74dcd5a52159433c037c83e76d8f"
+    },
+    "cas-cli/tests/search_frontmatter_test.rs": {
+      "mode": "100644",
+      "sha256": "45332053a068e705490034213017818e648b64db01c4ef1366485809247f8070"
+    },
+    "cas-cli/tests/search_scoring_test.rs": {
+      "mode": "100644",
+      "sha256": "db960134ab53b538f43b354ffcf1a84201c9656f7bab7af7f74934e9bb12190d"
+    },
+    "cas-cli/tests/search_scoring_test_cases/tests.rs": {
+      "mode": "100644",
+      "sha256": "ad5a3c1e166d4c1af4156c1f62a7be2b605d84dfb20818876717e305f521988a"
+    },
+    "cas-cli/tests/search_utf8_regression_test.rs": {
+      "mode": "100644",
+      "sha256": "d26af8ad7f4a8432b50274728aecbe7ebad073c081525614e0601e138a3738d3"
+    },
+    "cas-cli/tests/serve_parent_watchdog_test.rs": {
+      "mode": "100644",
+      "sha256": "51b1e101a9d9378d46b9e8c10ff4a6c4b7576e378e8cf2f72df912cc797e4249"
+    },
+    "cas-cli/tests/server_registry_mcp_test.rs": {
+      "mode": "100644",
+      "sha256": "516471422aea315dd46ccf59fff5247423a538d52398ec14ecc93a3c85d84910"
+    },
+    "cas-cli/tests/service_tools_test.rs": {
+      "mode": "100644",
+      "sha256": "430621cd73b10ad48fdddb3d26ada8c65ee4a90bc7f7a45e497ae923b97ec887"
+    },
+    "cas-cli/tests/session_start_issue_triage_test.rs": {
+      "mode": "100644",
+      "sha256": "558b4cec71bd61cbe2b1abe4cde797dee6c4fab727076a0a5a77cba702e64377"
+    },
+    "cas-cli/tests/session_start_memory_hygiene_test.rs": {
+      "mode": "100644",
+      "sha256": "832594c4c21f5c84671556d5ed4aefe380ca3ec0b2ccf4153b434dd7c878db0d"
+    },
+    "cas-cli/tests/setup_test.rs": {
+      "mode": "100644",
+      "sha256": "d333037688640d64c1a843291ebfbdd13ec4118ba797f5f6d0dee73d96ca5f53"
+    },
+    "cas-cli/tests/skill_hygiene_test.rs": {
+      "mode": "100644",
+      "sha256": "8624bcfa600077f053be2d8c259b1502ff130ad2ad6e7bc3ae13b2071aa8c7ff"
+    },
+    "cas-cli/tests/support/builtin_catalog.rs": {
+      "mode": "100644",
+      "sha256": "92af355e9e6141cb8c882230b9cd0780d4b349abe52a0eb2bca86d4a78671fae"
+    },
+    "cas-cli/tests/support/builtin_contract_phrases.rs": {
+      "mode": "100644",
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    "cas-cli/tests/support/cloud_contract_replay.rs": {
+      "mode": "100644",
+      "sha256": "a7ce251efedd94aa03ab3d96701cfbb15f68e7811b136a706f9cb034eea5896c"
+    },
+    "cas-cli/tests/support/hub_clean_home.rs": {
+      "mode": "100644",
+      "sha256": "37a2d9e490dd44be1fa4ecc07ccef30d43f4648c5bf5f19f3e420687a6d30b54"
+    },
+    "cas-cli/tests/support/hub_fixture.rs": {
+      "mode": "100644",
+      "sha256": "b8882dd0b1673db64d263907eed561b2a799f6e6bb98c5d2ff747b4865b3db82"
+    },
+    "cas-cli/tests/support/mod.rs": {
+      "mode": "100644",
+      "sha256": "efe35f423beb21208c78d5b1db11b913f07b55632b01a270f00616562a5fc3c1"
+    },
+    "cas-cli/tests/sync_revision_recovery_test.rs": {
+      "mode": "100644",
+      "sha256": "4e25355ab85af5c101ff6ac10572a1ab6f150f8cf55a9af4260aeb2cdceca616"
+    },
+    "cas-cli/tests/task_update_verification_type_test.rs": {
+      "mode": "100644",
+      "sha256": "c69e5221250508a80c1c2f1f0308a5c887eeb4464e7c8c5c9fc89336b9ebafd1"
+    },
+    "cas-cli/tests/task_update_work_target_close_test.rs": {
+      "mode": "100644",
+      "sha256": "fde6cbe76fed7c268b7f147a6ecd979217cf9f963526bc6d4cdabf36ce703c54"
+    },
+    "cas-cli/tests/team_backfill_test.rs": {
+      "mode": "100644",
+      "sha256": "781bfc2f35614f4df5f15551e2ae3ed1a21da7ce42f74baf3a3b696a8d79b1b4"
+    },
+    "cas-cli/tests/team_default_test.rs": {
+      "mode": "100644",
+      "sha256": "a5e885c448b2d314a7da363b9f94778d1c3065579064157cf46f4e8fb97041e1"
+    },
+    "cas-cli/tests/team_memories_e2e_test.rs": {
+      "mode": "100644",
+      "sha256": "d2e2e83c6b5ef0fab25e61bf366e9e64b15dbeb267690cf26628bf39884c58c9"
+    },
+    "cas-cli/tests/team_pull_lww_test.rs": {
+      "mode": "100644",
+      "sha256": "2ebdbfad8f6777d3cfe188a2daecf416a728bd5a58784aa657497bcb4cc8799f"
+    },
+    "cas-cli/tests/team_pull_watermark_scope_test.rs": {
+      "mode": "100644",
+      "sha256": "718209dc6cdd90c01fe757567ac223797d21ab7d95e5563f2a3674115ea93552"
+    },
+    "cas-cli/tests/team_pull_wiring_test.rs": {
+      "mode": "100644",
+      "sha256": "7cd1c561eb9838593d71dca0fda6737355fd9b863f0cdef9863e048eb5b94ee1"
+    },
+    "cas-cli/tests/team_registration_test.rs": {
+      "mode": "100644",
+      "sha256": "44382cb3bb4eea236ef386e7211202cca4576498bdf5da0ef4f34c3997e563b9"
+    },
+    "cas-cli/tests/team_scope_e2e_test.rs": {
+      "mode": "100644",
+      "sha256": "0a815c740710fef60f62ad538723dc60bdb90d9eec6c773122a6ddf3d9235de8"
+    },
+    "cas-cli/tests/team_set_slug_resolution_test.rs": {
+      "mode": "100644",
+      "sha256": "16182955d36c98c233b5b16e0fbc601810df7de54cbb76c91806b29bf349d4a1"
+    },
+    "cas-cli/tests/team_sync_test.rs": {
+      "mode": "100644",
+      "sha256": "6b9b5faa471d04a31041b43d505a6c20905185b889419666ebafa54b6470f283"
+    },
+    "cas-cli/tests/teams_fetch_test.rs": {
+      "mode": "100644",
+      "sha256": "5b4fdd6555746de43334b05ca32f20d75bb4f74caaa18d1a3a253b0f4f90ea0e"
+    },
+    "cas-cli/tests/update_all_projects_test.rs": {
+      "mode": "100644",
+      "sha256": "23417452876a2c4278d7dc6849e57daac80280ae1f548eddcaf6965e098003ba"
+    },
+    "cas-cli/tests/update_sync_report_attribution_test.rs": {
+      "mode": "100644",
+      "sha256": "4bb13e7cc32e239b298698ac4c7a3784a7e63623285f2ae345bb9cb49ed5874f"
+    },
+    "cas-cli/tests/verification_test.rs": {
+      "mode": "100644",
+      "sha256": "3bf45b8f860ddf8e14975461c2e23f4902a89c457987b977c8bfac6fce54df08"
+    },
+    "cas-cli/tests/verification_test_cases/current.rs": {
+      "mode": "100644",
+      "sha256": "3aeadcf1ef71c16d918c08ce9ce5f0beebdb974c47b23f6b410ae10fbaa8ba10"
+    },
+    "cas-cli/tests/verification_timeout_atomicity_test.rs": {
+      "mode": "100644",
+      "sha256": "cbd4f3875ac19bfda34aa7cddf6be67dee7b3da8aa60f3477211269aab760e1e"
+    },
+    "cas-cli/tests/verifier_handoff_cleanup_test.rs": {
+      "mode": "100644",
+      "sha256": "82475bdffa88cf0c0bfc695d41036dfadab6982296b63a04f57092dc280475a8"
+    },
+    "cas-cli/tests/verify_before_claim_skill_test.rs": {
+      "mode": "100644",
+      "sha256": "4e2417388d6ea163cbebc1ad24d65473d9e477d80365ce04affa40ef1f14de46"
+    },
+    "cas-cli/tests/violet_cli_test.rs": {
+      "mode": "100644",
+      "sha256": "ae50116f913ef4859a0bc16ad9aab70f728fda7fcd8d3216574c60ef6a986085"
+    },
+    "cas-cli/tests/violet_json_test.rs": {
+      "mode": "100644",
+      "sha256": "1f4110e57e8a5a3209fd92c394ad9ddf86132c2cefc906a457bba74aaf80dd81"
+    },
+    "cas-cli/tests/warning_hygiene_test.rs": {
+      "mode": "100644",
+      "sha256": "7cb0904168735c8b7ecb45064c5894e9a5ba673b898877e3867c69c3be72b453"
+    },
+    "cas-cli/tests/worker_hold_mcp_test.rs": {
+      "mode": "100644",
+      "sha256": "f39ebcda2d30e32c0455144deed6afe31e7e437b4b4f24e179a47abebf5f87e1"
+    },
+    "cas-cli/tests/worker_isolation_hook_test.rs": {
+      "mode": "100644",
+      "sha256": "ce38fa05d43be13409b671b8f387fb3afd62bcf8179930b5ca24af67bb989d0c"
+    },
+    "cas-cli/tests/worktree_surface_test.rs": {
+      "mode": "100644",
+      "sha256": "1fafb343cae754b44994a37d015cebcfe09aaf8b928b96764f5a4d9d221fd4e5"
+    },
+    "clippy.toml": {
+      "mode": "100644",
+      "sha256": "c850d7d7539ebffe8943fc06a76cfb81c556c686108c68b129380467157016bb"
+    },
+    "crates/cas-claude/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "447208675abe292cfe0c84561c39f4cc5675649041fdd4f9d2b8ccf78860b01b"
+    },
+    "crates/cas-cloud/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "f0aa04006798b69506b780db680efce7cc0e933e0054d7d2ed6fda051b6fbad2"
+    },
+    "crates/cas-code/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "319177a9dc887ee2852c4b3b39123aaef4e2ea149abae2391dedfe4ce8981f1d"
+    },
+    "crates/cas-core/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "93392044b10ec22aa576d8d51e4723de61e007db37a728aee98ff2c0c87a71a1"
+    },
+    "crates/cas-delivery/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "78b3d119f487d1e4f17eef833b3fd06489cea509fbe39e2921561b7d81100dd5"
+    },
+    "crates/cas-diffs/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "dba415aed929da0dedacfa4c3d369bc3dfbee4516658fa77fce83bb091715c85"
+    },
+    "crates/cas-factory-ops/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "ef0095ffb7b6e48b75c9253b102297f229f9f404d1f34643a4e3fb291ae276f1"
+    },
+    "crates/cas-factory-protocol/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "b755e7816d264413a8307ff3fb465777ac5b1e0ad2b90412101f5f4d6663f23a"
+    },
+    "crates/cas-factory-runtime/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "bd49f243f31500865aa34811ab3f18ad1e94ffb5d4cb01b48c7b33aa5ff476ac"
+    },
+    "crates/cas-factory-runtime/src/components/snapshot_tests.rs": {
+      "mode": "100644",
+      "sha256": "ea7fa15a63bd860daafb12f2f1c07ff9f20dfdbd49be601e4ed5b1d9fa7b06b2"
+    },
+    "crates/cas-factory-runtime/src/factory/app/merge_alert_tests.rs": {
+      "mode": "100644",
+      "sha256": "9203b338c6e7a51327ef39bd305e11af891846e0b51d453b157ed26a6f543d07"
+    },
+    "crates/cas-factory-runtime/src/factory/app/pane_geometry_tests.rs": {
+      "mode": "100644",
+      "sha256": "3236ef0377d877c847d94ebdc037b175eed2c4b540eb42ec9234f5ba93ecd859"
+    },
+    "crates/cas-factory-runtime/src/factory/app/pending_delivery_tests.rs": {
+      "mode": "100644",
+      "sha256": "6d70dd48994fd0529d80a65d24122ef68be2082983999e168404bf953cea337a"
+    },
+    "crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_spawn_readiness_tests.rs": {
+      "mode": "100644",
+      "sha256": "d2691b3d464682130f7ef66717b92da6914037aa185ad6b6b116b478c2c7a74b"
+    },
+    "crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_workers/spawn_base_tests.rs": {
+      "mode": "100644",
+      "sha256": "b8b81181c0d18dfef17571858f34da7376c2888b34a8fb0b0406c1b3b5bcac6a"
+    },
+    "crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_workers/tests.rs": {
+      "mode": "100644",
+      "sha256": "3e53c78f9b7f1842b2c1ded742be4ce5427a1f8ceed9a993a6bd65c0ace7ba56"
+    },
+    "crates/cas-factory-runtime/src/factory/app/spawn_isolation_tests.rs": {
+      "mode": "100644",
+      "sha256": "d8a6119bdd4c18b38068bd2dab3173fdbc909e1ef1375297bd1b5f0270f08c10"
+    },
+    "crates/cas-factory-runtime/src/factory/app/tests/director_refresh.rs": {
+      "mode": "100644",
+      "sha256": "07983887ba2296a626216b06142ab5ddd122e2688e841e9c44f0a5a7a17c228c"
+    },
+    "crates/cas-factory-runtime/src/factory/app/tests/epic_focus.rs": {
+      "mode": "100644",
+      "sha256": "0244be9267bc5cfc6efda7b9cf68dfddef8a2a586a56cb76b21606124ffa794d"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/busy_claude_delivery_tests.rs": {
+      "mode": "100644",
+      "sha256": "b4f1bbf503e2fd6c1fdeefb2888d7ec59e4fd1a26dde949525b396256dc894a8"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch/tests.rs": {
+      "mode": "100644",
+      "sha256": "0e3f140116b2c73540a2b90dd55959da718f9c96e9d96d54130fea8c2f3952a7"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/commander_mirror/tests.rs": {
+      "mode": "100644",
+      "sha256": "3dc3b24ab85f9a43ac1bf5d13493f9fda4a222d533fb3e8b5d9ea76d909a00f9"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/delivery/tests.rs": {
+      "mode": "100644",
+      "sha256": "1a9bd8e44c116e195e25aa24e81bc51525c6acbecb18942a44e0c88a38abae49"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/delivery_matrix_tests.rs": {
+      "mode": "100644",
+      "sha256": "64058acb62b81d91b05c8654fd2def6316054448536d8e7d20b938dac8a5e3ed"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/delivery_probe_tests.rs": {
+      "mode": "100644",
+      "sha256": "4f5f9af7b86556a86c4db116d2795ca84f7e54f883ab4e784f8b3be417ac0eba"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/director_refresh_tests.rs": {
+      "mode": "100644",
+      "sha256": "0809e9d3c99ee66fbac8de3ea779334e700d3d04905b23a32107957fe6981902"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/inject_command_tests.rs": {
+      "mode": "100644",
+      "sha256": "7a72f79576d95e5d70ceb0f5ce07f1e2c9b61c858a4c51c56f87c4c58747e8ec"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/lifecycle/stall_nudge_routing_rework_tests.rs": {
+      "mode": "100644",
+      "sha256": "9d446b9782820ee264e605a58be2069f44e965ecaacc4a99f6754ab6ffec3ff2"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/loop_latency_tests.rs": {
+      "mode": "100644",
+      "sha256": "3536b216aed7ddfed7e664b1a300b82f0cdad17f61880c236e25b2fc125bf4af"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/merge_queue_ejection_tests.rs": {
+      "mode": "100644",
+      "sha256": "7173c95399c5e16e771d98ec3829e5b72c9886f312defb4689558da420de26c0"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/message_attention_tests.rs": {
+      "mode": "100644",
+      "sha256": "ac37cc1367a52fb59da4cc8bb5e0e5c59b694f4f7569c570f31ef65335815350"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/peer_mailbox_wake_tests.rs": {
+      "mode": "100644",
+      "sha256": "4b4c6ae7a0760d289e5b46cebf83b016662225db63389619c161d830c14df786"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/prompt_queue_jobs_tests.rs": {
+      "mode": "100644",
+      "sha256": "4b4071dc1de42b558895a7371322226da398e4ab895fc0990282c68404acb917"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/provisioning_tests.rs": {
+      "mode": "100644",
+      "sha256": "db52b644e6020eee405cc7a52a3bb5541c2c2a976db8faa3d234a4b4ef9fc297"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/commander_tests.rs": {
+      "mode": "100644",
+      "sha256": "0ec45d92008b8c3d533f9b29cf3bf95c7ebf71f38ce7119c3dc3e7bfc79776be"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/delivery_attention_tests.rs": {
+      "mode": "100644",
+      "sha256": "fe964058dc58c7f30f148c3899ac4e3f04e9fcbfc685ee7f5db3bfcc95866765"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/delivery_receipt_tests.rs": {
+      "mode": "100644",
+      "sha256": "857bb1445d91e3ed72eb2ea266f64820c192127ac619b3b8caf4e88d76c1b625"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/delivery_retry_tests.rs": {
+      "mode": "100644",
+      "sha256": "d96aefa04b74e920565dcefed4d8ff66a23ab18065ad68c4aa7400ba346b7f41"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/gh_1153_idle_pty_delivery_tests.rs": {
+      "mode": "100644",
+      "sha256": "70fbe11f75d9ebc91bf3b4d0729444c065772080a3176ce3df16ae8688090846"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/prompt_queue_tests.rs": {
+      "mode": "100644",
+      "sha256": "806bd69fc5beec7f80268184c13a94a66ae76b45e748566ed59775964c711a82"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/recipient_wake_tests.rs": {
+      "mode": "100644",
+      "sha256": "dd7d3f695773089b8840bfdd108343a5acfbd45af2cadfa47a6bd9bce0e33055"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/reminder_lifecycle_tests.rs": {
+      "mode": "100644",
+      "sha256": "457297dbbd93e2a9eff675d56334636e839e3ab4752b3cc42bf890378e37ad13"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/spawn_lifecycle_tests.rs": {
+      "mode": "100644",
+      "sha256": "82515daa163843cc58fb66d7e14f8b6578230acfa9154fde49e8c5dfa6037a00"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/spawn_startup_tests.rs": {
+      "mode": "100644",
+      "sha256": "a8d5900520c9bdedb90d024c3ad47a4d29b29274bbb44f35265019cb615f445d"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/stall_nudge_rework_tests.rs": {
+      "mode": "100644",
+      "sha256": "8788fc4210b80676e307382b717dbb6c3a364b37e229004fd4c694a3dead31ab"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/supervisor_decision_wake_tests.rs": {
+      "mode": "100644",
+      "sha256": "b3118663a7d775573f48255b39a79ec8e0797d3a0c8019397b94294a672142ee"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/supervisor_notice_wake_tests.rs": {
+      "mode": "100644",
+      "sha256": "f7570472ce0a27fe27555b9d5cb7f62c59fb3f04f0e5e18506d5c3bf38578400"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/urgent_wake_probe_tests.rs": {
+      "mode": "100644",
+      "sha256": "e0829c9c35df256f36c236fef25514f59a2f6095157c8b1fd2822856910ad275"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/usage_limit_relay_tests.rs": {
+      "mode": "100644",
+      "sha256": "70eabd1e18ac89dafed92addc04d8813368e37287dd3e85927d7b5ec7396b098"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/worker_exit_tests.rs": {
+      "mode": "100644",
+      "sha256": "209af2768a25d4ccc96691761aba62a39d8917fba6de620a157c55a580fe7d58"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_control_tests.rs": {
+      "mode": "100644",
+      "sha256": "7ecbb2ba1d612d03c91e5fa7bb52430009f150dea27cf8f2f43d21299010a642"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/reexec_tests.rs": {
+      "mode": "100644",
+      "sha256": "b8264a0c2931d257905102c270d3ae809951d58963f1c43d6d6919d91b745e50"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/relay_jobs_tests.rs": {
+      "mode": "100644",
+      "sha256": "818a9aee149c7bf8a8bfb5f0f8a74ede91dee9923df5d713d79b09f0f7107ecb"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/relay_retry_exhaustion_tests.rs": {
+      "mode": "100644",
+      "sha256": "ff86dcc60e06267de351c5369c685c1a0fad1bd7b3fcf48941019f68a94d969d"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/reminder_dispatch_tests.rs": {
+      "mode": "100644",
+      "sha256": "da341e3eb94981782b3c321d43e77465bbb410ffbf818be4cf83de00b115e297"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/reminder_wake_tests.rs": {
+      "mode": "100644",
+      "sha256": "05853cb15aa45faebb7ce2e6cec072e2e81fc423642ff0ede92b405337be0237"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/shutdown_tests.rs": {
+      "mode": "100644",
+      "sha256": "d7a16442de94b4c149e5ab111979f618c7b9ac05ff494f36c5691419bda71b08"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/shutdown_tests/fixtures.rs": {
+      "mode": "100644",
+      "sha256": "a90012b3630d0b4f7a8062603af14c7241f203369af2d723a10de5ae6fa8c7fd"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_auto_clear_tests.rs": {
+      "mode": "100644",
+      "sha256": "7cde1c98435b7c179dd83016a942b7a5cb5b0d255d056073b4623c1d9ac185c6"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_commands/tests.rs": {
+      "mode": "100644",
+      "sha256": "ef786a1c78f4cbb2c4450e259ab6060b4a68054b08f596b707350dfc3b2b9c6b"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_notice_tests.rs": {
+      "mode": "100644",
+      "sha256": "6871884b02b0473a7a1429a916615c8ca88b76c0100af7aff3987b2894e42e42"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_single_turn_tests.rs": {
+      "mode": "100644",
+      "sha256": "8c25d3e3771d38045e8c373713b4ff4af66a7cbcb895521c022f1abab86367dc"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/teams/tests.rs": {
+      "mode": "100644",
+      "sha256": "97fbf96614b22ad4268630760b68d66a7f815c04b6960035aea5621bce19451e"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/teams/worker_hooks/tests.rs": {
+      "mode": "100644",
+      "sha256": "8498df0a42585fb05ed3ac6cdc1848b71ae846d804759f2cf4500d00eb76714f"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/violet_activity_tests.rs": {
+      "mode": "100644",
+      "sha256": "cc87cc263bbe63df7ba9206130dcaf645f0e8792255d6afe2314923f4d57d10d"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/violet_consumer_tests.rs": {
+      "mode": "100644",
+      "sha256": "c1635d5c7111427125552023c91d7bafdec47911aea962badfbd9fed20757433"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/violet_reader_tests.rs": {
+      "mode": "100644",
+      "sha256": "f7369e7b5c53f0477fd5954fdb31d11f164f7ff6d90d89ae4509b69317eb313c"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/work_events_tests.rs": {
+      "mode": "100644",
+      "sha256": "b6649777d99beee9941205b442c3f9e6035a14f180a21cc8249afacfa908a709"
+    },
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/worker_reply_wake_tests.rs": {
+      "mode": "100644",
+      "sha256": "0220002fbf0899546ab59ef37413f927cb44aad11c2cb06c935080a56dc1db44"
+    },
+    "crates/cas-factory-runtime/src/factory/director/events_tests/task_and_epic.rs": {
+      "mode": "100644",
+      "sha256": "6d182b8de3edd2a39681485aea8784c7c7354402a9a4d2a1d36001cacbfae0e6"
+    },
+    "crates/cas-factory-runtime/src/factory/director/events_tests/tests.rs": {
+      "mode": "100644",
+      "sha256": "d02a8e3c95bccc0b3fdabe59f0c88fd8302513258467ae6bc0d580a789a868f3"
+    },
+    "crates/cas-factory-runtime/src/factory/director/events_tests/worker_idle.rs": {
+      "mode": "100644",
+      "sha256": "a9a3e970223e489e926d6c7cc0ebb6ed56e60c5e326afa0a3e3c5148e3b06d8e"
+    },
+    "crates/cas-factory-runtime/src/factory/director/events_tests/worker_stall.rs": {
+      "mode": "100644",
+      "sha256": "bdeabdb34b8973d69b7126e12bd8233e58b48a175d7f450d0ee732fabeef8828"
+    },
+    "crates/cas-factory-runtime/src/factory/director/prompts/merge_alerts/merge_alert_freshness_tests.rs": {
+      "mode": "100644",
+      "sha256": "e2038e6fa0259e9a7600ce9cbc80ed45d7616d4764e74d87d26c3cf343d9f2bd"
+    },
+    "crates/cas-factory-runtime/src/factory/director/prompts/tests.rs": {
+      "mode": "100644",
+      "sha256": "a26e99ec5066569fe1572f105ae9107e749b6bb6d41278f943c5e39bddef20a5"
+    },
+    "crates/cas-factory-runtime/src/factory/director/prompts/tests/delivery.rs": {
+      "mode": "100644",
+      "sha256": "72cbf70d281047f820b1a1a8c6ec09a07e62f8d4745a7637e8284af839f8ff7c"
+    },
+    "crates/cas-factory-runtime/src/factory/director/prompts/tests/epic_completion.rs": {
+      "mode": "100644",
+      "sha256": "d7be87ec5f7609930bcb69b04c1e7c4c0557388090beb1ce7516f2a8dec8f90c"
+    },
+    "crates/cas-factory-runtime/src/factory/director/prompts/tests/rendering.rs": {
+      "mode": "100644",
+      "sha256": "9fa08f7d907aecd9ed7bf0b4b8f4e107b47cf85f8eea646b5d8f54e34d6dc341"
+    },
+    "crates/cas-factory-runtime/src/factory/director/supervisor_stall_tests.rs": {
+      "mode": "100644",
+      "sha256": "73cf38c2b85720f7994a8400634f2f8a5a7b6f038b7472217ef5d28ccf6e0b7c"
+    },
+    "crates/cas-factory-runtime/src/factory/server_registry_tests.rs": {
+      "mode": "100644",
+      "sha256": "1f5b4495cd00d22a54da75798b489d1bf1e7c8dd84a8a356c2b64cf9b5bcf4a8"
+    },
+    "crates/cas-factory-runtime/src/markdown/tests.rs": {
+      "mode": "100644",
+      "sha256": "f1d80a578352e82edb68b170477de4a5807b6de9192dcde7b36ca3492dd6f271"
+    },
+    "crates/cas-factory/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "bf77ed1c15a845a8560a8fb9a96a37bd4e2a0f1a2c78ad8ab499fa26c275fa7c"
+    },
+    "crates/cas-hooks/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "f2f4c47048e32332228f4c6a6efd9e2451a7bccaa4c4fe42145ba507f3a04b73"
+    },
+    "crates/cas-hub/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "c2b87f2abb8ae19022870342b75a22e138135243f84769795fa80efa931a178d"
+    },
+    "crates/cas-mcp-proxy/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "09e7d6b5d23ff095022e91d6c9b417a9d8a00acd095a2858ca76d34fb37b0c72"
+    },
+    "crates/cas-mcp-server/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "46549891fd4cfccaa72108c2ba265cd07775a86601b2fc50d8ce034ce1bbaf8a"
+    },
+    "crates/cas-mcp/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "6c3e071e5ad7f4456125150973b34326d1ac81d98f5213c094f57dcaa19c9d4d"
+    },
+    "crates/cas-mux/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "a868b46e0af04c34b20116c20199e9d6b42688d6d1c787ae7e1ac3a5e53381c5"
+    },
+    "crates/cas-operator-crypto/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "90d85174d43a6947254079d22c5632db9389197e1cb7d2fd049a2a6a8a674b89"
+    },
+    "crates/cas-project/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "8f008ad2c3c4d7f3dcbc71fa0f3f524fd712f492c13a5b89e711b10008d308a1"
+    },
+    "crates/cas-pty/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "35dc362b705a818848f71672e6e1f705b0f862414afab14921de49dd261cdc0b"
+    },
+    "crates/cas-recording/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "e57a7d928e006a38633960fe979de0fa283c5712a4050e96cf3bd3de602f25e3"
+    },
+    "crates/cas-runtime/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "802818200ac9ad82e33852c86b5da5543373374cdeede1adbc71379a599c34b9"
+    },
+    "crates/cas-search/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "84ab091fa1f91341d397a511d3e8603b4069edb25bdf5c6da1706bdcba923965"
+    },
+    "crates/cas-store/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "0728882b5a5cff693d6d64b607225445ba63cef43c9b67d32538128765e3c54c"
+    },
+    "crates/cas-store/src/agent_store/tests.rs": {
+      "mode": "100644",
+      "sha256": "a4c3c03a7ac929af141ca65c8dc2452c361322827855ccca697fce20663d3079"
+    },
+    "crates/cas-store/src/code_index_purge_tests.rs": {
+      "mode": "100644",
+      "sha256": "6f2be5137840048bf0dbdfdeedb7ba94c30960e4ca37eb1914a6915bfa62ca3f"
+    },
+    "crates/cas-store/src/communication_slo/tests.rs": {
+      "mode": "100644",
+      "sha256": "2581d2958b7cd21a5f92e8be43ebeab85912e73904a6691784d2a70250a8f4ef"
+    },
+    "crates/cas-store/src/entity_store_tests/tests.rs": {
+      "mode": "100644",
+      "sha256": "32d4753624aea7e6c90588003f438beb8065af838483ddfe5b0e902c3475da15"
+    },
+    "crates/cas-store/src/file_change_store_tests/tests.rs": {
+      "mode": "100644",
+      "sha256": "cb9d0797bea9f6cd57bc81e3a16ca8df6a08b53cc80e6b240f578dcf69a18848"
+    },
+    "crates/cas-store/src/project_hold_tests.rs": {
+      "mode": "100644",
+      "sha256": "ecf70d6ea10a2c945f7b7bd2c2bcf0e24a4891879348480d4e1c48dba7a2c19e"
+    },
+    "crates/cas-store/src/prompt_queue_store/operator_cloud_tests.rs": {
+      "mode": "100644",
+      "sha256": "32c7fa5b1bcc329e122323ec1e10b295285892e1714f292f4c36552120d7bbbe"
+    },
+    "crates/cas-store/src/prompt_queue_store_tail_tests.rs": {
+      "mode": "100644",
+      "sha256": "c941164d393b0551025c5438c163fcb0edfc8a5b43499cd703c7b8fc6fd4d617"
+    },
+    "crates/cas-store/src/sqlite/tests.rs": {
+      "mode": "100644",
+      "sha256": "c414735bd45e2d2cdaa4bf3b2cfd4e92a9ea9f4643ca7817f05184f77ec499ca"
+    },
+    "crates/cas-store/src/sqlite_code_store/tests.rs": {
+      "mode": "100644",
+      "sha256": "af4796a3a13c0794393cf14f19269687382df8a7b67816ae4baece8d58984218"
+    },
+    "crates/cas-store/src/task_store_tests/tests.rs": {
+      "mode": "100644",
+      "sha256": "8cdb16ebc4b231933c08e34ef1d0d9c9a6868f442c8170e9d76abc791fc9e3f7"
+    },
+    "crates/cas-store/src/verification_store/credential_redaction_tests.rs": {
+      "mode": "100644",
+      "sha256": "2a5c037ab664841094bea1ab05d2dfcf93c54f81f57e74dbc793d40f54695f9d"
+    },
+    "crates/cas-store/src/verification_store/tests/fixtures.rs": {
+      "mode": "100644",
+      "sha256": "d1feb78079a3e53efa164d855851fbd507d74501f493274fbbfec82a4483ab34"
+    },
+    "crates/cas-store/src/worktree_lease_test.rs": {
+      "mode": "100644",
+      "sha256": "ba523ba96884428b713bd340bca0a902d1bcd55fe0a07f3e3b1898c2b5967709"
+    },
+    "crates/cas-store/tests/sqlite_integration.rs": {
+      "mode": "100644",
+      "sha256": "777159f33a59daeb3770f547bfff7dff46e4c135fb47fed5ec7ba1d523fb247c"
+    },
+    "crates/cas-store/tests/sqlite_integration_cases/tests.rs": {
+      "mode": "100644",
+      "sha256": "d91231b9d0511302c308468bf0510fbccd7b030d162e8d3391f3fd8f3452ba86"
+    },
+    "crates/cas-store/tests/sqlite_integration_cases/tests/lifecycle_a.rs": {
+      "mode": "100644",
+      "sha256": "cf7e953fbbeabe54098e69659333ceacfdd9b47356a65d1fd071b2e70ab798ba"
+    },
+    "crates/cas-store/tests/sqlite_integration_cases/tests/lifecycle_b.rs": {
+      "mode": "100644",
+      "sha256": "7a587bb2d985dc89495879f7ee019a1c83614cc8798422f28c19f047e5226ce8"
+    },
+    "crates/cas-store/tests/sqlite_integration_cases/tests/lifecycle_c.rs": {
+      "mode": "100644",
+      "sha256": "94da7ef01dcc3a5dc88a5bf1096ce05327f4e3ca1bc2d26046120ce77c4e28a2"
+    },
+    "crates/cas-store/tests/verification_authority_boundary.rs": {
+      "mode": "100644",
+      "sha256": "c00c4f1609ce25d2b2daa8362dc251b3f40dedc18db29668056e5567cc065557"
+    },
+    "crates/cas-store/tests/verification_timeout_atomicity.rs": {
+      "mode": "100644",
+      "sha256": "3f99e7917db99d1a64f7c4cd758f812d8e995def6bf674a6109a4d98d0885014"
+    },
+    "crates/cas-tui-test/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "c2998518e26cfb404868f58b8ce6d98a2ae4d05123681f9ca03eda9766215029"
+    },
+    "crates/cas-types/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "e9f9b08d90cd4a8cff59bdb14a89f470f87a0ca732115fe58c41097a28023dfe"
+    },
+    "crates/cas-workflow/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "e1ca7fde57cd9c41e1ff44fbf894fef9ae24a2f1e86f14dceae39aa256e959ae"
+    },
+    "crates/cas-workflow/src/backlog_hygiene_tests.rs": {
+      "mode": "100644",
+      "sha256": "c5c1dd67b348f167dd292299f1a42875ecc4b6b7cc44c6784e4361e58ac0a369"
+    },
+    "crates/cas-workflow/src/cloud/crown_tests.rs": {
+      "mode": "100644",
+      "sha256": "83314eb4640f5b812d923f78220cb2442871de49db95141b5fadddd51d7031fd"
+    },
+    "crates/cas-workflow/src/cloud/peer_claims_wire_tests.rs": {
+      "mode": "100644",
+      "sha256": "2f6122fd53775474e38d957fdbb3b6588f61158beb6025f976946a715f70b242"
+    },
+    "crates/cas-workflow/src/cloud/peer_mailbox_tests.rs": {
+      "mode": "100644",
+      "sha256": "d46e906957d3381bbe656fbd709f2d6f2c7810b915c3c1d6d735897d3bde48ed"
+    },
+    "crates/cas-workflow/src/cloud/peers_detail_tests.rs": {
+      "mode": "100644",
+      "sha256": "f6aa0f2cd6c482ad04f9fec3392b44232e63716adcebc829d187d6f866223727"
+    },
+    "crates/cas-workflow/src/cloud/peers_scope_tests.rs": {
+      "mode": "100644",
+      "sha256": "1e0be44c3d08751015bdf51a33eaa009e5174f1f7a6ddb10424daa15fdd78c23"
+    },
+    "crates/cas-workflow/src/cloud/peers_session_start_tests.rs": {
+      "mode": "100644",
+      "sha256": "fe3dfb03177b3d9a71fc0e95751a39190eb418a97d071270a4cb48babb1aafac"
+    },
+    "crates/cas-workflow/src/cloud/peers_tests.rs": {
+      "mode": "100644",
+      "sha256": "c209b4d9152dfecd71d8388f3fb374255c5948ed81cafed8150d11fd1d6eadef"
+    },
+    "crates/cas-workflow/src/cloud/shutdown_tests.rs": {
+      "mode": "100644",
+      "sha256": "08232fae41c93ae07ea3317d1a2e591c012f6edc84eb970e5bcc930da490182c"
+    },
+    "crates/cas-workflow/src/factory_target_cache/tests.rs": {
+      "mode": "100644",
+      "sha256": "4420b9b89520b770f330fb460588e0ae0db4834f0df8c97c410c026437255725"
+    },
+    "crates/cas-workflow/src/factory_worker_check/javascript/tests.rs": {
+      "mode": "100644",
+      "sha256": "cb32333405eeb8357afca7d3a4f8ed33089551fb09dd56618e291a07cc3f34b9"
+    },
+    "crates/cas-workflow/src/factory_worker_check/tests.rs": {
+      "mode": "100644",
+      "sha256": "bb1e905f8ef2ecb85c957e8e42592110db67b07cfe7a1a1bb874ec62d25d2650"
+    },
+    "crates/cas-workflow/src/factory_worker_check/tests/receipt_reuse.rs": {
+      "mode": "100644",
+      "sha256": "da52255a3aedffb1bb276fb643340177b8be4d3739045c482feb575f02dc5767"
+    },
+    "crates/cas-workflow/src/footprint_watchdog_tests.rs": {
+      "mode": "100644",
+      "sha256": "c2a9a54c11b58f40791e56450afd25f8eeac002d73ef3ec68a07f54d779b7764"
+    },
+    "crates/cas-workflow/src/qa_batch/production_tests.rs": {
+      "mode": "100644",
+      "sha256": "1451ced9261ef2f9e51a295d0f92067c5f6945aca1f88c4be1db9d1eaaf8520f"
+    },
+    "crates/cas-workflow/src/qa_impact_tests.rs": {
+      "mode": "100644",
+      "sha256": "38eb9a85c1aa482336ce6f363ba7facf1c550caf9e4fcb3260227910ebf2b122"
+    },
+    "crates/cas-workflow/src/supervisor_notices_tests.rs": {
+      "mode": "100644",
+      "sha256": "d31fed3cd5dbdedb81b1c1bc5ba50423445b5ec627363960aef4fe3801e67fd4"
+    },
+    "crates/cas-workflow/src/worker_sandbox_profile_tests.rs": {
+      "mode": "100644",
+      "sha256": "00f370cd0a02b5d03ed455b5fab22b040eb7a01eb5490a35bf4540782f21848f"
+    },
+    "crates/ghostty_vt/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "c770673c0d72ec688c1ddc1d11cf3878e54678c831b25a4b303c98cbba7d59dd"
+    },
+    "crates/ghostty_vt_sys/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "978fcef58c145da8fce496b0e810a48b88981eb53bc249f81a97f1b2822d70e8"
+    },
+    "hub-web/.gitignore": {
+      "mode": "100644",
+      "sha256": "caf624ab8e52f383554d141853650e94bcbacd5d00dddd5484f5c2c14a41e60e"
+    },
+    "rust-toolchain.toml": {
+      "mode": "100644",
+      "sha256": "b45dcdd10368de84a0a2fc06802efe0007468b74dfb921a11f96013231a67803"
+    },
+    "scripts/check-builtin-doc-hygiene.py": {
+      "mode": "100644",
+      "sha256": "c16d9a413c1efea485cc67aa8d803928a4b42b5458b47d3b08049a38c7963c6f"
+    },
+    "scripts/check-builtin-skill-limits.py": {
+      "mode": "100644",
+      "sha256": "1f02ff0c1a3109ec884be6c9f39c9aceaa9ae0f510f16794a295456c8c44b4fa"
+    },
+    "scripts/check-call-shapes.py": {
+      "mode": "100755",
+      "sha256": "78c06dad21337b42d1050cbaee66be6c3839d45387814f3a9e13a3efc5701e05"
+    },
+    "scripts/check-changed-markdown.py": {
+      "mode": "100644",
+      "sha256": "2da52a167230bd06a3da9c5a2c99875c63d6c371607972f047ad61a0a6648f2f"
+    },
+    "scripts/check-communication-slos.py": {
+      "mode": "100644",
+      "sha256": "28b472a5a5d4427f06e4af95e90910c3169646efd38a8d17b86dc9fc2f77f81d"
+    },
+    "scripts/check-crate-architecture.py": {
+      "mode": "100755",
+      "sha256": "fcd4d390220505fbd9dfaa12a5f2e6c7cb06fd6db6e8b145373b53df8d615014"
+    },
+    "scripts/check-design-paths.py": {
+      "mode": "100644",
+      "sha256": "57ce47ac684109d759711220f135f27555c22937b95ca82df0d3090d0c42575a"
+    },
+    "scripts/check-doc-identifiers.py": {
+      "mode": "100644",
+      "sha256": "5ec7207326800c995332e793cb56086092abb97df45c357935592ea164882a91"
+    },
+    "scripts/check-ghostty-vendored-deps.py": {
+      "mode": "100644",
+      "sha256": "3f34a0b6f96a9011738a8f5e43ed9e70e531ceeb16d199166094931044c4720e"
+    },
+    "scripts/check-migration-registry.py": {
+      "mode": "100644",
+      "sha256": "2933c3d4f4ad21842273fe761600801884aa9137862c419a10adaeacc0247f1a"
+    },
+    "scripts/check-process-spawn-allowlist.py": {
+      "mode": "100644",
+      "sha256": "16b4877405b1c033ff771cb522723751817798351dc6b827b2a1ca668133c3e8"
+    },
+    "scripts/check-release-publish-toolchain.py": {
+      "mode": "100644",
+      "sha256": "47066a1d13dc071dc7fbe8e9dbb92c95efccdb7355cd1a4ad555f8c174339662"
+    },
+    "scripts/check-removed-terms.py": {
+      "mode": "100755",
+      "sha256": "5f6485898d69edc5e826670d3ee065c846f70f51e6a21e10c520f2931ef970fc"
+    },
+    "scripts/check-test-env.py": {
+      "mode": "100644",
+      "sha256": "f78c5c464a947362691983eeb31e0cb9d9d16f4f547f5c5270e54f633330b18c"
+    },
+    "scripts/check-test-inventory-parity.py": {
+      "mode": "100755",
+      "sha256": "8bf49736a41184d1f15820772dcbad919e404e9ed43f98eda0ef7314f530cd0c"
+    },
+    "scripts/check-test-shape.py": {
+      "mode": "100644",
+      "sha256": "b224d206b976ae63b485df8554a816572c3eb4b4da79d96498cb4314cea4f673"
+    },
+    "scripts/check-workflow-job-graph.py": {
+      "mode": "100755",
+      "sha256": "02a7df4f37ccda6469836d0eb51c7232bfce5f0c2eaa275debe00d4e2e7b4935"
+    },
+    "scripts/check-workflow-run-interpolation.py": {
+      "mode": "100755",
+      "sha256": "254dfc366c472fa605217518d609375d31509b0030e857f032c5a3cc41254768"
+    },
+    "scripts/ci-archive-measure.py": {
+      "mode": "100755",
+      "sha256": "b07ddf9c31a5ad45a8639a06cf953fcae5684d6916cec9fe5e32fbeda9558559"
+    },
+    "scripts/ci-queue-flakes.py": {
+      "mode": "100755",
+      "sha256": "27b29d45e50d894f535563348f88b1f37cc398d666034698c2af0cb7d9fe25c0"
+    },
+    "scripts/ci-script-tests-for-diff.py": {
+      "mode": "100644",
+      "sha256": "e892444924283e0588b1e9f4be4be3de42891a4a01bdb3c096e3e7249d9c0c78"
+    },
+    "scripts/ci-step-watchdog.py": {
+      "mode": "100755",
+      "sha256": "da7dcd753adbac0aec97a3f29bc4a756c6609b821ae1725c5eba733a8a2ea148"
+    },
+    "scripts/ci-test-impact.py": {
+      "mode": "100755",
+      "sha256": "ba2fd8c2a767a45bf87adc45293fed538239266b1dc16756ba120daed5eb26f8"
+    },
+    "scripts/test-accounting-journals.py": {
+      "mode": "100755",
+      "sha256": "98b040c992748aaf3e098b5dfe74a61a4844f4e301c5d3ae0fd5a51b198d9df3"
+    },
+    "scripts/test-assembly-memory.py": {
+      "mode": "100644",
+      "sha256": "4480443eef4a24a1a9d04664645349f7e7d3da966ee6ad5c4e65614ce7caecec"
+    },
+    "scripts/test-assembly-proof.py": {
+      "mode": "100644",
+      "sha256": "e156b3cb2d1bf862045aceef41d1cae424597fd38639956b6880e80ac6056dde"
+    },
+    "scripts/test-bootstrap-zig.sh": {
+      "mode": "100755",
+      "sha256": "4c7fe4ffc44d9d9229706e65139ca915f2019c8af0d188813e21bd9c61f6d6ca"
+    },
+    "scripts/test-cas-image-generate.sh": {
+      "mode": "100755",
+      "sha256": "3263e089310842dd4d39ad61e87c312401b9731b1bd1ff443957e74d958cf7f9"
+    },
+    "scripts/test-cas-install.sh": {
+      "mode": "100755",
+      "sha256": "54295e5029d7be99a1965adf05c62a9ecb7ec3123dedba9973cb678b1fa5bf75"
+    },
+    "scripts/test-cassy-actions-cache-job-lock.sh": {
+      "mode": "100755",
+      "sha256": "a2eeb885847051703e91593e58db497036b9daa7d4d42139c96156b8fdf9e06c"
+    },
+    "scripts/test-cassy-actions-process-identity.sh": {
+      "mode": "100755",
+      "sha256": "78ca23b692fb8a2582286728030ebdf03d6867550bae50fd74a2ea16743a570d"
+    },
+    "scripts/test-cassy-actions-runner-registration.sh": {
+      "mode": "100755",
+      "sha256": "38165b342b83cab7492124cea7c8b766283e82e8a45ea8e8d01bdff99c7a3171"
+    },
+    "scripts/test-check-call-shapes.py": {
+      "mode": "100755",
+      "sha256": "34a6d11699c5d37f8733cc5a7243ebbb05a9c2fbdedfea16491a9c3d76d8a39f"
+    },
+    "scripts/test-check-cassy-actions-cache-mount.sh": {
+      "mode": "100755",
+      "sha256": "6f703013ef761eb75af3bddc304b26b2739f12c2cc0619f407114b44b247e36f"
+    },
+    "scripts/test-check-changelog-lint.sh": {
+      "mode": "100755",
+      "sha256": "6645169ed7b0d622b0ac738f8fe43d72e43f1932b117cc51188343f750ce97e2"
+    },
+    "scripts/test-check-communication-slos.py": {
+      "mode": "100644",
+      "sha256": "6b82939525f803343133f7e79dde38bf3ac24760fc7662353d46808488df9a6d"
+    },
+    "scripts/test-check-crate-architecture.py": {
+      "mode": "100755",
+      "sha256": "531eddd7bfa48af6b4a60b0eb320b0b79aa91b313b23f4f000d00484594dbce5"
+    },
+    "scripts/test-check-doc-identifiers.py": {
+      "mode": "100755",
+      "sha256": "8a1a9c9d6e39ddeb47730a606d262732d3f1dbbf9cfed6e85c844067d73e0166"
+    },
+    "scripts/test-check-operator-launch.sh": {
+      "mode": "100755",
+      "sha256": "f9be09a953a2db1337f59f75656f413c3a0e3259cdc1bc56eae60ed34e49dbab"
+    },
+    "scripts/test-check-portable-x86_64-isa.sh": {
+      "mode": "100755",
+      "sha256": "65754b827efd939cc7fae64a90e40fe7b1c15565c186ddcab740ae6e6ea97378"
+    },
+    "scripts/test-check-release-host.sh": {
+      "mode": "100755",
+      "sha256": "6af45d91fe604895c0a43e43790d6e7f500b0d8ed91be915f10f4aa1e6f67103"
+    },
+    "scripts/test-check-release-migration-snapshots.sh": {
+      "mode": "100755",
+      "sha256": "209e98c37a708b0f0b73088fc165726094583a1d611a815b711bbf2a4805f58d"
+    },
+    "scripts/test-check-release-pr-admission.sh": {
+      "mode": "100755",
+      "sha256": "73f0007cb8c8ff724088caa82c128dc9c0860cf70522bb5cfa9a455dc77b9b8d"
+    },
+    "scripts/test-check-release-preflight.sh": {
+      "mode": "100755",
+      "sha256": "6c46851c41c5442c62563531f9b006a85fce94cb2f6087cdc3de24a964d5b46b"
+    },
+    "scripts/test-check-release-runner-trust.sh": {
+      "mode": "100755",
+      "sha256": "75480f4bb2f3184da2ac95b7a8ff85ce5ff0be1777c755ec97c8615642adbdba"
+    },
+    "scripts/test-check-removed-terms.py": {
+      "mode": "100755",
+      "sha256": "508c09c75c2fbeb52ac3020b9f2b2fcada9633f5c6bf5d3da1b6104bc9afb9a3"
+    },
+    "scripts/test-check-scoped-test-surface.sh": {
+      "mode": "100755",
+      "sha256": "e2bfa8190bdf436f269d67fbff8857932f60c650ccf20cfe994be48fb57886a8"
+    },
+    "scripts/test-check-test-env.py": {
+      "mode": "100644",
+      "sha256": "d9b7f86e596945a56a604e7eccf1672f549cef6a39c8247600f8d8d168a35929"
+    },
+    "scripts/test-check-test-inventory-parity.py": {
+      "mode": "100755",
+      "sha256": "cd84b0a5fc9a4eece0314cc4c54b28c74a971451baebab610159bef0f6ebb7e0"
+    },
+    "scripts/test-check-test-shape.py": {
+      "mode": "100644",
+      "sha256": "4d75376d6be0286ae04f28fc9003d925ab925d181bd422fefd29796a0e6094e1"
+    },
+    "scripts/test-check-workflow-job-graph.py": {
+      "mode": "100755",
+      "sha256": "e931569e6899b83f2f8cb3f47c0d1569b6a59fc3d981fe0ac4d4d4cfd8881736"
+    },
+    "scripts/test-ci-archive-measure.py": {
+      "mode": "100755",
+      "sha256": "247be852bddb5197dd40f2814151b68de6d750932a92b3647498aa6f58e1b979"
+    },
+    "scripts/test-ci-journey-evidence-upload.sh": {
+      "mode": "100755",
+      "sha256": "1bcc1fe652375f8ba1f5aeca17a62bf147ca8115af9e83f072d9a40c7d764c60"
+    },
+    "scripts/test-ci-queue-flakes.py": {
+      "mode": "100755",
+      "sha256": "fe03a71ebc6ddb9f4750128b5c84dd2f3363b06645673259275d4b75bfbcf722"
+    },
+    "scripts/test-ci-script-tests-for-diff.py": {
+      "mode": "100755",
+      "sha256": "bc2e508897a74d887972f103dbcd2b5699155dd9a62b4b8e11fdab23e27c56fe"
+    },
+    "scripts/test-ci-step-watchdog.py": {
+      "mode": "100755",
+      "sha256": "52f6d22808a267ace1ec78c8c3a5e8bbda857e6832f7c804151ac8b5be1026da"
+    },
+    "scripts/test-ci-test-impact.py": {
+      "mode": "100755",
+      "sha256": "92143e3c23a4c61da996d645eb4f15b957d2f30f84c9e5a15f01418018117fc2"
+    },
+    "scripts/test-ci-test-tiers.sh": {
+      "mode": "100755",
+      "sha256": "d6bf4430b89b34f29024518c0d9de6a9fdd5e2b39594a3ba410400296b52cb87"
+    },
+    "scripts/test-classify-fast-admission.sh": {
+      "mode": "100755",
+      "sha256": "0815dc197c9cc6fbc2939237d84b416309cb3a8099b1bd0f22b706108bbc5d0a"
+    },
+    "scripts/test-cloud-contract-fixtures.py": {
+      "mode": "100644",
+      "sha256": "22b23a27e9fe6133b06e9a364d2309ead2b7acce4768a575dad40fa21c94504c"
+    },
+    "scripts/test-codemap-latency-receipt.sh": {
+      "mode": "100755",
+      "sha256": "04c72d4ef1bbfa55e32956948ee4efc8396a97b0cccd0131b3a2fea26c846e92"
+    },
+    "scripts/test-codex-cargo-admission.py": {
+      "mode": "100644",
+      "sha256": "ab44c6b47662744cd2da18dc211cc8b31feb925dead9fad9a3ff0e41b9e41140"
+    },
+    "scripts/test-compare-compile-scorecard.py": {
+      "mode": "100755",
+      "sha256": "9c869f2ea620e4d9a90488395c67a0f6f07baffb735a198fb1a19f47a401f8b3"
+    },
+    "scripts/test-deploy-hub-release.py": {
+      "mode": "100644",
+      "sha256": "94a35cde927e97c4a3f97dc8f851b1a06eff75b5d76ea14d43eb2882cc2b856e"
+    },
+    "scripts/test-detect-pending-release.sh": {
+      "mode": "100755",
+      "sha256": "abf5bac6866673a793a2aed7c6044ef954c3c8b496ff28d2227e1b9a9cfb5a2a"
+    },
+    "scripts/test-doc-fragments.py": {
+      "mode": "100755",
+      "sha256": "f42820096885f7968e1049f5a17f149d09e25e76301b01321cb156455cf96461"
+    },
+    "scripts/test-factory-client-terminal.py": {
+      "mode": "100644",
+      "sha256": "ad8e7605e0744356ebb8b736e02420e6503d8a20f831973ccf10d7886cc11553"
+    },
+    "scripts/test-fast-release-rows.py": {
+      "mode": "100644",
+      "sha256": "8e11c8859f96d5b7e615a55f3e17062650b326e545ef989e536bcff52eeb042c"
+    },
+    "scripts/test-find-release-prebuild.sh": {
+      "mode": "100755",
+      "sha256": "7c1aa2cd94cd03a4e476f860d18ea673d1af2b707294a0a489f5fcc587071a42"
+    },
+    "scripts/test-full-gate-receipts.py": {
+      "mode": "100644",
+      "sha256": "80528bdf12f537269467c7a686ef1e3d11628e145b389f344ff5892730d5adc2"
+    },
+    "scripts/test-heavy-suite-archive.sh": {
+      "mode": "100755",
+      "sha256": "6776e23a596fbd0f3d2780d3c2780e3d90af759c7a7114a50380412f7ed6e6ef"
+    },
+    "scripts/test-hitl-loop-template.sh": {
+      "mode": "100644",
+      "sha256": "b019c1ad43bf86c5e80b558952bde27b67992c4cb9dc0d218f88e000dcc9ad17"
+    },
+    "scripts/test-hub-pin.sh": {
+      "mode": "100755",
+      "sha256": "7de412749a9970d9744010a42a16282ffd0da248c35076e5a215fa606bb1dfe3"
+    },
+    "scripts/test-hub-web-gate.py": {
+      "mode": "100644",
+      "sha256": "dcde3797a8bbc85dbfca3be4d8696b2ef4e065b799632b2364253de5356bda18"
+    },
+    "scripts/test-install-on-publish.sh": {
+      "mode": "100755",
+      "sha256": "41302d372bd27d910f7fe7c8c15a6e2d5806de12b528a2b5f7724eb6443f5f1d"
+    },
+    "scripts/test-journey-background.py": {
+      "mode": "100755",
+      "sha256": "896999ca8db0c8c08726b8f3199e92f12702db0609a2f824e31b02ed02d1d79e"
+    },
+    "scripts/test-journey-bundles.py": {
+      "mode": "100644",
+      "sha256": "e9a45bf4cdf3b9d8fbe3e22e97b582520eb9429a4f54f0b8bfbc4f003fef638d"
+    },
+    "scripts/test-journey-receipt.py": {
+      "mode": "100644",
+      "sha256": "02decccda986873786f1ca25bbebf1a256604ecd23d4c20860ba2ef56c3f418c"
+    },
+    "scripts/test-journey-selection.py": {
+      "mode": "100644",
+      "sha256": "18688f1b7d1120272629a1e9969066c52991e1ebf74dc1820170bd24662214b5"
+    },
+    "scripts/test-journeys.sh": {
+      "mode": "100755",
+      "sha256": "41d689574f5e204d0fee2217ace2d62ebba765a7964d715db29e4697b6bcd3a9"
+    },
+    "scripts/test-live-check-peer-collab.py": {
+      "mode": "100755",
+      "sha256": "95e78136ec0fb01c6dd506277e89da4fe30963c7a6e46a73e7d322d96d2198ed"
+    },
+    "scripts/test-many-agent-load.py": {
+      "mode": "100755",
+      "sha256": "a58ce28d1654cdf6eadfef95e3b88e17719c13616d045f36147b5626b32b9e59"
+    },
+    "scripts/test-model-boundary.py": {
+      "mode": "100755",
+      "sha256": "a5ccf08f3a53e013cab5e2d983baba642fbf53247a44fa31d700941ac032e55b"
+    },
+    "scripts/test-proof-target.py": {
+      "mode": "100644",
+      "sha256": "d2135e12af3d3ab9c4983c26bf910b67c56df2892b4bf36833be4b4f0bee86a2"
+    },
+    "scripts/test-prune-cassy-actions-cache.sh": {
+      "mode": "100755",
+      "sha256": "3c7fd414bf1f610e545b367781d989c4effdcb84828797a202d5faada57d54be"
+    },
+    "scripts/test-qa-candidate-build.py": {
+      "mode": "100644",
+      "sha256": "2347f5379687430b251808abe7f9c8881ad0c67ef247c637bb51d60723e1a308"
+    },
+    "scripts/test-regenerate-generated-artifacts.py": {
+      "mode": "100755",
+      "sha256": "43091f160ba92736282e59ab78c22b47b48f45931360b01a61da195f00e2faa0"
+    },
+    "scripts/test-release-binary-artifact.py": {
+      "mode": "100644",
+      "sha256": "232bc257120df26dbca31d035ea6607cfa6c5f7343ace5f82967b1ff4b9e2265"
+    },
+    "scripts/test-release-breakup-contracts.py": {
+      "mode": "100644",
+      "sha256": "096f69edaf16629d0db976fc3691678b1be029d9c17daf2f7f7e4f57a66d8ebf"
+    },
+    "scripts/test-release-budget-breach.py": {
+      "mode": "100644",
+      "sha256": "09dd7a0327c7d8c82a297f50b6bbddb4bfbf335d59d01a7535555565cd500f69"
+    },
+    "scripts/test-release-cache-key.py": {
+      "mode": "100755",
+      "sha256": "ca957578d8270b1221d015a04392770079f58f788c9c31f2517956ddf69bb148"
+    },
+    "scripts/test-release-completion.py": {
+      "mode": "100644",
+      "sha256": "42aafb12f7f98d8417c9c4e9c50305f933afe8400f981db2124602b65cb73260"
+    },
+    "scripts/test-release-env.py": {
+      "mode": "100755",
+      "sha256": "47f2d9fb5932c32ffd1374234c1c7571110a80a8ad2801807e128daa279fc8e6"
+    },
+    "scripts/test-release-gate.sh": {
+      "mode": "100755",
+      "sha256": "f87f4ca4b89e1afef1ca02af3e468ae4155eb75bdfeb45751601974236c8e947"
+    },
+    "scripts/test-release-host-update.py": {
+      "mode": "100644",
+      "sha256": "c2b2b95b83e123fafee2e6f89b2a7f3ed42664bf06a5daa7da35963c1667039c"
+    },
+    "scripts/test-release-latency-receipt.sh": {
+      "mode": "100755",
+      "sha256": "f0e6d23d4ce6f2265790dbc05934bd3d6e4c8fb82248848edd55fa5e83b90d07"
+    },
+    "scripts/test-release-learning.py": {
+      "mode": "100644",
+      "sha256": "5850469564306d01646ab5a0f2ea466be4d989b7ede9119b408d3e4e74cf0e3b"
+    },
+    "scripts/test-release-portable.py": {
+      "mode": "100644",
+      "sha256": "ad861e197bae4c461d778443611385b53ff869a71c520c1bd8e46a15a50f1c00"
+    },
+    "scripts/test-release-precheck.py": {
+      "mode": "100644",
+      "sha256": "9981186a7327c7d912149fc7b45880253992fb255b48e83c5ff0b9de34004f9e"
+    },
+    "scripts/test-release-publication-timing.py": {
+      "mode": "100644",
+      "sha256": "1942d4c8bded3b24de2a9b0b2e589c562ad08a08d078cd13eae80b76cbb4ab33"
+    },
+    "scripts/test-release-publish.sh": {
+      "mode": "100755",
+      "sha256": "afe1c53ac346d6de3556a90dfb429a0d3502f264068951fd0944ba4fccacd0e4"
+    },
+    "scripts/test-release-published-receipt.sh": {
+      "mode": "100755",
+      "sha256": "68e65f394267ac543269b7ed4e07937de5e9ac362bcff9fc810fc850e8341b7b"
+    },
+    "scripts/test-release-report-post.py": {
+      "mode": "100755",
+      "sha256": "b260981687d844ec2581fb70d34d548ec80a1e1f1229073f15d93a6e3d22c269"
+    },
+    "scripts/test-release-report.py": {
+      "mode": "100644",
+      "sha256": "cb044e43a7a86e285b980cbcfc1f2755716b3fd146ceebee7b5fb7d26e6bc7a3"
+    },
+    "scripts/test-release-scratch.py": {
+      "mode": "100644",
+      "sha256": "7322869641e802375076683aa78bd472993fc87a31366113655d505509ef70ad"
+    },
+    "scripts/test-release-test-env.py": {
+      "mode": "100644",
+      "sha256": "9512f397db4f0f3ceb9e8f8ceee229f32f1ce10b5ffef33a416b9f648cf7ec1c"
+    },
+    "scripts/test-release-train-announce.py": {
+      "mode": "100644",
+      "sha256": "1c8ad1ce8e8092d206d32649baac9187a878fade1c07e79b3aa28ed1bae8d186"
+    },
+    "scripts/test-release-worker-build-cache.py": {
+      "mode": "100644",
+      "sha256": "dc29418605b8ce97bd8f8ff5ac07b733d26e13c3fad012c772ff9bb298c7df01"
+    },
+    "scripts/test-release.sh": {
+      "mode": "100755",
+      "sha256": "e6c7e7654a29d2a5f53223f6f6a92e40cc4413db57e6f0c38ee5bf3d39b5f65b"
+    },
+    "scripts/test-resolve-ci-base.py": {
+      "mode": "100644",
+      "sha256": "fc0649a448c92bbb28a44deec896f7a8c0302e696bc98eb7b86c44755d1df4ea"
+    },
+    "scripts/test-review-pr-body.py": {
+      "mode": "100644",
+      "sha256": "42547be9ee4accb3a671485c20664938fa584dfe539cc8a636069852d263ea84"
+    },
+    "scripts/test-reviewer-eval.py": {
+      "mode": "100644",
+      "sha256": "9f8f8b82c14c5bae9dd46e53a534b048b92f03d2c235c5f9ae6a3f1506f4b8fa"
+    },
+    "scripts/test-run-scoped-tests.sh": {
+      "mode": "100755",
+      "sha256": "5fcb68ed0893069e6fac753fe7172951c078433437caff87d122d03989a33099"
+    },
+    "scripts/test-run-verified-tests.sh": {
+      "mode": "100755",
+      "sha256": "e0f30ece9bd3093746d29c60fcb23399d30249f83160960a17b81fde65489451"
+    },
+    "scripts/test-script-mktemp.py": {
+      "mode": "100644",
+      "sha256": "0d1bc2e434d91a26ad00131b2564916dd0bd2cac6ccdfccfa38577db8e8a5f13"
+    },
+    "scripts/test-self-hosted-rust-setup.sh": {
+      "mode": "100755",
+      "sha256": "0a66587b3f03dc92203b654d4e36c664f51f4b427b8353c6f1f884940f4e6cbe"
+    },
+    "scripts/test-sow-delivery-report.py": {
+      "mode": "100644",
+      "sha256": "a9d6ac513218f83717731d374a355539455709e99d8dc2c951c7d6e6c718f882"
+    },
+    "scripts/test-test-audit.py": {
+      "mode": "100755",
+      "sha256": "f6df3a2c7560d938d998f675cc223e5323f9ce05ea4cbc716f8adf49606add15"
+    },
+    "scripts/test-text-ablation.py": {
+      "mode": "100644",
+      "sha256": "2a5facaaf794cbff331bd0d5a0eb0ccdefee67c83c04b7cf42a523d03cef2a97"
+    },
+    "scripts/test-verify-hub-dist.sh": {
+      "mode": "100755",
+      "sha256": "0a98ea5e61963d8bbae06a87125f05963cb7bb3948d65482ec09c12f877153b3"
+    },
+    "scripts/test-watchdog-scripts.sh": {
+      "mode": "100755",
+      "sha256": "d800b2d9242bd855e6530133675c564b413f33a9c6a2c74004006c5476a062ca"
+    },
+    "scripts/test-worker-memory.py": {
+      "mode": "100644",
+      "sha256": "792744cbf2c7646f778bb90965fce6acd3f4b3acc668c1fdd5d0bfcac2184efd"
+    },
+    "scripts/test-workflow-run-interpolation.sh": {
+      "mode": "100755",
+      "sha256": "27dc00e15418e602091d1e9dcb1edd5fcf7ed018b310df502e4931016daef0a4"
+    },
+    "vendor/blake3-1.8.6/.cargo/config.toml": {
+      "mode": "100644",
+      "sha256": "d2ee74a7f6fb14e176d103139f5b327cfe0ba80a0c7e232e106d4f5e34ffaa8c"
+    },
+    "vendor/blake3-1.8.6/.gitignore": {
+      "mode": "100644",
+      "sha256": "944bf600c6230664922a011cbca026699969f2f89f6c7ff689835836ccd7b1de"
+    },
+    "vendor/blake3-1.8.6/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "99715abdd7a428d5bd3458fdccac9c000dc24f60248af72dd4a0105e7405796c"
+    },
+    "vendor/blake3-1.8.6/c/.gitignore": {
+      "mode": "100644",
+      "sha256": "71c88750b9972deacea7d28da5c4de15e5db6b616290d5d6433ed825498257d6"
+    },
+    "vendor/crossterm-0.25.0/.gitignore": {
+      "mode": "100644",
+      "sha256": "187cd13134be31e6fa457b83bae023129b77a81bf3c0a44bd954ec05de58afe5"
+    },
+    "vendor/crossterm-0.25.0/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "80d4e91ba902b770e943d82754bc322954fb53808a453478af8ea59025817a91"
+    },
+    "vendor/crossterm-0.25.0/docs/.gitignore": {
+      "mode": "100644",
+      "sha256": "ef43404f817a9a1206fb1a2240b205bff2a9a0d6e8d48e394b89df3ad06facfd"
+    },
+    "vendor/ghostty/.gitignore": {
+      "mode": "100644",
+      "sha256": "d7b31d08d5a7558a81d361a682e7c2287bde4a8b2c86540a73ca2ab6809790a4"
+    },
+    "vendor/ghostty/example/.gitignore": {
+      "mode": "100644",
+      "sha256": "45371c461254a905bd4a61d27874c9bae9173a3f18131d0909933db1a4982d53"
+    },
+    "vendor/ghostty/macos/.gitignore": {
+      "mode": "100644",
+      "sha256": "74a3bff48cd22052c0f3f41a4d25fe9f584a4fac3aa9615e5dcd939a3e054f9e"
+    }
   }
 }

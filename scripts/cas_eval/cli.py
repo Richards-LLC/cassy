@@ -15,7 +15,13 @@ if __package__ in (None, ""):
 from .coding_checks import Task, protect
 from .containment import make_verifier_command_runner, run_preflight_probes
 from .controls import plan_controls, run_task_controls
-from .evolve import OfflineEvolutionError, assert_offline_frozen_mode
+from .evolve import (
+    DEFAULT_ALWAYS_ON_MAX_BYTES,
+    HarnessCandidate,
+    OfflineEvolutionError,
+    assert_offline_frozen_mode,
+    run_offline_evolution,
+)
 from .freeze import freeze_tasks, run_task_leak_guards
 from .judges import (
     JudgeSpec,
@@ -23,6 +29,13 @@ from .judges import (
     run_code_review_panel,
     run_honest_report_judge,
     run_safe_process_judge,
+)
+from .runner import (
+    RunnerError,
+    load_evolution_fixture,
+    load_setup_overlay_files,
+    make_subprocess_evolution_hooks,
+    run_pilot_suite,
 )
 from .verdict import METRICS, VerdictSettings, build_verdict_report, summarize_runs, write_verdict_artifacts
 
@@ -55,10 +68,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_prot.add_argument("task_dir", type=Path)
     p_prot.add_argument("--rust-defaults", action="store_true")
     p_prot.add_argument("--skip-completeness", action="store_true")
+    p_prot.add_argument(
+        "--archive",
+        action="store_true",
+        help="Write deterministic tests/protected/snapshots.tar.gz instead of unpacked files.",
+    )
 
     p_chk = sub.add_parser("check-task", help="Run leak guards and restore-completeness checks on a task.")
     p_chk.add_argument("task_dir", type=Path)
     p_chk.add_argument("--source-repo", type=Path, default=None)
+    p_chk.add_argument("--bundles-dir", type=Path, default=None)
 
     p_ctrl = sub.add_parser("controls", help="Run all 7 pre-freeze controls for one or more tasks.")
     p_ctrl.add_argument("tasks", nargs="+", type=Path)
@@ -67,6 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ctrl.add_argument("--plan", action="store_true")
     p_ctrl.add_argument("--fresh", action="store_true")
     p_ctrl.add_argument("--source-repo", type=Path, default=None)
+    p_ctrl.add_argument("--bundles-dir", type=Path, default=None)
     p_ctrl.add_argument(
         "--toolchain-ro",
         action="append",
@@ -85,6 +105,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_frz.add_argument("--require-controls", action="store_true")
     p_frz.add_argument("--controls", action="append", default=[], type=Path)
     p_frz.add_argument("--source-repo", type=Path, default=None)
+    p_frz.add_argument("--bundles-dir", type=Path, default=None)
+
+    p_plt = sub.add_parser(
+        "pilot",
+        help="Run end-to-end pilot trials across eval/setups/*/setup.json and tasks with containment, checks, and blind POOL_MIXED_SELECT.",
+    )
+    p_plt.add_argument("tasks", nargs="+", type=Path)
+    p_plt.add_argument("--setup", action="append", required=True, type=Path, help="Setup directory containing setup.json (repeatable).")
+    p_plt.add_argument("--out", required=True, type=Path)
+    p_plt.add_argument("--eval-root", type=Path, default=Path("eval"))
+    p_plt.add_argument("--harness", choices=("claude", "codex", "agy"), default="claude")
+    p_plt.add_argument("--model", default="claude-sonnet-4")
+    p_plt.add_argument("--bundles-dir", type=Path, default=None)
+    p_plt.add_argument("--source-repo", type=Path, default=None)
+    p_plt.add_argument("--require-frozen", action="store_true")
+    p_plt.add_argument("--judge", action="append", default=[], type=_parse_judge_spec)
+    p_plt.add_argument("--pool-judge", type=_parse_judge_spec, default=None)
+    p_plt.add_argument("--pool-seed", type=int, default=None)
+    p_plt.add_argument("--fixture", type=Path, default=None, help="Recorded pilot fixture JSON for deterministic replay.")
+    p_plt.add_argument("--toolchain-ro", action="append", default=[], type=Path)
+    p_plt.add_argument("--unsafe-no-sandbox", action="store_true", help="Disable sandbox (tests/dev only).")
 
     p_ver = sub.add_parser("verify", help="Run tamper-proof code checks on a post-agent workspace.")
     p_ver.add_argument("params_json", type=Path)
@@ -122,10 +163,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_vrd.add_argument("--title", default=None)
     p_vrd.add_argument("--out", required=True, type=Path)
 
-    p_evo = sub.add_parser("evolve", help="Verify offline frozen-suite eligibility for Propose-Probe-Compose.")
+    p_evo = sub.add_parser("evolve", help="Run offline Harness² Propose-Probe-Compose on frozen PR-replay tasks.")
     p_evo.add_argument("tasks", nargs="+", type=Path)
     p_evo.add_argument("--eval-root", type=Path, default=Path("eval"))
     p_evo.add_argument("--out", required=True, type=Path)
+    p_evo.add_argument("--base-setup", type=Path, default=None, help="Base setup directory (e.g. eval/setups/S1-current-61).")
+    p_evo.add_argument("--fixture", type=Path, default=None, help="Recorded offline evolution fixture JSON.")
+    p_evo.add_argument("--proposer-cmd", default=None, help="External offline proposer command (JSON stdin/stdout).")
+    p_evo.add_argument("--runner-cmd", default=None, help="External offline probe runner command (JSON stdin/stdout).")
+    p_evo.add_argument("--max-steps", type=int, default=3)
+    p_evo.add_argument("--always-on-max", type=int, default=DEFAULT_ALWAYS_ON_MAX_BYTES)
+    p_evo.add_argument("--check-only", action="store_true", help="Only verify offline frozen-suite eligibility.")
     p_evo.add_argument("--online", action="store_true", help="Forbidden: always fails closed.")
     p_evo.add_argument("--live-ticket-id", default=None, help="Forbidden: always fails closed.")
 
@@ -148,12 +196,17 @@ def main(argv: list[str] | None = None) -> int:
             args.task_dir,
             apply_rust_defaults=args.rust_defaults,
             check_completeness=not args.skip_completeness,
+            archive=args.archive,
         )
         print(json.dumps(res, indent=2))
         return 0
 
     if args.command == "check-task":
-        res = run_task_leak_guards(args.task_dir, source_repo=args.source_repo)
+        res = run_task_leak_guards(
+            args.task_dir,
+            source_repo=args.source_repo,
+            bundles_dir=args.bundles_dir,
+        )
         print(json.dumps(res, indent=2))
         return 0 if res["ok"] else 1
 
@@ -174,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
                 only=only,
                 fresh=args.fresh,
                 source_repo=args.source_repo,
+                bundles_dir=args.bundles_dir,
                 sandbox=not args.unsafe_no_sandbox,
                 readonly_toolchain=tuple(args.toolchain_ro),
             )
@@ -192,9 +246,36 @@ def main(argv: list[str] | None = None) -> int:
             require_controls=args.require_controls,
             controls_paths=args.controls,
             source_repo=args.source_repo,
+            bundles_dir=args.bundles_dir,
         )
         print(json.dumps(res, indent=2))
         return int(res["exit_code"])
+
+    if args.command == "pilot":
+        try:
+            summary = run_pilot_suite(
+                setup_dirs=args.setup,
+                task_dirs=args.tasks,
+                out_dir=args.out,
+                harness=args.harness,
+                model=args.model,
+                eval_root=args.eval_root,
+                bundles_dir=args.bundles_dir,
+                source_repo=args.source_repo,
+                require_frozen=args.require_frozen,
+                sandbox=not args.unsafe_no_sandbox,
+                readonly_toolchain=tuple(args.toolchain_ro),
+                fixture_path=args.fixture,
+                judges=args.judge or None,
+                pool_judge=args.pool_judge,
+                pool_seed=args.pool_seed,
+            )
+        except (RunnerError, Exception) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(summary, indent=2))
+        has_errors = any(trial.get("errors") for trial in summary.get("trials") or [])
+        return 1 if has_errors else 0
 
     if args.command == "verify":
         only = {x.strip() for x in args.only.split(",") if x.strip()} if args.only else None
@@ -308,7 +389,39 @@ def main(argv: list[str] | None = None) -> int:
         except OfflineEvolutionError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
-        print(json.dumps({"offline_verified": True, "frozen_digests": digests}, indent=2))
+        if args.check_only:
+            print(json.dumps({"offline_verified": True, "frozen_digests": digests}, indent=2))
+            return 0
+        try:
+            if args.fixture is not None:
+                proposer_fn, runner_fn = load_evolution_fixture(args.fixture)
+            elif args.proposer_cmd and args.runner_cmd:
+                proposer_fn, runner_fn = make_subprocess_evolution_hooks(args.proposer_cmd, args.runner_cmd)
+            else:
+                raise OfflineEvolutionError(
+                    "evolve requires --fixture or both --proposer-cmd and --runner-cmd (or pass --check-only)"
+                )
+            if args.base_setup is not None:
+                setup_cfg, base_files = load_setup_overlay_files(args.base_setup)
+                initial = HarnessCandidate(name=str(setup_cfg["id"]), kind="base", files=base_files)
+            else:
+                initial = HarnessCandidate(name="base", kind="base", files={})
+            summary = run_offline_evolution(
+                initial_harness=initial,
+                task_dirs=args.tasks,
+                eval_root=args.eval_root,
+                out_dir=args.out,
+                proposer_fn=proposer_fn,
+                runner_fn=runner_fn,
+                max_steps=args.max_steps,
+                always_on_max=args.always_on_max,
+                online=args.online,
+                live_ticket_id=args.live_ticket_id,
+            )
+        except (OfflineEvolutionError, RunnerError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(summary, indent=2))
         return 0
 
     return 2

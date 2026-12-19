@@ -13,7 +13,9 @@ __all__ = [
     "containment",
     "controls",
     "evolve",
+    "experience",
     "freeze",
     "judges",
+    "runner",
     "verdict",
 ]

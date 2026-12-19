@@ -440,4 +440,117 @@ fn post_tool_captures_claude_agy_codex_skill_reads_and_rejects_non_reads_and_fai
         )
         .unwrap();
     assert_eq!(agy_worker_visible, 1, "Agy role builtin must stay model_visible=1");
+
+    let catalog_visibility = |db: &rusqlite::Connection, session_id: &str, skill: &str| {
+        use rusqlite::OptionalExtension;
+        db.query_row(
+            "SELECT m.model_visible
+             FROM session_skill_catalogs c
+             JOIN skill_catalog_members m ON m.catalog_sha256 = c.catalog_sha256
+             WHERE c.session_id = ?1 AND m.skill_name = ?2",
+            rusqlite::params![session_id, skill],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .unwrap()
+    };
+
+    // Negative control (cas-6093): uninstalled user-optional builtins must not be
+    // recorded on a non-frontend repo, while user-installed builtins remain recorded.
+    for (session_id, expected_user_visible) in [
+        ("sess-claude", 1),
+        ("sess-codex", 1),
+        ("sess-agy", 0),
+    ] {
+        for opt_skill in ["cas-frontend-engineering", "cas-technical-drawing"] {
+            assert_eq!(
+                catalog_visibility(&db, session_id, opt_skill),
+                None,
+                "{session_id} must omit uninstalled user-optional builtin {opt_skill}"
+            );
+        }
+        for user_skill in ["fallow", "cas-playwright-debug"] {
+            assert_eq!(
+                catalog_visibility(&db, session_id, user_skill),
+                Some(expected_user_visible),
+                "{session_id} must still record user-installed builtin {user_skill}"
+            );
+        }
+    }
+    drop(db);
+
+    // Installing an optional skill in the project's harness skill directory records it
+    // for that harness without leaking into other harnesses.
+    let fe_dir = project.path().join(".claude/skills/cas-frontend-engineering");
+    std::fs::create_dir_all(&fe_dir).unwrap();
+    std::fs::write(
+        fe_dir.join("SKILL.md"),
+        "---\nname: cas-frontend-engineering\ndescription: Project optional skill\n---\n\nBody\n",
+    )
+    .unwrap();
+    for (harness, session_id) in [
+        ("claude", "sess-claude-project-opt"),
+        ("codex", "sess-codex-project-opt"),
+    ] {
+        env.set("CAS_HOOK_HARNESS", harness);
+        crate::hooks::build_context(
+            &HookInput {
+                session_id: session_id.into(),
+                cwd: cwd.clone(),
+                hook_event_name: "SessionStart".into(),
+                ..Default::default()
+            },
+            5,
+            &cas_root,
+        )
+        .unwrap();
+    }
+
+    // Opting in via `~/.cas/config.toml` `[skills].optional` includes the user-optional skill.
+    let host_cas = env.home().join(".cas");
+    std::fs::create_dir_all(&host_cas).unwrap();
+    std::fs::write(
+        host_cas.join("config.toml"),
+        "[skills]\noptional = [\"cas-technical-drawing\"]\n",
+    )
+    .unwrap();
+    env.set("CAS_HOOK_HARNESS", "claude");
+    crate::hooks::build_context(
+        &HookInput {
+            session_id: "sess-claude-user-opt".into(),
+            cwd: cwd.clone(),
+            hook_event_name: "SessionStart".into(),
+            ..Default::default()
+        },
+        5,
+        &cas_root,
+    )
+    .unwrap();
+
+    let db = conn.lock().unwrap();
+    assert_eq!(
+        catalog_visibility(&db, "sess-claude-project-opt", "cas-frontend-engineering"),
+        Some(1),
+        "project-installed optional skill must be recorded for its harness"
+    );
+    assert_eq!(
+        catalog_visibility(&db, "sess-claude-project-opt", "cas-technical-drawing"),
+        None,
+        "uninstalled user-optional skill must remain absent"
+    );
+    assert_eq!(
+        catalog_visibility(&db, "sess-codex-project-opt", "cas-frontend-engineering"),
+        None,
+        "Claude project optional skill must not leak into Codex catalog"
+    );
+    assert_eq!(
+        catalog_visibility(&db, "sess-claude-user-opt", "cas-technical-drawing"),
+        Some(1),
+        "user-level [skills].optional opt-in must be recorded at SessionStart"
+    );
+    assert_eq!(
+        catalog_visibility(&db, "sess-claude-user-opt", "cas-frontend-engineering"),
+        Some(1),
+        "project-installed optional skill stays recorded alongside user opt-in"
+    );
 }

@@ -130,7 +130,7 @@ fn record_session_skill_catalog(
     let honors_dmi = harness_cli != cas_mux::SupervisorCli::Codex;
 
     let mut members: std::collections::BTreeMap<String, bool> = std::collections::BTreeMap::new();
-    for file in cas_runtime::builtins::skill_catalog_for_harness(harness_cli) {
+    for file in cas_runtime::builtins::user_skill_catalog_for_harness(harness_cli) {
         let Some(skill_name) = file
             .path
             .strip_prefix("skills/")

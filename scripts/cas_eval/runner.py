@@ -13,10 +13,13 @@ Bridges Wave B2 (`eval/setups/`, `eval/tasks/`, `eval/rubrics/`) with Wave B1:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import platform
 import shutil
 import subprocess
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -29,9 +32,12 @@ from .adapters import (
 )
 from .coding_checks import CLEAN_GIT_ENV, Task, sha256_file
 from .containment import (
+    DEFAULT_MODEL_API_HOSTS,
     AgentSandboxSpec,
+    LoopbackAllowlistProxy,
     TrialPaths,
     build_agent_command,
+    cleanup_and_verify_zero_pids,
     make_verifier_command_runner,
 )
 from .controls import (
@@ -447,6 +453,7 @@ def run_pilot_trial(
     judges: list[JudgeSpec] | None = None,
     judge_provider_fn: Callable[[JudgeSpec, str, dict], dict] | None = None,
     check_leaks: bool = True,
+    target_platform: str | None = None,
 ) -> dict:
     """Execute one setup x task pilot trial end-to-end with setup overlays, containment, verification, and judging."""
     task_path = Path(task_dir).resolve()
@@ -485,6 +492,7 @@ def run_pilot_trial(
         agent_dir=paths.agent_dir,
         snapshot_dir=trusted_setup_dir,
     )
+    codemap_present_after_setup = (paths.tree_dir / ".claude" / "CODEMAP.md").exists()
 
     adapter = get_adapter(harness)
     final_output_path = paths.agent_dir / "codex-final.txt"
@@ -495,29 +503,115 @@ def run_pilot_trial(
     else:
         raw_argv = adapter.build_command(model)
 
-    agent_env = isolated_agent_env(paths.agent_dir)
-    sandbox_spec = AgentSandboxSpec(
-        paths=paths,
-        readonly_toolchain=tuple(Path(p).resolve() for p in readonly_toolchain),
-        forbidden_host_paths=(task_path,),
+    agent_cfg = task_toml.get("agent") or {}
+    timeout_sec = int(agent_cfg.get("timeout_sec") or 1800)
+    network_mode = str(agent_cfg.get("network_mode") or "allowlist").strip().lower()
+    raw_allowed = agent_cfg.get("allowed_hosts")
+    allowed_hosts = (
+        tuple(str(h).strip() for h in raw_allowed if str(h).strip())
+        if isinstance(raw_allowed, list) and raw_allowed
+        else DEFAULT_MODEL_API_HOSTS
     )
-    launch_argv = (
-        build_agent_command(raw_argv, sandbox_spec)
-        if (sandbox and agent_runner is None)
-        else raw_argv
-    )
-    timeout_sec = int((task_toml.get("agent") or {}).get("timeout_sec") or 1800)
-    trajectory = run_adapter_command(
-        harness,
-        launch_argv,
-        prompt=instruction,
-        cwd=paths.tree_dir,
-        env=agent_env,
-        timeout_sec=timeout_sec,
-        model=model,
-        final_output_path=final_output_path if harness == "codex" else None,
-        runner=agent_runner,
-    )
+
+    proxy_mode = "none"
+    proxy: LoopbackAllowlistProxy | None = None
+    cleanup_info: dict | None = None
+    if sandbox and agent_runner is None:
+        plat = (target_platform or platform.system()).lower()
+        with contextlib.ExitStack() as stack:
+            proxy_port: int | None = None
+            proxy_socket: Path | None = None
+            if network_mode != "none":
+                if plat == "linux":
+                    candidate_sock = trial_root / "p.sock"
+                    if len(str(candidate_sock).encode("utf-8")) < 100:
+                        sock_path = candidate_sock
+                    else:
+                        sock_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ce-px-")))
+                        sock_path = sock_dir / "p.sock"
+                    proxy = stack.enter_context(
+                        LoopbackAllowlistProxy(allowed_hosts=allowed_hosts, unix_socket_path=sock_path)
+                    )
+                    proxy_socket = sock_path
+                    proxy_mode = "uds"
+                elif plat == "darwin":
+                    proxy = stack.enter_context(LoopbackAllowlistProxy(allowed_hosts=allowed_hosts))
+                    proxy_port = proxy.port
+                    proxy_mode = "loopback"
+
+            agent_env = isolated_agent_env(paths.agent_dir, proxy_port=proxy_port)
+            agent_env["CARGO_TARGET_DIR"] = str(paths.agent_target_dir)
+            sandbox_spec = AgentSandboxSpec(
+                paths=paths,
+                readonly_toolchain=tuple(Path(p).resolve() for p in readonly_toolchain),
+                proxy_port=proxy_port,
+                proxy_socket=proxy_socket,
+                forbidden_host_paths=(task_path,),
+            )
+            launch_argv = build_agent_command(raw_argv, sandbox_spec, target_platform=plat)
+
+            def _contained_exec(
+                argv: list[str],
+                *,
+                input: str | None = None,
+                cwd: str | None = None,
+                env: dict[str, str] | None = None,
+                capture_output: bool = True,
+                text: bool = True,
+                timeout: int | None = None,
+            ) -> subprocess.CompletedProcess:
+                nonlocal cleanup_info
+                proc = subprocess.Popen(
+                    argv,
+                    cwd=cwd,
+                    env=env,
+                    stdin=subprocess.PIPE if input is not None else None,
+                    stdout=subprocess.PIPE if capture_output else None,
+                    stderr=subprocess.PIPE if capture_output else None,
+                    text=text,
+                    start_new_session=os.name == "posix",
+                )
+                pgid = (
+                    proc.pid
+                    if (os.name == "posix" and isinstance(proc.pid, int) and proc.pid > 0 and proc.pid != os.getpid())
+                    else None
+                )
+                try:
+                    try:
+                        out, err = proc.communicate(input=input, timeout=timeout)
+                    except subprocess.TimeoutExpired:
+                        cleanup_and_verify_zero_pids(pgid=pgid, run_dir=paths.run_dir, wait_seconds=3.0)
+                        proc.communicate()
+                        raise
+                    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+                finally:
+                    cleanup_info = cleanup_and_verify_zero_pids(pgid=pgid, run_dir=paths.run_dir, wait_seconds=3.0)
+
+            trajectory = run_adapter_command(
+                harness,
+                launch_argv,
+                prompt=instruction,
+                cwd=paths.tree_dir,
+                env=agent_env,
+                timeout_sec=timeout_sec,
+                model=model,
+                final_output_path=final_output_path if harness == "codex" else None,
+                runner=_contained_exec,
+            )
+    else:
+        agent_env = isolated_agent_env(paths.agent_dir)
+        agent_env["CARGO_TARGET_DIR"] = str(paths.agent_target_dir)
+        trajectory = run_adapter_command(
+            harness,
+            raw_argv,
+            prompt=instruction,
+            cwd=paths.tree_dir,
+            env=agent_env,
+            timeout_sec=timeout_sec,
+            model=model,
+            final_output_path=final_output_path if harness == "codex" else None,
+            runner=agent_runner,
+        )
 
     effective_verifier = verifier_runner
     if effective_verifier is None and sandbox:
@@ -624,7 +718,14 @@ def run_pilot_trial(
         "overlay_applied": setup_info["overlay_applied"],
         "removed_paths": setup_info["removed_paths"],
         "projection_path": setup_info["projection_path"],
-        "codemap_present_after_setup": (paths.tree_dir / ".claude" / "CODEMAP.md").exists(),
+        "codemap_present_after_setup": codemap_present_after_setup,
+        "containment": {
+            "sandbox": bool(sandbox and agent_runner is None),
+            "network_mode": network_mode,
+            "proxy_mode": proxy_mode,
+            "proxy_blocked_requests": list(proxy.blocked_requests) if proxy is not None else [],
+            "zero_pids_verified": bool(cleanup_info.get("zero_pids_verified")) if cleanup_info else False,
+        },
     }
     (trial_root / "setup_applied.json").write_text(json.dumps(setup_receipt, indent=2) + "\n", encoding="utf-8")
 

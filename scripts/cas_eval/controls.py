@@ -533,6 +533,8 @@ def run_single_control(
 ) -> dict:
     """Execute one pre-freeze control in an isolated temporary start_commit checkout."""
     began = time.monotonic()
+    task_dir = Path(task_dir).resolve()
+    source_repo = Path(source_repo).resolve() if source_repo is not None else None
     with tempfile.TemporaryDirectory(prefix="cas-eval-ctrl-") as tmp_str:
         tmp = Path(tmp_str).resolve()
         workspace = tmp / "tree"

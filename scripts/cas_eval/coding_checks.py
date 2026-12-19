@@ -1197,7 +1197,11 @@ class Task:
                         if member.isfile():
                             extracted = tf.extractfile(member)
                             if extracted is not None:
-                                cache[member.name.lstrip("./")] = extracted.read()
+                                name = member.name
+                                while name.startswith("./"):
+                                    name = name[2:]
+                                name = name.lstrip("/")
+                                cache[name] = extracted.read()
             except (OSError, tarfile.TarError) as exc:
                 raise CheckError(f"corrupt protected archive {archive_path}: {exc}") from exc
             self._protected_archive_cache = cache

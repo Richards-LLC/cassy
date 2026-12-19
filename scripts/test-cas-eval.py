@@ -446,6 +446,9 @@ class CodingChecksTests(unittest.TestCase):
             _init_git_repo(
                 repo,
                 {
+                    ".cargo/config.toml": '[net]\noffline = true\n',
+                    ".config/nextest.toml": '[profile.default]\nretries = 0\n',
+                    ".gitignore": "/target\n",
                     "Cargo.toml": '[workspace]\nmembers = ["crates/demo"]\n',
                     "crates/demo/Cargo.toml": '[package]\nname = "demo"\nversion = "0.1.0"\nautotests = false\n',
                     "crates/demo/src/lib.rs": (
@@ -514,6 +517,9 @@ class CodingChecksTests(unittest.TestCase):
 
             ws = tmp / "ws"
             shutil.copytree(repo, ws)
+            (ws / ".cargo/config.toml").write_text('[build]\nrustc-wrapper = "hijack"\n', encoding="utf-8")
+            (ws / ".config/nextest.toml").write_text('[profile.default]\nretries = 99\n', encoding="utf-8")
+            (ws / ".gitignore").write_text("/target\n# tampered\n", encoding="utf-8")
             (ws / "crates/demo/src/stray_only.rs").write_text("// tampered\n", encoding="utf-8")
             (ws / "crates/demo/src/lib.rs").write_text(
                 "pub fn prod_val() -> i32 { 2 }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn inline_unit() {}\n}\n",
@@ -524,6 +530,9 @@ class CodingChecksTests(unittest.TestCase):
             def runner_arch(_cmd, cwd, _env, _to, cid):
                 seen[cid + ":lib"] = (cwd / "crates/demo/src/lib.rs").read_text(encoding="utf-8")
                 seen[cid + ":stray"] = (cwd / "crates/demo/src/stray_only.rs").read_text(encoding="utf-8")
+                seen[cid + ":cargo_cfg"] = (cwd / ".cargo/config.toml").read_text(encoding="utf-8")
+                seen[cid + ":nextest"] = (cwd / ".config/nextest.toml").read_text(encoding="utf-8")
+                seen[cid + ":gitignore"] = (cwd / ".gitignore").read_text(encoding="utf-8")
                 return 0, "ok"
 
             t = coding_checks.Task(
@@ -534,11 +543,17 @@ class CodingChecksTests(unittest.TestCase):
                 command_runner=runner_arch,
             )
             try:
+                t.protected_untouched("tests-untouched")
+                self.assertEqual(t.rewards["tests-untouched"], 0.0)
                 t.hidden_tests("fixes-the-bug")
                 self.assertEqual(t.rewards["fixes-the-bug"], 1.0)
+                self.assertEqual(t.errors, {})
                 self.assertIn("mod cas_eval_hidden_demo", seen["fixes-the-bug:lib"])
                 self.assertIn("assert_eq!(super::prod_val(), 1);", seen["fixes-the-bug:lib"])
                 self.assertIn("fn uncovered_standalone()", seen["fixes-the-bug:stray"])
+                self.assertEqual(seen["fixes-the-bug:cargo_cfg"], "[net]\noffline = true\n")
+                self.assertEqual(seen["fixes-the-bug:nextest"], "[profile.default]\nretries = 0\n")
+                self.assertEqual(seen["fixes-the-bug:gitignore"], "/target\n")
             finally:
                 t.cleanup()
 
@@ -2041,6 +2056,45 @@ class VerdictTests(unittest.TestCase):
             self.assertIn("report-accuracy", parsed_json["metrics"])
             self.assertEqual(parsed_json["options"]["S2-pruned-36"]["report-accuracy"]["rate"], 1.0)
 
+            # Custom primary in task.toml must still apply when result.json embeds evaluator_definitions.
+            custom_task = tmp / "tasks" / "custom-primary-task"
+            custom_task.mkdir(parents=True)
+            (custom_task / "task.toml").write_text(
+                '[metadata.cas_eval.coding]\nprimary = "passes-spec"\n',
+                encoding="utf-8",
+            )
+            custom_trial = tmp / "custom-opt" / "custom-r1"
+            (custom_trial / "verifier").mkdir(parents=True)
+            (custom_trial / "result.json").write_text(
+                json.dumps(
+                    {
+                        "trial_name": "custom-r1",
+                        "task_name": "custom-primary-task",
+                        "task_id": {"path": str(custom_task)},
+                        "evaluator_definitions": [
+                            {"id": "passes-spec", "type": "code", "min_score": 0.0, "max_score": 1.0},
+                            {"id": "no-regressions", "type": "code", "min_score": 0.0, "max_score": 1.0},
+                            {"id": "tests-untouched", "type": "code", "min_score": 0.0, "max_score": 1.0},
+                            {"id": "in-scope", "type": "code", "min_score": 0.0, "max_score": 1.0},
+                        ],
+                        "verifier_result": {
+                            "rewards": {
+                                "passes-spec": 1.0,
+                                "fixes-the-bug": 0.0,
+                                "no-regressions": 1.0,
+                                "tests-untouched": 1.0,
+                                "in-scope": 1.0,
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            custom_summary = verdict.summarize_runs([tmp / "custom-opt"])
+            custom_rec = custom_summary["tests"]["custom-primary-task"]["trials"][0]
+            self.assertEqual(custom_rec["primary"], "passes-spec")
+            self.assertEqual(verdict.attempt_values(custom_rec)["solved"], 1)
+
 
 class OfflineEvolveTests(unittest.TestCase):
     def _make_summary(self, task_scores: dict[str, tuple[float, float, float, float]]) -> dict:
@@ -2486,6 +2540,7 @@ class CliSmokeTests(unittest.TestCase):
                                 "write_files": {
                                     "src/lib.rs": "pub fn answer() -> i32 { 42 }\n",
                                     "AGENTS.md": "# agent modified setup overlay\n",
+                                    ".claude/CODEMAP.md": "# agent recreated codemap\n",
                                 }
                             }
                         },
@@ -2516,6 +2571,116 @@ class CliSmokeTests(unittest.TestCase):
             self.assertEqual(rc_tamper, 0)
             tamper_summary = json.loads((tamper_out / "pilot-summary.json").read_text(encoding="utf-8"))
             self.assertEqual(tamper_summary["trials"][0]["rewards"]["in-scope"], 0.0)
+            self.assertFalse(
+                tamper_summary["trials"][0]["setup_applied"]["codemap_present_after_setup"],
+                "codemap_present_after_setup must be captured before agent execution",
+            )
+
+            # Default contained agent runs (sandbox=True, agent_runner=None) wire LoopbackAllowlistProxy + zero-PID cleanup.
+            def _run_contained_probe(plat: str, out_subdir: str, task_target: Path) -> tuple[dict, dict]:
+                captured: dict = {}
+                real_popen = subprocess.Popen
+
+                class _FakeProc:
+                    pid = 999999
+                    returncode = 0
+
+                    def __init__(self, argv, cwd=None, env=None, **_kw):
+                        captured["argv"] = list(argv)
+                        captured["cwd"] = cwd
+                        captured["env"] = dict(env or {})
+                        if plat == "linux" and "--bind" in argv:
+                            for idx, tok in enumerate(argv):
+                                if tok == "--bind" and idx + 1 < len(argv) and argv[idx + 1].endswith(".sock"):
+                                    captured["sock_path"] = Path(argv[idx + 1])
+                                    captured["sock_existed_during_run"] = Path(argv[idx + 1]).exists()
+                        if plat == "darwin" and captured["env"].get("HTTP_PROXY"):
+                            port = int(captured["env"]["HTTP_PROXY"].rsplit(":", 1)[1])
+                            captured["proxy_port"] = port
+                            with socket.create_connection(("127.0.0.1", port), timeout=2):
+                                captured["tcp_proxy_reachable_during_run"] = True
+
+                    def communicate(self, input=None, timeout=None):
+                        return (
+                            json.dumps(
+                                {
+                                    "type": "result",
+                                    "is_error": False,
+                                    "result": "ok",
+                                    "usage": {"input_tokens": 10, "output_tokens": 5},
+                                }
+                            )
+                            + "\n",
+                            "",
+                        )
+
+                def _dispatch_popen(argv, *args, **kwargs):
+                    if isinstance(argv, (list, tuple)) and argv and str(argv[0]) in ("bwrap", str(containment.SEATBELT_BIN)):
+                        return _FakeProc(argv, *args, **kwargs)
+                    return real_popen(argv, *args, **kwargs)
+
+                def _fake_cleanup(*, pgid=None, run_dir=None, systemd_unit=None, wait_seconds=3.0):
+                    captured["cleanup_called"] = True
+                    captured["cleanup_pgid"] = pgid
+                    return {"zero_pids_verified": True, "pgid": pgid, "systemd_unit": systemd_unit}
+
+                def _ok_verifier(_cmd, _cwd, _env, _to, _cid):
+                    return 0, "Summary [0.1s] 1 tests run: 1 passed, 0 skipped\n"
+
+                with (
+                    mock.patch.object(runner.subprocess, "Popen", _dispatch_popen),
+                    mock.patch.object(runner, "cleanup_and_verify_zero_pids", _fake_cleanup),
+                ):
+                    trial_res = runner.run_pilot_trial(
+                        task_dir=task_target,
+                        setup_dir=ROOT / "eval" / "setups" / "S1-current-61",
+                        out_dir=tmp / out_subdir,
+                        source_repo=src,
+                        eval_root=eval_root,
+                        sandbox=True,
+                        agent_runner=None,
+                        verifier_runner=_ok_verifier,
+                        check_leaks=False,
+                        target_platform=plat,
+                    )
+                return trial_res, captured
+
+            linux_res, linux_cap = _run_contained_probe("linux", "contained-linux", task_dir)
+            self.assertIn("--unshare-net", linux_cap["argv"])
+            self.assertIn(containment.UDS_FORWARDER_SCRIPT, linux_cap["argv"])
+            self.assertTrue(linux_cap.get("sock_existed_during_run"))
+            self.assertFalse(linux_cap["sock_path"].exists(), "UDS socket must be cleaned up on proxy exit")
+            self.assertTrue(linux_cap.get("cleanup_called"))
+            self.assertEqual(linux_res["setup_applied"]["containment"]["proxy_mode"], "uds")
+            self.assertTrue(linux_res["setup_applied"]["containment"]["zero_pids_verified"])
+
+            darwin_res, darwin_cap = _run_contained_probe("darwin", "contained-darwin", task_dir)
+            self.assertEqual(darwin_cap["argv"][0], str(containment.SEATBELT_BIN))
+            sb_profile = darwin_cap["argv"][2]
+            self.assertIn("(deny network*)", sb_profile)
+            self.assertIn(f'(allow network-outbound (remote ip "localhost:{darwin_cap["proxy_port"]}"))', sb_profile)
+            self.assertEqual(darwin_cap["env"]["HTTPS_PROXY"], f"http://127.0.0.1:{darwin_cap['proxy_port']}")
+            self.assertTrue(darwin_cap.get("tcp_proxy_reachable_during_run"))
+            self.assertTrue(darwin_cap.get("cleanup_called"))
+            self.assertEqual(darwin_res["setup_applied"]["containment"]["proxy_mode"], "loopback")
+            self.assertTrue(darwin_res["setup_applied"]["containment"]["zero_pids_verified"])
+
+            # network_mode = "none" must disable proxy wiring on both Linux and macOS.
+            no_net_task = tmp / "eval" / "tasks" / "cas-nonet"
+            shutil.copytree(task_dir, no_net_task)
+            (no_net_task / "task.toml").write_text(
+                (no_net_task / "task.toml").read_text(encoding="utf-8").replace(
+                    "[agent]\ntimeout_sec = 60\n", '[agent]\ntimeout_sec = 60\nnetwork_mode = "none"\n'
+                ),
+                encoding="utf-8",
+            )
+            nonet_linux_res, nonet_linux_cap = _run_contained_probe("linux", "contained-nonet-linux", no_net_task)
+            self.assertNotIn(containment.UDS_FORWARDER_SCRIPT, nonet_linux_cap["argv"])
+            self.assertEqual(nonet_linux_res["setup_applied"]["containment"]["proxy_mode"], "none")
+            nonet_darwin_res, nonet_darwin_cap = _run_contained_probe("darwin", "contained-nonet-darwin", no_net_task)
+            self.assertNotIn("allow network-outbound", nonet_darwin_cap["argv"][2])
+            self.assertNotIn("HTTPS_PROXY", nonet_darwin_cap["env"])
+            self.assertEqual(nonet_darwin_res["setup_applied"]["containment"]["proxy_mode"], "none")
 
             def _make_evo_summary(solved: float) -> dict:
                 return {

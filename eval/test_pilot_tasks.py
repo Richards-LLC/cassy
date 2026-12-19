@@ -7,6 +7,7 @@ Run with:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -379,6 +380,27 @@ class TestSetupsAndFrozenRubrics(unittest.TestCase):
             self.assertGreater(len(manifest), 0, f"{tdir.name}: missing protected_manifest")
             archive = tdir / "tests" / "protected" / coding_checks.PROTECTED_ARCHIVE_NAME
             self.assertTrue(archive.is_file(), f"{tdir.name}: missing committed protected archive {archive}")
+
+            # Every non-symlink manifest entry (including root dotfiles like .cargo/config.toml) must resolve with matching SHA-256.
+            with tempfile.TemporaryDirectory(prefix="cas-pilot-arch-") as arch_tmp:
+                task_obj = coding_checks.Task(
+                    tdir / "tests" / "params.json",
+                    workspace=Path(arch_tmp),
+                    logs_dir=Path(arch_tmp),
+                    tests_dir=tdir / "tests",
+                )
+                for dotfile in (".cargo/config.toml", ".config/nextest.toml", ".gitignore"):
+                    self.assertIn(dotfile, manifest, f"{tdir.name}: expected root dotfile {dotfile} in protected_manifest")
+                for rel, entry in manifest.items():
+                    if entry.get("mode") == "120000":
+                        continue
+                    blob = task_obj._read_protected_bytes(rel)
+                    self.assertIsNotNone(blob, f"{tdir.name}: missing archive entry for {rel}")
+                    self.assertEqual(
+                        hashlib.sha256(blob).hexdigest(),
+                        entry["sha256"],
+                        f"{tdir.name}: SHA-256 mismatch for archived {rel}",
+                    )
 
             adapter = params["test_adapter"]
             if tdir.name == "cas-f15fd":

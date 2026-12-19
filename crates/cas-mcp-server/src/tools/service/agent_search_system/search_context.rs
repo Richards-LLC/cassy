@@ -361,16 +361,13 @@ impl CasService {
 
         let store = SqliteSurfacedArtifactStore::open(&self.inner.cas_root)
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-        let artifacts = store
-            .aggregate(req.limit.unwrap_or(100).clamp(1, 1_000))
+        let project_id = crate::cloud::resolve_canonical_id(&self.inner.cas_root);
+        let report = store
+            .skill_impact_v2(project_id.as_deref(), req.limit.unwrap_or(100).clamp(1, 1_000))
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-        Ok(Self::success(
-            serde_json::json!({
-                "version": 1,
-                "artifacts": artifacts,
-            })
-            .to_string(),
-        ))
+        let payload = serde_json::to_string(&report)
+            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+        Ok(Self::success(payload))
     }
 
     pub(in crate::tools::service) async fn context_impl(

@@ -318,8 +318,14 @@ pub use supervisor_queue_store::{
 };
 
 pub use surfaced_artifact_store::{
-    SURFACED_ARTIFACT_SCHEMA, SURFACED_ARTIFACT_SCHEMA_STATEMENTS, SqliteSurfacedArtifactStore,
-    SurfacedArtifact, SurfacedArtifactImpact,
+    NewSkillInvocation, SKILL_IMPACT_OBSERVATIONAL_CAVEAT, SKILL_INVOCATIONS_SCHEMA_STATEMENTS,
+    SURFACED_ARTIFACT_SCHEMA, SURFACED_ARTIFACT_SCHEMA_STATEMENTS, SkillCatalogMember,
+    SkillCohortMetrics, SkillImpactCoverage, SkillImpactStratum, SkillImpactV2Entry,
+    SkillImpactV2Report, SkillSourceKind, SkillTriggerChannel, SqliteSurfacedArtifactStore,
+    SurfacedArtifact, SurfacedArtifactImpact, VerifiedSkillRead, agy_shell_hook_call_id,
+    agy_shell_transcript_call_id, canonical_shell_call_id, estimate_bytes_tokens,
+    extract_shell_skill_reads, normalize_skill_resource_path, parse_verified_skill_path,
+    shell_command_sha256, skill_invocation_event_key,
 };
 
 // Prompt queue store for supervisor → worker communication

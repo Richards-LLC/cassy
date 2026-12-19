@@ -73,6 +73,10 @@ struct Cursor {
     /// A later turn does not cancel them; the alerts' keyed writes make a
     /// re-read repeat nothing.
     refused: VecDeque<Refusal>,
+    /// Per-transcript occurrence counters for id-less Antigravity `run_command`
+    /// skill reads, keyed by `(command_sha256, skill_name, resource_path)` so
+    /// Seam C skips occurrences already recorded by Seam B (`shell_read`).
+    agy_cmd_occurrences: HashMap<(String, String, String), u64>,
     #[cfg(any(test, feature = "test-support"))]
     before_read: Option<Box<dyn FnOnce(&Path) + Send>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -101,6 +105,33 @@ struct Pending {
     reply: String,
     /// The provider's message when its safety filter refused the turn.
     refusal: Option<String>,
+    /// Task ID observed directly from `<cas-assignment>` or a task lifecycle
+    /// MCP call during this turn (fallback when the task closes in-turn).
+    observed_task_id: Option<String>,
+    /// Pending shell calls that read a verified skill file; flushed on settle.
+    shell_skill_calls: HashMap<String, PendingShellSkillCall>,
+    /// Settled successful shell skill reads emitted at turn completion via
+    /// `INSERT OR IGNORE` on the same channel-agnostic `event_key` as Seam B.
+    completed_shell_skill_reads: Vec<CompletedShellSkillRead>,
+}
+
+struct PendingShellSkillCommand {
+    command: String,
+    reads: Vec<cas_store::VerifiedSkillRead>,
+}
+
+struct PendingShellSkillCall {
+    native_call_id: Option<String>,
+    commands: Vec<PendingShellSkillCommand>,
+}
+
+struct CompletedShellSkillRead {
+    native_call_id: Option<String>,
+    command: String,
+    step_id: String,
+    skill_name: String,
+    resource_path: String,
+    tokens_loaded: u64,
 }
 
 #[derive(Default)]
@@ -169,6 +200,198 @@ fn assigned_task(root: &Path, worker: &[&str], status: crate::types::TaskStatus)
         .ids_by_assignees_and_statuses(worker, &[status])
         .ok()?;
     (ids.len() == 1).then(|| ids.remove(0))
+}
+
+/// The single active task lease held by any of `agent_ids`, or none if zero or ambiguous.
+fn active_leased_task(root: &Path, agent_ids: &[&str]) -> Option<String> {
+    use cas_store::AgentStore;
+    let agents = cas_store::SqliteAgentStore::open(root).ok()?;
+    let mut leased = BTreeSet::new();
+    for id in agent_ids {
+        if id.trim().is_empty() {
+            continue;
+        }
+        if let Ok(leases) = agents.list_agent_leases(id) {
+            for lease in leases {
+                leased.insert(lease.task_id);
+            }
+        }
+    }
+    (leased.len() == 1).then(|| leased.into_iter().next()).flatten()
+}
+
+/// Extract `task_id` from a `<cas-assignment task_id="cas-xxxx"/>` envelope when present.
+fn extract_assignment_task_id(prompt: &str) -> Option<String> {
+    let after = prompt.split_once("<cas-assignment")?.1;
+    let tag = after.split_once('>')?.0;
+    let value = tag.split_once("task_id=")?.1.trim_start();
+    let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let rest = &value[quote.len_utf8()..];
+    let id = rest.split_once(quote)?.0.trim();
+    (!id.is_empty()).then(|| id.to_owned())
+}
+
+fn extract_task_call_id(name: &str, input: &Value) -> Option<String> {
+    let short = name.rsplit('.').next().unwrap_or(name);
+    if short == "use_tool" {
+        return extract_task_call_id(input.get("tool_name")?.as_str()?, input.get("tool_input")?);
+    }
+    let action = input.get("action").and_then(Value::as_str).unwrap_or("");
+    if short.ends_with("task")
+        && matches!(action, "start" | "close" | "notes" | "update" | "claim")
+    {
+        return input
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned);
+    }
+    None
+}
+
+fn extract_shell_commands(name: &str, input: &Value) -> Vec<String> {
+    let short = name.rsplit('.').next().unwrap_or(name);
+    if short == "use_tool" {
+        return input
+            .get("tool_name")
+            .and_then(Value::as_str)
+            .zip(input.get("tool_input"))
+            .map(|(inner_name, inner_input)| extract_shell_commands(inner_name, inner_input))
+            .unwrap_or_default();
+    }
+    if matches!(
+        short,
+        "Bash" | "exec_command" | "shell" | "shell_command" | "run_terminal_command" | "run_command"
+    ) {
+        if let Some(cmd) = input
+            .get("cmd")
+            .or_else(|| input.get("command"))
+            .or_else(|| input.get("CommandLine"))
+            .and_then(Value::as_str)
+            .filter(|c| !c.trim().is_empty())
+        {
+            return vec![cmd.to_owned()];
+        }
+        return Vec::new();
+    }
+    if short == "exec"
+        && let Some(script) = input.as_str()
+    {
+        return code_mode_shell_commands(script);
+    }
+    Vec::new()
+}
+
+fn code_mode_shell_commands(script: &str) -> Vec<String> {
+    script
+        .split("tools.exec_command(")
+        .skip(1)
+        .filter_map(|call| {
+            let after = call.split_once("cmd")?.1.trim_start_matches(['"', '\'']).trim_start();
+            let after = after.strip_prefix(':')?.trim_start();
+            let quote = after.chars().next().filter(|c| matches!(c, '"' | '\'' | '`'))?;
+            let mut command = String::new();
+            let mut chars = after[quote.len_utf8()..].chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => command.extend(chars.next()),
+                    c if c == quote => return (!command.trim().is_empty()).then_some(command),
+                    c => command.push(c),
+                }
+            }
+            None
+        })
+        .collect()
+}
+
+fn text_reports_nonzero_exit(raw: &str) -> bool {
+    let mut seen_non_empty = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // Stop before command output body so skill docs mentioning exit codes
+        // never false-positive as shell failures.
+        if matches!(trimmed, "Output:" | "Command output:" | "Final output:") {
+            break;
+        }
+        for prefix in ["Process exited with code ", "Command exited with code "] {
+            if let Some(code) = trimmed
+                .strip_prefix(prefix)
+                .and_then(|rest| rest.split_whitespace().next())
+                .and_then(|tok| tok.trim_end_matches(['.', ',', ':']).parse::<i64>().ok())
+                && code != 0
+            {
+                return true;
+            }
+        }
+        if !seen_non_empty
+            && let Some(code) = trimmed
+                .strip_prefix("Exit code ")
+                .and_then(|rest| rest.split_whitespace().next())
+                .and_then(|tok| tok.trim_end_matches(['.', ',', ':']).parse::<i64>().ok())
+            && code != 0
+        {
+            return true;
+        }
+        seen_non_empty = true;
+    }
+    false
+}
+
+fn shell_command_failed(value: &Value) -> bool {
+    if value
+        .get("exitCode")
+        .or_else(|| value.get("exit_code"))
+        .or_else(|| value.pointer("/metadata/exit_code"))
+        .and_then(Value::as_i64)
+        .is_some_and(|code| code != 0)
+    {
+        return true;
+    }
+    if let Some(raw) = value.as_str()
+        && text_reports_nonzero_exit(raw)
+    {
+        return true;
+    }
+    for pointer in ["/content", "/output", "/stdout", "/stderr"] {
+        if let Some(raw) = value.pointer(pointer).and_then(Value::as_str)
+            && text_reports_nonzero_exit(raw)
+        {
+            return true;
+        }
+    }
+    if let Some(parts) = value.get("content").and_then(Value::as_array)
+        && parts.iter().any(|part| {
+            part.get("text")
+                .and_then(Value::as_str)
+                .is_some_and(text_reports_nonzero_exit)
+        })
+    {
+        return true;
+    }
+    false
+}
+
+fn transcript_result_bytes(value: &Value) -> usize {
+    if let Some(s) = value.as_str() {
+        return s.len();
+    }
+    for pointer in ["/content", "/stdout", "/output", "/text", "/result"] {
+        if let Some(s) = value.pointer(pointer).and_then(Value::as_str) {
+            return s.len();
+        }
+    }
+    if let Some(parts) = value.get("content").and_then(Value::as_array) {
+        return parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .map(str::len)
+            .sum();
+    }
+    0
 }
 
 fn timestamp(value: &Value) -> Option<DateTime<Utc>> {
@@ -552,14 +775,48 @@ impl Pending {
             effort: None,
             reply: String::new(),
             refusal: None,
+            observed_task_id: None,
+            shell_skill_calls: HashMap::new(),
+            completed_shell_skill_reads: Vec::new(),
         }
     }
 
     fn call(&mut self, id: &str, name: &str, input: &Value) {
+        self.call_with_native_id(id, Some(id), name, input);
+    }
+
+    fn call_with_native_id(
+        &mut self,
+        id: &str,
+        native_call_id: Option<&str>,
+        name: &str,
+        input: &Value,
+    ) {
         if self.calls.len() < 4096
             && let Some(candidate) = candidate(name, input)
         {
             self.calls.insert(id.to_owned(), candidate);
+        }
+        if let Some(task_id) = extract_task_call_id(name, input) {
+            self.observed_task_id = Some(task_id);
+        }
+        if self.shell_skill_calls.len() < 4096 {
+            let mut matched_commands = Vec::new();
+            for command in extract_shell_commands(name, input) {
+                let reads = cas_store::extract_shell_skill_reads(&command, None, false);
+                if !reads.is_empty() {
+                    matched_commands.push(PendingShellSkillCommand { command, reads });
+                }
+            }
+            if !matched_commands.is_empty() {
+                self.shell_skill_calls.insert(
+                    id.to_owned(),
+                    PendingShellSkillCall {
+                        native_call_id: native_call_id.map(str::to_owned),
+                        commands: matched_commands,
+                    },
+                );
+            }
         }
     }
 
@@ -573,6 +830,27 @@ impl Pending {
             })
         {
             self.actions.insert(action);
+        }
+        if let Some(shell_call) = self.shell_skill_calls.remove(id)
+            && !failed(result)
+            && !shell_command_failed(result)
+            && result_facts(result, 0).0.is_none_or(|code| code == 0)
+        {
+            let total_reads: usize = shell_call.commands.iter().map(|c| c.reads.len()).sum();
+            let bytes_per_read = transcript_result_bytes(result) / total_reads.max(1);
+            let tokens_loaded = cas_store::estimate_bytes_tokens(bytes_per_read);
+            for cmd in shell_call.commands {
+                for read in cmd.reads {
+                    self.completed_shell_skill_reads.push(CompletedShellSkillRead {
+                        native_call_id: shell_call.native_call_id.clone(),
+                        command: cmd.command.clone(),
+                        step_id: id.to_owned(),
+                        skill_name: read.skill_name,
+                        resource_path: read.resource_path,
+                        tokens_loaded,
+                    });
+                }
+            }
         }
     }
 
@@ -588,6 +866,9 @@ impl Pending {
     ) {
         if self.wake.is_some() || launch_context(prompt) {
             return;
+        }
+        if self.observed_task_id.is_none() {
+            self.observed_task_id = extract_assignment_task_id(prompt);
         }
         let (channel, may_answer, notice_kind, message_id) = wake(root, prompt, origin, agent, session, queue, agents);
         if agent.role == AgentRole::Supervisor && let (Some(id), Some(at)) = (message_id, self.started)
@@ -646,6 +927,7 @@ impl Cursor {
             caught_up: false,
             refusal_streak: None,
             refused: VecDeque::new(),
+            agy_cmd_occurrences: HashMap::new(),
             #[cfg(any(test, feature = "test-support"))]
             before_read: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -690,6 +972,9 @@ impl Cursor {
             },
         };
         let failure = turn.refusal.is_some().then_some(TurnFailure::ProviderPolicy);
+        let turn_model = spend.model.clone();
+        let completed_skill_reads = turn.completed_shell_skill_reads;
+        let observed_task_id = turn.observed_task_id;
         let mut event = NewQualityEvent::new(
             format!(
                 "turn|{}|{}|{}",
@@ -713,7 +998,95 @@ impl Cursor {
         event.actor = Some(self.source.agent_id.clone());
         // A replayed history cannot say which task a worker held then.
         if self.since.is_none() && let Some(worker) = &self.worker_name {
-            event.task_id = assigned_task(root, &[worker, &self.source.agent_id], crate::types::TaskStatus::InProgress);
+            event.task_id = assigned_task(
+                root,
+                &[worker, &self.source.agent_id, &self.source.harness_session],
+                crate::types::TaskStatus::InProgress,
+            )
+            .or_else(|| {
+                active_leased_task(root, &[&self.source.agent_id, &self.source.harness_session])
+            })
+            .or(observed_task_id);
+        }
+        if !completed_skill_reads.is_empty()
+            && let Ok(store) = cas_store::SqliteSurfacedArtifactStore::open(root)
+        {
+            let project_id = crate::quality_ledger::project_scope(root);
+            let harness = self.source.cli.backend().name().to_owned();
+            let conversation = self
+                .native_session
+                .as_deref()
+                .unwrap_or(&self.source.harness_session);
+            for read in completed_skill_reads {
+                let canonical_call_id = if self.source.cli == cas_mux::SupervisorCli::Agy {
+                    if let Some(native_id) = read.native_call_id.as_deref() {
+                        cas_store::agy_shell_hook_call_id(Some(native_id), &read.command)
+                    } else {
+                        let cmd_sha = cas_store::shell_command_sha256(&read.command);
+                        let occ = self
+                            .agy_cmd_occurrences
+                            .entry((
+                                cmd_sha.clone(),
+                                read.skill_name.clone(),
+                                read.resource_path.clone(),
+                            ))
+                            .or_insert(0);
+                        *occ += 1;
+                        let hook_count = store
+                            .count_agy_hook_shell_reads(
+                                &self.source.agent_id,
+                                &read.skill_name,
+                                &read.resource_path,
+                                &cmd_sha,
+                            )
+                            .unwrap_or(0);
+                        if *occ <= hook_count {
+                            continue;
+                        }
+                        cas_store::agy_shell_transcript_call_id(
+                            conversation,
+                            &read.step_id,
+                            &cmd_sha,
+                        )
+                    }
+                } else {
+                    cas_store::canonical_shell_call_id(
+                        read.native_call_id.as_deref(),
+                        &turn.id,
+                        &read.command,
+                    )
+                };
+                let skill_source = if cas_runtime::builtins::builtin_skill_file(
+                    self.source.cli,
+                    &read.skill_name,
+                )
+                .is_some()
+                {
+                    cas_store::SkillSourceKind::Builtin
+                } else {
+                    cas_store::SkillSourceKind::ProjectFile
+                };
+                let event_key = cas_store::skill_invocation_event_key(
+                    &self.source.agent_id,
+                    &canonical_call_id,
+                    &read.skill_name,
+                    &read.resource_path,
+                );
+                let _ = store.record_skill_invocation(&cas_store::NewSkillInvocation {
+                    event_key,
+                    project_id: project_id.clone(),
+                    session_id: self.source.agent_id.clone(),
+                    task_id: event.task_id.clone(),
+                    skill_name: read.skill_name,
+                    skill_source,
+                    trigger_channel: cas_store::SkillTriggerChannel::TranscriptShell,
+                    resource_path: read.resource_path,
+                    tokens_loaded: read.tokens_loaded,
+                    harness: harness.clone(),
+                    model: turn_model.clone(),
+                    invoked_at: Some(at.to_rfc3339()),
+                });
+            }
         }
         // agy turns were never recorded under an actor key, and its step
         // indexes restart in every conversation of one Cassy session.
@@ -1045,12 +1418,14 @@ impl Cursor {
                 }
                 for (n, call) in value["tool_calls"].as_array().into_iter().flatten().enumerate() {
                     let (name, input) = agy_call(call);
-                    turn.call(&(index + 1 + n as u64).to_string(), &name, &input);
+                    let native_id = call.get("id").and_then(Value::as_str);
+                    turn.call_with_native_id(&(index + 1 + n as u64).to_string(), native_id, &name, &input);
                 }
             }
             Some("GENERIC") if value["status"] == "DONE" => turn.settle(&index.to_string(), value, true),
             Some("GENERIC") => {
                 turn.calls.remove(&index.to_string());
+                turn.shell_skill_calls.remove(&index.to_string());
             }
             _ => {}
         }
@@ -1149,6 +1524,7 @@ impl Cursor {
                         Some("completed") => turn.settle(id, &update["rawOutput"], true),
                         Some("failed" | "cancelled") => {
                             turn.calls.remove(id);
+                            turn.shell_skill_calls.remove(id);
                         }
                         _ => {}
                     }
@@ -1210,6 +1586,7 @@ impl Cursor {
             self.applied_settings = None;
             self.refusal_streak = None;
             self.refused.clear();
+            self.agy_cmd_occurrences.clear();
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(hook) = self.before_read.take() {
@@ -1291,6 +1668,28 @@ fn source_key(source: &SupervisorSource) -> String {
     format!("{}|{}|{}", source.cli.backend().name(), source.account_dir.as_deref().unwrap_or(""), source.harness_session)
 }
 
+fn resolve_agy_transcript_path(source: &SupervisorSource) -> Option<PathBuf> {
+    mcp()
+        .resolve_worker_transcript_path_for_account(
+            None,
+            &source.harness_session,
+            cas_mux::SupervisorCli::Agy,
+            None,
+        )
+        .or_else(|| {
+            (source.agent_id != source.harness_session)
+                .then(|| {
+                    mcp().resolve_worker_transcript_path_for_account(
+                        None,
+                        &source.agent_id,
+                        cas_mux::SupervisorCli::Agy,
+                        None,
+                    )
+                })
+                .flatten()
+        })
+}
+
 impl Scanner {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn bytes_read(&self) -> u64 {
@@ -1335,15 +1734,10 @@ impl Scanner {
             let Some(agent) = agents.iter().find(|a| a.id == source.agent_id) else {
                 continue;
             };
-            if source.cli == cas_mux::SupervisorCli::Agy && agent.role != AgentRole::Supervisor {
-                continue;
-            }
             let moved = source.cli == cas_mux::SupervisorCli::Agy
                 && self.cursors.get(&key).is_some_and(|cursor| {
-                    mcp().resolve_worker_transcript_path_for_account(
-                        None, &source.harness_session, source.cli, None,
-                    )
-                    .is_some_and(|path| path != cursor.path)
+                    resolve_agy_transcript_path(&source)
+                        .is_some_and(|path| path != cursor.path)
                 });
             if moved
                 || self
@@ -1421,6 +1815,8 @@ impl Scanner {
                         &source.harness_session,
                         source.cli,
                     )
+                } else if source.cli == cas_mux::SupervisorCli::Agy {
+                    resolve_agy_transcript_path(&source)
                 } else {
                     mcp().resolve_worker_transcript_path_for_account(
                         project.to_str(), &source.harness_session, source.cli, None)

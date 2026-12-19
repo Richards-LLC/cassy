@@ -91,6 +91,9 @@ fn handle_post_tool_use_with_guardrail(
         let _ = integration::send_event(cas_root, event);
     }
 
+    // === SKILL INVOCATION TELEMETRY (Seam B, before read-like early return) ===
+    record_post_tool_skill_invocation(cas_root, &mut stores, input, tool_name);
+
     let guardrail_tool = should_run_tmpfs_guardrail(tool_name);
 
     // Read-like tools do not produce PostToolUse observations today. Return
@@ -295,6 +298,424 @@ fn normalize_post_tool_input(input: &HookInput) -> Cow<'_, HookInput> {
 
 fn should_run_tmpfs_guardrail(tool_name: &str) -> bool {
     matches!(tool_name, "Write" | "Edit" | "Bash")
+}
+
+fn post_tool_call_succeeded(input: &HookInput) -> bool {
+    let Some(response) = input.tool_response.as_ref() else {
+        return true;
+    };
+    if response
+        .get("is_error")
+        .or_else(|| response.get("isError"))
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+    {
+        return false;
+    }
+    if response
+        .get("success")
+        .and_then(serde_json::Value::as_bool)
+        == Some(false)
+    {
+        return false;
+    }
+    if response.get("error").is_some_and(|value| {
+        !value.is_null() && value.as_str().map_or(true, |text| !text.trim().is_empty())
+    }) {
+        return false;
+    }
+    if response
+        .get("exitCode")
+        .or_else(|| response.get("exit_code"))
+        .or_else(|| response.pointer("/metadata/exit_code"))
+        .and_then(serde_json::Value::as_i64)
+        .is_some_and(|code| code != 0)
+    {
+        return false;
+    }
+    if let Some(raw) = response.as_str() {
+        for prefix in ["Process exited with code ", "Command exited with code "] {
+            if let Some(code) = raw.lines().find_map(|line| {
+                line.trim()
+                    .strip_prefix(prefix)?
+                    .trim()
+                    .trim_end_matches('.')
+                    .parse::<i64>()
+                    .ok()
+            }) && code != 0
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn response_text_bytes(response: Option<&serde_json::Value>) -> Option<usize> {
+    let response = response?;
+    if let Some(text) = response.as_str() {
+        return Some(text.len());
+    }
+    for pointer in ["/file/content", "/content", "/stdout", "/output", "/text", "/result"] {
+        if let Some(text) = response.pointer(pointer).and_then(serde_json::Value::as_str) {
+            return Some(text.len());
+        }
+    }
+    if let Some(parts) = response.get("content").and_then(serde_json::Value::as_array) {
+        let total: usize = parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(serde_json::Value::as_str))
+            .map(str::len)
+            .sum();
+        if total > 0 {
+            return Some(total);
+        }
+    }
+    None
+}
+
+fn file_read_bytes(path: &Path, tool_input: Option<&serde_json::Value>) -> Option<usize> {
+    let content = std::fs::read_to_string(path).ok()?;
+    let Some(ti) = tool_input else {
+        return Some(content.len());
+    };
+    // Claude Read: 1-based offset + limit. Agy read_file/view_file: 1-based StartLine + EndLine.
+    if let (Some(start), Some(end)) = (
+        ti.get("StartLine").and_then(serde_json::Value::as_u64),
+        ti.get("EndLine").and_then(serde_json::Value::as_u64),
+    ) {
+        let start_idx = start.saturating_sub(1) as usize;
+        let end_idx = (end as usize).max(start_idx);
+        let bytes: usize = content
+            .lines()
+            .skip(start_idx)
+            .take(end_idx.saturating_sub(start_idx))
+            .map(|line| line.len() + 1)
+            .sum();
+        return Some(bytes);
+    }
+    if ti.get("offset").is_some() || ti.get("limit").is_some() {
+        let start_idx = ti
+            .get("offset")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(1)
+            .saturating_sub(1) as usize;
+        let lines = content.lines().skip(start_idx);
+        let bytes: usize = match ti.get("limit").and_then(serde_json::Value::as_u64) {
+            Some(limit) => lines.take(limit as usize).map(|line| line.len() + 1).sum(),
+            None => lines.map(|line| line.len() + 1).sum(),
+        };
+        return Some(bytes);
+    }
+    Some(content.len())
+}
+
+fn expand_hook_path(raw: &str, cwd: &str) -> std::path::PathBuf {
+    let expanded = if let Some(rest) = raw.strip_prefix("~/") {
+        cas_core::env_overlay::home_dir(dirs::home_dir)
+            .map(|home| home.join(rest))
+            .unwrap_or_else(|| std::path::PathBuf::from(raw))
+    } else {
+        std::path::PathBuf::from(raw)
+    };
+    if expanded.is_absolute() || cwd.trim().is_empty() {
+        expanded
+    } else {
+        Path::new(cwd).join(expanded)
+    }
+}
+
+fn detect_hook_harness(input: &HookInput, tool_name: &str) -> String {
+    if let Ok(harness) = cas_core::env_overlay::var("CAS_HOOK_HARNESS") {
+        let trimmed = harness.trim().to_ascii_lowercase();
+        if !trimmed.is_empty() {
+            return trimmed;
+        }
+    }
+    if input.workspace_root.is_some() || input.tool_input_truncated.is_some() {
+        return "grok".to_string();
+    }
+    if matches!(tool_name, "read_file" | "view_file" | "run_command") {
+        return "agy".to_string();
+    }
+    if cas_core::env_overlay::var("CAS_FACTORY_MODE").as_deref() == Ok("1") {
+        return crate::harness_policy::own_harness_from_env()
+            .backend()
+            .name()
+            .to_string();
+    }
+    if tool_name == "Skill" {
+        return "claude".to_string();
+    }
+    "unknown".to_string()
+}
+
+fn classify_file_skill_source(
+    resolved_path: &Path,
+    skill_name: &str,
+    harness: &str,
+) -> cas_store::SkillSourceKind {
+    let check_file = |path: &Path| -> Option<bool> {
+        let content = std::fs::read_to_string(path).ok()?;
+        Some(cas_runtime::builtins::is_managed_by_cas(&content))
+    };
+    if let Some(managed) = check_file(resolved_path) {
+        if managed {
+            return cas_store::SkillSourceKind::Builtin;
+        }
+        // For references/* files, inspect the sibling skill entrypoint SKILL.md.
+        if resolved_path.file_name().and_then(|n| n.to_str()) != Some("SKILL.md") {
+            let mut ancestor = resolved_path.parent();
+            while let Some(dir) = ancestor {
+                if dir.file_name().and_then(|n| n.to_str()) == Some(skill_name) {
+                    if check_file(&dir.join("SKILL.md")) == Some(true) {
+                        return cas_store::SkillSourceKind::Builtin;
+                    }
+                    break;
+                }
+                ancestor = dir.parent();
+            }
+        }
+        return cas_store::SkillSourceKind::ProjectFile;
+    }
+    let cli = crate::harness_policy::parse_harness(harness)
+        .unwrap_or(cas_mux::SupervisorCli::Claude);
+    if cas_runtime::builtins::builtin_skill_file(cli, skill_name).is_some() {
+        cas_store::SkillSourceKind::Builtin
+    } else {
+        cas_store::SkillSourceKind::ProjectFile
+    }
+}
+
+fn active_task_for_hook(
+    cas_root: &Path,
+    stores: &mut ToolHookStores<'_>,
+    session_id: &str,
+) -> Option<String> {
+    if let Ok(task_id) = cas_core::env_overlay::var("CAS_CURRENT_TASK_ID") {
+        let trimmed = task_id.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Ok(agent_store) = cas_store::SqliteAgentStore::open(cas_root)
+        && let Ok(leases) = agent_store.list_agent_leases(session_id)
+        && leases.len() == 1
+    {
+        return Some(leases[0].task_id.clone());
+    }
+    if let Some(task_store) = stores.tasks() {
+        let mut assignees: Vec<String> = vec![session_id.to_string()];
+        if let Ok(name) = cas_core::env_overlay::var("CAS_AGENT_NAME") {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() && !assignees.iter().any(|a| a == trimmed) {
+                assignees.push(trimmed.to_string());
+            }
+        }
+        let refs: Vec<&str> = assignees.iter().map(String::as_str).collect();
+        if let Ok(mut ids) =
+            task_store.ids_by_assignees_and_statuses(&refs, &[TaskStatus::InProgress])
+            && ids.len() == 1
+        {
+            return Some(ids.remove(0));
+        }
+    }
+    None
+}
+
+fn record_post_tool_skill_invocation(
+    cas_root: &Path,
+    stores: &mut ToolHookStores<'_>,
+    input: &HookInput,
+    tool_name: &str,
+) {
+    if !matches!(
+        tool_name,
+        "Skill" | "Read" | "read_file" | "view_file" | "Bash" | "run_command"
+    ) {
+        return;
+    }
+    let session_id = input.session_id.trim();
+    if session_id.is_empty() || !post_tool_call_succeeded(input) {
+        return;
+    }
+
+    let harness = detect_hook_harness(input, tool_name);
+    let harness_cli = crate::harness_policy::parse_harness(&harness)
+        .unwrap_or(cas_mux::SupervisorCli::Claude);
+    let turn_seq = input.prompt_id.as_deref().unwrap_or("0");
+
+    struct PendingRecord {
+        canonical_call_id: String,
+        skill_name: String,
+        skill_source: cas_store::SkillSourceKind,
+        trigger_channel: cas_store::SkillTriggerChannel,
+        resource_path: String,
+        tokens_loaded: u64,
+    }
+
+    let mut records: Vec<PendingRecord> = Vec::new();
+    match tool_name {
+        "Skill" => {
+            let Some(raw) = input
+                .tool_input
+                .as_ref()
+                .and_then(|ti| ti.get("skill"))
+                .and_then(serde_json::Value::as_str)
+            else {
+                return;
+            };
+            let skill_name = raw.rsplit(':').next().unwrap_or(raw).trim();
+            if skill_name.is_empty() {
+                return;
+            }
+            let builtin_file = cas_runtime::builtins::builtin_skill_file(harness_cli, skill_name);
+            let skill_source = if builtin_file.is_some() {
+                cas_store::SkillSourceKind::Builtin
+            } else if crate::store::open_skill_store(cas_root)
+                .ok()
+                .and_then(|s| s.get(skill_name).ok())
+                .is_some()
+            {
+                cas_store::SkillSourceKind::Db
+            } else {
+                cas_store::SkillSourceKind::ProjectFile
+            };
+            let bytes = response_text_bytes(input.tool_response.as_ref())
+                .or_else(|| builtin_file.map(|f| f.content.len()))
+                .unwrap_or(0);
+            let call_id = cas_store::canonical_shell_call_id(
+                input.tool_use_id.as_deref(),
+                turn_seq,
+                &format!("skill:{skill_name}"),
+            );
+            records.push(PendingRecord {
+                canonical_call_id: call_id,
+                skill_name: skill_name.to_string(),
+                skill_source,
+                trigger_channel: cas_store::SkillTriggerChannel::NativeSkillTool,
+                resource_path: "SKILL.md".to_string(),
+                tokens_loaded: cas_store::estimate_bytes_tokens(bytes),
+            });
+        }
+        "Read" | "read_file" | "view_file" => {
+            let Some(ti) = input.tool_input.as_ref() else {
+                return;
+            };
+            let Some(raw_path) = ti
+                .get("file_path")
+                .or_else(|| ti.get("Path"))
+                .or_else(|| ti.get("AbsolutePath"))
+                .or_else(|| ti.get("path"))
+                .and_then(serde_json::Value::as_str)
+            else {
+                return;
+            };
+            let resolved = expand_hook_path(raw_path, &input.cwd);
+            let parsed = cas_store::parse_verified_skill_path(&resolved.to_string_lossy())
+                .or_else(|| cas_store::parse_verified_skill_path(raw_path));
+            let Some((skill_name, resource_path)) = parsed else {
+                return;
+            };
+            let bytes = response_text_bytes(input.tool_response.as_ref())
+                .or_else(|| file_read_bytes(&resolved, Some(ti)))
+                .unwrap_or(0);
+            let call_id = cas_store::canonical_shell_call_id(
+                input.tool_use_id.as_deref(),
+                turn_seq,
+                &format!("read:{skill_name}:{resource_path}"),
+            );
+            records.push(PendingRecord {
+                canonical_call_id: call_id,
+                skill_source: classify_file_skill_source(&resolved, &skill_name, &harness),
+                skill_name,
+                trigger_channel: cas_store::SkillTriggerChannel::FileRead,
+                resource_path,
+                tokens_loaded: cas_store::estimate_bytes_tokens(bytes),
+            });
+        }
+        "Bash" | "run_command" => {
+            let Some(command) = input
+                .tool_input
+                .as_ref()
+                .and_then(|ti| {
+                    ti.get("command")
+                        .or_else(|| ti.get("CommandLine"))
+                        .or_else(|| ti.get("cmd"))
+                })
+                .and_then(serde_json::Value::as_str)
+            else {
+                return;
+            };
+            let cwd = (!input.cwd.trim().is_empty()).then(|| Path::new(input.cwd.as_str()));
+            let reads = cas_store::extract_shell_skill_reads(command, cwd, true);
+            if reads.is_empty() {
+                return;
+            }
+            let call_id = if harness == "agy" || tool_name == "run_command" {
+                cas_store::agy_shell_hook_call_id(input.tool_use_id.as_deref(), command)
+            } else {
+                cas_store::canonical_shell_call_id(
+                    input.tool_use_id.as_deref(),
+                    turn_seq,
+                    command,
+                )
+            };
+            let resp_bytes = response_text_bytes(input.tool_response.as_ref())
+                .map(|total| total / reads.len().max(1));
+            for read in reads {
+                let resolved = read
+                    .resolved_path
+                    .unwrap_or_else(|| Path::new(&read.resource_path).to_path_buf());
+                let bytes = resp_bytes
+                    .or_else(|| std::fs::metadata(&resolved).ok().map(|m| m.len() as usize))
+                    .unwrap_or(0);
+                let skill_source =
+                    classify_file_skill_source(&resolved, &read.skill_name, &harness);
+                records.push(PendingRecord {
+                    canonical_call_id: call_id.clone(),
+                    skill_name: read.skill_name,
+                    skill_source,
+                    trigger_channel: cas_store::SkillTriggerChannel::ShellRead,
+                    resource_path: read.resource_path,
+                    tokens_loaded: cas_store::estimate_bytes_tokens(bytes),
+                });
+            }
+        }
+        _ => return,
+    }
+
+    if records.is_empty() {
+        return;
+    }
+
+    let Ok(store) = cas_store::SqliteSurfacedArtifactStore::open(cas_root) else {
+        return;
+    };
+    let project_id = crate::cloud::resolve_canonical_id(cas_root).unwrap_or_default();
+    let task_id = active_task_for_hook(cas_root, stores, session_id);
+    for rec in records {
+        let event_key = cas_store::skill_invocation_event_key(
+            session_id,
+            &rec.canonical_call_id,
+            &rec.skill_name,
+            &rec.resource_path,
+        );
+        let _ = store.record_skill_invocation(&cas_store::NewSkillInvocation {
+            event_key,
+            project_id: project_id.clone(),
+            session_id: session_id.to_string(),
+            task_id: task_id.clone(),
+            skill_name: rec.skill_name,
+            skill_source: rec.skill_source,
+            trigger_channel: rec.trigger_channel,
+            resource_path: rec.resource_path,
+            tokens_loaded: rec.tokens_loaded,
+            harness: harness.clone(),
+            model: input.model.clone(),
+            invoked_at: None,
+        });
+    }
 }
 
 pub fn post_tool_context(output: &HookOutput) -> Option<&str> {

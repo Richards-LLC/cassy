@@ -306,12 +306,76 @@ pub enum ProxyEvidenceFailure {
     Unavailable,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum GatewayReadiness {
+    Off,
+    Ready {
+        host: Option<&'static str>,
+        clients: Option<Vec<String>>,
+    },
+    Unavailable {
+        reason: String,
+        host: Option<&'static str>,
+        clients: Option<Vec<String>>,
+    },
+}
+
+impl GatewayReadiness {
+    fn covers(&self, harness: Harness) -> bool {
+        let clients = match self {
+            Self::Off => return false,
+            Self::Ready { clients, .. } | Self::Unavailable { clients, .. } => clients,
+        };
+        let names: &[&str] = match harness {
+            Harness::ClaudeCode => &["claude"],
+            Harness::CodexCli => &["codex"],
+            Harness::AntigravityCli => &["agy", "antigravity"],
+            Harness::GrokBuild => &["grok", "xai"],
+            Harness::OpenCode => return false,
+        };
+        clients.as_ref().is_none_or(|configured| {
+            configured
+                .iter()
+                .any(|item| names.iter().any(|name| item.trim().eq_ignore_ascii_case(name)))
+        })
+    }
+}
+
+fn resolve_gateway_readiness(cas_root: &Path) -> GatewayReadiness {
+    let settings = cas_mux::gateway::effective_settings(cas_root);
+    if !settings.enabled {
+        return GatewayReadiness::Off;
+    }
+    let host = settings
+        .endpoint
+        .as_deref()
+        .filter(|endpoint| !endpoint.trim().is_empty())
+        .and_then(cas_mux::gateway::host_kind);
+    match cas_mux::gateway::readiness(&settings) {
+        Ok(()) => GatewayReadiness::Ready {
+            host,
+            clients: settings.clients,
+        },
+        Err(reason) => {
+            let sanitized = dirs::home_dir()
+                .map(|home| reason.replace(&home.display().to_string(), "~"))
+                .unwrap_or(reason);
+            GatewayReadiness::Unavailable {
+                reason: sanitized,
+                host,
+                clients: settings.clients,
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct PreflightFacts {
     binary: BinaryFacts,
     repository: Result<RepositoryFacts, RepositoryFailure>,
     mcp: McpFacts,
     proxy: ProxyFacts,
+    gateway: GatewayReadiness,
     receipts: Vec<HarnessConformanceReceipt>,
     default_versions: HashMap<Harness, VersionProbe>,
     required_harnesses: HashSet<Harness>,
@@ -498,6 +562,9 @@ pub fn collect_factory_preflight_with_hooks(
     let repo_probe = hooks.repo_probe(deadline, GIT_PROBE_TIMEOUT, KNOWN_REPO_LIMIT);
     let default_versions = probe_default_harness_versions(deadline);
     let receipts = harness_conformance_receipts().unwrap_or_default();
+    let gateway = resolve_gateway_readiness(cas_root);
+    let capability_snapshot =
+        collect_capability_snapshot_with_gateway(&default_versions, &receipts, deadline, &gateway);
     let facts = PreflightFacts {
         binary: collect_binary_facts(project_root, &repo_probe, deadline),
         repository: repo_probe.collect_repository_facts(invocation_root, cas_root),
@@ -508,7 +575,8 @@ pub fn collect_factory_preflight_with_hooks(
             tools: hooks.compiled_cas_tool_names(),
         },
         proxy: collect_proxy_facts(cas_root, live_proxy, hooks),
-        capability_snapshot: collect_capability_snapshot(&default_versions, &receipts, deadline),
+        gateway,
+        capability_snapshot,
         receipts,
         default_versions,
         required_harnesses: required_harnesses(project_root),
@@ -549,11 +617,13 @@ fn build_report(facts: PreflightFacts) -> FactoryPreflightReport {
     let optional_upstreams = classify_proxy(facts.proxy, &mut findings);
     classify_cloud_queue(facts.cloud_queue, &mut findings);
     classify_disk_pressure(facts.disk_percent, facts.last_sweep.as_ref(), &mut findings);
+    classify_gateway(&facts.gateway, &mut findings);
     let harnesses = classify_harnesses(
         facts.receipts,
         facts.default_versions,
         &facts.required_harnesses,
         &facts.capability_snapshot,
+        &facts.gateway,
         &mut findings,
     );
 
@@ -1047,12 +1117,46 @@ fn account_dir_for_harness(harness: Harness) -> Option<String> {
         .filter(|value| !value.trim().is_empty())
 }
 
-fn collect_capability_snapshot(
+fn classify_gateway(gateway: &GatewayReadiness, findings: &mut Vec<PreflightFinding>) {
+    if let GatewayReadiness::Unavailable { reason, host, .. } = gateway {
+        let message = match host {
+            Some(where_) => format!("Home Gateway unavailable ({where_}): {reason}"),
+            None => format!("Home Gateway unavailable: {reason}"),
+        };
+        findings.push(critical(
+            "gateway.unavailable",
+            "gateway",
+            &message,
+            "Verify the Home Gateway service, endpoint, and key file, then rerun `cas factory preflight`.",
+            None,
+        ));
+    }
+}
+
+fn collect_capability_snapshot_with_gateway(
     default_versions: &HashMap<Harness, VersionProbe>,
     receipts: &[HarnessConformanceReceipt],
     deadline: Deadline,
+    gateway: &GatewayReadiness,
 ) -> cas_factory::CapabilitySnapshot {
-    collect_capability_snapshot_with_codex_accounts(default_versions, receipts, deadline, &[])
+    collect_capability_snapshot_with_gateway_and_probe(
+        default_versions,
+        receipts,
+        deadline,
+        &[],
+        gateway,
+        |harness, model, account_dir, binary, receipt, now_ms, deadline| {
+            crate::host::host().probe_harness(
+                harness,
+                model,
+                account_dir,
+                binary,
+                receipt,
+                now_ms,
+                deadline,
+            )
+        },
+    )
 }
 
 fn collect_capability_snapshot_with_codex_accounts(
@@ -1061,8 +1165,50 @@ fn collect_capability_snapshot_with_codex_accounts(
     deadline: Deadline,
     codex_accounts: &[String],
 ) -> cas_factory::CapabilitySnapshot {
+    collect_capability_snapshot_with_gateway_and_probe(
+        default_versions,
+        receipts,
+        deadline,
+        codex_accounts,
+        &GatewayReadiness::Off,
+        |harness, model, account_dir, binary, receipt, now_ms, deadline| {
+            crate::host::host().probe_harness(
+                harness,
+                model,
+                account_dir,
+                binary,
+                receipt,
+                now_ms,
+                deadline,
+            )
+        },
+    )
+}
+
+fn collect_capability_snapshot_with_gateway_and_probe<F>(
+    default_versions: &HashMap<Harness, VersionProbe>,
+    receipts: &[HarnessConformanceReceipt],
+    deadline: Deadline,
+    codex_accounts: &[String],
+    gateway: &GatewayReadiness,
+    probe: F,
+) -> cas_factory::CapabilitySnapshot
+where
+    F: Fn(
+            Harness,
+            &str,
+            Option<&str>,
+            &BinaryObservation,
+            Option<&HarnessConformanceReceipt>,
+            u64,
+            Deadline,
+        ) -> (cas_factory::RouteIdentity, cas_factory::CapabilityEvidence)
+        + Sync,
+{
     let registry = cas_factory::registry()
         .expect("embedded lane registry must expose valid capability routes");
+    let now_ms = cas_factory::CapabilitySnapshot::now_ms();
+    let mut snapshot = cas_factory::CapabilitySnapshot::default();
     let mut jobs = Vec::new();
     for harness in registered_harnesses() {
         let binary = match default_versions.get(&harness) {
@@ -1078,10 +1224,6 @@ fn collect_capability_snapshot_with_codex_accounts(
                 }
             }
         }
-        let receipt = receipts
-            .iter()
-            .find(|receipt| receipt.harness == harness)
-            .cloned();
         let default_model = cas_factory::default_worker_model_for_cli(supervisor_harness(harness));
         let mut models = vec![default_model.to_string()];
         for recipe in registry.recipes.values() {
@@ -1091,6 +1233,38 @@ fn collect_capability_snapshot_with_codex_accounts(
                 models.push(recipe.model.clone());
             }
         }
+        if gateway.covers(harness) && matches!(binary, BinaryObservation::Observed(_)) {
+            for account_dir in &account_dirs {
+                let profile = account_dir.as_deref().unwrap_or("default");
+                for model in &models {
+                    let identity = harness_route_identity(harness, model, profile);
+                    let evidence = match gateway {
+                        GatewayReadiness::Ready { .. } => cas_factory::CapabilityEvidence::new(
+                            cas_factory::CapabilityAvailability::Available,
+                            now_ms,
+                        )
+                        .with_reason("Home Gateway ready (local OAuth login not required)"),
+                        GatewayReadiness::Unavailable { reason, .. } => {
+                            cas_factory::CapabilityEvidence::new(
+                                cas_factory::CapabilityAvailability::Unavailable,
+                                now_ms,
+                            )
+                            .with_reason(format!("Home Gateway unavailable: {reason}"))
+                            .with_remediation(
+                                "Verify the Home Gateway service, endpoint, and key file, then rerun `cas factory preflight`.",
+                            )
+                        }
+                        GatewayReadiness::Off => unreachable!(),
+                    };
+                    snapshot.record(identity, evidence);
+                }
+            }
+            continue;
+        }
+        let receipt = receipts
+            .iter()
+            .find(|receipt| receipt.harness == harness)
+            .cloned();
         for account_dir in account_dirs {
             for model in &models {
                 jobs.push((
@@ -1104,14 +1278,13 @@ fn collect_capability_snapshot_with_codex_accounts(
         }
     }
 
-    let now_ms = cas_factory::CapabilitySnapshot::now_ms();
-    let mut snapshot = cas_factory::CapabilitySnapshot::default();
+    let probe = &probe;
     std::thread::scope(|scope| {
         let handles = jobs
             .into_iter()
             .map(|(harness, model, account_dir, binary, receipt)| {
                 scope.spawn(move || {
-                    crate::host::host().probe_harness(
+                    probe(
                         harness,
                         &model,
                         account_dir.as_deref(),
@@ -1166,6 +1339,7 @@ fn classify_harnesses(
     default_versions: HashMap<Harness, VersionProbe>,
     required_harnesses: &HashSet<Harness>,
     capability_snapshot: &cas_factory::CapabilitySnapshot,
+    gateway: &GatewayReadiness,
     findings: &mut Vec<PreflightFinding>,
 ) -> Vec<HarnessPreflight> {
     registered_harnesses()
@@ -1332,6 +1506,9 @@ fn classify_harnesses(
             }
 
             if capability != cas_factory::CapabilityAvailability::Available {
+                let gateway_down_for_harness =
+                    matches!(gateway, GatewayReadiness::Unavailable { .. })
+                        && gateway.covers(harness);
                 let action = capability_status
                     .as_ref()
                     .and_then(|status| status.remediation.clone())
@@ -1339,7 +1516,7 @@ fn classify_harnesses(
                         "Rerun `cas factory doctor` to refresh route capability evidence."
                             .to_string()
                     });
-                if required {
+                if required && !gateway_down_for_harness {
                     findings.push(warning(
                         "harness.capability_unavailable",
                         &format!("harness.{harness_name}"),

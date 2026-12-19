@@ -346,18 +346,12 @@ fn launch_accounts(
     worktree: &Path,
     delivery: cas_mux::SupervisorCli,
     agy_refusal: Option<(&str, bool)>,
-    quota: Option<&crate::provider_quota::ProviderQuotaSnapshot>,
 ) -> Result<Launch, LaunchFailure> {
     use crate::accounts::Provider;
     use cas_mux::SupervisorCli;
     let mut refusals = Vec::new();
     let mut exhausted = false;
-    let (ordered, quota_excluded) = quota_aware_verifier_order(delivery, quota, chrono::Utc::now());
-    for (_, reason) in quota_excluded {
-        refusals.push(reason);
-        exhausted = true;
-    }
-    for cli in ordered {
+    for cli in verifier_order(delivery) {
         if cli == SupervisorCli::Agy {
             if let Some((reason, spent)) = agy_refusal {
                 refusals.push(format!("agy: {reason}"));
@@ -1406,6 +1400,18 @@ pub enum HarnessRun {
     AccountsExhausted(String),
 }
 
+/// Read live Home Gateway provider quota only when verifier routing actually
+/// resolved to Home Gateway (`gateway.is_some()`). Direct mode never consults
+/// hub quota even when `[factory.gateway] dashboard` is configured.
+fn verifier_live_quota_with(
+    gateway: Option<&cas_mux::gateway::VerifierTransport>,
+    read: impl FnOnce() -> crate::provider_quota::ProviderQuotaSnapshot,
+) -> Option<crate::provider_quota::ProviderQuotaSnapshot> {
+    gateway?;
+    let snapshot = read();
+    snapshot.is_ok().then_some(snapshot)
+}
+
 fn run_with_failover(
     root: &Path,
     worktree: &Path,
@@ -1415,20 +1421,20 @@ fn run_with_failover(
     output: &mut PathBuf,
 ) -> Result<(HarnessRun, Option<String>), String> {
     let gateway = cas_mux::gateway::resolve_for_verifier(root)?;
-    let provider_quota = crate::provider_quota::read_for_root(Some(root), false);
-    let live_quota = provider_quota.is_ok().then_some(&provider_quota);
+    let live_quota = verifier_live_quota_with(gateway.as_ref(), || {
+        crate::provider_quota::read_for_root(Some(root), false)
+    });
     let mut attempted = std::collections::HashSet::new();
     let mut agy_refusal: Option<(String, bool)> = None;
     let mut gateway_refusals: HashMap<cas_mux::SupervisorCli, (String, bool)> = HashMap::new();
     loop {
         let launch = match gateway.as_ref() {
-            Some(gateway) => launch_gateway(delivery, gateway, &gateway_refusals, live_quota),
+            Some(gateway) => launch_gateway(delivery, gateway, &gateway_refusals, live_quota.as_ref()),
             None => launch_accounts(
                 root,
                 worktree,
                 delivery,
                 agy_refusal.as_ref().map(|(reason, spent)| (reason.as_str(), *spent)),
-                live_quota,
             ),
         };
         let Launch { cli, target, environment, model, notice } = match launch {
@@ -2694,5 +2700,58 @@ mod tests {
             assert_eq!(ordered, vec![Codex, Claude, Agy]);
             assert!(excluded.is_empty());
         }
+
+        // cas-bd5e0: direct mode (`gateway = None`) MUST NOT consult hub
+        // provider quota even when `[factory.gateway] dashboard` is set.
+        assert!(
+            verifier_live_quota_with(None, || {
+                panic!("direct-mode verification must never read hub provider quota")
+            })
+            .is_none()
+        );
+        assert!(
+            verifier_live_quota_with(Some(&gateway), || all_spent.clone())
+                .is_some_and(|snap| snap.is_ok())
+        );
+
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        env.remove(cas_mux::gateway::ROUTE_ENV);
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().join(".cas");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(env.home().join(".cas")).unwrap();
+        std::fs::write(
+            env.home().join(".cas/config.toml"),
+            "[factory.gateway]\nenabled = false\ndashboard = \"http://127.0.0.1:18317\"\ndashboard_key_file = \"/tmp/key\"\n",
+        )
+        .unwrap();
+        let resolved_global_off = cas_mux::gateway::resolve_for_verifier(&root).unwrap();
+        assert!(resolved_global_off.is_none());
+        assert!(
+            verifier_live_quota_with(resolved_global_off.as_ref(), || {
+                panic!("enabled=false with dashboard must not read hub quota")
+            })
+            .is_none()
+        );
+
+        // Project `enabled = false` overriding user `enabled = true` also stays in direct mode.
+        std::fs::write(
+            env.home().join(".cas/config.toml"),
+            "[factory.gateway]\nenabled = true\nendpoint = \"http://127.0.0.1:18317\"\nkey_file = \"/tmp/key\"\ndashboard = \"http://127.0.0.1:18317\"\ndashboard_key_file = \"/tmp/key\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("config.toml"),
+            "[factory.gateway]\nenabled = false\n",
+        )
+        .unwrap();
+        let resolved_project_off = cas_mux::gateway::resolve_for_verifier(&root).unwrap();
+        assert!(resolved_project_off.is_none());
+        assert!(
+            verifier_live_quota_with(resolved_project_off.as_ref(), || {
+                panic!("project enabled=false override must not read hub quota")
+            })
+            .is_none()
+        );
     }
 }

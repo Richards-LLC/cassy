@@ -35,9 +35,38 @@ impl BuildRoutingHooks for Host {
 
     fn worker_spec(&self, root: &Path, recipe: &Recipe) -> Result<String, String> {
         if let Some(lane) = recipe.lane.as_deref() {
-            let snapshot = crate::factory_preflight::collect_live_capability_snapshot();
-            let mut specs = factory_ops::build_lane_spawn_specs(1, lane, None, None, &snapshot)?.0;
-            return serde_json::to_string(&specs.remove(0)).map_err(|error| error.to_string());
+            let lane_ctx = crate::factory_auth_health::collect_lane_capability_context(root, lane)
+                .map_err(|reason| format!("spawn refused: {reason}"))?;
+            let quota_now = chrono::Utc::now();
+            let provider_quota = (lane_ctx.any_gateway_harness
+                && cas_factory::is_frontier_balanced_lane(lane))
+            .then(|| crate::provider_quota::read_for_root(Some(root), false))
+            .filter(|snapshot| snapshot.is_ok());
+            let mut specs = factory_ops::build_lane_spawn_specs_with_quota(
+                1,
+                lane,
+                None,
+                None,
+                &lane_ctx.snapshot,
+                provider_quota.as_ref(),
+                quota_now,
+            )?
+            .0;
+            let spec = specs.remove(0);
+            if cas_mux::gateway::routes_worker_client(root, spec.cli.backend().name()) {
+                let agy_model = (spec.cli == cas_mux::SupervisorCli::Agy)
+                    .then(|| spec.model.as_deref())
+                    .flatten();
+                if agy_model.is_some() || !lane_ctx.gateway_models_by_cli.contains_key(&spec.cli) {
+                    cas_mux::gateway::verify_worker_route(
+                        root,
+                        spec.cli.backend().name(),
+                        agy_model,
+                    )
+                    .map_err(|reason| format!("spawn refused: {reason}"))?;
+                }
+            }
+            return serde_json::to_string(&spec).map_err(|error| error.to_string());
         }
         factory_ops::build_spawn_spec_json_with_project_config(
             recipe.cli.as_deref(),

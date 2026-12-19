@@ -75,6 +75,7 @@ pub(super) fn healthy_facts() -> PreflightFacts {
             }),
             evidence_failure: None,
         },
+        gateway: GatewayReadiness::Off,
         receipts,
         default_versions,
         required_harnesses: [Harness::ClaudeCode, Harness::CodexCli, Harness::GrokBuild]
@@ -122,5 +123,10 @@ pub fn report_with_cached_proxy(cas_root: &Path) -> FactoryPreflightReport {
 /// The capability snapshot when no harness binary is installed and no
 /// receipt exists.
 pub fn capability_snapshot_without_binaries(deadline: Deadline) -> cas_factory::CapabilitySnapshot {
-    collect_capability_snapshot(&HashMap::new(), &[], deadline)
+    collect_capability_snapshot_with_gateway(
+        &HashMap::new(),
+        &[],
+        deadline,
+        &GatewayReadiness::Off,
+    )
 }

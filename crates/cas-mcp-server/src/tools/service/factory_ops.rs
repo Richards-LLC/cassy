@@ -215,21 +215,6 @@ fn resolve_sync_all_workers_target(
         .unwrap_or_else(|| "main".to_string()))
 }
 
-fn hub_lists_recipe_model(cli: cas_mux::SupervisorCli, model: &str, listed: &[String]) -> bool {
-    let trimmed = model.trim();
-    if listed.iter().any(|slug| slug.eq_ignore_ascii_case(trimmed)) {
-        return true;
-    }
-    if cli == cas_mux::SupervisorCli::Agy {
-        let base = ["low", "medium", "high", "xhigh"]
-            .iter()
-            .find_map(|tier| trimmed.strip_suffix(&format!("-{tier}")))
-            .unwrap_or(trimmed);
-        return listed.iter().any(|slug| slug.eq_ignore_ascii_case(base));
-    }
-    false
-}
-
 impl CasService {
 
     // gate-audit[force_build_guard]: bypass G-135 Admits a spawn despite measured builder-capacity refusal.
@@ -760,14 +745,21 @@ impl CasService {
         // Resolve a concrete WorkerSpec per queued worker. Batch-level fields
         // remain the resolver defaults; `workers=[{...}]` is its final,
         // per-slot layer.
+        const FRONTIER: [cas_mux::SupervisorCli; 3] = [
+            cas_mux::SupervisorCli::Claude,
+            cas_mux::SupervisorCli::Codex,
+            cas_mux::SupervisorCli::Agy,
+        ];
         let gateway_routes = |cli: cas_mux::SupervisorCli| {
             cas_mux::gateway::routes_worker_client(&self.inner.cas_root, cli.backend().name())
         };
-        let needs_quota_balance = req
-            .lane
-            .as_deref()
-            .is_some_and(cas_factory::is_frontier_balanced_lane)
-            || (req.lane.is_none() && req.cli.is_none() && req.model.is_none());
+        let any_gateway_frontier = FRONTIER.iter().any(|&cli| gateway_routes(cli));
+        let needs_quota_balance = any_gateway_frontier
+            && (req
+                .lane
+                .as_deref()
+                .is_some_and(cas_factory::is_frontier_balanced_lane)
+                || (req.lane.is_none() && req.cli.is_none() && req.model.is_none()));
         let quota_now = chrono::Utc::now();
         let provider_quota = if needs_quota_balance {
             let root = self.inner.cas_root.clone();
@@ -793,125 +785,40 @@ impl CasService {
                     req.effort.is_some(),
                 )
                 .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
-                let registry = cas_factory::registry()
-                    .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-                let lane_def = registry.lanes.get(lane.trim());
-                let lane_harnesses: std::collections::BTreeSet<cas_mux::SupervisorCli> = lane_def
-                    .into_iter()
-                    .flat_map(|def| def.candidates.iter().chain(&def.fallbacks))
-                    .filter_map(|id| registry.recipes.get(id).map(|recipe| recipe.harness))
-                    .filter(|&cli| gateway_routes(cli))
-                    .collect();
-                let needs_direct_probe = lane_def.is_none_or(|def| {
-                    def.candidates.iter().chain(&def.fallbacks).any(|id| {
-                        registry.recipes.get(id).is_some_and(|recipe| !gateway_routes(recipe.harness))
-                    })
-                });
-                let mut snapshot = if needs_direct_probe {
-                    tokio::task::spawn_blocking(
-                        crate::factory_preflight::collect_live_capability_snapshot,
+                let root = self.inner.cas_root.clone();
+                let lane_owned = lane.to_string();
+                let lane_ctx = tokio::task::spawn_blocking(move || {
+                    crate::factory_auth_health::collect_lane_capability_context(&root, &lane_owned)
+                })
+                .await
+                .map_err(|error| {
+                    Self::error(
+                        ErrorCode::INTERNAL_ERROR,
+                        format!("failed to collect lane capability snapshot: {error}"),
                     )
-                    .await
-                    .map_err(|error| {
-                        Self::error(
-                            ErrorCode::INTERNAL_ERROR,
-                            format!("failed to collect lane capability snapshot: {error}"),
-                        )
-                    })?
-                } else {
-                    cas_factory::CapabilitySnapshot::default()
-                };
-                let now_ms = cas_factory::CapabilitySnapshot::now_ms();
-                let mut any_gateway_ok = false;
-                let mut first_gateway_err: Option<String> = None;
-                for &cli in &lane_harnesses {
-                    let root = self.inner.cas_root.clone();
-                    let cli_name = cli.backend().name().to_string();
-                    let verified = tokio::task::spawn_blocking(move || {
-                        cas_mux::gateway::verify_worker_route(&root, &cli_name, None)
-                    })
-                    .await
-                    .map_err(|error| {
-                        Self::error(
-                            ErrorCode::INTERNAL_ERROR,
-                            format!("failed to verify home gateway for {cli:?}: {error}"),
-                        )
-                    })?;
-                    match verified {
-                        Ok(Some(listed)) => {
-                            any_gateway_ok = true;
-                            snapshot.availability.retain(|identity, _| identity.harness != cli.backend().name());
-                            for recipe in registry.recipes.values().filter(|recipe| recipe.harness == cli) {
-                                let listed_here = hub_lists_recipe_model(cli, &recipe.model, &listed);
-                                let availability = if listed_here {
-                                    cas_factory::CapabilityAvailability::Available
-                                } else {
-                                    cas_factory::CapabilityAvailability::Unavailable
-                                };
-                                let reason = format!(
-                                    "{}: {} {}",
-                                    crate::factory_auth_health::HUB_CATALOGUE_EVIDENCE,
-                                    if listed_here { "lists" } else { "does not list" },
-                                    recipe.model,
-                                );
-                                snapshot.record(
-                                    cas_factory::recipe_route_identity(recipe, "default"),
-                                    cas_factory::CapabilityEvidence::new(availability, now_ms).with_reason(reason),
-                                );
-                            }
-                            gateway_models_by_cli.insert(cli, listed);
-                        }
-                        Ok(None) => {}
-                        Err(reason) => {
-                            if first_gateway_err.is_none() {
-                                first_gateway_err = Some(reason.clone());
-                            }
-                            let hub_reason = format!(
-                                "{}: {reason}",
-                                crate::factory_auth_health::HUB_CATALOGUE_EVIDENCE,
-                            );
-                            snapshot.availability.retain(|identity, _| identity.harness != cli.backend().name());
-                            for recipe in registry.recipes.values().filter(|recipe| recipe.harness == cli) {
-                                snapshot.record(
-                                    cas_factory::recipe_route_identity(recipe, "default"),
-                                    cas_factory::CapabilityEvidence::new(
-                                        cas_factory::CapabilityAvailability::Unavailable,
-                                        now_ms,
-                                    )
-                                    .with_reason(hub_reason.clone()),
-                                );
-                            }
-                        }
-                    }
-                }
-                if !lane_harnesses.is_empty()
-                    && !any_gateway_ok
-                    && let Some(reason) = first_gateway_err
-                {
-                    return Err(Self::error(
+                })?
+                .map_err(|reason| {
+                    Self::error(
                         ErrorCode::INVALID_PARAMS,
-                        format!("spawn refused: {reason}. No worktree was created and no task was assigned."),
-                    ));
-                }
+                        format!(
+                            "spawn refused: {reason}. No worktree was created and no task was assigned."
+                        ),
+                    )
+                })?;
+                gateway_models_by_cli = lane_ctx.gateway_models_by_cli;
                 let (specs, recipe, warnings) = build_lane_spawn_specs_with_quota(
                     slots,
                     lane,
                     req.config_dir.as_deref(),
                     req.workers.as_deref(),
-                    &snapshot,
+                    &lane_ctx.snapshot,
                     provider_quota.as_ref(),
                     quota_now,
                 )
                 .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
-                lane_snapshot = Some(snapshot);
+                lane_snapshot = Some(lane_ctx.snapshot);
                 (specs, recipe, warnings, String::new())
             } else {
-                const FRONTIER: [cas_mux::SupervisorCli; 3] = [
-                    cas_mux::SupervisorCli::Claude,
-                    cas_mux::SupervisorCli::Codex,
-                    cas_mux::SupervisorCli::Agy,
-                ];
-                let any_gateway_frontier = FRONTIER.iter().any(|&cli| gateway_routes(cli));
                 let mut unavailable_frontier: Vec<(cas_mux::SupervisorCli, String)> = Vec::new();
                 if provider_quota.is_some()
                     && req.cli.is_none()
@@ -950,7 +857,11 @@ impl CasService {
                         })?;
                         match verified {
                             Ok(Some(listed)) => {
-                                if hub_lists_recipe_model(cli, &canonical_model, &listed) {
+                                if crate::factory_auth_health::hub_lists_recipe_model(
+                                    cli,
+                                    &canonical_model,
+                                    &listed,
+                                ) {
                                     gateway_models_by_cli.insert(cli, listed);
                                 } else {
                                     unavailable_frontier.push((

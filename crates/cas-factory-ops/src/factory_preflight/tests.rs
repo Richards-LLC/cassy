@@ -861,3 +861,245 @@ fn human_projection_is_concise_and_uses_same_findings() {
     assert!(human.contains("grok: ") && human.contains("guard_tool_names (cas-f9be)"));
     assert!(!human.contains("/home/"));
 }
+
+#[cfg(unix)]
+#[test]
+fn preflight_gateway_readiness_satisfies_covered_harnesses_and_blocks_when_down_cas_bd5e0() {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.remove(cas_mux::gateway::ROUTE_ENV);
+    env.remove("CLAUDE_CONFIG_DIR");
+    env.remove("CODEX_HOME");
+    env.remove("GROK_HOME");
+
+    let mut versions = HashMap::new();
+    versions.insert(Harness::ClaudeCode, VersionProbe::Observed("2.1.0".into()));
+    versions.insert(Harness::CodexCli, VersionProbe::Observed("0.146.0".into()));
+    versions.insert(Harness::GrokBuild, VersionProbe::Observed("1.0.40".into()));
+    versions.insert(
+        Harness::AntigravityCli,
+        VersionProbe::Observed("1.0.0".into()),
+    );
+
+    // 1. Gateway ready: covered harnesses skip local OAuth probes completely
+    //    and report Ready with zero `harness.capability_unavailable` warnings.
+    let ready_gw = GatewayReadiness::Ready {
+        host: Some("loopback"),
+        clients: None,
+    };
+    let ready_snapshot = collect_capability_snapshot_with_gateway_and_probe(
+        &versions,
+        &[],
+        Deadline::after(Duration::from_secs(1)),
+        &[],
+        &ready_gw,
+        |harness, model, account_dir, _binary, _receipt, now_ms, _deadline| {
+            assert!(
+                !ready_gw.covers(harness),
+                "gateway-covered harness {harness:?} must not invoke local OAuth probe"
+            );
+            (
+                harness_route_identity(harness, model, account_dir.unwrap_or("default")),
+                cas_factory::CapabilityEvidence::new(
+                    cas_factory::CapabilityAvailability::Unavailable,
+                    now_ms,
+                ),
+            )
+        },
+    );
+    let mut ready_facts = healthy_facts();
+    ready_facts.gateway = ready_gw;
+    ready_facts.capability_snapshot = ready_snapshot;
+    let ready_report = build_report(ready_facts);
+    assert_eq!(ready_report.overall, PreflightOverall::Ready);
+    assert!(!ready_report.factory_blocked);
+    assert!(ready_report.findings.is_empty(), "{:?}", ready_report.findings);
+    for name in ["claude", "codex", "grok"] {
+        let row = ready_report
+            .harnesses
+            .iter()
+            .find(|row| row.harness == name)
+            .unwrap();
+        assert_eq!(row.state, ComponentState::Ready, "{name}");
+        assert_eq!(
+            row.capability,
+            cas_factory::CapabilityAvailability::Available,
+            "{name}"
+        );
+    }
+
+    // 2. Gateway unavailable: covered harnesses skip local probes, emit one
+    //    critical `gateway.unavailable` finding blocking launch, mark covered
+    //    harnesses Missing/Unavailable with gateway remediation, and suppress
+    //    redundant local-OAuth `harness.capability_unavailable` warnings.
+    let down_gw = GatewayReadiness::Unavailable {
+        reason: "connection refused".into(),
+        host: Some("loopback"),
+        clients: None,
+    };
+    let down_snapshot = collect_capability_snapshot_with_gateway_and_probe(
+        &versions,
+        &[],
+        Deadline::after(Duration::from_secs(1)),
+        &[],
+        &down_gw,
+        |harness, model, account_dir, _binary, _receipt, now_ms, _deadline| {
+            assert!(
+                !down_gw.covers(harness),
+                "gateway-covered harness {harness:?} must not invoke local OAuth probe when gateway is down"
+            );
+            (
+                harness_route_identity(harness, model, account_dir.unwrap_or("default")),
+                cas_factory::CapabilityEvidence::new(
+                    cas_factory::CapabilityAvailability::Unavailable,
+                    now_ms,
+                ),
+            )
+        },
+    );
+    let mut down_facts = healthy_facts();
+    down_facts.gateway = down_gw;
+    down_facts.capability_snapshot = down_snapshot;
+    let down_report = build_report(down_facts);
+    assert_eq!(down_report.overall, PreflightOverall::Critical);
+    assert!(down_report.factory_blocked);
+    let gw_finding = down_report
+        .findings
+        .iter()
+        .find(|finding| finding.code == "gateway.unavailable")
+        .expect("gateway outage must emit critical gateway.unavailable finding");
+    assert_eq!(gw_finding.severity, PreflightSeverity::Critical);
+    assert_eq!(gw_finding.component, "gateway");
+    assert!(!gw_finding.message.is_empty());
+    assert!(
+        !down_report
+            .findings
+            .iter()
+            .any(|finding| finding.code == "harness.capability_unavailable"),
+        "covered harnesses must not emit redundant local-OAuth warnings when gateway is down: {:?}",
+        down_report.findings
+    );
+    for name in ["claude", "codex", "grok"] {
+        let row = down_report
+            .harnesses
+            .iter()
+            .find(|row| row.harness == name)
+            .unwrap();
+        assert_eq!(row.state, ComponentState::Missing, "{name}");
+        assert_eq!(
+            row.capability,
+            cas_factory::CapabilityAvailability::Unavailable,
+            "{name}"
+        );
+        assert!(row.remediation.is_some(), "{name}: {:?}", row.remediation);
+    }
+
+    // 3. Direct mode (GatewayReadiness::Off): local probes run and missing
+    //    capability still emits `harness.capability_unavailable`.
+    let local_probes = AtomicUsize::new(0);
+    let off_snapshot = collect_capability_snapshot_with_gateway_and_probe(
+        &versions,
+        &[],
+        Deadline::after(Duration::from_secs(1)),
+        &[],
+        &GatewayReadiness::Off,
+        |harness, model, account_dir, _binary, _receipt, now_ms, _deadline| {
+            local_probes.fetch_add(1, Ordering::SeqCst);
+            (
+                harness_route_identity(harness, model, account_dir.unwrap_or("default")),
+                cas_factory::CapabilityEvidence::new(
+                    cas_factory::CapabilityAvailability::Unavailable,
+                    now_ms,
+                )
+                .with_remediation("Run local login."),
+            )
+        },
+    );
+    assert!(local_probes.load(Ordering::SeqCst) > 0);
+    let mut off_facts = healthy_facts();
+    off_facts.gateway = GatewayReadiness::Off;
+    off_facts.capability_snapshot = off_snapshot;
+    let off_report = build_report(off_facts);
+    assert_eq!(off_report.overall, PreflightOverall::Warn);
+    assert!(!off_report.factory_blocked);
+    assert!(
+        off_report
+            .findings
+            .iter()
+            .any(|finding| finding.code == "harness.capability_unavailable")
+    );
+
+    // 4. End-to-end `resolve_gateway_readiness(&cas_root)` against loopback
+    //    /v1/models (Ready), unreachable port (Unavailable), and disabled (Off).
+    let project = tempfile::tempdir().unwrap();
+    let cas_root = project.path().join(".cas");
+    std::fs::create_dir_all(&cas_root).unwrap();
+    let key = env.home().join("preflight-gw.key");
+    std::fs::write(&key, "fixture-preflight-key\n").unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut req = [0u8; 1024];
+            let _ = stream.read(&mut req);
+            let body = r#"{"data":[{"id":"claude-opus-5-5"}]}"#;
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+    std::fs::write(
+        cas_root.join("config.toml"),
+        format!(
+            "[factory.gateway]\nenabled = true\nendpoint = \"{endpoint}\"\nkey_file = \"{}\"\n",
+            key.display()
+        ),
+    )
+    .unwrap();
+    assert!(matches!(
+        resolve_gateway_readiness(&cas_root),
+        GatewayReadiness::Ready {
+            host: Some("loopback"),
+            ..
+        }
+    ));
+
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    std::fs::write(
+        cas_root.join("config.toml"),
+        format!(
+            "[factory.gateway]\nenabled = true\nendpoint = \"http://{closed}\"\nkey_file = \"{}\"\n",
+            key.display()
+        ),
+    )
+    .unwrap();
+    assert!(matches!(
+        resolve_gateway_readiness(&cas_root),
+        GatewayReadiness::Unavailable {
+            host: Some("loopback"),
+            ..
+        }
+    ));
+
+    std::fs::write(
+        cas_root.join("config.toml"),
+        format!(
+            "[factory.gateway]\nenabled = false\nendpoint = \"{endpoint}\"\nkey_file = \"{}\"\n",
+            key.display()
+        ),
+    )
+    .unwrap();
+    assert_eq!(resolve_gateway_readiness(&cas_root), GatewayReadiness::Off);
+}

@@ -373,6 +373,14 @@ pub fn user_settings(home: &Path) -> FactoryGatewayConfig {
     read_table(&home.join(".cas/config.toml"))
 }
 
+/// Effective `[factory.gateway]` settings for `cas_root`, merging user
+/// `~/.cas/config.toml`, project `<cas_root>/config.toml`, and the session pin
+/// (`CAS_FACTORY_GATEWAY` / startup pin). Returns `enabled = false` when
+/// gateway routing is off.
+pub fn effective_settings(cas_root: &Path) -> FactoryGatewayConfig {
+    load(Some(cas_root), pinned_route().as_deref())
+}
+
 /// The same spawn-time readiness check workers get: private endpoint, 0600
 /// key file, and a 200 model listing for that key.
 pub fn readiness(settings: &FactoryGatewayConfig) -> Result<(), String> {

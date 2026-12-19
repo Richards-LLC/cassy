@@ -361,15 +361,20 @@ pub fn read_for_root(cas_root: Option<&Path>, use_cache: bool) -> ProviderQuotaS
     let Some(home) = dirs::home_dir() else {
         return ProviderQuotaSnapshot::off(policy.threshold);
     };
-    if !crate::account_registry::RootAccountHost.quota_on(&home) {
+    let Some(host) = crate::host::try_host() else {
         return ProviderQuotaSnapshot::off(policy.threshold);
-    }
-    crate::account_registry::RootAccountHost.provider_quota(
-        &home,
-        cas_root,
-        policy.threshold,
-        use_cache,
-    )
+    };
+    read_for_root_with(cas_root, use_cache, &home, policy.threshold, host)
+}
+
+fn read_for_root_with(
+    cas_root: Option<&Path>,
+    use_cache: bool,
+    home: &Path,
+    threshold: u8,
+    host: &dyn crate::account_registry::AccountWorkflowHooks,
+) -> ProviderQuotaSnapshot {
+    host.provider_quota(home, cas_root, threshold, use_cache)
 }
 
 /// Score hub accounts directly into a [`ProviderQuotaSnapshot`] with zero
@@ -684,5 +689,75 @@ fn coarse_age(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
         format!("{}h", secs / 3600)
     } else {
         format!("{}d", secs / 86_400)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::account_registry::{Account, AccountWorkflowHooks, DaemonSession, LoginState, QuotaReading};
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    struct ProjectDashboardHost {
+        seen_root: Mutex<Option<PathBuf>>,
+    }
+
+    impl AccountWorkflowHooks for ProjectDashboardHost {
+        fn validate_new_profile_name(&self, _: &str, _: &str) -> Result<(), String> {
+            unimplemented!()
+        }
+        fn take_typeahead_line(&self) -> Option<String> {
+            unimplemented!()
+        }
+        fn read_answer(&self, _: &mut dyn std::io::BufRead, _: bool) -> std::io::Result<Option<String>> {
+            unimplemented!()
+        }
+        fn quota_on(&self, _home: &Path) -> bool {
+            panic!("read_for_root must not gate on user-only quota_on(&home)")
+        }
+        fn gateway_enabled(&self, _: &Path) -> bool {
+            unimplemented!()
+        }
+        fn shared_quota(&self, _: &Path) -> Box<dyn QuotaReading + Send> {
+            unimplemented!()
+        }
+        fn provider_quota(
+            &self,
+            _home: &Path,
+            cas_root: Option<&Path>,
+            threshold: u8,
+            _use_cache: bool,
+        ) -> ProviderQuotaSnapshot {
+            *self.seen_root.lock().unwrap() = cas_root.map(Path::to_path_buf);
+            ProviderQuotaSnapshot {
+                status: HubQuotaStatus::Ok,
+                threshold,
+                providers: BTreeMap::new(),
+                model_cooldowns: Vec::new(),
+                observed_at: Some(Utc::now()),
+            }
+        }
+        fn probe_login_state(&self, _: &Account) -> LoginState {
+            unimplemented!()
+        }
+        fn session_for_pid(&self, _: &Path, _: u32) -> std::io::Result<DaemonSession> {
+            unimplemented!()
+        }
+    }
+
+    /// cas-bd5e0: `read_for_root` delegates directly to `host.provider_quota`
+    /// with `cas_root` instead of short-circuiting on user-only `quota_on(&home)`,
+    /// so project-only `[factory.gateway] dashboard` configurations work.
+    #[test]
+    fn read_for_root_delegates_without_user_only_quota_on_check_cas_bd5e0() {
+        let host = ProjectDashboardHost {
+            seen_root: Mutex::new(None),
+        };
+        let home = Path::new("/tmp/cas-bd5e0-empty-home");
+        let root = Path::new("/tmp/cas-bd5e0-project/.cas");
+        let snap = read_for_root_with(Some(root), false, home, 90, &host);
+        assert_eq!(snap.status, HubQuotaStatus::Ok);
+        assert_eq!(host.seen_root.lock().unwrap().as_deref(), Some(root));
     }
 }

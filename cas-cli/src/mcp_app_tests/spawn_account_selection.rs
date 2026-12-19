@@ -475,6 +475,8 @@ async fn gateway_quota_aware_frontier_worker_balancing_visibility_and_explicit_o
         &codex,
         "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 99.0.0'; exit 0; fi\n\
          if [ \"$1\" = sandbox ]; then exit 0; fi\n\
+         home_dir=\"${CODEX_HOME:-$HOME/.codex}\"\n\
+         if [ -f \"$home_dir/auth.json\" ]; then echo 'Logged in using API key'; exit 0; fi\n\
          echo 'Not logged in'; exit 1\n",
     )
     .unwrap();
@@ -585,6 +587,8 @@ exit 1
         ]})
         .to_string(),
     ));
+    let dash_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let dash_hits_srv = dash_hits.clone();
     let dash_body_srv = dash_body.clone();
     let dash_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let dashboard = format!("http://{}", dash_listener.local_addr().unwrap());
@@ -594,6 +598,7 @@ exit 1
             let n = stream.read(&mut req).unwrap_or(0);
             let line = String::from_utf8_lossy(&req[..n]).lines().next().unwrap_or_default().to_string();
             let body = if line.starts_with("GET /v0/management/auth-files ") {
+                dash_hits_srv.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 dash_body_srv.lock().unwrap().clone()
             } else {
                 r#"{"items":[]}"#.to_string()
@@ -907,4 +912,172 @@ exit 1
         .expect_err("explicit cli= must fail closed when gateway=on and unreachable");
     assert!(!err.message.is_empty());
     assert_eq!(queue.peek(32).unwrap().len(), before);
+
+    // 6 (cas-bd5e0): Build-routing `Host::worker_spec` resolves all 5 lanes on
+    // a gateway-only host (zero local OAuth), balances frontier lanes by hub
+    // quota, and fails closed when the gateway is unreachable.
+    use crate::factory_build_routing::{BuildRoutingHooks, Recipe};
+    let host = crate::ops::workflow_host::Host;
+    let lane_recipe_req = |lane: &str| Recipe {
+        cli: None,
+        model: None,
+        effort: None,
+        lane: Some(lane.to_string()),
+    };
+    let down_err = host
+        .worker_spec(&root, &lane_recipe_req("standard"))
+        .expect_err("Host::worker_spec must fail closed when gateway is unreachable");
+    assert!(!down_err.is_empty());
+
+    write_project_gw(&endpoint);
+    *gw_body.lock().unwrap() =
+        r#"{"data":[{"id":"claude-opus-5-5"},{"id":"claude-fable-5-2"},{"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#
+            .to_string();
+    *dash_body.lock().unwrap() = serde_json::json!({"files": [
+        {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.85", "Anthropic-Ratelimit-Unified-7d-Reset": reset
+        }}},
+        {"provider": "codex", "email": "x@example.com", "id_token": {"plan_type": "pro"}, "quota": {"observed_at": observed, "signals": {
+            "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "60", "X-Codex-Primary-Reset-At": reset
+        }}},
+        {"provider": "antigravity", "email": "a@example.com", "disabled": false, "unavailable": false},
+    ]})
+    .to_string();
+    for (lane, expected_cli, expected_model) in [
+        ("standard", cas_mux::SupervisorCli::Agy, "gemini-4-neon-xhigh"),
+        ("heavy", cas_mux::SupervisorCli::Agy, "gemini-4-neon-xhigh"),
+        ("taste", cas_mux::SupervisorCli::Claude, "claude-fable-5-2"),
+        ("light", cas_mux::SupervisorCli::Codex, "gpt-6.2-sol"),
+        ("supervisor", cas_mux::SupervisorCli::Claude, "claude-opus-5-5"),
+    ] {
+        let json = host
+            .worker_spec(&root, &lane_recipe_req(lane))
+            .unwrap_or_else(|e| panic!("Host::worker_spec({lane}) failed: {e}"));
+        let spec: cas_mux::WorkerSpec = serde_json::from_str(&json).unwrap();
+        assert_eq!(spec.cli, expected_cli, "Host::worker_spec({lane})");
+        assert_eq!(spec.model.as_deref(), Some(expected_model), "Host::worker_spec({lane})");
+    }
+
+    // 7 (cas-bd5e0): Project-only `[factory.gateway] dashboard` (absent from
+    // user ~/.cas/config.toml) works end-to-end through `provider_quota::read_for_root`.
+    std::fs::write(env.home().join(".cas/config.toml"), "").unwrap();
+    std::fs::write(
+        root.join("config.toml"),
+        format!(
+            "[factory.gateway]\nenabled = true\nendpoint = \"{endpoint}\"\nkey_file = \"{}\"\ndashboard = \"{dashboard}\"\ndashboard_key_file = \"{}\"\n",
+            key.display(),
+            key.display(),
+        ),
+    )
+    .unwrap();
+    let proj_quota = crate::provider_quota::read_for_root(Some(&root), false);
+    assert_eq!(
+        proj_quota.status,
+        crate::provider_quota::HubQuotaStatus::Ok,
+        "project-only dashboard must return HubQuotaStatus::Ok"
+    );
+
+    // 8 (cas-bd5e0): Direct-mode negative controls — when `enabled = false`
+    // (both globally and as a project override over user `enabled = true`) with
+    // `dashboard` configured, bare `spawn_workers` MUST NOT apply hub
+    // `provider_quota`: it stays on direct-mode Codex (never routing to
+    // unprobed `agy` when hub Claude/Codex are 95% used, and never refusing
+    // when all three hub providers are exhausted/cooled down), and verifier
+    // gateway resolution returns `Ok(None)`.
+    std::fs::create_dir_all(env.home().join(".codex")).unwrap();
+    std::fs::write(
+        env.home().join(".codex/auth.json"),
+        r#"{"auth_mode":"apikey"}"#,
+    )
+    .unwrap();
+    *dash_body.lock().unwrap() = serde_json::json!({"files": [
+        {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.95", "Anthropic-Ratelimit-Unified-7d-Reset": reset
+        }}},
+        {"provider": "codex", "email": "x@example.com", "id_token": {"plan_type": "pro"}, "quota": {"observed_at": observed, "signals": {
+            "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "95", "X-Codex-Primary-Reset-At": reset
+        }}},
+        {"provider": "antigravity", "email": "a@example.com", "disabled": false, "unavailable": false},
+    ]})
+    .to_string();
+
+    // 8a. Global enabled = false with user dashboard set (hub says Claude/Codex
+    //     95% used, Agy 80% left): stays on Codex (never unprobed `agy`).
+    std::fs::write(
+        env.home().join(".cas/config.toml"),
+        format!(
+            "[factory.gateway]\nenabled = false\ndashboard = \"{dashboard}\"\ndashboard_key_file = \"{}\"\n",
+            key.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(root.join("config.toml"), "").unwrap();
+    let hits_before_global_off = dash_hits.load(std::sync::atomic::Ordering::SeqCst);
+    service
+        .factory_spawn_workers_in_with_name_source(
+            &ctx,
+            serde_json::from_value(serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-direct-global-off"})).unwrap(),
+            None,
+            &mut || panic!("explicit"),
+        )
+        .await
+        .unwrap();
+    assert!(
+        dash_hits.load(std::sync::atomic::Ordering::SeqCst) - hits_before_global_off <= 1,
+        "direct mode (global enabled=false) must not make a separate provider_quota hub read"
+    );
+    let spec: cas_mux::WorkerSpec = serde_json::from_str(
+        queue.peek(64).unwrap().last().unwrap().worker_spec.as_deref().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
+    assert!(cas_mux::gateway::resolve_for_verifier(&root).unwrap().is_none());
+
+    // 8b. Project enabled = false overriding user enabled = true + dashboard set,
+    //     with ALL THREE hub providers exhausted/cooled down: direct mode still
+    //     succeeds on healthy local Codex instead of refusing on hub exhaustion.
+    *dash_body.lock().unwrap() = serde_json::json!({"files": [
+        {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.95", "Anthropic-Ratelimit-Unified-7d-Reset": reset
+        }}},
+        {"provider": "codex", "email": "x@example.com", "id_token": {"plan_type": "pro"}, "quota": {"observed_at": observed, "signals": {
+            "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "95", "X-Codex-Primary-Reset-At": reset
+        }}},
+        {"provider": "antigravity", "email": "a@example.com", "next_retry_after": cooldown},
+    ]})
+    .to_string();
+    std::fs::write(
+        env.home().join(".cas/config.toml"),
+        format!(
+            "[factory.gateway]\nenabled = true\nendpoint = \"{endpoint}\"\nkey_file = \"{}\"\ndashboard = \"{dashboard}\"\ndashboard_key_file = \"{}\"\n",
+            key.display(),
+            key.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("config.toml"),
+        "[factory.gateway]\nenabled = false\n",
+    )
+    .unwrap();
+    let hits_before_proj_off = dash_hits.load(std::sync::atomic::Ordering::SeqCst);
+    service
+        .factory_spawn_workers_in_with_name_source(
+            &ctx,
+            serde_json::from_value(serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-direct-project-off"})).unwrap(),
+            None,
+            &mut || panic!("explicit"),
+        )
+        .await
+        .unwrap();
+    assert!(
+        dash_hits.load(std::sync::atomic::Ordering::SeqCst) - hits_before_proj_off <= 1,
+        "direct mode (project enabled=false override) must not make a separate provider_quota hub read"
+    );
+    let spec: cas_mux::WorkerSpec = serde_json::from_str(
+        queue.peek(64).unwrap().last().unwrap().worker_spec.as_deref().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
+    assert!(cas_mux::gateway::resolve_for_verifier(&root).unwrap().is_none());
 }

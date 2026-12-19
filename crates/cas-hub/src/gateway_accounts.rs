@@ -120,6 +120,8 @@ struct RawGatewayConfig {
     endpoint: Option<String>,
     key_file: Option<String>,
     clients: Option<Vec<String>>,
+    dashboard: Option<String>,
+    dashboard_key_file: Option<String>,
 }
 
 fn read_project_gateway(path: &Path) -> RawGatewayConfig {
@@ -172,13 +174,21 @@ pub fn effective_gateway_settings(
         Some("direct") => false,
         _ => configured_enabled,
     };
+    let (dashboard, dashboard_key_file) =
+        if user.dashboard.as_deref().is_some_and(|url| !url.trim().is_empty()) {
+            (user.dashboard, user.dashboard_key_file)
+        } else if project.dashboard.as_deref().is_some_and(|url| !url.trim().is_empty()) {
+            (project.dashboard, project.dashboard_key_file)
+        } else {
+            (None, None)
+        };
     FactoryGatewayConfig {
         enabled,
         endpoint: project.endpoint.or(user.endpoint),
         key_file: project.key_file.or(user.key_file),
         clients: project.clients.or(user.clients),
-        dashboard: user.dashboard,
-        dashboard_key_file: user.dashboard_key_file,
+        dashboard,
+        dashboard_key_file,
     }
 }
 
@@ -1398,5 +1408,56 @@ mod tests {
         assert_eq!(cached.status, HubQuotaStatus::Ok);
         assert_eq!(hits.load(Ordering::SeqCst), 1, "cached read must not re-hit hub");
         assert_eq!(cached.providers, live.providers);
+
+        // Case 4 (cas-bd5e0): Project-only `[factory.gateway] dashboard` +
+        // `dashboard_key_file` (absent from user config) returns HubQuotaStatus::Ok.
+        // Security negative control: a project `dashboard` without its own
+        // `dashboard_key_file` never inherits a user-level `dashboard_key_file`.
+        let empty_home = tempfile::tempdir().unwrap();
+        let project_cas = tempfile::tempdir().unwrap();
+        std::fs::write(
+            project_cas.path().join("config.toml"),
+            format!(
+                "[factory.gateway]\ndashboard = \"{dashboard}\"\ndashboard_key_file = \"{}\"\n",
+                key.display()
+            ),
+        )
+        .unwrap();
+        let proj_live = provider_quota(
+            empty_home.path(),
+            Some(project_cas.path()),
+            90,
+            false,
+            || Some(agy_reading()),
+        );
+        assert_eq!(proj_live.status, HubQuotaStatus::Ok);
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "project-only dashboard must reach hub");
+
+        let user_key_only_home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(user_key_only_home.path().join(".cas")).unwrap();
+        std::fs::write(
+            user_key_only_home.path().join(".cas/config.toml"),
+            format!("[factory.gateway]\ndashboard_key_file = \"{}\"\n", key.display()),
+        )
+        .unwrap();
+        let project_no_key = tempfile::tempdir().unwrap();
+        std::fs::write(
+            project_no_key.path().join("config.toml"),
+            format!("[factory.gateway]\ndashboard = \"{dashboard}\"\n"),
+        )
+        .unwrap();
+        let refused = provider_quota(
+            user_key_only_home.path(),
+            Some(project_no_key.path()),
+            90,
+            false,
+            || None,
+        );
+        assert!(matches!(refused.status, HubQuotaStatus::Unreachable { .. }));
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            2,
+            "project dashboard without its own key file must not inherit user dashboard_key_file"
+        );
     }
 }

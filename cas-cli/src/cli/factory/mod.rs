@@ -37,7 +37,7 @@ use crate::ui::factory::{
 };
 use crate::worktree::GitOperations;
 use anyhow::{Result, bail};
-use cas_factory::routing::{CapabilitySnapshot, resolve_lane_specs, validate_lane_request};
+use cas_factory::routing::{CapabilitySnapshot, validate_lane_request};
 use cas_factory::spec_resolver::{ConfigSources, resolve_specs, resolve_supervisor_spec};
 use std::io::IsTerminal;
 
@@ -320,9 +320,35 @@ fn resolve_lane_worker_specs(
     lane: &str,
     slots: usize,
     worker_names: &[String],
-    worker_cli: cas_mux::SupervisorCli,
+    worker_cli_explicit: bool,
     worker_spec_jsons: &[String],
     snapshot: &CapabilitySnapshot,
+) -> Result<(Vec<cas_mux::WorkerSpec>, String)> {
+    resolve_lane_worker_specs_with_quota(
+        lane,
+        slots,
+        worker_names,
+        worker_cli_explicit,
+        worker_spec_jsons,
+        snapshot,
+        None,
+        chrono::Utc::now(),
+    )
+}
+
+/// Same as [`resolve_lane_worker_specs`], incorporating live Home Gateway
+/// provider quota headroom for frontier lanes (`standard`/`heavy`) and
+/// hub-catalogue evidence for gateway-routed Codex.
+#[allow(clippy::too_many_arguments)]
+fn resolve_lane_worker_specs_with_quota(
+    lane: &str,
+    slots: usize,
+    worker_names: &[String],
+    worker_cli_explicit: bool,
+    worker_spec_jsons: &[String],
+    snapshot: &CapabilitySnapshot,
+    quota: Option<&crate::provider_quota::ProviderQuotaSnapshot>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(Vec<cas_mux::WorkerSpec>, String)> {
     if slots == 0 {
         bail!("lane spawn requires at least one worker slot");
@@ -333,21 +359,38 @@ fn resolve_lane_worker_specs(
             worker_spec_jsons.len()
         );
     }
-    validate_lane_request(
+    validate_lane_request(lane, worker_cli_explicit, false, false)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+
+    let mut effective_snapshot = snapshot.clone();
+    let (preferred, excluded) = crate::factory_auth_health::apply_frontier_quota_preference(
         lane,
-        worker_cli != cas_mux::SupervisorCli::Claude,
-        false,
-        false,
+        &mut effective_snapshot,
+        quota,
+        now,
+    )
+    .map_err(anyhow::Error::msg)?;
+    let primary = cas_factory::resolve_lane_with_preference(
+        lane,
+        &CapabilitySnapshot::default(),
+        &preferred,
+        &excluded,
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-
-    let primary = resolve_lane_specs(lane, slots, &Default::default())
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    let decisions = if primary[0].spec.cli == cas_mux::SupervisorCli::Codex {
+    let codex_uses_hub_catalogue = snapshot.availability.iter().any(|(identity, evidence)| {
+        identity.harness == "codex"
+            && evidence.reason.as_deref().is_some_and(|reason| {
+                reason.starts_with(crate::factory_auth_health::HUB_CATALOGUE_EVIDENCE)
+            })
+    });
+    let decision = if primary.spec.cli == cas_mux::SupervisorCli::Codex && !codex_uses_hub_catalogue
+    {
         primary
     } else {
-        resolve_lane_specs(lane, slots, snapshot).map_err(|error| anyhow::anyhow!(error.to_string()))?
+        cas_factory::resolve_lane_with_preference(lane, &effective_snapshot, &preferred, &excluded)
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?
     };
+    let decisions: Vec<_> = (0..slots).map(|_| decision.clone()).collect();
     let recipe_id = decisions
         .first()
         .map(|decision| decision.recipe_id.clone())
@@ -413,13 +456,98 @@ fn resolve_lane_worker_specs(
     }
 
     for spec in &specs {
-        cas_factory::validate_explicit(spec, snapshot)
+        cas_factory::validate_explicit(spec, &effective_snapshot)
             .map_err(|error| anyhow::anyhow!("Failed to validate lane routing spec: {error}"))?;
     }
 
     let mut notice = format!("lane={} resolved recipe={recipe_id}", lane.trim());
     for warning in warnings {
         notice.push_str(&format!("; warning: {warning}"));
+    }
+    Ok((specs, notice))
+}
+
+/// Complete gateway-aware CLI `--lane` resolution: balances frontier lanes by
+/// live Home Gateway quota only when gateway routing is enabled, resolves
+/// per-account/hub models, and verifies every selected gateway harness
+/// (including `agy` model support) fail-closed.
+fn resolve_cli_lane_specs(
+    cas_root: &std::path::Path,
+    lane: &str,
+    slots: usize,
+    worker_names: &[String],
+    worker_cli_explicit: bool,
+    worker_spec_jsons: &[String],
+    lane_capability: &crate::factory_auth_health::LaneCapabilityContext,
+) -> Result<(Vec<cas_mux::WorkerSpec>, String)> {
+    let quota_now = chrono::Utc::now();
+    let provider_quota = (lane_capability.any_gateway_harness
+        && cas_factory::is_frontier_balanced_lane(lane))
+    .then(|| crate::provider_quota::read_for_root(Some(cas_root), false))
+    .filter(|snapshot| snapshot.is_ok());
+    let (mut specs, _) = resolve_lane_worker_specs_with_quota(
+        lane,
+        slots,
+        worker_names,
+        worker_cli_explicit,
+        worker_spec_jsons,
+        &lane_capability.snapshot,
+        provider_quota.as_ref(),
+        quota_now,
+    )?;
+    if let Some(home) = dirs::home_dir() {
+        crate::account_registry::resolve_worker_accounts(&mut specs, &home)?;
+    }
+    let codex_hub_models = lane_capability
+        .gateway_models_by_cli
+        .get(&cas_mux::SupervisorCli::Codex)
+        .map(Vec::as_slice);
+    let (recipe, warnings) = crate::factory_auth_health::resolve_lane_account_models_with_quota(
+        lane,
+        &mut specs,
+        &lane_capability.snapshot,
+        codex_hub_models,
+        provider_quota.as_ref(),
+        quota_now,
+    )
+    .map_err(anyhow::Error::msg)?;
+    let mut verified_gateway = std::collections::BTreeSet::new();
+    for spec in &specs {
+        if !cas_mux::gateway::routes_worker_client(cas_root, spec.cli.backend().name()) {
+            continue;
+        }
+        let model_key = (spec.cli == cas_mux::SupervisorCli::Agy)
+            .then(|| spec.model.clone())
+            .flatten();
+        if !verified_gateway.insert((spec.cli, model_key.clone())) {
+            continue;
+        }
+        if model_key.is_none() && lane_capability.gateway_models_by_cli.contains_key(&spec.cli) {
+            continue;
+        }
+        cas_mux::gateway::verify_worker_route(
+            cas_root,
+            spec.cli.backend().name(),
+            model_key.as_deref(),
+        )
+        .map_err(|reason| anyhow::anyhow!("spawn refused: {reason}"))?;
+    }
+    if let Some(home) = dirs::home_dir() {
+        crate::account_registry::resolve_worker_accounts(&mut specs, &home)?;
+    }
+    let mut notice = format!(
+        "lane={} resolved recipe={recipe}{}",
+        lane.trim(),
+        warnings
+            .into_iter()
+            .map(|warning| format!("; Warning: {warning}"))
+            .collect::<String>()
+    );
+    if let Some(summary) = provider_quota
+        .as_ref()
+        .and_then(|quota| quota.format_compact_summary(quota_now))
+    {
+        notice.push_str(&format!("; quota: {summary}"));
     }
     Ok((specs, notice))
 }
@@ -1100,15 +1228,16 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
 
     // Resolve per-worker specs from the cascade (cas-2992): config files,
     // CLI flags, and per-worker JSON overrides in priority order.
-    let (mut resolved_worker_specs, worker_fallback_model, mut lane_route_notice) = {
+    let (mut resolved_worker_specs, worker_fallback_model, lane_route_notice) = {
         if let Some(lane) = args.lane.as_deref() {
-            let (specs, notice) = resolve_lane_worker_specs(
+            let (specs, notice) = resolve_cli_lane_specs(
+                &preflight.cas_root,
                 lane,
                 args.workers as usize,
                 &worker_names,
-                preflight.worker_cli,
+                worker_cli_explicit,
                 &args.worker_spec,
-                &preflight.capability_snapshot,
+                &preflight.lane_capability,
             )?;
             (specs, None, Some(notice))
         } else {
@@ -1140,21 +1269,10 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
     };
     refuse_overlapping_worker_names(&mut names, &worker_names)?;
 
-    if let Some(home) = dirs::home_dir() {
+    if args.lane.is_none()
+        && let Some(home) = dirs::home_dir()
+    {
         crate::account_registry::resolve_worker_accounts(&mut resolved_worker_specs, &home)?;
-    }
-    if let Some(lane) = args.lane.as_deref() {
-        let codex_hub_models = cas_mux::gateway::verify_worker_route(&preflight.cas_root, "codex", None)
-            .map_err(|reason| anyhow::anyhow!("spawn refused: {reason}"))?;
-        let (recipe, warnings) = crate::factory_auth_health::resolve_lane_account_models(
-            lane, &mut resolved_worker_specs, &preflight.capability_snapshot,
-            codex_hub_models.as_deref(),
-        ).map_err(anyhow::Error::msg)?;
-        lane_route_notice = Some(format!("lane={lane} resolved recipe={recipe}{}",
-            warnings.into_iter().map(|warning| format!("; Warning: {warning}")).collect::<String>()));
-        if let Some(home) = dirs::home_dir() {
-            crate::account_registry::resolve_worker_accounts(&mut resolved_worker_specs, &home)?;
-        }
     }
     if let Some(notice) = lane_route_notice.as_deref() {
         tracing::info!(target: "cas::factory", "Factory lane route: {notice}");
@@ -1546,7 +1664,7 @@ struct FactoryPreflight {
     cas_root: std::path::PathBuf,
     supervisor_cli: cas_mux::SupervisorCli,
     worker_cli: cas_mux::SupervisorCli,
-    capability_snapshot: CapabilitySnapshot,
+    lane_capability: crate::factory_auth_health::LaneCapabilityContext,
     enable_worktrees: bool,
     notices: Vec<String>,
 }
@@ -2086,15 +2204,19 @@ fn check_factory_launch(
         bail!(msg);
     }
 
+    let resolved_cas_root = resolved_cas_root.expect("preflight must set cas_root on success");
+    let lane_capability = if let Some(lane) = args.lane.as_deref() {
+        crate::factory_auth_health::collect_lane_capability_context(&resolved_cas_root, lane)
+            .map_err(|reason| anyhow::anyhow!("spawn refused: {reason}"))?
+    } else {
+        crate::factory_auth_health::LaneCapabilityContext::default()
+    };
+
     Ok(FactoryPreflight {
-        cas_root: resolved_cas_root.expect("preflight must set cas_root on success"),
+        cas_root: resolved_cas_root,
         supervisor_cli: supervisor_cli.expect("preflight must parse supervisor_cli on success"),
         worker_cli: worker_cli.expect("preflight must parse worker_cli on success"),
-        capability_snapshot: if args.lane.is_some() {
-            crate::factory_preflight::collect_live_capability_snapshot()
-        } else {
-            CapabilitySnapshot::default()
-        },
+        lane_capability,
         enable_worktrees,
         notices,
     })
@@ -2358,7 +2480,7 @@ mod tests {
             "taste",
             1,
             &["taste-worker".to_string()],
-            cas_mux::SupervisorCli::Claude,
+            false,
             &[],
             &CapabilitySnapshot::default(),
         )
@@ -2394,7 +2516,7 @@ mod tests {
             "supervisor",
             1,
             &["supervisor-worker".to_string()],
-            cas_mux::SupervisorCli::Claude,
+            false,
             &[],
             &snapshot,
         )
@@ -3020,6 +3142,266 @@ mod tests {
             let error = launch(taken).expect_err(why).to_string();
             assert!(error.contains("WORKER_NAME_OVERLAPS"), "{why}: {error}");
         }
+    }
+
+    /// cas-bd5e0: CLI `--lane` skips local OAuth probes on gateway-only hosts,
+    /// verifies gateway-routed harnesses fail-closed, balances frontier lanes
+    /// by live hub quota when gateway is enabled, and never reads hub quota
+    /// when gateway routing is off (`enabled = false` with `dashboard` set).
+    #[cfg(unix)]
+    #[test]
+    fn cli_lane_uses_gateway_capability_and_quota_without_local_oauth_cas_bd5e0() {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        env.remove("CODEX_HOME");
+        env.remove("CLAUDE_CONFIG_DIR");
+        env.remove(cas_mux::gateway::ROUTE_ENV);
+
+        let project = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(project.path()).unwrap();
+        let key = env.home().join("cli-lane-gw.key");
+        std::fs::write(&key, "fixture-cli-lane-key\n").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let gw_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", gw_listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in gw_listener.incoming().flatten() {
+                let mut req = [0u8; 2048];
+                let _ = stream.read(&mut req);
+                let body = r#"{"data":[{"id":"claude-opus-5-5"},{"id":"claude-fable-5-2"},{"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#;
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+
+        let now = chrono::Utc::now();
+        let reset = (now + chrono::Duration::hours(6)).timestamp();
+        let observed = now.to_rfc3339();
+        let cooldown = (now + chrono::Duration::minutes(20)).to_rfc3339();
+        let dash_hits = Arc::new(AtomicUsize::new(0));
+        let dash_hits_srv = dash_hits.clone();
+        let dash_body = Arc::new(Mutex::new(
+            serde_json::json!({"files": [
+                {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
+                    "Anthropic-Ratelimit-Unified-7d-Utilization": "0.92", "Anthropic-Ratelimit-Unified-7d-Reset": reset
+                }}},
+                {"provider": "codex", "email": "x@example.com", "id_token": {"plan_type": "pro"}, "quota": {"observed_at": observed, "signals": {
+                    "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "25", "X-Codex-Primary-Reset-At": reset
+                }}},
+                {"provider": "antigravity", "email": "a@example.com", "next_retry_after": cooldown},
+            ]})
+            .to_string(),
+        ));
+        let dash_body_srv = dash_body.clone();
+        let dash_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dashboard = format!("http://{}", dash_listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in dash_listener.incoming().flatten() {
+                let mut req = [0u8; 2048];
+                let n = stream.read(&mut req).unwrap_or(0);
+                let line = String::from_utf8_lossy(&req[..n])
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_string();
+                let body = if line.starts_with("GET /v0/management/auth-files ") {
+                    dash_hits_srv.fetch_add(1, Ordering::SeqCst);
+                    dash_body_srv.lock().unwrap().clone()
+                } else {
+                    r#"{"items":[]}"#.to_string()
+                };
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+
+        std::fs::create_dir_all(env.home().join(".cas")).unwrap();
+        std::fs::write(
+            env.home().join(".cas/config.toml"),
+            format!(
+                "[factory.gateway]\ndashboard = \"{dashboard}\"\ndashboard_key_file = \"{}\"\n",
+                key.display()
+            ),
+        )
+        .unwrap();
+        let write_project_gw = |enabled: bool, url: &str| {
+            std::fs::write(
+                root.join("config.toml"),
+                format!(
+                    "[factory.gateway]\nenabled = {enabled}\nendpoint = \"{url}\"\nkey_file = \"{}\"\n",
+                    key.display()
+                ),
+            )
+            .unwrap();
+        };
+        write_project_gw(true, &endpoint);
+
+        // 1. Gateway-only host with zero local OAuth logins on a stock project
+        //    (no `[llm.worker]` override): `apply_config_cli_defaults` fills
+        //    `effective_args.worker_cli = Some("codex")` with `worker_cli_explicit = false`,
+        //    all 5 lanes resolve through Home Gateway, and frontier lanes pick
+        //    Codex (75% left vs Claude 8%).
+        for (lane, expected_cli, expected_model) in [
+            ("standard", cas_mux::SupervisorCli::Codex, "gpt-6.3-astra"),
+            ("heavy", cas_mux::SupervisorCli::Codex, "gpt-6.3-astra"),
+            ("taste", cas_mux::SupervisorCli::Claude, "claude-fable-5-2"),
+            ("light", cas_mux::SupervisorCli::Codex, "gpt-6.2-sol"),
+            ("supervisor", cas_mux::SupervisorCli::Claude, "claude-opus-5-5"),
+        ] {
+            let raw_args = FactoryArgs {
+                lane: Some(lane.to_string()),
+                workers: 2,
+                ..Default::default()
+            };
+            let (effective_args, _, worker_cli_explicit) =
+                apply_config_cli_defaults(&raw_args, Some(&root));
+            assert_eq!(
+                effective_args.worker_cli.as_deref(),
+                Some("codex"),
+                "stock config must populate codex worker default without marking explicit"
+            );
+            assert!(!worker_cli_explicit, "{lane}");
+            let ctx = crate::factory_auth_health::collect_lane_capability_context(&root, lane)
+                .unwrap_or_else(|e| panic!("lane {lane} failed on gateway-only host: {e}"));
+            assert!(ctx.any_gateway_harness, "{lane}");
+            let (specs, notice) = resolve_cli_lane_specs(
+                &root,
+                effective_args.lane.as_deref().unwrap(),
+                effective_args.workers as usize,
+                &["w-1".into(), "w-2".into()],
+                worker_cli_explicit,
+                &effective_args.worker_spec,
+                &ctx,
+            )
+            .unwrap_or_else(|e| panic!("resolve_cli_lane_specs({lane}) failed: {e}"));
+            assert_eq!(specs.len(), 2, "{lane}");
+            assert_eq!(specs[0].cli, expected_cli, "{lane}: {notice}");
+            assert_eq!(specs[0].model.as_deref(), Some(expected_model), "{lane}: {notice}");
+        }
+
+        // Negative control: explicit `--worker-cli` (including `claude` or `codex`)
+        // combined with `--lane` MUST be rejected.
+        let std_ctx_for_reject =
+            crate::factory_auth_health::collect_lane_capability_context(&root, "standard").unwrap();
+        for explicit_cli in ["claude", "codex"] {
+            let explicit_args = FactoryArgs {
+                lane: Some("standard".to_string()),
+                worker_cli: Some(explicit_cli.to_string()),
+                workers: 1,
+                ..Default::default()
+            };
+            let (effective_explicit, _, worker_cli_explicit) =
+                apply_config_cli_defaults(&explicit_args, Some(&root));
+            assert!(worker_cli_explicit, "{explicit_cli}");
+            let err = resolve_cli_lane_specs(
+                &root,
+                effective_explicit.lane.as_deref().unwrap(),
+                effective_explicit.workers as usize,
+                &["w-reject".into()],
+                worker_cli_explicit,
+                &effective_explicit.worker_spec,
+                &std_ctx_for_reject,
+            )
+            .expect_err("explicit --worker-cli combined with --lane must be refused");
+            assert!(!err.to_string().is_empty(), "{explicit_cli}");
+        }
+
+        // Flip headroom so Claude leads -> standard and heavy shift to Claude.
+        *dash_body.lock().unwrap() = serde_json::json!({"files": [
+            {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
+                "Anthropic-Ratelimit-Unified-7d-Utilization": "0.15", "Anthropic-Ratelimit-Unified-7d-Reset": reset
+            }}},
+            {"provider": "codex", "email": "x@example.com", "id_token": {"plan_type": "pro"}, "quota": {"observed_at": observed, "signals": {
+                "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "70", "X-Codex-Primary-Reset-At": reset
+            }}},
+            {"provider": "antigravity", "email": "a@example.com", "next_retry_after": cooldown},
+        ]})
+        .to_string();
+        let std_ctx =
+            crate::factory_auth_health::collect_lane_capability_context(&root, "standard").unwrap();
+        let (std_specs, _) = resolve_cli_lane_specs(
+            &root,
+            "standard",
+            1,
+            &["w-claude".into()],
+            false,
+            &[],
+            &std_ctx,
+        )
+        .unwrap();
+        assert_eq!(std_specs[0].cli, cas_mux::SupervisorCli::Claude);
+        assert_eq!(std_specs[0].model.as_deref(), Some("claude-opus-5-5"));
+
+        // 2. Unreachable gateway fails closed before any worker spec resolves.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        write_project_gw(true, &format!("http://{closed}"));
+        let err = crate::factory_auth_health::collect_lane_capability_context(&root, "standard")
+            .expect_err("unreachable gateway must fail closed for CLI --lane");
+        assert!(!err.is_empty());
+
+        // 3. Direct mode (`enabled = false`) with `dashboard` still set:
+        //    no frontier harness routes via gateway, and `resolve_cli_lane_specs`
+        //    never touches the hub dashboard.
+        write_project_gw(false, &endpoint);
+        assert!(!cas_mux::gateway::routes_worker_client(&root, "claude"));
+        assert!(!cas_mux::gateway::routes_worker_client(&root, "codex"));
+        assert!(!cas_mux::gateway::routes_worker_client(&root, "agy"));
+        let hits_before = dash_hits.load(Ordering::SeqCst);
+        let registry = cas_factory::registry().unwrap();
+        let now_ms = cas_factory::CapabilitySnapshot::now_ms();
+        let mut direct_snapshot = CapabilitySnapshot::default();
+        for recipe in registry
+            .recipes
+            .values()
+            .filter(|recipe| recipe.harness == cas_mux::SupervisorCli::Claude)
+        {
+            direct_snapshot.record(
+                cas_factory::recipe_route_identity(recipe, "default"),
+                cas_factory::CapabilityEvidence::new(
+                    cas_factory::CapabilityAvailability::Available,
+                    now_ms,
+                ),
+            );
+        }
+        let direct_ctx = crate::factory_auth_health::LaneCapabilityContext {
+            snapshot: direct_snapshot,
+            gateway_models_by_cli: std::collections::HashMap::new(),
+            any_gateway_harness: false,
+        };
+        let (direct_specs, _) = resolve_cli_lane_specs(
+            &root,
+            "standard",
+            1,
+            &["w-direct".into()],
+            false,
+            &[],
+            &direct_ctx,
+        )
+        .unwrap();
+        assert_eq!(direct_specs[0].cli, cas_mux::SupervisorCli::Claude);
+        assert_eq!(
+            dash_hits.load(Ordering::SeqCst),
+            hits_before,
+            "direct-mode CLI --lane must not query hub dashboard"
+        );
     }
 }
 

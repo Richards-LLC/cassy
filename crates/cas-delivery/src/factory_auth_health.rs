@@ -363,6 +363,150 @@ pub fn codex_home_path(account_dir: Option<&str>) -> Option<std::path::PathBuf> 
 /// local Codex account catalogue.
 pub const HUB_CATALOGUE_EVIDENCE: &str = "hub-catalogue";
 
+/// Whether the Home Gateway `/v1/models` listing can serve a lane recipe's
+/// model. Antigravity (`agy`) tier suffixes (`-low`, `-medium`, `-high`,
+/// `-xhigh`) fall back to the base model id listed by the hub.
+pub fn hub_lists_recipe_model(
+    cli: cas_mux::SupervisorCli,
+    model: &str,
+    listed: &[String],
+) -> bool {
+    let trimmed = model.trim();
+    if listed.iter().any(|slug| slug.eq_ignore_ascii_case(trimmed)) {
+        return true;
+    }
+    if cli == cas_mux::SupervisorCli::Agy {
+        let base = ["low", "medium", "high", "xhigh"]
+            .iter()
+            .find_map(|tier| trimmed.strip_suffix(&format!("-{tier}")))
+            .unwrap_or(trimmed);
+        return listed.iter().any(|slug| slug.eq_ignore_ascii_case(base));
+    }
+    false
+}
+
+/// Capability evidence and verified hub model catalogues collected for a lane
+/// resolution across MCP `spawn_workers`, CLI `cas factory --lane`, and
+/// build-routing fallback.
+#[derive(Debug, Default)]
+pub struct LaneCapabilityContext {
+    pub snapshot: cas_factory::CapabilitySnapshot,
+    pub gateway_models_by_cli: std::collections::HashMap<cas_mux::SupervisorCli, Vec<String>>,
+    pub any_gateway_harness: bool,
+}
+
+/// Collect gateway-aware lane capability evidence for `lane` under `cas_root`.
+///
+/// Harnesses routed through Home Gateway skip local OAuth capability probes and
+/// instead verify through `cas_mux::gateway::verify_worker_route`, recording
+/// `hub-catalogue` evidence per recipe. Fails closed (`Err(reason)`) when every
+/// gateway-routed harness in the lane fails gateway verification.
+pub fn collect_lane_capability_context(
+    cas_root: &std::path::Path,
+    lane: &str,
+) -> Result<LaneCapabilityContext, String> {
+    let registry = cas_factory::registry().map_err(|error| error.to_string())?;
+    let gateway_routes = |cli: cas_mux::SupervisorCli| {
+        cas_mux::gateway::routes_worker_client(cas_root, cli.backend().name())
+    };
+    let lane_def = registry.lanes.get(lane.trim());
+    let lane_harnesses: std::collections::BTreeSet<cas_mux::SupervisorCli> = lane_def
+        .into_iter()
+        .flat_map(|def| def.candidates.iter().chain(&def.fallbacks))
+        .filter_map(|id| registry.recipes.get(id).map(|recipe| recipe.harness))
+        .filter(|&cli| gateway_routes(cli))
+        .collect();
+    let needs_direct_probe = lane_def.is_some_and(|def| {
+        def.candidates.iter().chain(&def.fallbacks).any(|id| {
+            registry
+                .recipes
+                .get(id)
+                .is_some_and(|recipe| !gateway_routes(recipe.harness))
+        })
+    });
+    let mut snapshot = if needs_direct_probe {
+        cas_factory_ops::factory_preflight::collect_live_capability_snapshot()
+    } else {
+        cas_factory::CapabilitySnapshot::default()
+    };
+    let mut gateway_models_by_cli = std::collections::HashMap::new();
+    let now_ms = cas_factory::CapabilitySnapshot::now_ms();
+    let mut any_gateway_ok = false;
+    let mut first_gateway_err: Option<String> = None;
+    for &cli in &lane_harnesses {
+        match cas_mux::gateway::verify_worker_route(cas_root, cli.backend().name(), None) {
+            Ok(Some(listed)) => {
+                any_gateway_ok = true;
+                snapshot
+                    .availability
+                    .retain(|identity, _| identity.harness != cli.backend().name());
+                for recipe in registry
+                    .recipes
+                    .values()
+                    .filter(|recipe| recipe.harness == cli)
+                {
+                    let listed_here = hub_lists_recipe_model(cli, &recipe.model, &listed);
+                    let availability = if listed_here {
+                        cas_factory::CapabilityAvailability::Available
+                    } else {
+                        cas_factory::CapabilityAvailability::Unavailable
+                    };
+                    let reason = format!(
+                        "{HUB_CATALOGUE_EVIDENCE}: {} {}",
+                        if listed_here {
+                            "lists"
+                        } else {
+                            "does not list"
+                        },
+                        recipe.model,
+                    );
+                    snapshot.record(
+                        cas_factory::recipe_route_identity(recipe, "default"),
+                        cas_factory::CapabilityEvidence::new(availability, now_ms)
+                            .with_reason(reason),
+                    );
+                }
+                gateway_models_by_cli.insert(cli, listed);
+            }
+            Ok(None) => {}
+            Err(reason) => {
+                if first_gateway_err.is_none() {
+                    first_gateway_err = Some(reason.clone());
+                }
+                let hub_reason = format!("{HUB_CATALOGUE_EVIDENCE}: {reason}");
+                snapshot
+                    .availability
+                    .retain(|identity, _| identity.harness != cli.backend().name());
+                for recipe in registry
+                    .recipes
+                    .values()
+                    .filter(|recipe| recipe.harness == cli)
+                {
+                    snapshot.record(
+                        cas_factory::recipe_route_identity(recipe, "default"),
+                        cas_factory::CapabilityEvidence::new(
+                            cas_factory::CapabilityAvailability::Unavailable,
+                            now_ms,
+                        )
+                        .with_reason(hub_reason.clone()),
+                    );
+                }
+            }
+        }
+    }
+    if !lane_harnesses.is_empty()
+        && !any_gateway_ok
+        && let Some(reason) = first_gateway_err
+    {
+        return Err(reason);
+    }
+    Ok(LaneCapabilityContext {
+        snapshot,
+        gateway_models_by_cli,
+        any_gateway_harness: !lane_harnesses.is_empty(),
+    })
+}
+
 /// Compute preferred and excluded harnesses for a lane from live Home Gateway
 /// quota headroom, plus mark any model-cooled-down recipes as unavailable in
 /// `snapshot`. Non-frontier lanes and non-Ok snapshots leave ordering unchanged.

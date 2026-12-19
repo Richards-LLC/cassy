@@ -116,7 +116,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_plt.add_argument("--out", required=True, type=Path)
     p_plt.add_argument("--eval-root", type=Path, default=Path("eval"))
     p_plt.add_argument("--harness", choices=("claude", "codex", "agy"), default="claude")
-    p_plt.add_argument("--model", default="claude-sonnet-4")
+    p_plt.add_argument(
+        "--model",
+        default=None,
+        help="Model override (defaults per harness: claude=claude-sonnet-4, codex=gpt-5, agy=gemini-4-neon-xhigh).",
+    )
     p_plt.add_argument("--bundles-dir", type=Path, default=None)
     p_plt.add_argument("--source-repo", type=Path, default=None)
     p_plt.add_argument("--require-frozen", action="store_true")

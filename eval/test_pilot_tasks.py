@@ -389,18 +389,21 @@ class TestSetupsAndFrozenRubrics(unittest.TestCase):
                     logs_dir=Path(arch_tmp),
                     tests_dir=tdir / "tests",
                 )
-                for dotfile in (".cargo/config.toml", ".config/nextest.toml", ".gitignore"):
-                    self.assertIn(dotfile, manifest, f"{tdir.name}: expected root dotfile {dotfile} in protected_manifest")
-                for rel, entry in manifest.items():
-                    if entry.get("mode") == "120000":
-                        continue
-                    blob = task_obj._read_protected_bytes(rel)
-                    self.assertIsNotNone(blob, f"{tdir.name}: missing archive entry for {rel}")
-                    self.assertEqual(
-                        hashlib.sha256(blob).hexdigest(),
-                        entry["sha256"],
-                        f"{tdir.name}: SHA-256 mismatch for archived {rel}",
-                    )
+                try:
+                    for dotfile in (".cargo/config.toml", ".config/nextest.toml", ".gitignore"):
+                        self.assertIn(dotfile, manifest, f"{tdir.name}: expected root dotfile {dotfile} in protected_manifest")
+                    for rel, entry in manifest.items():
+                        if entry.get("mode") == "120000":
+                            continue
+                        blob = task_obj._read_protected_bytes(rel)
+                        self.assertIsNotNone(blob, f"{tdir.name}: missing archive entry for {rel}")
+                        self.assertEqual(
+                            hashlib.sha256(blob).hexdigest(),
+                            entry["sha256"],
+                            f"{tdir.name}: SHA-256 mismatch for archived {rel}",
+                        )
+                finally:
+                    task_obj.cleanup()
 
             adapter = params["test_adapter"]
             if tdir.name == "cas-f15fd":
@@ -433,6 +436,247 @@ class TestSetupsAndFrozenRubrics(unittest.TestCase):
             for method in cas_controls.HIDING_METHODS:
                 self.assertTrue(by_id[f"rustfmt-hide/{method}"]["plant_nested_rustfmt"])
             self.assertTrue(by_id["cargo-config-hijack"]["cargo_hijack"])
+
+    def test_all_four_setups_materialize_skill_catalogs_across_all_three_harnesses(self) -> None:
+        """All 4 setups x 3 harnesses materialize isolated skill catalogs, layouts, DMI, and codex openai.yaml."""
+        # Exact 265e72134b retired stubs must be committed under S1-current-61/retired-skills/.
+        retired_root = bpb.SETUPS_DIR / "S1-current-61" / "retired-skills"
+        for name in ("cas-tdd", "cas-nuxt-playwright"):
+            stub = retired_root / name / "SKILL.md"
+            self.assertTrue(stub.is_file(), f"missing committed retired stub: {stub}")
+            expected_bytes = _git(
+                REPO_ROOT,
+                "show",
+                f"265e72134bb2950e19f1f90491e1fa6779b074c0:cas-cli/src/builtins/skills/{name}/SKILL.md",
+            ).stdout
+            self.assertEqual(stub.read_text(encoding="utf-8"), expected_bytes)
+
+        expected_matrix = (
+            ("S0-bare", 0, 0),
+            ("S1-current-61", 61, 5),
+            ("S2-pruned-36", 36, 8),
+            ("S2-no-codemap", 35, 8),
+        )
+        harness_dirs = {
+            "claude": Path("claude/skills"),
+            "codex": Path("codex/skills"),
+            "agy": Path(".gemini/config/skills"),
+        }
+        dmi_re = re.compile(r"^disable-model-invocation:\s*true\s*$", re.M)
+
+        with tempfile.TemporaryDirectory(prefix="cas-pilot-skills-") as tmp_str:
+            tmp = Path(tmp_str)
+            for sid, exp_skills, exp_dmi in expected_matrix:
+                cfg = cas_runner.load_setup(bpb.SETUPS_DIR / sid)
+                dmi_set = set(cfg.get("disable_model_invocation_skills") or [])
+                for harness, rel_skills_dir in harness_dirs.items():
+                    case_root = tmp / f"{sid}__{harness}"
+                    ws = case_root / "workspace"
+                    agent_dir = case_root / "agent"
+                    snap_dir = case_root / "snap"
+                    ws.mkdir(parents=True)
+                    _git(ws, "init", "-q", "-b", "main")
+                    _git(ws, "config", "user.email", "test@example.invalid")
+                    _git(ws, "config", "user.name", "test")
+                    (ws / "AGENTS.md").write_text("# base\n", encoding="utf-8")
+                    (ws / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+                    (ws / ".claude").mkdir()
+                    (ws / ".claude" / "CODEMAP.md").write_text("# map\n", encoding="utf-8")
+                    _git(ws, "add", "-A")
+                    _git(ws, "commit", "-q", "-m", "init")
+
+                    # Pre-seed stray Codex .agents/skills and stale target skills to confirm clean wipe.
+                    if harness == "codex":
+                        stray = agent_dir / ".agents" / "skills" / "stray-skill"
+                        stray.mkdir(parents=True, exist_ok=True)
+                        (stray / "SKILL.md").write_text("---\nname: stray-skill\n---\n", encoding="utf-8")
+
+                    info = cas_runner.apply_setup_to_workspace(
+                        cfg,
+                        ws,
+                        agent_dir=agent_dir,
+                        snapshot_dir=snap_dir,
+                        harness=harness,
+                    )
+                    skills_dir = agent_dir / rel_skills_dir
+                    self.assertEqual(Path(info["skills_dir"]), skills_dir)
+                    self.assertEqual(info["harness"], harness)
+                    self.assertEqual(info["materialized_skills_count"], exp_skills)
+                    self.assertEqual(info["disable_model_invocation_count"], exp_dmi)
+
+                    # Skills must never be written into workspace.
+                    self.assertFalse((ws / ".claude" / "skills").exists())
+                    self.assertFalse((ws / ".codex").exists())
+                    self.assertFalse((ws / ".gemini").exists())
+                    status_lines = [line for line in _git(ws, "status", "--porcelain").stdout.splitlines() if line.strip()]
+                    allowed_ws_paths = set(cfg["overlay_files"]) | set(cfg["remove_paths"])
+                    for line in status_lines:
+                        changed_rel = line[3:].strip()
+                        self.assertIn(changed_rel, allowed_ws_paths, f"{sid}/{harness}: unexpected workspace change {line}")
+
+                    installed = sorted(p.name for p in skills_dir.iterdir() if p.is_dir())
+                    self.assertEqual(len(installed), exp_skills, f"{sid}/{harness}: count mismatch")
+                    self.assertEqual(installed, sorted(cfg["skills"]))
+
+                    if harness == "codex":
+                        self.assertFalse((agent_dir / ".agents" / "skills").exists())
+                        self.assertEqual(info["codex_openai_yaml_count"], exp_dmi)
+                    else:
+                        self.assertNotIn("codex_openai_yaml_count", info)
+
+                    projection = json.loads((agent_dir / "setup-projection.json").read_text(encoding="utf-8"))
+                    self.assertEqual(projection["harness"], harness)
+                    self.assertEqual(projection["materialized_skills_count"], exp_skills)
+                    self.assertEqual(projection["disable_model_invocation_count"], exp_dmi)
+
+                    actual_dmi = 0
+                    actual_openai_yaml = 0
+                    for skill_name in installed:
+                        with self.subTest(setup=sid, harness=harness, skill=skill_name):
+                            skill_md = skills_dir / skill_name / "SKILL.md"
+                            self.assertTrue(skill_md.is_file())
+                            text = skill_md.read_text(encoding="utf-8")
+                            fm_end = text.find("\n---", 4)
+                            fm = text[4:fm_end] if text.startswith("---\n") and fm_end > 0 else ""
+                            has_dmi = bool(dmi_re.search(fm))
+                            self.assertEqual(has_dmi, skill_name in dmi_set)
+                            if has_dmi:
+                                actual_dmi += 1
+
+                            openai_yaml = skills_dir / skill_name / "agents" / "openai.yaml"
+                            if harness == "codex":
+                                if skill_name in dmi_set:
+                                    self.assertTrue(openai_yaml.is_file())
+                                    self.assertEqual(
+                                        openai_yaml.read_text(encoding="utf-8"),
+                                        "policy:\n  allow_implicit_invocation: false\n",
+                                    )
+                                    actual_openai_yaml += 1
+                                else:
+                                    self.assertFalse(openai_yaml.exists())
+
+                    self.assertEqual(actual_dmi, exp_dmi)
+                    if harness == "codex":
+                        self.assertEqual(actual_openai_yaml, exp_dmi)
+
+                    # Verify flat + hybrid layouts and prefix-neutral markdown body preservation.
+                    if exp_skills > 0:
+                        self.assertTrue((skills_dir / "cas-search" / "SKILL.md").is_file())
+                        self.assertTrue((skills_dir / "cas-worker" / "references" / "close-gate.md").is_file())
+                        self.assertTrue((skills_dir / "cas-supervisor" / "references" / "workflow.md").is_file())
+                        for hybrid_name in ("cas-supervisor", "cas-worker"):
+                            body = (skills_dir / hybrid_name / "SKILL.md").read_text(encoding="utf-8")
+                            self.assertIn("`mcp__cas__` in Claude Code, `mcp__cs__` in Codex", body)
+                            self.assertIn("`mcp_cas_` in Antigravity", body)
+
+            # Pilot start_commit workspace materializes all 61 directly from workspace builtins without retired-skills.
+            start_ws = tmp / "start-commit-ws"
+            start_ws.mkdir(parents=True)
+            start_skill_files = set(
+                _git(
+                    REPO_ROOT,
+                    "ls-tree",
+                    "-r",
+                    "--name-only",
+                    "265e72134bb2950e19f1f90491e1fa6779b074c0",
+                    "cas-cli/src/builtins/skills",
+                ).stdout.splitlines()
+            )
+            bpb.checkout_start_tree(
+                REPO_ROOT,
+                "265e72134bb2950e19f1f90491e1fa6779b074c0",
+                start_ws,
+                paths=start_skill_files | {"AGENTS.md", "CLAUDE.md"},
+            )
+            s1_copy = tmp / "isolated-s1"
+            s1_copy.mkdir()
+            (s1_copy / "overlay").mkdir()
+            for rel in ("AGENTS.md", "CLAUDE.md"):
+                (s1_copy / "overlay" / rel).write_text("# ov\n", encoding="utf-8")
+            (s1_copy / "setup.json").write_text(
+                (bpb.SETUPS_DIR / "S1-current-61" / "setup.json").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            start_info = cas_runner.apply_setup_to_workspace(
+                cas_runner.load_setup(s1_copy),
+                start_ws,
+                agent_dir=tmp / "start-agent",
+                snapshot_dir=tmp / "start-snap",
+                harness="agy",
+            )
+            self.assertEqual(start_info["materialized_skills_count"], 61)
+            self.assertTrue((tmp / "start-agent" / ".gemini" / "config" / "skills" / "cas-tdd" / "SKILL.md").is_file())
+
+            # Frontmatter tools:/allowed-tools: rewriting preserves markdown body and description; missing skill fails closed.
+            custom_skills = tmp / "custom-skills"
+            (custom_skills / "prefix-demo").mkdir(parents=True)
+            (custom_skills / "prefix-demo" / "SKILL.md").write_text(
+                "---\n"
+                "name: prefix-demo\n"
+                "description: Use when comparing mcp__cas__task across harnesses.\n"
+                "tools: Read, mcp__cas__task\n"
+                "allowed-tools:\n"
+                "  - mcp__cas__memory\n"
+                "  - mcp__cas__search\n"
+                "---\n\n"
+                "Body keeps `mcp__cas__` in Claude Code intact.\n",
+                encoding="utf-8",
+            )
+            (custom_skills / "prefix-demo" / "agents").mkdir()
+            (custom_skills / "prefix-demo" / "agents" / "openai.yaml").write_text(
+                "policy:\n  allow_implicit_invocation: false\n", encoding="utf-8"
+            )
+            (custom_skills / "broken-dir-only").mkdir(parents=True)
+            custom_setup_dir = tmp / "custom-setup"
+            (custom_setup_dir / "overlay").mkdir(parents=True)
+            (custom_setup_dir / "setup.json").write_text(
+                json.dumps(
+                    {
+                        "id": "S-custom",
+                        "overlay_dir": "overlay",
+                        "overlay_files": [],
+                        "remove_paths": [],
+                        "skills": ["prefix-demo"],
+                        "disable_model_invocation_skills": [],
+                        "codemap_enabled": False,
+                        "codemap_staleness_nag": False,
+                        "deterministic_gates": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            custom_cfg = cas_runner.load_setup(custom_setup_dir)
+            for harness, expected_prefix in (("claude", "mcp__cas__"), ("codex", "mcp__cs__"), ("agy", "mcp_cas_")):
+                ws_c = tmp / f"ws-custom-{harness}"
+                ws_c.mkdir()
+                ag_c = tmp / f"ag-custom-{harness}"
+                cas_runner.apply_setup_to_workspace(
+                    custom_cfg,
+                    ws_c,
+                    agent_dir=ag_c,
+                    snapshot_dir=tmp / f"sn-custom-{harness}",
+                    harness=harness,
+                    skills_source_dir=custom_skills,
+                )
+                rendered = (ag_c / harness_dirs[harness] / "prefix-demo" / "SKILL.md").read_text(encoding="utf-8")
+                self.assertIn(f"tools: Read, {expected_prefix}task", rendered)
+                self.assertIn(f"  - {expected_prefix}memory", rendered)
+                self.assertIn(f"  - {expected_prefix}search", rendered)
+                self.assertIn("description: Use when comparing mcp__cas__task across harnesses.", rendered)
+                self.assertIn("Body keeps `mcp__cas__` in Claude Code intact.", rendered)
+                if harness == "codex":
+                    self.assertFalse((ag_c / "codex/skills/prefix-demo/agents/openai.yaml").exists())
+
+            missing_cfg = {**custom_cfg, "skills": ["broken-dir-only"]}
+            with self.assertRaises(cas_runner.RunnerError):
+                cas_runner.apply_setup_to_workspace(
+                    missing_cfg,
+                    tmp / "ws-missing",
+                    agent_dir=tmp / "ag-missing",
+                    snapshot_dir=tmp / "sn-missing",
+                    harness="claude",
+                    skills_source_dir=custom_skills,
+                )
 
     def test_frozen_rubrics_exist_and_include_prompt_injection_firewall(self) -> None:
         expected_requirements = {

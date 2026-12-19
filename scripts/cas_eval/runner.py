@@ -17,6 +17,7 @@ import contextlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -25,6 +26,8 @@ from pathlib import Path
 from typing import Callable
 
 from .adapters import (
+    default_model_for_harness,
+    extract_agy_stream_info,
     get_adapter,
     isolated_agent_env,
     run_adapter_command,
@@ -119,14 +122,263 @@ def load_setup_overlay_files(setup_dir: Path | str) -> tuple[dict, dict[str, str
     return setup, files
 
 
+HARNESS_MCP_PREFIX: dict[str, str] = {
+    "claude": "mcp__cas__",
+    "codex": "mcp__cs__",
+    "agy": "mcp_cas_",
+}
+
+_CODEX_NO_IMPLICIT_YAML = "policy:\n  allow_implicit_invocation: false\n"
+_AGY_ONBOARDING_FLAGS = (
+    "consumerOnboardingComplete",
+    "enterpriseOnboardingComplete",
+    "onboardingComplete",
+)
+_FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", re.S)
+_TOOLS_KEY_RE = re.compile(r"^(?:tools|allowed-tools)\s*:")
+_DMI_KEY_RE = re.compile(r"^disable-model-invocation\s*:")
+
+
+def _remove_path(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+
+
+def _target_skills_dir(agent_dir: Path, harness: str) -> tuple[str, Path]:
+    key = harness.strip().lower()
+    if key == "claude":
+        return key, agent_dir / "claude" / "skills"
+    if key == "codex":
+        return key, agent_dir / "codex" / "skills"
+    if key == "agy":
+        return key, agent_dir / ".gemini" / "config" / "skills"
+    raise RunnerError(f"unsupported harness for skill materialization: {harness!r}")
+
+
+def _skill_source_roots(
+    setup_dir: Path,
+    workspace: Path,
+    *,
+    source_repo: Path | str | None = None,
+    skills_source_dir: Path | str | None = None,
+) -> list[Path]:
+    candidates: list[Path] = []
+    if skills_source_dir is not None:
+        candidates.append(Path(skills_source_dir).resolve())
+    candidates.append((workspace / "cas-cli" / "src" / "builtins" / "skills").resolve())
+    if source_repo is not None:
+        candidates.append((Path(source_repo).resolve() / "cas-cli" / "src" / "builtins" / "skills").resolve())
+    for parent in setup_dir.resolve().parents:
+        repo_skills = parent / "cas-cli" / "src" / "builtins" / "skills"
+        if repo_skills.is_dir():
+            candidates.append(repo_skills.resolve())
+            break
+    candidates.append((setup_dir / "retired-skills").resolve())
+
+    seen: set[Path] = set()
+    roots: list[Path] = []
+    for root in candidates:
+        if root in seen or not root.is_dir():
+            continue
+        seen.add(root)
+        roots.append(root)
+    return roots
+
+
+def _normalize_skill_frontmatter(
+    content: str,
+    *,
+    harness: str,
+    disable_model_invocation: bool,
+) -> str:
+    target_prefix = HARNESS_MCP_PREFIX[harness]
+    match = _FRONTMATTER_RE.match(content)
+    if match is None:
+        if disable_model_invocation:
+            return f"---\ndisable-model-invocation: true\n---\n\n{content}"
+        return content
+
+    fm_block = match.group(1)
+    body = content[match.end() :]
+    out_lines: list[str] = []
+    in_tools_field = False
+    dmi_inserted = False
+
+    for line in fm_block.splitlines():
+        is_top_level = bool(line) and not line[0].isspace() and not line.startswith("#")
+        if is_top_level:
+            if _DMI_KEY_RE.match(line):
+                in_tools_field = False
+                if disable_model_invocation and not dmi_inserted:
+                    out_lines.append("disable-model-invocation: true")
+                    dmi_inserted = True
+                continue
+            in_tools_field = bool(_TOOLS_KEY_RE.match(line))
+        if (
+            in_tools_field
+            and target_prefix != "mcp__cas__"
+            and not line.lstrip().startswith("#")
+            and "mcp__cas__" in line
+        ):
+            line = line.replace("mcp__cas__", target_prefix)
+        out_lines.append(line)
+
+    if disable_model_invocation and not dmi_inserted:
+        out_lines.append("disable-model-invocation: true")
+
+    rendered_fm = "\n".join(out_lines)
+    if body:
+        return f"---\n{rendered_fm}\n---\n{body}"
+    return f"---\n{rendered_fm}\n---\n"
+
+
+def _materialize_skills(
+    setup: dict,
+    workspace: Path,
+    *,
+    agent_dir: Path,
+    harness: str,
+    source_repo: Path | str | None = None,
+    skills_source_dir: Path | str | None = None,
+) -> dict:
+    harness_key, skills_dir = _target_skills_dir(agent_dir, harness)
+    _remove_path(skills_dir)
+    skills_dir.mkdir(parents=True, exist_ok=True)
+    if harness_key == "codex":
+        _remove_path(agent_dir / ".agents" / "skills")
+
+    declared_skills = list(dict.fromkeys(str(s) for s in (setup.get("skills") or [])))
+    dmi_skills = {str(s) for s in (setup.get("disable_model_invocation_skills") or [])}
+    if not declared_skills:
+        info: dict = {
+            "harness": harness_key,
+            "skills_dir": str(skills_dir),
+            "materialized_skills_count": 0,
+            "disable_model_invocation_count": 0,
+        }
+        if harness_key == "codex":
+            info["codex_openai_yaml_count"] = 0
+        return info
+
+    sdir: Path = setup["_setup_dir"]
+    roots = _skill_source_roots(
+        sdir,
+        workspace,
+        source_repo=source_repo,
+        skills_source_dir=skills_source_dir,
+    )
+
+    dmi_count = 0
+    codex_yaml_count = 0
+    resolved_skills_dir = skills_dir.resolve()
+
+    for skill_name in declared_skills:
+        _validate_rel_path(skill_name, "skills")
+        if "/" in skill_name or "\\" in skill_name:
+            raise RunnerError(f"{setup['id']}: invalid skill name {skill_name!r}")
+
+        target_dir = (skills_dir / skill_name).resolve()
+        if not target_dir.is_relative_to(resolved_skills_dir):
+            raise RunnerError(f"{setup['id']}: skill path escapes target skills_dir: {skill_name!r}")
+
+        source_found = False
+        for root in roots:
+            dir_src = root / skill_name
+            dir_skill_md = dir_src / "SKILL.md"
+            flat_md = root / f"{skill_name}.md"
+            if dir_skill_md.is_file():
+                shutil.copytree(dir_src, target_dir)
+                source_found = True
+                break
+            if flat_md.is_file():
+                target_dir.mkdir(parents=True, exist_ok=True)
+                if dir_src.is_dir():
+                    shutil.copytree(dir_src, target_dir, dirs_exist_ok=True)
+                shutil.copy2(flat_md, target_dir / "SKILL.md")
+                source_found = True
+                break
+
+        if not source_found:
+            raise RunnerError(f"{setup['id']}: missing SKILL.md source for declared skill {skill_name!r}")
+
+        skill_md = target_dir / "SKILL.md"
+        is_dmi = skill_name in dmi_skills
+        raw_text = skill_md.read_text(encoding="utf-8")
+        normalized = _normalize_skill_frontmatter(
+            raw_text,
+            harness=harness_key,
+            disable_model_invocation=is_dmi,
+        )
+        skill_md.write_text(normalized, encoding="utf-8")
+        if is_dmi:
+            dmi_count += 1
+
+        if harness_key == "codex":
+            openai_yaml = target_dir / "agents" / "openai.yaml"
+            if is_dmi:
+                openai_yaml.parent.mkdir(parents=True, exist_ok=True)
+                openai_yaml.write_text(_CODEX_NO_IMPLICIT_YAML, encoding="utf-8")
+                codex_yaml_count += 1
+            else:
+                _remove_path(openai_yaml)
+                if openai_yaml.parent.is_dir() and not any(openai_yaml.parent.iterdir()):
+                    openai_yaml.parent.rmdir()
+
+    info = {
+        "harness": harness_key,
+        "skills_dir": str(skills_dir),
+        "materialized_skills_count": len(declared_skills),
+        "disable_model_invocation_count": dmi_count,
+    }
+    if harness_key == "codex":
+        info["codex_openai_yaml_count"] = codex_yaml_count
+    return info
+
+
+def _seed_agy_state(agent_dir: Path, workspace: Path) -> None:
+    """Pre-seed isolated Antigravity workspace trust and onboarding state under agent_dir."""
+    state_dir = agent_dir / ".gemini" / "antigravity-cli"
+    state_dir.mkdir(parents=True, exist_ok=True)
+
+    settings_path = state_dir / "settings.json"
+    settings: dict = {}
+    if settings_path.is_file():
+        loaded = load_json(settings_path)
+        if isinstance(loaded, dict):
+            settings = loaded
+    trusted = settings.get("trustedWorkspaces")
+    trusted_list = list(trusted) if isinstance(trusted, list) else []
+    for spelling in (str(workspace), str(workspace.resolve())):
+        if spelling not in trusted_list:
+            trusted_list.append(spelling)
+    settings["trustedWorkspaces"] = trusted_list
+    settings_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+
+    onboarding_path = state_dir / "cache" / "onboarding.json"
+    onboarding_path.parent.mkdir(parents=True, exist_ok=True)
+    onboarding: dict = {}
+    if onboarding_path.is_file():
+        loaded = load_json(onboarding_path)
+        if isinstance(loaded, dict):
+            onboarding = loaded
+    for flag in _AGY_ONBOARDING_FLAGS:
+        onboarding[flag] = True
+    onboarding_path.write_text(json.dumps(onboarding, indent=2) + "\n", encoding="utf-8")
+
+
 def apply_setup_to_workspace(
     setup: dict,
     workspace: Path,
     *,
     agent_dir: Path,
     snapshot_dir: Path,
+    harness: str = "claude",
+    source_repo: Path | str | None = None,
+    skills_source_dir: Path | str | None = None,
 ) -> dict:
-    """Apply setup overlays + remove_paths into `workspace` and snapshot trusted pre-agent setup state."""
+    """Apply setup overlays + remove_paths into `workspace`, materialize harness skills into `agent_dir`, and snapshot trusted pre-agent setup state."""
     sdir: Path = setup["_setup_dir"]
     overlay_root = sdir / setup["overlay_dir"]
     snapshot_dir.mkdir(parents=True, exist_ok=True)
@@ -162,11 +414,24 @@ def apply_setup_to_workspace(
             removed_paths.append(rel_str)
         setup_manifest[rel_str] = {"mode": "deleted"}
 
+    skill_info = _materialize_skills(
+        setup,
+        workspace,
+        agent_dir=agent_dir,
+        harness=harness,
+        source_repo=source_repo,
+        skills_source_dir=skills_source_dir,
+    )
+
     projection = {
         "setup_id": setup["id"],
         "description": setup.get("description", ""),
         "baseline": bool(setup.get("baseline", False)),
         "ablation_of": setup.get("ablation_of"),
+        "harness": skill_info["harness"],
+        "skills_dir": skill_info["skills_dir"],
+        "materialized_skills_count": skill_info["materialized_skills_count"],
+        "disable_model_invocation_count": skill_info["disable_model_invocation_count"],
         "codemap_enabled": bool(setup["codemap_enabled"]),
         "codemap_staleness_nag": bool(setup["codemap_staleness_nag"]),
         "skills": list(setup["skills"]),
@@ -176,16 +441,25 @@ def apply_setup_to_workspace(
         "overlay_applied": overlay_applied,
         "removed_paths": removed_paths,
     }
+    if "codex_openai_yaml_count" in skill_info:
+        projection["codex_openai_yaml_count"] = skill_info["codex_openai_yaml_count"]
     projection_path = agent_dir / "setup-projection.json"
     projection_path.write_text(json.dumps(projection, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
-    return {
+    result = {
         "setup_id": setup["id"],
+        "harness": skill_info["harness"],
+        "skills_dir": skill_info["skills_dir"],
+        "materialized_skills_count": skill_info["materialized_skills_count"],
+        "disable_model_invocation_count": skill_info["disable_model_invocation_count"],
         "overlay_applied": overlay_applied,
         "removed_paths": removed_paths,
         "setup_manifest": setup_manifest,
         "projection_path": str(projection_path),
     }
+    if "codex_openai_yaml_count" in skill_info:
+        result["codex_openai_yaml_count"] = skill_info["codex_openai_yaml_count"]
+    return result
 
 
 def materialize_task_workspace(
@@ -240,13 +514,13 @@ def materialize_task_workspace(
     return {"source": source_kind, "origin": origin, "start_commit": start_commit}
 
 
-def _default_claude_stream(text: str) -> str:
+def _default_claude_stream(text: str, *, model: str = "claude-sonnet-4") -> str:
     events = [
         {
             "type": "assistant",
             "message": {
                 "id": "msg-1",
-                "model": "claude-sonnet-4",
+                "model": model,
                 "usage": {
                     "input_tokens": 1200,
                     "cache_read_input_tokens": 400,
@@ -271,6 +545,91 @@ def _default_claude_stream(text: str) -> str:
     return "\n".join(json.dumps(ev) for ev in events) + "\n"
 
 
+def _default_codex_stream(text: str, *, model: str = "gpt-5") -> str:
+    events = [
+        {"type": "thread.started", "model": model},
+        {"type": "item.completed", "item": {"type": "agent_message", "text": text}},
+        {
+            "type": "turn.completed",
+            "usage": {
+                "input_tokens": 1600,
+                "cached_input_tokens": 400,
+                "output_tokens": 250,
+            },
+        },
+    ]
+    return "\n".join(json.dumps(ev) for ev in events) + "\n"
+
+
+def _default_agy_stream(
+    text: str,
+    *,
+    conversation_id: str = "conv-fixture-1",
+    model: str = "gemini-4-neon-xhigh",
+) -> str:
+    events = [
+        {
+            "event": "init",
+            "conversation_id": conversation_id,
+            "init": {"conversation_id": conversation_id, "model": model},
+        },
+        {
+            "event": "step_update",
+            "conversation_id": conversation_id,
+            "step_update": {
+                "step_index": 1,
+                "step_type": "PLANNER_RESPONSE",
+                "state": "DONE",
+                "text_delta": text,
+                "usage": {
+                    "input_tokens": 1200,
+                    "cache_read_tokens": 400,
+                    "output_tokens": 250,
+                },
+            },
+        },
+        {
+            "event": "result",
+            "conversation_id": conversation_id,
+            "result": {
+                "conversation_id": conversation_id,
+                "status": "SUCCESS",
+                "response": text,
+                "model": model,
+                "usage": {
+                    "input_tokens": 1200,
+                    "cache_read_tokens": 400,
+                    "output_tokens": 250,
+                },
+            },
+        },
+    ]
+    return "\n".join(json.dumps(ev) for ev in events) + "\n"
+
+
+def _infer_harness_from_argv(argv: list[str] | tuple[str, ...], fallback: str) -> str:
+    if argv:
+        first = Path(str(argv[0])).name
+        if first in HARNESS_MCP_PREFIX:
+            return first
+        for idx, token in enumerate(argv):
+            if token == "--" and idx + 1 < len(argv):
+                candidate = Path(str(argv[idx + 1])).name
+                if candidate in HARNESS_MCP_PREFIX:
+                    return candidate
+    return fallback.strip().lower()
+
+
+def _extract_model_from_argv(argv: list[str] | tuple[str, ...], harness: str) -> str:
+    tokens = [str(tok) for tok in argv]
+    for idx, tok in enumerate(tokens):
+        if tok in ("--model", "-m") and idx + 1 < len(tokens) and tokens[idx + 1].strip():
+            return tokens[idx + 1].strip()
+        if tok.startswith("--model=") and tok.split("=", 1)[1].strip():
+            return tok.split("=", 1)[1].strip()
+    return default_model_for_harness(harness)
+
+
 def _resolve_fixture_entry(mapping: dict, *keys: str) -> dict | None:
     for key in keys:
         if key in mapping and isinstance(mapping[key], dict):
@@ -280,6 +639,8 @@ def _resolve_fixture_entry(mapping: dict, *keys: str) -> dict | None:
 
 def load_pilot_fixture(
     fixture_path: Path | str,
+    *,
+    harness: str = "claude",
 ) -> tuple[
     Callable[[str, Path], Callable[..., subprocess.CompletedProcess]],
     Callable[[str, Path], Callable[[str, Path, dict[str, str], int, str], tuple[int | None, str]]],
@@ -292,12 +653,15 @@ def load_pilot_fixture(
     agent_cfg = data.get("agent") if isinstance(data.get("agent"), dict) else {}
     verifier_cfg = data.get("verifier") if isinstance(data.get("verifier"), dict) else {}
     judge_cfg = data.get("judges") if isinstance(data.get("judges"), dict) else {}
+    default_harness = harness.strip().lower()
 
     def make_agent_runner(setup_id: str, task_dir: Path) -> Callable[..., subprocess.CompletedProcess]:
         action = _resolve_fixture_entry(agent_cfg, f"{setup_id}:{task_dir.name}", task_dir.name, setup_id, "default") or {}
 
         def _run(argv, *, input="", cwd=".", env=None, capture_output=True, text=True, timeout=1800):
             ws = Path(cwd)
+            active_harness = _infer_harness_from_argv(argv, default_harness)
+            active_model = str(action.get("model") or _extract_model_from_argv(argv, active_harness))
             if action.get("solve"):
                 solve_sh = task_dir / "solution" / "solve.sh"
                 subprocess.run(["bash", str(solve_sh)], cwd=str(ws), check=True, capture_output=True, text=True)
@@ -330,13 +694,50 @@ def load_pilot_fixture(
                 target = ws / _validate_rel_path(str(rel), "fixture.remove_files")
                 if target.is_file() or target.is_symlink():
                     target.unlink()
+
+            explicit_conv_id = str(action.get("conversation_id") or "").strip()
+            final_msg = str(action.get("final_response") or f"Completed {task_dir.name}.")
             raw_out = action.get("stdout")
             if isinstance(raw_out, list):
                 stdout = "\n".join(json.dumps(ev) for ev in raw_out) + "\n"
             elif isinstance(raw_out, str):
                 stdout = raw_out
+            elif active_harness == "codex":
+                stdout = _default_codex_stream(final_msg, model=active_model)
+            elif active_harness == "agy":
+                stdout = _default_agy_stream(
+                    final_msg,
+                    conversation_id=explicit_conv_id or "conv-fixture-1",
+                    model=active_model,
+                )
             else:
-                stdout = _default_claude_stream(str(action.get("final_response") or f"Completed {task_dir.name}."))
+                stdout = _default_claude_stream(final_msg, model=active_model)
+
+            raw_transcript = action.get("agy_transcript")
+            if raw_transcript is not None:
+                if not env or not env.get("HOME"):
+                    raise RunnerError("fixture.agy_transcript requires HOME in agent env")
+                conv_id = explicit_conv_id or (extract_agy_stream_info(stdout)["conversation_id"] or "conv-fixture-1")
+                _validate_rel_path(conv_id, "fixture.conversation_id")
+                if "/" in conv_id or "\\" in conv_id:
+                    raise RunnerError(f"unsafe conversation_id in fixture: {conv_id!r}")
+                if isinstance(raw_transcript, list):
+                    transcript_text = "\n".join(json.dumps(ev) for ev in raw_transcript) + "\n"
+                else:
+                    transcript_text = str(raw_transcript)
+                tr_path = (
+                    Path(env["HOME"])
+                    / ".gemini"
+                    / "antigravity-cli"
+                    / "brain"
+                    / conv_id
+                    / ".system_generated"
+                    / "logs"
+                    / "transcript.jsonl"
+                )
+                tr_path.parent.mkdir(parents=True, exist_ok=True)
+                tr_path.write_text(transcript_text, encoding="utf-8")
+
             return subprocess.CompletedProcess(
                 args=argv,
                 returncode=int(action.get("returncode", 0)),
@@ -441,7 +842,7 @@ def run_pilot_trial(
     setup_dir: Path | str,
     out_dir: Path | str,
     harness: str = "claude",
-    model: str = "claude-sonnet-4",
+    model: str | None = None,
     trial_name: str | None = None,
     bundles_dir: Path | str | None = None,
     source_repo: Path | str | None = None,
@@ -475,6 +876,14 @@ def run_pilot_trial(
     paths = TrialPaths.under(trial_root)
     paths.ensure_dirs()
 
+    adapter = get_adapter(harness)
+    harness_key = adapter.harness
+    resolved_model = (
+        model.strip()
+        if isinstance(model, str) and model.strip()
+        else default_model_for_harness(harness_key)
+    )
+
     started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     mat_info = materialize_task_workspace(
         task_path,
@@ -491,17 +900,20 @@ def run_pilot_trial(
         paths.tree_dir,
         agent_dir=paths.agent_dir,
         snapshot_dir=trusted_setup_dir,
+        harness=harness_key,
+        source_repo=source_repo,
     )
+    if harness_key == "agy":
+        _seed_agy_state(paths.agent_dir, paths.tree_dir)
     codemap_present_after_setup = (paths.tree_dir / ".claude" / "CODEMAP.md").exists()
 
-    adapter = get_adapter(harness)
     final_output_path = paths.agent_dir / "codex-final.txt"
-    if harness == "codex":
-        raw_argv = adapter.build_command(model, paths.tree_dir, final_output_path)
-    elif harness == "agy":
-        raw_argv = adapter.build_command(model, prompt=instruction)
+    if harness_key == "codex":
+        raw_argv = adapter.build_command(resolved_model, paths.tree_dir, final_output_path)
+    elif harness_key == "agy":
+        raw_argv = adapter.build_command(resolved_model, prompt=instruction)
     else:
-        raw_argv = adapter.build_command(model)
+        raw_argv = adapter.build_command(resolved_model)
 
     agent_cfg = task_toml.get("agent") or {}
     timeout_sec = int(agent_cfg.get("timeout_sec") or 1800)
@@ -588,28 +1000,28 @@ def run_pilot_trial(
                     cleanup_info = cleanup_and_verify_zero_pids(pgid=pgid, run_dir=paths.run_dir, wait_seconds=3.0)
 
             trajectory = run_adapter_command(
-                harness,
+                harness_key,
                 launch_argv,
                 prompt=instruction,
                 cwd=paths.tree_dir,
                 env=agent_env,
                 timeout_sec=timeout_sec,
-                model=model,
-                final_output_path=final_output_path if harness == "codex" else None,
+                model=resolved_model,
+                final_output_path=final_output_path if harness_key == "codex" else None,
                 runner=_contained_exec,
             )
     else:
         agent_env = isolated_agent_env(paths.agent_dir)
         agent_env["CARGO_TARGET_DIR"] = str(paths.agent_target_dir)
         trajectory = run_adapter_command(
-            harness,
+            harness_key,
             raw_argv,
             prompt=instruction,
             cwd=paths.tree_dir,
             env=agent_env,
             timeout_sec=timeout_sec,
-            model=model,
-            final_output_path=final_output_path if harness == "codex" else None,
+            model=resolved_model,
+            final_output_path=final_output_path if harness_key == "codex" else None,
             runner=agent_runner,
         )
 
@@ -655,7 +1067,7 @@ def run_pilot_trial(
                 if rpath.is_file():
                     rubric_by_id[str(ev["id"])] = rpath.read_text(encoding="utf-8")
 
-        worker_id = f"{harness}:{model}"
+        worker_id = f"{harness_key}:{resolved_model}"
         redact = (setup["id"], task_path.name, tname)
         traj_dict = trajectory.to_trajectory_dict()
 
@@ -713,6 +1125,10 @@ def run_pilot_trial(
     setup_receipt = {
         "setup_id": setup["id"],
         "task_id": task_path.name,
+        "harness": setup_info["harness"],
+        "skills_dir": setup_info["skills_dir"],
+        "materialized_skills_count": setup_info["materialized_skills_count"],
+        "disable_model_invocation_count": setup_info["disable_model_invocation_count"],
         "primary_evaluator": primary_evaluator_id(task_toml, params),
         "materialized": mat_info,
         "overlay_applied": setup_info["overlay_applied"],
@@ -727,6 +1143,8 @@ def run_pilot_trial(
             "zero_pids_verified": bool(cleanup_info.get("zero_pids_verified")) if cleanup_info else False,
         },
     }
+    if "codex_openai_yaml_count" in setup_info:
+        setup_receipt["codex_openai_yaml_count"] = setup_info["codex_openai_yaml_count"]
     (trial_root / "setup_applied.json").write_text(json.dumps(setup_receipt, indent=2) + "\n", encoding="utf-8")
 
     return {
@@ -749,7 +1167,7 @@ def run_pilot_suite(
     task_dirs: list[Path | str],
     out_dir: Path | str,
     harness: str = "claude",
-    model: str = "claude-sonnet-4",
+    model: str | None = None,
     eval_root: Path | str | None = None,
     bundles_dir: Path | str | None = None,
     source_repo: Path | str | None = None,
@@ -774,6 +1192,13 @@ def run_pilot_suite(
     if not task_dirs:
         raise RunnerError("pilot suite requires at least one task directory")
 
+    harness_key = get_adapter(harness).harness
+    resolved_model = (
+        model.strip()
+        if isinstance(model, str) and model.strip()
+        else default_model_for_harness(harness_key)
+    )
+
     resolved_tasks = [Path(t).resolve() for t in task_dirs]
     resolved_setups = [Path(s).resolve() for s in setup_dirs]
     root = Path(out_dir).resolve()
@@ -785,7 +1210,7 @@ def run_pilot_suite(
         verify_frozen_tasks(resolved_tasks, eval_root)
 
     if fixture_path is not None:
-        f_agent, f_verifier, f_judge = load_pilot_fixture(fixture_path)
+        f_agent, f_verifier, f_judge = load_pilot_fixture(fixture_path, harness=harness_key)
         agent_runner_factory = agent_runner_factory or f_agent
         verifier_runner_factory = verifier_runner_factory or f_verifier
         judge_provider_fn = judge_provider_fn or f_judge
@@ -804,8 +1229,8 @@ def run_pilot_suite(
                 task_dir=tdir,
                 setup_dir=sdir,
                 out_dir=trial_out,
-                harness=harness,
-                model=model,
+                harness=harness_key,
+                model=resolved_model,
                 bundles_dir=bundles_dir,
                 source_repo=source_repo,
                 eval_root=eval_root,

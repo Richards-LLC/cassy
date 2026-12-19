@@ -1801,6 +1801,290 @@ class AdaptersTests(unittest.TestCase):
             self.assertTrue((tmp / "trial" / "agent" / "trajectory.json").is_file())
             self.assertTrue((tmp / "trial" / "result.json").is_file())
 
+    def test_agy_stream_json_transcript_discovery_env_isolation_and_default_models(self) -> None:
+        """Antigravity stream-json + transcript.jsonl telemetry, containment, ANTIGRAVITY_* stripping, and default models."""
+        self.assertEqual(adapters.default_model_for_harness("claude"), "claude-sonnet-4")
+        self.assertEqual(adapters.default_model_for_harness("codex"), "gpt-5")
+        self.assertEqual(adapters.default_model_for_harness("agy"), "gemini-4-neon-xhigh")
+        with self.assertRaises(adapters.AdapterError):
+            adapters.default_model_for_harness("unknown")
+
+        parsed_agy_cli = cli.build_parser().parse_args(
+            ["pilot", "t1", "--setup", "s1", "--out", "o1", "--harness", "agy"]
+        )
+        self.assertIsNone(parsed_agy_cli.model)
+        self.assertEqual(judges.model_family(f"agy:{adapters.default_model_for_harness('agy')}"), "google")
+        panel = [
+            judges.JudgeSpec(provider="agy", model="gemini-4-neon-xhigh"),
+            judges.JudgeSpec(provider="claude", model="claude-sonnet-4"),
+            judges.JudgeSpec(provider="codex", model="gpt-5"),
+        ]
+        chosen = judges.select_cross_family_judge(f"agy:{adapters.default_model_for_harness('agy')}", panel)
+        self.assertNotEqual(chosen.resolved_family(), "google")
+
+        with tempfile.TemporaryDirectory(prefix="cas-eval-agy-tele-") as tmp_str:
+            tmp = Path(tmp_str)
+            env = adapters.isolated_agent_env(
+                tmp / "agent-home",
+                base_env={
+                    "PATH": "/usr/bin",
+                    "ANTIGRAVITY_APP_DATA_DIR": "/host/agy",
+                    "ANTIGRAVITY_SOURCE_METADATA": "host-meta",
+                    "AGY_LLM_GATEWAY_URL": "http://127.0.0.1:4100",
+                    "GEMINI_API_KEY": "keep-gemini",
+                },
+            )
+            self.assertNotIn("ANTIGRAVITY_APP_DATA_DIR", env)
+            self.assertNotIn("ANTIGRAVITY_SOURCE_METADATA", env)
+            self.assertEqual(env["AGY_LLM_GATEWAY_URL"], "http://127.0.0.1:4100")
+            self.assertEqual(env["GEMINI_API_KEY"], "keep-gemini")
+            self.assertEqual(env["AGY_CLI_DISABLE_AUTO_UPDATE"], "true")
+
+            # Stream-json only success: multi-chunk text_delta, status/state, tool_info, deduplicated usage (no double-count).
+            stream_ok = "\n".join(
+                [
+                    json.dumps({"event": "init", "conversation_id": "conv-stream-1", "init": {"model": "gemini-4-neon-xhigh"}}),
+                    json.dumps(
+                        {
+                            "event": "step_update",
+                            "step_update": {
+                                "step_index": 1,
+                                "step_type": "TOOL_CALL",
+                                "status": "DONE",
+                                "tool_name": "run_command",
+                                "tool_info": {"command": "cargo test"},
+                            },
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "event": "step_update",
+                            "step_update": {
+                                "step_index": 2,
+                                "step_type": "PLANNER_RESPONSE",
+                                "state": "ACTIVE",
+                                "text_delta": "Patched ",
+                                "usage": {"input_tokens": 500, "cache_read_tokens": 200, "output_tokens": 20},
+                            },
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "event": "step_update",
+                            "step_update": {
+                                "step_index": 2,
+                                "step_type": "PLANNER_RESPONSE",
+                                "state": "DONE",
+                                "text_delta": "cleanly.",
+                                "usage": {"input_tokens": 1200, "cache_read_tokens": 400, "output_tokens": 250},
+                            },
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "event": "result",
+                            "result": {
+                                "conversation_id": "conv-stream-1",
+                                "status": "SUCCESS",
+                                "response": "Patched cleanly.",
+                                "usage": {"input_tokens": 1200, "cache_read_tokens": 400, "output_tokens": 250},
+                            },
+                        }
+                    ),
+                ]
+            )
+            s_res = adapters.AgyAdapter().parse_output(stream_ok)
+            self.assertIsNone(s_res.error)
+            self.assertEqual(s_res.model, "gemini-4-neon-xhigh")
+            self.assertEqual(s_res.final_response, "Patched cleanly.")
+            self.assertEqual((s_res.usage.uncached_input, s_res.usage.cached_input, s_res.usage.output), (1200, 400, 250))
+            self.assertEqual(s_res.usage.total_input, 1600)
+            self.assertGreater(s_res.usage.compute_cost_usd(s_res.model) or 0.0, 0.0)
+            self.assertEqual(len(s_res.steps), 2)
+            self.assertEqual(s_res.steps[0]["role"], "tool")
+            self.assertEqual(s_res.steps[0]["tool"], "run_command")
+            self.assertEqual(s_res.steps[1]["text"], "Patched cleanly.")
+
+            # Stream-json fallback when result.usage is omitted: per-step_index deduplicated sum (step 2 counted once).
+            stream_step_usage = "\n".join(
+                [
+                    json.dumps({"event": "init", "conversation_id": "conv-2", "init": {}}),
+                    json.dumps(
+                        {
+                            "event": "step_update",
+                            "step_update": {
+                                "step_index": 1,
+                                "state": "ACTIVE",
+                                "usage": {"input_tokens": 100, "cache_read_tokens": 50, "output_tokens": 10},
+                            },
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "event": "step_update",
+                            "step_update": {
+                                "step_index": 1,
+                                "state": "DONE",
+                                "usage": {"input_tokens": 300, "cache_read_tokens": 700, "output_tokens": 60},
+                            },
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "event": "result",
+                            "result": {"conversation_id": "conv-2", "status": "SUCCESS", "response": "Done."},
+                        }
+                    ),
+                ]
+            )
+            s_step_res = adapters.AgyAdapter().parse_output(stream_step_usage, model="gemini-4-neon-xhigh")
+            self.assertEqual((s_step_res.usage.uncached_input, s_step_res.usage.cached_input, s_step_res.usage.output), (300, 700, 60))
+
+            # Stream-json error & incomplete stream & direct JSON envelope.
+            stream_err = json.dumps(
+                {
+                    "event": "result",
+                    "result": {
+                        "conversation_id": "conv-err",
+                        "status": "ERROR",
+                        "response": "",
+                        "error": "RESOURCE_EXHAUSTED: quota hit",
+                        "denied_actions": [{"action": "command"}],
+                    },
+                }
+            )
+            e_res = adapters.AgyAdapter().parse_output(stream_err, model="gemini-4-neon-xhigh")
+            self.assertIn("RESOURCE_EXHAUSTED", e_res.error or "")
+            self.assertTrue(any(st.get("tool") == "denied_actions" for st in e_res.steps))
+
+            incomplete = json.dumps({"event": "step_update", "step_update": {"step_index": 1, "state": "ACTIVE"}})
+            inc_res = adapters.AgyAdapter().parse_output(incomplete, model="gemini-4-neon-xhigh")
+            self.assertIsNotNone(inc_res.error)
+
+            direct_json = json.dumps(
+                {
+                    "conversation_id": "conv-direct",
+                    "status": "SUCCESS",
+                    "response": "Direct envelope OK.",
+                    "usage": {"input_tokens": 400, "cache_read_tokens": 100, "output_tokens": 50},
+                }
+            )
+            d_res = adapters.AgyAdapter().parse_output(direct_json, model="gemini-4-neon-xhigh")
+            self.assertIsNone(d_res.error)
+            self.assertEqual(d_res.final_response, "Direct envelope OK.")
+            self.assertEqual(d_res.usage.total_input, 500)
+
+            # Transcript + stream status=ERROR overlay must preserve transcript tokens/steps AND keep stream error.
+            tr_done = "\n".join(
+                [
+                    json.dumps(
+                        {
+                            "step_index": 1,
+                            "type": "PLANNER_RESPONSE",
+                            "status": "DONE",
+                            "model": "gemini-4-neon-xhigh",
+                            "input_tokens": 2000,
+                            "cache_read_tokens": 5000,
+                            "output_tokens": 300,
+                            "tool_calls": [],
+                            "content": "Initial draft.",
+                        }
+                    )
+                ]
+            )
+            overlay_err = adapters.AgyAdapter().parse_output(tr_done, stream_text=stream_err)
+            self.assertEqual((overlay_err.usage.uncached_input, overlay_err.usage.cached_input, overlay_err.usage.output), (2000, 5000, 300))
+            self.assertIn("RESOURCE_EXHAUSTED", overlay_err.error or "")
+            self.assertEqual(len(overlay_err.steps), 2)
+
+            # Zero-token transcript falls back to stream usage, model, and final_response without double-counting.
+            tr_no_tokens = json.dumps(
+                {"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "read_file"}], "content": ""}
+            )
+            overlay_zero = adapters.AgyAdapter().parse_output(tr_no_tokens, stream_text=stream_ok)
+            self.assertIsNone(overlay_zero.error)
+            self.assertEqual(overlay_zero.model, "gemini-4-neon-xhigh")
+            self.assertEqual(overlay_zero.final_response, "Patched cleanly.")
+            self.assertEqual((overlay_zero.usage.uncached_input, overlay_zero.usage.cached_input, overlay_zero.usage.output), (1200, 400, 250))
+
+            # Transcript discovery & containment (valid conv_id, fallback newest, traversal + symlink rejection).
+            agy_home = tmp / "agy-home"
+            tr_a = agy_home / ".gemini" / "antigravity-cli" / "brain" / "conv-a" / ".system_generated" / "logs" / "transcript.jsonl"
+            tr_b = agy_home / ".gemini" / "antigravity-cli" / "brain" / "conv-b" / ".system_generated" / "logs" / "transcript.jsonl"
+            tr_a.parent.mkdir(parents=True)
+            tr_b.parent.mkdir(parents=True)
+            tr_a.write_text(tr_done + "\n", encoding="utf-8")
+            tr_b.write_text(tr_done + "\n", encoding="utf-8")
+            os.utime(tr_a, (1_700_000_000, 1_700_000_000))
+            os.utime(tr_b, (1_700_000_100, 1_700_000_100))
+
+            self.assertEqual(adapters.find_agy_transcript(agy_home, "conv-a"), tr_a.resolve())
+            self.assertEqual(adapters.find_agy_transcript(agy_home, None), tr_b.resolve())
+            self.assertIsNone(adapters.find_agy_transcript(agy_home, "../escape"))
+            self.assertIsNone(adapters.find_agy_transcript(agy_home, "conv-a/nested"))
+
+            secret = tmp / "outside-secret.jsonl"
+            secret.write_text(tr_done + "\n", encoding="utf-8")
+            sym_logs = agy_home / ".gemini" / "antigravity-cli" / "brain" / "conv-sym" / ".system_generated" / "logs"
+            sym_logs.mkdir(parents=True)
+            (sym_logs / "transcript.jsonl").symlink_to(secret)
+            self.assertIsNone(adapters.find_agy_transcript(agy_home, "conv-sym"))
+
+            # run_adapter_command("agy"): input=None when -p= in argv, auto-discovers transcript + overlays stream error.
+            seen_inputs: list[object] = []
+
+            def _fake_agy_runner(argv, *, input="", cwd=".", env=None, capture_output=True, text=True, timeout=1800):
+                seen_inputs.append(input)
+                return subprocess.CompletedProcess(
+                    args=argv,
+                    returncode=0,
+                    stdout="\n".join(
+                        [
+                            json.dumps({"event": "init", "conversation_id": "conv-a", "init": {}}),
+                            json.dumps(
+                                {
+                                    "event": "result",
+                                    "result": {
+                                        "conversation_id": "conv-a",
+                                        "status": "ERROR",
+                                        "response": "",
+                                        "error": "BACKEND_TURN_FAILED",
+                                    },
+                                }
+                            ),
+                        ]
+                    ),
+                    stderr="",
+                )
+
+            agy_argv = adapters.AgyAdapter().build_command("gemini-4-neon-xhigh", prompt="Fix the bug")
+            ran = adapters.run_adapter_command(
+                "agy",
+                agy_argv,
+                prompt="Fix the bug",
+                cwd=tmp,
+                env={"HOME": str(agy_home)},
+                model="gemini-4-neon-xhigh",
+                runner=_fake_agy_runner,
+            )
+            self.assertEqual(seen_inputs, [None])
+            self.assertEqual(ran.usage.total_input, 7000)
+            self.assertEqual(ran.error, "BACKEND_TURN_FAILED")
+
+            # Without -p= in argv, prompt is still passed on stdin.
+            seen_inputs.clear()
+            no_inline_argv = adapters.AgyAdapter().build_command("gemini-4-neon-xhigh")
+            adapters.run_adapter_command(
+                "agy",
+                no_inline_argv,
+                prompt="Stdin prompt",
+                cwd=tmp,
+                env={"HOME": str(tmp / "empty-home")},
+                model="gemini-4-neon-xhigh",
+                runner=_fake_agy_runner,
+            )
+            self.assertEqual(seen_inputs, ["Stdin prompt"])
+
 
 class JudgesTests(unittest.TestCase):
     def test_blind_pool_mixed_select_shuffling_redaction_and_injection_firewall(self) -> None:
@@ -2759,6 +3043,192 @@ class CliSmokeTests(unittest.TestCase):
             self.assertEqual(evo_history["history"][1]["decision"], evolve.KEEP_BASE)
             self.assertTrue((evo_out / "step-1.json").is_file())
             self.assertTrue((evo_out / "step-2.json").is_file())
+
+            # End-to-end `cas_eval pilot --harness agy` (no --model): default model, seeded settings/onboarding,
+            # materialized .gemini/config/skills, transcript + stream-json telemetry, stream-only ERROR, and cross-family judges.
+            agy_fixture = tmp / "agy-pilot-fixture.json"
+            agy_fixture.write_text(
+                json.dumps(
+                    {
+                        "agent": {
+                            "S1-current-61:cas-e2e1": {
+                                "write_files": {"src/lib.rs": "pub fn answer() -> i32 { 42 }\n"},
+                                "conversation_id": "conv-pilot-s1",
+                                "final_response": "Fixed answer() via agy.",
+                                "agy_transcript": [
+                                    {
+                                        "step_index": 1,
+                                        "type": "PLANNER_RESPONSE",
+                                        "status": "DONE",
+                                        "model": "gemini-4-neon-xhigh",
+                                        "input_tokens": 3000,
+                                        "cache_read_tokens": 9000,
+                                        "output_tokens": 350,
+                                        "tool_calls": [{"name": "run_command", "args": {"CommandLine": "cargo test"}}],
+                                        "content": "",
+                                    },
+                                    {
+                                        "step_index": 2,
+                                        "type": "GENERIC",
+                                        "status": "DONE",
+                                        "tool": "run_command",
+                                        "content": "ok",
+                                    },
+                                    {
+                                        "step_index": 3,
+                                        "type": "PLANNER_RESPONSE",
+                                        "status": "DONE",
+                                        "model": "gemini-4-neon-xhigh",
+                                        "input_tokens": 1000,
+                                        "cache_read_tokens": 11000,
+                                        "output_tokens": 150,
+                                        "tool_calls": [],
+                                        "content": "Fixed answer() via agy.",
+                                    },
+                                ],
+                            },
+                            "S2-no-codemap:cas-e2e1": {
+                                "write_files": {"src/lib.rs": "pub fn answer() -> i32 { 42 }\n"},
+                                "stdout": [
+                                    {"event": "init", "conversation_id": "conv-pilot-s2", "init": {"model": "gemini-4-neon-xhigh"}},
+                                    {
+                                        "event": "step_update",
+                                        "step_update": {
+                                            "step_index": 1,
+                                            "step_type": "PLANNER_RESPONSE",
+                                            "state": "DONE",
+                                            "text_delta": "Partial edit.",
+                                            "usage": {"input_tokens": 800, "cache_read_tokens": 200, "output_tokens": 90},
+                                        },
+                                    },
+                                    {
+                                        "event": "result",
+                                        "result": {
+                                            "conversation_id": "conv-pilot-s2",
+                                            "status": "ERROR",
+                                            "response": "",
+                                            "error": "RESOURCE_EXHAUSTED: pilot quota error",
+                                            "usage": {"input_tokens": 800, "cache_read_tokens": 200, "output_tokens": 90},
+                                        },
+                                    },
+                                ],
+                            },
+                        },
+                        "verifier": {
+                            "default": {"exit_code": 0, "output": "Summary [0.1s] 1 tests run: 1 passed, 0 skipped\n"}
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            agy_out = tmp / "pilot-agy-out"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc_agy = cli.main(
+                    [
+                        "pilot",
+                        str(task_dir),
+                        "--setup",
+                        str(ROOT / "eval" / "setups" / "S1-current-61"),
+                        "--setup",
+                        str(ROOT / "eval" / "setups" / "S2-no-codemap"),
+                        "--harness",
+                        "agy",
+                        "--eval-root",
+                        str(eval_root),
+                        "--source-repo",
+                        str(src),
+                        "--out",
+                        str(agy_out),
+                        "--judge",
+                        "agy:gemini-4-neon-xhigh",
+                        "--judge",
+                        "claude:claude-sonnet-4",
+                        "--judge",
+                        "codex:gpt-5",
+                        "--fixture",
+                        str(agy_fixture),
+                        "--unsafe-no-sandbox",
+                    ]
+                )
+            self.assertEqual(rc_agy, 0)
+            agy_summary = json.loads((agy_out / "pilot-summary.json").read_text(encoding="utf-8"))
+            agy_by_setup = {t["setup_id"]: t for t in agy_summary["trials"]}
+
+            # S1-current-61: transcript + stream-json, 61 skills under .gemini/config/skills, seeded settings/onboarding.
+            s1_trial_dir = agy_out / "S1-current-61" / "cas-e2e1"
+            s1_res = json.loads((s1_trial_dir / "result.json").read_text(encoding="utf-8"))
+            s1_traj = json.loads((s1_trial_dir / "agent" / "trajectory.json").read_text(encoding="utf-8"))
+            self.assertEqual(s1_res["agent_info"], {"name": "agy", "model": "gemini-4-neon-xhigh"})
+            self.assertIsNone(s1_res["exception_info"])
+            self.assertEqual(s1_res["agent_result"]["n_uncached_input_tokens"], 4000)
+            self.assertEqual(s1_res["agent_result"]["n_cache_tokens"], 20000)
+            self.assertEqual(s1_res["agent_result"]["n_input_tokens"], 24000)
+            self.assertEqual(s1_res["agent_result"]["n_output_tokens"], 500)
+            self.assertGreater(s1_res["agent_result"]["cost_usd"], 0.0)
+            self.assertEqual(len(s1_traj["steps"]), 3)
+            self.assertEqual(s1_traj["final_response"], "Fixed answer() via agy.")
+            self.assertEqual(agy_by_setup["S1-current-61"]["setup_applied"]["harness"], "agy")
+            self.assertEqual(agy_by_setup["S1-current-61"]["setup_applied"]["materialized_skills_count"], 61)
+            self.assertEqual(agy_by_setup["S1-current-61"]["setup_applied"]["disable_model_invocation_count"], 5)
+            self.assertEqual(
+                len([p for p in (s1_trial_dir / "agent" / ".gemini" / "config" / "skills").iterdir() if p.is_dir()]),
+                61,
+            )
+            agy_settings = json.loads(
+                (s1_trial_dir / "agent" / ".gemini" / "antigravity-cli" / "settings.json").read_text(encoding="utf-8")
+            )
+            self.assertIn(str((s1_trial_dir / "tree").resolve()), agy_settings["trustedWorkspaces"])
+            agy_onboarding = json.loads(
+                (s1_trial_dir / "agent" / ".gemini" / "antigravity-cli" / "cache" / "onboarding.json").read_text(encoding="utf-8")
+            )
+            self.assertTrue(agy_onboarding["onboardingComplete"])
+            self.assertTrue(agy_onboarding["consumerOnboardingComplete"])
+            self.assertTrue(agy_onboarding["enterpriseOnboardingComplete"])
+
+            # S2-no-codemap: stream-json-only status=ERROR recorded with non-zero usage and 35 skills (8 DMI).
+            s2_trial_dir = agy_out / "S2-no-codemap" / "cas-e2e1"
+            s2_res = json.loads((s2_trial_dir / "result.json").read_text(encoding="utf-8"))
+            self.assertEqual(s2_res["agent_info"], {"name": "agy", "model": "gemini-4-neon-xhigh"})
+            self.assertIsNotNone(s2_res["exception_info"])
+            self.assertIn("RESOURCE_EXHAUSTED", s2_res["exception_info"]["message"])
+            self.assertEqual(s2_res["agent_result"]["n_input_tokens"], 1000)
+            self.assertEqual(s2_res["agent_result"]["n_output_tokens"], 90)
+            self.assertGreater(s2_res["agent_result"]["cost_usd"], 0.0)
+            self.assertEqual(agy_by_setup["S2-no-codemap"]["setup_applied"]["materialized_skills_count"], 35)
+            self.assertEqual(agy_by_setup["S2-no-codemap"]["setup_applied"]["disable_model_invocation_count"], 8)
+
+            # End-to-end `cas_eval pilot --harness codex` (no --model): resolves gpt-5, writes codex/skills + openai.yaml.
+            codex_out = tmp / "pilot-codex-out"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc_codex = cli.main(
+                    [
+                        "pilot",
+                        str(task_dir),
+                        "--setup",
+                        str(ROOT / "eval" / "setups" / "S2-pruned-36"),
+                        "--harness",
+                        "codex",
+                        "--eval-root",
+                        str(eval_root),
+                        "--source-repo",
+                        str(src),
+                        "--out",
+                        str(codex_out),
+                        "--fixture",
+                        str(pilot_fixture),
+                        "--unsafe-no-sandbox",
+                    ]
+                )
+            self.assertEqual(rc_codex, 0)
+            codex_trial_dir = codex_out / "S2-pruned-36" / "cas-e2e1"
+            codex_res = json.loads((codex_trial_dir / "result.json").read_text(encoding="utf-8"))
+            codex_setup = json.loads((codex_trial_dir / "setup_applied.json").read_text(encoding="utf-8"))
+            self.assertEqual(codex_res["agent_info"], {"name": "codex", "model": "gpt-5"})
+            self.assertEqual(codex_res["agent_result"]["n_input_tokens"], 1600)
+            self.assertEqual(codex_setup["harness"], "codex")
+            self.assertEqual(codex_setup["materialized_skills_count"], 36)
+            self.assertEqual(codex_setup["disable_model_invocation_count"], 8)
+            self.assertEqual(codex_setup["codex_openai_yaml_count"], 8)
 
 
 if __name__ == "__main__":

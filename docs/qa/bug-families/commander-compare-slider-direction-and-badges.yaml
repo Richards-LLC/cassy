@@ -1,4 +1,0 @@
-title: Commander before/after compare slider reveals After left-to-right (0%=Before, 100%=After) with Before and After badges in swipe and side-by-side layouts
-tasks: [cas-4b6f]
-journeys: [HUB-J22]
-invariants: [HUB-J22-REPLY-COMPARE]

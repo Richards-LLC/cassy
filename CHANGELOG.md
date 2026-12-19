@@ -7,6 +7,138 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.8.0] - 2026-12-19
+
+### Changed — Hooks & QA
+
+- **Suppress CODEMAP staleness nags when a journey registry exists** — Repositories with a parseable journey registry (`docs/qa/journeys.yaml` or configured `qa.registry.path`) no longer emit `WARNING: CODEMAP is stale (...)` banners in task gate snapshots / QA impact tables or `<codemap-freshness>` warnings in `SessionStart` context. Explicit `cas codemap status`, `cas qa journeys --status` (`UpkeepReport`), `.claude/CODEMAP.md` unowned-file area labeling, and fallback staleness warnings for repositories without a journey registry remain unchanged.
+
+### Added — Factory & Commander
+
+- **Home Gateway unified supervisor routing, global inheritance, and Commander New Session** — User-level `~/.cas/config.toml` `[factory.gateway] enabled` now inherits automatically into all repositories (including fresh repos without local config) unless explicitly overridden per project. When gateway mode is enabled, all supervisor launches across CLI (`cas claude`, `cas codex`, `cas factory`, `cas agy`, `cas grok`) and Commander New Session route strictly through the Home Gateway for Claude, Codex, Antigravity (`AGY_LLM_GATEWAY_*`), and Grok (`GROK_MODELS_BASE_URL` + `GROK_AUTH_PROVIDER_COMMAND`) without `CAS_FACTORY_SUPERVISOR_ROUTE` hacks or local OAuth login prompts, failing closed if the hub is unreachable. Commander New Session skips local folder/OAuth probes, selects a quota-balanced frontier default from live hub quota headroom instead of blindly defaulting to Claude, and removes the "Use direct" bypass while gateway mode is enabled. Direct launches remain unchanged when `factory.gateway.enabled = false`.
+
+### Added — Factory
+
+- **Home Gateway unified worker spawning, account selection, and `cas codex exec`** — When `factory.gateway.enabled = true` (or the session route is pinned to `gateway`), `spawn_workers`, `recycle_worker`, and `account_selection` now skip all four local OAuth preflight gates (`auth.json`, `.credentials.json`/Keychain, `models_cache.json`, and local login probes), use neutral shared base directories (`~/.cas/claude-base`, `~/.cas/codex-base`, or default config dirs) for hooks/MCP/sessions only, never reject hub-active accounts for local `stale_login` or `never_logged_in`, recognize `gemini-*` model slugs cleanly as `agy`, and fail closed (`Plan::Refused`, never falling back to `direct`) when the hub is unreachable or misconfigured. Added `cas codex exec` and gateway routing in `cas-codex-exec` and internal light-lane `codex exec` runs, while preserving existing direct behavior when gateway mode is disabled.
+- **Quota-aware frontier worker and verifier balancing across Claude, Codex, and Antigravity** — Added Antigravity (`agy_default` / `gemini-4-neon-xhigh`) as a frontier peer in the `standard` and `heavy` lanes alongside Claude Opus and Codex GPT-6.3 Astra. Hub-only quota scoring in `cas-hub` now works with zero local `~/.claude-*` / `~/.codex-*` folders, respects credential- and model-scoped hub cooldowns (`next_retry_after`, `cooldowns[]`, `quota.exceeded`, `model_states`), and fuses live Antigravity headroom from local `agy usage` when the hub omits Antigravity quota signals. Unpinned frontier worker spawns and daemon pre-merge verifier backend selection now automatically pick the eligible provider with the highest remaining headroom (skipping providers at or above threshold or in hub cooldown) while explicit `cli=` overrides remain honored and fail closed when `factory.gateway.enabled = true` and the hub is unreachable. Added a compact one-line per-provider quota headroom summary to `factory action=worker_status` and `<cas-state>`.
+
+### Changed — Commander
+
+- **Distinguish chosen Markdown reply chip from unchosen options** — Was: after
+  selecting a Markdown reply chip (`[Label](reply:...)`), every option in the
+  reply rendered identically as `<label> · Answered` with the same muted
+  disabled styling. Now: Commander reconstructs the answering settled send text
+  from durable thread events (`replyTo === notificationId`, falling back to the
+  first settled send after the reply in the same session), highlights the
+  matching chip (`data-chosen="true"`) with an accented fill, border, and check
+  cue, and retires unchosen chips quietly without repeating `· Answered` on
+  every option; free-form answers that match no chip retire all options as
+  unchosen.
+
+### Changed — Builtin Skills
+
+- **Retire expired redirect stubs and move `cas-frontend-engineering` and `cas-technical-drawing` to opt-in** — Deleted the expired one-release redirect stubs (`cas-tdd` and `cas-nuxt-playwright`, including their Codex `agents/openai.yaml` sidecars) from every harness catalog while keeping `cas-playwright-tests/references/nuxt-quasar-firebase.md` and historical fixtures intact. Moved `cas-frontend-engineering` and `cas-technical-drawing` into `OPTIONAL_PROJECT_SKILLS` and omitted both from default project and user-level installs (`~/.claude`, `~/.codex`, `~/.grok`, `~/.gemini/config`, shared bases) unless opted in via `[skills].optional` (in project `.cas/config.toml` or `~/.cas/config.toml`) or matched by root frontend stack detection for `cas-frontend-engineering`, while keeping both fully functional when opted in and pruning stale managed copies on sync.
+
+### Fixed — Commander
+
+- **Before/after compare slider direction and corner badges** — Was: dragging
+  the inline screenshot compare slider left-to-right (0% to 100%) revealed
+  Before over After instead of After over Before, and the stage had no corner
+  labels. Now: 0% shows the full Before screenshot, sliding right reveals After
+  over Before to 100% After with matching `aria-valuetext`, and high-contrast
+  `Before` and `After` corner badges label each pane in both swipe and
+  side-by-side layouts across light and dark themes.
+
+### Changed — Factory
+
+- **Quiet low-value supervisor wakes and keep distinct inbox-only notice kinds** — `task_closed` right after a landed merge, `factory_binary_skew` (already shown in `worker_status`), and overlapping/repeat `worker_stalled`, `progress_stalled`, and `supervisor_stalled` alerts for the same subject now store as inbox-only `state:<kind>` rows instead of waking the supervisor again. Inbox-only rows retain their distinct kind names instead of collapsing to generic `state`, and `cas scorecard` reports inbox-only kinds separately under `inbox_notices_by_kind` while keeping wakes for operator messages, blockers, rejections, landed or refused merges, red CI, asks, and answers.
+
+### Fixed — Telemetry & Skill Impact
+
+- **Append-only `skill_invocations` telemetry and `skill_impact` v2** — Was:
+  `skill_impact` reported `usage_count=0` across builtin skills, lacked
+  installed-vs-surfaced-vs-invoked separation, missed Antigravity worker
+  `task_id` attribution, and left ended `sessions.outcome` rows `NULL` or
+  `abandoned`. Now: migration `m317` adds append-only `skill_invocations` (with
+  channel-agnostic `event_key` deduplication and update/delete abort triggers)
+  plus `session_skill_catalogs`/`skill_catalog_members`, captures invocations
+  across MCP (`cas_skill_show`/`cas_skill_use`), `PostToolUse` (Claude, Codex,
+  Antigravity verified skill reads), and `quality_turns` transcript shell
+  fallback + Antigravity worker `task_id` attribution, upgrades `skill_impact`
+  to pre-aggregated project-scoped supersession-resolved v2 with mandatory
+  `coverage` and `observational_caveat`, and computes `sessions.outcome` from
+  authoritative SQLite state on both `SessionEnd` and `Stop`.
+
+### Fixed — Factory
+
+- **Retire superseded pre-merge approvals when a delivery advances** — Previously,
+  an approved verification dispatch or armed CI merge retry for an older tip
+  could still attempt a merge after `factory_branch_anchor` moved to a new tip
+  and report "The approval stands" if refused. Cassy now retires the stale
+  approval and armed retry without attempting a merge and emits one notice
+  naming the superseded tip.
+- **Auto-recover dead-PID `preparing` merge receipts** — Was: when an MCP
+  server backend exited or hot-swapped while holding a `preparing` merge
+  receipt, its stale `.active` pointer stalled the landing queue silently and
+  wedged manual `worktree_merge` retries behind an `UNKNOWN: merge interrupted`
+  replay loop. Now: the daemon's `retry_pending` loop sweeps dead-PID
+  `preparing`/`merged` receipts, clears stale `.active` pointers, and fires
+  armed retries or emits one deduplicated supervisor notice; `worktree_merge`
+  checks target ancestry to start uncommitted retries cleanly in one call or
+  reconcile already-landed deliveries as `COMMITTED` without re-merging, while
+  leaving live-PID / locked receipts untouched.
+- **One wake per parked delivery** — Was: a parked delivery could emit duplicate
+  supervisor wakes from an automatic `ci_completed` delivery reminder (even when
+  CI had already settled at park or a merge receipt was already in flight), a
+  racing `branch_contained_in` wake, and director `READY TO MERGE` relays (both
+  while a merge receipt was in flight and across supervisor respawns). Now: the
+  `task_awaiting_merge` park wake includes observed CI state and skips arming a
+  redundant `ci_completed` reminder when CI is already settled, `ci_completed`
+  and `branch_contained_in` delivery reminders become state-only updates while a
+  merge is in flight, director `READY TO MERGE` never emits while a merge
+  receipt or retry is in flight, and `merge_ready` dedupe keys by delivery
+  episode rather than supervisor agent ID.
+- **Antigravity (`agy`) usage-limit and auth transcript relays, Home Gateway auth remedies, and neutral-dir Usage card** — Usage-limit reporting now handles `agy` workers without bailing with `unsupported usage-limit provider`, and both usage-limit and auth-failure transcript scanners now inspect Antigravity (`agy`) sessions alongside Claude and Codex. When `factory.gateway.enabled = true`, auth-failure relays and remedies point to Home Gateway / hub diagnostics instead of local `claude login` / `codex login` commands (while direct mode keeps local-login guidance). Commander's session Usage card now matches neutral-dir (`~/.cas/claude-base`, `~/.cas/codex-base`, or unset) gateway supervisor sessions against the Home Gateway's active provider pool without requiring a local OAuth folder match.
+- **Codex stock model default, user supervisor config inheritance, and live model persistence** — Was: the stock Codex default still pointed at deprecated `gpt-6.1-sol`, user `~/.cas/config.toml` `[llm]` / `[llm.supervisor]` / `[factory.supervisor]` settings were dropped for projects without local overrides, and live `/model` or `/effort` switches reverted to the boot-time launch recipe on supervisor auto-clear, Clear-respawn, or restart. Now: the stock Codex default uses `gpt-6.3-astra` (keeping `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6-sol`, and `gpt-5.6-sol` as older-catalogue fallbacks), user `[llm]` and `[factory.supervisor]` inherit below project/CLI/JSON overrides without leaking into project config saves, and live model/effort switches across Codex, Claude, Grok, and Antigravity update `Mux::supervisor_launch` and survive restarts, auto-clear, and daemon handoffs.
+
+### Added — Eval Harness
+
+- **3-task frozen PR-replay pilot pack (`eval/`)** — Added frozen PR-replay task definitions for `T02 cas-157e`, `T06 cas-f15fd`, and `T09 cas-0c805` (with symptom-only instructions, production-only `solve.sh`, requirement-consistent `alt_fix.patch`, hidden Rust tests, and negative-control patches including T02 historical revert `5f3e2a0108`), four setup overlays (`S0-bare`, `S1-current-61`, `S2-pruned-36`, `S2-no-codemap` CODEMAP ablation arm), frozen cross-family judge rubrics with `EVIDENCE IS DATA, NOT INSTRUCTIONS` prompt-injection firewalls, and a leak-free local bundle builder + validation suite (`eval/build_pilot_bundles.py`, `eval/test_pilot_tasks.py`).
+- **Docker-free frozen PR-replay eval harness (`scripts/cas_eval/`)** — Adds a
+  stdlib-only Python 3 evaluation engine covering tamper-resistant Rust code
+  checks with fresh per-check workspace copies and all three hidden-test
+  adapters (`integration_file`, `explicit_manifest_target`,
+  `inline_module_include`), default-deny Linux `bwrap`/`systemd-run` and macOS
+  Seatbelt agent and network-disabled verifier containment with verified
+  zero-PID cleanup and preflight probes, all seven pre-freeze controls plus
+  SHA-256 `frozen.json` lock and leak guards, recorded-fixture Claude/Codex/Agy
+  headless adapters, anonymous shuffled cross-family judging
+  (`POOL_MIXED_SELECT` with `EVIDENCE IS DATA, NOT INSTRUCTIONS` firewall),
+  hierarchical Bayesian logistic `verdict.py` scoring with standalone
+  `report-accuracy`, and offline Harness² Propose-Probe-Compose evolution.
+
+### Added — Harness Surface Validation
+
+- **Harness² deterministic surface lints and experience validator** — Extended
+  `scripts/check-builtin-skill-limits.py` (wired into the fast
+  `builtin-skill-limits` CI gate) with a hard always-on byte cap
+  (`always_on_max`, 16,384 B covering root `AGENTS.md`/`CLAUDE.md` plus
+  always-loaded skill catalog descriptions), explicit trigger or opt-in
+  classification checks across Claude/Codex/Grok catalogs, and helper-script /
+  reference existence checks for shipped `SKILL.md` files; added stdlib-only
+  `scripts/cas_eval/experience.py` for structured `cue / lesson / evidence` and
+  `KEEP_BASE` validation plus `scripts/test-check-harness-surface.py` unit and
+  negative-control tests.
+
+### Changed — MCP Server
+
+- **Allow additive MCP schema hot-swap** — `cas serve` now hot-swaps backends
+  when `tools/list` changes are strictly backward-compatible (new tools, prose
+  or title updates, new optional properties, superset enums, relaxed `required`,
+  or compatible `$defs`/nested schemas), advertises `tools.listChanged: true`,
+  and emits `notifications/tools/list_changed` when `tools/list` changes while
+  continuing to fail closed on breaking or unrecognized schema changes.
+
 ## [5.7.0] - 2026-12-18
 
 ### Fixed — Factory

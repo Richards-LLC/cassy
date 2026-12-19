@@ -2227,3 +2227,416 @@ fi
     assert!(cas::gates::override_codes_in(&text).contains(&"G-178"), "{text}");
     assert!(cas_git_is_ancestor(&origin, &receipt.commit_sha, &origin_tip()), "{text}");
 }
+
+/// cas-b046: dead-PID `preparing` merge receipts self-heal across both
+/// `worktree_merge` admission (uncommitted -> single-call recovery; already
+/// landed -> reconcile as COMMITTED without re-merging) and the daemon's
+/// `retry_pending` sweep, while live-PID / locked receipts stay untouched.
+#[tokio::test]
+async fn dead_pid_preparing_merge_receipt_reconciles_uncommitted_and_landed_without_touching_live_cas_b046() {
+    use fs2::FileExt;
+    use sha2::{Digest, Sha256};
+    use std::time::Duration;
+
+    let seed_preparing_receipt = |cas_root: &Path,
+                                  req: &CoordinationRequest,
+                                  receipt_id: &str,
+                                  pid: u32,
+                                  starttime: Option<u64>| {
+        let arguments = serde_json::to_value(req)
+            .ok()
+            .and_then(|value| value.as_object().cloned());
+        let fingerprint = Sha256::digest(serde_json::to_vec(&arguments.as_ref()).unwrap());
+        let dir = cas_root.join("merge-receipts");
+        std::fs::create_dir_all(&dir).unwrap();
+        let active = dir.join(format!("{fingerprint:x}.active"));
+        let receipt = dir.join(format!("{receipt_id}.json"));
+        let mut body = serde_json::json!({
+            "receipt_id": receipt_id,
+            "task_id": req.task_id,
+            "source": req.id,
+            "process_id": pid,
+            "state": "preparing",
+            "mutation_outcome": "IN_PROGRESS",
+        });
+        if let Some(st) = starttime {
+            body["process_starttime"] = st.into();
+        }
+        std::fs::write(&receipt, serde_json::to_vec_pretty(&body).unwrap()).unwrap();
+        std::fs::write(&active, serde_json::to_vec(&receipt_id).unwrap()).unwrap();
+        (active, receipt)
+    };
+    let merge_req = |fixture: &DeliveryFixture| {
+        let mut merge = coord_req("worktree_merge");
+        merge.id = Some(fixture.receipt.source_branch.clone());
+        merge.task_id = Some(fixture.task_id.clone());
+        merge.allow_trunk = Some(true);
+        merge.cleanup = Some(false);
+        merge
+    };
+
+    // (a) Uncommitted dead-PID preparing receipt -> single-call worktree_merge recovery.
+    {
+        let mut env = TestEnvGuard::temp_home();
+        let fixture = arm_delivery("deaduncommit", "dead-uncommit", &mut env).await;
+        let _dir = env.enter_dir(&fixture.repo.root);
+        let remote = fixture.repo.root.join(".git/test-origin.git");
+        run_git(&["push", "origin", "--all"], &fixture.repo.root);
+        let request = merge_req(&fixture);
+        let dead_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let (active, old_receipt) =
+            seed_preparing_receipt(&fixture.cas_root, &request, dead_id, u32::MAX, None);
+
+        let supervisor = delivery_service(&fixture.cas_root, &fixture.supervisor_id);
+        let answer = supervisor
+            .factory_with_budget_for_testing(request, Duration::from_secs(60), Duration::ZERO)
+            .await
+            .expect("single-call recovery should succeed without a two-retry wedge");
+        assert_ne!(answer.is_error, Some(true), "{}", get_text(&answer));
+        let (final_result, receipt) =
+            merge_outcome::completed(&fixture.cas_root, &fixture.task_id, answer).await;
+        let final_text = get_text(&final_result);
+        assert!(
+            !final_text.contains("UNKNOWN: merge interrupted"),
+            "caller must not be wedged behind UNKNOWN replay: {final_text}"
+        );
+        let origin_tip = git_stdout(&remote, &["rev-parse", "refs/heads/main"]);
+        assert!(
+            cas_git_is_ancestor(&fixture.repo.root, &fixture.receipt.commit_sha, &origin_tip),
+            "single worktree_merge call must land the uncommitted delivery on origin/main"
+        );
+        let old: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&old_receipt).unwrap()).unwrap();
+        assert_eq!(old["state"], "interrupted");
+        assert_eq!(old["mutation_outcome"], "UNKNOWN");
+        let active_id: String = serde_json::from_slice(&std::fs::read(&active).unwrap()).unwrap();
+        assert_ne!(active_id, dead_id, "stale .active pointer must be replaced by the new receipt");
+        if let Some(receipt) = receipt {
+            assert_eq!(receipt["mutation_outcome"], "COMMITTED");
+        }
+    }
+
+    // (b) Already-landed dead-PID preparing receipt -> reconciles as COMMITTED without re-merging.
+    {
+        let mut env = TestEnvGuard::temp_home();
+        let fixture = arm_delivery("deadlanded", "dead-landed", &mut env).await;
+        let _dir = env.enter_dir(&fixture.repo.root);
+        let remote = fixture.repo.root.join(".git/test-origin.git");
+        run_git(&["push", "origin", "--all"], &fixture.repo.root);
+        // Simulate old handler pushing the merge commit right before exiting.
+        run_git(
+            &[
+                "merge",
+                "--no-ff",
+                "-m",
+                "prior handler landed delivery before exit",
+                &fixture.receipt.source_branch,
+            ],
+            &fixture.repo.root,
+        );
+        run_git(&["push", "origin", "main"], &fixture.repo.root);
+        let landed_tip = git_stdout(&remote, &["rev-parse", "refs/heads/main"]);
+        let request = merge_req(&fixture);
+        let dead_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let (active, old_receipt) =
+            seed_preparing_receipt(&fixture.cas_root, &request, dead_id, u32::MAX, None);
+
+        let supervisor = delivery_service(&fixture.cas_root, &fixture.supervisor_id);
+        let answer = supervisor
+            .factory_with_budget_for_testing(request, Duration::from_secs(60), Duration::ZERO)
+            .await
+            .expect("already-landed dead receipt must reconcile as landed");
+        let structured = answer
+            .structured_content
+            .as_ref()
+            .expect("structured merge answer");
+        assert_eq!(structured["mutation_outcome"], "COMMITTED", "{structured}");
+        assert_eq!(structured["state"], "completed", "{structured}");
+        assert_eq!(structured["receipt_id"], dead_id, "{structured}");
+        assert!(
+            structured["commit"]
+                .as_str()
+                .is_some_and(|text| text.contains(&landed_tip)),
+            "reconciled answer must name landed target tip: {structured}"
+        );
+        assert_eq!(
+            git_stdout(&remote, &["rev-parse", "refs/heads/main"]),
+            landed_tip,
+            "reconciliation must not re-merge or create a new target commit"
+        );
+        assert!(!active.exists(), "stale .active pointer must be cleared");
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&old_receipt).unwrap()).unwrap();
+        assert_eq!(saved["state"], "completed");
+        assert_eq!(saved["mutation_outcome"], "COMMITTED");
+        let receipt_count = std::fs::read_dir(fixture.cas_root.join("merge-receipts"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+            .count();
+        assert_eq!(receipt_count, 1, "reconciling as landed must not spawn a second receipt");
+    }
+
+    // (c) Live-PID negative control (both daemon sweep and worktree_merge) +
+    //     daemon sweep clearing dead-PID receipt and firing an armed green retry.
+    {
+        let mut env = TestEnvGuard::temp_home();
+        let fixture = arm_delivery("livectrl", "live-ctrl", &mut env).await;
+        let _dir = env.enter_dir(&fixture.repo.root);
+        let remote = fixture.repo.root.join(".git/test-origin.git");
+        run_git(&["push", "origin", "--all"], &fixture.repo.root);
+        let before = git_stdout(&remote, &["rev-parse", "refs/heads/main"]);
+        let request = merge_req(&fixture);
+        let live_id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+        let current_pid = std::process::id();
+        let current_st = cas_runtime::process_liveness::read_pid_starttime(current_pid);
+        let (active, receipt_path) =
+            seed_preparing_receipt(&fixture.cas_root, &request, live_id, current_pid, current_st);
+        let running_lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(active.with_extension("running"))
+            .unwrap();
+        running_lock.lock_exclusive().unwrap();
+
+        let session = "livectrl-factory";
+        // Negative control 1: daemon sweep must leave live/locked receipt completely untouched.
+        cas::factory_ci_retry::retry_pending(&fixture.cas_root, session)
+            .await
+            .unwrap();
+        assert!(active.exists(), "live .active pointer must remain untouched");
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&receipt_path).unwrap()).unwrap();
+        assert_eq!(saved["state"], "preparing");
+        assert_eq!(saved["mutation_outcome"], "IN_PROGRESS");
+        assert!(
+            !cas::store::open_prompt_queue_store(&fixture.cas_root)
+                .unwrap()
+                .peek_all(20)
+                .unwrap()
+                .iter()
+                .any(|row| row.source.starts_with("lifecycle-wake:merge-receipt-interrupted:")),
+            "live receipt must not emit any interrupted notice"
+        );
+
+        // Negative control 2: worktree_merge must replay IN_PROGRESS without interrupting or merging.
+        let supervisor = delivery_service(&fixture.cas_root, &fixture.supervisor_id);
+        let replay = supervisor
+            .factory_with_budget_for_testing(request.clone(), Duration::from_secs(60), Duration::ZERO)
+            .await
+            .expect("live receipt replay");
+        let structured = replay.structured_content.as_ref().unwrap();
+        assert_eq!(structured["mutation_outcome"], "IN_PROGRESS", "{structured}");
+        assert_eq!(structured["state"], "preparing", "{structured}");
+        assert_eq!(structured["receipt_id"], live_id, "{structured}");
+        assert_eq!(
+            git_stdout(&remote, &["rev-parse", "refs/heads/main"]),
+            before,
+            "live receipt must prevent duplicate merge"
+        );
+
+        // Now simulate the old handler exiting while a pending CI retry is armed:
+        // daemon sweep marks the dead receipt interrupted, clears .active, and
+        // immediately fires the armed retry in the same retry_pending call.
+        drop(running_lock);
+        let (_, _) = seed_preparing_receipt(&fixture.cas_root, &request, live_id, u32::MAX, None);
+        let retry = cas::factory_ci_retry::Retry {
+            task: fixture.task_id.clone(),
+            worktree: fixture.receipt.source_branch.clone(),
+            branch: fixture.receipt.source_branch.clone(),
+            sha: fixture.receipt.commit_sha.clone(),
+            ci_sha: fixture.receipt.commit_sha.clone(),
+            target: "main".into(),
+            repo: fixture.repo.root.clone(),
+            supervisor: fixture.supervisor_id.clone(),
+            session: session.into(),
+            force: false,
+            allow_trunk: true,
+            cleanup: Some(false),
+            armed_at: Some(chrono::Utc::now()),
+            ci_rerun: Vec::new(),
+            fast_lane: false,
+            gate_hold: None,
+            unparked: None,
+        };
+        cas::factory_ci_retry::arm(&fixture.cas_root, &retry).unwrap();
+        cas::factory_ci_retry::retry_pending(&fixture.cas_root, session)
+            .await
+            .unwrap();
+        assert!(!active.exists(), "daemon sweep must remove stale .active");
+        let after_dead: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&receipt_path).unwrap()).unwrap();
+        assert_eq!(after_dead["state"], "interrupted");
+        assert_eq!(after_dead["mutation_outcome"], "UNKNOWN");
+        let after_tip = git_stdout(&remote, &["rev-parse", "refs/heads/main"]);
+        assert!(
+            cas_git_is_ancestor(&fixture.repo.root, &fixture.receipt.commit_sha, &after_tip),
+            "armed retry must fire and land in the same retry_pending pass"
+        );
+        assert!(
+            !cas::store::open_prompt_queue_store(&fixture.cas_root)
+                .unwrap()
+                .peek_all(20)
+                .unwrap()
+                .iter()
+                .any(|row| row.source.starts_with("lifecycle-wake:merge-receipt-interrupted:")),
+            "armed retry handling the recovery must not emit a redundant interrupted notice"
+        );
+    }
+
+    // (d) Cross-repo declared work_target (no manual binding) + unresolvable work_target fail-closed:
+    //     1. Daemon sweep resolves Repo B via DeliveryWakeHooks::repo_context and reconciles an
+    //        already-landed cross-repo delivery as COMMITTED instead of misclassifying MissingCommit
+    //        on Repo A as Uncommitted.
+    //     2. worktree_merge fails closed to interrupted/UNKNOWN (without starting a new merge) when
+    //        resolve_repo_context fails for a declared work_target.
+    {
+        use cas_store::KnownRepoStore;
+
+        let mut env = TestEnvGuard::temp_home();
+        let (repo_a, cas_a, sup_a) = delivery_repo(
+            "crossa",
+            "cross-repo-a",
+            &mut env,
+            "project:github.com/org/cross-repo-a",
+            false,
+        );
+        run_git(&["push", "origin", "main"], &repo_a.root);
+
+        // Separate registered Repo B with its own hermetic bare origin; no manual binding row.
+        let repo_b = GitRepo::new();
+        run_git(
+            &["remote", "add", "origin", "git@github.com:org/cross-repo-b.git"],
+            &repo_b.root,
+        );
+        let origin_b = repo_b.root.join(".git/test-origin.git");
+        run_git(&["init", "-q", "--bare", origin_b.to_str().unwrap()], &repo_b.root);
+        run_git(
+            &[
+                "config",
+                &format!("url.{}.insteadOf", origin_b.display()),
+                "git@github.com:org/cross-repo-b.git",
+            ],
+            &repo_b.root,
+        );
+        run_git(&["push", "origin", "main"], &repo_b.root);
+        run_git(&["checkout", "-b", "factory/crossb-worker", "main"], &repo_b.root);
+        std::fs::write(repo_b.root.join("cross-b.txt"), "landed on repo B\n").unwrap();
+        run_git(&["add", "."], &repo_b.root);
+        run_git(&["commit", "-m", "repo B delivery"], &repo_b.root);
+        let repo_b_delivery_sha = git_stdout(&repo_b.root, &["rev-parse", "HEAD"]);
+        run_git(&["checkout", "main"], &repo_b.root);
+        run_git(
+            &["merge", "--no-ff", "-m", "land on repo B", "factory/crossb-worker"],
+            &repo_b.root,
+        );
+        run_git(&["push", "origin", "main"], &repo_b.root);
+        let repo_b_origin_tip = git_stdout(&origin_b, &["rev-parse", "refs/heads/main"]);
+        let cas_b = init_cas_dir(&repo_b.root).unwrap();
+        std::fs::write(
+            cas_b.join("config.toml"),
+            "[project]\ncanonical_id = \"github.com/org/cross-repo-b\"\n",
+        )
+        .unwrap();
+
+        let home_cas = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cas");
+        let known = cas_store::SqliteKnownRepoStore::open(&home_cas).unwrap();
+        known.init().unwrap();
+        known.upsert(&repo_b.root).unwrap();
+
+        let tasks_a = open_task_store(&cas_a).unwrap();
+        let mut cross_task = Task::new("cas-cross-landed".into(), "Cross-repo landed delivery".into());
+        cross_task.status = TaskStatus::AwaitingMerge;
+        cross_task.assignee = Some("crossb-worker".into());
+        cross_task.deliverables.factory_branch_anchor = Some(repo_b_delivery_sha);
+        cross_task.deliverables.work_target = Some(WorkTarget {
+            repo_selector: "project:github.com/org/cross-repo-b".into(),
+            target_branch: "main".into(),
+        });
+        tasks_a.add(&cross_task).unwrap();
+
+        let mut cross_req = coord_req("worktree_merge");
+        cross_req.id = Some("factory/crossb-worker".into());
+        cross_req.task_id = Some(cross_task.id.clone());
+        cross_req.allow_trunk = Some(true);
+        let cross_dead_id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+        let (cross_active, cross_receipt) =
+            seed_preparing_receipt(&cas_a, &cross_req, cross_dead_id, u32::MAX, None);
+
+        cas::factory_ci_retry::retry_pending(&cas_a, "crossa-factory")
+            .await
+            .unwrap();
+        assert!(!cross_active.exists(), "stale cross-repo .active pointer must be cleared");
+        let cross_after: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&cross_receipt).unwrap()).unwrap();
+        assert_eq!(cross_after["state"], "completed", "{cross_after}");
+        assert_eq!(cross_after["mutation_outcome"], "COMMITTED", "{cross_after}");
+        assert!(
+            cross_after["commit"]
+                .as_str()
+                .is_some_and(|text| text.contains(&repo_b_origin_tip)),
+            "cross-repo sweep must verify Repo B target tip: {cross_after}"
+        );
+        assert!(
+            !cas::store::open_prompt_queue_store(&cas_a)
+                .unwrap()
+                .peek_all(20)
+                .unwrap()
+                .iter()
+                .any(|row| row.source == format!("lifecycle-wake:merge-receipt-interrupted:{cross_dead_id}")),
+            "already-landed cross-repo delivery must not emit an interrupted notice"
+        );
+
+        // Unresolvable declared work_target in worktree_merge must fail closed to interrupted/UNKNOWN
+        // instead of falling back to Repo A and starting a new merge.
+        let mut stale_task = Task::new("cas-unresolvable-wt".into(), "Unresolvable work target".into());
+        stale_task.status = TaskStatus::AwaitingMerge;
+        stale_task.assignee = Some("stale-worker".into());
+        stale_task.deliverables.factory_branch_anchor = Some("e".repeat(40));
+        stale_task.deliverables.work_target = Some(WorkTarget {
+            repo_selector: "project:github.com/org/does-not-exist-cas-b046".into(),
+            target_branch: "main".into(),
+        });
+        tasks_a.add(&stale_task).unwrap();
+
+        let mut stale_req = coord_req("worktree_merge");
+        stale_req.id = Some("factory/stale-worker".into());
+        stale_req.task_id = Some(stale_task.id.clone());
+        stale_req.allow_trunk = Some(true);
+        let stale_dead_id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+        let (stale_active, stale_receipt) =
+            seed_preparing_receipt(&cas_a, &stale_req, stale_dead_id, u32::MAX, None);
+        let receipts_before = std::fs::read_dir(cas_a.join("merge-receipts"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+            .count();
+
+        let _dir = env.enter_dir(&repo_a.root);
+        let supervisor = delivery_service(&cas_a, &sup_a);
+        let replay = supervisor
+            .factory_with_budget_for_testing(stale_req, Duration::from_secs(60), Duration::ZERO)
+            .await
+            .expect("unresolvable work_target dead receipt must fail closed with interrupted replay");
+        let structured = replay.structured_content.as_ref().unwrap();
+        assert_eq!(structured["state"], "interrupted", "{structured}");
+        assert_eq!(structured["mutation_outcome"], "UNKNOWN", "{structured}");
+        assert_eq!(structured["receipt_id"], stale_dead_id, "{structured}");
+        assert!(!stale_active.exists(), "stale .active pointer must be cleared on fail-closed Unknown");
+        let stale_after: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&stale_receipt).unwrap()).unwrap();
+        assert_eq!(stale_after["state"], "interrupted");
+        assert_eq!(stale_after["mutation_outcome"], "UNKNOWN");
+        let receipts_after = std::fs::read_dir(cas_a.join("merge-receipts"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+            .count();
+        assert_eq!(
+            receipts_after, receipts_before,
+            "fail-closed Unknown must not start a fresh merge receipt"
+        );
+    }
+}

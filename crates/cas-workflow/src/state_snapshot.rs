@@ -407,6 +407,7 @@ fn render_snapshot(
     recipient: &str,
     stall_windows: &[(&str, i64)],
     answered_blocker: fn(&Path, &cas_store::QueuedPrompt) -> bool,
+    quota_summary: fn(&Path) -> Option<String>,
 ) -> anyhow::Result<Snapshot> {
     let db = Connection::open_with_flags(root.join("cas.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.busy_timeout(std::time::Duration::from_millis(50))?;
@@ -439,6 +440,8 @@ fn render_snapshot(
         r#"SELECT q.id FROM prompt_queue q
          WHERE (q.factory_session=?1 OR q.factory_session IS NULL)
            AND (q.target=?2 OR q.target='supervisor')
+           AND COALESCE(q.kind, '') NOT IN ('state', 'delete')
+           AND COALESCE(q.kind, '') NOT LIKE 'state:%'
            AND (q.kind IN ('ask','blocker','agent_msg:ask','peer_message:ask','notice:blocker','worker_status:blocked','lifecycle_relay:task_blocked') OR instr(q.prompt,'<cas-message-kind kind="ask"/>')>0
              OR instr(q.prompt,'<cas-blocker ')>0 OR instr(q.prompt,'<cas-peer-message')>0
              OR instr(q.prompt,'<cas-supervisor-notice kind="blocker"')>0 OR instr(q.prompt,'task_blocked')>0 OR instr(q.prompt,'<ci-red-run ')>0 OR instr(q.prompt,'<cas-supervisor-notice kind="train_ci_red"')>0)
@@ -726,11 +729,14 @@ fn render_snapshot(
         params![session, recipient],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
+    let quota = quota_summary(root)
+        .map(|summary| format!("\n{}", short(&format!("quota: {summary}"), 100)))
+        .unwrap_or_default();
     let watchdog = oldest
         .map(|oldest| format!("\nwatchdog: {unread} unread, unchanged · oldest msg {oldest}"))
         .unwrap_or_default();
     let text = format!(
-        "<cas-state>\n{}\n{}\n{}\nworkers: {executing} executing · {idle} idle · {blocked} blocked · {stalled} stalled\n{}\n{}{watchdog}\n</cas-state>",
+        "<cas-state>\n{}\n{}\n{}\nworkers: {executing} executing · {idle} idle · {blocked} blocked · {stalled} stalled\n{}\n{}{quota}{watchdog}\n</cas-state>",
         line("asks", &asks, 240),
         merge_error
             .map(|error| format!("merge: unavailable ({error})"))
@@ -958,6 +964,10 @@ pub mod host {
             recipient,
             Application.stall_windows(),
             |root, row| Application.answered_blocker_alert(root, row),
+            |root| {
+                crate::provider_quota::read_for_root(Some(root), true)
+                    .format_compact_summary(chrono::Utc::now())
+            },
         )
     }
 

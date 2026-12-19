@@ -478,16 +478,12 @@ fn set_profile_env(profile: &str, profile_dir: &Path) {
     }
 }
 
-/// Export the selected account into this process before anything spawns a
-/// thread or a pane.
-///
-/// This MUST run before `initialize_telemetry` — `std::env::set_var` in a
-/// multi-threaded process is UB, and telemetry spawns a background thread. The
-/// factory supervisor pane and every `spawn_workers` request then inherit the
-/// value through ordinary process environment inheritance.
-pub fn apply_profile_env(args: &ClaudeArgs) -> Result<()> {
+fn resolve_profile_env(
+    args: &ClaudeArgs,
+    cas_root: Option<&Path>,
+) -> Result<Option<(String, PathBuf)>> {
     if args.command.is_some() || args.list_profiles {
-        return Ok(());
+        return Ok(None);
     }
 
     // Factory help and argument errors belong to its parser, before account
@@ -495,6 +491,10 @@ pub fn apply_profile_env(args: &ClaudeArgs) -> Result<()> {
     // own flags instead; login and profile listing were handled above.
     if !args.bare {
         let _ = parse_factory_args(args.passthrough_args());
+        if cas_mux::gateway::routes_supervisor_client(cas_root, "claude") {
+            eprintln!("Home Gateway active: routing Claude supervisor through gateway.");
+            return Ok(None);
+        }
     }
 
     let home = dirs::home_dir().context("cannot determine home directory for Claude profiles")?;
@@ -537,7 +537,7 @@ pub fn apply_profile_env(args: &ClaudeArgs) -> Result<()> {
                     &ambient,
                     io::stdin().is_terminal() && io::stderr().is_terminal(),
                 );
-                return Ok(());
+                return Ok(None);
             }
         }
     };
@@ -558,11 +558,23 @@ pub fn apply_profile_env(args: &ClaudeArgs) -> Result<()> {
         &profile_dir,
         io::stdin().is_terminal() && io::stderr().is_terminal(),
     );
-    set_profile_env(&profile, &profile_dir);
-    // `execute_bare` runs later in the same process; record the choice so the
-    // operator is asked once, not once per launch path.
-    let _ = SELECTED_PROFILE.set(profile);
+    Ok(Some((profile, profile_dir)))
+}
 
+/// Export the selected account into this process before anything spawns a
+/// thread or a pane.
+///
+/// This MUST run before `initialize_telemetry` — `std::env::set_var` in a
+/// multi-threaded process is UB, and telemetry spawns a background thread. The
+/// factory supervisor pane and every `spawn_workers` request then inherit the
+/// value through ordinary process environment inheritance.
+pub fn apply_profile_env(args: &ClaudeArgs, cas_root: Option<&Path>) -> Result<()> {
+    if let Some((profile, profile_dir)) = resolve_profile_env(args, cas_root)? {
+        set_profile_env(&profile, &profile_dir);
+        // `execute_bare` runs later in the same process; record the choice so the
+        // operator is asked once, not once per launch path.
+        let _ = SELECTED_PROFILE.set(profile);
+    }
     Ok(())
 }
 
@@ -592,7 +604,11 @@ pub fn execute(args: &ClaudeArgs, cli: &Cli, cas_root: Option<&Path>) -> Result<
     }
 
     // `apply_profile_env` already exported CLAUDE_CONFIG_DIR for this process.
-    let profile = factory_profile(args.profile(), SELECTED_PROFILE.get().map(String::as_str));
+    let profile = if cas_mux::gateway::routes_supervisor_client(cas_root, "claude") {
+        None
+    } else {
+        factory_profile(args.profile(), SELECTED_PROFILE.get().map(String::as_str))
+    };
     let home = profile
         .map(|_| dirs::home_dir().context("cannot determine home directory for Claude profiles"))
         .transpose()?;
@@ -1074,5 +1090,25 @@ mod tests {
             std::fs::symlink_metadata(old.join("skills")).is_err(),
             "an existing account is not reseeded"
         );
+    }
+
+    #[test]
+    fn gateway_enabled_skips_local_profile_resolution_and_login_prompt_cas_1d28() {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        env.remove(cas_mux::gateway::ROUTE_ENV);
+        let host_cas = env.home().join(".cas");
+        std::fs::create_dir_all(&host_cas).unwrap();
+        std::fs::write(host_cas.join("config.toml"), "[factory.gateway]\nenabled = true\n").unwrap();
+
+        let args = ClaudeArgs {
+            command: None,
+            list_profiles: false,
+            bare: false,
+            args: vec![OsString::from("nonexistent-local-profile")],
+        };
+        assert_eq!(resolve_profile_env(&args, None).unwrap(), None);
+
+        std::fs::write(host_cas.join("config.toml"), "[factory.gateway]\nenabled = false\n").unwrap();
+        assert!(resolve_profile_env(&args, None).is_err());
     }
 }

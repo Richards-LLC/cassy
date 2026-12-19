@@ -6,9 +6,14 @@
 //! address leaves this machine, and Codex Team accounts are never listed.
 use crate::account_registry::{Account, QuotaReading, UsageSource, UsageWindow};
 use crate::hub::{HubRuntimeHooks, UsageReading};
+use crate::provider_quota::{
+    HubAccountQuotaInput, ProviderQuotaSnapshot, ProviderQuotaSource, QuotaProvider,
+    score_hub_accounts,
+};
 use cas_types::factory_gateway::FactoryGatewayConfig;
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -290,40 +295,105 @@ pub enum SharedQuota {
 #[derive(Debug, Clone, PartialEq)]
 pub struct HubQuota {
     provider: String,
-    /// Lowercased login email; matched server-side, never sent to Commander.
+    /// Lowercased login email (or fallback label); matched server-side, never sent to Commander.
     email: String,
     /// The provider account id (Codex `id_token.chatgpt_account_id`); matched
     /// server-side against the login's own rollout identity, never rendered or logged.
     account_id: Option<String>,
     windows: Vec<UsageWindow>,
-    observed_at: DateTime<Utc>,
+    observed_at: Option<DateTime<Utc>>,
     /// Active, non-disabled, non-unavailable, non-Team hub account eligible for pool routing.
     routable: bool,
+    disabled: bool,
+    /// Active credential-wide hub cooldown timestamp, if any.
+    cooldown_until: Option<DateTime<Utc>>,
+    /// Active model-scoped hub cooldown timestamps (`(lowercased_model, until)`).
+    model_cooldowns: Vec<(String, DateTime<Utc>)>,
 }
 
 /// When this machine last read the hub's quota, for an unreachable hub's age.
 const LAST_READ: &str = ".cas/cache/gateway-quota-read-at";
+/// Short-TTL cache for `<cas-state>` and `worker_status` headroom lines.
+const PROVIDER_QUOTA_CACHE: &str = ".cas/cache/provider-quota.json";
+const PROVIDER_QUOTA_CACHE_TTL_SECS: i64 = 60;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CachedProviderQuota {
+    dashboard_sha256: String,
+    threshold: u8,
+    cached_at: DateTime<Utc>,
+    snapshot: ProviderQuotaSnapshot,
+}
 
 /// The one usage reader (cas-571f): with the user-level dashboard configured,
 /// every account's capacity is the hub's; otherwise each machine reads its own.
 pub fn shared_quota(home: &Path) -> SharedQuota {
-    let stamp = home.join(LAST_READ);
-    match shared_quota_with(&cas_mux::gateway::user_settings(home)) {
+    shared_quota_from_settings(&cas_mux::gateway::user_settings(home), &home.join(LAST_READ))
+}
+
+fn shared_quota_from_settings(settings: &FactoryGatewayConfig, stamp: &Path) -> SharedQuota {
+    match shared_quota_with(settings) {
         None => SharedQuota::Off,
         Some(Ok(quotas)) => {
             // Only the age of an unreachable hub depends on it; a failed write loses no number.
             if let Some(parent) = stamp.parent()
                 && std::fs::create_dir_all(parent).is_ok()
             {
-                let _ = cas_runtime::fs_stamp::atomic_write(&stamp, &Utc::now().to_rfc3339());
+                let _ = cas_runtime::fs_stamp::atomic_write(stamp, &Utc::now().to_rfc3339());
             }
             SharedQuota::Read(quotas)
         }
         Some(Err(reason)) => SharedQuota::Unreachable {
             reason,
-            last_read: std::fs::read_to_string(&stamp).ok().and_then(|at| at.trim().parse().ok()),
+            last_read: std::fs::read_to_string(stamp).ok().and_then(|at| at.trim().parse().ok()),
         },
     }
+}
+
+/// Read live per-provider quota headroom (Claude, Codex, Antigravity) directly
+/// from the Home Gateway dashboard with zero local OAuth folder dependency,
+/// respecting hub cooldowns and fusing local `agy usage` when the hub omits
+/// Antigravity quota signals.
+pub fn provider_quota(
+    home: &Path,
+    project_cas_root: Option<&Path>,
+    threshold: u8,
+    use_cache: bool,
+    antigravity: impl FnOnce() -> Option<UsageReading>,
+) -> ProviderQuotaSnapshot {
+    let settings = effective_gateway_settings(home, project_cas_root);
+    let Some(dashboard_url) = dashboard(&settings) else {
+        return ProviderQuotaSnapshot::off(threshold);
+    };
+    let now = Utc::now();
+    let cache_path = home.join(PROVIDER_QUOTA_CACHE);
+    let dashboard_sha256 = hex::encode(Sha256::digest(dashboard_url.as_bytes()));
+    if use_cache
+        && let Ok(raw) = std::fs::read_to_string(&cache_path)
+        && let Ok(cached) = serde_json::from_str::<CachedProviderQuota>(&raw)
+        && cached.dashboard_sha256 == dashboard_sha256
+        && cached.threshold == threshold
+        && (0..PROVIDER_QUOTA_CACHE_TTL_SECS)
+            .contains(&now.signed_duration_since(cached.cached_at).num_seconds())
+        && !cached.snapshot.has_expired_cooldown(now)
+    {
+        return cached.snapshot;
+    }
+
+    let shared = shared_quota_from_settings(&settings, &home.join(LAST_READ));
+    let snapshot = shared.provider_quota_snapshot(threshold, now, antigravity);
+    if let Some(parent) = cache_path.parent()
+        && std::fs::create_dir_all(parent).is_ok()
+        && let Ok(payload) = serde_json::to_string(&CachedProviderQuota {
+            dashboard_sha256,
+            threshold,
+            cached_at: now,
+            snapshot: snapshot.clone(),
+        })
+    {
+        let _ = cas_runtime::fs_stamp::atomic_write(&cache_path, &payload);
+    }
+    snapshot
 }
 
 /// Whether the user-level dashboard is configured, so the hub is the only usage source.
@@ -396,6 +466,7 @@ impl SharedQuota {
     /// hub's: a login the hub doesn't hold, or an unreachable hub, shows
     /// none, never this machine's local read.
     pub fn apply(&self, accounts: &mut [Account]) {
+        let now = Utc::now();
         for account in accounts.iter_mut() {
             let source = match self {
                 SharedQuota::Off => continue,
@@ -409,12 +480,37 @@ impl SharedQuota {
                         crate::accounts::Provider::Codex => account_id.is_some() && quota.account_id.as_deref() == account_id,
                         _ => Some(&quota.email) == email.as_ref(),
                     };
-                    match quotas.iter().find(matches) {
+                    let matched = quotas
+                        .iter()
+                        .filter(|quota| matches(quota))
+                        .max_by_key(|quota| {
+                            let has_live_windows =
+                                !quota.windows.is_empty() && quota.observed_at.is_some();
+                            let active = quota.routable && !quota.disabled;
+                            (
+                                active && has_live_windows,
+                                has_live_windows,
+                                active,
+                                quota.observed_at,
+                            )
+                        });
+                    match matched {
                         Some(quota) => {
-                            account.windows = quota.windows.clone();
-                            account.usage_observed_at = Some(quota.observed_at);
-                            account.usage_source = UsageSource::Hub;
-                            continue;
+                            if let Some(until) = quota.cooldown_until.filter(|until| *until > now) {
+                                account.flags.exhausted_until = Some(
+                                    account
+                                        .flags
+                                        .exhausted_until
+                                        .map_or(until, |existing| existing.max(until)),
+                                );
+                            }
+                            if !quota.windows.is_empty() && quota.observed_at.is_some() {
+                                account.windows = quota.windows.clone();
+                                account.usage_observed_at = quota.observed_at;
+                                account.usage_source = UsageSource::Hub;
+                                continue;
+                            }
+                            UsageSource::NotOnHub
                         }
                         None => UsageSource::NotOnHub,
                     }
@@ -423,6 +519,72 @@ impl SharedQuota {
             account.windows.clear();
             account.usage_observed_at = None;
             account.usage_source = source;
+        }
+    }
+
+    /// Score live per-provider headroom (Claude, Codex, Antigravity) straight
+    /// from hub accounts — requires zero local `~/.claude-*`/`~/.codex-*`
+    /// folders, respects hub cooldowns, and fuses real Antigravity headroom
+    /// from local `agy usage` when the hub omits Antigravity quota signals.
+    pub fn provider_quota_snapshot(
+        &self,
+        threshold: u8,
+        now: DateTime<Utc>,
+        antigravity: impl FnOnce() -> Option<UsageReading>,
+    ) -> ProviderQuotaSnapshot {
+        match self {
+            SharedQuota::Off => ProviderQuotaSnapshot::off(threshold),
+            SharedQuota::Unreachable { reason, last_read } => {
+                ProviderQuotaSnapshot::unreachable(threshold, reason.clone(), *last_read)
+            }
+            SharedQuota::Read(quotas) => {
+                let mut inputs: Vec<HubAccountQuotaInput> = quotas
+                    .iter()
+                    .filter_map(|quota| {
+                        let provider = QuotaProvider::from_hub_name(&quota.provider)?;
+                        Some(HubAccountQuotaInput {
+                            provider,
+                            routable: quota.routable,
+                            disabled: quota.disabled,
+                            cooldown_until: quota.cooldown_until,
+                            model_cooldowns: quota.model_cooldowns.clone(),
+                            windows: quota.windows.clone(),
+                            observed_at: quota.observed_at,
+                            source: ProviderQuotaSource::Hub,
+                        })
+                    })
+                    .collect();
+
+                // Only fuse local `agy usage` onto existing active, routable,
+                // non-disabled, non-cooled-down hub Antigravity accounts whose
+                // hub quota signals are empty; never synthesize a routable hub
+                // Antigravity account when the hub has none.
+                let needs_agy_fusion = inputs.iter().any(|input| {
+                    input.provider == QuotaProvider::Agy
+                        && input.routable
+                        && !input.disabled
+                        && input.cooldown_until.is_none_or(|until| until <= now)
+                        && input.windows.is_empty()
+                });
+
+                if needs_agy_fusion
+                    && let Some(reading) = antigravity().filter(|reading| !reading.windows.is_empty())
+                {
+                    for input in inputs.iter_mut().filter(|input| {
+                        input.provider == QuotaProvider::Agy
+                            && input.routable
+                            && !input.disabled
+                            && input.cooldown_until.is_none_or(|until| until <= now)
+                            && input.windows.is_empty()
+                    }) {
+                        input.windows = reading.windows.clone();
+                        input.observed_at = reading.observed_at;
+                        input.source = ProviderQuotaSource::AgyUsage;
+                    }
+                }
+
+                score_hub_accounts(&inputs, threshold, now)
+            }
         }
     }
 
@@ -451,6 +613,8 @@ impl SharedQuota {
                     .filter(|quota| {
                         quota.provider == provider.name()
                             && quota.routable
+                            && !quota.disabled
+                            && quota.cooldown_until.is_none_or(|until| until <= now)
                             && !quota.windows.is_empty()
                     })
                     .min_by(|left, right| {
@@ -460,7 +624,7 @@ impl SharedQuota {
                             .then_with(|| left.email.cmp(&right.email))
                     });
                 match best {
-                    Some(quota) => (quota.windows.clone(), Some(quota.observed_at), UsageSource::Hub),
+                    Some(quota) => (quota.windows.clone(), quota.observed_at, UsageSource::Hub),
                     None => (Vec::new(), None, UsageSource::NotOnHub),
                 }
             }
@@ -547,14 +711,132 @@ fn file_quota(
     }
 }
 
+/// Parse a positive RFC3339 string or unix timestamp (seconds or millis).
+/// Go's zero `time.Time{}` (`0001-01-01T00:00:00Z`) has timestamp <= 0 and returns `None`.
+fn parse_hub_timestamp(value: &serde_json::Value) -> Option<DateTime<Utc>> {
+    if let Some(raw) = value.as_str() {
+        return DateTime::parse_from_rfc3339(raw.trim())
+            .ok()
+            .map(|at| at.with_timezone(&Utc))
+            .filter(|at| at.timestamp() > 0);
+    }
+    let num = value.as_i64().or_else(|| value.as_f64().map(|f| f as i64))?;
+    if num <= 0 {
+        return None;
+    }
+    if num > 1_000_000_000_000 {
+        DateTime::from_timestamp_millis(num)
+    } else {
+        DateTime::from_timestamp(num, 0)
+    }
+}
+
+/// Extract active credential-wide and model-scoped hub cooldowns from an
+/// `/v0/management/auth-files` entry (CLIProxyAPI `next_retry_after`,
+/// `cooldowns[]`, `quota.exceeded`/`quota.next_recover_at`, and `model_states`).
+fn file_cooldowns(
+    file: &serde_json::Value,
+    now: DateTime<Utc>,
+) -> (Option<DateTime<Utc>>, Vec<(String, DateTime<Utc>)>) {
+    let mut cred_until: Option<DateTime<Utc>> = None;
+    let mut model_cooldowns: Vec<(String, DateTime<Utc>)> = Vec::new();
+    let mut bump_cred = |ts: Option<DateTime<Utc>>| {
+        if let Some(until) = ts.filter(|until| *until > now) {
+            cred_until = Some(cred_until.map_or(until, |prev| prev.max(until)));
+        }
+    };
+
+    bump_cred(parse_hub_timestamp(&file["next_retry_after"]));
+    bump_cred(parse_hub_timestamp(&file["cooldown_until"]));
+    if file["quota"]["exceeded"].as_bool() == Some(true) {
+        bump_cred(parse_hub_timestamp(&file["quota"]["next_recover_at"]));
+    }
+
+    for entry in file["cooldowns"].as_array().into_iter().flatten() {
+        let until = parse_hub_timestamp(&entry["retry_at"])
+            .or_else(|| parse_hub_timestamp(&entry["next_retry_after"]))
+            .or_else(|| parse_hub_timestamp(&entry["next_recover_at"]))
+            .or_else(|| {
+                entry["remaining_seconds"]
+                    .as_i64()
+                    .filter(|secs| *secs > 0)
+                    .map(|secs| now + chrono::Duration::seconds(secs))
+            });
+        let Some(until) = until.filter(|until| *until > now) else {
+            continue;
+        };
+        let scope = entry["scope"].as_str().unwrap_or_default().trim();
+        let model_key = entry["model_key"]
+            .as_str()
+            .or_else(|| entry["model"].as_str())
+            .map(str::trim)
+            .filter(|model| !model.is_empty());
+        if scope.eq_ignore_ascii_case("model")
+            && let Some(model) = model_key
+        {
+            model_cooldowns.push((model.to_ascii_lowercase(), until));
+        } else {
+            bump_cred(Some(until));
+        }
+    }
+
+    if let Some(states) = file["model_states"].as_object() {
+        for (model, state) in states {
+            let blocked = state["unavailable"].as_bool() == Some(true)
+                || state["quota"]["exceeded"].as_bool() == Some(true);
+            if !blocked {
+                continue;
+            }
+            let until = [
+                parse_hub_timestamp(&state["next_retry_after"]),
+                parse_hub_timestamp(&state["quota"]["next_recover_at"]),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|until| *until > now)
+            .max();
+            if let Some(until) = until {
+                model_cooldowns.push((model.trim().to_ascii_lowercase(), until));
+            }
+        }
+    }
+
+    (cred_until, model_cooldowns)
+}
+
 /// Auth-file `quota.signals` → usage windows, per provider's header family,
 /// replaced by the hub's inspection read of the same account when that is newer.
+/// Keeps frontier hub accounts even when quota signals are absent (so hub
+/// cooldowns and Antigravity `agy usage` fusion work with zero local folders).
 pub fn quotas(files: &serde_json::Value, inspection: Option<&serde_json::Value>) -> Vec<HubQuota> {
+    quotas_at(files, inspection, Utc::now())
+}
+
+pub(crate) fn quotas_at(
+    files: &serde_json::Value,
+    inspection: Option<&serde_json::Value>,
+    now: DateTime<Utc>,
+) -> Vec<HubQuota> {
     let inspected = inspection.map(inspection_windows).unwrap_or_default();
     let mut out = Vec::new();
     for file in files["files"].as_array().into_iter().flatten() {
-        let (Some(provider), Some(email)) = (file["provider"].as_str(), file["email"].as_str()) else { continue };
-        let Some((windows, observed_at)) = file_quota(file, provider, &inspected) else { continue };
+        let Some(provider) = file["provider"].as_str().map(str::trim).filter(|p| !p.is_empty()) else {
+            continue;
+        };
+        if QuotaProvider::from_hub_name(provider).is_none() {
+            continue;
+        }
+        let email = [file["email"].as_str(), file["label"].as_str(), file["account"].as_str()]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|value| !value.is_empty())
+            .unwrap_or_default()
+            .to_lowercase();
+        let (windows, observed_at) = match file_quota(file, provider, &inspected) {
+            Some((windows, observed_at)) => (windows, Some(observed_at)),
+            None => (Vec::new(), None),
+        };
         let account_id = file["id_token"]["chatgpt_account_id"]
             .as_str()
             .map(str::trim)
@@ -564,20 +846,27 @@ pub fn quotas(files: &serde_json::Value, inspection: Option<&serde_json::Value>)
             .as_str()
             .or_else(|| file["plan"].as_str())
             .unwrap_or_default();
+        if provider == "codex" && plan.eq_ignore_ascii_case("team") {
+            continue;
+        }
         let status = file["status"].as_str().unwrap_or_default();
-        let routable = file["disabled"].as_bool() != Some(true)
-            && file["unavailable"].as_bool() != Some(true)
-            && !status.eq_ignore_ascii_case("disabled")
-            && !status.eq_ignore_ascii_case("unavailable")
-            && !status.eq_ignore_ascii_case("error")
-            && !(provider == "codex" && plan.eq_ignore_ascii_case("team"));
+        let disabled = file["disabled"].as_bool() == Some(true)
+            || status.eq_ignore_ascii_case("disabled");
+        let unavailable = file["unavailable"].as_bool() == Some(true)
+            || status.eq_ignore_ascii_case("unavailable")
+            || status.eq_ignore_ascii_case("error");
+        let (cooldown_until, model_cooldowns) = file_cooldowns(file, now);
+        let routable = !disabled && !unavailable;
         out.push(HubQuota {
             provider: provider.into(),
-            email: email.trim().to_lowercase(),
+            email,
             account_id,
             windows,
             observed_at,
             routable,
+            disabled,
+            cooldown_until,
+            model_cooldowns,
         });
     }
     out
@@ -658,7 +947,12 @@ fn project_with_quota(
                 Some((windows, observed_at)) => (windows, Some(observed_at), Some("hub")),
                 None => (Vec::new(), None, None),
             };
-        if matches!(provider.as_str(), "antigravity" | "agy") && windows.is_empty() {
+        let (cooldown_until, _) = file_cooldowns(file, Utc::now());
+        if matches!(provider.as_str(), "antigravity" | "agy")
+            && state == "active"
+            && cooldown_until.is_none()
+            && windows.is_empty()
+        {
             let reading = agy_cached.get_or_insert_with(|| agy_reader.take().and_then(|f| f()));
             if let Some(agy) = reading.as_ref().filter(|agy| !agy.windows.is_empty()) {
                 windows = agy.windows.clone();
@@ -666,6 +960,8 @@ fn project_with_quota(
                 usage_source = Some("agy_usage");
             }
         }
+        let reason = cooldown_until
+            .map(|until| format!("in hub cooldown until {}", until.to_rfc3339()));
         accounts.push(HubAccount {
             provider,
             label: mask(&raw_label),
@@ -678,7 +974,7 @@ fn project_with_quota(
             windows,
             usage_observed_at,
             usage_source,
-            reason: None,
+            reason,
         });
     }
     accounts.sort_by_key(|account| provider_rank(&account.provider));
@@ -809,7 +1105,7 @@ mod tests {
         };
         let Some(Ok(quotas)) = shared_quota_with(&settings) else { panic!("hub not read") };
         let login = &quotas[0];
-        assert_eq!(login.observed_at.timestamp_millis(), fresh_ms, "the newer inspection read wins over 9 h old traffic");
+        assert_eq!(login.observed_at.unwrap().timestamp_millis(), fresh_ms, "the newer inspection read wins over 9 h old traffic");
         let window = |name: &str| login.windows.iter().find(|window| window.name == name).and_then(|window| window.used_percent);
         assert_eq!((window("weekly"), window("5h")), (Some(90.0), Some(12.0)));
         assert!(seen.lock().unwrap().iter().all(|line| line.starts_with("GET ")), "{:?}", seen.lock().unwrap());
@@ -871,5 +1167,236 @@ mod tests {
         assert_eq!(accounts[2].windows, agy_windows);
         let wire = serde_json::to_string(&accounts).unwrap();
         assert!(!wire.contains("hello@example.com") && !wire.contains("raw_label"), "{wire}");
+    }
+
+    /// cas-df20e: hub-only provider quota scores active accounts with zero local
+    /// ~/.claude-*/~/.codex-* folders, fuses real Antigravity headroom from
+    /// `agy usage` when the hub omits Agy signals, respects credential and
+    /// model-scoped hub cooldowns, and caches cleanly on disk.
+    #[test]
+    fn hub_only_provider_quota_fuses_agy_usage_and_respects_cooldowns_cas_df20e() {
+        use crate::provider_quota::{HubQuotaStatus, ProviderQuotaSource, ProviderQuotaState};
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let now = Utc::now();
+        let reset = (now + chrono::Duration::hours(5)).timestamp();
+        let observed = (now - chrono::Duration::minutes(2)).to_rfc3339();
+        let cooldown_at = (now + chrono::Duration::minutes(15)).to_rfc3339();
+
+        // Case 1: Hub has Claude (80% used -> 20% left), Codex (Team 5% ignored,
+        // Pro 55% used -> 45% left), and active Antigravity with NO hub quota
+        // signals. Local `agy usage` returns Gemini 20% used (80% left) plus
+        // Claude/GPT monthly 95% (must not pollute Gemini headroom).
+        let files_case_1 = serde_json::json!({"files": [
+            {"provider": "claude", "email": "c@example.com", "disabled": false, "unavailable": false,
+             "quota": {"observed_at": observed, "signals": {
+                 "Anthropic-Ratelimit-Unified-5h-Utilization": "0.20",
+                 "Anthropic-Ratelimit-Unified-5h-Reset": reset,
+                 "Anthropic-Ratelimit-Unified-7d-Utilization": "0.80",
+                 "Anthropic-Ratelimit-Unified-7d-Reset": reset
+             }}},
+            {"provider": "codex", "email": "team@example.com", "id_token": {"plan_type": "team"},
+             "quota": {"observed_at": observed, "signals": {
+                 "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "5"
+             }}},
+            {"provider": "codex", "email": "pro@example.com", "id_token": {"plan_type": "pro"},
+             "quota": {"observed_at": observed, "signals": {
+                 "X-Codex-Primary-Window-Minutes": "300", "X-Codex-Primary-Used-Percent": "55",
+                 "X-Codex-Primary-Reset-At": reset
+             }}},
+            {"provider": "antigravity", "email": "agy@example.com", "disabled": false, "unavailable": false},
+        ]});
+        let agy_reading = || UsageReading {
+            observed_at: Some(now),
+            windows: vec![
+                UsageWindow {
+                    name: "Gemini models 5h".into(),
+                    used_percent: Some(15.0),
+                    resets_at: Some(now + chrono::Duration::hours(3)),
+                },
+                UsageWindow {
+                    name: "Gemini models weekly".into(),
+                    used_percent: Some(20.0),
+                    resets_at: Some(now + chrono::Duration::days(3)),
+                },
+                UsageWindow {
+                    name: "Claude and GPT models monthly".into(),
+                    used_percent: Some(95.0),
+                    resets_at: Some(now + chrono::Duration::days(10)),
+                },
+            ],
+            rejected: false,
+            note: None,
+        };
+
+        let shared = SharedQuota::Read(quotas_at(&files_case_1, None, now));
+        let snap = shared.provider_quota_snapshot(90, now, || Some(agy_reading()));
+        assert_eq!(snap.status, HubQuotaStatus::Ok);
+        assert!(matches!(
+            snap.providers.get(&QuotaProvider::Claude),
+            Some(ProviderQuotaState::Available { headroom_percent, source: ProviderQuotaSource::Hub, .. })
+                if (*headroom_percent - 20.0).abs() < 0.1
+        ));
+        assert!(matches!(
+            snap.providers.get(&QuotaProvider::Codex),
+            Some(ProviderQuotaState::Available { headroom_percent, source: ProviderQuotaSource::Hub, .. })
+                if (*headroom_percent - 45.0).abs() < 0.1
+        ));
+        assert!(matches!(
+            snap.providers.get(&QuotaProvider::Agy),
+            Some(ProviderQuotaState::Available { headroom_percent, source: ProviderQuotaSource::AgyUsage, .. })
+                if (*headroom_percent - 80.0).abs() < 0.1
+        ));
+        assert_eq!(
+            snap.format_compact_summary(now).as_deref(),
+            Some("claude 20% left · codex 45% left · agy 80% left")
+        );
+
+        // Case 2: Hub cooldowns (next_retry_after, credential cooldowns[],
+        // model-scoped cooldowns) are respected and agy usage never overrides a
+        // cooled-down or disabled hub Antigravity account.
+        let files_case_2 = serde_json::json!({"files": [
+            {"provider": "claude", "email": "hot@example.com", "quota": {
+                "observed_at": observed, "signals": {
+                    "Anthropic-Ratelimit-Unified-7d-Utilization": "0.95",
+                    "Anthropic-Ratelimit-Unified-7d-Reset": reset
+                }
+            }},
+            {"provider": "claude", "email": "cooling@example.com", "next_retry_after": cooldown_at, "quota": {
+                "observed_at": observed, "signals": {
+                    "Anthropic-Ratelimit-Unified-7d-Utilization": "0.10",
+                    "Anthropic-Ratelimit-Unified-7d-Reset": reset
+                }
+            }},
+            {"provider": "codex", "email": "pro@example.com", "id_token": {"plan_type": "pro"},
+             "cooldowns": [{"scope": "model", "model_key": "gpt-6.3-astra", "retry_at": cooldown_at}],
+             "quota": {"observed_at": observed, "signals": {
+                 "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "30",
+                 "X-Codex-Primary-Reset-At": reset
+             }}},
+            {"provider": "antigravity", "email": "agy@example.com",
+             "cooldowns": [{"scope": "credential", "retry_at": cooldown_at}]},
+        ]});
+        let agy_called = AtomicUsize::new(0);
+        let shared2 = SharedQuota::Read(quotas_at(&files_case_2, None, now));
+        let snap2 = shared2.provider_quota_snapshot(90, now, || {
+            agy_called.fetch_add(1, Ordering::SeqCst);
+            Some(agy_reading())
+        });
+        assert_eq!(agy_called.load(Ordering::SeqCst), 0, "cooled-down hub agy account must not be overridden by local agy usage");
+        assert!(matches!(snap2.providers.get(&QuotaProvider::Claude), Some(ProviderQuotaState::Cooldown { .. })));
+        assert!(matches!(snap2.providers.get(&QuotaProvider::Agy), Some(ProviderQuotaState::Cooldown { .. })));
+        assert!(snap2.model_cooldown_until(QuotaProvider::Codex, "gpt-6.3-astra", now).is_some());
+        assert!(snap2.model_cooldown_until(QuotaProvider::Codex, "gpt-6.2-sol", now).is_none());
+
+        // Case 2b: Zero Antigravity accounts on the hub must NOT fabricate a
+        // routable Agy hub account from local `agy usage`; Agy reports
+        // Unavailable and local `agy usage` is never invoked.
+        let files_no_agy = serde_json::json!({"files": [
+            {"provider": "claude", "email": "c@example.com", "disabled": false, "unavailable": false,
+             "quota": {"observed_at": observed, "signals": {
+                 "Anthropic-Ratelimit-Unified-7d-Utilization": "0.60",
+                 "Anthropic-Ratelimit-Unified-7d-Reset": reset
+             }}},
+            {"provider": "codex", "email": "pro@example.com", "id_token": {"plan_type": "pro"},
+             "quota": {"observed_at": observed, "signals": {
+                 "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "50",
+                 "X-Codex-Primary-Reset-At": reset
+             }}},
+        ]});
+        let no_agy_calls = AtomicUsize::new(0);
+        let shared_no_agy = SharedQuota::Read(quotas_at(&files_no_agy, None, now));
+        let snap_no_agy = shared_no_agy.provider_quota_snapshot(90, now, || {
+            no_agy_calls.fetch_add(1, Ordering::SeqCst);
+            Some(agy_reading())
+        });
+        assert_eq!(no_agy_calls.load(Ordering::SeqCst), 0, "zero hub agy accounts must not invoke local agy usage");
+        assert!(matches!(
+            snap_no_agy.providers.get(&QuotaProvider::Agy),
+            Some(ProviderQuotaState::Unavailable { .. })
+        ));
+        assert_eq!(
+            snap_no_agy.format_compact_summary(now).as_deref(),
+            Some("claude 40% left · codex 50% left · agy unavailable")
+        );
+
+        // Case 2c: SharedQuota::apply prefers an active matching entry with live
+        // windows over an earlier disabled/signal-less duplicate for the same email.
+        let files_dup = serde_json::json!({"files": [
+            {"provider": "claude", "email": "dup@example.com", "disabled": true},
+            {"provider": "claude", "email": "dup@example.com", "disabled": false, "unavailable": false,
+             "quota": {"observed_at": observed, "signals": {
+                 "Anthropic-Ratelimit-Unified-7d-Utilization": "0.35",
+                 "Anthropic-Ratelimit-Unified-7d-Reset": reset
+             }}},
+        ]});
+        let shared_dup = SharedQuota::Read(quotas_at(&files_dup, None, now));
+        let mut local_account = crate::account_registry::Account {
+            provider: crate::accounts::Provider::Claude,
+            name: "dup".into(),
+            folder: std::path::PathBuf::from("/tmp/claude-dup"),
+            email: Some("dup@example.com".into()),
+            display_name: "dup@example.com".into(),
+            identity: None,
+            plan: None,
+            login_state: crate::account_registry::LoginState::LoggedIn,
+            login_observed_at: Some(now),
+            windows: Vec::new(),
+            usage_observed_at: None,
+            usage_source: UsageSource::NotOnHub,
+            flags: Default::default(),
+        };
+        shared_dup.apply(std::slice::from_mut(&mut local_account));
+        assert_eq!(local_account.usage_source, UsageSource::Hub);
+        assert_eq!(local_account.windows.len(), 1);
+        assert!((local_account.windows[0].used_percent.unwrap() - 35.0).abs() < 0.1);
+
+        // Case 3: End-to-end provider_quota() with ZERO local ~/.claude-*/~/.codex-*
+        // folders hits loopback dashboard once and serves subsequent cached reads.
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(
+            provider_quota(home.path(), None, 90, true, || None).status,
+            HubQuotaStatus::Off
+        );
+        let hits = std::sync::Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let body = files_case_1.to_string();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dashboard = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut req = [0u8; 2048];
+                let n = stream.read(&mut req).unwrap_or(0);
+                let line = String::from_utf8_lossy(&req[..n]).lines().next().unwrap_or_default().to_string();
+                let resp = if line.starts_with("GET /v0/management/auth-files ") {
+                    hits_server.fetch_add(1, Ordering::SeqCst);
+                    body.clone()
+                } else {
+                    r#"{"items":[]}"#.to_string()
+                };
+                let _ = stream.write_all(
+                    format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}", resp.len()).as_bytes(),
+                );
+            }
+        });
+        std::fs::create_dir_all(home.path().join(".cas")).unwrap();
+        let key = home.path().join("admin.key");
+        std::fs::write(&key, "admin-key\n").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::write(
+            home.path().join(".cas/config.toml"),
+            format!("[factory.gateway]\ndashboard = \"{dashboard}\"\ndashboard_key_file = \"{}\"\n", key.display()),
+        )
+        .unwrap();
+
+        let live = provider_quota(home.path(), None, 90, false, || Some(agy_reading()));
+        assert_eq!(live.status, HubQuotaStatus::Ok);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        let cached = provider_quota(home.path(), None, 90, true, || panic!("cached read must not re-run agy usage"));
+        assert_eq!(cached.status, HubQuotaStatus::Ok);
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "cached read must not re-hit hub");
+        assert_eq!(cached.providers, live.providers);
     }
 }

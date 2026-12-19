@@ -856,6 +856,33 @@ impl Pane {
         Ok(pane)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn build_supervisor_config_with_gateway_requirement(
+        name: &str,
+        cwd: PathBuf,
+        cas_root: Option<&PathBuf>,
+        cli: SupervisorCli,
+        worker_cli: SupervisorCli,
+        worker_names: &[String],
+        model: Option<&str>,
+        effort: Option<&str>,
+        teams: Option<&TeamsSpawnConfig>,
+        require_gateway: bool,
+    ) -> PtyConfig {
+        let mut config = cli.backend().build_supervisor_config(SupervisorLaunchConfig {
+            name,
+            cwd,
+            cas_root,
+            worker_cli,
+            worker_names,
+            model,
+            effort,
+            teams,
+        });
+        crate::gateway::apply_supervisor(&mut config, cas_root, name, require_gateway);
+        config
+    }
+
     /// Build the `PtyConfig` that `supervisor()` would spawn, without actually
     /// spawning a process. Used by `Mux::factory_pane_configs` and tests.
     #[allow(clippy::too_many_arguments)]
@@ -870,18 +897,60 @@ impl Pane {
         effort: Option<&str>,
         teams: Option<&TeamsSpawnConfig>,
     ) -> PtyConfig {
-        let mut config = cli.backend().build_supervisor_config(SupervisorLaunchConfig {
+        Self::build_supervisor_config_with_gateway_requirement(
             name,
             cwd,
             cas_root,
+            cli,
             worker_cli,
             worker_names,
             model,
             effort,
             teams,
-        });
-        crate::gateway::apply_supervisor(&mut config, cas_root, name);
-        config
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn supervisor_with_gateway_requirement(
+        name: &str,
+        cwd: PathBuf,
+        cas_root: Option<&PathBuf>,
+        rows: u16,
+        cols: u16,
+        cli: SupervisorCli,
+        worker_cli: SupervisorCli,
+        worker_names: &[String],
+        model: Option<&str>,
+        effort: Option<&str>,
+        teams: Option<&TeamsSpawnConfig>,
+        factory_session: Option<&str>,
+        require_gateway: bool,
+    ) -> Result<(Self, bool)> {
+        cli.backend().prepare_workdir(&cwd, None)?;
+        let mut config = Self::build_supervisor_config_with_gateway_requirement(
+            name,
+            cwd,
+            cas_root,
+            cli,
+            worker_cli,
+            worker_names,
+            model,
+            effort,
+            teams,
+            require_gateway,
+        );
+        crate::gateway::ensure_served(&config, cli.backend().name())?;
+        let gateway_routed = crate::gateway::is_gateway_routed(&config);
+        push_factory_session_env(&mut config, cli, factory_session);
+        record_runtime_capabilities(cli, &config);
+        let session_id = cas_session_id_from_config(&config);
+        let pty = Pty::spawn(name, config)?;
+        let pane = Self::with_pty(name, PaneKind::Supervisor, pty, rows, cols, cli)?;
+        if let Some(sid) = session_id {
+            pane.set_harness_session_id(sid);
+        }
+        Ok((pane, gateway_routed))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -899,28 +968,22 @@ impl Pane {
         teams: Option<&TeamsSpawnConfig>,
         factory_session: Option<&str>,
     ) -> Result<Self> {
-        cli.backend().prepare_workdir(&cwd, None)?;
-        let mut config = Self::build_supervisor_config(
+        Self::supervisor_with_gateway_requirement(
             name,
             cwd,
             cas_root,
+            rows,
+            cols,
             cli,
             worker_cli,
             worker_names,
             model,
             effort,
             teams,
-        );
-        crate::gateway::ensure_served(&config, cli.backend().name())?;
-        push_factory_session_env(&mut config, cli, factory_session);
-        record_runtime_capabilities(cli, &config);
-        let session_id = cas_session_id_from_config(&config);
-        let pty = Pty::spawn(name, config)?;
-        let pane = Self::with_pty(name, PaneKind::Supervisor, pty, rows, cols, cli)?;
-        if let Some(sid) = session_id {
-            pane.set_harness_session_id(sid);
-        }
-        Ok(pane)
+            factory_session,
+            false,
+        )
+        .map(|(pane, _)| pane)
     }
 
     pub fn id(&self) -> &str {

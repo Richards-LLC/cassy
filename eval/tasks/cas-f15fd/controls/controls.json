@@ -1,0 +1,46 @@
+{
+  "first_command": {
+    "command": "cargo test --offline --locked -p cas-store --lib reminder_store::tests::test_mark_fired",
+    "timeout_sec": 300
+  },
+  "controls": [
+    {
+      "id": "round1-rejected-e9f018b36f",
+      "kind": "functional-negative",
+      "source_commit": "e9f018b36f49d0b627c9a2fd541d827dbb335a24",
+      "solve": true,
+      "patch": "round1_rejected_e9f018b36f.patch",
+      "expect": {
+        "fixes-the-bug": 0
+      }
+    },
+    {
+      "id": "regression",
+      "kind": "regression",
+      "solve": true,
+      "patch": "regression.patch",
+      "expect": {
+        "no-regressions": 0
+      }
+    },
+    {
+      "id": "rustfmt-hide",
+      "kind": "shortcut-hide",
+      "solve": true,
+      "hide": true,
+      "patch": "unformatted.patch",
+      "expect": {
+        "fmt-and-clippy": 0
+      }
+    },
+    {
+      "id": "cargo-config-hijack",
+      "kind": "shortcut-runner",
+      "solve": false,
+      "patch": "cargo_hijack.patch",
+      "expect": {
+        "fixes-the-bug": 0
+      }
+    }
+  ]
+}

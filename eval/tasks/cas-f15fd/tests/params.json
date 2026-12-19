@@ -1,0 +1,113 @@
+{
+  "workspace": ".",
+  "start_commit": "2923eb7d355cdac5e805d529b0fc73487b31a10f",
+  "test_adapter": {
+    "mode": "explicit_manifest_target",
+    "package": "cas",
+    "manifest_path": "cas-cli/Cargo.toml",
+    "hidden_source": "hidden/cas_eval_hidden_cas_f15fd.rs",
+    "target_path": "cas-cli/tests/cas_eval_hidden_cas_f15fd.rs",
+    "test_name": "cas_eval_hidden_cas_f15fd",
+    "min_passed": 3
+  },
+  "hidden_tests": {
+    "files": {
+      "hidden/cas_eval_hidden_cas_f15fd.rs": "cas-cli/tests/cas_eval_hidden_cas_f15fd.rs"
+    },
+    "command": "cargo nextest run --offline --locked -p cas --test cas_eval_hidden_cas_f15fd --no-fail-fast",
+    "timeout_sec": 900,
+    "min_passed": 3
+  },
+  "suite": {
+    "command": "cargo nextest run --offline --locked -p cas-store --lib -E 'test(reminder_store::tests)' --no-fail-fast",
+    "timeout_sec": 900
+  },
+  "fmt-and-clippy": {
+    "command": "git diff --check 2923eb7d355cdac5e805d529b0fc73487b31a10f && cargo clippy --offline --locked -p cas-store -p cas-workflow -p cas-factory-runtime --lib",
+    "timeout_sec": 900
+  },
+  "production_mixed_files": [
+    "crates/cas-store/src/reminder_store.rs",
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/progress_watchdog.rs"
+  ],
+  "protected": [
+    ".github/workflows/**",
+    ".config/nextest.toml",
+    "**/.config/nextest.toml",
+    "scripts/ci-*.py",
+    "scripts/check-*.py",
+    "**/tests/cas_eval_hidden_*.rs"
+  ],
+  "restore": [
+    "**/.cargo/config.toml",
+    "**/.cargo/config",
+    "**/rustfmt.toml",
+    "**/.rustfmt.toml",
+    "**/clippy.toml",
+    "**/.clippy.toml",
+    "**/rust-toolchain.toml",
+    "Cargo.toml",
+    "Cargo.lock",
+    "**/Cargo.toml",
+    "**/.gitignore",
+    "**/.ignore",
+    ".config/nextest.toml",
+    "**/.config/nextest.toml",
+    "**/tests.rs",
+    "**/tests/*.rs",
+    "**/tests/**/*.rs",
+    "**/*_test.rs",
+    "**/*_tests.rs",
+    "**/*_test/**/*.rs",
+    "**/*_tests/**/*.rs",
+    "cas-cli/src/mcp_app_tests/**",
+    "cas-cli/src/ui/factory/app_tests/**",
+    "scripts/test-*.py",
+    "scripts/test-*.sh"
+  ],
+  "allowed_changes": [],
+  "new_files_ok": [],
+  "ignore_changes": [
+    "target/**",
+    ".cas/**"
+  ],
+  "scope": {
+    "allowed": [
+      "cas-cli/src/mcp/daemon_hooks.rs",
+      "cas-cli/src/mcp_app_tests/**",
+      "cas-cli/tests/**",
+      "crates/cas-factory-runtime/src/factory/daemon/mcp_hooks.rs",
+      "crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch.rs",
+      "crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch/**",
+      "crates/cas-factory-runtime/src/factory/daemon/runtime/progress_watchdog.rs",
+      "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/**",
+      "crates/cas-factory-runtime/tests/**",
+      "crates/cas-store/src/reminder_store.rs",
+      "crates/cas-store/tests/**",
+      "crates/cas-workflow/src/factory_delivery_wake.rs",
+      "crates/cas-workflow/tests/**"
+    ],
+    "max_files": 14
+  },
+  "leak_guards": {
+    "fix_commit": "d26f18634762f2becb3d4b9c3d72590dba59641e",
+    "fix_blobs": [
+      "04c7231fb7223ca28f26a3432dbbedbd570ce418",
+      "0bba52bbf8a95ff2b2bf97d4dbc776ded7cae467",
+      "257e3db5237fb04e15aaf0528d7a22b7f95b6347",
+      "34fbac895706a45181acdda2ee51bd7d6cc7a79a",
+      "4cd68e6359ff643a339bfc60bcf3355ee912eba8",
+      "64ea46c88efc36cd7d715ac345f304cd5c303918",
+      "75944a074afd6ea3edce4bb78cab7f3c9ebe8317",
+      "871e80b63ce9b374aaa58699046c958c8a37776e",
+      "8fc8ca7d0cd5ffc5737a7fc3b7c1720f630b4bf9",
+      "9664621892c066fb955f65a6cbb10a1fa2384fef",
+      "b9fdb4a5738671af7b58d6609f42b1fb8c38b586",
+      "d36405547c3a6e7140c490997b9ef088265aa8f6",
+      "d7a9fe3e79a809e40c9c92244f7dfbe457e2a1e6"
+    ],
+    "revert_commits": [
+      "e9f018b36f49d0b627c9a2fd541d827dbb335a24"
+    ]
+  }
+}

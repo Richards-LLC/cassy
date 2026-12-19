@@ -432,8 +432,8 @@ test("HUB-J13 check native account usage before starting without switching", jou
   expect(calls).toContain("claude:main"); expect(calls).toContain("codex:main");
 });
 
-// Home-gateway routing: New session shows the route with the supervisor, carries
-// a supported supervisor without a local sign-in, and pins the route on the launch;
+// Home-gateway routing: New session enforces the gateway route when enabled,
+// hides local accounts and Direct bypass, and pins the route on the launch;
 // Accounts keeps hub accounts apart from native profiles, read-only.
 test("HUB-J13 choose the home gateway for the session and read the hub's accounts", journeyPart, async ({ page, journey }) => {
   const launch = atlasLaunch();
@@ -464,16 +464,17 @@ test("HUB-J13 choose the home gateway for the session and read the hub's account
       await sheet.getByRole("radio", { name: /ledger-api/ }).click();
       await footer(sheet, "Next").click();
       await expect(railStep(sheet, 2)).toHaveAttribute("data-state", "current");
-      // No workers: the supervisor's route is shown, and a carried supervisor needs no sign-in.
+      // Unified gateway mode: Home gateway is enforced with no local account picker or Direct bypass.
       await expect(route).toBeVisible();
-      await expect(route.locator('input[name="launch-route"][value="gateway"]')).toBeChecked();
-      await expect(route).toContainText("The Claude supervisor goes through it");
-      await expect(sheet.locator('input[name="launch-account"][value="old@petrastella.io"]')).toBeAttached();
-      await expect(sheet.locator('[data-launch-action="sign-in"]')).toHaveCount(0);
-      // Direct still needs a signed-in account.
-      await route.locator("label").filter({ has: page.locator('input[value="direct"]') }).click();
-      await expect(sheet.locator('[data-account="old@petrastella.io"] [data-launch-action="sign-in"]')).toBeVisible();
+      const gatewayRow = route.getByTestId("launch-route-gateway");
+      await expect(gatewayRow).toBeVisible();
+      await expect(gatewayRow).toContainText("Home gateway");
+      await expect(gatewayRow).toContainText("The Claude supervisor goes through it");
+      await expect(route.locator('input[name="launch-route"]')).toHaveCount(0);
+      await expect(route.getByText("Direct")).toHaveCount(0);
+      await expect(accounts(sheet)).toHaveAttribute("data-state", "hidden");
       await expect(sheet.locator('input[name="launch-account"]')).toHaveCount(0);
+      await expect(sheet.locator('[data-launch-action="sign-in"]')).toHaveCount(0);
       await route.scrollIntoViewIfNeeded();
       expect(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth), "no sideways scrolling").toBe(true);
     });
@@ -496,6 +497,7 @@ test("HUB-J13 choose the home gateway for the session and read the hub's account
     await footer(sheet, "Start").click();
     await expect.poll(() => hub.launches.length).toBe(1);
     expect(hub.launches[0].body).toMatchObject({ target: target("p-ledger"), supervisor_cli: "claude", routing: "gateway" });
+    expect(hub.launches[0].body).not.toHaveProperty("profile");
     expect(hub.launches[0].body).not.toHaveProperty("workers");
   });
 });

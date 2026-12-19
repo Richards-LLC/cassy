@@ -213,6 +213,13 @@ pub fn read_row_facts(
         facts.director_ready = Some(crate::factory::director::DirectorData::load_with_stores_for_project(
             cas_dir, None, false, None, None,
         ).map_err(|error| error.to_string()).and_then(|data| {
+            if data
+                .merge_pipeline_states
+                .get(&evidence.task_id)
+                .is_some_and(cas_factory::MergePipelineState::is_merge_in_flight)
+            {
+                return Ok(None);
+            }
             if crate::factory::director::refresh_ci_merge_signal(
                 &mut prompt, &data, cas_dir, &repo_root,
             ) {

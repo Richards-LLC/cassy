@@ -518,13 +518,23 @@ pub fn parse_director_prompt(
 }
 
 /// Green director readiness uses the same durable episode as park/manual mail.
+/// Returns `Ok(None)` when a merge receipt or retry pipeline is already in flight.
 pub fn enqueue_merge_ready_prompt(
     cas_dir: &Path,
     factory_session: &str,
     prompt: &crate::factory::director::Prompt,
-) -> anyhow::Result<i64> {
+) -> anyhow::Result<Option<i64>> {
     anyhow::ensure!(prompt.is_merge_ready(), "readiness requires typed green intent");
     let evidence = prompt.merge_alert.as_ref().ok_or_else(|| anyhow::anyhow!("readiness needs delivery evidence"))?;
+    if cas_factory::task_id_merge_in_flight(cas_dir, &evidence.task_id) {
+        tracing::info!(
+            target: "cas::coordination",
+            task_id = %evidence.task_id,
+            factory_tip = %evidence.factory_tip,
+            "suppressed director READY TO MERGE while merge is in flight"
+        );
+        return Ok(None);
+    }
     let text = format!("{}\n\n<cas-director-ready>{}</cas-director-ready>",
         prompt.text, serde_json::to_string(evidence)?);
     let queue = crate::store::open_prompt_queue_store(cas_dir)?;
@@ -533,7 +543,7 @@ pub fn enqueue_merge_ready_prompt(
         Some("Ready to merge"), None, false, Some(&cas_store::QueueOrigin::Daemon),
     )?.id();
     wake_daemon_after_enqueue(cas_dir);
-    Ok(id)
+    Ok(Some(id))
 }
 
 /// Restore the immutable director identity for the queue's final live check.

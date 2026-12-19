@@ -127,19 +127,7 @@ pub fn retire_if_sha(root: &Path, task: &str, superseded_sha: &str) -> bool {
 const PREMERGE_CANDIDATE_PREFIX: &str = "CAS_PREMERGE_CANDIDATE_V1 ";
 
 fn git_isolated(repo: &Path, args: &[&str]) -> Result<String> {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(repo)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_INDEX_FILE")
-        .args(args);
-    let timeout = Duration::from_secs(5);
-    let output = run_command(&mut command, Deadline::after(timeout), timeout)
-        .map_err(|e| anyhow::anyhow!("retry Git lookup failed: {e:?}"))?;
+    let output = git_bounded_output(repo, args, Duration::from_secs(5))?;
     anyhow::ensure!(
         output.status.success(),
         "retry Git lookup failed: {}",
@@ -685,10 +673,729 @@ fn landing_notice(root: &Path, request: &Retry, supervisor: &cas_types::Agent) -
     Ok(true)
 }
 
+/// Ground-truth target-ancestry disposition for an abandoned merge receipt
+/// whose owning handler is no longer running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeadMergeDisposition {
+    /// Confirmed the delivery already landed on the target (or the receipt
+    /// itself already recorded `mutation_outcome == "COMMITTED"`).
+    AlreadyLanded { commit: String },
+    /// Confirmed the delivery commit is not on the target.
+    Uncommitted,
+    /// Target ancestry could not be confirmed (missing task/commit/repo or
+    /// unreachable origin); callers must not blindly re-merge.
+    Unknown,
+}
+
+/// Cross-platform liveness probe for a merge receipt's `process_id` and
+/// optional `process_starttime` fingerprint. Rejects non-positive / out-of-range
+/// PIDs so `kill(0, 0)` or `kill(-1, 0)` can never execute.
+fn receipt_process_alive(pid: u32, starttime: Option<u64>) -> bool {
+    if pid == 0 || i32::try_from(pid).is_err() {
+        return false;
+    }
+    match starttime {
+        Some(expected) => cas_runtime::process_liveness::pid_matches_fingerprint(pid, expected),
+        None => {
+            cas_runtime::process_liveness::pid_alive(pid)
+                && !cas_runtime::process_liveness::pid_is_zombie(pid)
+        }
+    }
+}
+
+fn git_bounded_output(repo: &Path, args: &[&str], timeout: Duration) -> Result<std::process::Output> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(repo)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .args(args);
+    run_command(&mut command, Deadline::after(timeout), timeout)
+        .map_err(|e| anyhow::anyhow!("merge receipt Git lookup failed: {e:?}"))
+}
+
+fn git_resolve_commit_bounded(repo: &Path, spec: &str) -> Option<String> {
+    if spec.is_empty() || spec.starts_with('-') {
+        return None;
+    }
+    let output = git_bounded_output(
+        repo,
+        &["rev-parse", "--verify", &format!("{spec}^{{commit}}")],
+        Duration::from_secs(1),
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let sha = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    crate::factory_delivery_wake::full_sha(&sha).then_some(sha)
+}
+
+fn git_has_origin_remote(repo: &Path) -> bool {
+    git_bounded_output(repo, &["remote", "get-url", "origin"], Duration::from_secs(1))
+        .is_ok_and(|output| output.status.success())
+}
+
+fn git_origin_lacks_branch(repo: &Path, target: &str) -> bool {
+    git_bounded_output(
+        repo,
+        &[
+            "ls-remote",
+            "--exit-code",
+            "--heads",
+            "origin",
+            &format!("refs/heads/{target}"),
+        ],
+        Duration::from_secs(1),
+    )
+    .is_ok_and(|output| output.status.code() == Some(2))
+}
+
+fn git_is_shallow_repo(repo: &Path) -> bool {
+    git_bounded_output(
+        repo,
+        &["rev-parse", "--is-shallow-repository"],
+        Duration::from_secs(1),
+    )
+    .ok()
+    .filter(|output| output.status.success())
+    .and_then(|output| String::from_utf8(output.stdout).ok())
+    .is_none_or(|stdout| stdout.trim() != "false")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AncestorCheck {
+    Yes,
+    No,
+    MissingCommit,
+    Error,
+}
+
+fn git_is_ancestor_checked(repo: &Path, commit: &str, target_ref: &str) -> AncestorCheck {
+    let Ok(output) = git_bounded_output(
+        repo,
+        &["merge-base", "--is-ancestor", commit, target_ref],
+        Duration::from_secs(1),
+    ) else {
+        return AncestorCheck::Error;
+    };
+    match output.status.code() {
+        Some(0) => AncestorCheck::Yes,
+        Some(1) => AncestorCheck::No,
+        _ => {
+            if git_resolve_commit_bounded(repo, target_ref).is_some()
+                && git_resolve_commit_bounded(repo, commit).is_none()
+            {
+                AncestorCheck::MissingCommit
+            } else {
+                AncestorCheck::Error
+            }
+        }
+    }
+}
+
+fn normalize_target_branch(target: &str) -> &str {
+    let trimmed = target.trim();
+    trimmed
+        .strip_prefix("refs/remotes/origin/")
+        .or_else(|| trimmed.strip_prefix("refs/heads/"))
+        .or_else(|| trimmed.strip_prefix("origin/"))
+        .unwrap_or(trimmed)
+}
+
+fn local_repo_matches_selector(root: &Path, repo: &Path, selector: &str) -> bool {
+    let selector = selector.trim();
+    if selector.is_empty() {
+        return false;
+    }
+    if let Some(expected_project) = selector.strip_prefix("project:") {
+        return crate::config::Config::load(root)
+            .ok()
+            .and_then(|cfg| cfg.project)
+            .and_then(|project| project.canonical_id)
+            .is_some_and(|id| id.trim().eq_ignore_ascii_case(expected_project.trim()));
+    }
+    let expected_path = selector.strip_prefix("local:").unwrap_or(selector);
+    crate::worktree::GitOperations::new(repo.to_path_buf())
+        .canonical_repo_key()
+        .ok()
+        .is_some_and(|key| key == Path::new(expected_path))
+}
+
+fn find_dead_receipt_worktree(
+    root: &Path,
+    task: &cas_types::Task,
+    source: Option<&str>,
+) -> Option<cas_types::Worktree> {
+    let store = crate::store::open_worktree_store(root).ok()?;
+    task.worktree_id
+        .as_deref()
+        .and_then(|id| store.get(id).ok())
+        .or_else(|| {
+            source.and_then(|src| {
+                store
+                    .get(src)
+                    .ok()
+                    .or_else(|| store.get_by_branch(src).ok().flatten())
+            })
+        })
+}
+
+fn resolve_dead_receipt_repo_and_target(
+    root: &Path,
+    tasks: &dyn cas_store::TaskStore,
+    task: &cas_types::Task,
+    latest_delivery: Option<&(cas_types::WorkerCompletionReceipt, cas_types::WorkerDeliveryTransaction)>,
+    worktree: Option<&cas_types::Worktree>,
+    resolved_context: Option<(&Path, &str)>,
+) -> Option<(PathBuf, String)> {
+    if let Some((repo, target)) = resolved_context {
+        let target = normalize_target_branch(target);
+        if !target.is_empty() && !target.starts_with('-') && repo.exists() {
+            return Some((repo.to_path_buf(), target.to_string()));
+        }
+    }
+    let default_repo = root.parent().unwrap_or(root).to_path_buf();
+    let epic = tasks.get_parent_epic(&task.id).ok().flatten();
+    let work_target = task
+        .deliverables
+        .work_target
+        .as_ref()
+        .or_else(|| epic.as_ref().and_then(|e| e.deliverables.work_target.as_ref()));
+    let (repo, target) = if let Some(wt) = work_target {
+        // Declared work_target must resolve with identity verification; never
+        // silently fall back to default_repo or an unvalidated binding.
+        if let Some(host) = crate::host::try_host() {
+            let (repo, target) =
+                crate::factory_delivery_wake::DeliveryWakeHooks::repo_context(host, root, wt)
+                    .ok()?;
+            (repo, normalize_target_branch(&target).to_string())
+        } else if local_repo_matches_selector(root, &default_repo, &wt.repo_selector) {
+            (default_repo, normalize_target_branch(&wt.target_branch).to_string())
+        } else {
+            return None;
+        }
+    } else if let Some((receipt, _)) = latest_delivery
+        && !receipt.target_branch.trim().is_empty()
+    {
+        (
+            default_repo,
+            normalize_target_branch(&receipt.target_branch).to_string(),
+        )
+    } else if let Some(wt) = worktree {
+        (default_repo, normalize_target_branch(&wt.parent_branch).to_string())
+    } else if let Some(branch) = epic.as_ref().and_then(|e| e.branch.as_deref()) {
+        (default_repo, normalize_target_branch(branch).to_string())
+    } else {
+        let detected = crate::worktree::GitOperations::new(default_repo.clone())
+            .detect_default_branch();
+        (default_repo, normalize_target_branch(&detected).to_string())
+    };
+    (!target.is_empty() && !target.starts_with('-') && repo.exists()).then_some((repo, target))
+}
+
+fn collect_dead_receipt_delivery_commits(
+    repo: &Path,
+    task: &cas_types::Task,
+    latest_delivery: Option<&(cas_types::WorkerCompletionReceipt, cas_types::WorkerDeliveryTransaction)>,
+    worktree: Option<&cas_types::Worktree>,
+    source: Option<&str>,
+) -> Vec<String> {
+    let start_base = task
+        .deliverables
+        .factory_branch_start
+        .as_ref()
+        .map(|start| start.base_sha.as_str());
+    let valid_delivery_sha = |sha: Option<&str>| -> Option<String> {
+        let sha = sha?;
+        (crate::factory_delivery_wake::full_sha(sha) && Some(sha) != start_base)
+            .then(|| sha.to_string())
+    };
+    let mut commits = Vec::new();
+    let mut push_unique = |sha: String| {
+        if !commits.contains(&sha) {
+            commits.push(sha);
+        }
+    };
+    let primary_source = valid_delivery_sha(task.deliverables.factory_branch_anchor.as_deref())
+        .or_else(|| {
+            latest_delivery.and_then(|(receipt, _)| valid_delivery_sha(Some(&receipt.commit_sha)))
+        })
+        .or_else(|| valid_delivery_sha(task.deliverables.commit_hash.as_deref()))
+        .or_else(|| {
+            let candidates = [
+                source,
+                task.deliverables.parked_branch.as_deref(),
+                worktree.map(|wt| wt.branch.as_str()),
+            ];
+            for candidate in candidates.into_iter().flatten() {
+                if let Some(sha) = git_resolve_commit_bounded(repo, candidate)
+                    .filter(|sha| Some(sha.as_str()) != start_base)
+                {
+                    return Some(sha);
+                }
+                if !candidate.contains('/')
+                    && let Some(sha) =
+                        git_resolve_commit_bounded(repo, &format!("factory/{candidate}"))
+                            .filter(|sha| Some(sha.as_str()) != start_base)
+                {
+                    return Some(sha);
+                }
+            }
+            None
+        });
+    if let Some(sha) = primary_source.clone() {
+        push_unique(sha);
+    }
+    if let Some((receipt, tx)) = latest_delivery
+        && matches!(
+            tx.state,
+            cas_types::WorkerDeliveryState::Merged
+                | cas_types::WorkerDeliveryState::CloseReady
+                | cas_types::WorkerDeliveryState::Delivered
+        )
+        && primary_source
+            .as_deref()
+            .is_none_or(|src| src == receipt.commit_sha)
+        && let Some(merge_sha) = tx
+            .merge_commit_sha
+            .as_deref()
+            .filter(|sha| crate::factory_delivery_wake::full_sha(sha))
+    {
+        push_unique(merge_sha.to_string());
+    }
+    if task.deliverables.delivery_pr_merged_at.is_some()
+        && let Some(pr_merge) = task
+            .deliverables
+            .delivery_pr_merge_commit
+            .as_deref()
+            .filter(|sha| crate::factory_delivery_wake::full_sha(sha))
+    {
+        push_unique(pr_merge.to_string());
+    }
+    commits
+}
+
+fn check_commits_against_target_ref(
+    repo: &Path,
+    commits: &[String],
+    target: &str,
+    target_ref: &str,
+    target_label: &str,
+    target_freshly_confirmed: bool,
+) -> DeadMergeDisposition {
+    let Some(target_tip) = git_resolve_commit_bounded(repo, target_ref) else {
+        return DeadMergeDisposition::Unknown;
+    };
+    let mut confirmed_uncommitted = true;
+    for sha in commits {
+        match git_is_ancestor_checked(repo, sha, target_ref) {
+            AncestorCheck::Yes => {
+                return DeadMergeDisposition::AlreadyLanded {
+                    commit: format!(
+                        "merge {target_tip} into {target}; already landed on {target_label} before previous handler exited"
+                    ),
+                };
+            }
+            AncestorCheck::No => {}
+            AncestorCheck::MissingCommit => {
+                if !target_freshly_confirmed || git_is_shallow_repo(repo) {
+                    confirmed_uncommitted = false;
+                }
+            }
+            AncestorCheck::Error => {
+                confirmed_uncommitted = false;
+            }
+        }
+    }
+    if confirmed_uncommitted {
+        DeadMergeDisposition::Uncommitted
+    } else {
+        DeadMergeDisposition::Unknown
+    }
+}
+
+/// Inspect target ancestry for an abandoned `preparing`/`merged` receipt so
+/// recovery never blindly re-merges an already-landed delivery and never wedges
+/// an uncommitted one behind a manual retry loop.
+pub fn classify_dead_merge_receipt(
+    root: &Path,
+    status: &serde_json::Value,
+    task_id: Option<&str>,
+    source: Option<&str>,
+    resolved_context: Option<(&Path, &str)>,
+) -> DeadMergeDisposition {
+    if status["mutation_outcome"].as_str() == Some("COMMITTED") {
+        let commit = status["commit"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "merge committed before previous handler exited".to_string());
+        return DeadMergeDisposition::AlreadyLanded { commit };
+    }
+    let Some(task_id) = task_id.or_else(|| status["task_id"].as_str()) else {
+        return DeadMergeDisposition::Unknown;
+    };
+    let source = source.or_else(|| status["source"].as_str());
+    let Ok(tasks) = crate::store::open_task_store_local(root) else {
+        return DeadMergeDisposition::Unknown;
+    };
+    let Ok(task) = tasks.get(task_id) else {
+        return DeadMergeDisposition::Unknown;
+    };
+    let latest_delivery = cas_store::get_latest_worker_delivery(root, &task.id)
+        .ok()
+        .flatten();
+    let worktree = find_dead_receipt_worktree(root, &task, source);
+    let Some((repo, target)) = resolve_dead_receipt_repo_and_target(
+        root,
+        tasks.as_ref(),
+        &task,
+        latest_delivery.as_ref(),
+        worktree.as_ref(),
+        resolved_context,
+    ) else {
+        return DeadMergeDisposition::Unknown;
+    };
+    let commits = collect_dead_receipt_delivery_commits(
+        &repo,
+        &task,
+        latest_delivery.as_ref(),
+        worktree.as_ref(),
+        source,
+    );
+    if commits.is_empty() {
+        return DeadMergeDisposition::Unknown;
+    }
+
+    let local_only =
+        task.delivery_mode == cas_types::DeliveryMode::LocalMerge || !git_has_origin_remote(&repo);
+    if !local_only {
+        let origin_ref = format!("refs/remotes/origin/{target}");
+        let origin_label = format!("origin/{target}");
+        if let DeadMergeDisposition::AlreadyLanded { commit } = check_commits_against_target_ref(
+            &repo,
+            &commits,
+            &target,
+            &origin_ref,
+            &origin_label,
+            false,
+        ) {
+            return DeadMergeDisposition::AlreadyLanded { commit };
+        }
+        let fetched = git_bounded_output(
+            &repo,
+            &[
+                "fetch",
+                "--no-write-fetch-head",
+                "origin",
+                &format!("+refs/heads/{target}:{origin_ref}"),
+            ],
+            Duration::from_secs(2),
+        )
+        .is_ok_and(|output| output.status.success());
+        if fetched {
+            return check_commits_against_target_ref(
+                &repo,
+                &commits,
+                &target,
+                &origin_ref,
+                &origin_label,
+                true,
+            );
+        }
+        if !git_origin_lacks_branch(&repo, &target) {
+            return DeadMergeDisposition::Unknown;
+        }
+    }
+
+    let local_ref = format!("refs/heads/{target}");
+    check_commits_against_target_ref(&repo, &commits, &target, &local_ref, &target, true)
+}
+
+fn persist_receipt_json(path: &Path, value: &serde_json::Value) -> std::io::Result<()> {
+    let dir = path.parent().expect("receipt directory");
+    std::fs::create_dir_all(dir)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
+    std::io::Write::write_all(&mut temporary, &serde_json::to_vec_pretty(value)?)?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+fn belongs_to_other_live_session(
+    root: &Path,
+    task: Option<&cas_types::Task>,
+    source: Option<&str>,
+    session: &str,
+) -> bool {
+    if session.trim().is_empty() {
+        return false;
+    }
+    let worker_name = task
+        .and_then(|t| t.assignee.as_deref())
+        .or_else(|| source.map(|s| s.strip_prefix("factory/").unwrap_or(s)))
+        .filter(|name| !name.is_empty());
+    let Some(worker_name) = worker_name else {
+        return false;
+    };
+    let Some(agents) = crate::store::open_agent_store(root)
+        .ok()
+        .and_then(|s| s.list(None).ok())
+    else {
+        return false;
+    };
+    let Some(other_session) = agents
+        .iter()
+        .find(|agent| agent.id == worker_name || agent.name == worker_name)
+        .and_then(|agent| agent.factory_session.as_deref())
+        .filter(|owner_session| !owner_session.trim().is_empty() && *owner_session != session)
+    else {
+        return false;
+    };
+    agents
+        .iter()
+        .any(|agent| live_supervisor_in(agent, other_session))
+}
+
+fn has_actionable_retry_for_session(root: &Path, task_id: &str, session: &str) -> bool {
+    if task_id.is_empty() || !task_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return false;
+    }
+    let path = directory(root).join(format!("{task_id}.json"));
+    let Some(request) = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Retry>(&bytes).ok())
+    else {
+        return false;
+    };
+    if moved_on(root, &request) {
+        return false;
+    }
+    request.session == session
+        || successor_supervisor(root, &request, session)
+            .ok()
+            .flatten()
+            .is_some()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_interrupted_receipt_notice(
+    root: &Path,
+    session: &str,
+    receipt_id: &str,
+    receipt_path: &Path,
+    pid: Option<u32>,
+    task_id: Option<&str>,
+    task: Option<&cas_types::Task>,
+    source: Option<&str>,
+    confirmed_uncommitted: bool,
+) -> Result<()> {
+    let key = format!("merge-receipt-interrupted:{receipt_id}");
+    let task_label = task_id.unwrap_or("<unknown task>");
+    let pid_label = pid.map_or_else(|| "unknown".to_string(), |p| p.to_string());
+    let detail_status = if confirmed_uncommitted {
+        "Delivery commit was confirmed not on target; stale .active pointer cleared and receipt marked interrupted (UNKNOWN). Retry worktree_merge to resume."
+    } else {
+        "Stale .active pointer cleared and receipt marked interrupted (UNKNOWN). Check target ancestry and retry worktree_merge to resume."
+    };
+    if let Some(tid) = task_id {
+        cas_store::note_delivery_reason(
+            root,
+            tid,
+            &cas_store::DeliveryReason::held("merge_interrupted"),
+            Some(&format!("dead PID {pid_label}, receipt {receipt_id}")),
+            "daemon",
+        );
+    }
+    let worker = task
+        .and_then(|t| t.assignee.as_deref())
+        .or_else(|| source.map(|s| s.strip_prefix("factory/").unwrap_or(s)))
+        .filter(|w| !w.is_empty())
+        .unwrap_or("daemon");
+    let message = format!(
+        "Interrupted merge recovered for {task_label} (receipt {receipt_id}, dead PID {pid_label}, path {}): {detail_status}",
+        receipt_path.display()
+    );
+    let body = crate::prompt_revalidation::attach_blocker_envelope(&message, worker, task_id);
+    let session_opt = (!session.trim().is_empty()).then_some(session);
+    crate::store::open_prompt_queue_store(root)?.enqueue_idempotent(
+        &format!("lifecycle-wake:{key}"),
+        "supervisor",
+        &body,
+        session_opt,
+        Some("Interrupted merge receipt recovered"),
+        Some(cas_store::NotificationPriority::High),
+        &key,
+        Some(&cas_store::QueueOrigin::Daemon),
+    )?;
+    Ok(())
+}
+
+fn sweep_one_active_merge_receipt(root: &Path, session: &str, dispatch: &Path) -> Result<()> {
+    let open_lock = |extension| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dispatch.with_extension(extension))
+    };
+    let admission = open_lock("admit")?;
+    if admission.try_lock_exclusive().is_err() {
+        return Ok(());
+    }
+    let owner = open_lock("running")?;
+    if owner.try_lock_exclusive().is_err() {
+        // Live merge handler holds `.running` flock — never touch.
+        return Ok(());
+    }
+    let bytes = match std::fs::read(dispatch) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let Ok(stored_id) = serde_json::from_slice::<String>(&bytes) else {
+        return Ok(());
+    };
+    let Ok(id) = uuid::Uuid::parse_str(&stored_id) else {
+        return Ok(());
+    };
+    let receipt_path = dispatch.with_file_name(format!("{id}.json"));
+    let receipt_bytes = match std::fs::read(&receipt_path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut status: serde_json::Value = match serde_json::from_slice(&receipt_bytes) {
+        Ok(value) => value,
+        Err(_) => return Ok(()),
+    };
+    if !matches!(status["state"].as_str(), Some("preparing" | "merged")) {
+        return Ok(());
+    }
+    let pid = status["process_id"]
+        .as_u64()
+        .and_then(|v| u32::try_from(v).ok());
+    let starttime = status["process_starttime"].as_u64();
+    if pid.is_some_and(|pid| receipt_process_alive(pid, starttime)) {
+        // Live process owns this receipt — never touch.
+        return Ok(());
+    }
+    let task_id = status["task_id"].as_str().map(str::to_owned);
+    let source = status["source"].as_str().map(str::to_owned);
+    let task = task_id
+        .as_deref()
+        .and_then(|tid| crate::store::open_task_store_local(root).ok()?.get(tid).ok());
+    if belongs_to_other_live_session(root, task.as_ref(), source.as_deref(), session) {
+        return Ok(());
+    }
+    let disposition = classify_dead_merge_receipt(
+        root,
+        &status,
+        task_id.as_deref(),
+        source.as_deref(),
+        None,
+    );
+    match &disposition {
+        DeadMergeDisposition::AlreadyLanded { commit } => {
+            status["state"] = "completed".into();
+            status["mutation_outcome"] = "COMMITTED".into();
+            if status["commit"].is_null() {
+                status["commit"] = serde_json::json!(commit);
+            }
+            persist_receipt_json(&receipt_path, &status)?;
+            if let Err(error) = std::fs::remove_file(dispatch)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(path = %dispatch.display(), %error, "cannot remove stale active merge pointer");
+            }
+            return Ok(());
+        }
+        DeadMergeDisposition::Uncommitted | DeadMergeDisposition::Unknown => {
+            status["state"] = "interrupted".into();
+            if status["mutation_outcome"] != "COMMITTED" {
+                status["mutation_outcome"] = "UNKNOWN".into();
+            }
+            persist_receipt_json(&receipt_path, &status)?;
+            if let Err(error) = std::fs::remove_file(dispatch)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(path = %dispatch.display(), %error, "cannot remove stale active merge pointer");
+            }
+        }
+    }
+    drop(owner);
+    drop(admission);
+
+    if task.as_ref().is_some_and(cas_types::Task::is_terminal) {
+        return Ok(());
+    }
+    if task_id
+        .as_deref()
+        .is_some_and(|tid| has_actionable_retry_for_session(root, tid, session))
+    {
+        return Ok(());
+    }
+    emit_interrupted_receipt_notice(
+        root,
+        session,
+        &id.to_string(),
+        &receipt_path,
+        pid,
+        task_id.as_deref(),
+        task.as_ref(),
+        source.as_deref(),
+        matches!(disposition, DeadMergeDisposition::Uncommitted),
+    )?;
+    Ok(())
+}
+
+/// Sweep `<cas_dir>/merge-receipts/*.active` for dead-PID `preparing`/`merged`
+/// receipts whose `.running` flock is unlocked and owning process is dead.
+fn sweep_dead_merge_receipts(root: &Path, session: &str) -> Result<()> {
+    let receipts_dir = root.join("merge-receipts");
+    if !receipts_dir.exists() {
+        return Ok(());
+    }
+    let entries = match std::fs::read_dir(&receipts_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let dispatch = match entry {
+            Ok(entry) => entry.path(),
+            Err(error) => {
+                tracing::warn!(%error, "cannot read merge-receipts directory entry");
+                continue;
+            }
+        };
+        if dispatch.extension().and_then(|ext| ext.to_str()) != Some("active") {
+            continue;
+        }
+        if let Err(error) = sweep_one_active_merge_receipt(root, session, &dispatch) {
+            tracing::warn!(
+                path = %dispatch.display(),
+                %error,
+                "dead merge receipt sweep skipped entry"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Re-enter the real merge handler for one durable session's ready requests.
 /// Public only for the integration harness; this is not a stable library API.
 #[doc(hidden)]
 pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
+    if let Err(error) = sweep_dead_merge_receipts(root, session) {
+        tracing::warn!(%error, "dead merge receipt sweep failed");
+    }
     let dir = directory(root);
     if !dir.exists() {
         return Ok(());
@@ -1173,4 +1880,307 @@ async fn a_task_closed_while_its_retry_is_armed_retires_the_record_cas_dc01() {
     retry_pending(&root, "live-factory").await.unwrap();
     assert!(!record.exists(), "the runner must drop a record whose task is no longer parked");
     assert!(crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap().is_empty());
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn dead_pid_preparing_merge_receipt_sweep_recovers_and_preserves_live_cas_b046() {
+    use std::process::Command as StdCommand;
+
+    assert!(!receipt_process_alive(0, None));
+    assert!(!receipt_process_alive(u32::MAX, None));
+    let current_pid = std::process::id();
+    let current_starttime = cas_runtime::process_liveness::read_pid_starttime(current_pid);
+    assert!(receipt_process_alive(current_pid, current_starttime));
+    if let Some(st) = current_starttime {
+        assert!(!receipt_process_alive(current_pid, Some(st.wrapping_add(1))));
+    }
+
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path();
+    let run_git = |args: &[&str]| -> String {
+        let out = StdCommand::new("git")
+            .args(args)
+            .current_dir(repo)
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.email", "test@test.com"]);
+    run_git(&["config", "user.name", "Test"]);
+    std::fs::write(repo.join("README.md"), "base\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "init"]);
+    let base_sha = run_git(&["rev-parse", "main"]);
+
+    // Branch 1: uncommitted delivery (not on main).
+    run_git(&["checkout", "-b", "factory/worker-uncommitted", "main"]);
+    std::fs::write(repo.join("uncommitted.txt"), "pending work\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "uncommitted work"]);
+    let uncommitted_sha = run_git(&["rev-parse", "HEAD"]);
+
+    // Branch 2: already-landed delivery (merged onto main).
+    run_git(&["checkout", "-b", "factory/worker-landed", "main"]);
+    std::fs::write(repo.join("landed.txt"), "landed work\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "landed work"]);
+    let landed_sha = run_git(&["rev-parse", "HEAD"]);
+    run_git(&["checkout", "main"]);
+    run_git(&["merge", "--no-ff", "-m", "merge landed", "factory/worker-landed"]);
+    let landed_target_tip = run_git(&["rev-parse", "main"]);
+
+    // Branch 3: uncommitted delivery for recycled-PID starttime mismatch case.
+    run_git(&["checkout", "-b", "factory/worker-recycled", &base_sha]);
+    std::fs::write(repo.join("recycled.txt"), "recycled work\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "recycled work"]);
+    let recycled_sha = run_git(&["rev-parse", "HEAD"]);
+    run_git(&["checkout", "main"]);
+
+    let root = crate::store::init_cas_dir(repo).unwrap();
+    let repo_selector = format!(
+        "local:{}",
+        crate::worktree::GitOperations::new(repo.to_path_buf())
+            .canonical_repo_key()
+            .unwrap()
+            .display()
+    );
+    let tasks = crate::store::open_task_store_local(&root).unwrap();
+    let add_parked = |id: &str, assignee: &str, sha: &str, selector: &str| {
+        let mut task = cas_types::Task::new(id.into(), format!("delivery {id}"));
+        task.status = cas_types::TaskStatus::AwaitingMerge;
+        task.delivery_mode = cas_types::DeliveryMode::LocalMerge;
+        task.assignee = Some(assignee.into());
+        task.deliverables.factory_branch_anchor = Some(sha.into());
+        task.deliverables.work_target = Some(cas_types::WorkTarget {
+            repo_selector: selector.into(),
+            target_branch: "main".into(),
+        });
+        tasks.add(&task).unwrap();
+    };
+    add_parked("cas-dead-uncommitted", "worker-uncommitted", &uncommitted_sha, &repo_selector);
+    add_parked("cas-dead-landed", "worker-landed", &landed_sha, &repo_selector);
+    add_parked("cas-live-locked", "worker-uncommitted", &uncommitted_sha, &repo_selector);
+    add_parked("cas-live-pid", "worker-uncommitted", &uncommitted_sha, &repo_selector);
+    add_parked("cas-dead-recycled", "worker-recycled", &recycled_sha, &repo_selector);
+    // 6. Foreign declared work_target: must fail closed to Unknown, never Uncommitted.
+    let foreign_sha = "f".repeat(40);
+    add_parked(
+        "cas-dead-foreign",
+        "worker-foreign",
+        &foreign_sha,
+        "project:github.com/org/other-repo",
+    );
+
+    let receipts_dir = root.join("merge-receipts");
+    std::fs::create_dir_all(&receipts_dir).unwrap();
+    let write_active_receipt =
+        |fp: &str, id: &str, task_id: &str, source: &str, pid: u32, starttime: Option<u64>| {
+            let mut body = serde_json::json!({
+                "receipt_id": id,
+                "task_id": task_id,
+                "source": source,
+                "process_id": pid,
+                "state": "preparing",
+                "mutation_outcome": "IN_PROGRESS",
+            });
+            if let Some(st) = starttime {
+                body["process_starttime"] = st.into();
+            }
+            let receipt_path = receipts_dir.join(format!("{id}.json"));
+            std::fs::write(&receipt_path, serde_json::to_vec_pretty(&body).unwrap()).unwrap();
+            let active_path = receipts_dir.join(format!("{fp}.active"));
+            std::fs::write(&active_path, serde_json::to_vec(&id).unwrap()).unwrap();
+            (active_path, receipt_path)
+        };
+
+    // 1. Dead-PID uncommitted receipt (no merge-ci-retries directory at all!).
+    let dead_uncommitted_id = "11111111-1111-4111-8111-111111111111";
+    let (dead_uncommitted_active, dead_uncommitted_receipt) = write_active_receipt(
+        "fp-dead-uncommitted",
+        dead_uncommitted_id,
+        "cas-dead-uncommitted",
+        "factory/worker-uncommitted",
+        u32::MAX,
+        None,
+    );
+
+    // 2. Dead-PID already-landed receipt.
+    let dead_landed_id = "22222222-2222-4222-8222-222222222222";
+    let (dead_landed_active, dead_landed_receipt) = write_active_receipt(
+        "fp-dead-landed",
+        dead_landed_id,
+        "cas-dead-landed",
+        "factory/worker-landed",
+        u32::MAX,
+        None,
+    );
+
+    // 3. Live-locked receipt (`.running` flock held; even a stale PID must never be touched).
+    let live_locked_id = "33333333-3333-4333-8333-333333333333";
+    let (live_locked_active, live_locked_receipt) = write_active_receipt(
+        "fp-live-locked",
+        live_locked_id,
+        "cas-live-locked",
+        "factory/worker-uncommitted",
+        u32::MAX,
+        None,
+    );
+    let live_running_lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(live_locked_active.with_extension("running"))
+        .unwrap();
+    live_running_lock.lock_exclusive().unwrap();
+
+    // 4. Live-PID receipt (`.running` unlocked, live matching PID + starttime).
+    let live_pid_id = "44444444-4444-4444-8444-444444444444";
+    let (live_pid_active, live_pid_receipt) = write_active_receipt(
+        "fp-live-pid",
+        live_pid_id,
+        "cas-live-pid",
+        "factory/worker-uncommitted",
+        current_pid,
+        current_starttime,
+    );
+
+    // 5. Recycled-PID receipt (live PID number, wrong starttime fingerprint).
+    let recycled_id = "55555555-5555-4555-8555-555555555555";
+    let recycled_case = current_starttime.map(|st| {
+        write_active_receipt(
+            "fp-dead-recycled",
+            recycled_id,
+            "cas-dead-recycled",
+            "factory/worker-recycled",
+            current_pid,
+            Some(st.wrapping_add(1)),
+        )
+    });
+
+    // 6. Foreign declared work_target receipt: must classify Unknown (never Uncommitted).
+    let foreign_id = "66666666-6666-4666-8666-666666666666";
+    let (foreign_active, foreign_receipt) = write_active_receipt(
+        "fp-dead-foreign",
+        foreign_id,
+        "cas-dead-foreign",
+        "factory/worker-foreign",
+        u32::MAX,
+        None,
+    );
+    let foreign_status: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&foreign_receipt).unwrap()).unwrap();
+    assert_eq!(
+        classify_dead_merge_receipt(
+            &root,
+            &foreign_status,
+            Some("cas-dead-foreign"),
+            Some("factory/worker-foreign"),
+            None,
+        ),
+        DeadMergeDisposition::Unknown,
+        "foreign declared work_target must fail closed to Unknown instead of falling back to default_repo"
+    );
+
+    // Run twice to prove idempotent notice deduplication even without merge-ci-retries/.
+    assert!(!directory(&root).exists());
+    retry_pending(&root, "sweep-factory").await.unwrap();
+    retry_pending(&root, "sweep-factory").await.unwrap();
+
+    // 1. Dead uncommitted receipt: interrupted + UNKNOWN + .active removed + one notice.
+    assert!(!dead_uncommitted_active.exists());
+    let updated: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&dead_uncommitted_receipt).unwrap()).unwrap();
+    assert_eq!(updated["state"], "interrupted");
+    assert_eq!(updated["mutation_outcome"], "UNKNOWN");
+
+    // 2. Dead already-landed receipt: completed + COMMITTED + .active removed + no error notice.
+    assert!(!dead_landed_active.exists());
+    let landed: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&dead_landed_receipt).unwrap()).unwrap();
+    assert_eq!(landed["state"], "completed");
+    assert_eq!(landed["mutation_outcome"], "COMMITTED");
+    assert!(
+        landed["commit"]
+            .as_str()
+            .is_some_and(|text| text.contains(&landed_target_tip)),
+        "landed receipt should name target tip: {landed}"
+    );
+
+    // 3 & 4. Live negative controls: completely untouched!
+    for (label, active, receipt) in [
+        ("live-locked", &live_locked_active, &live_locked_receipt),
+        ("live-pid", &live_pid_active, &live_pid_receipt),
+    ] {
+        assert!(active.exists(), "{label}: active pointer must remain untouched");
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(receipt).unwrap()).unwrap();
+        assert_eq!(saved["state"], "preparing", "{label}: state must stay preparing");
+        assert_eq!(saved["mutation_outcome"], "IN_PROGRESS", "{label}: outcome must stay IN_PROGRESS");
+    }
+    drop(live_running_lock);
+
+    // 5. Recycled PID with mismatched starttime: detected as dead and recovered.
+    if let Some((recycled_active, recycled_receipt)) = &recycled_case {
+        assert!(!recycled_active.exists());
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(recycled_receipt).unwrap()).unwrap();
+        assert_eq!(saved["state"], "interrupted");
+        assert_eq!(saved["mutation_outcome"], "UNKNOWN");
+    }
+
+    // 6. Foreign declared work_target: swept as interrupted/UNKNOWN, notice must NOT claim confirmed not on target.
+    assert!(!foreign_active.exists());
+    let foreign_after: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&foreign_receipt).unwrap()).unwrap();
+    assert_eq!(foreign_after["state"], "interrupted");
+    assert_eq!(foreign_after["mutation_outcome"], "UNKNOWN");
+
+    // Check deduplicated supervisor notices in prompt_queue.
+    let prompts = crate::store::open_prompt_queue_store(&root)
+        .unwrap()
+        .peek_all(20)
+        .unwrap();
+    let expected_notices = 2 + usize::from(recycled_case.is_some());
+    assert_eq!(
+        prompts.len(),
+        expected_notices,
+        "expected exactly {expected_notices} deduplicated notice(s): {prompts:?}"
+    );
+    let foreign_notice = prompts
+        .iter()
+        .find(|row| row.source == format!("lifecycle-wake:merge-receipt-interrupted:{foreign_id}"))
+        .expect("notice for foreign dead receipt");
+    assert!(
+        !foreign_notice.prompt.contains("confirmed not on target"),
+        "unverified foreign work_target must not claim confirmed uncommitted: {}",
+        foreign_notice.prompt
+    );
+    assert!(foreign_notice.prompt.contains("Check target ancestry"));
+    let uncommitted_notice = prompts
+        .iter()
+        .find(|row| row.source == format!("lifecycle-wake:merge-receipt-interrupted:{dead_uncommitted_id}"))
+        .expect("notice for dead uncommitted receipt");
+    assert_eq!(uncommitted_notice.target, "supervisor");
+    assert_eq!(uncommitted_notice.factory_session.as_deref(), Some("sweep-factory"));
+    assert!(uncommitted_notice.prompt.contains("cas-dead-uncommitted"));
+    let blocker = crate::prompt_revalidation::parse_blocker_envelope(&uncommitted_notice.prompt)
+        .expect("interrupted receipt notice must carry a corroborated blocker wake envelope");
+    assert_eq!(blocker.task_id.as_deref(), Some("cas-dead-uncommitted"));
+    assert!(
+        !prompts.iter().any(|row| row.prompt.contains("cas-dead-landed")
+            || row.prompt.contains("cas-live-locked")
+            || row.prompt.contains("cas-live-pid")),
+        "landed and live receipts must not emit interrupted notices: {prompts:?}"
+    );
 }

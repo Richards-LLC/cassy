@@ -85,7 +85,7 @@ impl ImpactHooks for Host {
                     .unwrap_or_else(|_| repo.join(".cas")),
             ),
         };
-        let count = codemap::evaluate_codemap_at(&measurement)
+        let count = codemap::evaluate_codemap_freshness_at(&measurement)
             .and_then(|evaluation| evaluation.structural_change_count());
         count.zip(measurement.last_commit(".claude/CODEMAP.md"))
     }

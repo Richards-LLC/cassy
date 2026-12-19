@@ -880,6 +880,7 @@ struct LedgerReport {
     projects: Vec<String>,
     turns: TurnTotals,
     turns_by_notice_kind: BTreeMap<String, TurnTotals>,
+    inbox_notices_by_kind: BTreeMap<String, usize>,
     wake_classification_missing_inputs: BTreeMap<String, usize>,
     turns_by_channel: BTreeMap<&'static str, TurnTotals>,
     /// Spend per task (local tasks by id, other projects' as `project/id`), then
@@ -1056,6 +1057,7 @@ fn build_report(cas_root: &Path, repo: &Path, release: Option<&str>) -> Result<L
     report.friction = friction_rows(cas_root, repo, &events, tasks);
     (report.speed, report.complexity) = {
         let db = conn.lock().map_err(|_| anyhow::anyhow!("scorecard database lock poisoned"))?;
+        report.inbox_notices_by_kind = inbox_notices_by_kind(&db, from, to, false)?;
         release_shape(
             &db, merges.as_deref().unwrap_or_default(), repo, &report.release, published,
             report.main_to_published_minutes, published_at,
@@ -1067,6 +1069,53 @@ fn build_report(cas_root: &Path, repo: &Path, release: Option<&str>) -> Result<L
         Err(reason) => unknown(reason),
     };
     Ok(report)
+}
+
+fn inbox_notices_by_kind(
+    db: &rusqlite::Connection,
+    from: Option<DateTime<Utc>>,
+    to: Option<DateTime<Utc>>,
+    inclusive_start: bool,
+) -> Result<BTreeMap<String, usize>> {
+    if !db.table_exists(None, "prompt_queue")? {
+        return Ok(BTreeMap::new());
+    }
+    let mut columns = db.prepare("PRAGMA table_info(prompt_queue)")?;
+    let names: std::collections::HashSet<String> = columns
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<_>>()?;
+    if !names.contains("kind") || !names.contains("created_at") {
+        return Ok(BTreeMap::new());
+    }
+    let mut stmt = db.prepare(
+        "SELECT kind, created_at FROM prompt_queue
+          WHERE kind IS NOT NULL AND (
+              kind = 'state'
+              OR kind LIKE 'state:%'
+              OR kind IN ('notice_digest', 'supervisor_digest', 'worker_peer_copy')
+          )",
+    )?;
+    let mut counts = BTreeMap::new();
+    for row in stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))? {
+        let (kind, created_at) = row?;
+        let Some(at) = scorers::sqlite_time(&created_at) else { continue };
+        let after_start = match from {
+            None => true,
+            Some(start) if inclusive_start => at >= start,
+            Some(start) => at.timestamp() > start.timestamp(),
+        };
+        let before_end = match to {
+            None => true,
+            Some(end) if inclusive_start => at < end,
+            Some(end) => at.timestamp() <= end.timestamp(),
+        };
+        if !(after_start && before_end) {
+            continue;
+        }
+        let label = cas_store::state_kind_name(&kind).unwrap_or(&kind).to_string();
+        *counts.entry(label).or_default() += 1;
+    }
+    Ok(counts)
 }
 
 /// Why a wake has no notice kind. Only this project's own agents can be looked
@@ -1181,6 +1230,7 @@ fn aggregate(
         projects: Vec::new(),
         turns: TurnTotals::default(),
         turns_by_notice_kind: BTreeMap::new(),
+        inbox_notices_by_kind: BTreeMap::new(),
         wake_classification_missing_inputs: BTreeMap::new(),
         turns_by_channel: BTreeMap::new(),
         spend_by_task: BTreeMap::new(),
@@ -1579,6 +1629,9 @@ fn render(report: &LedgerReport) -> String {
 
     for (kind, row) in &report.turns_by_notice_kind {
         let _ = writeln!(out, "  notice {kind}: {} wakes, {} no-op", row.wakes, row.no_op_wakes);
+    }
+    for (kind, count) in &report.inbox_notices_by_kind {
+        let _ = writeln!(out, "  inbox-only {kind}: {count}");
     }
     for (input, count) in &report.wake_classification_missing_inputs {
         let _ = writeln!(out, "    unknown input {input}: {count} wakes");
@@ -2567,5 +2620,127 @@ mod tests {
         };
         assert_eq!(release(&["cas", "scorecard", "--release", "v9.99.0"]).as_deref(), Some("v9.99.0"));
         assert_eq!(release(&["cas", "ledger", "report", "--release", "v9.99.0"]).as_deref(), Some("v9.99.0"));
+    }
+
+    #[test]
+    fn scorecard_reports_inbox_only_kinds_separately_cas_5bde() {
+        use cas_store::{
+            AgentStore, NotificationPriority, PromptQueueStore, QueueOrigin, SupervisorQueueStore,
+            TaskStore,
+        };
+        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(dir.path()).unwrap();
+        let agents = crate::store::open_agent_store(&root).unwrap();
+        let mut supervisor = cas_types::Agent::new_with_role(
+            "sup-id".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
+        );
+        supervisor.factory_session = Some("scorecard-sess".into());
+        agents.register(&supervisor).unwrap();
+
+        let tasks = crate::store::open_task_store_local(&root).unwrap();
+        let mut merged = cas_types::Task::new("cas-merged".into(), "Merged".into());
+        merged.status = cas_types::TaskStatus::Closed;
+        merged.deliverables.green_merge_commit = Some("b".repeat(40));
+        tasks.add(&merged).unwrap();
+
+        let notices = crate::store::open_supervisor_queue_store(&root).unwrap();
+        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+        let at = Utc::now().to_rfc3339();
+        let enqueue = |key: &str, source: &str, body: &str| {
+            queue
+                .enqueue_idempotent(
+                    source, "supervisor", body, Some("scorecard-sess"), None, None, key,
+                    Some(&QueueOrigin::Daemon),
+                )
+                .unwrap();
+        };
+
+        let skew_n = notices
+            .notify("sup-id", "supervisor_notice", r#"{"kind":"factory_binary_skew"}"#, NotificationPriority::High)
+            .unwrap();
+        enqueue(
+            "sc-skew",
+            &format!("supervisor-notice:{skew_n}"),
+            &format!("<cas-supervisor-notice kind=\"factory_binary_skew\" notification_id=\"{skew_n}\">\nold mcp\n</cas-supervisor-notice>"),
+        );
+
+        let held_n = notices
+            .notify(
+                "sup-id",
+                "supervisor_notice",
+                &serde_json::json!({"kind":"merge_outcome","context":{"task_id":"cas-held","task_status":"awaiting_merge","no_action":true}}).to_string(),
+                NotificationPriority::Normal,
+            )
+            .unwrap();
+        enqueue(
+            "sc-held",
+            &format!("supervisor-notice:{held_n}"),
+            &format!("<cas-supervisor-notice kind=\"merge_outcome\" notification_id=\"{held_n}\">\nheld\n</cas-supervisor-notice>"),
+        );
+
+        let landed_n = notices
+            .notify(
+                "sup-id",
+                "supervisor_notice",
+                &serde_json::json!({"kind":"merge_outcome","context":{"task_id":"cas-merged","task_status":"closed","landed":true}}).to_string(),
+                NotificationPriority::High,
+            )
+            .unwrap();
+        enqueue(
+            "sc-landed",
+            &format!("supervisor-notice:{landed_n}"),
+            &format!("<cas-supervisor-notice kind=\"merge_outcome\" notification_id=\"{landed_n}\">\nlanded\n</cas-supervisor-notice>"),
+        );
+
+        enqueue(
+            "sc-closed",
+            "lifecycle:1",
+            &format!("<task-lifecycle transition=\"task_closed\" task_id=\"cas-merged\" old=\"awaiting_merge\" new=\"closed\" actor=\"w\" occurrence=\"{at}\">closed</task-lifecycle>"),
+        );
+        enqueue(
+            "sc-started",
+            "lifecycle:2",
+            &format!("<task-lifecycle transition=\"task_started\" task_id=\"cas-start\" old=\"open\" new=\"in_progress\" actor=\"w\" occurrence=\"{at}\">started</task-lifecycle>"),
+        );
+        enqueue(
+            "sc-stall-1",
+            "lifecycle-wake:worker-attention:1",
+            "<worker-attention kind=\"supervisor_stalled\" worker=\"supervisor\" notification_id=\"1\">\nidle\n</worker-attention>\n\n<cas-blocker worker=\"ready work\">BLOCKED</cas-blocker>",
+        );
+        enqueue(
+            "sc-stall-2",
+            "lifecycle-wake:worker-attention:2",
+            "<worker-attention kind=\"progress_stalled\" worker=\"supervisor\" notification_id=\"2\">\nquiet\n</worker-attention>\n\n<cas-blocker worker=\"no factory progress\">BLOCKED</cas-blocker>",
+        );
+
+        let report = build_report(&root, dir.path(), None).unwrap();
+        let json = serde_json::to_value(&report).unwrap();
+        let expected = serde_json::json!({
+            "factory_binary_skew": 1,
+            "merge_outcome_held": 1,
+            "progress_stalled": 1,
+            "task_closed_after_merge": 1,
+            "task_started": 1,
+        });
+        assert_eq!(json["inbox_notices_by_kind"], expected);
+        assert!(json["inbox_notices_by_kind"].get("state").is_none());
+
+        let text = render(&report);
+        for line in [
+            "inbox-only factory_binary_skew: 1",
+            "inbox-only merge_outcome_held: 1",
+            "inbox-only progress_stalled: 1",
+            "inbox-only task_closed_after_merge: 1",
+            "inbox-only task_started: 1",
+        ] {
+            assert!(text.contains(line), "missing `{line}` in:\n{text}");
+        }
+
+        let since = Utc::now() - chrono::Duration::minutes(5);
+        let until = Utc::now() + chrono::Duration::minutes(5);
+        let window_report = window::build(&root, since, until).unwrap();
+        let window_json = serde_json::to_value(&window_report).unwrap();
+        assert_eq!(window_json["inbox_notices_by_kind"], expected);
     }
 }

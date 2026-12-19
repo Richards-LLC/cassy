@@ -44,7 +44,7 @@ pub use config::{
 pub use core::{FactoryCore, FactoryError, FactoryEvent, PaneId, PaneInfo, Result};
 pub use director::{
     ActiveLeaseSummary, AgentSummary, DirectorData, DirectorStores, EpicGroup, MergePipelineState,
-    TaskSummary,
+    TaskSummary, task_id_merge_in_flight, task_merge_in_flight,
 };
 pub use notify::{DaemonNotifier, notify_daemon, notify_socket_path};
 pub use recording::RecordingManager;
@@ -53,10 +53,12 @@ pub use routing::{
     CapabilityAvailability, CapabilityEvidence, CapabilitySnapshot, CapabilityStatus, Lane,
     LaneDefinition, LaneRegistry, Recipe, RecipeStatus, RouteIdentity, RouteRecipe,
     RoutingDecision, RoutingError, default_worker_effort_for_cli, default_worker_fallback_models, default_worker_model_for_cli,
-    default_effort_for_model, embedded_registry, model_harness, parse_registry,
+    default_effort_for_model, embedded_registry, is_frontier_balanced_lane,
+    lane_candidate_harnesses, model_harness, parse_registry,
     recipe_route_identity, registered_harnesses, registry, render_route_table,
-    render_spawn_recipes, resolve_lane, resolve_lane_from_registry, resolve_lane_specs,
-    validate_explicit, validate_lane_request,
+    render_spawn_recipes, resolve_lane, resolve_lane_from_registry,
+    resolve_lane_from_registry_with_preference, resolve_lane_specs,
+    resolve_lane_with_preference, validate_explicit, validate_lane_request,
     validate_model_matches_cli, is_claude_model_slug, validate_model_is_active,
     validate_model_slug, validate_model_slug_with, normalize_spec_for_harness,
 };

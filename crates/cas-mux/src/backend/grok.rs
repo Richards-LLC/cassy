@@ -57,6 +57,7 @@ impl Backend for Grok {
         if super::skill_catalog::is_cassy_worktree(&cwd) {
             config.env.push(("GROK_FOLDER_TRUST".to_string(), "false".to_string()));
         }
+        crate::gateway::apply(&mut config, launch.cas_root, launch.name);
         config
     }
 

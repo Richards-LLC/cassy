@@ -25,13 +25,12 @@ const FLAVORS: [(&str, builtin_catalog::Flavor); 3] = [
 ];
 
 /// Skills whose description, frontmatter and portability this task owns.
-const OWNED_SKILLS: [&str; 14] = [
+const OWNED_SKILLS: [&str; 13] = [
     "cas-test-audit",
     "cas-dataviz",
     "cas-technical-drawing",
     "cas-image-generate",
     "cli-routing",
-    "cas-nuxt-playwright",
     "cas-writing-tests",
     "cas-playwright-tests",
     "cas-retro",
@@ -305,25 +304,6 @@ fn artifact_writing_skills_do_not_disallow_write_and_edit() {
                 "{label} {skill} disallows tools its own artifact phase requires"
             );
         }
-    }
-}
-
-/// A stack-specific skill opts out of model invocation through frontmatter, not
-/// by shouting the opt-in inside the description.
-#[test]
-fn cas_nuxt_playwright_opts_out_through_frontmatter() {
-    for (label, flavor) in FLAVORS {
-        let content = builtin_catalog::find(flavor, "skills/cas-nuxt-playwright/SKILL.md");
-        let block = frontmatter(&content).expect("frontmatter");
-        assert!(
-            block.contains("disable-model-invocation: true"),
-            "{label} cas-nuxt-playwright must set disable-model-invocation: true"
-        );
-        assert!(
-            !block.contains("user-invocable:"),
-            "{label} cas-nuxt-playwright: user-invocable is the default and is redundant here"
-        );
-        let description = field(&content, "description").expect("description");
     }
 }
 

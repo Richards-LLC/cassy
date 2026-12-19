@@ -61,6 +61,11 @@ fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
 }
 
 #[test]
+fn agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_reads_cas_6d70a() {
+    real::agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_reads_cas_6d70a();
+}
+
+#[test]
 fn answers_to_terminal_questions_backfill_but_other_old_turns_do_not_cas_5c89() {
     real::answers_to_terminal_questions_backfill_but_other_old_turns_do_not_cas_5c89();
 }
@@ -103,6 +108,11 @@ fn codex_final_excludes_tool_output_and_keeps_markdown_and_reply_id() {
 #[test]
 fn codex_replay_recovers_a_predecessors_notice_only_for_the_same_route_cas_0be6() {
     real::codex_replay_recovers_a_predecessors_notice_only_for_the_same_route_cas_0be6();
+}
+
+#[test]
+fn codex_transcript_shell_rejects_process_exited_nonzero_and_captures_code_mode_reads_cas_6d70a() {
+    real::codex_transcript_shell_rejects_process_exited_nonzero_and_captures_code_mode_reads_cas_6d70a();
 }
 
 #[test]

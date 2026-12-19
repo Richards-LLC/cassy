@@ -7,6 +7,30 @@ pub enum DeliveryClass {
     Delete,
 }
 
+pub const STATE_KIND_PREFIX: &str = "state:";
+
+pub fn is_state_kind(kind: &str) -> bool {
+    kind == "state" || kind.starts_with(STATE_KIND_PREFIX)
+}
+
+pub fn state_kind_name(kind: &str) -> Option<&str> {
+    kind.strip_prefix(STATE_KIND_PREFIX)
+        .filter(|name| !name.is_empty())
+}
+
+pub(super) fn stored_state_kind(kind: &str) -> String {
+    let stripped = kind
+        .strip_prefix(STATE_KIND_PREFIX)
+        .or_else(|| kind.strip_prefix("notice:"))
+        .unwrap_or(kind)
+        .trim();
+    if stripped.is_empty() || stripped == "state" {
+        "state".to_string()
+    } else {
+        format!("{STATE_KIND_PREFIX}{stripped}")
+    }
+}
+
 pub fn delivery_class(kind: &str) -> DeliveryClass {
     explicit_class(kind).unwrap_or(DeliveryClass::Wake)
 }
@@ -18,15 +42,16 @@ pub(super) fn explicit_class(kind: &str) -> Option<DeliveryClass> {
         | "lifecycle_relay:task_blocked" | "worker_attention:progress_stalled"
         | "supervisor_unread" | "director_ci_failed"
         | "premerge_candidate_ready" | "director_ready_to_merge" | "task_awaiting_merge"
-        | "task_closed"
+        | "task_closed" | "worker_stalled" | "progress_stalled" | "supervisor_stalled"
         | "reminder_fired:time" | "peer_message:ask" | "peer_message:answer" | "peer_message:blocker" | "peer_message:secret"
         | "agent_msg:ask" | "agent_msg:answer"
         | "task_assignment" | "lifecycle:reopened" | "worker_stall_nudge"
         | "supervisor_mail" | "supervisor-handoff" | "delivery_stalled_operator" => Wake,
         "auto_clear_skipped_digest" | "lifecycle:closed" | "context_reset_notice" | "delete" => Delete,
         "merge_outcome_held" | "task_ready" | "train_merge"
+        | "factory_binary_skew" | "notice:factory_binary_skew" | "task_closed_after_merge"
         | "director_liveness" | "worker_status:in_progress" | "worker_status:partial"
-        | "worker_idle" | "worker_stalled" | "ack_receipt" | "batch_receipt_offer"
+        | "worker_idle" | "ack_receipt" | "batch_receipt_offer"
         | "release_closeout" | "progress_close_refused" | "supervisor_digest:quiet"
         | "delivery_stalled_notice" | "batch_close_hold" | "repeat-review-train-detached"
         | "auto_clear_done" | "supervisor_boot_prompt"
@@ -37,11 +62,12 @@ pub(super) fn explicit_class(kind: &str) -> Option<DeliveryClass> {
         | "peer_message:status" | "peer_message:receipt" | "peer_message:quiet" | "agent_msg:status"
         | "supervisor-wake-cap" | "delivery-watchdog-unchanged"
         | "state" | "notice_digest" | "supervisor_digest" | "worker_peer_copy" => State,
+        _ if is_state_kind(kind) => State,
         // cas-5a84: one rule for every CAS supervisor notice: it wakes. A
         // per-kind list here stored merge_outcome as state, so an idle
         // supervisor learned of a landed merge 64 min late.
         _ if kind.starts_with("notice:") || kind.starts_with("merge_ready:") || kind.starts_with("cut_ready:")
-            || kind.starts_with("reminder_fired:event:") => Wake,
+            || kind.starts_with("stall_alert:") || kind.starts_with("reminder_fired:event:") => Wake,
         _ => return None,
     })
 }
@@ -63,12 +89,88 @@ fn attribute<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 pub(super) struct Event {
     pub kind: String,
     pub boundary: Option<(String, String)>,
+    pub stall_subject: Option<String>,
+    pub landed_merge_task: Option<String>,
+}
+
+fn parse_stall_attention(prompt: &str) -> Option<(&'static str, String)> {
+    if !prompt.starts_with("<worker-attention ") {
+        return None;
+    }
+    let tag = prompt.split('>').next()?;
+    let kind = match attribute(tag, "kind")? {
+        "worker_stalled" => "worker_stalled",
+        "progress_stalled" | "worker_progress_stalled" => "progress_stalled",
+        "supervisor_stalled" => "supervisor_stalled",
+        _ => return None,
+    };
+    let worker = attribute(tag, "worker").unwrap_or_default().trim();
+    let task_id = attribute(tag, "task_id")
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let subject = if kind == "supervisor_stalled"
+        || (kind == "progress_stalled" && (worker.is_empty() || worker == "supervisor"))
+    {
+        serde_json::json!(["supervisor"]).to_string()
+    } else if let Some(task_id) = task_id {
+        serde_json::json!(["worker", worker, task_id]).to_string()
+    } else {
+        serde_json::json!(["worker", worker]).to_string()
+    };
+    Some((kind, subject))
+}
+
+fn task_closed_after_landed_merge(conn: &Connection, task_id: &str) -> Result<bool> {
+    if task_id.is_empty() {
+        return Ok(false);
+    }
+    if table_exists(conn, "tasks")?
+        && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1
+               AND CASE WHEN json_valid(deliverables) THEN
+                   COALESCE(json_extract(deliverables, '$.merge_conflicted'), 0) = 0
+                   AND (COALESCE(json_extract(deliverables, '$.green_merge_commit'), '') <> ''
+                        OR COALESCE(json_extract(deliverables, '$.delivery_pr_merge_commit'), '') <> ''
+                        OR COALESCE(json_extract(deliverables, '$.merge_commit'), '') <> '')
+               ELSE 0 END)",
+            [task_id],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        return Ok(true);
+    }
+    if table_exists(conn, "supervisor_queue")?
+        && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM supervisor_queue
+               WHERE event_type = 'supervisor_notice' AND json_valid(payload)
+                 AND json_extract(payload, '$.kind') = 'merge_outcome'
+                 AND json_extract(payload, '$.context.task_id') = ?1
+                 AND COALESCE(json_extract(payload, '$.context.no_action'), 0) = 0
+                 AND json_extract(payload, '$.context.refusal') IS NULL
+                 AND COALESCE(json_extract(payload, '$.context.retired'), 0) = 0
+                 AND (json_extract(payload, '$.context.task_status') = 'closed'
+                      OR COALESCE(json_extract(payload, '$.context.landed'), 0) = 1))",
+            [task_id],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 pub(super) fn event(conn: &Connection, source: &str, prompt: &str, daemon: bool) -> Result<Event> {
     let mut boundary = None;
+    let mut stall_subject = None;
+    let mut landed_merge_task = None;
     let (quiet, unframed) = split_quiet_marker(prompt);
     let lifecycle = daemon.then(|| cas_types::parse_lifecycle_envelope(&unframed)).flatten();
+    if daemon && !quiet
+        && let Some((stall_kind, subject)) = parse_stall_attention(prompt)
+    {
+        stall_subject = Some(subject);
+        return Ok(Event { kind: stall_kind.into(), boundary, stall_subject, landed_merge_task });
+    }
     let kind = if prompt.contains("<cas-blocker ") {
         "notice:blocker".into()
     } else if daemon && quiet
@@ -106,7 +208,7 @@ pub(super) fn event(conn: &Connection, source: &str, prompt: &str, daemon: bool)
         let tag = prompt.lines().next().unwrap_or_default();
         let notice = attribute(tag, "kind").unwrap_or_default();
         if !matches!(notice, "premerge_candidate_ready" | "premerge_verification" | "merge_outcome") {
-            return Ok(Event { kind: format!("notice:{notice}"), boundary });
+            return Ok(Event { kind: format!("notice:{notice}"), boundary, stall_subject, landed_merge_task });
         }
         let id = attribute(tag, "notification_id").and_then(|id| id.parse::<i64>().ok());
         let payload: Option<String> = if let Some(id) = id
@@ -118,11 +220,21 @@ pub(super) fn event(conn: &Connection, source: &str, prompt: &str, daemon: bool)
         if notice == "premerge_verification" {
             let armed = context["reason"].as_str() == Some(cas_types::CI_PENDING_RETRY_ARMED);
             let kind = if armed { "premerge_retry_armed".to_string() } else { format!("notice:{notice}") };
-            return Ok(Event { kind, boundary });
+            return Ok(Event { kind, boundary, stall_subject, landed_merge_task });
         }
         if notice == "merge_outcome" {
-            let kind = if context["no_action"] == true { "merge_outcome_held".to_string() } else { format!("notice:{notice}") };
-            return Ok(Event { kind, boundary });
+            let kind = if context["no_action"] == true {
+                "merge_outcome_held".to_string()
+            } else {
+                let landed = context["refusal"].is_null()
+                    && context["retired"] != true
+                    && (context["task_status"].as_str() == Some("closed") || context["landed"] == true);
+                if landed {
+                    landed_merge_task = context["task_id"].as_str().filter(|id| !id.is_empty()).map(str::to_string);
+                }
+                format!("notice:{notice}")
+            };
+            return Ok(Event { kind, boundary, stall_subject, landed_merge_task });
         }
         // The merge-ready boundary folds a repeat candidate into the one wake.
         boundary = context["task_id"].as_str().zip(context["branch_tip"].as_str())
@@ -148,15 +260,20 @@ pub(super) fn event(conn: &Connection, source: &str, prompt: &str, daemon: bool)
                 boundary = envelope.branch_tip.map(|tip| (envelope.task_id, tip));
                 "task_awaiting_merge".into()
             }
+            Some("task_closed") => {
+                if task_closed_after_landed_merge(conn, &envelope.task_id)? {
+                    "task_closed_after_merge".into()
+                } else {
+                    "task_closed".into()
+                }
+            }
             transition => transition.unwrap_or("task_lifecycle").into(),
         }
     } else if daemon && prompt.starts_with("<worker-attention ") {
         let kind = attribute(prompt.split('>').next().unwrap_or_default(), "kind").unwrap_or_default();
         match kind {
-            "worker_stalled" => "worker_stalled:decision".into(),
-            "worker_progress_stalled" | "progress_stalled" => "worker_attention:progress_stalled".into(),
             "worker_approval_pending" | "workers_died_together" | "pr_lane_failed" | "merged_close_blocked"
-            | "delivery_pr_merge_timeout" | "sweep_failed" | "supervisor_stalled" => "notice:blocker".into(),
+            | "delivery_pr_merge_timeout" | "sweep_failed" => "notice:blocker".into(),
             _ => kind.into(),
         }
     } else if daemon && cas_types::parse_ci_red_run_envelope(prompt).is_some() {
@@ -170,7 +287,7 @@ pub(super) fn event(conn: &Connection, source: &str, prompt: &str, daemon: bool)
     } else {
         source.into()
     };
-    Ok(Event { kind, boundary })
+    Ok(Event { kind, boundary, stall_subject, landed_merge_task })
 }
 
 pub(super) fn table_exists(conn: &Connection, table: &str) -> Result<bool> {
@@ -250,7 +367,7 @@ mod tests {
             ("worker", "status: in_progress\n<cas-worker-action kind=\"status\" worker=\"w\"></cas-worker-action>".into(), None, DeliveryClass::State),
             ("worker", "status: blocked\n<cas-worker-action kind=\"status\" worker=\"w\"></cas-worker-action>".into(), None, DeliveryClass::Wake),
             ("context_reset_notice", "reset".into(), None, DeliveryClass::Delete),
-            ("director", "restart".into(), Some(("factory_binary_skew", serde_json::json!({}))), DeliveryClass::Wake),
+            ("director", "restart".into(), Some(("factory_binary_skew", serde_json::json!({}))), DeliveryClass::State),
             ("director", "capacity".into(), Some(("capacity_wait", serde_json::json!({"decision_required":true}))), DeliveryClass::Wake),
             // cas-5a84: every notice kind wakes; merge_outcome is the refused merge
             // an idle supervisor heard of 47 min late.
@@ -323,7 +440,6 @@ mod tests {
                 "<worker-attention kind=\"{kind}\" worker=\"w\" notification_id=\"1\">Recovery is required.</worker-attention>"
             ), kind));
         }
-        defaults.push(("lifecycle-wake:worker-attention:2", "<worker-attention kind=\"worker_stalled\" worker=\"w\" task_id=\"cas-x\" notification_id=\"2\">Escalated stall.</worker-attention>".into(), "worker_stalled:decision"));
         defaults.push(("lifecycle-wake:worker-attention:3", "<worker-attention kind=\"worker_delivery_stalled\" worker=\"w\" task_id=\"cas-x\" notification_id=\"3\">Reconcile the merged PR approval.</worker-attention>".into(), "worker_delivery_stalled"));
         defaults.push(("merge-queue-ejection", "Start the returned task now.".into(), "merge-queue-ejection"));
         for kind in ["verification_close_recovery", "post_merge_close_recovery", "release_post_publish",
@@ -428,5 +544,223 @@ mod tests {
             assert!(rows.iter().any(|row| row.id == folded));
             assert!(!rows.iter().any(|row| row.id == ready));
         }
+    }
+
+    #[test]
+    fn quieted_notices_and_merged_stall_alerts_keep_distinct_kinds_cas_5bde() {
+        use crate::{
+            AgentStore, SqliteAgentStore, SqliteSupervisorQueueStore, SqliteTaskStore,
+            SupervisorQueueStore, TaskStore,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let queue = SqlitePromptQueueStore::open(dir.path()).unwrap();
+        queue.init().unwrap();
+        let notices = SqliteSupervisorQueueStore::open(dir.path()).unwrap();
+        notices.init().unwrap();
+        let agents = SqliteAgentStore::open(dir.path()).unwrap();
+        agents.init().unwrap();
+        let tasks = SqliteTaskStore::open(dir.path()).unwrap();
+        tasks.init().unwrap();
+
+        let mut supervisor = cas_types::Agent::new_with_role(
+            "sup-id".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
+        );
+        supervisor.factory_session = Some("sess".into());
+        agents.register(&supervisor).unwrap();
+
+        let kind_of = |id: i64| -> Option<String> {
+            queue.conn.lock().unwrap()
+                .query_row("SELECT kind FROM prompt_queue WHERE id=?1", [id], |row| row.get(0))
+                .unwrap()
+        };
+        let wakes = || -> Vec<i64> {
+            queue.peek_for_targets(&["supervisor"], Some("sess"), 100)
+                .unwrap()
+                .into_iter()
+                .map(|row| row.id)
+                .collect()
+        };
+        let enqueue_daemon = |key: &str, source: &str, body: &str| -> i64 {
+            match queue
+                .enqueue_idempotent(
+                    source, "supervisor", body, Some("sess"), None, None, key,
+                    Some(&QueueOrigin::Daemon),
+                )
+                .unwrap()
+            {
+                EnqueueIdempotentResult::Created(id) | EnqueueIdempotentResult::AlreadyExists(id) => id,
+            }
+        };
+        let at = Utc::now().to_rfc3339();
+        let closed_body = |task_id: &str| {
+            format!(
+                "<task-lifecycle transition=\"task_closed\" task_id=\"{task_id}\" old=\"awaiting_merge\" new=\"closed\" actor=\"w\" occurrence=\"{at}\">Task {task_id} closed</task-lifecycle>"
+            )
+        };
+
+        let skew_n = notices
+            .notify("sup-id", "supervisor_notice", r#"{"kind":"factory_binary_skew"}"#, NotificationPriority::High)
+            .unwrap();
+        let skew_id = enqueue_daemon(
+            "skew",
+            &format!("supervisor-notice:{skew_n}"),
+            &format!("<cas-supervisor-notice kind=\"factory_binary_skew\" notification_id=\"{skew_n}\">\nold mcp\n</cas-supervisor-notice>"),
+        );
+        assert_eq!(kind_of(skew_id).as_deref(), Some("state:factory_binary_skew"));
+        assert_eq!(delivery_class(kind_of(skew_id).as_deref().unwrap()), DeliveryClass::State);
+        assert!(!wakes().contains(&skew_id));
+        assert_eq!(queue.poll_named_for_recipient("supervisor", Some("sess"), &[skew_id]).unwrap().len(), 1);
+
+        let standalone_closed = enqueue_daemon("closed-standalone", "lifecycle:1", &closed_body("cas-nocode"));
+        assert_eq!(delivery_class(kind_of(standalone_closed).as_deref().unwrap_or("wake")), DeliveryClass::Wake);
+        assert!(wakes().contains(&standalone_closed));
+
+        let refused_n = notices
+            .notify(
+                "sup-id",
+                "supervisor_notice",
+                &serde_json::json!({"kind":"merge_outcome","context":{"task_id":"cas-refused","task_status":"awaiting_merge","refusal":"conflict"}}).to_string(),
+                NotificationPriority::High,
+            )
+            .unwrap();
+        let refused_notice = enqueue_daemon(
+            "merge-refused",
+            &format!("supervisor-notice:{refused_n}"),
+            &format!("<cas-supervisor-notice kind=\"merge_outcome\" notification_id=\"{refused_n}\">\nrefused\n</cas-supervisor-notice>"),
+        );
+        assert!(wakes().contains(&refused_notice));
+        let closed_after_refusal = enqueue_daemon("closed-refused", "lifecycle:2", &closed_body("cas-refused"));
+        assert_eq!(delivery_class(kind_of(closed_after_refusal).as_deref().unwrap_or("wake")), DeliveryClass::Wake);
+        assert!(wakes().contains(&closed_after_refusal));
+
+        let mut merged_task = cas_types::Task::new("cas-merged".into(), "Merged".into());
+        merged_task.status = cas_types::TaskStatus::Closed;
+        merged_task.deliverables.green_merge_commit = Some("a".repeat(40));
+        tasks.add(&merged_task).unwrap();
+        let closed_after_green = enqueue_daemon("closed-green", "lifecycle:3", &closed_body("cas-merged"));
+        assert_eq!(kind_of(closed_after_green).as_deref(), Some("state:task_closed_after_merge"));
+        assert!(!wakes().contains(&closed_after_green));
+
+        let landed_n = notices
+            .notify(
+                "sup-id",
+                "supervisor_notice",
+                &serde_json::json!({"kind":"merge_outcome","context":{"task_id":"cas-landed","task_status":"closed","landed":true}}).to_string(),
+                NotificationPriority::High,
+            )
+            .unwrap();
+        let landed_notice = enqueue_daemon(
+            "merge-landed",
+            &format!("supervisor-notice:{landed_n}"),
+            &format!("<cas-supervisor-notice kind=\"merge_outcome\" notification_id=\"{landed_n}\">\nlanded\n</cas-supervisor-notice>"),
+        );
+        assert!(wakes().contains(&landed_notice));
+        let closed_after_outcome = enqueue_daemon("closed-landed", "lifecycle:4", &closed_body("cas-landed"));
+        assert_eq!(kind_of(closed_after_outcome).as_deref(), Some("state:task_closed_after_merge"));
+        assert!(!wakes().contains(&closed_after_outcome));
+
+        let closed_before_outcome = enqueue_daemon("closed-race", "lifecycle:5", &closed_body("cas-race"));
+        assert!(wakes().contains(&closed_before_outcome));
+        let race_n = notices
+            .notify(
+                "sup-id",
+                "supervisor_notice",
+                &serde_json::json!({"kind":"merge_outcome","context":{"task_id":"cas-race","task_status":"closed","landed":true}}).to_string(),
+                NotificationPriority::High,
+            )
+            .unwrap();
+        let race_notice = enqueue_daemon(
+            "merge-race",
+            &format!("supervisor-notice:{race_n}"),
+            &format!("<cas-supervisor-notice kind=\"merge_outcome\" notification_id=\"{race_n}\">\nlanded\n</cas-supervisor-notice>"),
+        );
+        assert!(wakes().contains(&race_notice));
+        assert_eq!(kind_of(closed_before_outcome).as_deref(), Some("state:task_closed_after_merge"));
+        assert!(!wakes().contains(&closed_before_outcome));
+
+        let sup_stall = enqueue_daemon(
+            "stall-sup-1",
+            "lifecycle-wake:worker-attention:10",
+            "<worker-attention kind=\"supervisor_stalled\" worker=\"supervisor\" notification_id=\"10\">\nidle\n</worker-attention>\n\n<cas-blocker worker=\"ready work\">BLOCKED</cas-blocker>",
+        );
+        assert_eq!(kind_of(sup_stall).as_deref(), Some("stall_alert:[\"supervisor\"]"));
+        assert!(wakes().contains(&sup_stall));
+
+        let overlap_progress = enqueue_daemon(
+            "stall-prog-1",
+            "lifecycle-wake:worker-attention:11",
+            "<worker-attention kind=\"progress_stalled\" worker=\"supervisor\" notification_id=\"11\">\nquiet\n</worker-attention>\n\n<cas-blocker worker=\"no factory progress\">BLOCKED</cas-blocker>",
+        );
+        assert_eq!(kind_of(overlap_progress).as_deref(), Some("state:progress_stalled"));
+        assert!(!wakes().contains(&overlap_progress));
+
+        let repeat_sup = enqueue_daemon(
+            "stall-sup-2",
+            "lifecycle-wake:worker-attention:12",
+            "<worker-attention kind=\"supervisor_stalled\" worker=\"supervisor\" notification_id=\"12\">\nstill idle\n</worker-attention>\n\n<cas-blocker worker=\"ready work\">BLOCKED</cas-blocker>",
+        );
+        assert_eq!(kind_of(repeat_sup).as_deref(), Some("state:supervisor_stalled"));
+        assert!(!wakes().contains(&repeat_sup));
+
+        let worker_stall = enqueue_daemon(
+            "stall-w1-1",
+            "lifecycle-wake:worker-attention:13",
+            "<worker-attention kind=\"worker_stalled\" worker=\"w1\" task_id=\"cas-w1\" notification_id=\"13\">\nstalled\n</worker-attention>",
+        );
+        assert_eq!(kind_of(worker_stall).as_deref(), Some("stall_alert:[\"worker\",\"w1\",\"cas-w1\"]"));
+        assert!(wakes().contains(&worker_stall));
+
+        let worker_progress_overlap = enqueue_daemon(
+            "stall-w1-prog",
+            "lifecycle-wake:worker-attention:14",
+            "<worker-attention kind=\"progress_stalled\" worker=\"w1\" task_id=\"cas-w1\" notification_id=\"14\">\nquiet\n</worker-attention>\n\n<cas-blocker worker=\"no factory progress\" task_id=\"cas-w1\">BLOCKED</cas-blocker>",
+        );
+        assert_eq!(kind_of(worker_progress_overlap).as_deref(), Some("state:progress_stalled"));
+        assert!(!wakes().contains(&worker_progress_overlap));
+
+        let worker_stall_dup = enqueue_daemon(
+            "stall-w1-2",
+            "lifecycle-wake:worker-attention:15",
+            "<worker-attention kind=\"worker_stalled\" worker=\"w1\" task_id=\"cas-w1\" notification_id=\"15\">\nstill stalled\n</worker-attention>",
+        );
+        assert_eq!(kind_of(worker_stall_dup).as_deref(), Some("state:worker_stalled"));
+        assert!(!wakes().contains(&worker_stall_dup));
+
+        let other_worker_stall = enqueue_daemon(
+            "stall-w2-1",
+            "lifecycle-wake:worker-attention:16",
+            "<worker-attention kind=\"worker_stalled\" worker=\"w2\" task_id=\"cas-w2\" notification_id=\"16\">\nother stalled\n</worker-attention>",
+        );
+        assert_eq!(kind_of(other_worker_stall).as_deref(), Some("stall_alert:[\"worker\",\"w2\",\"cas-w2\"]"));
+        assert!(wakes().contains(&other_worker_stall));
+
+        queue.acknowledge_for_recipients(sup_stall, &["supervisor".into()], None).unwrap();
+        let fresh_prog = enqueue_daemon(
+            "stall-prog-2",
+            "lifecycle-wake:worker-attention:17",
+            "<worker-attention kind=\"progress_stalled\" worker=\"supervisor\" notification_id=\"17\">\nfresh stall\n</worker-attention>\n\n<cas-blocker worker=\"no factory progress\">BLOCKED</cas-blocker>",
+        );
+        assert_eq!(kind_of(fresh_prog).as_deref(), Some("stall_alert:[\"supervisor\"]"));
+        assert!(wakes().contains(&fresh_prog));
+
+        let dup_sup_after_prog = enqueue_daemon(
+            "stall-sup-3",
+            "lifecycle-wake:worker-attention:18",
+            "<worker-attention kind=\"supervisor_stalled\" worker=\"supervisor\" notification_id=\"18\">\ndup\n</worker-attention>\n\n<cas-blocker worker=\"ready work\">BLOCKED</cas-blocker>",
+        );
+        assert_eq!(kind_of(dup_sup_after_prog).as_deref(), Some("state:supervisor_stalled"));
+        assert!(!wakes().contains(&dup_sup_after_prog));
+
+        let reply_origin = QueueOrigin::RegisteredAgent { agent_id: "sup-id".into() };
+        queue
+            .enqueue_urgent_with_outcome("supervisor", "w1", "resume", Some("sess"), None, None, false, Some(&reply_origin))
+            .unwrap();
+        let after_action_stall = enqueue_daemon(
+            "stall-sup-4",
+            "lifecycle-wake:worker-attention:19",
+            "<worker-attention kind=\"supervisor_stalled\" worker=\"supervisor\" notification_id=\"19\">\nafter action\n</worker-attention>\n\n<cas-blocker worker=\"ready work\">BLOCKED</cas-blocker>",
+        );
+        assert_eq!(kind_of(after_action_stall).as_deref(), Some("stall_alert:[\"supervisor\"]"));
+        assert!(wakes().contains(&after_action_stall));
     }
 }

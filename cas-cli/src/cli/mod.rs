@@ -795,7 +795,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
     // `initialize_telemetry` spawns its background thread. Any
     // `std::env::set_var` after that spawn is UB in a multi-threaded
     // process. Only mutates env for the factory command path.
-    if matches!(
+    let early_cas_root = if matches!(
         cli.command,
         Some(Commands::Factory(_))
             | Some(Commands::Codex(_))
@@ -804,21 +804,24 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             | Some(Commands::Claude(_))
             | None
     ) {
-        let early_cas_root = find_cas_root().ok();
-        factory::apply_resource_contention_env(early_cas_root.as_deref());
-    }
+        let root = find_cas_root().ok();
+        factory::apply_resource_contention_env(root.as_deref());
+        root
+    } else {
+        None
+    };
 
     // Select the Claude account for `cas claude <profile>` here, for the same
     // reason: `set_var` must land while the process is still single-threaded.
     // The factory supervisor pane and every spawned worker inherit it.
     if let Some(Commands::Claude(claude_args)) = &cli.command {
-        claude::apply_profile_env(claude_args)?;
+        claude::apply_profile_env(claude_args, early_cas_root.as_deref())?;
     }
     // Same for `cas codex <profile>`: CODEX_HOME must be exported while the
     // process is single-threaded, so the supervisor pane and every codex worker
     // inherit the selected ChatGPT account (cas-9cc3).
     if let Some(Commands::Codex(codex_args)) = &cli.command {
-        codex::apply_profile_env(codex_args)?;
+        codex::apply_profile_env(codex_args, early_cas_root.as_deref())?;
     }
 
     initialize_telemetry();

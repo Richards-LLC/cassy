@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use crate::shared_db::ImmediateTx;
 use crate::supervisor_queue_store::NotificationPriority;
 mod delivery_classification;
-pub use delivery_classification::{DeliveryClass, delivery_class};
+pub use delivery_classification::{DeliveryClass, delivery_class, is_state_kind, state_kind_name};
 mod recipient_delivery;
 pub use recipient_delivery::RecipientDelivery;
 mod schema;
@@ -370,11 +370,13 @@ pub const PEER_COPY_KIND: &str = "worker_peer_copy";
 /// trigger a daemon transport delivery.
 const NOT_NOTICE_DIGEST_SQL: &str = "AND NOT (
      COALESCE(kind, '') IN ('state', 'delete', 'worker_peer_copy', 'supervisor_digest')
+     OR COALESCE(kind, '') LIKE 'state:%'
      OR (COALESCE(origin_kind, '') = 'daemon' AND (COALESCE(kind, '') = 'notice_digest'
      OR (source = 'delivery-watchdog' AND COALESCE(kind, '') = 'recovery_reference'))))";
 
 /// Hook drains exclude digests; recovery cards have their own filter below.
 const NOT_NOTICE_DIGEST_Q_SQL: &str = "AND NOT (COALESCE(q.kind, '') IN ('state', 'delete', 'worker_peer_copy', 'supervisor_digest')
+     OR COALESCE(q.kind, '') LIKE 'state:%'
      OR (COALESCE(q.origin_kind, '') = 'daemon' AND COALESCE(q.kind, '') = 'notice_digest'))";
 
 const SUPERVISOR_RELAY_DRAFT_HOLD_SQL: &str = "COALESCE(q.last_pending_detail,
@@ -397,7 +399,8 @@ const NOT_RECOVERY_REFERENCE_Q_SQL: &str = "AND NOT (COALESCE(q.origin_kind, '')
 /// ready or merge request, also `state`, has no status envelope and stays out.
 const ONLY_NOTICE_DIGEST_Q_SQL: &str = "AND (COALESCE(q.kind, '') IN ('worker_peer_copy', 'supervisor_digest')
      OR (COALESCE(q.origin_kind, '') = 'daemon' AND COALESCE(q.kind, '') = 'notice_digest')
-     OR (COALESCE(q.kind, '') = 'state' AND COALESCE(q.origin_kind, '') = 'registered_agent'
+     OR ((COALESCE(q.kind, '') = 'state' OR COALESCE(q.kind, '') LIKE 'state:%')
+         AND COALESCE(q.origin_kind, '') = 'registered_agent'
          AND (q.prompt LIKE '<cas-message-quiet/>%'
               OR (q.prompt LIKE '[CAS reply:%'
                   AND substr(q.prompt, instr(q.prompt, char(10)) + 1) LIKE '<cas-message-quiet/>%')
@@ -5128,7 +5131,7 @@ impl SqlitePromptQueueStore {
                      OR EXISTS (SELECT 1 FROM prompt_queue_recipient_transport rt
                                 WHERE rt.prompt_id = q.id)
                      {registered_here}),
-                    COALESCE(q.origin_kind, '') = 'daemon' AND COALESCE(q.kind, '') IN ('state', 'delete')
+                    COALESCE(q.origin_kind, '') = 'daemon' AND (COALESCE(q.kind, '') IN ('state', 'delete') OR COALESCE(q.kind, '') LIKE 'state:%')
              FROM prompt_queue q WHERE q.id = ?"
         );
         let mut classify = tx.prepare(&classify_sql)?;
@@ -5563,7 +5566,7 @@ impl SqlitePromptQueueStore {
         // cas-7aca: state, so neither transported nor digested. cas-757f: a
         // quarantine sweep's notice is inbox-only, never a wake.
         let kind = if digest {
-            Some("state")
+            Some("state:delivery_abandoned_ended")
         } else {
             (inbox_only && !operator).then_some(NOTICE_DIGEST_KIND)
         };
@@ -5840,6 +5843,7 @@ impl SqlitePromptQueueStore {
                {UNSURFACED_UNLESS_EXPLICIT_ACK_SQL}
                {NOT_RECOVERY_REFERENCE_Q_SQL}
                AND COALESCE(q.kind, '') NOT IN ('state', 'delete')
+               AND COALESCE(q.kind, '') NOT LIKE 'state:%'
                {deliverable_sql}
                AND (q.target = ? OR q.target = 'all_workers')
                {audience_sql}
@@ -5909,12 +5913,13 @@ fn alarm_needs_response_on_conn(conn: &Connection, prompt_id: i64) -> Result<boo
             ))
         },
     )?;
-    if matches!(
-        kind.as_deref(),
-        Some(
-            "state" | "delete" | "receipt" | "informational" | "supervisor_digest" | NOTICE_DIGEST_KIND | PEER_COPY_KIND
-        )
-    ) || split_quiet_marker(&text).0
+    if kind.as_deref().is_some_and(|kind| {
+        delivery_classification::is_state_kind(kind)
+            || matches!(
+                kind,
+                "delete" | "receipt" | "informational" | "supervisor_digest" | NOTICE_DIGEST_KIND | PEER_COPY_KIND
+            )
+    }) || split_quiet_marker(&text).0
     {
         return Ok(false);
     }
@@ -5978,6 +5983,78 @@ fn reported_tip(prompt: &str) -> Option<String> {
     })
 }
 
+const STALL_ALERT_DEDUPE_WINDOW_SECS: i64 = 45 * 60;
+
+fn stall_alert_is_active(
+    conn: &Connection,
+    session: Option<&str>,
+    has_agents: bool,
+    episode: &str,
+) -> Result<bool> {
+    let cutoff = (Utc::now() - chrono::Duration::seconds(STALL_ALERT_DEDUPE_WINDOW_SECS)).to_rfc3339();
+    let supervisor_origin = if has_agents {
+        "OR (act.origin_kind = 'registered_agent' AND EXISTS (
+             SELECT 1 FROM agents sup
+              WHERE sup.id = act.origin_agent_id
+                AND sup.role = 'supervisor'
+                AND sup.factory_session IS q.factory_session
+         ))"
+    } else {
+        ""
+    };
+    let sql = format!(
+        "SELECT EXISTS(
+             SELECT 1 FROM prompt_queue q
+              WHERE q.factory_session IS ?1
+                AND q.kind = ?2
+                AND COALESCE(q.highest_stage, 'enqueued') NOT IN ('dropped', 'suppressed', 'abandoned')
+                AND q.acked_at IS NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM prompt_queue_recipient_ack ack
+                     WHERE ack.prompt_id = q.id
+                )
+                AND (
+                    (q.processed_at IS NULL
+                     AND q.transport_delivered_at IS NULL
+                     AND NOT EXISTS (
+                         SELECT 1 FROM prompt_queue_recipient_seen seen
+                          WHERE seen.prompt_id = q.id
+                            AND seen.source IN ('inbox_poll', 'hook_surfaced', 'observed_wake')
+                     ))
+                    OR julianday(q.created_at) >= julianday(?3)
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM prompt_queue act
+                     WHERE act.factory_session IS q.factory_session
+                       AND act.id > q.id
+                       AND COALESCE(act.origin_kind, '') <> 'daemon'
+                       AND lower(act.source) <> lower(act.target)
+                       AND (lower(act.source) = lower(q.target)
+                            OR lower(act.source) = 'supervisor'
+                            {supervisor_origin})
+                )
+         )"
+    );
+    Ok(conn.query_row(&sql, params![session, episode, cutoff], |row| row.get(0))?)
+}
+
+fn digest_closed_after_merge(conn: &Connection, task_id: &str) -> Result<()> {
+    if task_id.is_empty() {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE prompt_queue SET kind = 'state:task_closed_after_merge'
+          WHERE processed_at IS NULL AND transport_delivered_at IS NULL AND acked_at IS NULL
+            AND urgent = 0 AND origin_kind = 'daemon'
+            AND (kind IS NULL OR kind = 'task_closed')
+            AND instr(prompt, '<task-lifecycle ') > 0
+            AND instr(prompt, 'transition=\"task_closed\"') > 0
+            AND instr(prompt, ?1) > 0",
+        [format!("task_id=\"{task_id}\"")],
+    )?;
+    Ok(())
+}
+
 fn supervisor_delivery_kind(
     conn: &Connection,
     source: &str,
@@ -5987,7 +6064,6 @@ fn supervisor_delivery_kind(
     urgent: bool,
     origin: Option<&QueueOrigin>,
 ) -> Result<Option<String>> {
-    const DIGEST: &str = "state";
     if urgent
         || is_operator_target(target)
         || !matches!(
@@ -6000,12 +6076,23 @@ fn supervisor_delivery_kind(
     let has_agents = agents_table_exists(conn)?;
     let daemon = matches!(origin, Some(QueueOrigin::Daemon));
     let event = delivery_classification::event(conn, source, prompt, daemon)?;
+    if let Some(task_id) = event.landed_merge_task.as_deref() {
+        digest_closed_after_merge(conn, task_id)?;
+    }
     let wake_kind = delivery_classification::explicit_class(&event.kind).is_none()
         .then(|| event.kind.clone());
     match delivery_class(&event.kind) {
-        DeliveryClass::State => return Ok(Some("state".into())),
+        DeliveryClass::State => return Ok(Some(delivery_classification::stored_state_kind(&event.kind))),
         DeliveryClass::Delete => return Ok(Some("delete".into())),
         DeliveryClass::Wake => {}
+    }
+    if let Some(subject) = event.stall_subject {
+        let episode = format!("stall_alert:{subject}");
+        return Ok(Some(if stall_alert_is_active(conn, session, has_agents, &episode)? {
+            delivery_classification::stored_state_kind(&event.kind)
+        } else {
+            episode
+        }));
     }
     if !matches!(event.kind.as_str(), "premerge_candidate_ready" | "director_ready_to_merge" | "task_awaiting_merge")
         && !(event.kind == "wake" && !daemon)
@@ -6122,10 +6209,10 @@ fn supervisor_delivery_kind(
             params![task, head], |row| row.get::<_, bool>(0),
         )?
     {
-        return Ok(Some(DIGEST.into()));
+        return Ok(Some(delivery_classification::stored_state_kind("merge_ready_landed")));
     }
     if delivery_classification::automatic_merge_pending(conn, &task, &head)? {
-        return Ok(Some(DIGEST.into()));
+        return Ok(Some(delivery_classification::stored_state_kind("merge_ready_automatic")));
     }
     // cas-8681: request_changes advances the task's delivery cycle, so a re-park
     // at the same tip after it is a new episode with its own wake. Cycle 1 keeps
@@ -6138,15 +6225,24 @@ fn supervisor_delivery_kind(
         ).optional()?.unwrap_or(0)
     } else { 0 };
     let mut key = vec![serde_json::json!(supervisor), serde_json::json!(task), serde_json::json!(head)];
+    let cycle_key = if cycle > 1 { cycle } else { 0 };
     if cycle > 1 { key.push(serde_json::json!(cycle)); }
     let episode = format!("merge_ready:{}", serde_json::Value::Array(key));
     let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM prompt_queue WHERE factory_session IS ?1 AND kind=?2
+        "SELECT EXISTS(SELECT 1 FROM prompt_queue WHERE factory_session IS ?1
+           AND kind GLOB 'merge_ready:*'
+           AND json_extract(CASE WHEN json_valid(substr(kind,13)) THEN substr(kind,13) ELSE '[]' END, '$[1]')=?2
+           AND json_extract(CASE WHEN json_valid(substr(kind,13)) THEN substr(kind,13) ELSE '[]' END, '$[2]')=?3
+           AND COALESCE(json_extract(CASE WHEN json_valid(substr(kind,13)) THEN substr(kind,13) ELSE '[]' END, '$[3]'), 0)=?4
            AND COALESCE(highest_stage,'enqueued') NOT IN ('dropped','suppressed','abandoned'))",
-        params![session, episode],
+        params![session, task, head, cycle_key],
         |row| row.get(0),
     )?;
-    Ok(Some(if exists { DIGEST.into() } else { episode }))
+    Ok(Some(if exists {
+        delivery_classification::stored_state_kind("merge_ready_duplicate")
+    } else {
+        episode
+    }))
 }
 
 pub(crate) fn digest_merged_readiness(conn: &Connection, task_id: &str) -> Result<()> {
@@ -6156,7 +6252,7 @@ pub(crate) fn digest_merged_readiness(conn: &Connection, task_id: &str) -> Resul
         return Ok(());
     }
     conn.execute(
-        "UPDATE prompt_queue SET kind='state'
+        "UPDATE prompt_queue SET kind='state:merge_ready_landed'
          WHERE processed_at IS NULL AND transport_delivered_at IS NULL AND acked_at IS NULL
            AND urgent=0 AND kind GLOB 'merge_ready:*'
            AND json_extract(CASE WHEN json_valid(substr(kind,13)) THEN substr(kind,13) ELSE '[]' END, '$[1]')=?1
@@ -7170,7 +7266,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 "SELECT id, prompt, summary, kind FROM prompt_queue
                  WHERE factory_session = ? AND origin_agent_id = ?
                    AND processed_at IS NULL AND transport_delivered_at IS NULL
-                   AND (kind IS NULL OR kind IN ('state', 'supervisor_digest') OR
+                   AND (kind IS NULL OR kind IN ('state', 'supervisor_digest') OR kind LIKE 'state:%' OR
                        json_extract(CASE WHEN json_valid(attribution_json) THEN attribution_json ELSE '{}' END,
                            '$.delivery_classification.default_wake')=1)
                    AND COALESCE(highest_stage, 'enqueued')
@@ -7196,7 +7292,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 // Quiet actions still fold; a digest of an independent merge
                 // episode must retain its own evidence and reservation.
                 (old_kind.is_none() || old_kind.as_deref().is_some_and(|kind| delivery_classification::explicit_class(kind).is_none()) || split_quiet_marker(old_prompt).0
-                    || (old_kind.as_deref() == Some("state") && old_prompt.rsplit_once("<cas-worker-action ")
+                    || (old_kind.as_deref().is_some_and(delivery_classification::is_state_kind) && old_prompt.rsplit_once("<cas-worker-action ")
                         .is_some_and(|(_, tag)| tag.starts_with("kind=\"status\""))))
                     && old_prompt.ends_with("</cas-worker-action>")
                     && ["status", "ready"].iter().any(|kind| {
@@ -7387,7 +7483,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             tx.execute(
                 "INSERT INTO prompt_queue (source, target, prompt, created_at, factory_session, summary, priority, urgent, origin_agent_id, origin_kind, kind) \
                  VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
-                params![source, supervisor, supervisor_copy, now_text, factory_session, summary, priority, origin_agent_id, origin_kind, "state"],
+                params![source, supervisor, supervisor_copy, now_text, factory_session, summary, priority, origin_agent_id, origin_kind, "state:worker_peer_copy"],
             )?;
             let supervisor_copy_id = tx.last_insert_rowid();
             // cas-7aca: the original is classified like any other enqueue, so
@@ -7818,6 +7914,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                    OR COALESCE(q.dedupe_key, '') LIKE 'commander-mirror:%'
                ))
                AND COALESCE(q.kind, '') NOT IN ('state', 'delete', 'receipt', 'informational', 'notice_digest', 'supervisor_digest', 'worker_peer_copy')
+               AND COALESCE(q.kind, '') NOT LIKE 'state:%'
                AND q.prompt NOT LIKE '<cas-message-quiet/>%'
                AND q.source NOT LIKE 'lifecycle:%'
                AND q.source NOT LIKE 'lifecycle-wake:%'
@@ -7944,10 +8041,11 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             )?;
             let retry = delivery_retry_on_conn(&tx, prompt_id)?.narrative();
             let notice = format!("{notice}\nDelivery retry state: {retry}.\nChannel degraded at first detection: {unread} unconfirmed message(s) for {recipient} since {}. Further delivery-stalled notices are paused until the recipient reads or acknowledges a message.", since.as_deref().unwrap_or("unknown"));
-            let kind = match delivery_class(if is_operator_target(&recipient) { "delivery_stalled_operator" } else { "delivery_stalled_notice" }) {
+            let bounce_kind = if is_operator_target(&recipient) { "delivery_stalled_operator" } else { "delivery_stalled_notice" };
+            let kind = match delivery_class(bounce_kind) {
                 DeliveryClass::Wake => None,
-                DeliveryClass::State => Some("state"),
-                DeliveryClass::Delete => Some("delete"),
+                DeliveryClass::State => Some(delivery_classification::stored_state_kind(bounce_kind)),
+                DeliveryClass::Delete => Some("delete".to_string()),
             };
             let inserted = tx.execute(
                 "INSERT OR IGNORE INTO prompt_queue
@@ -8078,6 +8176,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         let worker_rows = if agents_table_exists(&conn)? {
             "OR (q.origin_kind = 'registered_agent'
                  AND COALESCE(q.kind, '') NOT IN ('state', 'delete', 'receipt', 'informational', 'notice_digest', 'worker_peer_copy')
+                 AND COALESCE(q.kind, '') NOT LIKE 'state:%'
                  AND instr(q.prompt, '<cas-message-quiet/>') = 0
                  AND EXISTS (SELECT 1 FROM agents w WHERE w.id = q.origin_agent_id
                      AND w.role = 'worker' AND w.factory_session IS q.factory_session))"
@@ -13647,7 +13746,7 @@ mod tests {
                 .unwrap()
         };
         let status = "status: in_progress\n<cas-worker-action kind=\"status\" worker=\"w\"></cas-worker-action>";
-        assert_eq!(kind(status).as_deref(), Some("state"));
+        assert_eq!(kind(status).as_deref(), Some("state:agent_msg:status"));
         assert_eq!(kind("which retry default?"), None);
     }
 

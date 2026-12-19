@@ -668,7 +668,7 @@ pub fn cas_20d3_green_pushed_tip_signals_once_when_park_was_refused() {
         let queue = crate::store::open_prompt_queue_store(&f.app.cas_dir).unwrap();
         let director = crate::factory::daemon::runtime::delivery::enqueue_merge_ready_prompt(
             &f.app.cas_dir, session, prompt,
-        ).unwrap();
+        ).unwrap().expect("merge-ready prompt must enqueue");
         let row = queue.queued_prompt(director).unwrap().unwrap();
         assert!(crate::factory::daemon::runtime::delivery::parse_merge_ready_prompt(
             &row.target, &row.prompt).unwrap().is_merge_ready());
@@ -726,7 +726,7 @@ pub fn cas_20d3_green_pushed_tip_signals_once_when_park_was_refused() {
         assert_eq!(newer.len(), 1);
         let next = crate::factory::daemon::runtime::delivery::enqueue_merge_ready_prompt(
             &f.app.cas_dir, session, &newer[0],
-        ).unwrap();
+        ).unwrap().expect("newer pushed tip must enqueue");
         assert!(queue.peek_for_targets(&[&prompt.target], Some(session), 10).unwrap().iter().any(|row| row.id == next),
             "a different pushed tip gets its own action");
         let next_row = queue.queued_prompt(next).unwrap().unwrap();
@@ -1744,7 +1744,7 @@ pub fn remote_crown_gets_one_ready_wake_for_the_green_delivery() {
 
     let queue = crate::store::open_prompt_queue_store(&root).unwrap();
     let store = crate::store::open_task_store_local(&root).unwrap();
-    let queued = crate::factory::daemon::runtime::delivery::enqueue_merge_ready_prompt(&root, "crown-session", &prompts[0]).unwrap();
+    let queued = crate::factory::daemon::runtime::delivery::enqueue_merge_ready_prompt(&root, "crown-session", &prompts[0]).unwrap().expect("crown holder merge prompt must enqueue");
     let row = queue.queued_prompt(queued).unwrap().unwrap();
     let ready = || crate::factory::daemon::runtime::queue_and_events::read_row_facts(
         &root, queue.as_ref(), Some(store.as_ref()), &[], &row).director_ready;
@@ -1866,10 +1866,16 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
         std::fs::write(queued.join(&dispatch.id), b"").unwrap();
 
         let prompts = f.relay();
+        assert!(
+            prompts.iter().all(|prompt| !prompt.is_merge_ready()),
+            "cas-bf5ff: queued_on_verdict merge in flight suppresses READY TO MERGE: {prompts:?}"
+        );
+
+        std::fs::remove_file(queued.join(&dispatch.id)).unwrap();
+        let prompts = f.relay();
         assert_eq!(prompts.len(), 1, "{prompts:?}");
         assert!(prompts[0].is_merge_ready());
         let text = &prompts[0].text;
-        assert!(text.contains("queued_on_verdict"), "{text}");
         assert!(text.contains("pending"), "{text}");
         assert!(text.contains(&dispatch.id), "{text}");
         assert!(has_worktree_merge(text), "{text}");
@@ -1947,22 +1953,11 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
         )
         .unwrap();
 
-        let mut prompt = f
-            .relay()
-            .into_iter()
-            .find(|prompt| prompt.is_merge_ready())
-            .expect("active ready delivery must emit READY TO MERGE");
-        assert!(prompt.text.contains("preparing"), "{}", prompt.text);
-        assert!(prompt.text.contains("191bec72"), "{}", prompt.text);
-        assert!(has_worktree_merge(&prompt.text), "{}", prompt.text);
         assert!(
-            !has_gh_pr_op(&prompt.text, "create") && !has_gh_pr_op(&prompt.text, "merge"),
-            "{}",
-            prompt.text
+            f.relay().iter().all(|prompt| !prompt.is_merge_ready()),
+            "cas-bf5ff: live preparing merge receipt suppresses READY TO MERGE"
         );
 
-        // Once the receipt's process is no longer alive, refresh clears the
-        // stale pipeline state on the same tip and restores the PR route.
         std::fs::write(
             &receipt_path,
             serde_json::json!({
@@ -1976,6 +1971,11 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
             .to_string(),
         )
         .unwrap();
+        let mut prompt = f
+            .relay()
+            .into_iter()
+            .find(|prompt| prompt.is_merge_ready())
+            .expect("dead-PID receipt must restore READY TO MERGE");
         assert!(f.app.refresh_prompt_for_delivery(&mut prompt));
         assert!(!prompt.text.contains("191bec72"), "{}", prompt.text);
         assert!(!has_worktree_merge(&prompt.text), "{}", prompt.text);
@@ -2145,19 +2145,20 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
         assert!(has_gh_pr_op(&prompt.text, "create"), "{}", prompt.text);
         assert!(has_gh_pr_op(&prompt.text, "merge"), "{}", prompt.text);
 
-        // Once delivery_pr_number is present, camelCase structuredContent is read.
         let tasks = crate::store::open_task_store_local(&f.app.cas_dir).unwrap();
         let mut task = tasks.get("cas-9efb-test").unwrap();
         task.deliverables.delivery_pr_number = Some(42);
         tasks.update(&task).unwrap();
-        assert!(f.app.refresh_prompt_for_delivery(&mut prompt));
-        assert!(prompt.text.contains("delivery_pr_merge_queued"), "{}", prompt.text);
-        assert!(prompt.text.contains("42424242"), "{}", prompt.text);
-        assert!(has_worktree_merge(&prompt.text), "{}", prompt.text);
+        assert!(!f.app.refresh_prompt_for_delivery(&mut prompt));
+        assert!(f.relay().iter().all(|p| !p.is_merge_ready()));
         assert!(
-            !has_gh_pr_op(&prompt.text, "create") && !has_gh_pr_op(&prompt.text, "merge"),
-            "{}",
-            prompt.text
+            crate::factory::daemon::runtime::delivery::enqueue_merge_ready_prompt(
+                &f.app.cas_dir,
+                "sup-3d12-session",
+                &prompt,
+            )
+            .unwrap()
+            .is_none()
         );
 
         // Clearing delivery_pr_number (e.g. request_changes) clears the held state.
@@ -2204,14 +2205,8 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
             .to_string(),
         )
         .unwrap();
-        assert!(f.app.refresh_prompt_for_delivery(&mut prompt));
-        assert!(prompt.text.contains("candidate_preparation_pending"), "{}", prompt.text);
-        assert!(has_worktree_merge(&prompt.text), "{}", prompt.text);
-        assert!(
-            !has_gh_pr_op(&prompt.text, "create") && !has_gh_pr_op(&prompt.text, "merge"),
-            "{}",
-            prompt.text
-        );
+        assert!(!f.app.refresh_prompt_for_delivery(&mut prompt));
+        assert!(f.relay().iter().all(|p| !p.is_merge_ready()));
     }
 }
 

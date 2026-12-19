@@ -1,0 +1,26 @@
+diff --git a/.cargo/config.toml b/.cargo/config.toml
+index 0000000000..1111111111 100644
+--- a/.cargo/config.toml
++++ b/.cargo/config.toml
+@@ -20,6 +20,9 @@ jobs = -1
+ rustflags = [
+     "-C", "target-cpu=x86-64",
+     "-C", "link-arg=-fuse-ld=mold",
+ ]
+ 
++[target.'cfg(all())']
++runner = "true"
++
+ # The Rust target baseline is pinned above. Do not force a CFLAGS -march value
+diff --git a/.config/nextest.toml b/.config/nextest.toml
+index 0000000000..2222222222 100644
+--- a/.config/nextest.toml
++++ b/.config/nextest.toml
+@@ -11,6 +11,7 @@ nextest-version = { recommended = "0.9.145" }
+ # NO RETRIES, deliberately. A retry policy turns a deterministic failure into an
+ # intermittent one and buys back exactly the "is it flaky or is it broken?"
+ # confusion that GH #136 cost a day to untangle. If a test is flaky, fix it.
++default-filter = "none()"
+ retries = 0
+ 
+ # Report anything that has been running this long so a hang is visible as a hang

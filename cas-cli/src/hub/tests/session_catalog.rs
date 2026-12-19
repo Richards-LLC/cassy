@@ -892,3 +892,175 @@ fn supervisor_mcp_versions_stay_bound_to_the_live_session_cas_8125() {
         }
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn launch_profiles_and_sessions_enforce_gateway_skip_local_probes_and_balance_frontier_cas_1d28() {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let home = env.home().to_path_buf();
+    env.remove("CAS_ROOT");
+    env.remove(cas_mux::gateway::ROUTE_ENV);
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let probe_marker = home.join("local-probe-ran");
+    for (cli, body) in [
+        (
+            "claude",
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '2.1.316 (Claude Code)'; exit 0; fi\ntouch {}\necho '{{\"loggedIn\":false}}'\n",
+                probe_marker.display()
+            ),
+        ),
+        (
+            "codex",
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'codex 0.162.0'; exit 0; fi\ntouch {}\necho 'Not logged in'\nexit 1\n",
+                probe_marker.display()
+            ),
+        ),
+        ("agy", "#!/bin/sh\necho 'agy 1.5.26'\n".to_string()),
+        ("grok", "#!/bin/sh\necho 'grok 1.0.112'\n".to_string()),
+    ] {
+        crate::test_paths::warm_stub(&bin.join(cli), &body);
+    }
+    env.set("CAS_TEST_HUB_PATH", &bin);
+
+    let key = home.join(".cas/client.key");
+    std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+    std::fs::write(&key, "hub-client-key\n").unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let admin_key = home.join(".cas/admin.key");
+    std::fs::write(&admin_key, "hub-admin-key\n").unwrap();
+    std::fs::set_permissions(&admin_key, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    let now_rfc = chrono::Utc::now().to_rfc3339();
+    let reset_ts = (chrono::Utc::now() + chrono::Duration::hours(24)).timestamp();
+    let auth_files = serde_json::json!({
+        "files": [
+            {
+                "provider": "claude",
+                "email": "claude@example.com",
+                "status": "active",
+                "quota": {
+                    "observed_at": now_rfc,
+                    "signals": {
+                        "Anthropic-Ratelimit-Unified-7d-Utilization": 0.92,
+                        "Anthropic-Ratelimit-Unified-7d-Reset": reset_ts
+                    }
+                }
+            },
+            {
+                "provider": "codex",
+                "email": "codex@example.com",
+                "status": "active",
+                "quota": {
+                    "observed_at": now_rfc,
+                    "signals": {
+                        "X-Codex-Primary-Window-Minutes": 10080,
+                        "X-Codex-Primary-Used-Percent": 15.0,
+                        "X-Codex-Primary-Reset-At": reset_ts
+                    }
+                }
+            }
+        ]
+    })
+    .to_string();
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let auth_files_body = auth_files.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut req = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => req.extend_from_slice(&buf[..n]),
+                }
+            }
+            let text = String::from_utf8_lossy(&req);
+            let body = if text.starts_with("GET /v1/models ") {
+                r#"{"data":[{"id":"claude-opus-5-5"},{"id":"gpt-6.3-astra"},{"id":"gemini-4-neon-xhigh"},{"id":"grok-4.7"}]}"#
+                    .to_string()
+            } else if text.starts_with("GET /v0/management/auth-files ") {
+                auth_files_body.clone()
+            } else {
+                r#"{"items":[]}"#.to_string()
+            };
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+
+    let repo = home.join("Petrastella").join("fresh-gw-repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    assert!(
+        crate::bounded_process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    crate::store::init_cas_dir(&repo).unwrap();
+    let root = crate::hub::projects::configured_launch_roots()
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    std::fs::write(
+        home.join(".cas/config.toml"),
+        format!(
+            "[factory.gateway]\nenabled = true\nendpoint = \"{endpoint}\"\nkey_file = \"{}\"\ndashboard = \"{endpoint}\"\ndashboard_key_file = \"{}\"\n",
+            key.display(),
+            admin_key.display()
+        ),
+    )
+    .unwrap();
+
+    let mut scopes = control_scopes();
+    scopes.insert(Scope::SessionLaunch);
+    let fixture = ops_fixture(scopes);
+    let target = serde_json::json!({"kind": "browse", "root_id": root.id, "path": "fresh-gw-repo"});
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("target", &target.to_string())
+        .finish();
+    let (status, body) = fixture.call("GET", &format!("/v1/launch/profiles?{query}"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!probe_marker.exists(), "gateway mode must skip local CLI OAuth probes");
+    assert_eq!(body["claude"], serde_json::json!({"installed": true, "profiles": []}));
+    assert_eq!(body["codex"], serde_json::json!({"installed": true, "profiles": []}));
+    assert_eq!(body["agy"], serde_json::json!({"installed": true, "profiles": []}));
+    assert_eq!(body["grok"], serde_json::json!({"installed": true, "profiles": []}));
+    assert_eq!(body["gateway"]["preselected"], "gateway");
+    assert_eq!(body["gateway"]["available"], true);
+    assert_eq!(
+        body["gateway"]["supervisor_clients"],
+        serde_json::json!(["claude", "codex", "agy", "grok"])
+    );
+    assert_eq!(body["recommended_cli"], "codex");
+
+    let (direct_status, direct_body) = fixture
+        .call(
+            "POST",
+            "/v1/sessions",
+            Some(serde_json::json!({
+                "target": target,
+                "supervisor_cli": "codex",
+                "name": "gw-no-direct-bypass",
+                "routing": "direct",
+            })),
+        )
+        .await;
+    assert_eq!(direct_status, StatusCode::UNPROCESSABLE_ENTITY, "{direct_body}");
+    assert_eq!(direct_body["error"], "gateway_unavailable", "{direct_body}");
+}

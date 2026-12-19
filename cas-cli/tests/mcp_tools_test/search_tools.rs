@@ -327,7 +327,14 @@ async fn skill_impact_reports_surface_rows_and_session_outcomes() {
     let report: serde_json::Value =
         serde_json::from_str(&extract_text(response)).expect("impact response should be JSON");
 
-    assert_eq!(report["version"], 1);
+    assert_eq!(report["version"], 2);
+    assert_eq!(
+        report["observational_caveat"],
+        cas_store::SKILL_IMPACT_OBSERVATIONAL_CAVEAT
+    );
+    assert!(report["coverage"].is_object());
+    assert_eq!(report["coverage"]["total_turns"], 0);
+    assert!(report["skills"].is_array());
     let artifacts = report["artifacts"].as_array().unwrap();
     let rule_impact = artifacts
         .iter()

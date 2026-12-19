@@ -248,6 +248,59 @@ pub enum MergePipelineState {
     },
 }
 
+impl MergePipelineState {
+    /// Whether this pipeline state represents a merge already in flight or
+    /// queued for automatic landing.
+    pub fn is_merge_in_flight(&self) -> bool {
+        match self {
+            Self::VerificationDispatchActive {
+                queued_on_verdict: true,
+                ..
+            } => true,
+            Self::MergeInFlight { state, .. } => matches!(
+                state.as_str(),
+                "preparing"
+                    | "queued_on_verdict"
+                    | "held"
+                    | "merged"
+                    | "ci_pending_retry_armed"
+                    | "landing_candidate_admitted"
+            ),
+            _ => false,
+        }
+    }
+}
+
+/// Whether a merge is already in flight or landed for `task`.
+pub fn task_merge_in_flight(cas_dir: &Path, task: &Task) -> bool {
+    if task.is_terminal() {
+        return false;
+    }
+    if task.deliverables.green_merge_commit.is_some() && !task.deliverables.merge_conflicted {
+        return true;
+    }
+    load_merge_pipeline_states(cas_dir, std::slice::from_ref(task))
+        .get(&task.id)
+        .is_some_and(MergePipelineState::is_merge_in_flight)
+}
+
+/// Whether a merge is already in flight or landed for `task_id`.
+pub fn task_id_merge_in_flight(cas_dir: &Path, task_id: &str) -> bool {
+    if let Ok(tasks) = SqliteTaskStore::open(cas_dir)
+        && let Ok(task) = tasks.get(task_id)
+    {
+        return task_merge_in_flight(cas_dir, &task);
+    }
+    !task_id.is_empty()
+        && task_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && cas_dir
+            .join(cas_store::MERGE_CI_RETRY_DIR)
+            .join(format!("{task_id}.json"))
+            .is_file()
+}
+
 /// Data for the director panel
 #[derive(Debug, Clone)]
 pub struct DirectorData {
@@ -1073,10 +1126,21 @@ fn load_merge_pipeline_states(cas_dir: &Path, tasks: &[Task]) -> HashMap<String,
         }
     }
 
+    let accepts_live_merge = |states: &HashMap<String, MergePipelineState>, id: &str| {
+        !states.contains_key(id)
+            || matches!(
+                states.get(id),
+                Some(MergePipelineState::VerificationDispatchResolved {
+                    verdict: Some(cas_types::VerificationStatus::Approved),
+                    ..
+                })
+            )
+    };
+
     // 3. Armed merge CI retries (O(1) stat per remaining task, bound to current anchor).
     let retry_dir = cas_dir.join(cas_store::MERGE_CI_RETRY_DIR);
     for (task_id, task) in &active_tasks {
-        if states.contains_key(*task_id) {
+        if !accepts_live_merge(&states, task_id) {
             continue;
         }
         let path = retry_dir.join(format!("{task_id}.json"));
@@ -1118,7 +1182,7 @@ fn load_merge_pipeline_states(cas_dir: &Path, tasks: &[Task]) -> HashMap<String,
     // 4. In-flight or live-held worktree_merge receipts (bounded read).
     let remaining: HashMap<&str, &Task> = active_tasks
         .iter()
-        .filter(|(id, _)| !states.contains_key(**id))
+        .filter(|(id, _)| accepts_live_merge(&states, id))
         .map(|(id, task)| (*id, *task))
         .collect();
     if !remaining.is_empty() {
@@ -1128,7 +1192,7 @@ fn load_merge_pipeline_states(cas_dir: &Path, tasks: &[Task]) -> HashMap<String,
     // 5. Landing-candidate queue state (0-few small files per target branch).
     let remaining: HashMap<&str, &Task> = active_tasks
         .iter()
-        .filter(|(id, _)| !states.contains_key(**id))
+        .filter(|(id, _)| accepts_live_merge(&states, id))
         .map(|(id, task)| (*id, *task))
         .collect();
     if !remaining.is_empty() {
@@ -1183,7 +1247,7 @@ fn receipt_in_current_delivery_cycle(
         .published_delivery
         .as_ref()
         .map(|p| p.observed_at)
-        && receipt_at < observed_at
+        && receipt_at + chrono::Duration::milliseconds(50) < observed_at
     {
         return false;
     }
@@ -1408,6 +1472,7 @@ fn load_landing_candidate_states(
             .as_deref()
             .is_none_or(|anchor| anchor == sha)
     };
+    let mut matched = HashSet::<String>::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
@@ -1441,7 +1506,7 @@ fn load_landing_candidate_states(
                     continue;
                 };
                 if let Some(task) = remaining.get(task_id)
-                    && !states.contains_key(task_id)
+                    && !matched.contains(task_id)
                     && matches_anchor(task, member)
                 {
                     let state = if admitted.contains(task_id) {
@@ -1449,6 +1514,7 @@ fn load_landing_candidate_states(
                     } else {
                         "landing_candidate_proving"
                     };
+                    matched.insert(task_id.to_string());
                     states.insert(
                         task_id.to_string(),
                         MergePipelineState::MergeInFlight {
@@ -1477,9 +1543,10 @@ fn load_landing_candidate_states(
                 continue;
             };
             if let Some(task) = remaining.get(task_id)
-                && !states.contains_key(task_id)
+                && !matched.contains(task_id)
                 && matches_anchor(task, member)
             {
+                matched.insert(task_id.to_string());
                 states.insert(
                     task_id.to_string(),
                     MergePipelineState::MergeInFlight {
@@ -1506,7 +1573,7 @@ fn load_landing_candidate_states(
                     continue;
                 };
                 if let Some(task) = remaining.get(task_id)
-                    && !states.contains_key(task_id)
+                    && !matched.contains(task_id)
                     && matches_anchor(task, member)
                 {
                     let reason = item
@@ -1514,6 +1581,7 @@ fn load_landing_candidate_states(
                         .and_then(|v| v.as_str())
                         .filter(|s| !s.is_empty())
                         .map(str::to_string);
+                    matched.insert(task_id.to_string());
                     states.insert(
                         task_id.to_string(),
                         MergePipelineState::MergeInFlight {
@@ -2265,6 +2333,170 @@ mod tests {
         assert!(live_groups.iter().any(|group| group.epic.id == "cas-empty" && group.subtasks.is_empty()));
         assert!(!data.is_live_queue_task(&terminal_child));
         assert!(data.is_live_queue_task(&live_child));
+    }
+
+    #[test]
+    fn task_merge_in_flight_tracks_live_receipts_and_approved_dispatches() {
+        use cas_store::VerificationStore;
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cas_dir = temp_dir.path();
+        let tasks = SqliteTaskStore::open(cas_dir).unwrap();
+        tasks.init().unwrap();
+        let agents = SqliteAgentStore::open(cas_dir).unwrap();
+        agents.init().unwrap();
+        let mut supervisor = Agent::new_with_role(
+            "sup-1".into(),
+            "supervisor".into(),
+            AgentRole::Supervisor,
+        );
+        supervisor.status = AgentStatus::Active;
+        agents.register(&supervisor).unwrap();
+        let verifications = cas_store::SqliteVerificationStore::open(cas_dir).unwrap();
+        verifications.init().unwrap();
+
+        let anchor = "a".repeat(40);
+        let mut task = Task::new("cas-flight".into(), "parked".into());
+        task.status = TaskStatus::AwaitingMerge;
+        task.deliverables.factory_branch_anchor = Some(anchor.clone());
+        tasks.add(&task).unwrap();
+        let task = tasks.get("cas-flight").unwrap();
+        assert!(!task_merge_in_flight(cas_dir, &task));
+
+        let dispatch = cas_store::create_verification_dispatch_bound(
+            cas_dir,
+            "cas-flight",
+            "sup-1",
+            "sup-1",
+            &cas_types::VerificationProofBoundary::task(),
+            chrono::Utc::now() + chrono::Duration::minutes(10),
+            false,
+        )
+        .unwrap();
+        assert!(!task_merge_in_flight(cas_dir, &task));
+
+        let queued_dir = cas_dir.join("verification-queued-merges");
+        std::fs::create_dir_all(&queued_dir).unwrap();
+        std::fs::write(queued_dir.join(&dispatch.id), b"").unwrap();
+        assert!(task_merge_in_flight(cas_dir, &task));
+        std::fs::remove_file(queued_dir.join(&dispatch.id)).unwrap();
+
+        let mut verdict = cas_types::Verification::new("ver-flight".into(), "cas-flight".into());
+        verdict.status = cas_types::VerificationStatus::Approved;
+        verdict.provenance = cas_types::VerificationProvenance::SupervisorDirect;
+        verdict.agent_id = Some("sup-1".into());
+        verdict.issuer_agent_id = Some("sup-1".into());
+        verdict.dispatch_id = Some(dispatch.id.clone());
+        let conn = cas_store::shared_db::shared_connection(&cas_dir.join("cas.db")).unwrap();
+        {
+            let mut guard = conn.lock().unwrap();
+            let tx = guard.transaction().unwrap();
+            cas_store::add_verification_with_conn(&tx, &verdict).unwrap();
+            cas_store::resolve_verification_dispatch_with_conn(&tx, &dispatch.id, "sup-1", None, true)
+                .unwrap();
+            tx.commit().unwrap();
+        }
+        assert!(!task_merge_in_flight(cas_dir, &task));
+
+        let receipts = cas_dir.join("merge-receipts");
+        std::fs::create_dir_all(&receipts).unwrap();
+        let receipt_path = receipts.join("11111111-0000-0000-0000-000000000000.json");
+        std::fs::write(
+            &receipt_path,
+            serde_json::json!({
+                "receipt_id": "11111111-0000-0000-0000-000000000000",
+                "task_id": "cas-flight",
+                "process_id": std::process::id(),
+                "state": "preparing",
+                "mutation_outcome": "IN_PROGRESS"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(task_merge_in_flight(cas_dir, &task));
+        assert!(task_id_merge_in_flight(cas_dir, "cas-flight"));
+
+        std::fs::write(
+            &receipt_path,
+            serde_json::json!({
+                "receipt_id": "11111111-0000-0000-0000-000000000000",
+                "task_id": "cas-flight",
+                "process_id": u32::MAX,
+                "state": "preparing",
+                "mutation_outcome": "IN_PROGRESS"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(!task_merge_in_flight(cas_dir, &task));
+
+        let retries = cas_dir.join(cas_store::MERGE_CI_RETRY_DIR);
+        std::fs::create_dir_all(&retries).unwrap();
+        std::fs::write(
+            retries.join("cas-flight.json"),
+            serde_json::json!({"task": "cas-flight", "sha": anchor}).to_string(),
+        )
+        .unwrap();
+        assert!(task_merge_in_flight(cas_dir, &task));
+
+        std::fs::write(
+            retries.join("cas-flight.json"),
+            serde_json::json!({"task": "cas-flight", "sha": "b".repeat(40)}).to_string(),
+        )
+        .unwrap();
+        assert!(!task_merge_in_flight(cas_dir, &task));
+
+        std::fs::remove_file(retries.join("cas-flight.json")).unwrap();
+        let candidates = cas_dir.join("landing-candidates");
+        std::fs::create_dir_all(&candidates).unwrap();
+        let cand_path = candidates.join("main.json");
+        std::fs::write(
+            &cand_path,
+            serde_json::json!({
+                "candidate": {
+                    "reference": "refs/heads/cas/candidate/main",
+                    "members": [{"task": "cas-flight", "sha": anchor}],
+                    "admitted": [{"task": "cas-flight", "sha": anchor}]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(task_merge_in_flight(cas_dir, &task));
+        let loaded = load_merge_pipeline_states(cas_dir, std::slice::from_ref(&task));
+        assert_eq!(
+            loaded.get("cas-flight"),
+            Some(&MergePipelineState::MergeInFlight {
+                state: "landing_candidate_admitted".to_string(),
+                detail: Some("refs/heads/cas/candidate/main".to_string()),
+            })
+        );
+
+        std::fs::write(
+            &cand_path,
+            serde_json::json!({
+                "candidate": {
+                    "reference": "refs/heads/cas/candidate/main",
+                    "members": [{"task": "cas-flight", "sha": anchor}],
+                    "admitted": []
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(!task_merge_in_flight(cas_dir, &task));
+        let loaded = load_merge_pipeline_states(cas_dir, std::slice::from_ref(&task));
+        assert_eq!(
+            loaded.get("cas-flight"),
+            Some(&MergePipelineState::MergeInFlight {
+                state: "landing_candidate_proving".to_string(),
+                detail: Some("refs/heads/cas/candidate/main".to_string()),
+            })
+        );
+
+        let mut closed = task.clone();
+        closed.status = TaskStatus::Closed;
+        closed.deliverables.green_merge_commit = Some("c".repeat(40));
+        assert!(!task_merge_in_flight(cas_dir, &closed));
     }
 
     #[test]

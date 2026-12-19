@@ -3883,6 +3883,16 @@ bug_families:
     tasks: [cas-c4d9]
     journeys: [HUB-J13]
     invariants: [HUB-J13-ACCOUNT-MANAGEMENT]
+  commander-compare-slider-direction-and-badges:
+    title: Commander before/after compare slider reveals After left-to-right (0%=Before, 100%=After) with Before and After badges in swipe and side-by-side layouts
+    tasks: [cas-4b6f]
+    journeys: [HUB-J22]
+    invariants: [HUB-J22-REPLY-COMPARE]
+  supervisor-model-config-and-restart-persistence:
+    title: Supervisor model defaults, user config inheritance, and live model/effort switches persist across clear, auto-clear, and restart
+    tasks: [cas-ef1d]
+    journeys: [HUB-J27]
+    invariants: [HUB-J27-MODEL-PICK, HUB-J27-EXIT-WORKER-RECOVERY]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

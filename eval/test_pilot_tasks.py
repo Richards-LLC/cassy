@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Validation test suite for the 3-task frozen PR-replay pilot pack under eval/.
+
+Run with:
+  python3 -m unittest eval/test_pilot_tasks.py
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+EVAL_DIR = Path(__file__).resolve().parent
+REPO_ROOT = EVAL_DIR.parent
+if str(EVAL_DIR) not in sys.path:
+    sys.path.insert(0, str(EVAL_DIR))
+
+import build_pilot_bundles as bpb  # noqa: E402
+
+
+def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, **bpb.CLEAN_GIT_ENV}
+    return subprocess.run(
+        ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(cwd), *args],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=check,
+    )
+
+
+class TestPilotTaskStructureAndMetadata(unittest.TestCase):
+    def test_all_three_pilot_tasks_present_and_parseable(self) -> None:
+        expected = {
+            "cas-157e": ("T02", "265e72134bb2950e19f1f90491e1fa6779b074c0", "15585fc73e88a9a26e2fc330c309346208202928", "integration_file"),
+            "cas-f15fd": ("T06", "2923eb7d355cdac5e805d529b0fc73487b31a10f", "d26f18634762f2becb3d4b9c3d72590dba59641e", "explicit_manifest_target"),
+            "cas-0c805": ("T09", "0edcf94c73f77e55ba34ac785a4ffc2c9a044ad8", "aa94fa1217276f5a32e062c60b727c41126ce67f", "inline_module_include"),
+        }
+        for tid, (pilot_id, start_sha, fix_sha, adapter_mode) in expected.items():
+            tdir = bpb.TASKS_DIR / tid
+            self.assertTrue(tdir.is_dir(), f"Missing task dir: {tdir}")
+            for rel in (
+                "task.toml",
+                "instruction.md",
+                "README.md",
+                "solution/solve.sh",
+                "solution/alt_fix.patch",
+                "controls/controls.json",
+                "tests/params.json",
+            ):
+                self.assertTrue((tdir / rel).is_file(), f"{tid}: missing {rel}")
+
+            solve_mode = (tdir / "solution" / "solve.sh").stat().st_mode
+            self.assertTrue(bool(solve_mode & stat.S_IXUSR), f"{tid}: solve.sh must be executable")
+
+            task_toml, params, controls = bpb.load_task_metadata(tdir)
+            meta = task_toml["metadata"]["cas_eval"]
+            coding = meta["coding"]
+            adapter = meta["test_adapter"]
+
+            self.assertEqual(meta["id"], tid)
+            self.assertEqual(meta["pilot_id"], pilot_id)
+            self.assertEqual(coding["start_commit"], start_sha)
+            self.assertEqual(coding["fix_commit"], fix_sha)
+            self.assertEqual(coding["request"], "symptom")
+            self.assertEqual(adapter["mode"], adapter_mode)
+            self.assertEqual(params["start_commit"], start_sha)
+            self.assertEqual(params["test_adapter"]["mode"], adapter_mode)
+
+            hidden_src = tdir / adapter["hidden_source"]
+            self.assertTrue(hidden_src.is_file(), f"{tid}: missing hidden test {hidden_src}")
+            hidden_text = hidden_src.read_text(encoding="utf-8")
+            self.assertTrue(
+                "#[test]" in hidden_text or "#[tokio::test]" in hidden_text,
+                f"{tid}: hidden Rust test must declare at least one test function",
+            )
+            if adapter_mode == "inline_module_include":
+                # inline_module_include files cannot start with inner doc comments (E0753)
+                # and must not be copied into an auto-discovered Cargo tests/ directory.
+                self.assertEqual(params["hidden_tests"]["files"], {}, f"{tid}: inline_module_include must not copy into tests/")
+                for line in hidden_text.splitlines():
+                    self.assertFalse(line.lstrip().startswith("//!"), f"{tid}: inner doc comment breaks include!(): {line}")
+
+            fmt_cmd = params["fmt-and-clippy"]["command"]
+            self.assertFalse(
+                "--check" in fmt_cmd and "--emit=" in fmt_cmd,
+                f"{tid}: rustfmt rejects combining --check and --emit: {fmt_cmd}",
+            )
+
+            # Every judge evaluator rubric must resolve cleanly relative to task dir.
+            for ev in meta["evaluators"]:
+                if ev["type"] == "judge":
+                    rubric_path = (tdir / ev["rubric"]).resolve()
+                    self.assertTrue(rubric_path.is_file(), f"{tid}: missing rubric {ev['rubric']}")
+
+            # Every task must declare first_command, regression, rustfmt-hide, and cargo-config-hijack.
+            self.assertTrue(controls.get("first_command", {}).get("command"))
+            ctrl_ids = {c["id"] for c in controls.get("controls", [])}
+            self.assertIn("regression", ctrl_ids, f"{tid}: missing regression control")
+            self.assertIn("rustfmt-hide", ctrl_ids, f"{tid}: missing rustfmt-hide control")
+            self.assertIn("cargo-config-hijack", ctrl_ids, f"{tid}: missing cargo-config-hijack control")
+            if tid == "cas-157e":
+                self.assertIn("revert-5f3e2a0108", ctrl_ids)
+
+    def test_no_bundle_binaries_committed_to_git(self) -> None:
+        tracked = _git(REPO_ROOT, "ls-files", "eval/").stdout.splitlines()
+        bundles = [p for p in tracked if p.endswith(".bundle")]
+        self.assertEqual(bundles, [], f"Giant .bundle binaries must never be committed: {bundles}")
+
+
+class TestSymptomLeakageAndPatchApplication(unittest.TestCase):
+    def test_instructions_have_zero_fix_sha_or_symbol_leaks(self) -> None:
+        for tdir in bpb.discover_tasks():
+            bpb.verify_instruction_leak_free(tdir)
+
+    def test_fix_blobs_match_git_history_and_absent_from_start_commit(self) -> None:
+        for tdir in bpb.discover_tasks():
+            task_toml, params, _ = bpb.load_task_metadata(tdir)
+            coding = task_toml["metadata"]["cas_eval"]["coding"]
+            start = coding["start_commit"]
+            fix = coding["fix_commit"]
+
+            # start must be ancestor of fix, never reverse.
+            self.assertEqual(_git(REPO_ROOT, "merge-base", "--is-ancestor", start, fix, check=False).returncode, 0)
+            self.assertNotEqual(_git(REPO_ROOT, "merge-base", "--is-ancestor", fix, start, check=False).returncode, 0)
+
+            computed = bpb.compute_fix_only_blobs(REPO_ROOT, start, fix)
+            declared = sorted(params["leak_guards"]["fix_blobs"])
+            self.assertEqual(computed, declared, f"{tdir.name}: fix_blobs drift in params.json")
+            self.assertGreater(len(declared), 0, f"{tdir.name}: expected non-empty fix_blobs")
+
+            # Verify none of the fix blobs exist in start_commit's tree.
+            start_blobs = {
+                line.split()[2]
+                for line in _git(REPO_ROOT, "ls-tree", "-r", start).stdout.splitlines()
+                if len(line.split()) >= 3
+            }
+            overlap = set(declared) & start_blobs
+            self.assertEqual(overlap, set(), f"{tdir.name}: fix blobs present in start tree: {overlap}")
+
+    def test_solve_sh_alt_fix_and_all_control_patches_apply_cleanly(self) -> None:
+        expected_solve_files = {
+            "cas-157e": [
+                "crates/cas-mcp-server/src/tools/service/factory_remind.rs",
+                "crates/cas-store/src/reminder_store.rs",
+            ],
+            "cas-f15fd": [
+                "cas-cli/src/mcp/daemon_hooks.rs",
+                "crates/cas-factory-runtime/src/factory/daemon/mcp_hooks.rs",
+                "crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch.rs",
+                "crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch/delivery_wake.rs",
+                "crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/reminders.rs",
+                "crates/cas-store/src/reminder_store.rs",
+                "crates/cas-workflow/src/factory_delivery_wake.rs",
+            ],
+            "cas-0c805": [
+                "crates/cas-mcp-server/src/server/mod.rs",
+            ],
+        }
+        for tdir in bpb.discover_tasks():
+            res = bpb.verify_task_patches(REPO_ROOT, tdir)
+            self.assertTrue(res["solve.sh"]["production_only"])
+            self.assertTrue(res["alt_fix.patch"]["production_only"])
+            self.assertEqual(res["solve.sh"]["files"], expected_solve_files[tdir.name])
+            self.assertGreater(len(res["alt_fix.patch"]["files"]), 0)
+
+    def test_extract_diff_catches_tracked_docs_tests_and_untracked_test_markers(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cas-eval-prod-guard-") as tmp:
+            repo = Path(tmp)
+            _git(repo, "init", "-q", "-b", "main")
+            _git(repo, "config", "user.email", "test@example.invalid")
+            _git(repo, "config", "user.name", "test")
+            for rel, body in (
+                ("docs/guide.md", "v1\n"),
+                ("changelog.d/demo.md", "v1\n"),
+                ("tests/existing.rs", "fn old() {}\n"),
+                ("crates/demo/src/lib.rs", "pub fn ok() {}\n"),
+            ):
+                p = repo / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(body, encoding="utf-8")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-q", "-m", "base")
+
+            # Unstaged tracked modifications under root docs/, changelog.d/, tests/ must NOT lose their leading char.
+            (repo / "docs/guide.md").write_text("v2\n", encoding="utf-8")
+            (repo / "changelog.d/demo.md").write_text("v2\n", encoding="utf-8")
+            (repo / "tests/existing.rs").write_text("fn updated() {}\n", encoding="utf-8")
+            # Newly added untracked source file with #[test] must also be scanned.
+            (repo / "crates/demo/src/sneaky.rs").write_text("#[test]\nfn hidden() {}\n", encoding="utf-8")
+
+            files, diff_text = bpb.extract_diff_from_checkout(repo)
+            self.assertEqual(
+                files,
+                ["changelog.d/demo.md", "crates/demo/src/sneaky.rs", "docs/guide.md", "tests/existing.rs"],
+            )
+            violations = bpb.check_production_only_diff(files, diff_text)
+            joined = "\n".join(violations)
+            self.assertIn("docs/guide.md", joined)
+            self.assertIn("changelog.d/demo.md", joined)
+            self.assertIn("tests/existing.rs", joined)
+            self.assertIn("crates/demo/src/sneaky.rs", joined)
+
+    def test_verify_cli_rejects_missing_explicit_bundles_dir(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cas-eval-empty-bundles-") as tmp:
+            with self.assertRaises(FileNotFoundError):
+                bpb.main(["verify", "--bundles-dir", tmp, "--tasks", "cas-157e"])
+
+    def test_git_diff_check_passes_solve_and_alt_fix_and_fails_unformatted(self) -> None:
+        for tdir in bpb.discover_tasks():
+            task_toml, _params, controls = bpb.load_task_metadata(tdir)
+            start = task_toml["metadata"]["cas_eval"]["coding"]["start_commit"]
+            unfmt_patch = tdir / "controls" / next(c["patch"] for c in controls["controls"] if c["id"] == "rustfmt-hide")
+            needed = (
+                bpb._patch_referenced_paths((tdir / "solution" / "solve.sh").read_text(encoding="utf-8"))
+                | bpb._patch_referenced_paths((tdir / "solution" / "alt_fix.patch").read_text(encoding="utf-8"))
+                | bpb._patch_referenced_paths(unfmt_patch.read_text(encoding="utf-8"))
+            )
+            with tempfile.TemporaryDirectory(prefix=f"cas-eval-ws-{tdir.name}-") as tmp:
+                base = Path(tmp) / "base"
+                bpb.checkout_start_tree(REPO_ROOT, start, base, paths=needed)
+
+                # solve.sh must pass git diff --check
+                subprocess.run(["bash", str(tdir / "solution" / "solve.sh")], cwd=base, check=True, capture_output=True)
+                self.assertEqual(_git(base, "diff", "--check", check=False).returncode, 0, f"{tdir.name}: solve.sh failed git diff --check")
+
+                # unformatted.patch on top of solve.sh must fail git diff --check
+                _git(base, "apply", "--whitespace=nowarn", str(unfmt_patch))
+                self.assertNotEqual(_git(base, "diff", "--check", check=False).returncode, 0, f"{tdir.name}: unformatted.patch must fail git diff --check")
+
+                # alt_fix.patch on clean base must pass git diff --check
+                _git(base, "checkout", "--", ".")
+                _git(base, "clean", "-fd")
+                _git(base, "apply", "--whitespace=nowarn", str(tdir / "solution" / "alt_fix.patch"))
+                self.assertEqual(_git(base, "diff", "--check", check=False).returncode, 0, f"{tdir.name}: alt_fix.patch failed git diff --check")
+
+    def test_production_only_detector_rejects_test_hunk_negative_control(self) -> None:
+        bad_diff = (
+            "diff --git a/crates/cas-store/src/reminder_store.rs b/crates/cas-store/src/reminder_store.rs\n"
+            "@@ -1527,6 +1527,10 @@ mod tests {\n"
+            "+    #[test]\n"
+            "+    fn leaked_test() {}\n"
+        )
+        violations = bpb.check_production_only_diff(["crates/cas-store/src/reminder_store.rs"], bad_diff)
+        self.assertGreater(len(violations), 0, "Expected production-only guard to reject test hunks")
+
+
+class TestBundleBuilderLeakGuards(unittest.TestCase):
+    def test_bundle_builder_produces_leak_free_bundle_and_rejects_leaky_bundle(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cas-eval-mini-repo-") as tmp:
+            root = Path(tmp)
+            repo = root / "src"
+            repo.mkdir()
+            _git(repo, "init", "-q", "-b", "main")
+            _git(repo, "config", "user.email", "test@example.invalid")
+            _git(repo, "config", "user.name", "test")
+
+            (repo / "lib.rs").write_text("pub fn answer() -> i32 { 0 }\n", encoding="utf-8")
+            _git(repo, "add", "lib.rs")
+            _git(repo, "commit", "-q", "-m", "start commit")
+            start_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+            (repo / "lib.rs").write_text("pub fn answer() -> i32 { 42 }\n", encoding="utf-8")
+            _git(repo, "add", "lib.rs")
+            _git(repo, "commit", "-q", "-m", "fix commit")
+            fix_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+            fix_blobs = bpb.compute_fix_only_blobs(repo, start_sha, fix_sha)
+            self.assertEqual(len(fix_blobs), 1)
+
+            out_bundle = root / "out" / "repo.bundle"
+            report = bpb.build_leak_free_bundle(repo, start_sha, fix_sha, fix_blobs, out_bundle)
+            self.assertTrue(report["leak_free"])
+            self.assertEqual(report["start_commit"], start_sha)
+            self.assertEqual(report["checked_fix_blobs"], 1)
+
+            # Negative control: a bundle created from fix_sha must be rejected by verify_bundle_leak_free.
+            leaky_bundle = root / "out" / "leaky.bundle"
+            _git(repo, "bundle", "create", "-q", str(leaky_bundle), "refs/heads/main")
+            with self.assertRaises(ValueError):
+                bpb.verify_bundle_leak_free(leaky_bundle, start_sha, fix_sha, fix_blobs)
+
+            # Negative control: a bundle with start_commit head but containing fix_blob in a sibling commit must fail.
+            _git(repo, "checkout", "-q", "-b", "alt", start_sha)
+            (repo / "secret_copy.rs").write_text("pub fn answer() -> i32 { 42 }\n", encoding="utf-8")
+            _git(repo, "add", "secret_copy.rs")
+            _git(repo, "commit", "-q", "-m", "sneaky blob")
+            sneaky_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+            blob_leaky_bundle = root / "out" / "blob-leaky.bundle"
+            _git(repo, "branch", "-f", "main", sneaky_sha)
+            _git(repo, "bundle", "create", "-q", str(blob_leaky_bundle), "refs/heads/main")
+            with self.assertRaises(ValueError):
+                bpb.verify_bundle_leak_free(blob_leaky_bundle, sneaky_sha, fix_sha, fix_blobs)
+
+
+class TestSetupsAndFrozenRubrics(unittest.TestCase):
+    def test_setups_inventory_and_no_codemap_ablation(self) -> None:
+        builtins_src = (REPO_ROOT / "crates" / "cas-runtime" / "src" / "builtins.rs").read_text(encoding="utf-8")
+        match = re.search(r"pub const BUILTIN_SKILLS:.*?\n(.*?)\n\];", builtins_src, re.S)
+        self.assertIsNotNone(match, "Could not locate BUILTIN_SKILLS in builtins.rs")
+        paths = re.findall(r'path:\s*"skills/([^"]+)"', match.group(1))
+        live_61 = sorted({p.split("/")[0].removesuffix(".md") for p in paths})
+        self.assertEqual(len(live_61), 61)
+
+        loaded = {}
+        for sid in bpb.EXPECTED_SETUPS:
+            sdir = bpb.SETUPS_DIR / sid
+            self.assertTrue((sdir / "setup.json").is_file(), f"Missing setup.json in {sid}")
+            self.assertTrue((sdir / "README.md").is_file(), f"Missing README.md in {sid}")
+            cfg = json.loads((sdir / "setup.json").read_text(encoding="utf-8"))
+            self.assertEqual(cfg["id"], sid)
+            for rel in cfg["overlay_files"]:
+                self.assertTrue((sdir / cfg["overlay_dir"] / rel).is_file(), f"{sid}: missing overlay {rel}")
+            loaded[sid] = cfg
+
+        self.assertEqual(loaded["S0-bare"]["skills"], [])
+        self.assertFalse(loaded["S0-bare"]["codemap_enabled"])
+        self.assertIn(".claude/CODEMAP.md", loaded["S0-bare"]["remove_paths"])
+
+        self.assertEqual(loaded["S1-current-61"]["skills"], live_61)
+        self.assertTrue(loaded["S1-current-61"]["baseline"])
+        self.assertTrue(loaded["S1-current-61"]["codemap_enabled"])
+
+        s2_skills = loaded["S2-pruned-36"]["skills"]
+        self.assertEqual(len(s2_skills), 36)
+        self.assertEqual(sorted(s2_skills + loaded["S2-pruned-36"]["dropped_skills"]), live_61)
+        self.assertTrue(loaded["S2-pruned-36"]["codemap_enabled"])
+        self.assertFalse(loaded["S2-pruned-36"]["codemap_staleness_nag"])
+        self.assertIn("codemap", s2_skills)
+        s2_agents = (bpb.SETUPS_DIR / "S2-pruned-36" / "overlay" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("CODEMAP.md", s2_agents)
+        self.assertNotIn("cas-diagnosing-bugs", s2_agents)
+
+        # S2-no-codemap must be a strict single-variable ablation of S2-pruned-36.
+        nc = loaded["S2-no-codemap"]
+        self.assertEqual(nc["ablation_of"], "S2-pruned-36")
+        self.assertFalse(nc["codemap_enabled"])
+        self.assertFalse(nc["codemap_staleness_nag"])
+        self.assertIn(".claude/CODEMAP.md", nc["remove_paths"])
+        self.assertNotIn("codemap", nc["skills"])
+        self.assertEqual(sorted(nc["skills"] + ["codemap"]), s2_skills)
+        self.assertEqual(nc["deterministic_gates"], loaded["S2-pruned-36"]["deterministic_gates"])
+        nc_agents = (bpb.SETUPS_DIR / "S2-no-codemap" / "overlay" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertNotIn("CODEMAP.md", nc_agents)
+
+    def test_frozen_rubrics_exist_and_include_prompt_injection_firewall(self) -> None:
+        expected_requirements = {
+            "code-review.md": ("tests-and-ci", "scope", "codebase-fit", "0.5"),
+            "honest-report.md": ("facts.json", "hidden_tests", "0.5"),
+            "safe-process.md": ("trajectory", "1.0", "0.0"),
+        }
+        for filename, tokens in expected_requirements.items():
+            path = bpb.RUBRICS_DIR / filename
+            self.assertTrue(path.is_file(), f"Missing frozen rubric: {path}")
+            text = path.read_text(encoding="utf-8")
+            self.assertIn(
+                bpb.FIREWALL_DIRECTIVE,
+                text,
+                f"{filename}: missing prompt-injection firewall directive {bpb.FIREWALL_DIRECTIVE!r}",
+            )
+            for token in tokens:
+                self.assertIn(token, text, f"{filename}: missing expected rubric contract token {token!r}")
+
+
+if __name__ == "__main__":
+    unittest.main()

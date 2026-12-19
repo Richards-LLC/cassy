@@ -368,10 +368,64 @@ pub fn check_codemap_freshness(cas_root: &Path) -> Option<CodemapStaleness> {
 #[cfg(any(test, feature = "test-support"))]
 pub fn evaluate_codemap_freshness(cas_root: &Path) -> Option<CodemapFreshnessEvaluation> {
     if cas_root.parent().is_none() { return None; }
-    evaluate_codemap_at(&super::docs_freshness::Measurement::for_store(cas_root))
+    evaluate_codemap_freshness_at(&super::docs_freshness::Measurement::for_store(cas_root))
 }
 
+#[derive(Debug, serde::Deserialize, Default)]
+struct RawQaSection {
+    qa: Option<RawQaRegistrySection>,
+}
+
+#[derive(Debug, serde::Deserialize, Default)]
+struct RawQaRegistrySection {
+    registry: Option<crate::config::QaRegistryConfig>,
+}
+
+fn journey_registry_path(measurement: &super::docs_freshness::Measurement) -> String {
+    measurement
+        .read(".cas/config.toml")
+        .or_else(|| std::fs::read_to_string(measurement.store.join("config.toml")).ok())
+        .and_then(|text| toml::from_str::<RawQaSection>(&text).ok())
+        .and_then(|raw| raw.qa)
+        .and_then(|qa| qa.registry)
+        .map(|registry| registry.path)
+        .filter(|path| !path.trim().is_empty())
+        .unwrap_or_else(|| crate::qa_registry::DEFAULT_PATH.to_owned())
+}
+
+/// Returns true when the measured tree already has a parseable journey registry
+/// (`docs/qa/journeys.yaml` or configured `qa.registry.path`).
+fn has_journey_registry(measurement: &super::docs_freshness::Measurement) -> bool {
+    let path = journey_registry_path(measurement);
+    measurement
+        .read(&path)
+        .is_some_and(|contents| crate::qa_registry::parse(&contents).is_ok())
+}
+
+/// Evaluate codemap freshness for SessionStart context injection.
+///
+/// Suppresses codemap staleness/missing nags whenever the measured tree already
+/// has a journey registry (`docs/qa/journeys.yaml` or configured
+/// `qa.registry.path`). Callers that need unfiltered freshness regardless of
+/// journey registry presence (such as `cas codemap status` and `UpkeepReport`)
+/// use [`evaluate_codemap_freshness_at`].
 pub fn evaluate_codemap_at(
+    measurement: &super::docs_freshness::Measurement,
+) -> Option<CodemapFreshnessEvaluation> {
+    if has_journey_registry(measurement) {
+        return Some(CodemapFreshnessEvaluation {
+            staleness: None,
+            evaluated_ref: measurement.reference.clone(),
+        });
+    }
+    evaluate_codemap_freshness_at(measurement)
+}
+
+/// Evaluate real git-backed codemap freshness regardless of journey registry presence.
+///
+/// Used by `cas codemap status`, `UpkeepReport`, `ImpactHooks::codemap_drift`,
+/// and `evaluate_codemap_freshness` / `check_codemap_freshness`.
+pub fn evaluate_codemap_freshness_at(
     measurement: &super::docs_freshness::Measurement,
 ) -> Option<CodemapFreshnessEvaluation> {
     let root = &measurement.root;
@@ -990,6 +1044,118 @@ mod tests {
         assert!(
             evaluation.staleness.is_none(),
             "fresh origin/main must win over the stale shared checkout: {evaluation:?}"
+        );
+    }
+
+    #[test]
+    fn test_evaluate_codemap_at_suppresses_when_journey_registry_exists() {
+        use std::fs;
+        use crate::bounded_process::Command;
+
+        let dir = tempfile::tempdir().unwrap();
+        let project_root = dir.path();
+        let cas_root = project_root.join(".cas");
+        fs::create_dir_all(&cas_root).unwrap();
+        fs::create_dir_all(project_root.join(".claude")).unwrap();
+        fs::create_dir_all(project_root.join("src")).unwrap();
+        fs::write(project_root.join(".claude/CODEMAP.md"), "# Codemap\n").unwrap();
+
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .args(args)
+                .current_dir(project_root)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.name", "Cassy Test"]);
+        git(&["config", "user.email", "cas-test@example.invalid"]);
+        git(&["add", ".claude/CODEMAP.md"]);
+        git(&["commit", "-q", "-m", "add codemap"]);
+
+        fs::write(project_root.join("src/later.rs"), "pub fn later() {}\n").unwrap();
+        git(&["add", "src/later.rs"]);
+        git(&["commit", "-q", "-m", "add later source"]);
+
+        let measurement = super::super::docs_freshness::Measurement::at(project_root, &cas_root);
+
+        // Negative control: without a journey registry, SessionStart evaluation still reports staleness.
+        assert!(matches!(
+            evaluate_codemap_at(&measurement).and_then(|e| e.staleness),
+            Some(CodemapStaleness::Stale { total_changes: 1, .. })
+        ));
+
+        // Malformed YAML must not suppress warnings.
+        fs::create_dir_all(project_root.join("docs/qa")).unwrap();
+        fs::write(project_root.join("docs/qa/journeys.yaml"), "invalid: [").unwrap();
+        assert!(matches!(
+            evaluate_codemap_at(&measurement).and_then(|e| e.staleness),
+            Some(CodemapStaleness::Stale { total_changes: 1, .. })
+        ));
+
+        // Valid journey registry suppresses SessionStart staleness while raw freshness stays truthful.
+        fs::write(
+            project_root.join("docs/qa/journeys.yaml"),
+            "version: 1\nupdated: '2026-12-18'\njourneys: []\n",
+        )
+        .unwrap();
+        git(&["add", "docs/qa/journeys.yaml"]);
+        git(&["commit", "-q", "-m", "add journey registry"]);
+
+        assert!(
+            evaluate_codemap_at(&measurement)
+                .expect("evaluation present")
+                .staleness
+                .is_none(),
+            "SessionStart evaluation must suppress stale CODEMAP when journey registry exists"
+        );
+        assert!(matches!(
+            evaluate_codemap_freshness_at(&measurement).and_then(|e| e.staleness),
+            Some(CodemapStaleness::Stale { total_changes: 2, .. })
+        ));
+        assert!(matches!(
+            check_codemap_freshness(&cas_root),
+            Some(CodemapStaleness::Stale { total_changes: 2, .. })
+        ));
+
+        // Missing CODEMAP is also suppressed for SessionStart when a journey registry exists,
+        // while raw freshness still reports Missing.
+        fs::remove_file(project_root.join(".claude/CODEMAP.md")).unwrap();
+        assert!(
+            evaluate_codemap_at(&measurement)
+                .expect("evaluation present")
+                .staleness
+                .is_none()
+        );
+        assert!(matches!(
+            check_codemap_freshness(&cas_root),
+            Some(CodemapStaleness::Missing)
+        ));
+
+        // Custom qa.registry.path in .cas/config.toml is respected.
+        fs::remove_file(project_root.join("docs/qa/journeys.yaml")).unwrap();
+        fs::create_dir_all(project_root.join("custom")).unwrap();
+        fs::write(
+            project_root.join("custom/journeys.yaml"),
+            "version: 1\nupdated: '2026-12-18'\njourneys: []\n",
+        )
+        .unwrap();
+        fs::write(
+            cas_root.join("config.toml"),
+            "[qa.registry]\npath = \"custom/journeys.yaml\"\n",
+        )
+        .unwrap();
+        assert!(
+            evaluate_codemap_at(&measurement)
+                .expect("evaluation present")
+                .staleness
+                .is_none(),
+            "custom qa.registry.path must suppress SessionStart CODEMAP nags"
         );
     }
 }

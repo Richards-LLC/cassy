@@ -6,17 +6,18 @@ pub(super) fn register_skills(registry: &mut ConfigRegistry) {
         key: "skills.optional",
         section: "skills",
         name: "Optional Builtin Skills",
-        description: "Comma-separated optional builtin skill ids to enable for this project even when stack detection does not select them.",
+        description: "Comma-separated optional builtin skill ids to enable for project sync (or user-level sync in ~/.cas/config.toml) even when stack detection does not select them.",
         value_type: ConfigType::StringList,
         default: "",
         constraint: Constraint::None,
         advanced: false,
         requires_feature: None,
-        keywords: &["skills", "optional", "fallow", "nuxt", "playwright", "stack", "project"],
+        keywords: &["skills", "optional", "fallow", "frontend", "drawing", "playwright", "stack", "project"],
         use_cases: &[
             "Enable fallow in a JavaScript or TypeScript repository without package metadata",
-            "Enable the legacy cas-nuxt-playwright redirect for an indirect Nuxt dependency; cas-playwright-tests is installed by default",
             "Enable cas-playwright-debug when Playwright Test lives outside the root package.json",
+            "Enable cas-frontend-engineering for a project or user-level install without root frontend stack detection",
+            "Enable cas-technical-drawing for CAD and orthographic shop-drawing workflows",
         ],
     });
 }

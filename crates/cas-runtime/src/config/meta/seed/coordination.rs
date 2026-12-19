@@ -153,7 +153,7 @@ pub(super) fn register_coordination_lease_telemetry_and_missing(registry: &mut C
         });
     }
     for (key, name, description, value_type, default) in [
-        ("factory.gateway.enabled", "Worker Home-Gateway Transport", "Opt this project's Claude and Codex workers into the home gateway. Only the project's own setting enables it. Workers keep their native account directory; if the hub is not ready at spawn, the worker starts direct and worker_status says so.", ConfigType::Bool, "false"),
+        ("factory.gateway.enabled", "Home-Gateway Transport", "Route supervisors and workers through the home gateway without local OAuth logins. Inherits ~/.cas/config.toml unless overridden per project; fails closed when unreachable.", ConfigType::Bool, "false"),
         ("factory.gateway.endpoint", "Home-Gateway Endpoint", "Hub base URL without /v1, usually set in the user-level ~/.cas/config.toml. Only loopback and tailnet hosts (100.64.0.0/10, *.ts.net) are accepted. Empty clears it.", ConfigType::String, ""),
         ("factory.gateway.key_file", "Home-Gateway Client Key File", "Path to the hub client key file, mode 0600. Only the path is stored; the key is read when a worker starts. Empty clears it.", ConfigType::String, ""),
         ("factory.gateway.dashboard", "Home-Gateway Dashboard", "User-level only. The hub's existing usage dashboard (CPA Manager Plus) base URL, read for Commander's hub account inventory. Loopback and tailnet hosts only. Empty clears it.", ConfigType::String, ""),

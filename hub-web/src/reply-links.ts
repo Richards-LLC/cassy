@@ -52,18 +52,30 @@ export function replyLinkElement(document: Document, label: string, url: string)
   return node;
 }
 
-/** Reconstructed from durable thread events, so free-form answers survive reload too. */
-export function replyLinksAnswered(events: readonly ConversationEvent[], notificationId: number): boolean {
+function settledSend(event: ConversationEvent): event is Extract<ConversationEvent, { kind: "send" }> {
+  return event.kind === "send"
+    && (event.value.state === "acknowledged" || event.value.state === "delivered" || event.value.state === "replied");
+}
+
+/** Reconstructed from durable thread events, so chosen options and free-form answers survive reload too. */
+export function replyLinksAnswer(events: readonly ConversationEvent[], notificationId: number): string | undefined {
   const index = events.findIndex(event => event.kind === "reply" && event.value.notification_id === notificationId);
-  if (index < 0) return false;
+  if (index < 0) return undefined;
   const session = events[index]!.session;
-  return events.some((event, at) => event.kind === "send"
-    && (event.value.state === "acknowledged" || event.value.state === "delivered" || event.value.state === "replied")
-    && (event.value.replyTo === notificationId || (at > index && (session === undefined || event.session === session))));
+  let after: Extract<ConversationEvent, { kind: "send" }> | undefined;
+  for (let at = 0; at < events.length; at += 1) {
+    const event = events[at]!;
+    if (!settledSend(event)) continue;
+    if (event.value.replyTo === notificationId) return event.value.text;
+    if (!after && at > index && (session === undefined || event.session === session)) after = event;
+  }
+  if (!after) return undefined;
+  // A later send aimed at a different prompt retires these chips without marking one chosen here.
+  return after.value.replyTo == null ? after.value.text : "";
 }
 
 export function hydrateReplyLinks(nodes: readonly HTMLElement[], options: {
-  answered: () => boolean;
+  answer: () => string | undefined;
   pending?: () => boolean;
   respond?: (text: string) => void | Promise<void>;
   tasks?: readonly ProgressTask[];
@@ -71,16 +83,20 @@ export function hydrateReplyLinks(nodes: readonly HTMLElement[], options: {
 }): void {
   const buttons = nodes.flatMap(node => [...node.querySelectorAll<HTMLButtonElement>("button[data-reply-text]")]);
   const update = () => {
-    const answered = options.answered();
+    const answer = options.answer();
+    const answered = answer !== undefined;
     for (const button of buttons) {
+      const chosen = answered && button.dataset.replyText === answer;
       button.disabled = answered || options.pending?.() === true || !options.respond;
       button.dataset.answered = String(answered);
-      button.title = answered ? "Answered" : "Send this answer";
+      if (chosen) button.dataset.chosen = "true";
+      else delete button.dataset.chosen;
+      button.title = chosen ? "Chosen answer" : answered ? "Answered" : "Send this answer";
     }
   };
   update();
   for (const button of buttons) button.onclick = async () => {
-    if (button.disabled || options.answered() || options.pending?.() || !options.respond) return;
+    if (button.disabled || options.answer() !== undefined || options.pending?.() || !options.respond) return;
     for (const option of buttons) option.disabled = true;
     try { await options.respond(button.dataset.replyText!); } finally { update(); }
   };

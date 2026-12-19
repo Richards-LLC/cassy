@@ -235,6 +235,13 @@ pub(super) fn read_delivery(
     }
     if cas_store::project_hold::is_held(&cas_dir)
         || crate::phase_outcome::merge_hold(&cas_dir, &task).is_some()
+        || data
+            .merge_pipeline_states
+            .get(&task)
+            .is_some_and(cas_factory::MergePipelineState::is_merge_in_flight)
+        || record
+            .as_ref()
+            .is_some_and(|t| cas_factory::task_merge_in_flight(&cas_dir, t))
     {
         return (None, None);
     }

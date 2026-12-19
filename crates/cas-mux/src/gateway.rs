@@ -1,12 +1,11 @@
-//! Opt-in home-gateway transport for Claude, Codex and agy workers, and for
-//! a Claude or Codex supervisor that Commander's New Session routed.
+//! Opt-in home-gateway transport for Claude, Codex, agy and Grok workers and
+//! supervisors (both CLI and Commander launches).
 //!
 //! When enabled, model traffic goes strictly to the hub (no local OAuth logins
 //! required). Absent or disabled config leaves the launch untouched. A failed
 //! readiness check fails closed (`Plan::Refused`) instead of falling back to
 //! direct mode.
 
-pub use cas_pty::gateway_key::SUPERVISOR_ROUTE_ENV;
 use cas_pty::gateway_key::{CODEX_GATEWAY_KEY_ENV, GATEWAY_KEY_FILE_ENV, read_gateway_key};
 use cas_types::factory_gateway::FactoryGatewayConfig;
 use std::path::{Path, PathBuf};
@@ -56,36 +55,59 @@ pub(crate) fn apply(config: &mut PtyConfig, cas_root: Option<&PathBuf>, worker: 
     apply_plan(config, &cli, worker, planned, &listed);
 }
 
-/// The supervisors the hub can carry from startup.
-const SUPERVISOR_CLIENTS: [&str; 2] = ["claude", "codex"];
+/// Harnesses the home gateway can carry for workers and supervisors.
+const GATEWAY_CLIENTS: [&str; 4] = ["claude", "codex", "agy", "grok"];
+const SUPERVISOR_CLIENTS: [&str; 4] = GATEWAY_CLIENTS;
 
-/// Route a Claude or Codex supervisor through the hub when Commander started
-/// it on the gateway ([`SUPERVISOR_ROUTE_ENV`] on its daemon, so a restart
-/// keeps it). Anything else leaves the supervisor as it was.
-pub(crate) fn apply_supervisor(config: &mut PtyConfig, cas_root: Option<&PathBuf>, name: &str) {
-    if std::env::var(SUPERVISOR_ROUTE_ENV).as_deref() == Ok("gateway") {
-        route_supervisor(config, cas_root, name);
-    }
+/// Route a Claude, Codex, agy or Grok supervisor through the hub whenever
+/// gateway mode is enabled for this project, machine or pinned session.
+///
+/// `require_gateway` is true when restarting a supervisor that was already
+/// launched through the gateway: if `factory.gateway.clients` later drops that
+/// harness, the restart fails closed instead of silently falling back to direct.
+pub(crate) fn apply_supervisor(
+    config: &mut PtyConfig,
+    cas_root: Option<&PathBuf>,
+    name: &str,
+    require_gateway: bool,
+) {
+    let pin = pinned_route();
+    route_supervisor_with_pin(config, cas_root, name, pin.as_deref(), require_gateway);
 }
 
+pub(crate) fn is_gateway_routed(config: &PtyConfig) -> bool {
+    config
+        .env
+        .iter()
+        .rev()
+        .find(|(key, _)| key == TRANSPORT_ENV)
+        .is_some_and(|(_, value)| value == "gateway")
+}
+
+#[cfg(test)]
 fn route_supervisor(config: &mut PtyConfig, cas_root: Option<&PathBuf>, name: &str) {
+    route_supervisor_with_pin(config, cas_root, name, Some("gateway"), false);
+}
+
+fn route_supervisor_with_pin(
+    config: &mut PtyConfig,
+    cas_root: Option<&PathBuf>,
+    name: &str,
+    pin: Option<&str>,
+    require_gateway: bool,
+) {
     let cli = config.effective_command().to_string();
     if !SUPERVISOR_CLIENTS.contains(&cli.as_str()) {
         return;
     }
-    let settings = load(cas_root.map(PathBuf::as_path), Some("gateway"));
-    let planned = match plan(&settings, &cli, probe) {
-        Plan::Off => Plan::Refused(format!("factory.gateway.clients no longer routes {cli}")),
+    let (planned, listed) = decide_with_pin(config, cas_root, &cli, pin);
+    let planned = match planned {
+        Plan::Off if require_gateway => {
+            Plan::Refused(format!("factory.gateway.clients no longer routes {cli}"))
+        }
         planned => planned,
     };
-    apply_plan(config, &cli, name, planned, &[]);
-}
-
-/// An agy supervisor is not routed here, but its pinned model is held to the same listing.
-pub(crate) fn vet(config: &mut PtyConfig, cas_root: Option<&PathBuf>) {
-    if let (Plan::Refused(reason), _) = decide(config, cas_root, "agy") {
-        config.env.push((TRANSPORT_ENV.into(), format!("{REFUSED}{reason}")));
-    }
+    apply_plan(config, &cli, name, planned, &listed);
 }
 
 pub(crate) fn ensure_served(config: &PtyConfig, harness: &str) -> crate::error::Result<()> {
@@ -101,7 +123,16 @@ fn refusal(config: &PtyConfig) -> Option<&str> {
 
 fn decide(config: &PtyConfig, cas_root: Option<&PathBuf>, cli: &str) -> (Plan, Vec<String>) {
     let pin = pinned_route();
-    let settings = load(cas_root.map(PathBuf::as_path), pin.as_deref());
+    decide_with_pin(config, cas_root, cli, pin.as_deref())
+}
+
+fn decide_with_pin(
+    config: &PtyConfig,
+    cas_root: Option<&PathBuf>,
+    cli: &str,
+    pin: Option<&str>,
+) -> (Plan, Vec<String>) {
+    let settings = load(cas_root.map(PathBuf::as_path), pin);
     let listed = std::cell::RefCell::new(None);
     let planned = plan(&settings, cli, |endpoint, key| {
         let ids = models(endpoint, key)?;
@@ -168,6 +199,27 @@ fn take_effort(args: &mut Vec<String>) -> Option<String> {
     args.drain(at..=at + 1).nth(1)
 }
 
+fn grok_default_model(listed: &[String]) -> Option<String> {
+    let mut grok: Vec<&str> = listed
+        .iter()
+        .map(String::as_str)
+        .filter(|id| {
+            id.starts_with("grok-")
+                && !id.contains("image")
+                && !id.contains("video")
+                && !id.contains("tts")
+                && !id.contains("voice")
+        })
+        .collect();
+    grok.sort_unstable();
+    grok.first().copied().map(str::to_string)
+}
+
+fn grok_auth_provider_command(key_file: &Path) -> String {
+    let escaped = key_file.to_string_lossy().replace('\'', "'\\''");
+    format!("cat '{escaped}'")
+}
+
 fn apply_plan(config: &mut PtyConfig, cli: &str, worker: &str, plan: Plan, listed: &[String]) {
     let transport = match plan {
         Plan::Off => return,
@@ -209,6 +261,18 @@ fn apply_plan(config: &mut PtyConfig, cli: &str, worker: &str, plan: Plan, liste
                     }
                 }
                 config.env.push(("AGY_LLM_GATEWAY_MODELS".into(), agy_catalogue(&config.args, listed)));
+            } else if cli == "grok" {
+                config.env.push(("GROK_MODELS_BASE_URL".into(), format!("{endpoint}/v1")));
+                config.env.push((
+                    "GROK_AUTH_PROVIDER_COMMAND".into(),
+                    grok_auth_provider_command(&key_file),
+                ));
+                config.env_remove.extend(["XAI_API_KEY".into(), "GROK_CODE_XAI_API_KEY".into()]);
+                if !config.args.iter().any(|arg| arg == "--model" || arg == "-m")
+                    && let Some(model) = grok_default_model(listed)
+                {
+                    config.args.extend(["--model".into(), model]);
+                }
             } else {
                 config.env.push(("ANTHROPIC_BASE_URL".into(), endpoint.clone()));
                 config.env.push(("CLAUDE_AGENT_SDK_CLIENT_APP".into(), client));
@@ -242,16 +306,15 @@ fn load(cas_root: Option<&Path>, pin: Option<&str>) -> FactoryGatewayConfig {
 }
 
 fn merged(root: &Path) -> FactoryGatewayConfig {
-    let project = read_table(&root.join("config.toml"));
+    let project = read_raw_table(&root.join("config.toml"));
     let user = dirs::home_dir()
         .map(|home| read_table(&home.join(".cas/config.toml")))
         .unwrap_or_default();
     FactoryGatewayConfig {
-        enabled: project.enabled,
+        enabled: project.enabled.unwrap_or(user.enabled),
         endpoint: project.endpoint.or(user.endpoint),
         key_file: project.key_file.or(user.key_file),
         clients: project.clients.or(user.clients),
-        // The dashboard is user-level only.
         dashboard: user.dashboard,
         dashboard_key_file: user.dashboard_key_file,
     }
@@ -272,16 +335,28 @@ pub struct SessionRouteOption {
 }
 
 pub fn session_route_option(cas_root: &Path) -> SessionRouteOption {
-    let settings = merged(cas_root);
-    let clients = ["claude", "codex", "agy"]
+    session_route_option_from(&merged(cas_root))
+}
+
+/// Machine-level gateway route option when `~/.cas/config.toml` enables
+/// `[factory.gateway]`, used before a project is selected.
+pub fn session_route_option_for_machine() -> Option<SessionRouteOption> {
+    let user = dirs::home_dir()
+        .map(|home| read_table(&home.join(".cas/config.toml")))
+        .unwrap_or_default();
+    user.enabled.then(|| session_route_option_from(&user))
+}
+
+fn session_route_option_from(settings: &FactoryGatewayConfig) -> SessionRouteOption {
+    let clients = GATEWAY_CLIENTS
         .into_iter()
         .filter(|cli| settings.clients.as_ref().is_none_or(|clients| clients.iter().any(|c| c.trim() == *cli)))
         .map(str::to_string)
         .collect::<Vec<_>>();
     let readiness = if clients.is_empty() {
-        Err("factory.gateway.clients routes no Claude, Codex or agy workers".to_string())
+        Err("factory.gateway.clients routes no Claude, Codex, agy or Grok harnesses".to_string())
     } else {
-        ready(&settings, probe).map(|_| ())
+        ready(settings, probe).map(|_| ())
     };
     let supervisor_clients = clients.iter().filter(|cli| SUPERVISOR_CLIENTS.contains(&cli.as_str())).cloned().collect();
     SessionRouteOption {
@@ -316,6 +391,33 @@ pub fn host_kind(endpoint: &str) -> Option<&'static str> {
     })
 }
 
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct RawGatewayTable {
+    enabled: Option<bool>,
+    endpoint: Option<String>,
+    key_file: Option<String>,
+    clients: Option<Vec<String>>,
+}
+
+fn read_raw_table(path: &Path) -> RawGatewayTable {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Factory {
+        gateway: RawGatewayTable,
+    }
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Document {
+        factory: Factory,
+    }
+    cas_types::fs_stamp::read_cached_text(path)
+        .ok()
+        .and_then(|raw| toml::from_str::<Document>(&raw).ok())
+        .map(|document| document.factory.gateway)
+        .unwrap_or_default()
+}
+
 fn read_table(path: &Path) -> FactoryGatewayConfig {
     #[derive(serde::Deserialize, Default)]
     #[serde(default)]
@@ -335,7 +437,7 @@ fn read_table(path: &Path) -> FactoryGatewayConfig {
 }
 
 fn plan(settings: &FactoryGatewayConfig, cli: &str, probe: impl Fn(&str, &str) -> Result<(), String>) -> Plan {
-    if !settings.enabled || !matches!(cli, "claude" | "codex" | "agy") {
+    if !settings.enabled || !GATEWAY_CLIENTS.contains(&cli) {
         return Plan::Off;
     }
     let routed = settings.clients.as_ref().is_none_or(|clients| clients.iter().any(|c| c.trim() == cli));
@@ -345,13 +447,34 @@ fn plan(settings: &FactoryGatewayConfig, cli: &str, probe: impl Fn(&str, &str) -
     ready(settings, probe).unwrap_or_else(|reason| Plan::Refused(format!("the home gateway is not ready: {reason}")))
 }
 
-/// Whether `cli` (`claude`, `codex`, `agy`) routes through the Home Gateway for
+/// Whether `cli` (`claude`, `codex`, `agy`, `grok`) routes through the Home Gateway for
 /// this project/session.
 pub fn routes_worker_client(cas_root: &Path, cli: &str) -> bool {
     let settings = load(Some(cas_root), pinned_route().as_deref());
     settings.enabled
-        && matches!(cli, "claude" | "codex" | "agy")
+        && GATEWAY_CLIENTS.contains(&cli)
         && settings.clients.as_ref().is_none_or(|clients| clients.iter().any(|c| c.trim() == cli))
+}
+
+/// Whether `cli` (`claude`, `codex`, `agy`, `grok`) routes a supervisor through the Home
+/// Gateway for this project or machine.
+pub fn routes_supervisor_client(cas_root: Option<&Path>, cli: &str) -> bool {
+    let settings = load_for_oneshot(cas_root, pinned_route().as_deref());
+    settings.enabled
+        && SUPERVISOR_CLIENTS.contains(&cli)
+        && settings.clients.as_ref().is_none_or(|clients| clients.iter().any(|c| c.trim() == cli))
+}
+
+/// Verify Home Gateway readiness for a supervisor launch. Fails closed when gateway
+/// mode is enabled for `cli` and the hub is unreachable, misconfigured, or cannot serve
+/// the requested `agy` model.
+pub fn verify_supervisor_route(
+    cas_root: Option<&Path>,
+    cli: &str,
+    model: Option<&str>,
+) -> Result<Option<Vec<String>>, String> {
+    let settings = load_for_oneshot(cas_root, pinned_route().as_deref());
+    verify_worker_route_with(&settings, cli, model, models)
 }
 
 /// Verify Home Gateway readiness for a worker spawn and return the hub's model
@@ -373,7 +496,7 @@ fn verify_worker_route_with(
     model: Option<&str>,
     fetch: impl Fn(&str, &str) -> Result<Vec<String>, String>,
 ) -> Result<Option<Vec<String>>, String> {
-    if !settings.enabled || !matches!(cli, "claude" | "codex" | "agy") {
+    if !settings.enabled || !GATEWAY_CLIENTS.contains(&cli) {
         return Ok(None);
     }
     if !settings.clients.as_ref().is_none_or(|clients| clients.iter().any(|c| c.trim() == cli)) {
@@ -609,13 +732,18 @@ fn load_for_oneshot(cas_root: Option<&Path>, pin: Option<&str>) -> FactoryGatewa
     if let Some(root) = cas_root {
         return load(Some(root), pin);
     }
-    if pin.map(str::trim) == Some("gateway") {
-        let user = dirs::home_dir()
-            .map(|home| read_table(&home.join(".cas/config.toml")))
-            .unwrap_or_default();
-        return FactoryGatewayConfig { enabled: true, ..user };
+    let user = dirs::home_dir()
+        .map(|home| read_table(&home.join(".cas/config.toml")))
+        .unwrap_or_default();
+    let enabled = match pin.map(str::trim) {
+        Some("gateway") => true,
+        Some("direct") => false,
+        _ => user.enabled,
+    };
+    if !enabled {
+        return FactoryGatewayConfig::default();
     }
-    FactoryGatewayConfig::default()
+    FactoryGatewayConfig { enabled, ..user }
 }
 
 fn resolve_oneshot_with(

@@ -451,12 +451,13 @@ pub struct SyncConfig {
     pub promotion_evidence: Vec<String>,
 }
 
-/// Project-scoped optional builtin skills. Skills in this list are enabled
-/// even when stack detection does not find their usual language/framework.
+/// Optional builtin skills enabled explicitly when stack detection does not
+/// select them (project `.cas/config.toml`) or for user-level installs
+/// (`~/.cas/config.toml`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SkillsConfig {
-    /// Optional builtin skill ids, such as `fallow`, the legacy `cas-nuxt-playwright` redirect, or
-    /// `cas-playwright-debug`.
+    /// Optional builtin skill ids, such as `fallow`, `cas-playwright-debug`,
+    /// `cas-frontend-engineering`, or `cas-technical-drawing`.
     #[serde(default)]
     pub optional: Vec<String>,
 }

@@ -318,14 +318,20 @@ pub use supervisor_queue_store::{
 };
 
 pub use surfaced_artifact_store::{
-    SURFACED_ARTIFACT_SCHEMA, SURFACED_ARTIFACT_SCHEMA_STATEMENTS, SqliteSurfacedArtifactStore,
-    SurfacedArtifact, SurfacedArtifactImpact,
+    NewSkillInvocation, SKILL_IMPACT_OBSERVATIONAL_CAVEAT, SKILL_INVOCATIONS_SCHEMA_STATEMENTS,
+    SURFACED_ARTIFACT_SCHEMA, SURFACED_ARTIFACT_SCHEMA_STATEMENTS, SkillCatalogMember,
+    SkillCohortMetrics, SkillImpactCoverage, SkillImpactStratum, SkillImpactV2Entry,
+    SkillImpactV2Report, SkillSourceKind, SkillTriggerChannel, SqliteSurfacedArtifactStore,
+    SurfacedArtifact, SurfacedArtifactImpact, VerifiedSkillRead, agy_shell_hook_call_id,
+    agy_shell_transcript_call_id, canonical_shell_call_id, estimate_bytes_tokens,
+    extract_shell_skill_reads, normalize_skill_resource_path, parse_verified_skill_path,
+    shell_command_sha256, skill_invocation_event_key,
 };
 
 // Prompt queue store for supervisor → worker communication
 // (includes enqueue outcomes for message dedup and cas-ecff lifecycle outbox)
 pub use prompt_queue_store::{
-    DeliveryClass, delivery_class, AdmissionOutcome, RecipientDelivery, BudgetedSurface, ClaimToken, ConfirmationSource, DeliveryRetryState, DeliveryStage,
+    DeliveryClass, delivery_class, is_state_kind, state_kind_name, AdmissionOutcome, RecipientDelivery, BudgetedSurface, ClaimToken, ConfirmationSource, DeliveryRetryState, DeliveryStage,
     EnqueueIdempotentResult, EnqueueOutcome, HOOK_SURFACE_BUDGET_CHARS,
     HOOK_SURFACE_ROW_OVERHEAD_CHARS, HookDrain, InboxHandoffState, MessageDeliveryReport,
     MessageStatus, NOTICE_DIGEST_KIND, OPERATOR_CLOUD_SCHEMA_STATEMENTS,

@@ -661,6 +661,39 @@ pub fn recipe_route_identity(recipe: &RouteRecipe, account_profile: &str) -> Rou
     )
 }
 
+/// Frontier lanes whose multi-provider recipes (Claude, Codex, Antigravity)
+/// balance automatically by live Home Gateway quota headroom when unpinned.
+pub fn is_frontier_balanced_lane(lane: &str) -> bool {
+    matches!(lane.trim(), "standard" | "heavy")
+}
+
+/// Distinct harnesses in `lane`, paired with every active recipe model for that
+/// harness in static lane order.
+pub fn lane_candidate_harnesses(lane: &str) -> Result<Vec<(SupervisorCli, Vec<String>)>, RoutingError> {
+    let registry = registry()?;
+    let lane_name = lane.trim();
+    if !registry.lanes.contains_key(lane_name) {
+        return Err(RoutingError::UnknownLane(lane.to_string()));
+    }
+    let mut candidates = Vec::new();
+    flattened_candidates(registry, lane_name, &mut candidates);
+    let mut harnesses: Vec<(SupervisorCli, Vec<String>)> = Vec::new();
+    for recipe_id in candidates {
+        let recipe = &registry.recipes[&recipe_id];
+        if recipe.status != RecipeStatus::Active {
+            continue;
+        }
+        if let Some((_, models)) = harnesses.iter_mut().find(|(cli, _)| *cli == recipe.harness) {
+            if !models.iter().any(|model| model == &recipe.model) {
+                models.push(recipe.model.clone());
+            }
+        } else {
+            harnesses.push((recipe.harness, vec![recipe.model.clone()]));
+        }
+    }
+    Ok(harnesses)
+}
+
 /// Resolve a lane from a caller-provided registry and capability snapshot.
 ///
 /// This is the deep routing seam: callers provide immutable policy and live
@@ -671,6 +704,19 @@ pub fn resolve_lane_from_registry(
     lane: &str,
     snapshot: &CapabilitySnapshot,
     registry: &LaneRegistry,
+) -> Result<RoutingDecision, RoutingError> {
+    resolve_lane_from_registry_with_preference(lane, snapshot, registry, &[], &[])
+}
+
+/// Resolve a lane from `registry`, optionally prioritizing harnesses in
+/// `preferred_harnesses` and skipping harnesses in `excluded_harnesses`
+/// (used for live Home Gateway quota-headroom balancing on frontier lanes).
+pub fn resolve_lane_from_registry_with_preference(
+    lane: &str,
+    snapshot: &CapabilitySnapshot,
+    registry: &LaneRegistry,
+    preferred_harnesses: &[SupervisorCli],
+    excluded_harnesses: &[(SupervisorCli, String)],
 ) -> Result<RoutingDecision, RoutingError> {
     let lane_name = lane.trim();
     let lane_definition = registry
@@ -683,6 +729,36 @@ pub fn resolve_lane_from_registry(
     let now_ms = CapabilitySnapshot::now_ms();
     let mut skipped = Vec::new();
     let mut primary_unavailable_reason = None;
+
+    if !lane_definition.no_fallback
+        && (!preferred_harnesses.is_empty() || !excluded_harnesses.is_empty())
+    {
+        let mut eligible = Vec::with_capacity(candidates.len());
+        for (index, recipe_id) in candidates.into_iter().enumerate() {
+            let recipe = &registry.recipes[&recipe_id];
+            if let Some((_, reason)) = excluded_harnesses
+                .iter()
+                .find(|(cli, _)| *cli == recipe.harness)
+            {
+                skipped.push(format!("recipe {recipe_id:?} skipped by quota ({reason})"));
+                if index == 0 {
+                    primary_unavailable_reason = Some(reason.clone());
+                }
+                continue;
+            }
+            eligible.push(recipe_id);
+        }
+        if !preferred_harnesses.is_empty() {
+            eligible.sort_by_key(|recipe_id| {
+                let harness = registry.recipes[recipe_id].harness;
+                preferred_harnesses
+                    .iter()
+                    .position(|cli| *cli == harness)
+                    .unwrap_or(preferred_harnesses.len())
+            });
+        }
+        candidates = eligible;
+    }
 
     for (index, recipe_id) in candidates.into_iter().enumerate() {
         let recipe = &registry.recipes[&recipe_id];
@@ -820,6 +896,23 @@ pub fn resolve_lane(
 ) -> Result<RoutingDecision, RoutingError> {
     let registry = registry()?;
     resolve_lane_from_registry(lane, snapshot, registry)
+}
+
+/// Resolve a lane against capability evidence and preferred/excluded harnesses.
+pub fn resolve_lane_with_preference(
+    lane: &str,
+    snapshot: &CapabilitySnapshot,
+    preferred_harnesses: &[SupervisorCli],
+    excluded_harnesses: &[(SupervisorCli, String)],
+) -> Result<RoutingDecision, RoutingError> {
+    let registry = registry()?;
+    resolve_lane_from_registry_with_preference(
+        lane,
+        snapshot,
+        registry,
+        preferred_harnesses,
+        excluded_harnesses,
+    )
 }
 
 /// Validate a resolved explicit worker recipe against static model, suspension,
@@ -1422,12 +1515,13 @@ candidates = ["codex_luna"]
     fn embedded_registry_has_decided_lanes_and_recipes() {
         let registry = registry().expect("embedded registry validates");
         assert_eq!(registry.schema_version, 1);
-        // Operator decision #8070 (2026-12-15): Claude-primary lanes.
+        // Operator decisions #8070 (2026-12-15) & #4337064 (2026-12-18):
+        // frontier lanes include Claude, Codex, and Antigravity (`agy_default`).
         for (lane, candidate, fallbacks) in [
             ("light", "codex_sol_6_2_medium", &["claude_fable_5_2_low"][..]),
-            ("standard", "claude_opus_5_5_xhigh", &["codex_astra_6_3_high", "codex_sol_6_2"]),
+            ("standard", "claude_opus_5_5_xhigh", &["codex_astra_6_3_high", "codex_sol_6_2", "agy_default"]),
             ("taste", "claude_fable_5_2_high", &["claude_opus_5_5_xhigh"]),
-            ("heavy", "claude_fable_5_2_high", &["claude_opus_5_5_max", "codex_astra_6_3_max"]),
+            ("heavy", "claude_fable_5_2_high", &["claude_opus_5_5_max", "codex_astra_6_3_max", "agy_default"]),
             ("supervisor", "claude_opus_5_5_xhigh", &["claude_fable_5_2_medium"]),
         ] {
             assert_eq!(registry.lanes[lane].candidates, [candidate], "{lane}");
@@ -1567,11 +1661,21 @@ candidates = ["codex_luna"]
                 config.args
             );
         }
-        assert!(registry.lanes.values().all(|lane| {
-            !lane_references(lane)
-                .iter()
-                .any(|candidate| candidate == "agy_default")
-        }));
+        for (lane_name, expected) in [
+            ("standard", true),
+            ("heavy", true),
+            ("light", false),
+            ("taste", false),
+            ("supervisor", false),
+        ] {
+            assert_eq!(
+                lane_references(&registry.lanes[lane_name])
+                    .iter()
+                    .any(|candidate| candidate == "agy_default"),
+                expected,
+                "{lane_name}"
+            );
+        }
     }
 
     #[test]
@@ -1700,6 +1804,21 @@ candidates = ["codex_luna"]
         assert_eq!(decision.spec.cli, SupervisorCli::Codex);
         assert_eq!(decision.spec.model.as_deref(), Some("gpt-6.3-astra"));
         assert_eq!(decision.spec.effort, Some(Effort::Max));
+
+        snapshot.record(
+            identity("codex_astra_6_3_max"),
+            CapabilityEvidence::new(CapabilityAvailability::Unavailable, now)
+                .with_reason("Codex quota exhausted"),
+        );
+        snapshot.record(
+            identity("agy_default"),
+            CapabilityEvidence::new(CapabilityAvailability::Available, now),
+        );
+        let decision = resolve_lane("heavy", &snapshot).expect("Agy fallback resolves");
+        assert_eq!(decision.recipe_id, "agy_default");
+        assert_eq!(decision.spec.cli, SupervisorCli::Agy);
+        assert_eq!(decision.spec.model.as_deref(), Some("gemini-4-neon-xhigh"));
+        assert_eq!(decision.spec.effort, Some(Effort::XHigh));
     }
 
     #[test]
@@ -2080,14 +2199,15 @@ candidates = ["primary", "fallback"]
             CapabilityEvidence::new(CapabilityAvailability::Unavailable, now)
                 .with_reason("every Claude account is at its weekly limit"),
         );
-        for (id, model, effort) in [
-            ("codex_astra_6_3_high", "gpt-6.3-astra", Effort::High),
-            ("codex_sol_6_2", "gpt-6.2-sol", Effort::XHigh),
+        for (id, cli, model, effort) in [
+            ("codex_astra_6_3_high", SupervisorCli::Codex, "gpt-6.3-astra", Effort::High),
+            ("codex_sol_6_2", SupervisorCli::Codex, "gpt-6.2-sol", Effort::XHigh),
+            ("agy_default", SupervisorCli::Agy, "gemini-4-neon-xhigh", Effort::XHigh),
         ] {
             snapshot.record(identity(id), CapabilityEvidence::new(CapabilityAvailability::Available, now));
-            let decision = resolve_lane("standard", &snapshot).expect("Codex fallback resolves");
+            let decision = resolve_lane("standard", &snapshot).expect("Standard fallback resolves");
             assert_eq!(decision.recipe_id, id);
-            assert_eq!(decision.spec.cli, SupervisorCli::Codex);
+            assert_eq!(decision.spec.cli, cli);
             assert_eq!(decision.spec.model.as_deref(), Some(model));
             assert_eq!(decision.spec.effort, Some(effort));
             assert_eq!(decision.warnings.len(), 1);
@@ -2103,7 +2223,7 @@ candidates = ["primary", "fallback"]
     #[test]
     fn exhausted_lane_names_each_skipped_recipe_cas_cba9() {
         let mut registry = embedded_registry().unwrap().clone();
-        for id in ["codex_astra_6_3_high", "codex_sol_6_2"] {
+        for id in ["codex_astra_6_3_high", "codex_sol_6_2", "agy_default"] {
             registry.recipes.get_mut(id).unwrap().status = RecipeStatus::Suspended;
             registry.recipes.get_mut(id).unwrap().reason = Some("maintenance".into());
         }
@@ -2126,6 +2246,7 @@ candidates = ["primary", "fallback"]
             logged_out,
             "codex_astra_6_3_high",
             "codex_sol_6_2",
+            "agy_default",
             "maintenance",
         ] {
             assert!(error.contains(detail), "missing {detail:?}: {error}");

@@ -1,0 +1,13 @@
+diff --git a/crates/cas-store/src/reminder_store.rs b/crates/cas-store/src/reminder_store.rs
+index 04c7231fb7..1111111111 100644
+--- a/crates/cas-store/src/reminder_store.rs
++++ b/crates/cas-store/src/reminder_store.rs
+@@ -968,7 +968,7 @@ impl ReminderStore for SqliteReminderStore {
+                 return Ok(false);
+             }
+             let rows = tx.execute(
+-                "UPDATE reminders SET status = 'fired', fired_at = ?, fired_event = ? WHERE id = ? AND status = 'pending'",
++                "UPDATE reminders SET status = 'fired', fired_at = ?, fired_event = ? WHERE id = ?",
+                 params![now, event_str, id],
+             )?;
+             if rows == 0 {

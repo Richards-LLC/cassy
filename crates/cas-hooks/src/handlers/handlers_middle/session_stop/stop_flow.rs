@@ -142,6 +142,9 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
                 }
             }
         }
+        if let Ok(outcome) = sqlite_store.compute_and_record_session_outcome(&input.session_id) {
+            eprintln!("cas: Session outcome: {outcome}");
+        }
     }
 
     // NOTE: Agent cleanup is deferred until after all blocking checks pass.

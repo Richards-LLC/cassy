@@ -31,10 +31,15 @@ mode = "explicit_manifest_target"
 package = "cas"
 manifest_path = "cas-cli/Cargo.toml"
 target_path = "cas-cli/tests/cas_eval_hidden_cas_f15fd.rs"
+test_path = "tests/cas_eval_hidden_cas_f15fd.rs"
 hidden_source = "tests/hidden/cas_eval_hidden_cas_f15fd.rs"
 test_name = "cas_eval_hidden_cas_f15fd"
 min_passed = 3
 features = []
+
+[[metadata.cas_eval.inline_test_modules]]
+file = "crates/cas-store/src/reminder_store.rs"
+module = "tests"
 
 [metadata.relai]
 id = "cas-f15fd"

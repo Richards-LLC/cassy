@@ -13,7 +13,9 @@ with three Cassy-specific hardening upgrades:
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import io
 import json
 import math
 import os
@@ -21,10 +23,11 @@ import re
 import shutil
 import signal
 import subprocess
+import tarfile
 import tempfile
 import tomllib
 import traceback
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable
 
 DEFAULT_IGNORE = [
@@ -34,6 +37,7 @@ DEFAULT_IGNORE = [
     "**/target/**",
 ]
 SKIP_WALK = {".git", "__pycache__"}
+PROTECTED_ARCHIVE_NAME = "snapshots.tar.gz"
 OUTPUT_TAIL = 1500
 CLEAN_GIT_ENV = {
     "GIT_CONFIG_NOSYSTEM": "1",
@@ -221,6 +225,45 @@ def symlink_dir_touches_globs(
     return False
 
 
+def _normalize_adapter_and_inline(params: dict) -> None:
+    """Normalize test_adapter aliases (host_file/target_file, target_path/test_path, preserved_inline_modules)."""
+    raw_adapter = params.get("test_adapter")
+    if not isinstance(raw_adapter, dict):
+        return
+    adapter = dict(raw_adapter)
+    mode = str(adapter.get("mode") or "")
+    if mode == "explicit_manifest_target":
+        manifest_rel = str(adapter.get("manifest_path") or "")
+        target_rel = str(adapter.get("target_path") or "")
+        if not adapter.get("test_path") and manifest_rel and target_rel:
+            manifest_parent = PurePosixPath(manifest_rel).parent
+            try:
+                adapter["test_path"] = PurePosixPath(target_rel).relative_to(manifest_parent).as_posix()
+            except ValueError:
+                pass
+    elif mode == "inline_module_include":
+        if not adapter.get("target_file") and adapter.get("host_file"):
+            adapter["target_file"] = str(adapter["host_file"])
+        target_file = str(adapter.get("target_file") or "")
+        preserved = adapter.get("preserved_inline_modules")
+        if target_file and isinstance(preserved, list) and preserved:
+            existing = list(params.get("inline_test_modules") or [])
+            seen = {
+                (str(item.get("file") or ""), str(item.get("module") or ""))
+                for item in existing
+                if isinstance(item, dict)
+            }
+            for mod_name in preserved:
+                if not isinstance(mod_name, str) or not mod_name.strip():
+                    continue
+                pair = (target_file, mod_name.strip())
+                if pair not in seen:
+                    existing.append({"file": pair[0], "module": pair[1]})
+                    seen.add(pair)
+            params["inline_test_modules"] = existing
+    params["test_adapter"] = adapter
+
+
 def load_merged_params(params_path: Path, task_toml_path: Path | None = None) -> dict:
     """Load params.json merged with task.toml [metadata.cas_eval] adapter and mixed-file settings."""
     params = json.loads(params_path.read_text(encoding="utf-8"))
@@ -228,9 +271,14 @@ def load_merged_params(params_path: Path, task_toml_path: Path | None = None) ->
     if toml_path.is_file():
         try:
             with toml_path.open("rb") as handle:
-                cas_meta = (tomllib.load(handle).get("metadata") or {}).get("cas_eval") or {}
+                meta = tomllib.load(handle).get("metadata") or {}
+            cas_meta = meta.get("cas_eval") or {}
+            cas_coding = cas_meta.get("coding") or {}
+            relai_coding = (meta.get("relai") or {}).get("coding") or {}
         except (OSError, ValueError):
             cas_meta = {}
+            cas_coding = {}
+            relai_coding = {}
         if "test_adapter" not in params and isinstance(cas_meta.get("test_adapter"), dict):
             params["test_adapter"] = dict(cas_meta["test_adapter"])
         if "inline_test_modules" not in params and isinstance(cas_meta.get("inline_test_modules"), list):
@@ -238,8 +286,12 @@ def load_merged_params(params_path: Path, task_toml_path: Path | None = None) ->
         if isinstance(cas_meta.get("production_mixed_files"), list):
             existing = list(params.get("production_mixed_files") or [])
             params["production_mixed_files"] = list(dict.fromkeys([*existing, *cas_meta["production_mixed_files"]]))
-        if "primary_evaluator" not in params and cas_meta.get("primary"):
-            params["primary_evaluator"] = str(cas_meta["primary"])
+        primary = cas_meta.get("primary") or cas_coding.get("primary") or relai_coding.get("primary")
+        if "primary_evaluator" not in params and primary:
+            params["primary_evaluator"] = str(primary)
+        if "crates" not in params and isinstance(cas_coding.get("crates"), list) and cas_coding["crates"]:
+            params["crates"] = [str(c) for c in cas_coding["crates"] if str(c).strip()]
+    _normalize_adapter_and_inline(params)
     return params
 
 
@@ -544,12 +596,188 @@ def _clear_bytecode_in(tree: Path) -> None:
         dirs[:] = [d for d in dirs if d not in SKIP_WALK]
 
 
+_RUST_PRODUCTION_ITEM_KEYWORDS = frozenset(
+    {"fn", "struct", "enum", "trait", "impl", "static", "const", "type", "union", "macro_rules", "mod", "extern"}
+)
+
+
+def _skip_rust_balanced(tokens: list[tuple[str, int, int]], idx: int, open_ch: str, close_ch: str) -> int:
+    depth = 1
+    pos = idx + 1
+    count = len(tokens)
+    while pos < count and depth > 0:
+        tok = tokens[pos][0]
+        if tok == open_ch:
+            depth += 1
+        elif tok == close_ch:
+            depth -= 1
+        pos += 1
+    return pos
+
+
+def _rust_attr_is_test(attr_tokens: list[str]) -> bool:
+    """Return True when tokens inside #[...] or #![...] denote a test / cfg(test) attribute."""
+    if not attr_tokens:
+        return False
+    if len(attr_tokens) >= 4 and attr_tokens[0] == "cfg" and attr_tokens[1] == "(":
+        inner = attr_tokens[2:-1]
+        if inner == ["test"]:
+            return True
+    head: list[str] = []
+    for tok in attr_tokens:
+        if tok == "(":
+            break
+        head.append(tok)
+    return bool(head) and head[-1] == "test"
+
+
+def _is_standalone_test_rs(source: str) -> bool:
+    """True if a Rust file contains test attributes and defines no non-test production items.
+
+    Distinguishes standalone test-only `.rs` files (e.g., `src/stray_check.rs` or
+    `#[cfg(test)] mod tests;` shims) from ordinary production `.rs` files that happen
+    to carry an inline `#[cfg(test)] mod tests { ... }` block.
+    """
+    if not TEST_ATTR_RE.search(source):
+        return False
+    tokens = _scan_rust_tokens(source)
+    count = len(tokens)
+    i = 0
+    while i < count:
+        is_test_attr = False
+        while i < count and tokens[i][0] == "#":
+            if i + 2 < count and tokens[i + 1][0] == "!" and tokens[i + 2][0] == "[":
+                end = _skip_rust_balanced(tokens, i + 2, "[", "]")
+                inner = [t[0] for t in tokens[i + 3:end - 1]]
+                if _rust_attr_is_test(inner):
+                    return True
+                i = end
+                continue
+            if i + 1 < count and tokens[i + 1][0] == "[":
+                end = _skip_rust_balanced(tokens, i + 1, "[", "]")
+                inner = [t[0] for t in tokens[i + 2:end - 1]]
+                if _rust_attr_is_test(inner):
+                    is_test_attr = True
+                i = end
+                continue
+            i += 1
+        if i >= count:
+            break
+
+        has_visibility = False
+        while i < count:
+            tok = tokens[i][0]
+            if tok == "pub":
+                has_visibility = True
+                i += 1
+                if i < count and tokens[i][0] == "(":
+                    i = _skip_rust_balanced(tokens, i, "(", ")")
+                continue
+            if tok in ("async", "unsafe", "default"):
+                i += 1
+                continue
+            if tok == "const" and i + 1 < count and tokens[i + 1][0] in ("fn", "unsafe", "extern"):
+                i += 1
+                continue
+            break
+        if i >= count:
+            break
+
+        kw = tokens[i][0]
+        if kw == "use":
+            i += 1
+            while i < count and tokens[i][0] != ";":
+                if tokens[i][0] == "{":
+                    i = _skip_rust_balanced(tokens, i, "{", "}")
+                else:
+                    i += 1
+            i += 1
+            if has_visibility and not is_test_attr:
+                return False
+            continue
+
+        is_prod_item = kw in _RUST_PRODUCTION_ITEM_KEYWORDS
+        i += 1
+        while i < count:
+            tok = tokens[i][0]
+            if tok == ";":
+                i += 1
+                break
+            if tok == "{":
+                i = _skip_rust_balanced(tokens, i, "{", "}")
+                break
+            if tok == "(":
+                i = _skip_rust_balanced(tokens, i, "(", ")")
+                continue
+            if tok == "[":
+                i = _skip_rust_balanced(tokens, i, "[", "]")
+                continue
+            i += 1
+
+        if is_prod_item and not is_test_attr:
+            return False
+
+    return True
+
+
+def _resolve_crate_prefixes(
+    repo_str: str,
+    crates: list[str],
+    tree_entries: list[tuple[str, str]],
+) -> tuple[str, ...]:
+    """Map Cargo package names from [metadata.cas_eval.coding].crates to workspace directory prefixes."""
+    wanted = {str(c).strip() for c in crates if str(c).strip()}
+    if not wanted:
+        return ()
+    manifests = [
+        (path, obj)
+        for path, obj in tree_entries
+        if not path.startswith("vendor/") and (path == "Cargo.toml" or path.endswith("/Cargo.toml"))
+    ]
+    found: dict[str, str] = {}
+    if manifests:
+        batch = subprocess.run(
+            ["git", "-c", "safe.directory=*", "-C", repo_str, "cat-file", "--batch"],
+            input="".join(f"{obj}\n" for _, obj in manifests).encode(),
+            capture_output=True,
+            check=True,
+        ).stdout
+        view, offset = memoryview(batch), 0
+        for path, _obj in manifests:
+            newline = batch.index(b"\n", offset)
+            size = int(bytes(view[offset:newline]).split()[2])
+            body = newline + 1
+            data = bytes(view[body:body + size])
+            offset = body + size + 1
+            try:
+                doc = tomllib.loads(data.decode("utf-8", errors="ignore"))
+            except ValueError:
+                continue
+            pkg_name = str((doc.get("package") or {}).get("name") or "").strip()
+            if pkg_name in wanted:
+                parent = PurePosixPath(path).parent.as_posix()
+                found[pkg_name] = "" if parent == "." else parent + "/"
+    prefixes: list[str] = []
+    for name in sorted(wanted):
+        if name in found:
+            prefixes.append(found[name])
+        else:
+            prefixes.append(f"crates/{name}/")
+    return tuple(dict.fromkeys(prefixes))
+
+
 def check_restore_completeness(
     repo: Path | str,
     start_commit: str,
     params: dict,
 ) -> list[str]:
-    """Return Rust files at start_commit with #[test]/#[cfg(test)] uncovered by protected+restore."""
+    """Return standalone Rust test files at start_commit uncovered by protected+restore.
+
+    Ordinary production `.rs` files containing inline `#[cfg(test)] mod tests` blocks are
+    excluded (those belong in `inline_test_modules` / `production_mixed_files`). When
+    `params["crates"]` is set (populated from `[metadata.cas_eval.coding].crates`), scanning
+    is scoped to those crate roots plus top-level `tests/`.
+    """
     repo_str = str(repo)
     protected = list(params.get("protected") or [])
     restore = list(params.get("restore") or [])
@@ -559,8 +787,10 @@ def check_restore_completeness(
         if isinstance(entry, dict) and entry.get("file"):
             production_mixed.add(str(entry["file"]))
     adapter = params.get("test_adapter") or {}
-    if adapter.get("mode") == "inline_module_include" and adapter.get("target_file"):
-        production_mixed.add(str(adapter["target_file"]))
+    if adapter.get("mode") == "inline_module_include":
+        target_file = adapter.get("target_file") or adapter.get("host_file")
+        if target_file:
+            production_mixed.add(str(target_file))
 
     ls_out = subprocess.run(
         ["git", "-c", "safe.directory=*", "-C", repo_str, "ls-tree", "-r", "-z", "--full-tree", start_commit],
@@ -568,13 +798,25 @@ def check_restore_completeness(
         text=True,
         check=True,
     ).stdout
-    candidates: list[tuple[str, str]] = []
+    all_blobs: list[tuple[str, str]] = []
     for entry in ls_out.split("\0"):
         if "\t" not in entry:
             continue
         info, path = entry.split("\t", 1)
         _mode, kind, obj = info.split()
-        if kind != "blob" or not path.endswith(".rs"):
+        if kind != "blob":
+            continue
+        all_blobs.append((path, obj))
+
+    crate_prefixes = _resolve_crate_prefixes(repo_str, list(params.get("crates") or []), all_blobs)
+
+    candidates: list[tuple[str, str]] = []
+    for path, obj in all_blobs:
+        if not path.endswith(".rs") or path.startswith("vendor/"):
+            continue
+        if crate_prefixes and not (
+            path.startswith("tests/") or any(not pref or path.startswith(pref) for pref in crate_prefixes)
+        ):
             continue
         if path in production_mixed or matches(path, tracked):
             continue
@@ -596,7 +838,7 @@ def check_restore_completeness(
         data = bytes(view[body:body + size])
         offset = body + size + 1
         text = data.decode("utf-8", errors="ignore")
-        if TEST_ATTR_RE.search(text):
+        if _is_standalone_test_rs(text):
             uncovered.append(path)
     return sorted(uncovered)
 
@@ -619,6 +861,8 @@ class Task:
         verify_root: Path | str | None = None,
         command_runner: Callable[[str, Path, dict[str, str], int, str], tuple[int | None, str]] | None = None,
         only: set[str] | None = None,
+        setup_dir: Path | str | None = None,
+        setup_manifest: dict | None = None,
     ) -> None:
         resolved_params = Path(
             params_path or os.environ.get("CAS_EVAL_PARAMS") or os.environ.get("RELAI_PARAMS") or "tests/params.json"
@@ -638,6 +882,7 @@ class Task:
         )
         self._owns_verify_root = verify_root is None
         self.command_runner = command_runner
+        self._protected_archive_cache: dict[str, bytes] | None = None
 
         self.rewards: dict[str, float] = {}
         self.feedback: dict[str, str] = {}
@@ -654,8 +899,17 @@ class Task:
             "check_workspaces": {},
         }
         self.start = str(self.params.get("start_commit") or "")
+        self.setup_dir = Path(setup_dir).resolve() if setup_dir is not None else (self.tests_dir / "setup")
         self.setup_files = list(self.params.get("setup_files") or [])
-        self.setup_manifest = self.params.get("setup_manifest") or {}
+        self.setup_manifest = dict(self.params.get("setup_manifest") or {})
+        if setup_manifest is not None:
+            if not isinstance(setup_manifest, dict):
+                self.setup_manifest = setup_manifest  # trigger validation error in _setup_baseline
+            else:
+                for path, entry in setup_manifest.items():
+                    if path not in self.setup_files:
+                        self.setup_files.append(path)
+                    self.setup_manifest[path] = entry
         self.ignore = DEFAULT_IGNORE + list(self.params.get("ignore_changes") or [])
         self.protected = list(self.params.get("protected") or [])
         self.restore = list(self.params.get("restore") or [])
@@ -808,12 +1062,15 @@ class Task:
             if not isinstance(entry, dict):
                 raise CheckError(f"invalid setup snapshot entry: {path}")
             mode = entry.get("mode")
+            if mode == "deleted":
+                self._git("update-index", "--force-remove", path, index=True, check=False)
+                continue
             if mode == "120000":
                 if not isinstance(entry.get("target"), str):
                     raise CheckError(f"invalid setup symlink target: {path}")
                 data = entry["target"].encode("utf-8", errors="surrogateescape")
             elif mode in ("100644", "100755"):
-                source = self.tests_dir / "setup" / path
+                source = self.setup_dir / path
                 if not source.is_file() or source.is_symlink() or sha256_file(source) != entry.get("sha256"):
                     raise CheckError(f"trusted setup snapshot is missing or changed: {path}")
                 data = source.read_bytes()
@@ -905,6 +1162,8 @@ class Task:
             entry = self.manifest.get(path)
             if entry is None:
                 state[path] = "added"
+            elif entry.get("mode") == "deleted":
+                state[path] = "added"
             elif entry.get("mode") == "120000":
                 if not full.is_symlink() or os.readlink(str(full)) != entry.get("target"):
                     state[path] = "changed"
@@ -915,10 +1174,34 @@ class Task:
                 or bool(full.stat().st_mode & 0o111) != (entry.get("mode") == "100755")
             ):
                 state[path] = "changed"
-        for path in self.manifest:
+        for path, entry in self.manifest.items():
+            if entry.get("mode") == "deleted":
+                continue
             if path not in present:
                 state[path] = "deleted"
         return state
+
+    def _read_protected_bytes(self, rel_path: str) -> bytes | None:
+        """Read a protected baseline snapshot from unpacked tests/protected/<path> or snapshots.tar.gz."""
+        direct = self.tests_dir / "protected" / rel_path
+        if direct.is_file() and not direct.is_symlink():
+            return direct.read_bytes()
+        archive_path = self.tests_dir / "protected" / PROTECTED_ARCHIVE_NAME
+        if not archive_path.is_file():
+            return None
+        if self._protected_archive_cache is None:
+            cache: dict[str, bytes] = {}
+            try:
+                with tarfile.open(archive_path, "r:gz") as tf:
+                    for member in tf.getmembers():
+                        if member.isfile():
+                            extracted = tf.extractfile(member)
+                            if extracted is not None:
+                                cache[member.name.lstrip("./")] = extracted.read()
+            except (OSError, tarfile.TarError) as exc:
+                raise CheckError(f"corrupt protected archive {archive_path}: {exc}") from exc
+            self._protected_archive_cache = cache
+        return self._protected_archive_cache.get(rel_path)
 
     def restore_protected_into(self, tree: Path) -> list[str]:
         """Freshly restore every protected/restore file into `tree` without caching."""
@@ -934,15 +1217,21 @@ class Task:
                 shutil.rmtree(str(full))
             done.append(path)
             entry = self.manifest.get(path)
-            if entry is None:
+            if entry is None or entry.get("mode") == "deleted":
                 continue
             if entry.get("mode") == "120000":
                 os.symlink(entry["target"], str(full))
                 continue
-            source = self.tests_dir / ("setup" if path in self.setup_files else "protected") / path
-            if not source.is_file() or sha256_file(source) != entry.get("sha256"):
-                raise CheckError(f"tests/protected/{path} is missing or does not match params.json's manifest")
-            shutil.copyfile(str(source), str(full))
+            if path in self.setup_files:
+                source = self.setup_dir / path
+                if not source.is_file() or sha256_file(source) != entry.get("sha256"):
+                    raise CheckError(f"trusted setup snapshot {path} is missing or does not match manifest")
+                data = source.read_bytes()
+            else:
+                data = self._read_protected_bytes(path)
+                if data is None or hashlib.sha256(data).hexdigest() != entry.get("sha256"):
+                    raise CheckError(f"tests/protected/{path} is missing or does not match params.json's manifest")
+            full.write_bytes(data)
             full.chmod(0o755 if entry.get("mode") == "100755" else 0o644)
         return done
 
@@ -953,14 +1242,14 @@ class Task:
             rel_file = str(spec["file"])
             module_name = str(spec["module"])
             target = _safe_relpath(tree, rel_file)
-            snapshot = self.tests_dir / "protected" / rel_file
-            if not snapshot.is_file():
+            baseline_bytes = self._read_protected_bytes(rel_file)
+            if baseline_bytes is None:
                 raise CheckError(f"inline test baseline snapshot missing: tests/protected/{rel_file}")
             if not target.is_file():
                 raise CheckError(f"mixed production file deleted by agent: {rel_file}")
             updated = restore_inline_test_module(
                 target.read_text(encoding="utf-8"),
-                snapshot.read_text(encoding="utf-8"),
+                baseline_bytes.decode("utf-8"),
                 module_name,
             )
             target.write_text(updated, encoding="utf-8")
@@ -1012,7 +1301,7 @@ class Task:
             return {"mode": mode, "installed": installed, "manifest_patched": manifest_rel, "test_name": test_name}
 
         if mode == "inline_module_include":
-            target_file_rel = str(adapter.get("target_file") or "")
+            target_file_rel = str(adapter.get("target_file") or adapter.get("host_file") or "")
             module_name = str(adapter.get("module_name") or "")
             hidden_source_rel = str(adapter.get("hidden_source") or "")
             if not target_file_rel or not module_name or not hidden_source_rel:
@@ -1020,6 +1309,8 @@ class Task:
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", module_name):
                 raise CheckError(f"invalid Rust module_name: {module_name!r}")
             hidden_src = _safe_relpath(self.tests_dir, hidden_source_rel)
+            if not hidden_src.is_file() and self.tests_dir.name == "tests" and hidden_source_rel.startswith("tests/"):
+                hidden_src = _safe_relpath(self.tests_dir, hidden_source_rel[len("tests/"):])
             if not hidden_src.is_file():
                 raise CheckError(f"inline hidden test source missing: {hidden_source_rel}")
             target_file = _safe_relpath(tree, target_file_rel)
@@ -1372,6 +1663,7 @@ def protect(
     *,
     apply_rust_defaults: bool = False,
     check_completeness: bool = True,
+    archive: bool = False,
 ) -> dict:
     """Snapshot start-commit protected & restored files into <task>/tests/protected/ and params.json."""
     repo_str = str(repo)
@@ -1438,6 +1730,7 @@ def protect(
 
     manifest: dict[str, dict] = {}
     inline_snapshots: list[str] = []
+    archived_files: list[tuple[str, str, bytes]] = []
     if wanted:
         batch = subprocess.run(
             ["git", "-c", "safe.directory=*", "-C", repo_str, "cat-file", "--batch"],
@@ -1456,15 +1749,35 @@ def protect(
                 if matches(path, globs):
                     manifest[path] = {"mode": mode, "target": data.decode("utf-8", errors="surrogateescape")}
                 continue
-            (out / path).parent.mkdir(parents=True, exist_ok=True)
-            (out / path).write_bytes(data)
+            file_mode = "100755" if mode == "100755" else "100644"
+            if archive:
+                archived_files.append((path, file_mode, data))
+            else:
+                (out / path).parent.mkdir(parents=True, exist_ok=True)
+                (out / path).write_bytes(data)
             if matches(path, globs):
                 manifest[path] = {
-                    "mode": "100755" if mode == "100755" else "100644",
+                    "mode": file_mode,
                     "sha256": hashlib.sha256(data).hexdigest(),
                 }
             else:
                 inline_snapshots.append(path)
+
+    if archive:
+        archive_path = out / PROTECTED_ARCHIVE_NAME
+        with archive_path.open("wb") as raw_out:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0) as gz_out:
+                with tarfile.open(fileobj=gz_out, mode="w", format=tarfile.PAX_FORMAT) as tf:
+                    for path, file_mode, data in sorted(archived_files, key=lambda item: item[0]):
+                        info = tarfile.TarInfo(name=path)
+                        info.size = len(data)
+                        info.mode = 0o755 if file_mode == "100755" else 0o644
+                        info.mtime = 0
+                        info.uid = 0
+                        info.gid = 0
+                        info.uname = ""
+                        info.gname = ""
+                        tf.addfile(info, io.BytesIO(data))
 
     raw_params["start_commit"] = resolved_start
     raw_params["protected_manifest"] = dict(sorted(manifest.items()))
@@ -1473,6 +1786,7 @@ def protect(
         "start_commit": resolved_start,
         "protected_count": len(manifest),
         "inline_snapshots": sorted(inline_snapshots),
+        "archive": archive,
         "out": str(out),
     }
 

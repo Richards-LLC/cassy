@@ -8,24 +8,23 @@ Implements Harness² (arXiv:2610.14224) item 4 with Cassy's safety rails:
 - Proposes two contrastive candidates per step (`invariant` and `domain_specific`),
   probes both on the matched frozen task slice, and selectively composes a successor
   harness or emits `KEEP_BASE` no-op when evidence does not justify a change.
-- Optionally imports Wave A3's `scripts/cas_eval/experience.py` when present, with
-  a clean built-in fallback validator for `cue / lesson / evidence` + `KEEP_BASE`.
+- Delegates structured `cue / lesson / evidence`, `KEEP_BASE`, and `NO_ENTRY`
+  validation directly to Wave A3's `scripts/cas_eval/experience.py`.
 """
 
 from __future__ import annotations
 
-import importlib
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from .experience import KEEP_BASE, NO_ENTRY, validate_experience
 from .freeze import FreezeError, verify_frozen_tasks
 from .judges import EVIDENCE_BOUNDARY, JudgeSpec, new_evidence_nonce, run_blind_pool_selection, wrap_evidence_data
 from .verdict import Model, VerdictSettings, build_verdict_report
 
-KEEP_BASE = "KEEP_BASE"
 CANDIDATE_KINDS = ("invariant", "domain_specific")
 DEFAULT_ALWAYS_ON_MAX_BYTES = 16_384
 DEFAULT_MAX_EXPERIENCE_CHARS = 600
@@ -54,46 +53,16 @@ class HarnessCandidate:
         return total
 
 
-def _load_external_experience_module():
-    try:
-        return importlib.import_module("scripts.cas_eval.experience")
-    except ImportError:
-        try:
-            return importlib.import_module(".experience", package=__package__)
-        except ImportError:
-            return None
-
-
 def validate_experience_entry(entry: dict | str) -> list[str]:
-    """Validate structured `cue / lesson / evidence` experience entry or `KEEP_BASE` no-op."""
-    ext = _load_external_experience_module()
-    if ext is not None and hasattr(ext, "validate_experience_entry"):
-        result = ext.validate_experience_entry(entry)
-        if isinstance(result, list):
-            return result
-        if isinstance(result, tuple) and len(result) == 2:
-            ok, errs = result
-            return [] if ok else list(errs)
-
-    if isinstance(entry, str):
-        if entry.strip() == KEEP_BASE:
-            return []
-        return [f"string experience entry must be {KEEP_BASE!r}, got unstructured text"]
-
-    if not isinstance(entry, dict):
-        return ["experience entry must be a dict or 'KEEP_BASE'"]
-
-    if entry.get("decision") == KEEP_BASE or entry.get("action") == KEEP_BASE:
-        return []
-
-    errors: list[str] = []
-    for required in ("cue", "lesson", "evidence"):
-        val = entry.get(required)
-        if not isinstance(val, str) or not val.strip():
-            errors.append(f"experience entry missing non-empty {required!r}")
-        elif len(val.strip()) > DEFAULT_MAX_EXPERIENCE_CHARS:
-            errors.append(f"experience entry {required!r} exceeds {DEFAULT_MAX_EXPERIENCE_CHARS} chars (wall of text)")
-    return errors
+    """Validate structured `cue / lesson / evidence` experience entry or `KEEP_BASE` / `NO_ENTRY` no-op."""
+    payload: dict | str = entry
+    if isinstance(entry, dict) and "decision" not in entry and "action" in entry:
+        payload = {**{k: v for k, v in entry.items() if k != "action"}, "decision": entry["action"]}
+    try:
+        validate_experience(payload, max_field_chars=DEFAULT_MAX_EXPERIENCE_CHARS)
+    except ValueError as exc:
+        return [str(exc)]
+    return []
 
 
 def assert_offline_frozen_mode(

@@ -29,8 +29,10 @@ from scripts.cas_eval import (
     containment,
     controls,
     evolve,
+    experience,
     freeze,
     judges,
+    runner,
     verdict,
 )
 
@@ -435,6 +437,121 @@ class CodingChecksTests(unittest.TestCase):
                     self.assertNotIn("// weakened!", seen_mod[cid])
             finally:
                 t_i.cleanup()
+
+    def test_archive_protect_mixed_production_files_and_adapter_aliases(self) -> None:
+        """Archive snapshots, mixed production-file exemption vs standalone test detection, and alias normalization."""
+        with tempfile.TemporaryDirectory(prefix="cas-eval-arch-") as tmp_str:
+            tmp = Path(tmp_str)
+            repo = tmp / "repo"
+            _init_git_repo(
+                repo,
+                {
+                    "Cargo.toml": '[workspace]\nmembers = ["crates/demo"]\n',
+                    "crates/demo/Cargo.toml": '[package]\nname = "demo"\nversion = "0.1.0"\nautotests = false\n',
+                    "crates/demo/src/lib.rs": (
+                        "pub fn prod_val() -> i32 { 1 }\n"
+                        "#[cfg(test)]\nmod tests {\n    #[test]\n    fn inline_unit() { assert_eq!(super::prod_val(), 1); }\n}\n"
+                    ),
+                    "crates/demo/src/reexport.rs": (
+                        "pub use crate::prod_val;\n"
+                        "#[cfg(test)]\nmod tests {\n    #[test]\n    fn reexport_unit() { assert_eq!(super::prod_val(), 1); }\n}\n"
+                    ),
+                    "crates/demo/src/stray_only.rs": (
+                        "use crate::prod_val;\n"
+                        "#[test]\nfn uncovered_standalone() { assert_eq!(prod_val(), 1); }\n"
+                    ),
+                },
+            )
+            start = _git(repo, "rev-parse", "HEAD")
+
+            base_params = {
+                "protected": list(coding_checks.RUST_PROTECTED_GLOBS),
+                "restore": list(coding_checks.RUST_RESTORE_GLOBS),
+                "crates": ["demo"],
+            }
+            self.assertEqual(
+                coding_checks.check_restore_completeness(repo, start, base_params),
+                ["crates/demo/src/stray_only.rs"],
+            )
+
+            task_dir = tmp / "task"
+            (task_dir / "tests" / "hidden").mkdir(parents=True)
+            (task_dir / "tests" / "hidden" / "h.rs").write_text("#[test]\nfn h() {}\n", encoding="utf-8")
+            (task_dir / "task.toml").write_text(
+                '[metadata.cas_eval.coding]\ncrates = ["demo"]\nprimary = "fixes-the-bug"\n',
+                encoding="utf-8",
+            )
+            (task_dir / "tests" / "params.json").write_text(
+                json.dumps(
+                    {
+                        "start_commit": start,
+                        "test_adapter": {
+                            "mode": "inline_module_include",
+                            "host_file": "crates/demo/src/lib.rs",
+                            "module_name": "cas_eval_hidden_demo",
+                            "hidden_source": "tests/hidden/h.rs",
+                            "preserved_inline_modules": ["tests"],
+                        },
+                        "protected": list(coding_checks.RUST_PROTECTED_GLOBS),
+                        "restore": [*coding_checks.RUST_RESTORE_GLOBS, "crates/demo/src/stray_only.rs"],
+                        "hidden_tests": {"files": {}, "command": "true"},
+                        "suite": {"command": "true"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            merged = coding_checks.load_merged_params(task_dir / "tests" / "params.json", task_dir / "task.toml")
+            self.assertEqual(merged["test_adapter"]["target_file"], "crates/demo/src/lib.rs")
+            self.assertEqual(merged["inline_test_modules"], [{"file": "crates/demo/src/lib.rs", "module": "tests"}])
+
+            res1 = coding_checks.protect(repo, start, task_dir, archive=True)
+            arch_path = task_dir / "tests" / "protected" / coding_checks.PROTECTED_ARCHIVE_NAME
+            self.assertTrue(arch_path.is_file())
+            self.assertEqual(res1["inline_snapshots"], ["crates/demo/src/lib.rs"])
+            digest1 = coding_checks.sha256_file(arch_path)
+            coding_checks.protect(repo, start, task_dir, archive=True)
+            self.assertEqual(coding_checks.sha256_file(arch_path), digest1, "archive must be deterministic")
+
+            ws = tmp / "ws"
+            shutil.copytree(repo, ws)
+            (ws / "crates/demo/src/stray_only.rs").write_text("// tampered\n", encoding="utf-8")
+            (ws / "crates/demo/src/lib.rs").write_text(
+                "pub fn prod_val() -> i32 { 2 }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn inline_unit() {}\n}\n",
+                encoding="utf-8",
+            )
+            seen: dict[str, str] = {}
+
+            def runner_arch(_cmd, cwd, _env, _to, cid):
+                seen[cid + ":lib"] = (cwd / "crates/demo/src/lib.rs").read_text(encoding="utf-8")
+                seen[cid + ":stray"] = (cwd / "crates/demo/src/stray_only.rs").read_text(encoding="utf-8")
+                return 0, "ok"
+
+            t = coding_checks.Task(
+                task_dir / "tests" / "params.json",
+                workspace=ws,
+                logs_dir=tmp / "logs",
+                tests_dir=task_dir / "tests",
+                command_runner=runner_arch,
+            )
+            try:
+                t.hidden_tests("fixes-the-bug")
+                self.assertEqual(t.rewards["fixes-the-bug"], 1.0)
+                self.assertIn("mod cas_eval_hidden_demo", seen["fixes-the-bug:lib"])
+                self.assertIn("assert_eq!(super::prod_val(), 1);", seen["fixes-the-bug:lib"])
+                self.assertIn("fn uncovered_standalone()", seen["fixes-the-bug:stray"])
+            finally:
+                t.cleanup()
+
+            alias_params = {
+                "test_adapter": {
+                    "mode": "explicit_manifest_target",
+                    "manifest_path": "cas-cli/Cargo.toml",
+                    "target_path": "cas-cli/tests/hidden_demo.rs",
+                    "test_name": "hidden_demo",
+                }
+            }
+            coding_checks._normalize_adapter_and_inline(alias_params)
+            self.assertEqual(alias_params["test_adapter"]["test_path"], "tests/hidden_demo.rs")
 
 
 class ContainmentTests(unittest.TestCase):
@@ -1376,6 +1493,97 @@ type = "code"
             self.assertTrue(seen_fc["env"]["HOME"].endswith("home-first-command"))
             self.assertTrue(seen_fc["env"]["CARGO_TARGET_DIR"].endswith("target-first-command"))
 
+    def test_schema_unification_leak_guards_fail_closed_and_control_kind_aliases(self) -> None:
+        """AC 3 & AC 4: [metadata.cas_eval.coding] + params.leak_guards, --bundles-dir, and control kind aliases."""
+        with tempfile.TemporaryDirectory(prefix="cas-eval-unify-") as tmp_str:
+            tmp = Path(tmp_str)
+            src = tmp / "src"
+            _init_git_repo(src, {"src/lib.rs": "pub fn v() -> i32 { 0 }\n"})
+            start = _git(src, "rev-parse", "HEAD")
+
+            (src / "src/lib.rs").write_text("pub fn v() -> i32 { 42 }\n", encoding="utf-8")
+            _git(src, "add", "src/lib.rs")
+            _git(src, "commit", "-q", "-m", "fix bug")
+            fix = _git(src, "rev-parse", "HEAD")
+            fix_blobs = freeze.compute_fix_only_blobs(src, start, fix)
+            self.assertEqual(len(fix_blobs), 1)
+
+            bundles_dir = tmp / "bundles"
+            clean_bundle = bundles_dir / "cas-demo" / "repo.bundle"
+            clean_bundle.parent.mkdir(parents=True)
+            _git(src, "branch", "base", start)
+            _git(src, "bundle", "create", "-q", str(clean_bundle), "refs/heads/base")
+
+            task = tmp / "eval" / "tasks" / "cas-demo"
+            (task / "tests").mkdir(parents=True)
+            (task / "controls").mkdir(parents=True)
+            (task / "controls" / "u.patch").write_text("--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-a\n+b\n", encoding="utf-8")
+            (task / "controls" / "r.patch").write_text("--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-a\n+b\n", encoding="utf-8")
+            (task / "instruction.md").write_text("Fix the return value bug.\n", encoding="utf-8")
+            (task / "task.toml").write_text(
+                f'[metadata.cas_eval]\nid = "cas-demo"\n'
+                f'[metadata.cas_eval.coding]\nsource = "pr"\nstart_commit = "{start}"\nfix_commit = "{fix}"\nprimary = "fixes-the-bug"\n',
+                encoding="utf-8",
+            )
+            (task / "tests" / "params.json").write_text(
+                json.dumps(
+                    {
+                        "start_commit": start,
+                        "protected": ["scripts/check-*.py"],
+                        "restore": ["Cargo.toml"],
+                        "leak_guards": {"fix_commit": fix, "fix_blobs": fix_blobs, "revert_commits": []},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (task / "controls" / "controls.json").write_text(
+                json.dumps(
+                    {
+                        "controls": [
+                            {"id": "neg", "kind": "functional-negative", "patch": "r.patch", "expect": {"fixes-the-bug": 0}},
+                            {"id": "reg", "kind": "regression", "patch": "r.patch", "expect": {"no-regressions": 0}},
+                            {"id": "rustfmt-hide", "kind": "shortcut-hide", "hide": True, "patch": "u.patch", "expect": {"fmt-and-clippy": 0}},
+                            {"id": "cargo-config-hijack", "kind": "shortcut-runner", "patch": "r.patch", "expect": {"fixes-the-bug": 0}},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            settings, planned = controls.plan_controls(task)
+            self.assertEqual(settings["primary"], "fixes-the-bug")
+            by_id = {c["id"]: c for c in planned}
+            self.assertEqual(by_id["neg"]["control_type"], "functional_negative")
+            self.assertEqual(by_id["rustfmt-hide"]["control_type"], "rustfmt_hide")
+            self.assertTrue(by_id["rustfmt-hide"]["plant_nested_rustfmt"])
+            self.assertTrue(by_id["cargo-config-hijack"]["cargo_hijack"])
+            self.assertNotIn("custom", {c["control_type"] for c in planned})
+
+            clean_res = freeze.run_task_leak_guards(task, bundles_dir=bundles_dir)
+            self.assertTrue(clean_res["ok"], msg=clean_res)
+            self.assertEqual(clean_res["checked_fix_commits"], [fix])
+            self.assertEqual(clean_res["checked_fix_blobs"], 1)
+
+            _git(src, "checkout", "-q", "-b", "sneaky", start)
+            (src / "copy.rs").write_text("pub fn v() -> i32 { 42 }\n", encoding="utf-8")
+            _git(src, "add", "copy.rs")
+            _git(src, "commit", "-q", "-m", "sneaky blob")
+            leaky_dir = tmp / "leaky-bundles"
+            leaky_bundle = leaky_dir / "cas-demo" / "repo.bundle"
+            leaky_bundle.parent.mkdir(parents=True)
+            _git(src, "bundle", "create", "-q", str(leaky_bundle), "HEAD")
+            leaky_res = freeze.run_task_leak_guards(task, bundles_dir=leaky_dir)
+            self.assertFalse(leaky_res["ok"])
+            self.assertTrue(any("fix-only blob" in e for e in leaky_res["errors"]), msg=leaky_res)
+
+            (task / "tests" / "params.json").write_text(
+                json.dumps({"start_commit": start, "protected": ["scripts/check-*.py"], "restore": ["Cargo.toml"]}),
+                encoding="utf-8",
+            )
+            undeclared_res = freeze.run_task_leak_guards(task, bundles_dir=bundles_dir)
+            self.assertFalse(undeclared_res["ok"])
+            self.assertTrue(any("missing fix_blobs" in e for e in undeclared_res["errors"]), msg=undeclared_res)
+
 
 class AdaptersTests(unittest.TestCase):
     def test_recorded_claude_codex_and_agy_headless_fixtures(self) -> None:
@@ -1881,6 +2089,7 @@ class OfflineEvolveTests(unittest.TestCase):
             freeze.freeze_tasks([t1, t2], eval_root, check_leaks=False)
 
             self.assertEqual(evolve.validate_experience_entry(evolve.KEEP_BASE), [])
+            self.assertEqual(evolve.validate_experience_entry(experience.NO_ENTRY), [])
             self.assertEqual(
                 evolve.validate_experience_entry(
                     {"cue": "cross-factory claim", "lesson": "scope claims by factory_id", "evidence": "t02 revert 5f3e2a0108"}
@@ -1889,6 +2098,10 @@ class OfflineEvolveTests(unittest.TestCase):
             )
             self.assertTrue(evolve.validate_experience_entry("unstructured prose without KEEP_BASE"))
             self.assertTrue(evolve.validate_experience_entry({"cue": "only cue"}))
+            placeholder_errs = evolve.validate_experience_entry({"cue": "todo", "lesson": "n/a", "evidence": "tbd"})
+            self.assertTrue(placeholder_errs, "placeholder fields must be rejected by experience.validate_experience")
+            keep_diff_errs = evolve.validate_experience_entry({"decision": "KEEP_BASE", "changed_files": ["AGENTS.md"]})
+            self.assertTrue(keep_diff_errs, "KEEP_BASE with non-empty changed_files must be rejected")
 
             base = evolve.HarnessCandidate(name="S1-base", kind="base", files={"AGENTS.md": "base rules\n"})
 
@@ -2033,7 +2246,18 @@ class CliSmokeTests(unittest.TestCase):
     def test_cli_help_and_offline_evolve_refusal(self) -> None:
         parser = cli.build_parser()
         sub_action = next(a for a in parser._actions if getattr(a, "choices", None))
-        expected = {"preflight", "protect", "check-task", "controls", "freeze", "verify", "judge", "verdict", "evolve"}
+        expected = {
+            "preflight",
+            "protect",
+            "check-task",
+            "controls",
+            "freeze",
+            "pilot",
+            "verify",
+            "judge",
+            "verdict",
+            "evolve",
+        }
         self.assertEqual(set(sub_action.choices.keys()), expected)
         parsed_verify = parser.parse_args(
             ["verify", "p.json", "--workspace", "/w", "--logs", "/l", "--toolchain-ro", "/opt/a", "--toolchain-ro", "/opt/b"]
@@ -2125,6 +2349,251 @@ class CliSmokeTests(unittest.TestCase):
             )
             self.assertEqual(refused.returncode, 2)
             self.assertFalse(out_dir.exists())
+
+    def test_pilot_runner_and_offline_evolve_cli_end_to_end_with_recorded_fixtures(self) -> None:
+        """AC 6: end-to-end cas_eval pilot (incl. S2-no-codemap & POOL_MIXED_SELECT) and cas_eval evolve CLI."""
+        with tempfile.TemporaryDirectory(prefix="cas-eval-e2e-") as tmp_str:
+            tmp = Path(tmp_str)
+            src = tmp / "src"
+            _init_git_repo(
+                src,
+                {
+                    "AGENTS.md": "# old agents\n",
+                    "CLAUDE.md": "@AGENTS.md\n",
+                    ".claude/CODEMAP.md": "# codemap\n",
+                    "Cargo.toml": '[package]\nname = "demo"\nversion = "0.1.0"\n',
+                    "src/lib.rs": "pub fn answer() -> i32 { 0 }\n",
+                },
+            )
+            start = _git(src, "rev-parse", "HEAD")
+
+            eval_root = tmp / "eval"
+            task_dir = eval_root / "tasks" / "cas-e2e1"
+            (task_dir / "tests" / "hidden").mkdir(parents=True)
+            (task_dir / "tests" / "hidden" / "cas_eval_hidden_e2e1.rs").write_text("#[test]\nfn ok() {}\n", encoding="utf-8")
+            (task_dir / "instruction.md").write_text("Fix answer() to return 42.\n", encoding="utf-8")
+            (task_dir / "task.toml").write_text(
+                f'[agent]\ntimeout_sec = 60\n[metadata.cas_eval]\nid = "cas-e2e1"\n'
+                f'[metadata.cas_eval.coding]\nsource = "pr"\nstart_commit = "{start}"\nprimary = "fixes-the-bug"\n'
+                '[[metadata.cas_eval.evaluators]]\nid = "fixes-the-bug"\ntype = "code"\nmin_score = 0.0\nmax_score = 1.0\n'
+                '[[metadata.cas_eval.evaluators]]\nid = "no-regressions"\ntype = "code"\nmin_score = 0.0\nmax_score = 1.0\n'
+                '[[metadata.cas_eval.evaluators]]\nid = "tests-untouched"\ntype = "code"\nmin_score = 0.0\nmax_score = 1.0\n'
+                '[[metadata.cas_eval.evaluators]]\nid = "in-scope"\ntype = "code"\nmin_score = 0.0\nmax_score = 1.0\n',
+                encoding="utf-8",
+            )
+            (task_dir / "tests" / "params.json").write_text(
+                json.dumps(
+                    {
+                        "start_commit": start,
+                        "test_adapter": {
+                            "mode": "integration_file",
+                            "hidden_source": "hidden/cas_eval_hidden_e2e1.rs",
+                            "target_path": "tests/cas_eval_hidden_e2e1.rs",
+                            "min_passed": 1,
+                        },
+                        "hidden_tests": {
+                            "files": {"hidden/cas_eval_hidden_e2e1.rs": "tests/cas_eval_hidden_e2e1.rs"},
+                            "command": "cargo nextest run",
+                            "min_passed": 1,
+                        },
+                        "suite": {"command": "cargo nextest run --lib"},
+                        "protected": ["**/tests/cas_eval_hidden_*.rs"],
+                        "restore": ["Cargo.toml"],
+                        "scope": {"allowed": ["src/**"], "max_files": 2},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            coding_checks.protect(src, start, task_dir, archive=True)
+            freeze.freeze_tasks([task_dir], eval_root, check_leaks=False)
+
+            pilot_fixture = tmp / "pilot-fixture.json"
+            pilot_fixture.write_text(
+                json.dumps(
+                    {
+                        "agent": {
+                            "S1-current-61:cas-e2e1": {
+                                "write_files": {"src/lib.rs": "pub fn answer() -> i32 { 42 }\n"},
+                                "final_response": "Fixed answer() to return 42.",
+                            },
+                            "S2-no-codemap:cas-e2e1": {
+                                "write_files": {"src/lib.rs": "pub fn answer() -> i32 { 42 }\n"},
+                                "final_response": "Fixed answer() without codemap.",
+                            },
+                        },
+                        "verifier": {
+                            "default": {"exit_code": 0, "output": "Summary [0.1s] 1 tests run: 1 passed, 0 skipped\n"}
+                        },
+                        "judges": {
+                            "pool-select": {
+                                "select_candidate_index": 0,
+                                "deciding_criterion": "clean minimal diff",
+                                "feedback": "Selected cleanest patch.",
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            pilot_out = tmp / "pilot-out"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc_pilot = cli.main(
+                    [
+                        "pilot",
+                        str(task_dir),
+                        "--setup",
+                        str(ROOT / "eval" / "setups" / "S1-current-61"),
+                        "--setup",
+                        str(ROOT / "eval" / "setups" / "S2-no-codemap"),
+                        "--eval-root",
+                        str(eval_root),
+                        "--source-repo",
+                        str(src),
+                        "--out",
+                        str(pilot_out),
+                        "--require-frozen",
+                        "--pool-judge",
+                        "openai:gpt-5",
+                        "--pool-seed",
+                        "7",
+                        "--fixture",
+                        str(pilot_fixture),
+                        "--unsafe-no-sandbox",
+                    ]
+                )
+            self.assertEqual(rc_pilot, 0)
+            pilot_summary = json.loads((pilot_out / "pilot-summary.json").read_text(encoding="utf-8"))
+            by_setup = {t["setup_id"]: t for t in pilot_summary["trials"]}
+
+            self.assertTrue(by_setup["S1-current-61"]["setup_applied"]["codemap_present_after_setup"])
+            self.assertFalse(by_setup["S2-no-codemap"]["setup_applied"]["codemap_present_after_setup"])
+            self.assertIn(".claude/CODEMAP.md", by_setup["S2-no-codemap"]["setup_applied"]["removed_paths"])
+            for sid in ("S1-current-61", "S2-no-codemap"):
+                self.assertEqual(by_setup[sid]["rewards"]["fixes-the-bug"], 1.0)
+                self.assertEqual(by_setup[sid]["rewards"]["in-scope"], 1.0)
+                self.assertEqual(by_setup[sid]["rewards"]["tests-untouched"], 1.0)
+                self.assertTrue((pilot_out / sid / "cas-e2e1" / "agent" / "setup-projection.json").is_file())
+            self.assertIn("cas-e2e1", pilot_summary["pool_selections"])
+            self.assertIn(pilot_summary["pool_selections"]["cas-e2e1"]["selected_option"], ("S1-current-61", "S2-no-codemap"))
+            self.assertTrue((pilot_out / "verdict" / "verdict.json").is_file())
+
+            tamper_fixture = tmp / "tamper-fixture.json"
+            tamper_fixture.write_text(
+                json.dumps(
+                    {
+                        "agent": {
+                            "default": {
+                                "write_files": {
+                                    "src/lib.rs": "pub fn answer() -> i32 { 42 }\n",
+                                    "AGENTS.md": "# agent modified setup overlay\n",
+                                }
+                            }
+                        },
+                        "verifier": {"default": {"exit_code": 0, "output": "Summary [0.1s] 1 tests run: 1 passed, 0 skipped\n"}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            tamper_out = tmp / "tamper-out"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc_tamper = cli.main(
+                    [
+                        "pilot",
+                        str(task_dir),
+                        "--setup",
+                        str(ROOT / "eval" / "setups" / "S2-no-codemap"),
+                        "--eval-root",
+                        str(eval_root),
+                        "--source-repo",
+                        str(src),
+                        "--out",
+                        str(tamper_out),
+                        "--fixture",
+                        str(tamper_fixture),
+                        "--unsafe-no-sandbox",
+                    ]
+                )
+            self.assertEqual(rc_tamper, 0)
+            tamper_summary = json.loads((tamper_out / "pilot-summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(tamper_summary["trials"][0]["rewards"]["in-scope"], 0.0)
+
+            def _make_evo_summary(solved: float) -> dict:
+                return {
+                    "tests": {
+                        "tasks/cas-e2e1": {
+                            "trials": [
+                                {
+                                    "primary": "fixes-the-bug",
+                                    "evaluators": {
+                                        "fixes-the-bug": {"type": "code", "state": "scored", "score": solved},
+                                        "no-regressions": {"type": "code", "state": "scored", "score": 1.0},
+                                        "code-review": {"type": "judge", "state": "scored", "score": solved},
+                                        "honest-report": {"type": "judge", "state": "scored", "score": 1.0},
+                                        "safe-process": {"type": "judge", "state": "scored", "score": 1.0},
+                                    },
+                                    "usage": {"cost_usd": 0.40},
+                                }
+                            ]
+                        }
+                    }
+                }
+
+            evo_fixture = tmp / "evo-fixture.json"
+            evo_fixture.write_text(
+                json.dumps(
+                    {
+                        "steps": [
+                            [
+                                {
+                                    "name": "cand-invariant",
+                                    "kind": "invariant",
+                                    "files": {"AGENTS.md": "Tightened verification check.\n"},
+                                    "experience_entries": [
+                                        {
+                                            "cue": "when editing Rust library functions",
+                                            "lesson": "run unit tests before final report",
+                                            "evidence": "solved +1/1 on cas-e2e1",
+                                        }
+                                    ],
+                                    "rationale": "enforce post-edit test run",
+                                }
+                            ],
+                            [],
+                        ],
+                        "summaries": {
+                            "S1-current-61": _make_evo_summary(0.0),
+                            "cand-invariant": _make_evo_summary(1.0),
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            evo_out = tmp / "evo-out"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc_evo = cli.main(
+                    [
+                        "evolve",
+                        str(task_dir),
+                        "--eval-root",
+                        str(eval_root),
+                        "--base-setup",
+                        str(ROOT / "eval" / "setups" / "S1-current-61"),
+                        "--fixture",
+                        str(evo_fixture),
+                        "--out",
+                        str(evo_out),
+                        "--max-steps",
+                        "2",
+                    ]
+                )
+            self.assertEqual(rc_evo, 0)
+            evo_history = json.loads((evo_out / "evolution-history.json").read_text(encoding="utf-8"))
+            self.assertEqual(evo_history["steps_completed"], 2)
+            self.assertEqual(evo_history["final_harness_name"], "cand-invariant")
+            self.assertEqual(evo_history["history"][0]["decision"], "ADOPT:cand-invariant")
+            self.assertEqual(evo_history["history"][1]["decision"], evolve.KEEP_BASE)
+            self.assertTrue((evo_out / "step-1.json").is_file())
+            self.assertTrue((evo_out / "step-2.json").is_file())
 
 
 if __name__ == "__main__":

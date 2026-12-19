@@ -1,6 +1,5 @@
-# Generated local bundles and protected file snapshots (reproducible via eval/build_pilot_bundles.py)
+# Generated local bundles and per-run setup snapshots (reproducible via eval/build_pilot_bundles.py)
 tasks/*/environment/*.bundle
-tasks/*/tests/protected/
 tasks/*/tests/setup/
 work/
 __pycache__/

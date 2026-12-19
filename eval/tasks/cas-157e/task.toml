@@ -35,6 +35,10 @@ test_name = "cas_eval_hidden_cas_157e"
 min_passed = 2
 features = []
 
+[[metadata.cas_eval.inline_test_modules]]
+file = "crates/cas-store/src/reminder_store.rs"
+module = "tests"
+
 [metadata.relai]
 id = "cas-157e"
 agent_neutral = true

@@ -295,8 +295,11 @@ def _build_trial_record(trial_dir: Path, result: dict, eval_root: Path | None) -
     evaluators_def = result.get("evaluator_definitions")
     if not isinstance(evaluators_def, list) and task_path is not None and (task_path / "task.toml").is_file():
         toml = load_toml(task_path / "task.toml")
-        cas_meta = (toml.get("metadata") or {}).get("cas_eval") or {}
-        primary = str(cas_meta.get("primary") or primary)
+        root_meta = toml.get("metadata") or {}
+        cas_meta = root_meta.get("cas_eval") or {}
+        cas_coding = cas_meta.get("coding") or {}
+        relai_coding = (root_meta.get("relai") or {}).get("coding") or {}
+        primary = str(cas_meta.get("primary") or cas_coding.get("primary") or relai_coding.get("primary") or primary)
         evaluators_def = cas_meta.get("evaluators")
     if not isinstance(evaluators_def, list):
         evaluators_def = [

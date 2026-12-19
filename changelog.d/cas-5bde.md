@@ -1,3 +1,0 @@
-### Changed — Factory
-
-- **Quiet low-value supervisor wakes and keep distinct inbox-only notice kinds** — `task_closed` right after a landed merge, `factory_binary_skew` (already shown in `worker_status`), and overlapping/repeat `worker_stalled`, `progress_stalled`, and `supervisor_stalled` alerts for the same subject now store as inbox-only `state:<kind>` rows instead of waking the supervisor again. Inbox-only rows retain their distinct kind names instead of collapsing to generic `state`, and `cas scorecard` reports inbox-only kinds separately under `inbox_notices_by_kind` while keeping wakes for operator messages, blockers, rejections, landed or refused merges, red CI, asks, and answers.

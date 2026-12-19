@@ -1,4 +1,0 @@
-title: Supervisor model defaults, user config inheritance, and live model/effort switches persist across clear, auto-clear, and restart
-tasks: [cas-ef1d]
-journeys: [HUB-J27]
-invariants: [HUB-J27-MODEL-PICK, HUB-J27-EXIT-WORKER-RECOVERY]

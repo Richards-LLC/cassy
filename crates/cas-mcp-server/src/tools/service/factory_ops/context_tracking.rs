@@ -15,34 +15,77 @@ pub struct ContextUsage {
     pub model_context_window: Option<u64>,
 }
 
-/// Classify live prompt occupancy against the harness-reported context window.
-pub(super) fn context_band(input_tokens: u64, model_context_window: u64) -> &'static str {
-    let pct = input_tokens.saturating_mul(100) / model_context_window;
-    match pct {
-        0..=49 => "ok",
-        50..=79 => "approaching",
-        _ => "near-limit",
+/// Classify live prompt occupancy against the worker's effective checkpoint
+/// decision (`cas_workflow::worker_lifecycle::checkpoint_decision`).
+///
+/// At the default 80% threshold without rearm, `approaching` starts at 5/8 of
+/// the checkpoint threshold (50% of the model window) and `near-limit` starts
+/// at the checkpoint threshold (80%), preserving default 50/80 bands while
+/// tracking configured thresholds and rearmed restart margins.
+pub(super) fn context_band(
+    input_tokens: u64,
+    decision: cas_workflow::worker_lifecycle::CheckpointDecision,
+) -> &'static str {
+    match decision {
+        cas_workflow::worker_lifecycle::CheckpointDecision::Checkpoint { .. } => "near-limit",
+        cas_workflow::worker_lifecycle::CheckpointDecision::Hold { until } => {
+            if u128::from(input_tokens) * 8 >= u128::from(until) * 5 {
+                "approaching"
+            } else {
+                "ok"
+            }
+        }
+        cas_workflow::worker_lifecycle::CheckpointDecision::Unarmed => "unarmed",
     }
 }
 
 /// Render context state without guessing a model window. A raw input-token
 /// count alone does not establish how close a worker is to compaction.
-pub(super) fn format_context_usage(usage: ContextUsage) -> String {
+pub(super) fn format_context_usage(
+    root: &std::path::Path,
+    agent: &cas_types::Agent,
+    usage: ContextUsage,
+    threshold_percent: u8,
+) -> String {
     let ktok = usage.input_tokens / 1_000;
     match usage.model_context_window {
         Some(window) if window > 0 => {
-            let band = context_band(usage.input_tokens, window);
-            let headroom = window
-                .saturating_sub(usage.input_tokens)
-                .saturating_mul(100)
-                / window;
-            format!(
-                "\n    context: {band} (~{ktok}k / {}k tk; ~{headroom}% headroom)",
-                window / 1_000,
-            )
+            let occupancy = cas_workflow::supervisor_auto_clear::ContextOccupancy::from(usage);
+            let decision = cas_workflow::worker_lifecycle::checkpoint_decision(
+                root,
+                agent,
+                None,
+                &occupancy,
+                threshold_percent,
+            );
+            format_context_usage_with_decision(usage.input_tokens, window, decision)
         }
         _ => format!("\n    context input: ~{ktok}k tk (model window unavailable)"),
     }
+}
+
+fn format_context_usage_with_decision(
+    input_tokens: u64,
+    window: u64,
+    decision: cas_workflow::worker_lifecycle::CheckpointDecision,
+) -> String {
+    let ktok = input_tokens / 1_000;
+    let band = context_band(input_tokens, decision);
+    let headroom = window
+        .saturating_sub(input_tokens)
+        .saturating_mul(100)
+        / window;
+    let checkpoint = match decision {
+        cas_workflow::worker_lifecycle::CheckpointDecision::Checkpoint { threshold }
+        | cas_workflow::worker_lifecycle::CheckpointDecision::Hold { until: threshold } => {
+            format!("; checkpoint ~{}k tk", threshold / 1_000)
+        }
+        cas_workflow::worker_lifecycle::CheckpointDecision::Unarmed => String::new(),
+    };
+    format!(
+        "\n    context: {band} (~{ktok}k / {}k tk; ~{headroom}% headroom{checkpoint})",
+        window / 1_000,
+    )
 }
 
 /// A worker's own measured occupancy, delivered through its authenticated MCP

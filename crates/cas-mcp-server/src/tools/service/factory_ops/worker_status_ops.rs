@@ -1172,7 +1172,14 @@ impl CasService {
                         .as_deref()
                     .and_then(|path| worker_context_usage(&self.inner.cas_root, agent, path));
                 let context_info = context_usage
-                    .map(format_context_usage)
+                    .map(|usage| {
+                        format_context_usage(
+                            &self.inner.cas_root,
+                            agent,
+                            usage,
+                            context_recycle_threshold_percent,
+                        )
+                    })
                     .unwrap_or_default();
                 let compaction_info = format_context_checkpoint_status(&agent.metadata);
                 // cas-86c5: surface per-worker "last activity" age so the

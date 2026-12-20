@@ -1,0 +1,3 @@
+title: Worker context status band and displayed checkpoint limit agree with the configured checkpoint threshold and restart rearm decision
+tasks: [cas-8832]
+journeys: [FACTORY-SPAWN]

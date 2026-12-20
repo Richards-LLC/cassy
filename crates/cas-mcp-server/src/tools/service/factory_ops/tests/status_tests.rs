@@ -1271,50 +1271,169 @@ fn worker_status_names_a_fresh_compacting_checkpoint_as_heads_down() {
     assert!(rendered.contains("factory/worker"));
 }
 
+fn default_checkpoint_decision(
+    input_tokens: u64,
+    model_context_window: u64,
+) -> cas_workflow::worker_lifecycle::CheckpointDecision {
+    let limit = cas_workflow::worker_lifecycle::checkpoint_limit(80, Some(model_context_window));
+    if input_tokens >= limit {
+        cas_workflow::worker_lifecycle::CheckpointDecision::Checkpoint { threshold: limit }
+    } else {
+        cas_workflow::worker_lifecycle::CheckpointDecision::Hold { until: limit }
+    }
+}
+
 #[test]
 fn context_band_ok_below_50_pct() {
-    assert_eq!(context_band(0, 200_000), "ok");
-    assert_eq!(context_band(49_999, 100_000), "ok");
-    assert_eq!(context_band(99_999, 200_000), "ok");
+    assert_eq!(context_band(0, default_checkpoint_decision(0, 200_000)), "ok");
+    assert_eq!(context_band(49_999, default_checkpoint_decision(49_999, 100_000)), "ok");
+    assert_eq!(context_band(99_999, default_checkpoint_decision(99_999, 200_000)), "ok");
 }
 
 #[test]
 fn context_band_approaching_50_to_79_pct() {
-    assert_eq!(context_band(100_000, 200_000), "approaching");
-    assert_eq!(context_band(150_000, 200_000), "approaching");
-    assert_eq!(context_band(159_999, 200_000), "approaching");
+    assert_eq!(context_band(100_000, default_checkpoint_decision(100_000, 200_000)), "approaching");
+    assert_eq!(context_band(150_000, default_checkpoint_decision(150_000, 200_000)), "approaching");
+    assert_eq!(context_band(159_999, default_checkpoint_decision(159_999, 200_000)), "approaching");
 }
 
 #[test]
 fn context_band_near_limit_at_80_pct_and_above() {
-    assert_eq!(context_band(160_000, 200_000), "near-limit");
-    assert_eq!(context_band(200_000, 200_000), "near-limit");
-    assert_eq!(context_band(210_000, 200_000), "near-limit");
+    assert_eq!(context_band(160_000, default_checkpoint_decision(160_000, 200_000)), "near-limit");
+    assert_eq!(context_band(200_000, default_checkpoint_decision(200_000, 200_000)), "near-limit");
+    assert_eq!(context_band(210_000, default_checkpoint_decision(210_000, 200_000)), "near-limit");
 }
 
 #[test]
 fn context_usage_display_reports_actual_headroom() {
-    assert_eq!(
-        format_context_usage(ContextUsage {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let worker = cas_types::Agent::new_with_role(
+        "worker-default".into(),
+        "worker-default".into(),
+        cas_types::AgentRole::Worker,
+    );
+    let display = format_context_usage(
+        dir.path(),
+        &worker,
+        ContextUsage {
             input_tokens: 40_000,
             model_context_window: Some(1_000_000),
-        }),
-        "\n    context: ok (~40k / 1000k tk; ~96% headroom)"
+        },
+        80,
     );
+    assert!(display.contains("context: ok"), "{display}");
+    assert!(display.contains("~40k / 1000k tk"), "{display}");
+    assert!(display.contains("~96% headroom"), "{display}");
+    assert!(display.contains("~800k tk"), "{display}");
 }
 
 #[test]
 fn context_usage_display_never_guesses_a_window() {
-    let display = format_context_usage(ContextUsage {
-        input_tokens: 203_000,
-        model_context_window: None,
-    });
-
-    assert_eq!(
-        display,
-        "\n    context input: ~203k tk (model window unavailable)"
+    let dir = tempfile::tempdir().expect("tempdir");
+    let worker = cas_types::Agent::new_with_role(
+        "worker-unknown-window".into(),
+        "worker-unknown-window".into(),
+        cas_types::AgentRole::Worker,
     );
-    assert!(!display.contains("near-limit"));
+    let display = format_context_usage(
+        dir.path(),
+        &worker,
+        ContextUsage {
+            input_tokens: 203_000,
+            model_context_window: None,
+        },
+        60,
+    );
+
+    assert!(display.contains("~203k tk"), "{display}");
+    assert!(!display.contains("context: "), "{display}");
+    assert!(!display.contains("near-limit"), "{display}");
+}
+
+#[test]
+fn context_band_follows_configured_checkpoint_and_rearm_cas_8832() {
+    use cas_workflow::supervisor_auto_clear::{ContextOccupancy, context_budget};
+    use cas_workflow::worker_lifecycle::{CheckpointDecision, checkpoint_decision};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let window = 1_000_000;
+    let mut worker = cas_types::Agent::new_with_role(
+        "worker-1".into(),
+        "worker".into(),
+        cas_types::AgentRole::Worker,
+    );
+    worker.factory_session = Some("sess-k4".into());
+    worker.metadata.insert("worker_task_id".into(), "cas-t1".into());
+
+    for (threshold, input, expected_band, expected_limit_k) in [
+        (60, 350_000, "ok", 600),
+        (60, 400_000, "approaching", 600),
+        (60, 650_000, "near-limit", 600),
+        (60, 799_999, "near-limit", 600),
+        (80, 499_999, "ok", 800),
+        (80, 500_000, "approaching", 800),
+        (80, 800_000, "near-limit", 800),
+        (90, 500_000, "ok", 900),
+        (90, 850_000, "approaching", 900),
+        (90, 900_000, "near-limit", 900),
+    ] {
+        let usage = ContextUsage { input_tokens: input, model_context_window: Some(window) };
+        let decision = checkpoint_decision(root, &worker, None, &ContextOccupancy::from(usage), threshold);
+        assert_eq!(context_band(input, decision), expected_band, "threshold={threshold} input={input}");
+        let rendered = format_context_usage(root, &worker, usage, threshold);
+        assert!(rendered.contains(&format!("context: {expected_band} ")), "{rendered}");
+        assert!(rendered.contains(&format!("~{expected_limit_k}k tk")), "{rendered}");
+        assert_eq!(
+            matches!(decision, CheckpointDecision::Checkpoint { .. }),
+            expected_band == "near-limit",
+            "threshold={threshold} input={input}"
+        );
+    }
+
+    // Prior agent's checkpoint record leaves a restarted worker unarmed until
+    // the daemon records its baseline.
+    let record_path = root.join("worker-checkpoints/sess-k4/cas-t1.json");
+    std::fs::create_dir_all(record_path.parent().unwrap()).unwrap();
+    std::fs::write(&record_path, r#"{"agent":"worker-1","baseline":null}"#).unwrap();
+
+    let mut restarted = worker.clone();
+    restarted.id = "worker-2".into();
+    let usage_65 = ContextUsage { input_tokens: 650_000, model_context_window: Some(window) };
+    assert_eq!(
+        checkpoint_decision(root, &restarted, None, &ContextOccupancy::from(usage_65), 60),
+        CheckpointDecision::Unarmed
+    );
+    let unarmed = format_context_usage(root, &restarted, usage_65, 60);
+    assert!(unarmed.contains("context: unarmed "), "{unarmed}");
+    assert!(unarmed.contains("~650k / 1000k tk"), "{unarmed}");
+    assert!(unarmed.contains("~35% headroom"), "{unarmed}");
+    assert!(!unarmed.contains("near-limit"), "{unarmed}");
+
+    // Once rearmed with baseline 500k under 60% config, limit becomes
+    // max(600k, 500k + 300k) = 800k.
+    std::fs::write(&record_path, r#"{"agent":"worker-2","baseline":500000}"#).unwrap();
+    for (input, expected_band, checkpoint_due) in [
+        (450_000, "ok", false),
+        (650_000, "approaching", false),
+        (799_999, "approaching", false),
+        (800_000, "near-limit", true),
+    ] {
+        let usage = ContextUsage { input_tokens: input, model_context_window: Some(window) };
+        let decision = checkpoint_decision(root, &restarted, None, &ContextOccupancy::from(usage), 60);
+        assert_eq!(
+            matches!(decision, CheckpointDecision::Checkpoint { .. }),
+            checkpoint_due,
+            "rearmed input={input}"
+        );
+        let rendered = format_context_usage(root, &restarted, usage, 60);
+        assert!(rendered.contains(&format!("context: {expected_band} ")), "{rendered}");
+        assert!(rendered.contains("~800k tk"), "{rendered}");
+    }
+
+    // Distinct supervisor budget rules stay unchanged.
+    assert_eq!(context_budget(Some(600_000), 80, Some(1_000_000)), 600_000);
+    assert_eq!(context_budget(None, 80, Some(200_000)), 160_000);
 }
 
 #[test]
@@ -1385,7 +1504,10 @@ fn read_context_usage_from_codex_rollout_extracts_latest_turn_input() {
     assert_eq!(usage.input_tokens, 123_456);
     assert_eq!(usage.model_context_window, Some(258_400));
     assert_eq!(
-        context_band(usage.input_tokens, usage.model_context_window.unwrap()),
+        context_band(
+            usage.input_tokens,
+            default_checkpoint_decision(usage.input_tokens, usage.model_context_window.unwrap()),
+        ),
         "ok"
     );
 }
@@ -1443,7 +1565,10 @@ fn codex_context_after_compaction_uses_the_new_live_window_occupancy() {
     assert_eq!(usage.input_tokens, 40_000);
     assert_eq!(usage.model_context_window, Some(1_000_000));
     assert_eq!(
-        context_band(usage.input_tokens, usage.model_context_window.unwrap()),
+        context_band(
+            usage.input_tokens,
+            default_checkpoint_decision(usage.input_tokens, usage.model_context_window.unwrap()),
+        ),
         "ok"
     );
 }

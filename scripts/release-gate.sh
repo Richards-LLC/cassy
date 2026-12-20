@@ -1844,7 +1844,7 @@ released_validator() {
             return 0
         fi
     done
-    dir="$(mktemp -d "$tmp_dir/cas-validator.XXXXXX")" || return 1
+    dir="$(mktemp -d "${TMPDIR:-/tmp}/cas-validator.XXXXXX")" || return 1
     printf 'installing the released cas validator for %s into %s\n' "$*" "$dir" >&2
     CAS_INSTALL_DIR="$dir" CAS_WIRE_PATH=0 bash "${CAS_VALIDATOR_INSTALLER:-scripts/cas-install.sh}" >&2 || return 1
     "$dir/cas" "$@" --help >/dev/null 2>&1 || return 1

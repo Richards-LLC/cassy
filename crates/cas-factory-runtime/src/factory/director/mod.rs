@@ -37,7 +37,8 @@ pub use events::{
 pub use events::{
     beside_crown, blocker_note_after_park, delivery_marked_ready, effective_stall_threshold_secs, hold_decision_after_park,
     notes_await_decision, merge_target_for_task,
-    supervisor_actionable_state_with_classifiers, task_delivery_ref, DeliveryHold,
+    supervisor_actionable_state_with_classifiers, supervisor_reminder_watches_epic_release,
+    task_delivery_ref, DeliveryHold,
     FRESH_HEARTBEAT_SECS, RECENT_ACTIVITY_SECS,
 };
 pub use events::{MergedCloseBlockedTask, SupervisorStallDetector};

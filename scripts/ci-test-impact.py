@@ -1072,7 +1072,9 @@ def lane(root, args):
         outputs = {"mode": selection["mode"], "base-source": selection["base_source"]}
         print(f"Lane impact: {selection['mode']} ({'; '.join(selection['reasons']) or 'delivery range'}); own: {split['own']}; lane: {split['lane']}")
         # GH #2140: the own expression above is lane CI's; these are the worker's.
-        print("Worker proof: " + (" && ".join(row["command"] for row in split["worker"]) or "none"))
+        for row in split["worker"]:
+            kind = "compile only" if row["args"][0] == "-p" else "named tests"
+            print(f"Worker proof ({kind}): {row['command']}")
         print("Tests left to lane CI: " + (", ".join(split["ci_only"]) or "none"))
         for command in split["local"]:
             print(f"Local package tests outside the factory: {command}")

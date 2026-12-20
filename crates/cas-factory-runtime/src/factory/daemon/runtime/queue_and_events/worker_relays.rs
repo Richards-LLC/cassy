@@ -1,14 +1,14 @@
 use crate::factory::daemon::mcp_hooks::{mcp, UsageLimitEvidence};
 use super::{
+    NORMAL_DELIVERY_MAX_NUDGES,
     NormalDeliveryTurnEvidence,
     RecipientActivity,
+    SUPERVISOR_RESTART_REQUESTS,
     append_spawn_audit,
     message_attention,
 };
 use super::delivery_probes::{
     NORMAL_DELIVERY_BUSY_RECHECK,
-    NORMAL_DELIVERY_MAX_NUDGES,
-    SUPERVISOR_RESTART_REQUESTS,
     normal_delivery_probe_targets_worker,
 };
 use super::delivery_wakes::LIFECYCLE_RENUDGE_INTERVAL;

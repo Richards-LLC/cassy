@@ -2092,17 +2092,19 @@ check_gate_audit() {
         printf 'gate-audit: no audited source change\n'
         return 0
     fi
-    local cas_bin audit build revision changed
+    local cas_bin audit build revision changed base="${fast_base:-HEAD^}" errors="$TMPDIR/gate-audit.stderr"
+    local scanned='^gate audit: no gaps across [1-9][0-9]* registered checks$'
     if ! cas_bin="$(released_validator gates audit)"; then
         printf 'FIX: set CAS_BIN to a cas supporting gates audit and rerun\n'
         return 1
     fi
-    if audit="$("$cas_bin" gates audit --root . --base "${fast_base:-HEAD^}" 2>&1)"; then
-        if [[ "$audit" =~ [^[:space:]] && "${audit,,}" != *skipped* ]]; then
-            printf '%s\n' "$audit"
+    if audit="$("$cas_bin" gates audit --root . --base "$base" 2>"$errors")"; then
+        cat "$errors" >&2
+        printf '%s\n' "$audit"
+        if [[ "$audit" =~ $scanned || "$audit" == "gate audit: nothing the scan audits changed since $base" ]]; then
             return 0
         fi
-        printf 'FIX: %s returned no audit result. Set CAS_BIN to a working cas and rerun\n' "$cas_bin"
+        printf 'FIX: %s returned no recognized audit result for %s. Set CAS_BIN to a working cas and rerun\n' "$cas_bin" "$base"
         return 1
     fi
     if ! build="$("$cas_bin" --version)" ||
@@ -2117,9 +2119,13 @@ check_gate_audit() {
     awk '
         /uncoded authority refusal/ { print "FIX: " $0 ". Tag the refusal with its registered gate code."; next }
         /unclassified bypass candidate/ { print "FIX: " $0 ". Classify the flag and tag the accepting branch with override_tag for a bypass."; next }
+        / unclassified CAS[_]SKIP_[[:alnum:]_]+$/ {
+            print "FIX: " $0 ". Record actual overrides with cas gates", "record-override. For a non-bypass, explain why with # gate-audit[" $NF "]: <reason>."
+            next
+        }
         /gate code .* is declared twice/ { print "FIX: " $0 ". Keep one declaration and reference its code at the other site."; next }
         { print }
-    ' <<< "$audit"
+    ' "$errors" - <<< "$audit"
     return 1
 }
 

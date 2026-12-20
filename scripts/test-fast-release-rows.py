@@ -239,21 +239,30 @@ esac
         self.assertEqual((self.repo / ".git/audit-call").read_text().strip(),
                          "gates audit --root . --base " + self.base)
         site = "crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs:902"
-        self.write(".git/gap", f"{site} cas_verification_add: uncoded authority refusal\n")
+        flag = "CAS_SKIP_FACTORY_TOOLING"
+        self.write(".git/gap", f"{site} cas_verification_add: uncoded authority refusal\n"
+                   f"scripts/example.sh:1 unclassified {flag}\n")
         refused = self.fast_from(self.base, **env)
         self.assertNotEqual(refused.returncode, 0, refused.stdout)
         receipt = self.receipt()[1].read_text()
-        for detail in (site, engine, "CAS_BIN"):
+        for detail in (site, engine, "CAS_BIN", "scripts/example.sh:1",
+                       "gates record-override", f"gate-audit[{flag}]:"):
             self.assertIn(detail, receipt)
         checker = self.repo / ".git/audit-bin/cas"
-        for response in ("exit 0", "echo SKIPPED", None):
-            if response:
-                checker.write_text(f"#!/bin/sh\n{response}\n")
-            else:
-                checker.unlink()
-            result = self.fast_from(self.base, **env)
-            self.assertNotEqual(result.returncode, 0, result.stdout)
-            self.assertIn("FAIL gate-audit", result.stdout)
+        unchanged = "echo gate audit: nothing the scan audits changed since"
+        checker.write_text(f"#!/bin/sh\n{unchanged} {self.base}\n")
+        unaffected = self.fast_from(self.base, **env)
+        self.assertEqual(unaffected.returncode, 0, unaffected.stdout + unaffected.stderr)
+        for response in ("exit 0", "echo SKIPPED", "echo SKIP gate-audit", "echo unrelated",
+                         f"{unchanged} HEAD", f"{unchanged} {self.base} >&2", None):
+            with self.subTest(response=response):
+                if response:
+                    checker.write_text(f"#!/bin/sh\n{response}\n")
+                else:
+                    checker.unlink()
+                result = self.fast_from(self.base, **env)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("FAIL gate-audit", result.stdout)
 
     def test_changelog_row_requires_a_titled_unreleased_entry(self):
         self.write("CHANGELOG.md", (

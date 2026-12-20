@@ -470,12 +470,26 @@ path="tests/builtin_archive_portability_test.rs"
         self.put("cas-cli/Cargo.toml", manifest)
         self.put("cas-cli/tests/integration/contracts.rs", "\n".join(
             f'#[path="../{stem}.rs"] mod {stem};'
-            for stem in ["alpha_test", "beta_test", "gamma_test", "opaque_test"]
+            for stem in ["alpha_test", "beta_test", "gamma_test", "opaque_test", "warning_hygiene_test"]
         ) + '\n#[path="../hooks_test/main.rs"] mod hooks_test;\n')
+        self.put("cas-cli/tests/warning_hygiene_test.rs", 'use cas::test_paths::workspace_root;\n')
         self.put("cas-cli/tests/hooks_test/main.rs", 'mod requests;\n')
         self.put("cas-cli/tests/hooks_test/requests.rs", 'use cas::alpha::value;\n')
         self.commit()
         self.base = self.git("rev-parse", "HEAD")
+
+    def test_server_edits_run_the_grouped_startup_contract(self):
+        paths = ["cas-cli/src/cli/hub.rs", "cas-cli/src/bridge/server/mod.rs"]
+        for path in paths:
+            self.put(path, "fn serve() {}\n")
+        self.install_directory_main_inventory()
+        for path in paths:
+            plan = self.select(path)
+            self.assertEqual(plan["paths"], [path])
+            self.assertEqual([c["package"] for c in plan["commands"]], ["cas"])
+            self.assertIn("binary(integration_contracts) and test(warning_hygiene_test::)",
+                          impact.lane_split(self.root, plan)["lane"])
+            self.base = self.git("rev-parse", "HEAD")
 
     def test_directory_main_hooks_inventory(self):
         self.install_directory_main_inventory()

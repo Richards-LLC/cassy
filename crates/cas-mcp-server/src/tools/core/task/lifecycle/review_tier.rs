@@ -88,48 +88,57 @@ fn changes_nothing_that_runs(path: &str) -> bool {
         || directories.contains(&"tests")
 }
 
+// A Rust module can live in name.rs, name/mod.rs or any of name/'s children.
+// Keep the owning path: similarly named peers do not enforce these rules.
+const ENFORCEMENT_MODULES: &[&str] = &[
+    "cas-cli/src/hooks",
+    "cas-cli/src/ops/hooks_adapter",
+    "cas-cli/src/ops/delivery_provenance",
+    "cas-cli/src/ops/factory_ops_host",
+    "cas-cli/src/ops/workflow_host",
+    "cas-cli/src/ops/delivery_host",
+    "cas-cli/src/epic_design_review",
+    "cas-cli/src/cli/factory/worktree_ops",
+    "cas-cli/src/mcp/host",
+    "cas-cli/src/mcp/tools/core/workflow_bindings",
+    "crates/cas-factory-ops/src/gates",
+    "crates/cas-factory-ops/src/worktree/git/porcelain",
+    "crates/cas-delivery/src/host",
+    "crates/cas-delivery/src/peer_ask_gate",
+    "crates/cas-delivery/src/phase_outcome",
+    "crates/cas-delivery/src/model_eval",
+    "crates/cas-delivery/src/epic_design_review",
+    "crates/cas-workflow/src/host",
+    "crates/cas-workflow/src/qa_batch/release_close",
+    "crates/cas-workflow/src/factory_worker_check",
+    "crates/cas-mcp-server/src/host",
+    "crates/cas-mcp-server/src/tools/core/workflow_bindings",
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops",
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/review_tier",
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/qa_evidence_gate",
+    "crates/cas-mcp-server/src/tools/core/workflow/verification_tools",
+    "crates/cas-mcp-server/src/tools/core/workflow/worktree_ops",
+    "crates/cas-mcp-server/src/tools/core/workflow/premerge_verification",
+    // Diffs spanning the MCP extraction still name the former owners.
+    "cas-cli/src/mcp/tools/core/task/lifecycle/review_tier",
+    "cas-cli/src/mcp/tools/core/task/lifecycle/qa_evidence_gate",
+    "cas-cli/src/mcp/tools/core/workflow/verification_tools",
+    "cas-cli/src/mcp/tools/core/workflow/worktree_ops",
+    "cas-cli/src/mcp/tools/core/workflow/premerge_verification",
+    "cas-cli/src/mcp_app_tests/verification_tools",
+    "cas-cli/tests/mcp_tools_test/task_tools/qa_evidence_gate",
+];
+
 fn enforces_the_rules(path: &str) -> bool {
     path.starts_with(".github/workflows/")
         || path.starts_with("scripts/release")
         || path.contains("merge-queue")
         || path.contains("merge_queue")
         || path.starts_with("crates/cas-hooks/src/")
-        // Its path before the cas-hooks crate, which diffs spanning the move still name.
-        || path.starts_with("cas-cli/src/hooks/")
-        || path == "cas-cli/src/ops/hooks_adapter.rs"
-        || path == "cas-cli/src/ops/delivery_provenance.rs"
-        || path == "cas-cli/src/ops/factory_ops_host.rs"
         || path == "crates/cas-factory-ops/build.rs"
-        || path.starts_with("crates/cas-factory-ops/src/gates/")
-        || path == "crates/cas-factory-ops/src/worktree/git/porcelain.rs"
-        || path == "cas-cli/src/ops/workflow_host.rs"
-        || path == "cas-cli/src/ops/delivery_host.rs"
-        || path == "crates/cas-delivery/src/host.rs"
-        || path == "crates/cas-delivery/src/peer_ask_gate.rs"
-        || path == "crates/cas-delivery/src/phase_outcome.rs"
-        || path == "crates/cas-delivery/src/model_eval.rs"
-        || path == "crates/cas-delivery/src/epic_design_review.rs"
-        || path == "cas-cli/src/epic_design_review.rs"
-        || path == "crates/cas-workflow/src/host.rs"
-        || path == "crates/cas-workflow/src/qa_batch/release_close.rs"
-        || path == "crates/cas-workflow/src/factory_worker_check.rs"
-        || path == "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops.rs"
-        || path.starts_with("crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/")
-        || path.ends_with("lifecycle/review_tier.rs")
-        || path.starts_with("crates/cas-mcp-server/src/tools/core/task/lifecycle/review_tier/")
-        || path.ends_with("qa_evidence_gate.rs")
-        || path.starts_with("crates/cas-mcp-server/src/tools/core/task/lifecycle/qa_evidence_gate/")
-        || path.ends_with("verification_tools.rs")
-        || path.starts_with("crates/cas-mcp-server/src/tools/core/workflow/verification_tools/")
-        || path == "cas-cli/src/mcp/tools/core/workflow_bindings.rs"
-        || path.starts_with("cas-cli/src/mcp/tools/core/workflow_bindings/")
-        || path == "crates/cas-mcp-server/src/tools/core/workflow_bindings.rs"
-        || path == "cas-cli/src/mcp/host.rs"
-        || path == "crates/cas-mcp-server/src/host.rs"
-        || path.ends_with("worktree_ops.rs")
-        || path.starts_with("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/")
-        || path.ends_with("workflow/premerge_verification.rs")
-        || path.starts_with("crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/")
+        || ENFORCEMENT_MODULES.iter().any(|root| {
+            path.strip_prefix(root).is_some_and(|rest| rest == ".rs" || rest.starts_with('/'))
+        })
 }
 
 /// Whether a QA ledger records an adversarial probe: a row whose cell names one.
@@ -241,6 +250,9 @@ mod tests {
             "cas-cli/src/lib.rs",
             "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops_helpers.rs",
             "crates/cas-mcp-server/src/tools/core/workflow/worktree_ops_extra/merge.rs",
+            "crates/cas-workflow/src/host_tools/mod.rs",
+            "crates/cas-workflow/src/factory_worker_check.rs.bak",
+            "crates/cas-project/src/worktree_ops.rs",
             "cas-cli/src/cli/hub/server.rs",
             "crates/cas-factory-ops/src/worktree/git/branch_ops.rs",
             "crates/cas-delivery/src/epic_eta.rs",
@@ -275,6 +287,12 @@ mod tests {
             "cas-cli/src/ops/delivery_provenance.rs",
             "cas-cli/src/ops/workflow_host.rs",
             "crates/cas-workflow/src/host.rs",
+            "crates/cas-workflow/src/host/mod.rs",
+            "crates/cas-workflow/src/factory_worker_check/stability/rust.rs",
+            "crates/cas-delivery/src/phase_outcome/decision.rs",
+            "crates/cas-mcp-server/src/tools/core/workflow_bindings/verifier.rs",
+            "cas-cli/src/cli/factory/worktree_ops.rs",
+            "cas-cli/src/mcp/tools/core/workflow/verification_tools/approval.rs",
             "crates/cas-workflow/src/qa_batch/release_close.rs",
             "crates/cas-workflow/src/factory_worker_check.rs",
             "cas-cli/src/ops/factory_ops_host.rs",

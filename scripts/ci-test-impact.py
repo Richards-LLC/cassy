@@ -375,6 +375,9 @@ def plan(root, base, zero, history, delivery=False):
                     selected[stem] = "changed-test"
                 elif wide:
                     selected[stem] = "widened:module-scope"
+                # Startup contracts read the owning sources at test time.
+                elif stem == "warning_hygiene_test" and direct_modules & {"cli", "bridge"}:
+                    selected[stem] = "owner"
                 elif production and imports & direct_modules:
                     selected[stem] = "owner"
                 elif production and imports & changed_modules:

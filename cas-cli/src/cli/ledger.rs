@@ -1465,18 +1465,13 @@ const GATE_PATHS: &[(&str, &str)] = &[
     ("crates/cas-delivery/src/epic_design_review.rs", "guard"),
     ("cas-cli/src/epic_design_review.rs", "guard"),
     (".claude/rules/", "rule"),
-    // Git treats a directory pathspec and its sibling Rust file separately.
     ("crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops.rs", "close gate"),
-    ("crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/", "close gate"),
     ("crates/cas-mcp-server/src/tools/core/task/lifecycle/merge_close.rs", "merge gate"),
-    ("crates/cas-mcp-server/src/tools/core/task/lifecycle/merge_close/", "merge gate"),
     ("cas-cli/src/mcp/tools/core/workflow_bindings.rs", "merge gate"),
-    ("cas-cli/src/mcp/tools/core/workflow_bindings/", "merge gate"),
     ("crates/cas-mcp-server/src/tools/core/workflow_bindings.rs", "merge gate"),
     ("cas-cli/src/mcp/host.rs", "guard"),
     ("crates/cas-mcp-server/src/host.rs", "guard"),
     ("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops.rs", "merge gate"),
-    ("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/", "merge gate"),
 ];
 
 /// The skills, guards, rules and gates touched between a release's tags:
@@ -1484,17 +1479,31 @@ const GATE_PATHS: &[(&str, &str)] = &[
 fn gate_changes(repo: &Path, from: &str, to: &str) -> Measure<Vec<String>> {
     let range = format!("{from}..{to}");
     let mut args = vec!["log", "--format=", "--name-only", range.as_str(), "--"];
-    args.extend(GATE_PATHS.iter().map(|(path, _)| *path));
+    // Git requires separate pathspecs for name.rs and name/. A build script
+    // is a standalone target, not a parent module.
+    let mut specs = Vec::new();
+    for &(path, kind) in GATE_PATHS {
+        specs.push((path.to_owned(), path, kind));
+        if let Some(root) = path.strip_suffix(".rs") && !root.ends_with("/build") {
+            specs.push((format!("{root}/"), path, kind));
+        } else if let Some(root) = path.strip_suffix('/') && root.contains("/src/") && kind == "guard" {
+            // Directory-backed guards keep their per-file labels across a move to name.rs.
+            specs.push((format!("{root}.rs"), path, kind));
+        }
+    }
+    args.extend(specs.iter().map(|(spec, ..)| spec.as_str()));
     let Some(paths) = git_output(repo, &args) else {
         return unknown(format!("git log {range} failed"));
     };
     let mut changes: Vec<String> = paths
         .lines()
         .filter_map(|path| {
-            let (prefix, kind) = GATE_PATHS.iter().find(|(prefix, _)| path.starts_with(prefix))?;
+            let (_, prefix, kind) = specs.iter().find(|(spec, ..)| path.starts_with(spec))?;
+            // A split guard keeps its module name even for mod.rs and tests.rs.
+            let label = if prefix.ends_with(".rs") { *prefix } else { path };
             Some(match *kind {
                 "skill" => format!("skill {}", path[prefix.len()..].split('/').next()?),
-                "guard" | "rule" => format!("{kind} {}", Path::new(path).file_stem()?.to_string_lossy()),
+                "guard" | "rule" => format!("{kind} {}", Path::new(label).file_stem()?.to_string_lossy()),
                 gate => gate.to_string(),
             })
         })
@@ -1862,9 +1871,19 @@ mod tests {
             ("crates/cas-hooks/src/handlers/handlers_events/worker_denied_tools.rs", Some("guard worker_denied_tools")),
             ("crates/cas-hooks/src/handlers/handlers_middle/session_stop/stop_flow.rs", Some("guard stop_flow")),
             ("cas-cli/src/hooks/handlers.rs", Some("guard handlers")),
+            ("cas-cli/src/hooks.rs", Some("guard hooks")),
+            ("crates/cas-hooks/src.rs", None),
+            ("cas-cli/src/builtins/skills.rs", None),
+            (".claude/rules.rs", None),
             ("cas-cli/src/hooks_app_tests/fixtures.rs", None),
             ("cas-cli/src/ops/workflow_host.rs", Some("guard workflow_host")),
             ("crates/cas-workflow/src/host.rs", Some("guard host")),
+            ("crates/cas-workflow/src/host/mod.rs", Some("guard host")),
+            ("crates/cas-workflow/src/host_tools/mod.rs", None),
+            ("crates/cas-workflow/src/factory_worker_check/stability/rust.rs", Some("guard factory_worker_check")),
+            ("crates/cas-delivery/src/phase_outcome/mod.rs", Some("close gate")),
+            ("crates/cas-mcp-server/src/tools/core/workflow_bindings/verifier.rs", Some("merge gate")),
+            ("crates/cas-factory-ops/build/other.rs", None),
             ("crates/cas-workflow/src/qa_batch/release_close.rs", Some("close gate")),
             ("crates/cas-workflow/src/factory_worker_check.rs", Some("guard factory_worker_check")),
             ("crates/cas-workflow/src/account_selection.rs", None),
@@ -1879,6 +1898,8 @@ mod tests {
             ("crates/cas-delivery/src/epic_eta.rs", None),
             ("crates/cas-factory-ops/build.rs", Some("guard build")),
             ("crates/cas-factory-ops/src/gates/declarations.rs", Some("guard declarations")),
+            ("crates/cas-factory-ops/src/gates.rs", Some("guard gates")),
+            ("crates/cas-factory-ops/src/gates_extra.rs", None),
             ("crates/cas-factory-ops/src/worktree/git/branch_ops.rs", None),
             ("cas-cli/src/worktree/git/porcelain.rs", Some("guard porcelain")),
             ("crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops.rs", Some("close gate")),

@@ -601,13 +601,13 @@ pub fn stage_landing_candidates(root: &Path, session: &str) -> Result<()> {
     Ok(())
 }
 
-/// Minutes a parked tip may sit green with no merge attempt before the
+/// Minutes a parked tip may sit green with no active merge before the
 /// supervisor is told.
 const GREEN_UNMERGED_MINUTES: i64 = 5;
 
 /// cas-30c2: wake the supervisor once for a parked delivery whose tip's lane CI
-/// went green more than [`GREEN_UNMERGED_MINUTES`] ago with no merge attempt
-/// since (no pre-merge review requested, no merge retry armed). `runs` is the
+/// went green more than [`GREEN_UNMERGED_MINUTES`] ago with no active merge
+/// or recent review. A stalled preparation gets its own wake. `runs` is the
 /// poll's completed-run read, so this adds no GitHub request.
 pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidence]) -> Result<()> {
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
@@ -632,19 +632,31 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
         else { continue };
         let waited = now.signed_duration_since(green_at);
         if waited <= chrono::Duration::minutes(GREEN_UNMERGED_MINUTES) { continue }
-        let attempted = root.join("merge-ci-retries").join(format!("{}.json", task.id)).exists()
-            || cas_factory::task_merge_in_flight(root, &task)
+        if root.join("merge-ci-retries").join(format!("{}.json", task.id)).exists()
             || cas_store::get_latest_verification_dispatch(root, &task.id)?
-                .is_some_and(|dispatch| dispatch.requested_at >= green_at);
-        if attempted || !owned_by(root, &task, &supervisor) { continue }
+                .is_some_and(|dispatch| dispatch.requested_at >= green_at)
+            || !owned_by(root, &task, &supervisor)
+        { continue }
+        use cas_factory::director::MergeActivity;
+        let mut occurrence = format!("{}:{tip}", task.id);
+        let reason = match cas_factory::director::task_merge_activity(root, &task) {
+            MergeActivity::InFlight => continue,
+            MergeActivity::StalledPreparation(receipt)
+                if task.deliverables.factory_branch_anchor.as_deref() == Some(tip.as_str()) =>
+            {
+                occurrence.push_str(&format!(":{receipt}"));
+                format!("candidate preparation appears stalled (see merge-receipts/{receipt})")
+            }
+            _ => "no merge was attempted".into(),
+        };
         let prefix = Application.supervisor_prefix();
         crate::supervisor_notices::enqueue_once(
             root, &crate::supervisor_notices::Recipient::agent(&supervisor), "green_unmerged_delivery",
             &format!(
-                "Task {id}: lane CI has been green on {short} for {minutes} min and no merge was attempted. Merge it: {prefix}factory action=worktree_merge id={branch} task_id={id}.",
+                "Task {id}: lane CI has been green on {short} for {minutes} min and {reason}. Merge it: {prefix}factory action=worktree_merge id={branch} task_id={id}.",
                 id = task.id, short = &tip[..tip.len().min(12)], minutes = waited.num_minutes(),
             ),
-            &format!("{}:{tip}", task.id),
+            &occurrence,
             Some(json!({"task_id": task.id, "tip": tip, "branch": branch})),
         )?;
     }

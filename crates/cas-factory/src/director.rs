@@ -273,15 +273,32 @@ impl MergePipelineState {
 
 /// Whether a merge is already in flight or landed for `task`.
 pub fn task_merge_in_flight(cas_dir: &Path, task: &Task) -> bool {
+    matches!(task_merge_activity(cas_dir, task), MergeActivity::InFlight)
+}
+
+pub enum MergeActivity {
+    InFlight,
+    StalledPreparation(String),
+    Idle,
+}
+
+/// Keep a stale hold available for diagnosis without giving it ownership
+/// of the merge or masking a live retry or landing candidate.
+pub fn task_merge_activity(cas_dir: &Path, task: &Task) -> MergeActivity {
     if task.is_terminal() {
-        return false;
+        return MergeActivity::Idle;
     }
     if task.deliverables.green_merge_commit.is_some() && !task.deliverables.merge_conflicted {
-        return true;
+        return MergeActivity::InFlight;
     }
-    load_merge_pipeline_states(cas_dir, std::slice::from_ref(task))
-        .get(&task.id)
-        .is_some_and(MergePipelineState::is_merge_in_flight)
+    let mut pipelines = load_merge_pipelines(cas_dir, std::slice::from_ref(task));
+    if pipelines.states.get(&task.id).is_some_and(MergePipelineState::is_merge_in_flight) {
+        MergeActivity::InFlight
+    } else if let Some(receipt) = pipelines.stalled.remove(&task.id) {
+        MergeActivity::StalledPreparation(receipt)
+    } else {
+        MergeActivity::Idle
+    }
 }
 
 /// Whether a merge is already in flight or landed for `task_id`.
@@ -1060,13 +1077,23 @@ fn load_reminders(store: &SqliteReminderStore) -> Vec<Reminder> {
 /// for non-terminal tasks (cas-3d12). Read-only and bounded so director
 /// snapshots stay within their refresh budget even on long-lived stores.
 fn load_merge_pipeline_states(cas_dir: &Path, tasks: &[Task]) -> HashMap<String, MergePipelineState> {
+    load_merge_pipelines(cas_dir, tasks).states
+}
+
+#[derive(Default)]
+struct MergePipelines {
+    states: HashMap<String, MergePipelineState>,
+    stalled: HashMap<String, String>,
+}
+
+fn load_merge_pipelines(cas_dir: &Path, tasks: &[Task]) -> MergePipelines {
     let active_tasks: HashMap<&str, &Task> = tasks
         .iter()
         .filter(|task| !task.is_terminal() && task.task_type != TaskType::Epic)
         .map(|task| (task.id.as_str(), task))
         .collect();
     if active_tasks.is_empty() {
-        return HashMap::new();
+        return MergePipelines::default();
     }
     let task_ids: Vec<String> = active_tasks.keys().map(|id| (*id).to_string()).collect();
     let mut states = HashMap::new();
@@ -1185,8 +1212,9 @@ fn load_merge_pipeline_states(cas_dir: &Path, tasks: &[Task]) -> HashMap<String,
         .filter(|(id, _)| accepts_live_merge(&states, id))
         .map(|(id, task)| (*id, *task))
         .collect();
+    let mut stalled = HashMap::new();
     if !remaining.is_empty() {
-        load_in_flight_merge_receipts(cas_dir, &remaining, &invalidated_at, &mut states);
+        load_in_flight_merge_receipts(cas_dir, &remaining, &invalidated_at, &mut states, &mut stalled);
     }
 
     // 5. Landing-candidate queue state (0-few small files per target branch).
@@ -1199,7 +1227,7 @@ fn load_merge_pipeline_states(cas_dir: &Path, tasks: &[Task]) -> HashMap<String,
         load_landing_candidate_states(cas_dir, &remaining, &mut states);
     }
 
-    states
+    MergePipelines { states, stalled }
 }
 
 /// Cross-platform liveness probe for the `process_id` recorded in an in-flight
@@ -1276,6 +1304,7 @@ fn load_in_flight_merge_receipts(
     remaining: &HashMap<&str, &Task>,
     invalidated_at: &HashMap<String, chrono::DateTime<chrono::Utc>>,
     states: &mut HashMap<String, MergePipelineState>,
+    stalled: &mut HashMap<String, String>,
 ) {
     let dir = cas_dir.join("merge-receipts");
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -1426,6 +1455,8 @@ fn load_in_flight_merge_receipts(
         // authoritatively owns verification_dispatches + verification-queued-merges).
         // For `held`, ignore holds owned by Steps 1/3 and non-automatic holds
         // (G-92, G-172, G-104, bare ci_pending).
+        let live_process = || receipt.process_id.is_some_and(receipt_pid_alive)
+            && receipt_is_fresh_in_memory(receipt_at, task.updated_at, now);
         let is_live = match (receipt.state.as_str(), receipt.reason.as_deref()) {
             ("held", Some("delivery_pr_merge_queued")) => {
                 task.deliverables.delivery_pr_number.is_some()
@@ -1433,13 +1464,13 @@ fn load_in_flight_merge_receipts(
                     && task.deliverables.delivery_pr_merged_at.is_none()
             }
             ("held", Some("candidate_preparation_pending")) => {
-                receipt.process_id.is_some_and(receipt_pid_alive)
-                    && receipt_is_fresh_in_memory(receipt_at, task.updated_at, now)
+                if !live_process() {
+                    stalled.insert(task_id, receipt.file_name);
+                    continue;
+                }
+                true
             }
-            ("preparing" | "merged", _) => {
-                receipt.process_id.is_some_and(receipt_pid_alive)
-                    && receipt_is_fresh_in_memory(receipt_at, task.updated_at, now)
-            }
+            ("preparing" | "merged", _) => live_process(),
             _ => false,
         };
         if is_live {

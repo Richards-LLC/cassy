@@ -102,20 +102,41 @@ pub fn full_sha(value: &str) -> bool {
     value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn local_assignee<'a>(registered: &'a [Agent], task: &Task, fallback: Option<&str>) -> Option<&'a Agent> {
+fn park_origin_machine(task: &Task) -> Option<&str> {
     use cas_project::task_audit::{PARKED, PARKED_STATE};
 
-    let assignee = task.assignee.as_deref().or(fallback)?;
-    let machine = Agent::get_or_generate_machine_id();
-    let origin = task.notes.rsplit("\n\n").find_map(|block| {
+    task.notes.rsplit("\n\n").find_map(|block| {
         let (_, event) = crate::cloud::syncer::pull::lifecycle_audit_note(block)?;
         let (_, state) = event.strip_prefix(PARKED)?.rsplit_once(PARKED_STATE)?;
         let (_, park) = state.split_once("[CAS_PARK origin_machine=")?;
-        park.split_whitespace().next()
-    });
-    if origin.is_some_and(|host| host != machine) { return None; }
+        park.split(|ch: char| ch.is_whitespace() || ch == ']').next().filter(|host| !host.is_empty())
+    })
+}
+
+fn local_assignee<'a>(registered: &'a [Agent], task: &Task, fallback: Option<&str>) -> Option<&'a Agent> {
+    let assignee = task.assignee.as_deref().or(fallback)?;
+    let machine = Agent::get_or_generate_machine_id();
+    if park_origin_machine(task).is_some_and(|host| host != machine) { return None; }
     registered.iter().find(|agent| (agent.id == assignee || agent.name == assignee)
         && agent.machine_id.as_ref().is_none_or(|id| id == &machine))
+}
+
+fn target_recovery_recipient(
+    root: &Path,
+    tasks: &dyn TaskStore,
+    task: &Task,
+    fallback_session: Option<&str>,
+) -> Result<Option<crate::supervisor_notices::Recipient>> {
+    let has_epic_owner = tasks
+        .get_parent_epic(&task.id)?
+        .and_then(|epic| epic.epic_verification_owner)
+        .is_some_and(|owner| !owner.trim().is_empty());
+    if !has_epic_owner
+        && park_origin_machine(task).is_some_and(|host| host != Agent::get_or_generate_machine_id())
+    {
+        return Ok(None);
+    }
+    Ok(crate::supervisor_notices::delivery_recovery_recipient(root, task, fallback_session)?)
 }
 
 /// CI and landing reminders stay on the assignee's host, even when
@@ -376,7 +397,10 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
     let mut in_flight = parked.iter().filter(|task| active(&task.id)).count();
     let verifications = crate::store::open_verification_store(root)?;
     let mut core = None;
-    let mut stranded = Vec::new();
+    let mut recoveries: std::collections::BTreeMap<
+        (String, &'static str),
+        (crate::supervisor_notices::Recipient, &'static str, Vec<StrandedDelivery>),
+    > = std::collections::BTreeMap::new();
     for task in parked.into_iter().chain(tasks.list(Some(TaskStatus::Open))?) {
         if task.task_type == cas_types::TaskType::Epic || task.deliverables.merge_conflicted
             || task.deliverables.green_merge_commit.is_some()
@@ -424,9 +448,22 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
         if verification_active { continue }
         let Some(landed) = landed else {
             if task.status == TaskStatus::AwaitingMerge
-                && let Some((trunk, why)) = retired_target(root, &project, &task, &target)
+                && !task.pending_verification
+                && let Some(recipient) = target_recovery_recipient(
+                    root, tasks.as_ref(), &task, supervisor.factory_session.as_deref(),
+                )?
+                && let Some(recovery) = retired_target(tasks.as_ref(), &project, &task, &target)
             {
-                stranded.push((task.id.clone(), anchor.to_string(), target, trunk, why));
+                recoveries
+                    .entry((recipient.id.clone(), recovery.notice_kind()))
+                    .or_insert_with(|| (recipient, recovery.notice_action(), Vec::new()))
+                    .2
+                    .push(StrandedDelivery {
+                        task_id: task.id.clone(),
+                        anchor: anchor.to_string(),
+                        target,
+                        recovery,
+                    });
             }
             continue
         };
@@ -471,37 +508,128 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
             Some(json!({"task_id": task.id, "delivery": anchor, "merge": landed, "target": target, "owner": "supervisor"})),
         )?;
     }
-    if stranded.is_empty() { return Ok(()) }
-    stranded.sort();
+    if recoveries.is_empty() { return Ok(()) }
     let prefix = Application.supervisor_prefix();
-    let detail = stranded.iter().map(|(id, _, target, trunk, why)| format!(
-        "- {id}: {target} {why}. Retarget: {prefix}task action=update id={id} proof_scope_fix=true target_branch={trunk} reason=\"{target} {why}\""
-    )).collect::<Vec<_>>().join("\n");
-    crate::supervisor_notices::enqueue_with_context(
-        root, &crate::supervisor_notices::Recipient::agent(&supervisor), "retired_epic_target",
-        &format!("{} parked deliveries target a branch that can no longer take them:\n{detail}", stranded.len()),
-        &stranded.iter().map(|(id, anchor, ..)| format!("{id}@{anchor}")).collect::<Vec<_>>().join(","),
-        Some(json!({"task_ids": stranded.iter().map(|(id, ..)| id).collect::<Vec<_>>()})),
-    )?;
+    for ((_, kind), (recipient, action, mut entries)) in recoveries {
+        entries.sort();
+        let detail = entries.iter().map(|entry| match &entry.recovery {
+            TargetRecovery::Retired { trunk, why } => format!(
+                "- {id}: {target} {why}. Retarget: {prefix}task action=update id={id} proof_scope_fix=true target_branch={trunk} reason=\"{target} {why}\"",
+                id = entry.task_id, target = entry.target,
+            ),
+            TargetRecovery::MissingOpenEpicRef { epic_id, local_ref_exists: true } => format!(
+                "- {id}: {target} for open epic {epic_id} is absent on origin (local ref exists). Verify the ref and publish `git push origin {target}` if live, or confirm epic {epic_id} status before changing {id}'s target.",
+                id = entry.task_id, target = entry.target,
+            ),
+            TargetRecovery::MissingOpenEpicRef { epic_id, local_ref_exists: false } => format!(
+                "- {id}: {target} for open epic {epic_id} is absent locally and on origin. Verify the ref on origin or its originating host and publish or restore {target}, or confirm epic {epic_id} status before changing {id}'s target.",
+                id = entry.task_id, target = entry.target,
+            ),
+        }).collect::<Vec<_>>().join("\n");
+        let heading = match kind {
+            "retired_epic_target" => format!(
+                "{} parked deliveries target a branch that can no longer take them:\n{detail}",
+                entries.len(),
+            ),
+            _ => format!(
+                "{} parked deliveries target an open epic branch missing on origin (not treated as retired):\n{detail}",
+                entries.len(),
+            ),
+        };
+        let occurrence = entries.iter()
+            .map(|entry| format!("{}@{}", entry.task_id, entry.anchor))
+            .collect::<Vec<_>>()
+            .join(",");
+        let task_ids: Vec<&str> = entries.iter().map(|entry| entry.task_id.as_str()).collect();
+        crate::supervisor_notices::enqueue_with_context(
+            root, &recipient, kind, &heading, &occurrence,
+            Some(json!({"task_ids": task_ids, "action": action})),
+        )?;
+    }
     Ok(())
 }
 
-/// cas-2ec7: a parked target that is gone from origin, or a release train
-/// already landed on the trunk, never merges; returns the trunk and why.
-fn retired_target(root: &Path, project: &Path, task: &Task, target: &str) -> Option<(String, &'static str)> {
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum TargetRecovery {
+    Retired {
+        trunk: String,
+        why: &'static str,
+    },
+    MissingOpenEpicRef {
+        epic_id: String,
+        local_ref_exists: bool,
+    },
+}
+
+impl TargetRecovery {
+    fn notice_kind(&self) -> &'static str {
+        match self {
+            Self::Retired { .. } => "retired_epic_target",
+            Self::MissingOpenEpicRef { .. } => "missing_epic_target",
+        }
+    }
+
+    fn notice_action(&self) -> &'static str {
+        match self {
+            Self::Retired { .. } => "retarget_to_trunk",
+            Self::MissingOpenEpicRef { .. } => "verify_epic_ref",
+        }
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct StrandedDelivery {
+    task_id: String,
+    anchor: String,
+    target: String,
+    recovery: TargetRecovery,
+}
+
+fn retired_target(
+    tasks: &dyn TaskStore,
+    project: &Path,
+    task: &Task,
+    target: &str,
+) -> Option<TargetRecovery> {
     if task.delivery_mode == cas_types::DeliveryMode::LocalMerge { return None }
     let git = |args: &[&str]| Application.git_probe(project, args);
-    let trunk = DeliveryWakeHooks::default_branch(&*Application, project).ok()?;
+    let trunk = Application.normalize_target(&DeliveryWakeHooks::default_branch(&*Application, project).ok()?);
     let origin = |branch: &str| format!("refs/remotes/origin/{branch}");
     if !git(&["rev-parse", "--verify", "--quiet", &origin(&trunk)])?.success { return None }
+    let epic = tasks.get_parent_epic(&task.id).ok()?;
+    let epic_matches_target = |epic: &Task| {
+        epic.effective_epic_branch()
+            .map(|branch| Application.normalize_target(branch))
+            .as_deref()
+            == Some(target)
+    };
     if !git(&["rev-parse", "--verify", "--quiet", &origin(target)])?.success {
         let live = git(&["ls-remote", "--heads", "--refs", "origin", &format!("refs/heads/{target}")])?;
-        return (live.success && live.stdout.is_empty()).then_some((trunk, "is gone from origin"));
+        if !(live.success && live.stdout.is_empty()) {
+            return None;
+        }
+        if let Some(epic) = epic.as_ref().filter(|epic| !epic.is_terminal() && epic_matches_target(epic)) {
+            let local_ref_exists = git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{target}")])
+                .is_some_and(|output| output.success);
+            return Some(TargetRecovery::MissingOpenEpicRef {
+                epic_id: epic.id.clone(),
+                local_ref_exists,
+            });
+        }
+        return (target != trunk).then_some(TargetRecovery::Retired {
+            trunk,
+            why: "is gone from origin",
+        });
     }
-    let epic = crate::store::open_task_store_local(root).ok()?.get_parent_epic(&task.id).ok()??;
-    (Application.is_release_train(&epic) && epic.effective_epic_branch() == Some(target)
+    let epic = epic?;
+    (target != trunk
+        && Application.is_release_train(&epic)
+        && epic_matches_target(&epic)
         && git(&["merge-base", "--is-ancestor", &origin(target), &origin(&trunk)])?.success)
-        .then_some((trunk, "is a release train already landed on the trunk"))
+        .then_some(TargetRecovery::Retired {
+            trunk,
+            why: "is a release train already landed on the trunk",
+        })
 }
 
 /// The live supervisor the daemon pass of factory `session` acts for.

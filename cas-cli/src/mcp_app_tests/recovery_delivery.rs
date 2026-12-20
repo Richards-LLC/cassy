@@ -2260,10 +2260,33 @@ async fn reconcile_adopts_a_peer_owned_trains_delivery_gh2310() {
 
 #[tokio::test]
 async fn reconcile_notices_parked_deliveries_on_retired_epics_cas_2ec7() {
-    for (target, published, tracked, noticed) in [
-        ("epic/slip-checks-cas-gone1", false, false, true),
-        ("epic/release-train-vnext-cas-gone1", true, true, true),
-        ("epic/slip-checks-cas-gone1", true, false, false),
+    #[derive(Clone, Copy, Debug)]
+    enum Owner {
+        LocalSession,
+        DistinctLocalOwner,
+        PeerSupervisor,
+        PeerWorker,
+        PeerParked,
+    }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Review {
+        None,
+        LocalDispatch,
+        PendingFlag,
+    }
+    for (target, epic_status, owner, published, tracked, local_ref, review, expected) in [
+        ("epic/slip-checks-cas-gone1", TaskStatus::Closed, Owner::LocalSession, false, false, true, Review::None, Some(("supervisor-session", "retired_epic_target", "retarget_to_trunk"))),
+        ("epic/release-train-vnext-cas-gone1", TaskStatus::Open, Owner::LocalSession, true, true, true, Review::None, Some(("supervisor-session", "retired_epic_target", "retarget_to_trunk"))),
+        ("epic/slip-checks-cas-gone1", TaskStatus::Open, Owner::LocalSession, true, false, true, Review::None, None),
+        ("epic/notices-lane-cas-gone1", TaskStatus::Open, Owner::PeerSupervisor, false, false, true, Review::None, None),
+        ("epic/notices-lane-cas-gone1", TaskStatus::InProgress, Owner::PeerSupervisor, false, false, true, Review::LocalDispatch, None),
+        ("epic/notices-lane-cas-gone1", TaskStatus::Open, Owner::PeerWorker, false, false, true, Review::None, None),
+        ("epic/notices-lane-cas-gone1", TaskStatus::Open, Owner::PeerParked, false, false, true, Review::None, None),
+        ("epic/notices-lane-cas-gone1", TaskStatus::Open, Owner::LocalSession, false, false, true, Review::LocalDispatch, None),
+        ("epic/notices-lane-cas-gone1", TaskStatus::Open, Owner::LocalSession, false, false, true, Review::PendingFlag, None),
+        ("epic/notices-lane-cas-gone1", TaskStatus::Open, Owner::DistinctLocalOwner, false, false, true, Review::None, Some(("owner-supervisor-id", "missing_epic_target", "verify_epic_ref"))),
+        ("epic/notices-lane-cas-gone1", TaskStatus::Open, Owner::LocalSession, false, false, false, Review::None, Some(("supervisor-session", "missing_epic_target", "verify_epic_ref"))),
+        ("epic/notices-lane-cas-gone1", TaskStatus::Closed, Owner::PeerSupervisor, false, false, true, Review::None, None),
     ] {
         let mut env = TestEnvGuard::temp_home();
         let (f, _supervisor, tasks) = parked_for(&mut env, target).await;
@@ -2275,9 +2298,43 @@ async fn reconcile_notices_parked_deliveries_on_retired_epics_cas_2ec7() {
         git(repo, &["push", "-q", "origin", "main"]);
         if published { git(repo, &["push", "-q", "origin", target]); }
         if !tracked { git(repo, &["update-ref", "-d", &format!("refs/remotes/origin/{target}")]); }
+        if !local_ref { git(repo, &["branch", "-D", target]); }
         let mut epic = Task::new("cas-gone1".into(), "Retired lane".into());
         epic.task_type = cas_types::TaskType::Epic;
+        epic.status = epic_status;
         epic.branch = Some(target.into());
+        match owner {
+            Owner::LocalSession => {}
+            Owner::DistinctLocalOwner => {
+                let mut distinct = Agent::new_with_role(
+                    "owner-supervisor-id".into(),
+                    "owner-supervisor".into(),
+                    AgentRole::Supervisor,
+                );
+                distinct.factory_session = Some("owner-session".into());
+                open_agent_store(&root).unwrap().register(&distinct).unwrap();
+                epic.epic_verification_owner = Some(distinct.id);
+            }
+            Owner::PeerSupervisor => {
+                epic.epic_verification_owner = Some("peer-supervisor-id".into());
+            }
+            Owner::PeerWorker => {
+                let mut task = tasks.get(TASK).unwrap();
+                task.assignee = Some("peer-worker-99".into());
+                if let Some(start) = task.deliverables.factory_branch_start.as_mut() {
+                    start.assignee = "peer-worker-99".into();
+                }
+                tasks.update(&task).unwrap();
+            }
+            Owner::PeerParked => {
+                let mut task = tasks.get(TASK).unwrap();
+                task.notes = format!(
+                    "{}\n\n[2026-12-16 19:18] Close rejected: MERGE REQUIRED. Task parked as awaiting_merge; worker lease released until supervisor merge completes. [CAS_PARK origin_machine=peer-host-cas-7622 parked_at=2026-12-16T19:18:06Z]",
+                    task.notes
+                );
+                tasks.update(&task).unwrap();
+            }
+        }
         epic.deliverables.work_target = Some(WorkTarget {
             repo_selector: "project:cas-c6e1-fixture-project".into(),
             target_branch: "main".into(),
@@ -2286,13 +2343,79 @@ async fn reconcile_notices_parked_deliveries_on_retired_epics_cas_2ec7() {
         tasks.add_dependency(&cas_types::Dependency::new(
             TASK.into(), epic.id.clone(), cas_types::DependencyType::ParentChild,
         )).unwrap();
+        match review {
+            Review::None => {}
+            Review::LocalDispatch => {
+                cas_store::create_verification_dispatch(
+                    &root, TASK, WORKER, "supervisor-session",
+                    chrono::Utc::now() + chrono::Duration::minutes(10),
+                ).unwrap();
+            }
+            Review::PendingFlag => {
+                let mut task = tasks.get(TASK).unwrap();
+                task.pending_verification = true;
+                tasks.update(&task).unwrap();
+            }
+        }
         crate::factory_delivery_wake::reconcile_contained(&root, "reconcile-fixture").await.unwrap();
-        let notices = crate::store::open_supervisor_queue_store(&root).unwrap().peek("supervisor-session", 10).unwrap();
-        assert_eq!(notices.iter().any(|notice| {
-            let payload: serde_json::Value = serde_json::from_str(&notice.payload).unwrap();
-            payload["kind"] == "retired_epic_target" && payload["context"]["task_ids"] == serde_json::json!([TASK])
-        }), noticed, "{target} published={published} tracked={tracked}: {notices:?}");
-        assert_eq!(tasks.get(TASK).unwrap().status, TaskStatus::AwaitingMerge);
+        let queue = crate::store::open_supervisor_queue_store(&root).unwrap();
+        let notices_for = |supervisor_id: &str| -> Vec<serde_json::Value> {
+            queue.peek(supervisor_id, 10).unwrap().into_iter()
+                .map(|notice| serde_json::from_str::<serde_json::Value>(&notice.payload).unwrap())
+                .filter(|payload| matches!(
+                    payload["kind"].as_str(),
+                    Some("retired_epic_target" | "missing_epic_target")
+                ))
+                .collect()
+        };
+        let local_notices = notices_for("supervisor-session");
+        let owner_notices = notices_for("owner-supervisor-id");
+        let ctx = format!(
+            "{target} status={epic_status:?} owner={owner:?} published={published} tracked={tracked} local_ref={local_ref} review={review:?}"
+        );
+        match expected {
+            None => {
+                assert!(local_notices.is_empty(), "{ctx}: {local_notices:?}");
+                assert!(owner_notices.is_empty(), "{ctx}: {owner_notices:?}");
+            }
+            Some((recipient_id, kind, action)) => {
+                let (matching, other) = if recipient_id == "owner-supervisor-id" {
+                    (&owner_notices, &local_notices)
+                } else {
+                    (&local_notices, &owner_notices)
+                };
+                assert!(other.is_empty(), "{ctx}: non-owner received {other:?}");
+                assert_eq!(matching.len(), 1, "{ctx}: {matching:?}");
+                let payload = &matching[0];
+                assert_eq!(payload["kind"].as_str(), Some(kind), "{ctx}: {payload}");
+                assert_eq!(payload["context"]["task_ids"], serde_json::json!([TASK]), "{ctx}: {payload}");
+                assert_eq!(payload["context"]["action"].as_str(), Some(action), "{ctx}: {payload}");
+                let detail = payload["detail"].as_str().unwrap();
+                let recommends_retarget = detail.contains("proof_scope_fix=true")
+                    && detail.contains("target_branch=main");
+                assert_eq!(recommends_retarget, kind == "retired_epic_target", "{ctx}: {detail}");
+                if kind == "missing_epic_target" {
+                    assert!(
+                        !detail.contains("proof_scope_fix=true") && !detail.contains("target_branch=main"),
+                        "{ctx}: {detail}"
+                    );
+                }
+            }
+        }
+        let after = tasks.get(TASK).unwrap();
+        assert_eq!(after.status, TaskStatus::AwaitingMerge, "{ctx}");
+        assert_eq!(
+            after.deliverables.work_target.as_ref().map(|work| work.target_branch.as_str()),
+            Some(target),
+            "{ctx}",
+        );
+        if review == Review::LocalDispatch {
+            assert_eq!(
+                cas_store::get_latest_verification_dispatch(&root, TASK).unwrap().unwrap().state,
+                cas_types::VerificationDispatchState::Pending,
+                "{ctx}",
+            );
+        }
     }
 }
 

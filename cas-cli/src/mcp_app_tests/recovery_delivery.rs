@@ -1791,12 +1791,53 @@ async fn approve_dispatched(supervisor: &CasCore, tasks: &dyn cas_store::TaskSto
 
 #[tokio::test]
 async fn pr_into_develop_reconciles_through_post_merge_verifier_gh2282() {
+    use crate::mcp::tools::core::workflow::premerge_verification::automatic;
+
     let mut env = TestEnvGuard::temp_home();
     let (f, supervisor, tasks) = parked_for(&mut env, "develop").await;
     let repo = f.dir.path();
+    let root = &supervisor.cas_root;
+    let agents = open_agent_store(root).unwrap();
+    // cas-01081: the newer observer missed heartbeats but the stale sweep
+    // hasn't run yet. The original supervisor still heartbeats.
+    let now = chrono::Utc::now();
+    let live = "supervisor-session";
+    rusqlite::Connection::open(root.join("cas.db")).unwrap().execute(
+        "UPDATE agents SET registered_at=?1 WHERE id=?2",
+        rusqlite::params![(now - chrono::Duration::hours(1)).to_rfc3339(), live],
+    ).unwrap();
+    let mut observer = Agent::new_with_role("observer".into(), "observer".into(), AgentRole::Supervisor);
+    observer.factory_session = Some("reconcile-fixture".into());
+    observer.registered_at = now - chrono::Duration::minutes(22);
+    observer.last_heartbeat = now - chrono::Duration::minutes(21);
+    agents.register(&observer).unwrap();
+
     merge_into(repo, "develop", BRANCH, "Merge pull request #41 from factory/recovered-worker");
-    crate::factory_delivery_wake::reconcile_contained(&repo.join(".cas"), "reconcile-fixture").await.unwrap();
-    approve_dispatched(&supervisor, tasks.as_ref(), &git(repo, &["rev-parse", "develop"])).await;
+    crate::factory_delivery_wake::reconcile_contained(root, "reconcile-fixture").await.unwrap();
+    let task = tasks.get(TASK).unwrap();
+    assert_eq!(task.status, TaskStatus::AwaitingMerge);
+    assert_eq!(task.deliverables.green_merge_commit, Some(git(repo, &["rev-parse", "develop"])));
+    let dispatch = cas_store::get_latest_verification_dispatch(root, TASK).unwrap().unwrap();
+    assert_eq!(dispatch.repository.as_ref().unwrap().anchor_commits, vec![f.final_tip]);
+
+    // Sweep between the daemon's sealed child claim and the provider's reply.
+    let output = root.join("verification-runs").join(&dispatch.id);
+    std::fs::create_dir_all(&output).unwrap();
+    automatic::launch_with_runner(&supervisor, &task, &dispatch, output.join("verdict.json"), move |_, _, _| {
+        observer.mark_stale();
+        agents.update(&observer).unwrap();
+        let mut result = crate::bounded_process::Command::new("true").output().unwrap();
+        result.stdout = br#"{"status":"approved","summary":"Reviewed the landed delivery","files_reviewed":"service.py","issues":"[]","confidence":1.0}"#.to_vec();
+        Ok((automatic::HarnessRun::Exited(result), None))
+    }).unwrap().unwrap().join().unwrap();
+    assert_eq!(dispatch.requester_agent_id, live);
+    assert_eq!(dispatch.owner_agent_id, live);
+    let verdict = cas_store::get_verification_for_dispatch(root, &dispatch.id).unwrap().unwrap();
+    assert_eq!(verdict.provenance, cas_types::VerificationProvenance::TaskVerifier);
+    assert_eq!(verdict.status, VerificationStatus::Approved);
+    assert_eq!(tasks.get(TASK).unwrap().status, TaskStatus::Closed);
+    crate::factory_delivery_wake::reconcile_contained(root, "reconcile-fixture").await.unwrap();
+    assert_eq!(cas_store::get_latest_verification_dispatch(root, TASK).unwrap().unwrap().id, dispatch.id);
 }
 
 #[tokio::test]

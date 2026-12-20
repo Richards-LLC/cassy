@@ -388,7 +388,7 @@ fn passing_run_digest(filter: &str, passing_run: &str, workspace: Option<&Path>)
     hex::encode(digest.finalize())
 }
 
-fn passing_run_proves(run: &str, package: &str, harness: Option<&str>, filter: &str, count: u64,
+fn passing_run_proves(tree: (&Path, &str), run: &str, package: &str, harness: Option<&str>, filter: &str, count: u64,
     proof: Option<&stability::Proof>) -> bool {
     let Some((name, _)) = package_selector(package) else { return false };
     let binary = match harness {
@@ -400,7 +400,8 @@ fn passing_run_proves(run: &str, package: &str, harness: Option<&str>, filter: &
     passing_summary_count(run).ok() == Some(count)
         && passes.len() as u64 == count
         && passes.iter().all(|pass| pass[1] == binary && stability::rust::filter_matches(filter, &pass[2]))
-        && proof.is_none_or(|proof| proof.tests.iter().all(|test| passes.iter().any(|pass| pass[2] == test.name)))
+        && proof.is_none_or(|proof| stability::rust::proves_declarations(tree.0, tree.1, name,
+            harness, proof, &passes.iter().map(|pass| &pass[2]).collect::<Vec<_>>()))
 }
 
 /// cas-2517: the union terms of a selected filter that no PASS line matched.
@@ -1770,7 +1771,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             command.arg("--and").arg(&run.count).arg(run.log.path());
         }
         command.args(["nextest", "run", "-p", &run.test.package]);
-        if grouped {
+        if grouped || !run.owned.is_empty() {
             command.args(["--status-level", "pass"]);
         }
         if run.widened.is_none() {
@@ -1928,7 +1929,8 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             elapsed_ms: started.elapsed().as_millis(),
             inactive: Vec::new(),
         });
-        if grouped && !passing_run_proves(&passing_run_lines(&log), &test.package,
+        if (grouped || proof.is_some()) && run.widened.is_none()
+            && !passing_run_proves((&repo, &head), &passing_run_lines(&log), &test.package,
             test.harness.as_deref(), &test.filter, count, proof.as_ref()) {
             bail!("Selected test evidence does not match {}", test.package);
         }

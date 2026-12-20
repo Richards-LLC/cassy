@@ -109,7 +109,7 @@ impl<'a> PassingTests<'a> {
             let passing_run = test.selected_log.as_ref().and_then(|path| std::fs::read_to_string(path).ok())
                 .map(|log| passing_run_lines(&log)).unwrap_or_default();
             let valid = match package {
-                Some(package) => passing_run_proves(&passing_run, package, test.harness.as_deref(),
+                Some(package) => passing_run_proves((self.repo, tested_head), &passing_run, package, test.harness.as_deref(),
                     &test.filter, test.count, test.stability.as_ref()),
                 None => test.stability.as_ref().is_some_and(stability::valid) || test.widened.as_ref().is_some_and(widened::valid),
             };
@@ -162,7 +162,7 @@ impl<'a> PassingTests<'a> {
                     && synced.harness.as_deref().is_none_or(valid_package)
                     && passing_run_digest(&synced.filter, &synced.passing_run, synced.workspace.as_deref()) == synced.log_sha256
                     && if adapter { stability.is_some() || widened.is_some() } else {
-                        passing_run_proves(&synced.passing_run, &synced.package,
+                        passing_run_proves((self.repo, &synced.tested_head), &synced.passing_run, &synced.package,
                             synced.harness.as_deref(), &synced.filter, synced.count, stability.as_ref())
                     };
                 let local = records.iter().any(|(_, package, test)| {

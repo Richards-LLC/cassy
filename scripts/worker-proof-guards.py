@@ -100,6 +100,11 @@ def main():
     parser.add_argument('args', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     repo = Path.cwd()
+    # Archive overrides must not redirect guards or selections to a different tree.
+    os.environ.update(CAS_TEST_WORKSPACE_ROOT=str(repo), NEXTEST_WORKSPACE_ROOT=str(repo))
+    for key in ('CAS_GATE_AUDIT_COMPLETE', 'CAS_GATE_AUDIT_SELECT_ROOT',
+                'CAS_GATE_AUDIT_SELECT_BASE', 'CAS_GATE_AUDIT_SELECT_OUT'):
+        os.environ.pop(key, None)
     base = git(repo, 'merge-base', args.base, 'HEAD').strip()
     requested = args.args[1:] if args.args[:1] == ['--'] else args.args
     started = time.monotonic()
@@ -129,12 +134,17 @@ def main():
         if not answer.is_file() or answer.read_text().strip() != '0':
             print('guards: delivery touches an audited gate site; adding gates::registry_tests', flush=True)
             audit_log = Path(temporary) / 'registry.log'
+            completion = Path(temporary) / 'scanned-root'
             tests += verified(args.verified_script, args.cargo,
                               ['nextest', 'run', '-p', 'cas', '--lib', '--status-level', 'pass',
                                '-E', REGISTRY_FILTER], Path(temporary) / 'registry-count',
-                              extra={'VERIFIED_TEST_LOG': str(audit_log)})
+                              extra={'VERIFIED_TEST_LOG': str(audit_log),
+                                     'CAS_GATE_AUDIT_COMPLETE': str(completion)})
             if EMISSION_AUDIT not in pass_rows(audit_log):
                 sys.exit(f'guards: missing registry audit {EMISSION_AUDIT[1]}')
+            if not completion.is_file() or completion.read_bytes() != os.fsencode(repo):
+                sys.exit('guards: registry scan did not complete on this checkout')
+            print(f'guards: registry scan completed on {repo}', flush=True)
         print(f'guards: PASS tests={tests} '
               f'elapsed={time.monotonic() - started:.3f}s', flush=True)
 

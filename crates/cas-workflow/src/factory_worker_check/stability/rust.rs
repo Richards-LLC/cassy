@@ -486,6 +486,31 @@ pub fn filter_matches(filter: &str, name: &str) -> bool {
     }))
 }
 
+/// Rust macros can turn one declaration into a module of generated cases.
+/// Resolve against the tested tree, including unchanged peers in the binary.
+pub(in crate::factory_worker_check) fn proves_declarations(
+    repo: &Path, head: &str, package: &str, harness: Option<&str>, proof: &Proof, names: &[&str],
+) -> bool {
+    let paths = proof.tests.iter().map(|test| test.path.clone()).collect::<Vec<_>>();
+    let Ok((tests, errors)) = inventory(repo, head, &paths) else { return false };
+    if errors.iter().any(|(path, _)| paths.contains(path)) { return false; }
+    let mut covered = BTreeSet::new();
+    for name in names {
+        let mut owners = tests.iter().filter(|test| {
+            let declaration = test.identity.name.as_str();
+            test.package == package && test.harness.as_deref() == harness
+                && (*name == declaration || test.parameterized && name.strip_prefix(declaration)
+                    .and_then(|tail| tail.strip_prefix("::"))
+                    .is_some_and(|case| case.split("::").all(|part| !part.is_empty())))
+        });
+        if let Some(test) = owners.next() {
+            if owners.next().is_some() { return false; }
+            covered.insert(&test.identity);
+        }
+    }
+    !proof.tests.is_empty() && proof.tests.iter().all(|claim| covered.contains(claim))
+}
+
 pub fn selected_inputs(repo: &Path, base: &str, head: &str, test: &TargetedTest, package_dir: Option<&Path>) -> Result<(Vec<Test>, bool)> {
     #[cfg(any(test, feature = "test-support"))]
     CLASSIFICATIONS.set(CLASSIFICATIONS.get() + 1);

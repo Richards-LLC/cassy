@@ -371,7 +371,7 @@ impl Functions<'_> {
         block: &syn::Block,
         span: proc_macro2::Span,
     ) {
-        let mut f = self.item(name, span.start().line, block.span().end().line);
+        let mut f = self.item(name, span.start().line, span.end().line);
         let output = &signature.output;
         // The actual type paths, rather than spelling in comments, identify producers.
         struct Types(BTreeSet<String>);
@@ -477,14 +477,20 @@ fn files(directory: &Path, output: &mut Vec<PathBuf>) {
 // Named forwarding contracts resolve through actual AST calls, including
 // methods. They never borrow a tag from an unrelated producer with the same
 // code. Code propagation itself stays conservative about method resolution.
-fn reaches(functions: &[Function], producer: &Function, target: &str) -> bool {
-    let mut pending = producer.calls.union(&producer.methods).cloned().collect::<Vec<_>>();
+fn reaches(
+    functions: &[Function],
+    by_name: &BTreeMap<String, Vec<usize>>,
+    producer: &Function,
+    target: &str,
+) -> bool {
+    let mut pending = producer.calls.union(&producer.methods).collect::<Vec<_>>();
     let mut seen = BTreeSet::new();
     while let Some(name) = pending.pop() {
         if name == target { return true; }
-        if seen.insert(name.clone()) {
-            for function in functions.iter().filter(|f| f.name == name) {
-                pending.extend(function.calls.union(&function.methods).cloned());
+        if seen.insert(name) {
+            for &i in by_name.get(name).into_iter().flatten() {
+                let function = &functions[i];
+                pending.extend(function.calls.union(&function.methods));
             }
         }
     }
@@ -499,12 +505,59 @@ pub fn scan(root: &Path, registry: &[(String, String, String, String)]) -> Audit
     scan_against(root, registry, &target)
 }
 
-pub fn scan_against(root: &Path, registry: &[(String, String, String, String)], target: &str) -> Audit {
+#[derive(Default)]
+struct RustFile {
+    functions: Vec<Function>,
+    sites: Vec<refusals::Site>,
+    gap: Option<String>,
+}
+
+// Keep ASTs local to each worker. Only the owned summaries cross threads,
+// in path order, before any cross-file resolution. Scripts stay sequential.
+fn inventory(root: &Path, policy_files: Option<&BTreeSet<String>>) -> Vec<(PathBuf, Option<RustFile>)> {
     let mut paths = Vec::new();
     for dir in ["cas-cli/src", "crates", "scripts"] {
         files(&root.join(dir), &mut paths);
     }
     paths.sort();
+    let mut entries = paths.into_iter().map(|path| {
+        let rust = path.extension().is_some_and(|e| e == "rs").then(RustFile::default);
+        (path, rust)
+    }).collect::<Vec<_>>();
+    let width = ["CARGO_BUILD_JOBS", "CAS_FACTORY_CARGO_BUILD_JOBS"].into_iter()
+        .filter_map(|key| std::env::var(key).ok()?.trim().parse::<usize>().ok())
+        .fold(4, usize::min)
+        .min(std::thread::available_parallelism().map_or(1, usize::from))
+        .min(entries.len());
+    let pending = std::sync::Mutex::new(entries.iter_mut());
+    let scan = || loop {
+        let Some((path, rust)) = pending.lock().unwrap().next() else { break };
+        let Some(rust) = rust else { continue };
+        let Ok(source) = fs::read_to_string(path.as_path()) else { continue };
+        let relative = path.strip_prefix(root).unwrap().to_string_lossy();
+        match syn::parse_file(&source) {
+            Ok(file) => {
+                Functions { path: &relative, lines: source.lines().collect(), output: &mut rust.functions }
+                    .visit_file(&file);
+                if policy_files.is_some_and(|policy| refusals::policy_module(&relative, policy)) {
+                    refusals::rust(&relative, &source, &file, &mut rust.sites);
+                }
+            }
+            Err(e) => rust.gap = Some(format!("{relative}: AST scan failed: {e}")),
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..width {
+            if std::thread::Builder::new().spawn_scoped(scope, scan).is_err() {
+                break; // The caller drains the queue even if no threads are available.
+            }
+        }
+        scan();
+    });
+    entries
+}
+
+pub fn scan_against(root: &Path, registry: &[(String, String, String, String)], target: &str) -> Audit {
     let mut functions = Vec::new();
     let mut refusal_sites = Vec::new();
     let policy_files = registry.iter().filter(|(code, _, _, _)|
@@ -515,31 +568,14 @@ pub fn scan_against(root: &Path, registry: &[(String, String, String, String)], 
     let mut all_refused = BTreeSet::new();
     let mut all_overridden = BTreeSet::new();
     let mut audit = Audit::default();
-    for path in paths {
-        let relative = path
-            .strip_prefix(root)
-            .unwrap()
-            .to_string_lossy()
-            .to_string();
-        let Ok(source) = fs::read_to_string(&path) else {
-            continue;
-        };
-        if path.extension().is_some_and(|e| e == "rs") {
-            match syn::parse_file(&source) {
-                Ok(file) => {
-                    Functions {
-                    path: &relative,
-                    lines: source.lines().collect(),
-                    output: &mut functions,
-                }
-                    .visit_file(&file);
-                    if refusals::policy_module(&relative, &policy_files) {
-                        refusals::rust(&relative, &source, &file, &mut refusal_sites);
-                    }
-                },
-                Err(e) => audit.gaps.push(format!("{relative}: AST scan failed: {e}")),
-            }
+    for (path, rust) in inventory(root, Some(&policy_files)) {
+        if let Some(rust) = rust {
+            functions.extend(rust.functions);
+            refusal_sites.extend(rust.sites);
+            audit.gaps.extend(rust.gap);
         } else {
+            let relative = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            let Ok(source) = fs::read_to_string(&path) else { continue };
             refusals::script(&relative, &source, &policy_files, &mut refusal_sites);
             let executable = source.lines().filter(|line| !line.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n");
             let codes = bracket_codes(&executable, "");
@@ -633,31 +669,35 @@ pub fn scan_against(root: &Path, registry: &[(String, String, String, String)], 
             ]);
         }
     }
+    // Names and call edges stay fixed while tags propagate. Forwarding follows
+    // every matching definition, but only unambiguous calls propagate tags.
+    let mut by_name = BTreeMap::<String, Vec<usize>>::new();
+    for (i, f) in functions.iter().enumerate() {
+        by_name.entry(f.name.clone()).or_default().push(i);
+    }
     let mut carried = BTreeMap::<String, BTreeSet<String>>::new();
     for f in &functions {
         if let Some(source) = f.annotations.get("tags_from")
             && f.calls.contains("override_codes_in") && f.calls.contains("override_tag")
             && let Some((path, name)) = source.split_once('#')
-            && reaches(&functions, f, name)
+            && reaches(&functions, &by_name, f, name)
         {
-            for producer in functions.iter().filter(|producer| producer.name == name && producer.site.rsplit_once(':').unwrap().0.ends_with(path)) {
-                carried.entry(f.site.clone()).or_default().extend(producer.overridden.clone());
+            for &i in by_name.get(name).into_iter().flatten() {
+                let producer = &functions[i];
+                if producer.site.rsplit_once(':').unwrap().0.ends_with(path) {
+                    carried.entry(f.site.clone()).or_default().extend(producer.overridden.clone());
+                }
             }
         }
     }
     loop {
-        let mut known = BTreeMap::<String, (BTreeSet<String>, BTreeSet<String>)>::new();
-        let mut occurrences = BTreeMap::<String, usize>::new();
-        for f in &functions {
-            *occurrences.entry(f.name.clone()).or_default() += 1;
-        }
-        for f in &functions {
-            if occurrences[&f.name] != 1 {
-                continue;
+        let mut known = BTreeMap::new();
+        for (name, indices) in &by_name {
+            let [i] = indices[..] else { continue };
+            let f = &functions[i];
+            if !f.refused.is_empty() || !f.overridden.is_empty() {
+                known.insert(name, (f.refused.clone(), f.overridden.clone()));
             }
-            let entry = known.entry(f.name.clone()).or_default();
-            entry.0.extend(f.refused.clone());
-            entry.1.extend(f.overridden.clone());
         }
         let mut changed = false;
         for f in &mut functions {
@@ -772,9 +812,9 @@ pub fn scan_against(root: &Path, registry: &[(String, String, String, String)], 
                             audit.gaps.push(format!("{} {flag}: bypass {code} needs declaration, refusal and override tags",f.site));
                         }
                         let forwarded = f.annotations.get("accepted_by").is_some_and(|names| {
-                            names.split(',').any(|name| functions.iter().any(|producer| {
-                                producer.name == name.trim() && producer.overridden.contains(code)
-                                    && reaches(&functions, producer, &f.name)
+                            names.split(',').any(|name| by_name.get(name.trim()).into_iter().flatten().any(|&i| {
+                                let producer = &functions[i];
+                                producer.overridden.contains(code) && reaches(&functions, &by_name, producer, &f.name)
                             }))
                         });
                         if !f.overridden.contains(code) && !forwarded {
@@ -933,18 +973,8 @@ fn audited_lines(root: &Path, path: &str, source: &str, policy_files: &BTreeSet<
 
 /// Every function `scan_against` collects, for cross-file helper resolution.
 fn tree_functions(root: &Path) -> Vec<Function> {
-    let mut paths = Vec::new();
-    for dir in ["cas-cli/src", "crates", "scripts"] {
-        files(&root.join(dir), &mut paths);
-    }
-    let mut functions = Vec::new();
-    for path in paths.iter().filter(|path| path.extension().is_some_and(|e| e == "rs")) {
-        let relative = path.strip_prefix(root).unwrap().to_string_lossy();
-        if let Ok(source) = fs::read_to_string(path) && let Ok(file) = syn::parse_file(&source) {
-            Functions { path: &relative, lines: source.lines().collect(), output: &mut functions }.visit_file(&file);
-        }
-    }
-    functions
+    inventory(root, None).into_iter().filter_map(|(_, rust)| rust)
+        .flat_map(|rust| rust.functions).collect()
 }
 
 /// Whether the commits after `base` change anything `scan_against` audits, so

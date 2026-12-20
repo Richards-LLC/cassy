@@ -107,6 +107,20 @@ fn every_registered_refusal_site_emits_its_code() {
         let result = gate_audit::scan(fixture.path(), &fixture_registry);
         assert_eq!(result.gaps.is_empty(), covered, "{:?}", result.gaps);
     }
+    // Named callers can reach a bypass through any same-named method, but a
+    // cycle or an unrelated tagged caller must not satisfy that contract.
+    let caller = source_dir.join("caller.rs");
+    std::fs::write(&caller, r#"fn accept(x: X) { x.forward(); override_tag("G-01", "accepted"); }
+impl X { fn forward(&self) { self.forward(); } }"#).unwrap();
+    for (call, covered) in [("probe(true)", true), ("self.forward()", false)] {
+        std::fs::write(source_dir.join("probe.rs"), format!(r#"impl Y {{ fn forward(&self) {{ {call}; }} }}
+// gate-audit[supervisor_override]: bypass G-01 Accepts an otherwise refused request.
+// gate-audit[accepted_by]: accept
+fn probe(supervisor_override: bool) {{ if !supervisor_override {{ tag("G-01", "denied"); }} }}"#)).unwrap();
+        let audit = gate_audit::scan(fixture.path(), &fixture_registry);
+        assert_eq!(audit.gaps.is_empty(), covered, "{call}: {:?}", audit.gaps);
+    }
+    std::fs::remove_file(caller).unwrap();
     // Replay the unmarked worker authority refusal that escaped the original
     // declaration/bypass inventory, even beside an unrelated registered tag.
     let policy_dir = source_dir.join("cli");

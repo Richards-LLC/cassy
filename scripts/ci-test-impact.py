@@ -455,6 +455,19 @@ def plan(root, base, zero, history, delivery=False):
         return full(result, "uncertain graph/diff/history: " + str(error))
 
 
+def gated_module(src, path, feature):
+    """Check the module declaration and its ancestors in both Rust layouts."""
+    parts = path.relative_to(src).with_suffix("").parts
+    for index, module in enumerate(parts):
+        parent = src.joinpath(*parts[:index])
+        owners = [src / "lib.rs"] if not index else [parent / "mod.rs", parent.with_suffix(".rs")]
+        gate = (rf'#\[\s*cfg\(\s*feature\s*=\s*"{re.escape(feature)}"\s*\)\s*\]\s*'
+                rf'(?:pub(?:\([^)]*\))?\s+)?mod\s+{re.escape(module)}\s*;')
+        if any(owner.is_file() and re.search(gate, owner.read_text()) for owner in owners):
+            return True
+    return False
+
+
 # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
 def lane_split(root, selection):
     """Split the unchanged selection for lane CI (cas-2e1b, cas-260e).
@@ -483,9 +496,9 @@ def lane_split(root, selection):
         selected = " or ".join(selected)
     embedded_filters = [f"package({name})" for name in selection.get("embedded_packages", [])]
     own = [row["filter"] for row in selection.get("file_contracts", [])] + embedded_filters
-    # GH #2140: `own` is lane CI's nextest expression. The capped worker admits
-    # only positive named filters per package and harness, so each own part
-    # also gets that admitted superset, or is named as lane-CI-only.
+    # Workers can check one package or run named tests. A package check
+    # doesn't execute tests, so keep the full package in lane CI.
+    worker_args, local, limitations = [], [], []
     worker, ci_only = {}, list(embedded_filters)
     def prove(package, harness, name):
         worker.setdefault((package, harness), []).append(f"test({name})")
@@ -505,6 +518,23 @@ def lane_split(root, selection):
         if name != "cas":
             own.append(f"package({name})")
             ci_only.append(f"package({name})")
+            # A cfg(test) ancestor can hide any filename from check --lib.
+            args = ["-p", name, "--tests"]
+            member, manifest = crates[name]
+            src = root / member / "src"
+            cli = crates["cas"][1].get("features", {}) if "cas" in crates else {}
+            features = [f for f in cli.get("default", []) if f in manifest.get("features", {})
+                        and f"{name}/{f}" in cli.get(f, [])]
+            # Match the CLI's default feature forwarding even for inline cfg
+            # blocks. The capped worker admits no --features argument.
+            flags = ",".join(features)
+            if flags:
+                limitations.append(f"{name}: worker cannot enable {flags}. Lane CI enables it through cas.")
+            local_args = [*args, "--features", flags] if flags else args
+            local.append(shlex.join(["scripts/run-scoped-tests.sh", *local_args]))
+            sources = [root / p for p in paths if p.startswith(member + "/src/") and p.endswith(".rs")]
+            if not any(gated_module(src, path, f) for f in features for path in sources):
+                worker_args.append(args)
             continue
         modules = {p.split("/")[2].removesuffix(".rs") for p in paths if p.startswith("cas-cli/src/")}
         modules.update(*library_test_owners(root, paths).values())
@@ -528,7 +558,10 @@ def lane_split(root, selection):
     if any(path.endswith(".rs") and "/tests/" not in path for path in paths):
         audit = "(package(cas) and binary(cas) and test(gates::registry_tests::))"
         own.append(audit)
-        prove("cas", None, "gates::registry_tests::")
+        if direct and "cas" not in direct:
+            ci_only.append(audit)
+        else:
+            prove("cas", None, "gates::registry_tests::")
         selected = f"({selected}) or ({audit})" if selected else audit
         if not build:
             build = ["-p", "cas", "--lib"]
@@ -538,15 +571,15 @@ def lane_split(root, selection):
             if "--test" in build and "--lib" not in build:
                 build.append("--lib")
     own = " or ".join(own) or None
-    commands = []
     for (package, harness), filters in sorted(worker.items(), key=lambda item: (item[0][0], item[0][1] or "")):
-        args = ["nextest", "run", "-p", package, *(["--lib"] if harness is None else ["--test", harness]),
-                "-E", " | ".join(sorted(set(filters)))]
-        commands.append({"args": args, "command": "cas factory worker-check --cas-root \"$CAS_ROOT\" -- "
-                         + " ".join(shlex.quote(arg) for arg in args)})
+        worker_args.append(["nextest", "run", "-p", package, *(["--lib"] if harness is None else ["--test", harness]),
+                            "-E", " | ".join(sorted(set(filters)))])
+    commands = [{"args": args, "command": 'cas factory worker-check --cas-root "$CAS_ROOT" -- ' + shlex.join(args)}
+                for args in worker_args]
     parts = [own, selected if selection["mode"] == "scoped" else None]
     lane = " or ".join(f"({part})" for part in parts if part) or None
-    return {"build": build, "selected": selected, "own": own, "lane": lane, "worker": commands, "ci_only": ci_only}
+    return {"build": build, "selected": selected, "own": own, "lane": lane, "worker": commands,
+            "local": local, "limitations": limitations, "ci_only": ci_only}
 
 # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
 def lane_count(root, source, expression):
@@ -1066,8 +1099,14 @@ def lane(root, args):
         outputs = {"mode": selection["mode"], "base-source": selection["base_source"]}
         print(f"Lane impact: {selection['mode']} ({'; '.join(selection['reasons']) or 'delivery range'}); own: {split['own']}; lane: {split['lane']}")
         # GH #2140: the own expression above is lane CI's; these are the worker's.
-        print("Worker proof: " + ("; ".join(row["command"] for row in split["worker"]) or "none")
-              + "; lane CI only: " + (", ".join(split["ci_only"]) or "none"))
+        for row in split["worker"]:
+            kind = "compile only" if row["args"][0] == "-p" else "named tests"
+            print(f"Worker proof ({kind}): {row['command']}")
+        for limitation in split["limitations"]:
+            print(limitation)
+        print("Tests left to lane CI: " + (", ".join(split["ci_only"]) or "none"))
+        for command in split["local"]:
+            print(f"Local package tests outside the factory: {command}")
         print("Subprocess suites: " + ", ".join(selection.get("subprocess_stems", [])))
         status = 0
     else:

@@ -40,7 +40,8 @@
 #
 # Usage — every argument other than `--proof` is passed through to cargo:
 #
-#   scripts/run-scoped-tests.sh -p cas --lib my_module
+#   scripts/run-scoped-tests.sh -p cas-hub --tests
+#   scripts/run-scoped-tests.sh -p cas-mcp-server --tests --features mcp-proxy
 #   scripts/run-scoped-tests.sh --proof -p cas --lib my_module
 #   scripts/run-scoped-tests.sh --proof -p cas --test integration_cli
 #   scripts/run-scoped-tests.sh --lib -- --nocapture
@@ -107,8 +108,7 @@ set -- "${proof_args[@]}"
 
 if [[ $# -eq 0 ]]; then
     echo "error: refusing to run unscoped." >&2
-    echo "Pass a scope, e.g.: scripts/run-scoped-tests.sh -p cas --lib my_module" >&2
-    echo "A full suite here links ~64 test binaries — see CLAUDE.md." >&2
+    echo "Pass the edited package, e.g. scripts/run-scoped-tests.sh -p cas-hub --tests" >&2
     exit 1
 fi
 

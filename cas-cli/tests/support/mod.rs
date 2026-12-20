@@ -1,8 +1,6 @@
 //! Hermetic support for integration tests that spawn the `cas` binary.
 
-// This shared module is compiled separately for each integration-test binary,
-// so helpers used by only some consumers otherwise produce false positives.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "Each integration binary compiles this module and uses a different subset of its helpers")]
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};

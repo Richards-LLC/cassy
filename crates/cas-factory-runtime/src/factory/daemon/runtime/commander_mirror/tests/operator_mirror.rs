@@ -1,0 +1,523 @@
+// app-test #[test]
+pub fn ct2_p3_operator_mirror_unchanged_transcript_is_not_read() {
+    let (temp, root, queue) = terminal_session(codex_turn_at(
+        "status",
+        "[cas #77 agent-authored] update",
+        "Ready.",
+        Utc::now() - chrono::Duration::seconds(10),
+    ));
+    let store = SqliteAgentStore::open(&root).unwrap();
+    let mut state = MirrorScanState::default();
+    let agents = store.list(None).unwrap();
+    scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &agents, &mut state);
+    assert_eq!(state.transcript_reads, 1);
+    for status in [
+        cas_types::AgentStatus::Idle,
+        cas_types::AgentStatus::Shutdown,
+    ] {
+        let mut agent = store.get("supervisor-id").unwrap();
+        agent.status = status;
+        store.update(&agent).unwrap();
+        scan_supervisor_replies(
+            &root,
+            temp.path(),
+            "factory-1",
+            &queue,
+            &store.list(None).unwrap(),
+            &mut state,
+        );
+    }
+    assert_eq!(
+        state.transcript_reads, 1,
+        "unchanged polls must not read transcript tails"
+    );
+    assert_eq!(operator_replies(&queue).len(), 1);
+}
+
+// app-test #[test]
+pub fn ct2_p3_operator_mirror_toggle_between_polls_excludes_private_turn() {
+    let (temp, root, queue) = terminal_session(vec![]);
+    let mut config = crate::config::Config::default();
+    config
+        .set("factory.commander_mirror_enabled", "false")
+        .unwrap();
+    config.save(&root).unwrap();
+    // CLI saving false must record the floor without a daemon poll.
+    assert!(
+        root.join("commander-mirror/policy.disabled").exists(),
+        "disable boundary must be durable"
+    );
+    let path = temp
+        .path()
+        .join("account/sessions/2026/10/10/rollout-2026-10-10T12-00-00-terminal.jsonl");
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    let now = Utc::now();
+    for mut value in codex_turn_at("private", "Terminal question", "Private reply", now) {
+        value["timestamp"] = serde_json::json!(now.to_rfc3339());
+        writeln!(file, "{value}").unwrap();
+    }
+    queue
+        .record_terminal_operator_turn("factory-1", "Terminal question")
+        .unwrap();
+    config
+        .set("factory.commander_mirror_enabled", "true")
+        .unwrap();
+    config.save(&root).unwrap();
+    mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+    assert!(
+        operator_replies(&queue).is_empty(),
+        "no poll observed false; disabled replies must still stay private"
+    );
+    for value in codex_turn_at(
+        "public",
+        "[cas #78 agent-authored] update",
+        "Public reply",
+        Utc::now(),
+    ) {
+        writeln!(file, "{value}").unwrap();
+    }
+    mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+    let replies = operator_replies(&queue);
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].message, "Public reply");
+}
+
+// app-test #[test]
+pub fn ct2_p3_operator_mirror_resume_starts_at_config_save() {
+    let (temp, root, queue) = terminal_session(vec![]);
+    let mut config = crate::config::Config::default();
+    config
+        .set("factory.commander_mirror_enabled", "false")
+        .unwrap();
+    config.save(&root).unwrap();
+    mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+    config
+        .set("factory.commander_mirror_enabled", "true")
+        .unwrap();
+    config.save(&root).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(
+            temp.path()
+                .join("account/sessions/2026/10/10/rollout-2026-10-10T12-00-00-terminal.jsonl"),
+        )
+        .unwrap();
+    let at = Utc::now();
+    for mut value in codex_turn_at(
+        "public-after-resume",
+        "[cas #78 agent-authored] update",
+        "Reply before first enabled poll.",
+        at,
+    ) {
+        value["timestamp"] = serde_json::json!(at.to_rfc3339());
+        writeln!(file, "{value}").unwrap();
+    }
+    mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+    let replies = operator_replies(&queue);
+    assert_eq!(
+        replies.len(),
+        1,
+        "resume starts at CLI save, not the later daemon poll"
+    );
+    assert_eq!(replies[0].message, "Reply before first enabled poll.");
+}
+
+// app-test #[test]
+pub fn ct2_p3_operator_mirror_excludes_workers_and_other_sessions() {
+    for (role, status, session) in [
+        (AgentRole::Worker, cas_types::AgentStatus::Idle, "factory-1"),
+        (
+            AgentRole::Worker,
+            cas_types::AgentStatus::Shutdown,
+            "factory-1",
+        ),
+        (
+            AgentRole::Supervisor,
+            cas_types::AgentStatus::Active,
+            "factory-other",
+        ),
+    ] {
+        let (temp, root, queue) = terminal_session(codex_turn_at(
+            "foreign",
+            "[cas #77 agent-authored] update",
+            "Foreign reply.",
+            Utc::now(),
+        ));
+        let store = SqliteAgentStore::open(&root).unwrap();
+        let mut agent = store.get("supervisor-id").unwrap();
+        agent.role = role;
+        agent.status = status;
+        agent.factory_session = Some(session.into());
+        store.update(&agent).unwrap();
+        let mut state = MirrorScanState::default();
+        scan_supervisor_replies(
+            &root,
+            temp.path(),
+            "factory-1",
+            &queue,
+            &store.list(None).unwrap(),
+            &mut state,
+        );
+        assert_eq!(state.transcript_reads, 0);
+        assert!(
+            operator_replies(&queue).is_empty(),
+            "excluded {role:?}/{status}/{session}"
+        );
+    }
+}
+
+// app-test #[test]
+pub fn ct2_p3_operator_mirror_defaults_on_when_unset() {
+    let config: crate::config::Config = toml::from_str("[factory]\n").unwrap();
+    assert_eq!(
+        config.get("factory.commander_mirror_enabled").as_deref(),
+        Some("true")
+    );
+    assert!(
+        crate::config::Config::default()
+            .factory()
+            .commander_mirror_enabled
+    );
+}
+
+// app-test #[test]
+pub fn ct2_p3_operator_mirror_cursor_invalidates_on_source_and_file_changes() {
+    let (temp, root, queue) = terminal_session(codex_turn_at(
+        "status",
+        "[cas #77 agent-authored] update",
+        "Ready.",
+        Utc::now() - chrono::Duration::seconds(10),
+    ));
+    let store = SqliteAgentStore::open(&root).unwrap();
+    let mut state = MirrorScanState::default();
+    let scan = |state: &mut MirrorScanState| {
+        scan_supervisor_replies(
+            &root,
+            temp.path(),
+            "factory-1",
+            &queue,
+            &store.list(None).unwrap(),
+            state,
+        )
+    };
+    scan(&mut state);
+    let first = temp
+        .path()
+        .join("account/sessions/2026/10/10/rollout-2026-10-10T12-00-00-terminal.jsonl");
+    let second = temp
+        .path()
+        .join("account2/sessions/2026/10/10/rollout-2026-10-10T12-00-00-terminal.jsonl");
+    std::fs::create_dir_all(second.parent().unwrap()).unwrap();
+    std::fs::copy(&first, &second).unwrap();
+    let mut agent = store.get("supervisor-id").unwrap();
+    agent.metadata.insert(
+        "supervisor_account_dir".into(),
+        temp.path().join("account2").to_string_lossy().into(),
+    );
+    store.update(&agent).unwrap();
+    scan(&mut state);
+    assert_eq!(
+        state.transcript_reads, 2,
+        "account/path change must invalidate"
+    );
+    agent.cc_session_id = Some("new-harness-session".into());
+    store.update(&agent).unwrap();
+    scan(&mut state);
+    assert_eq!(
+        state.transcript_reads, 3,
+        "harness session change must invalidate"
+    );
+    // Same length, changed mtime: edits/replacements are not only appends.
+    std::fs::File::open(&second)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(2))
+        .unwrap();
+    scan(&mut state);
+    assert_eq!(state.transcript_reads, 4, "mtime change must invalidate");
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&second)
+        .unwrap();
+    for value in codex_turn_at(
+        "new-status",
+        "[cas #78 agent-authored] update",
+        "New reply.",
+        Utc::now(),
+    ) {
+        writeln!(file, "{value}").unwrap();
+    }
+    scan(&mut state);
+    assert_eq!(state.transcript_reads, 5, "length change must invalidate");
+    scan(&mut state);
+    assert_eq!(state.transcript_reads, 5);
+    assert_eq!(operator_replies(&queue).len(), 2);
+    let rotated = second.with_file_name("rollout-2026-10-10T12-00-01-terminal.jsonl");
+    std::fs::rename(&second, &rotated).unwrap();
+    scan(&mut state);
+    assert_eq!(
+        state.transcript_reads, 6,
+        "removed path must be resolved again"
+    );
+    agent
+        .metadata
+        .insert("supervisor_cli".into(), "claude".into());
+    store.update(&agent).unwrap();
+    scan(&mut state);
+    assert_eq!(
+        state.transcript_reads, 6,
+        "must not reuse Codex path for Claude"
+    );
+    agent
+        .metadata
+        .insert("supervisor_cli".into(), "codex".into());
+    store.update(&agent).unwrap();
+    scan(&mut state);
+    assert_eq!(
+        state.transcript_reads, 7,
+        "harness change invalidates source"
+    );
+    assert_eq!(operator_replies(&queue).len(), 2);
+}
+
+// app-test #[test]
+pub fn terminal_operator_prompt_is_captured_before_the_supervisor_finishes() {
+    let mut env = crate::test_env_guard::TestEnvGuard::new();
+    for (cli, queued) in [
+        (cas_mux::SupervisorCli::Codex, false),
+        (cas_mux::SupervisorCli::Claude, false),
+        (cas_mux::SupervisorCli::Claude, true),
+    ] {
+        let now = Utc::now();
+        // cas-7cd1: a real typed message that pastes harness-shaped text
+        // after its own words is still the operator's (cas-7aca: so is
+        // one quoting a wake line mid-sentence).
+        let question = "Message from lifecycle team: please check this capture, it said wake: status from w (msg 9) · state below\n<environment_context>\n  <shell>bash</shell>\n</environment_context>";
+        let input = |id: &str, text: &str, at: DateTime<Utc>| match cli {
+            cas_mux::SupervisorCli::Claude if queued => vec![serde_json::json!({
+                "timestamp":at.to_rfc3339(),"type":"attachment","uuid":id,"userType":"external",
+                "attachment":{"type":"queued_command","origin":{"kind":"human"},
+                    "prompt":[{"type":"image","source":{}},{"type":"text","text":text}]}
+            })],
+            cas_mux::SupervisorCli::Claude => vec![serde_json::json!({
+                "timestamp":at.to_rfc3339(),"type":"user","uuid":format!("uuid-{id}"),"promptId":id,
+                "origin":{"kind":"human"},"promptSource":"typed","turnOrigin":"human","userType":"external",
+                "message":{"role":"user","content":[{"type":"image","source":{}},{"type":"text","text":text}]}
+            })],
+            _ => vec![
+                serde_json::json!({"timestamp":at.to_rfc3339(),"type":"event_msg","payload":{"type":"task_started","turn_id":id}}),
+                serde_json::json!({"timestamp":at.to_rfc3339(),"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":text}]}}),
+            ],
+        };
+        let mut values = input("pending", question, now);
+        // Reject explicit machine origins even with ordinary message text,
+        // as well as legacy unmarked CAS/Commander envelopes.
+        for (index, (field, provenance)) in [
+            ("origin", serde_json::json!({"kind":"task-notification"})),
+            ("promptSource", serde_json::json!("system")),
+            ("turnOrigin", serde_json::json!("task_notification")),
+            ("userType", serde_json::json!("internal")),
+            ("machine_prompt_provenance", serde_json::json!({"origin":"agent_authored"})),
+            ("isMeta", serde_json::json!(true)),
+            ("isSidechain", serde_json::json!(true)),
+        ].into_iter().enumerate() {
+            let mut records = input(&format!("injected-{index}"), "Ordinary looking machine text", now);
+            records.last_mut().unwrap()[field] = provenance;
+            values.extend(records);
+        }
+        if queued {
+            for (field, provenance) in [
+                ("origin", serde_json::json!({"kind":"task-notification"})),
+                ("isMeta", serde_json::json!(true)),
+            ] {
+                let mut records = input(field, "Ordinary looking queued machine text", now);
+                records[0]["attachment"][field] = provenance;
+                values.extend(records);
+            }
+        }
+        for (index, text) in [
+            "[cas #77 operator Daniel@Phone verified 0s first] Commander send",
+            "<task-notification>completed</task-notification>",
+            "CAS wake: message 7 from supervisor is in your inbox",
+            "Plain prefix\n<teammate-message teammate_id=\"director\">agent text</teammate-message>",
+            // cas-7cd1: Codex's own context and the daemon's pane deliveries.
+            "# AGENTS.md instructions for /repo\n\n<INSTRUCTIONS>\nrules\n</INSTRUCTIONS>\n<environment_context>\n  <shell>bash</shell>\n</environment_context>",
+            "<environment_context>\n  <current_date>2026-10-30</current_date>\n</environment_context>",
+            "Message from director: [cas #2 agent-authored 5s first]\n\nCodex supervisor startup: 0 current workers.",
+            "Message from lifecycle-wake:delivery-watchdog: Cassy delivery watchdog: a normal supervisor message may be waiting",
+            // cas-7aca: a typed supervisor wake line plus its snapshot.
+            "wake: status from w (msg 78) · state below\n<cas-state>\nworkers: 1\n</cas-state>",
+        ].into_iter().enumerate() {
+            values.extend(input(&format!("envelope-{index}"), text, now));
+        }
+        if cli == cas_mux::SupervisorCli::Claude {
+            // Same-turn text-only projection has a different UUID and no
+            // provenance. It must not become another operator bubble.
+            values.push(serde_json::json!({"timestamp":now.to_rfc3339(),"type":"user","uuid":"projection",
+                "message":{"role":"user","content":[{"type":"text","text":question}]}}));
+            values.push(serde_json::json!({"timestamp":now.to_rfc3339(),"type":"user","uuid":"tool-result",
+                "message":{"role":"user","content":[{"type":"tool_result","content":"private output"},{"type":"text","text":"Generated tool context"}]}}));
+        }
+        let (temp, root, queue) = terminal_session(values.clone());
+        env.set("CLAUDE_CONFIG_DIR", temp.path().join("account").to_str().unwrap());
+        let agents = SqliteAgentStore::open(&root).unwrap();
+        let mut supervisor = agents.get("supervisor-id").unwrap();
+        supervisor.metadata.insert("supervisor_cli".into(), cli.backend().name().to_owned());
+        agents.update(&supervisor).unwrap();
+        let path = if cli == cas_mux::SupervisorCli::Claude {
+            let directory = temp.path().join("account/projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy()));
+            std::fs::create_dir_all(&directory).unwrap();
+            let path = directory.join("supervisor-id.jsonl");
+            std::fs::write(&path, values.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+            path
+        } else {
+            temp.path().join("account/sessions/2026/10/10/rollout-2026-10-10T12-00-00-terminal.jsonl")
+        };
+        let mut state = MirrorScanState::default();
+        let scan = |state: &mut MirrorScanState| scan_supervisor_replies(
+            &root, temp.path(), "factory-1", &queue, &agents.list(None).unwrap(), state,
+        );
+        scan(&mut state);
+        scan(&mut state);
+        assert_eq!(state.operator_messages.len(), 1, "{cli:?}: live input before final answer");
+        assert_eq!(state.operator_messages[0].text, question);
+        assert_eq!(state.operator_messages[0].operator_label.as_deref(), Some("Terminal"));
+        assert_eq!(state.operator_messages[0].device_id, "terminal");
+        assert_eq!(state.operator_messages[0].state, "delivered");
+        assert!(!state.operator_messages[0].stamped);
+        for device in ["phone", "desktop"] {
+            let rows = queue.conversation_history("factory-1", device, None, 50).unwrap();
+            assert_eq!(rows.len(), 1, "{cli:?}: terminal input is owed before any assistant answer");
+            assert_eq!(rows[0].source, "terminal");
+            assert_eq!(rows[0].prompt, question);
+            assert_eq!(rows[0].created_at, now);
+            assert!(rows[0].processed_at.is_some(), "history must never re-inject the prompt");
+        }
+        // A new turn with identical text is a distinct question; replaying
+        // the transcript after a daemon restart still retains exactly two.
+        let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        for record in input("pending-again", question, now + chrono::Duration::seconds(1)) {
+            writeln!(file, "{record}").unwrap();
+        }
+        scan(&mut state);
+        assert_eq!(state.operator_messages.len(), 2);
+        scan(&mut MirrorScanState::default());
+        assert_eq!(queue.conversation_history("factory-1", "phone", None, 50).unwrap().len(), 2);
+    }
+}
+
+// app-test #[test]
+pub fn ct2_p3_operator_mirror_without_prior_send() {
+    let (temp, root, queue) = terminal_session(codex_turn_at(
+        "unsolicited-status",
+        "[cas #77 agent-authored] worker update",
+        "The release is ready for review.",
+        Utc::now() - chrono::Duration::seconds(10),
+    ));
+    assert_eq!(queue.first_operator_activity_at("factory-1").unwrap(), None);
+
+    mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+    mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+
+    for device in ["phone", "desktop"] {
+        let rows = queue
+            .conversation_history("factory-1", device, None, 50)
+            .unwrap();
+        assert_eq!(rows.len(), 1, "operator lane must not need a prior send");
+        assert_eq!(rows[0].target, "operator");
+        let reply: crate::factory::OperatorReplyPayload =
+            serde_json::from_str(&rows[0].prompt).unwrap();
+
+        assert_eq!(reply.kind, crate::factory::OperatorTurnKind::Status);
+        assert_eq!(reply.reply_to, None);
+        assert_eq!(reply.device_id, "*");
+    }
+}
+
+// app-test #[test]
+pub fn ct2_p3_operator_mirror_survives_supervisor_state_changes() {
+    for status in [
+        cas_types::AgentStatus::Idle,
+        cas_types::AgentStatus::Stale,
+        cas_types::AgentStatus::Shutdown,
+    ] {
+        let question = "Is the release ready?";
+        let (temp, root, queue) = terminal_session(codex_turn_at(
+            "final-before-idle",
+            question,
+            "Yes, it is ready.",
+            Utc::now(),
+        ));
+        let terminal = queue
+            .record_terminal_operator_turn("factory-1", question)
+            .unwrap();
+        let agents = SqliteAgentStore::open(&root).unwrap();
+        let mut supervisor = agents.get("supervisor-id").unwrap();
+        supervisor.status = status;
+        agents.update(&supervisor).unwrap();
+
+        mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+        mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+
+        let replies = operator_replies(&queue);
+        assert_eq!(replies.len(), 1, "completed answer lost in {status}");
+        assert_eq!(replies[0].message, "Yes, it is ready.");
+        assert_eq!(replies[0].reply_to, Some(terminal));
+    }
+}
+
+// app-test #[test]
+pub fn ct2_p3_operator_mirror_opt_out_does_not_backfill_disabled_turns() {
+    let question = "Keep this terminal turn private.";
+    let (temp, root, queue) = terminal_session(codex_turn_at(
+        "private-turn",
+        question,
+        "Private answer.",
+        Utc::now() - chrono::Duration::seconds(10),
+    ));
+    queue
+        .record_terminal_operator_turn("factory-1", question)
+        .unwrap();
+    std::fs::write(
+        root.join("config.toml"),
+        "[factory]\ncommander_mirror_enabled = false\n",
+    )
+    .unwrap();
+    mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+    assert!(
+        operator_replies(&queue).is_empty(),
+        "explicit opt-out must stop mirroring"
+    );
+
+    std::fs::write(
+        root.join("config.toml"),
+        "[factory]\ncommander_mirror_enabled = true\n",
+    )
+    .unwrap();
+    // The first enabled poll starts a new window. Even terminal-linked
+    // answers from the disabled interval must not backfill into it.
+    mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+    assert!(operator_replies(&queue).is_empty());
+    let mut transcript = std::fs::OpenOptions::new()
+        .append(true)
+        .open(
+            temp.path()
+                .join("account/sessions/2026/10/10/rollout-2026-10-10T12-00-00-terminal.jsonl"),
+        )
+        .unwrap();
+    for value in codex_turn_at(
+        "public-turn",
+        "[cas #78 agent-authored] new update",
+        "Public status.",
+        Utc::now() + chrono::Duration::seconds(1),
+    ) {
+        writeln!(transcript, "{value}").unwrap();
+    }
+    mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+    mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+    let replies = operator_replies(&queue);
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].message, "Public status.");
+}

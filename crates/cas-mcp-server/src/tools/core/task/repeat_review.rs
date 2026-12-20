@@ -27,6 +27,8 @@ pub(crate) fn open_agent_store_with_review(
     Ok(Arc::new(store))
 }
 
+pub(crate) const FLOW_FILE_NAME: &str = "FLOW.md";
+const FLOW_MAX_BYTES: u64 = 256 * 1024;
 const REVIEW_NOTE: &str = "whole-flow review:";
 
 fn task_events(root: &Path, task_id: &str) -> anyhow::Result<Vec<Event>> {
@@ -72,34 +74,72 @@ fn verified_review_artifact(
     Ok(None)
 }
 
+fn markdown_tables(markdown: &str) -> Vec<(Vec<String>, Vec<Vec<String>>)> {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+
+    let mut tables = Vec::new();
+    let mut text = String::new();
+    let mut cells = Vec::new();
+    let mut headers = Vec::new();
+    let mut rows = Vec::new();
+    let mut in_table = false;
+    for event in Parser::new_ext(markdown, Options::ENABLE_TABLES) {
+        match event {
+            Event::Start(Tag::Table(_)) => {
+                in_table = true;
+                headers.clear();
+                rows.clear();
+            }
+            Event::Start(Tag::TableHead | Tag::TableRow) if in_table => cells.clear(),
+            Event::Start(Tag::TableCell) if in_table => text.clear(),
+            Event::End(TagEnd::TableCell) if in_table => cells.push(text.trim().to_owned()),
+            Event::End(TagEnd::TableHead) if in_table => {
+                headers = std::mem::take(&mut cells);
+            }
+            Event::End(TagEnd::TableRow) if in_table => {
+                rows.push(std::mem::take(&mut cells));
+            }
+            Event::End(TagEnd::Table) if in_table => {
+                tables.push((std::mem::take(&mut headers), std::mem::take(&mut rows)));
+                in_table = false;
+            }
+            Event::Text(part) | Event::Code(part) if in_table => text.push_str(&part),
+            _ => {}
+        }
+    }
+    tables
+}
+
+/// Whether `markdown` carries a populated outcomes × required result × code line table.
+pub(crate) fn has_flow_table(markdown: &str) -> bool {
+    markdown_tables(markdown).into_iter().any(|(headers, rows)| {
+        headers.len() >= 3
+            && headers.iter().all(|cell| !cell.is_empty())
+            && rows.iter().any(|row| {
+                row.len() == headers.len() && row.iter().all(|cell| !cell.is_empty())
+            })
+    })
+}
+
 fn is_whole_flow_review(markdown: &str) -> bool {
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
+    let matrix = markdown_tables(markdown).into_iter().any(|(headers, rows)| {
+        headers
+            .iter()
+            .map(|cell| cell.to_ascii_lowercase())
+            .eq(["actor", "operation", "design", "observed"].map(String::from))
+            && rows
+                .iter()
+                .any(|row| row.len() == 4 && row.iter().all(|cell| !cell.is_empty()))
+    });
     let mut text = String::new();
-    let mut cells = Vec::new();
-    let mut table = false;
-    let mut matrix = false;
     let mut heading = false;
     let mut mismatches = false;
     let mut mismatch_item = false;
     for event in Parser::new_ext(markdown, Options::ENABLE_TABLES) {
         match event {
-            Event::Start(Tag::TableHead | Tag::TableRow) => cells.clear(),
-            Event::Start(Tag::TableCell | Tag::Heading { .. } | Tag::Item) => text.clear(),
-            Event::End(TagEnd::TableCell) => cells.push(text.trim().to_owned()),
-            Event::End(TagEnd::TableHead) => {
-                table = cells.iter().map(|cell| cell.to_ascii_lowercase()).eq([
-                    "actor",
-                    "operation",
-                    "design",
-                    "observed",
-                ]
-                .map(String::from));
-            }
-            Event::End(TagEnd::TableRow) if table => {
-                matrix |= cells.len() == 4 && cells.iter().all(|cell| !cell.is_empty());
-            }
-            Event::End(TagEnd::Table) => table = false,
+            Event::Start(Tag::Heading { .. } | Tag::Item) => text.clear(),
             Event::End(TagEnd::Heading(_)) => {
                 heading = text.trim().eq_ignore_ascii_case("mismatches");
                 mismatches = false;
@@ -333,39 +373,308 @@ fn enqueue_hold(
     Ok(detail)
 }
 
-/// Name what the rejections share (cas-1dbd): files whose blocking findings
-/// recur across rejected verdicts, or else the latest verdict's blockers.
-fn common_failure(root: &Path, task_id: &str) -> anyhow::Result<String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecurringBlockingFile {
+    pub(crate) file: String,
+    pub(crate) rejection_count: usize,
+    pub(crate) total_rejections: usize,
+    pub(crate) categories: Vec<String>,
+}
+
+/// Files whose blocking findings recur across at least two distinct rejected
+/// verifications for `task_id` (cas-1dbd / cas-60ea).
+pub(crate) fn recurring_blocking_files(
+    root: &Path,
+    task_id: &str,
+) -> anyhow::Result<Vec<RecurringBlockingFile>> {
     use std::collections::{BTreeMap, BTreeSet};
     let rejected: Vec<_> = SqliteVerificationStore::open(root)?
         .get_for_task(task_id)?
         .into_iter()
         .filter(|verdict| verdict.is_rejected())
         .collect();
+    if rejected.len() < 2 {
+        return Ok(Vec::new());
+    }
     let mut files = BTreeMap::<String, (usize, BTreeSet<String>)>::new();
     for verdict in &rejected {
         let mut seen = BTreeSet::new();
         for issue in verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue)) {
-            let (count, categories) = files.entry(issue.file_label().to_owned()).or_default();
+            let label = issue.file_label();
+            let (count, categories) = files.entry(label.to_owned()).or_default();
             categories.insert(issue.category.clone());
-            if seen.insert(issue.file_label()) {
+            if seen.insert(label) {
                 *count += 1;
             }
         }
     }
-    let mut recurring: Vec<_> = files.into_iter().filter(|(_, (count, _))| *count >= 2).collect();
-    recurring.sort_by_key(|(_, (count, _))| std::cmp::Reverse(*count));
-    let named: Vec<_> = recurring.iter().take(3).map(|(file, (count, categories))| {
-        let categories: Vec<_> = categories.iter().map(String::as_str).collect();
-        format!("{file} ({count} of {}: {})", rejected.len(), categories.join(", "))
-    }).collect();
+    let total_rejections = rejected.len();
+    let mut recurring: Vec<_> = files
+        .into_iter()
+        .filter(|(_, (count, _))| *count >= 2)
+        .map(|(file, (rejection_count, categories))| RecurringBlockingFile {
+            file,
+            rejection_count,
+            total_rejections,
+            categories: categories.into_iter().collect(),
+        })
+        .collect();
+    recurring.sort_by_key(|entry| std::cmp::Reverse(entry.rejection_count));
+    Ok(recurring)
+}
+
+/// Refuse re-park/close after a 2nd distinct rejection with blocking findings in
+/// the same file until `FLOW.md` exists in the task artifacts directory with a
+/// populated outcomes × required result × code line table (cas-60ea).
+// gate[G-184 park as-of]: Repeated same-file rejection requires FLOW.md before re-park
+pub(crate) fn flow_park_refusal(cas_root: &Path, task: &cas_types::Task) -> Result<(), String> {
+    let recurring = recurring_blocking_files(cas_root, &task.id).map_err(|error| {
+        crate::gates::tag(
+            "G-184",
+            format!("FLOW TABLE CHECK FAILED: could not read rejection history for {}: {error}", task.id),
+        )
+    })?;
+    if recurring.is_empty() {
+        return Ok(());
+    }
+    let config = crate::config::Config::load(cas_root).map_err(|error| {
+        crate::gates::tag("G-184", format!("FLOW TABLE REQUIRED: {error}"))
+    })?;
+    let paths = crate::config::resolved_factory_artifact_paths(
+        cas_root,
+        config.factory().artifacts_root.as_deref(),
+    );
+    let dir = super::lifecycle::qa_evidence_gate::task_evidence_dir(cas_root, task)
+        .map_err(|error| crate::gates::tag("G-184", format!("FLOW TABLE REQUIRED: {error}")))?;
+    if dir.exists()
+        && crate::config::canonical_factory_task_artifact_dir(&paths.base, &dir).is_none()
+    {
+        return Err(crate::gates::tag(
+            "G-184",
+            format!(
+                "FLOW TABLE REQUIRED: task {} artifact directory escapes its project namespace.",
+                task.id
+            ),
+        ));
+    }
+    let flow_path = dir.join(FLOW_FILE_NAME);
+    crate::artifacts::proof::restore_cited_evidence(cas_root, task, &flow_path);
+    let named = recurring
+        .iter()
+        .take(3)
+        .map(|entry| {
+            format!(
+                "{} ({} of {}: {})",
+                entry.file,
+                entry.rejection_count,
+                entry.total_rejections,
+                entry.categories.join(", ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    let invalid = |problem: &str| {
+        crate::gates::tag(
+            "G-184",
+            format!(
+                "FLOW TABLE REQUIRED: task {} has repeated blocking findings in {named}, and `{}` {problem}.\n\n\
+                 Next: write `{}` with a markdown table mapping every outcome in the affected flow:\n\
+                 `| Outcome | Required result | Code line |`\n\
+                 Then fix the defect class across the whole flow, commit, push and retry `{}task action=close id={}`.",
+                task.id,
+                flow_path.display(),
+                flow_path.display(),
+                crate::tools::core::guidance::caller_prefix(),
+                task.id,
+            ),
+        )
+    };
+    if flow_path.is_file() {
+        let meta = std::fs::metadata(&flow_path).map_err(|error| {
+            invalid(&format!("could not be read ({error})"))
+        })?;
+        if meta.len() > FLOW_MAX_BYTES {
+            return Err(invalid(&format!("exceeds the {FLOW_MAX_BYTES}-byte limit")));
+        }
+        let markdown = std::fs::read_to_string(&flow_path).map_err(|error| {
+            invalid(&format!("could not be read as UTF-8 ({error})"))
+        })?;
+        return if has_flow_table(&markdown) {
+            Ok(())
+        } else {
+            Err(invalid("does not contain a populated 3-column markdown table (outcomes × required result × code line)"))
+        };
+    }
+    if let Ok(committed) = crate::artifacts::proof::committed_task_artifacts(cas_root, &task.id)
+        && committed.iter().any(|artifact| {
+            artifact.name == FLOW_FILE_NAME
+                && crate::artifacts::proof::read_verified_text(cas_root, artifact, FLOW_MAX_BYTES)
+                    .is_ok_and(|markdown| has_flow_table(&markdown))
+        })
+    {
+        return Ok(());
+    }
+    Err(invalid("is missing"))
+}
+
+/// Resolve task-scoped `FLOW.md` evidence and verifier prompt guidance for automatic review.
+pub(crate) fn verifier_flow_context(
+    cas_root: &Path,
+    task: &cas_types::Task,
+    evidence_dir: &Path,
+    artifacts: &[serde_json::Value],
+) -> (Option<serde_json::Value>, String) {
+    let flow_artifact = artifacts
+        .iter()
+        .find(|entry| {
+            entry["task_id"].as_str() == Some(task.id.as_str())
+                && entry["name"].as_str() == Some(FLOW_FILE_NAME)
+        })
+        .map(|entry| {
+            serde_json::json!({
+                "name": FLOW_FILE_NAME,
+                "artifact_id": entry["artifact_id"],
+                "path": entry["path"],
+                "sha256": entry["sha256"],
+            })
+        });
+    let flow_path = evidence_dir.join(FLOW_FILE_NAME);
+    crate::artifacts::proof::restore_cited_evidence(cas_root, task, &flow_path);
+    let flow_evidence = if flow_path.is_file() {
+        let mut entry = serde_json::json!({
+            "name": FLOW_FILE_NAME,
+            "path": flow_path,
+        });
+        if let Some(artifact) = flow_artifact.as_ref() {
+            entry["artifact_id"] = artifact["artifact_id"].clone();
+            entry["sha256"] = artifact["sha256"].clone();
+        }
+        Some(entry)
+    } else {
+        flow_artifact
+    };
+    let flow_note = flow_evidence
+        .as_ref()
+        .and_then(|entry| entry["path"].as_str())
+        .map(|path| {
+            format!(
+                "Repair flow table ({FLOW_FILE_NAME}): {path}. Read {FLOW_FILE_NAME} (outcomes × required result × code line) and verify every listed outcome against the bound candidate's code and tests.\n"
+            )
+        })
+        .unwrap_or_default();
+    (flow_evidence, flow_note)
+}
+
+/// Name what the rejections share (cas-1dbd): files whose blocking findings
+/// recur across rejected verdicts, or else the latest verdict's blockers.
+fn common_failure(root: &Path, task_id: &str) -> anyhow::Result<String> {
+    let recurring = recurring_blocking_files(root, task_id)?;
+    let named: Vec<_> = recurring
+        .iter()
+        .take(3)
+        .map(|entry| {
+            format!(
+                "{} ({} of {}: {})",
+                entry.file,
+                entry.rejection_count,
+                entry.total_rejections,
+                entry.categories.join(", ")
+            )
+        })
+        .collect();
     if !named.is_empty() {
         return Ok(format!(" Common failure: blocking findings recur in {}.", named.join("; ")));
     }
     // `get_for_task` lists newest first.
+    let rejected: Vec<_> = SqliteVerificationStore::open(root)?
+        .get_for_task(task_id)?
+        .into_iter()
+        .filter(|verdict| verdict.is_rejected())
+        .collect();
     let latest: Vec<_> = rejected.first().map(|verdict| {
         verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue))
             .take(3).map(|issue| format!("{} ({})", issue.location(), issue.category)).collect()
     }).unwrap_or_default();
     Ok(if latest.is_empty() { String::new() } else { format!(" Latest blockers: {}.", latest.join("; ")) })
+}
+
+#[cfg(test)]
+mod flow_tests {
+    use super::*;
+    use cas_store::VerificationStore;
+    use cas_types::{IssueSeverity, Verification, VerificationIssue, VerificationStatus};
+
+    #[test]
+    fn flow_table_predicate_requires_three_columns_and_populated_row() {
+        let valid_cases = [
+            "| Outcome | Required result | Code line |\n| --- | --- | --- |\n| 2nd same-file rejection | Refuse re-park | repeat_review.rs:380 |\n",
+            "| Actor | Operation | Design | Observed |\n| --- | --- | --- | --- |\n| Owner | Abort | Allowed | Unreachable |\n",
+        ];
+        for markdown in valid_cases {
+            assert!(has_flow_table(markdown), "{markdown}");
+        }
+        let invalid_cases = [
+            "",
+            "Fixed the bug in repeat_review.rs.",
+            "| Outcome | Result |\n| --- | --- |\n| Reject | Hold |\n",
+            "| Outcome | Required result | Code line |\n| --- | --- | --- |\n",
+            "| Outcome | Required result | Code line |\n| --- | --- | --- |\n| Reject | Hold |  |\n",
+        ];
+        for markdown in invalid_cases {
+            assert!(!has_flow_table(markdown), "{markdown}");
+        }
+    }
+
+    #[test]
+    fn recurring_blocking_files_matches_only_two_distinct_rejections_with_blocking_findings() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let store = SqliteVerificationStore::open(temp.path()).unwrap();
+        store.init().unwrap();
+
+        let add_verdict = |id: &str, task_id: &str, issues: Vec<VerificationIssue>| {
+            let mut v = Verification::new(id.into(), task_id.into());
+            v.status = VerificationStatus::Rejected;
+            v.issues = issues;
+            store.add(&v).unwrap();
+        };
+
+        // Single rejection with 2 blocking issues in the same file -> not recurring.
+        add_verdict("ver-single-1", "cas-single", vec![
+            VerificationIssue::new("src/flow.rs".into(), "correctness".into(), "First".into()),
+            VerificationIssue::new("src/flow.rs".into(), "safety".into(), "Second".into()),
+        ]);
+        assert!(recurring_blocking_files(temp.path(), "cas-single").unwrap().is_empty());
+
+        // Two rejections with blocking issues in different files -> not recurring.
+        add_verdict("ver-diff-1", "cas-diff", vec![
+            VerificationIssue::new("src/a.rs".into(), "correctness".into(), "Bug A".into()),
+        ]);
+        add_verdict("ver-diff-2", "cas-diff", vec![
+            VerificationIssue::new("src/b.rs".into(), "correctness".into(), "Bug B".into()),
+        ]);
+        assert!(recurring_blocking_files(temp.path(), "cas-diff").unwrap().is_empty());
+
+        // Two rejections with only warnings in the same file -> not recurring.
+        let warning = |problem: &str| VerificationIssue {
+            severity: IssueSeverity::Warning,
+            ..VerificationIssue::new("src/warn.rs".into(), "style".into(), problem.into())
+        };
+        add_verdict("ver-warn-1", "cas-warn", vec![warning("Warn 1")]);
+        add_verdict("ver-warn-2", "cas-warn", vec![warning("Warn 2")]);
+        assert!(recurring_blocking_files(temp.path(), "cas-warn").unwrap().is_empty());
+
+        // Two distinct rejections with blocking findings in the same file -> recurring.
+        add_verdict("ver-same-1", "cas-same", vec![
+            VerificationIssue::new("src/flow.rs".into(), "correctness".into(), "Missing guard".into()),
+        ]);
+        add_verdict("ver-same-2", "cas-same", vec![
+            VerificationIssue::new("src/flow.rs".into(), "edge_case".into(), "Reverse transition".into()),
+        ]);
+        let recurring = recurring_blocking_files(temp.path(), "cas-same").unwrap();
+        assert_eq!(recurring.len(), 1);
+        assert_eq!(recurring[0].file, "src/flow.rs");
+        assert_eq!(recurring[0].rejection_count, 2);
+        assert_eq!(recurring[0].total_rejections, 2);
+        assert_eq!(recurring[0].categories, vec!["correctness", "edge_case"]);
+    }
 }

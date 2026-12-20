@@ -1079,6 +1079,16 @@ pub fn context_digest(root: &Path, task: &Task) -> Result<String, String> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(format!("PREMERGE_CONTEXT_LEDGER_READ: {}: {error}", ledger.display())),
         }
+        let flow = directory.join(crate::tools::core::task::repeat_review::FLOW_FILE_NAME);
+        match std::fs::read(&flow) {
+            Ok(bytes) => {
+                hash.update(b"flow\0");
+                hash.update((bytes.len() as u64).to_le_bytes());
+                hash.update(bytes);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("PREMERGE_CONTEXT_FLOW_READ: {}: {error}", flow.display())),
+        }
     }
     Ok(format!("{:x}", hash.finalize()))
 }

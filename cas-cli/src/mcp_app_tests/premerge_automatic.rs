@@ -951,3 +951,117 @@ fn verifier_runs_the_next_listed_model_when_the_account_lacks_its_recipe_cas_385
     catalogue(&["gpt-6-astra"]);
     assert!(codex_verifier_model(&account, &installed).is_err());
 }
+
+#[test]
+fn verifier_dispatch_references_flow_md_and_invalidates_digest_cas_60ea() {
+    use cas_store::VerificationStore;
+
+    let mut env = TestEnvGuard::temp_home();
+    let (dir, core, owner, mut rows) = contention_fixture(&["cas-60ea-verifier"]);
+    env.set("CAS_ROOT", &core.cas_root);
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let repo = dir.path();
+    let run = |args: &[&str]| crate::mcp_app_tests::premerge_verification::run(repo, args);
+    run(&["init", "-q", "-b", "main"]);
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.invalid"]);
+    std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
+    let commit = |file: &str, text: &str| {
+        crate::mcp_app_tests::premerge_verification::commit_file(repo, file, text, "fixture")
+    };
+    let base = commit("src/flow.rs", "pub fn step() -> bool { false }\n");
+    let head = commit("src/flow.rs", "pub fn step() -> bool { true }\n");
+    let (mut task, mut dispatch) = rows.pop().unwrap();
+    task.status = cas_types::TaskStatus::AwaitingMerge;
+    task.deliverables.factory_branch_anchor = Some(head.clone());
+    task.deliverables.parked_branch = Some("main".into());
+    task.deliverables.factory_branch_start = Some(cas_types::FactoryBranchStart {
+        work_target: cas_types::WorkTarget {
+            repo_selector: "project:fixture".into(),
+            target_branch: "main".into(),
+        },
+        branch: "main".into(),
+        assignee: owner.id.clone(),
+        base_sha: base,
+    });
+    core.open_task_store().unwrap().update(&task).unwrap();
+    dispatch.repository = Some(RepositoryProofBoundary {
+        repository_root: repo.to_string_lossy().into_owned(),
+        worktree_root: repo.to_string_lossy().into_owned(),
+        head_commit: head.clone(),
+        state_digest: String::new(),
+        target_branch: None,
+        anchor_commits: vec![head.clone()],
+        peer_premerge: None,
+    });
+    let parse_inputs = |rendered: &str| {
+        rendered
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|value| value.get("review").is_some())
+            .unwrap()
+    };
+
+    let digest_without = context_digest(&core.cas_root, &task).unwrap();
+    let prompt_without = prompt(&core, &task, &dispatch).unwrap();
+    let inputs_without = parse_inputs(&prompt_without);
+    assert!(inputs_without["flow_evidence"].is_null(), "{inputs_without}");
+    assert!(!prompt_without.contains("FLOW.md"), "{prompt_without}");
+
+    let evidence_dir = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
+        &core.cas_root,
+        &task,
+    ).unwrap();
+    std::fs::create_dir_all(&evidence_dir).unwrap();
+    let flow_path = evidence_dir.join("FLOW.md");
+    std::fs::write(
+        &flow_path,
+        "| Outcome | Required result | Code line |\n| --- | --- | --- |\n| Retry | Refuse without table | src/flow.rs:1 |\n",
+    ).unwrap();
+
+    let digest_with = context_digest(&core.cas_root, &task).unwrap();
+    assert_ne!(digest_without, digest_with);
+    let prompt_with = prompt(&core, &task, &dispatch).unwrap();
+    let inputs_with = parse_inputs(&prompt_with);
+    assert_eq!(inputs_with["flow_evidence"]["name"], "FLOW.md");
+    assert_eq!(inputs_with["flow_evidence"]["path"], flow_path.to_string_lossy().as_ref());
+    assert!(prompt_with.contains("FLOW.md"), "{prompt_with}");
+    assert!(prompt_with.contains(&flow_path.display().to_string()), "{prompt_with}");
+
+    // Delta re-review mode also carries FLOW.md.
+    let mut rejected = Verification::new("ver-60ea-delta".into(), task.id.clone());
+    rejected.status = VerificationStatus::Rejected;
+    rejected.dispatch_id = Some(dispatch.id.clone());
+    rejected.provenance = VerificationProvenance::SupervisorDirect;
+    rejected.agent_id = Some(owner.id.clone());
+    rejected.issuer_agent_id = Some(owner.id.clone());
+    rejected.issues.push(cas_types::VerificationIssue::new(
+        "src/flow.rs".into(),
+        "correctness".into(),
+        "Missing edge".into(),
+    ));
+    core.open_verification_store().unwrap().add(&rejected).unwrap();
+    cas_store::request_changes_for_parked_delivery(&core.cas_root, &task.id, &owner.id, "Repair").unwrap();
+    let next = commit("src/flow.rs", "pub fn step() -> bool { !false }\n");
+    let mut task = core.open_task_store().unwrap().get(&task.id).unwrap();
+    task.deliverables.factory_branch_anchor = Some(next.clone());
+    core.open_task_store().unwrap().update(&task).unwrap();
+    let mut proof = dispatch.repository.clone().unwrap();
+    proof.head_commit = next.clone();
+    proof.anchor_commits = vec![next];
+    let delta_dispatch = cas_store::create_verification_dispatch_bound(
+        &core.cas_root,
+        &task.id,
+        &owner.id,
+        &owner.id,
+        &cas_types::VerificationProofBoundary::task_at(proof),
+        chrono::Utc::now() + chrono::Duration::minutes(10),
+        false,
+    ).unwrap();
+    let delta_prompt = prompt(&core, &task, &delta_dispatch).unwrap();
+    let delta_inputs = parse_inputs(&delta_prompt);
+    assert_eq!(delta_inputs["review"]["mode"], "delta");
+    assert_eq!(delta_inputs["flow_evidence"]["name"], "FLOW.md");
+    assert_eq!(delta_inputs["flow_evidence"]["path"], flow_path.to_string_lossy().as_ref());
+    assert!(delta_prompt.contains("FLOW.md"), "{delta_prompt}");
+}

@@ -1674,6 +1674,16 @@ impl CasCore {
         let mut registry_upkeep_notices = Vec::new();
         let mut fast_lane_receipt_passed = false;
         let mut visual_park_files = Vec::new();
+        if !task.is_terminal()
+            && close_disposition.requires_delivery_gates()
+            && task.task_type != TaskType::Epic
+            && reviewed_delivery.is_none()
+            && operator_recovery.is_none()
+            && let Err(message) =
+                super::super::super::repeat_review::flow_park_refusal(&self.cas_root, &task)
+        {
+            gate_refusals.push(message);
+        }
         if close_disposition.requires_delivery_gates()
             && task.task_type != TaskType::Epic
             && (has_delivery_to_measure(&task) || req.commit_receipt.is_some())

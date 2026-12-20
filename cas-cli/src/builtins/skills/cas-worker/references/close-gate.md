@@ -24,7 +24,9 @@ instead of closing over them.
 
 For `depth=light`, deliver the minimal working outcome with honest evidence.
 Otherwise map every criterion to executed proof or a named proof owner using
-`verify-before-claim`, and trace affected consumers and registrations.
+`verify-before-claim`, and trace affected consumers and registrations. A named
+proof owner cannot name CI for a criterion you never compiled or tested; mark
+any criterion you did not compile or test `UNPROVEN` in the park note.
 
 ## Report deliverables
 
@@ -62,6 +64,7 @@ Green lane CI on the exact tip plus named tests is the proof. Missing local
 receipts and upkeep warn at park.
 
 Use `task action=close` with `reason="PASS <sha>: <proof>"` or `ISSUES <sha>`.
-Name criterion evidence, known non-blocking defects and safety facts. Cite the
-plan section and metric receipt when the brief links one. A missed plan metric
-blocks delivery.
+Name criterion evidence, known non-blocking defects and safety facts; mark any
+criterion you never compiled or tested `UNPROVEN` in the park note instead of
+naming CI as its proof owner. Cite the plan section and metric receipt when the
+brief links one. A missed plan metric blocks delivery.

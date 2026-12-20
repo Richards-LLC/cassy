@@ -1497,3 +1497,75 @@ fn durable_without_prompt_recovers_exactly_once_on_replay() {
         "exactly-once prompt delivery"
     );
 }
+
+#[test]
+fn repair_and_request_changes_prompts_carry_class_fix_instruction_cas_60ea() {
+    use cas_store::{SqliteVerificationStore, VerificationStore};
+    use cas_types::{Verification, VerificationIssue, VerificationStatus};
+
+    let _env = TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "sess-repair-class")]);
+    let temp = TempDir::new().unwrap();
+    let agents = SqliteAgentStore::open(temp.path()).unwrap();
+    agents.init().unwrap();
+    agents
+        .register(&agent_in_session(
+            "repair-worker-id",
+            "repair-worker",
+            AgentRole::Worker,
+            "sess-repair-class",
+        ))
+        .unwrap();
+    let verifications = SqliteVerificationStore::open(temp.path()).unwrap();
+    verifications.init().unwrap();
+
+    let mut task = Task::new("cas-60ea-prompt".into(), "Repair class prompt".into());
+    task.assignee = Some("repair-worker".into());
+
+    let premerge_id = queue_premerge_repair_notice(temp.path(), &task, "vd-1", "src/flow.rs:10")
+        .unwrap()
+        .unwrap();
+    let merged_id =
+        queue_rejected_merge_reopen_notice(temp.path(), &task, "ver-1", "src/flow.rs:10")
+            .unwrap()
+            .unwrap();
+    let req_id =
+        queue_request_changes_notice(temp.path(), &task, "src/flow.rs:10", "retain branch")
+            .unwrap();
+
+    let queue = SqlitePromptQueueStore::open(temp.path()).unwrap();
+    queue.init().unwrap();
+    let rows = queue
+        .poll_named_for_recipient(
+            "repair-worker",
+            Some("sess-repair-class"),
+            &[premerge_id, merged_id, req_id],
+        )
+        .unwrap();
+    assert_eq!(rows.len(), 3);
+    for row in &rows {
+        assert!(row.prompt.contains("FIX_THE_CLASS:"), "{}", row.prompt);
+        assert!(row.prompt.contains("recovery.md"), "{}", row.prompt);
+        assert!(!row.prompt.contains("FLOW.md"), "{}", row.prompt);
+    }
+
+    for id in ["ver-same-1", "ver-same-2"] {
+        let mut v = Verification::new(id.into(), task.id.clone());
+        v.status = VerificationStatus::Rejected;
+        v.issues.push(VerificationIssue::new(
+            "src/flow.rs".into(),
+            "correctness".into(),
+            "Missed reverse transition".into(),
+        ));
+        verifications.add(&v).unwrap();
+    }
+    task.updated_at += chrono::Duration::seconds(5);
+    let repeat_id =
+        queue_request_changes_notice(temp.path(), &task, "src/flow.rs:10", "retain branch")
+            .unwrap();
+    let repeat_rows = queue
+        .poll_named_for_recipient("repair-worker", Some("sess-repair-class"), &[repeat_id])
+        .unwrap();
+    assert_eq!(repeat_rows.len(), 1);
+    assert!(repeat_rows[0].prompt.contains("FIX_THE_CLASS:"), "{}", repeat_rows[0].prompt);
+    assert!(repeat_rows[0].prompt.contains("FLOW.md"), "{}", repeat_rows[0].prompt);
+}

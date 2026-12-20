@@ -36,9 +36,10 @@ def guard_inputs(repo, cargo):
              [home, *(parent / '.cargo' for parent in (repo, *repo.parents))]
              for name in ('config', 'config.toml')]
     paths.extend([repo / '.config/nextest.toml', repo / 'rust-toolchain',
-                  repo / 'rust-toolchain.toml', Path(cargo)])
-    for name in ('rustc', 'rustdoc', 'cargo-nextest', 'bash', 'git', 'python3'):
-        paths.append(Path(shutil.which(os.environ.get(name.upper(), name)) or name))
+                  repo / 'rust-toolchain.toml'])
+    for tool in (cargo, os.environ.get('RUSTC', 'rustc'), os.environ.get('RUSTDOC', 'rustdoc'),
+                 'cargo-nextest', 'bash', 'git', sys.executable):
+        paths.append(Path(shutil.which(tool) or tool))
 
     def identity(path):
         try:
@@ -52,9 +53,9 @@ def guard_inputs(repo, cargo):
 
 def verified(script, cargo, args, count, *, selected=False, extra=None):
     env = os.environ.copy()
-    env.update(extra or {}, CARGO=cargo, VERIFIED_TEST_COUNT_FILE=str(count))
-    if not selected and 'VERIFIED_TEST_LOG' not in (extra or {}):
+    if not selected:
         env.pop('VERIFIED_TEST_LOG', None)
+    env.update(extra or {}, CARGO=cargo, VERIFIED_TEST_COUNT_FILE=str(count))
     # The build target lease must survive Python and Bash into Cargo/rustc.
     result = subprocess.run(['bash', '-c', script, 'worker-verified-tests', *args],
                             env=env, close_fds=False)
@@ -93,7 +94,8 @@ def main():
         log = Path(temporary) / 'fixed.log'
         fixed = ' | '.join(f'(package(={package}) & test(={name}))' for package, name in sorted(FIXED))
         tests = verified(args.verified_script, args.cargo,
-                         ['nextest', 'run', '-p', 'cas', '-p', 'cas-runtime', '--lib', '-E', fixed],
+                         ['nextest', 'run', '-p', 'cas', '-p', 'cas-runtime', '--lib',
+                          '--status-level', 'pass', '-E', fixed],
                          guard_count, extra={'CAS_GATE_AUDIT_SELECT_BASE': base,
                                              'CAS_GATE_AUDIT_SELECT_ROOT': str(repo),
                                              'CAS_GATE_AUDIT_SELECT_OUT': str(answer),

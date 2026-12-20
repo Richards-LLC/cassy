@@ -727,17 +727,20 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     // (gates::registry_tests) reads the committed fixture diff; an audited
     // change adds the registry scan to the ordinary guarded run.
     env.set("CAS_TEST_SELECTION_PROBE", std::env::current_exe().unwrap());
+    env.set("CARGO_HOME", repo.join("target"));
     let group = ["cas-hooks", "cas-project", "cas-hub"].into_iter().flat_map(|package|
         ["--and", "nextest", "run", "-p", package, "--lib", "-E", "test(selected)"]
     ).skip(1).map(str::to_owned).collect::<Vec<_>>();
     guarded_cargo(r#"case "$4" in
     cas-hooks)
         [ ! -f target/edit ] || echo changed >> Cargo.toml
+        [ ! -f target/config-edit ] || echo '# changed' >> "$CARGO_HOME/config.toml"
         echo '        PASS [ 0.01s] (1/2) cas-hooks selected_one'
         echo '        PASS [ 0.01s] (2/2) cas-hooks selected_two'
         echo '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped'
         exit 0 ;;
     cas-project)
+        [ ! -f target/empty ] || exit 0
         [ ! -f target/zero ] || { echo '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped'; exit 0; }
         [ ! -f target/fail ] || exit 1 ;;
 esac
@@ -766,7 +769,9 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
         }
     }
     let head = fixture_head(&repo);
-    for (fault, expected_calls) in [("zero", 4), ("fail", 4), ("missing", 1), ("edit", 3)] {
+    for (fault, expected_calls) in [
+        ("zero", 4), ("fail", 4), ("empty", 4), ("missing", 1), ("config-edit", 3), ("edit", 3),
+    ] {
         let marker = repo.join("target").join(fault);
         std::fs::write(&marker, "").unwrap();
         std::fs::remove_file(repo.join("target/invocations")).unwrap();

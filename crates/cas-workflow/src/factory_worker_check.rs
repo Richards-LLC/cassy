@@ -464,7 +464,7 @@ fn targeted_tests(args: &[String]) -> Option<Vec<TargetedTest>> {
             return None;
         }
         let test = targeted_test(selection)?;
-        packages.insert(test.package.clone()).then_some(test)
+        packages.insert(package_selector(&test.package)?.0.to_owned()).then_some(test)
     }).collect()
 }
 
@@ -1574,7 +1574,6 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     let check_path = check.as_ref().map(|(packages, target)|
         check_receipt_path(&cas_root, &repo, &head, no_default_features, workspace_id, Some((packages, target))));
     let receipts = tests.iter().map(|test| scoped_test_receipt_path(&cas_root, &repo, &head, test, workspace_id)).collect::<Vec<_>>();
-    let passing = PassingTests::new(&cas_root, &repo, &head);
     let mut runs = Vec::new();
     for (test, receipt) in tests.into_iter().zip(&receipts) {
         validate_harness(&workspace, &test)?;
@@ -1604,7 +1603,9 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             Some(widened::Proof { runner: "nextest".into(), scope, reason, configs: Default::default() })
         } else { None };
         let identities = owned.iter().map(|test| test.identity.clone()).collect::<Vec<_>>();
-        let prior = stability::prior(&passing, &identities);
+        let prior = if grouped { Vec::new() } else {
+            stability::prior(&PassingTests::new(&cas_root, &repo, &head), &identities)
+        };
         stability::invalidate(&cas_root, &repo, &head, &identities)?;
         let directory = receipt.parent().context("receipt directory")?.join("logs");
         #[cfg(unix)]
@@ -1626,6 +1627,9 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
+    }
+    if grouped && runs.iter().any(|run| run.widened.is_some()) {
+        bail!("Cannot group an uncertain selection. Run its owning crate separately");
     }
     let host_path_opt_out = if testing { host_path_opt_out()? } else { None };
     let single = runs.first().filter(|_| !grouped).map(|run| &run.test);
@@ -1859,8 +1863,11 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     drop(worker_signals);
     drop(slot);
     let inputs = require_unchanged_head(&repo, &head).and_then(|()| {
-        if grouped && Some(proof_diff_base(&cas_root, &repo, config.epic_base_branch.as_deref())?) != base {
-            bail!("Worker proof base changed during grouped tests");
+        if grouped {
+            let current = crate::config::Config::load(&cas_root)?.factory();
+            if Some(proof_diff_base(&cas_root, &repo, current.epic_base_branch.as_deref())?) != base {
+                bail!("Worker proof base changed during grouped tests");
+            }
         }
         Ok(())
     });
@@ -1900,8 +1907,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         }
         let selected_log = run.log.keep()?.1;
         let log = std::fs::read_to_string(&selected_log)?;
-        if grouped && (passing_summary_count(&log)? != count || (run.widened.is_none()
-            && !passing_run_proves(&passing_run_lines(&log), &test.package, test.harness.as_deref(), &test.filter, count))) {
+        if grouped && !passing_run_proves(&passing_run_lines(&log), &test.package, test.harness.as_deref(), &test.filter, count) {
             bail!("Selected test evidence does not match {}", test.package);
         }
         if run.widened.is_none() {

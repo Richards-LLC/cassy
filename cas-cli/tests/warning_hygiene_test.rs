@@ -1,9 +1,9 @@
 //! Regression checks for platform, process and test-crate build boundaries.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use syn::{Attribute, Block, Expr, Item, Meta, Stmt, UseTree, visit::Visit};
 
-const DAEMON: &str = "../crates/cas-factory-runtime/src/factory/daemon";
+const DAEMON: &str = "crates/cas-factory-runtime/src/factory/daemon";
 
 #[test]
 fn runtime_safeguards_stay_enabled_with_test_support() {
@@ -12,14 +12,14 @@ fn runtime_safeguards_stay_enabled_with_test_support() {
 }
 
 fn module_root(module: &str) -> PathBuf {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(module);
+    let root = cas::test_paths::workspace_root().join(module);
     if root.with_extension("rs").is_file() { root.with_extension("rs") } else { root.join("mod.rs") }
 }
 
 // Parse only candidates in the owning module, whether inline, name.rs or name/.
 // Reading at test time keeps application sources out of runtime's build inputs.
 fn items(module: &str, symbol: &str) -> Vec<Item> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(module);
+    let root = cas::test_paths::workspace_root().join(module);
     let mut files = vec![root.with_extension("rs")];
     if root.is_dir() {
         files.extend(walkdir::WalkDir::new(root).into_iter().map(|entry| entry.unwrap().into_path()));
@@ -82,10 +82,10 @@ fn exports(tree: &UseTree, name: &str) -> bool {
 #[test]
 fn warning_only_symbols_are_scoped_to_the_builds_that_use_them() {
     for (module, prefix, required) in [
-        ("src/cli/factory", "parse_num_threads_from_proc_stat", 5),
-        ("src/cli/factory/wedged", "is_zombie_state", 3),
-        ("../crates/cas-runtime/src/server_signals", "parse_starttime_from_stat", 1),
-        ("../crates/cas-mcp-server/src/daemon_tests", "parse_starttime_from_stat", 2),
+        ("cas-cli/src/cli/factory", "parse_num_threads_from_proc_stat", 5),
+        ("cas-cli/src/cli/factory/wedged", "is_zombie_state", 3),
+        ("crates/cas-runtime/src/server_signals", "parse_starttime_from_stat", 1),
+        ("crates/cas-mcp-server/src/daemon_tests", "parse_starttime_from_stat", 2),
     ] {
         let mut found = 0;
         for item in items(module, prefix) {
@@ -99,7 +99,7 @@ fn warning_only_symbols_are_scoped_to_the_builds_that_use_them() {
         assert!(found >= required, "{module}: missing {prefix} helpers or tests");
     }
 
-    let factory = items("../crates/cas-factory-runtime/src/factory", "intro_prompt");
+    let factory = items("crates/cas-factory-runtime/src/factory", "intro_prompt");
     for name in ["queue_codex_worker_intro_prompt", "queue_supervisor_intro_prompt"] {
         assert!(
             factory.iter().any(|item| matches!(item, Item::Use(u)
@@ -110,7 +110,7 @@ fn warning_only_symbols_are_scoped_to_the_builds_that_use_them() {
     }
 
     // Helpers are compiled independently for each integration binary.
-    let source = std::fs::read_to_string(module_root("tests/support")).unwrap();
+    let source = std::fs::read_to_string(module_root("cas-cli/tests/support")).unwrap();
     let file = syn::parse_file(&source).unwrap();
     assert!(
         file.attrs.iter().any(|attr| {
@@ -190,16 +190,24 @@ fn a_missing_startup_guard_is_not_supplied_by_a_nested_call() {
 #[test]
 fn every_long_lived_server_entry_point_ignores_sigpipe() {
     for (module, owner, name) in [
-        ("src/cli/hub", "", "serve_foreground"),
-        ("src/cli", "", "serve_execute"),
-        ("src/bridge/server", "ServerOptions", "serve"),
+        ("cas-cli/src/cli/hub", "", "serve_foreground"),
+        ("cas-cli/src/cli", "", "serve_execute"),
+        ("cas-cli/src/bridge/server", "ServerOptions", "serve"),
         (DAEMON, "", "run_daemon"),
         (DAEMON, "", "run_daemon_with_boot_progress"),
         (DAEMON, "", "from_app_after_fork"),
         (DAEMON, "FactoryDaemon", "run"),
     ] {
         let block = body(module, owner, name);
-        assert!(block.stmts.iter().any(guarded), "{name} must ignore SIGPIPE before serving");
+        let guard = block.stmts.iter().position(guarded).unwrap_or_else(|| panic!("{name} must ignore SIGPIPE"));
+        match name {
+            "serve_foreground" | "serve_execute" => {
+                assert!(block.stmts[..guard].iter().all(|s| matches!(s, Stmt::Item(_))), "{name} must guard at startup");
+            }
+            "serve" => assert!(matches!(&block.stmts[guard + 1..], [Stmt::Expr(Expr::Call(c), _)]
+                if named(&c.func, "serve_requests")), "bridge must guard after its banner and before serving"),
+            _ => assert!(guard + 1 < block.stmts.len(), "{name} must guard before serving"),
+        }
     }
 
     // The legacy fork entry delegates signal setup to the shared constructor.
@@ -234,7 +242,7 @@ fn every_long_lived_server_entry_point_ignores_sigpipe() {
 
 #[test]
 fn short_lived_commands_keep_mains_sigpipe_default() {
-    let main = body("src/main", "", "main");
+    let main = body("cas-cli/src/main", "", "main");
     let mut calls = Calls::default();
     calls.visit_block(&main);
     assert!(!calls.0.iter().any(|c| named(&c.func, "ignore_sigpipe_for_server")));

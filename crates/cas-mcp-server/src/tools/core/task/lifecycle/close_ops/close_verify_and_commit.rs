@@ -374,12 +374,12 @@ impl CasCore {
                             if is_worker_without_subagents {
                                 // cas-8aaf: use harness-appropriate tool aliases.
                                 format!(
-                                    "To fix: address the issues in this worker and commit; your next close parks the fix. {}",
+                                    "To fix: FIX_THE_CLASS: Fix the class of defect across the whole affected flow, not only the cited lines, in this worker and commit; your next close parks the fix. {}",
                                     gate_text::WORKER_CLOSE_OWNERSHIP
                                 )
                             } else {
                                 format!(
-                                    "To fix: address the issues, then retry {caller_task} action=close id={}; Cassy's daemon-owned verifier reviews the new dispatch.",
+                                    "To fix: FIX_THE_CLASS: Fix the class of defect across the whole affected flow, not only the cited lines, then retry {caller_task} action=close id={}; Cassy's daemon-owned verifier reviews the new dispatch.",
                                     req.id
                                 )
                             },

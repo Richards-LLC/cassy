@@ -584,13 +584,35 @@ fn queue_returned_task_notice(
     }
 }
 
+const REPAIR_CLASS_FIX_INSTRUCTION: &str = "FIX_THE_CLASS: Fix the class of defect across the whole affected flow, not only the cited lines: check neighbouring branches, callers and reverse transitions before committing. See recovery.md (Repair after rejection).";
+
+fn repair_class_guidance(cas_root: &Path, task_id: &str) -> String {
+    let recurring = crate::tools::core::task::repeat_review::recurring_blocking_files(cas_root, task_id)
+        .unwrap_or_default();
+    if recurring.is_empty() {
+        REPAIR_CLASS_FIX_INSTRUCTION.to_string()
+    } else {
+        let files = recurring
+            .iter()
+            .take(3)
+            .map(|entry| entry.file.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "{REPAIR_CLASS_FIX_INSTRUCTION} Repeated blocking findings in {files} require `{}` (outcomes × required result × code line) in the task artifacts directory before re-park.",
+            crate::tools::core::task::repeat_review::FLOW_FILE_NAME,
+        )
+    }
+}
+
 /// The dispatch is the repair receipt and queue identity, including after restart.
 pub(crate) fn queue_premerge_repair_notice(
     cas_root: &Path, task: &cas_types::Task, dispatch_id: &str, findings: &str,
 ) -> Result<Option<i64>, String> {
+    let guidance = repair_class_guidance(cas_root, &task.id);
     queue_returned_task_notice(cas_root, task, |worker_name| (
         format!("cassy-premerge-repair:{dispatch_id}:worker:{worker_name}"),
-        format!("Task {} is Open again after a review rejection ({dispatch_id}). Findings: {findings}\nStart task {} again, apply the findings on your delivery branch, commit, push and close. A new source commit and independent approval are required. This is the single automatic repair round; another rejection holds for the supervisor.", task.id, task.id),
+        format!("Task {} is Open again after a review rejection ({dispatch_id}). Findings: {findings}\n{guidance}\nStart task {} again, apply the findings on your delivery branch, commit, push and close. A new source commit and independent approval are required. This is the single automatic repair round; another rejection holds for the supervisor.", task.id, task.id),
         format!("Review repair returned to worker: {}", task.id),
     ))
 }
@@ -603,11 +625,12 @@ pub(crate) fn queue_rejected_merge_reopen_notice(
     verification_id: &str,
     findings: &str,
 ) -> Result<Option<i64>, String> {
+    let guidance = repair_class_guidance(cas_root, &task.id);
     queue_returned_task_notice(cas_root, task, |worker_name| {
         (
             format!("cassy-merge-rejected:{verification_id}:worker:{worker_name}"),
             format!(
-                "Task {} is Open again: the verifier rejected the merged delivery ({verification_id}). Findings: {findings}\nStart task {} again, land corrective commits on top of the merge, then close as usual.",
+                "Task {} is Open again: the verifier rejected the merged delivery ({verification_id}). Findings: {findings}\n{guidance}\nStart task {} again, land corrective commits on top of the merge, then close as usual.",
                 task.id, task.id
             ),
             format!("Verifier rejected merged delivery: {}", task.id),
@@ -671,6 +694,7 @@ pub fn queue_request_changes_notice(
         AutoUnblockWorkerTarget::Worker(worker_name) => worker_name,
         AutoUnblockWorkerTarget::Skipped(reason) => return Err(reason),
     };
+    let guidance = repair_class_guidance(cas_root, &task.id);
     enqueue_worker_notice(cas_root, task, &worker_name, |worker_name| {
         (
             format!(
@@ -679,7 +703,7 @@ pub fn queue_request_changes_notice(
                 task.updated_at.to_rfc3339()
             ),
             format!(
-                "Task {} is Open again: the supervisor requested changes.\nDecision: {decision}\nBranch handling: {branch_handling}\nStart task {} again, add corrective commits, then push and close as usual.",
+                "Task {} is Open again: the supervisor requested changes.\nDecision: {decision}\nBranch handling: {branch_handling}\n{guidance}\nStart task {} again, add corrective commits, then push and close as usual.",
                 task.id, task.id
             ),
             format!("Changes requested: {}", task.id),

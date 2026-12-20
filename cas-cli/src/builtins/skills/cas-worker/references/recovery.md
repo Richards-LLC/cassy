@@ -3,6 +3,23 @@
 Read for a rejection, blocked work, interruption or branch transition. Fix close
 refusals silently unless the refusal calls for supervisor action.
 
+## Repair after rejection
+
+When a verifier rejection or `request_changes` returns a task:
+
+1. **Fix the class, not only the cited lines.** Read the full affected flow
+   (neighbouring branches, callers, reverse transitions and guards) and fix every
+   instance of the defect class in one repair.
+2. **After a 2nd same-file rejection, write `FLOW.md` before re-park.** When two
+   or more distinct rejections record blocking findings in the same file,
+   `task action=close` refuses to re-park until `FLOW.md` exists in the task's
+   artifacts directory with a populated markdown table mapping outcomes ×
+   required result × code line:
+   `| Outcome | Required result | Code line |`. The verifier dispatch receives
+   and checks `FLOW.md`.
+3. Commit, push (unless `delivery_mode=local_merge`) and close again; a new
+   source commit is required before re-review.
+
 ## MERGE REQUIRED
 
 1. The supervisor owns the merge venue, so never open or merge a PR yourself.

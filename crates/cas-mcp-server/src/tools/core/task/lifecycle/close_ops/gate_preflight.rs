@@ -210,6 +210,21 @@ impl CasCore {
             "Close reason: cite a run id, artifact id or receipt path beside a third-party or future proof claim, or write \"deferred to <stage>\"."
                 .to_string(),
         );
+        if let Ok(recurring) =
+            super::super::super::repeat_review::recurring_blocking_files(&self.cas_root, id)
+            && !recurring.is_empty()
+        {
+            let files = recurring
+                .iter()
+                .take(3)
+                .map(|entry| entry.file.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            lines.push(format!(
+                "Repair flow table: repeated blocking findings in {files} require `{}` (outcomes × required result × code line) in this task's artifacts directory before re-park.",
+                super::super::super::repeat_review::FLOW_FILE_NAME,
+            ));
+        }
         if crate::rule_refs::task_context(task).contains("rule-")
             && let Ok(store) = self.open_rule_store()
             && let Ok(rules) = store.list()

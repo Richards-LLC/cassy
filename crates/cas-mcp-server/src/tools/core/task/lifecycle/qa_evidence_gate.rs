@@ -155,6 +155,7 @@ fn task_qa_artifacts_dir(cas_root: &Path, base: &Path, task: &Task) -> PathBuf {
         path.starts_with(&legacy) && std::fs::symlink_metadata(path).is_ok()
     });
     let scoped_evidence = scoped.join("LEDGER.md").exists()
+        || scoped.join(crate::tools::core::task::repeat_review::FLOW_FILE_NAME).exists()
         || scoped.join("qa").exists()
         || scoped.join("terminal-qa").exists();
     if !scoped_evidence && legacy_cited

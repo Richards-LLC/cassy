@@ -18,6 +18,7 @@ FIXED = {
     ('cas', 'gates::registry_tests::delivery_touches_audited_site'),
 }
 REGISTRY_FILTER = 'test(gates::registry_tests)'
+EMISSION_AUDIT = ('cas', 'gates::registry_tests::every_registered_refusal_site_emits_its_code')
 ZERO_SELECTION = 4
 
 
@@ -35,9 +36,26 @@ def guard_inputs(repo, cargo):
     paths = [directory / name for directory in
              [home, *(parent / '.cargo' for parent in (repo, *repo.parents))]
              for name in ('config', 'config.toml')]
+    # Track every compiler candidate so Cargo's precedence cannot hide a
+    # replacement. Decline ambiguous config instead of guessing its base.
+    import tomllib
+    compilers = [os.environ.get(key) for key in ('RUSTC', 'CARGO_BUILD_RUSTC')]
+    for path in paths:
+        if path.is_file():
+            config = tomllib.loads(path.read_text(encoding='utf-8'))
+            if 'include' in config or {'RUSTC', 'CARGO_BUILD_RUSTC'} & config.get('env', {}).keys():
+                sys.exit('guards: indirect Cargo compiler configuration requires separate runs')
+            compilers.append(config.get('build', {}).get('rustc'))
+    for compiler in filter(None, compilers):
+        if '/' in compiler and not Path(compiler).is_absolute():
+            sys.exit('guards: relative compiler path requires separate runs')
+        resolved = shutil.which(compiler)
+        if not resolved:
+            sys.exit('guards: cannot resolve configured compiler for grouped tests')
+        paths.append(Path(resolved))
     paths.extend([repo / '.config/nextest.toml', repo / 'rust-toolchain',
                   repo / 'rust-toolchain.toml'])
-    for tool in (cargo, os.environ.get('RUSTC', 'rustc'), os.environ.get('RUSTDOC', 'rustdoc'),
+    for tool in (cargo, 'rustc', os.environ.get('RUSTDOC', 'rustdoc'),
                  'cargo-nextest', 'bash', 'git', sys.executable):
         paths.append(Path(shutil.which(tool) or tool))
 
@@ -66,6 +84,11 @@ def verified(script, cargo, args, count, *, selected=False, extra=None):
     if tests <= 0:
         sys.exit('verified test count must be positive')
     return tests
+
+
+def pass_rows(log):
+    output = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', log.read_text())
+    return re.findall(r'^ *PASS +\[[^\]]*\] +(?:\( *\d+/ *\d+\) +)?(\S+) +(\S+)$', output, re.M)
 
 
 def main():
@@ -100,15 +123,18 @@ def main():
                                              'CAS_GATE_AUDIT_SELECT_ROOT': str(repo),
                                              'CAS_GATE_AUDIT_SELECT_OUT': str(answer),
                                              'VERIFIED_TEST_LOG': str(log)})
-        output = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', log.read_text())
-        passed = re.findall(r'^ *PASS +\[[^\]]*\] +(?:\( *\d+/ *\d+\) +)?(\S+) +(\S+)$', output, re.M)
+        passed = pass_rows(log)
         if tests != len(FIXED) or set(passed) != FIXED:
             sys.exit(f'guards: incomplete fixed selection, missing {sorted(FIXED.difference(passed))}')
         if not answer.is_file() or answer.read_text().strip() != '0':
             print('guards: delivery touches an audited gate site; adding gates::registry_tests', flush=True)
+            audit_log = Path(temporary) / 'registry.log'
             tests += verified(args.verified_script, args.cargo,
-                              ['nextest', 'run', '-p', 'cas', '--lib', '-E', REGISTRY_FILTER],
-                              Path(temporary) / 'registry-count')
+                              ['nextest', 'run', '-p', 'cas', '--lib', '--status-level', 'pass',
+                               '-E', REGISTRY_FILTER], Path(temporary) / 'registry-count',
+                              extra={'VERIFIED_TEST_LOG': str(audit_log)})
+            if EMISSION_AUDIT not in pass_rows(audit_log):
+                sys.exit(f'guards: missing registry audit {EMISSION_AUDIT[1]}')
         print(f'guards: PASS tests={tests} '
               f'elapsed={time.monotonic() - started:.3f}s', flush=True)
 

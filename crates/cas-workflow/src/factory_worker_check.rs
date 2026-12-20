@@ -388,17 +388,19 @@ fn passing_run_digest(filter: &str, passing_run: &str, workspace: Option<&Path>)
     hex::encode(digest.finalize())
 }
 
-fn passing_run_proves(run: &str, package: &str, harness: Option<&str>, filter: &str, count: u64) -> bool {
+fn passing_run_proves(run: &str, package: &str, harness: Option<&str>, filter: &str, count: u64,
+    proof: Option<&stability::Proof>) -> bool {
     let Some((name, _)) = package_selector(package) else { return false };
     let binary = match harness {
         Some(harness) => format!("{name}::{harness}"),
         None => name.to_string(),
     };
-    let line = regex::Regex::new(r"^ *PASS +\[[^\]]*\] +\( *[0-9]+/ *[0-9]+\) +(\S+) +(\S+)$").expect("PASS line");
+    let line = regex::Regex::new(r"^ *PASS +\[[^\]]*\] +(?:\( *[0-9]+/ *[0-9]+\) +)?(\S+) +(\S+)$").expect("PASS line");
     let passes = run.lines().filter_map(|text| line.captures(text)).collect::<Vec<_>>();
     passing_summary_count(run).ok() == Some(count)
         && passes.len() as u64 == count
         && passes.iter().all(|pass| pass[1] == binary && stability::rust::filter_matches(filter, &pass[2]))
+        && proof.is_none_or(|proof| proof.tests.iter().all(|test| passes.iter().any(|pass| pass[2] == test.name)))
 }
 
 /// cas-2517: the union terms of a selected filter that no PASS line matched.
@@ -1620,7 +1622,17 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         let count = tempfile::NamedTempFile::new_in(&slots)?.into_temp_path();
         runs.push(TestRun { test, owned, prior, widened, receipt: receipt.clone(), log, count });
     }
-    // A failed retry must not leave any member's earlier PASS at this SHA.
+    // Close carries ancestor receipts across docs-only commits, even for
+    // selections with no changed tests for stability::invalidate to withdraw.
+    if grouped {
+        for (path, record) in stability::records(&cas_root, &repo, &head)? {
+            if record.head != head && runs.iter().any(|run|
+                path == test_receipt_path(&cas_root, &repo, &record.head, &run.test))
+            {
+                std::fs::remove_file(path)?;
+            }
+        }
+    }
     for receipt in receipts.iter().chain(&check_path) {
         match std::fs::remove_file(receipt) {
             Ok(()) => {}
@@ -1758,6 +1770,9 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             command.arg("--and").arg(&run.count).arg(run.log.path());
         }
         command.args(["nextest", "run", "-p", &run.test.package]);
+        if grouped {
+            command.args(["--status-level", "pass"]);
+        }
         if run.widened.is_none() {
             if let Some(harness) = &run.test.harness {
                 command.args(["--test", harness]);
@@ -1907,7 +1922,14 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         }
         let selected_log = run.log.keep()?.1;
         let log = std::fs::read_to_string(&selected_log)?;
-        if grouped && !passing_run_proves(&passing_run_lines(&log), &test.package, test.harness.as_deref(), &test.filter, count) {
+        let proof = (!run.owned.is_empty()).then(|| stability::Proof {
+            runner: "nextest".into(), tests: run.owned.into_iter().map(|test| test.identity).collect(),
+            consecutive_passes: stability::REQUIRED_PASSES,
+            elapsed_ms: started.elapsed().as_millis(),
+            inactive: Vec::new(),
+        });
+        if grouped && !passing_run_proves(&passing_run_lines(&log), &test.package,
+            test.harness.as_deref(), &test.filter, count, proof.as_ref()) {
             bail!("Selected test evidence does not match {}", test.package);
         }
         if run.widened.is_none() {
@@ -1924,12 +1946,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             test: Some(TestReceipt {
                 filter: test.filter, harness: test.harness, count,
                 workspace: workspace_id.map(Path::to_path_buf),
-                stability: (!run.owned.is_empty()).then(|| stability::Proof {
-                    runner: "nextest".into(), tests: run.owned.into_iter().map(|test| test.identity).collect(),
-                    consecutive_passes: stability::REQUIRED_PASSES,
-                    elapsed_ms: started.elapsed().as_millis(),
-                    inactive: Vec::new(),
-                }),
+                stability: proof,
                 widened: run.widened, selected_log: Some(selected_log),
                 host_path_opt_out: host_path_opt_out.clone(), supervisor_recorded: None,
             }),

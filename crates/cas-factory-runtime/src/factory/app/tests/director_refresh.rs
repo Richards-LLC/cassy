@@ -1595,9 +1595,98 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     let mut held = stores.task_store.get(&epic.id).unwrap();
     held.notes.clear();
     stores.task_store.update(&held).unwrap();
-    assert_eq!(refresh(&mut app), vec![SupervisorActionableState::AssembleGatePipeline {
-        epic_id: epic.id,
-    }]);
+    let assemble = vec![SupervisorActionableState::AssembleGatePipeline {
+        epic_id: epic.id.clone(),
+    }];
+    assert_eq!(refresh(&mut app), assemble);
+
+    // cas-f15d: Dec 20 (notices 163685/163697, reminder #18049) a pending
+    // epic-scoped Release `ci_completed` watch did not quiet assembly wakes.
+    let release_sha = "2de6a9b9ec9ea2a93edd076eac23bd2a5f78951e";
+    let release_filter = serde_json::json!({"sha": release_sha, "workflow": "248982239"});
+    let release = reminders.create_with_scope(
+        "supervisor", Some("supervisor"), "v9.99.1 Release 50678221703 for PR #2963",
+        cas_store::ReminderTriggerType::Event, None, Some("ci_completed"),
+        Some(&release_filter), 604_800, Some(session), Some(session), true, Some(&epic.id),
+    ).unwrap();
+    assert!(refresh(&mut app).is_empty(), "pending release watch quiets assembly");
+    assert!(!app.supervisor_stall_event_is_current(
+        &already_detected, &app.unfiltered_director_data, &Default::default(),
+        &super::stall_session_progress_named(&cas, session, Some(&epic.id)),
+    ));
+
+    // Unrelated actions still wake while the epic's release watch is pending.
+    let mut reparked = stores.task_store.get(&parked.id).unwrap();
+    reparked.status = TaskStatus::AwaitingMerge;
+    stores.task_store.update(&reparked).unwrap();
+    let merge = refresh(&mut app);
+    assert!(matches!(
+        merge.as_slice(),
+        [SupervisorActionableState::MergeBranches { branches }]
+            if branches.iter().map(|(task, ..)| task.as_str()).eq([parked.id.as_str()])
+    ), "{merge:?}");
+    let mut reparked = stores.task_store.get(&parked.id).unwrap();
+    reparked.status = TaskStatus::Closed;
+    stores.task_store.update(&reparked).unwrap();
+    assert!(refresh(&mut app).is_empty());
+
+    // Release failure/completion fires the reminder; once no longer pending
+    // (even while recently fired in the snapshot), assembly wakes return.
+    assert!(reminders.mark_fired(
+        release,
+        Some(&serde_json::json!({"event_type": "ci_completed", "data": {"outcome": "failure"}})),
+    ).unwrap());
+    assert_eq!(refresh(&mut app), assemble, "fired release watch restores assembly wake");
+
+    // Negative controls: unrelated reminders do not suppress genuine assembly.
+    let mut supervisor = Agent::new_with_role(
+        "id-supervisor".into(), "supervisor".into(), AgentRole::Supervisor,
+    );
+    supervisor.factory_session = Some(session.into());
+    stores.agent_store.register(&supervisor).unwrap();
+    let mut other_epic = Task::new("cas-other".into(), "Other epic".into());
+    other_epic.task_type = TaskType::Epic;
+    stores.task_store.add(&other_epic).unwrap();
+    for (label, trigger_type, trigger_at, event, filter, rem_session, target, task_id) in [
+        ("unscoped ci_completed", cas_store::ReminderTriggerType::Event, None, Some("ci_completed"),
+         Some(release_filter.clone()), Some(session), supervisor.id.as_str(), None),
+        ("other epic ci_completed", cas_store::ReminderTriggerType::Event, None, Some("ci_completed"),
+         Some(release_filter.clone()), Some(session), supervisor.id.as_str(), Some(other_epic.id.as_str())),
+        ("other session ci_completed", cas_store::ReminderTriggerType::Event, None, Some("ci_completed"),
+         Some(release_filter.clone()), Some("other-session"), supervisor.id.as_str(), Some(epic.id.as_str())),
+        ("worker target ci_completed", cas_store::ReminderTriggerType::Event, None, Some("ci_completed"),
+         Some(release_filter.clone()), Some(session), worker.id.as_str(), Some(epic.id.as_str())),
+        ("task_completed event", cas_store::ReminderTriggerType::Event, None, Some("task_completed"),
+         Some(serde_json::json!({"task_id": epic.id})), Some(session), supervisor.id.as_str(), Some(epic.id.as_str())),
+        ("branch_contained_in event", cas_store::ReminderTriggerType::Event, None, Some("branch_contained_in"),
+         Some(serde_json::json!({"commit": release_sha, "target_branch": "main"})), Some(session), supervisor.id.as_str(), Some(epic.id.as_str())),
+        ("delivery_wake ci_completed", cas_store::ReminderTriggerType::Event, None, Some("ci_completed"),
+         Some(serde_json::json!({"sha": release_sha, "delivery_wake": true})), Some(session), supervisor.id.as_str(), Some(epic.id.as_str())),
+        ("invalid ci_completed filter", cas_store::ReminderTriggerType::Event, None, Some("ci_completed"),
+         Some(serde_json::json!({})), Some(session), supervisor.id.as_str(), Some(epic.id.as_str())),
+        ("timed outside stall window", cas_store::ReminderTriggerType::Time, Some(now + chrono::Duration::hours(2)), None,
+         None, Some(session), supervisor.id.as_str(), Some(epic.id.as_str())),
+    ] {
+        let id = reminders.create_with_scope(
+            &supervisor.id, Some(target), label, trigger_type, trigger_at, event,
+            filter.as_ref(), 604_800, rem_session, Some(session), true, task_id,
+        ).unwrap();
+        assert_eq!(refresh(&mut app), assemble, "negative control: {label}");
+        reminders.cancel(id, &supervisor.id).unwrap();
+    }
+
+    // Registered supervisor ID target with 0 workers and an unrelated ready
+    // backlog task stays quiet (no AssembleGatePipeline or IdleFactoryReadyWork).
+    stores.agent_store.unregister(&worker.id).unwrap();
+    stores.task_store.add(&Task::new("cas-unrelated-backlog".into(), "Backlog".into())).unwrap();
+    let by_id = reminders.create_with_scope(
+        &supervisor.id, Some(&supervisor.id), "v9.99.1 Release",
+        cas_store::ReminderTriggerType::Event, None, Some("ci_completed"),
+        Some(&release_filter), 604_800, Some(session), Some(session), true, Some(&epic.id),
+    ).unwrap();
+    assert!(refresh(&mut app).is_empty(), "supervisor-id release watch stays quiet without idle fallback");
+    reminders.cancel(by_id, &supervisor.id).unwrap();
+    assert_eq!(refresh(&mut app), assemble, "cancelled release watch restores assembly wake");
 }
 
 /// cas-bff7: Dec 4 a supervisor with no workers, no work of its own and

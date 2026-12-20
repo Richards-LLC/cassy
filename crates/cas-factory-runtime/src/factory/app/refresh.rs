@@ -525,6 +525,7 @@ impl FactoryApp {
                 &self.unfiltered_director_data,
                 &evidence,
                 &self.session_progress,
+                now,
             )
         };
         let supervisor_ids = self
@@ -620,7 +621,7 @@ impl FactoryApp {
         if last_call.is_some_and(|last| last > detected_at) {
             return false;
         }
-        self.supervisor_actionable_from_evidence(data, evidence, session_progress)
+        self.supervisor_actionable_from_evidence(data, evidence, session_progress, Utc::now())
             .is_some_and(|fresh| fresh.same_step(next_step))
     }
 
@@ -633,6 +634,7 @@ impl FactoryApp {
         data: &DirectorData,
         evidence: &delivery_evidence::DeliveryEvidenceMap,
         session_progress: &SessionProgressRead,
+        now: DateTime<Utc>,
     ) -> Option<crate::factory::director::SupervisorActionableState> {
         let no_holds = HashSet::new();
         supervisor_actionable_state_with_classifiers(
@@ -647,10 +649,19 @@ impl FactoryApp {
             |task, worker| delivery_evidence::evidence_hold(evidence, task, worker),
         )
         .filter(|state| {
-            use crate::factory::director::SupervisorActionableState;
+            use crate::factory::director::{
+                SupervisorActionableState, supervisor_reminder_watches_epic_release,
+            };
             match state {
                 SupervisorActionableState::AssembleGatePipeline { epic_id } => {
                     session_progress.assembled_epic.as_deref() != Some(epic_id.as_str())
+                        && !supervisor_reminder_watches_epic_release(
+                            data,
+                            &self.supervisor_name,
+                            self.factory_session.as_deref(),
+                            epic_id,
+                            now,
+                        )
                 }
                 _ => true,
             }

@@ -1,0 +1,3 @@
+title: Director assembly-stall wakes stay quiet while a matching epic-scoped release ci_completed watch is pending
+tasks: [cas-f15d]
+journeys: [FACTORY-SUPERVISE]

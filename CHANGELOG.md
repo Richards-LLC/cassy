@@ -7,6 +7,21 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.9.1] - 2026-12-20
+
+### Fixed — Factory
+
+- **Post-merge reviews stay with a live supervisor** — A newer registration
+  with an expired heartbeat could prevent the verifier from recording its
+  verdict. Cassy now skips that registration even before the next stale sweep.
+- **Rejected reviews identify landed changes** — Cassy used to tell supervisors
+  that nothing landed even after a merge. It now names the reviewed target
+  commit and calls for a forward repair when the delivery already landed.
+- **Merge review waits for park** — An early merge could promise automatic
+  review and then stop when the worker parked. Cassy now asks the supervisor
+  to retry after park when a new review is needed. The green CI alert names
+  a stalled candidate preparation and its receipt.
+
 ## [5.9.0] - 2026-12-20
 
 ### Fixed — Worker checks

@@ -20,7 +20,7 @@
 - `cas-cli/` — executable `cas`, CLI command dispatch, host adapters (`ops/*_host.rs`), builtin skills/agents, bridge and app-level tests.
 - `crates/cas-types/` — shared task, agent, delivery, event and wire types (`tool_contract.rs`).
 - `crates/cas-store/` — SQLite task, agent, verification, prompt, QA, delivery-cycle and knowledge stores (`agent_store/`, `sqlite/`).
-- `crates/cas-search/` — Tantivy BM25 indexes, LMDB vector store and hybrid scoring primitives.
+- `crates/cas-search/` — Tantivy BM25 indexes, LMDB vector store and grep. Hybrid scoring lives in `crates/cas-project/src/hybrid_search/`.
 - `crates/cas-core/` — core hooks framework, extraction, memory hygiene, temporal search and sync types.
 - `crates/cas-runtime/` — runtime foundation: config (`.cas/config.toml`), bounded processes, Git/GitHub primitives, process liveness (`server_signals.rs`, `process_liveness.rs`), logging and telemetry.
 - `crates/cas-project/` — layered/notifying/syncing stores, project discovery (`store/known_repos.rs`, `store/detect.rs`), hybrid search, knowledge distillation, migrations and rule/skill sync.
@@ -32,7 +32,7 @@
 - `crates/cas-factory-runtime/` — Ratatui factory TUI (`factory/app/`), director, factory daemon (`factory/daemon/runtime/`), delivery wakes, Violet intake and Commander mirroring.
 - `crates/cas-mcp-server/` — MCP stdio front/backend (`server/front.rs`, `server/backend.rs`, `server/mod.rs`, `server/runtime.rs`), embedded daemon (`daemon.rs`, `daemon/registration.rs`), socket and all MCP tool handlers (`tools/core/`, `tools/service/`).
 - `crates/cas-hub/` — Commander hub service (`hub.rs`, `server.rs`, `projects.rs`, `auth/`, `account_routes.rs`, `command_receipts.rs`, `composer_upload.rs`, `gateway_accounts.rs`).
-- `crates/cas-mcp/`, `crates/cas-mcp-proxy/` — MCP protocol types and upstream proxy config/connections.
+- `crates/cas-mcp/`, `crates/cas-mcp-proxy/` — shared schemas and daemon types, and upstream tool dispatch (package `code-mode-mcp`), respectively.
 - `crates/cas-factory/`, `crates/cas-factory-protocol/` — factory core, spec resolution and WebSocket protocol.
 - `crates/cas-mux/`, `crates/cas-pty/` — panes, input routing, terminal rendering, harness backends (`backend/agy.rs`, `backend/codex.rs`), worker sandbox and PTY adoption.
 - `crates/cas-claude/`, `crates/cas-code/`, `crates/cas-diffs/`, `crates/cas-recording/`, `crates/cas-operator-crypto/`, `crates/cas-tui-test/`, `crates/ghostty_vt/`, `crates/ghostty_vt_sys/` — headless Claude streaming, tree-sitter analysis, diff rendering, recordings, HPKE/JWS envelopes, PTY test runner and Ghostty VT bindings.
@@ -55,27 +55,34 @@
 - `crates/cas-mcp-server/src/tools/service/` — bounded tool dispatch (`server_handler.rs`, `mutation_receipt.rs`, `merge_response.rs`, `close_continuation.rs`, `factory_ops/`, `agent_search_system/`).
 - `crates/cas-store/src/agent_store/` — `ops_agent.rs` (transactional registration, claim-metadata preservation, `patch_metadata`), `continuity.rs` (`SessionEnd` snapshots, handoff claims, lineage checks).
 - `crates/cas-workflow/src/cloud/` — `presence.rs` (Cloud supervisor presence), `peer_claims.rs` (focus/source claim renewal), `crown.rs` (project crown), `epic_split.rs`, `shutdown.rs`, `peer_mailbox/`.
-- `cas-cli/src/gates/`, `cas-cli/build.rs` — generated stable gate codes, declarations and registry stamps.
+- `crates/cas-factory-ops/build.rs` — generates the gate registry using `crates/cas-factory-ops/src/gates/declarations.rs`.
+- `crates/cas-factory-ops/src/gates/mod.rs` — exposes the registry and `cas-cli/gate_audit.rs` for `cas gates audit` and `cas-cli/src/gates/registry_tests.rs`.
+- `cas-cli/build.rs` — embeds Git revision and build timestamp.
 
 ## Factory runtime, Commander and Slack
 
 - `crates/cas-factory-runtime/src/factory/app/` — TUI state, worker provisioning, task assignment and session metadata.
-- `crates/cas-factory-runtime/src/factory/daemon/runtime/` — lifecycle jobs, `delivery.rs`, `queue_and_events/` (`delivery_wakes.rs`), `commander_mirror.rs`, `violet_intake.rs`, `progress_watchdog.rs`, `supervisor_commands.rs`.
-- `crates/cas-hub/src/` — `hub.rs`, `server.rs`, `projects.rs` (bounded discovery), `command_receipts.rs`, `composer_upload.rs`, `gateway_accounts.rs`, `auth/`.
+- `crates/cas-factory-runtime/src/factory/daemon/runtime/` — daemon entrypoint (`mod.rs`), `delivery/`, `queue_and_events/` (`delivery_wakes.rs`), `commander_mirror/`, `violet_intake.rs`, `progress_watchdog.rs`, `supervisor_commands/`.
+- `crates/cas-hub/src/` — `hub.rs`, `server.rs` (router), `server/`, `projects.rs` (bounded discovery), `command_receipts.rs`, `composer_upload.rs`, `gateway_accounts.rs`, `auth/`.
 - `hub-web/src/` — Commander UI (`main.ts`, `connection.ts`, `conversation-store.ts`, `project-navigation.ts`, `project-crown.ts`, `project-lanes.ts`, `markdown-renderer.ts`, `appearance-panel.ts`, `theme.ts`, `launch-session.ts`).
 - `hub-web/e2e/journeys/`, `hub-web/preview/` — Playwright journeys, protocol doubles and real-hub fixtures.
 - `slack-bridge/src/router-main.ts`, `slack-bridge/src/daemon-main.ts` — Slack router and user-daemon entrypoints.
 
 ## Cross-cutting
 
+- **Package checks:** each member’s `src/lib.rs` documents dependency rules and a scoped `cas factory worker-check` command. `cas-operator-crypto` uses `--test interop`.
+- **Extracted tests:** `cas-cli/src/cli/factory/tests/worker_names.rs`, `cas-cli/src/mcp_app_tests/premerge_verification/candidate_reuse.rs`, `crates/cas-mux/src/mux_tests/launch_options.rs`.
+- **QA ownership:** `docs/qa/journeys.yaml` maps paths to journeys. `scripts/journeys-for-diff.py` selects them and `scripts/test-journey-selection.py` checks routing.
+- **Journey paths:** HUB-J26 covers `crates/cas-pty/src/pty/` (including `cpr_tests.rs`), HUB-J27 covers `crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_commands/` (including `tests.rs`).
 - **Tests:** crate unit tests, `cas-cli/src/*_app_tests/`, and `cas-cli/tests/`; process env isolation uses `TestEnvGuard`. Browser tests use Vitest (`hub-web/src/`) and Playwright (`hub-web/e2e/`).
 - **Docs:** `cas-cli/docs/ARCHITECTURE.md`, `cas-cli/docs/CONTRIBUTING.md`, `docs/RELEASE_SLACK_RUBRIC.md`, `docs/release-notes/`, `docs/release-reports/`, `docs/qa/`, `docs/PRODUCT_OVERVIEW.md`.
-- **Generated docs:** `docs/product-overview.d/`, `docs/qa/bug-families/`, `scripts/doc-fragments.py` — fragment lint and release-time compilation.
+- **Generated docs:** `docs/product-overview.d/`, `docs/qa/bug-families/` (transient), `scripts/doc-fragments.py` — fragment lint and release-time compilation.
 - **Lints & CI:** `scripts/check-doc-identifiers.py`, `scripts/check-crate-architecture.py`, `scripts/check-test-shape.py`, `scripts/check-release-pr-admission.sh`, `.github/workflows/{ci,full-validation,release-prebuild,release}.yml`.
 - **Config:** `.mcp.json`, `.claude/settings.json`, `.codex/hooks.json`, `crates/cas-runtime/src/config/`, `hub-web/DESIGN.md`.
 
 ## Entrypoints
 
 - **CLI / library:** `cas-cli/src/main.rs` (`cas`), `cas-cli/src/lib.rs`
-- **MCP server:** `crates/cas-mcp-server/src/server/front.rs`, `crates/cas-mcp-server/src/daemon.rs` (`cas serve`)
+- **Test binary:** `crates/cas-tui-test/src/bin/test_tui.rs` (`test_tui`) exits immediately unless `test-tui` enables the UI. The `tui_e2e_test` target requires that feature.
+- **MCP server:** `cas serve` routes through `cas-cli/src/cli/mod.rs` and `cas-cli/src/mcp/mod.rs` to `crates/cas-mcp-server/src/server/` (`front.rs`, `backend.rs`).
 - **Factory / Commander:** `crates/cas-factory-runtime/src/factory/app/mod.rs`, `crates/cas-hub/src/hub.rs`, `hub-web/src/main.ts`

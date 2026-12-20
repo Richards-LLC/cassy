@@ -371,6 +371,26 @@ async fn parked_close_survives_worker_shutdown_cas_d893() {
     }
 }
 
+#[tokio::test]
+async fn merge_before_park_refuses_new_review_cas_d22c() {
+    let mut env = TestEnvGuard::temp_home();
+    let (f, supervisor, tasks) = parked_for(&mut env, "main").await;
+    let repo = f.dir.path();
+    git(repo, &["config", "user.name", "Fixture"]);
+    git(repo, &["config", "user.email", "fixture@example.invalid"]);
+    let mut task = tasks.get(TASK).unwrap();
+    task.status = TaskStatus::InProgress;
+    task.deliverables.parked_branch = None;
+    task.deliverables.factory_branch_anchor = None;
+    tasks.update(&task).unwrap();
+
+    let error = supervisor.worktree_merge(BRANCH, false, Some(TASK), true, Some(false), false, None)
+        .await.unwrap_err();
+    let reason = error.data.as_ref().and_then(|data| data["reason"].as_str());
+    assert_eq!(reason, Some("delivery_not_parked"), "{error:?}");
+    assert!(cas_store::get_latest_verification_dispatch(&repo.join(".cas"), TASK).unwrap().is_none());
+}
+
 /// cas-30c2 (pulse-card, Dec 8): a fix sat green for 37 minutes with no merge
 /// attempt. A parked tip whose lane CI has been green for over five minutes and
 /// has no merge attempt wakes the supervisor once. cas-30c2-improvements: the
@@ -394,12 +414,30 @@ async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30
             .into_iter().filter(|row| row.prompt.contains("kind=\"green_unmerged_delivery\"")).count()
     };
     assert_eq!(sweep(&f.final_tip, 1), 0, "green for a minute is not yet stale");
+    // A pre-park hold can outlive the preparation even while the server lives.
+    let receipts = root.join("merge-receipts");
+    std::fs::create_dir_all(&receipts).unwrap();
+    let path = receipts.join("752eb9f8.json");
+    std::fs::write(&path, serde_json::json!({
+        "task_id": TASK, "state": "held", "process_id": std::process::id(),
+        "receipt_id": "752eb9f8", "task_status": "in_progress",
+        "result": {"error": {"data": {"reason": "candidate_preparation_pending"}}}
+    }).to_string()).unwrap();
+    assert_eq!(sweep(&f.final_tip, 10), 0, "live preparation");
+    std::fs::File::open(path).unwrap().set_modified(
+        std::time::SystemTime::now() - std::time::Duration::from_secs(67)
+    ).unwrap();
     assert_eq!(sweep(&f.final_tip, 10), 1);
     assert_eq!(sweep(&f.final_tip, 11), 1, "one wake per task and tip");
+    let stalled = || crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap()
+        .iter().filter(|row| row.prompt.contains("candidate preparation")
+            && row.prompt.contains("752eb9f8")).count();
+    assert_eq!(stalled(), 1);
 
     let refused = commit_file(&f.worker_path, "other.py", "fix(cas-other): unrelated work");
     git(repo, &["update-ref", &format!("refs/remotes/origin/{BRANCH}"), &refused]);
     crate::factory_delivery_wake::follow_parked_pushes(&root, "reconcile-fixture").unwrap();
     assert_eq!(tasks.get(TASK).unwrap().deliverables.factory_branch_anchor.as_deref(), Some(f.final_tip.as_str()));
     assert_eq!(sweep(&refused, 10), 2, "a published tip the anchor did not follow wakes too");
+    assert_eq!(stalled(), 1, "the hold belongs only to the parked tip");
 }

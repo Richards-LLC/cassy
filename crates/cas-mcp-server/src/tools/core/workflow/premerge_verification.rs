@@ -2227,6 +2227,14 @@ impl CasCore {
             )?;
             drifted_dispatch = Some(&dispatch.id);
         }
+        // Parking changes the status and may pin the first anchor. A detached
+        // build started now cannot continue across that delivery boundary.
+        if task.status == cas_types::TaskStatus::InProgress && task.task_type != cas_types::TaskType::Epic {
+            return Err(McpError::invalid_params(
+                format!("Task {} is still in progress. Retry worktree_merge after the worker parks the delivery.", task.id),
+                Some(serde_json::json!({"reason": "delivery_not_parked"})),
+            ));
+        }
         crate::tools::core::task::lifecycle::qa_evidence_gate::ledger_preflight(
             &self.cas_root,
             task,

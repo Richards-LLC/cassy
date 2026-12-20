@@ -332,7 +332,7 @@ pub(crate) fn encode_bounded_receipt(
         encoded = encode_json(snapshot, true)?;
     }
     if encoded.len() > max_bytes && !snapshot.pending.is_empty() {
-        snapshot.pending.sort_by_key(|row| !row["inherited_handoff"].is_string());
+        snapshot.pending.sort_by_key(|row| !row["inherited_handoff"].is_string() && row["delivery"] != "uncertain");
         while encoded.len() > max_bytes && !snapshot.pending.is_empty() {
             shrink_vec(&mut snapshot.pending, encoded.len() - max_bytes, false, true);
             encoded = encode_json(snapshot, true)?;
@@ -561,7 +561,8 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
                 handoff.name, handoff.agent_id, handoff.reason, path.display()
             )
         };
-        detail.push_str(&open_operator_asks(&handoff.operator_asks));
+        let open: Vec<_> = handoff.operator_asks.iter().filter(|ask| ask["answered_at"].is_null()).collect();
+        detail.push_str(&open_operator_asks(&open));
         // The complete immutable receipt remains readable when a large lane
         // exceeds startup's context budget. Each projection has an explicit count.
         for (label, rows) in [
@@ -592,6 +593,11 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
                 } else if label == DIRECTIONS {
                     format!("- #{} at {} from {}\n", row["id"],
                         row["created_at"].as_str().unwrap_or_default(), row["source"].as_str().unwrap_or_default())
+                } else if row["delivery"] == "uncertain" {
+                    if open.iter().any(|ask| ask["id"] == row["id"]) {
+                        continue;
+                    }
+                    format!("- Commander #{} delivery uncertain. Check the receipt before acting. Do not replay.\n", row["id"])
                 } else if codex {
                     codex_handoff_row(row)
                 } else {
@@ -644,7 +650,7 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
 /// cas-131a: the predecessor's asks lead the handoff, one numbered line each
 /// (ask, time, status, next step). The newest eight fit startup; the receipt
 /// keeps the rest.
-fn open_operator_asks(asks: &[serde_json::Value]) -> String {
+fn open_operator_asks(asks: &[&serde_json::Value]) -> String {
     const SHOWN: usize = 8;
     if asks.is_empty() {
         return String::new();
@@ -665,7 +671,11 @@ fn open_operator_asks(asks: &[serde_json::Value]) -> String {
         text.push_str(&format!("- {older} older ask(s): see receipt.\n"));
     }
     for (index, ask) in asks.iter().enumerate().skip(older) {
-        let status = if ask["answered_at"].is_null() { "no answer recorded".to_owned() } else { format!("answered {}", clock(&ask["answered_at"])) };
+        let status = if ask["status"] == "uncertain" {
+            format!("Commander #{} delivery uncertain", ask["id"])
+        } else {
+            "no answer recorded".to_owned()
+        };
         text.push_str(&format!(
             "{}. \"{}\" at {}: {status}; next: {}.\n",
             index + 1,

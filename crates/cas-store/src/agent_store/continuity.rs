@@ -297,41 +297,105 @@ fn snapshot(
                 task["deliverables"] = deliverables;
             }
         }
-        handoff.pending = rows(
-            conn,
-            "prompt_queue",
-            "SELECT id,source,target,prompt,kind,created_at FROM prompt_queue WHERE processed_at IS NULL AND (target=?1 OR source=?1 OR target=?2 OR source=?2) ORDER BY id",
-            &[&name, &id],
-        )?;
+        capture_prompts(conn, &mut handoff)?;
         handoff.pending.extend(rows(conn, "supervisor_queue", "SELECT id,event_type,payload,created_at FROM supervisor_queue WHERE supervisor_id=? AND processed_at IS NULL ORDER BY id", &[&id])?);
-        handoff.pending.extend(rows(conn, "reminders", "SELECT id,message,trigger_type,trigger_at,trigger_event,trigger_filter,created_at,task_id FROM reminders WHERE supervisor_id=? AND status IN ('pending','suspended') ORDER BY id", &[&id])?);
+        handoff.pending.extend(rows(conn, "reminders", "SELECT id,message,trigger_type,trigger_at,trigger_event,trigger_filter,created_at,task_id FROM reminders WHERE supervisor_id=?1 AND status IN ('pending','suspended') AND (session_id IS NULL OR session_id IS ?2 OR cross_session=1) ORDER BY id", &[&id, &session])?);
         // A delivered Commander ask is still open while its deadline reminder
         // is pending. Include its original body even after transport processed it.
-        let mut asks = Vec::new();
+        let mut ask_ids = std::collections::BTreeSet::new();
         for reminder in &handoff.pending {
             if let Some(filter) = reminder["trigger_filter"].as_str()
                 && let Ok(filter) = serde_json::from_str::<Value>(filter)
                 && let Some(ask_id) = filter["operator_ask"].as_i64()
             {
-                asks.extend(rows(
+                ask_ids.insert(ask_id);
+            }
+        }
+        for ask_id in ask_ids {
+            if !handoff.pending.iter().any(|row| row["id"] == ask_id && row["prompt"].is_string()) {
+                handoff.pending.extend(rows(
                     conn,
                     "prompt_queue",
-                    "SELECT id,source,target,prompt,kind,created_at FROM prompt_queue WHERE id=?",
-                    &[&ask_id],
+                    "SELECT id,source,target,prompt,kind,created_at FROM prompt_queue
+                     WHERE id=?1 AND factory_session IS ?2 AND source='supervisor' AND lower(target)='operator' AND kind='ask'",
+                    &[&ask_id, &session],
                 )?);
             }
         }
-        handoff.pending.extend(asks);
         handoff.pending.extend(inherited_receipts);
-        handoff.directions = rows(
-            conn,
-            "prompt_queue",
-            "SELECT id,source,prompt,created_at FROM prompt_queue WHERE factory_session IS ?2 AND ((source LIKE 'commander:%' AND operator_verified=1 AND (target=?1 OR (target='supervisor' AND ?2 IS NOT NULL))) OR (source='terminal' AND target='terminal-history' AND processed_at IS NOT NULL)) ORDER BY julianday(created_at) DESC, id DESC",
-            &[&name, &session],
-        )?;
-        handoff.operator_asks = operator_asks(conn, &handoff.directions, &session)?;
     }
     Ok(Some((handoff, role, machine)))
+}
+
+/// Transport can finish while the pane is busy. Recover that input as evidence
+/// only, using the same identity and answer receipts as the direction history.
+fn capture_prompts(conn: &Connection, handoff: &mut SessionEnd) -> Result<()> {
+    use crate::prompt_queue_store::SURFACED_RECEIPT_SOURCES_SQL;
+
+    let session = &handoff.factory_session;
+    let name = &handoff.name;
+    let id = &handoff.agent_id;
+    handoff.pending = rows(
+        conn,
+        "prompt_queue",
+        "SELECT id,source,target,prompt,kind,created_at FROM prompt_queue
+         WHERE processed_at IS NULL AND acked_at IS NULL AND source NOT LIKE 'commander:%'
+           AND COALESCE(highest_stage,'') NOT IN ('confirmed','dropped','suppressed','abandoned')
+           AND (factory_session IS NULL OR factory_session IS ?3)
+           AND (target IN (?1,?2) OR source IN (?1,?2)
+                OR (target='supervisor' AND factory_session=?3)) ORDER BY id",
+        &[name, id, session],
+    )?;
+    handoff.directions = rows(
+        conn,
+        "prompt_queue",
+        &format!("WITH replies AS MATERIALIZED (
+            SELECT id,created_at,prompt FROM prompt_queue
+            WHERE factory_session IS ?3 AND lower(target)='operator' AND source='supervisor'
+              AND CASE WHEN json_valid(prompt) THEN
+                COALESCE(kind,json_extract(prompt,'$.kind'),'answer') IN ('answer','status') END
+         ), links AS (
+            SELECT id,created_at,json_extract(prompt,'$.reply_to') AS ask FROM replies
+              WHERE COALESCE(json_extract(prompt,'$.reply_to_session'),?3) IS ?3
+            UNION ALL SELECT r.id,r.created_at,j.value FROM replies r, json_each(r.prompt,'$.answered_ids') j
+            UNION ALL SELECT r.id,r.created_at,a.prompt_id FROM replies r
+              JOIN commander_explicit_answers a ON a.reply_id=r.id
+         ), answers AS (
+            SELECT ask,MIN(created_at) AS answered_at FROM links WHERE id>ask AND typeof(ask)='integer' GROUP BY ask
+         )
+         SELECT q.id,source,target,prompt,kind,created_at,operator_device_id,answered_at,
+            CASE WHEN json_valid(attribution_json) THEN json_extract(attribution_json,'$.reply_text') END AS reply_text,
+            CASE WHEN answered_at IS NOT NULL THEN 'answered'
+                 WHEN source='terminal' THEN NULL
+                 WHEN acked_at IS NOT NULL OR highest_stage IN ('confirmed','dropped','suppressed','abandoned')
+                   OR EXISTS (SELECT 1 FROM prompt_queue_recipient_ack a
+                              WHERE a.prompt_id=q.id AND a.recipient IN (?1,?2,'supervisor')) THEN 'settled'
+                 WHEN EXISTS (SELECT 1 FROM prompt_queue_recipient_seen s
+                              WHERE s.prompt_id=q.id AND s.recipient IN (?1,?2,'supervisor')
+                                AND s.source IN {SURFACED_RECEIPT_SOURCES_SQL}) THEN 'surfaced'
+                 WHEN processed_at IS NOT NULL OR transport_delivered_at IS NOT NULL THEN 'uncertain'
+                 ELSE 'pending' END AS delivery
+          FROM prompt_queue q LEFT JOIN answers ON answers.ask=q.id
+          WHERE factory_session IS ?3 AND (
+            (source LIKE 'commander:%' AND operator_verified=1 AND origin_kind='paired_device'
+             AND origin_agent_id IS NOT NULL AND (target IN (?1,?2) OR (target='supervisor' AND ?3 IS NOT NULL))
+             AND julianday(created_at) BETWEEN julianday(?4) AND julianday(?5))
+            OR (source='terminal' AND target='terminal-history' AND processed_at IS NOT NULL))
+          ORDER BY julianday(created_at) DESC, id DESC"),
+        &[name, id, session, &handoff.registered_at, &Utc::now().to_rfc3339()],
+    )?;
+    handoff.operator_asks = operator_asks(&handoff.directions);
+    // Exclude the envelope's reply text copy from both serialized views.
+    for row in &mut handoff.directions {
+        if let Some(fields) = row.as_object_mut() {
+            fields.remove("reply_text");
+            fields.retain(|_, v| !v.is_null());
+        }
+        if matches!(row["delivery"].as_str(), Some("uncertain" | "pending")) {
+            handoff.pending.push(row.clone());
+        }
+    }
+    Ok(())
 }
 
 /// cas-131a: an ask lost among 64 id-only directions across a restart. Every
@@ -343,25 +407,16 @@ fn snapshot(
 /// supervisor reply in this session, explicit or mirrored, whose `reply_to`
 /// names the ask and whose kind is answer or status; a schema-1 reply has no
 /// kind and decodes as an answer.
-fn operator_asks(conn: &Connection, directions: &[Value], session: &Option<String>) -> Result<Vec<Value>> {
+fn operator_asks(directions: &[Value]) -> Vec<Value> {
     const ACKS: &[&str] = &["ok", "okay", "k", "yes", "yep", "yeah", "sure", "thanks", "thank you", "thx", "ty",
         "got it", "sounds good", "cool", "go", "go ahead", "no", "nope", "👍", "🙏", "✅", "👌"];
-    let answers = rows(
-        conn,
-        "prompt_queue",
-        "SELECT CASE WHEN json_valid(prompt) THEN json_extract(prompt,'$.reply_to') END AS ask, MIN(created_at) AS answered_at FROM prompt_queue WHERE factory_session IS ?1 AND lower(target)='operator' AND source='supervisor' AND COALESCE(kind, CASE WHEN json_valid(prompt) THEN json_extract(prompt,'$.kind') END, 'answer') IN ('answer','status') GROUP BY 1",
-        &[session],
-    )?;
-    let replies = rows(
-        conn,
-        "prompt_queue",
-        "SELECT id, json_extract(attribution_json,'$.reply_text') AS text FROM prompt_queue WHERE factory_session IS ?1 AND source LIKE 'commander:%' AND CASE WHEN json_valid(attribution_json) THEN json_type(attribution_json,'$.reply_text') END = 'text'",
-        &[session],
-    )?;
     let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut asks: Vec<Value> = Vec::new();
     let candidates = directions.iter().rev().filter_map(|direction| {
-        let reply = replies.iter().find(|row| row["id"] == direction["id"]).and_then(|row| row["text"].as_str());
+        if direction["delivery"] == "settled" {
+            return None;
+        }
+        let reply = direction["reply_text"].as_str();
         let text = collapse(reply.or(direction["prompt"].as_str()).unwrap_or_default());
         let key = text.to_lowercase();
         if key.is_empty() || ACKS.contains(&key.trim_end_matches(['.', '!', '?'])) {
@@ -371,21 +426,21 @@ fn operator_asks(conn: &Connection, directions: &[Value], session: &Option<Strin
         if ask.len() < text.len() {
             ask.push('…');
         }
-        Some(serde_json::json!({"id": direction["id"], "key": key, "ask": ask, "at": direction["created_at"]}))
-    });
-    for mut ask in candidates {
-        asks.retain(|other| other["key"] != ask["key"]);
-        let answered_at = answers.iter().find(|row| row["ask"] == ask["id"]).map(|row| row["answered_at"].clone());
-        let (status, next_step) = match answered_at {
-            Some(_) => ("answered", "confirm it is done; finish it if not"),
-            None => ("unanswered", "answer it or do it now"),
+        let (status, next_step) = if !direction["answered_at"].is_null() {
+            ("answered", "check the recorded answer before taking further action")
+        } else if direction["delivery"] == "uncertain" {
+            ("uncertain", "check with the operator before acting. Do not replay")
+        } else {
+            ("unanswered", "answer it or do it now")
         };
-        ask["status"] = status.into();
-        ask["answered_at"] = answered_at.unwrap_or(Value::Null);
-        ask["next_step"] = next_step.into();
+        Some(serde_json::json!({"id": direction["id"], "key": key, "ask": ask, "at": direction["created_at"],
+            "status": status, "answered_at": direction["answered_at"], "next_step": next_step}))
+    });
+    for ask in candidates {
+        asks.retain(|other| other["key"] != ask["key"]);
         asks.push(ask);
     }
-    Ok(asks)
+    asks
 }
 
 pub(super) fn end_reason(conn: &Connection, id: &str) -> Result<String> {

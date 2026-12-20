@@ -94,14 +94,24 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
             let report = queue.message_delivery_report(*id).unwrap().unwrap();
             assert_eq!(report.stage, cas_store::DeliveryStage::Gated);
         }
-        // cas-1dbd: the ending supervisor already read a phone ship-now and a
-        // passing meeting mention; the operator then typed a hold in the pane,
-        // and an older pane go is captured last.
+        // A busy pane received the transport but never confirmed a turn. An
+        // explicit acknowledgement can also leave processed_at unset.
+        let acked = queue.enqueue_operator_message("commander:fixture@Phone", "ending", "Already handled.",
+            Some("old-session"), None, None, false, None, &stamp).unwrap().id();
+        queue.ack(acked).unwrap();
+        assert!(queue.queued_prompt(acked).unwrap().unwrap().processed_at.is_none());
+        for (text, session, verified) in [("Other session", "other-session", true), ("Unverified", "old-session", false)] {
+            let id = queue.enqueue_operator_message("commander:fixture@Phone", "ending", text,
+                Some(session), None, None, false, None, &cas_store::OperatorStamp { verified, ..stamp.clone() }).unwrap().id();
+            queue.mark_transport_delivered(id).unwrap();
+        }
+        // cas-1dbd: the operator typed a hold in the pane, and an older pane
+        // go is captured last.
         let before = chrono::Utc::now();
-        let [ship, meeting] = ["Ship it to production now.", "FYI: review meeting at 2 PM."].map(|text| {
+        let [ship, meeting] = ["Ship it to production now.", "Schedule the review meeting at 2 PM."].map(|text| {
             let id = queue.enqueue_operator_message("commander:fixture@Phone", "ending", text,
                 Some("old-session"), None, None, false, None, &stamp).unwrap().id();
-            queue.mark_processed(id).unwrap();
+            queue.mark_transport_delivered(id).unwrap();
             (id, text)
         });
         let typed = |turn, text, at| (queue.record_terminal_transcript_turn("old-session", "pane", turn, text, at).unwrap(), text);
@@ -143,7 +153,20 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         queue.mark_processed(thanks).unwrap();
         let thanks_text = queue.queued_prompt(thanks).unwrap().unwrap().prompt;
         assert!(thanks_text.starts_with("[CAS reply: "), "{thanks_text}");
-        let directions = [(thanks, thanks_text.as_str()), zaprite, refunds, orders, hold, meeting, ship, (phone, "Go"), stale];
+        queue.record_recipient_surfaced(thanks, "ending", cas_store::SurfacingSource::ObservedWake).unwrap();
+        let directions = [(thanks, thanks_text.as_str()), zaprite, refunds, orders, hold, meeting, ship,
+            (acked, "Already handled."), (phone, "Go"), stale];
+        let ask = queue.record_operator_turn(&cas_store::OperatorTurn {
+            source: "supervisor", target: "operator", prompt: r#"{"kind":"ask","message":"Which build?"}"#,
+            factory_session: Some("old-session"), metadata: cas_store::OperatorTurnMetadata {
+                kind: Some("ask"), ..Default::default()
+            },
+        }).unwrap().id();
+        queue.mark_transport_delivered(ask).unwrap();
+        crate::store::open_reminder_store(&root).unwrap().create(
+            &ending.id, None, "Awaiting build choice", cas_store::ReminderTriggerType::Time,
+            Some(now + chrono::Duration::hours(1)), None, Some(&serde_json::json!({"operator_ask": ask})),
+            0, Some("old-session")).unwrap();
         handle_session_end(&HookInput { session_id: ending.id.clone(),
             reason: Some("prompt_input_exit".into()), ..Default::default() }, Some(&root)).unwrap();
         env.set("CAS_AGENT_ROLE", "supervisor");
@@ -160,16 +183,17 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
             "SELECT prompt FROM prompt_queue WHERE source = 'supervisor-handoff' AND target = ?1",
             [successor], |row| row.get(0)).unwrap();
         assert!(handoff.contains("Before acting, read each in the receipt and reconcile"), "{handoff}");
-        assert!(handoff.contains("OPEN OPERATOR ASKS (7)"), "{handoff}");
-        let open = [stale, ship, meeting, hold, orders, refunds, zaprite];
+        assert!(handoff.contains("OPEN OPERATOR ASKS (5)"), "{handoff}");
+        assert!(!handoff.contains("Already handled.") && !handoff.contains(ship.1), "{handoff}");
+        let open = [stale, meeting, hold, orders, zaprite];
         let asks: Vec<_> = open.map(|(_, text)| text.replace('\n', " ")).iter().enumerate().map(|(index, text)| {
             assert_eq!(handoff.matches(text.as_str()).count(), 1, "{handoff}");
             let at = handoff.find(&format!("{}. \"{text}\" at ", index + 1)).unwrap_or_else(|| panic!("ask {text} missing: {handoff}"));
             handoff[at..].lines().next().unwrap()
         }).collect();
-        assert!(asks[1].contains(": answered ") && asks[1].ends_with("next: confirm it is done; finish it if not."), "{handoff}");
-        assert!(asks[3].ends_with(": no answer recorded; next: answer it or do it now."), "{handoff}");
-        assert!(asks[5].contains(": answered "), "{handoff}");
+        assert_eq!(handoff.matches(&format!("Commander #{} delivery uncertain", meeting.0)).count(), 1, "{handoff}");
+        assert!(asks[1].contains("Do not replay"), "{handoff}");
+        assert!(asks[2].ends_with(": no answer recorded; next: answer it or do it now."), "{handoff}");
         let listed: Vec<_> = directions.iter().map(|(id, _)| {
             handoff.find(&format!("- #{id} at ")).unwrap_or_else(|| panic!("direction #{id} missing: {handoff}"))
         }).collect();
@@ -181,7 +205,21 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         assert_eq!(rows, directions, "{receipt}");
         let asks: Vec<_> = receipt["operator_asks"].as_array().unwrap().iter()
             .map(|ask| (ask["id"].as_i64().unwrap(), ask["status"].as_str().unwrap(), ask["at"].is_string())).collect();
-        assert_eq!(asks, open.map(|(id, _)| (id, if id == ship.0 || id == refunds.0 { "answered" } else { "unanswered" }, true)));
+        let history = [stale, ship, meeting, hold, orders, refunds, zaprite];
+        assert_eq!(asks, history.map(|(id, _)| (id, if id == ship.0 || id == refunds.0 { "answered" }
+            else if id == meeting.0 { "uncertain" } else { "unanswered" }, true)));
+        let pending = receipt["pending"].as_array().unwrap();
+        let commander: Vec<_> = pending.iter().filter(|row| row["source"] == "commander:fixture@Phone").collect();
+        assert_eq!(commander.len(), 2, "{pending:?}");
+        assert_eq!(commander[0]["id"], meeting.0);
+        assert_eq!(commander[0]["delivery"], "uncertain");
+        assert_eq!(commander[0]["operator_device_id"], "phone-1");
+        assert_eq!(commander[0]["prompt"], meeting.1);
+        assert_eq!(commander[1]["id"], phone);
+        assert!(pending.iter().any(|row| row["message"] == "Awaiting build choice"));
+        assert_eq!(pending.iter().filter(|row| row["id"] == ask && row["kind"] == "ask").count(), 1);
+        let original = queue.queued_prompt(meeting.0).unwrap().unwrap();
+        assert!(original.processed_at.is_some() && original.factory_session.as_deref() == Some("old-session"));
         for (id, body) in &carried {
             let row = queue.queued_prompt(*id).unwrap().unwrap();
             assert_eq!((row.target.as_str(), row.factory_session.as_deref()),
@@ -195,6 +233,7 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
                 "already-read, foreign-session or unstamped lookalike row {id} must not move");
         }
         let delivered = queue.poll_unseen_for_recipient(successor, Some(next_session), 100).unwrap();
+        assert!(!delivered.iter().any(|row| row.id == meeting.0 || row.prompt == meeting.1));
         for (id, body) in &carried {
             assert!(delivered.iter().any(|row| row.id == *id && row.prompt == *body),
                 "the successor's normal inbox must surface gated row {id}");

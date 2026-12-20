@@ -1076,6 +1076,9 @@ pub fn worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde() {
         ("foreign task owner", cas_types::TaskStatus::InProgress, 0, true, true, false, false),
         ("missing start binding", cas_types::TaskStatus::InProgress, 0, false, false, false, false),
         ("stale lease", cas_types::TaskStatus::InProgress, 0, false, true, true, false),
+        ("legacy review", cas_types::TaskStatus::InProgress, 6, false, true, false, false),
+        ("timed out", cas_types::TaskStatus::InProgress, 7, false, true, false, true),
+        ("renewed review", cas_types::TaskStatus::InProgress, 8, false, true, false, false),
         // cas-c730 / GH #1912: a parked delivery returned on a merge conflict, then restarted.
         ("conflict-returned delivery", cas_types::TaskStatus::AwaitingMerge, 5, false, true, false, false),
     ] {
@@ -1106,7 +1109,22 @@ pub fn worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde() {
             });
         }
         if reviewed == 1 { task.deliverables.review_envelope = Some("reviewed".into()); }
+        task.pending_verification = reviewed == 6;
         store.add(&task).unwrap();
+        if reviewed == 7 || reviewed == 8 {
+            let root = cas_root.path();
+            let now = chrono::Utc::now();
+            cas_store::create_verification_dispatch(root, &task.id, "w", "sup", now).unwrap();
+            cas_store::timeout_verification_dispatch(root, &task.id, now).unwrap().unwrap();
+            if reviewed == 7 {
+                // A timeout written by an older installation left its flag behind.
+                task.pending_verification = true;
+                store.update(&task).unwrap();
+            } else {
+                // A replacement is protected even if the separate flag write failed.
+                cas_store::create_verification_dispatch(root, &task.id, "w", "sup", now + chrono::Duration::minutes(10)).unwrap();
+            }
+        }
         if reviewed == 2 || reviewed == 5 {
             let receipt = cas_store::build_worker_completion_receipt(&cas_types::WorkerCompletionReceiptInput {
                 task_id: task.id.clone(), worker_agent_id: "w".into(), repo_selector: "project:fixture".into(),

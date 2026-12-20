@@ -370,7 +370,19 @@ fn blocked_task_is_named_not_rendered_as_idle() {
 /// name the dispatch and never tell the supervisor to wake the worker.
 #[test]
 fn merged_delivery_with_pending_verification_waits_on_verifier_cas_7fc3() {
-    let dispatch = "dispatch vdispatch-38f0 owned by bright-otter-99, deadline 2026-10-27 15:10 UTC";
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut task = cas_types::Task::new("cas-68a9".into(), "Docs-only delivery".into());
+    task.status = cas_types::TaskStatus::AwaitingMerge;
+    let deadline = chrono::Utc::now() + chrono::Duration::minutes(10);
+    cas_store::create_verification_dispatch(root, &task.id, "worker", "owner", deadline).unwrap();
+    cas_store::timeout_verification_dispatch(root, &task.id, deadline).unwrap().unwrap();
+    task.pending_verification = true;
+    assert!(pending_verification_summary(root, &task).is_none());
+    task.pending_verification = false;
+    let renewed = cas_store::create_verification_dispatch(root, &task.id, "worker", "owner", deadline).unwrap();
+    let dispatch = pending_verification_summary(root, &task).unwrap();
+    assert!(dispatch.contains(&renewed.id));
     for (status, merged) in [
         (cas_types::TaskStatus::AwaitingMerge, true),
         (cas_types::TaskStatus::Blocked, false),
@@ -378,11 +390,11 @@ fn merged_delivery_with_pending_verification_waits_on_verifier_cas_7fc3() {
         let out = format_assigned_task_info(
             None,
             None,
-            Some(("cas-68a9", "Docs-only delivery", status)),
+            Some((&task.id, &task.title, status)),
             merged,
-            Some(dispatch),
+            Some(&dispatch),
         );
-        assert!(out.contains(dispatch), "{out}");
+        assert!(out.contains(&dispatch), "{out}");
     }
 }
 

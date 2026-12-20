@@ -227,17 +227,15 @@ pub(super) fn landed_takeover(
     let Some(anchor) = task.deliverables.factory_branch_anchor.as_deref() else {
         return Ok(None);
     };
-    let verdict = crate::store::open_verification_store(root)
-        .map_err(|error| format!("Cannot open takeover verification store: {error}"))?
-        .get_latest_for_task(&task.id)
+    let (dispatch, verdict) = cas_store::current_verification(root, &task.id)
         .map_err(|error| format!("Cannot read takeover verification: {error}"))?;
-    let Some(verdict) = verdict.filter(|verdict|
-        verdict.verification_type == VerificationType::Task
-            && verdict.status == VerificationStatus::Approved)
+    let Some(dispatch) = dispatch.filter(|d| d.state == cas_types::VerificationDispatchState::Resolved)
     else { return Ok(None) };
-    let Some(dispatch_id) = verdict.dispatch_id.as_deref() else { return Ok(None) };
-    let dispatch = cas_store::get_verification_dispatch(root, dispatch_id)
-        .map_err(|error| format!("Cannot read takeover dispatch: {error}"))?;
+    if !verdict.is_some_and(|row| row.verification_type == VerificationType::Task
+        && row.status == VerificationStatus::Approved)
+    {
+        return Ok(None);
+    }
     let Some(candidate) = premerge_verification::candidate_for_dispatch(root, &dispatch)?
     else { return Ok(None) };
     if candidate.task_id != task.id

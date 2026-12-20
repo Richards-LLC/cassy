@@ -505,8 +505,6 @@ impl CasCore {
                 {
                     cas_store::timeout_verification_dispatch(&self.cas_root, &req.id, chrono::Utc::now())
                         .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, format!("Failed to persist verification timeout: {error}")))?;
-                    persist_close_flags(task_store.as_ref(), &task, |task| task.pending_verification = false)
-                        .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
                     task.pending_verification = false;
                     renew_expired_task_dispatch = Some(dispatch.id);
                 }
@@ -537,16 +535,6 @@ impl CasCore {
                             ),
                             data: None,
                         })?;
-                        persist_close_flags(task_store.as_ref(), &task, |task| {
-                            task.pending_verification = false;
-                        })
-                            .map_err(|error| McpError {
-                                code: ErrorCode::INTERNAL_ERROR,
-                                message: Cow::from(format!(
-                                    "Failed to project exact verification timeout: {error}"
-                                )),
-                                data: None,
-                            })?;
                         return Ok(Self::tool_error(gate_preflight::refusal_reply(gate_refusals, crate::gates::tag("G-34", gate_text::verification_timeout_message(
                             &req.id,
                             required_verification_type(task.task_type),
@@ -2392,13 +2380,10 @@ impl CasCore {
             if receipt != anchor || !commit_is_merged_into_parent(&close_project_root, &receipt, &resolved_parent_branch) {
                 return None;
             }
-            let prior = self.open_verification_store().ok()?.get_latest_for_task(&task.id).ok()??;
-            if prior.status != VerificationStatus::Error { return None; }
-            match cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id).ok()? {
-                None if prior.dispatch_id.is_none() => {}
-                Some(dispatch) if dispatch.state == cas_types::VerificationDispatchState::Resolved
-                    && prior.dispatch_id.as_deref() == Some(dispatch.id.as_str()) => {}
-                _ => return None,
+            let (dispatch, prior) = cas_store::current_verification(&self.cas_root, &task.id).ok()?;
+            let prior = prior.filter(|row| row.status == VerificationStatus::Error)?;
+            if dispatch.is_some_and(|d| d.state != cas_types::VerificationDispatchState::Resolved) {
+                return None;
             }
             Some((actor.id, receipt, prior))
         }).flatten();

@@ -170,8 +170,8 @@ consumer_for_tests={package="consumer",path="../crates/consumer"}
         self.assertEqual(plan["commands"], commands)
         split = impact.lane_split(self.root, plan)
         self.assertEqual(split["build"], commands[0]["args"])
-        self.assertEqual(split["local"], ["scripts/run-scoped-tests.sh -p cas-runtime --lib"])
-        self.assertEqual([row["args"] for row in split["worker"]], [["-p", "cas-runtime", "--lib"]])
+        self.assertEqual(split["local"], ["scripts/run-scoped-tests.sh -p cas-runtime --tests"])
+        self.assertEqual([row["args"] for row in split["worker"]], [["-p", "cas-runtime", "--tests"]])
 
         # A local test edit must not narrow a package that also consumes the
         # changed crate. An unedited CLI suite can exercise that dependency.
@@ -271,7 +271,7 @@ consumer_for_tests={package="consumer",path="../crates/consumer"}
 
     def test_lane_keeps_registry_audits_in_own_selection_for_production_rust(self):
         audit = '(package(cas) and binary(cas) and test(gates::registry_tests::))'
-        for path in ('cas-cli/src/alpha.rs', 'crates/shared/src/tests.rs', 'unknown.rs'):
+        for path in ('cas-cli/src/alpha.rs', 'crates/shared/src/handlers/handlers_tests/basic.rs', 'unknown.rs'):
             with self.subTest(path=path):
                 self.put(path, 'fn changed(role: Role) { if role == Worker { anyhow::bail!("denied"); } }\n')
                 self.commit()
@@ -295,6 +295,29 @@ consumer_for_tests={package="consumer",path="../crates/consumer"}
         # new lib-test build for an otherwise integration-only lane.
         split = impact.lane_split(self.root, self.select('cas-cli/tests/alpha_test.rs'))
         self.assertNotIn(audit, split['own'])
+
+    def test_feature_gated_member_uses_cli_feature_outside_the_capped_worker(self):
+        for path, feature in [('cas-cli', 'default=["mcp-proxy"]\nmcp-proxy=["shared/mcp-proxy"]'),
+                              ('crates/shared', 'mcp-proxy=[]')]:
+            manifest = self.root / path / 'Cargo.toml'
+            self.put(manifest, manifest.read_text() + '\n[features]\n' + feature + '\n')
+        self.put('crates/shared/src/lib.rs', 'mod service; mod coordination;\n')
+        gate = '#[cfg(feature = "mcp-proxy")]\n'
+        self.put('crates/shared/src/service/mod.rs', gate + 'mod external_verification;\n')
+        self.put('crates/shared/src/coordination.rs', gate + 'pub mod stakeholder_contacts;\n')
+        children = ['service/external_verification.rs', 'coordination/stakeholder_contacts.rs']
+        for child in children:
+            self.put('crates/shared/src/' + child, '')
+        self.commit()
+        for child in children:
+            with self.subTest(child=child):
+                self.base = self.git('rev-parse', 'HEAD')
+                split = impact.lane_split(self.root, self.select('crates/shared/src/' + child))
+                self.assertEqual(split['local'], ['scripts/run-scoped-tests.sh -p shared --tests --features mcp-proxy'])
+                self.assertEqual(split['worker'], [])
+                self.assertIn('mcp-proxy', split['limitations'][0])
+                self.assertIn('cas', split['build'])
+                self.assertIn('package(shared)', split['lane'])
 
     def test_zero_base_uses_trusted_fallback(self):
         self.select()

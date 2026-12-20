@@ -230,9 +230,9 @@ stub="$(make_stub cargo-nextest-empty 0 <<'EOF'
      Summary [   0.004s] 0 tests run: 0 passed, 3929 skipped
 EOF
 )"
-expect fail "argv: nextest run -p cas-hub --lib" \
+expect fail "argv: nextest run -p cas-hub --tests" \
     "nextest: empty package selection (0 tests run)" \
-    env CARGO="${stub}" CARGO_CMD="nextest run" "${GUARD}" -p cas-hub --lib
+    env CARGO="${stub}" CARGO_CMD="nextest run" "${GUARD}" -p cas-hub --tests
 
 # The wrapper itself defaults to nextest; callers should not need to remember
 # CARGO_CMD on every scoped proof run.
@@ -242,9 +242,9 @@ stub="$(make_stub cargo-nextest-default 0 <<'EOF'
      Summary [   0.104s] 7 tests run: 7 passed, 12 skipped
 EOF
 )"
-expect pass "argv: nextest run -p cas-hub --lib" \
-    "nextest is the default runner for a direct package" \
-    env CARGO="${stub}" "${GUARD}" -p cas-hub --lib
+expect pass "argv: nextest run -p cas-mcp-server --tests --features mcp-proxy" \
+    "nextest is the default runner for a feature-gated package" \
+    env CARGO="${stub}" "${GUARD}" -p cas-mcp-server --tests --features mcp-proxy
 
 # ---------------------------------------------------------------------------
 # Preflight — a relative $ZIG must be rejected BEFORE cargo is invoked.

@@ -1486,6 +1486,9 @@ fn gate_changes(repo: &Path, from: &str, to: &str) -> Measure<Vec<String>> {
         specs.push((path.to_owned(), path, kind));
         if let Some(root) = path.strip_suffix(".rs") && !root.ends_with("/build") {
             specs.push((format!("{root}/"), path, kind));
+        } else if let Some(root) = path.strip_suffix('/') && root.contains("/src/") && kind == "guard" {
+            // Directory-backed guards keep their per-file labels across a move to name.rs.
+            specs.push((format!("{root}.rs"), path, kind));
         }
     }
     args.extend(specs.iter().map(|(spec, ..)| spec.as_str()));
@@ -1868,6 +1871,10 @@ mod tests {
             ("crates/cas-hooks/src/handlers/handlers_events/worker_denied_tools.rs", Some("guard worker_denied_tools")),
             ("crates/cas-hooks/src/handlers/handlers_middle/session_stop/stop_flow.rs", Some("guard stop_flow")),
             ("cas-cli/src/hooks/handlers.rs", Some("guard handlers")),
+            ("cas-cli/src/hooks.rs", Some("guard hooks")),
+            ("crates/cas-hooks/src.rs", None),
+            ("cas-cli/src/builtins/skills.rs", None),
+            (".claude/rules.rs", None),
             ("cas-cli/src/hooks_app_tests/fixtures.rs", None),
             ("cas-cli/src/ops/workflow_host.rs", Some("guard workflow_host")),
             ("crates/cas-workflow/src/host.rs", Some("guard host")),
@@ -1891,6 +1898,8 @@ mod tests {
             ("crates/cas-delivery/src/epic_eta.rs", None),
             ("crates/cas-factory-ops/build.rs", Some("guard build")),
             ("crates/cas-factory-ops/src/gates/declarations.rs", Some("guard declarations")),
+            ("crates/cas-factory-ops/src/gates.rs", Some("guard gates")),
+            ("crates/cas-factory-ops/src/gates_extra.rs", None),
             ("crates/cas-factory-ops/src/worktree/git/branch_ops.rs", None),
             ("cas-cli/src/worktree/git/porcelain.rs", Some("guard porcelain")),
             ("crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops.rs", Some("close gate")),

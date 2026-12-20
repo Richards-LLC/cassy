@@ -1,6 +1,6 @@
 //! Regression checks for platform, process and test-crate build boundaries.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use syn::{Attribute, Block, Expr, Item, Meta, Stmt, UseTree, visit::Visit};
 
 const DAEMON: &str = "crates/cas-factory-runtime/src/factory/daemon";
@@ -11,8 +11,7 @@ fn runtime_safeguards_stay_enabled_with_test_support() {
     assert!(!cas::in_unit_test_process());
 }
 
-fn module_root(module: &str) -> PathBuf {
-    let root = cas::test_paths::workspace_root().join(module);
+fn module_root(root: &Path) -> PathBuf {
     if root.with_extension("rs").is_file() { root.with_extension("rs") } else { root.join("mod.rs") }
 }
 
@@ -50,13 +49,73 @@ fn cfg(attrs: &[Attribute]) -> impl Iterator<Item = Meta> {
     attrs.iter().filter(|a| a.path().is_ident("cfg")).map(|a| a.parse_args().unwrap())
 }
 
-fn setting(meta: &Meta, name: &str, value: &str) -> bool {
-    matches!(meta, Meta::NameValue(pair) if pair.path.is_ident(name)
-        && matches!(&pair.value, Expr::Lit(lit) if matches!(&lit.lit, syn::Lit::Str(s) if s.value() == value)))
+fn setting(meta: &Meta, name: &str) -> Option<String> {
+    let Meta::NameValue(pair) = meta else { return None };
+    let Expr::Lit(lit) = &pair.value else { return None };
+    let syn::Lit::Str(s) = &lit.lit else { return None };
+    pair.path.is_ident(name).then(|| s.value())
 }
 
 fn terms(list: &syn::MetaList) -> syn::punctuated::Punctuated<Meta, syn::Token![,]> {
     list.parse_args_with(syn::punctuated::Punctuated::parse_terminated).unwrap()
+}
+
+fn linux_only(attrs: &[Attribute]) -> bool {
+    fn requires_linux(m: &Meta) -> bool {
+        setting(m, "target_os").as_deref() == Some("linux")
+            || matches!(m, Meta::List(list) if list.path.is_ident("all") && terms(list).iter().any(requires_linux))
+    }
+    cfg(attrs).any(|m| requires_linux(&m))
+}
+
+// Follow declarations so a cfg applies to the entire module, including file children.
+fn function_scopes(root: &Path) -> Vec<(String, bool)> {
+    fn read(path: PathBuf, dir: PathBuf, inherited: bool) -> (Vec<Item>, PathBuf, PathBuf, bool) {
+        let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+        let file = syn::parse_file(&source).unwrap();
+        (file.items, dir, path.parent().unwrap().to_owned(), inherited || linux_only(&file.attrs))
+    }
+    let mut pending = vec![read(module_root(root), root.to_owned(), false)];
+    let mut found = Vec::new();
+    while let Some((items, dir, path_base, linux)) = pending.pop() {
+        for item in items {
+            match item {
+                Item::Fn(f) => found.push((f.sig.ident.to_string(), linux || linux_only(&f.attrs))),
+                Item::Mod(m) => {
+                    let gated = linux || linux_only(&m.attrs);
+                    let child = dir.join(m.ident.to_string());
+                    if let Some((_, items)) = m.content {
+                        pending.push((items, child.clone(), child, gated));
+                    } else if let Some(path) = m.attrs.iter().find_map(|a| setting(&a.meta, "path")) {
+                        // #[path] is relative to the declaring file, even in name.rs.
+                        let path = path_base.join(path);
+                        let parent = path.parent().unwrap().to_owned();
+                        pending.push(read(path, parent, gated));
+                    } else {
+                        pending.push(read(module_root(&child), child, gated));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn linux_cfg_follows_inline_and_file_modules_without_leaking_to_peers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("mod.rs"), r#"
+        #[cfg(target_os = "linux")] mod inline { fn inside() {} }
+        #[cfg(all(test, target_os = "linux"))] mod child;
+        mod sibling { fn peer() {} }
+    "#).unwrap();
+    std::fs::write(root.join("child.rs"), "fn external() {}").unwrap();
+    let functions = function_scopes(root);
+    for (name, linux) in [("inside", true), ("external", true), ("peer", false)] {
+        assert!(functions.contains(&(name.to_owned(), linux)), "{name}");
+    }
 }
 
 fn test_support(meta: Meta) -> bool {
@@ -67,7 +126,7 @@ fn test_support(meta: Meta) -> bool {
     let terms = terms(&list);
     terms.len() == 2
         && terms.iter().any(|m| m.path().is_ident("test"))
-        && terms.iter().any(|m| setting(m, "feature", "test-support"))
+        && terms.iter().any(|m| setting(m, "feature").as_deref() == Some("test-support"))
 }
 
 fn exports(tree: &UseTree, name: &str) -> bool {
@@ -81,22 +140,24 @@ fn exports(tree: &UseTree, name: &str) -> bool {
 
 #[test]
 fn warning_only_symbols_are_scoped_to_the_builds_that_use_them() {
-    for (module, prefix, required) in [
-        ("cas-cli/src/cli/factory", "parse_num_threads_from_proc_stat", 5),
-        ("cas-cli/src/cli/factory/wedged", "is_zombie_state", 3),
-        ("crates/cas-runtime/src/server_signals", "parse_starttime_from_stat", 1),
-        ("crates/cas-mcp-server/src/daemon_tests", "parse_starttime_from_stat", 2),
+    let workspace = cas::test_paths::workspace_root();
+    let factory = function_scopes(&workspace.join("cas-cli/src/cli/factory"));
+    let signals = function_scopes(&workspace.join("crates/cas-runtime/src/server_signals"));
+    let daemon = function_scopes(&workspace.join("crates/cas-mcp-server/src/daemon"));
+    for (functions, prefix, required) in [
+        (&factory, "parse_num_threads_from_proc_stat", 5),
+        (&factory, "is_zombie_state", 3),
+        (&signals, "parse_starttime_from_stat", 1),
+        (&daemon, "parse_starttime_from_stat", 2),
     ] {
         let mut found = 0;
-        for item in items(module, prefix) {
-            if let Item::Fn(f) = item
-                && f.sig.ident.to_string().starts_with(prefix)
-            {
-                assert!(cfg(&f.attrs).any(|m| setting(&m, "target_os", "linux")), "{} must be Linux-only", f.sig.ident);
+        for (name, linux) in functions {
+            if name.starts_with(prefix) {
+                assert!(*linux, "{name} must be Linux-only");
                 found += 1;
             }
         }
-        assert!(found >= required, "{module}: missing {prefix} helpers or tests");
+        assert!(found >= required, "missing {prefix} helpers or tests");
     }
 
     let factory = items("crates/cas-factory-runtime/src/factory", "intro_prompt");
@@ -110,7 +171,7 @@ fn warning_only_symbols_are_scoped_to_the_builds_that_use_them() {
     }
 
     // Helpers are compiled independently for each integration binary.
-    let source = std::fs::read_to_string(module_root("cas-cli/tests/support")).unwrap();
+    let source = std::fs::read_to_string(module_root(&workspace.join("cas-cli/tests/support"))).unwrap();
     let file = syn::parse_file(&source).unwrap();
     assert!(
         file.attrs.iter().any(|attr| {
@@ -166,6 +227,22 @@ fn guarded(stmt: &Stmt) -> bool {
         && named(&call.func, "ignore_sigpipe_for_server") && call.args.is_empty())
 }
 
+fn guarded_at_startup(block: &Block, name: &str) -> bool {
+    let Some(guard) = block.stmts.iter().position(guarded) else { return false };
+    let before = &block.stmts[..guard];
+    let after = &block.stmts[guard + 1..];
+    match name {
+        "serve_foreground" | "serve_execute" => before.iter().all(|s| matches!(s, Stmt::Item(_))),
+        "serve" => matches!(after, [Stmt::Expr(Expr::Call(c), _)] if named(&c.func, "serve_requests")),
+        // A parent can disconnect during boot progress, before daemon.run().
+        "run_daemon" | "run_daemon_with_boot_progress" => !after.is_empty() && before.iter().all(|s| {
+            matches!(s, Stmt::Item(_)) || matches!(s, Stmt::Expr(Expr::Try(t), _)
+                if matches!(&*t.expr, Expr::Call(c) if named(&c.func, "validate_daemon_start")))
+        }),
+        _ => !after.is_empty(),
+    }
+}
+
 #[derive(Default)]
 struct Calls<'a>(Vec<&'a syn::ExprCall>);
 
@@ -177,14 +254,20 @@ impl<'a> Visit<'a> for Calls<'a> {
 }
 
 #[test]
-fn a_missing_startup_guard_is_not_supplied_by_a_nested_call() {
+fn startup_rejects_nested_and_late_guards() {
     let missing: Block = syn::parse_quote!({
         if verbose {
             ignore_sigpipe_for_server();
         }
         serve_requests();
     });
-    assert!(!missing.stmts.iter().any(guarded));
+    assert!(!guarded_at_startup(&missing, "serve_foreground"));
+    let late: Block = syn::parse_quote!({
+        let mut daemon = init_phase.run_with_progress()?;
+        ignore_sigpipe_for_server();
+        daemon.run().await
+    });
+    assert!(!guarded_at_startup(&late, "run_daemon_with_boot_progress"));
 }
 
 #[test]
@@ -199,15 +282,7 @@ fn every_long_lived_server_entry_point_ignores_sigpipe() {
         (DAEMON, "FactoryDaemon", "run"),
     ] {
         let block = body(module, owner, name);
-        let guard = block.stmts.iter().position(guarded).unwrap_or_else(|| panic!("{name} must ignore SIGPIPE"));
-        match name {
-            "serve_foreground" | "serve_execute" => {
-                assert!(block.stmts[..guard].iter().all(|s| matches!(s, Stmt::Item(_))), "{name} must guard at startup");
-            }
-            "serve" => assert!(matches!(&block.stmts[guard + 1..], [Stmt::Expr(Expr::Call(c), _)]
-                if named(&c.func, "serve_requests")), "bridge must guard after its banner and before serving"),
-            _ => assert!(guard + 1 < block.stmts.len(), "{name} must guard before serving"),
-        }
+        assert!(guarded_at_startup(&block, name), "{name} must ignore SIGPIPE at startup");
     }
 
     // The legacy fork entry delegates signal setup to the shared constructor.

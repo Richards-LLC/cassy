@@ -505,12 +505,59 @@ pub fn scan(root: &Path, registry: &[(String, String, String, String)]) -> Audit
     scan_against(root, registry, &target)
 }
 
-pub fn scan_against(root: &Path, registry: &[(String, String, String, String)], target: &str) -> Audit {
+#[derive(Default)]
+struct RustFile {
+    functions: Vec<Function>,
+    sites: Vec<refusals::Site>,
+    gap: Option<String>,
+}
+
+// Keep ASTs local to each worker. Only the owned summaries cross threads,
+// in path order, before any cross-file resolution. Scripts stay sequential.
+fn inventory(root: &Path, policy_files: Option<&BTreeSet<String>>) -> Vec<(PathBuf, Option<RustFile>)> {
     let mut paths = Vec::new();
     for dir in ["cas-cli/src", "crates", "scripts"] {
         files(&root.join(dir), &mut paths);
     }
     paths.sort();
+    let mut entries = paths.into_iter().map(|path| {
+        let rust = path.extension().is_some_and(|e| e == "rs").then(RustFile::default);
+        (path, rust)
+    }).collect::<Vec<_>>();
+    let width = ["CARGO_BUILD_JOBS", "CAS_FACTORY_CARGO_BUILD_JOBS"].into_iter()
+        .filter_map(|key| std::env::var(key).ok()?.trim().parse::<usize>().ok())
+        .fold(4, usize::min)
+        .min(std::thread::available_parallelism().map_or(1, usize::from))
+        .min(entries.len());
+    let pending = std::sync::Mutex::new(entries.iter_mut());
+    let scan = || loop {
+        let Some((path, rust)) = pending.lock().unwrap().next() else { break };
+        let Some(rust) = rust else { continue };
+        let Ok(source) = fs::read_to_string(path.as_path()) else { continue };
+        let relative = path.strip_prefix(root).unwrap().to_string_lossy();
+        match syn::parse_file(&source) {
+            Ok(file) => {
+                Functions { path: &relative, lines: source.lines().collect(), output: &mut rust.functions }
+                    .visit_file(&file);
+                if policy_files.is_some_and(|policy| refusals::policy_module(&relative, policy)) {
+                    refusals::rust(&relative, &source, &file, &mut rust.sites);
+                }
+            }
+            Err(e) => rust.gap = Some(format!("{relative}: AST scan failed: {e}")),
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..width {
+            if std::thread::Builder::new().spawn_scoped(scope, scan).is_err() {
+                break; // The caller drains the queue even if no threads are available.
+            }
+        }
+        scan();
+    });
+    entries
+}
+
+pub fn scan_against(root: &Path, registry: &[(String, String, String, String)], target: &str) -> Audit {
     let mut functions = Vec::new();
     let mut refusal_sites = Vec::new();
     let policy_files = registry.iter().filter(|(code, _, _, _)|
@@ -521,31 +568,14 @@ pub fn scan_against(root: &Path, registry: &[(String, String, String, String)], 
     let mut all_refused = BTreeSet::new();
     let mut all_overridden = BTreeSet::new();
     let mut audit = Audit::default();
-    for path in paths {
-        let relative = path
-            .strip_prefix(root)
-            .unwrap()
-            .to_string_lossy()
-            .to_string();
-        let Ok(source) = fs::read_to_string(&path) else {
-            continue;
-        };
-        if path.extension().is_some_and(|e| e == "rs") {
-            match syn::parse_file(&source) {
-                Ok(file) => {
-                    Functions {
-                    path: &relative,
-                    lines: source.lines().collect(),
-                    output: &mut functions,
-                }
-                    .visit_file(&file);
-                    if refusals::policy_module(&relative, &policy_files) {
-                        refusals::rust(&relative, &source, &file, &mut refusal_sites);
-                    }
-                },
-                Err(e) => audit.gaps.push(format!("{relative}: AST scan failed: {e}")),
-            }
+    for (path, rust) in inventory(root, Some(&policy_files)) {
+        if let Some(rust) = rust {
+            functions.extend(rust.functions);
+            refusal_sites.extend(rust.sites);
+            audit.gaps.extend(rust.gap);
         } else {
+            let relative = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            let Ok(source) = fs::read_to_string(&path) else { continue };
             refusals::script(&relative, &source, &policy_files, &mut refusal_sites);
             let executable = source.lines().filter(|line| !line.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n");
             let codes = bracket_codes(&executable, "");
@@ -943,18 +973,8 @@ fn audited_lines(root: &Path, path: &str, source: &str, policy_files: &BTreeSet<
 
 /// Every function `scan_against` collects, for cross-file helper resolution.
 fn tree_functions(root: &Path) -> Vec<Function> {
-    let mut paths = Vec::new();
-    for dir in ["cas-cli/src", "crates", "scripts"] {
-        files(&root.join(dir), &mut paths);
-    }
-    let mut functions = Vec::new();
-    for path in paths.iter().filter(|path| path.extension().is_some_and(|e| e == "rs")) {
-        let relative = path.strip_prefix(root).unwrap().to_string_lossy();
-        if let Ok(source) = fs::read_to_string(path) && let Ok(file) = syn::parse_file(&source) {
-            Functions { path: &relative, lines: source.lines().collect(), output: &mut functions }.visit_file(&file);
-        }
-    }
-    functions
+    inventory(root, None).into_iter().filter_map(|(_, rust)| rust)
+        .flat_map(|rust| rust.functions).collect()
 }
 
 /// Whether the commits after `base` change anything `scan_against` audits, so

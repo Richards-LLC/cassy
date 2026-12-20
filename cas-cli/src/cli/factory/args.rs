@@ -316,7 +316,7 @@ pub enum FactoryCommands {
     /// Capped compile and named-test runner: a factory worker's only Cargo path (H-03).
     #[command(
         hide = true,
-        after_help = "Examples:\n  cas factory worker-check --cas-root \"$CAS_ROOT\" -- nextest run -p <crate> --lib -E 'test(<name>)'\n  cas factory worker-check --cas-root \"$CAS_ROOT\" -- jest path/to/file.test.ts\n\nJavaScript runners: vitest, jest or playwright, then repository-relative test files."
+        after_help = "Examples:\n  cas factory worker-check --cas-root \"$CAS_ROOT\" -- nextest run -p <crate> --lib -E 'test(<name>)'\n  cas factory worker-check --cas-root \"$CAS_ROOT\" -- nextest run -p cas-hub -E 'test(machine_protocol_tests)' --and nextest run -p cas-project -E 'test(m316_commander_turn_receipts)'\n  cas factory worker-check --cas-root \"$CAS_ROOT\" -- jest path/to/file.test.ts\n\nIn the Cassy workspace, join named runs for distinct crates with --and to share guards. Each crate needs a nonzero result.\nJavaScript runners: vitest, jest or playwright, then repository-relative test files."
     )]
     WorkerCheck {
         #[arg(long)]

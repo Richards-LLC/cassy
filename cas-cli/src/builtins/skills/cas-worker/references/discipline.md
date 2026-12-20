@@ -9,6 +9,14 @@ Workers compile and test Rust only through the capped runner, at a clean commit:
 
 <!-- cas-src:begin -->
 `CONTRIBUTING` names the scoped commands.
+For distinct crates on one clean commit, join named runs with `--and` to share workspace guards.
+Each crate keeps its own count, log and receipt. A failed or empty selection stops the group.
+
+```bash
+cas factory worker-check --cas-root "$CAS_ROOT" -- \
+  nextest run -p cas-hub -E 'test(machine_protocol_tests)' --and \
+  nextest run -p cas-project -E 'test(m316_commander_turn_receipts)'
+```
 <!-- cas-src:else -->
 The project's CLAUDE.md or AGENTS.md names the scoped commands.
 <!-- cas-src:end -->

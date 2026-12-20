@@ -110,7 +110,7 @@ pub(super) fn valid(proof: &Proof) -> bool {
                 matches!(part, std::path::Component::Normal(_))))
 }
 
-fn records(cas_root: &Path, repo: &Path, head: &str) -> Result<Vec<(PathBuf, CheckReceipt)>> {
+pub(super) fn records(cas_root: &Path, repo: &Path, head: &str) -> Result<Vec<(PathBuf, CheckReceipt)>> {
     let repo = repo.canonicalize()?;
     let directory = receipt_path(cas_root, &repo, head).parent().context("receipt directory")?.to_owned();
     let entries = match std::fs::read_dir(directory) {

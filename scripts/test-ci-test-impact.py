@@ -168,6 +168,10 @@ consumer_for_tests={package="consumer",path="../crates/consumer"}
                      "args": [arg for package in packages for arg in ("-p", package)], "stems": None}]
         plan = self.select("crates/cas-runtime/src/lib.rs")
         self.assertEqual(plan["commands"], commands)
+        split = impact.lane_split(self.root, plan)
+        self.assertEqual(split["build"], commands[0]["args"])
+        self.assertEqual(split["local"], ["scripts/run-scoped-tests.sh -p cas-runtime --lib"])
+        self.assertEqual([row["args"] for row in split["worker"]], [["-p", "cas-runtime", "--lib"]])
 
         # A local test edit must not narrow a package that also consumes the
         # changed crate. An unedited CLI suite can exercise that dependency.
@@ -267,24 +271,23 @@ consumer_for_tests={package="consumer",path="../crates/consumer"}
 
     def test_lane_keeps_registry_audits_in_own_selection_for_production_rust(self):
         audit = '(package(cas) and binary(cas) and test(gates::registry_tests::))'
-        for path in ('cas-cli/src/alpha.rs', 'crates/shared/src/lib.rs', 'unknown.rs'):
+        for path in ('cas-cli/src/alpha.rs', 'crates/shared/src/tests.rs', 'unknown.rs'):
             with self.subTest(path=path):
                 self.put(path, 'fn changed(role: Role) { if role == Worker { anyhow::bail!("denied"); } }\n')
                 self.commit()
                 split = impact.lane_split(self.root, impact.plan(self.root, self.base, '', None))
                 self.assertIn(audit, split['own'])
                 self.assertIn(audit, split['selected'])
-                # GH #2140: the regex/or own selection stays lane CI's; the
-                # worker gets admitted named-filter commands for its parts.
                 lib = ['nextest', 'run', '-p', 'cas', '--lib', '-E']
                 worker = [row['args'] for row in split['worker']]
                 if path == 'cas-cli/src/alpha.rs':
                     self.assertEqual(worker, [lib + ['test(alpha::) | test(gates::registry_tests::)']])
                     self.assertEqual(split['ci_only'], [])
-                else:
+                elif path == 'unknown.rs':
                     self.assertIn(lib + ['test(gates::registry_tests::)'], worker)
-                    if path == 'crates/shared/src/lib.rs':
-                        self.assertEqual(split['ci_only'], ['package(shared)'])
+                else:
+                    self.assertEqual(worker, [['-p', 'shared', '--tests']])
+                    self.assertEqual(split['ci_only'], ['package(shared)', audit])
                 self.assertTrue('--workspace' in split['build'] or any(
                     split['build'][i:i+2] == ['-p', 'cas'] for i in range(len(split['build']))))
                 self.base = self.git('rev-parse', 'HEAD')

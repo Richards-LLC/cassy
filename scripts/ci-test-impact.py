@@ -480,9 +480,9 @@ def lane_split(root, selection):
         selected = " or ".join(selected)
     embedded_filters = [f"package({name})" for name in selection.get("embedded_packages", [])]
     own = [row["filter"] for row in selection.get("file_contracts", [])] + embedded_filters
-    # GH #2140: `own` is lane CI's nextest expression. The capped worker admits
-    # only positive named filters per package and harness, so each own part
-    # also gets that admitted superset, or is named as lane-CI-only.
+    # Workers can check one package or run named tests. A package check
+    # doesn't execute tests, so keep the full package in lane CI.
+    checks = []
     worker, ci_only = {}, list(embedded_filters)
     def prove(package, harness, name):
         worker.setdefault((package, harness), []).append(f"test({name})")
@@ -502,6 +502,11 @@ def lane_split(root, selection):
         if name != "cas":
             own.append(f"package({name})")
             ci_only.append(f"package({name})")
+            member, manifest = crates[name]
+            tests = any("/tests/" in path or path.endswith(("/tests.rs", "_tests.rs"))
+                        for path in paths if path.startswith(member + "/"))
+            library = "lib" in manifest or (root / member / "src/lib.rs").is_file()
+            checks.append(["-p", name, "--lib" if library and not tests else "--tests"])
             continue
         modules = {p.split("/")[2].removesuffix(".rs") for p in paths if p.startswith("cas-cli/src/")}
         modules.update(*library_test_owners(root, paths).values())
@@ -525,7 +530,10 @@ def lane_split(root, selection):
     if any(path.endswith(".rs") and "/tests/" not in path for path in paths):
         audit = "(package(cas) and binary(cas) and test(gates::registry_tests::))"
         own.append(audit)
-        prove("cas", None, "gates::registry_tests::")
+        if direct and "cas" not in direct:
+            ci_only.append(audit)
+        else:
+            prove("cas", None, "gates::registry_tests::")
         selected = f"({selected}) or ({audit})" if selected else audit
         if not build:
             build = ["-p", "cas", "--lib"]
@@ -535,15 +543,16 @@ def lane_split(root, selection):
             if "--test" in build and "--lib" not in build:
                 build.append("--lib")
     own = " or ".join(own) or None
-    commands = []
+    local = [shlex.join(["scripts/run-scoped-tests.sh", *args]) for args in checks]
+    worker_args = checks.copy()
     for (package, harness), filters in sorted(worker.items(), key=lambda item: (item[0][0], item[0][1] or "")):
-        args = ["nextest", "run", "-p", package, *(["--lib"] if harness is None else ["--test", harness]),
-                "-E", " | ".join(sorted(set(filters)))]
-        commands.append({"args": args, "command": "cas factory worker-check --cas-root \"$CAS_ROOT\" -- "
-                         + " ".join(shlex.quote(arg) for arg in args)})
+        worker_args.append(["nextest", "run", "-p", package, *(["--lib"] if harness is None else ["--test", harness]),
+                            "-E", " | ".join(sorted(set(filters)))])
+    commands = [{"args": args, "command": 'cas factory worker-check --cas-root "$CAS_ROOT" -- ' + shlex.join(args)}
+                for args in worker_args]
     parts = [own, selected if selection["mode"] == "scoped" else None]
     lane = " or ".join(f"({part})" for part in parts if part) or None
-    return {"build": build, "selected": selected, "own": own, "lane": lane, "worker": commands, "ci_only": ci_only}
+    return {"build": build, "selected": selected, "own": own, "lane": lane, "worker": commands, "local": local, "ci_only": ci_only}
 
 # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
 def lane_count(root, source, expression):
@@ -1063,8 +1072,10 @@ def lane(root, args):
         outputs = {"mode": selection["mode"], "base-source": selection["base_source"]}
         print(f"Lane impact: {selection['mode']} ({'; '.join(selection['reasons']) or 'delivery range'}); own: {split['own']}; lane: {split['lane']}")
         # GH #2140: the own expression above is lane CI's; these are the worker's.
-        print("Worker proof: " + ("; ".join(row["command"] for row in split["worker"]) or "none")
-              + "; lane CI only: " + (", ".join(split["ci_only"]) or "none"))
+        print("Worker proof: " + (" && ".join(row["command"] for row in split["worker"]) or "none"))
+        print("Tests left to lane CI: " + (", ".join(split["ci_only"]) or "none"))
+        for command in split["local"]:
+            print(f"Local package tests outside the factory: {command}")
         print("Subprocess suites: " + ", ".join(selection.get("subprocess_stems", [])))
         status = 0
     else:

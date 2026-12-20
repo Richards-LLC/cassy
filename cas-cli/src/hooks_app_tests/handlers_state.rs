@@ -194,10 +194,16 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         assert_eq!(handoff.matches(&format!("Commander #{} delivery uncertain", meeting.0)).count(), 1, "{handoff}");
         assert!(asks[1].contains("Do not replay"), "{handoff}");
         assert!(asks[2].ends_with(": no answer recorded; next: answer it or do it now."), "{handoff}");
-        let listed: Vec<_> = directions.iter().map(|(id, _)| {
-            handoff.find(&format!("- #{id} at ")).unwrap_or_else(|| panic!("direction #{id} missing: {handoff}"))
+        // Ten directions can exceed the startup byte budget. The preview
+        // must be a newest-first prefix, and the receipt must contain them all.
+        let listed: Vec<_> = handoff.lines().filter_map(|line| {
+            line.strip_prefix("- #")?.split_once(" at ")?.0.parse::<i64>().ok()
         }).collect();
-        assert!(listed.is_sorted(), "newest direction first: {handoff}");
+        assert!(listed.len() >= directions.len() - 1, "{handoff}");
+        assert_eq!(listed, &directions.map(|(id, _)| id)[..listed.len()], "{handoff}");
+        if listed.len() < directions.len() {
+            assert!(handoff.contains("- 1 additional row(s): see receipt."), "{handoff}");
+        }
         let receipt = handoff.lines().find_map(|line| line.strip_prefix("Receipt: ")).unwrap();
         let receipt: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(receipt).unwrap()).unwrap();
         let rows: Vec<_> = receipt["directions"].as_array().unwrap().iter()

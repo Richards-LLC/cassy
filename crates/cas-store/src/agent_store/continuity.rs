@@ -342,8 +342,7 @@ fn capture_prompts(conn: &Connection, handoff: &mut SessionEnd) -> Result<()> {
          WHERE processed_at IS NULL AND acked_at IS NULL AND source NOT LIKE 'commander:%'
            AND COALESCE(highest_stage,'') NOT IN ('confirmed','dropped','suppressed','abandoned')
            AND (factory_session IS NULL OR factory_session IS ?3)
-           AND (target IN (?1,?2) OR source IN (?1,?2)
-                OR (target='supervisor' AND factory_session=?3)) ORDER BY id",
+           AND (target IN (?1,?2) OR source IN (?1,?2)) ORDER BY id",
         &[name, id, session],
     )?;
     handoff.directions = rows(

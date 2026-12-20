@@ -508,7 +508,9 @@ fn retired_target(root: &Path, project: &Path, task: &Task, target: &str) -> Opt
 fn session_supervisor(root: &Path, session: &str) -> Result<Option<Agent>> {
     let agents = crate::store::open_agent_store(root)?;
     Ok(Application.live_session_supervisors(agents.as_ref(), session)
-        .into_iter().find_map(|id| agents.get(&id).ok().filter(|agent| agent.role == cas_types::AgentRole::Supervisor)))
+        .into_iter()
+        .filter_map(|id| agents.get(&id).ok())
+        .find(crate::supervisor_notices::is_live))
 }
 
 /// A parked delivery of this project whose branch tip a worker can still move.

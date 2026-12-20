@@ -950,6 +950,47 @@ mod tests {
         assert!(worker_alive, "the replacement daemon's worker was reaped");
         assert!(daemon_log("renamed").contains("\"worker_reap_skipped\""));
     }
+
+    /// cas-95b9: `cas factory --new` in one project ran a host-wide orphan
+    /// sweep that ended every session whose socket was missing. Another
+    /// project's live session, its socket briefly gone, keeps its daemon,
+    /// workers and record; this project's orphan is still ended.
+    #[test]
+    fn launch_sweep_spares_another_projects_live_session() {
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let ours = tempfile::tempdir().unwrap();
+        let theirs = tempfile::tempdir().unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let (worker_pgid, worker) = spawn_group("sleep", &["30"]);
+        let (our_pid, our_daemon) = spawn_group("sleep", &["30"]);
+        let (their_pid, their_daemon) = spawn_group("sleep", &["30"]);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        crate::ui::factory::process_groups::track(store.path(), "w1", "theirs", worker_pgid)
+            .unwrap();
+        save_session("ours", our_pid, ours.path());
+        let mut metadata = save_session("theirs", their_pid, theirs.path());
+        metadata.cas_root = Some(store.path().to_string_lossy().to_string());
+        SessionManager::new().save_metadata(&metadata).unwrap();
+
+        let killed = cleanup_orphaned_daemons(ours.path());
+        let their_alive =
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(their_pid as i32), None).is_ok();
+        let worker_alive =
+            nix::sys::signal::killpg(nix::unistd::Pid::from_raw(worker_pgid as i32), None).is_ok();
+        let manager = SessionManager::new();
+        let their_record = manager.find_session(Some("theirs")).unwrap().is_some();
+        let our_record = manager.find_session(Some("ours")).unwrap().is_some();
+        for pgid in [our_pid, their_pid, worker_pgid] {
+            kill_group(pgid);
+        }
+        let our_status = our_daemon.join().unwrap().unwrap();
+        their_daemon.join().unwrap().unwrap();
+        worker.join().unwrap().unwrap();
+        assert!(their_alive && worker_alive && their_record, "another project's session was ended");
+        assert_eq!(killed, 1);
+        assert_eq!(our_status.signal(), Some(libc::SIGTERM));
+        assert!(!our_record, "this project's orphan was left behind");
+    }
 }
 
 /// Kill all factory sessions
@@ -1019,18 +1060,24 @@ pub(super) fn kill_session_if_running(name: &str) -> Result<bool> {
     Ok(end_session_by_name(name)? == EndSessionOutcome::Ended)
 }
 
-/// Kill all orphaned daemon processes (running but socket gone)
-pub(super) fn cleanup_orphaned_daemons() -> usize {
+/// Kill this project's orphaned daemons (running but socket gone). A launch
+/// never ends another project's session, even while its socket is briefly
+/// missing (cas-95b9).
+pub(super) fn cleanup_orphaned_daemons(project_dir: &std::path::Path) -> usize {
     let manager = SessionManager::new();
     let sessions = match manager.list_sessions() {
         Ok(s) => s,
         Err(_) => return 0,
     };
+    let project_dir = project_dir.to_string_lossy();
 
     let mut killed = 0;
 
     for session in sessions {
-        if session.is_running && !session.socket_exists {
+        if session.is_running
+            && !session.socket_exists
+            && session.metadata.project_dir.as_deref() == Some(&*project_dir)
+        {
             match end_session_by_name(&session.name) {
                 Ok(EndSessionOutcome::Ended) => {
                     killed += 1;

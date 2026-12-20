@@ -1187,7 +1187,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         worker_host.as_ref().map(|host| host.name.as_str()),
         &names,
     );
-    let orphans_killed = lifecycle::cleanup_orphaned_daemons();
+    let orphans_killed = lifecycle::cleanup_orphaned_daemons(&project_root);
     if orphans_killed > 0 {
         tracing::info!("Cleaned up {} orphaned daemon(s)", orphans_killed);
     }

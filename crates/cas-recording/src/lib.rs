@@ -1,6 +1,10 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Terminal recording format and utilities for CAS Factory.
 //!
+//! Foundation (layer 1). No workspace dependencies are allowed.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-recording --lib -E 'test(=format::tests::test_event_serialization)'`.
+//!
 //! This crate provides the binary file format for recording and playing back
 //! terminal sessions from CAS Factory agents.
 //!

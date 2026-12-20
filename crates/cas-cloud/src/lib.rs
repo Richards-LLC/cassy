@@ -1,6 +1,11 @@
 //! Cassy cloud layer: push/pull sync, agent coordination, auth, embeddings
 //! and task proposals over Cassy Cloud.
 //!
+//! Services (layer 2). Workspace dependencies are limited to layer 1, `cas-project` and
+//! `cas-runtime`.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-cloud --lib -E 'test(=syncer::tests::test_sync_result_totals)'`.
+//!
 //! - [`CloudConfig`] - Cloud authentication and endpoint configuration
 //! - [`SyncQueue`] - Persistent queue for pending sync operations
 //! - [`CloudSyncer`] - Push/pull synchronization logic

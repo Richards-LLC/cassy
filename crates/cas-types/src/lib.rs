@@ -1,6 +1,10 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Core data types for CAS (Coding Agent System)
 //!
+//! Foundation (layer 1). No workspace dependencies are allowed.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-types --lib -E 'test(=task::tests::test_task_new)'`.
+//!
 //! This module contains the fundamental data structures used throughout CAS:
 //!
 //! - [`Entry`] - Memory entries that store learnings, preferences, and observations
@@ -20,7 +24,7 @@
 //! # Example
 //!
 //! ```rust,ignore
-//! use cas::types::{Entry, EntryType, MemoryTier};
+//! use cas_types::{Entry, EntryType, MemoryTier};
 //!
 //! let entry = Entry {
 //!     id: "2024-01-15-001".to_string(),

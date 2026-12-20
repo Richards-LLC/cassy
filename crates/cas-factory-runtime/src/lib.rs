@@ -2,6 +2,11 @@
 //! supervisor commands, the factory TUI, and the terminal UI components,
 //! themes, widgets and markdown rendering they draw with.
 //!
+//! Transport (layer 4). Workspace dependencies are limited to layers 1–3 except `cas-hooks`.
+//! Only `cas` may depend on this crate.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-factory-runtime --lib -E 'test(=factory::relay_token::tests::cas_ca22_relay_token_is_private_random_and_compared_exactly)'`.
+//!
 //! `cas` re-exports every module at its old `cas::ui::*` path. Calls that
 //! belong to the `cas` application (MCP handlers, hooks, the hub and the CLI)
 //! go through the hosts the application installs at load time.

@@ -1,8 +1,13 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! CAS Terminal Multiplexer
 //!
+//! Foundation (layer 1). Workspace dependencies are limited to `cas-factory-protocol`,
+//! `cas-pty`, `cas-recording`, `cas-types` and `ghostty_vt`.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-mux --lib -E 'test(=mux::tests::test_mux_add_pane)'`.
+//!
 //! A terminal multiplexer built on ghostty_vt + ratatui for CAS factory mode.
-//! Provides direct PTY control for reliable prompt injection into Claude instances.
+//! Routes input and renders PTY output for supervisor and worker panes.
 //!
 //! # Architecture
 //!

@@ -1,6 +1,10 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Safe Rust wrapper for libghostty-vt terminal emulation
 //!
+//! Foundation (layer 1). Workspace dependencies are limited to `ghostty_vt_sys`.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p ghostty_vt --lib -E 'test(=tests::test_feed_and_dump)'`.
+//!
 //! This crate provides a safe, ergonomic API for Ghostty's terminal emulation
 //! library. It handles memory management and provides Rust-native types.
 //!

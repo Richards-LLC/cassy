@@ -1,9 +1,8 @@
-//! Cassy - Coding Agent System
+//! Cassy CLI command dispatch, application host installation and library re-exports.
 //!
-//! A library for AI agents to build persistent memory across sessions.
+//! The composition root (layer 5) may depend on all four library layers.
 //!
-//! This crate provides unified task tracking, memory management, rules, and skills
-//! for AI coding agents.
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas --lib -E 'test(=cli::tests::cli_command_surface_snapshot_matches_the_clap_tree)'`.
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]

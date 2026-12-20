@@ -1,3 +1,8 @@
+//! Connects to upstream MCP servers, catalogs tools and dispatches calls.
+//!
+//! Foundation (layer 1). Workspace dependencies are limited to `cas-types`.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p code-mode-mcp --lib -E 'test(=tests::parse_dispatch_json_batch)'`.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 pub mod config;
 
@@ -54,20 +59,15 @@ type McpClientService = RunningService<rmcp::RoleClient, rmcp::model::ClientConf
 /// Protocol revision offered to upstream servers in `initialize`.
 const UPSTREAM_PROTOCOL_VERSION: rmcp::model::ProtocolVersion = rmcp::model::ProtocolVersion::V_2025_03_26;
 
-/// Client identity for the upstream handshake. rmcp's default client offers
-/// its newest revision (2026-07-28), which has no `initialize` handshake, so
-/// the proxy keeps offering the revision it has always negotiated.
+/// Keep the negotiated revision. The rmcp default (2026-07-28) omits `initialize`.
 fn upstream_client() -> rmcp::model::ClientConfig {
     let mut client = rmcp::model::ClientConfig::default();
     client.protocol_version = UPSTREAM_PROTOCOL_VERSION;
     client
 }
 
-/// Registered CAS actor that initiated a proxied upstream call.
-///
-/// The CAS MCP service constructs this from its registered agent store; it is
-/// deliberately separate from the JSON dispatch arguments so an upstream
-/// caller cannot nominate its own role, session, or task attribution.
+/// The MCP service gets caller identity from the registered agent store.
+/// Dispatch arguments cannot supply a role, session or task attribution.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProxyCaller {
     /// Stable registered CAS agent identifier.

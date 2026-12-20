@@ -1,6 +1,11 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! HPKE envelopes for the Commander operator inbox (cloud wire v1).
 //!
+//! Foundation (layer 1). No workspace dependencies are allowed. The library has no unit tests.
+//! The interop harness checks the browser command envelope.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-operator-crypto --test interop -E 'test(=rust_opens_and_reproduces_the_js_command_envelope)'`.
+//!
 //! One suite everywhere: DHKEM(P-256, HKDF-SHA256) / HKDF-SHA256 /
 //! AES-256-GCM (`0x0010/0x0001/0x0002`, base mode), as pinned by the cloud
 //! contract §6.6 and implemented in the browser by `@hpke/core` 1.9.0.

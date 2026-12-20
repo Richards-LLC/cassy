@@ -1,8 +1,12 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Factory orchestration for CAS multi-agent coordination.
 //!
-//! This crate provides the core orchestration logic for managing multiple
-//! Claude Code agents working together in a factory session.
+//! Foundation (layer 1). Workspace dependencies are limited to `cas-factory-protocol`,
+//! `cas-mux`, `cas-pty`, `cas-recording`, `cas-store` and `cas-types`.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-factory --lib -E 'test(=routing::tests::resolve_lane_specs_expands_one_registry_decision_per_slot)'`.
+//!
+//! Resolves agent specifications and orchestrates supervisor and worker panes.
 //!
 //! # Example
 //!

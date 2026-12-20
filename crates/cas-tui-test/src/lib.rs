@@ -1,6 +1,10 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! TUI Testing Framework
 //!
+//! Foundation (layer 1). No workspace dependencies are allowed.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-tui-test --lib -E 'test(=assert::tests::test_assert_region)'`.
+//!
 //! A PTY-based testing framework for terminal applications.
 //! Provides deterministic terminal execution with fixed size, environment,
 //! and locale settings.

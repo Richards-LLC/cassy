@@ -1,6 +1,10 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! PTY management for CAS factory mode
 //!
+//! Foundation (layer 1). Workspace dependencies are limited to `cas-types`.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-pty --lib -E 'test(=pty::tests::test_pty_config_default)'`.
+//!
 //! Provides cross-platform PTY management using portable-pty with:
 //! - Async read/write operations
 //! - Raw byte output (terminal parsing done by ghostty_vt)

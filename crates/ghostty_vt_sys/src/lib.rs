@@ -1,6 +1,10 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Low-level FFI bindings to libghostty-vt
 //!
+//! Foundation (layer 1). No workspace dependencies are allowed.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p ghostty_vt_sys --lib -E 'test(=handoff_tests::handoff_preserves_hidden_primary_and_alternate)'`.
+//!
 //! This crate provides raw C bindings to libghostty-vt, the terminal emulation
 //! library extracted from the Ghostty terminal emulator.
 //!

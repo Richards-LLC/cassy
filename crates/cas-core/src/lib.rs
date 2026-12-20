@@ -1,35 +1,10 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
-//! Core business logic for CAS (Coding Agent System)
+//! Shared hook framework, extraction, deduplication, memory hygiene,
+//! temporal search and synchronization for rules and skills.
 //!
-//! This crate provides the core business logic layer for CAS, independent of
-//! CLI or MCP concerns. It can be used as a library by external tools.
+//! Foundation (layer 1). Workspace dependencies are limited to `cas-store` and `cas-types`.
 //!
-//! # Architecture
-//!
-//! `cas-core` sits between the storage/embedding layers and the application layers:
-//!
-//! ```text
-//! ┌─────────────────────────────────────────┐
-//! │  Applications (CLI, MCP, Web)           │
-//! └─────────────────────────────────────────┘
-//!                     │
-//!                     ▼
-//! ┌─────────────────────────────────────────┐
-//! │  cas-core (business logic)              │ <-- This crate
-//! └─────────────────────────────────────────┘
-//!                     │
-//!             ┌───────┴───────┐
-//!             ▼               ▼
-//!       ┌───────────┐   ┌───────────┐
-//!       │ cas-store │   │ cas-types │
-//!       └───────────┘   └───────────┘
-//! ```
-//!
-//! # Features
-//!
-//! - Unified error handling across all CAS subsystems
-//! - Business logic for memory, task, rule, and skill management
-//! - No CLI or MCP dependencies - usable as a library
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-core --lib -E 'test(=memory::overlap::tests::specific_single_tag_scores)'`.
 //!
 //! # Example
 //!

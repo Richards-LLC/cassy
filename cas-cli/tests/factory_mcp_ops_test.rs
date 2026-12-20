@@ -40,6 +40,8 @@ use requests::{coord_req, factory_req};
 #[path = "factory_mcp_ops_test/responses.rs"]
 mod responses;
 use responses::{get_text, queued_notification_id, worker_status_block};
+#[path = "factory_mcp_ops_test/worker_context_status_tests.rs"]
+mod worker_context_status_tests;
 
 // =============================================================================
 // Test Fixture
@@ -5164,75 +5166,6 @@ async fn test_9829_worker_status_marks_stalled_worker_with_in_progress_task() {
         !ibis_block.contains("⚠ STALLED"),
         "a worker with no claimed task must never be marked STALLED. Got:\n{ibis_block}"
     );
-}
-
-/// GH #889: near-limit context is actionable only for an idle Codex worker;
-/// the status row must name the one-shot in-place recycle action and honor the
-/// configured occupancy threshold.
-#[tokio::test]
-async fn test_worker_status_recommends_recycle_for_idle_near_limit_codex() {
-    let codex_home = tempfile::tempdir().expect("codex home");
-    let clone = tempfile::tempdir().expect("worker clone");
-    let clone_path = clone.path().to_string_lossy().to_string();
-    let rollout = codex_home
-        .path()
-        .join("sessions/2026/09/17/rollout-near-limit.jsonl");
-    std::fs::create_dir_all(rollout.parent().expect("rollout parent"))
-        .expect("create rollout directory");
-    std::fs::write(
-        &rollout,
-        format!(
-            "{}\n{}\n",
-            serde_json::json!({
-                "type": "session_meta",
-                "payload": {"session_id": "near-limit-session", "cwd": clone_path}
-            }),
-            serde_json::json!({
-                "type": "event_msg",
-                "payload": {
-                    "type": "token_count",
-                    "info": {
-                        "last_token_usage": {"input_tokens": 850_000},
-                        "model_context_window": 1_000_000
-                    }
-                }
-            })
-        ),
-    )
-    .expect("write rollout");
-    let _guard = EnvGuard::set(&[(
-        "CODEX_HOME",
-        codex_home.path().to_str().expect("utf-8 codex home"),
-    )]);
-    let env = FactoryTestEnv::new();
-    std::fs::write(
-        env.cas_root.join("config.toml"),
-        "[factory]\ncontext_recycle_threshold_percent = 80\n",
-    )
-    .expect("write factory config");
-
-    let mut worker = Agent::new("near-limit-session".to_string(), "near-limit-codex".to_string());
-    worker.role = AgentRole::Worker;
-    worker
-        .metadata
-        .insert("worker_cli".to_string(), "codex".to_string());
-    worker.metadata.insert("clone_path".to_string(), clone_path);
-    worker.metadata.insert(
-        "worker_account_dir".to_string(),
-        codex_home.path().to_string_lossy().to_string(),
-    );
-    env.agent_store().register(&worker).expect("register worker");
-
-    let text = get_text(
-        &env.service
-            .factory_request(Parameters(factory_req("worker_status")))
-            .await
-            .expect("worker_status should succeed"),
-    );
-    let row = worker_status_block(&text, "near-limit-codex").expect("worker row");
-    assert!(row.contains("context: near-limit"), "{row}");
-    assert!(row.contains("RECYCLE RECOMMENDED"), "{row}");
-    assert!(row.contains("action=recycle_worker target=near-limit-codex"), "{row}");
 }
 
 // =============================================================================

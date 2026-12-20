@@ -798,6 +798,39 @@ fn a_review_retired_past_its_deadline_drops_the_queued_merge_once_cas_e5de() {
     assert_eq!(told_replaced, 1, "a replaced review still drops its queued merge once, naming its successor");
 }
 
+#[tokio::test]
+async fn rejected_landed_delivery_cas_88bd() {
+    use super::recovery_delivery::{BRANCH, TASK, git, merge_into, parked_for};
+    use rmcp::handler::server::wrapper::Parameters;
+
+    let mut env = TestEnvGuard::temp_home();
+    let (fixture, core, _) = parked_for(&mut env, "main").await;
+    let root = &core.cas_root;
+    merge_into(fixture.dir.path(), "main", BRANCH, "Merge submitted worker delivery");
+    crate::factory_delivery_wake::reconcile_contained(root, "reconcile-fixture").await.unwrap();
+    let dispatch = cas_store::get_latest_verification_dispatch(root, TASK).unwrap().unwrap();
+    let findings = serde_json::json!([{
+        "file":"service.py", "category":"correctness", "severity":"blocking", "impact":"correctness",
+        "problem":"Lost draft", "triage":{"severity":"data_loss", "reach":"secondary", "repro":"replayed on the delivery"}
+    }]);
+    let review = serde_json::json!({
+        "task_id":TASK, "dispatch_id":dispatch.id, "status":"rejected",
+        "summary":"Delivery needs correction", "issues":findings.to_string()
+    });
+    core.cas_verification_add(Parameters(serde_json::from_value(review).unwrap())).await.unwrap();
+    let verdict = cas_store::get_verification_for_dispatch(root, &dispatch.id).unwrap().unwrap();
+    assert_eq!(verdict.status, VerificationStatus::Rejected);
+    notify_retired(&core, &dispatch).unwrap();
+    let rows = crate::store::open_supervisor_queue_store(root).unwrap().poll(&dispatch.owner_agent_id, 20).unwrap();
+    let notice = rows.iter().map(|row| serde_json::from_str::<serde_json::Value>(&row.payload).unwrap())
+        .find(|notice| notice["kind"] == "merge_outcome").unwrap();
+    let detail = notice["detail"].as_str().unwrap();
+    assert!(detail.contains(&verdict.summary) && detail.contains(&verdict.issues[0].problem), "{detail}");
+    // The repair must identify the actual landing, not the queued candidate.
+    let landing = git(fixture.dir.path(), &["rev-parse", "main"]);
+    assert!(detail.contains(&landing[..12]), "{detail}");
+}
+
 /// GH #2141: Codex's safety filter refused a review of a credential-read
 /// guard; the harness exited 1 and the dispatch was released with no
 /// review. The refusal is now the dispatch's infrastructure ERROR, its

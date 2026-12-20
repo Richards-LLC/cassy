@@ -8,6 +8,8 @@ use crate::tools::core::workflow_bindings::run_harness;
 
 use super::super::verification_tools::INVALID_VERIFICATION_ISSUES;
 
+mod rejection;
+
 pub const OWNER_KEY: &str = cas_store::AUTOMATIC_PREMERGE_OWNER_KEY;
 const PROOF_DRIFT_CODE: &str = "verifier_dispatch_proof_drift";
 const REPORT_PROOF_MISSING_CODE: &str = "verifier_dispatch_report_proof_missing";
@@ -1271,23 +1273,16 @@ pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option
     let recorded = cas_store::get_verification_for_dispatch(&core.cas_root, id).ok().flatten();
     let verdict = recorded.as_ref().map(|verdict| verdict.status);
     let detail = if let Some(rejection) = recorded.filter(|verdict| verdict.status == VerificationStatus::Rejected) {
-        let repairing = core.open_task_store().ok().and_then(|tasks| tasks.get(&dispatch.task_id).ok())
-            .and_then(|task| task.deliverables.premerge_repair)
-            .is_some_and(|repair| repair.dispatch_id == *id);
-        let next = if repairing {
-            "Cassy returned it to its worker for one automatic repair; its next park gets a new review, so no merge retry is needed."
-        } else {
-            "Its next park gets a new review; no merge retry is needed."
-        };
+        let candidate = original_candidate_for_dispatch(&core.cas_root, dispatch).ok().flatten();
+        let outcome = rejection::outcome(core, dispatch, candidate.as_ref());
         // cas-9402: a rejection can coincide with a real move; say both, then what it found.
-        let moved = original_candidate_for_dispatch(&core.cas_root, dispatch).ok().flatten()
-            .map(|candidate| moved_since_review(&candidate)).unwrap_or_default();
+        let moved = candidate.as_ref().map(moved_since_review).unwrap_or_default();
         let moved = if moved.is_empty() { String::new() } else { format!(" Since the review, {}.", moved.join(" and ")) };
         let blocking: Vec<String> = rejection.issues.iter()
             .filter(|issue| issue.severity == cas_types::IssueSeverity::Blocking)
             .map(|issue| format!("{}: {}", issue.location(), issue.problem)).collect();
         let blocking = if blocking.is_empty() { String::new() } else { format!("\nBlocking findings: {}", blocking.join("; ")) };
-        format!("Review {id} rejected the delivery, so its queued merge was dropped; nothing landed.{moved} {next}\nVerdict: {}{blocking}",
+        format!("Review {id} rejected the delivery. {outcome}{moved}\nVerdict: {}{blocking}",
             rejection.summary)
     } else {
         if verdict == Some(VerificationStatus::Approved)

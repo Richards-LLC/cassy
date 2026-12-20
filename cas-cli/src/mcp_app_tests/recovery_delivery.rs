@@ -1737,9 +1737,42 @@ pub async fn parked_for(env: &mut TestEnvGuard, target: &str) -> (Recovery, CasC
     (f, supervisor, tasks)
 }
 
+/// Resolve the current review first, then let the expired one report last.
+pub(super) fn record_late_verdict(
+    root: &Path,
+    owner: &str,
+    current: cas_types::Verification,
+    late: VerificationStatus,
+) -> cas_types::Verification {
+    use cas_store::VerificationStore;
+
+    let store = cas_store::SqliteVerificationStore::open(root).unwrap();
+    let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    let task = current.task_id.clone();
+    let now = chrono::Utc::now();
+    let old = cas_store::create_verification_dispatch(root, &task, owner, owner, now).unwrap();
+    cas_store::timeout_verification_dispatch(root, &task, now).unwrap().unwrap();
+    let new = cas_store::create_verification_dispatch(
+        root, &task, owner, owner, now + chrono::Duration::minutes(10),
+    ).unwrap();
+    let mut prior = cas_types::Verification::new(format!("{}-late", current.id), task.clone());
+    prior.verification_type = current.verification_type;
+    prior.status = late;
+    for (dispatch, mut row) in [(new, current), (old, prior)] {
+        row.provenance = cas_types::VerificationProvenance::SupervisorDirect;
+        row.agent_id = Some(owner.into());
+        row.issuer_agent_id = row.agent_id.clone();
+        row.dispatch_id = Some(dispatch.id.clone());
+        store.add(&row).unwrap();
+        cas_store::resolve_verification_dispatch_with_conn(&conn, &dispatch.id, owner, None, true).unwrap();
+    }
+    let history = store.get_latest_for_task(&task).unwrap().unwrap();
+    assert_eq!(history.status, late);
+    history
+}
+
 #[tokio::test]
 async fn late_verdict_cannot_change_close_or_startup_recovery_cas_c8023() {
-    use cas_store::VerificationStore;
     use crate::mcp::tools::core::task::lifecycle::close_ops::close_cycle_verdict;
 
     for (current, late) in [
@@ -1751,27 +1784,10 @@ async fn late_verdict_cannot_change_close_or_startup_recovery_cas_c8023() {
         let repo = fixture.dir.path();
         merge_into(repo, "develop", BRANCH, "Merge parked delivery");
         let root = repo.join(".cas");
-        let store = cas_store::SqliteVerificationStore::open(&root).unwrap();
-        let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
         let owner = "supervisor-session";
-        let now = chrono::Utc::now();
-        let old = cas_store::create_verification_dispatch(&root, TASK, WORKER, owner, now).unwrap();
-        cas_store::timeout_verification_dispatch(&root, TASK, now).unwrap().unwrap();
-        let new = cas_store::create_verification_dispatch(
-            &root, TASK, WORKER, owner, now + chrono::Duration::minutes(10),
-        ).unwrap();
-        for (dispatch, status) in [(&new, current), (&old, late)] {
-            let mut row = cas_types::Verification::new(format!("ver-{}", dispatch.id), TASK.into());
-            row.status = status;
-            row.provenance = cas_types::VerificationProvenance::SupervisorDirect;
-            row.agent_id = Some(owner.into());
-            row.issuer_agent_id = row.agent_id.clone();
-            row.dispatch_id = Some(dispatch.id.clone());
-            store.add(&row).unwrap();
-            cas_store::resolve_verification_dispatch_with_conn(&conn, &dispatch.id, owner, None, true).unwrap();
-        }
-        let history = store.get_latest_for_task(TASK).unwrap().unwrap();
-        assert_eq!(history.status, late);
+        let mut row = cas_types::Verification::new("ver-c8023".into(), TASK.into());
+        row.status = current;
+        let history = record_late_verdict(&root, owner, row, late);
         let dispatch = cas_store::get_latest_verification_dispatch(&root, TASK).unwrap();
         let verdict = close_cycle_verdict(&root, dispatch.as_ref(), Some(&history)).unwrap().unwrap();
         assert_eq!(verdict.status, current);

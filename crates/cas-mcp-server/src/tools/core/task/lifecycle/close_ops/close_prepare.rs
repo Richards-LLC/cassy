@@ -1241,10 +1241,15 @@ impl CasCore {
                 Some(gone) => epic_autoclose::retarget_children(&subtasks, gone, &target_branch),
                 None => subtasks,
             };
-            let approved_epic_verdict = self.open_verification_store().ok()
-                .and_then(|store| store.get_latest_for_task_by_type(&task.id, VerificationType::Epic).ok().flatten())
-                .filter(|verdict| verdict.status == VerificationStatus::Approved)
-                .map(|verdict| verdict.id);
+            let approved_epic_verdict = match cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id) {
+                Ok(Some(dispatch)) => close_cycle_verdict(&self.cas_root, Some(&dispatch), None).ok().flatten(),
+                Ok(None) => self.open_verification_store().ok()
+                    .and_then(|store| store.get_latest_for_task_by_type(&task.id, VerificationType::Epic).ok().flatten())
+                    .filter(|row| row.dispatch_id.is_none()),
+                Err(_) => None,
+            }
+            .filter(|row| row.verification_type == VerificationType::Epic && row.status == VerificationStatus::Approved)
+            .map(|row| row.id);
             ops_only_epic_note = ops_only_epic_close_note(&task, &subtasks, approved_epic_verdict.as_deref());
             // cas-9452: closed children prove the content reached the epic
             // branch, not the default branch. Release closes carry their own

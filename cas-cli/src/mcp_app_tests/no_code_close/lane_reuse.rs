@@ -1208,8 +1208,7 @@ async fn revalidated_landed_task_does_not_reuse_its_worker_gh1695() {
 /// keeps the pre-close hook and its refusal.
 #[tokio::test]
 async fn ops_only_epic_on_root_commit_closes_by_ordinary_path_gh2384() {
-    use cas_store::VerificationStore;
-    use cas_types::{Verification, VerificationProvenance, VerificationStatus, VerificationType};
+    use cas_types::{Verification, VerificationStatus, VerificationType};
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_AGENT_ROLE", "supervisor");
     let epic_branch = "epic/ops-cas-e2384";
@@ -1235,20 +1234,9 @@ async fn ops_only_epic_on_root_commit_closes_by_ordinary_path_gh2384() {
     verdict.verification_type = VerificationType::Epic;
     verdict.status = VerificationStatus::Approved;
     verdict.summary = "Operations epic reviewed".into();
-    verdict.provenance = VerificationProvenance::SupervisorDirect;
-    verdict.agent_id = Some("nocode-supervisor-session".into());
-    verdict.issuer_agent_id = verdict.agent_id.clone();
-    let dispatch = cas_store::create_verification_dispatch_bound(
-        &f.cas_dir(), &epic.id, "nocode-supervisor-session", "nocode-supervisor-session",
-        &cas_types::VerificationProofBoundary::task(),
-        chrono::Utc::now() + chrono::Duration::minutes(10), false,
-    ).unwrap();
-    verdict.dispatch_id = Some(dispatch.id.clone());
-    cas_store::SqliteVerificationStore::open(&f.cas_dir()).unwrap().add(&verdict).unwrap();
-    let conn = rusqlite::Connection::open(f.cas_dir().join("cas.db")).unwrap();
-    cas_store::resolve_verification_dispatch_with_conn(
-        &conn, &dispatch.id, "nocode-supervisor-session", None, true,
-    ).unwrap();
+    crate::mcp_app_tests::recovery_delivery::record_late_verdict(
+        &f.cas_dir(), "nocode-supervisor-session", verdict, VerificationStatus::Rejected,
+    );
     let close = serde_json::json!({"action":"close", "id":epic.id, "reason":"All operations children verified"});
 
     let refused = call(&f.supervisor, close.clone()).await;

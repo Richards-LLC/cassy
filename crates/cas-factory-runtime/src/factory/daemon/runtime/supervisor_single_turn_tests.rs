@@ -480,26 +480,55 @@ pub async fn named_supervisor_notice_without_a_turn_requests_one_guarded_restart
     let started = serde_json::json!({"timestamp":chrono::Utc::now(),"type":"event_msg","payload":{"type":"task_started","turn_id":"new"}});
     let restart = crate::factory_daemon_health::supervisor_restart_path(&cas, &daemon.session_name);
     let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
+    let exhausted = super::NormalDeliveryProbe {
+        nudges: super::queue_and_events::NORMAL_DELIVERY_MAX_NUDGES,
+        next_check_at: Some(Instant::now()),
+        ..watched.clone()
+    };
     for (body, took_turn) in [(format!("{idle}{started}\n"), true), (idle.clone(), false)] {
         std::fs::write(&transcript, body).unwrap();
-        daemon.normal_delivery_probes.insert(id, super::NormalDeliveryProbe {
-            nudges: super::queue_and_events::NORMAL_DELIVERY_MAX_NUDGES,
-            next_check_at: Some(Instant::now()),
-            ..watched.clone()
-        });
+        daemon.normal_delivery_probes.insert(id, exhausted.clone());
         daemon.process_prompt_queue().await.unwrap();
-        assert!(!daemon.normal_delivery_probes.contains_key(&id));
+        assert_eq!(daemon.normal_delivery_probes.contains_key(&id), !took_turn, "a requested restart keeps its row watched");
         assert_eq!(restart.exists(), !took_turn, "only a supervisor with no turn since delivery is restarted");
     }
     let request: crate::factory_daemon_health::SupervisorRestartRequest =
         serde_json::from_slice(&std::fs::read(&restart).unwrap()).unwrap();
     assert_eq!(request.requester, super::delivery_probe_jobs::SUPERVISOR_RESTART_REQUESTER);
     assert_eq!(queue.message_delivery_report(id).unwrap().unwrap().wake_attempt, cas_store::WakeAttempt::Failed);
-    assert!(queue.peek_all(20).unwrap().iter().all(|row| !row.prompt.contains("worker_delivery_stalled")));
     let pid = daemon.app.mux.pane_process_group_id(&name);
     daemon.app.mux.get(&name).unwrap().deliver_user_input(b"unsent operator draft", cas_mux::UserInputKind::KeyStream).await.unwrap();
-    daemon.take_supervisor_restart_request();
-    assert!(!restart.exists(), "a draft drops the watchdog restart instead of deferring it");
+    // cas-30db (Prowl #597289): the draft defers each restart, never types over
+    // it or replaces the pane, and the still-unsettled row asks again, bounded.
+    let mut asked = 1;
+    loop {
+        daemon.take_supervisor_restart_request();
+        assert!(!restart.exists());
+        assert_eq!(daemon.app.mux.pane_process_group_id(&name), pid);
+        assert!(daemon.app.mux.get(&name).unwrap().is_composer_dirty());
+        let Some(probe) = daemon.normal_delivery_probes.get_mut(&id) else { break };
+        probe.next_check_at = Some(Instant::now());
+        daemon.process_prompt_queue().await.unwrap();
+        assert!(restart.is_file(), "request {asked} left the row unsettled");
+        asked += 1;
+    }
+    assert_eq!(asked, super::queue_and_events::SUPERVISOR_RESTART_REQUESTS);
+    // A late turn or acknowledgment of the deferred row settles it: no restart.
+    for settle in ["late turn", "acknowledged"] {
+        std::fs::write(&transcript, &idle).unwrap();
+        daemon.normal_delivery_probes.insert(id, exhausted.clone());
+        daemon.process_prompt_queue().await.unwrap();
+        daemon.take_supervisor_restart_request();
+        assert!(daemon.normal_delivery_probes.contains_key(&id) && !restart.exists());
+        match settle {
+            "late turn" => std::fs::write(&transcript, format!("{idle}{started}\n")).unwrap(),
+            _ => queue.ack(id).unwrap(),
+        }
+        daemon.normal_delivery_probes.get_mut(&id).unwrap().next_check_at = Some(Instant::now());
+        daemon.process_prompt_queue().await.unwrap();
+        assert!(!daemon.normal_delivery_probes.contains_key(&id) && !restart.exists(), "{settle}");
+    }
+    assert!(queue.peek_all(20).unwrap().iter().all(|row| !row.prompt.contains("worker_delivery_stalled")));
     assert_eq!(daemon.app.mux.pane_process_group_id(&name), pid);
 }
 

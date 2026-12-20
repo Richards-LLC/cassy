@@ -62,6 +62,12 @@ pub(in super::super) const CLAUDE_STARTUP_TURN_TIMEOUT: Duration = Duration::fro
 /// unchanged repeat is inbox state.
 pub(in super::super) const NORMAL_DELIVERY_MAX_NUDGES: u32 = 5;
 
+/// cas-30db (Prowl #597289): a busy pane or a held draft defers the
+/// supervisor restart that follows those checks. The row stays watched and is
+/// checked again every [`LIFECYCLE_RENUDGE_INTERVAL`], this many restart
+/// requests in all; a replacement pane or a settled row ends it sooner.
+pub(in super::super) const SUPERVISOR_RESTART_REQUESTS: u32 = 5;
+
 /// cas-ac97 (GH #1153): how often a due probe re-reads the recipient's
 /// transcript while that recipient is still inside a turn that began before
 /// the delivery. The message is queued behind that turn, so the watchdog waits
@@ -85,7 +91,8 @@ pub struct NormalDeliveryProbe {
     pub prompt: String,
     pub nudge_sent_at: Option<std::time::Instant>,
     /// cas-badb (GH #1302): watchdog checks that owed this row a nudge,
-    /// typed or not. `nudge_sent_at` is set only by a typed one (cas-1568).
+    /// typed or not, then (cas-30db) a supervisor restart request.
+    /// `nudge_sent_at` is set only by a typed nudge (cas-1568).
     pub nudges: u32,
     /// cas-ac97: when the probe is next due for an evidence read. `None`
     /// means one observe window after delivery.

@@ -49,6 +49,7 @@ pub(super) use delivery_probes::{
     DeferredInboxOutcome,
     NORMAL_DELIVERY_MAX_NUDGES,
     NormalDeliveryProbeAction,
+    SUPERVISOR_RESTART_REQUESTS,
     UrgentProbeAction,
     UrgentWakeOutcome,
     classify_normal_delivery_turn,

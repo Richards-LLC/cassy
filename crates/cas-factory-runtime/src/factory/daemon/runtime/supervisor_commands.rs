@@ -318,7 +318,8 @@ impl FactoryDaemon {
                 || command_turn_idle(self.app.cas_dir(), &self.session_name, name, self.app.harness_for(name)) != Some(true))
         {
             if watchdog {
-                tracing::info!("delivery watchdog supervisor restart dropped: the supervisor is busy or holds a draft");
+                // cas-30db: its row stays watched and asks again while unsettled.
+                tracing::info!("delivery watchdog supervisor restart deferred: the supervisor is busy or holds a draft");
             } else if let Err(error) = crate::factory_daemon_health::request_supervisor_restart(self.app.cas_dir(), &self.session_name, &request.requester) {
                 tracing::warn!(%error, "could not retain deferred automatic supervisor restart");
             }

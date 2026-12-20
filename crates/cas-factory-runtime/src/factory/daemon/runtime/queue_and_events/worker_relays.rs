@@ -7,8 +7,12 @@ use super::{
 };
 use super::delivery_probes::{
     NORMAL_DELIVERY_BUSY_RECHECK,
+    NORMAL_DELIVERY_MAX_NUDGES,
+    SUPERVISOR_RESTART_REQUESTS,
     normal_delivery_probe_targets_worker,
 };
+use super::delivery_wakes::LIFECYCLE_RENUDGE_INTERVAL;
+use super::super::delivery_probe_jobs::NormalFlag;
 use super::spawn_verification::enqueue_spawn_outcome_notice;
 use crate::factory::daemon::FactoryDaemon;
 use std::sync::atomic::Ordering;
@@ -355,13 +359,22 @@ impl FactoryDaemon {
                             }
                         }
                     }
-                    RelayOutput::NormalFlagWritten { row_id, probe, done } => {
-                        if self.normal_delivery_probes.get(&row_id) == Some(&probe) {
-                            if done {
+                    RelayOutput::NormalFlagWritten { row_id, probe, flag } => {
+                        let Some(current) = self.normal_delivery_probes.get_mut(&row_id)
+                            .filter(|current| **current == probe) else { continue };
+                        match flag {
+                            NormalFlag::Retry => current.next_check_at = Some(Instant::now() + NORMAL_DELIVERY_BUSY_RECHECK),
+                            // cas-30db: the restart can defer to a busy pane or a held draft.
+                            // The next check revalidates the row and its turn before asking again.
+                            NormalFlag::RestartRequested
+                                if current.nudges + 1 < NORMAL_DELIVERY_MAX_NUDGES + SUPERVISOR_RESTART_REQUESTS =>
+                            {
+                                current.nudges += 1;
+                                current.next_check_at = Some(Instant::now() + LIFECYCLE_RENUDGE_INTERVAL);
+                            }
+                            NormalFlag::Done | NormalFlag::RestartRequested => {
                                 self.normal_delivery_probes.remove(&row_id);
                                 self.queue_jobs.normal_probe_jobs.forget_row(row_id);
-                            } else if let Some(current) = self.normal_delivery_probes.get_mut(&row_id) {
-                                current.next_check_at = Some(Instant::now() + NORMAL_DELIVERY_BUSY_RECHECK);
                             }
                         }
                     }
@@ -404,8 +417,8 @@ impl FactoryDaemon {
                                 &fresh.probe.pane, &fresh.probe.target, self.app.supervisor_name(),
                             );
                             self.relay_jobs.submit_write(&mut self.queue_jobs, &format!("normal-flag:{row_id}"), Some(basis), move || {
-                                let done = super::super::delivery_probe_jobs::write_normal_flag(&cas_dir, &session, row_id, &fresh.probe, evidence, supervisor, &fresh.live);
-                                RelayOutput::NormalFlagWritten { row_id, probe: fresh.probe, done }
+                                let flag = super::super::delivery_probe_jobs::write_normal_flag(&cas_dir, &session, row_id, &fresh.probe, evidence, supervisor, &fresh.live);
+                                RelayOutput::NormalFlagWritten { row_id, probe: fresh.probe, flag }
                             });
                         }
                     }

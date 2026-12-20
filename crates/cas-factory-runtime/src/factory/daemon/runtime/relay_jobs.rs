@@ -101,7 +101,7 @@ pub enum RelayOutput {
     NormalFlagWritten {
         row_id: i64,
         probe: super::queue_and_events::NormalDeliveryProbe,
-        done: bool,
+        flag: super::delivery_probe_jobs::NormalFlag,
     },
     IdleUnreadRead {
         candidates: Vec<super::delivery_probe_jobs::IdleCandidate>,

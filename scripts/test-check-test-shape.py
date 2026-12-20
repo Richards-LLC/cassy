@@ -988,8 +988,7 @@ fn old_contract() {
             (child / 'extra_tests.rs').write_text(moved)
             git('add', '.')
             invalid = subprocess.run(command, cwd=root, capture_output=True, text=True)
-            findings = [line.split(': ', 1)[0] for line in invalid.stdout.splitlines()
-                        if line.startswith('src/')]
+            findings = [line.split(': ', 1)[0] for line in invalid.stdout.splitlines()]
             self.assertEqual(invalid.returncode, 1, invalid.stdout + invalid.stderr)
             self.assertEqual(findings, ['src/cli.rs:10', 'src/cli.rs:11',
                                         'src/cli/tests/contract_tests.rs:3',

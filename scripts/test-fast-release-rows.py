@@ -97,6 +97,10 @@ MIGRATIONS_RS = "mod m001_first;\n\npub static MIGRATIONS: &[Migration] = &[\n  
 def command(repo, *args, **kwargs):
     if (repo / "cargo-tripwire").exists() and "env" not in kwargs:
         kwargs["env"] = dict(os.environ, CARGO=str(repo / "cargo-tripwire"))
+    if "env" in kwargs and (repo / ".git/audit-bin/cas").exists():
+        env = kwargs["env"]
+        if env.get("PATH") == os.environ["PATH"]:
+            kwargs["env"] = dict(env, PATH=f"{repo}/.git/audit-bin:" + env["PATH"])
     return subprocess.run(args, cwd=repo, capture_output=True, text=True, **kwargs)
 
 
@@ -159,6 +163,16 @@ class FastRows(unittest.TestCase):
             self.assertEqual(command(self.repo, "git", *args).returncode, 0)
         self.commit()
         self.base = command(self.repo, "git", "rev-parse", "HEAD").stdout.strip()
+        # The installed cas belongs to a different Git history than this fixture.
+        self.write(".git/audit-bin/cas", f'''#!/bin/sh
+case "$*" in
+    --version) echo "cas 9.99.7 ({self.base[:9]} 2026-09-30)" ;;
+    'gates audit --help') exit 0 ;;
+    'gates audit --root . --base '*) exit 0 ;;
+    *) exit 1 ;;
+esac
+''')
+        (self.repo / ".git/audit-bin/cas").chmod(0o755)
 
     def write(self, path, body):
         target = self.repo / path
@@ -211,6 +225,36 @@ class FastRows(unittest.TestCase):
         self.assertIn("test-env", (row_dir / "plan.txt").read_text().splitlines())
         self.assertNotIn("test-shape", (row_dir / "plan.txt").read_text().splitlines())
 
+    def test_gate_audit_requires_a_checker_matching_the_branch(self):
+        engine = "cas-cli/gate_audit_refusals.rs"
+        self.write(engine, "// normalize relocated sites\n")
+        self.commit()
+        skew = self.fast()
+        self.assertNotEqual(skew.returncode, 0, skew.stdout)
+        receipt = self.receipt()[1].read_text()
+        self.assertIn(engine, receipt)
+        self.assertIn("CAS_BIN", receipt)
+        checker = self.repo / ".git/audit-bin/cas"
+        site = "crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs:902"
+        checker.write_text(f'''#!/bin/sh
+case "$*" in
+    --version) echo "cas 9.99.7 ($(git rev-parse --short HEAD) 2026-09-30)" ;;
+    'gates audit --help') exit 0 ;;
+    *) echo "{site} cas_verification_add: uncoded authority refusal" >&2; exit 1 ;;
+esac
+''')
+        refused = self.fast()
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        self.assertIn(site, self.receipt()[1].read_text())
+        # Even a clean exit from an unidentified binary cannot earn a receipt.
+        checker.write_text("#!/bin/sh\nexit 0\n")
+        for available in (True, False):
+            if not available:
+                checker.unlink()
+            result = self.fast_from(self.base, PATH=f"{checker.parent}:/usr/bin:/bin")
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("FAIL gate-audit", result.stdout)
+
     def test_changelog_row_requires_a_titled_unreleased_entry(self):
         self.write("CHANGELOG.md", (
             "## [Unreleased]\n\n### Fixed\n\n- Generic note.\n\n"
@@ -220,6 +264,7 @@ class FastRows(unittest.TestCase):
         missing_title = self.fast()
         self.assertNotEqual(missing_title.returncode, 0, missing_title.stdout + missing_title.stderr)
         self.assertIn("FAIL changelog-and-versions", missing_title.stdout)
+        self.assertIn("CHANGELOG.md:3", missing_title.stdout)
 
         self.write("CHANGELOG.md", (
             "## [Unreleased]\n\n### Fixed — Fixture\n\n"
@@ -233,10 +278,11 @@ class FastRows(unittest.TestCase):
 
         # cas-f2be: a changelog.d fragment is held to the same format.
         self.write("changelog.d/README.md", "### Fixed — <area>\n\n- **Title** — What changed.\n")
-        self.write("changelog.d/cas-0001.md", "### Fixed\n\n- Generic note.\n")
+        self.write("changelog.d/cas-0001.md", "### Fixed — Fixture\n\n- **Wrapped title** —\n  Description.\n")
         self.commit()
         bad_fragment = self.fast()
         self.assertIn("FAIL changelog-and-versions", bad_fragment.stdout)
+        self.assertIn("changelog.d/cas-0001.md:3", self.receipt()[1].read_text())
         self.write("changelog.d/cas-0001.md", "### Fixed — Fixture\n\n- **Fragment entry** — It is titled.\n")
         self.commit()
         self.assertIn("PASS changelog-and-versions", self.fast().stdout)
@@ -379,6 +425,8 @@ class FastRows(unittest.TestCase):
                 result = self.fast()
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn("FAIL " + row, result.stdout)
+                if row == "version-literals":
+                    self.assertIn(f"{path}:1:", result.stdout)
 
 
     def test_registry_upkeep_fails_closed_without_a_validator_cas_4b33(self):
@@ -697,6 +745,8 @@ esac
         self.assertIn("FAIL " + row, result.stdout)
         self.assertIn(f"FIX {row}: ", result.stdout)
         self.assertIn(fix, result.stdout)
+        if row == "test-shape":
+            self.assertEqual(result.stdout.count(fix), 1, result.stdout)
         head, path = self.receipt()
         receipt = path.read_text()
         self.assertTrue(receipt.startswith(f"fast-rows: FAIL {head} rows={row} "), receipt)

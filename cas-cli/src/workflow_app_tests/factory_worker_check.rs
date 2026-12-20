@@ -47,7 +47,7 @@ fi
 test "$PWD" = '{app}' && test -f widget/Cargo.toml || exit 1
 case "$*" in
     'check -p widget --tests') ;;
-    'nextest run -p widget --test smoke -E test(=smoke)'|'nextest run -p widget --test smoke -E test(=smoke) --retries 0')
+    'nextest run -p widget --test smoke -E test(=smoke)'|'nextest run -p widget --status-level pass --test smoke -E test(=smoke) --retries 0')
         printf '%s\n' 'PASS [ 0.01s] (1/1) widget::smoke smoke' 'Summary [ 0.01s] 1 test run: 1 passed, 0 skipped' ;;
     *) exit 1 ;;
 esac"#, app = app.display()));
@@ -590,6 +590,7 @@ fn worker_proofs_include_fixed_guards_before_an_unrelated_filter() {
     let guarded_cargo = |body: &str| fake_cargo(&fake, &[r#"if [ -d /proc/self/fd ]; then
     [ -e "/proc/self/fd/$CAS_TARGET_LEASE_FD" ] || exit 11
 fi
+[ "$CAS_TEST_WORKSPACE_ROOT" = "$PWD" ] && [ "$NEXTEST_WORKSPACE_ROOT" = "$PWD" ] || exit 14
 printf '%s\n' "$*" >> target/invocations
 if [ -n "${CAS_GATE_AUDIT_SELECT_OUT:-}" ]; then
     if [ -n "${CAS_TEST_SELECTION_PROBE:-}" ]; then
@@ -727,6 +728,8 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     // (gates::registry_tests) reads the committed fixture diff; an audited
     // change adds the registry scan to the ordinary guarded run.
     env.set("CAS_TEST_SELECTION_PROBE", std::env::current_exe().unwrap());
+    env.set("CAS_TEST_WORKSPACE_ROOT", dir.path());
+    env.set("NEXTEST_WORKSPACE_ROOT", dir.path());
     env.set("CARGO_HOME", repo.join("target"));
     env.set("NEXTEST_PROFILE", "ci");
     env.remove("RUSTC");
@@ -737,11 +740,14 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     let source_path = "crates/cas-project/src/lib.rs";
     std::fs::create_dir_all(repo.join("crates/cas-project/src")).unwrap();
     std::fs::write(repo.join("crates/cas-project/Cargo.toml"), "[package]\nname='cas-project'\nversion='0.1.0'\n").unwrap();
-    std::fs::write(repo.join(source_path), "#[test] fn selected_peer() {}\n").unwrap();
+    let peers = "#[test] fn selected_peer() {}\n#[cfg(windows)] mod selected_cases { #[test] fn collision() {} }\n";
+    std::fs::write(repo.join(source_path), peers).unwrap();
     fixture_commit_as(&repo, "project fixture");
     git(&repo, &["update-ref", "refs/remotes/origin/main", &fixture_head(&repo)]).unwrap();
     git(&repo, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]).unwrap();
-    std::fs::write(repo.join(source_path), "#[test] fn selected_peer() {}\n#[test] fn selected_changed() {}\n#[test] fn independent() {}\n").unwrap();
+    std::fs::write(repo.join(source_path), format!("{peers}\n#[test] fn selected_changed() {{}}\n\
+        #[cfg(unix)] #[rstest] #[case(1)] fn selected_cases(#[case] n: usize) {{ assert_eq!(n, 1); }}\n\
+        #[test] fn independent() {{}}\n")).unwrap();
     let group = ["cas-hooks", "cas-project", "cas-hub"].into_iter().flat_map(|package|
         ["--and", "nextest", "run", "-p", package, "--lib", "-E", "test(selected)"]
     ).skip(1).map(str::to_owned).collect::<Vec<_>>();
@@ -749,7 +755,9 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
 case "$4" in
     cas)
         name=gates::registry_tests::every_registered_refusal_site_emits_its_code
-        [ ! -f target/no-audit ] || name=gates::registry_tests::delivery_touches_audited_site ;;
+        [ ! -f target/no-audit ] || name=gates::registry_tests::delivery_touches_audited_site
+        [ -f target/no-completion ] || printf '%s' "$PWD" > "$CAS_GATE_AUDIT_COMPLETE"
+        [ ! -f target/decoy ] || printf '%s' "$PWD/.." > "$CAS_GATE_AUDIT_COMPLETE" ;;
     cas-hooks)
         [ ! -f target/edit ] || echo changed >> Cargo.toml
         [ ! -f target/config-edit ] || echo '# changed' >> "$CARGO_HOME/config.toml"
@@ -763,9 +771,21 @@ case "$4" in
         [ ! -f target/empty ] || exit 0
         [ ! -f target/zero ] || { echo '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped'; exit 0; }
         [ ! -f target/fail ] || exit 1
-        name=selected_changed
-        [ ! -f target/skipped ] || name=selected_peer
-        case "$*" in *"test(=independent)"*) name=independent ;; esac ;;
+        case "$*" in
+            *"test(=independent)"*) name=independent ;;
+            *)
+                name=selected_changed
+                generated=selected_cases::case_1
+                [ ! -f target/skipped ] || name=selected_peer
+                [ ! -f target/suffix ] || name=selected_changed::case_1
+                [ ! -f target/ambiguous ] || generated=selected_cases::collision
+                echo "        PASS [ 0.01s] (1/2) cas-project $name"
+                echo "        PASS [ 0.01s] (2/2) cas-project $generated"
+                echo '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped'
+                exit 0 ;;
+        esac ;;
+    cas-hub)
+        [ ! -f target/write-fault ] || mkdir "$(cat target/write-fault)" || exit 15 ;;
 esac
 echo "        PASS [ 0.01s] $4 $name"
 echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
@@ -787,7 +807,7 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
             let path = test_receipt_path(&root, &repo.canonicalize().unwrap(), &head, &targeted_test(selection).unwrap());
             let receipt: CheckReceipt = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             let test = receipt.test.unwrap();
-            assert_eq!(test.count, if selection[3] == "cas-hooks" { 2 } else { 1 });
+            assert_eq!(test.count, if selection[3] == "cas-hub" { 1 } else { 2 });
             assert!(logs.insert(test.selected_log.unwrap()));
         }
     }
@@ -797,31 +817,51 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
     std::fs::write(repo.join("changelog.d/fixture.md"), "Fixture\n").unwrap();
     fixture_commit_as(&repo, "docs only");
     let head = fixture_head(&repo);
+    let synced = PassingTests::new(&root, &repo, &head).with_target("main").portable();
+    assert_eq!(synced.len(), 4);
+    let required = ["selected_changed", "selected_cases", "independent"].map(|name| stability::Identity::exact(source_path, name));
+    let recipient = dir.path().join("recipient");
+    let imported = PassingTests::new(&recipient, &repo, &head).with_synced(&synced);
+    assert!(stability::missing(&imported, &required).is_empty());
+    let mut wrong = synced.clone();
+    let project = wrong.iter_mut().find(|receipt| receipt.package == "cas-project" && receipt.filter == "test(selected)").unwrap();
+    project.stability.as_mut().unwrap()["tests"][0]["name"] = "selected_peer".into();
+    assert_eq!(PassingTests::new(&recipient, &repo, &head).with_synced(&wrong).records().len(), 3);
+
+    let sibling = root.join("worktrees/sibling");
+    git(&repo, &["worktree", "add", "-q", "--detach", sibling.to_str().unwrap(), &head]).unwrap();
+    record_passing_test_for_tests(&root, &sibling, &head, "cas-hooks", "test(selected)");
+    let hub = targeted_test(group.rsplit(|arg| arg == "--and").next().unwrap()).unwrap();
+    let last = test_receipt_path(&root, &repo.canonicalize().unwrap(), &head, &hub);
     let check_close = |passed: bool| {
         let records = passing_test_records(&root, &repo, &head, Some("main")).0;
         assert_eq!(records.len(), if passed { 4 } else { 1 }, "{records:?}");
         assert!(records.iter().any(|(_, _, test)| test.filter == "test(=independent)"));
-        let passing = PassingTests::new(&root, &repo, &head).with_target("main");
-        let changed = stability::Identity::exact(source_path, "selected_changed");
-        let required = [changed.clone(), stability::Identity::exact(source_path, "independent")];
-        assert_eq!(stability::missing(&passing, &required), if passed { vec![] } else { vec![changed] });
+        let passing = PassingTests::new(&root, &repo, &head).with_target("main").with_synced(&synced);
+        assert_eq!(passing.records().len(), records.len());
+        assert_eq!(stability::missing(&passing, &required), if passed { vec![] } else { required[..2].to_vec() });
     };
     check_close(true);
     for (fault, expected_calls) in [
         ("zero", 4), ("fail", 4), ("empty", 4), ("missing", 1), ("no-audit", 2),
-        ("skipped", 5), ("compiler-edit", 3), ("env-compiler-edit", 3), ("config-edit", 3), ("edit", 3),
+        ("no-completion", 2), ("decoy", 2), ("skipped", 5), ("suffix", 5), ("ambiguous", 5),
+        ("write-fault", 5), ("compiler-edit", 3), ("env-compiler-edit", 3), ("config-edit", 3), ("edit", 3),
     ] {
         let marker = repo.join("target").join(fault);
-        std::fs::write(&marker, "").unwrap();
+        std::fs::write(&marker, last.to_str().unwrap()).unwrap();
         std::fs::remove_file(repo.join("target/invocations")).unwrap();
         assert!(execute_at(&root, &group, &repo, &fake).is_err(), "{fault}");
         let calls = std::fs::read_to_string(repo.join("target/invocations")).unwrap();
         assert_eq!(calls.lines().count(), expected_calls, "{fault}: {calls}");
         check_close(false);
         std::fs::remove_file(marker).unwrap();
-        if matches!(fault, "zero" | "fail") {
+        if fault == "write-fault" {
+            std::fs::remove_dir(&last).unwrap();
+        }
+        if matches!(fault, "zero" | "fail" | "write-fault") {
             execute_at(&root, &group, &repo, &fake).unwrap();
             check_close(true);
+            assert_eq!(PassingTests::new(&root, &repo, &head).portable().len(), 4, "fresh local logs win over the sibling");
         }
         if fault == "compiler-edit" {
             std::fs::remove_file(repo.join("target/config.toml")).unwrap();

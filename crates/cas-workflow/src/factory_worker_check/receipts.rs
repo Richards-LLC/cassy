@@ -65,6 +65,46 @@ pub fn scoped_test_receipt_path(cas_root: &Path, repo: &Path, head: &str, test: 
     receipt_path(cas_root, repo, head).with_file_name(format!("{head}-test-{key}.json"))
 }
 
+// The checkout lane serializes writers. One atomic replacement hides the
+// whole group from close, including carried, sibling and task-row copies.
+// Keep the withdrawal across failures until those selections pass again.
+fn selection_key(receipt: &Path) -> Option<&str> {
+    receipt.file_name()?.to_str()?.split_once("-test-").map(|(_, key)| key)
+}
+
+fn withdrawals(path: &Path) -> Result<BTreeSet<String>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub(super) fn update_withdrawals(cas_root: &Path, repo: &Path, head: &str, receipts: &[PathBuf], withdraw: bool) -> Result<()> {
+    let path = receipt_path(cas_root, repo, head).with_extension("withdrawn");
+    let mut hidden = withdrawals(&path)?;
+    let before = hidden.len();
+    for receipt in receipts {
+        let key = selection_key(receipt).context("test receipt name")?;
+        if withdraw { hidden.insert(key.to_owned()); } else { hidden.remove(key); }
+    }
+    if hidden.len() == before { return Ok(()); }
+    if hidden.is_empty() {
+        std::fs::remove_file(path)?;
+    } else {
+        let dir = path.parent().context("receipt directory")?;
+        std::fs::create_dir_all(dir)?;
+        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer(&mut temp, &hidden)?;
+        temp.persist(path)?;
+    }
+    Ok(())
+}
+
+fn visible(hidden: &BTreeSet<String>, receipt: &Path) -> bool {
+    selection_key(receipt).is_some_and(|key| !hidden.contains(key))
+}
+
 /// One close's evidence at an immutable delivery. Construction does no I/O;
 /// package coverage and audit lines share the first read, including its Git
 /// classification work. A new close gets a fresh view of receipt files.
@@ -144,7 +184,17 @@ impl<'a> PassingTests<'a> {
     pub(super) fn classified(&self) -> &(Vec<(String, Option<String>, TestReceipt)>, Vec<Voided>) {
         self.records.get_or_init(|| {
             let (mut records, voided) = passing_test_records(self.cas_root, self.repo, self.head, self.target);
+            if self.synced.is_empty() { return (records, voided); }
+            let Ok(repo) = self.repo.canonicalize() else { return (records, voided) };
+            let Ok(hidden) = withdrawals(&receipt_path(self.cas_root, &repo, self.head).with_extension("withdrawn"))
+                else { return (records, voided) };
             for synced in self.synced {
+                let selection = TargetedTest {
+                    package: synced.package.clone(), harness: synced.harness.clone(), filter: synced.filter.clone(),
+                };
+                if !visible(&hidden, &scoped_test_receipt_path(self.cas_root, &repo, self.head, &selection, synced.workspace.as_deref())) {
+                    continue;
+                }
                 let Ok(stability) = synced.stability.clone().map(serde_json::from_value::<stability::Proof>).transpose() else { continue };
                 let Ok(widened) = synced.widened.clone().map(serde_json::from_value::<widened::Proof>).transpose() else { continue };
                 let adapter = synced.package.is_empty();
@@ -270,6 +320,8 @@ pub fn passing_test_records(
     let Ok(repo) = repo.canonicalize() else {
         return Default::default();
     };
+    let Ok(hidden) = withdrawals(&receipt_path(cas_root, &repo, head).with_extension("withdrawn"))
+        else { return Default::default() };
     let mut exact = BTreeMap::new();
     let mut ancestors = Vec::new();
     for (checkout, entry) in worktree_receipt_entries(cas_root, &repo, head) {
@@ -282,11 +334,18 @@ pub fn passing_test_records(
         if checkout != repo && receipt_head != head {
             continue;
         }
+        // A failed publication can leave files at the tested head. Never
+        // carry them forward or import them from another worktree.
+        if (checkout != repo || receipt_head != head)
+            && !withdrawals(&receipt_path(cas_root, &checkout, &receipt_head).with_extension("withdrawn"))
+                .is_ok_and(|set| visible(&set, &entry.path())) {
+            continue;
+        }
+        if !visible(&hidden, &entry.path()) { continue; }
         if receipt_head == head {
-            exact.insert(
-                (package, test.harness.clone(), test.filter.clone(), test.workspace.clone()),
-                (receipt_head, test),
-            );
+            // The local checkout is visited first.
+            exact.entry((package, test.harness.clone(), test.filter.clone(), test.workspace.clone()))
+                .or_insert((receipt_head, test));
         } else {
             ancestors.push((receipt_head, package, test));
         }

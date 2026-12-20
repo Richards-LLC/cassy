@@ -855,7 +855,8 @@ pub fn record_supervisor_test(
         ),
     )?;
     std::fs::create_dir_all(path.parent().context("receipt directory")?)?;
-    std::fs::write(path, serde_json::to_vec(&record)?)?;
+    std::fs::write(&path, serde_json::to_vec(&record)?)?;
+    update_withdrawals(&root, &record.repo, &record.head, &[path], false)?;
     Ok(receipt)
 }
 
@@ -1577,6 +1578,9 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     let check_path = check.as_ref().map(|(packages, target)|
         check_receipt_path(&cas_root, &repo, &head, no_default_features, workspace_id, Some((packages, target))));
     let receipts = tests.iter().map(|test| scoped_test_receipt_path(&cas_root, &repo, &head, test, workspace_id)).collect::<Vec<_>>();
+    if grouped {
+        update_withdrawals(&cas_root, &repo, &head, &receipts, true)?;
+    }
     let mut runs = Vec::new();
     for (test, receipt) in tests.into_iter().zip(&receipts) {
         validate_harness(&workspace, &test)?;
@@ -1954,9 +1958,14 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             }),
         }));
     }
-    for (receipt, record) in records {
+    for (receipt, record) in &records {
         std::fs::create_dir_all(receipt.parent().context("receipt directory")?)?;
-        std::fs::write(&receipt, serde_json::to_vec(&record)?)?;
+        std::fs::write(receipt, serde_json::to_vec(record)?)?;
+    }
+    if testing {
+        update_withdrawals(&cas_root, &repo, &head, &receipts, false)?;
+    }
+    for (_, record) in records {
         if let Some(test) = record.test.as_ref() {
             println!(
                 "test: PASS {head} {} {} {} {}{}",

@@ -7,6 +7,20 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.9.0] - 2026-12-20
+
+### Fixed — Worker checks
+
+- **Faster gate audits** — The registry scan now indexes function names once so it can trace accepting callers across files without searching the entire workspace at every call.
+
+### Fixed — Factory
+
+- **Run workspace guards once across crates** — Join complete named Nextest selections with `--and` in one Cassy worker check. Each crate keeps its own test count, log and receipt. The worker also verifies that the configuration guard ran in its new crate.
+
+### Fixed — CI
+
+- **Pull requests enforce crate boundaries and Rust file limits** — CI now checks the workspace on every pull request, including changes confined to integration tests. The 3,000-line limit applies to 22 more files, and 10 remaining exceptions have lower ceilings.
+
 ## [5.8.1] - 2026-12-19
 
 ### Fixed — Factory

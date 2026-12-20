@@ -371,6 +371,9 @@ class PolicyTests(unittest.TestCase):
                     context['needs.ci-diff.result'] = 'skipped'
                 admit = steps['Admit a release PR whose main base is validated']
                 self.assertEqual(self.gh_expr(admit['if'], context), release)
+                guard = steps['Check release PR crate architecture']
+                self.assertEqual(self.gh_expr(guard['if'], context), release)
+                self.assertFalse(guard.get('continue-on-error'))
                 self.assertEqual(self.gh_expr(steps['Check out main for the release PR admission']['if'], context), release)
                 if event == 'pull_request':
                     self.assertEqual(self.gh_expr(steps['Admit a pull request that is not a release PR']['if'], context), not release)
@@ -1369,10 +1372,13 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
         steps = policy.load(self.root / action / 'action.yml')['runs']['steps']
         select = next(s for s in jobs['ci-diff']['steps'] if s.get('id') == 'script-tests')
         run = steps[-1]
-        for path in ['scripts/ci-script-tests-for-diff.py', 'cas-cli/Makefile']:
+        for path in ['scripts/ci-script-tests-for-diff.py', 'cas-cli/Makefile',
+                     'scripts/check-crate-architecture.py', 'scripts/crate-architecture-policy.toml',
+                     'scripts/rust_test_source.py']:
             destination = self.root / path
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(policy.ROOT / path, destination)
+        (self.root / 'Cargo.toml').write_text('[workspace]\n')
         subject = self.root / 'scripts/journey-bundles.py'
         subject.write_text('baseline\n')
         # Fake only the leaf suite, keeping real Git diffs, Makefile parsing,
@@ -1440,6 +1446,29 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
                     self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
                 git('reset', '--hard', 'HEAD^')
                 output.unlink()
+
+        # An integration-test-only PR can skip every provisioned suite.
+        # The required classifier must still reject an oversized tracked file.
+        guard = next(s for s in jobs['ci-diff']['steps'] if s.get('name') == 'Check crate architecture')
+        self.assertNotIn('if', guard)
+        self.assertFalse(guard.get('continue-on-error'))
+        oversized = self.root / 'cas-cli/tests/hub_clean_home_test.rs'
+        oversized.parent.mkdir(parents=True)
+        oversized.write_text('// line\n' * 3001)
+        git('add', str(oversized))
+        git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+            '-c', 'commit.gpgsign=false', 'commit', '-qm', 'oversized integration test')
+        result = self.run_body(guard['run'], {})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('rust-file-size', result.stderr)
+        # Release admission uses the checker from the clean base on the PR head.
+        release = next(s for s in jobs['fast-validation']['steps']
+                       if s.get('name') == 'Check release PR crate architecture')
+        git('branch', 'pr-head')
+        git('checkout', '--detach', 'HEAD^')
+        result = self.run_body(release['run'], dict(PR_HEAD_SHA='pr-head', RUNNER_TEMP=str(self.root)))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('rust-file-size', result.stderr)
 
     def test_script_suite_concurrency_keeps_logs_failures_and_browser_isolation(self):
         from contextlib import closing

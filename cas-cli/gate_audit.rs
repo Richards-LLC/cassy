@@ -371,7 +371,7 @@ impl Functions<'_> {
         block: &syn::Block,
         span: proc_macro2::Span,
     ) {
-        let mut f = self.item(name, span.start().line, block.span().end().line);
+        let mut f = self.item(name, span.start().line, span.end().line);
         let output = &signature.output;
         // The actual type paths, rather than spelling in comments, identify producers.
         struct Types(BTreeSet<String>);
@@ -477,14 +477,20 @@ fn files(directory: &Path, output: &mut Vec<PathBuf>) {
 // Named forwarding contracts resolve through actual AST calls, including
 // methods. They never borrow a tag from an unrelated producer with the same
 // code. Code propagation itself stays conservative about method resolution.
-fn reaches(functions: &[Function], producer: &Function, target: &str) -> bool {
-    let mut pending = producer.calls.union(&producer.methods).cloned().collect::<Vec<_>>();
+fn reaches(
+    functions: &[Function],
+    by_name: &BTreeMap<String, Vec<usize>>,
+    producer: &Function,
+    target: &str,
+) -> bool {
+    let mut pending = producer.calls.union(&producer.methods).collect::<Vec<_>>();
     let mut seen = BTreeSet::new();
     while let Some(name) = pending.pop() {
         if name == target { return true; }
-        if seen.insert(name.clone()) {
-            for function in functions.iter().filter(|f| f.name == name) {
-                pending.extend(function.calls.union(&function.methods).cloned());
+        if seen.insert(name) {
+            for &i in by_name.get(name).into_iter().flatten() {
+                let function = &functions[i];
+                pending.extend(function.calls.union(&function.methods));
             }
         }
     }
@@ -633,31 +639,35 @@ pub fn scan_against(root: &Path, registry: &[(String, String, String, String)], 
             ]);
         }
     }
+    // Names and call edges stay fixed while tags propagate. Forwarding follows
+    // every matching definition, but only unambiguous calls propagate tags.
+    let mut by_name = BTreeMap::<String, Vec<usize>>::new();
+    for (i, f) in functions.iter().enumerate() {
+        by_name.entry(f.name.clone()).or_default().push(i);
+    }
     let mut carried = BTreeMap::<String, BTreeSet<String>>::new();
     for f in &functions {
         if let Some(source) = f.annotations.get("tags_from")
             && f.calls.contains("override_codes_in") && f.calls.contains("override_tag")
             && let Some((path, name)) = source.split_once('#')
-            && reaches(&functions, f, name)
+            && reaches(&functions, &by_name, f, name)
         {
-            for producer in functions.iter().filter(|producer| producer.name == name && producer.site.rsplit_once(':').unwrap().0.ends_with(path)) {
-                carried.entry(f.site.clone()).or_default().extend(producer.overridden.clone());
+            for &i in by_name.get(name).into_iter().flatten() {
+                let producer = &functions[i];
+                if producer.site.rsplit_once(':').unwrap().0.ends_with(path) {
+                    carried.entry(f.site.clone()).or_default().extend(producer.overridden.clone());
+                }
             }
         }
     }
     loop {
-        let mut known = BTreeMap::<String, (BTreeSet<String>, BTreeSet<String>)>::new();
-        let mut occurrences = BTreeMap::<String, usize>::new();
-        for f in &functions {
-            *occurrences.entry(f.name.clone()).or_default() += 1;
-        }
-        for f in &functions {
-            if occurrences[&f.name] != 1 {
-                continue;
+        let mut known = BTreeMap::new();
+        for (name, indices) in &by_name {
+            let [i] = indices[..] else { continue };
+            let f = &functions[i];
+            if !f.refused.is_empty() || !f.overridden.is_empty() {
+                known.insert(name, (f.refused.clone(), f.overridden.clone()));
             }
-            let entry = known.entry(f.name.clone()).or_default();
-            entry.0.extend(f.refused.clone());
-            entry.1.extend(f.overridden.clone());
         }
         let mut changed = false;
         for f in &mut functions {
@@ -772,9 +782,9 @@ pub fn scan_against(root: &Path, registry: &[(String, String, String, String)], 
                             audit.gaps.push(format!("{} {flag}: bypass {code} needs declaration, refusal and override tags",f.site));
                         }
                         let forwarded = f.annotations.get("accepted_by").is_some_and(|names| {
-                            names.split(',').any(|name| functions.iter().any(|producer| {
-                                producer.name == name.trim() && producer.overridden.contains(code)
-                                    && reaches(&functions, producer, &f.name)
+                            names.split(',').any(|name| by_name.get(name.trim()).into_iter().flatten().any(|&i| {
+                                let producer = &functions[i];
+                                producer.overridden.contains(code) && reaches(&functions, &by_name, producer, &f.name)
                             }))
                         });
                         if !f.overridden.contains(code) && !forwarded {

@@ -1765,7 +1765,7 @@ async fn merged_supervisor_close_with_expired_delivery_budget_refuses_cas_c129()
 }
 
 /// Merge `source` into `target` in the primary checkout and publish it.
-fn merge_into(repo: &Path, target: &str, source: &str, message: &str) {
+pub(super) fn merge_into(repo: &Path, target: &str, source: &str, message: &str) {
     git(repo, &["checkout", "-q", target]);
     git(repo, &["merge", "-q", "--no-ff", source, "-m", message]);
     git(repo, &["checkout", "-q", "main"]);

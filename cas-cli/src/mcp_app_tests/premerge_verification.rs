@@ -376,6 +376,9 @@ async fn replay_premerge_rejection(transactional: bool) {
         verdict.issuer_agent_id = Some(owner.id.clone());
         verdict.dispatch_id = Some(dispatch.id.clone());
         verdict.issues = issues.clone();
+        if name == "cas-25ad" {
+            assert!(record_queued_merge(&root, &dispatch.id));
+        }
         if name == "cas-a79e" {
             let answer = serde_json::json!({"status": "rejected", "summary": "Review findings",
                 "issues": serde_json::to_string(&issues).unwrap()}).to_string();
@@ -449,6 +452,7 @@ async fn replay_premerge_rejection(transactional: bool) {
                 format!("Since the review, main moved from {} to {}.", &base[..12], &moved[..12])
             });
             assert!(matches!(&outcomes[..], [detail] if detail.contains("rejected the delivery")
+                && (main_moved.is_none() || detail.contains("dropped"))
                 && detail.contains("one automatic repair") && !detail.contains("Request it again")
                 && detail.contains("Blocking findings: ") && issues.iter().all(|issue| detail.contains(&issue.problem))
                 && moved.as_ref().map_or(!detail.contains("moved"), |moved| detail.contains(moved.as_str()))),

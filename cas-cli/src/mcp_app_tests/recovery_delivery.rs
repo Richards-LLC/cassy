@@ -2263,8 +2263,12 @@ async fn reconcile_notices_parked_deliveries_on_retired_epics_cas_2ec7() {
     #[derive(Clone, Copy, Debug)]
     enum Owner {
         LocalSession,
+        UnregisteredLocalWorker,
+        EndedLocalSupervisor,
+        LocalParkedUnregisteredWorker,
         DistinctLocalOwner,
         PeerSupervisor,
+        PeerSupervisorAndParked,
         PeerWorker,
         PeerParked,
     }
@@ -2276,6 +2280,8 @@ async fn reconcile_notices_parked_deliveries_on_retired_epics_cas_2ec7() {
     }
     for (target, epic_status, owner, published, tracked, local_ref, review, expected) in [
         ("epic/slip-checks-cas-gone1", TaskStatus::Closed, Owner::LocalSession, false, false, true, Review::None, Some(("supervisor-session", "retired_epic_target", "retarget_to_trunk"))),
+        ("epic/slip-checks-cas-gone1", TaskStatus::Closed, Owner::UnregisteredLocalWorker, false, false, true, Review::None, Some(("supervisor-session", "retired_epic_target", "retarget_to_trunk"))),
+        ("epic/slip-checks-cas-gone1", TaskStatus::Closed, Owner::EndedLocalSupervisor, false, false, true, Review::None, Some(("supervisor-session", "retired_epic_target", "retarget_to_trunk"))),
         ("epic/release-train-vnext-cas-gone1", TaskStatus::Open, Owner::LocalSession, true, true, true, Review::None, Some(("supervisor-session", "retired_epic_target", "retarget_to_trunk"))),
         ("epic/slip-checks-cas-gone1", TaskStatus::Open, Owner::LocalSession, true, false, true, Review::None, None),
         ("epic/notices-lane-cas-gone1", TaskStatus::Open, Owner::PeerSupervisor, false, false, true, Review::None, None),
@@ -2286,7 +2292,8 @@ async fn reconcile_notices_parked_deliveries_on_retired_epics_cas_2ec7() {
         ("epic/notices-lane-cas-gone1", TaskStatus::Open, Owner::LocalSession, false, false, true, Review::PendingFlag, None),
         ("epic/notices-lane-cas-gone1", TaskStatus::Open, Owner::DistinctLocalOwner, false, false, true, Review::None, Some(("owner-supervisor-id", "missing_epic_target", "verify_epic_ref"))),
         ("epic/notices-lane-cas-gone1", TaskStatus::Open, Owner::LocalSession, false, false, false, Review::None, Some(("supervisor-session", "missing_epic_target", "verify_epic_ref"))),
-        ("epic/notices-lane-cas-gone1", TaskStatus::Closed, Owner::PeerSupervisor, false, false, true, Review::None, None),
+        ("epic/notices-lane-cas-gone1", TaskStatus::Open, Owner::LocalParkedUnregisteredWorker, false, false, true, Review::None, Some(("supervisor-session", "missing_epic_target", "verify_epic_ref"))),
+        ("epic/notices-lane-cas-gone1", TaskStatus::Closed, Owner::PeerSupervisorAndParked, false, false, true, Review::None, None),
     ] {
         let mut env = TestEnvGuard::temp_home();
         let (f, _supervisor, tasks) = parked_for(&mut env, target).await;
@@ -2305,6 +2312,26 @@ async fn reconcile_notices_parked_deliveries_on_retired_epics_cas_2ec7() {
         epic.branch = Some(target.into());
         match owner {
             Owner::LocalSession => {}
+            Owner::UnregisteredLocalWorker => {
+                let agents = open_agent_store(&root).unwrap();
+                agents.unregister("recovery-session").unwrap();
+                assert!(agents.get("recovery-session").is_err());
+            }
+            Owner::EndedLocalSupervisor => {
+                epic.epic_verification_owner = Some("ended-supervisor-id".into());
+            }
+            Owner::LocalParkedUnregisteredWorker => {
+                let agents = open_agent_store(&root).unwrap();
+                agents.unregister("recovery-session").unwrap();
+                assert!(agents.get("recovery-session").is_err());
+                let mut task = tasks.get(TASK).unwrap();
+                task.notes = format!(
+                    "{}\n\n[2026-12-16 19:18] Close rejected: MERGE REQUIRED. Task parked as awaiting_merge; worker lease released until supervisor merge completes. [CAS_PARK origin_machine={} parked_at=2026-12-16T19:18:06Z]",
+                    task.notes,
+                    Agent::get_or_generate_machine_id(),
+                );
+                tasks.update(&task).unwrap();
+            }
             Owner::DistinctLocalOwner => {
                 let mut distinct = Agent::new_with_role(
                     "owner-supervisor-id".into(),
@@ -2317,6 +2344,15 @@ async fn reconcile_notices_parked_deliveries_on_retired_epics_cas_2ec7() {
             }
             Owner::PeerSupervisor => {
                 epic.epic_verification_owner = Some("peer-supervisor-id".into());
+            }
+            Owner::PeerSupervisorAndParked => {
+                epic.epic_verification_owner = Some("peer-supervisor-id".into());
+                let mut task = tasks.get(TASK).unwrap();
+                task.notes = format!(
+                    "{}\n\n[2026-12-16 19:18] Close rejected: MERGE REQUIRED. Task parked as awaiting_merge; worker lease released until supervisor merge completes. [CAS_PARK origin_machine=peer-host-cas-7622 parked_at=2026-12-16T19:18:06Z]",
+                    task.notes
+                );
+                tasks.update(&task).unwrap();
             }
             Owner::PeerWorker => {
                 let mut task = tasks.get(TASK).unwrap();

@@ -125,18 +125,43 @@ fn target_recovery_recipient(
     root: &Path,
     tasks: &dyn TaskStore,
     task: &Task,
-    fallback_session: Option<&str>,
-) -> Result<Option<crate::supervisor_notices::Recipient>> {
-    let has_epic_owner = tasks
-        .get_parent_epic(&task.id)?
-        .and_then(|epic| epic.epic_verification_owner)
-        .is_some_and(|owner| !owner.trim().is_empty());
-    if !has_epic_owner
-        && park_origin_machine(task).is_some_and(|host| host != Agent::get_or_generate_machine_id())
-    {
-        return Ok(None);
+    supervisor: &Agent,
+    recovery: &TargetRecovery,
+) -> Option<crate::supervisor_notices::Recipient> {
+    let machine = Agent::get_or_generate_machine_id();
+    let park_origin = park_origin_machine(task);
+    let peer_parked = park_origin.is_some_and(|host| host != machine);
+    let local_parked = park_origin.is_some_and(|host| host == machine);
+    let epic_owner = match tasks.get_parent_epic(&task.id) {
+        Ok(epic) => epic
+            .and_then(|epic| epic.epic_verification_owner)
+            .filter(|owner| !owner.trim().is_empty()),
+        Err(error) => {
+            tracing::warn!(task_id = %task.id, %error, "parent epic unavailable for target recovery");
+            return None;
+        }
+    };
+    if epic_owner.is_none() && peer_parked {
+        return None;
     }
-    Ok(crate::supervisor_notices::delivery_recovery_recipient(root, task, fallback_session)?)
+    let routed = match crate::supervisor_notices::delivery_recovery_recipient(
+        root, task, supervisor.factory_session.as_deref(),
+    ) {
+        Ok(recipient) => recipient,
+        Err(error) => {
+            tracing::warn!(task_id = %task.id, %error, "target recovery recipient unavailable");
+            return None;
+        }
+    };
+    match recovery {
+        TargetRecovery::Retired { .. } => {
+            routed.or_else(|| (!peer_parked).then(|| crate::supervisor_notices::Recipient::agent(supervisor)))
+        }
+        TargetRecovery::MissingOpenEpicRef { .. } => routed.or_else(|| {
+            (epic_owner.is_none() && local_parked)
+                .then(|| crate::supervisor_notices::Recipient::agent(supervisor))
+        }),
+    }
 }
 
 /// CI and landing reminders stay on the assignee's host, even when
@@ -449,10 +474,10 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
         let Some(landed) = landed else {
             if task.status == TaskStatus::AwaitingMerge
                 && !task.pending_verification
-                && let Some(recipient) = target_recovery_recipient(
-                    root, tasks.as_ref(), &task, supervisor.factory_session.as_deref(),
-                )?
                 && let Some(recovery) = retired_target(tasks.as_ref(), &project, &task, &target)
+                && let Some(recipient) = target_recovery_recipient(
+                    root, tasks.as_ref(), &task, &supervisor, &recovery,
+                )
             {
                 recoveries
                     .entry((recipient.id.clone(), recovery.notice_kind()))

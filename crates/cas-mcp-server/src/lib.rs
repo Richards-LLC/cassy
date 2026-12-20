@@ -1,13 +1,9 @@
-//! MCP Server for Cassy
+//! Serves Cassy over MCP, dispatches tools and runs the embedded maintenance daemon.
 //!
-//! Comprehensive MCP (Model Context Protocol) server exposing all Cassy functionality.
+//! Transport (layer 4). Workspace dependencies are limited to layers 1–3 except `cas-hooks`.
+//! Only `cas` may depend on this crate.
 //!
-//! # Features
-//!
-//! - **55 Tools**: Memory, tasks, rules, skills, search, and system operations
-//! - **9 Prompts**: Reusable prompt templates for common workflows
-//! - **Resources**: Read-only access to all Cassy data via cas:// URIs
-//! - **Embedded Daemon**: Background maintenance during idle periods
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-mcp-server --lib -E 'test(=tools::service::server_handler::tests::every_surface_names_the_same_role_tool_lists)'`.
 //!
 //! # Usage
 //!
@@ -27,20 +23,6 @@
 //!   }
 //! }
 //! ```
-//!
-//! # Embedded Daemon
-//!
-//! The MCP server includes an embedded daemon that runs maintenance tasks
-//! during idle periods:
-//!
-//! - **Embedding Generation**: Runs every 2 minutes
-//! - **Full Maintenance**: Runs every 30 minutes when idle for 1+ minute
-//!   - Process pending observations
-//!   - Apply memory decay
-//!   - Generate embeddings for new entries
-//!
-//! Use `cas_maintenance_status` to check daemon state and
-//! `cas_maintenance_run` to trigger immediate maintenance.
 //!
 //! `cas` re-exports this crate as `cas::mcp` and installs the
 //! [`host::McpAppHost`] its hook, fleet and factory-daemon calls reach.

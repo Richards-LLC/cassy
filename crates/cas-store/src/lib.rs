@@ -2,6 +2,10 @@
 
 //! Storage abstraction for CAS
 //!
+//! Foundation (layer 1). Workspace dependencies are limited to `cas-code` and `cas-types`.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-store --lib -E 'test(=task_store::tests::test_task_crud)'`.
+//!
 //! This crate provides a unified storage interface for all CAS data types:
 //!
 //! - [`Store`] - Entry (memory) storage operations

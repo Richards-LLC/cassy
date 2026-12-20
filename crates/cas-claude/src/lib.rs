@@ -1,6 +1,10 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Headless client for the Claude Code CLI.
 //!
+//! Foundation (layer 1). No workspace dependencies are allowed.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-claude --lib -E 'test(=tests::prompt_returns_the_result_of_recorded_cli_runs)'`.
+//!
 //! Runs `claude --print --output-format stream-json --verbose` and reads the
 //! newline-delimited JSON events it writes to stdout. [`prompt`] returns the
 //! final `result` event of a one-shot run; [`session`] keeps stdin open with

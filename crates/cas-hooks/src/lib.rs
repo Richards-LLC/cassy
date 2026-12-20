@@ -1,6 +1,11 @@
 //! Cassy hook handling: the harness hook events (session lifecycle, tool
 //! guards, prompt capture and factory inbox surfacing) behind `cas hook`.
 //!
+//! Workflow (layer 3). Workspace dependencies are limited to layers 1–2, `cas-delivery` and
+//! `cas-workflow`. Only `cas` may depend on this crate.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-hooks --lib -E 'test(=scorer::tests::test_context_query_with_task)'`.
+//!
 //! `cas` re-exports this crate as `cas::hooks`. Calls that belong to the `cas`
 //! application (the CLI, MCP services and the factory daemon) go through the
 //! [`integration::HooksHost`] the application installs at startup.

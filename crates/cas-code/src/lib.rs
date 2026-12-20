@@ -1,15 +1,14 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Code analysis and indexing for CAS (Coding Agent System).
 //!
+//! Foundation (layer 1). Workspace dependencies are limited to `cas-types`.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-code --lib -E 'test(=parser::rust::tests::cases::test_parse_function)'`.
+//!
 //! This crate provides code parsing, symbol extraction, and indexing
 //! capabilities for semantic code search across multiple languages.
 //!
-//! # Supported Languages
-//!
-//! - Rust (via tree-sitter-rust)
-//! - TypeScript/JavaScript (planned)
-//! - Python (planned)
-//! - Go (planned)
+//! Parsers cover Rust, TypeScript, JavaScript, Python, Go and Elixir.
 //!
 //! # Example
 //!

@@ -1,6 +1,10 @@
 //! Cassy workflow: accounts, peer coordination, worker lifecycle, supervisor
 //! notices and continuity, factory checks and capacity, and the QA batch.
 //!
+//! Workflow (layer 3). Workspace dependencies are limited to layers 1–2.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-workflow --lib -E 'test(=factory_worker_check::tests::targeted_nextest_allow_deny_matrix)'`.
+//!
 //! `cas` re-exports every module at its old `cas::*` path. Calls that belong
 //! to the `cas` application (MCP handlers, hooks, the factory UI and the CLI)
 //! go through the [`host::WorkflowHost`] the application installs at startup.

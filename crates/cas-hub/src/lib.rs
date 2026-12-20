@@ -1,4 +1,9 @@
-//! Machine-local Commander transport. The application installs its service hosts.
+//! Serves the local Commander HTTP and WebSocket routes. `cas` installs the service hosts.
+//!
+//! Transport (layer 4). Workspace dependencies are limited to layers 1–3 except `cas-hooks`.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-hub --lib -E 'test(=hub::projects::tests::launch_target_wire_shape_and_explicit_browse_disable)'`.
+
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use cas_delivery::{account_links, factory_standby, theme};

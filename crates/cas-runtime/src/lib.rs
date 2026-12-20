@@ -1,6 +1,10 @@
 //! Cassy runtime foundation: configuration, built-in catalogs, bounded
 //! processes, git and GitHub primitives, logging, tracing and telemetry.
 //!
+//! Services (layer 2). Workspace dependencies are limited to layer 1.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-runtime --lib -E 'test(=config::mod_tests::test_config_get_set)'`.
+//!
 //! `cas` re-exports every module at its old path, so `crate::config` and
 //! friends resolve unchanged there.
 

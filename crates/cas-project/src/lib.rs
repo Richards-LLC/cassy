@@ -1,6 +1,10 @@
 //! Cassy project layer: the stores, migrations, sync, search, history,
 //! knowledge and memory modules that sit on the runtime foundation.
 //!
+//! Services (layer 2). Workspace dependencies are limited to layer 1 and `cas-runtime`.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-project --lib -E 'test(=store::detect::tests::test_find_cas_root)'`.
+//!
 //! `cas` re-exports every module at its old path, so `crate::store` and
 //! friends resolve unchanged there.
 

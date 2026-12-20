@@ -1,6 +1,10 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Diff parsing, rendering, and syntax highlighting for CAS.
 //!
+//! Foundation (layer 1). No workspace dependencies are allowed.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-diffs --lib -E 'test(=parser::tests::parse_new_file)'`.
+//!
 //! This crate provides core data types and a parser for representing
 //! unified diffs, ported from the `@pierre/diffs` TypeScript library.
 //! Types model parsed patch files at the file, hunk, and line level.

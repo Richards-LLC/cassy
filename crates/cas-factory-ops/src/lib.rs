@@ -2,6 +2,11 @@
 //! check registry, QA evidence and passes, prompt revalidation, preflight,
 //! scratch roots and orchestration names.
 //!
+//! Services (layer 2). Workspace dependencies are limited to layer 1, `cas-cloud`,
+//! `cas-project` and `cas-runtime`.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-factory-ops --lib -E 'test(=qa_evidence::tests::valid_bundle_passes)'`.
+//!
 //! `cas` re-exports every module at its old `cas::*` path. Calls that belong
 //! to the `cas` application (MCP handlers, hooks, factory UI, accounts and
 //! the QA batch) go through the [`host::FactoryOpsHost`] the application

@@ -1,6 +1,10 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Protocol types for CAS Factory client-server communication.
 //!
+//! Foundation (layer 1). No workspace dependencies are allowed.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-factory-protocol --lib -E 'test(=codec::tests::test_binary_data_roundtrip)'`.
+//!
 //! This crate defines the message types and codec for WebSocket communication
 //! between Factory servers and clients (TUI, Tauri desktop app, web).
 //!

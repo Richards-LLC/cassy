@@ -1,19 +1,11 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
-//! MCP Server for CAS
+//! Shared MCP schemas, action names, daemon status and errors.
+//! Tool handlers and the live server belong to `cas-mcp-server`.
 //!
-//! Provides MCP (Model Context Protocol) server exposing CAS functionality.
+//! Foundation (layer 1). Workspace dependencies are limited to `cas-core`, `cas-store` and
+//! `cas-types`.
 //!
-//! # Architecture
-//!
-//! This crate provides the MCP protocol layer for CAS:
-//!
-//! - **Request Types**: Schema definitions for the 7 consolidated tools
-//! - **Daemon Types**: Activity tracking and daemon status
-//! - **Error Types**: MCP-specific error handling
-//!
-//! The actual tool implementations remain in `cas-cli` since they depend
-//! on many CLI-specific modules. This crate provides the shared types
-//! and interfaces.
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-mcp --lib -E 'test(=types::tests::test_spec_request_create)'`.
 //!
 //! # Modules
 //!

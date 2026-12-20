@@ -3,6 +3,10 @@
 //! themes, Fixy, retrieval evaluation, QA seeding and upkeep, and release
 //! tooling.
 //!
+//! Workflow (layer 3). Workspace dependencies are limited to layers 1–2 and `cas-workflow`.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-delivery --lib -E 'test(=theme::tests::a_scene_is_bounded_and_kept)'`.
+//!
 //! `cas` re-exports every module at its old `cas::*` path. Calls that belong
 //! to the `cas` application (MCP handlers, hooks, the factory UI and the CLI)
 //! go through the [`host::DeliveryHost`] the application installs at startup.

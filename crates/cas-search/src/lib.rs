@@ -1,14 +1,17 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! CAS Search Infrastructure
 //!
+//! Foundation (layer 1). Workspace dependencies are limited to `cas-code`, `cas-store` and
+//! `cas-types`.
+//!
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-search --lib -E 'test(=bm25::tests::test_title_search)'`.
+//!
 //! This crate provides search capabilities for CAS:
 //!
 //! - **BM25 full-text search** via Tantivy ([`Bm25Index`])
 //! - **Vector storage** via heed (LMDB wrapper) ([`LmdbVectorStore`])
 //!
-//! Multi-channel hybrid search lives in `cas-cli`'s `hybrid_search` module; the
-//! unused second implementation that once lived here was removed in cas-7909
-//! (EPIC cas-b129 M6). This crate provides the indexing primitives it builds on.
+//! `cas-project` combines these indexes in its `hybrid_search` module.
 //!
 //! # Core Traits
 //!

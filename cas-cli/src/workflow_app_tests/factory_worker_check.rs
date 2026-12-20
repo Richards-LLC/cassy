@@ -587,12 +587,26 @@ fn worker_proofs_include_fixed_guards_before_an_unrelated_filter() {
     git(&repo, &["add", "."]).unwrap();
     git(&repo, &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "guard fixture"]).unwrap();
     let fake = dir.path().join("cargo");
-    fake_cargo(&fake, r#"if [ -d /proc/self/fd ]; then
+    let guarded_cargo = |body: &str| fake_cargo(&fake, &[r#"if [ -d /proc/self/fd ]; then
     [ -e "/proc/self/fd/$CAS_TARGET_LEASE_FD" ] || exit 11
 fi
-[ -z "${CAS_GATE_AUDIT_SELECT_OUT:-}" ] || printf 0 > "$CAS_GATE_AUDIT_SELECT_OUT"
 printf '%s\n' "$*" >> target/invocations
-printf '\033[32m     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\033[0m\n'"#);
+if [ -n "${CAS_GATE_AUDIT_SELECT_OUT:-}" ]; then
+    if [ -n "${CAS_TEST_SELECTION_PROBE:-}" ]; then
+        "$CAS_TEST_SELECTION_PROBE" --exact gates::registry_tests::delivery_touches_audited_site >/dev/null 2>&1 || exit 12
+    else
+        printf 0 > "$CAS_GATE_AUDIT_SELECT_OUT"
+    fi
+    echo '        PASS [ 0.01s] (1/3) cas test_support::lib_test_process_env_mutation_is_isolated'
+    echo '        PASS [ 0.01s] (2/3) cas gates::registry_tests::delivery_touches_audited_site'
+    case "$*" in
+        *"-p cas-runtime"*) [ -f target/missing ] || echo '        PASS [ 0.01s] (3/3) cas-runtime config::mod_tests::serialized_factory_fields_have_registry_entries_cas_f7b9' ;;
+    esac
+    echo '     Summary [ 0.01s] 3 tests run: 3 passed, 0 skipped'
+    exit 0
+fi
+"#, body].concat());
+    guarded_cargo(r#"printf '\033[32m     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\033[0m\n'"#);
     let scope = dir.path().join("scope");
     fake_scope(&scope, r#"while [ "$1" != -- ]; do shift; done
 shift
@@ -682,17 +696,12 @@ exec "$@" > target/raw.log 2>&1"#);
     }
     std::fs::remove_file(repo.join("cas-cli/tests/receipt.rs")).unwrap();
     fixture_commit_as(&repo, "remove admission probe");
-    fake_cargo(&fake, r#"[ -z "${CAS_GATE_AUDIT_SELECT_OUT:-}" ] || printf 0 > "$CAS_GATE_AUDIT_SELECT_OUT"
-case "$*" in
-    *test_support::*) printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n' ;;
-    *) printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n' ;;
-esac"#);
+    guarded_cargo(r#"echo '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped'"#);
     assert!(execute_at(&root, &args, &repo, &fake).is_err(), "passing guards cannot hide an empty requested selection");
     assert!(passing_test_receipts(&root, &repo, &fixture_head(&repo)).is_empty());
     // cas-2517 (cas-c95b): gates::registry_tests is absent on an old base,
     // so only the union's other term runs; its nonzero count is no PASS.
-    fake_cargo(&fake, r#"[ -z "${CAS_GATE_AUDIT_SELECT_OUT:-}" ] || printf 0 > "$CAS_GATE_AUDIT_SELECT_OUT"
-printf '        PASS [ 0.01s] (1/1) cas::integration_factory codex_trust::tests::spawn\n'
+    guarded_cargo(r#"printf '        PASS [ 0.01s] (1/1) cas::integration_factory codex_trust::tests::spawn\n'
 printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
     let empty_term = "test(gates::registry_tests)";
     let mut union = args.clone();
@@ -718,11 +727,22 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     // (gates::registry_tests) reads the committed fixture diff; an audited
     // change adds the registry scan to the ordinary guarded run.
     env.set("CAS_TEST_SELECTION_PROBE", std::env::current_exe().unwrap());
-    fake_cargo(&fake, r#"if [ -n "${CAS_GATE_AUDIT_SELECT_OUT:-}" ]; then
-    "$CAS_TEST_SELECTION_PROBE" --exact gates::registry_tests::delivery_touches_audited_site >/dev/null 2>&1 || exit 12
-fi
-printf '%s\n' "$*" >> target/invocations
-printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'"#);
+    let group = ["cas-hooks", "cas-project", "cas-hub"].into_iter().flat_map(|package|
+        ["--and", "nextest", "run", "-p", package, "--lib", "-E", "test(selected)"]
+    ).skip(1).map(str::to_owned).collect::<Vec<_>>();
+    guarded_cargo(r#"case "$4" in
+    cas-hooks)
+        [ ! -f target/edit ] || echo changed >> Cargo.toml
+        echo '        PASS [ 0.01s] (1/2) cas-hooks selected_one'
+        echo '        PASS [ 0.01s] (2/2) cas-hooks selected_two'
+        echo '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped'
+        exit 0 ;;
+    cas-project)
+        [ ! -f target/zero ] || { echo '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped'; exit 0; }
+        [ ! -f target/fail ] || exit 1 ;;
+esac
+echo "        PASS [ 0.01s] (1/1) $4 selected"
+echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
     for (path, source, registry) in [
         ("cas-cli/src/notes.rs", "pub fn notes() -> usize { 1 }\n", false),
         ("cas-cli/src/merge.rs",
@@ -731,9 +751,30 @@ printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'"#);
         std::fs::write(repo.join(path), source).unwrap();
         fixture_commit_as(&repo, path);
         std::fs::remove_file(repo.join("target/invocations")).ok();
-        execute_at(&root, &args, &repo, &fake).unwrap();
+        execute_at(&root, &group, &repo, &fake).unwrap();
         let invocations = std::fs::read_to_string(repo.join("target/invocations")).unwrap();
         assert_eq!(invocations.lines().nth(1).unwrap().ends_with("test(gates::registry_tests)"), registry, "{path}: {invocations}");
+        assert_eq!(invocations.lines().count(), 4 + usize::from(registry));
+        let head = fixture_head(&repo);
+        let mut logs = BTreeSet::new();
+        for selection in group.split(|arg| arg == "--and") {
+            let path = test_receipt_path(&root, &repo.canonicalize().unwrap(), &head, &targeted_test(selection).unwrap());
+            let receipt: CheckReceipt = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            let test = receipt.test.unwrap();
+            assert_eq!(test.count, if selection[3] == "cas-hooks" { 2 } else { 1 });
+            assert!(logs.insert(test.selected_log.unwrap()));
+        }
+    }
+    let head = fixture_head(&repo);
+    for (fault, expected_calls) in [("zero", 4), ("fail", 4), ("missing", 1), ("edit", 3)] {
+        let marker = repo.join("target").join(fault);
+        std::fs::write(&marker, "").unwrap();
+        std::fs::remove_file(repo.join("target/invocations")).unwrap();
+        assert!(execute_at(&root, &group, &repo, &fake).is_err(), "{fault}");
+        let calls = std::fs::read_to_string(repo.join("target/invocations")).unwrap();
+        assert_eq!(calls.lines().count(), expected_calls, "{fault}: {calls}");
+        assert!(passing_test_receipts(&root, &repo, &head).is_empty(), "{fault}");
+        std::fs::remove_file(marker).unwrap();
     }
 }
 

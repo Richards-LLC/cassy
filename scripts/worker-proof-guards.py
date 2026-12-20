@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
-"""Cheap guards before requested tests; independent counts prevent false proofs."""
+"""Run workspace guards once, then verify each named selection independently."""
 import argparse
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
-GUARD_FILTER = ('test(=test_support::lib_test_process_env_mutation_is_isolated) | '
-                'test(=config::mod_tests::serialized_factory_fields_have_registry_entries_cas_f7b9)')
+# cas-19792: the selector uses the scan's own inventory (cas-cli/gate_audit.rs).
+# No probe answer means run the registry scan.
+FIXED = {
+    ('cas', 'test_support::lib_test_process_env_mutation_is_isolated'),
+    ('cas-runtime', 'config::mod_tests::serialized_factory_fields_have_registry_entries_cas_f7b9'),
+    ('cas', 'gates::registry_tests::delivery_touches_audited_site'),
+}
 REGISTRY_FILTER = 'test(gates::registry_tests)'
-# cas-19792: the registry scan costs ~40 s, so it runs only when this probe,
-# using the scan's own inventory (cas-cli/gate_audit.rs), finds an audited
-# change. No probe answer means run it.
-SELECTOR_FILTER = 'test(=gates::registry_tests::delivery_touches_audited_site)'
-# run-verified-tests.sh's status for a selection that ran zero tests.
 ZERO_SELECTION = 4
 
 
@@ -23,20 +25,46 @@ def git(repo, *args):
     return subprocess.check_output(['git', '-C', str(repo), *args], text=True)
 
 
+def guard_inputs(repo, cargo):
+    # The parent, environment, resolved base and embedded scripts are fixed for
+    # this invocation. Recheck mutable inputs between children, including Cargo
+    # config inherited from outside the checkout and the isolated tool symlinks.
+    if git(repo, 'status', '--porcelain', '--untracked-files=all'):
+        sys.exit('guards: working tree changed during grouped tests')
+    home = Path(os.environ.get('CARGO_HOME', Path.home() / '.cargo'))
+    paths = [directory / name for directory in
+             [home, *(parent / '.cargo' for parent in (repo, *repo.parents))]
+             for name in ('config', 'config.toml')]
+    paths.extend([repo / '.config/nextest.toml', repo / 'rust-toolchain',
+                  repo / 'rust-toolchain.toml', Path(cargo)])
+    for name in ('rustc', 'rustdoc', 'cargo-nextest', 'bash', 'git', 'python3'):
+        paths.append(Path(shutil.which(os.environ.get(name.upper(), name)) or name))
+
+    def identity(path):
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            return None
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+    return git(repo, 'rev-parse', 'HEAD').strip(), [identity(path) for path in paths]
+
+
 def verified(script, cargo, args, count, *, selected=False, extra=None):
     env = os.environ.copy()
     env.update(extra or {}, CARGO=cargo, VERIFIED_TEST_COUNT_FILE=str(count))
-    if not selected:
-        # Guard output remains in the producer log, outside the selected capture.
+    if not selected and 'VERIFIED_TEST_LOG' not in (extra or {}):
         env.pop('VERIFIED_TEST_LOG', None)
     # The build target lease must survive Python and Bash into Cargo/rustc.
     result = subprocess.run(['bash', '-c', script, 'worker-verified-tests', *args],
                             env=env, close_fds=False)
     if result.returncode:
-        # Exit 4 marks a requested selection that ran no test, which the capped
-        # runner answers with a crate run (cas-fcb1). A fixed guard that runs
-        # no test is a failed guard, never that fallback.
+        # Only a standalone selection may fall back to a crate run.
         raise SystemExit(1 if result.returncode == ZERO_SELECTION and not selected else result.returncode)
+    tests = int(Path(count).read_text().strip())
+    if tests <= 0:
+        sys.exit('verified test count must be positive')
+    return tests
 
 
 def main():
@@ -49,27 +77,54 @@ def main():
     args = parser.parse_args()
     repo = Path.cwd()
     base = git(repo, 'merge-base', args.base, 'HEAD').strip()
+    requested = args.args[1:] if args.args[:1] == ['--'] else args.args
     started = time.monotonic()
+    inputs = guard_inputs(repo, args.cargo) if '--and' in requested else None
+
+    def recheck():
+        if inputs is not None and guard_inputs(repo, args.cargo) != inputs:
+            sys.exit('guards: inputs changed during grouped tests')
+
     subprocess.run([sys.executable, str(repo / 'scripts/check-test-shape.py'),
                     '--changed-since', base], check=True)
     with tempfile.TemporaryDirectory(prefix='worker-proof-guards-') as temporary:
         guard_count = Path(temporary) / 'count'
         answer = Path(temporary) / 'select'
-        verified(args.verified_script, args.cargo,
-                 ['nextest', 'run', '-p', 'cas', '--lib', '-E', f'{GUARD_FILTER} | {SELECTOR_FILTER}'],
-                 guard_count, extra={'CAS_GATE_AUDIT_SELECT_BASE': base,
-                                     'CAS_GATE_AUDIT_SELECT_ROOT': str(repo),
-                                     'CAS_GATE_AUDIT_SELECT_OUT': str(answer)})
-        tests = int(guard_count.read_text().strip())
+        log = Path(temporary) / 'fixed.log'
+        fixed = ' | '.join(f'(package(={package}) & test(={name}))' for package, name in sorted(FIXED))
+        tests = verified(args.verified_script, args.cargo,
+                         ['nextest', 'run', '-p', 'cas', '-p', 'cas-runtime', '--lib', '-E', fixed],
+                         guard_count, extra={'CAS_GATE_AUDIT_SELECT_BASE': base,
+                                             'CAS_GATE_AUDIT_SELECT_ROOT': str(repo),
+                                             'CAS_GATE_AUDIT_SELECT_OUT': str(answer),
+                                             'VERIFIED_TEST_LOG': str(log)})
+        output = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', log.read_text())
+        passed = re.findall(r'^ *PASS +\[[^\]]*\] +(?:\( *\d+/ *\d+\) +)?(\S+) +(\S+)$', output, re.M)
+        if tests != len(FIXED) or set(passed) != FIXED:
+            sys.exit(f'guards: incomplete fixed selection, missing {sorted(FIXED.difference(passed))}')
         if not answer.is_file() or answer.read_text().strip() != '0':
             print('guards: delivery touches an audited gate site; adding gates::registry_tests', flush=True)
-            verified(args.verified_script, args.cargo,
-                     ['nextest', 'run', '-p', 'cas', '--lib', '-E', REGISTRY_FILTER], guard_count)
-            tests += int(guard_count.read_text().strip())
+            tests += verified(args.verified_script, args.cargo,
+                              ['nextest', 'run', '-p', 'cas', '--lib', '-E', REGISTRY_FILTER],
+                              Path(temporary) / 'registry-count')
         print(f'guards: PASS tests={tests} '
               f'elapsed={time.monotonic() - started:.3f}s', flush=True)
-    requested = args.args[1:] if args.args[:1] == ['--'] else args.args
-    verified(args.verified_script, args.cargo, requested, args.count_file, selected=True)
+
+    # Rust supplies private count and log paths for each subsequent selection.
+    count, extra = args.count_file, {}
+    recheck()
+    while True:
+        end = requested.index('--and') if '--and' in requested else len(requested)
+        started = time.monotonic()
+        tests = verified(args.verified_script, args.cargo, requested[:end], count,
+                         selected=True, extra=extra)
+        print(f'selected: PASS package={requested[3]} tests={tests} '
+              f'elapsed={time.monotonic() - started:.3f}s', flush=True)
+        recheck()
+        if end == len(requested):
+            break
+        count, log_path, *requested = requested[end + 1:]
+        extra = {'VERIFIED_TEST_LOG': log_path}
 
 
 if __name__ == '__main__':

@@ -3893,6 +3893,14 @@ bug_families:
     tasks: [cas-ef1d]
     journeys: [HUB-J27]
     invariants: [HUB-J27-MODEL-PICK, HUB-J27-EXIT-WORKER-RECOVERY]
+  director-assembly-stall-during-release:
+    title: Director assembly-stall wakes stay quiet while a matching epic-scoped release ci_completed watch is pending
+    tasks: [cas-f15d]
+    journeys: [FACTORY-SUPERVISE]
+  worker-context-status-threshold-alignment:
+    title: Worker context status band and displayed checkpoint limit agree with the configured checkpoint threshold and restart rearm decision
+    tasks: [cas-8832]
+    journeys: [FACTORY-SPAWN]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

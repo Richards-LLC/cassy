@@ -51,6 +51,7 @@
 - `crates/cas-mcp-server/src/server/` — `front.rs` (stable Unix JSON-line front), `backend.rs` (standby/replacement child), `mod.rs` (`CasCore` registration/rebind), `runtime.rs` (boot/eager init), `parent_watchdog.rs`.
 - `crates/cas-mcp-server/src/daemon.rs`, `crates/cas-mcp-server/src/daemon/registration.rs` — embedded heartbeat/maintenance daemon and factory process ownership checks.
 - `crates/cas-mcp-server/src/tools/core/task/lifecycle/` — park/close orchestration (`close_ops.rs`, `close_ops/`), merge close, QA dispatch and source claims.
+- `crates/cas-mcp-server/src/tools/core/task/repeat_review.rs` — repeated rejection checks, `FLOW.md` validation and review evidence.
 - `crates/cas-mcp-server/src/tools/core/workflow/` — `premerge_verification.rs`, `worktree_ops.rs`, `protected_pr.rs`, `gate_hold.rs`.
 - `crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/` — `automatic.rs` handles review notices and `automatic/rejection.rs` selects the outcome for a rejected delivery.
 - `crates/cas-factory/src/director.rs` tracks merge activity. `crates/cas-workflow/src/factory_delivery_wake.rs` selects the live supervisor and reports stalled merges.
@@ -64,6 +65,7 @@
 ## Factory runtime, Commander and Slack
 
 - `crates/cas-factory-runtime/src/factory/app/` — TUI state, worker provisioning, task assignment and session metadata.
+- `crates/cas-factory-runtime/src/factory/director/events/reminders.rs` — matches pending reminders to deliveries and epic releases.
 - `crates/cas-factory-runtime/src/factory/daemon/runtime/` — daemon entrypoint (`mod.rs`), `delivery/`, `queue_and_events/` (`delivery_wakes.rs`), `commander_mirror/`, `violet_intake.rs`, `progress_watchdog.rs`, `supervisor_commands/`.
 - `crates/cas-hub/src/` — `hub.rs`, `server.rs` (router), `server/`, `projects.rs` (bounded discovery), `command_receipts.rs`, `composer_upload.rs`, `gateway_accounts.rs`, `auth/`.
 - `hub-web/src/` — Commander UI (`main.ts`, `connection.ts`, `conversation-store.ts`, `project-navigation.ts`, `project-crown.ts`, `project-lanes.ts`, `markdown-renderer.ts`, `appearance-panel.ts`, `theme.ts`, `launch-session.ts`).

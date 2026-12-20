@@ -7,6 +7,32 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.10.0] - 2026-12-20
+
+### Added — Factory Close Gate & Worker Recovery
+
+- **Rejection repair mechanism (`FLOW.md` + class-fix prompts)** — Was: a second same-file verifier rejection only warned via G-172 and returned worker prompts without class-fix guidance or a verifier-bound flow table; `close-gate.md` allowed naming CI as proof owner for uncompiled/untested criteria. Now: after two or more distinct rejections with blocking findings in the same file, `task action=close` refuses re-park (`G-184`) until `FLOW.md` (outcomes × required result × code line) exists in the task artifacts and includes `FLOW.md` in the verifier dispatch; worker rejection and `request_changes` prompts carry the class-fix instruction; `recovery.md` documents `Repair after rejection`; and `close-gate.md` requires marking uncompiled/untested criteria `UNPROVEN` instead of naming CI.
+
+### Fixed — Factory
+
+- **Open unpublished epic lanes no longer trigger retarget-to-main notices** — Was: a parked delivery whose open epic branch was absent on origin triggered `retired_epic_target` on whichever host reconciled it, recommending `proof_scope_fix=true target_branch=main` even for a peer-owned epic with a live review. Now: missing remote publication on an open epic never classifies the branch as retired; peer-owned deliveries and pending reviews stay silent here, while a local owner without an active review receives `missing_epic_target` directing it to verify the epic ref.
+- **Worker context status follows configured checkpoint** — Was: `factory
+  action=worker_status` classified worker context bands at fixed 50%/80%
+  thresholds regardless of `factory.context_recycle_threshold_percent` or a
+  restarted worker's rearm margin, so a worker at 65% under a 60% threshold
+  still read `approaching` while a worker at 85% under a 90% threshold read
+  `near-limit`. Now: `worker_status` derives the band and displayed checkpoint
+  limit directly from `worker_lifecycle::checkpoint_decision`, preserving window
+  occupancy and headroom, unknown-window handling, default 50/80 behavior, and
+  distinct supervisor auto-clear rules.
+- **Director stays quiet while a merged release is building** — A focused epic
+  whose children were all closed kept firing `AssembleGatePipeline` stall wakes
+  every ten minutes even while the supervisor waited on a pending epic-scoped
+  `ci_completed` reminder for the release workflow. Cassy now suppresses that
+  assembly wake while the matching release watch is pending and restores it
+  once the reminder fires or is cancelled, leaving genuine assembly stalls,
+  timed reminder coverage and unrelated actions unchanged.
+
 ## [5.9.1] - 2026-12-20
 
 ### Fixed — Factory

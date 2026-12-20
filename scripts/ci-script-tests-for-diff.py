@@ -2,7 +2,7 @@
 """Run the script-tier tests a lane's changes touch (no build).
 
 `make -C cas-cli test-ci-tiers` runs every script test and takes several
-minutes, so merge admission runs only the entries whose subject changed:
+minutes, so merge admission runs the live crate guard plus entries whose subject changed:
 
 - `scripts/test-<stem>.*` itself changed, or
 - a file named `scripts/<stem>.*` changed (e.g. `scripts/check-foo.py`, its
@@ -45,6 +45,7 @@ MAKEFILE = "cas-cli/Makefile"
 # Lines of a failing suite's output repeated after the summary (cas-5365).
 FAILURE_TAIL_LINES = 60
 TARGET = "test-ci-tiers:"
+CRATE_GUARD = "scripts/check-crate-architecture.py"
 # Measured on the factory host (2026-10-10, idle): each takes over 20 s alone,
 # more than lane admission can spend on one row. PROVISIONED_INPUTS below
 # records the separate path-scoped cohort added after those measurements.
@@ -177,7 +178,8 @@ def tier_commands(repo: Path) -> list[str]:
 def test_script(command: str) -> str | None:
     for token in shlex.split(command):
         token = token.removeprefix("./")
-        if re.fullmatch(r"scripts/(?:test[-_][\w.-]+|(?:terminal|visual)-qa[\w.-]*\.test\.mjs)", token):
+        if token == CRATE_GUARD or re.fullmatch(
+                r"scripts/(?:test[-_][\w.-]+|(?:terminal|visual)-qa[\w.-]*\.test\.mjs)", token):
             return token
     return None
 
@@ -224,8 +226,8 @@ def select(commands: list[str], changed: list[str]) -> list[tuple[str, str]]:
         stem_related = test not in PROVISIONED_INPUTS and any(
             path.startswith("scripts/") and stem(path) in {subject, stem(test)} for path in changed)
         extra_related = any(path in changed for path in SCRIPT_INPUTS.get(test, ()))
-        if (test in changed or stem_related or extra_related or provisioned_related or terminal_qa_related
-                or boundary_related or mktemp_lint_related):
+        if (test == CRATE_GUARD or test in changed or stem_related or extra_related or provisioned_related
+                or terminal_qa_related or boundary_related or mktemp_lint_related):
             selected.append((test, command))
     # Several inputs may name one command; run it once, under its first identity.
     seen: set[str] = set()

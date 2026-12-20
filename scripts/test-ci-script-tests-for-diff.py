@@ -103,7 +103,7 @@ class Selection(unittest.TestCase):
             allowlist = 'hub-web/visual-qa-allowlist.json'
             paths = {*inputs.values(), *(f'scripts/{name}' for name in inputs),
                      'docs/unrelated.md', 'scripts/crate-architecture-policy.toml',
-                     'crates/cas-factory-ops/build.rs',
+                     'crates/cas-factory-ops/build.rs', 'cas-cli/tests/integration/cli.rs',
                      transition, clean, allowlist}
             for path in paths:
                 file = repo / path
@@ -137,8 +137,17 @@ class Selection(unittest.TestCase):
                                   for line in output.splitlines() if 'would run ' in line}
                         self.assertEqual(actual, expected, output)
             self.assertFalse(any(line.startswith('would run ') for line in selected(['docs/unrelated.md']).splitlines()))
-            self.assertIn('would run python3 scripts/test-check-crate-architecture.py',
-                          selected(['scripts/crate-architecture-policy.toml'], ['--base', 'HEAD^']))
+            for path, comparison in [
+                ('scripts/crate-architecture-policy.toml', ['--base', 'HEAD^']),
+                ('cas-cli/tests/integration/cli.rs', ['--base', 'HEAD^']),
+                ('docs/unrelated.md', ['--all']),
+                ('docs/unrelated.md', ['--all', '--scope-base', 'HEAD^']),
+            ]:
+                with self.subTest(architecture=path, comparison=comparison):
+                    output = selected([path], comparison)
+                    self.assertEqual(output.count('would run python3 scripts/check-crate-architecture.py'), 1)
+                    if path.endswith('.toml') or '--all' in comparison:
+                        self.assertIn('would run python3 scripts/test-check-crate-architecture.py', output)
             release_test = 'scripts/test-release-breakup-contracts.py'
             self.assertIn(f'would run python3 {release_test}', selected(['crates/cas-factory-ops/build.rs']))
             output = selected(['cas-cli/build.rs'], ['--base', 'HEAD^'])

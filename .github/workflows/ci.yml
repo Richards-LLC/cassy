@@ -130,6 +130,10 @@ jobs:
           base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           zero-base-ref: origin/${{ github.event.repository.default_branch }}
 
+      # PRs skip the advisory CI tiers. Fast Validation requires this job.
+      - name: Check crate architecture
+        run: python3 scripts/check-crate-architecture.py
+
       - name: Guard process spawn migration debt
         env:
           BASE_SHA: ${{ steps.classify-diff.outputs.comparison-base }}
@@ -1837,6 +1841,17 @@ jobs:
         # The full-history checkout fetched every branch, so the PR head is on
         # release/v*; a head that moved on is not found and the check fails.
         run: scripts/check-release-pr-admission.sh "$PR_BASE_SHA" "$PR_HEAD_SHA"
+
+      # Release PRs skip ci-diff. Run main's checker against the admitted head.
+      - name: Check release PR crate architecture
+        if: env.RELEASE_PR == 'true'
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          head="$(mktemp -d "$RUNNER_TEMP/release-head.XXXXXX")"
+          git worktree add --detach "$head" "$PR_HEAD_SHA"
+          trap 'git worktree remove "$head"' EXIT
+          python3 scripts/check-crate-architecture.py --root "$head"
 
       - name: Reject failed docs-only dependencies
         if: >-

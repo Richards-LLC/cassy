@@ -97,6 +97,10 @@ MIGRATIONS_RS = "mod m001_first;\n\npub static MIGRATIONS: &[Migration] = &[\n  
 def command(repo, *args, **kwargs):
     if (repo / "cargo-tripwire").exists() and "env" not in kwargs:
         kwargs["env"] = dict(os.environ, CARGO=str(repo / "cargo-tripwire"))
+    if "env" in kwargs and (repo / ".git/audit-bin/cas").exists():
+        env = kwargs["env"]
+        if env.get("PATH") == os.environ["PATH"]:
+            kwargs["env"] = dict(env, PATH=f"{repo}/.git/audit-bin:" + env["PATH"])
     return subprocess.run(args, cwd=repo, capture_output=True, text=True, **kwargs)
 
 
@@ -159,6 +163,18 @@ class FastRows(unittest.TestCase):
             self.assertEqual(command(self.repo, "git", *args).returncode, 0)
         self.commit()
         self.base = command(self.repo, "git", "rev-parse", "HEAD").stdout.strip()
+        self.write(".git/audit-bin/cas", f'''#!/bin/sh
+case "$*" in
+    --version) echo "cas 9.99.7 ({self.base[:9]} 2026-09-30)" ;;
+    'gates audit --help') exit 0 ;;
+    'gates audit --root . --base '*)
+        echo "$*" > .git/audit-call
+        if [ -f .git/gap ]; then cat .git/gap >&2; exit 1; fi
+        echo "gate audit: no gaps across 400 registered checks" ;;
+    *) exit 1 ;;
+esac
+''')
+        (self.repo / ".git/audit-bin/cas").chmod(0o755)
 
     def write(self, path, body):
         target = self.repo / path
@@ -211,6 +227,43 @@ class FastRows(unittest.TestCase):
         self.assertIn("test-env", (row_dir / "plan.txt").read_text().splitlines())
         self.assertNotIn("test-shape", (row_dir / "plan.txt").read_text().splitlines())
 
+    def test_gate_audit_reports_checker_skew_only_on_failure(self):
+        engine = "cas-cli/gate_audit_refusals.rs"
+        self.write(engine, "// normalize relocated sites\n")
+        self.commit()
+        installer = self.repo / ".git/install.sh"
+        installer.write_text('install -m 755 .git/audit-bin/cas "$CAS_INSTALL_DIR/cas"\n')
+        env = dict(PATH="/usr/bin:/bin", CAS_VALIDATOR_INSTALLER=str(installer))
+        clean = self.fast_from(self.base, **env)
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        self.assertEqual((self.repo / ".git/audit-call").read_text().strip(),
+                         "gates audit --root . --base " + self.base)
+        site = "crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs:902"
+        flag = "CAS_SKIP_FACTORY_TOOLING"
+        self.write(".git/gap", f"{site} cas_verification_add: uncoded authority refusal\n"
+                   f"scripts/example.sh:1 unclassified {flag}\n")
+        refused = self.fast_from(self.base, **env)
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        receipt = self.receipt()[1].read_text()
+        for detail in (site, engine, "CAS_BIN", "scripts/example.sh:1",
+                       "gates record-override", f"gate-audit[{flag}]:"):
+            self.assertIn(detail, receipt)
+        checker = self.repo / ".git/audit-bin/cas"
+        unchanged = "echo gate audit: nothing the scan audits changed since"
+        checker.write_text(f"#!/bin/sh\n{unchanged} {self.base}\n")
+        unaffected = self.fast_from(self.base, **env)
+        self.assertEqual(unaffected.returncode, 0, unaffected.stdout + unaffected.stderr)
+        for response in ("exit 0", "echo SKIPPED", "echo SKIP gate-audit", "echo unrelated",
+                         f"{unchanged} HEAD", f"{unchanged} {self.base} >&2", None):
+            with self.subTest(response=response):
+                if response:
+                    checker.write_text(f"#!/bin/sh\n{response}\n")
+                else:
+                    checker.unlink()
+                result = self.fast_from(self.base, **env)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("FAIL gate-audit", result.stdout)
+
     def test_changelog_row_requires_a_titled_unreleased_entry(self):
         self.write("CHANGELOG.md", (
             "## [Unreleased]\n\n### Fixed\n\n- Generic note.\n\n"
@@ -220,6 +273,7 @@ class FastRows(unittest.TestCase):
         missing_title = self.fast()
         self.assertNotEqual(missing_title.returncode, 0, missing_title.stdout + missing_title.stderr)
         self.assertIn("FAIL changelog-and-versions", missing_title.stdout)
+        self.assertIn("CHANGELOG.md:3", missing_title.stdout)
 
         self.write("CHANGELOG.md", (
             "## [Unreleased]\n\n### Fixed — Fixture\n\n"
@@ -233,10 +287,11 @@ class FastRows(unittest.TestCase):
 
         # cas-f2be: a changelog.d fragment is held to the same format.
         self.write("changelog.d/README.md", "### Fixed — <area>\n\n- **Title** — What changed.\n")
-        self.write("changelog.d/cas-0001.md", "### Fixed\n\n- Generic note.\n")
+        self.write("changelog.d/cas-0001.md", "### Fixed — Fixture\n\n- **Wrapped title** —\n  Description.\n")
         self.commit()
         bad_fragment = self.fast()
         self.assertIn("FAIL changelog-and-versions", bad_fragment.stdout)
+        self.assertIn("changelog.d/cas-0001.md:3", self.receipt()[1].read_text())
         self.write("changelog.d/cas-0001.md", "### Fixed — Fixture\n\n- **Fragment entry** — It is titled.\n")
         self.commit()
         self.assertIn("PASS changelog-and-versions", self.fast().stdout)
@@ -379,6 +434,8 @@ class FastRows(unittest.TestCase):
                 result = self.fast()
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn("FAIL " + row, result.stdout)
+                if row == "version-literals":
+                    self.assertIn(f"{path}:1:", result.stdout)
 
 
     def test_registry_upkeep_fails_closed_without_a_validator_cas_4b33(self):
@@ -697,6 +754,8 @@ esac
         self.assertIn("FAIL " + row, result.stdout)
         self.assertIn(f"FIX {row}: ", result.stdout)
         self.assertIn(fix, result.stdout)
+        if row == "test-shape":
+            self.assertEqual(result.stdout.count(fix), 1, result.stdout)
         head, path = self.receipt()
         receipt = path.read_text()
         self.assertTrue(receipt.startswith(f"fast-rows: FAIL {head} rows={row} "), receipt)

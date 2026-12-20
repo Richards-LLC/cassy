@@ -1636,9 +1636,6 @@ def main():
                     remedy = 'add // pin: <reason> or replace with a behavior test'
                 hits.append(f'{path}:{line}: {kind}; {remedy}')
         print('\n'.join(hits) if hits else 'test-shape: PASS (no unpinned hits)')
-        # The park refusal quotes FIX lines; an archive-unsafe path has no pin.
-        for hit in hits:
-            print('FIX: ' + hit)
         return bool(hits)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f'test-shape: ERROR: {error}')

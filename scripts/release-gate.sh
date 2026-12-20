@@ -673,7 +673,9 @@ run_check() {
         failures+=("$name")
         [[ -z "$key" ]] || rm -f "$cache_dir/$name.$key"
         if [[ -s "$log" ]]; then
-            sed 's/^/  | /' "$log" | tail -20
+            # Fast mode prints the first five fixes in the receipt below.
+            awk -v fast="$fast_rows" 'fast == "true" && /FIX: / && ++fixes <= 5 && /^FIX: / { next }
+                { print "  | " $0 }' "$log" | tail -20
         fi
         printf '  | exit status: %s\n' "$status"
     fi
@@ -914,7 +916,7 @@ check_version_literals() {
         case "$file" in
             *.md|*/reference-history.json|*/failure-log.md|*/Cargo.toml|*/Cargo.lock|*/references/exemplars/*) continue ;;
         esac
-        hit="$(grep -nIE -- "$version_pattern" "$file" 2>/dev/null || true)"
+        hit="$(grep -HnIE -- "$version_pattern" "$file" 2>/dev/null || true)"
         if [[ -n "$hit" ]]; then
             printf '%s\n' "$hit"
             found=true
@@ -1685,10 +1687,11 @@ check_changelog_and_versions() {
     local -a fragments=()
     mapfile -t fragments < <(find changelog.d -maxdepth 1 -type f -name '*.md' ! -name README.md 2>/dev/null | sort)
     if ! awk '
-        FNR == 1 { in_unreleased = (FILENAME != "CHANGELOG.md"); area = 0 }
+        FNR == 1 { in_unreleased = (FILENAME != "CHANGELOG.md"); area = heading = 0 }
         $0 == "## [Unreleased]" { in_unreleased=1; next }
         in_unreleased && /^## \[/ { in_unreleased=0; next }
         in_unreleased && /^### / {
+            heading = FNR
             category = substr($0, 5)
             sub(/ — .*/, "", category)
             shipped = (category ~ /^(Added|Changed|Deprecated|Removed|Fixed|Security)$/)
@@ -1698,14 +1701,21 @@ check_changelog_and_versions() {
             next
         }
         in_unreleased && /^- / {
-            if (!area || $0 !~ /^- \*\*[^*][^*]*\*\* — .+$/ \
+            if (!area && heading >= 0) {
+                printf "FIX: %s:%d: use a category and area heading such as ### Fixed — Factory before the entry\n", FILENAME, (heading ? heading : FNR)
+                heading = -1
+                invalid = 1
+            }
+            if ($0 !~ /^- \*\*[^*][^*]*\*\* — .+$/ \
                 || $0 == "- **Title** — What changed." \
                 || $0 ~ /^- \*\*<[^>]+>\*\* — / \
-                || $0 ~ / — <[^>]+>\.?$/) invalid=1
+                || $0 ~ / — <[^>]+>\.?$/) {
+                printf "FIX: %s:%d: write - **Title** — Description on one line with a specific title and description\n", FILENAME, FNR
+                invalid = 1
+            }
         }
         END { exit(invalid ? 1 : 0) }
     ' CHANGELOG.md "${fragments[@]}"; then
-        printf 'changelog: existing [Unreleased] entries and changelog.d fragments must use a titled category and area format\n'
         return 1
     fi
 
@@ -1783,7 +1793,8 @@ check_test_shape() {
         return 1
     }
     if [[ "$fast_rows" == true ]]; then
-        python3 scripts/check-test-shape.py --changed-since "${fast_base:-HEAD^}" || return $?
+        python3 scripts/check-test-shape.py --changed-since "${fast_base:-HEAD^}" |
+            sed -E 's/^(.+:[0-9]+: )/FIX: \1/' || return $?
     else
         python3 scripts/check-test-shape.py || return $?
     fi
@@ -1821,28 +1832,28 @@ registry_upkeep_needed() {
     fi
 }
 
-# A cas with `qa journeys --check` and `qa impact`: CAS_BIN, else a cas on PATH
-# that answers `qa journeys --help` (cas-d4ed), else the latest release
+# A cas supporting the requested command: CAS_BIN, else a cas on PATH
+# that answers --help (cas-d4ed), else the latest release
 # installed by scripts/cas-install.sh (SHA-256 checked against the release
 # receipt) into a temporary directory. Lane CI needs no workflow step.
-registry_validator() {
+released_validator() {
     local dir candidate
     for candidate in "${CAS_BIN:-}" "$(command -v cas 2>/dev/null || true)"; do
-        if [[ -n "$candidate" && -x "$candidate" ]] && "$candidate" qa journeys --help >/dev/null 2>&1; then
+        if [[ -n "$candidate" && -x "$candidate" ]] && "$candidate" "$@" --help >/dev/null 2>&1; then
             printf '%s\n' "$candidate"
             return 0
         fi
     done
-    dir="$(mktemp -d "${TMPDIR:-/tmp}/cas-registry-validator.XXXXXX")" || return 1
-    printf 'journey-catalog: installing the released cas validator into %s\n' "$dir" >&2
+    dir="$(mktemp -d "${TMPDIR:-/tmp}/cas-validator.XXXXXX")" || return 1
+    printf 'installing the released cas validator for %s into %s\n' "$*" "$dir" >&2
     CAS_INSTALL_DIR="$dir" CAS_WIRE_PATH=0 bash "${CAS_VALIDATOR_INSTALLER:-scripts/cas-install.sh}" >&2 || return 1
-    "$dir/cas" qa journeys --help >/dev/null 2>&1 || return 1
+    "$dir/cas" "$@" --help >/dev/null 2>&1 || return 1
     printf '%s\n' "$dir/cas"
 }
 
 check_registry_upkeep() {
     local cas_bin base="${fast_base:-HEAD^}"
-    if ! cas_bin="$(registry_validator)"; then
+    if ! cas_bin="$(released_validator qa journeys)"; then
         printf 'journey-catalog: FAIL: this diff needs journey registry and ownership validation, but no Cassy validator is available\n'
         printf 'FIX: put a released cas on PATH or set CAS_BIN, or let scripts/cas-install.sh reach GitHub Releases, then rerun\n'
         return 1
@@ -2081,19 +2092,40 @@ check_gate_audit() {
         printf 'gate-audit: no audited source change\n'
         return 0
     fi
-    local candidate cas_bin=''
-    for candidate in "${CAS_BIN:-}" "$(command -v cas 2>/dev/null || true)"; do
-        if [[ -n "$candidate" && -x "$candidate" ]] && "$candidate" gates audit --help >/dev/null 2>&1; then
-            cas_bin="$candidate"
-            break
-        fi
-    done
-    if [[ -z "$cas_bin" ]]; then
-        printf 'gate-audit: SKIPPED: no cas with gates audit on PATH or CAS_BIN; CI runs gates::registry_tests\n'
-        return 0
+    local cas_bin audit build revision changed base="${fast_base:-HEAD^}" errors="$TMPDIR/gate-audit.stderr"
+    local scanned='^gate audit: no gaps across [1-9][0-9]* registered checks$'
+    if ! cas_bin="$(released_validator gates audit)"; then
+        printf 'FIX: set CAS_BIN to a cas supporting gates audit and rerun\n'
+        return 1
     fi
-    "$cas_bin" gates audit --root . --base "${fast_base:-HEAD^}" && return 0
-    printf 'FIX: tag each refusal above with its registered gate code (override_tag on the accepting branch) and classify each bypass flag, as the file:line gaps name, then rerun\n'
+    if audit="$("$cas_bin" gates audit --root . --base "$base" 2>"$errors")"; then
+        cat "$errors" >&2
+        printf '%s\n' "$audit"
+        if [[ "$audit" =~ $scanned || "$audit" == "gate audit: nothing the scan audits changed since $base" ]]; then
+            return 0
+        fi
+        printf 'FIX: %s returned no recognized audit result for %s. Set CAS_BIN to a working cas and rerun\n' "$cas_bin" "$base"
+        return 1
+    fi
+    if ! build="$("$cas_bin" --version)" ||
+        [[ ! "$build" =~ \(([0-9a-f]{7,40})[[:space:]] ]] ||
+        ! revision="$(git rev-parse --verify --quiet "${BASH_REMATCH[1]}^{commit}")" ||
+        ! changed="$(git diff --name-only "$revision" -- cas-cli/gate_audit{,_refusals}.rs \
+            cas-cli/src/cli/gates_cmd.rs crates/cas-factory-ops/src/gates/declarations.rs)"; then
+        printf 'FIX: cannot verify checker %s (%s). Fetch its build commit or set CAS_BIN to a clean build from this branch\n' "$cas_bin" "$build"
+    elif [[ -n "$changed" ]]; then
+        printf 'FIX: %s uses different checker sources in %s. Set CAS_BIN to a build from this branch and rerun\n' "$build" "${changed//$'\n'/, }"
+    fi
+    awk '
+        /uncoded authority refusal/ { print "FIX: " $0 ". Tag the refusal with its registered gate code."; next }
+        /unclassified bypass candidate/ { print "FIX: " $0 ". Classify the flag and tag the accepting branch with override_tag for a bypass."; next }
+        / unclassified CAS[_]SKIP_[[:alnum:]_]+$/ {
+            print "FIX: " $0 ". Record actual overrides with cas gates", "record-override. For a non-bypass, explain why with # gate-audit[" $NF "]: <reason>."
+            next
+        }
+        /gate code .* is declared twice/ { print "FIX: " $0 ". Keep one declaration and reference its code at the other site."; next }
+        { print }
+    ' "$errors" - <<< "$audit"
     return 1
 }
 

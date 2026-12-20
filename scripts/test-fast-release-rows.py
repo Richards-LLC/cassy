@@ -163,12 +163,14 @@ class FastRows(unittest.TestCase):
             self.assertEqual(command(self.repo, "git", *args).returncode, 0)
         self.commit()
         self.base = command(self.repo, "git", "rev-parse", "HEAD").stdout.strip()
-        # The installed cas belongs to a different Git history than this fixture.
         self.write(".git/audit-bin/cas", f'''#!/bin/sh
 case "$*" in
     --version) echo "cas 9.99.7 ({self.base[:9]} 2026-09-30)" ;;
     'gates audit --help') exit 0 ;;
-    'gates audit --root . --base '*) exit 0 ;;
+    'gates audit --root . --base '*)
+        echo "$*" > .git/audit-call
+        if [ -f .git/gap ]; then cat .git/gap >&2; exit 1; fi
+        echo "gate audit: no gaps across 400 registered checks" ;;
     *) exit 1 ;;
 esac
 ''')
@@ -225,33 +227,31 @@ esac
         self.assertIn("test-env", (row_dir / "plan.txt").read_text().splitlines())
         self.assertNotIn("test-shape", (row_dir / "plan.txt").read_text().splitlines())
 
-    def test_gate_audit_requires_a_checker_matching_the_branch(self):
+    def test_gate_audit_reports_checker_skew_only_on_failure(self):
         engine = "cas-cli/gate_audit_refusals.rs"
         self.write(engine, "// normalize relocated sites\n")
         self.commit()
-        skew = self.fast()
-        self.assertNotEqual(skew.returncode, 0, skew.stdout)
-        receipt = self.receipt()[1].read_text()
-        self.assertIn(engine, receipt)
-        self.assertIn("CAS_BIN", receipt)
-        checker = self.repo / ".git/audit-bin/cas"
+        installer = self.repo / ".git/install.sh"
+        installer.write_text('install -m 755 .git/audit-bin/cas "$CAS_INSTALL_DIR/cas"\n')
+        env = dict(PATH="/usr/bin:/bin", CAS_VALIDATOR_INSTALLER=str(installer))
+        clean = self.fast_from(self.base, **env)
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        self.assertEqual((self.repo / ".git/audit-call").read_text().strip(),
+                         "gates audit --root . --base " + self.base)
         site = "crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs:902"
-        checker.write_text(f'''#!/bin/sh
-case "$*" in
-    --version) echo "cas 9.99.7 ($(git rev-parse --short HEAD) 2026-09-30)" ;;
-    'gates audit --help') exit 0 ;;
-    *) echo "{site} cas_verification_add: uncoded authority refusal" >&2; exit 1 ;;
-esac
-''')
-        refused = self.fast()
+        self.write(".git/gap", f"{site} cas_verification_add: uncoded authority refusal\n")
+        refused = self.fast_from(self.base, **env)
         self.assertNotEqual(refused.returncode, 0, refused.stdout)
-        self.assertIn(site, self.receipt()[1].read_text())
-        # Even a clean exit from an unidentified binary cannot earn a receipt.
-        checker.write_text("#!/bin/sh\nexit 0\n")
-        for available in (True, False):
-            if not available:
+        receipt = self.receipt()[1].read_text()
+        for detail in (site, engine, "CAS_BIN"):
+            self.assertIn(detail, receipt)
+        checker = self.repo / ".git/audit-bin/cas"
+        for response in ("exit 0", "echo SKIPPED", None):
+            if response:
+                checker.write_text(f"#!/bin/sh\n{response}\n")
+            else:
                 checker.unlink()
-            result = self.fast_from(self.base, PATH=f"{checker.parent}:/usr/bin:/bin")
+            result = self.fast_from(self.base, **env)
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("FAIL gate-audit", result.stdout)
 

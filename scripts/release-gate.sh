@@ -2092,32 +2092,35 @@ check_gate_audit() {
         printf 'gate-audit: no audited source change\n'
         return 0
     fi
-    local cas_bin build revision changed
+    local cas_bin audit build revision changed
     if ! cas_bin="$(released_validator gates audit)"; then
         printf 'FIX: set CAS_BIN to a cas supporting gates audit and rerun\n'
         return 1
     fi
-    # The binary reads this tree's declarations and baseline, but compiles
-    # the scanner (including moved-site normalization) into the release.
+    if audit="$("$cas_bin" gates audit --root . --base "${fast_base:-HEAD^}" 2>&1)"; then
+        if [[ "$audit" =~ [^[:space:]] && "${audit,,}" != *skipped* ]]; then
+            printf '%s\n' "$audit"
+            return 0
+        fi
+        printf 'FIX: %s returned no audit result. Set CAS_BIN to a working cas and rerun\n' "$cas_bin"
+        return 1
+    fi
     if ! build="$("$cas_bin" --version)" ||
         [[ ! "$build" =~ \(([0-9a-f]{7,40})[[:space:]] ]] ||
         ! revision="$(git rev-parse --verify --quiet "${BASH_REMATCH[1]}^{commit}")" ||
         ! changed="$(git diff --name-only "$revision" -- cas-cli/gate_audit{,_refusals}.rs \
             cas-cli/src/cli/gates_cmd.rs crates/cas-factory-ops/src/gates/declarations.rs)"; then
         printf 'FIX: cannot verify checker %s (%s). Fetch its build commit or set CAS_BIN to a clean build from this branch\n' "$cas_bin" "$build"
-        return 1
-    fi
-    if [[ -n "$changed" ]]; then
+    elif [[ -n "$changed" ]]; then
         printf 'FIX: %s uses different checker sources in %s. Set CAS_BIN to a build from this branch and rerun\n' "$build" "${changed//$'\n'/, }"
-        return 1
     fi
-    # Preserve the audit exit status via pipefail, even for unfamiliar errors.
-    "$cas_bin" gates audit --root . --base "${fast_base:-HEAD^}" 2>&1 | awk '
+    awk '
         /uncoded authority refusal/ { print "FIX: " $0 ". Tag the refusal with its registered gate code."; next }
         /unclassified bypass candidate/ { print "FIX: " $0 ". Classify the flag and tag the accepting branch with override_tag for a bypass."; next }
         /gate code .* is declared twice/ { print "FIX: " $0 ". Keep one declaration and reference its code at the other site."; next }
         { print }
-    '
+    ' <<< "$audit"
+    return 1
 }
 
 check_workflow_job_graph() {

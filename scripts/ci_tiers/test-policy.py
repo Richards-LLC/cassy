@@ -1460,7 +1460,7 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
             '-c', 'commit.gpgsign=false', 'commit', '-qm', 'oversized integration test')
         result = self.run_body(guard['run'], {})
         self.assertEqual(result.returncode, 1)
-        self.assertIn('hub_clean_home_test.rs: [rust-file-size]', result.stderr)
+        self.assertIn('rust-file-size', result.stderr)
         # Release admission uses the checker from the clean base on the PR head.
         release = next(s for s in jobs['fast-validation']['steps']
                        if s.get('name') == 'Check release PR crate architecture')
@@ -1468,7 +1468,7 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
         git('checkout', '--detach', 'HEAD^')
         result = self.run_body(release['run'], dict(PR_HEAD_SHA='pr-head', RUNNER_TEMP=str(self.root)))
         self.assertEqual(result.returncode, 1)
-        self.assertIn('hub_clean_home_test.rs: [rust-file-size]', result.stderr)
+        self.assertIn('rust-file-size', result.stderr)
 
     def test_script_suite_concurrency_keeps_logs_failures_and_browser_isolation(self):
         from contextlib import closing

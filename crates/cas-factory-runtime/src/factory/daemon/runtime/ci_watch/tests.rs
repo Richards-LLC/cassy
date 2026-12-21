@@ -328,6 +328,7 @@ pub fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
     use super::super::queue_and_events;
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_TEST_GH_BUDGET", "1");
+    env.set("GH_HOST", "github.com");
     let project = env.home().join("project");
     std::fs::create_dir_all(project.join(".github/workflows")).unwrap();
     std::fs::write(project.join(".github/workflows/ci.yml"), "name: CI\non: push\n").unwrap();
@@ -584,6 +585,68 @@ esac
     let pair = session_wakes("pair");
     assert_eq!(pair.len(), 2);
     assert_eq!(pair[0].condition.sha, second);
+
+    // Keep the order fixed as the burst drains. The first session has
+    // listed checks and empty off-page reads, including conditional 304s.
+    for tip in &shas[1..9] {
+        subscribe("listed", tip);
+    }
+    let mut visits = [0, 0];
+    for tick in 0..6 {
+        env.set("CAS_TEST_GH_BUDGET_NOW", (4000 + 30 * tick).to_string());
+        age_gh_cache(env.home(), 30);
+        let before = calls();
+        assert!(!session_wakes("listed").is_empty());
+        let after_first = calls();
+        assert!(session_wakes("first").is_empty());
+        visits[0] += usize::from(calls() == after_first + 2);
+        visits[1] += session_wakes("unrelated").len();
+        assert!(calls() - before <= if tick == 0 { 30 } else { 10 });
+    }
+
+    // Park between the start and finish of a rerun. The previous verdict
+    // would suppress the delivery watch, leaving only the explicit reminder.
+    env.set("CAS_TEST_GH_BUDGET_NOW", "5000");
+    age_gh_cache(env.home(), 30);
+    let green = serde_json::json!({"check_runs": [{"id": 3, "name": "Tests", "status": "completed",
+        "conclusion": "success", "check_suite": {"id": 7}}]});
+    write("checks.json", green.clone());
+    assert_eq!(session_wakes("first").len(), 1);
+    write("by-sha.json", run(4, "in_progress"));
+    write("checks.json", serde_json::json!({"check_runs": [{"id": 4, "name": "Tests", "status": "in_progress",
+        "conclusion": null, "check_suite": {"id": 7}}]}));
+    crate::gh_budget::invalidate(&recent_runs_key("org/repo"));
+    assert!(session_wakes("first").is_empty());
+    let stale = crate::gh_budget::stored_check_runs("org/repo", sha).is_some();
+    std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
+    std::fs::write(repo.join(".github/workflows/ci.yml"), "name: CI\non: push\n").unwrap();
+    owner.factory_session = Some("first".into());
+    crate::store::open_agent_store(&shared_root).unwrap().register(&owner).unwrap();
+    let mut parked = cas_types::Task::new("cas-rerun".into(), "Park during rerun".into());
+    parked.status = cas_types::TaskStatus::AwaitingMerge;
+    parked.delivery_mode = cas_types::DeliveryMode::PushBranch;
+    parked.assignee = Some(owner.id.clone());
+    parked.deliverables.factory_branch_anchor = Some(sha.clone());
+    parked.deliverables.work_target = Some(cas_types::WorkTarget {
+        repo_selector: "project:fixture".into(), target_branch: "main".into(),
+    });
+    crate::store::open_task_store_local(&shared_root).unwrap().add(&parked).unwrap();
+    let state = crate::factory_delivery_wake::arm_task_with_ci_state(&shared_root, &parked, &owner.id).unwrap();
+    write("by-sha.json", run(4, "completed"));
+    write("checks.json", green);
+    age_gh_cache(env.home(), 30);
+    let current = session_wakes("first");
+    assert!(visits.iter().all(|count| *count >= 3) && !stale && state == Some("pending") && current.len() == 2,
+        "later session visits {visits:?}, old checks visible {stale}, park {state:?}, wakes {}", current.len());
+    assert!(current.iter().all(|wake| wake.runs[0].run_attempt == 4));
+    let prompts = crate::store::open_prompt_queue_store(&shared_root).unwrap();
+    let agents = std::collections::HashMap::from([(owner.id, "supervisor".into()), ("first".into(), "other".into())]);
+    for wake in current.iter().chain(&current) {
+        queue_and_events::fire_reminder(&wake.reminder, &subscriptions, &None, &Some(prompts.clone()),
+            "first", "supervisor", &agents, Some(&queue_and_events::ReminderTriggerContext::ci(wake)), &shared_root);
+    }
+    assert_eq!(prompts.peek_all(10).unwrap().len(), 2);
+    assert!(session_wakes("first").is_empty());
 }
 
 /// cas-e845 / cas-ae6a: `ci_completed` waits only while a check-run of the

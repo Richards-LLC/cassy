@@ -72,6 +72,10 @@ pub(super) struct PullTiming {
 pub(super) struct Park {
     pub task_id: String,
     pub parked_at: DateTime<Utc>,
+    /// A precise note or relay. Keep the historical relay refinement above
+    /// for existing reports, even when it moved an exact park forward.
+    #[serde(skip)]
+    pub precise_at: Option<DateTime<Utc>>,
     source: String,
 }
 #[derive(Debug, Serialize)]
@@ -121,6 +125,7 @@ pub(super) fn parks(db: &rusqlite::Connection) -> Result<Vec<Park>> {
     for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (task, notes) = row?;
         let mut first: Option<DateTime<Utc>> = None;
+        let mut precise_at = None;
         for line in notes.lines() {
             if line.get(17..).is_some_and(|tail| {
                 tail.starts_with("] Close rejected:")
@@ -132,15 +137,16 @@ pub(super) fn parks(db: &rusqlite::Connection) -> Result<Vec<Park>> {
             {
                 let exact = field(line, "parked_at=")
                     .and_then(time)
-                    .filter(|t| *t >= at && *t < at + Duration::minutes(1))
-                    .unwrap_or(at);
-                if first.is_none_or(|prior| exact < prior) {
-                    first = Some(exact);
+                    .filter(|t| *t >= at && *t < at + Duration::minutes(1));
+                let parked = exact.unwrap_or(at);
+                if first.is_none_or(|prior| parked < prior) {
+                    first = Some(parked);
+                    precise_at = exact;
                 }
             }
         }
         if let Some(parked_at) = first {
-            found.insert(task.clone(), Park { task_id: task, parked_at, source: "canonical task park note".into() });
+            found.insert(task.clone(), Park { task_id: task, parked_at, precise_at, source: "canonical task park note".into() });
         }
     }
     // Same retained relay seam and second-precision refinement as cas-15dd.
@@ -163,8 +169,12 @@ pub(super) fn parks(db: &rusqlite::Connection) -> Result<Vec<Park>> {
         let row = found.entry(task.into()).or_insert_with(|| Park {
             task_id: task.into(),
             parked_at: at,
+            precise_at: Some(at),
             source: format!("task_awaiting_merge relay #{id}"),
         });
+        if row.precise_at.map_or(at < row.parked_at + Duration::minutes(1), |first| at < first) {
+            row.precise_at = Some(at);
+        }
         if at < row.parked_at
             || (row.source.starts_with("canonical") && at < row.parked_at + Duration::minutes(1))
         {
@@ -592,6 +602,7 @@ mod tests {
                 captured_parks.push(Park {
                     task_id: cols[1].into(),
                     parked_at: at,
+                    precise_at: Some(at),
                     source: "cas-15dd capture art-f72d6618".into(),
                 });
             }

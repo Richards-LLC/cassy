@@ -214,6 +214,35 @@ Tool and CLI status text follows [Status words and their evidence](../../docs/st
 Name cached or recorded state as such; a successful mutation does not establish
 that its follow-up, release publication, or installation on another host completed.
 
+### Measure delivery time with `cas ledger ci`
+
+Run in the publishing clone with an up-to-date `origin/main`. For the original
+seven days after CI v2 rolled out, use the following window once it ends.
+
+```sh
+cas ledger ci --since 2026-12-17T21:19:06-05:00 --until 2026-12-24T21:19:06-05:00 --json
+```
+
+Repeat with the next seven days for comparison. Start is inclusive and end
+exclusive. Without dates the command covers the trailing seven days.
+
+- `publication.all` and `publication.rust` report the share of timed deliveries
+  strictly under 20 minutes (goal 90%) and nearest-rank p90. Check unknowns
+  before drawing conclusions. Each identified task counts once. Each member
+  keeps its own Rust classification and shares its batch's push time.
+- The clock starts at the first precise park, including a retained relay when
+  the note lacks precision. Repairs never restart it. The end is the successful
+  push recorded to the second in the local `origin/main` reflog. A fetch,
+  missing or expired push record, missing precise park or reversed clock leaves
+  the duration unknown. Without a push, the main observation time or, failing
+  that, commit time places the unknown in a window. `publication.deliveries`
+  shows the evidence. Unidentified first-parent merges such as release PRs
+  appear in `publication.merges_without_task`. Direct commits are outside scope.
+- For the original CI v2 comparison keep using top-level `deliveries`, Rust
+  p50/p90, hosted minutes per landed delivery and red main runs. The legacy
+  estimate uses merge commit time and historical park refinement. Prebuilt
+  merges can understate waits and put a batch in a different window.
+
 ### Worker checks, targeted tests and merge-queue integration
 
 Receipts retain the tested commit, runner and identities. Park reads those

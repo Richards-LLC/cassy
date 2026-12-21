@@ -92,7 +92,7 @@ enum LedgerCommand {
         #[arg(long)]
         preview: bool,
     },
-    /// CI baseline: p50/p90 first park to main for Rust deliveries, hosted runner-minutes per landed delivery, red main CI runs
+    /// First park to main push (90% under 20 min), CI v2 estimates, hosted minutes and red main CI runs
     Ci {
         /// Window start (inclusive, RFC3339); defaults to seven days before --until
         #[arg(long)]
@@ -100,7 +100,7 @@ enum LedgerCommand {
         /// Window end (exclusive, RFC3339); defaults to now
         #[arg(long)]
         until: Option<DateTime<Utc>>,
-        /// Ref whose first-parent merges are the landings; fetch it first
+        /// Main history to inspect. Use the publishing clone for origin/main push times
         #[arg(long, default_value = "origin/main")]
         main_ref: String,
     },

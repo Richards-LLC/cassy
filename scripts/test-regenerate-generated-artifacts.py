@@ -182,6 +182,27 @@ class ReferenceHistoryMergeTests(unittest.TestCase):
         self.assert_ledger_fresh()
         self.assertIn(reference, json.loads((self.repo / LEDGER).read_text())["files"])
 
+    def test_merge_only_builtin_changes_skip_regeneration_on_next_old_base_merge(self):
+        base = self.git("rev-parse", "HEAD").stdout.strip()
+        for branch in ("resolution", "unrelated"):
+            self.git("checkout", "-q", "-b", branch, base)
+            self.write(f"{branch}.txt", "Unrelated work.\n")
+            self.git("add", "-A")
+            self.git("commit", "-q", "-m", branch)
+            self.git("checkout", "-q", "main")
+            self.git("merge", "--no-ff", "--no-commit", branch)
+            if branch == "resolution":
+                self.git("rm", "cas-cli/src/builtins/skills/demo/SKILL.md")
+                self.write("cas-cli/src/builtins/agents/task-verifier.body.md", "Resolved at merge.\n")
+            self.git("commit", "-qam", f"merge {branch}")
+
+            self.generator_runs()
+            self.run_script("regenerate-generated-artifacts.sh", "HEAD^1", "HEAD")
+            # Only the first merge needs to generate and then record the new verifier projection.
+            self.assertEqual(self.generator_runs(), 2 if branch == "resolution" else 0, branch)
+            self.assert_ledger_fresh()
+        self.assertIn("skills/demo/SKILL.md", json.loads((self.repo / LEDGER).read_text())["files"])
+
     def test_merged_edit_then_revert_regenerates_once_and_ledger_equals_fresh_run(self):
         before = self.git("rev-parse", "HEAD").stdout.strip()
         self.git("checkout", "-q", "-b", "factory/reverted-builtin")

@@ -33,7 +33,7 @@ impl CommanderReceipt {
         match self {
             Self::Missing => "No Commander device receipt was recorded before the deadline",
             Self::OtherDeviceOnly => "No receipt from the addressed Commander device by the deadline. Another device saved the reply",
-            Self::Recipient => "Commander recorded a recipient receipt after expiry",
+            Self::Recipient => "Commander has a recipient device receipt",
         }
     }
 }

@@ -5009,15 +5009,15 @@ impl SqlitePromptQueueStore {
     ) -> Result<Option<AbandonedSenderNotice>> {
         let original = tx
             .query_row(
-                "SELECT source, target, factory_session, origin_agent_id, origin_kind,
+                &format!("SELECT source, target, factory_session, origin_agent_id, origin_kind,
                     COALESCE(last_pending_detail, last_pending_reason, 'undeliverable'),
                     COALESCE(wake_gate_declines, 0), wake_attempt_detail, summary, prompt,
-                    last_pending_reason IS 'operator_delivery_expired'
-             FROM prompt_queue WHERE id = ? AND highest_stage = 'abandoned'
+                    {RECEIPT_SQL}
+             FROM prompt_queue q WHERE id = ? AND highest_stage = 'abandoned'
                AND source <> 'delivery-watchdog'
                -- GH #1196: an automatic Commander mirror of a pane reply was
                -- not sent by the supervisor, so its loss is not theirs to act on.
-               AND (dedupe_key IS NULL OR dedupe_key NOT LIKE 'commander-mirror:%')",
+               AND (dedupe_key IS NULL OR dedupe_key NOT LIKE 'commander-mirror:%')"),
                 params![prompt_id],
                 |row| {
                     Ok((
@@ -5031,7 +5031,7 @@ impl SqlitePromptQueueStore {
                         row.get::<_, Option<String>>(7)?,
                         row.get::<_, Option<String>>(8)?,
                         row.get::<_, String>(9)?,
-                        row.get::<_, bool>(10)?,
+                        CommanderReceipt::from_row(row)?,
                     ))
                 },
             )
@@ -5047,15 +5047,15 @@ impl SqlitePromptQueueStore {
             wake_detail,
             summary,
             prompt,
-            operator_expired,
+            receipt,
         )) = original
         else {
             return Ok(None);
         };
-        // Preserve the receipt evidence stamped by the Commander sweep.
-        // GH #1196: legacy abandonments must not cite session membership.
-        if is_operator_target(&target) && !operator_expired {
-            reason = "no Commander device received it before it expired".to_string();
+        // GH #1196: legacy abandonments also need device evidence instead of
+        // the roster's session-membership reason.
+        if is_operator_target(&target) {
+            reason = receipt.expiry_detail().to_owned();
         }
         let source = sender.clone();
         let mut inherited = false;
@@ -6764,19 +6764,19 @@ impl SqlitePromptQueueStore {
                 tx.execute("UPDATE prompt_queue SET next_attempt_at = NULL WHERE id = ?", params![row.id])?;
             }
 
-            // Re-select under the write lock: a device receipt since the probe
+            // Re-select under the write lock: a recipient receipt since the probe
             // cancels its alarm. The notice and each row's dedupe marker commit
             // together, so subsequent polls cannot replay this batch.
             if let Some(alert) = pending_mirror_alert(&tx, sweep_at)? {
-                let ids = alert.ids.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
+                let key = format!("operator-mirror-undelivered:{}", alert.ids[0]);
+                let subjects = operator_watchdog_subjects(alert.ids.iter().copied());
+                let (prompt, summary) = Self::operator_notice_text(&tx, &key, &subjects)?
+                    .ok_or_else(|| StoreError::Other("empty Commander mirror alert".into()))?;
                 let inserted = tx.execute(
                     "INSERT OR IGNORE INTO prompt_queue
                         (source, target, prompt, created_at, factory_session, summary, priority, origin_kind, kind, dedupe_key, attribution_json)
                      VALUES ('delivery-watchdog', ?1, ?2, ?3, ?4, ?5, 1, 'daemon', 'blocker', ?6, ?7)",
-                    params![alert.sender,
-                        format!("Messages {ids} to operator have no device receipt after five minutes. These recent asks, blockers or answers to operator input need delivery review; the durable outbox still retries. Review the original messages with message_status.\n\n<cas-blocker worker=\"delivery-watchdog\"></cas-blocker>"),
-                        now, alert.session, "Recent operator decisions awaiting delivery",
-                        format!("operator-mirror-undelivered:{}", alert.ids[0]), operator_watchdog_subjects(alert.ids.iter().copied())],
+                    params![alert.sender, prompt, now, alert.session, summary, key, subjects],
                 )?;
                 for id in alert.ids.into_iter().filter(|_| inserted > 0) {
                     tx.execute(
@@ -17421,10 +17421,11 @@ mod tests {
         store.mark_processed(unrelated).unwrap();
         let mirror_at = |key: &str, kind: &str, age: i64, reply_to: Option<i64>, selected: bool| {
             let now = Utc::now();
+            let device = if reply_to == Some(operator_ask) { "phone" } else { "*" };
             let id = store.mirror_supervisor_turn(
                 "factory-a", &format!("commander-mirror:factory-a:{key}"), now, now,
-                &serde_json::json!({"schema_version":2,"message":key,"summary":key,"device_id":"*","kind":kind,"reply_to":reply_to}).to_string(),
-                key, "*", kind,
+                &serde_json::json!({"schema_version":2,"message":key,"summary":key,"device_id":device,"kind":kind,"reply_to":reply_to}).to_string(),
+                key, device, kind,
             ).unwrap().unwrap();
             if selected { store.record_selected(id).unwrap(); }
             backdate(&store, id, age);
@@ -17450,6 +17451,8 @@ mod tests {
             mirror("recent-blocker", "blocker", 6 * 60, None),
             mirror("answer-to-operator", "answer", 6 * 60, Some(operator_ask)),
         ];
+        let [ask, blocker, answer] = eligible;
+        assert!(!store.record_operator_reply_persisted(answer, "factory-a", "desktop").unwrap());
         {
             let conn = store.conn.lock().unwrap();
             let plan = conn.prepare(&format!("EXPLAIN QUERY PLAN {SELECTED_RECENT_MIRROR_ACTIONS_SQL}")).unwrap()
@@ -17464,6 +17467,17 @@ mod tests {
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].source, "delivery-watchdog");
         assert_eq!(notices[0].priority, NotificationPriority::High);
+        let check_receipts = |notice: &QueuedPrompt, answered: bool| {
+            for view in [&notice.prompt, notice.summary.as_ref().unwrap()] {
+                assert_eq!(view.contains(&format!("notification_id={ask} ")), !answered);
+                for (id, evidence) in [(blocker, "no device receipt"), (answer, "another device")] {
+                    let item = view.split(',').find(|item| item.contains(&format!("notification_id={id} "))).unwrap();
+                    assert!(item.contains(evidence), "{item}");
+                }
+                assert!(!view.contains("desktop") && !view.contains("phone"));
+            }
+        };
+        check_receipts(&notices[0], false);
         let notified: Vec<i64> = store.conn.lock().unwrap().prepare(
             "SELECT id FROM prompt_queue WHERE delivery_stalled_notified_at IS NOT NULL ORDER BY id",
         ).unwrap().query_map([], |row| row.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
@@ -17477,6 +17491,9 @@ mod tests {
             assert!(report.delivered_at.is_none());
         }
         assert_eq!(store.message_delivery_report(never_selected).unwrap().unwrap().stage, DeliveryStage::Enqueued);
+        commander_replay::answer(&store, "factory-a", ask);
+        check_receipts(&store.queued_prompt(notices[0].id).unwrap().unwrap(), true);
+        assert!(store.record_operator_reply_persisted(answer, "factory-a", "phone").unwrap());
         store.expire_stale_pending(PROMPT_QUEUE_STALE_TTL_SECS).unwrap();
         assert_eq!(store.peek_for_targets(&["current-supervisor"], Some("factory-a"), 20).unwrap()
             .iter().map(|row| row.id).collect::<Vec<_>>(), vec![notices[0].id]);
@@ -18409,8 +18426,8 @@ mod tests {
 
         assert!(prompts[0].contains(&explicit.to_string()) && prompts[0].contains("operator"), "{prompts:?}");
         assert!(!prompts[0].contains(&mirror.to_string()), "{prompts:?}");
-        // pin: GH #1196 contract: the operator-facing cause is "no Commander device", not session membership.
-        let cause = "no Commander device received it before it expired";
+        // pin: GH #1196 names the missing device receipt rather than session membership.
+        let cause = "No Commander device receipt";
         assert!(prompts[0].contains(cause), "{prompts:?}");
     }
 

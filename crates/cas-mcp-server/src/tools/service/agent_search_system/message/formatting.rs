@@ -218,7 +218,7 @@ pub fn recipient_verdict(
     now: chrono::DateTime<chrono::Utc>,
     escalate_after_secs: u64,
 ) -> String {
-    use cas_store::{DeliveryStage, SurfacingSource};
+    use cas_store::{CommanderReceipt, DeliveryStage, SurfacingSource};
     // GH #2949: a hook receipt proves a turn showed the message, not that the
     // message started that turn, so it is read before the wake observation.
     let how = if report.recipient_receipt == Some(SurfacingSource::HookSurfaced) {
@@ -242,6 +242,22 @@ pub fn recipient_verdict(
             .map(|at| format!(" at {}", at.to_rfc3339()))
             .unwrap_or_default();
         return format!("recipient: RECEIVED by {}: {how}{at}.\n", report.target);
+    }
+    if let Some(receipt) = report.commander_receipt {
+        if report.pending_reason == Some(cas_store::PendingReason::OperatorDeliveryExpired) {
+            return format!(
+                "recipient: Commander delivery expired. {}. Check for a late receipt or reply before resending.\n",
+                report.pending_detail.as_deref().unwrap_or("No recipient receipt at expiry")
+            );
+        }
+        if !report.stage.is_terminal_non_delivery() {
+            let evidence = match receipt {
+                CommanderReceipt::Missing => "No Commander device receipt recorded",
+                CommanderReceipt::OtherDeviceOnly => "Another Commander device saved the reply. No receipt from the addressed device",
+                CommanderReceipt::Recipient => "A Commander recipient device saved the reply",
+            };
+            return format!("recipient: {evidence}. Operator acknowledgement pending. {}.\n", report.retry.narrative());
+        }
     }
     let waited = (now - report.enqueued_at).num_seconds().max(0);
     if matches!(

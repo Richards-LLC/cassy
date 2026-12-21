@@ -4,6 +4,29 @@ use crate::test_env_guard::TestEnvGuard;
 use cas_types::{Agent, AgentRole};
 
 #[test]
+fn commander_expiry_verdict_follows_late_device_evidence() {
+    use cas_store::{PendingReason, PromptQueueStore, SqlitePromptQueueStore};
+
+    let temp = tempfile::tempdir().unwrap();
+    let store = SqlitePromptQueueStore::open(temp.path()).unwrap();
+    store.init().unwrap();
+    let id = store.enqueue_with_session("supervisor", "operator", "reply", "session").unwrap();
+    store.stamp_recipient_device(id, "phone").unwrap();
+    store.record_pending_reason(id, PendingReason::OperatorDeliveryExpired, None).unwrap();
+    let verdict = || {
+        let report = store.message_delivery_report(id).unwrap().unwrap();
+        super::recipient_verdict(&report, report.enqueued_at, 1800)
+    };
+    let missing = verdict();
+    store.record_operator_reply_persisted(id, "session", "desktop").unwrap();
+    let other = verdict();
+    assert_ne!(other, missing);
+    assert!(!other.contains("NOT RECEIVED") && !other.contains("desktop"), "{other}");
+    store.record_operator_reply_persisted(id, "session", "phone").unwrap();
+    assert!(!verdict().contains("RECEIVED"));
+}
+
+#[test]
 fn verified_commander_rows_request_one_reply_on_the_attached_route() {
     let mut row = cas_store::QueuedPrompt {
         reference_only: false,

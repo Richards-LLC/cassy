@@ -1,6 +1,43 @@
 //! Authenticated application persistence is distinct from transport and read.
 use super::*;
 
+/// Application persistence only. A recipient receipt also covers broadcasts
+/// where any authenticated viewer is an eligible recipient.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommanderReceipt {
+    Missing,
+    OtherDeviceOnly,
+    Recipient,
+}
+
+// Read alongside the queue stage in one snapshot. MAX is NULL for no copies,
+// false for other viewers only and true once an eligible recipient persists.
+pub(super) const RECEIPT_SQL: &str = "(
+    SELECT MAX(q.recipient_device_id IS NULL OR q.recipient_device_id = '*'
+               OR r.device_id = q.recipient_device_id)
+    FROM operator_reply_device_receipts r
+    WHERE r.prompt_id = q.id AND r.factory_session = q.factory_session
+) AS recipient_persisted";
+
+impl CommanderReceipt {
+    pub(super) fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(match row.get("recipient_persisted")? {
+            None => Self::Missing,
+            Some(false) => Self::OtherDeviceOnly,
+            Some(true) => Self::Recipient,
+        })
+    }
+
+    pub(super) fn expiry_detail(self) -> &'static str {
+        match self {
+            Self::Missing => "No Commander device receipt was recorded before the deadline",
+            Self::OtherDeviceOnly => "No receipt from the addressed Commander device by the deadline. Another device saved the reply",
+            Self::Recipient => "Commander has a recipient device receipt",
+        }
+    }
+}
+
 pub const OPERATOR_REPLY_RECEIPTS_SCHEMA_STATEMENTS: &[&str] = &[
     r#"
 CREATE TABLE IF NOT EXISTS operator_reply_device_receipts (
@@ -95,17 +132,23 @@ mod tests {
             .enqueue_with_session("supervisor", "operator", "reply", "session-a")
             .unwrap();
         store.stamp_recipient_device(id, "phone").unwrap();
-        store
-            .record_operator_reply_persisted(id, "session-a", "desktop")
-            .unwrap();
-        assert!(
-            store
-                .queued_prompt(id)
-                .unwrap()
-                .unwrap()
-                .processed_at
-                .is_none()
-        );
+        let report = || store.message_delivery_report(id).unwrap().unwrap();
+        store.record_selected(id).unwrap();
+        let start = report().selected_at.unwrap();
+        let retry = start + chrono::Duration::seconds(60);
+        store.retry_operator_reply(id, retry, true).unwrap();
+        assert_eq!(report().commander_receipt, Some(CommanderReceipt::Missing));
+
+        assert!(!store.record_operator_reply_persisted(id, "session-a", "desktop").unwrap());
+        let pending = report();
+        assert_eq!(pending.commander_receipt, Some(CommanderReceipt::OtherDeviceOnly));
+        assert_eq!(pending.stage, DeliveryStage::Selected);
+        assert_eq!(pending.retry.next_attempt_at, Some(retry));
+        assert!(pending.recipient_transport_at.is_none());
+        assert!(!serde_json::to_string(&pending).unwrap().contains("desktop"));
+        assert!(store.peek_operator_replies_at("session-a", 10, start).unwrap().is_empty());
+        let due = store.peek_operator_replies_at("session-a", 10, retry).unwrap();
+        assert_eq!(due.iter().map(|row| row.id).collect::<Vec<_>>(), [id]);
         assert!(
             store
                 .record_operator_reply_persisted(id, "session-b", "phone")
@@ -116,15 +159,28 @@ mod tests {
                 .record_operator_reply_persisted(id, "session-a", "*")
                 .is_err()
         );
-        store
-            .record_operator_reply_persisted(id, "session-a", "phone")
-            .unwrap();
-        store
-            .record_operator_reply_persisted(id, "session-a", "phone")
-            .unwrap();
-        let row = store.queued_prompt(id).unwrap().unwrap();
-        assert!(row.processed_at.is_some());
-        assert!(row.acked_at.is_none());
+
+        let after = start + chrono::Duration::seconds(PROMPT_RETRY_MAX_AGE_SECS + 1);
+        store.expire_stale_pending_at(PROMPT_QUEUE_STALE_TTL_SECS, after).unwrap();
+        let expired = report();
+        assert_eq!(expired.stage, DeliveryStage::Abandoned);
+        assert_eq!(expired.pending_reason, Some(PendingReason::OperatorDeliveryExpired));
+        assert_eq!(expired.commander_receipt, Some(CommanderReceipt::OtherDeviceOnly));
+        assert!(expired.retry.next_attempt_at.is_none());
+        let notices = store.peek_for_targets(&["supervisor"], Some("session-a"), 10).unwrap();
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].prompt.contains(expired.pending_detail.as_deref().unwrap()));
+
+        assert!(store.record_operator_reply_persisted(id, "session-a", "phone").unwrap());
+        assert!(!store.record_operator_reply_persisted(id, "session-a", "phone").unwrap());
+        let delivered = report();
+        assert_eq!(delivered.commander_receipt, Some(CommanderReceipt::Recipient));
+        assert_eq!(delivered.stage, DeliveryStage::Delivered);
+        assert_eq!(delivered.retry.delivery_attempts, 1);
+        assert_eq!(delivered.confirmation_source, ConfirmationSource::Unconfirmed);
+        assert!(delivered.confirmed_at.is_none());
+        assert!(delivered.recipient_receipt.is_none());
+        assert!(store.peek_operator_replies_at("session-a", 10, after).unwrap().is_empty());
         // A conversation ACK must never consume a daemon attention notice.
         let EnqueueIdempotentResult::Created(notice) = store.enqueue_idempotent(
             "relay-watchdog", "operator", "notice", Some("session-a"), None, None,
@@ -193,13 +249,18 @@ mod tests {
         store.record_selected(id).unwrap();
         let after = Utc::now() + chrono::Duration::seconds(PROMPT_RETRY_MAX_AGE_SECS + 1);
         store.expire_stale_pending_at(PROMPT_QUEUE_STALE_TTL_SECS, after).unwrap();
-        let stage = || store.message_delivery_report(id).unwrap().unwrap().stage;
-        assert_eq!(stage(), DeliveryStage::Abandoned);
+        let report = || store.message_delivery_report(id).unwrap().unwrap();
+        let missing = report();
+        assert_eq!(missing.stage, DeliveryStage::Abandoned);
+        assert_eq!(missing.commander_receipt, Some(CommanderReceipt::Missing));
         // Another viewer's stored copy is not the addressee's receipt.
         assert!(!store.record_operator_reply_persisted(id, "session-a", "desktop").unwrap());
-        assert_eq!(stage(), DeliveryStage::Abandoned);
+        let late = report();
+        assert_eq!(late.stage, DeliveryStage::Abandoned);
+        assert_eq!(late.commander_receipt, Some(CommanderReceipt::OtherDeviceOnly));
+        assert_ne!(late.pending_detail, missing.pending_detail);
         assert!(store.record_operator_reply_persisted(id, "session-a", "phone").unwrap());
-        assert_eq!(stage(), DeliveryStage::Delivered);
+        assert_eq!(report().stage, DeliveryStage::Delivered);
         // A settled row is never selected for a replay.
         assert!(store.peek_operator_replies_at("session-a", 10, after).unwrap().is_empty());
     }

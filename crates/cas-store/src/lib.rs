@@ -337,7 +337,7 @@ pub use surfaced_artifact_store::{
 pub use prompt_queue_store::{
     DeliveryClass, delivery_class, is_state_kind, state_kind_name, AdmissionOutcome, RecipientDelivery, BudgetedSurface, ClaimToken, ConfirmationSource, DeliveryRetryState, DeliveryStage,
     EnqueueIdempotentResult, EnqueueOutcome, HOOK_SURFACE_BUDGET_CHARS,
-    HOOK_SURFACE_ROW_OVERHEAD_CHARS, HookDrain, InboxHandoffState, MessageDeliveryReport,
+    CommanderReceipt, HOOK_SURFACE_ROW_OVERHEAD_CHARS, HookDrain, InboxHandoffState, MessageDeliveryReport,
     MessageStatus, NOTICE_DIGEST_KIND, OPERATOR_CLOUD_SCHEMA_STATEMENTS,
     COMMANDER_TURN_SCHEMA_STATEMENTS, OPERATOR_DELIVERY_SCHEMA_STATEMENTS, OPERATOR_REPLY_RECEIPTS_SCHEMA_STATEMENTS,
     ObservationStatus, OperatorCloudBacklog, OperatorCloudClaim, OperatorCloudSettlement,

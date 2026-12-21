@@ -185,13 +185,19 @@ impl CasService {
                 } else {
                     cas_store::InboxHandoffState::NotHeld
                 };
-                let pending_deadline_line = pending_deadline_narrative(
-                    r.stage,
-                    r.pending_reason,
-                    r.pending_detail.as_deref(),
-                    undelivered_after_secs,
-                    handoff,
-                );
+                // Commander expires from first selection, and a late receipt
+                // can supersede expiry. The agent deadline describes neither.
+                let pending_deadline_line = if r.commander_receipt.is_some() {
+                    String::new()
+                } else {
+                    pending_deadline_narrative(
+                        r.stage,
+                        r.pending_reason,
+                        r.pending_detail.as_deref(),
+                        undelivered_after_secs,
+                        handoff,
+                    )
+                };
                 let factory = crate::config::Config::load(&self.inner.cas_root)
                     .unwrap_or_default()
                     .factory();

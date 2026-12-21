@@ -421,39 +421,62 @@ impl SqlitePromptQueueStore {
                AND processed_at IS NULL AND transport_delivered_at IS NULL AND acked_at IS NULL
                AND assumed_seen_at IS NULL AND json_type(attribution_json, '$.operator_requests') = 'object'
                AND NOT EXISTS (SELECT 1 FROM prompt_queue_recipient_seen WHERE prompt_id = ?1)
-             RETURNING dedupe_key, json_extract(attribution_json, '$.operator_requests')",
+             RETURNING dedupe_key, attribution_json",
             params![notice, patch], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
         ).optional()? else {
             return Ok(false);
         };
-        let requests = tx.prepare_cached(
-            "SELECT CAST(j.key AS INTEGER) AS request_id, COALESCE(q.target, 'operator')
-               FROM json_each(?1) j LEFT JOIN prompt_queue q ON q.id = CAST(j.key AS INTEGER)
-              ORDER BY request_id",
-        )?.query_map([subjects], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if requests.is_empty() {
+        if let Some((prompt, summary)) = Self::operator_notice_text(tx, &key, &subjects)? {
+            tx.execute(
+                "UPDATE prompt_queue SET prompt = ?2, summary = ?3 WHERE id = ?1",
+                params![notice, prompt, summary],
+            )?;
+        } else {
             tx.execute(
                 "UPDATE prompt_queue SET processed_at = ?1, highest_stage = 'suppressed',
                      last_pending_reason = 'superseded_stale', last_pending_detail = 'Commander request answered',
                      next_attempt_at = NULL, dedupe_key = NULL WHERE id = ?2",
                 params![now, notice],
             )?;
-            return Ok(true);
         }
+        Ok(true)
+    }
 
+    // Render the initial mirror alert and any later revision from the same
+    // transaction as its subject list. A batch can span multiple receipt states.
+    pub(super) fn operator_notice_text(
+        tx: &Connection,
+        key: &str,
+        subjects: &str,
+    ) -> Result<Option<(String, String)>> {
+        let requests = tx.prepare_cached(&format!(
+            "SELECT CAST(j.key AS INTEGER) AS request_id, COALESCE(q.target, 'operator'), {RECEIPT_SQL}
+               FROM json_each(?1, '$.operator_requests') j LEFT JOIN prompt_queue q ON q.id = CAST(j.key AS INTEGER)
+              ORDER BY request_id",
+        ))?.query_map([subjects], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, CommanderReceipt::from_row(row)?))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        if requests.is_empty() {
+            return Ok(None);
+        }
         let expired = key.starts_with("delivery-abandoned-operator");
         let mirror = key.starts_with("operator-mirror-undelivered:");
         let reason = if expired {
             "Commander delivery expired"
         } else if mirror {
-            "Commander device receipt missing"
+            "Commander device receipts after five minutes"
         } else {
             "Commander delivery confirmation missing"
         };
         let mut summary = reason.to_owned();
-        for (index, (id, target)) in requests.iter().enumerate() {
-            let item = format!("{}notification_id={id} to {target}", if index == 0 { " " } else { ", " });
+        for (index, (id, target, receipt)) in requests.iter().enumerate() {
+            let evidence = match receipt {
+                CommanderReceipt::Missing => "no device receipt",
+                CommanderReceipt::OtherDeviceOnly => "only another device saved it",
+                CommanderReceipt::Recipient => "recipient device receipt",
+            };
+            let separator = if index == 0 { " " } else { ", " };
+            let item = format!("{separator}notification_id={id} to {target} ({evidence})");
             // Reserve space for the action, update wrapper and overflow count.
             if hook_surface_cost(&summary) + item.chars().count() + 512 > HOOK_SURFACE_BUDGET_CHARS {
                 summary.push_str(&format!(" and {} more", requests.len() - index));
@@ -463,6 +486,8 @@ impl SqlitePromptQueueStore {
         }
         let mut prompt = if expired {
             format!("{summary}. Check message_status for a late device receipt or reply before resending.")
+        } else if mirror {
+            format!("{summary}. The durable outbox retries pending deliveries. Check message_status for a receipt from the addressed device or a reply before resending.")
         } else {
             format!("{summary}. Check message_status and look for a reply before resending.")
         };
@@ -473,11 +498,7 @@ impl SqlitePromptQueueStore {
         } else if !expired {
             prompt = format!("<system-notice>{prompt}</system-notice>");
         }
-        tx.execute(
-            "UPDATE prompt_queue SET prompt = ?2, summary = ?3 WHERE id = ?1",
-            params![notice, prompt, summary],
-        )?;
-        Ok(true)
+        Ok(Some((prompt, summary)))
     }
 
     pub fn operator_delivery_event(&self, prompt_id: i64) -> Result<Option<OperatorDeliveryEvent>> {

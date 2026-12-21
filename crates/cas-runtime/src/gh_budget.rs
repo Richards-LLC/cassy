@@ -74,28 +74,89 @@ impl Drop for Background {
     }
 }
 
+// The first session that could not make progress gets room for an origin,
+// a page, a SHA and its check on the next refill. Other calls can spend the
+// rest. Expire abandoned turns after two normal watcher intervals.
+thread_local! {
+    static CI_SESSION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+pub struct CiTurn(Option<u64>);
+
+pub fn ci_turn(session: &str) -> CiTurn {
+    CiTurn(CI_SESSION.with(|id| id.replace(Some(fnv(session.as_bytes())))))
+}
+
+impl Drop for CiTurn {
+    fn drop(&mut self) {
+        CI_SESSION.with(|id| id.set(self.0));
+    }
+}
+
+fn waiters(home: &Path) -> Vec<(u64, u64)> {
+    let mut queue: Vec<(u64, u64)> = std::fs::read(home.join("gh-ci-waiters")).ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+    let now = now_secs();
+    queue.retain(|(_, at)| now.saturating_sub(*at) < 120);
+    queue
+}
+
+fn protected_slots(home: &Path) -> u64 {
+    match waiters(home).first() {
+        Some(&(head, _)) if CI_SESSION.with(|id| id.get()) != Some(head) => 4,
+        _ => 0,
+    }
+}
+
+fn update_waiters(home: &Path, waiting: bool) -> anyhow::Result<()> {
+    let Some(session) = CI_SESSION.with(|id| id.get()) else { return Ok(()) };
+    let mut queue = waiters(home);
+    let index = queue.iter().position(|(id, _)| *id == session);
+    match (waiting, index) {
+        (true, None) => queue.push((session, now_secs())),
+        (true, Some(index)) => queue[index].1 = now_secs(),
+        (false, Some(index)) => { queue.remove(index); }
+        (false, None) => return Ok(()),
+    }
+    atomic_write(&home.join("gh-ci-waiters"), &serde_json::to_string(&queue)?)
+}
+
+pub fn ci_waiting(waiting: bool) {
+    if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() { return; }
+    let Some(home) = cas_home() else { return };
+    if !waiting && !home.join("gh-ci-waiters").exists() { return; }
+    if let Ok(_held) = background_lock(&home) {
+        let _ = update_waiters(&home, waiting);
+    }
+}
+
 /// Burst slots still available. The reservation under the shared lock is
 /// authoritative if another poll spends a slot between planning and launch.
 pub fn background_slots() -> u64 {
     let next = cas_home().and_then(|home| std::fs::read_to_string(home.join(BACKGROUND_NEXT)).ok())
         .and_then(|stamp| stamp.parse::<u64>().ok()).unwrap_or_default();
     let used = next.saturating_sub(now_secs()).div_ceil(BACKGROUND_CALL_INTERVAL_SECS);
-    BACKGROUND_BURST.saturating_sub(used)
+    BACKGROUND_BURST.saturating_sub(used + cas_home().map_or(0, |home| protected_slots(&home)))
 }
 
 pub fn background_refill(interval: Duration) -> u64 {
     interval.as_secs() / BACKGROUND_CALL_INTERVAL_SECS
 }
 
-fn reserve_background_call() -> anyhow::Result<bool> {
-    let home = cas_home().ok_or_else(|| anyhow::anyhow!("Cassy home is unavailable"))?;
-    std::fs::create_dir_all(&home)?;
+fn background_lock(home: &Path) -> anyhow::Result<std::fs::File> {
+    std::fs::create_dir_all(home)?;
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(home.join("gh-background.lock"))?;
     fs2::FileExt::lock_exclusive(&lock)?;
+    Ok(lock)
+}
+
+fn reserve_background_call() -> anyhow::Result<bool> {
+    let home = cas_home().ok_or_else(|| anyhow::anyhow!("Cassy home is unavailable"))?;
+    let _held = background_lock(&home)?;
 
     let now = now_secs();
     let path = home.join(BACKGROUND_NEXT);
@@ -105,7 +166,8 @@ fn reserve_background_call() -> anyhow::Result<bool> {
         Err(error) => return Err(error.into()),
     };
     let reserved_until = next.max(now).saturating_add(BACKGROUND_CALL_INTERVAL_SECS);
-    if reserved_until - now > BACKGROUND_BURST * BACKGROUND_CALL_INTERVAL_SECS {
+    if reserved_until - now > (BACKGROUND_BURST - protected_slots(&home)) * BACKGROUND_CALL_INTERVAL_SECS {
+        update_waiters(&home, true)?;
         return Ok(false);
     }
     atomic_write(&path, &reserved_until.to_string())?;
@@ -537,6 +599,7 @@ fn shared_observation<E>(
     }
     let (bytes, observed) = read()?;
     remember_at(key, &bytes, observed);
+    let _ = std::fs::remove_file(path.with_extension("prior"));
     Ok((bytes, observed))
 }
 
@@ -598,7 +661,8 @@ fn stored_with_etag(key: &str) -> Option<(Vec<u8>, String)> {
     let path = etag_path(key)?;
     let tag = std::fs::read_to_string(&path).ok()?;
     let (hash, etag) = tag.split_once('\t')?;
-    let body = std::fs::read(path.with_extension("json")).ok()?;
+    let body = std::fs::read(path.with_extension("json"))
+        .or_else(|_| std::fs::read(path.with_extension("prior"))).ok()?;
     (hash == format!("{:016x}", fnv(&body))).then(|| (body, etag.to_string()))
 }
 
@@ -669,7 +733,9 @@ pub fn invalidate(key: &str) {
         return;
     }
     if let Some(dir) = cas_home().map(|home| home.join("gh-cache")) {
-        let _ = std::fs::remove_file(dir.join(format!("{}.json", cache_name(key))));
+        let path = dir.join(format!("{}.json", cache_name(key)));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("prior"));
     }
 }
 
@@ -724,6 +790,27 @@ pub fn ci_cache_key_for_host(key: &str, host: &str) -> String {
         }
     }
     format!("{key} {:x}", digest.finalize())
+}
+
+/// Retain the entity for conditional validation, but remove it from all
+/// readers' current answers. A fetch that started later wins the race.
+pub fn fence_check_runs(repo: &str, sha: &str, observed: SystemTime) {
+    if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() { return; }
+    let Some(dir) = cas_home().map(|home| home.join("gh-cache")) else { return };
+    let key = check_runs_key(repo, sha, &ci_host());
+    let name = cache_name(&key);
+    let path = dir.join(format!("{name}.json"));
+    let lock = dir.join(format!("{name}.lock"));
+    if !path.exists() && !lock.exists() { return; }
+    let Ok(held) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock) else { return };
+    if fs2::FileExt::lock_exclusive(&held).is_err() { return; }
+    if std::fs::metadata(&path).and_then(|meta| meta.modified()).is_ok_and(|time| time < observed) {
+        if path.with_extension("etag").exists() {
+            let _ = std::fs::rename(&path, path.with_extension("prior"));
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 /// The shared key of one commit's check-runs answer, for every reader.

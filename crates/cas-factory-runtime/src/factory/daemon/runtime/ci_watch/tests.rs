@@ -585,6 +585,12 @@ esac
     let pair = session_wakes("pair");
     assert_eq!(pair.len(), 2);
     assert_eq!(pair[0].condition.sha, second);
+    assert!(crate::gh_budget::stored_check_runs("org/repo", &first).is_some());
+    env.set("CAS_TEST_GH_BUDGET_NOW", "3060");
+    crate::gh_budget::invalidate(&recent_runs_key("org/repo"));
+    assert_eq!(session_wakes("unrelated").len(), 1);
+    assert!(crate::gh_budget::stored_check_runs("org/repo", &first).is_none(),
+        "a listed SHA is fenced even when this session never selects it");
 
     // Keep the order fixed as the burst drains. The first session has
     // listed checks and empty off-page reads, including conditional 304s.
@@ -592,16 +598,16 @@ esac
         subscribe("listed", tip);
     }
     let mut visits = [0, 0];
+    let mixed_start = calls();
     for tick in 0..6 {
         env.set("CAS_TEST_GH_BUDGET_NOW", (4000 + 30 * tick).to_string());
         age_gh_cache(env.home(), 30);
-        let before = calls();
         assert!(!session_wakes("listed").is_empty());
         let after_first = calls();
         assert!(session_wakes("first").is_empty());
         visits[0] += usize::from(calls() == after_first + 2);
         visits[1] += session_wakes("unrelated").len();
-        assert!(calls() - before <= if tick == 0 { 30 } else { 10 });
+        assert!(calls() - mixed_start <= 30 + tick * 10);
     }
 
     // Park between the start and finish of a rerun. The previous verdict
@@ -610,7 +616,7 @@ esac
     age_gh_cache(env.home(), 30);
     let green = serde_json::json!({"check_runs": [{"id": 3, "name": "Tests", "status": "completed",
         "conclusion": "success", "check_suite": {"id": 7}}]});
-    write("checks.json", green.clone());
+    write("checks.json", green);
     assert_eq!(session_wakes("first").len(), 1);
     write("by-sha.json", run(4, "in_progress"));
     write("checks.json", serde_json::json!({"check_runs": [{"id": 4, "name": "Tests", "status": "in_progress",
@@ -633,7 +639,8 @@ esac
     crate::store::open_task_store_local(&shared_root).unwrap().add(&parked).unwrap();
     let state = crate::factory_delivery_wake::arm_task_with_ci_state(&shared_root, &parked, &owner.id).unwrap();
     write("by-sha.json", run(4, "completed"));
-    write("checks.json", green);
+    write("checks.json", serde_json::json!({"check_runs": [{"id": 4, "name": "Tests", "status": "completed",
+        "conclusion": "success", "check_suite": {"id": 7}}]}));
     age_gh_cache(env.home(), 30);
     let current = session_wakes("first");
     assert!(visits.iter().all(|count| *count >= 3) && !stale && state == Some("pending") && current.len() == 2,

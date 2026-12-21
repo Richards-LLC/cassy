@@ -153,8 +153,8 @@ class ReleaseBreakupContracts(unittest.TestCase):
 
     def test_runtime_safeguards_depend_on_unit_test_process(self):
         for file, functions in (
-            ("gh_budget.rs", ("start", "shared_read_by", "rate_limit", "remembered_core_budget",
-                              "etag_path", "remember", "remembered", "invalidate", "now_secs")),
+            ("gh_budget.rs", ("start", "shared_observation", "rate_limit", "remembered_core_budget",
+                              "etag_path", "remember_at", "remembered", "invalidate", "now_secs")),
             ("footprint_budget.rs", ("publish",)),
             ("timings.rs", ("global_path",)),
         ):

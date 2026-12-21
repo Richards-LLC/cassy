@@ -99,7 +99,7 @@ type Admit<'a> = &'a mut dyn FnMut() -> Result<(), CiWatchError>;
 /// shared burst. Limit speculative off-page requests to the fast refill
 /// less the recent page and both PR listings.
 struct ProbeBudget {
-    speculative: u64,
+    spent: u64,
     deferred: Option<String>,
 }
 
@@ -111,7 +111,10 @@ impl ProbeBudget {
         let mut attempted = false;
         let result = read(&mut || {
             let needed = 1 + u64::from(companion);
-            if (off_page && self.speculative < needed) || crate::gh_budget::background_slots() < needed {
+            let refill = crate::gh_budget::background_refill(super::CI_WAKE_INTERVAL);
+            if (off_page && self.spent + needed > refill.saturating_sub(3))
+                || crate::gh_budget::background_slots() < needed
+            {
                 return Err(CiWatchError::Deferred("CI probe deferred to next poll".into()));
             }
             attempted = true;
@@ -119,8 +122,8 @@ impl ProbeBudget {
         });
         if matches!(result, Err(CiWatchError::Deferred(_))) {
             self.deferred.get_or_insert_with(|| sha.to_string());
-        } else if off_page && attempted {
-            self.speculative -= 1;
+        } else if attempted {
+            self.spent += 1;
         }
         result
     }
@@ -151,7 +154,7 @@ pub(super) fn collect_subscriptions(
         groups.rotate_left(start);
     }
     let mut budget = ProbeBudget {
-        speculative: crate::gh_budget::background_refill(super::CI_WAKE_INTERVAL).saturating_sub(3),
+        spent: 0,
         deferred: None,
     };
     let mut wakes = Vec::new();
@@ -179,8 +182,11 @@ pub(super) fn collect_subscriptions(
             tracing::debug!(%sha, %error, "CI checks deferred");
         }
     }
-    if let (Some((_, cursor)), Some(next)) = (poll, budget.deferred) {
-        crate::gh_budget::remember(cursor, next.as_bytes());
+    if let Some((_, cursor)) = poll {
+        crate::gh_budget::ci_waiting(budget.spent == 0 && budget.deferred.is_some());
+        if let Some(next) = budget.deferred {
+            crate::gh_budget::remember(cursor, next.as_bytes());
+        }
     }
     (wakes, rearms)
 }

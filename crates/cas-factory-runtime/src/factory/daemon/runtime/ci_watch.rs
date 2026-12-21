@@ -888,6 +888,7 @@ impl GhCiTransport {
         )?;
         let response: RunsResponse = serde_json::from_slice(&bytes)
             .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
+        crate::gh_budget::fence_check_runs(&self.repo, sha, observed);
         page.off_page.lock().unwrap_or_else(|e| e.into_inner()).insert(sha.into(), observed);
         Ok(response.workflow_runs)
     }
@@ -968,6 +969,11 @@ impl GhCiTransport {
         })?;
         let response: RunsResponse = serde_json::from_slice(&bytes)
             .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
+        // Registration reads checks independently of completion selection.
+        // Fence every observed SHA even when it gets no probe this poll.
+        for sha in response.workflow_runs.iter().map(|run| &run.head_sha).collect::<BTreeSet<_>>() {
+            crate::gh_budget::fence_check_runs(&self.repo, sha, observed);
+        }
         Ok(RunPage { runs: response.workflow_runs, observed, off_page: Default::default() })
     }
 }
@@ -1342,6 +1348,7 @@ pub fn read_github(
     {
         return Ok(GithubPoll::default());
     }
+    let turn = crate::gh_budget::ci_turn(&ci_cache_key(&format!("{cas_dir:?} {session_name}")));
     let transport = GhCiTransport::from_project(project)?;
     // A new subscription cannot be consumed using a pre-subscription page.
     let since = candidates.iter().map(|(row, _)| row.created_at).max()
@@ -1355,6 +1362,7 @@ pub fn read_github(
         |sha, admit| transport.read_checks(sha, admit),
     );
     let waiting = wakes.len() < candidates.len() || !ci_rearms.is_empty();
+    drop(turn);
     let ci_wakes = (wakes, waiting);
     let mut watched = watched_branches.clone();
     watched.extend(lanes.iter().filter_map(|task| task.deliverables.parked_branch.clone()));

@@ -1273,9 +1273,12 @@ fn handle_pre_tool_use_checked(
                     && matches!(violation.matched_rule, "unresolved shell variable" | "an unresolved shell write target")
                     && let Some(assignment) = literal_task_artifact_assignment(&mut stores, input, &artifact_paths)
                 {
-                    reason.push_str(&format!(
+                    let retry = format!(
                         " Use `{assignment}` and write under `\"$ARTIFACT_DIR\"`."
-                    ));
+                    );
+                    if reason.len() + retry.len() + " [H-29]".len() <= 1000 {
+                        reason.push_str(&retry);
+                    }
                 }
                 // cas-6eef: the refusal stays two lines, so the code rides the second.
                 let reason = crate::gates::tag("H-29", reason).replacen("\n\n[H-29]", " [H-29]", 1);

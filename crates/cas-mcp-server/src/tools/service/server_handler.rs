@@ -20,7 +20,7 @@ use crate::tools::service::CasService;
 pub(crate) fn server_instructions() -> String {
     use cas_types::tool_contract::{SUPERVISOR_TOOLS, WORKER_TOOLS};
     format!(
-        "Cassy: tasks, memory, search and factory coordination. If these tools are deferred, load {} together before first use; supervisors add {}.",
+        "Call Cassy MCP tools directly. In Codex use mcp__cs__<tool> outside functions.exec. If deferred, load {} together. Factory supervisors add {}.",
         WORKER_TOOLS.join(", "),
         SUPERVISOR_TOOLS[WORKER_TOOLS.len()..].join(", ")
     )
@@ -324,6 +324,19 @@ async fn dispatch_tool(
         .get(name.as_str())
         .filter(|_| !router.is_disabled(&name))
         .ok_or_else(|| rmcp::ErrorData::invalid_params("tool not found", None))?;
+    if context.arguments.as_ref().is_none_or(|args| !args.contains_key("action"))
+        && route.attr.input_schema.get("required").and_then(|v| v.as_array())
+            .is_some_and(|fields| fields.iter().any(|field| field == "action"))
+    {
+        let hint = match name.as_str() {
+            "task" => r#"For example, {"action":"list"}."#,
+            "coordination" => r#"For example, {"action":"whoami"}."#,
+            _ => "Choose an action from this tool's input schema.",
+        };
+        return Err(rmcp::ErrorData::invalid_params(
+            format!("{name} requires a top-level `action` argument. {hint}"), None,
+        ));
+    }
     (route.call)(context).await.and_then(completed_tool_call)
 }
 

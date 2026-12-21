@@ -140,7 +140,7 @@ impl WritePolicy {
     }
 
     /// Human-readable list for denial messages: `path (create, edit)`.
-    pub(crate) fn describe(&self, task_ids: &HashSet<String>) -> Vec<String> {
+    pub(crate) fn describe(&self, task_ids: &HashSet<String>) -> impl Iterator<Item = String> {
         self.in_effect(task_ids)
             .map(|root| {
                 let modes = root
@@ -154,6 +154,5 @@ impl WritePolicy {
                     None => format!("{} ({modes})", root.path.display()),
                 }
             })
-            .collect()
     }
 }

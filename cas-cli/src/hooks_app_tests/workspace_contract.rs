@@ -1856,8 +1856,13 @@ fn gh_2478_glob_lookup_has_a_literal_artifact_retry() {
     let task_id = "cas-a1fd";
     let task_dir = crate::config::project_factory_artifacts_root(&cas_root, &artifacts).join(task_id);
     std::fs::create_dir_all(&task_dir).unwrap();
+    // A long operator list used to drown out the literal retry on every refusal.
+    let roots: Vec<_> = (0..40).map(|i| home.join(format!("project-{i}"))).collect();
+    for root in &roots {
+        std::fs::create_dir(root).unwrap();
+    }
     std::fs::write(cas_root.join("config.toml"), format!(
-        "[factory]\nartifacts_root = {:?}\n", artifacts.to_str().unwrap(),
+        "[factory]\nartifacts_root = {:?}\nwrite_roots = {roots:?}\n", artifacts.to_str().unwrap(),
     )).unwrap();
     let mut worker = cas_types::Agent::new("gh-2478-session".into(), "gh-2478-worker".into());
     worker.role = cas_types::AgentRole::Worker;
@@ -1890,6 +1895,7 @@ fn gh_2478_glob_lookup_has_a_literal_artifact_retry() {
     // cas-6eef: the code, the allowed roots and a two-line body.
     assert!(
         reason.contains(worktree.to_str().unwrap()) && reason.contains(artifacts.to_str().unwrap())
+            && reason.contains("cas config get factory.write_roots")
             && reason.lines().count() <= 2 && reason.len() <= 1000,
         "{reason}"
     );

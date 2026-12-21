@@ -1196,6 +1196,14 @@ fn test_mcp_tool_call_invalid_arguments() {
     let mut client = McpTestClient::spawn(&sandbox);
     client.initialize();
 
+    for (tool, action) in [("task", "list"), ("coordination", "whoami")] {
+        let error = client.call_tool(tool, json!({})).error.unwrap();
+        assert_eq!(error.code, -32602);
+        let example = json!({"action": action});
+        assert!(error.message.contains(&example.to_string()), "{error:?}");
+        assert!(client.call_tool(tool, example).error.is_none());
+    }
+
     // Call with missing required argument (meta-tool API)
     let response = client.call_tool(
         "task",

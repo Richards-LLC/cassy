@@ -180,6 +180,8 @@ async fn review_before_integration_cas_1cd6() {
 /// Returning a docs-only delivery retires its exemption, even on the same lane.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resumed_code_cannot_inherit_docs_review_cas_1cd6() {
+    use rmcp::handler::server::wrapper::Parameters;
+
     let mut env = TestEnvGuard::temp_home();
     let (f, core) = landing_fixture(&mut env);
     let (repo, root) = (f.dir.path(), f.cas_dir());
@@ -194,7 +196,14 @@ async fn resumed_code_cannot_inherit_docs_review_cas_1cd6() {
     assert!(core.prepare_premerge_verification(&f.task(), repo, LANE, "main").unwrap().is_none());
     let returned = call(&f.supervisor, serde_json::json!({"action":"request_changes","id":ID,"reason":"also turn the gear"})).await;
     assert_eq!(f.task().status, TaskStatus::Open, "{returned}");
+    let agents = core.open_agent_store().unwrap();
+    let mut worker = agents.get("br-worker-session").unwrap();
+    worker.metadata.insert("clone_path".into(), lane.display().to_string());
+    agents.update(&worker).unwrap();
     env.set("CAS_AGENT_ROLE", "worker");
+    f.worker.coordination(Parameters(serde_json::from_value(serde_json::json!({
+        "action":"inbox_poll",
+    })).unwrap())).await.unwrap();
     let started = call(&f.worker, serde_json::json!({"action":"start","id":ID})).await;
     let task = f.task();
     assert_eq!(task.status, TaskStatus::InProgress, "{started}");

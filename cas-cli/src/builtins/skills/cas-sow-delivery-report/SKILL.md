@@ -20,6 +20,7 @@ It adds only what an SOW delivery needs and reuses the rest:
   audience row and the client-deliverable type.
 - `cas-ui-craft`: concept brief, design language, rubric and visual QA.
 - `cas-qa-craft`: evidence from the real build and honest labels.
+- [cas-walkthrough-video](../cas-walkthrough-video/SKILL.md) adds a verified narrated demo when requested.
 
 `<skills-dir>` below is the harness skill directory: `.claude/skills`,
 `.codex/skills` or `.grok/skills`.

@@ -961,5 +961,39 @@ fn release_report_fresh_builtin_sync_installs_runnable_bundle() {
             .output()
             .expect("run installed sow gate");
         assert_eq!(gate.status.code(), Some(1));
+
+        let video = destination.join("skills/cas-walkthrough-video");
+        for file in [
+            "SKILL.md",
+            "scripts/render.py",
+            "scripts/capture.cjs",
+            "example/walkthrough.json",
+            "example/ferries.html",
+        ] {
+            assert!(
+                video.join(file).is_file(),
+                "missing installed walkthrough {file}"
+            );
+        }
+        // A click without a promised result must stop before speech or capture.
+        let sample = video.join("example/walkthrough.json");
+        let mut manifest: Value = serde_json::from_slice(&fs::read(&sample).unwrap()).unwrap();
+        manifest["chapters"][0]["beats"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("result_selector");
+        let invalid = sample.with_file_name("invalid.json");
+        fs::write(&invalid, manifest.to_string()).unwrap();
+        let stopped = Command::new("python3")
+            .arg(video.join("scripts/render.py"))
+            .arg(invalid)
+            .args(["--out", "video"])
+            .current_dir(fixture.path())
+            .output()
+            .expect("run installed walkthrough renderer");
+        assert_eq!(stopped.status.code(), Some(1));
+        let error = String::from_utf8_lossy(&stopped.stderr);
+        assert!(error.contains("result_selector"), "{error}");
+        assert!(!fixture.path().join("video").exists());
     }
 }

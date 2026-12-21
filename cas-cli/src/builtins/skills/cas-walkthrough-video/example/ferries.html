@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Harborview ferry desk</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 20px var(--font-body) }
+  header, nav, article, .row { display: flex; align-items: center; justify-content: space-between }
+  header { padding: 24px 88px; background: var(--surface); border-bottom: 1px solid var(--line) }
+  header strong { font: 500 26px var(--font-display) }
+  svg { vertical-align: middle; margin-right: 12px; color: var(--action) }
+  main { margin: 52px 88px }
+  small { font: 600 15px var(--font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--ink-muted) }
+  h1 { font: 500 48px var(--font-display); letter-spacing: -.04em; margin: 12px 0 32px }
+  section { padding: 12px 36px; border-radius: var(--radius-panel); background: var(--surface) }
+  .row { padding: 24px 0; border-top: 1px solid var(--line); font: 500 23px var(--font-mono) }
+  .row:first-child { border: none; padding: 20px 0 }
+  .row > :first-child { width: 20% }
+  .row > :nth-child(2) { width: 36% }
+  .row > :nth-child(3) { width: 16% }
+  .row > :last-child { width: 18%; text-align: center }
+  a { color: var(--verdict); text-decoration: none; border: 1px solid var(--line-strong); padding: 12px 20px;
+      font: 600 18px var(--font-body); border-radius: var(--radius-tile) }
+  #first, [aria-current] { background: var(--emphasis); color: var(--on-emphasis); border-color: transparent }
+  .track { background: var(--card); height: 20px; border-radius: var(--radius-chip) }
+  .track div { background: var(--action); height: 100%; border-radius: inherit }
+  nav { justify-content: start; gap: 48px; margin-bottom: 24px }
+  article { padding: 36px 0 }
+  #availability { padding: 24px; width: 32%; background: var(--card); border-radius: var(--radius-tile) }
+  b { font: 500 80px var(--font-mono); letter-spacing: -.06em; color: var(--verdict); display: block; margin: 12px 0 }
+  #deck { display: grid; grid-template-columns: repeat(20, 1fr); gap: 8px; margin: 20px 0 }
+  i { display: inline-block; width: 20px; height: 24px; border-radius: var(--radius-chip); background: var(--action) }
+  .open { border: 2px solid var(--line-strong); background: var(--surface) }
+  #legend { color: var(--ink-muted); font-size: 16px }
+  #legend i { width: 14px; height: 16px; margin-right: 8px; vertical-align: middle }
+</style>
+<header>
+  <strong><svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="3">
+    <path d="M4 22h36l-5 8H9zM11 22V12h20l4 10M17 12V6h9v6M4 36q6-4 12 0t12 0q6-4 12 0"/>
+  </svg>Harborview</strong>
+  <small>Ferry desk &nbsp; / &nbsp; Monday, June 8</small>
+</header>
+<main>
+  <small>North Pier &nbsp; → &nbsp; Beacon Island</small>
+  <div id="content"></div>
+</main>
+<script>
+  const trips = [['early', '08:00', 94], ['late', '09:30', 60], ['last', '11:00', 78]];
+  const trip = new URLSearchParams(location.search).get('trip');
+  const content = document.querySelector('#content');
+  if (!trip) {
+    content.innerHTML = `<h1>Morning departures</h1><section id="board">
+      <div class="row"><small>Leaves</small><small>Seats booked</small><small>Capacity</small><small>Details</small></div>
+      ${trips.map(([id, time, count]) => `<div class="row">
+        <span>${time}</span><div class="track"><div style="width:${count}%"></div></div><span>${count} / 100</span>
+        <a id="${id === 'early' ? 'first' : id}" href="?trip=${id}">View sailing →</a></div>`).join('')}</section>`;
+  } else {
+    const [, time, booked] = trips.find(([id]) => id === trip);
+    content.innerHTML = `<h1>Passenger deck</h1>
+      <nav>${trips.map(([id, departure]) => `<a id="${id === 'late' ? 'later' : id + '-link'}"
+        href="?trip=${id}" ${trip === id ? 'aria-current="page"' : ''}>${departure} departure</a>`).join('')}</nav>
+      <section id="${trip}"><article>
+        <div id="availability"><small>Available seats</small><b>${100 - booked}</b>on the ${time} sailing</div>
+        <div><small>Main deck &nbsp; / &nbsp; 100 seats</small><div id="deck">
+          ${Array.from({length:100}, (_, n) => `<i class="${n < booked ? '' : 'open'}"></i>`).join('')}
+        </div><div id="legend"><i></i>Booked &nbsp;&nbsp; <i class="open"></i>Available</div></div>
+      </article></section>`;
+  }
+</script>
+</html>

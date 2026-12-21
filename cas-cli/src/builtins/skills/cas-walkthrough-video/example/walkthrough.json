@@ -1,0 +1,52 @@
+{
+  "project": "Harborview",
+  "title": "Find a quieter crossing",
+  "outro": "Room for the whole group",
+  "disclosure": "Demo workspace  /  Illustrative data",
+  "say": { "Harborview": "Harbor View" },
+  "chapters": [
+    {
+      "chapter_pill": "Morning departures",
+      "url": "ferries.html",
+      "beats": [
+        {
+          "id": "board",
+          "narration": "This sample board shows three boats leaving Harborview. The bars compare bookings for each crossing.",
+          "cue_word": "bars",
+          "action": "focus",
+          "target_selector": "#board",
+          "pause_after": 0.3
+        },
+        {
+          "id": "first",
+          "narration": "Open the first sailing to check how many seats are left on the early boat.",
+          "cue_word": "first",
+          "action": "click",
+          "target_selector": "#first",
+          "result_selector": "#early #availability"
+        }
+      ]
+    },
+    {
+      "chapter_pill": "Compare sailings",
+      "url": "ferries.html?trip=early",
+      "beats": [
+        {
+          "id": "compare",
+          "narration": "The early boat is almost full. Choose the later sailing to compare the same route.",
+          "cue_word": "later",
+          "action": "click",
+          "target_selector": "#later",
+          "result_selector": "#late"
+        },
+        {
+          "id": "seats",
+          "narration": "Now forty seats are free. That gives the whole group room to travel together.",
+          "cue_word": "forty",
+          "action": "focus",
+          "target_selector": "#availability"
+        }
+      ]
+    }
+  ]
+}

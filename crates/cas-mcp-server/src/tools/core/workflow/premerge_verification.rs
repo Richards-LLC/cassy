@@ -1428,12 +1428,18 @@ fn review_required(
     {
         return Ok(true);
     }
-    // A retired anchor is evidence for release QA only. Match the live anchor
-    // to the submitted branch (direct merge) or pinned commit (landing queue).
-    if let Some(tip) = task.deliverables.factory_branch_anchor.as_deref()
-        && (source == tip || git(repo, &["rev-parse", "--verify", source]).as_deref() == Ok(tip))
-        && review_tier::tier_at(task, repo, tip, target)
-            .is_some_and(|tier| tier.tier == review_tier::VerificationTier::Mechanical)
+    // A merge request cannot supply a missing target or revive a retired
+    // anchor. Both exemptions below apply only to the recorded delivery.
+    let Some(tip) = task.deliverables.factory_branch_anchor.as_deref() else {
+        return Ok(true);
+    };
+    if review_tier::recorded_target(task) != Some(target)
+        || (source != tip && git(repo, &["rev-parse", "--verify", source]).as_deref() != Ok(tip))
+    {
+        return Ok(true);
+    }
+    if review_tier::tier_for_delivery(task, repo)
+        .is_some_and(|tier| tier.tier == review_tier::VerificationTier::Mechanical)
     {
         return Ok(false);
     }

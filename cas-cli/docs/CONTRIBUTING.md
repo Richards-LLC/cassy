@@ -116,6 +116,38 @@ credentials. Existing explicit project grants and the operator-provisioned
 read-only GitHub token remain available unless denied here; this policy adds
 no credentials to any harness.
 
+### Factory tool output
+
+`factory.tool_output_tokens` defaults to 4000. The daemon reads it at startup.
+`CAS_FACTORY_TOOL_OUTPUT_TOKENS` takes precedence. Zero keeps harness defaults
+and disables Cassy previews. This setting does not change model selection.
+
+- Codex owns shell output and native image tools. Cassy passes
+  `tool_output_token_limit` at launch and cannot recover output Codex omits.
+- Claude's successful Bash hook splits four UTF-8 bytes per token across stdout
+  and stderr. Claude keeps control of failures, image results and results it
+  already saved (`persistedOutputPath`).
+- Cassy's `mcp_execute` and `mcp_search` use the same text budget. A smaller
+  `max_length` reduces it. When necessary the retrieval handle and error
+  code take precedence over a tiny limit. Proxy images share 128 KiB of
+  base64 per call. Large PNG and JPEG screenshots get JPEG previews when
+  decoding and size limits permit. Use the originals for pixel checks.
+  Failed batches keep their error status and identify the first failed
+  call in the preview. JSON-RPC failures count both message and data.
+
+For a full proxy response, pass the displayed `cas-output:…` handle as
+`mcp_execute`'s `code` in the same registered session. This returns the
+original result or error once per request without running the tool again.
+The server checks the agent, role, factory session and current task leases.
+It holds up to 64 recent responses in memory, dropping the oldest above
+64 MiB of payload and always keeping the newest. Handles expire on eviction
+or server restart. No proxy originals are written to temporary files.
+
+Claude Bash paths point to local temporary files accessible to the same
+Unix account. Read them before temporary storage is cleaned. If saving fails,
+Cassy logs a warning and keeps the shell output inline. No automatic
+publication occurs. Payload sizes cannot establish cache hits or quota savings.
+
 ### Factory worker account selection
 
 `cas accounts rename` and `cas accounts remove` refuse accounts held by readable

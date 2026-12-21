@@ -66,8 +66,14 @@ def main():
             )
         elif method == "tools/call":
             name = request.get("params", {}).get("name")
+            args = request["params"].get("arguments") or {}
             if name == "run_sql":
-                fail(request_id, -32602, SCHEMA_ERROR, {"sqlstate": "42703"})
+                data = {"sqlstate": "42703"}
+                if "detail" in args:
+                    data["detail"] = args["detail"]
+                fail(request_id, -32602, SCHEMA_ERROR, data)
+            elif "result" in args:
+                respond(request_id, args["result"])
             else:
                 respond(
                     request_id,

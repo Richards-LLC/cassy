@@ -231,6 +231,7 @@ pub(crate) fn commit_file(repo: &Path, path: &str, body: &str, message: &str) ->
 }
 
 mod candidate_reuse;
+mod landing_review;
 
 #[tokio::test]
 async fn premerge_rejection_round_policy_replays_cas_ed08() {
@@ -956,7 +957,7 @@ fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_de
 
 /// `approver`'s supervisor-direct approval of the exact candidate.
 fn record_approval(root: &Path, dispatch: &VerificationDispatch, approver: &str) {
-    let mut verdict = Verification::new("ver-approved".into(), dispatch.task_id.clone());
+    let mut verdict = Verification::new(format!("ver-approved-{}", dispatch.id), dispatch.task_id.clone());
     verdict.status = VerificationStatus::Approved;
     verdict.provenance = VerificationProvenance::SupervisorDirect;
     verdict.agent_id = Some(approver.to_string());

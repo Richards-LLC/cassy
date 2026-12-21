@@ -41,7 +41,7 @@ pub trait DeliveryWakeHooks {
     fn git_probe(&self, project: &Path, args: &[&str]) -> Option<GitProbe>;
     fn published_tip(&self, project: &Path, task: &Task) -> Option<(String, String)>;
     fn pushed_continuation(&self, project: &Path, task: &Task) -> Option<(String, String)>;
-    /// cas-8ac3: put the parked deliveries of `target` in its landing queue.
+    /// Offer parked deliveries to the target's landing queue for review checks.
     /// A no-op unless the target lands on receipts.
     fn stage_landing_candidates(
         &self, root: &Path, project: &Path, target: &str, parked: &[Parked],
@@ -724,9 +724,8 @@ pub struct Parked {
     pub sha: String,
 }
 
-/// cas-8ac3: candidate CI starts at park. Every parked pushed delivery of this
-/// session joins its target's landing queue, which proves whatever is waiting
-/// in one candidate as soon as the previous one finishes.
+/// Group parked pushes by target. The landing queue checks each delivery's
+/// required approval before it publishes a candidate for full CI.
 pub fn stage_landing_candidates(root: &Path, session: &str) -> Result<()> {
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
     let project_id = crate::cloud::resolve_canonical_id(root);

@@ -92,19 +92,29 @@ fn squash_content_survives(
     let origin = format!("origin/{target}");
     let target = if ancestor(repo, squash, &origin) { &origin } else { target };
     let Some(target) = revision(repo, target) else { return false; };
+    squash_content_survives_on_commit(repo, parent, squash, &target, squash_delta)
+}
+
+fn squash_content_survives_on_commit(
+    repo: &Path, parent: &str, squash: &str, target: &str,
+    squash_delta: &BTreeMap<Vec<u8>, (String, String)>,
+) -> bool {
     let Some(before) = tree_delta(repo, squash, parent) else { return false; };
-    let Some(current) = tree_delta(repo, squash, &target) else { return false; };
-    // Restoring a changed blob (or a mode-only change) is a revert, including
-    // binary files and paths which did not exist before the squash.
-    if before.iter().any(|(path, original)| current.get(path).is_some_and(|now| {
-        squash_delta.get(path).is_none_or(|delivered| {
-            if original.1 != delivered.1 { now.1 == original.1 } else { now.0 == original.0 }
-        })
-    })) {
-        return false;
+    let Some(current) = tree_delta(repo, squash, target) else { return false; };
+    for (path, (mode, blob)) in squash_delta {
+        let Some((old_mode, old_blob)) = before.get(path) else { return false };
+        let Some((now_mode, now_blob)) = current.get(path) else { continue };
+        // The first three octal digits of a raw Git mode identify the entry
+        // type, including 000 for absence. Binary paths have no line proof.
+        if now_mode.get(..3) != mode.get(..3)
+            || (old_mode != mode && now_mode != mode)
+            || (old_blob != blob && now_blob == old_blob)
+        {
+            return false;
+        }
     }
     let text_paths = before.keys().filter_map(|path| String::from_utf8(path.clone()).ok()).collect::<Vec<_>>();
-    squash_text_paths_survive(repo, parent, squash, &target, &text_paths)
+    squash_text_paths_survive(repo, parent, squash, target, &text_paths)
 }
 
 impl CasCore {
@@ -214,6 +224,52 @@ impl CasCore {
             recorded_at: chrono::Utc::now(),
         }))
     }
+}
+
+/// Check the reviewed delivery against a specific release commit, even when
+/// the default branch has since moved on. Never promote a retired review tip.
+pub fn tag_ships_delivery(repo: &Path, task: &Task, tag_sha: &str) -> bool {
+    use crate::qa_batch::{release_tag_ships_delivery, resolved_delivery_anchor};
+
+    let d = &task.deliverables;
+    if d.factory_branch_anchor.is_none()
+        && (!d.historical_factory_branch_anchors.is_empty() || d.delivery_cycle != 0
+            || d.published_delivery.is_some() || d.integration_batch.is_some())
+    {
+        return false;
+    }
+    let Some(anchor) = resolved_delivery_anchor(repo, task, tag_sha) else {
+        return false;
+    };
+    if let Some(batch) = &d.integration_batch {
+        if batch.delivered_head != anchor || !full_sha(&batch.base) || !full_sha(&batch.tip)
+            || !ancestor(repo, &batch.base, &batch.tip) || !ancestor(repo, &anchor, &batch.tip)
+        {
+            return false;
+        }
+        if !ancestor(repo, &batch.tip, tag_sha) {
+            // A multi-task squash has a different tree from the individual
+            // review. Prove its complete pinned delta and survival on this tag.
+            return tag_contains_batch_squash(repo, batch, tag_sha);
+        }
+    }
+    release_tag_ships_delivery(&repo.join(".cas"), repo, task, &anchor, tag_sha)
+}
+
+/// A squash accepted on the epic branch can be on a second parent of
+/// the release. Search only non-merge commits reachable from the watched
+/// commit since the batch base. Never consult a moving branch here.
+fn tag_contains_batch_squash(repo: &Path, batch: &IntegrationBatchEvidence, tag_sha: &str) -> bool {
+    let Some(expected) = final_delta(repo, &batch.base, &batch.tip) else { return false };
+    let range = format!("{}..{tag_sha}", batch.base);
+    let Some(history) = git(repo, &["rev-list", "--parents", "--no-merges", &range, "--"]) else {
+        return false;
+    };
+    String::from_utf8_lossy(&history).lines().any(|line| {
+        let Some((candidate, parent)) = line.split_once(' ') else { return false };
+        final_delta(repo, parent, candidate).as_ref() == Some(&expected)
+            && squash_content_survives_on_commit(repo, parent, candidate, tag_sha, &expected)
+    })
 }
 
 /// Accept only a target-reachable commit whose own first-parent delta matches

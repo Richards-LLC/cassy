@@ -20,7 +20,7 @@ use merge_target::*;
 pub use branch_ci::delivery_tip_ci_conclusion;
 pub use branch_ci::{delivery_ci_pending, delivery_tip_ci_reading, rerun_workflow_run, retry_ci_status, standing_ci_reads};
 pub use branch_ci::{check_runs_still_running, check_suite_passed};
-pub use landing_candidate::{REVIEW_AWAITS_BUILD, REVIEW_HOLD_REASONS, candidate_ci_status, review_hold, stage_parked};
+pub use landing_candidate::{REVIEW_HOLD_REASONS, candidate_ci_status, stage_parked};
 pub(crate) use branch_ci::{delivery_tip_rust_tests};
 
 // Epic close has stricter required-check and exact-tree rules than lane CI.
@@ -281,6 +281,12 @@ pub(crate) fn describe_target_push_state(
     }
 }
 
+pub(super) fn target_preparation_error(target: &str, reason: impl std::fmt::Display) -> McpError {
+    CasCore::error(ErrorCode::INTERNAL_ERROR, crate::gates::tag("G-110", format!(
+        "Cannot prepare merge target {target} from origin: {reason}. No merge was attempted."
+    )))
+}
+
 /// One receipt line describing what reconciling the target with origin did.
 ///
 /// A fast-forward is reported rather than silent: the operator's local target
@@ -294,7 +300,7 @@ pub(crate) fn describe_target_push_state(
 /// holds commits the caller lacks, and it must keep forbidding a force-push.
 /// The ahead-only state deliberately does NOT reach this text, because the
 /// recovery it prescribes is a no-op when `behind` is zero.
-fn target_diverged_error(
+pub(super) fn target_diverged_error(
     ci_prefix: &str,
     target: &str,
     local: &str,
@@ -302,16 +308,17 @@ fn target_diverged_error(
     ahead: u32,
     behind: u32,
 ) -> String {
+    let refuse = |message| crate::gates::tag("G-110", message);
     let remote_branch = format!("origin/{target}");
     let [fetch, merge] = match crate::worktree::GitOperations::git_remedies([
         &["fetch", "origin", target],
         &["merge", &remote_branch],
     ]) {
         Ok(commands) => commands,
-        Err(refusal) => return refusal,
+        Err(refusal) => return refuse(refusal),
     };
     let target = crate::worktree::GitOperations::visible_git_label(target);
-    format!(
+    refuse(format!(
         "{ci_prefix}TARGET_DIVERGED_FROM_ORIGIN: local {target} is at {} with \
          {ahead} commit(s) origin does not have, while origin/{target} is at {} \
          with {behind} commit(s) you do not have. NO MERGE WAS ATTEMPTED.\n\n\
@@ -325,7 +332,7 @@ fn target_diverged_error(
          someone else's landed work.",
         short_sha(local),
         short_sha(remote),
-    )
+    ))
 }
 
 /// Fold any stale-checkout warnings from the last merge into the receipt.
@@ -1096,7 +1103,7 @@ impl CasCore {
         branch: &str,
         target: &str,
         target_tip: &str,
-    ) -> String {
+    ) -> Option<crate::tools::core::task::lifecycle::merge_close::CassyMergeClose> {
         use crate::tools::core::task::lifecycle::close_ops;
         let approved = || -> Option<bool> {
             let dispatch = cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id).ok()?;
@@ -1109,13 +1116,13 @@ impl CasCore {
             || task.deliverables.work_target.as_ref().is_none_or(|work| work.target_branch.as_str() != target)
             || !approved().unwrap_or(false)
         {
-            return String::new();
+            return None;
         }
         let outcome = close_ops::as_contained_reconcile_close(crate::async_runtime::heap_future(|| {
             self.close_after_published_merge(&task.id, target_tip, cas_types::MergeCiAdmission::Advisory, None)
         }))
         .await;
-        outcome.receipt(&task.id)
+        Some(outcome)
     }
 
     pub fn parked_merge_source_for_task(

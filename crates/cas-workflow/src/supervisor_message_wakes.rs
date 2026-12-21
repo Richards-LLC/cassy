@@ -181,7 +181,22 @@ fn wants_wake_text(prompt: &str) -> bool {
 pub fn wake_request(
     row: &QueuedPrompt, supervisor: &str, agents: &[cas_types::Agent], is_peer_copy: fn(&str) -> bool,
 ) -> Option<String> {
-    sender(row, supervisor, agents, is_peer_copy)?;
+    if sender(row, supervisor, agents, is_peer_copy).is_none() {
+        // Retirement leaves the stored class intact. Never infer sender settings from it.
+        let QueueOrigin::RegisteredAgent { agent_id } = row.origin.as_ref()? else { return None };
+        let kind = row.kind.as_deref()?;
+        if cas_store::delivery_class(kind) == cas_store::DeliveryClass::State
+            && !row.urgent
+            && (row.target == "supervisor" || row.target == supervisor)
+            && !is_peer_copy(&row.prompt)
+            && !agents.iter().any(|agent| agent.id == *agent_id)
+        {
+            return Some(format!(
+                "state ({kind}): stored without a wake, sender settings unknown (registration unavailable)"
+            ));
+        }
+        return None;
+    }
     // The daemon never selects a state row; the next turn's hook shows it.
     if let Some(kind) = row.kind.as_deref()
         .filter(|kind| cas_store::delivery_class(kind) != cas_store::DeliveryClass::Wake)

@@ -213,6 +213,17 @@ pub async fn an_actionable_review_wakes_the_idle_codex_supervisor_once_gh_2949()
                 assert!(text.contains(expected), "{expected}: {text}");
             }
             assert!(!text.contains("started with this message"), "{text}");
+            assert!(!text.contains("sender settings unknown"), "{text}");
+        }
+
+        // Retirement leaves the routine status and its hook receipt in the queue.
+        crate::store::open_agent_store(&cas_dir).unwrap().unregister("routine-id").unwrap();
+        let retired = supervisor_status(&cas_dir, quiet[2]).await;
+        for expected in [
+            "wake_request: state (state:agent_msg:status)", "sender settings unknown",
+            "attempted no wake", "passive_surfacing:",
+        ] {
+            assert!(retired.contains(expected), "{expected}: {retired}");
         }
     }
 }

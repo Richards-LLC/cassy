@@ -24,7 +24,8 @@ pub use schema::{
     migrate_prompt_queue_dedupe, missing_prompt_queue_columns, repair_legacy_prompt_queue_schema,
 };
 mod device_receipts;
-pub use device_receipts::OPERATOR_REPLY_RECEIPTS_SCHEMA_STATEMENTS;
+use device_receipts::RECEIPT_SQL;
+pub use device_receipts::{CommanderReceipt, OPERATOR_REPLY_RECEIPTS_SCHEMA_STATEMENTS};
 use crate::{Result, StoreError};
 
 mod operator_cloud;
@@ -1396,7 +1397,7 @@ pub enum PendingReason {
     ShutdownCancelled,
     /// Terminal non-delivery: unknown/stale target abandoned.
     AbandonedUnknownTarget,
-    /// A selected Commander reply received no device receipt before its deadline.
+    /// A selected Commander reply lacked a recipient receipt at its deadline.
     OperatorDeliveryExpired,
     /// Terminal non-delivery: the recipient was a real member of the session
     /// (registered, or a transport had claimed the row for it) and left the
@@ -2554,6 +2555,9 @@ pub struct MessageDeliveryReport {
     /// for Commander operator replies and absent on ordinary agent rows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recipient_transport_device_id: Option<String>,
+    /// Authenticated application persistence, independent of operator acknowledgement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commander_receipt: Option<CommanderReceipt>,
     pub confirmed_at: Option<DateTime<Utc>>,
     /// Later recipient activity inferred from a reply. Unlike `confirmed_at`,
     /// this is not evidence that this specific message reached that turn.
@@ -5007,7 +5011,8 @@ impl SqlitePromptQueueStore {
             .query_row(
                 "SELECT source, target, factory_session, origin_agent_id, origin_kind,
                     COALESCE(last_pending_detail, last_pending_reason, 'undeliverable'),
-                    COALESCE(wake_gate_declines, 0), wake_attempt_detail, summary, prompt
+                    COALESCE(wake_gate_declines, 0), wake_attempt_detail, summary, prompt,
+                    last_pending_reason IS 'operator_delivery_expired'
              FROM prompt_queue WHERE id = ? AND highest_stage = 'abandoned'
                AND source <> 'delivery-watchdog'
                -- GH #1196: an automatic Commander mirror of a pane reply was
@@ -5026,6 +5031,7 @@ impl SqlitePromptQueueStore {
                         row.get::<_, Option<String>>(7)?,
                         row.get::<_, Option<String>>(8)?,
                         row.get::<_, String>(9)?,
+                        row.get::<_, bool>(10)?,
                     ))
                 },
             )
@@ -5041,14 +5047,14 @@ impl SqlitePromptQueueStore {
             wake_detail,
             summary,
             prompt,
+            operator_expired,
         )) = original
         else {
             return Ok(None);
         };
-        // GH #1196: the operator never belongs to a factory session, so a
-        // session-membership reason misleads. What failed is that no
-        // Commander device took the message.
-        if is_operator_target(&target) {
+        // Preserve the receipt evidence stamped by the Commander sweep.
+        // GH #1196: legacy abandonments must not cite session membership.
+        if is_operator_target(&target) && !operator_expired {
             reason = "no Commander device received it before it expired".to_string();
         }
         let source = sender.clone();
@@ -6736,21 +6742,24 @@ impl SqlitePromptQueueStore {
             // when a selector disappears or a forwarded reply goes unreceived.
             // Neither forwarding nor a reconnect extends that deadline. Settle and
             // notify in this transaction, before mirror alarms or retirement.
-            let operator_expired: Vec<QueuedPrompt> = {
+            let operator_expired = {
                 let mut stmt = tx.prepare_cached(&format!(
-                    "SELECT id, source, target, prompt, created_at, processed_at, summary, priority, acked_at, urgent, factory_session, origin_agent_id, origin_kind, operator_label, operator_device_id, operator_device_label, operator_scopes, operator_verified
-                     FROM prompt_queue WHERE processed_at IS NULL
+                    "SELECT id, source, target, prompt, created_at, processed_at, summary, priority, acked_at, urgent, factory_session, origin_agent_id, origin_kind, operator_label, operator_device_id, operator_device_label, operator_scopes, operator_verified,
+                            recipient_device_id, kind, attachments, {RECEIPT_SQL}
+                     FROM prompt_queue q WHERE processed_at IS NULL
                        AND {PENDING_OPERATOR_SELECTION}
                        AND julianday(selected_at) <= julianday(?) ORDER BY id"
                 ))?;
-                stmt.query_map(params![selection_cutoff], Self::prompt_from_row)?
+                stmt.query_map(params![selection_cutoff], |row| {
+                    Ok((Self::prompt_from_row(row)?, CommanderReceipt::from_row(row)?))
+                })?
                     .collect::<std::result::Result<Vec<_>, _>>()?
             };
-            for row in &operator_expired {
+            for (row, receipt) in &operator_expired {
                 Self::atomic_stage_stamp_in_tx(
                     &tx, row.id, DeliveryStage::Abandoned,
                     AtomicStampOpts::reason(PendingReason::OperatorDeliveryExpired,
-                        Some("no Commander device received the selected reply before its deadline")),
+                        Some(receipt.expiry_detail())),
                 )?;
                 tx.execute("UPDATE prompt_queue SET next_attempt_at = NULL WHERE id = ?", params![row.id])?;
             }
@@ -6826,7 +6835,7 @@ impl SqlitePromptQueueStore {
                 .into_iter()
                 .filter(|row| abandoned.contains(&row.id))
                 .collect();
-            stale.extend(operator_expired);
+            stale.extend(operator_expired.into_iter().map(|(row, _)| row));
 
             tx.commit()?;
             Ok(stale)
@@ -9651,13 +9660,13 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
 
         let row = conn.query_row(
-            "SELECT id, prompt, source, target, created_at, processed_at, factory_session,
+            &format!("SELECT id, prompt, source, target, created_at, processed_at, factory_session,
                     priority, acked_at, urgent, selected_at, last_pending_reason,
                     last_pending_detail, transport_delivered_at, highest_stage,
                     broadcast_attempted, broadcast_succeeded, broadcast_failed,
                     acked_via, assumed_seen_at, wake_attempt, wake_attempt_at, wake_attempt_detail,
-                    wake_gate_declines, attribution_json
-             FROM prompt_queue WHERE id = ?",
+                    wake_gate_declines, attribution_json, recipient_device_id, {RECEIPT_SQL}
+             FROM prompt_queue q WHERE id = ?"),
             params![prompt_id],
             |row| {
                 Ok((
@@ -9686,6 +9695,8 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                     row.get::<_, Option<String>>(22).unwrap_or(None),
                     row.get::<_, i64>(23).unwrap_or(0),
                     row.get::<_, Option<String>>(24).unwrap_or(None),
+                    row.get::<_, Option<String>>(25)?,
+                    CommanderReceipt::from_row(row)?,
                 ))
             },
         );
@@ -9716,25 +9727,20 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             wake_attempt_detail,
             wake_gate_declines,
             attribution_json,
+            recipient_device_id,
+            receipt,
         ) = match row {
             Ok(v) => v,
             Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
             Err(e) => return Err(e.into()),
         };
 
+        let commander_receipt = is_operator_target(&target).then_some(receipt);
         // cas-ac7e (GH #130): the recipient-side corroboration of
         // `delivered_at`. Absent only on rows delivered before this table
         // existed, or on `all_workers` (whose per-recipient transport is the
         // broadcast counts). A direct row reporting stage=delivered with this
         // field empty is the exact contradiction #130 reported.
-        let recipient_device_id = conn
-            .query_row(
-                "SELECT recipient_device_id FROM prompt_queue WHERE id = ?",
-                params![id],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .optional()?
-            .flatten();
         let (recipient_transport_at, recipient_transport_device_id) = conn
             .query_row(
                 "SELECT delivered_at, device_id FROM prompt_queue_recipient_transport
@@ -9886,6 +9892,12 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 Some(stored_pending.unwrap_or(PendingReason::SuppressedIdle)),
                 stored_detail,
             ),
+            // Older expiries used a blanket reason. A late viewer can also
+            // change the evidence without settling the addressed delivery.
+            DeliveryStage::Abandoned if stored_pending == Some(PendingReason::OperatorDeliveryExpired) => (
+                stored_pending,
+                Some(receipt.expiry_detail().into()),
+            ),
             DeliveryStage::Abandoned => (
                 Some(stored_pending.unwrap_or(PendingReason::AbandonedUnknownTarget)),
                 stored_detail,
@@ -9956,6 +9968,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             recipient_transport_at,
             recipient_device_id,
             recipient_transport_device_id,
+            commander_receipt,
             confirmed_at,
             assumed_seen_at,
             confirmation_source: ConfirmationSource::from_column(
@@ -10675,7 +10688,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             }
             if !pending { tx.commit()?; return Ok(()); }
             let (reason, detail) = if attempted {
-                (PendingReason::AwaitingDelivery, "forwarded to Commander; waiting for a device receipt")
+                (PendingReason::AwaitingDelivery, "forwarded to Commander; waiting for a recipient device receipt")
             } else {
                 (PendingReason::GatedNotReady, "Commander disconnected after selection; waiting to retry")
             };

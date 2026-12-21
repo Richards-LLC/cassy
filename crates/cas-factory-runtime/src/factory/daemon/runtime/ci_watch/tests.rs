@@ -27,10 +27,9 @@ pub async fn relay_failed_run(root: &Path, session: &str, request: &crate::facto
         let transport = GhCiTransport::from_project(&request.repo)?;
         // Each fixture update represents the next poll. Refresh only the listing.
         let runs = &transport.page(SystemTime::now())?.runs;
-        let delivery = AwaitingMergeDelivery {
-            task_id: request.task.clone(), worker: request.worktree.clone(),
-            branch: request.branch.clone(), branch_tip: Some(request.sha.clone()), pr_number: Some(659),
-        };
+        let mut delivery = super::super::merge_queue_ejection::awaiting_merge_deliveries(root)
+            .into_iter().find(|delivery| delivery.task_id == request.task).unwrap();
+        delivery.pr_number = Some(659);
         let pull = armed_pull(659, &request.branch, &request.sha, true, "2026-08-31T20:31:00Z");
         let mut poll = GithubPoll::default();
         poll.failures = collect_failures(&transport, &BTreeSet::from([request.branch.clone()]))?;

@@ -410,6 +410,10 @@ impl DeliveryRequest {
                 let mut progress = stall_session_progress_named(&self.cas_dir, session, epic);
                 if let Ok(data) = &data {
                     progress.read_post_release_waits(&self.cas_dir, session, data);
+                    let repo = self.cas_dir.parent().unwrap_or(&self.cas_dir);
+                    for wait in &mut progress.release_waits {
+                        wait.recheck(repo);
+                    }
                 }
                 // cas-979c: asked only here, where a wake is about to be delivered.
                 progress.idle_wake_blocked =

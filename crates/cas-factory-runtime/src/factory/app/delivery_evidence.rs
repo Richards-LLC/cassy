@@ -304,18 +304,42 @@ impl StallEvidenceRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 pub struct ReleaseWait {
     pub(super) epic: String,
     pub(super) due: chrono::DateTime<Utc>,
-    pub(super) scheduled: chrono::DateTime<Utc>,
-    pub(super) sha: String,
-    pub(super) last_close: chrono::DateTime<Utc>,
-    pub(super) anchors: Vec<String>,
+    scheduled: chrono::DateTime<Utc>,
+    sha: String,
+    members: Arc<[cas_types::Task]>,
+    key: Arc<str>,
+    at_send: Option<bool>,
 }
 
 impl ReleaseWait {
-    fn published(&self, repo: &Path) -> bool {
+    pub(super) fn new(
+        epic: &str, sha: String, due: chrono::DateTime<Utc>, scheduled: chrono::DateTime<Utc>,
+        members: Arc<[cas_types::Task]>,
+    ) -> Option<Self> {
+        // Include the delivery cycle, original review anchor and full batch pin.
+        // A result from an older external job cannot quiet a replacement delivery.
+        let inputs: Vec<_> = members.iter().map(|task| (
+            &task.id, task.task_type, task.updated_at, task.closed_at, &task.deliverables,
+        )).collect();
+        let key = serde_json::to_string(&(epic, &sha, due, scheduled, inputs)).ok()?.into();
+        Some(Self { epic: epic.into(), due, scheduled, sha, members, key, at_send: None })
+    }
+
+    pub(super) fn confirmed(&self, evidence: &StallExternalEvidence) -> bool {
+        self.at_send.unwrap_or_else(|| evidence.releases.contains(&self.key))
+    }
+
+    // The delivery job is external. Re-prove even a previous success because
+    // the tag or a delivery ref can change without a task-store write.
+    pub(super) fn recheck(&mut self, repo: &Path) {
+        self.at_send = Some(self.published(repo, None));
+    }
+
+    fn published(&self, repo: &Path, cache: Option<&DeliveryContainmentCache>) -> bool {
         use crate::git_evidence::git_text;
 
         let Some(tags) = git_text(repo, &["tag", "--points-at", &self.sha, "--list", "v*"]) else {
@@ -326,15 +350,25 @@ impl ReleaseWait {
         if !tags.lines().any(|tag| VERSION.is_match(tag)) { return false }
         let Some(at) = git_text(repo, &["log", "-1", "--format=%ct", &self.sha, "--"])
             .and_then(|stamp| stamp.parse::<i64>().ok()) else { return false };
-        if at < self.last_close.timestamp() || at > self.scheduled.timestamp() { return false }
-        if self.anchors.is_empty() { return true }
-        let mut args = vec!["rev-list", "--max-count=1"];
-        for anchor in &self.anchors {
-            if anchor.len() != 40 || !anchor.bytes().all(|b| b.is_ascii_hexdigit()) { return false }
-            args.push(anchor);
+        if at > self.scheduled.timestamp() || self.members.iter()
+            .any(|task| task.closed_at.is_none_or(|close| close.timestamp() > at))
+        {
+            return false;
         }
-        args.extend(["--not", &self.sha, "--"]);
-        git_text(repo, &args).is_some_and(|missing| missing.is_empty())
+        self.members.iter().all(|task| {
+            let ships = || services().tag_ships_delivery(repo, task, &self.sha);
+            // Cache only positive proofs for immutable delivery identities.
+            // A branch-only receipt must be resolved again on each pass.
+            if let Some(cache) = cache
+                && task.deliverables.factory_branch_anchor.is_some()
+                && let Ok(key) = serde_json::to_string(&(
+                    "release", repo, &self.sha, &task.id, task.updated_at, &task.deliverables,
+                ))
+            {
+                return cached_containment(cache, key, || ships().then_some(true)) == Some(true);
+            }
+            ships()
+        })
     }
 }
 
@@ -352,7 +386,7 @@ pub struct CiStatusRequest {
 #[derive(Default)]
 pub struct StallExternalEvidence {
     pub git: GitEvidenceMap,
-    pub(super) releases: HashMap<ReleaseWait, bool>,
+    releases: HashSet<Arc<str>>,
 }
 
 impl CiStatusRequest {
@@ -378,7 +412,9 @@ impl CiStatusRequest {
     pub fn run(&self) -> StallExternalEvidence {
         StallExternalEvidence {
             git: self.run_git(),
-            releases: self.release_waits.iter().map(|wait| (wait.clone(), wait.published(&self.repo_root))).collect(),
+            releases: self.release_waits.iter()
+                .filter(|wait| wait.published(&self.repo_root, Some(&self.containment)))
+                .map(|wait| wait.key.clone()).collect(),
         }
     }
 

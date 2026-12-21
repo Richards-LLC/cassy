@@ -84,5 +84,6 @@ pub trait Host: Send + Sync {
     -> Result<(), String>;
     fn tip_ci(&self, tip: &str, repo: &Path) -> (&'static str, String);
     fn ci_pending(&self, root: &Path, branch: &str, target: &str, repo: &Path) -> bool;
+    fn tag_ships_delivery(&self, repo: &Path, task: &Task, tag_sha: &str) -> bool;
     fn delivery_merged(&self, record: &Task, target: &str, repo: &Path) -> Option<bool>;
 }

@@ -1688,19 +1688,65 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     git(repo, &["config", "user.name", "Fixture"]);
     git(repo, &["config", "user.email", "fixture@example.test"]);
     let commit = |label: &str, at: chrono::DateTime<chrono::Utc>| {
+        if label != "squash" {
+            std::fs::write(repo.join(label), label).unwrap();
+            git(repo, &["add", label]);
+        }
         let output = crate::bounded_process::Command::new("git")
             .current_dir(repo).env("GIT_COMMITTER_DATE", at.to_rfc3339())
-            .args(["commit", "--allow-empty", "-m", label]).output().unwrap();
+            .args(["commit", "-m", label]).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         git(repo, &["rev-parse", "HEAD"])
     };
-    let skipped = commit("dependency update", shipped - chrono::Duration::minutes(15));
-    let first = commit("release", shipped - chrono::Duration::minutes(10));
+    let before = |minutes| shipped - chrono::Duration::minutes(minutes);
+    commit("base", before(75));
+    let direct = commit("docs", before(65));
+    let skipped = commit("dependency", before(50));
+    git(repo, &["switch", "-c", "batch"]);
+    let reviewed = commit("feature", before(45));
+    let tip = commit("companion", before(44));
+    git(repo, &["switch", "main"]);
+    git(repo, &["merge", "--squash", "batch"]);
+    let first = commit("squash", before(10));
     git(repo, &["tag", "-a", "v5.10.0", "-m", "v5.10.0"]);
-    let later = commit("later release", now - chrono::Duration::hours(1));
+    let later = commit("later", now - chrono::Duration::hours(1));
     git(repo, &["tag", "v5.11.0"]);
     reparked.deliverables.factory_branch_anchor = Some(skipped.clone());
     stores.task_store.update(&reparked).unwrap();
+    child.deliverables.factory_branch_anchor = Some(reviewed.clone());
+    child.deliverables.integration_batch = Some(cas_types::IntegrationBatchEvidence {
+        branch: "batch".into(), base: skipped.clone(), tip, delivered_head: reviewed.clone(),
+        supervisor_id: supervisor.id.clone(), recorded_at: before(43),
+    });
+    stores.task_store.update(&child).unwrap();
+
+    // The Dec 20 epic also had a zero-change spike and a direct hook close.
+    let target = cas_types::WorkTarget { repo_selector: "fixture".into(), target_branch: "main".into() };
+    let mut spike = Task::new("cas-spike".into(), "Investigation".into());
+    spike.task_type = TaskType::Spike;
+    git(repo, &["branch", "factory/spike", &skipped]);
+    spike.deliverables.work_target = Some(target.clone());
+    spike.deliverables.factory_branch_start = Some(cas_types::FactoryBranchStart {
+        branch: "factory/spike".into(), assignee: worker.id.clone(), base_sha: skipped.clone(),
+        work_target: target.clone(),
+    });
+    let mut docs = Task::new("cas-docs".into(), "Direct close".into());
+    docs.deliverables.work_target = Some(target.clone());
+    docs.deliverables.pre_close_hook = Some(cas_types::PreCloseHookEvidence {
+        repo_selector: target.repo_selector, target_branch: target.target_branch,
+        worktree_branch: None, task_tip: Some(direct),
+    });
+    let mut report = Task::new("cas-report".into(), "Evidence only".into());
+    report.terminal_outcome = Some(cas_types::TaskTerminalOutcome::EvidenceOnly);
+    report.deliverables.factory_branch_anchor = Some(later.clone());
+    for task in [&mut spike, &mut docs, &mut report] {
+        task.status = TaskStatus::Closed;
+        task.closed_at = Some(if task.id == "cas-report" { now } else { before(30) });
+        stores.task_store.add(task).unwrap();
+        stores.task_store.add_dependency(&Dependency::new(
+            task.id.clone(), epic.id.clone(), DependencyType::ParentChild,
+        )).unwrap();
+    }
 
     let db = rusqlite::Connection::open(cas.join("cas.db")).unwrap();
     let release_run = |owner: &str, task: &str, sha: &str, at: chrono::DateTime<chrono::Utc>| {
@@ -1740,9 +1786,26 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     assert!(refresh(&mut app).is_empty(), "measurement is the only remaining step");
     app.supervisor_stall_tracker = None;
     assert!(app.detect_supervisor_stall_at(shipped + chrono::Duration::hours(12)).is_none());
+    assert_eq!(app.unfiltered_director_data.epic_closed_counts[&epic.id], 5);
     let events = [already_detected];
-    let inputs = app.delivery_request(&events).read(Some(&stores));
-    assert!(app.revalidate_and_prompt_for_delivery_from(&events, inputs).0.is_empty());
+    let delivers_assembly = |app: &mut super::FactoryApp| {
+        let inputs = app.delivery_request(&events).read(Some(&stores));
+        !app.revalidate_and_prompt_for_delivery_from(&events, inputs).0.is_empty()
+    };
+    assert!(!delivers_assembly(&mut app), "the tag carries the batch, the late report needs no merge");
+
+    // Revalidate without refreshing the cache first, in both directions.
+    git(repo, &["tag", "-d", "v5.10.0"]);
+    assert!(delivers_assembly(&mut app), "a removed tag invalidates cached success");
+    git(repo, &["tag", "v5.10.0", &first]);
+    child.deliverables.integration_batch.as_mut().unwrap().delivered_head = skipped.clone();
+    stores.task_store.update(&child).unwrap();
+    assert!(delivers_assembly(&mut app), "a stale batch cannot cover the reviewed head");
+    assert_eq!(refresh(&mut app), assemble);
+    child.deliverables.integration_batch.as_mut().unwrap().delivered_head = reviewed.clone();
+    stores.task_store.update(&child).unwrap();
+    assert!(!delivers_assembly(&mut app), "restored proof retracts a queued assembly wake");
+    assert!(refresh(&mut app).is_empty());
 
     assert!(reminders.list_all_pending().unwrap().iter()
         .any(|row| row.id == measurement && row.trigger_at == Some(due)));
@@ -1764,9 +1827,19 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     stores.task_store.update(&reparked).unwrap();
     assert_eq!(refresh(&mut app), assemble, "a late CI observation cannot cover a newer delivery");
     reparked.closed_at = Some(shipped - chrono::Duration::minutes(28));
+    stores.task_store.update(&reparked).unwrap();
+    assert!(refresh(&mut app).is_empty());
+    reparked.deliverables.delivery_cycle += 1;
+    reparked.deliverables.historical_factory_branch_anchors.push(skipped);
+    reparked.deliverables.factory_branch_anchor = None;
+    reparked.deliverables.merge_commit = Some(first);
+    stores.task_store.update(&reparked).unwrap();
+    assert!(delivers_assembly(&mut app), "retired evidence cannot prove a missing delivery");
+    assert_eq!(refresh(&mut app), assemble);
     reparked.deliverables.factory_branch_anchor = Some(later);
     stores.task_store.update(&reparked).unwrap();
-    assert_eq!(refresh(&mut app), assemble, "the tagged tree lacks the child's delivery");
+    assert!(delivers_assembly(&mut app), "newer main cannot prove membership at send");
+    assert_eq!(refresh(&mut app), assemble, "the tagged tree lacks the new reviewed delivery");
     assert!(reminders.list_all_pending().unwrap().iter()
         .any(|row| row.id == measurement && row.trigger_at == Some(due)));
 }

@@ -216,6 +216,67 @@ impl CasCore {
     }
 }
 
+/// Check the reviewed delivery against a specific release commit, even when
+/// the default branch has since moved on. Never promote a retired review tip.
+pub fn tag_ships_delivery(repo: &Path, task: &Task, tag_sha: &str) -> bool {
+    use crate::qa_batch::{release_tag_ships_delivery, resolved_delivery_anchor};
+
+    let d = &task.deliverables;
+    if d.factory_branch_anchor.is_none()
+        && (!d.historical_factory_branch_anchors.is_empty() || d.delivery_cycle != 0
+            || d.published_delivery.is_some() || d.integration_batch.is_some())
+    {
+        return false;
+    }
+    let Some(anchor) = resolved_delivery_anchor(repo, task, tag_sha)
+        .or_else(|| legacy_close_tip(repo, task))
+    else {
+        return false;
+    };
+    if let Some(batch) = &d.integration_batch {
+        if batch.delivered_head != anchor || !full_sha(&batch.base) || !full_sha(&batch.tip)
+            || !ancestor(repo, &batch.base, &batch.tip) || !ancestor(repo, &anchor, &batch.tip)
+        {
+            return false;
+        }
+        if !ancestor(repo, &batch.tip, tag_sha) {
+            // A multi-task squash has a different tree from the individual
+            // review. Prove its complete pinned delta and survival on this tag.
+            return landed_batch_squash(task, repo, tag_sha, None)
+                .is_some_and(|squash| ancestor(repo, &squash, tag_sha));
+        }
+    }
+    release_tag_ships_delivery(&repo.join(".cas"), repo, task, &anchor, tag_sha)
+}
+
+/// Older direct closes recorded only the executable hook's measured tip.
+/// A zero-change spike can instead prove its lane never advanced from start.
+fn legacy_close_tip(repo: &Path, task: &Task) -> Option<String> {
+    use super::lifecycle::close_ops::has_recorded_code_delivery;
+
+    let d = &task.deliverables;
+    if has_recorded_code_delivery(task) || d.green_merge_commit.is_some()
+        || d.parked_branch.is_some() || !d.handoff_branches.is_empty()
+    {
+        return None;
+    }
+    let target = d.work_target.as_ref()?;
+    if let Some(start) = &d.factory_branch_start {
+        if task.task_type != cas_types::TaskType::Spike || &start.work_target != target
+            || d.pre_close_hook.is_some() || !full_sha(&start.base_sha)
+        {
+            return None;
+        }
+        return revision(repo, &format!("origin/{}", start.branch))
+            .or_else(|| revision(repo, &start.branch))
+            .filter(|tip| tip == &start.base_sha);
+    }
+    let hook = d.pre_close_hook.as_ref()?;
+    let tip = hook.task_tip.as_ref()?;
+    (hook.repo_selector == target.repo_selector && hook.target_branch == target.target_branch
+        && full_sha(tip)).then(|| tip.clone())
+}
+
 /// Accept only a target-reachable commit whose own first-parent delta matches
 /// the complete pinned batch. A dropped or added squash path is never containment.
 /// Later evolution is allowed; restoring pre-squash content or dropping

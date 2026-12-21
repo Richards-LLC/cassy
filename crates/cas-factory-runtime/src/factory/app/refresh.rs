@@ -41,23 +41,19 @@ impl SessionProgressRead {
             if releases.is_empty() { continue }
             let Ok(children) = cas_store::SqliteTaskStore::open(cas)
                 .and_then(|store| store.get_subtasks(epic)) else { continue };
-            let delivered = children.iter().filter(|task| task.counts_as_delivered());
-            if delivered.clone().any(|task| task.closed_at.is_none()) { continue }
-            let Some(last_close) = delivered.clone().filter_map(|task| task.closed_at).max() else { continue };
-            let mut anchors: Vec<_> = delivered.filter_map(|task| {
-                let d = &task.deliverables;
-                d.merge_commit.as_ref().or(d.delivery_pr_merge_commit.as_ref())
-                    .or(d.factory_branch_anchor.as_ref())
-                    .or_else(|| d.published_delivery.as_ref().map(|delivery| &delivery.commit))
-                    .or_else(|| d.pre_close_hook.as_ref()?.task_tip.as_ref())
-                    .or(d.commit_hash.as_ref()).cloned()
-            }).collect();
-            anchors.sort_unstable();
+            // Director counts include reports. Only terminal integration obligations
+            // define the release contents and the latest permitted close time.
+            let mut members: Vec<_> = children.into_iter()
+                .filter(|task| task.counts_as_delivered() && task.has_delivery_to_integrate())
+                .collect();
+            members.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+            let members: std::sync::Arc<[_]> = members.into();
             for sha in releases {
-                self.release_waits.push(delivery_evidence::ReleaseWait {
-                    epic: epic.into(), sha, due, scheduled: timer.created_at, last_close,
-                    anchors: anchors.clone(),
-                });
+                if let Some(wait) = delivery_evidence::ReleaseWait::new(
+                    epic, sha, due, timer.created_at, members.clone(),
+                ) {
+                    self.release_waits.push(wait);
+                }
             }
         }
     }
@@ -713,7 +709,7 @@ impl FactoryApp {
                     session_progress.assembled_epic.as_deref() != Some(epic_id.as_str())
                         && !session_progress.release_waits.iter().any(|wait| {
                             wait.epic == *epic_id && wait.due > now
-                                && self.git_evidence.releases.get(wait) != Some(&false)
+                                && wait.confirmed(&self.git_evidence)
                         })
                         && !supervisor_reminder_watches_epic_release(
                             data,

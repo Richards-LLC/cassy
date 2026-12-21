@@ -328,6 +328,10 @@ impl Host for CliHost {
         })
     }
 
+    fn tag_ships_delivery(&self, repo: &Path, task: &Task, tag_sha: &str) -> bool {
+        task::tag_ships_delivery(repo, task, tag_sha)
+    }
+
     fn delivery_merged(&self, record: &Task, target: &str, repo: &Path) -> Option<bool> {
         let collection = close_ops::collect_epic_branch_statuses_with_options(
             std::slice::from_ref(record),

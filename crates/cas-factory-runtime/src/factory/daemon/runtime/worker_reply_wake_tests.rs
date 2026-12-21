@@ -165,7 +165,7 @@ pub async fn an_actionable_review_wakes_the_idle_codex_supervisor_once_gh_2949()
             daemon.process_prompt_queue().await.unwrap();
             tokio::task::yield_now().await;
         }
-    }).await.expect("quiet rows are held with a reason");
+    }).await.unwrap_or_else(|_| panic!("quiet rows are held with a reason: {:?}\n{:?}", report(receipt), report(fyi)));
     let answer = worker_sends(&cas_dir, serde_json::json!({"kind": "answer",
         "message": "Review of cas-21f1: REQUEST CHANGES. The guard misses the parked anchor; repair on the existing worker."})).await;
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -207,7 +207,7 @@ pub async fn an_actionable_review_wakes_the_idle_codex_supervisor_once_gh_2949()
     for id in [receipt, fyi] {
         assert_eq!(report(id).wake_attempt, cas_store::WakeAttempt::NotAttempted, "a hook receipt is not a wake attempt");
         let text = supervisor_status(&cas_dir, id).await;
-        for expected in ["wake_request: quiet", "passive_surfacing:", "Cassy recorded no wake for it", "wake=false"] {
+        for expected in ["wake_request: quiet", "attempted no wake", "passive_surfacing:", "that turn was not its wake", "wake=false"] {
             assert!(text.contains(expected), "{expected}: {text}");
         }
         assert!(!text.contains("its turn started with this message"), "{text}");

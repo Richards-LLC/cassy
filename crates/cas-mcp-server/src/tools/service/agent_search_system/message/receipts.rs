@@ -216,16 +216,20 @@ impl CasService {
                     crate::supervisor_message_wakes::wake_request(&row, supervisor, &agents,
                         |prompt| super::parse_peer_copy(prompt).is_some())
                 }).map(|request| format!("wake_request: {request}\n")).unwrap_or_default();
+                // Proven passive only when nothing reached the pane or inbox
+                // before the hook receipt: the hook stamps transport after it.
                 let passive_line = match hook_surfaced_at {
-                    Some(at) if r.wake_observed_at == Some(at) && r.wake_attempt != cas_store::WakeAttempt::Fired => {
+                    Some(at) if r.wake_observed_at == Some(at)
+                        && r.wake_attempt != cas_store::WakeAttempt::Fired
+                        && r.delivered_at.is_none_or(|delivered| delivered >= at) => {
                         let hold = match r.holding_detail.as_deref().or(r.wake_attempt_detail.as_deref()) {
                             Some(detail) => format!("last recorded hold: {detail}"),
                             None if r.wake_gate_declines > 0 => format!("{} declined wakes", r.wake_gate_declines),
                             None => "no hold, declined wake or wake attempt is recorded".into(),
                         };
                         format!(
-                            "passive_surfacing: a later turn's hook showed this message {}s after it was queued \
-                             and Cassy recorded no wake for it, so it is not evidence this message woke {wake_target} ({hold}).\n",
+                            "passive_surfacing: nothing reached {wake_target} before a later turn's hook showed \
+                             this message {}s after it was queued; that turn was not its wake ({hold}).\n",
                             (at - r.enqueued_at).num_seconds().max(0)
                         )
                     }

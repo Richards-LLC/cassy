@@ -176,18 +176,19 @@ pub fn wake_attempt_narrative(
 ) -> String {
     use cas_store::{ObservationStatus, WakeAttempt};
     let line = match (attempt, wake) {
+        // GH #2949: the observation may be a hook receipt or harness activity
+        // that names no message; only `wake_attempt` says what Cassy did.
         (WakeAttempt::Fired, ObservationStatus::Observed) => {
-            "wake evidence: Cassy nudged this recipient, and this message was injected into a \
-             turn on the recipient's side (hook surfacing receipt)."
+            "wake evidence: Cassy nudged this recipient, and recipient activity was observed \
+             (see wake_evidence)."
         }
-        // GH #2949: a later turn's hook showing the row is passive surfacing.
         (WakeAttempt::Failed, ObservationStatus::Observed) => {
-            "wake evidence: Cassy's wake FAILED (see wake_attempt_detail); this message was \
-             later injected into a turn by its hook, which does not mean this message woke the recipient."
+            "wake evidence: Cassy's wake FAILED (see wake_attempt_detail); recipient activity \
+             was observed (see wake_evidence)."
         }
         (WakeAttempt::NotAttempted, ObservationStatus::Observed) => {
-            "wake evidence: Cassy attempted no wake for this message; it was later injected into \
-             a turn by its hook, which does not mean this message woke the recipient."
+            "wake evidence: Cassy attempted no wake for this message; recipient activity was \
+             observed (see wake_evidence)."
         }
         (WakeAttempt::Fired, ObservationStatus::Unobserved) => {
             "wake evidence: Cassy DID nudge this recipient's pane, and no turn is recorded as \
@@ -218,16 +219,15 @@ pub fn recipient_verdict(
     escalate_after_secs: u64,
 ) -> String {
     use cas_store::{DeliveryStage, SurfacingSource};
-    let how = if report.wake == cas_store::ObservationStatus::Observed {
-        Some(if report.wake_attempt == cas_store::WakeAttempt::Fired {
-            "its turn started with this message"
-        } else {
-            "a later turn showed this message; Cassy recorded no wake for it"
-        })
+    // GH #2949: a hook receipt proves a turn showed the message, not that the
+    // message started that turn, so it is read before the wake observation.
+    let how = if report.recipient_receipt == Some(SurfacingSource::HookSurfaced) {
+        Some("this message was shown in its own turn")
+    } else if report.wake == cas_store::ObservationStatus::Observed {
+        Some("recipient activity was observed after delivery (see wake_evidence)")
     } else {
         match report.recipient_receipt {
             Some(SurfacingSource::ObservedWake) => Some("its turn started with this message"),
-            Some(SurfacingSource::HookSurfaced) => Some("this message was shown in its own turn"),
             Some(SurfacingSource::InboxPoll) if report.recipient_poll_settled.is_none() => {
                 Some("it read this message with inbox_poll")
             }

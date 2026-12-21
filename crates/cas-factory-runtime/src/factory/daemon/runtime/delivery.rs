@@ -2227,7 +2227,12 @@ pub fn commander_reply_queued_before_ask_confirmation_failure_is_not_retried() {
         None,
         false,
         Some(ask_id),
-        &MessageAttribution::default(),
+        &MessageAttribution {
+            operator_verified: true,
+            device_id: Some("desktop".into()),
+            credential_id: Some("fixture".into()),
+            ..Default::default()
+        },
     )
     .unwrap_err();
     let queued = queue.peek_all(10).unwrap();

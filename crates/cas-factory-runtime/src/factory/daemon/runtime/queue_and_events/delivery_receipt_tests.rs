@@ -179,6 +179,8 @@ pub fn unverified_commander_messages_are_unattributed_and_render_unverified() {
     .id();
     // A client asserting `operator_verified` without a device principal.
     unpaired.operator_verified = true;
+    let ask = queue.enqueue_with_session("supervisor", "operator", "Proceed?", "factory-1").unwrap();
+    queue.stamp_operator_reply(ask, "ask", &[]).unwrap();
     let claimed_id = super::super::delivery::enqueue_commander_message(
         &cas_dir,
         "factory-1",
@@ -186,11 +188,12 @@ pub fn unverified_commander_messages_are_unattributed_and_render_unverified() {
         "Status please, really",
         None,
         false,
-        None,
+        Some(ask),
         &unpaired,
     )
     .unwrap()
     .id();
+    assert!(queue.queued_prompt(ask).unwrap().unwrap().acked_at.is_none());
     let queued = queue.peek_all(10).unwrap();
     for id in [unpaired_id, claimed_id] {
         let row = queued.iter().find(|row| row.id == id).unwrap();
@@ -236,7 +239,7 @@ pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
         reply_to: None,
         message: "Fix in-train or ship with allowlist?".to_string(),
         summary: "ask".to_string(),
-        device_id: "device-123".to_string(),
+        device_id: "phone".to_string(),
         operator_label: Some("Pippenz".to_string()),
         kind: crate::factory::OperatorTurnKind::Ask,
         options: vec!["Fix in-train".into(), "Ship with allowlist".into()],
@@ -259,6 +262,7 @@ pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
         .unwrap()
         .id();
     queue.stamp_operator_reply(ask_id, "ask", &[]).unwrap();
+    queue.stamp_recipient_device(ask_id, "phone").unwrap();
     let (_, history) = super::commander_history_turns(
         queue.as_ref(), vec![queue.queued_prompt(ask_id).unwrap().unwrap()], "factory-1", &Default::default(),
     ).unwrap();
@@ -270,6 +274,10 @@ pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
     assert_eq!(before.confirmation_source, cas_store::ConfirmationSource::Unconfirmed);
 
     assert_eq!(queue.delivery_stalled_candidates("factory-1", 0, 0, 10).unwrap().iter().map(|row| row.id).collect::<Vec<_>>(), vec![ask_id]);
+    queue.record_selected(ask_id).unwrap();
+    queue.retry_operator_reply(ask_id, chrono::Utc::now() - chrono::Duration::seconds(1), true).unwrap();
+    assert!(!queue.record_operator_reply_persisted(ask_id, "factory-1", "device-123").unwrap());
+    assert_eq!(queue.peek_operator_replies("factory-1", 10).unwrap().len(), 1);
     let reply_id = super::super::delivery::enqueue_commander_message(
         &cas_dir,
         "factory-1",
@@ -294,6 +302,9 @@ pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
     let after = queue.message_delivery_report(ask_id).unwrap().unwrap();
     assert_eq!(after.confirmation_source, cas_store::ConfirmationSource::ExplicitAck);
     assert!(after.confirmed_at.is_some(), "the ask is confirmed by the operator's answer");
+    assert!(after.delivered_at.is_none() && after.recipient_receipt.is_none());
+    assert!(queue.peek_operator_replies("factory-1", 10).unwrap().is_empty());
+    assert!(queue.conversation_open_attention("factory-1", "phone").unwrap().is_empty());
     assert!(queue.delivery_stalled_candidates("factory-1", 0, 0, 10).unwrap().is_empty());
     assert!(queue.enqueue_delivery_stalled_bounce(ask_id, "factory-1", "stalled", "stalled").unwrap().is_none());
 

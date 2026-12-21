@@ -5300,6 +5300,7 @@ impl SqlitePromptQueueStore {
                 &format!("{} messages to {targets} abandoned", notices.len()),
                 &format!("delivery-abandoned:batch:{ids}"),
                 operator,
+                None,
                 digest,
                 inbox_only,
                 notices.len() as u64,
@@ -5497,6 +5498,7 @@ impl SqlitePromptQueueStore {
             &format!("Message {message_id} to {recipient} abandoned"),
             &format!("delivery-abandoned:{message_id}"),
             operator,
+            message_id.parse().ok(),
             digest,
             inbox_only,
             1,
@@ -5535,6 +5537,7 @@ impl SqlitePromptQueueStore {
         summary: &str,
         dedupe_key: &str,
         operator: bool,
+        subject: Option<i64>,
         digest: bool,
         inbox_only: bool,
         message_count: u64,
@@ -5579,6 +5582,7 @@ impl SqlitePromptQueueStore {
                    FROM prompt_queue q
                   WHERE q.source = 'delivery-watchdog' AND q.target = ?1
                     AND q.factory_session IS ?2 AND q.created_at >= ?3
+                    AND q.highest_stage IS NOT 'suppressed'
                     AND q.dedupe_key LIKE ?4
                   ORDER BY q.id DESC",
             )?;
@@ -5592,7 +5596,7 @@ impl SqlitePromptQueueStore {
         if let Some((id, _, prompt, true)) = episode.first() {
             tx.execute(
                 "UPDATE prompt_queue
-                    SET prompt = ?2, summary = 'Messages abandoned (episode continues)',
+                    SET prompt = ?2, summary = 'Messages abandoned (episode continues)', attribution_json = NULL,
                         kind = CASE WHEN ?3 THEN kind ELSE NULLIF(kind, ?4) END
                   WHERE id = ?1",
                 params![id, fold_abandonment_line(prompt, notice, message_count), inbox_only, NOTICE_DIGEST_KIND],
@@ -5623,9 +5627,10 @@ impl SqlitePromptQueueStore {
         };
         tx.execute(
             "INSERT OR IGNORE INTO prompt_queue
-                (source, target, prompt, created_at, factory_session, summary, priority, urgent, origin_kind, dedupe_key, kind)
-             VALUES ('delivery-watchdog', ?, ?, ?, ?, ?, 1, 0, 'daemon', ?, ?)",
-            params![sender, notice, now.to_rfc3339(), session, summary, dedupe_key, kind],
+                (source, target, prompt, created_at, factory_session, summary, priority, urgent, origin_kind, dedupe_key, kind, attribution_json)
+             VALUES ('delivery-watchdog', ?, ?, ?, ?, ?, 1, 0, 'daemon', ?, ?, ?)",
+            params![sender, notice, now.to_rfc3339(), session, summary, dedupe_key, kind,
+                subject.filter(|_| operator).map(operator_watchdog_subject)],
         )?;
         Ok(())
     }
@@ -5638,6 +5643,12 @@ pub const ABANDONMENT_EPISODE_SECS: i64 = 3600;
 /// GH #1196: the trailer counting abandonments past the folded notice's
 /// size cap.
 const ABANDONMENT_MORE_SUFFIX: &str = " more abandoned this hour; see `message_status` for each.";
+
+// Only a single-subject notice can be retired when that request is answered.
+// Folding another abandonment into it clears this binding.
+fn operator_watchdog_subject(id: i64) -> String {
+    serde_json::json!({"operator_request_id": id}).to_string()
+}
 
 /// GH #1196: whether an abandoned message was addressed to the operator's
 /// Commander lane rather than an agent.
@@ -6665,6 +6676,7 @@ impl SqlitePromptQueueStore {
              WHERE lower(target) = 'operator'
                AND factory_session = ?1
                AND processed_at IS NULL
+               AND acked_at IS NULL
                AND (next_attempt_at IS NULL OR julianday(next_attempt_at) <= julianday(?3))
                AND (selected_at IS NULL OR next_attempt_at IS NOT NULL
                     OR julianday(selected_at) < julianday(?3, '-1 second'))
@@ -8055,8 +8067,8 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             };
             let inserted = tx.execute(
                 "INSERT OR IGNORE INTO prompt_queue
-                    (source, target, prompt, created_at, factory_session, summary, priority, urgent, dedupe_key, origin_kind, kind)
-                 VALUES ('delivery-watchdog', ?, ?, ?, ?, ?, ?, 0, ?, 'daemon', ?)",
+                    (source, target, prompt, created_at, factory_session, summary, priority, urgent, dedupe_key, origin_kind, kind, attribution_json)
+                 VALUES ('delivery-watchdog', ?, ?, ?, ?, ?, ?, 0, ?, 'daemon', ?, ?)",
                 params![
                     sender,
                     notice,
@@ -8065,7 +8077,8 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                     summary,
                     i32::from(NotificationPriority::High),
                     dedupe_key,
-                    kind
+                    kind,
+                    is_operator_target(&recipient).then(|| operator_watchdog_subject(prompt_id))
                 ],
             )?;
             let bounce_id: i64 = tx.query_row(
@@ -9368,19 +9381,34 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let now = Utc::now().to_rfc3339();
-            // Atomic stage advance to Confirmed (legal from Delivered or Partial).
-            let _ = Self::atomic_stage_stamp(
-                &conn,
+            let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+            Self::atomic_stage_stamp_in_tx(
+                &tx,
                 prompt_id,
                 DeliveryStage::Confirmed,
                 AtomicStampOpts::clear_reason(),
-            );
-            conn.execute(
-                "UPDATE prompt_queue SET acked_at = ?, acked_via = 'explicit_ack' \
-                 WHERE id = ? AND acked_at IS NULL",
-                params![now, prompt_id],
             )?;
-            // rows_affected == 0 means either not found or already acked — both idempotent
+            let ask = tx.query_row(
+                "UPDATE prompt_queue SET acked_at = ?, acked_via = 'explicit_ack'
+                 WHERE id = ? AND acked_at IS NULL
+                 RETURNING CASE WHEN lower(target) = 'operator' AND kind = 'ask' THEN factory_session END",
+                params![now, prompt_id], |row| row.get::<_, Option<String>>(0),
+            ).optional()?.flatten();
+            if let Some(session) = ask {
+                // The answer can reach us before the supervisor drains the
+                // stall and expiry notices. Preserve claimed or surfaced mail.
+                tx.execute(
+                    "UPDATE prompt_queue SET processed_at = ?1, highest_stage = 'suppressed',
+                         last_pending_reason = 'superseded_stale', last_pending_detail = 'Commander request answered',
+                         next_attempt_at = NULL
+                     WHERE id > ?2 AND factory_session = ?3 AND source = 'delivery-watchdog'
+                       AND origin_kind = 'daemon' AND attribution_json = ?4
+                       AND processed_at IS NULL AND transport_delivered_at IS NULL AND acked_at IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM prompt_queue_recipient_seen WHERE prompt_id = prompt_queue.id)",
+                    params![now, prompt_id, session, operator_watchdog_subject(prompt_id)],
+                )?;
+            }
+            tx.commit()?;
             Ok(())
         }) // with_write_retry
     }
@@ -21589,6 +21617,68 @@ mod tests {
             1,
             "peers must still see the broadcast"
         );
+    }
+
+    #[test]
+    fn delayed_commander_answer_retires_only_its_pending_alerts() {
+        let (_temp, store) = create_test_store();
+        let session = "factory-a";
+        register_bounce_sender(&store, "supervisor", session);
+        let ask = |text| store.record_operator_turn(&OperatorTurn {
+            source: "supervisor", target: "operator", prompt: text, factory_session: Some(session),
+            metadata: OperatorTurnMetadata {
+                kind: Some("ask"), recipient_device_id: Some("phone"),
+                origin: Some(&QueueOrigin::Daemon), ..Default::default()
+            },
+        }).unwrap().id();
+        let report = |id| store.message_delivery_report(id).unwrap().unwrap();
+        let pending = || store.peek_for_targets(&["supervisor"], Some(session), 10).unwrap();
+
+        // Dec 21: a second device stores the ask. The addressed device
+        // persists it only after the stall and expiry notices have queued.
+        let id = ask("Proceed?");
+        store.record_selected(id).unwrap();
+        let start = report(id).selected_at.unwrap();
+        let retry = start + chrono::Duration::seconds(60);
+        store.retry_operator_reply(id, retry, true).unwrap();
+        assert!(!store.record_operator_reply_persisted(id, session, "desktop").unwrap());
+        assert_eq!(store.peek_operator_replies_at(session, 10, retry).unwrap()[0].id, id);
+        store.enqueue_delivery_stalled_bounce(id, session, "stall", "stall").unwrap().unwrap();
+        let expiry = start + chrono::Duration::seconds(PROMPT_RETRY_MAX_AGE_SECS + 1);
+        store.expire_stale_pending_at(PROMPT_QUEUE_STALE_TTL_SECS, expiry).unwrap();
+        assert_eq!(report(id).pending_reason, Some(PendingReason::OperatorDeliveryExpired));
+        assert_eq!(pending().len(), 2);
+        assert!(store.record_operator_reply_persisted(id, session, "phone").unwrap());
+        let delayed = report(id);
+        assert_eq!(delayed.stage, DeliveryStage::Delivered);
+        assert!(delayed.confirmed_at.is_none());
+
+        let missing = ask("Another decision?");
+        store.record_selected(missing).unwrap();
+        let reply = format!("[CAS reply: explicitly acknowledges notification_id={id}]\nYes");
+        store.enqueue_operator_message(
+            "commander:Operator@desktop", "lead", &reply, Some(session), None, None, false,
+            Some(&serde_json::json!({"in_reply_to": id, "reply_text": "Yes"})),
+            &OperatorStamp { operator: "Operator".into(), device_id: "desktop".into(),
+                device_label: "desktop".into(), scopes: vec!["message:send".into()], verified: true },
+        ).unwrap();
+        store.ack(id).unwrap();
+        let confirmed = report(id).confirmed_at.unwrap();
+        store.ack(id).unwrap();
+        let answered = report(id);
+        assert_eq!(answered.confirmed_at, Some(confirmed));
+        assert_eq!(answered.delivered_at, delayed.delivered_at);
+        assert!(answered.recipient_receipt.is_none());
+        assert!(pending().is_empty());
+        let later = expiry + chrono::Duration::hours(3);
+        store.expire_stale_pending_at(PROMPT_QUEUE_STALE_TTL_SECS, later).unwrap();
+        assert!(store.peek_operator_replies_at(session, 10, later).unwrap().is_empty());
+        assert_eq!(report(id).retry.delivery_attempts, 1);
+        assert_eq!(report(missing).pending_reason, Some(PendingReason::OperatorDeliveryExpired));
+        assert_eq!(pending().len(), 1);
+        assert!(pending()[0].prompt.contains(&missing.to_string()));
+        let open = store.conversation_open_attention(session, "phone").unwrap();
+        assert_eq!(open.iter().map(|row| row.id).collect::<Vec<_>>(), [missing]);
     }
 
     #[test]

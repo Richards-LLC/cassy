@@ -183,9 +183,8 @@ impl State {
         }
     }
 
-    /// After isolation, rejoin the remaining halves without inviting repairs
-    /// into the next proof.
     fn rebatch_pending(&mut self) {
+        // Rejoin the remaining halves without adding fresh arrivals.
         if self.pending_batches.len() > 1 {
             let pending = self.pending_batches.drain(..).flatten().collect();
             self.pending_batches.push(pending);
@@ -210,13 +209,24 @@ impl State {
         // those that passed their own gates first turn, never their old proof.
         let (admitted, rest): (Vec<Member>, Vec<Member>) = live.into_iter()
             .partition(|member| candidate.admitted.iter().any(|own| own.task == member.task));
-        if admitted.is_empty() {
+        if !rest.is_empty() {
             self.pending_batches.insert(0, rest);
             self.rebatch_pending();
-        } else {
-            self.waiting.splice(0..0, rest);
+        }
+        if !admitted.is_empty() {
             self.pending_batches.insert(0, admitted);
         }
+    }
+
+    fn take_waiting(&mut self) -> Vec<Member> {
+        // An aborted publication can return survivors to the general queue.
+        if let Some(prior) = &self.rebuild {
+            let retry: Vec<_> = self.waiting.extract_if(.., |member| prior.members.contains(member)).collect();
+            if !retry.is_empty() {
+                return retry;
+            }
+        }
+        std::mem::take(&mut self.waiting)
     }
 
     fn record_loss(&mut self, candidate: &Candidate, live: &[Member]) {
@@ -613,6 +623,13 @@ impl Engine<'_> {
     /// Settle the candidate in flight against `tip` and its CI, then build the
     /// next one when none is left.
     fn advance(&self, state: &mut State, tip: &str) {
+        self.settle(state, tip);
+        if let Err(error) = self.report_stall(state) {
+            tracing::warn!(target = %self.target, %error, "landing stall notice deferred");
+        }
+    }
+
+    fn settle(&self, state: &mut State, tip: &str) {
         let git = self.git();
         // An unmeasured delivery keeps its place; only the gate refuses it.
         let standing = |member: &Member| (self.standing)(member) != Some(false) && !git.is_ancestor(&member.sha, tip);
@@ -692,12 +709,9 @@ impl Engine<'_> {
                 Some(next) => next,
                 None if !state.singles.is_empty() => (vec![state.singles.remove(0)], false, false),
                 None if !state.pending_batches.is_empty() => (state.pending_batches.remove(0), false, false),
-                None => (std::mem::take(&mut state.waiting), false, false),
+                None => (state.take_waiting(), false, false),
             };
             self.build(state, tip, members, reproof, republished);
-        }
-        if let Err(error) = self.report_stall(state) {
-            tracing::warn!(target = %self.target, %error, "landing stall notice deferred");
         }
         // A review waits only for a delivery the queue still holds.
         let queued: Vec<String> = state.members().map(|member| member.task.clone()).collect();
@@ -738,7 +752,7 @@ impl Engine<'_> {
             self.root, &recipient, "landing_rebuild_stall",
             &format!(
                 "Landing stalled on {}@{:.12} ({progress}). Rebuilding {tips} again ({wait}) because another delivery left the batch ({departed}). \
-                 Keep repairs queued. When candidate {:.12} passes CI, retry worktree_merge for each waiting member.",
+                 Keep repairs queued. When candidate {:.12} passes CI, retry worktree_merge for the listed deliveries.",
                 self.target, history.base, candidate.head(),
             ),
             &format!("{target_key}:{}", history.base), None,
@@ -1475,12 +1489,15 @@ mod tests {
         let a = fixture.delivery("a");
         fixture.merge(&a).unwrap_err();
         let first = fixture.candidate();
+        fixture.stage(&[fixture.delivery("fresh")]);
         fixture.checks(first.head(), &complete());
         let moved = fixture.move_main("peer");
 
         let hold = fixture.merge(&a).unwrap_err();
         let rebuilt = fixture.candidate();
         assert_eq!((rebuilt.base.as_str(), waits_on(&hold)), (moved.as_str(), rebuilt.head()));
+        assert_eq!(rebuilt.members, [a.clone()]);
+        assert!(fixture.state().rebuild.is_none());
         assert_ne!(rebuilt.head(), first.head());
         assert!(!fixture.on_origin(&first.reference), "the spent candidate's ref is retired");
         assert_eq!(fixture.tip(), moved, "the first receipt lands nothing on the moved target");
@@ -1845,6 +1862,14 @@ mod tests {
             assert!(!fixture.on_origin(&batch.reference), "the spent candidate's ref is retired");
             assert_eq!(fixture.admit(&b).unwrap_err().code, Some(code::SCOPE_CHANGED), "a retargeted delivery is not this queue's");
 
+            if change == "retarget" {
+                // The protected batch must also survive a refused push.
+                let origin = fixture.dir.path().join("origin.git");
+                fixture.git_in(&origin, &["config", "receive.hideRefs", "refs/heads/factory/candidate/"]);
+                fixture.stage(&[]);
+                assert_eq!(fixture.state().unbuilt[0].cause, Cause::Publication);
+                fixture.git_in(&origin, &["config", "--unset", "receive.hideRefs"]);
+            }
             fixture.stage(&[fixture.delivery("fresh")]);
             let alone = fixture.candidate();
             assert_eq!((alone.members.as_slice(), alone.base.as_str()), ([a.clone()].as_slice(), batch.base.as_str()));

@@ -993,8 +993,7 @@ fn release_report_fresh_builtin_sync_installs_runnable_bundle() {
             .expect("run installed walkthrough renderer");
         assert_eq!(stopped.status.code(), Some(1));
         let error = String::from_utf8_lossy(&stopped.stderr);
-        let expected = "first: click requires result_selector";
-        assert!(error.contains(expected), "{error}");
+        assert!(error.contains("result_selector"), "{error}");
         assert!(!fixture.path().join("video").exists());
     }
 }

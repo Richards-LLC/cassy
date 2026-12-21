@@ -380,6 +380,8 @@ enum IsolatedCodexState {
     Unavailable,
 }
 
+const CODEX_MODEL: &str = "gpt-6.3-astra";
+
 /// A real ChatGPT catalogue keeps model admission active in spawn fixtures.
 fn write_codex_account_fixture(account: &std::path::Path, models: &[&str]) {
     std::fs::create_dir_all(account).expect("create synthetic Codex account");
@@ -460,13 +462,14 @@ fn run_isolated_codex_test(child_test: &str, state: IsolatedCodexState) {
         std::os::unix::fs::symlink(git, bin_dir.join("git")).expect("fixture Git link");
         #[cfg(not(unix))]
         std::fs::copy(git, bin_dir.join("git")).expect("fixture Git copy");
+        cas::test_paths::warm_stub(&bin_dir.join("claude"), "#!/bin/sh\necho '{\"loggedIn\":true}'\n");
         let codex = bin_dir.join("codex");
         cas::test_paths::warm_stub(&codex, "#!/bin/sh\nprintf 'codex-cli 0.0.0-test\\n'\n");
         cas::test_paths::warm_stub(&bin_dir.join("codex-code-mode-host"), "#!/bin/sh\nexit 0\n");
 
         write_codex_account_fixture(
             &account,
-            &[cas::config::STOCK_WORKER_MODEL, "o3", "o4-mini"],
+            &[CODEX_MODEL, "o3", "o4-mini"],
         );
     }
 
@@ -1809,7 +1812,7 @@ async fn test_spawn_workers_isolate_flag_in_isolated_child() {
     let text = get_text(&result);
     assert!(
         text.contains(&format!(
-            "resolved to codex/{}/{}",
+            "resolved to claude/{}/{}",
             cas::config::STOCK_WORKER_MODEL,
             cas::config::STOCK_WORKER_REASONING_EFFORT
         )),
@@ -2626,7 +2629,7 @@ async fn test_codex_exec_host_that_never_starts_refuses_spawn_and_recycle_gh_187
         "fair-crane-83",
         &[
             ("worker_cli", "codex"),
-            ("worker_model", cas::config::STOCK_WORKER_MODEL),
+            ("worker_model", CODEX_MODEL),
             ("worker_account_dir", &account),
         ],
     );
@@ -2698,7 +2701,7 @@ async fn test_spawn_workers_no_cli_override_queues_safe_worker_spec_in_isolated_
         .as_deref()
         .expect("no cli/model/effort should still queue a resolved worker_spec");
     let spec: cas_mux::WorkerSpec = serde_json::from_str(spec_json).expect("valid WorkerSpec");
-    assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
     assert_eq!(spec.model.as_deref(), Some(cas::config::STOCK_WORKER_MODEL));
     assert_eq!(
         spec.effort,
@@ -2726,7 +2729,7 @@ async fn test_spawn_workers_worker_llm_config_reaches_queue_and_receipt_in_isola
         env.cas_root.join("config.toml"),
         format!(
             "[llm.worker]\nharness = \"codex\"\nmodel = \"{}\"\nreasoning_effort = \"high\"\n",
-            cas::config::STOCK_WORKER_MODEL
+            CODEX_MODEL
         ),
     )
     .expect("write worker overrides");
@@ -2740,7 +2743,7 @@ async fn test_spawn_workers_worker_llm_config_reaches_queue_and_receipt_in_isola
         .expect("configured spawn");
     let text = get_text(&result);
     assert!(
-        text.contains(&format!("codex model={} effort=high", cas::config::STOCK_WORKER_MODEL)),
+        text.contains(&format!("codex model={} effort=high", CODEX_MODEL)),
         "{text}"
     );
     assert!(
@@ -2757,7 +2760,7 @@ async fn test_spawn_workers_worker_llm_config_reaches_queue_and_receipt_in_isola
     )
     .expect("valid WorkerSpec");
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
-    assert_eq!(spec.model.as_deref(), Some(cas::config::STOCK_WORKER_MODEL));
+    assert_eq!(spec.model.as_deref(), Some(CODEX_MODEL));
     assert_eq!(spec.effort, Some(cas_mux::Effort::High));
 }
 
@@ -3499,7 +3502,7 @@ fn register_codex_worker_at(env: &FactoryTestEnv, name: &str, session: &str, pat
 async fn test_clear_context_recycles_clean_pushed_worker_with_nonterminal_tasks_cas_a622() {
     if run_authenticated_recycle_child("test_clear_context_recycles_clean_pushed_worker_with_nonterminal_tasks_cas_a622") { return; }
     let _guard = EnvGuard::set(&[("CAS_FACTORY_SESSION", "session-a622")]);
-    write_codex_account_fixture(&_guard._guard.home().join(".codex"), &[cas::config::STOCK_WORKER_MODEL]);
+    write_codex_account_fixture(&_guard._guard.home().join(".codex"), &[CODEX_MODEL]);
     let env = FactoryTestEnv::new();
     let worker_path = init_pushed_worker_repo(&env, "wise-raven");
     let worker_id = register_codex_worker_at(&env, "wise-raven", "session-a622", &worker_path);
@@ -3550,7 +3553,7 @@ async fn test_clear_context_recycles_clean_pushed_worker_with_nonterminal_tasks_
 async fn test_clear_context_with_only_awaiting_merge_cas_35af() {
     if run_authenticated_recycle_child("test_clear_context_with_only_awaiting_merge_cas_35af") { return; }
     let _guard = EnvGuard::set(&[("CAS_FACTORY_SESSION", "session-1098")]);
-    write_codex_account_fixture(&_guard._guard.home().join(".codex"), &[cas::config::STOCK_WORKER_MODEL]);
+    write_codex_account_fixture(&_guard._guard.home().join(".codex"), &[CODEX_MODEL]);
     let env = FactoryTestEnv::new();
     let worker_path = init_pushed_worker_repo(&env, "parked-worker");
     register_codex_worker_at(&env, "parked-worker", "session-1098", &worker_path);
@@ -6231,12 +6234,12 @@ async fn test_clear_context_uses_current_idle_harness_cas_1114() {
     if run_authenticated_recycle_child("test_clear_context_uses_current_idle_harness_cas_1114") { return; }
     for (cli, model) in [
         ("codex", None),
-        ("claude", Some(cas::config::STOCK_WORKER_MODEL)),
+        ("claude", Some(CODEX_MODEL)),
         ("grok", None),
         ("opencode", None),
     ] {
         let (guard, mut fixture) = clear_context_fixture("badger", cli, "0");
-        write_codex_account_fixture(&guard._guard.home().join(".codex"), &[cas::config::STOCK_WORKER_MODEL]);
+        write_codex_account_fixture(&guard._guard.home().join(".codex"), &[CODEX_MODEL]);
         if let Some(model) = model {
             fixture.worker.metadata.insert("worker_model".into(), model.into());
         }
@@ -10583,9 +10586,7 @@ async fn test_coordination_interrupt_action_is_urgent() {
 // =============================================================================
 
 /// cas-efc4 AC1+AC2: Spawning a Codex worker followed by a Claude worker in the
-/// same supervisor session must queue two distinct SpawnRequests.  The Codex
-/// entry must carry a worker_spec that encodes the harness; the default-Claude
-/// entry must have no spec (session defaults apply).
+/// same supervisor session must queue two distinct resolved worker specs.
 ///
 /// This pins the spawn-queue contract for heterogeneous sessions so a
 /// regression in `build_spawn_spec_json` or the `spawn_workers` handler is
@@ -10661,15 +10662,14 @@ async fn test_efc4_heterogeneous_codex_then_claude_spawn_queued_correctly_in_iso
     let expected_account = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".codex");
     assert_eq!(spec.requester_config_dir.as_deref(), expected_account.to_str());
 
-    // Second entry: omitted overrides now resolves to the safe Codex worker floor
-    // instead of inheriting the supervisor/session defaults.
+    // A previous explicit Codex spawn must not change the next unpinned worker.
     let claude_entry = &entries[1];
     let spec_json = claude_entry
         .worker_spec
         .as_deref()
         .expect("cas-23dc: omitted overrides must still queue a resolved worker_spec");
     let spec: cas_mux::WorkerSpec = serde_json::from_str(spec_json).expect("valid WorkerSpec");
-    assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
     assert_eq!(spec.model.as_deref(), Some(cas::config::STOCK_WORKER_MODEL));
     assert_eq!(
         spec.effort,
@@ -15428,7 +15428,7 @@ async fn cas_3e3a_public_recycle_and_clear_keep_clean_held_work_without_force() 
     if run_authenticated_recycle_child("cas_3e3a_public_recycle_and_clear_keep_clean_held_work_without_force") { return; }
     for action in ["recycle_worker", "clear_context"] {
         let _guard = EnvGuard::set(&[("CAS_FACTORY_SESSION", "session-3e3a")]);
-        write_codex_account_fixture(&_guard._guard.home().join(".codex"), &[cas::config::STOCK_WORKER_MODEL]);
+        write_codex_account_fixture(&_guard._guard.home().join(".codex"), &[CODEX_MODEL]);
         let env = FactoryTestEnv::new();
         let path = init_pushed_worker_repo(&env, "checkpoint-worker");
         let worker = register_codex_worker_at(&env, "checkpoint-worker", "session-3e3a", &path);

@@ -482,7 +482,9 @@ async fn gateway_quota_aware_frontier_worker_balancing_visibility_and_explicit_o
     .unwrap();
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
     let claude = bin.join("claude");
-    std::fs::write(&claude, "#!/bin/sh\necho '{\"loggedIn\":false}'\n").unwrap();
+    std::fs::write(&claude, r#"#!/bin/sh
+printf '{"loggedIn":%s}\n' "${QB_LOCAL_CLAUDE:-false}"
+"#).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     // Fake `agy usage --json` returning Gemini 20% used (80% left).
     let agy = bin.join("agy");
@@ -1005,6 +1007,7 @@ exit 1
 
     // 8a. Global enabled = false with user dashboard set (hub says Claude/Codex
     //     95% used, Agy 80% left): stays on Claude (never unprobed `agy`).
+    env.set("QB_LOCAL_CLAUDE", "true");
     std::fs::write(
         env.home().join(".cas/config.toml"),
         format!(

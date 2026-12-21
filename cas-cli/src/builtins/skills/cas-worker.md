@@ -45,4 +45,4 @@ blocker: <cause or none>
 need: <what the supervisor must do, one line, or none>
 ```
 
-Use `target=supervisor` and both `summary` and `message`. Directed messages wake the recipient. Use `kind=status` for action, and `kind=receipt` or `wake=false` for FYIs. The send result says whether it woke.
+Use `target=supervisor` with `summary` and `message`. Directed messages wake the recipient. Use `kind=blocker` for blockers, `kind=status` for other actionable updates, and `kind=receipt` or `wake=false` for FYIs. With `blocker=true`, omit `kind`. The send result says whether it woke.

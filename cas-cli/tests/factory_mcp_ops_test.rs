@@ -14761,6 +14761,37 @@ async fn cas_8725_a_registered_workers_blocker_wakes_the_supervisor_pane() {
         decision.reason
     );
 
+    // A rejected status must point to a retry that keeps the escalation.
+    let mut retry = coord_msg("message", "supervisor", "Which branch should I use?", None);
+    retry.blocker = Some(true);
+    retry.kind = Some("status".into());
+    let error = env.service
+        .coordination(Parameters(retry.clone()))
+        .await
+        .expect_err("status and blocker are separate message types");
+    assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+    retry.kind = Some("secret".into());
+    env.service
+        .coordination(Parameters(retry.clone()))
+        .await
+        .expect_err("a blocker flag cannot authorize an operator-only kind");
+    assert_eq!(env.prompt_queue().peek_all(10).unwrap().len(), rows.len());
+
+    let suggested = error.message.split_whitespace()
+        .filter_map(|word| word.strip_prefix("kind="))
+        .find(|kind| !kind.contains('|'))
+        .expect("a single kind to retry");
+    retry.kind = Some(suggested.into());
+    retry.blocker = None;
+    let sent = env.service
+        .coordination(Parameters(retry))
+        .await
+        .expect("the suggested kind works alone");
+    let retry_id = queued_notification_id(&get_text(&sent));
+    assert!(
+        env.prompt_queue().peek_all(10).unwrap().iter()
+            .any(|row| row.id == retry_id && row.prompt.contains("<cas-blocker "))
+    );
 
     // The same authenticated worker without the flag can send a directed
     // message. Shouting BLOCKER cannot turn it into the typed blocker class;

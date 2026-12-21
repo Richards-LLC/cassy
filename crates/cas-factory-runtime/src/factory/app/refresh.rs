@@ -1,6 +1,62 @@
 use super::*;
 use crate::factory::director::SupervisorStallDetector;
 
+fn successful_release_at(watch: &cas_store::Reminder) -> Option<DateTime<Utc>> {
+    use crate::factory::daemon::runtime::ci_watch::parse_ci_completed;
+
+    let filter = watch.trigger_filter.as_ref()?;
+    let event = watch.fired_event.as_ref()?;
+    let result = &event["data"];
+    if !watch.observed_completion() || watch.trigger_event.as_deref() != Some("ci_completed")
+        || filter["delivery_wake"] == true || event["event_type"] != "ci_completed"
+        || result["outcome"] != "success"
+    {
+        return None;
+    }
+    let sha = parse_ci_completed(filter).ok()?.sha;
+    if result["sha"] != sha { return None }
+    result["runs"].as_array()?.iter().find(|run| {
+        run["name"] == "Release" && run["head_sha"] == sha && run["event"] == "push"
+            && run["status"] == "completed" && run["conclusion"] == "success"
+    })?;
+    watch.fired_at.or(watch.cancelled_at)
+}
+
+impl SessionProgressRead {
+    /// The panel drops fired watches after 60 seconds. Look up their receipts
+    /// off the loop, only for epics with a pending measurement. The supervisor
+    /// registration can change between release and refresh (cas-23a0).
+    pub(super) fn read_post_release_waits(&mut self, cas: &Path, session: &str, data: &DirectorData) {
+        use cas_store::{ReminderStatus, ReminderStore, ReminderTriggerType, TaskStore};
+
+        for timer in data.reminders.iter().filter(|row| {
+            row.status == ReminderStatus::Pending && row.trigger_type == ReminderTriggerType::Time
+                && row.cross_session && row.session_id.as_deref() == Some(session)
+                && row.owner_id == row.target_id
+        }) {
+            let (Some(epic), Some(due)) = (timer.task_id.as_deref(), timer.trigger_at) else { continue };
+            if !data.epic_closed_counts.contains_key(epic) { continue }
+            let Ok(history) = cas_store::SqliteReminderStore::open(cas)
+                .and_then(|store| store.list_for_task(epic)) else { continue };
+            let release = history.iter()
+                .filter(|watch| watch.session_id == timer.session_id && watch.target_id == timer.target_id)
+                .filter_map(successful_release_at)
+                .filter(|at| *at <= timer.created_at)
+                .max();
+            // A new delivery since that release needs its own assembly.
+            if let Some(at) = release
+                && let Ok(children) = cas_store::SqliteTaskStore::open(cas)
+                    .and_then(|store| store.get_subtasks(epic))
+                && children.iter().filter(|task| task.counts_as_delivered())
+                    .all(|task| task.closed_at.is_some_and(|closed| closed <= at))
+            {
+                self.post_release_until.entry(epic.into())
+                    .and_modify(|until| *until = (*until).max(due)).or_insert(due);
+            }
+        }
+    }
+}
+
 impl FactoryApp {
     pub(super) fn filter_director_agents_to_current_session(&mut self) {
         let mut allowed = std::collections::HashSet::with_capacity(self.worker_names.len() + 1);
@@ -658,6 +714,7 @@ impl FactoryApp {
             match state {
                 SupervisorActionableState::AssembleGatePipeline { epic_id } => {
                     session_progress.assembled_epic.as_deref() != Some(epic_id.as_str())
+                        && session_progress.post_release_until.get(epic_id).is_none_or(|due| *due <= now)
                         && !supervisor_reminder_watches_epic_release(
                             data,
                             &self.supervisor_name,

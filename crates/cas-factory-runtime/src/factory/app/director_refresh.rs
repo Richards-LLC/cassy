@@ -196,13 +196,17 @@ impl DirectorRefreshRequest {
             qa_progress: crate::qa_walk_progress::read(&self.cas_dir, self.session.as_deref(), chrono::Utc::now()).ok(),
             fingerprint,
             git_due: self.git_due,
-            director,
             requested_after: self.requested_after,
             facts,
             session: self.session.as_deref().map(|session| {
                 let epic = self.stall.as_ref().and_then(|stall| stall.epic_id());
-                stall_session_progress_named(&self.cas_dir, session, epic)
+                let mut progress = stall_session_progress_named(&self.cas_dir, session, epic);
+                if let Some(data) = fresh {
+                    progress.read_post_release_waits(&self.cas_dir, session, data);
+                }
+                progress
             }),
+            director,
             transcript_fingerprints: self
                 .transcript_paths
                 .iter()
@@ -412,6 +416,9 @@ impl DeliveryRequest {
             (Some(session), Some(_)) => {
                 let epic = self.stall.as_ref().and_then(|stall| stall.epic_id());
                 let mut progress = stall_session_progress_named(&self.cas_dir, session, epic);
+                if let Ok(data) = &data {
+                    progress.read_post_release_waits(&self.cas_dir, session, data);
+                }
                 // cas-979c: asked only here, where a wake is about to be delivered.
                 progress.idle_wake_blocked =
                     crate::factory::daemon::runtime::lifecycle::idle_wake_blocked(&self.cas_dir);
@@ -837,7 +844,10 @@ impl FactoryApp {
         if let Some(facts) = load.facts {
             self.parked_facts = facts;
         }
-        if let Some(session) = load.session {
+        if let Some(mut session) = load.session {
+            if !matches!(load.director, DirectorLoad::Loaded(_)) {
+                session.post_release_until = std::mem::take(&mut self.session_progress.post_release_until);
+            }
             self.session_progress = session;
         }
         self.event_detector

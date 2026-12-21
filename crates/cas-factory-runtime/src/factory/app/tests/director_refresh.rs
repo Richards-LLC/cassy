@@ -1546,8 +1546,10 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
             if branches.iter().map(|(task, ..)| task.as_str()).eq([parked.id.as_str()])
     ), "{merge:?}");
 
+    let shipped = now - chrono::Duration::hours(3);
     for task in [&mut child, &mut parked] {
         task.status = TaskStatus::Closed;
+        task.closed_at = Some(shipped - chrono::Duration::hours(1));
         stores.task_store.update(task).unwrap();
     }
     let reminders = stores.reminder_store.as_ref().unwrap();
@@ -1627,6 +1629,7 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     ), "{merge:?}");
     let mut reparked = stores.task_store.get(&parked.id).unwrap();
     reparked.status = TaskStatus::Closed;
+    reparked.closed_at = Some(shipped - chrono::Duration::minutes(28));
     stores.task_store.update(&reparked).unwrap();
     assert!(refresh(&mut app).is_empty());
 
@@ -1687,6 +1690,56 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     assert!(refresh(&mut app).is_empty(), "supervisor-id release watch stays quiet without idle fallback");
     reminders.cancel(by_id, &supervisor.id).unwrap();
     assert_eq!(refresh(&mut app), assemble, "cancelled release watch restores assembly wake");
+
+    // cas-23a0: v5.10 shipped, its supervisor set a 24h measurement, then
+    // v5.11 shipped under a new registration in the same factory.
+    let db = rusqlite::Connection::open(cas.join("cas.db")).unwrap();
+    let release_run = |owner: &str, task: &str, sha: &str, at: chrono::DateTime<chrono::Utc>| {
+        let id = reminders.create_with_scope(
+            owner, None, "watch", cas_store::ReminderTriggerType::Event, None,
+            Some("ci_completed"), Some(&serde_json::json!({"sha": sha, "workflow": "248982239"})),
+            604_800, Some(session), Some(session), true, Some(task),
+        ).unwrap();
+        assert!(reminders.mark_fired(id, Some(&serde_json::json!({
+            "event_type": "ci_completed", "data": {"sha": sha, "outcome": "success",
+                "runs": [{"name": "Release", "status": "completed", "conclusion": "success",
+                          "event": "push", "head_branch": "main", "head_sha": sha}]}
+        }))).unwrap());
+        // Outside the director's recently-fired window, without sleeping.
+        db.execute(
+            "UPDATE reminders SET created_at=?1, fired_at=?1 WHERE id=?2",
+            rusqlite::params![at.to_rfc3339(), id],
+        ).unwrap();
+    };
+    let due = shipped + chrono::Duration::hours(24);
+    let measurement = reminders.create_with_scope(
+        "previous-supervisor", None, "read counters", cas_store::ReminderTriggerType::Time,
+        Some(due), None, None, 259_200, Some(session), Some(session), true, Some(&epic.id),
+    ).unwrap();
+    db.execute("UPDATE reminders SET created_at=?1 WHERE id=?2",
+        rusqlite::params![(shipped + chrono::Duration::minutes(2)).to_rfc3339(), measurement],
+    ).unwrap();
+    release_run(&supervisor.id, &other_epic.id, "1a0852adaca0fa44e81f4b483f8177eb3cfbb76c",
+        now - chrono::Duration::minutes(42));
+    assert_eq!(refresh(&mut app), assemble, "another epic's release cannot cover this one");
+    release_run("previous-supervisor", &epic.id, "5a48e0185920d8ed132bef38b77ae8adc3de69ba", shipped);
+    assert!(refresh(&mut app).is_empty(), "measurement is the only remaining step");
+    app.supervisor_stall_tracker = None;
+    assert!(app.detect_supervisor_stall_at(shipped + chrono::Duration::hours(12)).is_none());
+    let events = [already_detected];
+    let inputs = app.delivery_request(&events).read(Some(&stores));
+    assert!(app.revalidate_and_prompt_for_delivery_from(&events, inputs).0.is_empty());
+
+    stores.agent_store.register(&worker).unwrap();
+    reparked.status = TaskStatus::AwaitingMerge;
+    stores.task_store.update(&reparked).unwrap();
+    assert_eq!(refresh(&mut app), merge, "a ready merge still wakes during measurement");
+    reparked.status = TaskStatus::Closed;
+    reparked.closed_at = Some(now);
+    stores.task_store.update(&reparked).unwrap();
+    assert_eq!(refresh(&mut app), assemble, "newly delivered work needs assembly");
+    assert!(reminders.list_all_pending().unwrap().iter()
+        .any(|row| row.id == measurement && row.trigger_at == Some(due)));
 }
 
 /// cas-bff7: Dec 4 a supervisor with no workers, no work of its own and

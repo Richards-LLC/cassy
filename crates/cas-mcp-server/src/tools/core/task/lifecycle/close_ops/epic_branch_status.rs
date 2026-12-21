@@ -1766,10 +1766,18 @@ pub(super) fn render_epic_status_report_with_stack_and_view(
         // cas-2a99 (GH #131): a row whose refs resolve nowhere has no
         // measurement to report. Saying so beats printing `0`, which reads as
         // "merged" and previously produced a false all-clear.
-        let unmerged = if !s.dropped_paths.is_empty() {
-            "content dropped".to_string()
-        } else if s.content_check_error.is_some() {
-            "content unknown".to_string()
+        let unmerged = if !s.dropped_paths.is_empty() || s.content_check_error.is_some() {
+            let count = if s.refs_unresolved {
+                "?".to_string()
+            } else {
+                s.unmerged_count.to_string()
+            };
+            let content = if s.dropped_paths.is_empty() {
+                "unknown"
+            } else {
+                "dropped"
+            };
+            format!("{count} (content {content})")
         } else if s.content_evolution_note.is_some() {
             "merged (content evolved)".to_string()
         } else if s.merge_evidence_note.is_some() {
@@ -1820,18 +1828,24 @@ pub(super) fn render_epic_status_report_with_stack_and_view(
             out.push_str(&format!("- {note}\n"));
         }
     }
+    let stranded = statuses.iter().filter(|s| s.unmerged_count > 0).count();
     let content_failures = statuses
         .iter()
         .filter(|status| !status.dropped_paths.is_empty() || status.content_check_error.is_some())
         .collect::<Vec<_>>();
     if !content_failures.is_empty() {
-        out.push_str("\n⚠️  Delivery content verification failures:\n");
-        for status in content_failures {
+        out.push_str(&format!(
+            "\n⚠️  Delivery content verification failures block epic close.\n\
+             Unmerged: {stranded} | content issues: {}\n",
+            content_failures.len(),
+        ));
+        for status in &content_failures {
             if !status.dropped_paths.is_empty() {
                 out.push_str(&format!(
-                    "- {}: reachable anchor content is absent from path(s): {}\n",
+                    "- {}: reachable anchor content is absent from path(s): {} (anchor {})\n",
                     status.task_id,
-                    status.dropped_paths.join(", ")
+                    status.dropped_paths.join(", "),
+                    status.recorded_anchor.as_deref().unwrap_or("unknown"),
                 ));
             } else if let Some(reason) = status.content_check_error.as_deref() {
                 out.push_str(&format!(
@@ -1839,6 +1853,23 @@ pub(super) fn render_epic_status_report_with_stack_and_view(
                     status.task_id
                 ));
             }
+        }
+        if content_failures.iter().any(|s| !s.dropped_paths.is_empty()) {
+            out.push_str(
+                "Review each listed path against its delivery anchor and later target commits. \
+                 Restore any lost changes.\n",
+            );
+        }
+        if stranded == 0
+            && content_failures.iter().all(|s| {
+                s.task_status == TaskStatus::Closed && s.content_check_error.is_none()
+            })
+        {
+            out.push_str(
+                "For closed children, verify that every flagged change landed and was intentionally \
+                 superseded. Only then may a live registered supervisor record the paths and \
+                 superseding commits in `stranded_branch_override` on epic close.\n",
+            );
         }
     }
     // cas-2a99 (GH #131): unresolved-ref rows are reported separately. They
@@ -1861,7 +1892,6 @@ pub(super) fn render_epic_status_report_with_stack_and_view(
             ));
         }
     }
-    let stranded = statuses.iter().filter(|s| s.blocks_epic_close()).count();
     if stranded > 0 {
         out.push_str(&format!(
             "\n⚠️  {stranded} child task(s) carry stranded factory commits. \
@@ -1871,6 +1901,8 @@ pub(super) fn render_epic_status_report_with_stack_and_view(
         out.push_str("\n⚠️ Retained worker local work needs review; historical delivery proofs do not account for it.\n");
     } else if retained_inventory_partial || view.is_some_and(|view| view.budget_exhausted) {
         out.push_str("\n⚠️ Inventory incomplete; merge state is not fully known.\n");
+    } else if !content_failures.is_empty() {
+        return out;
     } else if unresolved.is_empty() {
         out.push_str("\n✓ All child factory branches are merged into the parent epic branch.\n");
     } else {

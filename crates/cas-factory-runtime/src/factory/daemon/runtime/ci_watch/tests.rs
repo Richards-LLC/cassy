@@ -141,7 +141,7 @@ pub fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
     let fire = |transport: &FakeTransport| {
         let candidates = queue_and_events::ci_completed_candidates(&root, "rerun-session");
         let wakes = collect_ci_wakes(transport, &candidates);
-        assert_eq!(wakes.len(), if transport.runs[0].run_attempt == 1 { 2 } else { 1 });
+        assert_eq!(wakes.len(), if transport.runs[0].run_attempt <= 1 { 2 } else { 1 });
         for wake in &wakes {
             queue_and_events::fire_reminder(&wake.reminder, &reminders, &Some(records.clone()), &Some(prompts.clone()),
                 "rerun-session", "supervisor", &names, Some(&ReminderTriggerContext::ci(wake)), &root);
@@ -151,6 +151,7 @@ pub fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
     // The fixture also has a default-branch push at the same SHA.
     transport.runs.retain(|run| run.id == 38603274883);
     assert_eq!(transport.runs.len(), 1);
+    transport.runs[0].run_attempt = 0;
     fire(&transport);
     assert_eq!(prompts.peek_all(20).unwrap().len(), 1);
     assert!(reminders.list_for_task(&task.id).unwrap().iter().any(|row|
@@ -706,18 +707,26 @@ esac
             supervisor: "supervisor".into(), session: "retry".into(), force: false, allow_trunk: false,
             cleanup: None, armed_at: None, ci_rerun: vec![], fast_lane: false, gate_hold: None, unparked: None,
         });
-        let active = serde_json::json!({"id": 2000+n, "run_attempt": 1, "name": "CI", "head_branch": "factory/x",
+        let tests = serde_json::json!({"id": 2000+n, "run_attempt": 1, "name": "Tests", "head_branch": "factory/x",
             "head_sha": tip, "html_url": "https://github.test/runs/x", "status": "in_progress",
             "conclusion": null, "event": "push", "check_suite_id": 2000+n});
-        write(&format!("{tip}.json"), serde_json::json!({"check_runs": [{"id": 3000+n, "name": "Tests",
-            "status": "in_progress", "conclusion": null, "check_suite": {"id": 2000+n}}]}));
+        let lint = serde_json::json!({"id": 4000+n, "run_attempt": 1, "name": "Lint", "head_branch": "factory/x",
+            "head_sha": tip, "html_url": "https://github.test/runs/y", "status": "completed",
+            "conclusion": "success", "event": "push", "check_suite_id": 4000+n});
+        write(&format!("{tip}.json"), serde_json::json!({"check_runs": [
+            {"id": 3000+n, "name": "Tests", "status": "in_progress", "conclusion": null, "check_suite": {"id": 2000+n}},
+            {"id": 6000+n, "name": "Lint", "status": "completed", "conclusion": "success", "check_suite": {"id": 4000+n}}
+        ]}));
         if n == 0 {
             subscribe("retry", &tip);
-            write("by-sha.json", serde_json::json!({"workflow_runs": [active]}));
+            write("by-sha.json", serde_json::json!({"workflow_runs": [tests, lint]}));
         } else {
-            page[n] = active;
+            page[n] = tests;
+            page[10 + n] = lint;
         }
     }
+    page[17]["status"] = "in_progress".into();
+    page[17]["conclusion"] = serde_json::Value::Null;
     for target in agents.keys() {
         subscriptions.create_with_scope("first", Some(target), "listed", cas_store::ReminderTriggerType::Event,
             None, Some("ci_completed"), Some(&serde_json::json!({"sha": first})), 0, Some("retry"), None, true, None).unwrap();
@@ -754,15 +763,20 @@ esac
         }
     }
     assert_eq!(prompts.peek_all(10).unwrap().len(), 4);
-    // A failed sibling can already settle admission. Neither it nor a
-    // running check from a prior attempt may survive the next observation.
-    let mixed = serde_json::json!({"check_runs": [
-        {"name":"Tests", "status":"in_progress", "conclusion":null, "check_suite":{"id":2001}},
-        {"name":"Lint", "status":"completed", "conclusion":"failure", "check_suite":{"id":2001}}
-    ]});
+    let checks = std::fs::read(dir.join(format!("{}.json", retries[1].sha))).unwrap();
+    let mut mixed: serde_json::Value = serde_json::from_slice(&checks).unwrap();
+    mixed["check_runs"][1]["conclusion"] = "failure".into();
     crate::gh_budget::remember(&crate::gh_budget::check_runs_key("org/repo", &retries[1].sha, "github.com"),
         &serde_json::to_vec(&mixed).unwrap());
-    page[2]["run_attempt"] = serde_json::json!(2);
+    let (tests, lint) = page.split_at_mut(10);
+    tests[2]["run_attempt"] = 2.into();
+    lint[3]["run_attempt"] = 2.into();
+    tests[4].as_object_mut().unwrap().remove("run_attempt");
+    lint[5]["id"] = tests[5]["id"].clone();
+    lint[6]["check_suite_id"] = tests[6]["check_suite_id"].clone();
+    tests[7]["status"] = "completed".into();
+    tests[7]["conclusion"] = "success".into();
+    lint[8]["conclusion"] = "failure".into();
     write("runs.json", serde_json::json!({"workflow_runs": page}));
     std::fs::write(dir.join("page-tag"), "changed").unwrap();
     let mut off: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("by-sha.json")).unwrap()).unwrap();
@@ -772,7 +786,7 @@ esac
     age_gh_cache(env.home(), 30);
     assert!(session_wakes("retry").is_empty());
     for (index, retry) in retries.iter().enumerate() {
-        assert_eq!(crate::gh_budget::stored_check_runs("org/repo", &retry.sha).is_some(), index >= 3);
+        assert_eq!(crate::gh_budget::stored_check_runs("org/repo", &retry.sha).is_some(), index == 9, "retry {index}");
     }
 }
 

@@ -795,7 +795,7 @@ pub fn ci_cache_key_for_host(key: &str, host: &str) -> String {
 /// Keep a pending standing read at its original age only for the same
 /// (run, attempt, suite) set. A newer check fetch wins the race.
 pub fn fence_check_runs(
-    repo: &str, sha: &str, observed: SystemTime, active: &[(u64, u64, u64)],
+    repo: &str, sha: &str, observed: SystemTime, attempts: &[(u64, u64, u64)],
     pending: impl FnOnce(&[u8]) -> bool,
 ) {
     if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() { return; }
@@ -812,14 +812,14 @@ pub fn fence_check_runs(
     type Observation = (SystemTime, Vec<(u64, u64, u64)>);
     let previous = std::fs::read(&lock).ok().and_then(|bytes| serde_json::from_slice::<Observation>(&bytes).ok());
     if previous.as_ref().is_some_and(|(time, _)| *time > observed) { return; }
-    let same = previous.as_ref().is_some_and(|(_, runs)| runs == active);
-    if !same && held.set_len(0).is_ok() {
-        let _ = serde_json::to_writer(&mut held, &(observed, active));
+    let same = previous.as_ref().is_some_and(|(_, runs)| runs == attempts);
+    if previous.as_ref().is_none_or(|(time, _)| *time < observed) && held.set_len(0).is_ok() {
+        let _ = serde_json::to_writer(&mut held, &(observed, attempts));
     }
     if std::fs::metadata(&path).and_then(|meta| meta.modified()).is_ok_and(|time| time < observed) {
         // A suite identifies the initial attempt. Reruns can reuse it.
-        let initial = previous.is_none() && active.iter().all(|(_, attempt, _)| *attempt == 1);
-        if !active.is_empty() && (same || initial) && std::fs::read(&path).is_ok_and(|bytes| pending(&bytes)) {
+        let initial = previous.is_none() && attempts.iter().all(|(_, attempt, _)| *attempt == 1);
+        if !attempts.is_empty() && (same || initial) && std::fs::read(&path).is_ok_and(|bytes| pending(&bytes)) {
             return;
         }
         if path.with_extension("etag").exists() {

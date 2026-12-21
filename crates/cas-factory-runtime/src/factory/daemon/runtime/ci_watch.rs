@@ -222,7 +222,7 @@ pub struct FailedJob {
 #[derive(Debug, Clone, Deserialize)]
 pub struct CiRun {
     pub id: u64,
-    #[serde(default = "first_attempt")]
+    #[serde(default)]
     pub run_attempt: u64,
     #[serde(default)]
     pub workflow_id: Option<u64>,
@@ -244,14 +244,12 @@ pub struct CiRun {
     pub check_suite_id: Option<u64>,
 }
 
-fn first_attempt() -> u64 { 1 }
-
 /// The watcher's runs, as the deterministic-red check reads them.
 impl crate::deterministic_red::WatchedRun for CiRun {
     fn completed_run(&self) -> crate::deterministic_red::CompletedRun {
         crate::deterministic_red::CompletedRun {
             id: self.id,
-            run_attempt: self.run_attempt,
+            run_attempt: self.run_attempt.max(1),
             name: self.name.clone(),
             head_branch: self.head_branch.clone(),
             head_sha: self.head_sha.clone(),
@@ -266,7 +264,7 @@ impl crate::factory_delivery_wake::CiRunEvidence for CiRun {
     fn delivery_evidence(&self) -> crate::factory_delivery_wake::DeliveryCiRun<'_> {
         crate::factory_delivery_wake::DeliveryCiRun {
             id: self.id,
-            run_attempt: self.run_attempt,
+            run_attempt: self.run_attempt.max(1),
             name: &self.name,
             event: &self.event,
             head_branch: &self.head_branch,
@@ -867,35 +865,43 @@ fn recent_runs_key(repo: &str) -> String {
 /// they change only by a rerun, and a red run was re-read on every poll.
 const RUN_EVIDENCE_TTL: Duration = Duration::from_secs(600);
 
+fn active_status(status: &str) -> bool {
+    matches!(status, "queued" | "in_progress" | "waiting" | "requested" | "pending")
+}
+
 impl GhCiTransport {
     fn observe_runs(&self, sha: &str, runs: &[CiRun], observed: SystemTime) {
-        // A page refresh alone says nothing about a standing retry's
-        // pending checks. Require an unambiguous active attempt per suite.
-        let mut active = Vec::new();
+        let mut suites = BTreeMap::new();
+        let mut ids = BTreeSet::new();
         for run in runs.iter().filter(|run| run.head_sha == sha) {
             let suite = run.check_suite_id.unwrap_or_default();
-            if suite == 0 || run.id == 0 || run.run_attempt == 0 || run.conclusion.is_some()
-                || !matches!(run.status.as_str(), "queued" | "in_progress" | "waiting" | "requested" | "pending")
-                || active.iter().any(|&(_, _, other)| other == suite)
+            let valid = match run.conclusion.as_deref() {
+                None => active_status(&run.status),
+                Some("success" | "neutral" | "skipped") => run.status == "completed",
+                _ => false,
+            };
+            if !valid || suite == 0 || run.id == 0 || run.run_attempt == 0
+                || !ids.insert(run.id) || suites.insert(suite, run).is_some()
             {
-                active.clear();
+                suites.clear();
                 break;
             }
-            active.push((run.id, run.run_attempt, suite));
         }
-        active.sort_unstable();
-        crate::gh_budget::fence_check_runs(&self.repo, sha, observed, &active, |bytes| {
+        let attempts: Vec<_> = suites.iter().map(|(&suite, run)| (run.id, run.run_attempt, suite)).collect();
+        crate::gh_budget::fence_check_runs(&self.repo, sha, observed, &attempts, |bytes| {
             let Ok(answer) = serde_json::from_slice::<serde_json::Value>(bytes) else { return false };
             let Some(checks) = answer["check_runs"].as_array() else { return false };
+            let mut check_ids = BTreeSet::new();
             checks.iter().all(|check| {
-                let suite = check.pointer("/check_suite/id").and_then(serde_json::Value::as_u64);
-                active.iter().any(|&(_, _, id)| Some(id) == suite)
-                    && match check["status"].as_str() {
-                        Some("queued" | "in_progress" | "waiting" | "requested" | "pending") =>
-                            check.get("conclusion").is_some_and(serde_json::Value::is_null),
-                        Some("completed") => matches!(check["conclusion"].as_str(), Some("success" | "neutral" | "skipped")),
-                        _ => false,
-                    }
+                let Some(id) = check["id"].as_u64() else { return false };
+                let Some(suite) = check["check_suite"]["id"].as_u64() else { return false };
+                let Some(run) = suites.get(&suite) else { return false };
+                id != 0 && check_ids.insert(id) && match check["status"].as_str() {
+                    Some("completed") => matches!(check["conclusion"].as_str(), Some("success" | "neutral" | "skipped")),
+                    Some(status) => active_status(status) && run.conclusion.is_none()
+                        && check.get("conclusion").is_some_and(serde_json::Value::is_null),
+                    None => false,
+                }
             }) && mcp().check_runs_still_running(checks)
         });
     }

@@ -452,6 +452,45 @@ fn cancelled_slot_probe_run_is_not_code_ci_cas_631a() {
     }
 }
 
+/// GH #2958: a code tip whose complete check page is a finished deployment
+/// preview gets the empty list's advisory. Every less conclusive page refuses.
+#[cfg(unix)]
+#[test]
+fn finished_preview_alone_is_advisory_and_inconclusive_checks_refuse_gh_2958() {
+    let mut env = crate::test_env_guard::TestEnvGuard::new();
+    let check = |id: u64, name: Option<&str>, conclusion: Option<&str>| serde_json::json!({
+        "id": id, "name": name, "status": if conclusion.is_some() { "completed" } else { "in_progress" },
+        "conclusion": conclusion, "html_url": format!("https://github.com/acme/cas/actions/runs/48715719319/job/{id}"),
+    });
+    let preview = serde_json::json!({"id": 1, "name": "Vercel Preview Comments", "app": {"slug": "vercel"},
+        "status": "completed", "conclusion": "success"});
+    let probe = "*/actions/workflows/mac-ci-runner-probe.yml/runs*) printf '%s\\n' '{\"workflow_runs\":[{\"id\":48715719319}]}' ;;\n";
+    for (case, other, total, admitted) in [
+        ("preview alone", None, Some(1), true),
+        ("filtered slot probe", Some(check(2, Some("Linux CI slot probe 1"), Some("cancelled"))), Some(2), true),
+        ("partial page", None, Some(101), false),
+        ("no page total", None, None, false),
+        ("skipped Full lane", Some(check(2, Some("Full lane"), Some("skipped"))), Some(2), false),
+        ("unnamed success", Some(check(2, None, Some("success"))), Some(2), false),
+        ("unfinished check", Some(check(2, Some("Vercel"), None)), Some(2), false),
+        ("skipped tests", Some(check(2, Some("Frontend Vitest"), Some("skipped"))), Some(2), false),
+    ] {
+        let mut page = serde_json::json!({"check_runs": [preview.clone()]});
+        page["check_runs"].as_array_mut().unwrap().extend(other);
+        if let Some(total) = total { page["total_count"] = total.into(); }
+        let (repo, code_sha, _) = delivery_ci_fixture_with(true, &page.to_string(), probe);
+        env.set(crate::github_issue_attach::GH_BIN_ENV, repo.path().join("gh-fixture"));
+        let state = super::lookup_branch_ci(&code_sha, "main", repo.path()).state;
+        assert_eq!(admit_branch_ci(&state).is_ok(), admitted, "{case}: {state:?}");
+        let receipt = describe_branch_ci_state(&code_sha, &state);
+        assert!(!receipt.contains("CI state: green"), "{case}: {receipt}");
+        if admitted {
+            assert!(receipt.contains("Admission path: code CI receipt unconfirmed (advisory)"), "{case}: {receipt}");
+            assert!(receipt.contains("observed: Vercel Preview Comments."), "{case}: {receipt}");
+        }
+    }
+}
+
 /// A target-sync merge can contain code in its first-parent diff even
 /// though the lane delivers only documentation relative to that target.
 #[cfg(unix)]

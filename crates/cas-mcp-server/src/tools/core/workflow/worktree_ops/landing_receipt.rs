@@ -805,6 +805,8 @@ pub(super) mod tests {
              Jobs::Partial { family: "Fast Validation — suite shard *".into(), ran: 2, total: Some(3) }),
             // No receipt at all.
             (Vec::new(), Jobs::NoRuns),
+            // GH #2958: a finished preview is no receipt where tests are required.
+            (vec![("Vercel Preview Comments", Some("success"))], Jobs::Absent { job: "Fast Validation".into() }),
             (complete_except("shard 1/3", Some("failure")), Jobs::Red { job: shard(1), url: url.clone() }),
             (complete_except("shard 1/3", None), Jobs::Pending { url }),
         ];

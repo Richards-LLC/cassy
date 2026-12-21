@@ -356,6 +356,16 @@ pub fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
     crate::test_paths::warm_stub(&gh, &r#"#!/bin/sh
 if [ "$1" = repo ]; then echo '{"nameWithOwner":"org/repo"}'; exit 0; fi
 echo "$@" >> 'DIR/calls.log'
+if [ -f 'DIR/page-tag' ]; then
+  case "$4" in
+    repos/org/repo/actions/runs)
+      case "$6" in head_sha=*) file=by-sha; tag=active ;; *) file=runs; tag=$(cat 'DIR/page-tag') ;; esac
+      case "$*" in *"If-None-Match: $tag"*) printf 'HTTP/2.0 304 Not Modified\n\n'; exit 1 ;; esac
+      printf 'HTTP/2.0 200 OK\nEtag: %s\n\n' "$tag"; cat "DIR/$file.json"; exit ;;
+    repos/org/repo/commits/*/check-runs)
+      tip=${4%/check-runs}; cat "DIR/${tip##*/}.json"; exit ;;
+  esac
+fi
 case "$4" in
   repos/org/repo/actions/runs) case "$6" in
     head_sha=FIRST) exit 1 ;;
@@ -678,6 +688,90 @@ esac
     }
     assert_eq!(prompts.peek_all(10).unwrap().len(), 2);
     assert!(session_wakes("first").is_empty());
+
+    // daemon_loop runs standing merge retries before read_github. Repeating
+    // these ten checks would consume the entire 30-second refill.
+    use crate::factory_ci_retry::{CiStatus, Retry};
+    let mut retries = Vec::new();
+    let mut page = others;
+    for n in 0..10 {
+        git(&repo, &["-c", "user.name=CI", "-c", "user.email=ci@example.test",
+            "commit", "-qm", &format!("retry {n}"), "--allow-empty"]);
+        let tip = git_output(&repo, &["rev-parse", "HEAD"]);
+        retries.push(Retry {
+            task: format!("cas-retry-{n}"), worktree: "fixture".into(), branch: "factory/x".into(),
+            sha: tip.clone(), ci_sha: tip.clone(), target: tip.clone(), repo: repo.clone(),
+            supervisor: "supervisor".into(), session: "retry".into(), force: false, allow_trunk: false,
+            cleanup: None, armed_at: None, ci_rerun: vec![], fast_lane: false, gate_hold: None, unparked: None,
+        });
+        let active = serde_json::json!({"id": 2000+n, "run_attempt": 1, "name": "CI", "head_branch": "factory/x",
+            "head_sha": tip, "html_url": "https://github.test/runs/x", "status": "in_progress",
+            "conclusion": null, "event": "push", "check_suite_id": 2000+n});
+        write(&format!("{tip}.json"), serde_json::json!({"check_runs": [{"id": 3000+n, "name": "Tests",
+            "status": "in_progress", "conclusion": null, "check_suite": {"id": 2000+n}}]}));
+        if n == 0 {
+            subscribe("retry", &tip);
+            write("by-sha.json", serde_json::json!({"workflow_runs": [active]}));
+        } else {
+            page[n] = active;
+        }
+    }
+    for target in agents.keys() {
+        subscriptions.create_with_scope("first", Some(target), "listed", cas_store::ReminderTriggerType::Event,
+            None, Some("ci_completed"), Some(&serde_json::json!({"sha": first})), 0, Some("retry"), None, true, None).unwrap();
+    }
+    write(&format!("{first}.json"), serde_json::json!({"check_runs": [{"id": 5000, "name": "Tests",
+        "status": "completed", "conclusion": "success", "check_suite": {"id": 1000}}]}));
+    for tick in 0..4 {
+        env.set("CAS_TEST_GH_BUDGET_NOW", (6000 + tick * 30).to_string());
+        age_gh_cache(env.home(), 30);
+        if tick == 0 || tick == 2 {
+            page[0]["status"] = serde_json::json!(if tick == 0 { "in_progress" } else { "completed" });
+            page[0]["conclusion"] = if tick == 0 { serde_json::Value::Null } else { serde_json::json!("success") };
+            write("runs.json", serde_json::json!({"workflow_runs": page}));
+            std::fs::write(dir.join("page-tag"), format!("page-{tick}")).unwrap();
+        }
+        let before = calls();
+        for retry in &retries {
+            assert_eq!(crate::factory_build_routing::Application.ci_status(&shared_root, retry), CiStatus::Pending);
+        }
+        assert_eq!(calls() - before, if tick == 0 { 10 } else { 0 }, "standing reads at tick {tick}");
+        let before = calls();
+        let wakes = session_wakes("retry");
+        assert_eq!(calls() - before, if tick == 2 { 3 } else { 2 }, "page, off-page and any completion");
+        assert_eq!(wakes.len(), if tick == 2 { 2 } else { 0 });
+        for wake in wakes.iter().chain(&wakes) {
+            queue_and_events::fire_reminder(&wake.reminder, &subscriptions, &None, &Some(prompts.clone()),
+                "retry", "supervisor", &agents, Some(&queue_and_events::ReminderTriggerContext::ci(wake)), &shared_root);
+        }
+        if tick > 0 {
+            for retry in &retries {
+                let key = crate::gh_budget::check_runs_key("org/repo", &retry.sha, "github.com");
+                assert!(crate::gh_budget::remembered(&key, Duration::from_secs(20)).is_none());
+            }
+        }
+    }
+    assert_eq!(prompts.peek_all(10).unwrap().len(), 4);
+    // A failed sibling can already settle admission. Neither it nor a
+    // running check from a prior attempt may survive the next observation.
+    let mixed = serde_json::json!({"check_runs": [
+        {"name":"Tests", "status":"in_progress", "conclusion":null, "check_suite":{"id":2001}},
+        {"name":"Lint", "status":"completed", "conclusion":"failure", "check_suite":{"id":2001}}
+    ]});
+    crate::gh_budget::remember(&crate::gh_budget::check_runs_key("org/repo", &retries[1].sha, "github.com"),
+        &serde_json::to_vec(&mixed).unwrap());
+    page[2]["run_attempt"] = serde_json::json!(2);
+    write("runs.json", serde_json::json!({"workflow_runs": page}));
+    std::fs::write(dir.join("page-tag"), "changed").unwrap();
+    let mut off: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("by-sha.json")).unwrap()).unwrap();
+    off["workflow_runs"][0]["run_attempt"] = serde_json::json!(2);
+    write("by-sha.json", off);
+    crate::gh_budget::invalidate(&ci_cache_key(&format!("runs-by-sha org/repo {}", retries[0].sha)));
+    age_gh_cache(env.home(), 30);
+    assert!(session_wakes("retry").is_empty());
+    for (index, retry) in retries.iter().enumerate() {
+        assert_eq!(crate::gh_budget::stored_check_runs("org/repo", &retry.sha).is_some(), index >= 3);
+    }
 }
 
 /// cas-e845 / cas-ae6a: `ci_completed` waits only while a check-run of the

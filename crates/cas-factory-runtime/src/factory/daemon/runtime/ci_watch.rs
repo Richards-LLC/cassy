@@ -868,6 +868,38 @@ fn recent_runs_key(repo: &str) -> String {
 const RUN_EVIDENCE_TTL: Duration = Duration::from_secs(600);
 
 impl GhCiTransport {
+    fn observe_runs(&self, sha: &str, runs: &[CiRun], observed: SystemTime) {
+        // A page refresh alone says nothing about a standing retry's
+        // pending checks. Require an unambiguous active attempt per suite.
+        let mut active = Vec::new();
+        for run in runs.iter().filter(|run| run.head_sha == sha) {
+            let suite = run.check_suite_id.unwrap_or_default();
+            if suite == 0 || run.id == 0 || run.run_attempt == 0 || run.conclusion.is_some()
+                || !matches!(run.status.as_str(), "queued" | "in_progress" | "waiting" | "requested" | "pending")
+                || active.iter().any(|&(_, _, other)| other == suite)
+            {
+                active.clear();
+                break;
+            }
+            active.push((run.id, run.run_attempt, suite));
+        }
+        active.sort_unstable();
+        crate::gh_budget::fence_check_runs(&self.repo, sha, observed, &active, |bytes| {
+            let Ok(answer) = serde_json::from_slice::<serde_json::Value>(bytes) else { return false };
+            let Some(checks) = answer["check_runs"].as_array() else { return false };
+            checks.iter().all(|check| {
+                let suite = check.pointer("/check_suite/id").and_then(serde_json::Value::as_u64);
+                active.iter().any(|&(_, _, id)| Some(id) == suite)
+                    && match check["status"].as_str() {
+                        Some("queued" | "in_progress" | "waiting" | "requested" | "pending") =>
+                            check.get("conclusion").is_some_and(serde_json::Value::is_null),
+                        Some("completed") => matches!(check["conclusion"].as_str(), Some("success" | "neutral" | "skipped")),
+                        _ => false,
+                    }
+            }) && mcp().check_runs_still_running(checks)
+        });
+    }
+
     fn read_runs(&self, sha: &str, admit: impl FnOnce() -> Result<(), CiWatchError>) -> Result<Vec<CiRun>, CiWatchError> {
         let page = self.page(SystemTime::UNIX_EPOCH)?;
         if listing_covers(&page.runs, sha) {
@@ -888,7 +920,7 @@ impl GhCiTransport {
         )?;
         let response: RunsResponse = serde_json::from_slice(&bytes)
             .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
-        crate::gh_budget::fence_check_runs(&self.repo, sha, observed);
+        self.observe_runs(sha, &response.workflow_runs, observed);
         page.off_page.lock().unwrap_or_else(|e| e.into_inner()).insert(sha.into(), observed);
         Ok(response.workflow_runs)
     }
@@ -972,7 +1004,7 @@ impl GhCiTransport {
         // Registration reads checks independently of completion selection.
         // Fence every observed SHA even when it gets no probe this poll.
         for sha in response.workflow_runs.iter().map(|run| &run.head_sha).collect::<BTreeSet<_>>() {
-            crate::gh_budget::fence_check_runs(&self.repo, sha, observed);
+            self.observe_runs(sha, &response.workflow_runs, observed);
         }
         Ok(RunPage { runs: response.workflow_runs, observed, off_page: Default::default() })
     }

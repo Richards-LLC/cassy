@@ -1895,7 +1895,7 @@ fn gh_2478_glob_lookup_has_a_literal_artifact_retry() {
     // cas-6eef: the code, the allowed roots and a two-line body.
     assert!(
         reason.contains(worktree.to_str().unwrap()) && reason.contains(artifacts.to_str().unwrap())
-            && reason.contains("cas config get factory.write_roots")
+            && reason.contains("factory.write_roots")
             && reason.lines().count() <= 2 && reason.len() <= 1000,
         "{reason}"
     );

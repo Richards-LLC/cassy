@@ -4,7 +4,7 @@
 //! monitoring continues independently after those subscriptions end.
 
 use crate::factory::daemon::mcp_hooks::mcp;
-use crate::gh_budget::ci_cache_key;
+use crate::gh_budget::{ci_cache_key, ci_host};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -709,7 +709,7 @@ impl GhCiTransport {
             return Err(CiWatchError::Unavailable(format!("GitHub rate-limit backoff ({}s remaining)", wait.as_secs())));
         }
         let mut command = Command::new(&self.gh_binary);
-        command.args(args).current_dir(&self.cwd);
+        command.args(args).current_dir(&self.cwd).env("GH_HOST", ci_host());
         run_command(
             &mut command,
             Deadline::after(GH_CALL_TIMEOUT),
@@ -859,7 +859,7 @@ fn runs_signature(runs: &[CiRun]) -> String {
 /// so its shared check-runs answer is dropped (cas-0bc1).
 fn note_runs_signature(repo: &str, sha: &str, signature: &str) {
     static SEEN: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
-    let key = crate::gh_budget::check_runs_key(repo, sha);
+    let key = crate::gh_budget::check_runs_key(repo, sha, &ci_host());
     let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let previous = seen
         .get_or_insert_with(Default::default)
@@ -996,25 +996,25 @@ impl CiTransport for GhCiTransport {
         }
     }
 
-    /// Every run of the commit. The newest runs answer it when a run is still
-    /// going (all a pending `ci_completed` reminder waits on) or when they hold
-    /// every run of the commit. Only a commit they cut off is read by its own
-    /// request, and re-read when its newest runs changed or 30 minutes passed:
-    /// at most 2 requests an hour for a parked delivery, not one a poll
-    /// (cas-0bc1: 4,319 core calls an hour exhausted the quota).
     fn runs_for_sha(&self, sha: &str) -> Result<Vec<CiRun>, CiWatchError> {
         let recent = self.recent_runs()?;
         let listed: Vec<CiRun> = recent.iter().filter(|run| run.head_sha == sha).cloned().collect();
         let signature = runs_signature(&listed);
-        note_runs_signature(&self.repo, sha, &signature);
-        if listed.iter().any(|run| run.status != "completed") || listing_covers(&recent, &listed) {
+        if listing_covers(&recent, &listed) {
+            note_runs_signature(&self.repo, sha, &signature);
             return Ok(listed);
         }
         let key = ci_cache_key(&format!("runs {} {sha}", self.repo));
         let fresh = |cached: &[u8]| {
-            let same = serde_json::from_slice::<serde_json::Value>(cached)
-                .is_ok_and(|entry| entry["signature"] == signature.as_str());
-            if same { crate::gh_budget::jittered(OUTSIDE_LISTING_RUNS_TTL, &key) } else { Duration::ZERO }
+            let Ok(entry) = serde_json::from_slice::<serde_json::Value>(cached) else { return Duration::ZERO };
+            if entry["signature"] != signature.as_str() { return Duration::ZERO; }
+            if entry["response"]["workflow_runs"].as_array().is_some_and(|runs|
+                !runs.is_empty() && runs.iter().all(|run| run["status"] == "completed"))
+            {
+                crate::gh_budget::jittered(OUTSIDE_LISTING_RUNS_TTL, &key)
+            } else {
+                RECENT_RUNS_TTL
+            }
         };
         let bytes = crate::gh_budget::shared_read_by(&key, fresh, || {
             let answer = self.gh_bytes(&[
@@ -1033,9 +1033,10 @@ impl CiTransport for GhCiTransport {
         })?;
         let entry: serde_json::Value = serde_json::from_slice(&bytes)
             .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
-        serde_json::from_value::<RunsResponse>(entry["response"].clone())
-            .map(|response| response.workflow_runs)
-            .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))
+        let response: RunsResponse = serde_json::from_value(entry["response"].clone())
+            .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
+        note_runs_signature(&self.repo, sha, &runs_signature(&response.workflow_runs));
+        Ok(response.workflow_runs)
     }
 
     fn check_runs_for_sha(
@@ -1044,8 +1045,8 @@ impl CiTransport for GhCiTransport {
     ) -> Result<Option<Vec<serde_json::Value>>, CiWatchError> {
         // cas-0bc1: one answer per commit for every reader on the machine.
         let bytes = crate::gh_budget::conditional_read_by(
-            &crate::gh_budget::check_runs_key(&self.repo, sha),
-            crate::gh_budget::check_runs_ttl,
+            &crate::gh_budget::check_runs_key(&self.repo, sha, &ci_host()),
+            |bytes| crate::gh_budget::check_runs_ttl(bytes, RECENT_RUNS_TTL),
             |etag| {
                 self.gh_conditional(&[
                     "api".to_string(),
@@ -1350,8 +1351,7 @@ pub fn read_github(
     let tasks = crate::store::open_task_store_cached(cas_dir).ok();
     let mut lanes = tasks.as_ref().and_then(|store| store.list(Some(cas_types::TaskStatus::AwaitingMerge)).ok())
         .unwrap_or_default();
-    lanes.retain(|task| task.deliverables.delivery_pr_merge_commit.is_none()
-        || task.deliverables.delivery_pr_merged_at.is_none());
+    lanes.retain(|task| !crate::factory_delivery_wake::published(task));
     let track_prs = !deliveries.is_empty() || !supervisor_prs.is_empty();
     let mut pending = crate::quality_ledger::estimates::pending_pipeline_subjects(cas_dir);
     if !track_prs && watched_branches.is_empty() && candidates.is_empty()
@@ -1388,6 +1388,7 @@ pub fn read_github(
                 // A slow artifact read must not attach facts to a replacement delivery.
                 if tasks.as_ref().and_then(|store| store.get(&task.id).ok()).is_some_and(|current|
                     current.status == cas_types::TaskStatus::AwaitingMerge
+                        && !crate::factory_delivery_wake::published(&current)
                         && current.deliverables.parked_branch == task.deliverables.parked_branch
                         && current.deliverables.factory_branch_anchor == task.deliverables.factory_branch_anchor)
                 {

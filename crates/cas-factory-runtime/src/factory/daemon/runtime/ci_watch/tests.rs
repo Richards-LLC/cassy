@@ -5,6 +5,13 @@ use cas_store::SqlitePromptQueueStore;
 use super::*;
 use crate::test_env_guard::TestEnvGuard;
 
+fn age_gh_cache(home: &Path, seconds: u64) {
+    let aged = std::time::SystemTime::now() - Duration::from_secs(seconds);
+    for entry in std::fs::read_dir(home.join(".cas/gh-cache")).unwrap() {
+        std::fs::File::options().write(true).open(entry.unwrap().path()).unwrap().set_modified(aged).unwrap();
+    }
+}
+
 struct FakeTransport {
     runs: Vec<CiRun>,
     pulls: Vec<MergeQueuePullRequest>,
@@ -184,6 +191,11 @@ pub fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
     assert_eq!(fired.len(), 3);
     assert_eq!(fired.iter().map(|row| row.fired_event.as_ref().unwrap()["data"]["runs"][0]["attempt"].as_u64().unwrap()).collect::<Vec<_>>(), [1, 2, 3]);
     assert_eq!(prompts.peek_all(20).unwrap().len(), 3);
+
+    task.deliverables.green_merge_commit = Some("f".repeat(40));
+    crate::store::open_task_store_local(&root).unwrap().update(&task).unwrap();
+    transport.runs[0].run_attempt = 4;
+    assert!(delivery_ci_rearms(&root, "rerun-session", &transport).unwrap().is_empty());
 }
 
 // app-test #[test]
@@ -223,6 +235,11 @@ pub fn replaced_delivery_ci_watch_ends_but_explicit_reminder_stays_cas_33fb() {
         .collect();
     live.sort();
     assert_eq!(live, [(replacement, true), (FIXTURE_SHA.to_string(), false)]);
+    task.deliverables.green_merge_commit = Some("f".repeat(40));
+    tasks.update(&task).unwrap();
+    let live = candidates();
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].1.sha, FIXTURE_SHA, "publication leaves manual watches intact");
     assert!(reminders.list_for_task(&task.id).unwrap().iter().any(|row| row.status == cas_store::ReminderStatus::Cancelled
         && row.trigger_filter.as_ref().is_some_and(|filter| filter["delivery_wake"] == true && filter["sha"] == FIXTURE_SHA)));
 }
@@ -414,13 +431,20 @@ pub fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
     let before = calls();
     poll(POLLS);
     assert_eq!(calls() - before, POLLS, "no cut-off commit is read again before its cache expires");
-    for entry in std::fs::read_dir(env.home().join(".cas/gh-cache")).unwrap().flatten() {
-        let aged = std::time::SystemTime::now() - Duration::from_secs(40 * 60);
-        let _ = std::fs::File::options().write(true).open(entry.path()).and_then(|file| file.set_modified(aged));
-    }
+    age_gh_cache(env.home(), 40 * 60);
     let before = calls();
     poll(POLLS);
     assert_eq!(calls() - before, POLLS + PARKED, "expiry costs one read per cut-off commit, not one a poll");
+
+    let condition = CiCompleted { sha: sha.clone(), workflow: Some("CI".into()) };
+    let before = calls();
+    for status in ["in_progress", "completed", "completed"] {
+        write("by-sha.json", run(3, status));
+        age_gh_cache(env.home(), 30);
+        let result = ci_completed_runs(&transport(), &condition).unwrap();
+        assert_eq!(result.is_some(), status == "completed");
+    }
+    assert_eq!(calls() - before, 3 + 2 + 1, "three lists, two SHA reads, one check on completion");
 }
 
 /// cas-e845 / cas-ae6a: `ci_completed` waits only while a check-run of the
@@ -901,12 +925,7 @@ esac
         completed: Default::default(), recent: Default::default(),
     }, &deliveries).unwrap();
 
-    let age = |seconds| {
-        for entry in std::fs::read_dir(env.home().join(".cas/gh-cache")).unwrap().flatten() {
-            std::fs::File::options().write(true).open(entry.path()).unwrap()
-                .set_modified(std::time::SystemTime::now() - Duration::from_secs(seconds)).unwrap();
-        }
-    };
+    let age = |seconds| age_gh_cache(env.home(), seconds);
     std::thread::scope(|scope| {
         for _ in 0..POLLS {
             scope.spawn(|| assert!(poll().is_empty()));
@@ -977,6 +996,7 @@ pub fn two_subscribers_on_one_sha_cost_one_fetch_and_a_304_costs_no_quota_cas_2c
     use super::super::queue_and_events::{self, ReminderTriggerContext};
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_TEST_GH_BUDGET", "1");
+    env.set("GH_HOST", "github.com");
     let dir = env.home().join("gh");
     std::fs::create_dir_all(&dir).unwrap();
     let sha = "2c0b8".repeat(8);
@@ -992,7 +1012,12 @@ pub fn two_subscribers_on_one_sha_cost_one_fetch_and_a_304_costs_no_quota_cas_2c
 if [ "$1" = repo ]; then echo '{"nameWithOwner":"org/repo"}'; exit 0; fi
 echo "$4" >> 'DIR/calls.log'
 if [ -f 'DIR/limit' ]; then echo 'gh: secondary rate limit' >&2; exit 1; fi
-case "$4" in */check-runs) body='DIR/checks.json'; tag='"c1"' ;; */actions/runs) body='DIR/runs.json'; tag='W/"r1"' ;; *) exit 97 ;; esac
+case "$4" in
+  */check-runs) body='DIR/checks.json'; tag='"c1"'
+    if [ -f 'DIR/pending' ]; then body='DIR/pending'; tag='"c2"'; fi ;;
+  */actions/runs) body='DIR/runs.json'; tag='W/"r1"' ;;
+  *) exit 97 ;;
+esac
 case "$*" in *"If-None-Match: $tag"*) printf 'HTTP/2.0 304 Not Modified
 Etag: %s
 
@@ -1014,16 +1039,19 @@ Etag: %s
     assert_eq!(calls().lines().collect::<Vec<_>>(), vec!["repos/org/repo/actions/runs", check_runs.as_str()], "one fetch each");
 
     // Both answers expire; nothing changed, so GitHub answers 304 to each.
-    for entry in std::fs::read_dir(env.home().join(".cas/gh-cache")).unwrap().flatten() {
-        let aged = std::time::SystemTime::now() - Duration::from_secs(40 * 60);
-        let _ = std::fs::File::options().write(true).open(entry.path()).and_then(|file| file.set_modified(aged));
-    }
+    age_gh_cache(env.home(), 40 * 60);
     assert_eq!(wake(), "success", "a 304 serves the stored answer");
     assert_eq!(calls().lines().count(), 4);
     let usage = crate::gh_budget::usage(Duration::from_secs(3600), 10);
     assert_eq!((usage.total, usage.not_modified), (2, 2), "the 304s cost no quota");
 
-    // Replay the daemon read and durable dispatch under a fresh credential.
+    env.set("GH_HOST", "enterprise.example");
+    std::fs::write(dir.join("pending"), serde_json::json!({"check_runs": [{"id": 1, "name": "CI",
+        "status": "in_progress", "conclusion": null, "check_suite": {"id": 7}}]}).to_string()).unwrap();
+    let checks = daemon().check_runs_for_sha(&sha).unwrap().unwrap();
+    assert_eq!(checks[0]["status"], "in_progress");
+    assert_eq!(calls().lines().count(), 5, "the mirrored SHA on another host needs its own read");
+    env.set("GH_HOST", "github.com");
     env.set("GH_TOKEN", "second-fixture-account");
     env.set(crate::github_repo::GH_BIN_ENV, &gh);
     git(&dir, &["init", "-q"]);
@@ -1043,10 +1071,17 @@ Etag: %s
         env.set("CAS_TEST_GH_BUDGET_NOW", now.to_string());
         assert!(poll().is_err());
     }
-    assert_eq!(calls().lines().count(), 5, "one attempt across both subscribers and the full hold");
+    assert_eq!(calls().lines().count(), 6, "one attempt across both subscribers and the full hold");
     assert_eq!(crate::gh_budget::usage(Duration::from_secs(3600), 10).refused, 0, "no resubmissions during backoff");
     std::fs::remove_file(dir.join("limit")).unwrap();
     env.set("CAS_TEST_GH_BUDGET_NOW", "1120");
+    let (wakes, pending) = poll().unwrap().ci_wakes;
+    assert!(pending && wakes.is_empty());
+    assert_eq!(calls().lines().count(), 8, "one list and one check at reset");
+
+    std::fs::remove_file(dir.join("pending")).unwrap();
+    env.set("CAS_TEST_GH_BUDGET_NOW", "1150");
+    age_gh_cache(env.home(), 30);
     let (wakes, pending) = poll().unwrap().ci_wakes;
     assert!(!pending);
     assert_eq!(wakes.len(), 2);
@@ -1055,11 +1090,22 @@ Etag: %s
             "fixture", "supervisor", &agents, Some(&ReminderTriggerContext::ci(wake)), &root);
     }
     assert_eq!(prompts.peek_all(10).unwrap().len(), 2);
+    assert_eq!(calls().lines().count(), 10, "one unchanged list and one changed check at the next tick");
+    let mut task = cas_types::Task::new("cas-published".into(), "Published lane".into());
+    task.status = cas_types::TaskStatus::AwaitingMerge;
+    task.assignee = Some("worker".into());
+    task.deliverables.work_target = Some(cas_types::WorkTarget { repo_selector: "project:fixture".into(), target_branch: "main".into() });
+    task.deliverables.factory_branch_anchor = Some(sha);
+    task.deliverables.green_merge_commit = Some("f".repeat(40));
+    crate::store::open_task_store_local(&root).unwrap().add(&task).unwrap();
     for _ in 0..3 {
-        crate::gh_budget::invalidate(&recent_runs_key("org/repo"));
+        age_gh_cache(env.home(), 40 * 60);
         assert!(poll().unwrap().ci_wakes.0.is_empty());
     }
-    assert_eq!(calls().lines().count(), 7, "one list and one check at reset, no idle calls");
+    assert_eq!(calls().lines().count(), 10, "no idle reads while awaiting batch closure");
+    read_github(&root, &dir, "fixture", &BTreeSet::from(["main".into()]), &BTreeSet::new(),
+        &BTreeSet::new(), &BTreeSet::new(), &Default::default()).unwrap();
+    assert_eq!(calls().lines().skip(10).collect::<Vec<_>>(), ["repos/org/repo/actions/runs"]);
 }
 
 // app-test #[test]

@@ -120,8 +120,7 @@ pub fn delivery_ci_rearms(
         let tasks = crate::store::open_task_store_local(root)?;
         let reminders = crate::store::open_reminder_store(root)?;
         for task in tasks.list(Some(cas_types::TaskStatus::AwaitingMerge))? {
-            if task.deliverables.delivery_pr_merge_commit.is_some()
-                && task.deliverables.delivery_pr_merged_at.is_some() { continue; }
+            if crate::factory_delivery_wake::published(&task) { continue; }
             let Some(sha) = task.deliverables.factory_branch_anchor.as_deref() else { continue };
             let Some(owner) = crate::factory_delivery_wake::owner(root, &task, "")? else { continue };
             if owner.factory_session.as_deref() != Some(session) { continue; }

@@ -620,20 +620,13 @@ pub fn invalidate(key: &str) {
 /// a commit GitHub does not have stays remembered (cas-cf7d).
 pub const UNFINISHED_CHECK_RUNS_TTL: Duration = Duration::from_secs(180);
 
-/// How long a commit's check-runs answer is shared (cas-0bc1, cas-ce88): three
-/// minutes while any check is unfinished, ten once all have completed. The CI
-/// watch reads the run list every poll and answers any change in a commit's
-/// runs, a finish included, with [`invalidate`]; the lifetimes only bound a
-/// change it cannot see. Each pending commit costs about 20 reads an hour.
-pub fn check_runs_ttl(bytes: &[u8]) -> Duration {
-    let finished = serde_json::from_slice::<serde_json::Value>(bytes)
-        .ok()
-        .and_then(|answer| answer.get("check_runs")?.as_array().cloned())
-        .is_some_and(|runs| {
-            !runs.is_empty()
-                && runs.iter().all(|run| run.get("status").and_then(|status| status.as_str()) == Some("completed"))
-        });
-    if finished { Duration::from_secs(600) } else { UNFINISHED_CHECK_RUNS_TTL }
+pub fn check_runs_ttl(bytes: &[u8], unfinished: Duration) -> Duration {
+    let finished = serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|answer| {
+        answer["check_runs"].as_array().is_some_and(|runs| {
+            !runs.is_empty() && runs.iter().all(|run| run["status"] == "completed" && run["conclusion"].is_string())
+        })
+    });
+    if finished { Duration::from_secs(600) } else { unfinished }
 }
 
 /// A shared answer's lifetime less up to a tenth, by a fixed share of its key
@@ -645,12 +638,22 @@ pub fn jittered(ttl: Duration, key: &str) -> Duration {
     ttl.mul_f64(1.0 - f64::from(share) / 1000.0)
 }
 
+pub fn ci_host() -> String {
+    std::env::var("GH_HOST").ok().filter(|host| !host.is_empty()).unwrap_or_else(|| "github.com".into())
+}
+
 /// Share watcher answers only within the same gh host and credential context.
 /// A gh auth switch rewrites hosts.yml even when the token lives in a keyring.
 pub fn ci_cache_key(key: &str) -> String {
+    ci_cache_key_for_host(key, &ci_host())
+}
+
+pub fn ci_cache_key_for_host(key: &str, host: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut digest = Sha256::new();
-    for name in ["GH_HOST", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"] {
+    digest.update(host.as_bytes());
+    digest.update([0]);
+    for name in ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"] {
         digest.update(std::env::var_os(name).unwrap_or_default().as_encoded_bytes());
         digest.update([0]);
     }
@@ -667,12 +670,12 @@ pub fn ci_cache_key(key: &str) -> String {
 }
 
 /// The shared key of one commit's check-runs answer, for every reader.
-pub fn check_runs_key(repo: &str, sha: &str) -> String {
-    ci_cache_key(&format!("check-runs {repo} {sha}"))
+pub fn check_runs_key(repo: &str, sha: &str, host: &str) -> String {
+    ci_cache_key_for_host(&format!("check-runs {repo} {sha}"), host)
 }
 
 pub fn stored_check_runs(repo: &str, sha: &str) -> Option<Vec<u8>> {
-    let name = cache_name(&check_runs_key(repo, sha));
+    let name = cache_name(&check_runs_key(repo, sha, "github.com"));
     std::fs::read(cas_home()?.join("gh-cache").join(format!("{name}.json"))).ok()
 }
 

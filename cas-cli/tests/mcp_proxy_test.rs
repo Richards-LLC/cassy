@@ -259,15 +259,11 @@ async fn mcp_execute_previews_large_results_without_losing_failure_evidence() {
         agents.update(&agent).unwrap();
     };
     set_role(AgentRole::Supervisor);
+    let fixture = home.join("mock_mcp_neon_server.py");
+    std::fs::write(&fixture, include_bytes!("fixtures/mock_mcp_neon_server.py")).unwrap();
     let upstream = ServerConfig::Stdio {
         command: "python3".into(),
-        args: vec![
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/mock_mcp_neon_server.py"
-            )
-            .into(),
-        ],
+        args: vec![fixture.to_string_lossy().into_owned()],
         env: HashMap::new(),
     };
     let engine = ProxyEngine::from_configs(HashMap::from([("neon".into(), upstream)]))

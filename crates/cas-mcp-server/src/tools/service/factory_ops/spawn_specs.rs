@@ -240,7 +240,7 @@ pub fn build_spawn_specs_with_project_config(
 
 /// Canonical model ID for a frontier harness's bare unpinned default so hub
 /// model-scoped cooldowns and `/v1/models` checks match canonical model IDs
-/// (for example `claude-opus-5-5` instead of the short `opus` alias).
+/// (for example `claude-opus-5-6` instead of the short `opus` alias).
 pub(super) fn canonical_frontier_model_for_cli(cli: cas_mux::SupervisorCli) -> String {
     if cli == cas_mux::SupervisorCli::Claude
         && let Ok(candidates) = cas_factory::lane_candidate_harnesses("standard")

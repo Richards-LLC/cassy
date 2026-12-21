@@ -554,7 +554,7 @@ cat "$CAS_TEST_VERIFIER_RESPONSE"
 if [ "$1" = -p ] && [ -n "$CAS_TEST_VERIFIER_ACCOUNTS" ]; then
     account=${CLAUDE_CONFIG_DIR##*/}
     printf '%s\n' "$account" >> "$CAS_TEST_VERIFIER_ACCOUNTS"
-    [ "$3" = claude-opus-5-5 ] && [ "$5" = xhigh ] || { printf 'unexpected verifier route: %s\n' "$*" >&2; exit 2; }
+    [ "$3" = claude-opus-5-6 ] && [ "$5" = xhigh ] || { printf 'unexpected verifier route: %s\n' "$*" >&2; exit 2; }
     # cas-7323: the spare account answers; every other one is refused. A refusal
     # prints CAS_TEST_CLAUDE_STDOUT and may record CAS_TEST_CLAUDE_RECORD in the
     # run's own session transcript, where Claude Code writes it.

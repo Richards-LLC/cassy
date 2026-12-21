@@ -41,17 +41,17 @@ Copy-paste commands generated from the registry; every recipe pins `cli`, `model
 # light — recipe codex_sol_6_2_medium (fallback: claude_fable_5_2_low)
 factory action=spawn_workers count=1 isolate=true cli=codex model=gpt-6.2-sol effort=medium
 
-# standard — recipe claude_opus_5_5_xhigh (fallback: codex_astra_6_3_high, codex_sol_6_2, agy_default)
-factory action=spawn_workers count=1 isolate=true cli=claude model=claude-opus-5-5 effort=xhigh
+# standard — recipe claude_opus_5_6 (fallback: codex_astra_6_3_high, codex_sol_6_2, agy_default)
+factory action=spawn_workers count=1 isolate=true cli=claude model=claude-opus-5-6 effort=xhigh
 
-# taste — recipe claude_fable_5_2_high (fallback: claude_opus_5_5_xhigh)
+# taste — recipe claude_fable_5_2_high (fallback: claude_opus_5_6)
 factory action=spawn_workers count=1 isolate=true cli=claude model=claude-fable-5-2 effort=high
 
-# heavy — recipe claude_fable_5_2_high (fallback: claude_opus_5_5_max, codex_astra_6_3_max, agy_default)
+# heavy — recipe claude_fable_5_2_high (fallback: claude_opus_5_6_max, codex_astra_6_3_max, agy_default)
 factory action=spawn_workers count=1 isolate=true cli=claude model=claude-fable-5-2 effort=high
 
-# supervisor — recipe claude_opus_5_5_xhigh (fallback: claude_fable_5_2_medium)
-factory action=spawn_workers count=1 isolate=true cli=claude model=claude-opus-5-5 effort=xhigh
+# supervisor — recipe claude_opus_5_6 (fallback: claude_fable_5_2_medium)
+factory action=spawn_workers count=1 isolate=true cli=claude model=claude-opus-5-6 effort=xhigh
 
 ```
 <!-- END GENERATED SPAWN RECIPES -->

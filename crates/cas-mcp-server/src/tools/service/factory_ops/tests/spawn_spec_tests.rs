@@ -392,7 +392,7 @@ fn lane_spawn_specs_name_fallback_in_the_spawn_receipt_warning() {
     );
     snapshot.record(
         cas_factory::recipe_route_identity(
-            &registry.recipes["claude_opus_5_5_xhigh"],
+            &registry.recipes["claude_opus_5_6"],
             "default",
         ),
         cas_factory::CapabilityEvidence::new(
@@ -409,8 +409,8 @@ fn lane_spawn_specs_name_fallback_in_the_spawn_receipt_warning() {
         &snapshot,
     )
     .expect("taste fallback should resolve");
-    assert_eq!(recipe, "claude_opus_5_5_xhigh");
-    assert_eq!(specs[0].model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(recipe, "claude_opus_5_6");
+    assert_eq!(specs[0].model.as_deref(), Some("claude-opus-5-6"));
     assert_eq!(specs[0].effort, Some(cas_mux::Effort::XHigh));
     assert!(!warnings.is_empty());
 }
@@ -486,7 +486,7 @@ fn spawn_spec_rejects_suspended_terra_model() {
 }
 
 #[test]
-fn spawn_spec_accepts_supported_opus_5_5_efforts_and_rejects_minimal() {
+fn spawn_spec_accepts_supported_opus_5_6_efforts_and_rejects_minimal() {
     let _home = TestEnvGuard::temp_home();
     for effort in [
         cas_mux::Effort::Low,
@@ -497,16 +497,16 @@ fn spawn_spec_accepts_supported_opus_5_5_efforts_and_rejects_minimal() {
     ] {
         let json = build_spawn_spec_json(
             Some("claude"),
-            Some("claude-opus-5-5"),
+            Some("claude-opus-5-6"),
             Some(&effort.to_string()),
         )
         .unwrap();
         let spec = decoded_spawn_spec(&json);
-        assert_eq!(spec.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"));
         assert_eq!(spec.effort, Some(effort));
     }
     assert!(
-        build_spawn_spec_json(Some("claude"), Some("claude-opus-5-5"), Some("minimal"))
+        build_spawn_spec_json(Some("claude"), Some("claude-opus-5-6"), Some("minimal"))
             .is_err()
     );
 }
@@ -516,15 +516,18 @@ fn spawn_spec_accepts_supported_opus_5_5_efforts_and_rejects_minimal() {
 #[test]
 fn spawn_spec_omitted_cli_follows_an_explicit_claude_model() {
     let _home = TestEnvGuard::temp_home();
-    let json = build_spawn_spec_json(None, Some("claude-opus-5"), None).unwrap();
-    let spec = decoded_spawn_spec(&json);
-
-    assert_eq!(
-        spec.cli,
-        cas_mux::SupervisorCli::Claude,
-        "an explicit claude model must not be spawned on codex"
-    );
-    assert_eq!(spec.model.as_deref(), Some("claude-opus-5"));
+    for (model, effort) in [
+        ("claude-opus-5", cas_mux::Effort::High),
+        ("claude-opus-5-5", cas_mux::Effort::High),
+        ("claude-opus-5-6", cas_mux::Effort::XHigh),
+        ("claude-sonnet-5-6", cas_mux::Effort::High),
+    ] {
+        let json = build_spawn_spec_json(None, Some(model), None).unwrap();
+        let spec = decoded_spawn_spec(&json);
+        assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
+        assert_eq!(spec.model.as_deref(), Some(model));
+        assert_eq!(spec.effort, Some(effort), "{model}");
+    }
 }
 
 #[test]

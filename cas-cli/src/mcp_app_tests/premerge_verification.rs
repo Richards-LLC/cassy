@@ -2648,7 +2648,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"gw1","status":"SUC
     let stop_flag = stop.clone();
     listener.set_nonblocking(true).unwrap();
     let server = std::thread::spawn(move || {
-        let body = r#"{"data":[{"id":"claude-opus-5-5"},{"id":"gpt-6.3-astra"},{"id":"gemini-4-neon"},{"id":"gemini-4-neon-xhigh"}]}"#;
+        let body = r#"{"data":[{"id":"claude-opus-5-6"},{"id":"gpt-6.3-astra"},{"id":"gemini-4-neon"},{"id":"gemini-4-neon-xhigh"}]}"#;
         while !stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
             match listener.accept() {
                 Ok((mut stream, _)) => {

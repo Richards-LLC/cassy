@@ -2497,7 +2497,7 @@ mod tests {
         let now = cas_factory::CapabilitySnapshot::now_ms();
         let mut snapshot = CapabilitySnapshot::default();
         snapshot.record(
-            cas_factory::recipe_route_identity(&registry.recipes["claude_opus_5_5_xhigh"], "default"),
+            cas_factory::recipe_route_identity(&registry.recipes["claude_opus_5_6"], "default"),
             cas_factory::CapabilityEvidence::new(
                 cas_factory::CapabilityAvailability::Unavailable,
                 now,
@@ -2752,8 +2752,8 @@ mod tests {
         normalize_supervisor_spec(&mut spec, &sources).unwrap();
 
         assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
-        assert_eq!(spec.model.as_deref(), Some("claude-opus-5-5"));
-        assert_eq!(spec.effort, Some(cas_mux::Effort::High));
+        assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
     }
 
     #[test]
@@ -3019,7 +3019,7 @@ mod tests {
         let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
         normalize_supervisor_spec(&mut spec, &sources).unwrap();
         assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
-        assert_eq!(spec.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"));
     }
 
     /// cas-2567 (AC1): an explicit Claude reaches the cascade as a flag; an
@@ -3093,7 +3093,7 @@ mod tests {
             for mut stream in gw_listener.incoming().flatten() {
                 let mut req = [0u8; 2048];
                 let _ = stream.read(&mut req);
-                let body = r#"{"data":[{"id":"claude-opus-5-5"},{"id":"claude-fable-5-2"},{"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#;
+                let body = r#"{"data":[{"id":"claude-opus-5-6"},{"id":"claude-fable-5-2"},{"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#;
                 let _ = stream.write_all(
                     format!(
                         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -3181,7 +3181,7 @@ mod tests {
             ("heavy", cas_mux::SupervisorCli::Codex, "gpt-6.3-astra"),
             ("taste", cas_mux::SupervisorCli::Claude, "claude-fable-5-2"),
             ("light", cas_mux::SupervisorCli::Codex, "gpt-6.2-sol"),
-            ("supervisor", cas_mux::SupervisorCli::Claude, "claude-opus-5-5"),
+            ("supervisor", cas_mux::SupervisorCli::Claude, "claude-opus-5-6"),
         ] {
             let raw_args = FactoryArgs {
                 lane: Some(lane.to_string()),
@@ -3265,7 +3265,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(std_specs[0].cli, cas_mux::SupervisorCli::Claude);
-        assert_eq!(std_specs[0].model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(std_specs[0].model.as_deref(), Some("claude-opus-5-6"));
 
         // 2. Unreachable gateway fails closed before any worker spec resolves.
         let closed = std::net::TcpListener::bind("127.0.0.1:0")

@@ -265,7 +265,11 @@ pub mod tests {
         let claude_ids: Vec<_> = claude_list.models.iter().map(|model| model.id.as_str()).collect();
         assert!(claude_ids.contains(&"claude-fable-5-2") && claude_ids.contains(&"claude-fable-5-2[1m]"), "{claude_ids:?}");
         assert!(!claude_ids.iter().any(|id| id.contains("haiku")));
-        assert_eq!(claude_list.models.iter().find(|model| model.id == "claude-opus-5-5").unwrap().label, "Opus 5.5");
+        let claude = |id: &str| claude_list.models.iter().find(|model| model.id == id).unwrap();
+        assert_eq!(claude("claude-opus-5-5").label, "Opus 5.5");
+        assert_eq!(claude("claude-opus-5-6").label, "Opus 5.6");
+        assert_eq!(claude("claude-opus-5-6").efforts, ["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(claude("claude-sonnet-5-6").label, "Sonnet 5.6");
 
         std::fs::write(codex.join("models_cache.json"), "{not json").unwrap();
         let kept = model_list(SupervisorCli::Codex, None).unwrap();

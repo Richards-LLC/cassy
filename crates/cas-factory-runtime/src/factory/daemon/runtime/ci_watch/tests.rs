@@ -688,6 +688,8 @@ esac
     }
     assert_eq!(prompts.peek_all(10).unwrap().len(), 2);
     assert!(session_wakes("first").is_empty());
+    parked.deliverables.green_merge_commit = Some("f".repeat(40));
+    crate::store::open_task_store_local(&shared_root).unwrap().update(&parked).unwrap();
 
     // daemon_loop runs standing merge retries before read_github. Repeating
     // these ten checks would consume the entire 30-second refill.
@@ -738,7 +740,7 @@ esac
         assert_eq!(calls() - before, if tick == 0 { 10 } else { 0 }, "standing reads at tick {tick}");
         let before = calls();
         let wakes = session_wakes("retry");
-        assert_eq!(calls() - before, if tick == 2 { 3 } else { 2 }, "page, off-page and any completion");
+        assert_eq!(calls() - before, if tick == 2 { 3 } else { 2 }, "page, off-page and any completion at tick {tick}");
         assert_eq!(wakes.len(), if tick == 2 { 2 } else { 0 });
         for wake in wakes.iter().chain(&wakes) {
             queue_and_events::fire_reminder(&wake.reminder, &subscriptions, &None, &Some(prompts.clone()),

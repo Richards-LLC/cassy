@@ -417,6 +417,12 @@ pub struct Cause {
     pub armed_at: u64,
 }
 
+/// The locked reservation failed before launch. A remote 429 also returns
+/// a temporary failure, but it has already spent a call.
+pub fn background_refusal(output: &Output) -> Option<String> {
+    local_refusal(output).filter(|message| message.starts_with(BACKGROUND_REFUSAL))
+}
+
 pub fn local_refusal(output: &Output) -> Option<String> {
     (output.status.code() == Some(TEMPFAIL_EXIT))
         .then(|| String::from_utf8_lossy(&output.stderr).trim().to_string())

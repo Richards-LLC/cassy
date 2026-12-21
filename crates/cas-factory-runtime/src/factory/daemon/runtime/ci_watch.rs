@@ -107,13 +107,15 @@ pub enum CiWatchError {
     /// `gh` missing, unauthenticated, rate-limited, or otherwise unavailable.
     /// The daemon logs this only once per process and keeps running.
     Unavailable(String),
+    /// The shared budget or a rate-limit hold deferred this probe.
+    Deferred(String),
     Malformed(String),
 }
 
 impl std::fmt::Display for CiWatchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unavailable(reason) => write!(f, "{reason}"),
+            Self::Unavailable(reason) | Self::Deferred(reason) => write!(f, "{reason}"),
             Self::Malformed(reason) => write!(f, "{reason}"),
         }
     }
@@ -697,6 +699,11 @@ impl GhCiTransport {
             args.extend(["-H".into(), format!("If-None-Match: {etag}")]);
         }
         let output = self.gh_output(&args)?;
+        // Another daemon can take the last slot between planning and the
+        // locked reservation. Keep this subscriber's turn on a refusal.
+        if let Some(reason) = crate::gh_budget::background_refusal(&output) {
+            return Err(CiWatchError::Deferred(reason));
+        }
         let (status, etag, body) = crate::gh_budget::included(&output.stdout);
         if status == Some(304) {
             return Ok(crate::gh_budget::Conditional::NotModified);
@@ -714,7 +721,7 @@ impl GhCiTransport {
         if let Some(wait) = crate::gh_budget::backoff_for(|| {
             crate::gh_budget::endpoint_class(&args.iter().map(|s| s.as_ref()).collect::<Vec<_>>())
         }) {
-            return Err(CiWatchError::Unavailable(format!("GitHub rate-limit backoff ({}s remaining)", wait.as_secs())));
+            return Err(CiWatchError::Deferred(format!("GitHub rate-limit backoff ({}s remaining)", wait.as_secs())));
         }
         let mut command = Command::new(&self.gh_binary);
         command.args(args).current_dir(&self.cwd).env("GH_HOST", ci_host());

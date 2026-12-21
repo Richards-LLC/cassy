@@ -562,6 +562,28 @@ esac
     assert!(session_wakes("first").is_empty());
     assert_eq!(calls() - start, 35, "another daemon keeps the revalidated checks");
     assert_eq!(crate::gh_budget::usage(Duration::from_secs(3600), 10).refused, 0);
+
+    // Force the locked reservation to fail after the initial slot estimate.
+    // The cached first check still passes. The second gets the next turn.
+    let first = format!("{:040x}", 5000);
+    let second = format!("{:040x}", 5001);
+    subscribe("pair", &first);
+    subscribe("pair", &second);
+    subscribe("warm", &first);
+    assert_eq!(session_wakes("warm").len(), 1);
+    let stamp = env.home().join(".cas/gh-background.next");
+    let saved = std::fs::read(&stamp).unwrap();
+    std::fs::write(&stamp, "unavailable").unwrap();
+    let before = calls();
+    let pair = session_wakes("pair");
+    assert_eq!(pair.len(), 1);
+    assert_eq!(pair[0].condition.sha, first);
+    assert_eq!(calls(), before);
+    std::fs::write(stamp, saved).unwrap();
+    age_gh_cache(env.home(), 30);
+    let pair = session_wakes("pair");
+    assert_eq!(pair.len(), 2);
+    assert_eq!(pair[0].condition.sha, second);
 }
 
 /// cas-e845 / cas-ae6a: `ci_completed` waits only while a check-run of the

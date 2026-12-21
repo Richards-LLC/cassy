@@ -104,19 +104,25 @@ struct ProbeBudget {
 }
 
 impl ProbeBudget {
-    fn admit(&mut self, sha: &str, off_page: bool, companion: bool) -> Result<(), CiWatchError> {
-        let needed = 1 + u64::from(companion);
-        if (off_page && self.speculative < needed)
-            || crate::gh_budget::background_slots() < needed
-            || crate::gh_budget::backoff_for(|| "api actions/runs".into()).is_some()
-        {
+    fn probe<T>(
+        &mut self, sha: &str, off_page: bool, companion: bool,
+        read: impl FnOnce(Admit<'_>) -> Result<T, CiWatchError>,
+    ) -> Result<T, CiWatchError> {
+        let mut attempted = false;
+        let result = read(&mut || {
+            let needed = 1 + u64::from(companion);
+            if (off_page && self.speculative < needed) || crate::gh_budget::background_slots() < needed {
+                return Err(CiWatchError::Deferred("CI probe deferred to next poll".into()));
+            }
+            attempted = true;
+            Ok(())
+        });
+        if matches!(result, Err(CiWatchError::Deferred(_))) {
             self.deferred.get_or_insert_with(|| sha.to_string());
-            return Err(CiWatchError::Unavailable("CI probe deferred to next poll".into()));
-        }
-        if off_page {
+        } else if off_page && attempted {
             self.speculative -= 1;
         }
-        Ok(())
+        result
     }
 }
 
@@ -152,7 +158,7 @@ pub(super) fn collect_subscriptions(
     let mut rearms = Vec::new();
     for (sha, group) in groups {
         let off_page = poll.is_some_and(|(recent, _)| !listing_covers(recent, &sha));
-        let runs = match read_runs(&sha, &mut || budget.admit(&sha, off_page, !group.pending.is_empty())) {
+        let runs = match budget.probe(&sha, off_page, !group.pending.is_empty(), |admit| read_runs(&sha, admit)) {
             Ok(runs) => runs,
             Err(error) => {
                 tracing::debug!(%sha, %error, "CI observation deferred");
@@ -163,7 +169,7 @@ pub(super) fn collect_subscriptions(
         let checks = std::cell::OnceCell::new();
         for (reminder, condition) in group.pending {
             let selected = completed_selection(&runs, condition, || {
-                checks.get_or_init(|| read_checks(&sha, &mut || budget.admit(&sha, off_page, false))).clone()
+                checks.get_or_init(|| budget.probe(&sha, off_page, false, |admit| read_checks(&sha, admit))).clone()
             });
             if let Ok(Some(runs)) = selected {
                 wakes.push(CiWake { reminder: reminder.clone(), condition: condition.clone(), runs });

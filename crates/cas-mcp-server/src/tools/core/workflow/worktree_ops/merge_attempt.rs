@@ -1114,14 +1114,7 @@ impl CasCore {
                 else { manager.git().reconcile_target_with_origin(&worktree.parent_branch) };
             if let crate::worktree::git::TargetReconcile::PreparationFailed { reason } = &reconcile
             {
-                return Err(McpError {
-                    code: ErrorCode::INTERNAL_ERROR,
-                    message: Cow::from(crate::gates::tag("G-110", format!(
-                        "Cannot prepare merge target {} from origin: {reason}. No merge was attempted.",
-                        worktree.parent_branch,
-                    ))),
-                    data: None,
-                });
+                return Err(target_preparation_error(&worktree.parent_branch, reason));
             }
             if let crate::worktree::git::TargetReconcile::Diverged {
                 local,
@@ -1130,14 +1123,14 @@ impl CasCore {
                 behind,
             } = &reconcile
             {
-                return Ok(Self::tool_error(crate::gates::tag("G-110", target_diverged_error(
+                return Ok(Self::tool_error(target_diverged_error(
                     &ci_prefix,
                     &worktree.parent_branch,
                     local,
                     remote,
                     *ahead,
                     *behind,
-                ))));
+                )));
             }
             if premerge_approval.is_none()
                 && let crate::worktree::git::TargetReconcile::AheadOfRemote { local, .. } = &reconcile

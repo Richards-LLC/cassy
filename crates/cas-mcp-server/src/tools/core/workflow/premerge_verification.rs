@@ -593,7 +593,7 @@ pub fn review_target(repo: &Path, target: &str) -> Result<String, String> {
 
 /// Capture the published base before deciding whether review is required.
 /// A local-only target has local authority. A failed fetch grants no exemption.
-pub fn refresh_review_target(repo: &Path, target: &str) -> Result<Option<String>, String> {
+pub fn refresh_review_target(repo: &Path, target: &str) -> Result<Option<String>, McpError> {
     let operations = crate::worktree::GitOperations::new(repo.to_path_buf());
     let remote = match operations.fetch_merge_target(target) {
         Ok(Some(remote)) => remote,
@@ -608,15 +608,22 @@ pub fn refresh_review_target(repo: &Path, target: &str) -> Result<Option<String>
     ) else {
         return Ok(Some(remote));
     };
-    let ordered = |older: &str, newer: &str| {
-        git(repo, &["merge-base", "--is-ancestor", older, newer]).is_ok()
-    };
-    if local != remote && !ordered(&local, &remote) && !ordered(&remote, &local) {
-        return Err(format!(
-            "TARGET_DIVERGED_FROM_ORIGIN: local {target} at {} and origin/{target} at {} each hold commits the other lacks. No candidate review was dispatched. Reconcile {target} with origin/{target} (`git fetch origin {target}` then `git merge origin/{target}` on {target}), then retry worktree_merge",
-            &local[..local.len().min(12)],
-            &remote[..remote.len().min(12)],
-        ));
+    if local != remote {
+        let count = |from: &str, to: &str| {
+            operations.commits_behind(from, to)
+                .map_err(|error| super::worktree_ops::target_preparation_error(target, error))
+        };
+        let ahead = count(&remote, &local)?;
+        if ahead == 0 {
+            return Ok(Some(remote));
+        }
+        let behind = count(&local, &remote)?;
+        if behind > 0 {
+            let message = super::worktree_ops::target_diverged_error(
+                "", target, &local, &remote, ahead, behind,
+            );
+            return Err(McpError::invalid_params(message, None));
+        }
     }
     Ok(Some(remote))
 }
@@ -2078,7 +2085,7 @@ impl CasCore {
         // Otherwise refresh once, before a skip can return from this function.
         let mut refreshed_target = latest.is_none() && task.delivery_mode != cas_types::DeliveryMode::LocalMerge;
         let base = if refreshed_target {
-            refresh_review_target(repo, target).map_err(fail)?
+            refresh_review_target(repo, target)?
         } else if latest.is_none() {
             crate::worktree::GitOperations::new(repo.to_path_buf()).resolve_commit(target)
         } else {
@@ -2145,7 +2152,7 @@ impl CasCore {
             if same_boundary && target_advance == TargetAdvancePolicy::RequireDisjoint
                 && task.delivery_mode != cas_types::DeliveryMode::LocalMerge
             {
-                refresh_review_target(repo, target).map_err(fail)?;
+                refresh_review_target(repo, target)?;
                 refreshed_target = true;
             }
             let standing = (same_boundary
@@ -2288,7 +2295,7 @@ impl CasCore {
         )
         .map_err(fail)?;
         if !refreshed_target {
-            refresh_review_target(repo, target).map_err(fail)?;
+            refresh_review_target(repo, target)?;
         }
         let candidate = self.build_verification_candidate(
             task,

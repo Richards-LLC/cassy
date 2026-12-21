@@ -775,5 +775,6 @@ fn origin_only_train_resolves_on_the_first_candidate_cas_bfa8() {
     run(&repo, &["switch", "-q", "-c", "epic/train", "main"]);
     commit_file(&repo, "local.md", "local\n", "local");
     let refused = refresh_review_target(&repo, "epic/train").unwrap_err();
-    assert!(refused.starts_with("TARGET_DIVERGED_FROM_ORIGIN"), "{refused}");
+    assert!(refused.message.starts_with("TARGET_DIVERGED_FROM_ORIGIN"), "{refused}");
+    assert_eq!(crate::gates::codes_in(&refused.message), ["G-110"]);
 }

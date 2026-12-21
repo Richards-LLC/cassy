@@ -281,6 +281,12 @@ pub(crate) fn describe_target_push_state(
     }
 }
 
+pub(super) fn target_preparation_error(target: &str, reason: impl std::fmt::Display) -> McpError {
+    CasCore::error(ErrorCode::INTERNAL_ERROR, crate::gates::tag("G-110", format!(
+        "Cannot prepare merge target {target} from origin: {reason}. No merge was attempted."
+    )))
+}
+
 /// One receipt line describing what reconciling the target with origin did.
 ///
 /// A fast-forward is reported rather than silent: the operator's local target
@@ -294,7 +300,7 @@ pub(crate) fn describe_target_push_state(
 /// holds commits the caller lacks, and it must keep forbidding a force-push.
 /// The ahead-only state deliberately does NOT reach this text, because the
 /// recovery it prescribes is a no-op when `behind` is zero.
-fn target_diverged_error(
+pub(super) fn target_diverged_error(
     ci_prefix: &str,
     target: &str,
     local: &str,
@@ -302,16 +308,17 @@ fn target_diverged_error(
     ahead: u32,
     behind: u32,
 ) -> String {
+    let refuse = |message| crate::gates::tag("G-110", message);
     let remote_branch = format!("origin/{target}");
     let [fetch, merge] = match crate::worktree::GitOperations::git_remedies([
         &["fetch", "origin", target],
         &["merge", &remote_branch],
     ]) {
         Ok(commands) => commands,
-        Err(refusal) => return refusal,
+        Err(refusal) => return refuse(refusal),
     };
     let target = crate::worktree::GitOperations::visible_git_label(target);
-    format!(
+    refuse(format!(
         "{ci_prefix}TARGET_DIVERGED_FROM_ORIGIN: local {target} is at {} with \
          {ahead} commit(s) origin does not have, while origin/{target} is at {} \
          with {behind} commit(s) you do not have. NO MERGE WAS ATTEMPTED.\n\n\
@@ -325,7 +332,7 @@ fn target_diverged_error(
          someone else's landed work.",
         short_sha(local),
         short_sha(remote),
-    )
+    ))
 }
 
 /// Fold any stale-checkout warnings from the last merge into the receipt.

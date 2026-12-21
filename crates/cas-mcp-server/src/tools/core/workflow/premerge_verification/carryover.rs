@@ -278,9 +278,9 @@ pub(super) fn reuse(core: &CasCore, task: &Task, repo: &Path, source: &str, targ
         || auth.scope != semantic_scope || auth.cycle != task.deliverables.delivery_cycle { return Ok(None); }
     let source_sha = git(repo,&["rev-parse",source]).map_err(fail)?;
     if same_target && source_sha == original.source_sha { return Ok(None); }
-    // The normal path refreshes before it builds a candidate; a refusal there is its own to report.
-    if same_target && task.delivery_mode != cas_types::DeliveryMode::LocalMerge
-        && refresh_review_target(repo,target).is_err() { return Ok(None); }
+    if same_target && task.delivery_mode != cas_types::DeliveryMode::LocalMerge {
+        refresh_review_target(repo, target)?;
+    }
     let target_sha = review_target(repo,target).map_err(fail)?;
     let mut preview = original.clone();
     preview.source_branch = source.into();

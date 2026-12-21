@@ -72,6 +72,10 @@ pub(super) struct PullTiming {
 pub(super) struct Park {
     pub task_id: String,
     pub parked_at: DateTime<Utc>,
+    /// A precise note or relay. Keep the historical relay refinement above
+    /// for existing reports, even when it moved an exact park forward.
+    #[serde(skip)]
+    pub precise_at: Option<DateTime<Utc>>,
     source: String,
 }
 #[derive(Debug, Serialize)]
@@ -116,11 +120,14 @@ fn attribute<'a>(line: &'a str, name: &str) -> Option<&'a str> {
 }
 
 pub(super) fn parks(db: &rusqlite::Connection) -> Result<Vec<Park>> {
-    let mut found = BTreeMap::<String, Park>::new();
+    // Keep the first park's precision bound independent of the legacy
+    // parked_at, which even an anchor-advance notification can refine.
+    let mut found = BTreeMap::new();
     let mut stmt = db.prepare("SELECT id, notes FROM tasks")?;
     for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (task, notes) = row?;
         let mut first: Option<DateTime<Utc>> = None;
+        let mut precise_at = None;
         for line in notes.lines() {
             if line.get(17..).is_some_and(|tail| {
                 tail.starts_with("] Close rejected:")
@@ -132,15 +139,18 @@ pub(super) fn parks(db: &rusqlite::Connection) -> Result<Vec<Park>> {
             {
                 let exact = field(line, "parked_at=")
                     .and_then(time)
-                    .filter(|t| *t >= at && *t < at + Duration::minutes(1))
-                    .unwrap_or(at);
-                if first.is_none_or(|prior| exact < prior) {
-                    first = Some(exact);
+                    .filter(|t| *t >= at && *t < at + Duration::minutes(1));
+                let parked = exact.unwrap_or(at);
+                if first.is_none_or(|prior| parked < prior) {
+                    first = Some(parked);
+                    precise_at = exact;
                 }
             }
         }
         if let Some(parked_at) = first {
-            found.insert(task.clone(), Park { task_id: task, parked_at, source: "canonical task park note".into() });
+            let bound = precise_at.unwrap_or(parked_at + Duration::minutes(1));
+            let park = Park { task_id: task, parked_at, precise_at, source: "canonical task park note".into() };
+            found.insert(park.task_id.clone(), (park, bound));
         }
     }
     // Same retained relay seam and second-precision refinement as cas-15dd.
@@ -160,11 +170,22 @@ pub(super) fn parks(db: &rusqlite::Connection) -> Result<Vec<Park>> {
         ) else {
             continue;
         };
-        let row = found.entry(task.into()).or_insert_with(|| Park {
+        let (row, bound) = found.entry(task.into()).or_insert_with(|| (Park {
             task_id: task.into(),
             parked_at: at,
+            precise_at: None,
             source: format!("task_awaiting_merge relay #{id}"),
-        });
+        }, DateTime::<Utc>::MAX_UTC));
+        if attribute(tag, "transition") == Some("task_awaiting_merge")
+            && attribute(tag, "new") == Some("awaiting_merge")
+            && let Some(old) = attribute(tag, "old")
+            && at < *bound
+        {
+            // Awaiting → awaiting proves the task was already parked. A
+            // later re-park cannot establish when that first park occurred.
+            *bound = at;
+            row.precise_at = (old != "awaiting_merge").then_some(at);
+        }
         if at < row.parked_at
             || (row.source.starts_with("canonical") && at < row.parked_at + Duration::minutes(1))
         {
@@ -172,7 +193,7 @@ pub(super) fn parks(db: &rusqlite::Connection) -> Result<Vec<Park>> {
             row.source = format!("task_awaiting_merge relay #{id}");
         }
     }
-    Ok(found.into_values().collect())
+    Ok(found.into_values().map(|(park, _)| park).collect())
 }
 
 /// Every observed delivery merge, oldest first, whichever branch the delivery
@@ -592,6 +613,7 @@ mod tests {
                 captured_parks.push(Park {
                     task_id: cols[1].into(),
                     parked_at: at,
+                    precise_at: Some(at),
                     source: "cas-15dd capture art-f72d6618".into(),
                 });
             }

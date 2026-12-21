@@ -5644,10 +5644,9 @@ pub const ABANDONMENT_EPISODE_SECS: i64 = 3600;
 /// size cap.
 const ABANDONMENT_MORE_SUFFIX: &str = " more abandoned this hour; see `message_status` for each.";
 
-// Only a single-subject notice can be retired when that request is answered.
-// Folding another abandonment into it clears this binding.
+// A stall episode may gain more subjects before any answer arrives.
 fn operator_watchdog_subject(id: i64) -> String {
-    serde_json::json!({"operator_request_id": id}).to_string()
+    serde_json::json!({"operator_requests": {id.to_string(): true}}).to_string()
 }
 
 /// GH #1196: whether an abandoned message was addressed to the operator's
@@ -6676,7 +6675,12 @@ impl SqlitePromptQueueStore {
              WHERE lower(target) = 'operator'
                AND factory_session = ?1
                AND processed_at IS NULL
-               AND acked_at IS NULL
+               AND (acked_at IS NULL OR kind IS NOT 'ask' OR NOT EXISTS (
+                   SELECT 1 FROM prompt_queue r WHERE r.id > prompt_queue.id
+                     AND r.factory_session = ?1 AND r.source LIKE 'commander:%'
+                     AND r.origin_kind = 'paired_device' AND r.operator_verified = 1
+                     AND json_extract(r.attribution_json, '$.in_reply_to') = prompt_queue.id
+                     AND json_type(r.attribution_json, '$.reply_text') = 'text'))
                AND (next_attempt_at IS NULL OR julianday(next_attempt_at) <= julianday(?3))
                AND (selected_at IS NULL OR next_attempt_at IS NOT NULL
                     OR julianday(selected_at) < julianday(?3, '-1 second'))
@@ -8086,6 +8090,14 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 params![dedupe_key],
                 |row| row.get(0),
             )?;
+            if inserted == 0 && is_operator_target(&recipient) {
+                tx.execute(
+                    "UPDATE prompt_queue SET attribution_json = json_set(attribution_json, ?2, json('true'))
+                     WHERE id = ?1 AND processed_at IS NULL
+                       AND json_type(attribution_json, '$.operator_requests') = 'object'",
+                    params![bounce_id, format!("$.operator_requests.{prompt_id}")],
+                )?;
+            }
             tx.execute(
                 "UPDATE prompt_queue SET delivery_stalled_notified_at = ? WHERE id = ?",
                 params![now, prompt_id],
@@ -9380,23 +9392,8 @@ impl PromptQueueStore for SqlitePromptQueueStore {
     fn ack(&self, prompt_id: i64) -> Result<()> {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
-            let now = Utc::now().to_rfc3339();
             let tx = crate::shared_db::ImmediateTx::new(&conn)?;
-            Self::atomic_stage_stamp_in_tx(
-                &tx,
-                prompt_id,
-                DeliveryStage::Confirmed,
-                AtomicStampOpts::clear_reason(),
-            )?;
-            let ask = tx.query_row(
-                "UPDATE prompt_queue SET acked_at = ?, acked_via = 'explicit_ack'
-                 WHERE id = ? AND acked_at IS NULL
-                 RETURNING CASE WHEN lower(target) = 'operator' AND kind = 'ask' THEN factory_session END",
-                params![now, prompt_id], |row| row.get::<_, Option<String>>(0),
-            ).optional()?.flatten();
-            if let Some(session) = ask {
-                Self::settle_operator_ask_in_tx(&tx, prompt_id, &session, &now)?;
-            }
+            Self::ack_in_tx(&tx, prompt_id, &Utc::now().to_rfc3339())?;
             tx.commit()?;
             Ok(())
         }) // with_write_retry
@@ -9437,18 +9434,9 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 return Ok(None);
             };
 
-            let now = Utc::now().to_rfc3339();
-            let _ = Self::atomic_stage_stamp(
-                &conn,
-                prompt_id,
-                DeliveryStage::Confirmed,
-                AtomicStampOpts::clear_reason(),
-            );
-            conn.execute(
-                "UPDATE prompt_queue SET acked_at = ?, acked_via = 'explicit_ack' \
-                 WHERE id = ? AND acked_at IS NULL",
-                params![now, prompt_id],
-            )?;
+            let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+            Self::ack_in_tx(&tx, prompt_id, &Utc::now().to_rfc3339())?;
+            tx.commit()?;
             Ok(Some(prompt_id))
         })
     }
@@ -21612,67 +21600,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn delayed_commander_answer_retires_only_its_pending_alerts() {
-        let (_temp, store) = create_test_store();
-        let session = "factory-a";
-        register_bounce_sender(&store, "supervisor", session);
-        let ask = |text| store.record_operator_turn(&OperatorTurn {
-            source: "supervisor", target: "operator", prompt: text, factory_session: Some(session),
-            metadata: OperatorTurnMetadata {
-                kind: Some("ask"), recipient_device_id: Some("phone"),
-                origin: Some(&QueueOrigin::Daemon), ..Default::default()
-            },
-        }).unwrap().id();
-        let report = |id| store.message_delivery_report(id).unwrap().unwrap();
-        let pending = || store.peek_for_targets(&["supervisor"], Some(session), 10).unwrap();
-
-        // Dec 21: a second device stores the ask. The addressed device
-        // persists it only after the stall and expiry notices have queued.
-        let id = ask("Proceed?");
-        store.record_selected(id).unwrap();
-        let start = report(id).selected_at.unwrap();
-        let retry = start + chrono::Duration::seconds(60);
-        store.retry_operator_reply(id, retry, true).unwrap();
-        assert!(!store.record_operator_reply_persisted(id, session, "desktop").unwrap());
-        assert_eq!(store.peek_operator_replies_at(session, 10, retry).unwrap()[0].id, id);
-        store.enqueue_delivery_stalled_bounce(id, session, "stall", "stall").unwrap().unwrap();
-        let expiry = start + chrono::Duration::seconds(PROMPT_RETRY_MAX_AGE_SECS + 1);
-        store.expire_stale_pending_at(PROMPT_QUEUE_STALE_TTL_SECS, expiry).unwrap();
-        assert_eq!(report(id).pending_reason, Some(PendingReason::OperatorDeliveryExpired));
-        assert_eq!(pending().len(), 2);
-        assert!(store.record_operator_reply_persisted(id, session, "phone").unwrap());
-        let delayed = report(id);
-        assert_eq!(delayed.stage, DeliveryStage::Delivered);
-        assert!(delayed.confirmed_at.is_none());
-
-        let missing = ask("Another decision?");
-        store.record_selected(missing).unwrap();
-        let reply = format!("[CAS reply: explicitly acknowledges notification_id={id}]\nYes");
-        store.enqueue_operator_message(
-            "commander:Operator@desktop", "lead", &reply, Some(session), None, None, false,
-            Some(&serde_json::json!({"in_reply_to": id, "reply_text": "Yes"})),
-            &OperatorStamp { operator: "Operator".into(), device_id: "desktop".into(),
-                device_label: "desktop".into(), scopes: vec!["message:send".into()], verified: true },
-        ).unwrap();
-        store.ack(id).unwrap();
-        let confirmed = report(id).confirmed_at.unwrap();
-        store.ack(id).unwrap();
-        let answered = report(id);
-        assert_eq!(answered.confirmed_at, Some(confirmed));
-        assert_eq!(answered.delivered_at, delayed.delivered_at);
-        assert!(answered.recipient_receipt.is_none());
-        assert!(pending().is_empty());
-        let later = expiry + chrono::Duration::hours(3);
-        store.expire_stale_pending_at(PROMPT_QUEUE_STALE_TTL_SECS, later).unwrap();
-        assert!(store.peek_operator_replies_at(session, 10, later).unwrap().is_empty());
-        assert_eq!(report(id).retry.delivery_attempts, 1);
-        assert_eq!(report(missing).pending_reason, Some(PendingReason::OperatorDeliveryExpired));
-        assert_eq!(pending().len(), 1);
-        assert!(pending()[0].prompt.contains(&missing.to_string()));
-        let open = store.conversation_open_attention(session, "phone").unwrap();
-        assert_eq!(open.iter().map(|row| row.id).collect::<Vec<_>>(), [missing]);
-    }
+    mod commander_replay;
 
     #[test]
     fn selected_operator_without_clients_expires_once_cas_1962() {

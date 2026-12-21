@@ -190,6 +190,9 @@ impl SqlitePromptQueueStore {
     ) -> Result<EnqueueOutcome> {
         let metadata = &turn.metadata;
         let now = metadata.occurred_at.unwrap_or_else(Utc::now);
+        let binding = metadata.attribution.and_then(|value| {
+            Some((value["in_reply_to"].as_i64()?, value["reply_text"].as_str()?))
+        });
         if let Some(key) = metadata.dedupe_key {
             if let Some(id) = conn
                 .query_row(
@@ -208,7 +211,23 @@ impl SqlitePromptQueueStore {
             if let Some(id) = super::recent_unacked_duplicate(
                 conn, turn.source, turn.target, turn.prompt, turn.factory_session, &cutoff,
             )? {
-                return Ok(EnqueueOutcome::SuppressedDuplicate(id));
+                // Display labels and the rendered reply prefix are not provenance.
+                // A duplicate must carry the same principal and structured binding.
+                let same_sender = match metadata.operator {
+                    None => true,
+                    Some(stamp) => conn.query_row(
+                        "SELECT operator_verified IS ?2 AND operator_device_id IS ?3
+                           AND (NOT ?2 OR origin_kind IS 'paired_device')
+                           AND json_extract(attribution_json, '$.in_reply_to') IS ?4
+                           AND json_extract(attribution_json, '$.reply_text') IS ?5
+                         FROM prompt_queue WHERE id = ?1",
+                        params![id, stamp.verified, stamp.device_id, binding.map(|b| b.0), binding.map(|b| b.1)],
+                        |row| row.get::<_, bool>(0),
+                    )?,
+                };
+                if same_sender {
+                    return Ok(EnqueueOutcome::SuppressedDuplicate(id));
+                }
             }
         }
         let stamped_origin = metadata.operator.map(OperatorStamp::origin);
@@ -263,51 +282,72 @@ impl SqlitePromptQueueStore {
             Self::insert_cloud_outbox_row(conn, event_id, turn.factory_session, &created_at)?;
         }
         if let Some(ack_id) = metadata.acknowledge_prompt_id {
-            // Missing/already-acked rows remain idempotent. A real stamp/DB
-            // failure rolls back the whole reply rather than hiding a partial
-            // completion. Do not start a nested stage transaction here.
-            let exists: bool = conn.query_row(
-                "SELECT EXISTS (SELECT 1 FROM prompt_queue WHERE id = ?)",
-                [ack_id],
-                |row| row.get(0),
-            )?;
-            if exists {
-                Self::atomic_stage_stamp_in_tx(
-                    conn,
-                    ack_id,
-                    DeliveryStage::Confirmed,
-                    AtomicStampOpts::clear_reason(),
-                )?;
-            }
-            conn.execute("UPDATE prompt_queue SET acked_at = ?, acked_via = 'explicit_ack' WHERE id = ? AND acked_at IS NULL", params![created_at, ack_id])?;
+            Self::ack_in_tx(conn, ack_id, &created_at)?;
+        }
+        // The later explicit ack can fail independently. Once the verified
+        // answer commits, neither a retry nor its watchdog may outlive it.
+        if let (Some((ask_id, _)), Some(session)) = (binding, turn.factory_session)
+            && turn.source.starts_with("commander:")
+            && !turn.target.eq_ignore_ascii_case("operator")
+            && matches!(stamped_origin, Some(QueueOrigin::PairedDevice { .. }))
+        {
+            Self::settle_operator_ask_in_tx(conn, ask_id, session, &created_at)?;
         }
         Ok(EnqueueOutcome::Created(id))
     }
 
-    pub(super) fn settle_operator_ask_in_tx(
+    pub(super) fn ack_in_tx(tx: &Connection, id: i64, now: &str) -> Result<()> {
+        // A generic acknowledgement (including a supervisor follow-up)
+        // cannot confirm an operator question. Only the bound answer below
+        // advances it to Confirmed, after which the receipt is idempotent.
+        let eligible: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM prompt_queue WHERE id = ? AND acked_at IS NULL
+                AND (lower(target) <> 'operator' OR kind IS NOT 'ask' OR highest_stage = 'confirmed'))",
+            [id], |row| row.get(0),
+        )?;
+        if eligible {
+            Self::atomic_stage_stamp_in_tx(tx, id, DeliveryStage::Confirmed, AtomicStampOpts::clear_reason())?;
+            tx.execute("UPDATE prompt_queue SET acked_at = ?, acked_via = 'explicit_ack' WHERE id = ?", params![now, id])?;
+        }
+        Ok(())
+    }
+
+    fn settle_operator_ask_in_tx(
         tx: &Connection,
         prompt_id: i64,
         session: &str,
         now: &str,
     ) -> Result<()> {
-        // Pending counts and retention use processed_at. Preserve
-        // any earlier expiry or delivery, and never stamp transport.
-        tx.execute(
+        let changed = tx.execute(
             "UPDATE prompt_queue SET processed_at = COALESCE(processed_at, ?),
-                 next_attempt_at = NULL WHERE id = ?",
-            params![now, prompt_id],
+                 next_attempt_at = NULL WHERE id = ? AND factory_session = ?
+                 AND lower(target) = 'operator' AND kind = 'ask'
+                 AND (processed_at IS NULL OR highest_stage IS NOT 'confirmed')",
+            params![now, prompt_id, session],
         )?;
-        // The answer can reach us before the supervisor drains the
-        // stall and expiry notices. Preserve claimed or surfaced mail.
+        if changed == 0 {
+            return Ok(());
+        }
+        Self::atomic_stage_stamp_in_tx(tx, prompt_id, DeliveryStage::Confirmed, AtomicStampOpts::clear_reason())?;
+
+        // Remove only this subject from unclaimed notices. A second request
+        // may have joined the same stall episode after the notice was written.
+        let path = format!("$.operator_requests.{prompt_id}");
+        tx.execute(
+            "UPDATE prompt_queue SET attribution_json = json_remove(attribution_json, ?2)
+             WHERE factory_session = ?1 AND source = 'delivery-watchdog' AND origin_kind = 'daemon'
+               AND processed_at IS NULL AND transport_delivered_at IS NULL AND acked_at IS NULL
+               AND assumed_seen_at IS NULL AND json_extract(attribution_json, ?2) = 1
+               AND NOT EXISTS (SELECT 1 FROM prompt_queue_recipient_seen WHERE prompt_id = prompt_queue.id)",
+            params![session, path],
+        )?;
         tx.execute(
             "UPDATE prompt_queue SET processed_at = ?1, highest_stage = 'suppressed',
                  last_pending_reason = 'superseded_stale', last_pending_detail = 'Commander request answered',
                  next_attempt_at = NULL
-             WHERE id > ?2 AND factory_session = ?3 AND source = 'delivery-watchdog'
-               AND origin_kind = 'daemon' AND attribution_json = ?4
-               AND processed_at IS NULL AND transport_delivered_at IS NULL AND acked_at IS NULL
-               AND NOT EXISTS (SELECT 1 FROM prompt_queue_recipient_seen WHERE prompt_id = prompt_queue.id)",
-            params![now, prompt_id, session, operator_watchdog_subject(prompt_id)],
+             WHERE factory_session = ?2 AND source = 'delivery-watchdog' AND origin_kind = 'daemon'
+               AND processed_at IS NULL AND attribution_json = '{\"operator_requests\":{}}'",
+            params![now, session],
         )?;
         Ok(())
     }

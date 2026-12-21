@@ -431,9 +431,26 @@ impl FactoryDaemon {
         } in replies
         {
             let now = tokio::time::Instant::now();
-            let previous = self.queue_jobs.operator_reply_retries.get(&queued.id);
-            if previous.is_some_and(|retry| now < retry.next_attempt) {
+            let previous = self.queue_jobs.operator_reply_retries.get(&queued.id).cloned();
+            if previous.as_ref().is_some_and(|retry| now < retry.next_attempt) {
                 continue;
+            }
+            // A bound answer may have committed while this batch waited.
+            // Revalidate just the ask by primary key before spending an attempt.
+            if payload.kind == crate::factory::OperatorTurnKind::Ask {
+                let current = self.queue_jobs.store(self.app.cas_dir())
+                    .and_then(|queue| Ok(queue.queued_prompt(queued.id)?));
+                match current {
+                    Ok(Some(row)) if row.processed_at.is_none() && row.factory_session == queued.factory_session => {}
+                    Ok(_) => {
+                        self.queue_jobs.operator_reply_retries.remove(&queued.id);
+                        continue;
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, prompt_id = queued.id, "deferring Commander ask until it can be rechecked");
+                        continue;
+                    }
+                }
             }
             let delay = previous.map_or(std::time::Duration::from_secs(1), |retry| {
                 (retry.delay * 2).min(std::time::Duration::from_secs(60))

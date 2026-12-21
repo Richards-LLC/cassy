@@ -278,6 +278,14 @@ pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
     queue.retry_operator_reply(ask_id, chrono::Utc::now() - chrono::Duration::seconds(1), true).unwrap();
     assert!(!queue.record_operator_reply_persisted(ask_id, "factory-1", "device-123").unwrap());
     assert_eq!(queue.peek_operator_replies("factory-1", 10).unwrap().len(), 1);
+    // Same labels, device, session and text, but no authenticated principal.
+    let mut claim = attribution.clone();
+    claim.credential_id = None;
+    let unverified = super::super::delivery::enqueue_commander_message(
+        &cas_dir, "factory-1", "patient-pelican-9", "Fix in-train", None, false, Some(ask_id), &claim,
+    ).unwrap().id();
+    queue.mark_transport_delivered(unverified).unwrap();
+    assert!(queue.verified_operator_replies_to(ask_id).unwrap().is_empty());
     let reply_id = super::super::delivery::enqueue_commander_message(
         &cas_dir,
         "factory-1",
@@ -291,6 +299,8 @@ pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
     .unwrap()
     .id();
 
+    assert_ne!(unverified, reply_id);
+    assert_eq!(queue.verified_operator_replies_to(ask_id).unwrap()[0].id, reply_id);
     let queued = queue.peek_all(10).unwrap();
     let row = queued.iter().find(|row| row.id == reply_id).unwrap();
     assert_eq!(row.target, "patient-pelican-9");

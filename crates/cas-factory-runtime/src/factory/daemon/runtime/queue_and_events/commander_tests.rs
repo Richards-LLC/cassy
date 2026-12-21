@@ -408,6 +408,23 @@ pub async fn cas_7bcb_operator_reply_backoff_caps_and_resets() {
             .processed_at
             .is_some()
     );
+    // An answer can commit after QueueSelect but before the saved batch is forwarded.
+    let ask = queue.record_operator_turn(&cas_store::OperatorTurn {
+        source: "supervisor", target: "operator", factory_session: Some("provision-test"),
+        prompt: r#"{"schema_version":2,"kind":"ask","message":"Proceed?","summary":"ask","device_id":"*"}"#,
+        metadata: cas_store::OperatorTurnMetadata { kind: Some("ask"), ..Default::default() },
+    }).unwrap().id();
+    let saved = super::commander::read_operator_replies(
+        &root, queue.as_ref(), "provision-test", false, &Default::default(),
+    ).unwrap().into_iter().find(|row| row.queued.id == ask).unwrap();
+    super::super::delivery::enqueue_commander_message(
+        &root, "provision-test", "supervisor", "Yes", None, false, Some(ask),
+        &crate::factory::MessageAttribution { operator_verified: true, device_id: Some("phone".into()),
+            credential_id: Some("fixture".into()), ..Default::default() },
+    ).unwrap();
+    let before = log_count();
+    daemon.forward_operator_replies(vec![saved]);
+    assert_eq!(log_count(), before, "a saved batch must skip an answered ask");
     // A receipt must survive the daemon pass spending its SQLite budget.
     let writer = rusqlite::Connection::open(root.join("cas.db")).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();

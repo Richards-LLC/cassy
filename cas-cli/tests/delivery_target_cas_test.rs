@@ -1947,7 +1947,7 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         if outcome == "infra" {
             // #2941: three deliveries lose their service containers. The third
             // replacement also has a real frontend test failure.
-            use cas::factory_ci_retry::{Retry, arm, is_armed};
+            use cas::factory_ci_retry::{CiRetryHooks, CiStatus, FailureRelay, Retry, arm, failure_relay, is_armed};
             use cas_factory_runtime::factory::daemon::runtime::ci_watch::{REQUIRED_PR_LANE_CHECK, tests::relay_failed_run};
             use serde_json::json;
             let root = &fixture.cas_root;
@@ -1968,12 +1968,12 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             let cached = cas_runtime::gh_budget::stored_check_runs(&repo, &first.sha).unwrap();
             assert_eq!(serde_json::from_slice::<serde_json::Value>(&cached).unwrap()["check_runs"][0]["status"], "in_progress");
             write("annotations", json!([{"annotation_level":"failure",
-                "message":"Docker pull failed: DOCKER_PASSWORD=fixture-secret GH_TOKEN=fixture-secret\nsecond-line"}]));
+                "message":"\n  Service container health probe timed out: DOCKER_PASSWORD=\"fixture-secret a\" https://fixture-user:fixture-pass@registry.invalid GH_TOKEN=fixture-secret\nsecond-line"}]));
             let workflow = |index: usize, attempt: Option<usize>| {
                 let r = &requests[index];
                 let run = 77 + index;
                 let mut data = json!({
-                    "id":run, "name":"CI", "event":"push", "path":".github/workflows/lane.yml",
+                    "id":run, "name":"CI", "event":"push", "path":".github/workflows/checks.yml",
                     "repository":{"full_name":repo}, "head_repository":{"full_name":repo},
                     "status":"completed", "conclusion":"failure", "head_branch":r.branch, "head_sha":r.sha,
                     "html_url":format!("https://github.com/{repo}/actions/runs/{run}")
@@ -1997,39 +1997,61 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                     let id = run * 100 + attempt * 10 + n;
                     let url = format!("https://github.com/{repo}/actions/runs/{run}/job/{id}");
                     checks.push(json!({"name":name, "id":id, "html_url":url, "status":"completed", "conclusion":"failure"}));
+                    let steps = if attempt == 3 { json!([]) } else { json!([{"name":step, "conclusion":"failure"}]) };
                     jobs.push(json!({"name":name, "head_sha":sha, "run_id":run, "run_attempt":attempt, "html_url":url,
-                        "conclusion":"failure", "steps":[{"name":step, "conclusion":"failure"}]}));
+                        "conclusion":"failure", "steps":steps}));
                 }
                 if index == 0 {
-                    // Same commit and failed setup, but a manual deployment is outside delivery CI.
-                    let mut deploy = data;
-                    deploy["id"] = 99.into();
-                    deploy["event"] = "workflow_dispatch".into();
-                    deploy["path"] = ".github/workflows/deploy.yml".into();
-                    deploy["run_attempt"] = 1.into();
-                    deploy["html_url"] = format!("https://github.com/{repo}/actions/runs/99").into();
-                    let url = format!("https://github.com/{repo}/actions/runs/99/job/9901");
-                    checks.push(json!({"name":"Deploy", "id":9901, "html_url":url, "status":"completed", "conclusion":"failure"}));
-                    write("run.99", deploy);
-                    write("jobs.99", json!({"total_count":1, "jobs":[{"name":"Deploy", "head_sha":sha,
-                        "run_id":99, "run_attempt":1, "html_url":url, "conclusion":"failure",
-                        "steps":[{"name":"Set up job", "conclusion":"failure"}]}]}));
+                    // None of these same-SHA setup failures authorizes a rerun.
+                    for (id, event, name) in [(97, "pull_request", "Fork tests"), (98, "push", "Deploy"),
+                        (99, "workflow_dispatch", "Manual tests")] {
+                        let mut other = data.clone();
+                        other["id"] = id.into();
+                        other["event"] = event.into();
+                        if id == 97 { other["head_repository"]["full_name"] = "fork/project".into(); }
+                        if id == 98 { other["path"] = ".github/workflows/deploy.yml".into(); }
+                        other["run_attempt"] = 1.into();
+                        other["html_url"] = format!("https://github.com/{repo}/actions/runs/{id}").into();
+                        let url = format!("https://github.com/{repo}/actions/runs/{id}/job/{id}01");
+                        checks.push(json!({"name":name, "id":id * 100 + 1, "html_url":url, "status":"completed", "conclusion":"failure"}));
+                        write(&format!("run.{id}"), other);
+                        write(&format!("jobs.{id}"), json!({"total_count":1, "jobs":[{"name":name, "head_sha":sha,
+                            "run_id":id, "run_attempt":1, "html_url":url, "conclusion":"failure",
+                            "steps":[{"name":"Set up job", "conclusion":"failure"}]}]}));
+                    }
                 }
                 write(sha, json!({"total_count":checks.len(), "check_runs":checks}));
                 write(&format!("jobs.{run}"), json!({"total_count":jobs.len(), "jobs":jobs}));
             };
             let queue = cas::store::open_prompt_queue_store(root).unwrap();
-            let relay = |index: usize, attempt: Option<usize>| {
+            let relay = |index: usize, attempt: Option<usize>, owner: bool| {
                 write("list", json!({"workflow_runs":[workflow(index, attempt)]}));
-                relay_failed_run(root, &session, &requests[index])
+                relay_failed_run(root, if owner { &session } else { "other-factory" }, &requests[index])
             };
             let tasks = open_task_store(root).unwrap();
             let state = |index: usize| tasks.get(&requests[index].task).unwrap().status;
             let notices = || queue.peek_all(100).unwrap().into_iter().filter(|p|
                 p.source.starts_with("lifecycle-wake:ci-") || p.source.starts_with("lifecycle-wake:merge-ci-retry:")).collect::<Vec<_>>();
+            let reruns = response.with_extension("json.reruns");
+            let safe = |s: &str| !s.contains("fixture-") && !s.contains("second-line");
+            let cause = "Service container health probe timed out";
             for i in 0..3 {
                 fail(i, 1);
-                relay(i, Some(1)).await;
+                if i == 0 {
+                    let before = queue.peek_all(100).unwrap().len();
+                    for busy in [false, true] {
+                        let _lock = busy.then(|| {
+                            let file = std::fs::File::open(request.with_file_name("runner.lock")).unwrap();
+                            fs2::FileExt::lock_exclusive(&file).unwrap();
+                            file
+                        });
+                        relay(i, Some(1), busy).await;
+                        assert_eq!(state(i), TaskStatus::AwaitingMerge);
+                        assert_eq!(queue.peek_all(100).unwrap().len(), before);
+                        assert!(is_armed(root, &first.task) && !reruns.exists());
+                    }
+                }
+                relay(i, Some(1), true).await;
                 assert_eq!(state(i), TaskStatus::AwaitingMerge);
                 assert!(requests.iter().all(|r| is_armed(root, &r.task)));
                 let rows = notices();
@@ -2038,20 +2060,25 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                     assert!(row.source.starts_with("lifecycle-wake:ci-infra-outage:"));
                     assert_eq!(row.target, "supervisor");
                     assert!(cas_factory_ops::prompt_revalidation::parse_blocker_envelope(&row.prompt).is_none());
-                    assert!(row.prompt.contains("Initialize containers") && row.prompt.contains("Docker pull failed"));
-                    assert!(!row.prompt.contains("fixture-secret") && !row.prompt.contains("second-line"));
+                    assert!(row.prompt.contains("Initialize containers") && row.prompt.contains(cause));
+                    assert!(safe(&row.prompt));
                 }
             }
             for i in 0..3 {
                 fail(i, 2);
-                relay(i, Some(2)).await;
+                if i == 2 {
+                    relay(i, Some(2), false).await;
+                    assert_eq!(state(i), TaskStatus::AwaitingMerge);
+                    assert_eq!(notices().len(), 1);
+                }
+                relay(i, Some(2), true).await;
                 assert_eq!(state(i), if i == 2 { TaskStatus::Open } else { TaskStatus::AwaitingMerge });
             }
             let repairs: Vec<_> = queue.peek_all(100).unwrap().into_iter()
                 .filter(|p| p.source == "pr-lane-failed").map(|p| p.target).collect();
             assert_eq!(repairs, ["third"]);
             assert!(requests.iter().all(|r| !is_armed(root, &r.task)));
-            let posts = std::fs::read_to_string(response.with_extension("json.reruns")).unwrap();
+            let posts = std::fs::read_to_string(reruns).unwrap();
             assert_eq!(posts.lines().collect::<Vec<_>>(), (77..80).map(|id|
                 format!("repos/org/{slug}/actions/runs/{id}/rerun-failed-jobs")).collect::<Vec<_>>());
             let rows = notices();
@@ -2062,18 +2089,21 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             for (i, r) in requests.iter().enumerate() {
                 let reasons = cas_store::delivery_reasons_for_task(root, &r.task).unwrap();
                 assert_eq!(reasons.iter().any(|row| row.reason == "ci_red"), i == 2);
-                assert!(reasons.iter().filter_map(|row| row.detail.as_deref()).all(|d| !d.contains("fixture-secret")));
+                let details = reasons.iter().filter_map(|row| row.detail.as_deref());
+                assert!(details.clone().all(safe));
+                if i < 2 { assert!(details.into_iter().any(|line| line.contains(cause))); }
             }
+            // Without the setup step the unfamiliar message proves nothing.
+            fail(1, 3);
+            assert!(matches!(cas::factory_build_routing::Application.ci_status(root, &requests[1]), CiStatus::Red { .. }));
             // Missing metadata must not match attempt one. A later attempt
             // can also fail before the retry reads it.
-            relay(0, None).await;
-            relay(1, Some(3)).await;
-            assert!(!cas::factory_ci_retry::is_infrastructure_attempt(
-                root, &format!("https://github.com/{repo}/actions/runs/78"), 78, 2, &requests[1].sha, &first.branch,
-            ));
-            assert!(!cas::factory_ci_retry::is_infrastructure_attempt(
-                root, "https://github.com/org/other/actions/runs/78", 78, 2, &requests[1].sha, &requests[1].branch,
-            ));
+            relay(0, None, true).await;
+            relay(1, Some(3), true).await;
+            let run_url = format!("https://github.com/{repo}/actions/runs/78");
+            let decision = |url: &str, branch: &str| failure_relay(root, None, url, 78, 2, &requests[1].sha, branch);
+            assert_eq!(decision(&run_url, &first.branch), FailureRelay::Report);
+            assert_eq!(decision("https://github.com/org/other/actions/runs/78", &requests[1].branch), FailureRelay::Report);
             assert_eq!(notices().len(), 4);
             continue;
         }
@@ -2081,6 +2111,10 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             let mut old = saved.clone();
             old["armed_at"] = serde_json::json!("2000-01-01T00:00:00Z");
             std::fs::write(&request, serde_json::to_vec(&old).unwrap()).unwrap();
+            assert_eq!(cas::factory_ci_retry::failure_relay(
+                &fixture.cas_root, Some(&fixture.task_id), &format!("https://github.com/org/{slug}/actions/runs/77"),
+                77, 1, &fixture.receipt.commit_sha, &fixture.receipt.source_branch,
+            ), cas::factory_ci_retry::FailureRelay::Report);
         }
         if outcome == "missing-supervisor" {
             let mut orphan = saved.clone();

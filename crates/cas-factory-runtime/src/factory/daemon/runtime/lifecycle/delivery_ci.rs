@@ -1,4 +1,5 @@
 use crate::factory::daemon::mcp_hooks::mcp;
+use crate::factory_ci_retry::{FailureRelay, failure_relay};
 use super::super::{ci_watch, delivery};
 use super::{
     WorkerAttentionRelayOutcome, delivery_relay_factory_session,
@@ -493,10 +494,13 @@ pub(in super::super) fn enqueue_pr_lane_failure_relay(
     cas_dir: &std::path::Path,
     failure: &ci_watch::PrLaneFailure,
 ) -> WorkerAttentionRelayOutcome {
-    if crate::factory_ci_retry::is_infrastructure_attempt(
-        cas_dir, &failure.run_url, failure.run_id, failure.run_attempt, &failure.head_sha, &failure.branch,
+    match failure_relay(
+        cas_dir, Some(&failure.task_id), &failure.run_url, failure.run_id,
+        failure.run_attempt, &failure.head_sha, &failure.branch,
     ) {
-        return WorkerAttentionRelayOutcome::NotApplicable;
+        FailureRelay::Defer => return WorkerAttentionRelayOutcome::Pending,
+        FailureRelay::Infrastructure => return WorkerAttentionRelayOutcome::NotApplicable,
+        FailureRelay::Report => {}
     }
     let mut detail = format!(
         "Delivery PR #{} for {} failed required check {} in run {} at {} (head {}).",
@@ -718,9 +722,9 @@ pub(in super::super) fn persist_ci_watch_results(
     };
     for failure in failures {
         if failure.failing_test.is_none() && failure.merged_into.is_none()
-            && crate::factory_ci_retry::is_infrastructure_attempt(
-                cas_dir, &failure.run_url, failure.run_id, failure.run_attempt, &failure.head_sha, &failure.branch,
-            )
+            && failure_relay(
+                cas_dir, None, &failure.run_url, failure.run_id, failure.run_attempt, &failure.head_sha, &failure.branch,
+            ) != FailureRelay::Report
         {
             continue;
         }

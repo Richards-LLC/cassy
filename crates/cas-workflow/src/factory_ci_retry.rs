@@ -1618,13 +1618,56 @@ fn infra_incidents(root: &Path) -> Result<Vec<InfraIncident>> {
     }
 }
 
-/// Only suppress the watcher relay of the precise attempt already handled by
-/// the retry. Unknown, unreadable or different evidence remains actionable.
-pub fn is_infrastructure_attempt(root: &Path, url: &str, run: u64, attempt: u64, sha: &str, branch: &str) -> bool {
-    infra_incidents(root).is_ok_and(|incidents| incidents.iter().any(|i| {
+#[derive(Debug, PartialEq, Eq)]
+pub enum FailureRelay {
+    Report,
+    Defer,
+    Infrastructure,
+}
+
+/// A watcher may not own this retry, or the owner may still hold runner.lock.
+/// Read the intent *before* the receipt: the owner persists its classification
+/// before retiring the intent, so a concurrent handoff cannot miss both.
+pub fn failure_relay(
+    root: &Path, task_id: Option<&str>, url: &str, run: u64, attempt: u64, sha: &str, branch: &str,
+) -> FailureRelay {
+    if run == 0 || attempt == 0 {
+        return FailureRelay::Report;
+    }
+    let matching_repo = |repo: &str| url.eq_ignore_ascii_case(&format!("https://github.com/{repo}/actions/runs/{run}"));
+    let matching_task = |task: &str| task_id.is_none_or(|id| id == task);
+    let matches_intent = |entry: std::fs::DirEntry| {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "json") {
+            return false;
+        }
+        let Some(request) = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Retry>(&bytes).ok())
+            else { return false };
+        if request.branch != branch || request.ci_sha != sha || request.unparked.is_some()
+            || request.gate_hold.is_some() || expired(&request) || !matching_task(&request.task)
+            || path.file_stem() != Some(request.task.as_ref())
+        {
+            return false;
+        }
+        crate::store::open_task_store(root).ok().and_then(|tasks| tasks.get(&request.task).ok()).is_some_and(|task| {
+            !obsolete(&task, &request)
+                && task.deliverables.parked_branch.as_deref().is_none_or(|parked| parked == branch)
+                && crate::github_repo::origin_slug(&request.repo, Duration::from_secs(2))
+                    .is_ok_and(|slug| slug.as_deref().is_some_and(matching_repo))
+        })
+    };
+    let pending = std::fs::read_dir(directory(root))
+        .is_ok_and(|entries| entries.flatten().any(matches_intent));
+    if infra_incidents(root).is_ok_and(|incidents| incidents.iter().any(|i| {
         i.run == run && i.attempt == attempt && i.sha == sha && i.branch == branch
-            && url.eq_ignore_ascii_case(&format!("https://github.com/{}/actions/runs/{run}", i.repo))
-    }))
+            && matching_repo(&i.repo) && matching_task(&i.task)
+    })) {
+        FailureRelay::Infrastructure
+    } else if pending {
+        FailureRelay::Defer
+    } else {
+        FailureRelay::Report
+    }
 }
 
 fn infrastructure_failure(

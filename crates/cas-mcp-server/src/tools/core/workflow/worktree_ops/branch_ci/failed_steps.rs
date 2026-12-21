@@ -1,31 +1,47 @@
 //! Only the armed retry may act on runner failures. Admission remains red.
-use super::{check_run_failed, check_run_workflow_id, fetch_branch_ci, gh_api_get, select_latest_check_runs};
+use super::{check_run_failed, check_run_workflow_id, fetch_branch_ci, gh_api_get, is_test_check_run, select_latest_check_runs};
 use crate::factory_ci_retry::CiStatus;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-// Workflow output is untrusted. Persist only fixed descriptions, never
-// arbitrary step names, credentials or annotation fragments.
 fn setup(step: &str) -> bool {
     matches!(step, "Initialize containers" | "Set up job" | "Pull service container" | "Runner lost")
 }
 
-fn cause(message: &str) -> Option<(&'static str, &'static str)> {
-    let line = message.lines().find(|line| !line.trim().is_empty())?.to_ascii_lowercase();
+// Without a failed step only a known runner diagnostic identifies setup.
+fn setup_from_error(line: &str) -> Option<&'static str> {
+    let line = line.to_ascii_lowercase();
     if line.contains("runner lost communication with the server") {
-        Some(("Runner lost", "Runner lost communication with the server"))
-    } else if line.contains("toomanyrequests") {
-        Some(("Pull service container", "Docker pull failed due to registry rate limiting"))
-    } else if line.contains("authentication required - incorrect username or password")
-        || (line.contains("docker pull failed") && line.contains("authentication required"))
+        Some("Runner lost")
+    } else if line.contains("toomanyrequests") || line.contains("docker pull failed")
+        || line.contains("authentication required - incorrect username or password")
     {
-        Some(("Pull service container", "Docker pull failed because authentication was required"))
-    } else if line.contains("docker pull failed") {
-        Some(("Pull service container", "Docker pull failed"))
+        Some("Pull service container")
     } else {
         None
     }
+}
+
+// Redact before truncation, including quoted values, prefixed registry
+// variables, URL userinfo and query strings. Keep the surrounding error.
+fn diagnostic(line: &str) -> String {
+    static SENSITIVE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?ix)
+            \S* (?: :// | @ ) \S*
+            | (?:authorization|cookie) \s* : .*
+            | (?:basic|bearer|token) \s+ \S+
+            | (?: [\w.-]+ ["']? \s* = | [\w.-]*(?:password|passwd|secret|token|api[_-]?key|auth) ["']? \s* : )
+              \s* (?: "(?:\\.|[^"\\])*"? | '(?:\\.|[^'\\])*'? | \S+ )
+        "#).expect("CI diagnostic fields")
+    });
+    let line = crate::tools::service::agent_search_system::system::redact_known_credentials(line);
+    let safe = SENSITIVE.replace_all(&line, "[redacted]");
+    let safe = cas_project::ai_enrichment::redact_string(&safe);
+    if cas_core::secrets::first_secret(&safe).is_some() {
+        return "[redacted]".into();
+    }
+    safe.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>')).take(180).collect()
 }
 
 // A commit can also have deployments, dispatches or a fork's PR. Only
@@ -34,9 +50,7 @@ fn delivery_run(run: &Value, repo: &str, branch: &str, sha: &str, id: u64) -> bo
     let same_repo = |key: &str| run[key]["full_name"].as_str().is_some_and(|r| r.eq_ignore_ascii_case(repo));
     run["id"] == id && run["head_sha"] == sha && run["head_branch"] == branch
         && same_repo("repository") && same_repo("head_repository") && run["name"] == "CI"
-        && matches!((run["event"].as_str(), run["path"].as_str()),
-            (Some("push" | "pull_request"), Some(".github/workflows/ci.yml" | ".github/workflows/ci.yaml"))
-            | (Some("push"), Some(".github/workflows/lane.yml" | ".github/workflows/lane.yaml")))
+        && matches!(run["event"].as_str(), Some("push" | "pull_request"))
 }
 
 /// Match the complete set of red checks to their Actions jobs, including
@@ -74,7 +88,11 @@ pub(super) fn classify(cwd: &Path, repo: &str, branch: &str, sha: &str, url: &st
     let mut pending = false;
     for (id, mut checks) in failed {
         let run = read(format!("actions/runs/{id}"))?;
-        let authorized = delivery_run(&run, repo, branch, sha, id);
+        // CI is selected by name at arm time. A validation check, not the
+        // workflow filename, distinguishes delivery CI from a deployment.
+        let authorized = delivery_run(&run, repo, branch, sha, id) && checks.values().any(|check| {
+            check["name"].as_str().is_some_and(|name| is_test_check_run(check, name))
+        });
         let response = read(format!("actions/runs/{id}/jobs"))?;
         let jobs = response["jobs"].as_array()?;
         if response["total_count"].as_u64()? != jobs.len() as u64 {
@@ -96,6 +114,9 @@ pub(super) fn classify(cwd: &Path, repo: &str, branch: &str, sha: &str, url: &st
                 return None;
             }
             let check = checks.remove(job["html_url"].as_str()?)?;
+            if check["name"].as_str()? != job["name"].as_str()? {
+                return None;
+            }
             let number = job["run_attempt"].as_u64()?;
             if number == 0 || run["run_attempt"] != number || attempt.replace(number).is_some_and(|prior| prior != number) {
                 return None;
@@ -112,18 +133,16 @@ pub(super) fn classify(cwd: &Path, repo: &str, branch: &str, sha: &str, url: &st
             }
             let check_id = check["id"].as_u64()?;
             let annotations = read(format!("check-runs/{check_id}/annotations"));
-            let message = annotations.as_ref().and_then(Value::as_array)
-                .and_then(|rows| rows.iter().find(|a| a["annotation_level"] == "failure"))
-                .and_then(|a| a["message"].as_str())
-                .or_else(|| check.pointer("/output/summary").and_then(Value::as_str))
-                .unwrap_or_default();
-            let reason = cause(message);
-            let step = steps.first().copied().or_else(|| reason.map(|(step, _)| step))?;
+            let line = annotations.as_ref().and_then(Value::as_array).into_iter().flatten()
+                .filter(|row| row["annotation_level"] == "failure")
+                .filter_map(|row| row["message"].as_str())
+                .chain(check.pointer("/output/summary").and_then(Value::as_str))
+                .chain(check.pointer("/output/title").and_then(Value::as_str))
+                .flat_map(str::lines).map(str::trim).find(|s| !s.is_empty())
+                .unwrap_or("GitHub supplied no error detail");
+            let step = steps.first().copied().or_else(|| setup_from_error(line))?;
             if authorized {
-                detail = Some(match reason {
-                    Some((_, line)) => format!("{step} — {line}"),
-                    None => step.to_owned(),
-                });
+                detail = Some(format!("{step} — {}", diagnostic(line)));
             }
         }
         if !pending {

@@ -45,7 +45,7 @@ Apple Silicon setup remains unverified.
 
 ```sh
 SKILL="$PWD/.codex/skills/cas-walkthrough-video"
-python3 "$SKILL/scripts/render.py" "$SKILL/example/walkthrough.json" --root . --out ./review --tts kokoro --srt
+python3 "${SKILL}/scripts/render.py" "${SKILL}/example/walkthrough.json" --root . --out ./review --tts kokoro --srt
 ```
 
 Copy the JSON for your own script. Each chapter starts fresh at a file relative

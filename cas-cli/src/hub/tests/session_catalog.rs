@@ -134,9 +134,7 @@ async fn claude_picker_refreshes_only_the_routed_session_and_rechecks_the_pick()
     use std::os::unix::fs::PermissionsExt;
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::{header, method, path}};
 
-    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let cas = crate::test_env_guard::fake_cas_on_path();
-    env.set("PATH", cas.path());
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let account = env.home().join(".claude-work");
     let (project, pick) = claude_gateway_picker(&account).await;
     let gateway = MockServer::start().await;
@@ -200,6 +198,8 @@ async fn claude_picker_refreshes_only_the_routed_session_and_rechecks_the_pick()
     assert_eq!(after.pop().as_deref(), Some(fresh));
     assert_eq!(after.pop().as_deref(), Some("local-only"));
     assert_eq!(after, baseline);
+    assert!(!read("direct").await.0.iter().any(|id| id == fresh));
+    assert_eq!(gateway.received_requests().await.unwrap().len(), 1);
     assert_eq!(pick(fresh).await.unwrap(), format!("/model {fresh}"));
     gateway.reset().await;
     assert!(pick(fresh).await.is_err(), "a withdrawn ID must not reach the pane");

@@ -233,7 +233,10 @@ pub fn close_cycle_verdict(
 ) -> cas_store::Result<Option<cas_types::Verification>> {
     match dispatch {
         Some(dispatch) if dispatch.state == cas_types::VerificationDispatchState::Resolved => {
-            cas_store::get_verification_for_dispatch(root, &dispatch.id)
+            // An unbound system rejection can veto reuse, but cannot be
+            // attributed to the verifier or authorize a typed close.
+            let (_, verdict) = cas_store::current_verification(root, &dispatch.task_id)?;
+            Ok(verdict.filter(|row| row.dispatch_id.as_deref() == Some(&dispatch.id)))
         }
         None => Ok(legacy.filter(|row| row.dispatch_id.is_none()).cloned()),
         _ => Ok(None),

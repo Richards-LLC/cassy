@@ -32,6 +32,7 @@ pub fn get_latest_verification_dispatch(
 pub(super) fn latest_for_task_with_conn(
     conn: &Connection,
     task_id: &str,
+    cycle: Option<&VerificationDispatch>,
 ) -> Result<Option<Verification>> {
     let verification = conn
         .query_row(
@@ -39,8 +40,11 @@ pub(super) fn latest_for_task_with_conn(
                     dispatch_id, issuer_agent_id, status, confidence, summary, files_reviewed,
                     duration_ms, created_at, status_detail, duration_source
              FROM verifications WHERE task_id = ?1
-             ORDER BY created_at DESC LIMIT 1",
-            params![task_id],
+               AND (?2 IS NULL OR dispatch_id = ?2
+                    OR (dispatch_id IS NULL AND provenance = 'system'
+                        AND status = 'rejected' AND created_at >= ?3))
+             ORDER BY created_at DESC, dispatch_id IS NULL DESC, id DESC LIMIT 1",
+            params![task_id, cycle.map(|d| &d.id), cycle.map(|d| d.requested_at.to_rfc3339())],
             SqliteVerificationStore::parse_verification,
         )
         .optional()
@@ -55,9 +59,9 @@ pub(super) fn latest_for_task_with_conn(
     }
 }
 
-/// Review metadata for recovery. A late verdict stays in task history but
-/// only the current dispatch's own row (including a question) describes it.
-/// Pre-dispatch tasks retain their unbound legacy verdict.
+/// A system rejection recorded during this cycle can veto recovery even
+/// without a dispatch ID. Only the exact review can supply approval. Filter
+/// before ordering so a late verdict for an older dispatch hides neither.
 pub fn current_verification(
     cas_dir: &Path,
     task_id: &str,
@@ -66,10 +70,8 @@ pub fn current_verification(
     let conn = crate::shared_db::lock_connection(&store.conn)?;
     let tx = conn.unchecked_transaction()?;
     let dispatch = get_latest_verification_dispatch_with_conn(&tx, task_id)?;
-    let verdict = match &dispatch {
-        Some(d) => get_verification_for_dispatch_with_conn(&tx, &d.id)?,
-        None => latest_for_task_with_conn(&tx, task_id)?.filter(|row| row.dispatch_id.is_none()),
-    };
+    let verdict = latest_for_task_with_conn(&tx, task_id, dispatch.as_ref())?
+        .filter(|row| dispatch.is_some() || row.dispatch_id.is_none());
     tx.commit()?;
     Ok((dispatch, verdict))
 }

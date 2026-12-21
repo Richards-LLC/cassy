@@ -1074,16 +1074,7 @@ impl CasCore {
         };
         let approved_verification = match report_gate.approval() {
             Some(approval) => Some(approval.verdict.clone()),
-            None => approved_dispatch
-                .as_ref()
-                .filter(|dispatch| {
-                    dispatch.state == cas_types::VerificationDispatchState::Resolved
-                })
-                .and_then(|dispatch| {
-                    cas_store::get_verification_for_dispatch(&self.cas_root, &dispatch.id)
-                        .ok()
-                        .flatten()
-                }),
+            None => close_cycle_verdict(&self.cas_root, approved_dispatch.as_ref(), None).ok().flatten(),
         };
         include_approved_verification_delivery_commits(
             &mut task_commit_identity,

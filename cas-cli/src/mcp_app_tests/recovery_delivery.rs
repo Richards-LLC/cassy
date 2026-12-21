@@ -1791,11 +1791,20 @@ async fn late_verdict_cannot_change_close_or_startup_recovery_cas_c8023() {
         let dispatch = cas_store::get_latest_verification_dispatch(&root, TASK).unwrap();
         let verdict = close_cycle_verdict(&root, dispatch.as_ref(), Some(&history)).unwrap().unwrap();
         assert_eq!(verdict.status, current);
-        let recovery = crate::supervisor_continuity::bounded_recovery(
+        let recovery = || crate::supervisor_continuity::bounded_recovery(
             &root, owner, std::time::Duration::from_secs(30),
         ).unwrap();
-        assert_eq!(recovery.contains(&format!("task action=close id={TASK}")),
-            current == VerificationStatus::Approved, "{current}: {recovery}");
+        let close = format!("task action=close id={TASK}");
+        assert_eq!(recovery().contains(&close), current == VerificationStatus::Approved);
+
+        // An internal decision can veto recovery, never supply an approval.
+        let mut system = cas_types::Verification::new("ver-system".into(), TASK.into());
+        system.provenance = cas_types::VerificationProvenance::System;
+        system.status = late;
+        cas_store::add_system_verification(&root, &system).unwrap();
+        assert!(!recovery().contains(&close));
+        let reusable = close_cycle_verdict(&root, dispatch.as_ref(), None).unwrap();
+        assert!(!reusable.is_some_and(|row| row.status == VerificationStatus::Approved));
     }
 }
 

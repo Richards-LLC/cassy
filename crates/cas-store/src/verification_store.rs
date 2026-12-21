@@ -4596,7 +4596,7 @@ impl VerificationStore for SqliteVerificationStore {
 
     fn get_latest_for_task(&self, task_id: &str) -> Result<Option<Verification>> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
-        latest_for_task_with_conn(&conn, task_id)
+        latest_for_task_with_conn(&conn, task_id, None)
     }
 
     fn get_latest_for_task_by_type(

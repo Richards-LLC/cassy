@@ -195,7 +195,7 @@ pub fn current(
     if dispatch.state != cas_types::VerificationDispatchState::Resolved {
         return Ok(None);
     }
-    let verdict = cas_store::get_verification_for_dispatch(root, &dispatch.id)
+    let verdict = close_cycle_verdict(root, Some(&dispatch), None)
         .map_err(|error| format!("Cannot read exact delivery verdict: {error}"))?;
     if !verdict.is_some_and(|verdict| {
         verdict.verification_type == VerificationType::Task

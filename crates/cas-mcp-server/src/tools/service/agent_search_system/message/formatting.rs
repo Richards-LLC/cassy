@@ -176,9 +176,18 @@ pub fn wake_attempt_narrative(
 ) -> String {
     use cas_store::{ObservationStatus, WakeAttempt};
     let line = match (attempt, wake) {
-        (_, ObservationStatus::Observed) => {
-            "wake evidence: this message was injected into a turn on the recipient's side \
-             (hook surfacing receipt)."
+        (WakeAttempt::Fired, ObservationStatus::Observed) => {
+            "wake evidence: Cassy nudged this recipient, and this message was injected into a \
+             turn on the recipient's side (hook surfacing receipt)."
+        }
+        // GH #2949: a later turn's hook showing the row is passive surfacing.
+        (WakeAttempt::Failed, ObservationStatus::Observed) => {
+            "wake evidence: Cassy's wake FAILED (see wake_attempt_detail); this message was \
+             later injected into a turn by its hook, which does not mean this message woke the recipient."
+        }
+        (WakeAttempt::NotAttempted, ObservationStatus::Observed) => {
+            "wake evidence: Cassy attempted no wake for this message; it was later injected into \
+             a turn by its hook, which does not mean this message woke the recipient."
         }
         (WakeAttempt::Fired, ObservationStatus::Unobserved) => {
             "wake evidence: Cassy DID nudge this recipient's pane, and no turn is recorded as \
@@ -210,7 +219,11 @@ pub fn recipient_verdict(
 ) -> String {
     use cas_store::{DeliveryStage, SurfacingSource};
     let how = if report.wake == cas_store::ObservationStatus::Observed {
-        Some("its turn started with this message")
+        Some(if report.wake_attempt == cas_store::WakeAttempt::Fired {
+            "its turn started with this message"
+        } else {
+            "a later turn showed this message; Cassy recorded no wake for it"
+        })
     } else {
         match report.recipient_receipt {
             Some(SurfacingSource::ObservedWake) => Some("its turn started with this message"),

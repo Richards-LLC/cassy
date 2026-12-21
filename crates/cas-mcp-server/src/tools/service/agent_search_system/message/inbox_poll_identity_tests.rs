@@ -69,8 +69,9 @@ fn every_wake_attempt_state_reads_differently() {
     );
 }
 
-/// A confirmed surfacing outranks whatever the nudge did: the message
-/// demonstrably reached a turn.
+/// A confirmed surfacing is reported whatever the nudge did: the message
+/// demonstrably reached a turn. GH #2949: only a fired nudge may read as the
+/// message's own wake; a later turn's hook surfacing is passive.
 #[test]
 fn an_observed_wake_reports_the_surfacing_regardless_of_the_nudge() {
     use cas_store::{ObservationStatus, WakeAttempt};
@@ -81,6 +82,8 @@ fn an_observed_wake_reports_the_surfacing_regardless_of_the_nudge() {
     ] {
         let line = super::wake_attempt_narrative(attempt, ObservationStatus::Observed);
         assert!(line.contains("injected into a turn"), "{attempt}: {line}");
+        assert_eq!(line.contains("does not mean this message woke"),
+            attempt != WakeAttempt::Fired, "{attempt}: {line}");
     }
 }
 

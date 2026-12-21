@@ -174,6 +174,23 @@ fn wants_wake_text(prompt: &str) -> bool {
     }
 }
 
+/// GH #2949: the wake a directed supervisor message asked for, read from the
+/// origin and markers QueueSelect reads. Status reports it apart from what the
+/// daemon did and from a later hook surfacing. `None` for rows classified
+/// elsewhere, such as CAS events and interrupts.
+pub fn wake_request(
+    row: &QueuedPrompt, supervisor: &str, agents: &[cas_types::Agent], is_peer_copy: fn(&str) -> bool,
+) -> Option<&'static str> {
+    sender(row, supervisor, agents, is_peer_copy)?;
+    Some(if !wants_wake(row) {
+        "quiet (wake=false, kind=receipt or a pure acknowledgement): no wake; read at the recipient's next turn"
+    } else if waking_kind(&row.prompt) {
+        "immediate (ask, answer, blocker, ready or merge request): wakes an idle supervisor at once, past the burst debounce and sender-pair cap"
+    } else {
+        "debounced (directed message): wakes an idle supervisor after the burst debounce unless the sender-pair cap holds it"
+    })
+}
+
 /// A daemon-local legacy hold can remove a passenger after QueueSelect.
 /// Charge only the eligible sender pairs still represented in this handoff.
 pub fn filter_batch_senders(

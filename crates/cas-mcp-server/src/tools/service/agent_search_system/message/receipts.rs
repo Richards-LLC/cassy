@@ -72,6 +72,8 @@ impl CasService {
 
         match report {
             Some(mut r) => {
+                // The store's only wake observation is the hook receipt.
+                let hook_surfaced_at = r.wake_observed_at;
                 enrich_report_from_harness_artifact(&self.inner.cas_root, &mut r);
                 // cas-893c AC2: `delivered_at` is only transport handoff (the
                 // teams-inbox write / PTY inject succeeding). cas-4fb9 adds
@@ -199,15 +201,36 @@ impl CasService {
                     factory.delivery_stalled_normal_secs
                 };
                 let verdict_line = recipient_verdict(&r, now, escalate_after_secs);
-                let wake_target = if r.target == "supervisor" {
-                    crate::store::open_agent_store(&self.inner.cas_root).ok()
-                        .and_then(|store| store.list(None).ok())
-                        .and_then(|agents| agents.into_iter().filter(|agent| agent.role == cas_types::AgentRole::Supervisor
-                            && agent.factory_session == r.factory_session).max_by_key(|agent| agent.registered_at))
-                        .map(|agent| agent.name).unwrap_or_else(|| r.target.clone())
-                } else { r.target.clone() };
+                let agents = crate::store::open_agent_store(&self.inner.cas_root).ok()
+                    .and_then(|store| store.list(None).ok()).unwrap_or_default();
+                let supervisor = agents.iter().filter(|agent| agent.role == cas_types::AgentRole::Supervisor
+                        && if r.target == "supervisor" { agent.factory_session == r.factory_session } else { agent.name == r.target })
+                    .max_by_key(|agent| agent.registered_at).map(|agent| agent.name.clone());
+                let wake_target = supervisor.clone().unwrap_or_else(|| r.target.clone());
                 let wake_cost_line = crate::supervisor_message_wakes::report(&self.inner.cas_root, &wake_target)
                     .unwrap_or_else(|error| format!("directed_message_wake_cost: unavailable ({error})\n"));
+                // GH #2949: what the sender asked for, what Cassy did and a
+                // later turn's hook showing the row are separate facts.
+                let wake_request_line = supervisor.as_deref().and_then(|supervisor| {
+                    let row = queue.queued_prompt(notification_id).ok().flatten()?;
+                    crate::supervisor_message_wakes::wake_request(&row, supervisor, &agents,
+                        |prompt| super::parse_peer_copy(prompt).is_some())
+                }).map(|request| format!("wake_request: {request}\n")).unwrap_or_default();
+                let passive_line = match hook_surfaced_at {
+                    Some(at) if r.wake_observed_at == Some(at) && r.wake_attempt != cas_store::WakeAttempt::Fired => {
+                        let hold = match r.holding_detail.as_deref().or(r.wake_attempt_detail.as_deref()) {
+                            Some(detail) => format!("last recorded hold: {detail}"),
+                            None if r.wake_gate_declines > 0 => format!("{} declined wakes", r.wake_gate_declines),
+                            None => "no hold, declined wake or wake attempt is recorded".into(),
+                        };
+                        format!(
+                            "passive_surfacing: a later turn's hook showed this message {}s after it was queued \
+                             and Cassy recorded no wake for it, so it is not evidence this message woke {wake_target} ({hold}).\n",
+                            (at - r.enqueued_at).num_seconds().max(0)
+                        )
+                    }
+                    _ => String::new(),
+                };
                 let headline_status = if r.stage == cas_store::DeliveryStage::Suppressed {
                     r.stage.to_string()
                 } else {
@@ -219,7 +242,9 @@ impl CasService {
                      {wake_cost_line}\
                      stage: {}  pending_reason: {}  wake: {}  wake_attempt: {}  wake_gate_declines: {}  \
                      reaction: {}  confirmation_source: {}\n\
+                     {wake_request_line}\
                      {wake_attempt_line}\
+                     {passive_line}\
                      {receipt_line}\
                      {transport_line}\
                      {pending_deadline_line}\

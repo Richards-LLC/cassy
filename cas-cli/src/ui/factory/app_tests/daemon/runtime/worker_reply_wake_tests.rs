@@ -24,3 +24,8 @@ async fn a_landed_worker_ready_stays_state_after_the_alarm_threshold_cas_2961() 
 async fn a_ready_naming_a_new_tip_wakes_the_idle_supervisor_cas_2961() {
     real::a_ready_naming_a_new_tip_wakes_the_idle_supervisor_cas_2961().await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_actionable_review_wakes_the_idle_codex_supervisor_once_gh_2949() {
+    real::an_actionable_review_wakes_the_idle_codex_supervisor_once_gh_2949().await;
+}

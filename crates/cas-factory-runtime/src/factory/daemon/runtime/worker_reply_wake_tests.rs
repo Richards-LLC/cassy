@@ -119,6 +119,109 @@ pub async fn a_capped_worker_ask_wakes_the_idle_supervisor_at_once_cas_922d() {
     assert_eq!(wake_attempt(&mut daemon, id).await, cas_store::WakeAttempt::Fired);
 }
 
+/// Send as the registered worker through the real coordination tool.
+async fn worker_sends(cas_dir: &std::path::Path, fields: serde_json::Value) -> i64 {
+    let body = fields["message"].as_str().unwrap().to_string();
+    let mut request = serde_json::json!({"action": "message", "target": "supervisor", "summary": "Review of cas-21f1"});
+    request.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    let sent = test_hooks().service_for(cas_dir, "worker-id".into())
+        .coordination(Parameters(serde_json::from_value(request).unwrap())).await.unwrap();
+    assert_ne!(sent.is_error, Some(true), "{sent:?}");
+    rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap()
+        .query_row("SELECT MAX(id) FROM prompt_queue WHERE instr(prompt, ?) > 0", [body], |row| row.get(0))
+        .expect("the message is queued")
+}
+
+/// GH #2949: a worker's finished review waited 29 minutes for an idle Codex
+/// supervisor with no wake attempt, until an operator turn's hook showed it.
+/// The actionable answer wakes the idle supervisor once, on the first pass.
+/// A receipt and a wake=false FYI stay quiet with their reason, and a later
+/// turn's hook showing them is reported as passive, never as their wake.
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn an_actionable_review_wakes_the_idle_codex_supervisor_once_gh_2949() {
+    use super::supervisor_single_turn_tests::{fixture_child, fixture_for, settle_injected_writes};
+    use std::time::Duration;
+    if !fixture_child("ui::factory::daemon::runtime::worker_reply_wake_tests::an_actionable_review_wakes_the_idle_codex_supervisor_once_gh_2949") {
+        return;
+    }
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Codex).await;
+    env.set("CAS_FACTORY_SESSION", &daemon.session_name);
+    let cas_dir = daemon.app.cas_dir().to_path_buf();
+    let mut worker =
+        cas_types::Agent::new_with_role("worker-id".into(), WORKER.into(), cas_types::AgentRole::Worker);
+    worker.factory_session = Some(daemon.session_name.clone());
+    crate::store::open_agent_store(&cas_dir).unwrap().register(&worker).unwrap();
+    let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
+    let report = |id| queue.message_delivery_report(id).unwrap().unwrap();
+    let typed = || std::fs::read_to_string(root.path().join("input")).unwrap();
+
+    let receipt = worker_sends(&cas_dir, serde_json::json!({
+        "kind": "receipt", "message": "Review receipt: started reviewing cas-21f1."})).await;
+    let fyi = worker_sends(&cas_dir, serde_json::json!({
+        "wake": false, "message": "FYI: partial review notes for cas-21f1 are in the artifact."})).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while [receipt, fyi].iter().any(|id| report(*id).holding_detail.is_none()) {
+            daemon.process_prompt_queue().await.unwrap();
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("quiet rows are held with a reason");
+    let answer = worker_sends(&cas_dir, serde_json::json!({"kind": "answer",
+        "message": "Review of cas-21f1: REQUEST CHANGES. The guard misses the parked anchor; repair on the existing worker."})).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while report(answer).wake_attempt != cas_store::WakeAttempt::Fired {
+            daemon.process_prompt_queue().await.unwrap();
+            settle_injected_writes(&mut daemon).await;
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap_or_else(|_| panic!("the answer wakes the idle supervisor without aging: {:?}", report(answer)));
+    for _ in 0..3 {
+        daemon.process_prompt_queue().await.unwrap();
+        settle_injected_writes(&mut daemon).await;
+    }
+    let input = typed();
+    assert_eq!(input.matches(&format!("(msg {answer})")).count(), 1, "one wake: {input:?}");
+    for id in [receipt, fyi] {
+        let quiet = report(id);
+        assert!(!input.contains(&format!("(msg {id})")), "{input:?}");
+        assert_eq!(quiet.wake_attempt, cas_store::WakeAttempt::NotAttempted, "{quiet:?}");
+        assert!(quiet.holding_detail.as_deref().is_some_and(|hold| hold.contains("wake=false")), "{quiet:?}");
+    }
+
+    // The operator's next turn: its hook shows the quiet rows passively.
+    let supervisor = daemon.app.supervisor_name().to_string();
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    env.set("CAS_AGENT_NAME", &supervisor);
+    env.set("CAS_FACTORY_SUPERVISOR_CLI", "codex");
+    let hook = cas_core::hooks::types::HookInput {
+        session_id: "gh-2949-supervisor".into(),
+        cwd: root.path().to_string_lossy().into_owned(),
+        hook_event_name: "UserPromptSubmit".into(),
+        user_prompt: Some("status?".into()),
+        agent_role: Some("supervisor".into()),
+        ..Default::default()
+    };
+    let turn = test_hooks().handle_user_prompt_submit(&hook, Some(cas_dir.as_path())).unwrap();
+    let shown = turn.user_prompt_context().unwrap_or_default();
+    assert!(shown.contains("Review receipt: started") && shown.contains("partial review notes"), "{shown}");
+    for id in [receipt, fyi] {
+        assert_eq!(report(id).wake_attempt, cas_store::WakeAttempt::NotAttempted, "a hook receipt is not a wake attempt");
+        let text = supervisor_status(&cas_dir, id).await;
+        for expected in ["wake_request: quiet", "passive_surfacing:", "Cassy recorded no wake for it", "wake=false"] {
+            assert!(text.contains(expected), "{expected}: {text}");
+        }
+        assert!(!text.contains("its turn started with this message"), "{text}");
+    }
+    assert!(supervisor_status(&cas_dir, answer).await.contains("wake_request: immediate"));
+}
+
+async fn supervisor_status(cas_dir: &std::path::Path, id: i64) -> String {
+    let result = test_hooks().service_for(cas_dir, "single-sup".into()).coordination(Parameters(
+        serde_json::from_value(serde_json::json!({"action": "message_status", "notification_id": id})).unwrap(),
+    )).await.unwrap();
+    result.content.iter().filter_map(|c| c.as_text().map(|t| t.text.clone())).collect()
+}
+
 /// GH #1780 part 1: answering a supervisor's ask must not require the worker
 /// to repeat kind=answer. Unsolicited status from that same worker stays capped.
 // app-test #[tokio::test(flavor = "current_thread")]

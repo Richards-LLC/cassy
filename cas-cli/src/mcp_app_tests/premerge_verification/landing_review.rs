@@ -112,20 +112,24 @@ async fn review_before_integration_cas_1cd6() {
             run(repo, &["update-ref", "refs/remotes/origin/main", "main"]);
         }
         let held = core.worktree_merge(LANE, false, Some(ID), false, Some(false), false, None).await.unwrap_err();
-        if ahead {
-            let paths = |base: &str| run(repo, &["diff", "--name-only", base, LANE]);
-            eprintln!("local={:?} published={:?} auto={first:?} direct={:?} dispatch={:?}",
-                paths("main"), paths(&published), publications(), held.data);
-            assert_eq!(paths("main"), "docs/guide.md");
-            assert_eq!(paths(&published), "crates/widget/src/gear.rs\ndocs/guide.md");
-            continue;
-        }
         assert!(first.is_empty(), "automatic staging published before review: {first:?}");
+        assert!(publications().is_empty(), "direct merge published before approval: {held}");
         let latest = |id: &str| cas_store::get_latest_verification_dispatch(&root, id).unwrap().unwrap();
         let review = latest(ID);
         assert_eq!(held.data.as_ref().unwrap()["dispatch_id"], review.id, "{held}");
+        if ahead {
+            let paths = |base: &str| run(repo, &["diff", "--name-only", base, LANE]);
+            eprintln!("local={:?} published={:?} auto={first:?} direct={:?} dispatch={}",
+                paths("main"), paths(&published), publications(), review.id);
+            assert_eq!(paths("main"), "docs/guide.md");
+            assert_eq!(paths(&published), "crates/widget/src/gear.rs\ndocs/guide.md");
+            assert_eq!(candidate_for_dispatch(&root, &review).unwrap().unwrap().target_sha, published);
+            let input = automatic::prompt(&core, &f.task(), &review).unwrap().lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .find(|value| value.get("verification_tier").is_some()).unwrap();
+            assert_eq!(input["verification_tier"], 1, "the verifier reviews production code");
+        }
         assert!(record_queued_merge(&root, &review.id));
-        assert!(publications().is_empty(), "direct merge published before approval");
         eprintln!("mixed={mixed} {:?} first review, auto={first:?}, direct={:?}", start.elapsed(), publications());
         if mixed {
             let peer = &parked[1];
@@ -152,6 +156,11 @@ async fn review_before_integration_cas_1cd6() {
         assert_eq!(built.len(), 1, "{detail}");
         assert!(!landed(repo, &good.sha, "origin/main") && crate::factory_ci_retry::is_armed(&root, ID), "{detail}");
         let head = built.last().unwrap();
+        if ahead {
+            assert_eq!(run(repo, &["rev-parse", &format!("{head}^1")]), published);
+            assert_eq!(run(repo, &["rev-parse", &format!("{head}^2")]), good.sha);
+            continue;
+        }
         fs::write(root.join(format!("{head}.green")), "").unwrap();
         crate::factory_ci_retry::retry_pending(&root, SESSION).await.unwrap();
         assert_eq!(run(repo, &["rev-parse", "origin/main"]), *head, "{:?}", cas_store::delivery_reasons_for_task(&root, ID));

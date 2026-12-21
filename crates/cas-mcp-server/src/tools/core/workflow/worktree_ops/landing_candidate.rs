@@ -528,8 +528,8 @@ impl Engine<'_> {
             return;
         };
         // Generation can take minutes. Never publish a stale local batch.
-        if !kept.iter().all(|member| (self.standing)(member) == Some(true) && self.review_stands(member, None)) {
-            state.waiting.splice(0..0, kept);
+        if !kept.iter().all(|member| (self.standing)(member) == Some(true) && self.review_stands(member, tip, None)) {
+            state.pending_batches.insert(0, kept);
             return;
         }
         let reference = format!("factory/candidate/{}/{head}", namespace(first));
@@ -575,7 +575,7 @@ impl Engine<'_> {
         // A saved queue can predate review-first staging or hold an approval
         // that no longer covers this tip. Leave those deliveries to their
         // review entry points while their eligible peers proceed.
-        let ready = |member: &Member| standing(member) && self.review_stands(member, None);
+        let ready = |member: &Member| standing(member) && self.review_stands(member, tip, None);
         state.waiting.retain(&ready);
         state.singles.retain(&ready);
         state.retain_pending(&ready);
@@ -802,7 +802,7 @@ impl Engine<'_> {
 
     /// Publication needs a valid review. A batch peer already admitted under
     /// the target lock must still have the same dispatch and verdict.
-    fn review_stands(&self, member: &Member, admitted: Option<&Admitted>) -> bool {
+    fn review_stands(&self, member: &Member, base: &str, admitted: Option<&Admitted>) -> bool {
         use super::super::premerge_verification::Approval;
         let Ok(tasks) = crate::store::open_task_store(self.root) else { return false };
         let task = match tasks.get(&member.task) {
@@ -812,7 +812,7 @@ impl Engine<'_> {
             }
             Err(_) => return false,
         };
-        let approval = match Approval::for_landing(self.root, &task, self.repo, &member.sha, self.target) {
+        let approval = match Approval::for_landing(self.root, &task, self.repo, &member.sha, self.target, base) {
             Ok(Some(approval)) => approval,
             Ok(None) => return admitted.is_none_or(|own| own.review.is_none()),
             Err(_) => return false,
@@ -823,7 +823,7 @@ impl Engine<'_> {
             && queue_repo(&candidate.repository) == queue_repo(self.repo)
             && admitted.is_none_or(|own| own.review.as_ref().is_some_and(|(id, verdict)|
                 *id == approval.dispatch_id && *verdict == approval.verdict_id))
-            && approval.recheck(self.root, &task, false).is_ok()
+            && approval.recheck(self.root, &task, Some(base), false).is_ok()
     }
 
     /// The last step before the merge, once `member` passed every other gate
@@ -859,7 +859,8 @@ impl Engine<'_> {
         // The caller rechecks approvals under the target lock. Recheck an
         // exemption here too, before recording this member as admitted.
         let current = Admitted { task: member.task.clone(), review };
-        if current.review.is_none() && !self.review_stands(member, Some(&current)) {
+        let base = &proven.receipt.base;
+        if current.review.is_none() && !self.review_stands(member, base, Some(&current)) {
             return Err(refused(code::SCOPE_CHANGED, format!(
                 "Cannot confirm the review exemption for {} at {}. Retry worktree_merge for the current delivery.",
                 member.task, member.sha,
@@ -868,7 +869,7 @@ impl Engine<'_> {
         let candidate = state.candidate.as_mut().expect("candidate in flight");
         let members = candidate.members.clone();
         candidate.admitted.retain(|own| own.task != member.task
-            && members.iter().any(|queued| queued.task == own.task && self.review_stands(queued, Some(own))));
+            && members.iter().any(|queued| queued.task == own.task && self.review_stands(queued, base, Some(own))));
         candidate.admitted.push(current);
         let owed: Vec<&str> = members.iter().map(|own| own.task.as_str())
             .filter(|task| !candidate.admitted.iter().any(|own| own.task == *task)).collect();

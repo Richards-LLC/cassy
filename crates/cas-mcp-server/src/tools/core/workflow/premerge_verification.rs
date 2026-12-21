@@ -591,13 +591,14 @@ pub fn review_target(repo: &Path, target: &str) -> Result<String, String> {
     git(repo, &["rev-parse", target])
 }
 
-/// Refresh origin's copy of the target and refuse a diverged target before
-/// any candidate review is dispatched; the merge would refuse it afterwards.
-pub fn refresh_review_target(repo: &Path, target: &str) -> Result<(), String> {
+/// Capture the published base before deciding whether review is required.
+/// A local-only target has local authority. A failed fetch grants no exemption.
+pub fn refresh_review_target(repo: &Path, target: &str) -> Result<Option<String>, String> {
     let operations = crate::worktree::GitOperations::new(repo.to_path_buf());
-    // Offline keeps the existing local authority; the merge reports it.
-    let Ok(Some(remote)) = operations.fetch_merge_target(target) else {
-        return Ok(());
+    let remote = match operations.fetch_merge_target(target) {
+        Ok(Some(remote)) => remote,
+        Ok(None) => return Ok(operations.resolve_commit(target)),
+        Err(_) => return Ok(None),
     };
     // cas-bfa8: a train created on another machine has no local branch until
     // the merge creates it. Origin is then the only copy, so nothing diverges.
@@ -605,7 +606,7 @@ pub fn refresh_review_target(repo: &Path, target: &str) -> Result<(), String> {
         repo,
         &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{target}^{{commit}}")],
     ) else {
-        return Ok(());
+        return Ok(Some(remote));
     };
     let ordered = |older: &str, newer: &str| {
         git(repo, &["merge-base", "--is-ancestor", older, newer]).is_ok()
@@ -617,7 +618,7 @@ pub fn refresh_review_target(repo: &Path, target: &str) -> Result<(), String> {
             &remote[..remote.len().min(12)],
         ));
     }
-    Ok(())
+    Ok(Some(remote))
 }
 
 // Keep the registered refusal producer unambiguous for authority-site audits.
@@ -1173,6 +1174,10 @@ impl Candidate {
     /// cas-e4d3: does the review still cover this delivery on the current
     /// target? `Err` only when that could not be measured.
     fn validate_on_target(&self, root: &Path, task: &Task, policy: TargetAdvancePolicy) -> Result<Standing, String> {
+        self.validate_at(root, task, policy, &review_target(&self.repository, &self.target_branch)?)
+    }
+
+    fn validate_at(&self, root: &Path, task: &Task, policy: TargetAdvancePolicy, target: &str) -> Result<Standing, String> {
         let repo = &self.repository;
         match git(repo, &["rev-parse", &self.source_branch]) {
             Ok(tip) if tip == self.source_sha => {}
@@ -1184,15 +1189,14 @@ impl Candidate {
         if let Err(error) = repository_proof::verify_repository_proof(&self.proof) {
             return Ok(Standing::Changed(format!("the reviewed candidate proof is no longer valid: {error}")));
         }
-        let target = review_target(repo, &self.target_branch)?;
-        let standing = if git(repo, &["merge-base", "--is-ancestor", &self.source_sha, &target]).is_ok() {
-            Ok(match self.verify_landing(&target) {
+        let standing = if git(repo, &["merge-base", "--is-ancestor", &self.source_sha, target]).is_ok() {
+            Ok(match self.verify_landing(target) {
                 Ok(()) => Standing::Landed,
                 Err(error) => Standing::Changed(format!(
                     "{} contains the delivery, but not as reviewed: {error}", self.target_branch)),
             })
         } else {
-            self.tree_on_with_policy(&target, policy)
+            self.tree_on_with_policy(target, policy)
         };
         if matches!(standing, Ok(Standing::Changed(_) | Standing::Conflicts { .. })) {
             return standing;
@@ -1406,17 +1410,24 @@ impl Candidate {
     }
 }
 
+/// A live review covers the source's own changes against the captured base.
+/// A local branch may already contain code that hasn't been published.
+fn review_paths(repo: &Path, source: &str, base: &str) -> Option<Vec<String>> {
+    let common = git(repo, &["merge-base", base, source]).ok()?;
+    crate::delivery_identity::changed_paths(repo, &common, source)
+}
+
 /// Dispatch and publication share the same exemptions. Mechanical and
 /// sampled work cannot skip a review that is already on record.
 fn review_required(
-    root: &Path, task: &Task, repo: &Path, source: &str, target: &str,
+    root: &Path, task: &Task, repo: &Path, source: &str, target: &str, base: Option<&str>,
     report: &ReportGate, dispatched: bool,
 ) -> Result<bool, McpError> {
     use crate::harness_policy::{supervisor_harness_from_env, verification_policy, worker_harness_from_env};
     if report.covered() {
         return Ok(true);
     }
-    let fast_lane = crate::fast_lane::owns_review(root, task, repo, Some((source, target)));
+    let fast_lane = crate::fast_lane::owns_review(root, task, repo, Some((source, base.unwrap_or(target))));
     if task.task_type == cas_types::TaskType::Epic
         || (task.depth == cas_types::TaskDepth::Light && !fast_lane)
         || !verification_policy(supervisor_harness_from_env(), worker_harness_from_env()).task_required()
@@ -1430,7 +1441,7 @@ fn review_required(
     }
     // A merge request cannot supply a missing target or revive a retired
     // anchor. Both exemptions below apply only to the recorded delivery.
-    let Some(tip) = task.deliverables.factory_branch_anchor.as_deref() else {
+    let (Some(tip), Some(base)) = (task.deliverables.factory_branch_anchor.as_deref(), base) else {
         return Ok(true);
     };
     if review_tier::recorded_target(task) != Some(target)
@@ -1438,13 +1449,17 @@ fn review_required(
     {
         return Ok(true);
     }
-    if review_tier::tier_for_delivery(task, repo)
-        .is_some_and(|tier| tier.tier == review_tier::VerificationTier::Mechanical)
-    {
+    let Some(paths) = review_paths(repo, tip, base) else {
+        return Ok(true);
+    };
+    let Some(decision) = review_tier::tier_for_tip(task, tip, &paths) else {
+        return Ok(true);
+    };
+    if decision.tier == review_tier::VerificationTier::Mechanical {
         return Ok(false);
     }
     let skipped = !crate::rapid_response::verification_sampled(&task.id)
-        && crate::rapid_response::active_for_task_at(root, task, None).is_some_and(|window| {
+        && crate::rapid_response::active_for_delivery(root, repo, task, Some(&paths)).is_some_and(|window| {
             crate::rapid_response::record_skip(
                 root, &window, &task.id, "verification",
                 "pre-merge verification not sampled (one task in four runs it)",
@@ -1465,14 +1480,14 @@ impl Approval {
     /// Read the current proof without dispatching a verifier from the daemon.
     /// Only a policy exemption may return success without an approval.
     pub(super) fn for_landing(
-        root: &Path, task: &Task, repo: &Path, source_sha: &str, target: &str,
+        root: &Path, task: &Task, repo: &Path, source_sha: &str, target: &str, base: &str,
     ) -> Result<Option<Self>, McpError> {
         if !crate::config::Config::load(root).map_err(fail)?.verification_enabled() {
             return Ok(None);
         }
         let report = require_report_verdict(root, true, task, task).map_err(fail)?;
         let latest = cas_store::get_latest_verification_dispatch(root, &task.id).map_err(fail)?;
-        if !review_required(root, task, repo, source_sha, target, &report, latest.is_some())? {
+        if !review_required(root, task, repo, source_sha, target, Some(base), &report, latest.is_some())? {
             return Ok(None);
         }
         let dispatch = latest.filter(|d| d.state == cas_types::VerificationDispatchState::Resolved)
@@ -1561,11 +1576,11 @@ impl Approval {
     }
 
     pub fn validate_for_merge(&self, root: &Path, task: &Task) -> Result<(), MergeRecheck> {
-        self.recheck(root, task, true)
+        self.recheck(root, task, None, true)
     }
 
     // gate-audit[record_advance]: selector Both paths validate the approval. Only the locked merge records a target advance.
-    pub(super) fn recheck(&self, root: &Path, task: &Task, record_advance: bool) -> Result<(), MergeRecheck> {
+    pub(super) fn recheck(&self, root: &Path, task: &Task, base: Option<&str>, record_advance: bool) -> Result<(), MergeRecheck> {
         let changed = |reason: String| MergeRecheck::Changed(crate::gates::tag("G-104", reason));
         let candidate = &self.candidate;
         let unmeasured = |error: String| MergeRecheck::Unmeasured(crate::gates::tag("G-104", format!(
@@ -1589,7 +1604,11 @@ impl Approval {
         if report.covered() && !report.approves(&self.dispatch_id, &self.verdict_id) {
             return Err(changed("the approved report proof is no longer current".into()));
         }
-        match candidate.validate_on_target(root, task, self.target_advance).map_err(&unmeasured)? {
+        let standing = match base {
+            Some(sha) => candidate.validate_at(root, task, self.target_advance, sha),
+            None => candidate.validate_on_target(root, task, self.target_advance),
+        };
+        match standing.map_err(&unmeasured)? {
             Standing::Stands { target, tree } => {
                 if record_advance && self.target_advance == TargetAdvancePolicy::RequireDisjoint && target != candidate.target_sha {
                     self.record_target_advance(&target, &tree).map_err(&unmeasured)?;
@@ -2055,7 +2074,17 @@ impl CasCore {
             .and_then(|gate| gate.retire_stale(&self.cas_root))
             .map_err(|message| fail(crate::gates::tag("G-68", message)))?;
         let latest = cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id).map_err(fail)?;
-        if !review_required(&self.cas_root, task, repo, source, target, &report, latest.is_some())? {
+        // A prior dispatch already rules out both delivery-specific exemptions.
+        // Otherwise refresh once, before a skip can return from this function.
+        let mut refreshed_target = latest.is_none() && task.delivery_mode != cas_types::DeliveryMode::LocalMerge;
+        let base = if refreshed_target {
+            refresh_review_target(repo, target).map_err(fail)?
+        } else if latest.is_none() {
+            crate::worktree::GitOperations::new(repo.to_path_buf()).resolve_commit(target)
+        } else {
+            None
+        };
+        if !review_required(&self.cas_root, &current, repo, source, target, base.as_deref(), &report, latest.is_some())? {
             return Ok(None);
         }
         // A peer machine's committed evidence lands where the verifier reads,
@@ -2073,7 +2102,6 @@ impl CasCore {
         }
         let mut inherited_supervisor_call = None;
         let mut drifted_dispatch = None;
-        let mut refreshed_target = false;
         if let Some(dispatch) = latest.as_ref()
             && let Some((candidate, target_catch_up)) =
                 bound_candidate(&self.cas_root, dispatch).map_err(fail)?

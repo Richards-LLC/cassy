@@ -186,7 +186,11 @@ pub fn tier_for_delivery(task: &Task, repo: &std::path::Path) -> Option<TierDeci
         recorded_target(task)?,
         task.deliverables.factory_branch_start.as_ref().map(|start| start.base_sha.as_str()),
     )?;
-    let (mut tier, mut reason) = tier_for_paths(&identity.paths)?;
+    tier_for_tip(task, tip, &identity.paths)
+}
+
+pub(crate) fn tier_for_tip(task: &Task, tip: &str, paths: &[String]) -> Option<TierDecision> {
+    let (mut tier, mut reason) = tier_for_paths(paths)?;
     if tier == VerificationTier::Mechanical && task.labels.iter().any(|label| label == FORCE_VERIFIER_LABEL) {
         tier = VerificationTier::Standard;
         reason = format!("A supervisor set the {FORCE_VERIFIER_LABEL} label.");

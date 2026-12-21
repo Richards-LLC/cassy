@@ -1191,7 +1191,8 @@ impl CasCore {
                 let current = self.open_task_store()?.get(&approval.candidate.task_id)
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
                 let catch_up = std::time::Instant::now();
-                let validated = approval.validate_for_merge(&cas_root, &current);
+                let base = proven_landing.as_ref().map(|landing| landing.proven.receipt.base.as_str());
+                let validated = approval.recheck(&cas_root, &current, base, true);
                 tracing::info!(task_id = %approval.candidate.task_id, lap = delivery_target_lock.lap(),
                     catch_up_ms = catch_up.elapsed().as_millis() as u64, ok = validated.is_ok(),
                     "approved candidate catch-up lap");

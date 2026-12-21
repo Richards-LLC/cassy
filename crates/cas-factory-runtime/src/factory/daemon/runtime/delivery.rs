@@ -1145,7 +1145,8 @@ impl FactoryDaemon {
                     SendKey, SendOutcome, SendReceipt, dedupe_send, send_fingerprint,
                 };
 
-                let key = SendKey::new(attribution.device_id.as_deref(), client_ref.as_deref());
+                let stamped = operator_stamp(&attribution).verified;
+                let key = SendKey::new(attribution.device_id.as_deref(), client_ref.as_deref(), stamped);
                 let fingerprint = send_fingerprint(&target, &text, in_reply_to, urgent);
                 let mut receipts = std::mem::take(&mut self.send_receipts);
                 // Loaded for live viewers inside the send's grant, so that a
@@ -1175,7 +1176,7 @@ impl FactoryDaemon {
                         live_view = Some(self.live_operator_message(outcome.id()));
                         Ok(SendReceipt {
                             notification_id: outcome.id(),
-                            stamped: operator_stamp(&attribution).verified,
+                            stamped,
                         })
                     },
                 );
@@ -2211,6 +2212,10 @@ pub fn commander_reply_queued_before_ask_confirmation_failure_is_not_retried() {
         )
         .unwrap()
         .id();
+    queue.stamp_operator_reply(ask_id, "ask", &[]).unwrap();
+    queue.record_selected(ask_id).unwrap();
+    queue.retry_operator_reply(ask_id, chrono::Utc::now() - chrono::Duration::seconds(1), true).unwrap();
+    assert_eq!(queue.peek_operator_replies("factory-1", 10).unwrap().len(), 1);
     rusqlite::Connection::open(cas_dir.join("cas.db"))
         .unwrap()
         .execute_batch(
@@ -2227,7 +2232,12 @@ pub fn commander_reply_queued_before_ask_confirmation_failure_is_not_retried() {
         None,
         false,
         Some(ask_id),
-        &MessageAttribution::default(),
+        &MessageAttribution {
+            operator_verified: true,
+            device_id: Some("desktop".into()),
+            credential_id: Some("fixture".into()),
+            ..Default::default()
+        },
     )
     .unwrap_err();
     let queued = queue.peek_all(10).unwrap();
@@ -2235,6 +2245,7 @@ pub fn commander_reply_queued_before_ask_confirmation_failure_is_not_retried() {
     assert!(
         queue.queued_prompt(ask_id).unwrap().unwrap().acked_at.is_none()
     );
+    assert!(queue.peek_operator_replies("factory-1", 10).unwrap().is_empty());
     assert!(delivery_host().is_reply_queued_ask_unconfirmed(&error));
 
     // Exercise the same retry predicate with contention both before and after

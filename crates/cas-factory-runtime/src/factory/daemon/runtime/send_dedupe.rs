@@ -34,22 +34,24 @@ pub const SEND_DEDUPE_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// Receipts kept at most; the oldest go first.
 pub const SEND_DEDUPE_CAPACITY: usize = 1024;
 
-/// One send's identity: which device sent it, under which `client_ref`.
+/// A claimed device label cannot reuse an authenticated send receipt, or vice versa.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SendKey {
     device_id: String,
+    verified: bool,
     client_ref: String,
 }
 
 impl SendKey {
     /// A key only for a send that carries a non-empty `client_ref`; without
     /// one there is nothing a retry could be matched on.
-    pub fn new(device_id: Option<&str>, client_ref: Option<&str>) -> Option<Self> {
+    pub fn new(device_id: Option<&str>, client_ref: Option<&str>, verified: bool) -> Option<Self> {
         let client_ref = client_ref
             .map(str::trim)
             .filter(|value| !value.is_empty())?;
         Some(Self {
             device_id: device_id.unwrap_or_default().to_string(),
+            verified,
             client_ref: client_ref.to_string(),
         })
     }
@@ -224,7 +226,7 @@ pub mod tests {
     use super::*;
 
     fn key(device: &str, client_ref: &str) -> SendKey {
-        SendKey::new(Some(device), Some(client_ref)).unwrap()
+        SendKey::new(Some(device), Some(client_ref), true).unwrap()
     }
 
     // app-test #[test]
@@ -275,10 +277,11 @@ pub mod tests {
 
     // app-test #[test]
     pub fn no_client_ref_other_device_or_other_content_is_a_new_send() {
-        assert_eq!(SendKey::new(Some("phone"), None), None);
-        assert_eq!(SendKey::new(Some("phone"), Some("  ")), None);
+        assert_eq!(SendKey::new(Some("phone"), None, true), None);
+        assert_eq!(SendKey::new(Some("phone"), Some("  "), true), None);
         let mut receipts = SendReceipts::default();
         let now = Instant::now();
+        assert_ne!(SendKey::new(Some("phone"), Some("ref"), false), Some(key("phone", "ref")));
         let text = send_fingerprint("supervisor", "Ship it", None, false);
         let mut next = 0;
         let mut enqueue = || {
@@ -376,7 +379,7 @@ pub mod tests {
         let send = |receipts: &mut SendReceipts, client_ref: &str, at: Instant| {
             dedupe_send(
                 receipts,
-                SendKey::new(attribution.device_id.as_deref(), Some(client_ref)),
+                SendKey::new(attribution.device_id.as_deref(), Some(client_ref), true),
                 send_fingerprint("supervisor", "Do the burn down", None, false),
                 at,
                 || {

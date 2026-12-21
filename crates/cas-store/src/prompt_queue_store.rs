@@ -951,13 +951,23 @@ pub fn secret_request_key(row: &QueuedPrompt) -> Option<(String, String)> {
     Some((name, field("message").unwrap_or_default().trim().to_owned()))
 }
 
+// Used in the descending thread scan and the upgrade repair. The surrounding
+// query enforces ordering and session scope. A rendered header is not a binding.
+const VERIFIED_ANSWER_ID: &str = "CASE WHEN r.source LIKE 'commander:%'
+    AND r.origin_kind = 'paired_device' AND r.operator_verified = 1
+    AND lower(r.target) <> 'operator' AND json_valid(r.attribution_json)
+    THEN CASE WHEN json_type(r.attribution_json, '$.in_reply_to') = 'integer'
+               AND json_type(r.attribution_json, '$.reply_text') = 'text'
+         THEN json_extract(r.attribution_json, '$.in_reply_to') END END";
+
 /// One descending indexed session scan; later accepted sends retire decisions
 /// in Rust without restarting the same suffix search for each unanswered ask.
 fn conversation_open_attention_sql() -> String {
     format!(
         "SELECT {COMMANDER_HISTORY_COLUMNS},
-                COALESCE(kind, CASE WHEN json_valid(prompt) THEN json_extract(prompt, '$.kind') END) AS open_attention_kind
-         FROM prompt_queue
+                COALESCE(kind, CASE WHEN json_valid(prompt) THEN json_extract(prompt, '$.kind') END) AS open_attention_kind,
+                {VERIFIED_ANSWER_ID} AS answer_id
+         FROM prompt_queue r
          WHERE factory_session = ?1
            AND ((lower(target) = 'operator'
                  AND COALESCE(kind, CASE WHEN json_valid(prompt) THEN json_extract(prompt, '$.kind') END) IN ('ask', 'blocker', 'secret'))
@@ -5300,6 +5310,7 @@ impl SqlitePromptQueueStore {
                 &format!("{} messages to {targets} abandoned", notices.len()),
                 &format!("delivery-abandoned:batch:{ids}"),
                 operator,
+                operator.then(|| operator_watchdog_subjects(notices.iter().map(|row| row.prompt_id))),
                 digest,
                 inbox_only,
                 notices.len() as u64,
@@ -5497,6 +5508,7 @@ impl SqlitePromptQueueStore {
             &format!("Message {message_id} to {recipient} abandoned"),
             &format!("delivery-abandoned:{message_id}"),
             operator,
+            message_id.parse().ok().filter(|_| operator).map(|id| operator_watchdog_subjects([id])),
             digest,
             inbox_only,
             1,
@@ -5535,6 +5547,7 @@ impl SqlitePromptQueueStore {
         summary: &str,
         dedupe_key: &str,
         operator: bool,
+        subjects: Option<String>,
         digest: bool,
         inbox_only: bool,
         message_count: u64,
@@ -5579,6 +5592,7 @@ impl SqlitePromptQueueStore {
                    FROM prompt_queue q
                   WHERE q.source = 'delivery-watchdog' AND q.target = ?1
                     AND q.factory_session IS ?2 AND q.created_at >= ?3
+                    AND q.highest_stage IS NOT 'suppressed'
                     AND q.dedupe_key LIKE ?4
                   ORDER BY q.id DESC",
             )?;
@@ -5590,9 +5604,16 @@ impl SqlitePromptQueueStore {
                 .collect::<std::result::Result<_, _>>()?
         };
         if let Some((id, _, prompt, true)) = episode.first() {
+            if let Some(patch) = &subjects
+                && Self::revise_operator_notice(tx, *id, patch, &now.to_rfc3339())?
+            {
+                return Ok(());
+            }
+            // An older episode without subject metadata cannot safely be
+            // retired by one answer. Preserve its original history.
             tx.execute(
                 "UPDATE prompt_queue
-                    SET prompt = ?2, summary = 'Messages abandoned (episode continues)',
+                    SET prompt = ?2, summary = 'Messages abandoned (episode continues)', attribution_json = NULL,
                         kind = CASE WHEN ?3 THEN kind ELSE NULLIF(kind, ?4) END
                   WHERE id = ?1",
                 params![id, fold_abandonment_line(prompt, notice, message_count), inbox_only, NOTICE_DIGEST_KIND],
@@ -5623,9 +5644,10 @@ impl SqlitePromptQueueStore {
         };
         tx.execute(
             "INSERT OR IGNORE INTO prompt_queue
-                (source, target, prompt, created_at, factory_session, summary, priority, urgent, origin_kind, dedupe_key, kind)
-             VALUES ('delivery-watchdog', ?, ?, ?, ?, ?, 1, 0, 'daemon', ?, ?)",
-            params![sender, notice, now.to_rfc3339(), session, summary, dedupe_key, kind],
+                (source, target, prompt, created_at, factory_session, summary, priority, urgent, origin_kind, dedupe_key, kind, attribution_json)
+             VALUES ('delivery-watchdog', ?, ?, ?, ?, ?, 1, 0, 'daemon', ?, ?, ?)",
+            params![sender, notice, now.to_rfc3339(), session, summary, dedupe_key, kind,
+                subjects],
         )?;
         Ok(())
     }
@@ -5638,6 +5660,11 @@ pub const ABANDONMENT_EPISODE_SECS: i64 = 3600;
 /// GH #1196: the trailer counting abandonments past the folded notice's
 /// size cap.
 const ABANDONMENT_MORE_SUFFIX: &str = " more abandoned this hour; see `message_status` for each.";
+
+fn operator_watchdog_subjects(ids: impl IntoIterator<Item = i64>) -> String {
+    let subjects = ids.into_iter().map(|id| (id.to_string(), true)).collect::<std::collections::BTreeMap<_, _>>();
+    serde_json::json!({"operator_requests": subjects}).to_string()
+}
 
 /// GH #1196: whether an abandoned message was addressed to the operator's
 /// Commander lane rather than an agent.
@@ -6733,16 +6760,16 @@ impl SqlitePromptQueueStore {
             // together, so subsequent polls cannot replay this batch.
             if let Some(alert) = pending_mirror_alert(&tx, sweep_at)? {
                 let ids = alert.ids.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
-                tx.execute(
+                let inserted = tx.execute(
                     "INSERT OR IGNORE INTO prompt_queue
-                        (source, target, prompt, created_at, factory_session, summary, priority, origin_kind, kind, dedupe_key)
-                     VALUES ('delivery-watchdog', ?1, ?2, ?3, ?4, ?5, 1, 'daemon', 'blocker', ?6)",
+                        (source, target, prompt, created_at, factory_session, summary, priority, origin_kind, kind, dedupe_key, attribution_json)
+                     VALUES ('delivery-watchdog', ?1, ?2, ?3, ?4, ?5, 1, 'daemon', 'blocker', ?6, ?7)",
                     params![alert.sender,
                         format!("Messages {ids} to operator have no device receipt after five minutes. These recent asks, blockers or answers to operator input need delivery review; the durable outbox still retries. Review the original messages with message_status.\n\n<cas-blocker worker=\"delivery-watchdog\"></cas-blocker>"),
                         now, alert.session, "Recent operator decisions awaiting delivery",
-                        format!("operator-mirror-undelivered:{}", alert.ids[0])],
+                        format!("operator-mirror-undelivered:{}", alert.ids[0]), operator_watchdog_subjects(alert.ids.iter().copied())],
                 )?;
-                for id in alert.ids {
+                for id in alert.ids.into_iter().filter(|_| inserted > 0) {
                     tx.execute(
                         "UPDATE prompt_queue SET delivery_stalled_notified_at = ?1 WHERE id = ?2",
                         params![now, id],
@@ -6933,6 +6960,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                     [],
                 )?;
             }
+            Self::reconcile_pending_asks(&conn)?;
             mark_historical_demotion_done(demotion_key);
 
             // Numbered schema repair may already have added highest_stage.
@@ -8055,8 +8083,8 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             };
             let inserted = tx.execute(
                 "INSERT OR IGNORE INTO prompt_queue
-                    (source, target, prompt, created_at, factory_session, summary, priority, urgent, dedupe_key, origin_kind, kind)
-                 VALUES ('delivery-watchdog', ?, ?, ?, ?, ?, ?, 0, ?, 'daemon', ?)",
+                    (source, target, prompt, created_at, factory_session, summary, priority, urgent, dedupe_key, origin_kind, kind, attribution_json)
+                 VALUES ('delivery-watchdog', ?, ?, ?, ?, ?, ?, 0, ?, 'daemon', ?, ?)",
                 params![
                     sender,
                     notice,
@@ -8065,7 +8093,8 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                     summary,
                     i32::from(NotificationPriority::High),
                     dedupe_key,
-                    kind
+                    kind,
+                    is_operator_target(&recipient).then(|| operator_watchdog_subjects([prompt_id]))
                 ],
             )?;
             let bounce_id: i64 = tx.query_row(
@@ -8073,6 +8102,12 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 params![dedupe_key],
                 |row| row.get(0),
             )?;
+            if inserted == 0 && is_operator_target(&recipient)
+                && !Self::revise_operator_notice(&tx, bounce_id, &operator_watchdog_subjects([prompt_id]), &now)?
+            {
+                // A claimed or legacy notice did not actually acquire this subject.
+                return Ok(None);
+            }
             tx.execute(
                 "UPDATE prompt_queue SET delivery_stalled_notified_at = ? WHERE id = ?",
                 params![now, prompt_id],
@@ -9367,20 +9402,9 @@ impl PromptQueueStore for SqlitePromptQueueStore {
     fn ack(&self, prompt_id: i64) -> Result<()> {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
-            let now = Utc::now().to_rfc3339();
-            // Atomic stage advance to Confirmed (legal from Delivered or Partial).
-            let _ = Self::atomic_stage_stamp(
-                &conn,
-                prompt_id,
-                DeliveryStage::Confirmed,
-                AtomicStampOpts::clear_reason(),
-            );
-            conn.execute(
-                "UPDATE prompt_queue SET acked_at = ?, acked_via = 'explicit_ack' \
-                 WHERE id = ? AND acked_at IS NULL",
-                params![now, prompt_id],
-            )?;
-            // rows_affected == 0 means either not found or already acked — both idempotent
+            let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+            Self::ack_in_tx(&tx, prompt_id, &Utc::now().to_rfc3339())?;
+            tx.commit()?;
             Ok(())
         }) // with_write_retry
     }
@@ -9420,18 +9444,9 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 return Ok(None);
             };
 
-            let now = Utc::now().to_rfc3339();
-            let _ = Self::atomic_stage_stamp(
-                &conn,
-                prompt_id,
-                DeliveryStage::Confirmed,
-                AtomicStampOpts::clear_reason(),
-            );
-            conn.execute(
-                "UPDATE prompt_queue SET acked_at = ?, acked_via = 'explicit_ack' \
-                 WHERE id = ? AND acked_at IS NULL",
-                params![now, prompt_id],
-            )?;
+            let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+            Self::ack_in_tx(&tx, prompt_id, &Utc::now().to_rfc3339())?;
+            tx.commit()?;
             Ok(Some(prompt_id))
         })
     }
@@ -9896,7 +9911,20 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             "SELECT delivery_stalled_notified_at FROM prompt_queue WHERE id = ?",
             params![id], |row| row.get(0),
         )?;
-        let channel_stalled_notice_id = if factory_session.is_some() {
+        let channel_stalled_notice_id = if is_operator_target(&target) {
+            // A sibling's answer starts a new channel episode. Report the
+            // notice still covering this request, never an unrelated one.
+            if notified.is_some() && stage != DeliveryStage::Confirmed {
+                conn.query_row(
+                    "SELECT id FROM prompt_queue WHERE factory_session = ?1 AND source = 'delivery-watchdog'
+                       AND dedupe_key LIKE 'delivery-stalled:%' AND highest_stage IS NOT 'suppressed'
+                       AND json_extract(attribution_json, ?2) = 1 ORDER BY id DESC LIMIT 1",
+                    params![factory_session, format!("$.operator_requests.{id}")], |row| row.get(0),
+                ).optional()?
+            } else {
+                None
+            }
+        } else if factory_session.is_some() {
             let key = delivery_stalled_episode_key(&conn, factory_session.as_deref(), &target)?;
             conn.query_row("SELECT id FROM prompt_queue WHERE dedupe_key = ?", params![key], |row| row.get(0)).optional()?
         } else {
@@ -10177,21 +10205,31 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             } else {
                 None
             };
-            Ok((queued, kind))
+            Ok((queued, kind, row.get::<_, Option<i64>>("answer_id")?))
         })?;
+        let mut answered = std::collections::HashSet::new();
         let mut later_operator = false;
         // Each acknowledged request, with the reply row that answered it.
         let mut acknowledged = std::collections::HashMap::new();
         let mut secrets = Vec::new();
         let mut open = Vec::new();
         for row in rows {
-            let (row, kind) = row?;
+            let (row, kind, answer_id) = row?;
             if row.target.eq_ignore_ascii_case("operator") {
                 if let Some(key) = secret_request_key(&row) { secrets.push((row.id, key)); }
-                let closed = if kind.as_deref() == Some("blocker") { later_operator } else { acknowledged.contains_key(&row.id) };
+                let closed = match kind.as_deref() {
+                    Some("blocker") => later_operator,
+                    Some("ask") => answered.contains(&row.id)
+                        || (row.kind.is_none() && row.origin.is_none() && acknowledged.contains_key(&row.id)),
+                    _ => acknowledged.contains_key(&row.id),
+                };
                 if !closed { open.push(row); }
             } else {
                 later_operator = true;
+                if let Some(id) = answer_id {
+                    answered.insert(id);
+                }
+                // Secrets and historical payload-only decisions keep the legacy contract.
                 // Match the old SQL's exact canonical header, including the
                 // newline. Embedded, padded or leading-zero ids do not ACK.
                 if let Some(id) = row.prompt.strip_prefix("[CAS reply: explicitly acknowledges notification_id=")
@@ -10486,7 +10524,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
 
     fn verified_operator_replies_to(&self, ask_id: i64) -> Result<Vec<QueuedPrompt>> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
-        let mut stmt = conn.prepare_cached(
+        let mut stmt = conn.prepare_cached(&format!(
             "SELECT r.id, r.source, r.target,
                     json_extract(r.attribution_json, '$.reply_text'),
                     r.created_at, r.processed_at, r.summary, r.priority,
@@ -10497,12 +10535,9 @@ impl PromptQueueStore for SqlitePromptQueueStore {
              FROM prompt_queue r JOIN prompt_queue a ON a.id = ?1
              WHERE a.target = 'operator' AND a.kind = 'ask' AND a.origin_kind = 'daemon'
                AND r.factory_session = a.factory_session AND r.id > a.id
-               AND r.source LIKE 'commander:%' AND r.origin_kind = 'paired_device'
-               AND r.operator_verified = 1
-               AND json_extract(r.attribution_json, '$.in_reply_to') = a.id
-               AND json_type(r.attribution_json, '$.reply_text') = 'text'
+               AND ({VERIFIED_ANSWER_ID}) = a.id
              ORDER BY r.id",
-        )?;
+        ))?;
         let rows = stmt.query_map(params![ask_id], Self::prompt_from_row)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
     }
@@ -18107,6 +18142,7 @@ mod tests {
     fn gh_1196_abandonment_notices_fold_into_one_episode_per_recipient() {
         let (_temp, store) = create_test_store();
         let first = gh_1196_abandon_one(&store, "operator");
+        store.stamp_operator_reply(first, "ask", &[]).unwrap();
         assert_eq!(gh_1196_notices(&store).len(), 1);
         let folded = gh_1196_abandon_one(&store, "commander:phone");
         let rows = gh_1196_notices(&store);
@@ -18118,6 +18154,9 @@ mod tests {
             rows[0].1
         );
 
+        commander_replay::answer(&store, "sess", first);
+        assert!(store.queued_prompt(rows[0].0).unwrap().unwrap().processed_at.is_none(),
+            "answering one request must preserve the other request's alert");
         store.mark_transport_delivered(rows[0].0).unwrap();
         let updated = gh_1196_abandon_one(&store, "operator");
         let rows = gh_1196_notices(&store);
@@ -21590,6 +21629,8 @@ mod tests {
             "peers must still see the broadcast"
         );
     }
+
+    mod commander_replay;
 
     #[test]
     fn selected_operator_without_clients_expires_once_cas_1962() {

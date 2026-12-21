@@ -1620,9 +1620,9 @@ fn infra_incidents(root: &Path) -> Result<Vec<InfraIncident>> {
 
 /// Only suppress the watcher relay of the precise attempt already handled by
 /// the retry. Unknown, unreadable or different evidence remains actionable.
-pub fn is_infrastructure_attempt(root: &Path, url: &str, run: u64, attempt: u64, sha: &str) -> bool {
+pub fn is_infrastructure_attempt(root: &Path, url: &str, run: u64, attempt: u64, sha: &str, branch: &str) -> bool {
     infra_incidents(root).is_ok_and(|incidents| incidents.iter().any(|i| {
-        i.run == run && i.attempt == attempt && i.sha == sha
+        i.run == run && i.attempt == attempt && i.sha == sha && i.branch == branch
             && url.eq_ignore_ascii_case(&format!("https://github.com/{}/actions/runs/{run}", i.repo))
     }))
 }

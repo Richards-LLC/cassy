@@ -683,13 +683,6 @@ impl FactoryDaemon {
                     }
                     let retry_runtime = tokio::runtime::Handle::current();
                     ci_watch_task = Some(tokio::task::spawn_blocking(move || {
-                        // Durable merge intents are independent of reminders and
-                        // model turns. Run normal admission on the blocking pool.
-                        if let Err(error) = retry_runtime.block_on(
-                            crate::factory_ci_retry::retry_pending(&watch_cas_dir, &session_name)
-                        ) {
-                            tracing::warn!(%error, "CI merge retry scan failed");
-                        }
                         // GH #2282: parked deliveries already on their target close here.
                         if let Err(error) = retry_runtime.block_on(
                             crate::factory_delivery_wake::reconcile_contained(&watch_cas_dir, &session_name)
@@ -715,16 +708,18 @@ impl FactoryDaemon {
                             ci_rearms,
                             retry_flakes,
                             completed_runs,
-                        } = runtime::ci_watch::read_github(
-                            &watch_cas_dir,
-                            &project,
-                            &session_name,
-                            &watched_branches,
-                            &previously_queued,
-                            &previously_armed,
-                            &previously_held,
-                            &failed_run_lookups,
-                        )?;
+                        } = retry_runtime.block_on(runtime::ci_watch::poll_and_retry(
+                            &watch_cas_dir, &session_name, || runtime::ci_watch::read_github(
+                                &watch_cas_dir,
+                                &project,
+                                &session_name,
+                                &watched_branches,
+                                &previously_queued,
+                                &previously_armed,
+                                &previously_held,
+                                &failed_run_lookups,
+                            ),
+                        ))?;
                         // cas-dab7: runner-caused queue exits go back in the queue.
                         let mut requeue_transport = None;
                         let ejections = runtime::merge_queue_ejection::requeue_infra_exits(&watch_cas_dir, ejections, |pr, head| {

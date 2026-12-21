@@ -163,7 +163,7 @@ impl BranchCiState {
 /// still running is answered from the commit's shared check-runs answer, one
 /// read per commit for every poll on the machine. Any other answer is read
 /// again fresh before the retry acts on it.
-pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, sha: &str, target: &str, cwd: &Path, ci_sha: &str) -> crate::factory_ci_retry::CiStatus {
+pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, branch: &str, sha: &str, target: &str, cwd: &Path, ci_sha: &str) -> crate::factory_ci_retry::CiStatus {
     use crate::factory_ci_retry::CiStatus;
     // An origin-only target has no local branch until the merge reconciles it.
     let fetched = crate::git_evidence::resolve_ref_commit_sha(cwd, &format!("refs/remotes/origin/{target}"));
@@ -193,7 +193,7 @@ pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, sha: &st
         BranchCiState::Green { sha, .. } => CiStatus::Green { sha },
         BranchCiState::Red { sha, url, .. } => {
             lookup.repo.as_deref().zip(url.as_deref())
-                .and_then(|(repo, url)| failed_steps::classify(cwd, repo, &sha, url))
+                .and_then(|(repo, url)| failed_steps::classify(cwd, repo, branch, &sha, url))
                 .unwrap_or(CiStatus::Red { sha, detail: None })
         }
         BranchCiState::Pending { waiting_for_rerun: true, ref sha, .. }

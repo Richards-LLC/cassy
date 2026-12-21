@@ -2035,7 +2035,7 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             relay(0, None);
             relay(1, Some(3));
             assert!(!cas::factory_ci_retry::is_infrastructure_attempt(
-                root, "https://github.com/org/other/actions/runs/78", 78, 2, &requests[1].sha,
+                root, "https://github.com/org/other/actions/runs/78", 78, 2, &requests[1].sha, &requests[1].branch,
             ));
             assert_eq!(notices().len(), 4);
             continue;

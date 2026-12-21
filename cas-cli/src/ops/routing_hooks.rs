@@ -106,6 +106,7 @@ impl CiRetryHooks for Host {
             .flatten();
         workflow::retry_ci_status(
             lane.as_ref(),
+            &request.branch,
             &request.sha,
             &request.target,
             &request.repo,

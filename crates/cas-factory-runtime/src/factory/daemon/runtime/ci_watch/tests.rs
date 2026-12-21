@@ -703,7 +703,7 @@ esac
     parked.deliverables.green_merge_commit = Some("f".repeat(40));
     crate::store::open_task_store_local(&shared_root).unwrap().update(&parked).unwrap();
 
-    // daemon_loop runs standing merge retries before read_github. Repeating
+    // Standing merge retries share pending checks between polls. Repeating
     // these ten checks would consume the entire 30-second refill.
     use crate::factory_ci_retry::{CiStatus, Retry};
     let mut retries = Vec::new();
@@ -2273,6 +2273,7 @@ pub fn auto_merge_arm_loss_after_green_checks_is_one_episode() {
 // app-test #[test]
 pub fn pr_lane_failure_dedupe_is_pr_head_scoped() {
     let failure = PrLaneFailure {
+        branch: "factory/bright-otter".into(), run_attempt: 1,
         task_id: "cas-pr-lane".to_string(),
         worker: "bright-otter".to_string(),
         pr_number: 659,

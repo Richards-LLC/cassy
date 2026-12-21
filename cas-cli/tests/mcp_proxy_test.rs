@@ -337,20 +337,11 @@ async fn mcp_execute_previews_large_results_without_losing_failure_evidence() {
         );
         assert_eq!(fetch(&text.text).await.unwrap(), original);
         set_role(AgentRole::Worker);
-        assert!(
-            execute(code, None)
-                .await
-                .unwrap_err()
-                .message
-                .contains("supervisors only")
-        );
-        assert!(
-            fetch(&text.text)
-                .await
-                .unwrap_err()
-                .message
-                .contains("unavailable")
-        );
+        let denied = execute(code, None).await.unwrap_err();
+        assert!(denied.message.contains("[H-43]"));
+        let denied = fetch(&text.text).await.unwrap_err();
+        assert_eq!(denied.code, ErrorCode::INVALID_PARAMS);
+        assert!(denied.data.is_none());
         set_role(AgentRole::Supervisor);
     }
 

@@ -155,7 +155,24 @@ fn raw_merge_warns_while_the_verifier_has_not_approved_the_pr_head_gh2461() {
     let gh = dir.path().join("gh");
     crate::test_paths::warm_stub(
         &gh,
-        &format!("#!/bin/sh\ncase \"$3\" in 72) checks='[{{\"name\":\"build\",\"status\":\"IN_PROGRESS\"}}]';; *) checks='[]';; esac\nprintf '{{\"headRefName\":\"factory/w-%s\",\"headRefOid\":\"{head}\",\"statusCheckRollup\":%s}}' \"$3\" \"$checks\"\n"),
+        &format!(
+            r#"#!/bin/sh
+checks='[]'
+case "$3" in
+    72|75|76) checks='[{{"name":"build","status":"IN_PROGRESS"}}]' ;;
+    77) checks='[{{"name":"build","status":"COMPLETED","conclusion":"FAILURE"}}]' ;;
+esac
+draft=''
+case "$*" in
+    *isDraft*)
+        case "$3" in
+            72|74|77) draft=',"isDraft":true' ;;
+            75) draft=',"isDraft":false' ;;
+        esac ;;
+esac
+printf '{{"headRefName":"factory/w-%s","headRefOid":"{head}","statusCheckRollup":%s%s}}' "$3" "$checks" "$draft"
+"#
+        ),
     );
     env.set(GH_BIN_ENV, &gh);
     let tasks = crate::store::open_task_store(&root).unwrap();
@@ -200,21 +217,39 @@ fn raw_merge_warns_while_the_verifier_has_not_approved_the_pr_head_gh2461() {
             )
             .unwrap();
         }
-        let command = format!("gh pr merge {pr} --squash");
+        let command = format!("gh pr merge {pr} --squash --auto");
         let warning = github_merge_refusal(&root, dir.path(), &command);
         match expected {
             Some(state) => {
                 let warning = warning.unwrap_or_else(|| panic!("{state}: no warning"));
                 let heading = warning.lines().find(|line| !line.trim().is_empty()).unwrap();
-                let ci = (pr == 72).then_some("PR_CI_PENDING");
-                for part in [task.id.as_str(), dispatch.id.as_str(), state, head.as_str()].into_iter().chain(ci) {
+                for part in [task.id.as_str(), dispatch.id.as_str(), state, head.as_str()] {
                     assert!(heading.contains(part), "{state}: {part} missing from {heading}");
+                }
+                if pr == 72 {
+                    assert!(heading.contains("PR_CI_PENDING"), "{heading}");
+                    assert!(heading.contains("PR_DRAFT"), "{heading}");
                 }
             }
             None => assert_eq!(warning, None, "approved verdict"),
         }
     }
-    assert_eq!(github_merge_refusal(&root, dir.path(), "gh pr merge 74 --squash"), None, "not a delivery");
+    assert_eq!(
+        github_merge_refusal(&root, dir.path(), "gh pr merge 74 --squash --auto"),
+        None,
+        "draft without CI issues"
+    );
+    for (pr, ci, draft) in [
+        (75, "PR_CI_PENDING", false),
+        (76, "PR_CI_PENDING", false),
+        (77, "PR_CI_FAILED", true),
+    ] {
+        let command = format!("gh pr merge {pr} --squash --auto");
+        let warning = github_merge_refusal(&root, dir.path(), &command).unwrap();
+        assert!(warning.contains(ci), "PR {pr}: {warning}");
+        assert!(warning.contains(&head), "{warning}");
+        assert_eq!(warning.contains("PR_DRAFT"), draft, "PR {pr}: {warning}");
+    }
 }
 
 fn task() -> Task {

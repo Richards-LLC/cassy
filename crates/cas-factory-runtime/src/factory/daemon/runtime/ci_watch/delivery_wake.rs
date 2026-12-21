@@ -1,6 +1,6 @@
 //! CI reminders and pull request observations for parked deliveries.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ pub const DELIVERY_MERGE_CLOSE_GRACE: Duration = Duration::from_secs(5 * 60);
 
 /// A `ci_completed` reminder filter: `{"sha":"<sha>","workflow":"CI"}`, the
 /// workflow being optional. GitHub's `head_sha` filter needs the full SHA.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CiCompleted {
     pub sha: String,
     pub workflow: Option<String>,
@@ -55,27 +55,25 @@ pub fn local_workflow_defined(project: &Path, selector: &str) -> bool {
     })
 }
 
-/// Probe each pending `ci_completed` reminder once; a failed read leaves
-/// the row pending for the next poll.
+/// Probe once per selector, including on failure. Each subscription keeps
+/// its own delivery identity and a failed read leaves all rows pending.
 // gate[W-50 watchdog]: ci_completed reminder
 pub fn collect_ci_wakes(
     transport: &impl CiTransport,
     candidates: &[(cas_store::Reminder, CiCompleted)],
 ) -> Vec<CiWake> {
-    let wake = |(reminder, condition): &(cas_store::Reminder, CiCompleted)| {
-        match ci_completed_runs(transport, condition) {
-            Ok(runs) => runs.map(|runs| CiWake {
-                reminder: reminder.clone(),
-                condition: condition.clone(),
-                runs,
-            }),
-            Err(error) => {
+    let mut probes = BTreeMap::new();
+    candidates.iter().filter_map(|(reminder, condition)| {
+        let runs = probes.entry(condition).or_insert_with(|| {
+            ci_completed_runs(transport, condition).unwrap_or_else(|error| {
                 tracing::warn!(reminder_id = reminder.id, %error, "ci_completed probe unavailable");
                 None
-            }
-        }
-    };
-    candidates.iter().filter_map(wake).collect()
+            })
+        });
+        runs.as_ref().map(|runs| CiWake {
+            reminder: reminder.clone(), condition: condition.clone(), runs: runs.clone(),
+        })
+    }).collect()
 }
 
 /// A `ci_completed` reminder whose runs have all completed.
@@ -122,6 +120,8 @@ pub fn delivery_ci_rearms(
         let tasks = crate::store::open_task_store_local(root)?;
         let reminders = crate::store::open_reminder_store(root)?;
         for task in tasks.list(Some(cas_types::TaskStatus::AwaitingMerge))? {
+            if task.deliverables.delivery_pr_merge_commit.is_some()
+                && task.deliverables.delivery_pr_merged_at.is_some() { continue; }
             let Some(sha) = task.deliverables.factory_branch_anchor.as_deref() else { continue };
             let Some(owner) = crate::factory_delivery_wake::owner(root, &task, "")? else { continue };
             if owner.factory_session.as_deref() != Some(session) { continue; }

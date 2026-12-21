@@ -148,9 +148,7 @@ impl GhCall {
         if self.class == "api rate_limit" || self.class.starts_with("auth ") {
             return None;
         }
-        let (outcome, message) = if let Some(remaining) = backoff_remaining()
-            && backoff_cause().is_none_or(|cause| cause.limit.holds(&self.class))
-        {
+        let (outcome, message) = if let Some(remaining) = backoff_for(|| self.class.clone()) {
             ("backoff", refusal(remaining))
         } else if self.background {
             let reason = match reserve_background_call() {
@@ -647,9 +645,30 @@ pub fn jittered(ttl: Duration, key: &str) -> Duration {
     ttl.mul_f64(1.0 - f64::from(share) / 1000.0)
 }
 
+/// Share watcher answers only within the same gh host and credential context.
+/// A gh auth switch rewrites hosts.yml even when the token lives in a keyring.
+pub fn ci_cache_key(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    for name in ["GH_HOST", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"] {
+        digest.update(std::env::var_os(name).unwrap_or_default().as_encoded_bytes());
+        digest.update([0]);
+    }
+    let config = std::env::var_os("GH_CONFIG_DIR").map(PathBuf::from)
+        .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(|dir| PathBuf::from(dir).join("gh")))
+        .or_else(|| dirs::home_dir().map(|dir| dir.join(".config/gh")));
+    if let Some(dir) = config {
+        digest.update(dir.as_os_str().as_encoded_bytes());
+        if let Ok(stamp) = std::fs::metadata(dir.join("hosts.yml")).and_then(|meta| meta.modified()) {
+            digest.update(format!("{stamp:?}"));
+        }
+    }
+    format!("{key} {:x}", digest.finalize())
+}
+
 /// The shared key of one commit's check-runs answer, for every reader.
 pub fn check_runs_key(repo: &str, sha: &str) -> String {
-    format!("check-runs {repo} {sha}")
+    ci_cache_key(&format!("check-runs {repo} {sha}"))
 }
 
 pub fn stored_check_runs(repo: &str, sha: &str) -> Option<Vec<u8>> {
@@ -739,6 +758,14 @@ pub fn backoff_remaining() -> Option<Duration> {
     let until = read_stamp()?;
     let now = now_secs();
     (until > now).then(|| Duration::from_secs(until - now))
+}
+
+/// Allow a standing watcher to defer before submitting a known-held call.
+pub fn backoff_for(class: impl FnOnce() -> String) -> Option<Duration> {
+    if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
+        return None;
+    }
+    backoff_remaining().filter(|_| backoff_cause().is_none_or(|cause| cause.limit.holds(&class())))
 }
 
 /// What armed the standing backoff, or `None` when none stands or its stamp

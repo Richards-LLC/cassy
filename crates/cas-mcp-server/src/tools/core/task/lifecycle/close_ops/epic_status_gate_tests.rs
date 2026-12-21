@@ -159,6 +159,15 @@ fn epic_status_budget_guard_labels_unchecked_children() {
     let report = render_epic_status_collection("cas-epic", "main", &collection, &[], &[], false);
     assert!(report.contains("Partial result"));
     assert!(report.contains("2 child task(s) not checked"));
+    assert!(!report.contains("(no child tasks)"), "{report}");
+
+    // The first child alone looks clean, but the next page has an unreadable ref.
+    let collection = collect_epic_branch_statuses_with_options(
+        &subtasks, "main", dir.path(),
+        EpicStatusOptions { limit: Some(1), ..EpicStatusOptions::full_unbounded() },
+    );
+    let page = render_epic_status_collection("cas-epic", "main", &collection, &[], &[], false);
+    assert!(!page.contains("All child factory branches are merged"), "{page}");
 
     // A retained-worktree scan can fail even when the child branch read
     // succeeded. Unknown local work must suppress that branch's all-clear.
@@ -1051,8 +1060,15 @@ fn factory_epic_status_reports_unmerged_per_worker() {
 /// post-integration activity cannot revive ownership lost at integration.
 #[test]
 fn ancestor_anchor_lost_at_integration_stays_dropped_after_base_edit_cas_9eae1() {
-    let dir = init_epic_repo(&[]);
+    let dir = init_epic_repo(&[("removed", 1), ("pending", 1)]);
     let p = dir.path();
+
+    // A second reachable delivery was removed later without a supersession receipt.
+    git(p, &["merge", "-q", "--ff-only", "factory/removed"]);
+    let mut removed = child("cas-removed", TaskStatus::Closed, Some("removed"));
+    removed.deliverables.factory_branch_anchor = Some(epic_git_stdout(p, &["rev-parse", "HEAD"]));
+    git(p, &["rm", "-q", "removed-0.rs"]);
+    git(p, &["commit", "-q", "-m", "remove helper"]);
 
     std::fs::write(p.join("shared.rs"), "fn value() { base(); }\n").unwrap();
     git(p, &["add", "shared.rs"]);
@@ -1097,10 +1113,68 @@ fn ancestor_anchor_lost_at_integration_stays_dropped_after_base_edit_cas_9eae1()
     );
     let mut task = child("cas-evolved", TaskStatus::Closed, Some("worker"));
     task.deliverables.factory_branch_anchor = Some(anchor);
-    let statuses = collect_epic_branch_statuses(std::slice::from_ref(&task), "main", p);
-    let row = &statuses[0];
-    assert_eq!(row.dropped_paths, vec!["shared.rs".to_string()]);
-    assert!(row.blocks_epic_close(), "later edits of the retained base cannot revive lost delivery: {row:?}");
+    let children = [
+        task,
+        removed,
+        child("cas-pending", TaskStatus::Closed, Some("pending")),
+    ];
+    let collect = |tasks: &[Task], offset, limit| {
+        collect_epic_branch_statuses_with_options(
+            tasks,
+            "main",
+            p,
+            EpicStatusOptions { offset, limit, ..EpicStatusOptions::full_unbounded() },
+        )
+    };
+    let render = |collection: &EpicStatusCollection, retained: &[String], partial| {
+        render_epic_status_collection("cas-epic", "main", collection, &[], retained, partial)
+    };
+    let reachable = &children[..2];
+    let mut complete = collect(reachable, 0, None);
+    let review = render(&complete, &[], false);
+    assert!(complete.statuses[0].blocks_epic_close(), "{review}");
+    assert_eq!(complete.statuses[0].dropped_paths, ["shared.rs"], "{review}");
+    assert_eq!(complete.statuses[1].dropped_paths, ["removed-0.rs"], "{review}");
+    assert_eq!(review.matches("0 (content dropped)").count(), 2, "{review}");
+    assert!(!review.contains("All child factory branches are merged"), "{review}");
+    assert!(review.contains("Unmerged: 0 | content issues: 2"), "{review}");
+    assert!(review.contains("stranded_branch_override"), "{review}");
+    assert!(!review.contains("stranded factory commits"), "{review}");
+    assert!(matches!(
+        run_epic_close_merge_gate(&epic("cas-epic"), &base_req("cas-epic"), "main", p, reachable),
+        EpicCloseGateOutcome::Reject(_)
+    ));
+
+    let mixed = render(&collect(&children, 0, None), &[], false);
+    assert!(mixed.contains("1 child task(s) carry stranded factory commits"), "{mixed}");
+    assert!(!mixed.contains("stranded_branch_override"), "{mixed}");
+
+    // A page can hide a real loss before it, unmerged work after it, or both.
+    let check_partial = |report: String| {
+        assert!(report.contains("removed-0.rs") && report.contains("Review each listed path"), "{report}");
+        assert!(!report.contains("stranded_branch_override"), "{report}");
+        assert!(!report.contains("All child factory branches are merged"), "{report}");
+    };
+    for page in [
+        collect(&children, 1, Some(1)),
+        collect(&children, 0, Some(2)),
+        collect(reachable, 1, None),
+    ] {
+        let report = render(&page, &[], false);
+        assert!(report.contains("Review incomplete"), "{report}");
+        check_partial(report);
+    }
+    check_partial(render(&complete, &[], true));
+    check_partial(render(&complete, &["cas-removed".into()], false));
+    complete.budget_exhausted = true;
+    check_partial(render(&complete, &[], false));
+
+    let mut missing = child("cas-missing", TaskStatus::Closed, Some("missing"));
+    for parked in ["factory/missing", "factory/worker"] {
+        missing.deliverables.parked_branch = Some(parked.into());
+        let tasks = [children[1].clone(), missing.clone()];
+        check_partial(render(&collect(&tasks, 0, None), &[], false));
+    }
 }
 
 /// A later task may retire an anchor's line, but a merge resolution or

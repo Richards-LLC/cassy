@@ -10220,7 +10220,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 let closed = match kind.as_deref() {
                     Some("blocker") => later_operator,
                     Some("ask") => answered.contains(&row.id)
-                        || (row.kind.is_none() && acknowledged.contains_key(&row.id)),
+                        || (row.kind.is_none() && row.origin.is_none() && acknowledged.contains_key(&row.id)),
                     _ => acknowledged.contains_key(&row.id),
                 };
                 if !closed { open.push(row); }
@@ -10524,7 +10524,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
 
     fn verified_operator_replies_to(&self, ask_id: i64) -> Result<Vec<QueuedPrompt>> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
-        let mut stmt = conn.prepare_cached(
+        let mut stmt = conn.prepare_cached(&format!(
             "SELECT r.id, r.source, r.target,
                     json_extract(r.attribution_json, '$.reply_text'),
                     r.created_at, r.processed_at, r.summary, r.priority,
@@ -10535,12 +10535,9 @@ impl PromptQueueStore for SqlitePromptQueueStore {
              FROM prompt_queue r JOIN prompt_queue a ON a.id = ?1
              WHERE a.target = 'operator' AND a.kind = 'ask' AND a.origin_kind = 'daemon'
                AND r.factory_session = a.factory_session AND r.id > a.id
-               AND r.source LIKE 'commander:%' AND r.origin_kind = 'paired_device'
-               AND r.operator_verified = 1
-               AND json_extract(r.attribution_json, '$.in_reply_to') = a.id
-               AND json_type(r.attribution_json, '$.reply_text') = 'text'
+               AND ({VERIFIED_ANSWER_ID}) = a.id
              ORDER BY r.id",
-        )?;
+        ))?;
         let rows = stmt.query_map(params![ask_id], Self::prompt_from_row)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
     }

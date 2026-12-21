@@ -316,15 +316,26 @@ impl SqlitePromptQueueStore {
     // Older binaries confirmed any threaded follow-up but left the ask pending.
     // Repair the row before selection, expiry or status can disagree about it.
     pub(super) fn reconcile_pending_asks(conn: &Connection) -> Result<()> {
+        // Visit each affected session once from its earliest pending ask.
+        // A correlated lookup per ask repeatedly scans the same history.
         let sql = format!(
-            "SELECT a.id, a.factory_session,
-                    (SELECT r.created_at FROM prompt_queue r
-                      WHERE r.factory_session = a.factory_session AND r.id > a.id
-                        AND ({VERIFIED_ANSWER_ID}) = a.id ORDER BY r.id LIMIT 1) AS answered_at
-             FROM prompt_queue a
-             WHERE a.processed_at IS NULL AND lower(a.target) = 'operator'
-               AND COALESCE(a.kind, CASE WHEN json_valid(a.prompt) THEN json_extract(a.prompt, '$.kind') END) = 'ask'
-               AND (a.acked_at IS NOT NULL OR a.highest_stage = 'confirmed' OR answered_at IS NOT NULL)"
+            "WITH pending AS MATERIALIZED (
+                SELECT id, factory_session, acked_at IS NOT NULL OR highest_stage = 'confirmed' AS confirmed
+                FROM prompt_queue
+                WHERE processed_at IS NULL AND lower(target) = 'operator'
+                  AND COALESCE(kind, CASE WHEN json_valid(prompt) THEN json_extract(prompt, '$.kind') END) = 'ask'
+             ), answers AS MATERIALIZED (
+                SELECT r.factory_session, CAST(({VERIFIED_ANSWER_ID}) AS INTEGER) AS ask_id, r.id, r.created_at
+                FROM (SELECT factory_session, MIN(id) AS first_id FROM pending GROUP BY factory_session) s
+                CROSS JOIN prompt_queue r
+                WHERE r.factory_session = s.factory_session AND r.id > s.first_id
+                  AND ask_id IS NOT NULL
+             )
+             SELECT a.id, a.factory_session, MIN(r.created_at) AS answered_at
+             FROM pending a LEFT JOIN answers r
+               ON r.factory_session = a.factory_session AND r.ask_id = a.id AND r.id > a.id
+             WHERE a.confirmed OR r.id IS NOT NULL
+             GROUP BY a.id"
         );
         // Queue opens are frequent. Acquire the writer lock only for a real
         // repair, then reselect in case a receipt or reply won the race.
@@ -442,7 +453,7 @@ impl SqlitePromptQueueStore {
         };
         let mut summary = reason.to_owned();
         for (index, (id, target)) in requests.iter().enumerate() {
-            let item = format!(" notification_id={id} to {target}");
+            let item = format!("{}notification_id={id} to {target}", if index == 0 { " " } else { ", " });
             // Reserve space for the action, update wrapper and overflow count.
             if hook_surface_cost(&summary) + item.chars().count() + 512 > HOOK_SURFACE_BUDGET_CHARS {
                 summary.push_str(&format!(" and {} more", requests.len() - index));
@@ -451,7 +462,7 @@ impl SqlitePromptQueueStore {
             summary.push_str(&item);
         }
         let mut prompt = if expired {
-            format!("{summary}. For each message, no Commander device received it before it expired. Check message_status before resending.")
+            format!("{summary}. Check message_status for a late device receipt or reply before resending.")
         } else {
             format!("{summary}. Check message_status and look for a reply before resending.")
         };

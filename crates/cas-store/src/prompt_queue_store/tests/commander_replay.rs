@@ -182,7 +182,22 @@ fn legacy_confirmations_reconcile_before_retry_and_expiry() {
     let unverified = legacy(overdue, false, session, true);
     let other_session = legacy(overdue, true, "other", true);
     let late = legacy(overdue, true, session, true);
+    let delivered = legacy(overdue, true, session, false);
+    let unacked = legacy(start, true, session, true);
+    {
+        let conn = store.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE prompt_queue SET transport_delivered_at = ?2 WHERE id = ?1",
+            params![delivered, start.to_rfc3339()],
+        )
+        .unwrap();
+        conn.execute("UPDATE prompt_queue SET acked_at = NULL, acked_via = NULL, highest_stage = 'selected' WHERE id = ?",
+            [unacked]).unwrap();
+    }
     store.init().unwrap();
+    assert_eq!(report(delivered).stage, DeliveryStage::Delivered);
+    assert_eq!(report(delivered).delivered_at, Some(start));
+    assert!(report(delivered).confirmed_at.is_none());
     let pending = report(missing);
     assert_eq!(pending.stage, DeliveryStage::Selected);
     assert!(pending.confirmed_at.is_none());
@@ -223,7 +238,7 @@ fn legacy_confirmations_reconcile_before_retry_and_expiry() {
         Some(PendingReason::OperatorDeliveryExpired)
     );
     assert_eq!(report(missing).retry.delivery_attempts, 3);
-    for id in [answered, late] {
+    for id in [answered, late, unacked] {
         let settled = report(id);
         assert_eq!(settled.stage, DeliveryStage::Confirmed);
         assert!(settled.retry.next_attempt_at.is_none());
@@ -240,7 +255,7 @@ fn legacy_confirmations_reconcile_before_retry_and_expiry() {
     let open = store.conversation_open_attention(session, "phone").unwrap();
     assert_eq!(
         open.iter().map(|row| row.id).collect::<Vec<_>>(),
-        [missing, unverified, other_session]
+        [missing, unverified, other_session, delivered]
     );
 }
 

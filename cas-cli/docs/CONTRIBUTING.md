@@ -230,9 +230,11 @@ exclusive. Without dates the command covers the trailing seven days.
   strictly under 20 minutes (goal 90%) and nearest-rank p90. Check unknowns
   before drawing conclusions. Each identified task counts once. Each member
   keeps its own Rust classification and shares its batch's push time.
-- The clock starts at the first precise park, including a retained relay when
-  the note lacks precision. Repairs never restart it. The end is the successful
-  push recorded to the second in the local `origin/main` reflog. A fetch,
+- The clock starts at the first precise park. A relay can supply missing
+  precision when it records entry into `awaiting_merge`. Advancing an already
+  parked branch never starts the clock. The end is the first successful push
+  containing the member, recorded to the second in the local `origin/main`
+  reflog. A later proof correction cannot move it to another batch. A fetch,
   missing or expired push record, missing precise park or reversed clock leaves
   the duration unknown. Without a push, the main observation time or, failing
   that, commit time places the unknown in a window. `publication.deliveries`

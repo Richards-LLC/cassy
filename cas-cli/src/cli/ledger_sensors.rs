@@ -120,7 +120,9 @@ fn attribute<'a>(line: &'a str, name: &str) -> Option<&'a str> {
 }
 
 pub(super) fn parks(db: &rusqlite::Connection) -> Result<Vec<Park>> {
-    let mut found = BTreeMap::<String, Park>::new();
+    // Keep the first park's precision bound independent of the legacy
+    // parked_at, which even an anchor-advance notification can refine.
+    let mut found = BTreeMap::new();
     let mut stmt = db.prepare("SELECT id, notes FROM tasks")?;
     for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (task, notes) = row?;
@@ -146,7 +148,9 @@ pub(super) fn parks(db: &rusqlite::Connection) -> Result<Vec<Park>> {
             }
         }
         if let Some(parked_at) = first {
-            found.insert(task.clone(), Park { task_id: task, parked_at, precise_at, source: "canonical task park note".into() });
+            let bound = precise_at.unwrap_or(parked_at + Duration::minutes(1));
+            let park = Park { task_id: task, parked_at, precise_at, source: "canonical task park note".into() };
+            found.insert(park.task_id.clone(), (park, bound));
         }
     }
     // Same retained relay seam and second-precision refinement as cas-15dd.
@@ -166,14 +170,21 @@ pub(super) fn parks(db: &rusqlite::Connection) -> Result<Vec<Park>> {
         ) else {
             continue;
         };
-        let row = found.entry(task.into()).or_insert_with(|| Park {
+        let (row, bound) = found.entry(task.into()).or_insert_with(|| (Park {
             task_id: task.into(),
             parked_at: at,
-            precise_at: Some(at),
+            precise_at: None,
             source: format!("task_awaiting_merge relay #{id}"),
-        });
-        if row.precise_at.map_or(at < row.parked_at + Duration::minutes(1), |first| at < first) {
-            row.precise_at = Some(at);
+        }, DateTime::<Utc>::MAX_UTC));
+        if attribute(tag, "transition") == Some("task_awaiting_merge")
+            && attribute(tag, "new") == Some("awaiting_merge")
+            && let Some(old) = attribute(tag, "old")
+            && at < *bound
+        {
+            // Awaiting → awaiting proves the task was already parked. A
+            // later re-park cannot establish when that first park occurred.
+            *bound = at;
+            row.precise_at = (old != "awaiting_merge").then_some(at);
         }
         if at < row.parked_at
             || (row.source.starts_with("canonical") && at < row.parked_at + Duration::minutes(1))
@@ -182,7 +193,7 @@ pub(super) fn parks(db: &rusqlite::Connection) -> Result<Vec<Park>> {
             row.source = format!("task_awaiting_merge relay #{id}");
         }
     }
-    Ok(found.into_values().collect())
+    Ok(found.into_values().map(|(park, _)| park).collect())
 }
 
 /// Every observed delivery merge, oldest first, whichever branch the delivery

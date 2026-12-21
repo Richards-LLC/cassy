@@ -256,16 +256,18 @@ pub(super) fn compute(
     }
 }
 
-/// A fetch can be hours late. Only the publishing clone's push update
-/// timestamps the successful advance of origin/main.
-fn pushes(repo: &Path) -> BTreeMap<String, DateTime<Utc>> {
+/// Keep fetches as boundaries: they prove containment before a later push,
+/// but cannot tell us when the fetched commits were published.
+fn main_updates(repo: &Path) -> BTreeMap<String, Option<DateTime<Utc>>> {
     git_output(repo, &["reflog", "show", "--date=unix", "--format=%H %gD %gs", "refs/remotes/origin/main"])
         .unwrap_or_default()
         .lines()
         .filter_map(|line| {
-            let (sha, selector) = line.strip_suffix("} update by push")?.split_once(' ')?;
+            let (sha, rest) = line.split_once(' ')?;
+            let (selector, action) = rest.split_once('}')?;
             let (_, seconds) = selector.rsplit_once("@{")?;
-            Some((sha.to_owned(), DateTime::from_timestamp(seconds.parse().ok()?, 0)?))
+            let at = DateTime::from_timestamp(seconds.parse().ok()?, 0)?;
+            Some((sha.to_owned(), (action.trim() == "update by push").then_some(at)))
         })
         .collect()
 }
@@ -301,25 +303,35 @@ fn landings(
             }
         }
     }
-    let pushes = pushes(repo);
+    let updates = main_updates(repo);
     let cycles = db.table_exists(None, "delivery_cycles")?;
     // A commit-time cutoff can skip a prebuilt member, even one committed
     // days ago. Walk the chain once and classify only rows in either window.
-    let log = git_output(repo, &["log", "--first-parent", "--merges", "--format=%H %P %cI%x09%s", main_ref])
+    let log = git_output(repo, &["log", "--first-parent", "--format=%H %P %cI%x09%s", main_ref])
         .with_context(|| format!("git log {main_ref} failed"))?;
     let mut out = vec![];
-    let mut tips = BTreeSet::new();
-    for line in log.lines() {
+    let mut tips = BTreeMap::new();
+    let mut first_update = None;
+    for (index, line) in log.lines().enumerate() {
         let Some((metadata, subject)) = line.split_once('\t') else { continue };
-        let fields: Vec<_> = metadata.split_whitespace().collect();
-        let [merge, base, source, .., at] = fields[..] else { continue };
+        let Some((merge, parents_and_time)) = metadata.split_once(' ') else { continue };
+        tips.insert(merge, index);
+        if let Some(at) = updates.get(merge) {
+            first_update = Some((index, merge, *at));
+        }
+        let fields: Vec<_> = parents_and_time.split_whitespace().collect();
+        let [base, source, .., at] = fields[..] else { continue };
         let landed_at = parse_time(at).context("merge commit time unreadable")?;
-        tips.insert(merge);
         let observation = observations.get(source).and_then(|rows| rows.iter()
-            .find(|(_, tip, _)| tips.contains(tip.as_str())));
-        let tip = observation.map_or(merge, |(_, tip, _)| tip.as_str());
-        let observed_at = observation.and_then(|(_, _, at)| *at).filter(|at| *at >= landed_at);
-        let published_at = pushes.get(tip).copied().filter(|at| *at >= landed_at);
+            .find(|(_, tip, _)| tips.contains_key(tip.as_str())));
+        // A proof-scope correction observes the then-current containing tip.
+        // Walking newest to oldest, the nearest ref update between that upper
+        // bound and this member is the first known publication of the batch.
+        let bound = observation.map_or(merge, |(_, tip, _)| tip.as_str());
+        let (_, tip, pushed) = first_update.filter(|(i, _, _)| *i >= tips[bound])
+            .unwrap_or((index, bound, None));
+        let observed_at = observation.and_then(|(_, _, at)| *at).filter(|at| tip == bound && *at >= landed_at);
+        let published_at = pushed.filter(|at| *at >= landed_at);
         if !in_window(landed_at, since, until)
             && !in_window(published_at.or(observed_at).unwrap_or(landed_at), since, until)
         {
@@ -599,7 +611,7 @@ mod tests {
         for (i, task) in ["cas-a", "cas-b"].iter().enumerate() {
             db.execute("INSERT INTO observed_delivery_merges VALUES(?1,'main',?2,?3,'2026-12-15T20:20:05Z')",
                 [*task, &sources[i], &landed[1]]).unwrap();
-            let prompt = format!(r#"<task-lifecycle transition="task_awaiting_merge" task_id="{task}" occurrence="2026-12-15T20:00:01Z">"#);
+            let prompt = format!(r#"<task-lifecycle transition="task_awaiting_merge" task_id="{task}" old="in_progress" new="awaiting_merge" occurrence="2026-12-15T20:00:01Z">"#);
             db.execute("INSERT INTO prompt_queue(prompt) VALUES(?1)", [prompt]).unwrap();
         }
         let pushed = "2026-12-15T20:20:00Z";
@@ -623,5 +635,34 @@ mod tests {
         assert_eq!(p.deliveries[0].merge, landed[0]);
         assert_eq!(p.deliveries[0].published_at, Some(at(pushed)));
         assert!(render(&after).contains("1/2 (50.0%)"), "{}", render(&after));
+
+        // A proof correction observes all three sources at a later containing
+        // tip. A and B already shipped together, and C was only fetched here.
+        git(repo, Some("2026-12-15T22:10:00Z"), &["update-ref", "-m", "update by push",
+            "refs/remotes/origin/main", &landed[3]]);
+        db.execute("DELETE FROM observed_delivery_merges", []).unwrap();
+        for (task, source) in ["cas-a", "cas-b", "cas-c"].iter().zip(&sources) {
+            db.execute("INSERT INTO observed_delivery_merges VALUES(?1,'main',?2,?3,'2026-12-15T22:10:05Z')",
+                [*task, source, &landed[3]]).unwrap();
+        }
+        let batch = (at(pushed), at("2026-12-15T20:21:00Z"));
+        let early = report(batch).publication;
+        assert_eq!(early.all.timed, 2);
+        assert!(early.deliveries.iter().all(|d| d.tip == landed[1] && d.published_at == Some(at(pushed))));
+        let wide = report(window).publication;
+        assert_eq!((wide.all.timed, wide.all.unknown, wide.all.p90_minutes), (2, 1, Some(20.0)));
+
+        // An anchor advance is neither a relay-only park nor a refinement
+        // of a minute-only note. The legacy series still refines both.
+        db.execute_batch("UPDATE tasks SET notes='' WHERE id='cas-a';
+            UPDATE prompt_queue SET prompt=replace(replace(prompt,'in_progress','awaiting_merge'),'20:00:01','20:00:45');
+            INSERT INTO prompt_queue(prompt) SELECT replace(replace(prompt,'old=\"awaiting_merge\"','old=\"in_progress\"'),
+                '20:00:45','20:00:50') FROM prompt_queue WHERE prompt LIKE '%cas-b%';").unwrap();
+        let repaired = parks(&db).unwrap();
+        for task in ["cas-a", "cas-b"] {
+            assert_eq!(repaired[task].parked_at, at("2026-12-15T20:00:45Z"));
+        }
+        let result = compute(batch, "main", &landings(repo, &db, "main", batch).unwrap(), &repaired, &runs);
+        assert_eq!((result.publication.all.timed, result.publication.all.unknown), (0, 2));
     }
 }

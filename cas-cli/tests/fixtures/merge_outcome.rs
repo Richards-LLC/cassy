@@ -8,6 +8,13 @@ pub async fn completed(root: &Path, task: &str, answer: CallToolResult) -> (Call
     let Some(data) = answer.structured_content.as_ref().filter(|data| data["receipt_path"].is_string()) else {
         return (answer, None);
     };
+    let saved = late_receipt(root, task, data).await;
+    let result = serde_json::from_value(saved["result"]["ok"].clone())
+        .unwrap_or_else(|error| panic!("merge continuation did not return a tool result: {error}; {saved}"));
+    (result, Some(saved))
+}
+
+pub async fn late_receipt(root: &Path, task: &str, data: &Value) -> Value {
     assert!(matches!((data["mutation_outcome"].as_str(), data["state"].as_str()),
         (Some("COMMITTED"), Some("merged")) | (Some("IN_PROGRESS"), Some("preparing"))));
     let path = data["receipt_path"].as_str().unwrap();
@@ -29,7 +36,5 @@ pub async fn completed(root: &Path, task: &str, answer: CallToolResult) -> (Call
     assert_eq!(saved["receipt_id"], id);
     assert!(matches!((saved["mutation_outcome"].as_str(), saved["state"].as_str()),
         (Some("COMMITTED"), Some("completed")) | (Some("NOT_COMMITTED"), Some("held" | "refused"))));
-    let result = serde_json::from_value(saved["result"]["ok"].clone())
-        .unwrap_or_else(|error| panic!("merge continuation did not return a tool result: {error}; {saved}"));
-    (result, Some(saved))
+    saved
 }

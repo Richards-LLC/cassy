@@ -327,7 +327,8 @@ impl MutationResponseReceipt {
             None if self.kind == Kind::Record => ("completed", "NOT_COMMITTED"),
             None if joined.is_err() || receipt.merge_unconfirmed.load(std::sync::atomic::Ordering::Relaxed) => ("interrupted", "UNKNOWN"),
             None if queued_dispatch(joined).is_some() => ("queued_on_verdict", "NOT_COMMITTED"),
-            None if merge_is_held(joined) => ("held", "NOT_COMMITTED"),
+            // The delivery may already be closed, but this request made no commit.
+            None if contained_close(joined).is_some() || merge_is_held(joined) => ("held", "NOT_COMMITTED"),
             None => ("refused", "NOT_COMMITTED"),
         };
         self.save(json!({"state":state, "result":result, "task_status":task_status,
@@ -507,6 +508,7 @@ impl MutationResponseReceipt {
         let held_on_verdict = queued.is_some() || matches!(&joined, Ok(Err(error))
             if error.data.as_ref().is_some_and(|data| data["reason"] == "candidate_preparation_pending"));
         let automatic_hold = hold_needs_no_action(&joined);
+        let contained = contained_close(&joined);
         let mut result = joined.unwrap_or_else(|error| Err(rmcp::ErrorData::internal_error(
             format!("Merge handler ended abnormally: {error}"), None)));
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
@@ -551,7 +553,9 @@ impl MutationResponseReceipt {
                 Some(close) => close,
                 None => summary,
             };
-            let detail = format!("Merge {state} for {} (receipt {}); task status now `{}`. Close outcome: {outcome}. Full result: {}",
+            let closed = contained == Some(true) && status.as_deref() == Some("closed");
+            let label = if state == "held" && closed { "already contained" } else { state };
+            let detail = format!("Merge {label} for {} (receipt {}); task status now `{}`. Close outcome: {outcome}. Full result: {}",
                 self.source.as_deref().unwrap_or("<unknown>"), self.id,
                 status.as_deref().unwrap_or("unknown"), self.path.display());
             if let Some(task) = &self.task {
@@ -573,12 +577,23 @@ impl MutationResponseReceipt {
                 crate::supervisor_notices::publish_merge_outcome(&service.inner.cas_root, owner.as_deref(),
                     &detail, &occurrence, json!({"receipt_id":self.id, "receipt_path":self.path, "task_id":self.task,
                         "task_status":status, "merge_close_outcome":receipt.followup.lock().ok().and_then(|followup| followup.clone()),
-                        "no_action":state == "held" && automatic_hold && self.task.is_some()}))
+                        "no_action":state == "held" && (automatic_hold || closed) && self.task.is_some()}))
         })();
         if let Err(error) = recorded {
             tracing::warn!(%error, "MCP merge outcome notice could not be recorded");
         }
     }
+}
+
+/// Only the verified origin path reports its own close. A concurrent close
+/// cannot settle a gate hold or a failed merge on this request's behalf.
+fn contained_close(joined: &Joined) -> Option<bool> {
+    let Ok(Ok(result)) = joined else { return None };
+    let data = result.structured_content.as_ref()?;
+    if result.is_error != Some(false) || data["reason"] != "already_contained" || !data["origin_target_tip"].is_string() {
+        return None;
+    }
+    data["closed"].as_bool()
 }
 
 fn queued_dispatch(joined: &Joined) -> Option<(&str, Option<&str>)> {

@@ -8131,9 +8131,38 @@ async fn cas_afbc_contained_parked_delivery_records_its_merge_outcome() {
     run_git(&["push", "origin", "epic/outcome"], &repo.root);
     let landed = git_stdout(&repo.root, &["rev-parse", "epic/outcome"]);
 
-    let result = get_text(&service.factory(Parameters(request)).await.unwrap());
-    assert!(result.contains("Already contained"), "{result}");
-    assert!(result.contains("Cassy close"), "the contained delivery is closed, not left parked: {result}");
+    // Let the response expire before releasing either the real merge or a competing result.
+    let late = async |id: &str, replay: Option<Result<rmcp::model::CallToolResult, rmcp::ErrorData>>| {
+        let args = serde_json::json!({"action":"worktree_merge", "id":"factory/alice", "task_id":id});
+        let (resume, held) = tokio::sync::oneshot::channel();
+        let (handler, request) = (service.clone(), request.clone());
+        let answer = service.call_with_deadline("factory", args.as_object(), std::time::Duration::from_secs(1), async move {
+            held.await.unwrap();
+            match replay {
+                Some(result) => result,
+                None => handler.factory(Parameters(request)).await,
+            }
+        }).await.unwrap();
+        resume.send(()).unwrap();
+        let saved = merge_outcome::late_receipt(&cas_root, id, answer.structured_content.as_ref().unwrap()).await;
+        assert_eq!(saved["task_status"], "closed", "{saved}");
+        assert_eq!(saved["mutation_outcome"], "NOT_COMMITTED");
+        assert!(saved["commit"].is_null());
+        let db = rusqlite::Connection::open(cas_root.join("cas.db")).unwrap();
+        let kind: Option<String> = db.query_row(
+            "SELECT kind FROM prompt_queue WHERE source LIKE 'supervisor-notice:%' AND instr(prompt, ?1)>0",
+            [saved["receipt_id"].as_str().unwrap()], |row| row.get(0),
+        ).unwrap();
+        (saved, kind)
+    };
+    let (saved, kind) = late(task_id, None).await;
+    assert_eq!(kind.as_deref(), Some("state:merge_outcome_held"), "{saved}");
+    assert_eq!(saved["state"], "held");
+    let mut contained: rmcp::model::CallToolResult = serde_json::from_value(saved["result"]["ok"].clone()).unwrap();
+    let result = get_text(&contained);
+    assert!(result.contains("Already contained") && result.contains("Cassy closed"), "{result}");
+    assert!(saved["merge_close_outcome"].as_str().is_some_and(|line| result.contains(line)));
+    assert!(!tasks.get(task_id).unwrap().notes.contains("Merge refused"));
     assert_eq!(
         tasks.get(task_id).unwrap().deliverables.green_merge_commit.as_deref(), Some(landed.as_str()),
         "the landing is recorded as the merge outcome: {result}",
@@ -8142,6 +8171,20 @@ async fn cas_afbc_contained_parked_delivery_records_its_merge_outcome() {
         cas_store::get_latest_verification_dispatch(&cas_root, task_id).unwrap().map(|latest| latest.id),
         Some(dispatch.id), "close reuses the approval; it opens no second review",
     );
+
+    // The quiet notice must not consume a real failure's wake at the same closed tip.
+    let lock = rmcp::ErrorData::invalid_request("Target lock busy", Some(serde_json::json!({"reason":"target_lock_wait_expired"})));
+    let (failed, kind) = late(task_id, Some(Err(lock))).await;
+    assert_eq!(failed["state"], "refused");
+    assert_eq!(kind, None);
+
+    let mut raced = Task::new("cas-raced".into(), "Concurrent close".into());
+    raced.status = TaskStatus::Closed;
+    tasks.add(&raced).unwrap();
+    contained.structured_content.as_mut().unwrap()["closed"] = false.into();
+    let (held, kind) = late(&raced.id, Some(Ok(contained))).await;
+    assert_eq!(held["state"], "held");
+    assert_eq!(kind, None);
 }
 
 #[path = "../../crates/cas-core/src/test_child.rs"]

@@ -1096,7 +1096,7 @@ impl CasCore {
         branch: &str,
         target: &str,
         target_tip: &str,
-    ) -> String {
+    ) -> Option<crate::tools::core::task::lifecycle::merge_close::CassyMergeClose> {
         use crate::tools::core::task::lifecycle::close_ops;
         let approved = || -> Option<bool> {
             let dispatch = cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id).ok()?;
@@ -1109,13 +1109,13 @@ impl CasCore {
             || task.deliverables.work_target.as_ref().is_none_or(|work| work.target_branch.as_str() != target)
             || !approved().unwrap_or(false)
         {
-            return String::new();
+            return None;
         }
         let outcome = close_ops::as_contained_reconcile_close(crate::async_runtime::heap_future(|| {
             self.close_after_published_merge(&task.id, target_tip, cas_types::MergeCiAdmission::Advisory, None)
         }))
         .await;
-        outcome.receipt(&task.id)
+        Some(outcome)
     }
 
     pub fn parked_merge_source_for_task(

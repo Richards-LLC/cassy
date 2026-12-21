@@ -65,12 +65,21 @@ done
 /// against a local bare origin. Only GitHub's job results are simulated.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn review_before_integration_cas_1cd6() {
-    for mixed in [true, false] {
+    for (mixed, ahead) in [(true, false), (false, false), (false, true)] {
         let mut env = TestEnvGuard::temp_home();
         let (f, core) = landing_fixture(&mut env);
         let (repo, root) = (f.dir.path(), f.cas_dir());
         let pushes = f._origin.path().join("publications");
         let publications = || fs::read_to_string(&pushes).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+        let published = run(repo, &["rev-parse", "origin/main"]);
+        if ahead {
+            // Local main includes the gear change. Only its docs follow-up is
+            // new locally, but the published target still needs both changes.
+            run(&f.worker_path, &["merge", "-q", "--no-edit", "main"]);
+            run(repo, &["merge", "-q", "--ff-only", LANE]);
+            commit_file(&f.worker_path, "docs/guide.md", "Turn the gear\n", "docs(cas-br01): update guide");
+            run(&f.worker_path, &["push", "-q", "origin", LANE]);
+        }
         let good = Parked { task: ID.into(), branch: LANE.into(), sha: run(repo, &["rev-parse", LANE]) };
         let mut parked = vec![good];
         let tasks = core.open_task_store().unwrap();
@@ -98,9 +107,20 @@ async fn review_before_integration_cas_1cd6() {
         env.set("CAS_AGENT_ROLE", "supervisor");
         stage_parked(&root, repo, "main", &parked).unwrap();
         let first = publications();
-        assert!(first.is_empty(), "automatic staging published before review: {first:?}");
         let good = &parked[0];
+        if ahead {
+            run(repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        }
         let held = core.worktree_merge(LANE, false, Some(ID), false, Some(false), false, None).await.unwrap_err();
+        if ahead {
+            let paths = |base: &str| run(repo, &["diff", "--name-only", base, LANE]);
+            eprintln!("local={:?} published={:?} auto={first:?} direct={:?} dispatch={:?}",
+                paths("main"), paths(&published), publications(), held.data);
+            assert_eq!(paths("main"), "docs/guide.md");
+            assert_eq!(paths(&published), "crates/widget/src/gear.rs\ndocs/guide.md");
+            continue;
+        }
+        assert!(first.is_empty(), "automatic staging published before review: {first:?}");
         let latest = |id: &str| cas_store::get_latest_verification_dispatch(&root, id).unwrap().unwrap();
         let review = latest(ID);
         assert_eq!(held.data.as_ref().unwrap()["dispatch_id"], review.id, "{held}");

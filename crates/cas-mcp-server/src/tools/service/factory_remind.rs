@@ -94,7 +94,7 @@ pub fn external_filter_spec(event_type: &str) -> Option<ExternalFilterSpec> {
         EXTERNAL_CI_COMPLETED_EVENT => Some(ExternalFilterSpec {
             required: &[("sha", &["sha"])],
             optional: &["workflow"],
-            example: r#"{"sha":"<full 40-character sha>","workflow":"CI"}"#,
+            example: r#"{"sha":"<full 40-character sha>"}"#,
         }),
         _ => None,
     }

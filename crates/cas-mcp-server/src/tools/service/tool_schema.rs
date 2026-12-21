@@ -101,7 +101,7 @@ pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
         ("scope", "peers all=own account"),
         (
             "remind_event",
-            "remind_filter JSON: task_*(task_id),worker_idle,epic_completed,epic_split_decided(split_id). cross_session=true: branch_contained_in(commit,target_branch),tag_exists(tag),ci_completed(40-hex sha,workflow?)",
+            "remind_filter JSON: task_*(task_id),worker_idle,epic_completed,epic_split_decided(split_id). cross_session=true: branch_contained_in(commit,target_branch),tag_exists(tag),ci_completed(40-hex sha)",
         ),
         ("remind_ttl_secs", "3600, task 0, external 604800. 0=never"),
     ];
@@ -113,7 +113,7 @@ pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
         (
             "message",
             format!(
-                "Require summary. Max {DEFAULT_MESSAGE_MAX_CHARS}/{DEFAULT_MESSAGE_MAX_CHARS_ESCALATION} blocker/merge. wake=false inbox only. urgent discards work. peer_transcript: required regex <={PATTERN_MAX_BYTES} B."
+                "Need summary. Max {DEFAULT_MESSAGE_MAX_CHARS}/{DEFAULT_MESSAGE_MAX_CHARS_ESCALATION} blocker/merge. wake=false inbox. urgent drops work. peer_transcript: required regex <={PATTERN_MAX_BYTES}B + peer"
             ),
         ),
         (
@@ -127,7 +127,7 @@ pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
         (
             "peer",
             format!(
-                "Own name@machine, limit 0..{CONTEXT_MAX_LINES} (2)"
+                "Worker: supervisor. Own name@machine. limit 0..{CONTEXT_MAX_LINES} (2)"
             ),
         ),
     ]);

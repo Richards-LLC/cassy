@@ -1876,11 +1876,16 @@ impl CasService {
         use crate::cloud::peer_mailbox::transcript::Refused;
         let root = self.inner.cas_root.clone();
         let sender = self.inner.get_registered_agent_id_read_only()?;
+        let (Some(peer), Some(pattern)) = (req.peer, req.message) else {
+            return Err(Self::error(ErrorCode::INVALID_PARAMS,
+                r#"peer_transcript requires peer and message (a search regex). Worker example:
+{"action":"peer_transcript","peer":"supervisor","message":"/mcp"}"#));
+        };
         let output = tokio::task::spawn_blocking(move || {
             crate::cloud::peer_mailbox::transcript::request(
-                &root, &sender, req.peer.as_deref().ok_or("peer is required")?,
+                &root, &sender, &peer,
                 req.session_id.as_deref().unwrap_or("current"),
-                req.message.as_deref().ok_or("message is the required transcript regex")?,
+                &pattern,
                 req.limit.unwrap_or(2),
             )
         }).await.map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?

@@ -63,20 +63,31 @@ async fn ci_workflow_selector_is_resolved_before_registration_cas_4329e() {
     let service = crate::mcp::CasService::new(core, None);
     #[cfg(not(feature = "mcp-proxy"))]
     let service = crate::mcp::CasService::new(core);
-    let request = |selector: &str| serde_json::from_value(serde_json::json!({
+    let request = |filter: serde_json::Value| serde_json::from_value(serde_json::json!({
         "action": "remind", "remind_message": "CI completion", "remind_event": "ci_completed",
         "cross_session": true,
-        "remind_filter": serde_json::json!({"sha": sha, "workflow": selector}).to_string(),
+        "remind_filter": filter.to_string(),
     })).unwrap();
+    let selected = |selector: &str| request(serde_json::json!({"sha": sha, "workflow": selector}));
     let reminders = crate::store::open_reminder_store(&cas_root).unwrap();
     for (selector, code) in [("CI", "workflow_selector_ambiguous"), ("missing.yml", "workflow_selector_invalid")] {
-        let error = service.factory_remind(request(selector)).await.unwrap_err();
+        let error = service.factory_remind(selected(selector)).await.unwrap_err();
         assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
         assert_eq!(error.data.unwrap()["error_code"], code);
         assert!(reminders.list_pending_for_target(&agent.id).unwrap().is_empty());
     }
+    // Replay the suggested filter while neither of the two CI workflows has run.
+    let mut example: serde_json::Value = serde_json::from_str(
+        factory_remind::external_filter_spec("ci_completed").unwrap().example).unwrap();
+    *example.get_mut("sha").unwrap() = sha.clone().into();
+    service.factory_remind(request(example)).await.unwrap();
+    let pending = reminders.list_pending_for_target(&agent.id).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].trigger_filter, Some(serde_json::json!({"sha": sha})));
+    reminders.cancel(pending[0].id, &agent.id).unwrap();
+
     for selector in ["Pull request CI", "ci.yml", "17"] {
-        service.factory_remind(request(selector)).await.unwrap();
+        service.factory_remind(selected(selector)).await.unwrap();
     }
     let pending = reminders.list_pending_for_target(&agent.id).unwrap();
     assert_eq!(pending.len(), 3);
@@ -95,17 +106,14 @@ async fn ci_workflow_selector_is_resolved_before_registration_cas_4329e() {
         let completed = FactoryTestHost::ci_completed_runs(&transport, filter).unwrap().unwrap();
         assert_eq!(completed.iter().map(|run| run.id).collect::<Vec<_>>(), vec![101]);
     }
-    // cas-a746: the refusal's own example selector resolves once the
-    // commit has a run under that name, binding the workflow that ran.
-    let example: serde_json::Value = serde_json::from_str(
-        factory_remind::external_filter_spec("ci_completed").unwrap().example).unwrap();
+    // cas-a746: a single run under the shared name disambiguates an explicit selector.
     let mut with_lane = runs("completed");
     with_lane["workflow_runs"].as_array_mut().unwrap().push(serde_json::json!(
         {"id": 103, "workflow_id": 19, "name": "CI", "head_branch": "main", "head_sha": sha,
          "html_url": "https://github.test/runs/103", "status": "completed",
          "conclusion": "success", "event": "push"}));
     std::fs::write(temp.path().join("runs.json"), with_lane.to_string()).unwrap();
-    service.factory_remind(request(example["workflow"].as_str().unwrap())).await.unwrap();
+    service.factory_remind(selected("CI")).await.unwrap();
     let bound: Vec<_> = reminders.list_pending_for_target(&agent.id).unwrap().into_iter()
         .map(|reminder| reminder.trigger_filter.unwrap()["workflow"].clone()).collect();
     assert!(bound.contains(&serde_json::json!("19")), "{bound:?}");

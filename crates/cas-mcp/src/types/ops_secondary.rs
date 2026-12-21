@@ -897,7 +897,7 @@ pub struct FactoryRequest {
     /// JSON filter for event matching. GH #1207: each external event's
     /// required keys are published here, not learnt from rejections.
     #[schemars(
-        description = "JSON filter for event matching. Task events match any event field, e.g. '{\"task_id\":\"cas-a1b2\"}' or '{\"worker\":\"worker-3\"}'. Required keys: epic_split_decided {\"split_id\":\"<split>\"}; branch_contained_in {\"commit\":\"<sha-or-ref>\",\"target_branch\":\"main\"} (commit aliases branch_tip/branch/sha; target_branch alias target); tag_exists {\"tag\":\"<tag>\"}; ci_completed {\"sha\":\"<full 40-character sha>\",\"workflow\":\"CI\"} (workflow optional). Other keys are refused."
+        description = "JSON filter for event matching. Task events match any event field, e.g. '{\"task_id\":\"cas-a1b2\"}' or '{\"worker\":\"worker-3\"}'. Required keys: epic_split_decided {\"split_id\":\"<split>\"}; branch_contained_in {\"commit\":\"<sha-or-ref>\",\"target_branch\":\"main\"} (commit aliases branch_tip/branch/sha; target_branch alias target); tag_exists {\"tag\":\"<tag>\"}; ci_completed {\"sha\":\"<full 40-character sha>\"} (optional workflow: use a file path or numeric ID for shared names). Other keys are refused."
     )]
     #[serde(default)]
     pub remind_filter: Option<String>,
@@ -1069,7 +1069,7 @@ pub struct CoordinationRequest {
     pub detail: Option<bool>,
 
     /// Select one peer supervisor; implies detail.
-    #[schemars(description = "peers: supervisor name or name@machine; peer_transcript: own-account supervisor selector; a worker names its own supervisor, a supervisor may name one of its own workers")]
+    #[schemars(description = "peers: supervisor name or name@machine; peer_transcript requires peer and message (regex). Workers use supervisor. Supervisors may name an own-account supervisor or one of their workers.")]
     #[serde(default)]
     pub peer: Option<String>,
 
@@ -1230,7 +1230,7 @@ pub struct CoordinationRequest {
 
     /// Message content for message action
     #[schemars(
-        description = "Message text to send to the target agent, or content for message action"
+        description = "Message text to send. For peer_transcript, the required search regex."
     )]
     #[serde(default)]
     pub message: Option<String>,
@@ -1517,7 +1517,7 @@ pub struct CoordinationRequest {
     /// JSON filter for event matching. GH #1207: each external event's
     /// required keys are published here, not learnt from rejections.
     #[schemars(
-        description = "JSON filter for event matching. Task events match any event field, e.g. '{\"task_id\":\"cas-a1b2\"}' or '{\"worker\":\"worker-3\"}'. Required keys: epic_split_decided {\"split_id\":\"<split>\"}; branch_contained_in {\"commit\":\"<sha-or-ref>\",\"target_branch\":\"main\"} (commit aliases branch_tip/branch/sha; target_branch alias target); tag_exists {\"tag\":\"<tag>\"}; ci_completed {\"sha\":\"<full 40-character sha>\",\"workflow\":\"CI\"} (workflow optional). Other keys are refused."
+        description = "JSON filter for event matching. Task events match any event field, e.g. '{\"task_id\":\"cas-a1b2\"}' or '{\"worker\":\"worker-3\"}'. Required keys: epic_split_decided {\"split_id\":\"<split>\"}; branch_contained_in {\"commit\":\"<sha-or-ref>\",\"target_branch\":\"main\"} (commit aliases branch_tip/branch/sha; target_branch alias target); tag_exists {\"tag\":\"<tag>\"}; ci_completed {\"sha\":\"<full 40-character sha>\"} (optional workflow: use a file path or numeric ID for shared names). Other keys are refused."
     )]
     #[serde(default)]
     pub remind_filter: Option<String>,

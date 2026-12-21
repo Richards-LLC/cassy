@@ -522,14 +522,8 @@ impl Engine<'_> {
 
     /// Keep a displaced group ahead of arrivals. If only some are approved,
     /// defer the rest outside the bisection queue. No admission carries over.
-    fn survivors(&self, state: &mut State, candidate: &Candidate, live: Vec<Member>, tip: &str, cause: &str) -> Vec<Member> {
-        if live.is_empty() {
-            return live;
-        }
-        if live.len() < candidate.members.len() {
-            state.record_loss(candidate, &live, cause);
-        }
-        if live.len() == 1 {
+    fn prioritize(&self, state: &mut State, candidate: &Candidate, live: Vec<Member>, tip: &str) -> Vec<Member> {
+        if live.len() <= 1 {
             return live;
         }
         let (approved, rest): (Vec<_>, Vec<_>) = live.into_iter()
@@ -541,8 +535,14 @@ impl Engine<'_> {
         approved
     }
 
-    fn protect(&self, state: &mut State, candidate: &Candidate, live: Vec<Member>, tip: &str) {
-        let survivors = self.survivors(state, candidate, live, tip, "left the batch");
+    fn protect(&self, state: &mut State, candidate: &Candidate, mut live: Vec<Member>, tip: &str) {
+        if !live.is_empty() && live.len() < candidate.members.len() {
+            state.record_loss(candidate, &live, "left the batch");
+            // A withdrawal can resolve a red batch. Its other halves can
+            // rejoin, but deferred reviews and new arrivals cannot.
+            live.extend(state.pending_batches.drain(..).flatten());
+        }
+        let survivors = self.prioritize(state, candidate, live, tip);
         if !survivors.is_empty() {
             state.pending_batches.insert(0, survivors);
         }
@@ -722,7 +722,8 @@ impl Engine<'_> {
                             let mut reduced = candidate.members.clone();
                             state.red.push(red(&reduced.remove(culprit)));
                             state.rebatch_pending();
-                            let survivors = self.survivors(state, &candidate, reduced, tip, "failed CI");
+                            state.record_loss(&candidate, &reduced, "failed CI");
+                            let survivors = self.prioritize(state, &candidate, reduced, tip);
                             next = Some((survivors, true, false));
                         } else {
                             let mid = candidate.members.len().div_ceil(2);
@@ -1972,6 +1973,7 @@ mod tests {
         fixture.git_in(&origin, &["config", "receive.hideRefs", "refs/heads/factory/candidate/"]);
         fixture.stage(&[]);
         assert_eq!(fixture.state().unbuilt[0].cause, Cause::Publication);
+        assert_eq!(fixture.admit(&e).unwrap_err().code, Some(code::NOT_PUBLISHED));
         fixture.git_in(&origin, &["config", "--unset", "receive.hideRefs"]);
         fixture.stage(&[fixture.delivery("g")]);
         assert_eq!(fixture.candidate().members, [replacement.clone(), e.clone()]);

@@ -47,6 +47,7 @@ Each turn, own the next action on the highest true rung:
 | --- | --- |
 | Create or assign a task | [Brief fields](references/workflow.md#brief-fields-no-spawn-without-them) and [risk declarations](references/reference.md#task-risk-declarations) |
 | Human-facing output | [DESIGN.md first](../design-spec/references/design-md-first.md); briefs and reports per [supervisor-brief](../cas-html-reports/references/supervisor-brief.md) |
+| Narrated demo | [cas-walkthrough-video](../cas-walkthrough-video/SKILL.md) |
 | Plan or coordinate | [workflow](references/workflow.md) and [planning](references/planning.md) |
 | Merge, QA or assemble | [merge review](references/workflow.md#required-merge-review-discipline), [Batch QA](references/workflow.md#batch-qa) and [epic driving](references/epic-driving.md) |
 | Peer child, grant or shared epic | [peers](references/reference.md#peer-supervisors-on-the-same-repo) |

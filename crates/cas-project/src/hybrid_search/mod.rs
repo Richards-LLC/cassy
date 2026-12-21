@@ -84,7 +84,6 @@ pub use semantic::{SemanticChannel, open_semantic_channel};
 pub mod filter_grammar;
 pub mod frontmatter;
 mod id_utils;
-mod index_writer;
 mod legacy_index;
 mod search_index_impl;
 mod search_index_query;
@@ -345,6 +344,110 @@ mod tests {
             content: content.to_string(),
             ..Default::default()
         }
+    }
+
+    /// The incident: one handle stays open (the MCP server or daemon) while
+    /// short-lived handles (hooks, CLI runs) write between its own writes, on
+    /// an index that an older binary already left a stranded file in.
+    #[test]
+    fn interleaved_writers_strand_no_segment_files_and_keep_every_document() {
+        use std::time::{Duration, SystemTime};
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let index_dir = temp.path().join("tantivy");
+        let reader = SearchIndex::open(&index_dir).expect("reader handle");
+        let stranded = index_dir.join("0123456789abcdef0123456789abcdef.store");
+        std::fs::File::create(stranded)
+            .expect("plant stranded file")
+            .set_modified(SystemTime::now() - Duration::from_secs(7200))
+            .expect("backdate stranded file");
+        let rounds = 40;
+
+        std::thread::scope(|scope| {
+            let (start, reads) = std::sync::mpsc::sync_channel(0);
+            let dir = &index_dir;
+            let writers = scope.spawn(move || {
+                let long_lived = SearchIndex::open(dir).expect("long-lived handle");
+                for round in 0..rounds {
+                    start.send(()).unwrap();
+                    let short_lived = SearchIndex::open(dir).expect("short-lived handle");
+                    for (owner, handle) in [("short", &short_lived), ("long", &long_lived)] {
+                        handle
+                            .index_entry(&Entry::new(
+                                format!("{owner}-{round:03}"),
+                                format!("interleaved writer document {owner} {round}"),
+                            ))
+                            .expect("index entry");
+                    }
+                }
+            });
+            let mut seen = 0;
+            for () in reads {
+                let count = reader
+                    .count_documents(DocType::Entry)
+                    .expect("search during writes");
+                assert!(count >= seen, "reader lost documents: {seen} then {count}");
+                seen = count;
+            }
+            writers.join().expect("writers");
+        });
+
+        let index = Index::open_in_dir(&index_dir).expect("open index");
+        let managed = index.directory().list_managed_files();
+        for entry in std::fs::read_dir(&index_dir).unwrap() {
+            let name = PathBuf::from(entry.unwrap().file_name());
+            if name
+                .to_string_lossy()
+                .split_once('.')
+                .is_some_and(|(id, _)| id.len() == 32)
+            {
+                assert!(managed.contains(&name), "unlisted segment file: {name:?}");
+            }
+        }
+        let reopened = SearchIndex::open(&index_dir).expect("reopen index");
+        assert_eq!(
+            reopened.count_documents(DocType::Entry).expect("count"),
+            rounds * 2
+        );
+        let segments = reopened.segment_count().expect("segment count");
+        assert!(
+            segments <= 15,
+            "{} one-document commits left {segments} searchable segments",
+            rounds * 2
+        );
+    }
+
+    /// The reader's handle resolves symlinks when it opens; a writer that
+    /// followed the link again later would write into whatever it names now.
+    #[cfg(unix)]
+    #[test]
+    fn a_redirected_symlink_does_not_move_writes_to_another_index() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let [first, second] = ["first", "second"].map(|name| temp.path().join(name));
+        for index_dir in [&first, &second] {
+            SearchIndex::open(index_dir).expect("create index");
+        }
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&first, &link).expect("link to the first index");
+        let linked = SearchIndex::open(&link).expect("open through the link");
+        std::fs::remove_file(&link).expect("remove link");
+        std::os::unix::fs::symlink(&second, &link).expect("redirect the link");
+
+        linked
+            .index_entry(&Entry::new(
+                "doc".to_string(),
+                "written through the first handle".to_string(),
+            ))
+            .expect("index entry");
+
+        let count = |index_dir: &Path| {
+            SearchIndex::open(index_dir)
+                .expect("reopen index")
+                .count_documents(DocType::Entry)
+                .expect("count")
+        };
+        assert_eq!((count(&first), count(&second)), (1, 0));
+        assert_eq!(linked.count_documents(DocType::Entry).expect("count"), 1);
     }
 
     #[test]

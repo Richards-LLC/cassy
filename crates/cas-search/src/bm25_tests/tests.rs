@@ -99,6 +99,142 @@ fn registered_field_queries_remain_strict() {
 }
 
 #[test]
+fn interleaved_code_batches_leave_no_unlisted_files_and_keep_readers_searchable() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("index/code");
+    let long_lived = Bm25Index::open(&dir).unwrap();
+    let reader = Bm25Index::open(&dir).unwrap();
+    reader.index(&TestDoc::new("anchor", "permanent")).unwrap();
+    assert!(reader.exists("anchor").unwrap());
+
+    // A daemon and short-lived commands share the directory. Rendezvous with
+    // a real reader on every round, including the per-file retirement sweep.
+    std::thread::scope(|scope| {
+        let (start, reads) = std::sync::mpsc::sync_channel(0);
+        scope.spawn(move || {
+            for () in reads {
+                assert_eq!(reader.search("permanent", 1).unwrap()[0].0, "anchor");
+            }
+        });
+        for i in 0..16 {
+            start.send(()).unwrap();
+            let command = Bm25Index::open(&dir).unwrap();
+            command
+                .index(&TestDoc::new(&format!("old-{i}"), "obsolete"))
+                .unwrap();
+            long_lived
+                .index(&TestDoc::new(&format!("keep-{i}"), "survivor"))
+                .unwrap();
+        }
+        for i in 0..16 {
+            start.send(()).unwrap();
+            Bm25Index::open(&dir)
+                .unwrap()
+                .delete_batch([format!("old-{i}").as_str()])
+                .unwrap();
+        }
+    });
+
+    let replacement = TestDoc::new("replacement", "survivor");
+    assert_eq!(
+        long_lived
+            .update_batch([&replacement as &dyn SearchDocument], ["keep-0"])
+            .unwrap(),
+        (1, 1)
+    );
+    let disk = Index::open_in_dir(&dir).unwrap();
+    let live = disk.searchable_segment_ids().unwrap();
+    assert!(live.len() < 17, "one segment per surviving document");
+    let managed = disk.directory().list_managed_files();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        if let Some((id, _)) = name.split_once('.')
+            && id.len() == 32
+        {
+            assert!(
+                managed.contains(Path::new(&name)) || live.iter().any(|s| s.uuid_string() == id),
+                "{name} is absent from both .managed.json and meta.json"
+            );
+        }
+    }
+    let reopened = Bm25Index::open(&dir).unwrap();
+    assert!(reopened.exists("replacement").unwrap());
+    assert!(!reopened.exists("keep-0").unwrap());
+    assert_eq!(reopened.num_docs().unwrap(), 17);
+    assert_eq!(reopened.search("survivor", 20).unwrap().len(), 16);
+    assert!(reopened.search("obsolete", 20).unwrap().is_empty());
+    assert!(reopened.exists("anchor").unwrap());
+}
+
+#[test]
+fn code_cleanup_respects_locks_and_protects_live_and_pending_files() {
+    use std::fs;
+    use std::time::{Duration, SystemTime};
+    use tantivy::directory::META_LOCK;
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let index = Bm25Index::open(dir).unwrap();
+    index.index(&TestDoc::new("live", "needle")).unwrap();
+    let raw = Index::open_in_dir(dir).unwrap();
+    let live = raw.directory().list_managed_files();
+    let mut writer: tantivy::IndexWriter = raw.writer(15_000_000).unwrap();
+    writer
+        .add_document(tantivy::doc!(index.id_field => "pending"))
+        .unwrap();
+    let prepared = writer.prepare_commit().unwrap();
+    let mut managed = raw.directory().list_managed_files();
+    let is_store = |name: &&PathBuf| name.extension().is_some_and(|ext| ext == "store");
+    let active = live.iter().find(is_store).unwrap();
+    let pending = dir.join(managed.difference(&live).find(is_store).unwrap());
+
+    // Even an old file must survive a failed attempt to acquire either lock.
+    let abandoned = dir.join("0123456789abcdef0123456789abcdef.store");
+    let recent = dir.join("fedcba9876543210fedcba9876543210.store");
+    fs::write(&abandoned, b"abandoned").unwrap();
+    fs::write(&recent, b"merge in progress").unwrap();
+    let old = SystemTime::now() - Duration::from_secs(7200);
+    let age = |path: &Path| {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap()
+    };
+    age(&abandoned);
+    assert!(index.remove("live").is_err());
+    assert!(index.rebuild_atomic([]).is_err());
+    assert!(abandoned.exists());
+    drop(prepared);
+    writer.wait_merging_threads().unwrap();
+
+    // Simulate an older writer losing a live file from its managed list.
+    // Each store is now protected by just one of the two manifests.
+    age(&dir.join(active));
+    age(&pending);
+    assert!(managed.remove(active));
+    fs::write(
+        dir.join(".managed.json"),
+        serde_json::to_vec(&managed).unwrap(),
+    )
+    .unwrap();
+    let lock = raw.directory().acquire_lock(&META_LOCK).unwrap();
+    drop(index.writer().unwrap());
+    assert!(abandoned.exists());
+    drop(lock);
+
+    // Observe writer startup before Tantivy's own commit-time collection.
+    drop(index.writer().unwrap());
+    assert!(!abandoned.exists());
+    assert!(recent.exists());
+    assert!(pending.exists());
+    let reopened = Bm25Index::open(dir).unwrap();
+    assert_eq!(reopened.search("needle", 1).unwrap()[0].0, "live");
+    assert!(!reopened.exists("pending").unwrap());
+}
+
+#[test]
 fn test_rebuild_atomic_disk() {
     let temp_dir = tempfile::tempdir().unwrap();
     let index_path = temp_dir.path().join("bm25_index");

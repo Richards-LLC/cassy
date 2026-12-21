@@ -4,10 +4,10 @@ use tantivy::{Index, IndexWriter};
 
 use cas_code::CodeSymbol;
 use cas_core::search::{ArtifactDocument, artifact_document_id};
+use cas_search::index_writer::{self, SettledWriter};
 
 use crate::error::MemError;
 use crate::hybrid_search::frontmatter::{FrontmatterFields, extract_frontmatter_fields};
-use crate::hybrid_search::index_writer::{self, SettledWriter};
 use crate::hybrid_search::{DEFAULT_WRITER_MEMORY, DocType, EXPECTED_FIELD_COUNT, SearchIndex};
 use crate::store::{RuleStore, SkillStore, Store, TaskStore};
 use crate::types::{Entry, Rule, Skill, Spec, Task};

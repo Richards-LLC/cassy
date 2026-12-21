@@ -1666,8 +1666,7 @@ mod tests {
         let scans = cas_store::SqliteCodeVectorStore::open(&fixture.cas_root).unwrap();
         let key = crate::daemon::indexing::code_scan_key(&fixture.main);
         scans.record_scan(&key, 2, 2, 0, 0, None, None, Some("previous scan needs retry")).unwrap();
-        let holder = cas_search::Bm25Index::open(&crate::daemon::indexing::code_index_dir(&fixture.cas_root)).unwrap();
-        holder.delete_batch(["lock-probe"]).unwrap();
+        let holder = fixture.hold_code_writer();
         // cas-8256: a worker's or linked worktree's doctor never reindexes.
         let reader = crate::daemon::canonical_code_index::CodeIndexRole::Reader("factory worker".into());
         assert!(code_index_autofix_as(&fixture.cas_root, &reader).is_none());

@@ -425,26 +425,20 @@ pub fn publish_code_symbols(
     // incompatible schema and unfiltered searches would let symbols affect memory ranking.
     let index = Bm25Index::open(&code_index_dir(cas_root)).map_err(|e| e.to_string())?;
 
-    if !retired_ids.is_empty() {
-        index
-            .delete_batch(retired_ids.iter().map(String::as_str))
-            .map_err(|e| e.to_string())?;
-    }
-
-    if symbols.is_empty() {
-        return Ok(0);
-    }
-
     index
-        .index_batch(symbols.iter().map(|symbol| symbol as &dyn SearchDocument))
+        .update_batch(
+            symbols.iter().map(|symbol| symbol as &dyn SearchDocument),
+            retired_ids.iter().map(String::as_str),
+        )
+        .map(|(published, _)| published)
         .map_err(|e| e.to_string())
 }
 
 /// Whether a publish error is another process holding the tantivy writer lock.
 ///
-/// The code BM25 index is a single-writer directory, and `cas serve` caches its
-/// `IndexWriter`, so any second process — a manual `cas index code`, a hook, a
-/// second server — can meet a held lock. Before cas-8a03 that surfaced as
+/// The code BM25 index has one writer until its merges finish. A manual
+/// `cas index code`, a hook or a second server can meet a held lock.
+/// Before cas-8a03 that surfaced as
 /// `failed to retire deleted source file: … LockBusy` and was counted as a
 /// permanent file failure, which is how one cas-src project accumulated 592 of
 /// them for files that had been deleted months earlier.

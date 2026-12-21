@@ -44,6 +44,42 @@ pub fn pick_is_session_only(cli: SupervisorCli) -> bool {
     cli == SupervisorCli::Codex
 }
 
+/// Both the picker and command admission run on blocking workers. Keep served
+/// IDs out of the account cache so a direct session never inherits them.
+pub fn session_model_list(
+    cli: SupervisorCli,
+    account_dir: Option<&Path>,
+    gateway_root: Option<&Path>,
+    max_age: Duration,
+) -> Option<ModelList> {
+    let mut list = model_list(cli, account_dir)?;
+    if cli == SupervisorCli::Claude && let Some(root) = gateway_root {
+        let served = cas_mux::gateway::claude_supervisor_models(root, max_age).unwrap_or_default();
+        let efforts = ordered(list.models.iter().flat_map(|model| model.efforts.iter().cloned()));
+        let mut found = false;
+        for id in served {
+            if !id.starts_with("claude-") || id.trim() != id || !cas_factory::is_claude_model_slug(&id) {
+                continue;
+            }
+            found = true;
+            if !list.models.iter().any(|model| model.id == id) {
+                list.models.push(ModelOption {
+                    label: claude_label(&id), id, group: String::new(),
+                    efforts: efforts.clone(), speeds: Vec::new(),
+                });
+            }
+        }
+        if found {
+            // A gateway account need not have a local Claude profile.
+            list.stale &= list.source != REGISTRY_SOURCE;
+            list.source = "the home gateway and local Claude options";
+        } else {
+            list.stale = true;
+        }
+    }
+    Some(list)
+}
+
 pub fn model_list(cli: SupervisorCli, account_dir: Option<&Path>) -> Option<ModelList> {
     let home = dirs::home_dir()?;
     let dir = account_dir.map(Path::to_path_buf).unwrap_or_else(|| {

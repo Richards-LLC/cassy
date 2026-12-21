@@ -100,8 +100,8 @@ impl HubFactoryHooks for HubFactoryHost {
         super::valid_secret_name(name)
     }
 
-    fn model_list(&self, cli: SupervisorCli, dir: Option<&Path>) -> Option<ModelList> {
-        model_catalog::model_list(cli, dir)
+    fn model_list(&self, cli: SupervisorCli, dir: Option<&Path>, gateway_root: Option<&Path>) -> Option<ModelList> {
+        model_catalog::session_model_list(cli, dir, gateway_root, std::time::Duration::from_secs(15))
     }
 
     fn pick_is_session_only(&self, cli: SupervisorCli) -> bool {

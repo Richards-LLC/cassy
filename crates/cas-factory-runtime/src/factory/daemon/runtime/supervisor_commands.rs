@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 pub use cas_delivery::factory_wire::supervisor_commands::{Birth, SavedRecord};
 use crate::store::supervisor_commands as durable;
 use crate::factory::{MessageAttribution, DaemonMessage};
-use crate::factory::model_catalog::{ModelOption, model_list};
+use crate::factory::model_catalog::{ModelOption, session_model_list};
 use crate::factory::supervisor_commands::{ModelEffort, ModelPick, ModelSpeed, ShellInput, SupervisorCommandEntry, SupervisorCommandRequest as Request};
 use crate::factory::daemon::{FactoryDaemon, hooks};
 use crate::factory::supervisor_commands::{SupervisorCommand as Command, SupervisorCommandKey as Key, SupervisorCommandPhase as Phase, SupervisorCommandReceipt as Receipt};
@@ -1332,9 +1332,12 @@ impl FactoryDaemon {
         let cli = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
         let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
         tokio::task::spawn_blocking(move || {
-            let account = registered_supervisor(&root, &session, &supervisor)
-                .and_then(|agent| agent.metadata.get("supervisor_account_dir").map(std::path::PathBuf::from));
-            let models = model_list(cli, account.as_deref()).map_or_else(Vec::new, |list| list.models);
+            let agent = registered_supervisor(&root, &session, &supervisor);
+            let metadata = |key| agent.as_ref()?.metadata.get(key).map(String::as_str);
+            let account = metadata("supervisor_account_dir").map(std::path::Path::new);
+            let gateway = (metadata("supervisor_transport") == Some("gateway")).then_some(root.as_path());
+            // The daemon and picker may have different cache ages. Check the current listing.
+            let models = session_model_list(cli, account, gateway, Duration::ZERO).map_or_else(Vec::new, |list| list.models);
             model_line(cli, &pick, &models)
         }).await?.map_err(|reason| anyhow::anyhow!(reason))
     }

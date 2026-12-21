@@ -615,6 +615,33 @@ fn models(endpoint: &str, key: &str) -> Result<Vec<String>, String> {
     }
 }
 
+/// Only for a supervisor recorded as gateway-routed. The machine hub serves
+/// several sessions, so its own process pin cannot decide this route.
+pub fn claude_supervisor_models(cas_root: &Path, max_age: Duration) -> Option<Vec<String>> {
+    use std::collections::HashMap;
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::{Arc, LazyLock, Mutex};
+    use tokio::time::Instant;
+
+    // Share only the upstream response, never the local account's additions.
+    // Serialize concurrent picker reads per route without retaining a bearer key.
+    type Slot = Arc<Mutex<Option<(Instant, Result<Vec<String>, String>)>>>;
+    static READS: LazyLock<Mutex<HashMap<u64, Slot>>> = LazyLock::new(Default::default);
+    static HASH: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    let settings = load(Some(cas_root), Some("gateway"));
+    verify_worker_route_with(&settings, "claude", None, |endpoint, key| {
+        let route = HASH.hash_one((endpoint, key));
+        let slot = READS.lock().unwrap_or_else(|p| p.into_inner()).entry(route).or_default().clone();
+        let mut latest = slot.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((at, result)) = &*latest && at.elapsed() < max_age {
+            return result.clone();
+        }
+        let result = models(endpoint, key);
+        *latest = Some((Instant::now(), result.clone()));
+        result
+    }).ok().flatten()
+}
+
 /// The model ids the hub lists when a Codex worker spawned now would route
 /// through it (same route and readiness rules as [`apply`]); `None` when it
 /// would start direct, so the account's own catalogue applies instead.

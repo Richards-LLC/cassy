@@ -860,9 +860,15 @@ fn without_slot_probe_runs(
     let ids: HashSet<u64> = probe.get("workflow_runs")?.as_array()?.iter()
         .filter_map(|run| run.get("id")?.as_u64())
         .collect();
+    let listed = runs.len();
     runs.retain(|run| !check_run_workflow_id(run)
         .and_then(|id| id.parse::<u64>().ok())
         .is_some_and(|id| ids.contains(&id)));
+    // The page total still counts the removed probes (GH #2958).
+    let removed = (listed - runs.len()) as u64;
+    if let Some(total) = response.get("total_count").and_then(serde_json::Value::as_u64) {
+        response["total_count"] = total.saturating_sub(removed).into();
+    }
     serde_json::to_vec(&response).ok()
 }
 
@@ -1050,6 +1056,12 @@ pub(super) fn classify_branch_ci_response(_branch: &str, sha: &str, output: GhAp
             stderr: None,
         };
     }
+    // GH #2958: a complete page of named deployment previews alone, once
+    // finished, is confirmed absence of test CI. Any other check, an unnamed
+    // run or a partial page is not.
+    let previews_only = parsed.get("total_count").and_then(serde_json::Value::as_u64) == Some(runs.len() as u64)
+        && runs.iter().all(|run| run.get("name").and_then(serde_json::Value::as_str)
+            .is_some_and(|name| is_preview_check_run(run, name) && !names_validation(name)));
 
     // cas-5132: a re-push cancels a check and starts it again at the same
     // SHA. Per check name, the newest completed non-cancelled run is the verdict; a
@@ -1119,21 +1131,20 @@ pub(super) fn classify_branch_ci_response(_branch: &str, sha: &str, output: GhAp
             waiting_for_rerun,
         };
     }
-    // GH #2958: every check finished and none is a test job, e.g. a
-    // deployment preview alone. That is confirmed absence of test CI, not a
-    // failed read, so it takes the empty list's advisory and is never green.
     if test_checks.is_empty() {
-        return BranchCiState::NoChecks {
-            sha: sha.to_string(),
-            reason: format!(
-                "no test check-runs found; observed: {}",
-                if observed_checks.is_empty() {
-                    "unnamed checks".to_string()
-                } else {
-                    observed_checks.join(", ")
-                }
-            ),
-            stderr: None,
+        let sha = sha.to_string();
+        let reason = format!(
+            "no test check-runs found; observed: {}",
+            if observed_checks.is_empty() {
+                "unnamed checks".to_string()
+            } else {
+                observed_checks.join(", ")
+            }
+        );
+        return if previews_only {
+            BranchCiState::NoChecks { sha, reason, stderr: None }
+        } else {
+            BranchCiState::Unknown { sha, reason }
         };
     }
     if pending {
@@ -1260,11 +1271,17 @@ fn select_latest_check_runs(runs: &[serde_json::Value]) -> (Vec<&serde_json::Val
 /// A deployment preview is a check-run, but it is not test evidence. Require
 /// a named validation job before a merge receipt can call CI green.
 fn is_test_check_run(run: &serde_json::Value, name: &str) -> bool {
+    !is_preview_check_run(run, name) && names_validation(name)
+}
+
+fn is_preview_check_run(run: &serde_json::Value, name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    let app = run.pointer("/app/slug").and_then(serde_json::Value::as_str);
-    if app == Some("vercel") || lower.contains("vercel") || lower.contains("preview") {
-        return false;
-    }
+    run.pointer("/app/slug").and_then(serde_json::Value::as_str) == Some("vercel")
+        || lower.contains("vercel") || lower.contains("preview")
+}
+
+fn names_validation(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
     [
         "test", "vitest", "jest", "playwright", "typescript", "typecheck", "lint", "eslint",
         "clippy", "cargo", "validation", "verify",
@@ -1404,7 +1421,7 @@ pub(super) fn describe_branch_ci_state(branch: &str, state: &BranchCiState) -> S
         } => (
             sha,
             format!(
-                "no test CI checks found for {sha} ({reason}){}",
+                "no CI checks found for {sha} ({reason}){}",
                 stderr
                     .as_deref()
                     .map(|stderr| format!(" gh stderr: {stderr}"))

@@ -1461,9 +1461,13 @@ mod tests {
         /// commit. The manager's own checks need the application host and are
         /// tested beside it.
         fn merge(&self, member: &Member) -> Result<String, Hold> {
+            self.merge_reviewed(member, None)
+        }
+
+        fn merge_reviewed(&self, member: &Member, review: Option<(String, String)>) -> Result<String, Hold> {
             self.stage(std::slice::from_ref(member));
             let landing = self.admit(member)?;
-            landing.confirm(self.root(), &self.repo, "main", None, Ok(()))?;
+            landing.confirm(self.root(), &self.repo, "main", review, Ok(()))?;
             landing.intend_others(self.root(), "main", "supervisor").unwrap();
             let receipt = &landing.proven.receipt;
             self.git(&["update-ref", "refs/heads/main", &receipt.base]);
@@ -1804,25 +1808,16 @@ mod tests {
         assert!(fixture.state().members().next().is_none(), "a landed delivery never rejoins the queue");
     }
 
-    /// A build can finish and review can approve a delivery while another
-    /// required job is running. No admission exists at that point.
-    #[test]
-    fn reviewed_survivors_stay_together_through_target_move_and_bisection() {
+    fn dispatch_reviews(fixture: &Fixture, members: &[&Member]) {
         use super::super::super::premerge_verification::context_digest;
-        use cas_types::{Verification, VerificationProofBoundary, VerificationProvenance, VerificationStatus};
-        let fixture = Fixture::new();
         let root = fixture.root();
         let tasks = crate::store::open_task_store(root).unwrap();
-        let (a, b, c, d) = (fixture.delivery("a"), fixture.delivery("b"), fixture.delivery("c"), fixture.delivery("d"));
-        fixture.stage(&[a.clone(), b.clone(), c.clone(), d.clone()]);
-        let batch = fixture.candidate();
-        fixture.checks(batch.head(), &complete_except("suite shard 2/3", None));
         fixture.write(".cas/config.toml", "[project]\ncanonical_id = \"landing-fixture\"\n[verification]\nenabled = true\n");
         let core = CasCore::with_daemon(root.to_path_buf(), None, None);
         let supervisor = cas_types::Agent::new_with_role("lead".into(), "lead".into(), cas_types::AgentRole::Supervisor);
         crate::store::open_agent_store(root).unwrap().register(&supervisor).unwrap();
         core.set_agent_id_for_testing(supervisor.id.clone());
-        for member in [&a, &b, &c] {
+        for member in members {
             // Bind a real review in the local project, with main as its worktree parent.
             let mut task = fixture.task(member);
             task.deliverables.work_target = None;
@@ -1832,21 +1827,81 @@ mod tests {
             )).unwrap();
             let candidate = core.build_verification_candidate_sync(&task, &fixture.repo, &member.branch, "main",
                 context_digest(root, &task).unwrap(), None).unwrap();
-            let dispatch = cas_store::create_verification_dispatch_bound(root, &task.id, &supervisor.id, &supervisor.id,
-                &VerificationProofBoundary::task_at(candidate.proof), chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
-            if member == &c { continue }
-            let mut verdict = Verification::new(format!("ver-{}", task.id), task.id);
-            verdict.status = VerificationStatus::Approved;
-            verdict.provenance = VerificationProvenance::SupervisorDirect;
-            verdict.agent_id = Some(supervisor.id.clone());
-            verdict.issuer_agent_id = Some(supervisor.id.clone());
-            verdict.dispatch_id = Some(dispatch.id.clone());
-            let mut db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
-            let tx = db.transaction().unwrap();
-            cas_store::add_verification_with_conn(&tx, &verdict).unwrap();
-            assert!(cas_store::resolve_verification_dispatch_with_conn(&tx, &dispatch.id, &supervisor.id, None, true).unwrap().is_some());
-            tx.commit().unwrap();
+            cas_store::create_verification_dispatch_bound(root, &task.id, &supervisor.id, &supervisor.id,
+                &cas_types::VerificationProofBoundary::task_at(candidate.proof), chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
         }
+    }
+
+    fn approve(fixture: &Fixture, member: &Member) -> (String, String) {
+        use cas_types::{Verification, VerificationProvenance, VerificationStatus};
+        let root = fixture.root();
+        let dispatch = cas_store::get_latest_verification_dispatch(root, &member.task).unwrap().unwrap();
+        let mut verdict = Verification::new(format!("ver-{}", member.task), member.task.clone());
+        verdict.status = VerificationStatus::Approved;
+        verdict.provenance = VerificationProvenance::SupervisorDirect;
+        verdict.agent_id = Some(dispatch.owner_agent_id.clone());
+        verdict.issuer_agent_id = verdict.agent_id.clone();
+        verdict.dispatch_id = Some(dispatch.id.clone());
+        let mut db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+        let tx = db.transaction().unwrap();
+        cas_store::add_verification_with_conn(&tx, &verdict).unwrap();
+        assert!(cas_store::resolve_verification_dispatch_with_conn(&tx, &dispatch.id, &dispatch.owner_agent_id, None, true).unwrap().is_some());
+        tx.commit().unwrap();
+        (dispatch.id, verdict.id)
+    }
+
+    #[test]
+    fn approval_while_a_survivor_rebuilds_keeps_its_place() {
+        for standalone in [false, true] {
+            let fixture = Fixture::new();
+            let (a, b, c, d) = (fixture.delivery("a"), fixture.delivery("b"), fixture.delivery("c"), fixture.delivery("d"));
+            fixture.stage(&[a.clone(), b.clone(), c.clone(), d.clone()]);
+            let batch = fixture.candidate();
+            fixture.stage(&[fixture.delivery("repair")]);
+            fixture.checks(batch.head(), &complete());
+            dispatch_reviews(&fixture, &[&a, &b, &c]);
+            let approval = approve(&fixture, &a);
+            if standalone {
+                let landing = fixture.admit(&a).unwrap();
+                landing.confirm(fixture.root(), &fixture.repo, "main", Some(approval.clone()),
+                    Err("requires its own proof".into())).unwrap_err();
+            } else {
+                let mut withdrawn = fixture.task(&d);
+                withdrawn.status = cas_types::TaskStatus::InProgress;
+                crate::store::open_task_store(fixture.root()).unwrap().update(&withdrawn).unwrap();
+            }
+            fixture.stage(&[]);
+            let first = fixture.candidate();
+            assert_eq!(first.members, [a.clone()], "the pending reviews cannot hold A, standalone={standalone}");
+            assert_eq!(fixture.retry(&b), CiStatus::Pending);
+            let second_approval = approve(&fixture, &b);
+            fixture.stage(&[fixture.delivery("fresh")]);
+            assert_eq!(fixture.candidate(), first, "B's approval must not interrupt A's proof");
+            fixture.checks(first.head(), &complete());
+            assert_eq!(fixture.merge_reviewed(&a, Some(approval)).unwrap(), first.head());
+            fixture.stage(&[]);
+            let second = fixture.candidate();
+            assert_eq!(second.base, first.head());
+            assert_eq!(second.members, [b.clone()], "B must stay ahead of pending C and new work");
+            fixture.checks(second.head(), &complete());
+            assert_eq!(fixture.merge_reviewed(&b, Some(second_approval)).unwrap(), second.head());
+            assert_eq!(fixture.generated(&fixture.tip()), "a.rs\nb.rs\nbase.rs");
+        }
+    }
+
+    /// A build can finish and review can approve a delivery while another
+    /// required job is running. No admission exists at that point.
+    #[test]
+    fn reviewed_survivors_stay_together_through_target_move_and_bisection() {
+        let fixture = Fixture::new();
+        let tasks = crate::store::open_task_store(fixture.root()).unwrap();
+        let (a, b, c, d) = (fixture.delivery("a"), fixture.delivery("b"), fixture.delivery("c"), fixture.delivery("d"));
+        fixture.stage(&[a.clone(), b.clone(), c.clone(), d.clone()]);
+        let batch = fixture.candidate();
+        fixture.checks(batch.head(), &complete_except("suite shard 2/3", None));
+        dispatch_reviews(&fixture, &[&a, &b, &c]);
+        approve(&fixture, &a);
+        approve(&fixture, &b);
         assert_eq!(waits_on(&fixture.admit(&a).unwrap_err()), batch.head());
         assert!(fixture.candidate().admitted.is_empty());
         let mut withdrawn = fixture.task(&d);

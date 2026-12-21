@@ -56,7 +56,9 @@
 - `crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/` — `automatic.rs` handles review notices and `automatic/rejection.rs` selects the outcome for a rejected delivery.
 - `crates/cas-factory/src/director.rs` tracks merge activity. `crates/cas-workflow/src/factory_delivery_wake.rs` selects the live supervisor and reports stalled merges.
 - `crates/cas-mcp-server/src/tools/service/` — bounded tool dispatch (`server_handler.rs`, `mutation_receipt.rs`, `merge_response.rs`, `close_continuation.rs`, `factory_ops/`, `agent_search_system/`).
-- `crates/cas-store/src/agent_store/` — `ops_agent.rs` (transactional registration, claim-metadata preservation, `patch_metadata`), `continuity.rs` (`SessionEnd` snapshots, handoff claims, lineage checks).
+- `crates/cas-store/src/agent_store/` — `ops_agent.rs` (transactional registration, claim-metadata preservation, `patch_metadata`), `continuity.rs` (`SessionEnd` snapshots, Commander handoff receipts, claims and lineage checks).
+- `crates/cas-store/src/prompt_queue_store/recipient_delivery.rs` — automatic inbox delivery and reference-only reads of commands reserved during handoff.
+- `crates/cas-store/src/verification_store/current.rs` — current dispatch and verdict selection for close and recovery.
 - `crates/cas-workflow/src/cloud/` — `presence.rs` (Cloud supervisor presence), `peer_claims.rs` (focus/source claim renewal), `crown.rs` (project crown), `epic_split.rs`, `shutdown.rs`, `peer_mailbox/`.
 - `crates/cas-factory-ops/build.rs` — generates the gate registry using `crates/cas-factory-ops/src/gates/declarations.rs`.
 - `crates/cas-factory-ops/src/gates/mod.rs` — exposes the registry and `cas-cli/gate_audit.rs` for `cas gates audit` and `cas-cli/src/gates/registry_tests.rs`.

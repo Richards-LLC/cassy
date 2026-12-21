@@ -8065,12 +8065,14 @@ async fn epic_child_resolving_to_trunk_requires_allow_trunk_cas_c85e() {
     );
 }
 
-/// cas-afbc: a parked delivery with an approved review that a plain Git merge already landed in its
-/// target has nothing to merge, but `worktree_merge` still records the merge outcome and lets
-/// Cassy close it under that approval, instead of answering "nothing new" while close sends the
-/// supervisor back to `worktree_merge`.
 #[tokio::test]
 async fn cas_afbc_contained_parked_delivery_records_its_merge_outcome() {
+    use merge_outcome::Landing::*;
+    for case in [Explicit, WorkerOnly, ConcurrentClose] {
+        contained_delivery(case).await;
+    }
+}
+async fn contained_delivery(case: merge_outcome::Landing) {
     let mut env = test_env();
     let repo = GitRepo::new();
     let remote = TempDir::new_in(cas::test_paths::runtime_fixture_parent()).unwrap();
@@ -8125,13 +8127,12 @@ async fn cas_afbc_contained_parked_delivery_records_its_merge_outcome() {
     })))).await.unwrap();
     assert!(!approved.is_error.unwrap_or(false), "{}", get_text(&approved));
 
-    // The supervisor lands the approved tip with a plain Git merge, outside `worktree_merge`.
     run_git(&["switch", "epic/outcome"], &repo.root);
     run_git(&["merge", "--no-ff", "factory/alice", "-m", "land the approved tip"], &repo.root);
     run_git(&["push", "origin", "epic/outcome"], &repo.root);
     let landed = git_stdout(&repo.root, &["rev-parse", "epic/outcome"]);
 
-    let result = merge_outcome::check_contained_close(&cas_root, &service, request).await;
+    let result = merge_outcome::check_contained_close(&cas_root, &service, request, case).await;
     assert_eq!(
         tasks.get(task_id).unwrap().deliverables.green_merge_commit.as_deref(), Some(landed.as_str()),
         "the landing is recorded as the merge outcome: {result}",

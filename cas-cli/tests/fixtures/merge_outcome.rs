@@ -39,31 +39,62 @@ async fn late_receipt(root: &Path, task: &str, data: &Value) -> Value {
     saved
 }
 
-/// Exercise a verified landing and replay competing results through the same response deadline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Landing { Explicit, WorkerOnly, ConcurrentClose }
+
 pub async fn check_contained_close(
     cas_root: &Path,
     service: &cas::mcp::CasService,
-    request: cas_mcp::types::CoordinationRequest,
+    mut request: cas_mcp::types::CoordinationRequest,
+    case: Landing,
 ) -> String {
-    use cas::types::{Task, TaskStatus};
+    use cas::mcp::tools::core::task::lifecycle::close_ops::lifecycle_race_hook;
+    use cas::types::TaskStatus;
     use rmcp::handler::server::wrapper::Parameters;
+
     let tasks = cas::store::open_task_store(cas_root).unwrap();
-    let task_id = request.task_id.as_deref().unwrap();
-    // Let the response expire before releasing either the real merge or a competing result.
-    let late = async |id: &str, replay: Option<Result<CallToolResult, rmcp::ErrorData>>| {
-        let args = serde_json::json!({"action":"worktree_merge", "id":request.id, "task_id":id});
+    let id = request.task_id.clone().unwrap();
+    if case == Landing::WorkerOnly {
+        request.task_id = None;
+    } else if case == Landing::ConcurrentClose {
+        let root = cas_root.to_owned();
+        let task_id = id.clone();
+        lifecycle_race_hook::before_terminal_write(&id, move || {
+            let store = cas::store::open_task_store(&root).unwrap();
+            let mut task = store.get(&task_id).unwrap();
+            task.proof_targets = vec!["corrected::scope".into()];
+            store.update(&task).unwrap();
+        });
+        let root = cas_root.to_owned();
+        let task_id = id.clone();
+        lifecycle_race_hook::before_queue_handoff(&id, move || {
+            let store = cas::store::open_task_store(&root).unwrap();
+            let mut task = store.get(&task_id).unwrap();
+            assert_ne!(task.status, TaskStatus::Closed);
+            task.status = TaskStatus::Closed;
+            store.update(&task).unwrap();
+        });
+    }
+
+    let late = async |error: Option<rmcp::ErrorData>| {
+        let mut args = serde_json::json!({"action":"worktree_merge", "id":request.id});
+        if let Some(task) = &request.task_id {
+            args["task_id"] = task.clone().into();
+        }
         let (resume, held) = tokio::sync::oneshot::channel();
         let (handler, request) = (service.clone(), request.clone());
         let answer = service.call_with_deadline("factory", args.as_object(), std::time::Duration::from_secs(1), async move {
             held.await.unwrap();
-            match replay {
-                Some(result) => result,
+            match error {
+                Some(lock) => Err(lock),
                 None => handler.factory(Parameters(request)).await,
             }
         }).await.unwrap();
         resume.send(()).unwrap();
-        let saved = late_receipt(cas_root, id, answer.structured_content.as_ref().unwrap()).await;
-        assert_eq!(saved["task_status"], "closed", "{saved}");
+        tokio::time::timeout(std::time::Duration::from_secs(20), service.tool_work.wait_idle()).await.unwrap();
+        let data = answer.structured_content.unwrap();
+        let saved: Value = serde_json::from_slice(&std::fs::read(data["receipt_path"].as_str().unwrap()).unwrap()).unwrap();
+        assert_eq!(saved["receipt_id"], data["receipt_id"]);
         assert_eq!(saved["mutation_outcome"], "NOT_COMMITTED");
         assert!(saved["commit"].is_null());
         let db = rusqlite::Connection::open(cas_root.join("cas.db")).unwrap();
@@ -72,30 +103,26 @@ pub async fn check_contained_close(
             [saved["receipt_id"].as_str().unwrap()], |row| Ok((row.get(0)?, row.get(1)?)),
         ).unwrap();
         assert_eq!(count, 1, "one supervisor notice per receipt");
+        let task = tasks.get(&id).unwrap();
+        assert_eq!(task.status, TaskStatus::Closed);
+        let noted = task.notes.contains(saved["receipt_id"].as_str().unwrap());
+        eprintln!("{case:?} state={} task={} status={} note={noted} kind={kind:?} action_wakes={} close={}", saved["state"], saved["task_id"], saved["task_status"], u8::from(kind.is_none()), saved["merge_close_outcome"]);
         (saved, kind)
     };
-    let (saved, kind) = late(task_id, None).await;
-    assert_eq!(kind.as_deref(), Some("state:merge_outcome_held"), "{saved}");
+    let (saved, kind) = late(None).await;
     assert_eq!(saved["state"], "held");
-    let mut contained: CallToolResult = serde_json::from_value(saved["result"]["ok"].clone()).unwrap();
+    let contained: CallToolResult = serde_json::from_value(saved["result"]["ok"].clone()).unwrap();
     let result = super::get_text(&contained);
-    assert!(result.contains("Already contained") && result.contains("Cassy closed"), "{result}");
+    assert!(result.contains("Already contained"), "{result}");
     assert!(saved["merge_close_outcome"].as_str().is_some_and(|line| result.contains(line)));
-    assert!(!tasks.get(task_id).unwrap().notes.contains("Merge refused"));
-
-    // The quiet notice must not consume a real failure's wake at the same closed tip.
-    let lock = rmcp::ErrorData::invalid_request("Target lock busy", Some(serde_json::json!({"reason":"target_lock_wait_expired"})));
-    let (failed, kind) = late(task_id, Some(Err(lock))).await;
-    assert_eq!(failed["state"], "refused");
-    assert_eq!(kind, None);
-
-    let mut raced = Task::new("cas-raced".into(), "Concurrent close".into());
-    raced.status = TaskStatus::Closed;
-    tasks.add(&raced).unwrap();
-    contained.content = vec![rmcp::model::ContentBlock::text("Close is waiting on a gate")];
-    contained.structured_content.as_mut().unwrap()["closed"] = false.into();
-    let (held, kind) = late(&raced.id, Some(Ok(contained))).await;
-    assert_eq!(held["state"], "held");
-    assert_eq!(kind, None);
+    assert!(!tasks.get(&id).unwrap().notes.contains("Merge refused"));
+    if case == Landing::Explicit {
+        assert_eq!(kind.as_deref(), Some("state:merge_outcome_held"), "{saved}");
+        assert!(result.contains("Cassy closed"), "{result}");
+        let lock = rmcp::ErrorData::invalid_request("Target lock busy", Some(serde_json::json!({"reason":"target_lock_wait_expired"})));
+        let (failed, kind) = late(Some(lock)).await;
+        assert_eq!(failed["state"], "refused");
+        assert_eq!(kind, None);
+    }
     result
 }

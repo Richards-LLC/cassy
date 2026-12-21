@@ -1,3 +1,5 @@
+use crate::factory::daemon::runtime::queue_and_events::commander_tests::answer_ask;
+
 fn data_with_changes(git_loaded: bool, changes: Vec<SourceChangesInfo>) -> DirectorData {
     DirectorData {
         ready_tasks: Vec::new(),
@@ -1579,9 +1581,7 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
         &already_detected, &app.unfiltered_director_data, &Default::default(),
         &super::stall_session_progress_named(&cas, session, Some(&epic.id)),
     ));
-    queue.record_terminal_operator_turn(session, &format!(
-        "[CAS reply: explicitly acknowledges notification_id={ask}]\nProceed",
-    )).unwrap();
+    answer_ask(&cas, session, ask, "Proceed");
 
     // GH #2825: an epic whose supervisor recorded a passing ASSEMBLY_PROOF
     // has run its integration gate; "assemble the epic" is not a wake
@@ -1755,9 +1755,7 @@ pub fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     assert!(stalls(&mut app).is_empty());
 
     // Answered, with neither left, the same factory wakes.
-    queue.record_terminal_operator_turn(session, &format!(
-        "[CAS reply: explicitly acknowledges notification_id={ask}]\nStaff it",
-    )).unwrap();
+    answer_ask(&cas, session, ask, "Staff it");
     assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-backlog".into()], crown_holder: None }]);
 
     let mut supervisor = cas_types::Agent::new_with_role(

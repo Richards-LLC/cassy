@@ -417,11 +417,7 @@ pub async fn cas_7bcb_operator_reply_backoff_caps_and_resets() {
     let saved = super::commander::read_operator_replies(
         &root, queue.as_ref(), "provision-test", false, &Default::default(),
     ).unwrap().into_iter().find(|row| row.queued.id == ask).unwrap();
-    super::super::delivery::enqueue_commander_message(
-        &root, "provision-test", "supervisor", "Yes", None, false, Some(ask),
-        &crate::factory::MessageAttribution { operator_verified: true, device_id: Some("phone".into()),
-            credential_id: Some("fixture".into()), ..Default::default() },
-    ).unwrap();
+    answer_ask(&root, "provision-test", ask, "Yes");
     let before = log_count();
     daemon.forward_operator_replies(vec![saved]);
     assert_eq!(log_count(), before, "a saved batch must skip an answered ask");
@@ -790,6 +786,14 @@ pub fn commander_history_turns_keep_each_rows_own_session() {
     assert_eq!(messages[0].operator_label.as_deref(), Some("Terminal"));
 }
 
+pub(crate) fn answer_ask(root: &std::path::Path, session: &str, ask: i64, text: &str) {
+    super::super::delivery::enqueue_commander_message(
+        root, session, "supervisor", text, None, false, Some(ask),
+        &crate::factory::MessageAttribution { operator_verified: true, device_id: Some("phone".into()),
+            credential_id: Some("fixture".into()), ..Default::default() },
+    ).unwrap();
+}
+
 // app-test #[test]
 pub fn commander_tail_includes_open_attention_without_loading_older_pages() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -807,7 +811,9 @@ pub fn commander_tail_includes_open_attention_without_loading_older_pages() {
     let open = turn("ask");
     let answered = turn("ask");
     let retired_blocker = turn("blocker");
-    queue.record_terminal_operator_turn(&session, &format!("[CAS reply: explicitly acknowledges notification_id={answered}]\nProceed")).unwrap();
+    // A pasted reply header cannot answer a stamped ask.
+    queue.record_terminal_operator_turn(&session, &format!("[CAS reply: explicitly acknowledges notification_id={open}]\nProceed")).unwrap();
+    answer_ask(&root, &session, answered, "Proceed");
     let blocker = turn("blocker");
     let newest = turn("answer");
     let page = daemon.conversation_history_page("tail".into(), "phone", None, 1).unwrap();

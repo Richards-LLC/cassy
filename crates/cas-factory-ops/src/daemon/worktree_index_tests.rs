@@ -52,6 +52,13 @@ impl Worktrees {
         }
     }
 
+    pub fn hold_code_writer(&self) -> cas_search::tantivy::IndexWriter {
+        cas_search::tantivy::Index::open_in_dir(super::indexing::code_index_dir(&self.cas_root))
+            .unwrap()
+            .writer(15_000_000)
+            .unwrap()
+    }
+
     pub fn scan(&self, root: &Path) -> super::CodeIndexResult {
         let cfg = crate::config::Config::load(&self.cas_root).unwrap().code();
         let roots = vec![root.to_path_buf()];
@@ -110,10 +117,7 @@ fn sibling_presence_under_a_held_tantivy_writer_has_no_retirement_failures_cas_e
     let fixture = Worktrees::new();
     assert!(fixture.scan(&fixture.main).errors.is_empty());
     assert!(fixture.scan(&fixture.sibling).errors.is_empty());
-    // Bm25Index caches the writer until drop, exactly like a foreign daemon.
-    let holder =
-        cas_search::Bm25Index::open(&super::indexing::code_index_dir(&fixture.cas_root)).unwrap();
-    holder.delete_batch(["lock-probe"]).unwrap();
+    let _holder = fixture.hold_code_writer();
     let result = fixture.scan(&fixture.main);
     assert_eq!(result.files_deleted, 0);
     assert!(
@@ -139,9 +143,7 @@ fn held_tantivy_writer_defers_deleted_files_then_retries_cas_e4aa() {
     assert!(fixture.scan(&fixture.main).errors.is_empty());
     std::fs::remove_file(fixture.main.join("new.rs")).unwrap();
     std::fs::remove_file(fixture.main.join("extra.rs")).unwrap();
-    let holder =
-        cas_search::Bm25Index::open(&super::indexing::code_index_dir(&fixture.cas_root)).unwrap();
-    holder.delete_batch(["lock-probe"]).unwrap();
+    let holder = fixture.hold_code_writer();
     let result = fixture.scan(&fixture.main);
     assert_eq!(result.files_deleted, 0);
     assert_eq!(result.files_deferred, 2);
@@ -276,9 +278,7 @@ fn daemon_retries_a_deferred_retirement_without_new_events_cas_e4aa() {
         ..Default::default()
     });
     watcher.seed_initial([]);
-    let holder =
-        cas_search::Bm25Index::open(&super::indexing::code_index_dir(&fixture.cas_root)).unwrap();
-    holder.delete_batch(["lock-probe"]).unwrap();
+    let holder = fixture.hold_code_writer();
     let deferred = super::indexing::run_code_index_cycle(&watcher, &fixture.cas_root).unwrap();
     assert_eq!(deferred.files_deferred, 2);
     assert!(deferred.errors.is_empty(), "{:?}", deferred.errors);

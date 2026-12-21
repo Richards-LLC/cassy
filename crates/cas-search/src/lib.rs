@@ -39,6 +39,7 @@ pub mod code_search;
 pub mod document;
 pub mod error;
 pub mod grep;
+pub mod index_writer;
 pub mod lmdb_store;
 pub mod traits;
 

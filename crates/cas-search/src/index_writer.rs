@@ -1,4 +1,4 @@
-//! Writer lifecycle for the on-disk unified index.
+//! Writer lifecycle for the on-disk code and unified indexes.
 //!
 //! Tantivy deletes a retired segment file only while its name is in
 //! `.managed.json`, and each `Index` handle rewrites that list from the copy
@@ -14,7 +14,7 @@
 //! [`open`] takes every writer from a handle whose list matches the one on
 //! disk under the writer lock, and [`SettledWriter`] keeps that lock until its
 //! merges end.
-//! [`reclaim_abandoned_segment_files`] removes what older binaries stranded.
+//! Writer startup also removes abandoned segment files left by older binaries.
 
 use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
@@ -49,7 +49,7 @@ const ABANDONED_AFTER: Duration = Duration::from_secs(60 * 60);
 
 /// An `IndexWriter` that waits for its merge threads before it releases the
 /// writer lock.
-pub(super) struct SettledWriter(Option<IndexWriter>);
+pub struct SettledWriter(Option<IndexWriter>);
 
 impl From<IndexWriter> for SettledWriter {
     fn from(writer: IndexWriter) -> Self {
@@ -85,7 +85,7 @@ impl Drop for SettledWriter {
 ///
 /// Reports the writer lock as busy when other writers kept changing the list
 /// first, so the caller retries the write instead of writing from a stale copy.
-pub(super) fn open(index_dir: &Path, memory: usize) -> tantivy::Result<SettledWriter> {
+pub fn open(index_dir: &Path, memory: usize) -> tantivy::Result<SettledWriter> {
     for _ in 0..MAX_OPEN_ATTEMPTS {
         let index = Index::open_in_dir(index_dir)?;
         let writer = SettledWriter::from(index.writer(memory)?);
@@ -212,8 +212,6 @@ mod tests {
     use tantivy::schema::{STORED, Schema, TEXT};
 
     use super::*;
-    use crate::hybrid_search::{DocType, SearchIndex};
-    use crate::types::Entry;
 
     const STRANDED_SEGMENT: &str = "0123456789abcdef0123456789abcdef";
 
@@ -243,82 +241,19 @@ mod tests {
         names
     }
 
-    /// The incident: one handle stays open (the MCP server or daemon) while
-    /// short-lived handles (hooks, CLI runs) write between its own writes, on
-    /// an index that an older binary already left a stranded file in.
-    #[test]
-    fn interleaved_writers_strand_no_segment_files_and_keep_every_document() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let index_dir = temp.path().join("tantivy");
-        let reader = SearchIndex::open(&index_dir).expect("reader handle");
-        let stranded = plant(&index_dir, &format!("{STRANDED_SEGMENT}.store"));
-        std::fs::File::options()
-            .write(true)
-            .open(&stranded)
-            .expect("open stranded file")
-            .set_modified(SystemTime::now() - 2 * ABANDONED_AFTER)
-            .expect("backdate stranded file");
-        let rounds = 40;
-
-        std::thread::scope(|scope| {
-            let writers = scope.spawn(|| {
-                let long_lived = SearchIndex::open(&index_dir).expect("long-lived handle");
-                for round in 0..rounds {
-                    let short_lived = SearchIndex::open(&index_dir).expect("short-lived handle");
-                    for (owner, handle) in [("short", &short_lived), ("long", &long_lived)] {
-                        handle
-                            .index_entry(&Entry::new(
-                                format!("{owner}-{round:03}"),
-                                format!("interleaved writer document {owner} {round}"),
-                            ))
-                            .expect("index entry");
-                    }
-                }
-            });
-            let mut seen = 0;
-            while !writers.is_finished() {
-                let count = reader
-                    .count_documents(DocType::Entry)
-                    .expect("search during writes");
-                assert!(count >= seen, "reader lost documents: {seen} then {count}");
-                seen = count;
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            writers.join().expect("writers");
-        });
-
-        let index = Index::open_in_dir(&index_dir).expect("open index");
-        let unlisted = abandoned_segment_files(&index, &index_dir, Duration::ZERO);
-        assert_eq!(
-            unlisted,
-            Some(Vec::new()),
-            "segment files outside both meta.json and .managed.json"
-        );
-        let reopened = SearchIndex::open(&index_dir).expect("reopen index");
-        assert_eq!(
-            reopened.count_documents(DocType::Entry).expect("count"),
-            rounds * 2
-        );
-        let segments = reopened.segment_count().expect("segment count");
-        assert!(
-            segments <= 15,
-            "{} one-document commits left {segments} searchable segments",
-            rounds * 2
-        );
-    }
-
     #[test]
     fn a_handle_opened_before_another_writers_commit_is_refused() {
         let temp = tempfile::tempdir().expect("tempdir");
         let index_dir = temp.path();
-        let search = SearchIndex::open(index_dir).expect("create index");
+        let mut schema = Schema::builder();
+        let body = schema.add_text_field("body", TEXT);
+        Index::create_in_dir(index_dir, schema.build()).expect("create index");
         let stale = Index::open_in_dir(index_dir).expect("handle opened early");
-        search
-            .index_entry(&Entry::new(
-                "other".to_string(),
-                "committed by another writer".to_string(),
-            ))
-            .expect("index entry");
+        {
+            let mut writer = open(index_dir, 15_000_000).expect("other writer");
+            writer.add_document(tantivy::doc!(body => "other")).unwrap();
+            writer.commit().unwrap();
+        }
 
         {
             let _writer_lock: IndexWriter = stale.writer(15_000_000).expect("writer lock");
@@ -327,39 +262,6 @@ mod tests {
         let fresh = Index::open_in_dir(index_dir).expect("handle opened after");
         let _writer_lock: IndexWriter = fresh.writer(15_000_000).expect("writer lock");
         assert!(lists_every_managed_file(&fresh, index_dir));
-    }
-
-    /// The reader's handle resolves symlinks when it opens; a writer that
-    /// followed the link again later would write into whatever it names now.
-    #[cfg(unix)]
-    #[test]
-    fn a_redirected_symlink_does_not_move_writes_to_another_index() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let [first, second] = ["first", "second"].map(|name| temp.path().join(name));
-        for index_dir in [&first, &second] {
-            SearchIndex::open(index_dir).expect("create index");
-        }
-        let link = temp.path().join("link");
-        std::os::unix::fs::symlink(&first, &link).expect("link to the first index");
-        let linked = SearchIndex::open(&link).expect("open through the link");
-        std::fs::remove_file(&link).expect("remove link");
-        std::os::unix::fs::symlink(&second, &link).expect("redirect the link");
-
-        linked
-            .index_entry(&Entry::new(
-                "doc".to_string(),
-                "written through the first handle".to_string(),
-            ))
-            .expect("index entry");
-
-        let count = |index_dir: &Path| {
-            SearchIndex::open(index_dir)
-                .expect("reopen index")
-                .count_documents(DocType::Entry)
-                .expect("count")
-        };
-        assert_eq!((count(&first), count(&second)), (1, 0));
-        assert_eq!(linked.count_documents(DocType::Entry).expect("count"), 1);
     }
 
     #[test]

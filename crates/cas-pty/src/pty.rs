@@ -1590,6 +1590,9 @@ impl PtyConfig {
         if let Some(tokens) = tool_output_tokens() {
             args.push("-c".to_string());
             args.push(format!("tool_output_token_limit={tokens}"));
+            // Codex starts the Cassy MCP server with a restricted environment.
+            args.push("-c".to_string());
+            args.push(format!("mcp_servers.cs.env.{TOOL_OUTPUT_TOKENS_ENV}=\"{tokens}\""));
         }
         if role == "worker" {
             // Factory workers have no human at the pane. Keep the Default-mode
@@ -6406,6 +6409,7 @@ echo SMOKE_DONE
                     "{role}"
                 );
                 assert_eq!(codex_cap(&codex), Some("4000"), "{role}");
+                assert!(codex.args.contains(&format!("mcp_servers.cs.env.{TOOL_OUTPUT_TOKENS_ENV}=\"4000\"")));
             }
         }
 

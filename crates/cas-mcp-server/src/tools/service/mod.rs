@@ -1250,9 +1250,11 @@ impl CasService {
                 )
             })?;
 
-            match proxy.search(&req.code, req.max_length).await {
+            let preview = proxy_preview::Preview::new(req.max_length);
+            match proxy.search(&req.code, preview.upstream_limit()).await {
                 Ok(value) => {
-                    let text = serde_json::to_string_pretty(&value).unwrap_or_default();
+                    let mut text = serde_json::to_string_pretty(&value).unwrap_or_default();
+                    preview.apply(&mut text, &mut Vec::new());
                     crate::telemetry::track_mcp_tool("mcp_proxy", "search", true);
                     Ok(Self::success(text))
                 }
@@ -1299,12 +1301,14 @@ impl CasService {
             // snapshot. Republish it when this call dropped or reconnected an
             // upstream, so health shows the execute path's live state.
             let health_epoch = proxy.health_epoch();
-            let outcome = proxy.execute(&caller, &req.code, req.max_length).await;
+            let preview = proxy_preview::Preview::new(req.max_length);
+            let outcome = proxy.execute(&caller, &req.code, preview.upstream_limit()).await;
             if proxy.health_epoch() != health_epoch {
                 crate::write_proxy_health_cache(&self.inner.cas_root, proxy).await;
             }
             match outcome {
-                Ok(result) => {
+                Ok(mut result) => {
+                    preview.apply(&mut result.text, &mut result.images);
                     crate::telemetry::track_mcp_tool("mcp_proxy", "execute", true);
                     let mut content = vec![ContentBlock::text(result.text)];
                     for img in result.images {
@@ -1924,6 +1928,8 @@ pub mod orphan_recovery;
 pub mod panic_catch;
 mod memory_versions;
 mod pattern_ops;
+#[cfg(feature = "mcp-proxy")]
+mod proxy_preview;
 mod qa_pass_ops;
 pub mod server_handler;
 pub mod close_continuation;

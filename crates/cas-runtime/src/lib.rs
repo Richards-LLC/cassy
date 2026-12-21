@@ -42,6 +42,7 @@ pub mod telemetry;
 pub mod test_env_guard;
 pub mod test_paths;
 pub mod timings;
+pub mod tool_preview;
 pub mod tracing;
 pub mod worker_process;
 

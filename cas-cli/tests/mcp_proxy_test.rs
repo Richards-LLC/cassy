@@ -235,6 +235,105 @@ command = "cas-f7ac-intentionally-missing-upstream"
     assert!(!admitted_message.contains("proxy policy denied"));
 }
 
+#[tokio::test]
+async fn mcp_execute_previews_large_results_without_losing_failure_evidence() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use cas::mcp::{CasCore, CasService};
+    use cmcp_core::{PreparedProxyCall, ProxyCallInterceptor};
+    use rmcp::handler::server::wrapper::Parameters;
+    use rmcp::model::{CallToolResult, ContentBlock};
+    use std::sync::Arc;
+
+    struct Screenshot(CallToolResult);
+    impl ProxyCallInterceptor for Screenshot {
+        fn prepare<'a>(
+            &'a self,
+            _: &'a ProxyCaller,
+            _: &'a str,
+            _: &'a str,
+            arguments: Option<serde_json::Map<String, Value>>,
+        ) -> futures::future::BoxFuture<'a, anyhow::Result<PreparedProxyCall>> {
+            Box::pin(async move {
+                let mut call = PreparedProxyCall::forward(arguments);
+                call.response = Some(self.0.clone());
+                Ok(call)
+            })
+        }
+    }
+
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let home = env.home().to_owned();
+    env.set("TMPDIR", &home);
+    env.set("CAS_FACTORY_TOOL_OUTPUT_TOKENS", "4000");
+    let core = CasCore::with_daemon(home.join(".cas"), None, None);
+    core.register_agent("preview".into(), "preview".into(), None)
+        .unwrap();
+    let engine = Arc::new(ProxyEngine::from_configs(HashMap::new()).await.unwrap());
+    let service = CasService::new(core, Some(engine.clone()));
+    for side in [8, 512] {
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, side, side);
+        encoder.set_compression(png::Compression::NoCompression);
+        let pixels = (0..side * side).map(|n| n as u8).collect::<Vec<_>>();
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
+        let log = format!("start {} exit 17", "猫".repeat(side as usize * 32));
+        let original = CallToolResult::error(vec![
+            ContentBlock::text(log.clone()),
+            ContentBlock::image(STANDARD.encode(&png), "image/png"),
+        ]);
+        engine
+            .set_call_interceptor(Arc::new(Screenshot(original.clone())))
+            .await;
+        let result = service
+            .mcp_execute(Parameters(cas_mcp::ExecuteRequest {
+                code: "fixture.screenshot({})".into(),
+                max_length: Some(8000),
+            }))
+            .await
+            .unwrap();
+        if side == 8 {
+            assert_eq!(result, original);
+            continue;
+        }
+        assert_eq!(result.is_error, Some(true));
+        let [ContentBlock::Text(text), ContentBlock::Image(image)] = result.content.as_slice()
+        else {
+            panic!("expected diagnostic and preview")
+        };
+        assert!(
+            text.text.len() <= 8000
+                && text.text.starts_with("start ")
+                && text.text.contains("exit 17")
+        );
+        let path = |marker| {
+            text.text
+                .split_once(marker)
+                .unwrap()
+                .1
+                .lines()
+                .next()
+                .unwrap()
+        };
+        assert_eq!(
+            std::fs::read_to_string(path("full output at ")).unwrap(),
+            log
+        );
+        assert_eq!(std::fs::read(path("Originals at ")).unwrap(), png);
+        assert_eq!(image.mime_type, "image/jpeg");
+        assert!(image.data.len() <= 128 * 1024);
+        assert!(
+            STANDARD
+                .decode(&image.data)
+                .unwrap()
+                .starts_with(&[0xff, 0xd8])
+        );
+    }
+}
+
 // ── Config round-trip ────────────────────────────────────────────────
 
 #[test]

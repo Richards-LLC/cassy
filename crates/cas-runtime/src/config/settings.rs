@@ -1102,12 +1102,9 @@ pub struct FactoryConfig {
     #[serde(default)]
     pub worker_memory_high_gib: u32,
 
-    /// Most tokens one shell/exec tool call may return into an agent's
-    /// context, applied to every Claude and Codex pane the factory launches
-    /// (supervisor and workers). A Claude pane's PostToolUse hook keeps the
-    /// head and tail of a successful Bash result over it (four characters per
-    /// token); Codex gets `tool_output_token_limit`. Read when the factory
-    /// daemon starts. 0 leaves each harness at its own default.
+    /// Factory tool budget. Codex gets `tool_output_token_limit`. Successful
+    /// Claude Bash and MCP proxy previews allow four UTF-8 bytes per token.
+    /// Read at daemon startup. Zero disables factory previews.
     #[serde(default = "default_tool_output_tokens")]
     pub tool_output_tokens: u32,
 

@@ -116,6 +116,29 @@ credentials. Existing explicit project grants and the operator-provisioned
 read-only GitHub token remain available unless denied here; this policy adds
 no credentials to any harness.
 
+### Factory tool output
+
+`factory.tool_output_tokens` defaults to 4000. The daemon reads it at startup.
+`CAS_FACTORY_TOOL_OUTPUT_TOKENS` takes precedence. Zero keeps harness defaults
+and disables Cassy previews. This setting does not change model selection.
+
+- Codex owns shell output and native image tools. Cassy passes
+  `tool_output_token_limit` at launch and cannot recover output Codex omits.
+- Claude's successful Bash hook splits four UTF-8 bytes per token across stdout
+  and stderr. Claude keeps control of failures, image results and results it
+  already saved (`persistedOutputPath`).
+- Cassy's `mcp_execute` and `mcp_search` use the same text budget. A smaller
+  `max_length` reduces it. Retrieval paths survive even a tiny limit. Proxy
+  images share 128 KiB of base64 per call. Large PNG and JPEG screenshots get
+  JPEG previews when decoding and size limits permit. Use the originals for
+  pixel checks and for any images omitted from a batch.
+
+Paths refer to private local temporary directories. Read the file directly
+before temporary storage is cleaned. Images in batches are numbered from 1.
+No automatic publication occurs. If saving fails, Cassy logs a warning and
+keeps the original inline. Byte counts describe payloads before JSON framing.
+They cannot identify cache hits or predict quota savings.
+
 ### Factory worker account selection
 
 `cas accounts rename` and `cas accounts remove` refuse accounts held by readable

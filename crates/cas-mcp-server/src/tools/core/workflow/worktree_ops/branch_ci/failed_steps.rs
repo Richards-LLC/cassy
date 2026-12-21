@@ -1,6 +1,6 @@
 //! Only the armed retry may act on runner failures. Admission remains red.
-use super::{check_run_failed, check_run_workflow_id, fetch_branch_ci, gh_api_get, is_test_check_run, select_latest_check_runs};
-use crate::factory_ci_retry::CiStatus;
+use super::{check_run_failed, check_run_workflow_id, fetch_branch_ci, gh_api_get, select_latest_check_runs};
+use crate::factory_ci_retry::{CiStatus, DeliveryRun};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -23,39 +23,62 @@ fn setup_from_error(line: &str) -> Option<&'static str> {
     }
 }
 
-// Redact before truncation, including quoted values, prefixed registry
-// variables, URL userinfo and query strings. Keep the surrounding error.
+// Keep only the plain cause. The entire structured suffix (including
+// spaced assignments, quoted values, headers and URLs) is untrusted.
 fn diagnostic(line: &str) -> String {
-    static SENSITIVE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r#"(?ix)
-            \S* (?: :// | @ ) \S*
-            | (?:authorization|cookie) \s* : .*
-            | (?:basic|bearer|token) \s+ \S+
-            | (?: [\w.-]+ ["']? \s* = | [\w.-]*(?:password|passwd|secret|token|api[_-]?key|auth) ["']? \s* : )
-              \s* (?: "(?:\\.|[^"\\])*"? | '(?:\\.|[^'\\])*'? | \S+ )
-        "#).expect("CI diagnostic fields")
-    });
-    let line = crate::tools::service::agent_search_system::system::redact_known_credentials(line);
-    let safe = SENSITIVE.replace_all(&line, "[redacted]");
-    let safe = cas_project::ai_enrichment::redact_string(&safe);
-    if cas_core::secrets::first_secret(&safe).is_some() {
+    let end = line.find([':', '=', '@', '/', '"', '\'', '`']).unwrap_or(line.len());
+    let mut cause = line[..end].trim_end();
+    if line[end..].starts_with(['=', '@', '/']) || line[end..].starts_with("://") {
+        cause = cause.rsplit_once(char::is_whitespace).map_or("", |(prefix, _)| prefix.trim_end());
+    }
+    let safe = crate::tools::service::agent_search_system::system::redact_known_credentials(cause);
+    if safe.is_empty() || cas_core::secrets::first_secret(&safe).is_some() {
         return "[redacted]".into();
     }
     safe.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>')).take(180).collect()
 }
 
-// A commit can also have deployments, dispatches or a fork's PR. Only
-// delivery CI on the armed head can authorize a failed-jobs POST.
-fn delivery_run(run: &Value, repo: &str, branch: &str, sha: &str, id: u64) -> bool {
+fn complete<'a>(page: &'a Value, key: &str) -> Option<&'a [Value]> {
+    let values = page[key].as_array()?;
+    (page["total_count"].as_u64()? == values.len() as u64).then_some(values)
+}
+
+fn on_head(run: &Value, repo: &str, branch: &str, sha: &str) -> bool {
     let same_repo = |key: &str| run[key]["full_name"].as_str().is_some_and(|r| r.eq_ignore_ascii_case(repo));
-    run["id"] == id && run["head_sha"] == sha && run["head_branch"] == branch
-        && same_repo("repository") && same_repo("head_repository") && run["name"] == "CI"
+    run["head_sha"] == sha && run["head_branch"] == branch
+        && same_repo("repository") && same_repo("head_repository")
         && matches!(run["event"].as_str(), Some("push" | "pull_request"))
+}
+
+/// Resolve the delivery selector once at admission. A later run with the
+/// same display name or a check URL from a sibling cannot acquire this grant.
+pub(in super::super) fn bind_delivery(cwd: &Path, branch: &str, sha: &str) -> Option<DeliveryRun> {
+    let binary = crate::github_repo::gh_binary();
+    let repo = crate::github_repo::resolve_origin(cwd, &binary, super::BRANCH_CI_LOOKUP_TIMEOUT).ok()?.canonical;
+    let read = |path: &str| {
+        let output = gh_api_get(&format!("repos/{repo}/actions/{path}"), cwd, &binary);
+        output.success.then(|| serde_json::from_slice::<Value>(&output.stdout).ok()).flatten()
+    };
+    let registry = read("workflows")?;
+    let mut workflows = complete(&registry, "workflows")?.iter().filter(|w| w["name"] == "CI");
+    let workflow_id = workflows.next()?["id"].as_u64()?;
+    if workflow_id == 0 || workflows.next().is_some() { return None; }
+    let page = read(&format!("workflows/{workflow_id}/runs?head_sha={sha}"))?;
+    let mut matches = complete(&page, "workflow_runs")?.iter().filter(|run| on_head(run, &repo, branch, sha));
+    let run = matches.next()?;
+    let id = run["id"].as_u64()?;
+    let attempt = run["run_attempt"].as_u64()?;
+    if matches.next().is_some() || id == 0 || attempt == 0 || run["workflow_id"] != workflow_id
+        || run["html_url"] != format!("https://github.com/{repo}/actions/runs/{id}") {
+        return None;
+    }
+    Some(DeliveryRun { repo, workflow_id, run: id, attempt, event: run["event"].as_str()?.into() })
 }
 
 /// Match the complete set of red checks to their Actions jobs, including
 /// siblings after the first red. Missing or inconsistent evidence stays red.
-pub(super) fn classify(cwd: &Path, repo: &str, branch: &str, sha: &str, url: &str) -> Option<CiStatus> {
+pub(super) fn classify(cwd: &Path, bound: &DeliveryRun, branch: &str, sha: &str, url: &str) -> Option<CiStatus> {
+    let repo = &bound.repo;
     let prefix = format!("https://github.com/{repo}/actions/runs/");
     if !url.starts_with(&prefix) {
         return None;
@@ -67,13 +90,13 @@ pub(super) fn classify(cwd: &Path, repo: &str, branch: &str, sha: &str, url: &st
     };
     let output = fetch_branch_ci(sha, cwd, repo, &binary);
     let response: Value = serde_json::from_slice(&output.stdout).ok()?;
-    let checks = response["check_runs"].as_array()?;
-    if !output.success || response["total_count"].as_u64()? != checks.len() as u64 {
+    let checks = complete(&response, "check_runs")?;
+    if !output.success {
         return None;
     }
     let (latest, _) = select_latest_check_runs(checks);
     let mut failed = BTreeMap::<u64, BTreeMap<&str, &Value>>::new();
-    for check in latest.iter().copied().filter(|check| check_run_failed(check)) {
+    for check in latest.into_iter().filter(|check| check_run_failed(check)) {
         let id = check_run_workflow_id(check)?.parse().ok()?;
         let job = check["html_url"].as_str()?;
         if !job.starts_with(&prefix) || failed.entry(id).or_default().insert(job, check).is_some() {
@@ -83,24 +106,13 @@ pub(super) fn classify(cwd: &Path, repo: &str, branch: &str, sha: &str, url: &st
     if !failed.values().any(|checks| checks.contains_key(url)) {
         return None;
     }
-    let mut runs = Vec::new();
+    let mut delivery = bound.clone();
     let mut detail = None;
     let mut pending = false;
     for (id, mut checks) in failed {
-        let run = read(format!("actions/runs/{id}"))?;
-        // A validation job can pass while a sibling fails during setup.
-        // Never borrow validation from a different workflow on the same SHA.
-        let run_prefix = format!("{prefix}{id}/");
-        let authorized = delivery_run(&run, repo, branch, sha, id) && latest.iter().any(|check| {
-            (check["conclusion"] == "success" || check_run_failed(check))
-                && check["html_url"].as_str().is_some_and(|url| url.starts_with(&run_prefix))
-                && check["name"].as_str().is_some_and(|name| is_test_check_run(check, name))
-        });
+        let authorized = id == bound.run;
         let response = read(format!("actions/runs/{id}/jobs"))?;
-        let jobs = response["jobs"].as_array()?;
-        if response["total_count"].as_u64()? != jobs.len() as u64 {
-            return None;
-        }
+        let jobs = complete(&response, "jobs")?;
         let mut attempt = None;
         for job in jobs {
             if job["head_sha"] != sha || job["run_id"] != id {
@@ -121,7 +133,7 @@ pub(super) fn classify(cwd: &Path, repo: &str, branch: &str, sha: &str, url: &st
                 return None;
             }
             let number = job["run_attempt"].as_u64()?;
-            if number == 0 || run["run_attempt"] != number || attempt.replace(number).is_some_and(|prior| prior != number) {
+            if number == 0 || attempt.replace(number).is_some_and(|prior| prior != number) {
                 return None;
             }
             let steps = job["steps"].as_array()?.iter().filter(|step| check_run_failed(step))
@@ -131,7 +143,7 @@ pub(super) fn classify(cwd: &Path, repo: &str, branch: &str, sha: &str, url: &st
                 let label = if step.starts_with("Run tests") { "Run tests" } else { "Application step failed" };
                 return Some(CiStatus::Red { sha: sha.into(), detail: Some(label.into()) });
             }
-            if detail.is_some() && !steps.is_empty() {
+            if (detail.is_some() || !authorized) && !steps.is_empty() {
                 continue;
             }
             let check_id = check["id"].as_u64()?;
@@ -148,17 +160,23 @@ pub(super) fn classify(cwd: &Path, repo: &str, branch: &str, sha: &str, url: &st
                 detail = Some(format!("{step} — {}", diagnostic(line)));
             }
         }
-        if !pending {
-            if !checks.is_empty() || run["status"] != "completed" || run["conclusion"] != "failure" {
-                return None;
-            }
-            if authorized {
-                runs.push((id, attempt?));
-            }
+        if !pending && !checks.is_empty() {
+            return None;
+        }
+        if authorized {
+            delivery.attempt = attempt?;
         }
     }
     if pending {
         return Some(CiStatus::Pending);
     }
-    Some(CiStatus::Infrastructure { sha: sha.into(), repo: repo.into(), runs, detail: detail? })
+    let detail = detail?;
+    let run = read(format!("actions/runs/{}", bound.run))?;
+    if !on_head(&run, repo, branch, sha) || run["workflow_id"] != bound.workflow_id
+        || run["id"] != bound.run || run["run_attempt"] != delivery.attempt || run["event"] != bound.event
+        || run["html_url"] != format!("{prefix}{}", bound.run)
+        || run["status"] != "completed" || run["conclusion"] != "failure" {
+        return None;
+    }
+    Some(CiStatus::Infrastructure { sha: sha.into(), delivery, detail })
 }

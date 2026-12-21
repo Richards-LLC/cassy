@@ -419,10 +419,14 @@ async fn park_delivery(
 }
 
 async fn run_merge(fixture: &DeliveryFixture) -> String {
+    run_merge_for(fixture, &fixture.task_id, &fixture.receipt.source_branch).await
+}
+
+async fn run_merge_for(fixture: &DeliveryFixture, task: &str, branch: &str) -> String {
     let supervisor_service = delivery_service(&fixture.cas_root, &fixture.supervisor_id);
     let mut merge = coord_req("worktree_merge");
-    merge.id = Some(fixture.receipt.source_branch.clone());
-    merge.task_id = Some(fixture.task_id.clone());
+    merge.id = Some(branch.into());
+    merge.task_id = Some(task.into());
     merge.allow_trunk = Some(true);
     merge.cleanup = Some(false);
     match supervisor_service.factory(Parameters(merge)).await {
@@ -1892,7 +1896,7 @@ async fn retry_pending_on_fresh_ci(home: &std::path::Path, root: &std::path::Pat
 /// Drive real admission, persistence and daemon retry with a Git/SQLite fixture.
 #[tokio::test]
 async fn pending_ci_merge_retry_is_bound_to_parked_sha() {
-    for outcome in ["green", "red", "infra", "moved", "no-checks", "expired", "green-held", "cancelled", "green-after-cancelled-rerun", "green-after-gh-failure", "green-bad-neighbor", "missing-supervisor", "green-after-supervisor-restart", "green-after-supervisor-handoff", "unknown", "unvalidated", "missing-commit", "fast-lane-green", "source-unreachable-on-green"] {
+    for outcome in ["green", "red", "infra", "ambiguous", "ambiguousworkflow", "moved", "no-checks", "expired", "green-held", "cancelled", "green-after-cancelled-rerun", "green-after-gh-failure", "green-bad-neighbor", "missing-supervisor", "green-after-supervisor-restart", "green-after-supervisor-handoff", "unknown", "unvalidated", "missing-commit", "fast-lane-green", "source-unreachable-on-green"] {
         let home = TempDir::new().unwrap();
         let fake_bin = TempDir::new().unwrap();
         let gh = fake_bin.path().join("gh");
@@ -1904,6 +1908,8 @@ if [ "$1 $2" = 'api graphql' ]; then printf '%s\n' '{"data":{"repository":{"merg
 if [ "$3" = POST ]; then printf '%s\n' "$4" >> "$CAS_CI_RETRY_TEST_RESPONSE.reruns"; exit 0; fi
 if [ "$1 $2" = 'run view' ]; then exit 0; fi
 case "$4" in
+  */actions/workflows) cat "$CAS_CI_RETRY_TEST_RESPONSE.registry"; exit $? ;;
+  */actions/workflows/41/runs?head_sha=*) cat "$CAS_CI_RETRY_TEST_RESPONSE.bound.${4##*=}"; exit $? ;;
   */actions/runs) cat "$CAS_CI_RETRY_TEST_RESPONSE.list"; exit $? ;;
   */commits/*/check-runs) ref=${4%/check-runs}; file="$CAS_CI_RETRY_TEST_RESPONSE.${ref##*/}"
     if [ -f "$file" ]; then cat "$file"; exit 0; fi ;;
@@ -1926,7 +1932,31 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         let fixture = arm_delivery_with_selector(&slug, &slug, &mut env,
             &format!("project:github.com/org/{slug}"), fast_lane, candidate_ci).await;
         run_git(&["push", "origin", "--all"], &fixture.repo.root);
-        if outcome == "infra" { env.set("CAS_TEST_GH_BUDGET", "1"); }
+        use serde_json::json;
+        let write = |suffix: &str, value: serde_json::Value| {
+            std::fs::write(response.with_extension(format!("json.{suffix}")), value.to_string()).unwrap();
+        };
+        let repo = format!("org/{slug}");
+        let run_data = |id: usize, branch: &str, sha: &str| json!({
+            "id":id, "workflow_id":41, "name":"CI", "event":"push", "path":".github/workflows/checks.yml",
+            "repository":{"full_name":repo}, "head_repository":{"full_name":repo},
+            "head_branch":branch, "head_sha":sha, "run_attempt":1, "status":"in_progress", "conclusion":null,
+            "html_url":format!("https://github.com/{repo}/actions/runs/{id}")
+        });
+        let pending = |id, receipt: &WorkerCompletionReceiptInput| {
+            let run = |id| run_data(id, &receipt.source_branch, &receipt.commit_sha);
+            let mut runs = vec![run(id)];
+            if outcome == "ambiguous" { runs.push(run(96)); }
+            write(&format!("bound.{}", receipt.commit_sha), json!({"total_count":runs.len(), "workflow_runs":runs}));
+        };
+        let incident = matches!(outcome, "infra" | "ambiguous" | "ambiguousworkflow");
+        if incident || outcome == "expired" {
+            env.set("CAS_TEST_GH_BUDGET", "1");
+            let mut workflows = vec![json!({"name":"CI","id":41,"path":".github/workflows/checks.yml"})];
+            if outcome == "ambiguousworkflow" { workflows.push(json!({"name":"CI","id":42,"path":".github/workflows/deploy.yml"})); }
+            write("registry", json!({"total_count":workflows.len(), "workflows":workflows}));
+            pending(77, &fixture.receipt);
+        }
         let refusal = run_merge(&fixture).await;
         assert_eq!(delivery_state(&fixture), TaskStatus::AwaitingMerge);
         let request = fixture.cas_root.join("merge-ci-retries").join(format!("{}.json", fixture.task_id));
@@ -1944,55 +1974,52 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         cas::factory_ci_retry::retry_pending(&fixture.cas_root, &session).await.unwrap();
         assert!(request.exists());
         assert_eq!(git_stdout(&fixture.repo.root, &["rev-parse", "main"]), fixture.receipt.target_sha);
-        if outcome == "infra" {
+        if incident {
             // #2941: three deliveries lose their service containers. The third
             // replacement also has a real frontend test failure.
-            use cas::factory_ci_retry::{CiStatus, FailureRelay, Retry, arm, failure_relay, is_armed};
+            use cas::factory_ci_retry::{CiStatus, FailureRelay, Retry, failure_relay, is_armed};
             use cas_factory_runtime::factory::daemon::runtime::ci_watch::{REQUIRED_PR_LANE_CHECK, tests::relay_failed_run};
-            use serde_json::json;
             let root = &fixture.cas_root;
             let first: Retry = serde_json::from_value(saved).unwrap();
             let mut requests = vec![first.clone()];
-            for worker in ["second", "third"] {
+            for worker in ["second", "third"].into_iter().filter(|_| outcome == "infra") {
                 let (task, receipt) = park_delivery(&fixture.repo, root, &fixture.supervisor_id, worker,
                     &format!("project:github.com/org/{slug}"), "main", &format!("{worker}.txt"), false).await;
-                let retry = Retry { task, branch: receipt.source_branch, worktree: worker.into(),
-                    sha: receipt.commit_sha.clone(), ci_sha: receipt.commit_sha, ..first.clone() };
-                arm(root, &retry).unwrap();
-                requests.push(retry);
+                pending(77 + requests.len(), &receipt);
+                let result = run_merge_for(&fixture, &task, &receipt.source_branch).await;
+                assert!(result.contains("ci_pending_retry_armed"), "{result}");
+                let record = request.with_file_name(format!("{task}.json"));
+                requests.push(serde_json::from_slice(&std::fs::read(record).unwrap()).unwrap());
             }
-            let write = |suffix: &str, value: serde_json::Value| {
-                std::fs::write(response.with_extension(format!("json.{suffix}")), value.to_string()).unwrap();
-            };
-            let repo = format!("org/{slug}");
             let cached = cas_runtime::gh_budget::stored_check_runs(&repo, &first.sha).unwrap();
             assert_eq!(serde_json::from_slice::<serde_json::Value>(&cached).unwrap()["check_runs"][0]["status"], "in_progress");
-            write("annotations", json!([{"annotation_level":"failure",
-                "message":"\n  Service container health probe timed out: DOCKER_PASSWORD=\"fixture-secret a\" https://fixture-user:fixture-pass@registry.invalid GH_TOKEN=fixture-secret\nsecond-line"}]));
             let workflow = |index: usize, attempt: Option<usize>| {
                 let r = &requests[index];
-                let run = 77 + index;
-                let mut data = json!({
-                    "id":run, "name":"CI", "event":"push", "path":".github/workflows/checks.yml",
-                    "repository":{"full_name":repo}, "head_repository":{"full_name":repo},
-                    "status":"completed", "conclusion":"failure", "head_branch":r.branch, "head_sha":r.sha,
-                    "html_url":format!("https://github.com/{repo}/actions/runs/{run}")
-                });
+                let mut data = run_data(77 + index, &r.branch, &r.sha);
+                data["status"] = "completed".into();
+                data["conclusion"] = "failure".into();
                 if let Some(attempt) = attempt { data["run_attempt"] = attempt.into(); }
+                else { data.as_object_mut().unwrap().remove("run_attempt"); }
                 data
             };
+            let cause = "Service container health probe timed out";
             let fail = |index: usize, attempt: usize| {
                 let sha = &requests[index].sha;
                 let run = 77 + index;
+                let suffix = if index == 0 { r#"DOCKER_PASSWORD = "fixture-secret a""# } else { "token = fixture-secret" };
+                write("annotations", json!([{"annotation_level":"failure",
+                    "message":format!("\n  {cause} {suffix} https://fixture-user:fixture-pass@registry.invalid GH_TOKEN=fixture-secret\nsecond-line")}]));
                 let data = workflow(index, Some(attempt));
                 write(&format!("run.{run}"), data.clone());
                 let mut checks = Vec::new();
                 let mut jobs = Vec::new();
-                // Run 78 loses only the browser journey after both backend jobs pass.
+                // Run 78 skips dependent tests, then loses only the journey once the backend passes.
                 let setup = "Initialize containers";
-                let mut results = if index == 1 {
+                let mut results = if index == 1 && attempt != 1 {
                     vec![("backend tests 1/2", setup, "success"), ("backend tests 2/2", setup, "success"),
                         ("Proto financed-order browser journey", setup, "failure")]
+                } else if index == 1 {
+                    vec![("Prepare services", setup, "failure"), ("backend tests", setup, "skipped")]
                 } else {
                     vec![(REQUIRED_PR_LANE_CHECK, setup, "failure"), ("backend tests 2/2", setup, "failure")]
                 };
@@ -2009,13 +2036,13 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 }
                 if index == 0 {
                     // None of these same-SHA setup failures authorizes a rerun.
-                    for (id, event, name) in [(97, "pull_request", "Fork tests"), (98, "push", "Deploy"),
+                    for (id, event, name) in [(97, "pull_request", "Fork tests"), (98, "push", "Deploy validation"),
                         (99, "workflow_dispatch", "Manual tests")] {
                         let mut other = data.clone();
                         other["id"] = id.into();
                         other["event"] = event.into();
                         if id == 97 { other["head_repository"]["full_name"] = "fork/project".into(); }
-                        if id == 98 { other["path"] = ".github/workflows/deploy.yml".into(); }
+                        if id == 98 { other["workflow_id"] = 42.into(); other["path"] = ".github/workflows/deploy.yml".into(); }
                         other["run_attempt"] = 1.into();
                         other["html_url"] = format!("https://github.com/{repo}/actions/runs/{id}").into();
                         let url = format!("https://github.com/{repo}/actions/runs/{id}/job/{id}01");
@@ -2040,11 +2067,23 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 p.source.starts_with("lifecycle-wake:ci-") || p.source.starts_with("lifecycle-wake:merge-ci-retry:")).collect::<Vec<_>>();
             let reruns = response.with_extension("json.reruns");
             let safe = |s: &str| !s.contains("fixture-") && !s.contains("second-line");
-            let cause = "Service container health probe timed out";
+            if outcome != "infra" {
+                assert!(first.delivery.is_none());
+                fail(0, 1);
+                relay(0, Some(1), true).await;
+                assert!(!reruns.exists() && !is_armed(root, &first.task));
+                assert!(notices().iter().any(|row| row.source.starts_with("lifecycle-wake:ci-red-run:")));
+                continue;
+            }
             for i in 0..3 {
                 fail(i, 1);
                 if i == 0 {
                     let before = queue.peek_all(100).unwrap().len();
+                    let mut other = first.delivery.clone().unwrap();
+                    other.workflow_id = 42;
+                    for task in [None, Some(first.task.as_str())] {
+                        assert_eq!(failure_relay(root, task, Some(&other), &first.sha, &first.branch), FailureRelay::Report);
+                    }
                     for busy in [false, true] {
                         let _lock = busy.then(|| {
                             let file = std::fs::File::open(request.with_file_name("runner.lock")).unwrap();
@@ -2106,10 +2145,12 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             // can also fail before the retry reads it.
             relay(0, None, true).await;
             relay(1, Some(3), true).await;
-            let run_url = format!("https://github.com/{repo}/actions/runs/78");
-            let decision = |url: &str, branch: &str| failure_relay(root, None, url, 78, 2, &requests[1].sha, branch);
-            assert_eq!(decision(&run_url, &first.branch), FailureRelay::Report);
-            assert_eq!(decision("https://github.com/org/other/actions/runs/78", &requests[1].branch), FailureRelay::Report);
+            let mut observed = requests[1].delivery.clone().unwrap();
+            observed.attempt = 2;
+            let decision = |run, branch: &str| failure_relay(root, None, Some(run), &requests[1].sha, branch);
+            assert_eq!(decision(&observed, &first.branch), FailureRelay::Report);
+            observed.repo = "org/other".into();
+            assert_eq!(decision(&observed, &requests[1].branch), FailureRelay::Report);
             assert_eq!(notices().len(), 4);
             continue;
         }
@@ -2118,8 +2159,8 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             old["armed_at"] = serde_json::json!("2000-01-01T00:00:00Z");
             std::fs::write(&request, serde_json::to_vec(&old).unwrap()).unwrap();
             assert_eq!(cas::factory_ci_retry::failure_relay(
-                &fixture.cas_root, Some(&fixture.task_id), &format!("https://github.com/org/{slug}/actions/runs/77"),
-                77, 1, &fixture.receipt.commit_sha, &fixture.receipt.source_branch,
+                &fixture.cas_root, Some(&fixture.task_id), Some(&serde_json::from_value(saved["delivery"].clone()).unwrap()),
+                &fixture.receipt.commit_sha, &fixture.receipt.source_branch,
             ), cas::factory_ci_retry::FailureRelay::Report);
         }
         if outcome == "missing-supervisor" {
@@ -2639,7 +2680,7 @@ async fn dead_pid_preparing_merge_receipt_reconciles_uncommitted_and_landed_with
             allow_trunk: true,
             cleanup: Some(false),
             armed_at: Some(chrono::Utc::now()),
-            ci_rerun: Vec::new(),
+            delivery: None, ci_rerun: Vec::new(),
             fast_lane: false,
             gate_hold: None,
             unparked: None,

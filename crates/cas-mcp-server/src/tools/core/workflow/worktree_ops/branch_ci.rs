@@ -4,6 +4,7 @@
 use super::*;
 
 mod failed_steps;
+pub(super) use failed_steps::bind_delivery;
 
 /// A bounded response from the `gh api` invocation used by the merge receipt.
 /// Keeping status, stdout, and stderr together lets classification distinguish
@@ -163,7 +164,7 @@ impl BranchCiState {
 /// still running is answered from the commit's shared check-runs answer, one
 /// read per commit for every poll on the machine. Any other answer is read
 /// again fresh before the retry acts on it.
-pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, branch: &str, sha: &str, target: &str, cwd: &Path, ci_sha: &str) -> crate::factory_ci_retry::CiStatus {
+pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, delivery: Option<(&str, &crate::factory_ci_retry::DeliveryRun)>, sha: &str, target: &str, cwd: &Path, ci_sha: &str) -> crate::factory_ci_retry::CiStatus {
     use crate::factory_ci_retry::CiStatus;
     // An origin-only target has no local branch until the merge reconciles it.
     let fetched = crate::git_evidence::resolve_ref_commit_sha(cwd, &format!("refs/remotes/origin/{target}"));
@@ -192,8 +193,8 @@ pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, branch: 
         BranchCiState::Green { .. } if ci_sha == sha && lookup.tip_green => CiStatus::Green { sha: sha.to_string() },
         BranchCiState::Green { sha, .. } => CiStatus::Green { sha },
         BranchCiState::Red { sha, url, .. } => {
-            lookup.repo.as_deref().zip(url.as_deref())
-                .and_then(|(repo, url)| failed_steps::classify(cwd, repo, branch, &sha, url))
+            delivery.filter(|(_, run)| sha == ci_sha && lookup.repo.as_ref() == Some(&run.repo))
+                .and_then(|(branch, run)| failed_steps::classify(cwd, run, branch, &sha, url.as_deref()?))
                 .unwrap_or(CiStatus::Red { sha, detail: None })
         }
         BranchCiState::Pending { waiting_for_rerun: true, ref sha, .. }

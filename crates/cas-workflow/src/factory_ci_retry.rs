@@ -59,6 +59,9 @@ pub struct Retry {
     /// forever or acquire a new lease every time the daemon reads them.
     #[serde(default)]
     pub armed_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Bound once while arming. Older or ambiguous intents cannot restart failed jobs.
+    #[serde(default)]
+    pub delivery: Option<DeliveryRun>,
     /// Cancelled checks for which this intent already requested one replacement.
     /// They can remain the latest checks until the new run appears.
     #[serde(default)]
@@ -449,8 +452,7 @@ pub fn arm(root: &Path, request: &Retry) -> Result<()> {
 pub enum CiStatus {
     Green { sha: String },
     Red { sha: String, detail: Option<String> },
-    /// Each pair identifies the workflow run and the failing attempt.
-    Infrastructure { sha: String, repo: String, runs: Vec<(u64, u64)>, detail: String },
+    Infrastructure { sha: String, delivery: DeliveryRun, detail: String },
     Pending,
     /// Cancelled with no replacement run: the cancelled workflow `runs` in
     /// `repo`, their commit, and the ids of the cancelled `checks` they hold.
@@ -1595,13 +1597,30 @@ fn mark_rerun(root: &Path, request: &Retry, checks: &[u64]) -> Result<bool> {
     Ok(true)
 }
 
-/// Under runner.lock, share the one-shot claim across intents and daemon
-/// restarts. A rerun keeps the same workflow run ID but replaces its jobs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeliveryRun {
+    pub repo: String,
+    #[serde(default)]
+    pub workflow_id: u64,
+    pub run: u64,
+    pub attempt: u64,
+    #[serde(default)]
+    pub event: String,
+}
+
+impl DeliveryRun {
+    fn same_run(&self, other: &Self) -> bool {
+        self.workflow_id != 0 && self.workflow_id == other.workflow_id
+            && self.run != 0 && self.run == other.run && self.repo.eq_ignore_ascii_case(&other.repo)
+            && self.event == other.event && matches!(self.event.as_str(), "push" | "pull_request")
+    }
+}
+
+/// Under runner.lock, share the one-shot claim across intents and daemon restarts.
 #[derive(Serialize, Deserialize)]
 struct InfraIncident {
-    repo: String,
-    run: u64,
-    attempt: u64,
+    #[serde(flatten)]
+    delivery: DeliveryRun,
     sha: String,
     branch: String,
     task: String,
@@ -1629,12 +1648,11 @@ pub enum FailureRelay {
 /// Read the intent *before* the receipt: the owner persists its classification
 /// before retiring the intent, so a concurrent handoff cannot miss both.
 pub fn failure_relay(
-    root: &Path, task_id: Option<&str>, url: &str, run: u64, attempt: u64, sha: &str, branch: &str,
+    root: &Path, task_id: Option<&str>, delivery: Option<&DeliveryRun>, sha: &str, branch: &str,
 ) -> FailureRelay {
-    if run == 0 || attempt == 0 {
+    let Some(run) = delivery.filter(|run| run.attempt > 0) else {
         return FailureRelay::Report;
-    }
-    let matching_repo = |repo: &str| url.eq_ignore_ascii_case(&format!("https://github.com/{repo}/actions/runs/{run}"));
+    };
     let matching_task = |task: &str| task_id.is_none_or(|id| id == task);
     let matches_intent = |entry: std::fs::DirEntry| {
         let path = entry.path();
@@ -1645,6 +1663,8 @@ pub fn failure_relay(
             else { return false };
         if request.branch != branch || request.ci_sha != sha || request.unparked.is_some()
             || request.gate_hold.is_some() || expired(&request) || !matching_task(&request.task)
+            || !request.delivery.as_ref().is_some_and(|bound| bound.same_run(run)
+                && (bound.attempt == run.attempt || (bound.attempt == 1 && run.attempt == 2)))
             || path.file_stem() != Some(request.task.as_ref())
         {
             return false;
@@ -1653,17 +1673,17 @@ pub fn failure_relay(
             !obsolete(&task, &request)
                 && task.deliverables.parked_branch.as_deref().is_none_or(|parked| parked == branch)
                 && crate::github_repo::origin_slug(&request.repo, Duration::from_secs(2))
-                    .is_ok_and(|slug| slug.as_deref().is_some_and(matching_repo))
+                    .is_ok_and(|slug| slug.is_some_and(|slug| slug.eq_ignore_ascii_case(&run.repo)))
         })
     };
     let pending = std::fs::read_dir(directory(root))
         .is_ok_and(|entries| entries.flatten().any(matches_intent));
-    if infra_incidents(root).is_ok_and(|incidents| incidents.iter().any(|i| {
-        i.run == run && i.attempt == attempt && i.sha == sha && i.branch == branch
-            && matching_repo(&i.repo) && matching_task(&i.task)
-    })) {
+    let incidents = infra_incidents(root).unwrap_or_default();
+    let mut matching = incidents.iter().filter(|i| i.delivery.same_run(run) && i.sha == sha
+        && i.branch == branch && matching_task(&i.task));
+    if matching.clone().any(|i| i.delivery.attempt == run.attempt) {
         FailureRelay::Infrastructure
-    } else if pending {
+    } else if pending && (run.attempt == 1 || matching.any(|i| i.requested && i.delivery.attempt == 1)) {
         FailureRelay::Defer
     } else {
         FailureRelay::Report
@@ -1675,58 +1695,50 @@ fn infrastructure_failure(
     request: &Retry,
     session: &str,
     sha: &str,
-    repo: &str,
-    runs: &[(u64, u64)],
+    delivery: &DeliveryRun,
     detail: &str,
 ) -> Result<bool> {
     use chrono::{Duration, Utc};
     let path = directory(root).join("infrastructure.state");
     let mut incidents = infra_incidents(root)?;
     let now = Utc::now();
-    // Keep claims for the entire merge wait, even after the outage window.
     incidents.retain(|i| now - i.at < Duration::hours(2));
-    let mut stopped = false;
-    for &(run, attempt) in runs {
-        if let Some(prior) = incidents.iter().find(|i| i.repo == repo && i.run == run && i.attempt == attempt) {
-            stopped |= !prior.requested;
-            continue;
-        }
-        // A supervisor may replace an intent during the GitHub reads.
-        let intent = directory(root).join(format!("{}.json", request.task));
-        if serde_json::from_slice::<Retry>(&std::fs::read(intent)?)? != *request || moved_on(root, request) {
-            return Ok(false);
-        }
-        incidents.push(InfraIncident {
-            repo: repo.into(), run, attempt, sha: sha.into(),
-            branch: request.branch.clone(), task: request.task.clone(),
-            at: now, requested: false, outage: false,
-        });
+    let repo = &delivery.repo;
+    let run = delivery.run;
+    if let Some(prior) = incidents.iter().find(|i| i.delivery == *delivery) {
+        return Ok(!prior.requested);
+    }
+    let intent = directory(root).join(format!("{}.json", request.task));
+    if serde_json::from_slice::<Retry>(&std::fs::read(intent)?)? != *request || moved_on(root, request) {
+        return Ok(false);
+    }
+    incidents.push(InfraIncident {
+        delivery: delivery.clone(), sha: sha.into(), branch: request.branch.clone(), task: request.task.clone(),
+        at: now, requested: false, outage: false,
+    });
+    persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
+    let stopped = delivery.attempt != 1 || !Application.rerun(&request.repo, repo, &run.to_string(), true);
+    if !stopped {
+        incidents.last_mut().unwrap().requested = true;
         persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
-        if attempt == 1 && Application.rerun(&request.repo, repo, &run.to_string(), true) {
-            incidents.last_mut().unwrap().requested = true;
-            persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
-        } else {
-            stopped = true;
-        }
     }
     if stopped && let Some(task) = request.task_id() {
         cas_store::note_delivery_reason(root, task, &cas_store::DeliveryReason::held("ci_infrastructure"),
             Some(detail), &request.supervisor);
     }
-    let recent = incidents.iter().filter(|i| i.repo == repo && now - i.at < Duration::hours(1));
+    let recent = incidents.iter().filter(|i| &i.delivery.repo == repo && now - i.at < Duration::hours(1));
     if recent.clone().any(|i| i.outage) {
         return Ok(stopped);
     }
     let branches = recent.clone().map(|i| &i.branch).collect::<std::collections::HashSet<_>>();
     let outage = branches.len() >= 2;
     if outage || stopped {
-        let last = incidents.iter().rposition(|i| i.repo == repo).context("missing runner incident")?;
         let (key, message) = if outage {
             let count = recent.map(|i| &i.task).collect::<std::collections::HashSet<_>>().len();
-            (format!("ci-infra-outage:{repo}:{}:{}", incidents[last].run, incidents[last].attempt),
+            (format!("ci-infra-outage:{repo}:{}:{}", run, delivery.attempt),
                 format!("CI infrastructure outage in {repo}. {count} deliveries affected. {detail}"))
         } else {
-            (format!("ci-infra-stop:{repo}:{}", runs[0].0),
+            (format!("ci-infra-stop:{repo}:{run}"),
                 format!("Automatic merge stopped for {} after a CI infrastructure failure. {detail}", request.task))
         };
         crate::store::open_prompt_queue_store(root)?.enqueue_idempotent(
@@ -1735,7 +1747,7 @@ fn infrastructure_failure(
             &key, Some(&cas_store::QueueOrigin::Daemon),
         )?;
         if outage {
-            incidents[last].outage = true;
+            incidents.last_mut().unwrap().outage = true;
             persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
         }
     }
@@ -1968,9 +1980,17 @@ async fn attempt(
             notice(&detail, None)?;
             return Ok(true);
         }
-        CiStatus::Infrastructure { sha, repo, runs, detail } => {
+        CiStatus::Infrastructure { sha, delivery, detail } => {
             source?;
-            return infrastructure_failure(root, request, session, &sha, &repo, &runs, &detail);
+            if request.delivery.as_ref() != Some(&delivery) && !(delivery.attempt == 2
+                && request.delivery.as_ref().is_some_and(|bound| bound.attempt == 1 && bound.same_run(&delivery))
+                && infra_incidents(root)?.iter().any(|i| i.requested && i.delivery.attempt == 1
+                    && i.delivery.same_run(&delivery) && i.sha == sha && i.branch == request.branch && i.task == request.task))
+            {
+                notice("CI completed red", Some(&sha))?;
+                return Ok(true);
+            }
+            return infrastructure_failure(root, request, session, &sha, &delivery, &detail);
         }
         CiStatus::Red { sha, detail } => {
             let detail = detail.map(|line| format!("CI completed red. {line}"));
@@ -2199,7 +2219,7 @@ async fn reopened_merge_intent_retires_without_worker_blocker_cas_ae2c() {
     let request = Retry { task: task.id, worktree: "worker".into(), branch: "factory/worker".into(),
         sha: "a".repeat(40), ci_sha: "a".repeat(40), target: "epic/train".into(), repo: temp.path().into(),
         supervisor: supervisor.id, session: "ci-retry".into(), force: false, allow_trunk: false,
-        cleanup: None, armed_at: Some(chrono::Utc::now()), ci_rerun: Vec::new(), fast_lane: false, gate_hold: None,
+        cleanup: None, armed_at: Some(chrono::Utc::now()), delivery: None, ci_rerun: Vec::new(), fast_lane: false, gate_hold: None,
         unparked: None };
     assert!(attempt(&root, &request, &request.session, None, false).await.unwrap());
     assert!(crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap().is_empty());
@@ -2220,7 +2240,7 @@ async fn a_task_closed_while_its_retry_is_armed_retires_the_record_cas_dc01() {
     let request = Retry { task: task.id.clone(), worktree: "worker".into(), branch: "factory/worker".into(),
         sha: sha.clone(), ci_sha: sha, target: "main".into(), repo: temp.path().into(),
         supervisor: "gone".into(), session: "dead-factory".into(), force: false, allow_trunk: false,
-        cleanup: None, armed_at: Some(chrono::Utc::now()), ci_rerun: Vec::new(), fast_lane: false,
+        cleanup: None, armed_at: Some(chrono::Utc::now()), delivery: None, ci_rerun: Vec::new(), fast_lane: false,
         gate_hold: None, unparked: None };
     let record = directory(&root).join("cas-parked.json");
 

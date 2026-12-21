@@ -2480,7 +2480,7 @@ pub mod worker_attention_tests {
         for local_worker in [false, true] {
             let (_temp, cas_dir) = delivery_relay_fixture(local_worker);
             let failure = crate::factory::daemon::runtime::ci_watch::PrLaneFailure {
-                branch: "factory/delivery-worker".into(), run_attempt: 1,
+                branch: "factory/delivery-worker".into(), delivery: None,
                 task_id: "cas-pr-lane".into(), worker: "delivery-worker".into(),
                 pr_number: 659, head_sha: "current-head".into(), run_id: 33436155392,
                 run_url: "https://github.test/runs/33436155392".into(),
@@ -2531,7 +2531,7 @@ pub mod worker_attention_tests {
             task.deliverables.factory_branch_anchor = Some(head.into());
             tasks.add(&task).unwrap();
             let failure = crate::factory::daemon::runtime::ci_watch::PrLaneFailure {
-                branch: "factory/delivery-worker".into(), run_attempt: 1,
+                branch: "factory/delivery-worker".into(), delivery: None,
                 task_id: task.id.clone(), worker: worker.name.clone(), pr_number: 659, head_sha: head.into(),
                 run_id: 33436155392, run_url: "https://github.test/runs/33436155392".into(),
                 check_name: crate::factory::daemon::runtime::ci_watch::REQUIRED_PR_LANE_CHECK.into(),

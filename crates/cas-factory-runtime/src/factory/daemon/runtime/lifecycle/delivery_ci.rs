@@ -495,8 +495,7 @@ pub(in super::super) fn enqueue_pr_lane_failure_relay(
     failure: &ci_watch::PrLaneFailure,
 ) -> WorkerAttentionRelayOutcome {
     match failure_relay(
-        cas_dir, Some(&failure.task_id), &failure.run_url, failure.run_id,
-        failure.run_attempt, &failure.head_sha, &failure.branch,
+        cas_dir, Some(&failure.task_id), failure.delivery.as_ref(), &failure.head_sha, &failure.branch,
     ) {
         FailureRelay::Defer => return WorkerAttentionRelayOutcome::Pending,
         FailureRelay::Infrastructure => return WorkerAttentionRelayOutcome::NotApplicable,
@@ -723,7 +722,7 @@ pub(in super::super) fn persist_ci_watch_results(
     for failure in failures {
         if failure.failing_test.is_none() && failure.merged_into.is_none()
             && failure_relay(
-                cas_dir, None, &failure.run_url, failure.run_id, failure.run_attempt, &failure.head_sha, &failure.branch,
+                cas_dir, None, failure.delivery.as_ref(), &failure.head_sha, &failure.branch,
             ) != FailureRelay::Report
         {
             continue;

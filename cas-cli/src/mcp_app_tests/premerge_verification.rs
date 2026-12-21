@@ -2816,7 +2816,7 @@ async fn superseded_approved_dispatch_retires_without_merging_on_anchor_advance_
             allow_trunk: true,
             cleanup: Some(false),
             armed_at: Some(chrono::Utc::now()),
-            ci_rerun: Vec::new(),
+            delivery: None, ci_rerun: Vec::new(),
             fast_lane: false,
             gate_hold: None,
             unparked: None,

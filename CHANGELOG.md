@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.14.0] - 2026-12-21
+
+### Added — Deliverables
+
+- **Narrated walkthroughs** — Render a branded video locally from a scene
+  script. Correct one voice line or capture a scene again, then review the
+  decoded audio, frames at spoken cues and optional subtitles.
+
+### Added — Commander
+
+- **New Claude models appear in the live picker** — Reopen the model menu after 15 seconds to see new Claude versions served by the home gateway. Saved account options and automatic routing stay unchanged.
+
 ## [5.13.0] - 2026-12-21
 
 ### Fixed — Factory

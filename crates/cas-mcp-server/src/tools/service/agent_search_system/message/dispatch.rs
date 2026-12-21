@@ -767,7 +767,9 @@ impl CasService {
                     if req.merge_request.unwrap_or(false) || req.blocker.unwrap_or(false) {
                         return Err(Self::error(
                             ErrorCode::INVALID_PARAMS,
-                            "kind=status|ready|respawn cannot be combined with merge_request=true or blocker=true",
+                            "kind=status|ready|respawn cannot be combined with merge_request=true or blocker=true. \
+                             For a blocker, use kind=blocker alone or omit kind and keep blocker=true. \
+                             For a merge request, omit kind and keep merge_request=true.",
                         ));
                     }
                     match req.kind.as_deref() {

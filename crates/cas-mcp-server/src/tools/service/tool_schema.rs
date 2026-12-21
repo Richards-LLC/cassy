@@ -119,7 +119,7 @@ pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
         (
             "kind",
             format!(
-                "Worker: {}. Operator: {}. respawn: 10m limit.",
+                "Worker: {}. Omit kind with blocker=true. Operator: {}. respawn: 10m limit.",
                 WORKER_MESSAGE_KINDS.join("|"),
                 OPERATOR_MESSAGE_KINDS.join("|"),
             ),

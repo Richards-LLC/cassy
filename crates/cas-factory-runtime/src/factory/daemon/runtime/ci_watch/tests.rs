@@ -547,21 +547,45 @@ esac
     assert_eq!(session_wakes("listed").len(), 22);
     assert_eq!(calls() - start, 30);
 
+    // One slot admits the listed check but cannot start the off-page pair.
+    // That pair must keep its turn even though the listed check succeeded.
+    for n in 5000..5008 {
+        subscribe("eight", &format!("{n:040x}"));
+    }
+    subscribe("mixed", sha);
+    subscribe("mixed", &format!("{:040x}", 5008));
+    for tick in 1..=2 {
+        env.set("CAS_TEST_GH_BUDGET_NOW", (3000 + 30 * tick).to_string());
+        age_gh_cache(env.home(), 30);
+        let before = calls();
+        let earlier = session_wakes("eight");
+        let later = session_wakes("mixed");
+        if tick == 1 {
+            assert_eq!((earlier.len(), later.len()), (8, 1));
+            assert_ne!(later[0].condition.sha, *sha);
+            assert_eq!(calls() - before, 10);
+        } else {
+            assert!(later.iter().any(|wake| wake.condition.sha == *sha));
+            assert!(calls() - before <= 10);
+        }
+    }
+
     // No cache aging here. A later subscriber needs a page, a SHA and
     // checks observed in that order, even if everything on disk is green.
-    env.set("CAS_TEST_GH_BUDGET_NOW", "3030");
+    let start = calls();
+    env.set("CAS_TEST_GH_BUDGET_NOW", "3090");
     write("by-sha.json", run(3, "in_progress"));
     subscribe("rerun", sha);
     assert!(session_wakes("rerun").is_empty());
-    assert_eq!(calls() - start, 32, "new subscription revalidates the page and SHA");
+    assert_eq!(calls() - start, 2, "new subscription revalidates the page and SHA");
     write("by-sha.json", run(3, "completed"));
     write("checks.json", serde_json::json!({"check_runs": [{"id": 3, "name": "CI", "status": "in_progress",
         "conclusion": null, "check_suite": {"id": 7}}]}));
     subscribe("checking", sha);
     assert!(session_wakes("checking").is_empty());
-    assert_eq!(calls() - start, 35, "old checks cannot settle attempt 3");
+    assert_eq!(calls() - start, 5, "old checks cannot settle attempt 3");
     assert!(session_wakes("first").is_empty());
-    assert_eq!(calls() - start, 35, "another daemon keeps the revalidated checks");
+    assert_eq!(calls() - start, 5, "another daemon keeps the revalidated checks");
     assert_eq!(crate::gh_budget::usage(Duration::from_secs(3600), 10).refused, 0);
 
     // Force the locked reservation to fail after the initial slot estimate.
@@ -586,7 +610,7 @@ esac
     assert_eq!(pair.len(), 2);
     assert_eq!(pair[0].condition.sha, second);
     assert!(crate::gh_budget::stored_check_runs("org/repo", &first).is_some());
-    env.set("CAS_TEST_GH_BUDGET_NOW", "3060");
+    env.set("CAS_TEST_GH_BUDGET_NOW", "3120");
     crate::gh_budget::invalidate(&recent_runs_key("org/repo"));
     assert_eq!(session_wakes("unrelated").len(), 1);
     assert!(crate::gh_budget::stored_check_runs("org/repo", &first).is_none(),

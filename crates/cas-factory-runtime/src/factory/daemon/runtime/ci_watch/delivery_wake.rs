@@ -159,7 +159,13 @@ pub(super) fn collect_subscriptions(
     };
     let mut wakes = Vec::new();
     let mut rearms = Vec::new();
+    let mut progressed = false;
     for (sha, group) in groups {
+        // Only paid groups before the first deferral count. A partial
+        // run/check pair or a later listed check cannot give up its turn.
+        if budget.deferred.is_none() {
+            progressed = budget.spent > 0;
+        }
         let off_page = poll.is_some_and(|(recent, _)| !listing_covers(recent, &sha));
         let runs = match budget.probe(&sha, off_page, !group.pending.is_empty(), |admit| read_runs(&sha, admit)) {
             Ok(runs) => runs,
@@ -183,7 +189,7 @@ pub(super) fn collect_subscriptions(
         }
     }
     if let Some((_, cursor)) = poll {
-        crate::gh_budget::ci_waiting(budget.spent == 0 && budget.deferred.is_some());
+        crate::gh_budget::ci_waiting(!progressed && budget.deferred.is_some());
         if let Some(next) = budget.deferred {
             crate::gh_budget::remember(cursor, next.as_bytes());
         }

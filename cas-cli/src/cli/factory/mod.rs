@@ -632,6 +632,9 @@ fn resolve_initial_worker_specs(
         .map_err(|e| anyhow::anyhow!("Failed to resolve worker specs: {e}"))?;
     let role_model = llm.model_for_role("worker");
     let role_effort = llm.reasoning_effort_for_role("worker").and_then(|s| s.parse().ok());
+    let claude_role = llm.harness_for_role("worker") == "claude";
+    let claude_effort_pinned = claude_role && (llm.reasoning_effort.is_some()
+        || llm.worker.as_ref().is_some_and(|worker| worker.reasoning_effort.is_some()));
     for slot in 0..specs.len() {
         let json_model = worker_json_override_has_field(&sources.worker_spec_jsons, &specs, slot, "model");
         let json_effort = worker_json_override_has_field(&sources.worker_spec_jsons, &specs, slot, "effort");
@@ -639,19 +642,21 @@ fn resolve_initial_worker_specs(
         let effort_explicit = json_effort || cas_factory::worker_slot_effort_configured(slot, sources)?;
         let spec = &mut specs[slot];
         let default = default_spec_for_harness(spec.cli, false)?;
-        // Apply inherited Claude defaults only to unpinned fields. Other harnesses
-        // retain the existing role override between factory config and JSON.
-        let (keep_model, keep_effort) = if spec.cli == cas_mux::SupervisorCli::Claude {
-            (model_explicit, effort_explicit)
+        // Claude defaults fill only unpinned Claude fields. Other roles keep
+        // their existing precedence between factory config and JSON.
+        let (inherit_model, inherit_effort) = if spec.cli == cas_mux::SupervisorCli::Claude {
+            (!model_explicit, !effort_explicit)
+        } else if claude_role {
+            (false, false)
         } else {
-            (json_model, json_effort)
+            (!json_model, !json_effort)
         };
-        if !keep_model && let Some(model) = role_model {
+        if inherit_model && let Some(model) = role_model {
             spec.model = Some(model.to_owned());
         }
-        if !keep_effort {
+        if inherit_effort {
             spec.effort = if spec.cli == cas_mux::SupervisorCli::Claude
-                && model_explicit && spec.model.as_deref() != role_model
+                && model_explicit && spec.model.as_deref() != role_model && !claude_effort_pinned
             {
                 spec.model.as_deref()
                     .and_then(|model| cas_factory::default_effort_for_model(spec.cli, model))
@@ -3070,14 +3075,18 @@ mod tests {
 
         std::fs::write(
             &config,
-            "[[factory.workers]]\nmodel = 'claude-sonnet-5-6'\neffort = 'low'\n",
-        ).unwrap();
+            "[[factory.workers]]\nmodel = 'claude-sonnet-5-6'\neffort = 'low'\n\
+             [[factory.workers]]\ncli = 'codex'\nmodel = 'gpt-6.2-sol'\neffort = 'high'\n",
+        )
+        .unwrap();
         let llm = toml::from_str("harness = 'claude'").unwrap();
-        let mixed = resolve_initial_worker_specs(2, &sources(true), &llm).unwrap();
+        let mixed = resolve_initial_worker_specs(3, &sources(false), &llm).unwrap();
         assert_eq!(mixed[0].model.as_deref(), Some("claude-sonnet-5-6"));
         assert_eq!(mixed[0].effort, Some(cas_mux::Effort::Low));
-        assert_eq!(mixed[1].model.as_deref(), Some("claude-opus-5-6"));
-        assert_eq!(mixed[1].effort, Some(cas_mux::Effort::Medium));
+        assert_eq!(mixed[1].model.as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(mixed[1].effort, Some(cas_mux::Effort::High));
+        assert_eq!(mixed[2].model.as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(mixed[2].effort, Some(cas_mux::Effort::Medium));
     }
 
     mod worker_names;

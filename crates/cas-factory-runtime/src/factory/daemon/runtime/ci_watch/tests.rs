@@ -14,6 +14,17 @@ struct FakeTransport {
     calls: Cell<u8>,
 }
 
+/// Drive the same branch relay as a completed daemon poll.
+pub fn relay_failed_run(root: &std::path::Path, session: &str, run: CiRun) {
+    let watched = BTreeSet::from([run.head_branch.clone()]);
+    let mut transport = recorded_runs("completed", Some("failure"));
+    transport.runs = vec![run];
+    transport.job = "backend tests 1/2".into();
+    let failures = collect_failures(&transport, &watched).unwrap();
+    assert_eq!(failures.len(), 1);
+    super::super::lifecycle::persist_ci_watch_results(root, session, vec![], vec![], vec![], failures);
+}
+
 impl CiTransport for FakeTransport {
     fn completed_runs(&self) -> Result<Vec<CiRun>, CiWatchError> {
         Ok(self.runs.clone())
@@ -1309,6 +1320,7 @@ pub fn repeat_failure_has_one_stable_branch_sha_dedupe_key() {
         branch: "main".to_string(),
         head_sha: "abc123".to_string(),
         run_id: 1,
+        run_attempt: 1,
         run_url: "url".to_string(),
         failing_job: "test".to_string(),
         failing_test: None,
@@ -1331,6 +1343,7 @@ pub fn red_run_on_a_merged_lane_is_a_blocker_naming_the_integration_branch() {
         branch: "factory/noble-gopher-88-cas-38e7".to_string(),
         head_sha: "bc452ab0d".to_string(),
         run_id: 38684348776,
+        run_attempt: 1,
         run_url: "https://github.test/runs/38684348776".to_string(),
         failing_job: "Scoped Validation".to_string(),
         failing_test: None,
@@ -1397,6 +1410,7 @@ pub fn mark_merged_failures_names_the_branch_that_contains_the_red_commit() {
         branch: branch.to_string(),
         head_sha: sha.to_string(),
         run_id: 1,
+        run_attempt: 1,
         run_url: "url".to_string(),
         failing_job: "Scoped Validation".to_string(),
         failing_test: None,
@@ -1426,6 +1440,7 @@ pub fn red_run_receipt_survives_delivery_cleanup_and_reopened_watch_cycle() {
         branch: "main".to_string(),
         head_sha: "abc123".to_string(),
         run_id: 1,
+        run_attempt: 1,
         run_url: "https://github.test/runs/1".to_string(),
         failing_job: "Fast Validation".to_string(),
         failing_test: None,

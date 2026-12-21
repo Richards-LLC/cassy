@@ -60,6 +60,7 @@ pub struct CiFailure {
     pub branch: String,
     pub head_sha: String,
     pub run_id: u64,
+    pub run_attempt: u64,
     pub run_url: String,
     pub failing_job: String,
     pub failing_test: Option<String>,
@@ -219,7 +220,9 @@ pub struct FailedJob {
 #[derive(Debug, Clone, Deserialize)]
 pub struct CiRun {
     pub id: u64,
-    #[serde(default = "first_attempt")]
+    /// Zero means the listing did not identify an attempt. It cannot match
+    /// an infrastructure receipt, even when this run failed on attempt one.
+    #[serde(default)]
     pub run_attempt: u64,
     #[serde(default)]
     pub workflow_id: Option<u64>,
@@ -241,14 +244,12 @@ pub struct CiRun {
     pub check_suite_id: Option<u64>,
 }
 
-fn first_attempt() -> u64 { 1 }
-
 /// The watcher's runs, as the deterministic-red check reads them.
 impl crate::deterministic_red::WatchedRun for CiRun {
     fn completed_run(&self) -> crate::deterministic_red::CompletedRun {
         crate::deterministic_red::CompletedRun {
             id: self.id,
-            run_attempt: self.run_attempt,
+            run_attempt: self.run_attempt.max(1),
             name: self.name.clone(),
             head_branch: self.head_branch.clone(),
             head_sha: self.head_sha.clone(),
@@ -263,7 +264,7 @@ impl crate::factory_delivery_wake::CiRunEvidence for CiRun {
     fn delivery_evidence(&self) -> crate::factory_delivery_wake::DeliveryCiRun<'_> {
         crate::factory_delivery_wake::DeliveryCiRun {
             id: self.id,
-            run_attempt: self.run_attempt,
+            run_attempt: self.run_attempt.max(1),
             name: &self.name,
             event: &self.event,
             head_branch: &self.head_branch,
@@ -1689,6 +1690,7 @@ pub fn collect_failures(
             branch: run.head_branch.clone(),
             head_sha: run.head_sha.clone(),
             run_id: run.id,
+            run_attempt: run.run_attempt,
             run_url: run.html_url.clone(),
             failing_job,
             failing_test,

@@ -93,7 +93,7 @@ impl CiWake {
             "workflow": self.condition.workflow,
             "outcome": ci_outcome(&self.runs),
             "runs": self.runs.iter().map(|run| serde_json::json!({
-                "id": run.id, "attempt": run.run_attempt,
+                "id": run.id, "attempt": run.run_attempt.max(1),
                 "name": run.name, "conclusion": run.conclusion, "url": run.html_url,
                 "head_branch": run.head_branch, "head_sha": run.head_sha,
                 "status": run.status, "event": run.event,
@@ -148,7 +148,7 @@ pub fn delivery_ci_rearms(
             let changed = if known.is_empty() {
                 runs.iter().any(|run| run.status != "completed")
             } else {
-                runs.iter().any(|run| !known.contains(&(run.id, run.run_attempt)))
+                runs.iter().any(|run| !known.contains(&(run.id, run.run_attempt.max(1))))
             };
             if changed {
                 rearms.push((owner, task.id, filter.clone()));

@@ -450,7 +450,7 @@ pub enum CiStatus {
     Green { sha: String },
     Red { sha: String, detail: Option<String> },
     /// Each pair identifies the workflow run and the failing attempt.
-    Infrastructure { repo: String, runs: Vec<(u64, u64)>, detail: String },
+    Infrastructure { sha: String, repo: String, runs: Vec<(u64, u64)>, detail: String },
     Pending,
     /// Cancelled with no replacement run: the cancelled workflow `runs` in
     /// `repo`, their commit, and the ids of the cancelled `checks` they hold.
@@ -1530,6 +1530,8 @@ fn mark_rerun(root: &Path, request: &Retry, checks: &[u64]) -> Result<bool> {
 struct InfraIncident {
     repo: String,
     run: u64,
+    attempt: u64,
+    sha: String,
     branch: String,
     task: String,
     at: chrono::DateTime<chrono::Utc>,
@@ -1537,32 +1539,52 @@ struct InfraIncident {
     outage: bool,
 }
 
+fn infra_incidents(root: &Path) -> Result<Vec<InfraIncident>> {
+    match std::fs::read(directory(root).join("infrastructure.state")) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Only suppress the watcher relay of the precise attempt already handled by
+/// the retry. Unknown, unreadable or different evidence remains actionable.
+pub fn is_infrastructure_attempt(root: &Path, url: &str, run: u64, attempt: u64, sha: &str) -> bool {
+    infra_incidents(root).is_ok_and(|incidents| incidents.iter().any(|i| {
+        i.run == run && i.attempt == attempt && i.sha == sha
+            && url.eq_ignore_ascii_case(&format!("https://github.com/{}/actions/runs/{run}", i.repo))
+    }))
+}
+
 fn infrastructure_failure(
     root: &Path,
     request: &Retry,
     session: &str,
+    sha: &str,
     repo: &str,
     runs: &[(u64, u64)],
     detail: &str,
 ) -> Result<bool> {
     use chrono::{Duration, Utc};
     let path = directory(root).join("infrastructure.state");
-    let mut incidents: Vec<InfraIncident> = match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(e.into()),
-    };
+    let mut incidents = infra_incidents(root)?;
     let now = Utc::now();
     // Keep claims for the entire merge wait, even after the outage window.
     incidents.retain(|i| now - i.at < Duration::hours(2));
     let mut stopped = false;
     for &(run, attempt) in runs {
-        if let Some(prior) = incidents.iter().find(|i| i.repo == repo && i.run == run) {
-            stopped |= attempt > 1 || !prior.requested;
+        if let Some(prior) = incidents.iter().find(|i| i.repo == repo && i.run == run && i.attempt == attempt) {
+            stopped |= !prior.requested;
             continue;
         }
+        // A supervisor may replace an intent during the GitHub reads.
+        let intent = directory(root).join(format!("{}.json", request.task));
+        if serde_json::from_slice::<Retry>(&std::fs::read(intent)?)? != *request || moved_on(root, request) {
+            return Ok(false);
+        }
         incidents.push(InfraIncident {
-            repo: repo.into(), run, branch: request.branch.clone(), task: request.task.clone(),
+            repo: repo.into(), run, attempt, sha: sha.into(),
+            branch: request.branch.clone(), task: request.task.clone(),
             at: now, requested: false, outage: false,
         });
         persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
@@ -1584,10 +1606,10 @@ fn infrastructure_failure(
     let branches = recent.clone().map(|i| &i.branch).collect::<std::collections::HashSet<_>>();
     let outage = branches.len() >= 2;
     if outage || stopped {
-        let Some(last) = recent.clone().next_back() else { return Ok(stopped) };
+        let last = incidents.iter().rposition(|i| i.repo == repo).context("missing runner incident")?;
         let (key, message) = if outage {
             let count = recent.map(|i| &i.task).collect::<std::collections::HashSet<_>>().len();
-            (format!("ci-infra-outage:{repo}:{}", last.run),
+            (format!("ci-infra-outage:{repo}:{}:{}", incidents[last].run, incidents[last].attempt),
                 format!("CI infrastructure outage in {repo}. {count} deliveries affected. {detail}"))
         } else {
             (format!("ci-infra-stop:{repo}:{}", runs[0].0),
@@ -1599,11 +1621,8 @@ fn infrastructure_failure(
             &key, Some(&cas_store::QueueOrigin::Daemon),
         )?;
         if outage {
-            let run = last.run;
-            if let Some(i) = incidents.iter_mut().find(|i| i.repo == repo && i.run == run) {
-                i.outage = true;
-                persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
-            }
+            incidents[last].outage = true;
+            persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
         }
     }
     Ok(stopped)
@@ -1835,9 +1854,9 @@ async fn attempt(
             notice(&detail, None)?;
             return Ok(true);
         }
-        CiStatus::Infrastructure { repo, runs, detail } => {
+        CiStatus::Infrastructure { sha, repo, runs, detail } => {
             source?;
-            return infrastructure_failure(root, request, session, &repo, &runs, &detail);
+            return infrastructure_failure(root, request, session, &sha, &repo, &runs, &detail);
         }
         CiStatus::Red { sha, detail } => {
             let detail = detail.map(|line| format!("CI completed red. {line}"));

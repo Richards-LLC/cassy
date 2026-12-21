@@ -1982,11 +1982,23 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 write(&format!("jobs.{run}"), json!({"total_count":jobs.len(), "jobs":jobs}));
             };
             let queue = cas::store::open_prompt_queue_store(root).unwrap();
+            let relay = |index: usize, attempt: u64, repo: &str| {
+                let r = &requests[index];
+                let id = 77 + index;
+                let run = serde_json::from_value(json!({
+                    "id":id, "run_attempt":attempt, "name":"CI", "event":"push",
+                    "status":"completed", "conclusion":"failure",
+                    "head_branch":r.branch, "head_sha":r.sha,
+                    "html_url":format!("https://github.com/org/{repo}/actions/runs/{id}")
+                })).unwrap();
+                cas_factory_runtime::factory::daemon::runtime::ci_watch::tests::relay_failed_run(root, &session, run);
+            };
             let notices = || queue.peek_all(100).unwrap().into_iter().filter(|p|
                 p.source.starts_with("lifecycle-wake:ci-") || p.source.starts_with("lifecycle-wake:merge-ci-retry:")).collect::<Vec<_>>();
             for i in 0..3 {
                 fail(i, 1);
                 retry_pending_on_fresh_ci(home.path(), root, &session).await;
+                relay(i, 1, &slug);
                 assert!(requests.iter().all(|r| is_armed(root, &r.task)));
                 let rows = notices();
                 assert_eq!(rows.len(), usize::from(i > 0), "{rows:?}");
@@ -2000,6 +2012,7 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             }
             for i in 0..3 { fail(i, 2); }
             retry_pending_on_fresh_ci(home.path(), root, &session).await;
+            for i in 0..3 { relay(i, 2, &slug); }
             assert!(requests.iter().all(|r| !is_armed(root, &r.task)));
             let posts = std::fs::read_to_string(response.with_extension("json.reruns")).unwrap();
             assert_eq!(posts.lines().collect::<Vec<_>>(), (77..80).map(|id|
@@ -2013,6 +2026,11 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 let reasons = cas_store::delivery_reasons_for_task(root, &r.task).unwrap();
                 assert_eq!(reasons.iter().any(|row| row.reason == "ci_red"), i == 2);
             }
+            // A later attempt can fail before the retry reads it. Unknown
+            // evidence and another repository must still reach the supervisor.
+            relay(0, 3, &slug);
+            relay(1, 2, "other");
+            assert_eq!(notices().len(), 4);
             continue;
         }
         if outcome == "expired" {

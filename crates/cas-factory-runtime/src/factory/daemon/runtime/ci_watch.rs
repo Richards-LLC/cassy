@@ -7,7 +7,7 @@ use crate::factory::daemon::mcp_hooks::mcp;
 use crate::gh_budget::{ci_cache_key, ci_host};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use cas_store::{NotificationPriority, PromptQueueStore};
 use serde::Deserialize;
@@ -594,7 +594,14 @@ pub struct GhCiTransport {
     completed: std::sync::OnceLock<Vec<CiRun>>,
     /// cas-0bc1: the newest runs of every status, one read per poll; every
     /// commit looks itself up here instead of asking GitHub by sha.
-    recent: std::sync::OnceLock<Result<Vec<CiRun>, CiWatchError>>,
+    recent: std::sync::OnceLock<Result<RunPage, CiWatchError>>,
+}
+
+struct RunPage {
+    runs: Vec<CiRun>,
+    observed: SystemTime,
+    // A SHA read can be newer than the shared page, even after a 304.
+    off_page: std::sync::Mutex<BTreeMap<String, SystemTime>>,
 }
 
 impl GhCiTransport {
@@ -840,29 +847,6 @@ fn listing_covers(recent: &[CiRun], sha: &str) -> bool {
             .is_some_and(|first| matches!(first.event.as_str(), "push" | "merge_group"))
 }
 
-/// The runs of one commit by id, attempt and status, so a new run, a rerun or
-/// a finished run changes it.
-fn runs_signature(runs: &[CiRun]) -> String {
-    let mut parts: Vec<String> =
-        runs.iter().map(|run| format!("{}:{}:{}", run.id, run.run_attempt, run.status)).collect();
-    parts.sort();
-    parts.join(",")
-}
-
-/// A commit whose runs changed since this daemon last looked has new checks,
-/// so its shared check-runs answer is dropped (cas-0bc1).
-fn note_runs_signature(repo: &str, sha: &str, signature: &str) {
-    static SEEN: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
-    let key = crate::gh_budget::check_runs_key(repo, sha, &ci_host());
-    let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let previous = seen
-        .get_or_insert_with(Default::default)
-        .insert(key.clone(), signature.to_string());
-    if previous.is_some_and(|previous| previous != signature) {
-        crate::gh_budget::invalidate(&key);
-    }
-}
-
 /// How long every daemon on the machine shares one repo's newest runs
 /// (cas-2c0b8): under the 30 s wake cadence, so each poll reads fresh runs and
 /// several daemons watching one repo read GitHub once between them.
@@ -877,6 +861,67 @@ fn recent_runs_key(repo: &str) -> String {
 const RUN_EVIDENCE_TTL: Duration = Duration::from_secs(600);
 
 impl GhCiTransport {
+    fn read_runs(&self, sha: &str, admit: impl FnOnce() -> Result<(), CiWatchError>) -> Result<Vec<CiRun>, CiWatchError> {
+        let page = self.page(SystemTime::UNIX_EPOCH)?;
+        if listing_covers(&page.runs, sha) {
+            return Ok(page.runs.iter().filter(|run| run.head_sha == sha).cloned().collect());
+        }
+        let (bytes, observed) = crate::gh_budget::conditional_read_since(
+            &ci_cache_key(&format!("runs-by-sha {} {sha}", self.repo)),
+            page.observed, |_| RECENT_RUNS_TTL,
+            |etag| {
+                admit()?;
+                self.gh_conditional(&[
+                    "api".into(), "-X".into(), "GET".into(),
+                    format!("repos/{}/actions/runs", self.repo),
+                    "-f".into(), format!("head_sha={sha}"),
+                    "-f".into(), "per_page=100".into(),
+                ], etag)
+            },
+        )?;
+        let response: RunsResponse = serde_json::from_slice(&bytes)
+            .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
+        page.off_page.lock().unwrap_or_else(|e| e.into_inner()).insert(sha.into(), observed);
+        Ok(response.workflow_runs)
+    }
+
+    fn read_checks(
+        &self, sha: &str, admit: impl FnOnce() -> Result<(), CiWatchError>,
+    ) -> Result<Option<Vec<serde_json::Value>>, CiWatchError> {
+        let since = self.recent.get().and_then(|page| page.as_ref().ok()).and_then(|page| {
+            if listing_covers(&page.runs, sha) {
+                Some(page.observed)
+            } else {
+                page.off_page.lock().unwrap_or_else(|e| e.into_inner()).get(sha).copied()
+            }
+        }).unwrap_or_else(SystemTime::now);
+        let (bytes, _) = crate::gh_budget::conditional_read_since(
+            &crate::gh_budget::check_runs_key(&self.repo, sha, &ci_host()),
+            since, |_| RECENT_RUNS_TTL,
+            |etag| {
+                admit()?;
+                self.gh_conditional(&[
+                    "api".to_string(),
+                    "-X".to_string(),
+                    "GET".to_string(),
+                    format!("repos/{}/commits/{sha}/check-runs", self.repo),
+                    "-f".to_string(),
+                    "per_page=100".to_string(),
+                ], etag)
+            },
+        )?;
+        let response: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
+        response
+            .get("check_runs")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .map(Some)
+            .ok_or_else(|| {
+                CiWatchError::Malformed("check-runs response omitted check_runs".to_string())
+            })
+    }
+
     fn run_jobs(&self, run_id: u64) -> Result<JobsResponse, CiWatchError> {
         let bytes = crate::gh_budget::shared_read(
             &ci_cache_key(&format!("run-jobs {} {run_id}", self.repo)),
@@ -892,12 +937,15 @@ impl GhCiTransport {
             .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))
     }
 
-    fn recent_runs(&self) -> Result<&[CiRun], CiWatchError> {
-        // A failed listing is also one answer for this poll, never persisted.
-        self.recent.get_or_init(|| self.fetch_recent_runs(RECENT_RUNS_TTL)).as_deref().map_err(Clone::clone)
+    fn page(&self, since: SystemTime) -> Result<&RunPage, CiWatchError> {
+        self.recent.get_or_init(|| self.fetch_recent_runs(since)).as_ref().map_err(Clone::clone)
     }
 
-    fn fetch_recent_runs(&self, ttl: Duration) -> Result<Vec<CiRun>, CiWatchError> {
+    fn recent_runs(&self) -> Result<&[CiRun], CiWatchError> {
+        Ok(&self.page(SystemTime::UNIX_EPOCH)?.runs)
+    }
+
+    fn fetch_recent_runs(&self, since: SystemTime) -> Result<RunPage, CiWatchError> {
         // cas-2c0b8: one listing per repo per poll for every daemon on the
         // machine, and a 304 when no run changed.
         let args = [
@@ -908,12 +956,12 @@ impl GhCiTransport {
             "-f".to_string(),
             format!("per_page={RUNS_PAGE}"),
         ];
-        let bytes = crate::gh_budget::conditional_read_by(&recent_runs_key(&self.repo), |_| ttl, |etag| {
+        let (bytes, observed) = crate::gh_budget::conditional_read_since(&recent_runs_key(&self.repo), since, |_| RECENT_RUNS_TTL, |etag| {
             self.gh_conditional(&args, etag)
         })?;
         let response: RunsResponse = serde_json::from_slice(&bytes)
             .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
-        Ok(response.workflow_runs)
+        Ok(RunPage { runs: response.workflow_runs, observed, off_page: Default::default() })
     }
 }
 
@@ -991,66 +1039,11 @@ impl CiTransport for GhCiTransport {
     }
 
     fn runs_for_sha(&self, sha: &str) -> Result<Vec<CiRun>, CiWatchError> {
-        let recent = self.recent_runs()?;
-        let runs = if listing_covers(recent, sha) {
-            recent.iter().filter(|run| run.head_sha == sha).cloned().collect()
-        } else {
-            // A rerun can be absent from the entire recent page. Only GitHub
-            // can validate the last answer for this SHA, even if it was green.
-            let bytes = crate::gh_budget::conditional_read_by(
-                &ci_cache_key(&format!("runs-by-sha {} {sha}", self.repo)),
-                |_| Duration::ZERO,
-                |etag| self.gh_conditional(&[
-                    "api".into(), "-X".into(), "GET".into(),
-                    format!("repos/{}/actions/runs", self.repo),
-                    "-f".into(), format!("head_sha={sha}"),
-                    "-f".into(), "per_page=100".into(),
-                ], etag),
-            )?;
-            let response: RunsResponse = serde_json::from_slice(&bytes)
-                .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
-            response.workflow_runs
-        };
-        note_runs_signature(&self.repo, sha, &runs_signature(&runs));
-        Ok(runs)
+        self.read_runs(sha, || Ok(()))
     }
 
-    fn check_runs_for_sha(
-        &self,
-        sha: &str,
-    ) -> Result<Option<Vec<serde_json::Value>>, CiWatchError> {
-        // A daemon sharing this page may share checks validated after it.
-        // An uncovered SHA always validates its own checks.
-        let listed = self.recent.get().and_then(|page| page.as_ref().ok())
-            .is_some_and(|page| listing_covers(page, sha));
-        let bytes = crate::gh_budget::conditional_read_by(
-            &crate::gh_budget::check_runs_key(&self.repo, sha, &ci_host()),
-            |_| if listed {
-                crate::gh_budget::cache_age(&recent_runs_key(&self.repo)).unwrap_or_default().min(RECENT_RUNS_TTL)
-            } else {
-                Duration::ZERO
-            },
-            |etag| {
-                self.gh_conditional(&[
-                    "api".to_string(),
-                    "-X".to_string(),
-                    "GET".to_string(),
-                    format!("repos/{}/commits/{sha}/check-runs", self.repo),
-                    "-f".to_string(),
-                    "per_page=100".to_string(),
-                ], etag)
-            },
-        )?;
-        let response: serde_json::Value = serde_json::from_slice(&bytes)
-            .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
-        response
-            .get("check_runs")
-            .and_then(serde_json::Value::as_array)
-            .cloned()
-            .map(Some)
-            .ok_or_else(|| {
-                CiWatchError::Malformed("check-runs response omitted check_runs".to_string())
-            })
+    fn check_runs_for_sha(&self, sha: &str) -> Result<Option<Vec<serde_json::Value>>, CiWatchError> {
+        self.read_checks(sha, || Ok(()))
     }
 
     fn failed_job_detail(&self, run_id: u64) -> Result<Option<FailedJob>, CiWatchError> {
@@ -1344,15 +1337,15 @@ pub fn read_github(
     }
     let transport = GhCiTransport::from_project(project)?;
     // A new subscription cannot be consumed using a pre-subscription page.
-    let ttl = candidates.iter().map(|(row, _)| row.created_at).max()
-        .map(|created| (chrono::Utc::now() - created).to_std().unwrap_or_default())
-        .unwrap_or(RECENT_RUNS_TTL).min(RECENT_RUNS_TTL);
-    let recent = transport.recent.get_or_init(|| transport.fetch_recent_runs(ttl))
-        .as_deref().map_err(Clone::clone)?;
-    let cursor = ci_cache_key(&format!("ci-turn {} {cas_dir:?} {session_name}", transport.repo));
+    let since = candidates.iter().map(|(row, _)| row.created_at).max()
+        .map(SystemTime::from).unwrap_or(SystemTime::UNIX_EPOCH);
+    let page = transport.page(since)?;
+    let cursor = ci_cache_key(&format!("ci-next {} {cas_dir:?} {session_name}", transport.repo));
     let (wakes, ci_rearms) = delivery_wake::collect_subscriptions(
-        &transport, &candidates, delivery_wake::rearm_candidates(cas_dir, session_name, &lanes),
-        Some((recent, &cursor)),
+        &candidates, delivery_wake::rearm_candidates(cas_dir, session_name, &lanes),
+        Some((&page.runs, &cursor)),
+        |sha, admit| transport.read_runs(sha, admit),
+        |sha, admit| transport.read_checks(sha, admit),
     );
     let waiting = wakes.len() < candidates.len() || !ci_rearms.is_empty();
     let ci_wakes = (wakes, waiting);

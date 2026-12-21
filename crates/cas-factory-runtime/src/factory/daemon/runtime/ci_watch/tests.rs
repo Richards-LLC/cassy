@@ -503,6 +503,64 @@ esac
         }
     }
     assert_eq!(reached, 2, "both watch kinds must progress past the empty and failed SHAs");
+
+    // Same repository and credential, independent factory sessions. Register
+    // before the shared listing. The 22 listed completions fit in one burst.
+    let repo = env.home().join("shared");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["remote", "add", "origin", "https://github.com/org/repo.git"]);
+    let shared_root = crate::store::init_cas_dir(&repo).unwrap();
+    let subscriptions = crate::store::open_reminder_store(&shared_root).unwrap();
+    let subscribe = |session: &str, tip: &str| {
+        subscriptions.create(session, None, "watch", cas_store::ReminderTriggerType::Event,
+            None, Some("ci_completed"), Some(&serde_json::json!({"sha": tip})), 0, Some(session)).unwrap();
+    };
+    let session_wakes = |session: &str| read_github(&shared_root, &repo, session,
+        &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(),
+        &Default::default()).unwrap().ci_wakes.0;
+    for n in 0..27 {
+        let session = match n { 0..22 => "listed", 22 => "unrelated", _ => "rest" };
+        subscribe(session, &format!("{:040x}", 5000 + n));
+    }
+    for session in ["first", "second"] {
+        subscribe(session, sha);
+    }
+    env.set("CAS_TEST_GH_BUDGET_NOW", "3000");
+    age_gh_cache(env.home(), 30);
+    let start = calls();
+    assert_eq!(crate::gh_budget::background_slots(), 30);
+    let listed = session_wakes("listed");
+    assert_eq!(listed.len(), 22, "last listed wake in the first poll");
+    assert_eq!(calls() - start, 23, "one page and 22 checks");
+    for session in ["first", "second"] {
+        let wakes = session_wakes(session);
+        assert_eq!(wakes.len(), 1);
+        assert_eq!(wakes[0].runs[0].run_attempt, 2);
+        assert_eq!(calls() - start, 25, "both sessions share one off-page read and one check");
+    }
+    assert_eq!(session_wakes("unrelated").len(), 1);
+    assert_eq!(session_wakes("rest").len(), 4);
+    assert_eq!(crate::gh_budget::background_slots(), 0);
+    assert_eq!(session_wakes("second").len(), 1, "cache hits still pass with no slots");
+    assert_eq!(session_wakes("listed").len(), 22);
+    assert_eq!(calls() - start, 30);
+
+    // No cache aging here. A later subscriber needs a page, a SHA and
+    // checks observed in that order, even if everything on disk is green.
+    env.set("CAS_TEST_GH_BUDGET_NOW", "3030");
+    write("by-sha.json", run(3, "in_progress"));
+    subscribe("rerun", sha);
+    assert!(session_wakes("rerun").is_empty());
+    assert_eq!(calls() - start, 32, "new subscription revalidates the page and SHA");
+    write("by-sha.json", run(3, "completed"));
+    write("checks.json", serde_json::json!({"check_runs": [{"id": 3, "name": "CI", "status": "in_progress",
+        "conclusion": null, "check_suite": {"id": 7}}]}));
+    subscribe("checking", sha);
+    assert!(session_wakes("checking").is_empty());
+    assert_eq!(calls() - start, 35, "old checks cannot settle attempt 3");
+    assert!(session_wakes("first").is_empty());
+    assert_eq!(calls() - start, 35, "another daemon keeps the revalidated checks");
     assert_eq!(crate::gh_budget::usage(Duration::from_secs(3600), 10).refused, 0);
 }
 

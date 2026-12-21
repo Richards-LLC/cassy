@@ -93,14 +93,42 @@ struct Subscribers<'a> {
     fired: Vec<FiredWatch>,
 }
 
-/// One turn per commit, including failures. Rotate after the last paid turn
-/// so an empty SHA or a persistent failure cannot monopolize every poll.
+type Admit<'a> = &'a mut dyn FnMut() -> Result<(), CiWatchError>;
+
+/// A cache hit never reaches admission. Listed completions can use the
+/// shared burst. Limit speculative off-page requests to the fast refill
+/// less the recent page and both PR listings.
+struct ProbeBudget {
+    speculative: u64,
+    deferred: Option<String>,
+}
+
+impl ProbeBudget {
+    fn admit(&mut self, sha: &str, off_page: bool, companion: bool) -> Result<(), CiWatchError> {
+        let needed = 1 + u64::from(companion);
+        if (off_page && self.speculative < needed)
+            || crate::gh_budget::background_slots() < needed
+            || crate::gh_budget::backoff_for(|| "api actions/runs".into()).is_some()
+        {
+            self.deferred.get_or_insert_with(|| sha.to_string());
+            return Err(CiWatchError::Unavailable("CI probe deferred to next poll".into()));
+        }
+        if off_page {
+            self.speculative -= 1;
+        }
+        Ok(())
+    }
+}
+
+/// Visit all subscribers, even after a deferral. Another daemon may have
+/// refreshed the rest. Resume at the first deferred SHA on the next poll.
 // gate[W-50 watchdog]: ci_completed reminder
 pub(super) fn collect_subscriptions(
-    transport: &impl CiTransport,
     candidates: &[(cas_store::Reminder, CiCompleted)],
     fired: Vec<FiredWatch>,
     poll: Option<(&[CiRun], &str)>,
+    read_runs: impl Fn(&str, Admit<'_>) -> Result<Vec<CiRun>, CiWatchError>,
+    read_checks: impl Fn(&str, Admit<'_>) -> Result<Option<Vec<serde_json::Value>>, CiWatchError>,
 ) -> (Vec<CiWake>, Vec<Rearm>) {
     let mut groups = BTreeMap::<String, Subscribers>::new();
     for candidate in candidates {
@@ -110,53 +138,32 @@ pub(super) fn collect_subscriptions(
         groups.entry(watch.condition.sha.clone()).or_default().fired.push(watch);
     }
     let mut groups: Vec<_> = groups.into_iter().collect();
-    let mut remaining = u64::MAX;
-    if let Some((_, cursor)) = poll && !groups.is_empty() {
-        // Leave room for the recent page and both PR listings each tick.
-        remaining = crate::gh_budget::background_allowance(super::CI_WAKE_INTERVAL, 3);
-        if let Some(last) = crate::gh_budget::remembered(cursor, Duration::MAX) {
-            let start = groups.partition_point(|(sha, _)| sha.as_bytes() <= last.as_slice());
-            groups.rotate_left(start);
-        }
+    if let Some((_, cursor)) = poll
+        && let Some(next) = crate::gh_budget::remembered(cursor, Duration::MAX)
+    {
+        let start = groups.partition_point(|(sha, _)| sha.as_bytes() < next.as_slice());
+        groups.rotate_left(start);
     }
+    let mut budget = ProbeBudget {
+        speculative: crate::gh_budget::background_refill(super::CI_WAKE_INTERVAL).saturating_sub(3),
+        deferred: None,
+    };
     let mut wakes = Vec::new();
     let mut rearms = Vec::new();
-    let mut last = None;
     for (sha, group) in groups {
-        let fallback = poll.is_some_and(|(recent, _)| !listing_covers(recent, &sha));
-        if fallback {
-            // Keep a slot for the companion check. Do not advance past a
-            // deferred turn, even when a later commit needs just one call.
-            if remaining < 1 + u64::from(!group.pending.is_empty()) {
-                remaining = 0;
-                continue;
-            }
-            remaining -= 1;
-        }
-        let runs = match transport.runs_for_sha(&sha) {
+        let off_page = poll.is_some_and(|(recent, _)| !listing_covers(recent, &sha));
+        let runs = match read_runs(&sha, &mut || budget.admit(&sha, off_page, !group.pending.is_empty())) {
             Ok(runs) => runs,
             Err(error) => {
-                if crate::gh_budget::backoff_for(|| "api actions/runs".into()).is_some() {
-                    remaining = 0;
-                } else {
-                    last = Some(sha.clone());
-                }
                 tracing::debug!(%sha, %error, "CI observation deferred");
                 continue;
             }
         };
         rearms.extend(group.fired.into_iter().filter(|watch| watch.changed(&runs)).map(|watch| watch.delivery));
-        let before_checks = remaining;
         let checks = std::cell::OnceCell::new();
         for (reminder, condition) in group.pending {
             let selected = completed_selection(&runs, condition, || {
-                checks.get_or_init(|| {
-                    if remaining == 0 {
-                        return Err(CiWatchError::Unavailable("check deferred to next poll".into()));
-                    }
-                    remaining -= 1;
-                    transport.check_runs_for_sha(&sha)
-                }).clone()
+                checks.get_or_init(|| read_checks(&sha, &mut || budget.admit(&sha, off_page, false))).clone()
             });
             if let Ok(Some(runs)) = selected {
                 wakes.push(CiWake { reminder: reminder.clone(), condition: condition.clone(), runs });
@@ -164,17 +171,10 @@ pub(super) fn collect_subscriptions(
         }
         if let Some(Err(error)) = checks.get() {
             tracing::debug!(%sha, %error, "CI checks deferred");
-            if crate::gh_budget::backoff_for(|| "api check-runs".into()).is_some() {
-                remaining = 0;
-                continue;
-            }
-        }
-        if fallback || before_checks != remaining {
-            last = Some(sha);
         }
     }
-    if let (Some((_, cursor)), Some(last)) = (poll, last) {
-        crate::gh_budget::remember(cursor, last.as_bytes());
+    if let (Some((_, cursor)), Some(next)) = (poll, budget.deferred) {
+        crate::gh_budget::remember(cursor, next.as_bytes());
     }
     (wakes, rearms)
 }
@@ -184,7 +184,8 @@ pub fn collect_ci_wakes(
     transport: &impl CiTransport,
     candidates: &[(cas_store::Reminder, CiCompleted)],
 ) -> Vec<CiWake> {
-    collect_subscriptions(transport, candidates, Vec::new(), None).0
+    collect_subscriptions(candidates, Vec::new(), None,
+        |sha, _| transport.runs_for_sha(sha), |sha, _| transport.check_runs_for_sha(sha)).0
 }
 
 /// A `ci_completed` reminder whose runs have all completed.
@@ -255,7 +256,8 @@ pub fn delivery_ci_rearms(
     root: &Path, session: &str, transport: &impl CiTransport,
 ) -> anyhow::Result<Vec<Rearm>> {
     let lanes = crate::store::open_task_store_local(root)?.list(Some(cas_types::TaskStatus::AwaitingMerge))?;
-    Ok(collect_subscriptions(transport, &[], rearm_candidates(root, session, &lanes), None).1)
+    Ok(collect_subscriptions(&[], rearm_candidates(root, session, &lanes), None,
+        |sha, _| transport.runs_for_sha(sha), |sha, _| transport.check_runs_for_sha(sha)).1)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

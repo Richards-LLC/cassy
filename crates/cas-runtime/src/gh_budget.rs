@@ -74,14 +74,17 @@ impl Drop for Background {
     }
 }
 
-/// How many calls a poll can plan for without draining the burst. This is
-/// an estimate only. Every call still reserves its slot under the shared lock.
-pub fn background_allowance(interval: Duration, other_calls: u64) -> u64 {
-    let refill = interval.as_secs() / BACKGROUND_CALL_INTERVAL_SECS;
+/// Burst slots still available. The reservation under the shared lock is
+/// authoritative if another poll spends a slot between planning and launch.
+pub fn background_slots() -> u64 {
     let next = cas_home().and_then(|home| std::fs::read_to_string(home.join(BACKGROUND_NEXT)).ok())
         .and_then(|stamp| stamp.parse::<u64>().ok()).unwrap_or_default();
     let used = next.saturating_sub(now_secs()).div_ceil(BACKGROUND_CALL_INTERVAL_SECS);
-    BACKGROUND_BURST.saturating_sub(used).min(refill.saturating_sub(other_calls))
+    BACKGROUND_BURST.saturating_sub(used)
+}
+
+pub fn background_refill(interval: Duration) -> u64 {
+    interval.as_secs() / BACKGROUND_CALL_INTERVAL_SECS
 }
 
 fn reserve_background_call() -> anyhow::Result<bool> {
@@ -483,19 +486,38 @@ pub fn shared_read_by<E>(
     ttl_for: impl Fn(&[u8]) -> Duration,
     fetch: impl FnOnce() -> Result<Vec<u8>, E>,
 ) -> Result<Vec<u8>, E> {
+    shared_observation(key, UNIX_EPOCH, ttl_for, fetch).map(|(bytes, _)| bytes)
+}
+
+/// Bind the observation time to the same file as its body. A concurrent
+/// replacement must not give an old answer the timestamp of a newer one.
+fn shared_observation<E>(
+    key: &str,
+    since: SystemTime,
+    ttl_for: impl Fn(&[u8]) -> Duration,
+    fetch: impl FnOnce() -> Result<Vec<u8>, E>,
+) -> Result<(Vec<u8>, SystemTime), E> {
+    let read = || {
+        let started = SystemTime::now();
+        fetch().map(|bytes| (bytes, started))
+    };
     if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
-        return fetch();
+        return read();
     }
-    let Some(dir) = cas_home().map(|home| home.join("gh-cache")) else { return fetch() };
+    let Some(dir) = cas_home().map(|home| home.join("gh-cache")) else { return read() };
     let name = cache_name(key);
     let path = dir.join(format!("{name}.json"));
-    let fresh = |path: &Path| -> Option<Vec<u8>> {
-        let age = std::fs::metadata(path).and_then(|meta| meta.modified()).ok()?.elapsed().ok()?;
-        let bytes = std::fs::read(path).ok()?;
-        (age < ttl_for(&bytes)).then_some(bytes)
+    let fresh = || {
+        use std::io::Read;
+        let mut file = std::fs::File::open(&path).ok()?;
+        let observed = file.metadata().ok()?.modified().ok()?;
+        if observed < since { return None; }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        (observed.elapsed().ok()? < ttl_for(&bytes)).then_some((bytes, observed))
     };
-    if let Some(bytes) = fresh(&path) {
-        return Ok(bytes);
+    if let Some(answer) = fresh() {
+        return Ok(answer);
     }
     let _ = std::fs::create_dir_all(&dir);
     let lock = std::fs::OpenOptions::new()
@@ -504,12 +526,12 @@ pub fn shared_read_by<E>(
         .write(true)
         .open(dir.join(format!("{name}.lock")));
     let _held = lock.ok().filter(|file| fs2::FileExt::lock_exclusive(file).is_ok());
-    if let Some(bytes) = fresh(&path) {
-        return Ok(bytes);
+    if let Some(answer) = fresh() {
+        return Ok(answer);
     }
-    let bytes = fetch()?;
-    remember(key, &bytes);
-    Ok(bytes)
+    let (bytes, observed) = read()?;
+    remember_at(key, &bytes, observed);
+    Ok((bytes, observed))
 }
 
 /// A conditional GitHub read's answer (cas-2c0b8).
@@ -528,7 +550,18 @@ pub fn conditional_read_by<E>(
     ttl_for: impl Fn(&[u8]) -> Duration,
     fetch: impl FnOnce(Option<&str>) -> Result<Conditional, E>,
 ) -> Result<Vec<u8>, E> {
-    shared_read_by(key, ttl_for, || {
+    conditional_read_since(key, UNIX_EPOCH, ttl_for, fetch).map(|(bytes, _)| bytes)
+}
+
+/// Only reuse an answer validated since the observation it depends on.
+/// A 304 advances the observation time just like a new body.
+pub fn conditional_read_since<E>(
+    key: &str,
+    since: SystemTime,
+    ttl_for: impl Fn(&[u8]) -> Duration,
+    fetch: impl FnOnce(Option<&str>) -> Result<Conditional, E>,
+) -> Result<(Vec<u8>, SystemTime), E> {
+    shared_observation(key, since, ttl_for, || {
         let stored = stored_with_etag(key);
         match fetch(stored.as_ref().map(|(_, etag)| etag.as_str()))? {
             Conditional::NotModified => Ok(stored.map(|(body, _)| body).unwrap_or_default()),
@@ -588,6 +621,10 @@ pub fn included(stdout: &[u8]) -> (Option<u16>, Option<String>, &[u8]) {
 /// cas-cf7d: keep one answer under `key` for [`remembered`] to return,
 /// including a failure, which [`shared_read_by`] never shares.
 pub fn remember(key: &str, bytes: &[u8]) {
+    remember_at(key, bytes, SystemTime::now());
+}
+
+fn remember_at(key: &str, bytes: &[u8], observed: SystemTime) {
     if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return;
     }
@@ -595,15 +632,13 @@ pub fn remember(key: &str, bytes: &[u8]) {
     let _ = std::fs::create_dir_all(&dir);
     let name = cache_name(key);
     let staging = dir.join(format!("{name}.{}", std::process::id()));
-    if std::fs::write(&staging, bytes).is_ok() {
+    // A subscription created while the request was in flight must revalidate.
+    if let Ok(mut file) = std::fs::File::create(&staging)
+        && file.write_all(bytes).is_ok()
+        && file.set_modified(observed).is_ok()
+    {
         let _ = std::fs::rename(&staging, dir.join(format!("{name}.json")));
     }
-}
-
-/// Age of the last successful read, including a conditional validation.
-pub fn cache_age(key: &str) -> Option<Duration> {
-    let path = cas_home()?.join("gh-cache").join(format!("{}.json", cache_name(key)));
-    std::fs::metadata(path).ok()?.modified().ok()?.elapsed().ok()
 }
 
 /// The answer [`remember`] kept under `key`, while it is under `ttl` old.

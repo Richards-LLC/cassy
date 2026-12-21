@@ -504,6 +504,10 @@ impl FactoryApp {
     }
 
     pub(super) fn detect_supervisor_stall(&mut self) -> Option<DirectorEvent> {
+        self.detect_supervisor_stall_at(Utc::now())
+    }
+
+    pub(super) fn detect_supervisor_stall_at(&mut self, now: DateTime<Utc>) -> Option<DirectorEvent> {
         if self.worker_host { return None; }
         use cas_store::ReminderStatus;
 
@@ -514,7 +518,6 @@ impl FactoryApp {
         let (last_call, file_tracker) = self.session_progress.progress.clone()?;
         let mut tracker = self.supervisor_stall_tracker.clone().unwrap_or(file_tracker);
         let before = tracker.clone();
-        let now = Utc::now();
         // cas-223f: the git, CI and task-store evidence arrived with the
         // snapshot; this only looks it up.
         let evidence = delivery_evidence::combine(&self.parked_facts, &self.git_evidence);

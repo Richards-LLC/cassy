@@ -1843,6 +1843,33 @@ pub fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     crate::cloud::crown::record(&cas, "fixture", &holder, now).unwrap();
     assert!(!current(&app, &wake(&["cas-live"], Some("remote@other-machine"))), "a released crown");
     assert!(current(&app, &wake(&["cas-live"], None)));
+
+    // Dec 21 (cas-ba78): the 1:23 AM page was answered at 1:24 AM ET.
+    // At 3:24 AM the same 136 tasks still waited, with no new wake to answer.
+    use crate::factory::daemon::runtime::lifecycle::worker_attention_tests::deliver_stall;
+    let page = chrono::DateTime::parse_from_rfc3339("2026-12-21T01:23:00-05:00").unwrap().to_utc();
+    let at = |minutes| page + chrono::Duration::minutes(minutes);
+    app.unfiltered_director_data.ready_tasks = (0..136)
+        .map(|i| task_summary(&format!("cas-{i}"), "Ready", None, None))
+        .collect();
+    app.supervisor_stall_tracker = None;
+    app.session_progress.progress = Some((Some(at(-120)), Default::default()));
+    let pages = || queue.peek_all(20).unwrap().into_iter()
+        .filter(|row| row.target == "operator" && row.source == "supervisor-idle-watchdog")
+        .count();
+    assert!(app.detect_supervisor_stall_at(at(-120)).is_none());
+    deliver_stall(&cas, &app.detect_supervisor_stall_at(at(-110)).unwrap());
+    assert_eq!(pages(), 0);
+    deliver_stall(&cas, &app.detect_supervisor_stall_at(page).unwrap());
+    assert_eq!(pages(), 1, "an unanswered wake still escalates after two hours");
+
+    app.session_progress.progress = Some((Some(at(1)), Default::default()));
+    for minute in [1, 11, 121, 131] {
+        assert!(app.detect_supervisor_stall_at(at(minute)).is_none(), "repeat at +{minute}m");
+    }
+    app.unfiltered_director_data.ready_tasks.push(task_summary("cas-new", "New", None, None));
+    deliver_stall(&cas, &app.detect_supervisor_stall_at(at(132)).unwrap());
+    assert_eq!(pages(), 2, "new work still reaches the operator during prolonged silence");
 }
 
 // app-test #[test]

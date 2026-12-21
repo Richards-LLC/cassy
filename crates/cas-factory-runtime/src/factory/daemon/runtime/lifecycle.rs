@@ -168,7 +168,7 @@ fn page_operator_for_idle_supervisor(
     let hours = crate::factory::director::SUPERVISOR_IDLE_OPERATOR_PAGE_SECS / 3600;
     let summary = format!("Supervisor {supervisor} idle {hours}h+ with work waiting");
     let message = format!(
-        "Supervisor {supervisor} has taken no action for over {hours} hours and has not answered its idle pages, while work waits:\n{}\nType in its pane to wake it, or take the work over.",
+        "Cassy has recorded no MCP calls from supervisor {supervisor} for at least {hours} hours. Work is waiting.\n{}\nType in its pane to wake it, or take the work over.",
         next_step.next_step_text()
     );
     record_operator_page(
@@ -294,6 +294,13 @@ pub(super) use verification_dispatches::{
 pub mod worker_attention_tests {
     use super::*;
     use cas_types::{Agent, AgentRole, AgentStatus};
+
+    pub(crate) fn deliver_stall(cas_dir: &std::path::Path, event: &crate::factory::director::DirectorEvent) {
+        assert!(matches!(
+            enqueue_worker_attention_relay(cas_dir, event),
+            WorkerAttentionRelayOutcome::Persisted { .. }
+        ));
+    }
 
     fn register_supervisor(cas_dir: &std::path::Path, session: &str) {
         let agents = crate::store::open_agent_store(cas_dir).unwrap();
@@ -1114,7 +1121,7 @@ pub mod worker_attention_tests {
                 actionable_idle_secs: 7200,
                 operator_page_episode: Some(episode),
             };
-            enqueue_worker_attention_relay(&cas_dir, &event);
+            deliver_stall(&cas_dir, &event);
         }
         let rows = crate::store::open_prompt_queue_store(&cas_dir).unwrap().peek_all(10).unwrap();
         let operator = rows.iter().filter(|row| row.target == "operator").collect::<Vec<_>>();

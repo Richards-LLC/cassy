@@ -295,13 +295,13 @@ impl SupervisorStallDetector for SupervisorStallTracker {
             .map(|last| (now - last).num_seconds() >= SUPERVISOR_STALL_REFIRE_SECS)
             .unwrap_or(true);
         let merged_key = actionable.as_ref().and_then(SupervisorActionableState::wake_once_key);
-        // cas-979c: ready work that nobody staffed is not re-announced on a
-        // timer, but the operator page for a supervisor left silent that long
-        // (GH #1302 D) is still one more wake.
+        // GH #1302 D allows one extra wake for an unanswered ready set.
+        // Supervisor activity clears last_wake_at but keeps the set key:
+        // the same backlog then has no outstanding wake to escalate.
         let page_due = matches!(actionable, Some(SupervisorActionableState::IdleFactoryReadyWork { .. }))
             && last_supervisor_mcp_call_at.is_some_and(|last| {
                 (now - last).num_seconds() >= SUPERVISOR_IDLE_OPERATOR_PAGE_SECS
-                    && self.last_wake_at.is_none_or(|woke| {
+                    && self.last_wake_at.is_some_and(|woke| {
                         (woke - last).num_seconds() < SUPERVISOR_IDLE_OPERATOR_PAGE_SECS
                     })
             });

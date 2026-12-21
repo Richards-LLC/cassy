@@ -55,7 +55,12 @@ fn only_standing_polls_may_read_a_shared_check_runs_answer_cas_0bc1() {
     assert_eq!(status(super::fetch_branch_ci(&sha, &dir, "org/repo", &gh)), "completed");
     assert_eq!(calls(), 2, "an admission read asks GitHub every time");
 
-    super::standing_ci_reads(|| super::fetch_branch_ci(&sha, &dir, "org/repo", &gh));
+    env.set("GH_HOST", "enterprise.example");
+    let public = super::standing_ci_reads(|| super::fetch_branch_ci(&sha, &dir, "org/repo", &gh));
+    assert_eq!(crate::gh_budget::stored_check_runs("org/repo", &sha), Some(public.stdout));
+    let mirrored = crate::gh_budget::check_runs_key("org/repo", &sha, &crate::gh_budget::ci_host());
+    assert!(crate::gh_budget::remembered(&mirrored, std::time::Duration::from_secs(600)).is_none());
+    crate::gh_budget::invalidate(&mirrored);
     publish("in_progress");
     let standing = super::standing_ci_reads(|| super::fetch_branch_ci(&sha, &dir, "org/repo", &gh));
     assert_eq!(status(standing), "completed", "a standing poll shares one answer");
@@ -385,7 +390,7 @@ fn pending_ci_retry_passes_share_one_checks_read_cas_ce88() {
     // CI finishes and the CI watch drops the shared answer: the pass reads
     // the new answer, then the retry confirms it fresh before acting.
     std::fs::write(&checks, r#"{"check_runs":[{"name":"Docs Lint","status":"completed","conclusion":"success"}]}"#).unwrap();
-    crate::gh_budget::invalidate(&crate::gh_budget::check_runs_key("acme/cas", &tip));
+    crate::gh_budget::invalidate(&crate::gh_budget::check_runs_key("acme/cas", &tip, "github.com"));
     assert_eq!(status(), CiStatus::Green { sha: tip.clone() });
     assert_eq!(reads(), 4);
 }

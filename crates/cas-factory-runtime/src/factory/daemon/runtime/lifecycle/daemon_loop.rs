@@ -761,9 +761,9 @@ impl FactoryDaemon {
                         // Reuse this existing bounded background read. Presence
                         // publishes the local snapshot; the control loop does
                         // no inventory I/O and adds no GitHub request.
-                        crate::cloud::peers_detail::save_pr_snapshot(
-                            &watch_cas_dir, std::mem::take(&mut queue_poll.observed_prs), chrono::Utc::now(),
-                        );
+                        if let Some(prs) = queue_poll.observed_prs.take() {
+                            crate::cloud::peers_detail::save_pr_snapshot(&watch_cas_dir, prs, chrono::Utc::now());
+                        }
                         Ok((failures, queue_poll, ejections, delivery_pr_observations, ci_wakes))
                     }));
                     last_ci_watch = std::time::Instant::now();

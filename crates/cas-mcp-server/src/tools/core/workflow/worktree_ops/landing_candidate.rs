@@ -211,14 +211,18 @@ impl State {
             .partition(|member| candidate.admitted.iter().any(|own| own.task == member.task));
         if !rest.is_empty() {
             self.pending_batches.insert(0, rest);
-            self.rebatch_pending();
+            // Rejoin bisected halves on the first loss. A later loss must
+            // not bring back peers set aside on the previous pass.
+            if self.rebuild.as_ref().is_some_and(|prior| matches!(prior.status, RebuildStatus::First)) {
+                self.rebatch_pending();
+            }
         }
         if !admitted.is_empty() {
             self.pending_batches.insert(0, admitted);
         }
     }
 
-    fn take_waiting(&mut self) -> Vec<Member> {
+    fn take_batch(&mut self) -> Vec<Member> {
         // An aborted publication can return survivors to the general queue.
         if let Some(prior) = &self.rebuild {
             let retry: Vec<_> = self.waiting.extract_if(.., |member| prior.members.contains(member)).collect();
@@ -226,7 +230,11 @@ impl State {
                 return retry;
             }
         }
-        std::mem::take(&mut self.waiting)
+        if self.pending_batches.is_empty() {
+            std::mem::take(&mut self.waiting)
+        } else {
+            self.pending_batches.remove(0)
+        }
     }
 
     fn record_loss(&mut self, candidate: &Candidate, live: &[Member]) {
@@ -708,8 +716,7 @@ impl Engine<'_> {
             let (members, reproof, republished) = match next {
                 Some(next) => next,
                 None if !state.singles.is_empty() => (vec![state.singles.remove(0)], false, false),
-                None if !state.pending_batches.is_empty() => (state.pending_batches.remove(0), false, false),
-                None => (state.take_waiting(), false, false),
+                None => (state.take_batch(), false, false),
             };
             self.build(state, tip, members, reproof, republished);
         }
@@ -1756,7 +1763,8 @@ mod tests {
         crate::store::open_agent_store(fixture.root()).unwrap().register(&supervisor).unwrap();
         let prompts = crate::store::open_prompt_queue_store(fixture.root()).unwrap();
         let notices = || prompts.peek_all(20).unwrap().into_iter()
-            .filter(|row| row.prompt.contains("landing_rebuild_stall")).collect::<Vec<_>>();
+            .filter(|row| matches!(crate::supervisor_notices::parse_notice(&row.prompt), Some(("landing_rebuild_stall", _))))
+            .collect::<Vec<_>>();
         let tasks = crate::store::open_task_store(fixture.root()).unwrap();
         let withdraw = |member: &Member| {
             let mut task = fixture.task(member);
@@ -1811,16 +1819,38 @@ mod tests {
             (batch.head(), batch.members.iter().map(|member| member.task.as_str()).collect::<Vec<_>>()));
         eprintln!("GH #2967 replay through origin/main in {elapsed:?}: {snapshots:?}");
         assert_eq!(notices().len(), 1);
-        let warning = &notices()[0].prompt;
+        let notice = &notices()[0];
+        assert_eq!(notice.target, supervisor.name);
+        let warning = &notice.prompt;
+        assert!(crate::supervisor_notices::is_action_envelope(warning));
         eprintln!("{warning}");
         for value in [a.task.as_str(), b.task.as_str(), c.task.as_str(), &fixture.base[..12], &last.head()[..12]] {
             assert!(warning.contains(value), "{warning}");
         }
-        fixture.stage(&[]);
-        assert_eq!(fixture.candidate().base, last.head());
-        assert!(fixture.candidate().members.contains(&replacement));
+        // On the new base, only two deliveries have passed their gates.
+        // A refused publication must not let the others back into that pair.
+        let (e, f) = (fixture.delivery("e"), fixture.delivery("f"));
+        fixture.stage(&[e.clone(), f.clone()]);
+        let next = fixture.candidate();
+        assert_eq!(next.base, last.head());
         assert!(fixture.state().rebuild.is_none());
+        fixture.checks(next.head(), &complete());
+        for member in [&replacement, &e] {
+            assert_eq!(waits_on(&fixture.merge(member).unwrap_err()), next.head());
+        }
+        withdraw(&f);
+        let origin = fixture.dir.path().join("origin.git");
+        fixture.git_in(&origin, &["config", "receive.hideRefs", "refs/heads/factory/candidate/"]);
+        fixture.stage(&[]);
+        assert_eq!(fixture.state().unbuilt[0].cause, Cause::Publication);
+        fixture.git_in(&origin, &["config", "--unset", "receive.hideRefs"]);
+        fixture.stage(&[fixture.delivery("g")]);
+        assert_eq!(fixture.candidate().members, [replacement.clone(), e.clone()]);
         assert_eq!(notices().len(), 1);
+        withdraw(&e);
+        fixture.stage(&[]);
+        assert_eq!(fixture.candidate().members, [replacement]);
+        assert_eq!(notices().len(), 2, "a new target re-arms the warning");
     }
 
     /// cas-8ac3: a proof covers the deliveries as they were proven. A member
@@ -1862,14 +1892,6 @@ mod tests {
             assert!(!fixture.on_origin(&batch.reference), "the spent candidate's ref is retired");
             assert_eq!(fixture.admit(&b).unwrap_err().code, Some(code::SCOPE_CHANGED), "a retargeted delivery is not this queue's");
 
-            if change == "retarget" {
-                // The protected batch must also survive a refused push.
-                let origin = fixture.dir.path().join("origin.git");
-                fixture.git_in(&origin, &["config", "receive.hideRefs", "refs/heads/factory/candidate/"]);
-                fixture.stage(&[]);
-                assert_eq!(fixture.state().unbuilt[0].cause, Cause::Publication);
-                fixture.git_in(&origin, &["config", "--unset", "receive.hideRefs"]);
-            }
             fixture.stage(&[fixture.delivery("fresh")]);
             let alone = fixture.candidate();
             assert_eq!((alone.members.as_slice(), alone.base.as_str()), ([a.clone()].as_slice(), batch.base.as_str()));

@@ -460,7 +460,7 @@ pub async fn merge_outcome_reaches_idle_supervisor_without_another_event_cas_5a8
 // app-test #[tokio::test(flavor = "current_thread")]
 pub async fn named_supervisor_notice_without_a_turn_requests_one_guarded_restart_cas_00c6() {
     if !fixture_child("named_supervisor_notice_without_a_turn_requests_one_guarded_restart_cas_00c6") { return; }
-    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (root, mut daemon, id) = notice_reaches_idle_supervisor("premerge_candidate_ready", 0).await;
     let cas = daemon.app.cas_dir().to_path_buf();
     let name = daemon.app.supervisor_name().to_string();
@@ -480,27 +480,75 @@ pub async fn named_supervisor_notice_without_a_turn_requests_one_guarded_restart
     let started = serde_json::json!({"timestamp":chrono::Utc::now(),"type":"event_msg","payload":{"type":"task_started","turn_id":"new"}});
     let restart = crate::factory_daemon_health::supervisor_restart_path(&cas, &daemon.session_name);
     let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
+    let exhausted = super::NormalDeliveryProbe {
+        nudges: super::queue_and_events::NORMAL_DELIVERY_MAX_NUDGES,
+        next_check_at: Some(Instant::now()),
+        ..watched.clone()
+    };
     for (body, took_turn) in [(format!("{idle}{started}\n"), true), (idle.clone(), false)] {
         std::fs::write(&transcript, body).unwrap();
-        daemon.normal_delivery_probes.insert(id, super::NormalDeliveryProbe {
-            nudges: super::queue_and_events::NORMAL_DELIVERY_MAX_NUDGES,
-            next_check_at: Some(Instant::now()),
-            ..watched.clone()
-        });
+        daemon.normal_delivery_probes.insert(id, exhausted.clone());
         daemon.process_prompt_queue().await.unwrap();
-        assert!(!daemon.normal_delivery_probes.contains_key(&id));
+        assert_eq!(daemon.normal_delivery_probes.contains_key(&id), !took_turn, "a requested restart keeps its row watched");
         assert_eq!(restart.exists(), !took_turn, "only a supervisor with no turn since delivery is restarted");
     }
     let request: crate::factory_daemon_health::SupervisorRestartRequest =
         serde_json::from_slice(&std::fs::read(&restart).unwrap()).unwrap();
     assert_eq!(request.requester, super::delivery_probe_jobs::SUPERVISOR_RESTART_REQUESTER);
     assert_eq!(queue.message_delivery_report(id).unwrap().unwrap().wake_attempt, cas_store::WakeAttempt::Failed);
-    assert!(queue.peek_all(20).unwrap().iter().all(|row| !row.prompt.contains("worker_delivery_stalled")));
     let pid = daemon.app.mux.pane_process_group_id(&name);
     daemon.app.mux.get(&name).unwrap().deliver_user_input(b"unsent operator draft", cas_mux::UserInputKind::KeyStream).await.unwrap();
-    daemon.take_supervisor_restart_request();
-    assert!(!restart.exists(), "a draft drops the watchdog restart instead of deferring it");
-    assert_eq!(daemon.app.mux.pane_process_group_id(&name), pid);
+    // cas-30db (Prowl #597289): the draft defers each restart, never types over
+    // it or replaces the pane, and the still-unsettled row asks again, bounded.
+    let mut asked = 1;
+    loop {
+        daemon.take_supervisor_restart_request();
+        assert!(!restart.exists());
+        assert_eq!(daemon.app.mux.pane_process_group_id(&name), pid);
+        assert!(daemon.app.mux.get(&name).unwrap().is_composer_dirty());
+        let Some(probe) = daemon.normal_delivery_probes.get_mut(&id) else { break };
+        probe.next_check_at = Some(Instant::now());
+        daemon.process_prompt_queue().await.unwrap();
+        assert!(restart.is_file(), "request {asked} left the row unsettled");
+        asked += 1;
+    }
+    assert_eq!(asked, super::queue_and_events::SUPERVISOR_RESTART_REQUESTS);
+    // Before exhaustion, a late turn settles the deferred row with no restart.
+    // A cleared draft lets the still-unanswered row's next request through. The
+    // launch recipe only has to pass preflight; no replacement is started.
+    let bin = tempfile::tempdir().unwrap();
+    std::fs::write(bin.path().join("claude"), "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(bin.path().join("claude"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    env.set("PATH", std::env::join_paths(std::iter::once(bin.path().into()).chain(std::env::split_paths(&path))).unwrap());
+    daemon.app.mux.set_supervisor_launch(cas_mux::SupervisorLaunch { name: name.clone(), cwd: root.path().into(), cas_root: Some(cas.clone()),
+        cli: cas_mux::SupervisorCli::Claude, worker_cli: cas_mux::SupervisorCli::Claude, model: None, effort: None, teams: None, gateway_routed: false });
+    for recovery in ["late turn", "draft cleared"] {
+        std::fs::write(&transcript, &idle).unwrap();
+        daemon.normal_delivery_probes.insert(id, exhausted.clone());
+        daemon.process_prompt_queue().await.unwrap();
+        daemon.take_supervisor_restart_request();
+        assert!(daemon.normal_delivery_probes.contains_key(&id) && !restart.exists() && !daemon.absorb_supervisor_restart_exit());
+        assert_eq!(daemon.app.mux.pane_process_group_id(&name), pid);
+        if recovery == "late turn" {
+            std::fs::write(&transcript, format!("{idle}{started}\n")).unwrap();
+        } else {
+            daemon.app.mux.get(&name).unwrap().deliver_user_input(b"\x15", cas_mux::UserInputKind::KeyStream).await.unwrap();
+        }
+        daemon.normal_delivery_probes.get_mut(&id).unwrap().next_check_at = Some(Instant::now());
+        daemon.process_prompt_queue().await.unwrap();
+        assert_eq!(restart.exists(), recovery == "draft cleared", "{recovery}");
+        daemon.take_supervisor_restart_request();
+        assert_eq!(daemon.absorb_supervisor_restart_exit(), recovery == "draft cleared", "{recovery}");
+    }
+    // An acknowledgment before the next check, from the state one deferred
+    // request leaves, ends the watch without another request.
+    std::fs::write(&transcript, &idle).unwrap();
+    daemon.normal_delivery_probes.insert(id, super::NormalDeliveryProbe { nudges: exhausted.nudges + 1, ..exhausted.clone() });
+    queue.ack(id).unwrap();
+    daemon.process_prompt_queue().await.unwrap();
+    assert!(!daemon.normal_delivery_probes.contains_key(&id) && !restart.exists());
+    assert!(queue.peek_all(20).unwrap().iter().all(|row| !row.prompt.contains("worker_delivery_stalled")));
 }
 
 /// The production notice producer, an idle pane and nothing else: the row is

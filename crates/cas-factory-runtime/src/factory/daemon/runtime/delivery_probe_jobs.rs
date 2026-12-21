@@ -200,6 +200,18 @@ pub fn read_normal_probe(
 }
 pub const SUPERVISOR_RESTART_REQUESTER: &str = "delivery-watchdog";
 
+/// What a watchdog flag write leaves for its row's probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NormalFlag {
+    /// The row settled, or its worker relay persisted.
+    Done,
+    /// cas-30db: a guarded supervisor restart was requested. A busy pane or a
+    /// held draft defers it, so the row stays watched.
+    RestartRequested,
+    /// The flag did not land; check again.
+    Retry,
+}
+
 // gate[W-28 watchdog]: Worker delivery stalled after bounded retry (worker_delivery_stalled)
 pub fn write_normal_flag(
     cas_dir: &std::path::Path,
@@ -209,16 +221,16 @@ pub fn write_normal_flag(
     evidence: NormalDeliveryTurnEvidence,
     supervisor: bool,
     live: &Arc<AtomicBool>,
-) -> bool {
+) -> NormalFlag {
     if !live.load(Ordering::Acquire) {
-        return false;
+        return NormalFlag::Retry;
     }
     let Ok(queue) = crate::store::open_prompt_queue_store(cas_dir) else {
-        return false;
+        return NormalFlag::Retry;
     };
     match normal_probe_still_needed(queue.as_ref(), session, row_id, probe) {
-        Some(false) => return true,
-        None => return false,
+        Some(false) => return NormalFlag::Done,
+        None => return NormalFlag::Retry,
         Some(true) => {}
     }
     let detail = normal_delivery_watchdog_flag_detail(evidence, supervisor, probe.nudge_sent_at.is_some());
@@ -235,11 +247,11 @@ pub fn write_normal_flag(
                 tracing::warn!(target: "cas::coordination", stage = "normal_delivery_watchdog_supervisor_restart",
                     message_id = row_id, target_agent = %probe.pane, ?evidence,
                     "supervisor started no harness turn after retry; restart requested");
-                true
+                NormalFlag::RestartRequested
             }
             Err(error) => {
                 tracing::warn!(row_id, %error, "failed to request supervisor restart");
-                false
+                NormalFlag::Retry
             }
         };
     }
@@ -256,8 +268,9 @@ pub fn write_normal_flag(
         tracing::warn!(target: "cas::coordination", stage = "normal_delivery_watchdog_flagged",
             message_id = row_id, target_agent = %probe.pane, ?evidence,
             "normal delivery started no harness turn after retry; supervisor notified without urgent escalation");
+        return NormalFlag::Done;
     }
-    persisted
+    NormalFlag::Retry
 }
 pub struct IdleCandidate {
     pub row: cas_store::QueuedPrompt,

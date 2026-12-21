@@ -1,6 +1,14 @@
 //! Recipient intent is separate from body observations and transport claims.
 use super::*;
 
+/// Explicit-read cards and commands reserved for supervisor reconciliation
+/// never consume automatic delivery slots.
+pub(super) fn automatic_delivery_sql() -> String {
+    format!("AND NOT (COALESCE(q.origin_kind, '') = 'daemon'
+     AND q.source = 'delivery-watchdog' AND COALESCE(q.kind, '') = 'recovery_reference')
+     AND seen.poll_settled IS NOT '{HANDOFF_REFERENCE}'")
+}
+
 /// A renderable copy. References contain no recoverable original body; callers
 /// cannot accidentally expand a repeat by choosing a different renderer.
 #[derive(Debug, Clone)]

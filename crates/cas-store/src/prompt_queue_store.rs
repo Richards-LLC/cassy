@@ -386,14 +386,6 @@ const SUPERVISOR_RELAY_DRAFT_HOLD_SQL: &str = "COALESCE(q.last_pending_detail,
 
 pub(crate) const HANDOFF_REFERENCE: &str = "supervisor_handoff";
 
-/// Explicit-read cards and commands reserved for supervisor reconciliation
-/// never consume automatic delivery slots.
-fn automatic_delivery_sql() -> String {
-    format!("AND NOT (COALESCE(q.origin_kind, '') = 'daemon'
-     AND q.source = 'delivery-watchdog' AND COALESCE(q.kind, '') = 'recovery_reference')
-     AND seen.poll_settled IS NOT '{HANDOFF_REFERENCE}'")
-}
-
 /// cas-bf890: only [`NOTICE_DIGEST_KIND`] rows, over the `q` alias.
 /// cas-757f: plus quiet `state` notes a worker or peer wrote to the
 /// recipient (the marker leads the body, or the line after a `[CAS reply: …]`
@@ -5840,7 +5832,7 @@ impl SqlitePromptQueueStore {
         } else {
             "AND q.factory_session IS NULL"
         };
-        let automatic = automatic_delivery_sql();
+        let automatic = recipient_delivery::automatic_delivery_sql();
         let sql = format!(
             "FROM prompt_queue q
              LEFT JOIN prompt_queue_recipient_seen seen
@@ -11619,7 +11611,7 @@ impl SqlitePromptQueueStore {
                 "AND (q.highest_stage IS NULL
                      OR q.highest_stage NOT IN ('dropped', 'suppressed', 'abandoned'))"
             };
-            let reference_sql = if named_read { String::new() } else { automatic_delivery_sql() };
+            let reference_sql = if named_read { String::new() } else { recipient_delivery::automatic_delivery_sql() };
             let deliverable_sql = format!("AND q.created_at >= ? {terminal_stage_sql} {reference_sql}");
             // Filtering after the drain would already acknowledge and consume
             // the alarm. Keep all automatic hook variants on this SQL boundary.

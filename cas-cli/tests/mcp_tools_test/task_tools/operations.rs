@@ -835,30 +835,6 @@ async fn task_read_byte_budget_and_lossless_pages() {
             action.into(),
             serde_json::json!({"before": full, "after": brief}),
         );
-        let interior = full.find('α').unwrap() + 1;
-        for offset in [interior, usize::MAX] {
-            assert!(
-                service
-                    .task(read(serde_json::json!({"offset": offset})))
-                    .await
-                    .is_err(),
-                "invalid cursor accepted"
-            );
-        }
-        // GH #2489: the newest page needs no cursor, and a limit that cuts a
-        // character moves forward to the next boundary instead of failing.
-        for limit in 4..=12 {
-            let page = extract_text(
-                service
-                    .task(read(serde_json::json!({"tail": true, "offset": 0, "limit": limit})))
-                    .await
-                    .unwrap(),
-            );
-            let (header, text) = page.split_once("\n\n").expect("page header and body");
-            assert!(header.ends_with("next=end"), "{action}: {header}");
-            assert!(full.ends_with(text) && text.len() <= limit, "{action} tail {limit}");
-            assert!(text.len() + 3 >= limit, "{action} tail {limit} skipped a boundary");
-        }
         let mut body = String::new();
         let mut offset = 0;
         loop {
@@ -886,6 +862,30 @@ async fn task_read_byte_budget_and_lossless_pages() {
         assert!(body.contains(&task.notes), "{action} pages lost evidence");
         if action == "notes" {
             assert_eq!(body, full, "notes pages must reproduce full output byte for byte");
+        }
+        let interior = body.find('α').unwrap() + 1;
+        for offset in [interior, usize::MAX] {
+            assert!(
+                service
+                    .task(read(serde_json::json!({"offset": offset})))
+                    .await
+                    .is_err(),
+                "invalid cursor accepted"
+            );
+        }
+        // GH #2489: the newest page needs no cursor, and a limit that cuts a
+        // character moves forward to the next boundary instead of failing.
+        for limit in 4..=12 {
+            let page = extract_text(
+                service
+                    .task(read(serde_json::json!({"tail": true, "offset": 0, "limit": limit})))
+                    .await
+                    .unwrap(),
+            );
+            let (header, text) = page.split_once("\n\n").expect("page header and body");
+            assert!(header.ends_with("next=end"), "{action}: {header}");
+            assert!(body.ends_with(text) && text.len() <= limit, "{action} tail {limit}");
+            assert!(text.len() + 3 >= limit, "{action} tail {limit} skipped a boundary");
         }
     }
     // GH #2281: list must not silently discard a show/notes byte cursor and

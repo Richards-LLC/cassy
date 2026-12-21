@@ -21,15 +21,27 @@ struct FakeTransport {
     calls: Cell<u8>,
 }
 
-/// Drive the same branch relay as a completed daemon poll.
-pub fn relay_failed_run(root: &std::path::Path, session: &str, run: CiRun) {
-    let watched = BTreeSet::from([run.head_branch.clone()]);
-    let mut transport = recorded_runs("completed", Some("failure"));
-    transport.runs = vec![run];
-    transport.job = "backend tests 1/2".into();
-    let failures = collect_failures(&transport, &watched).unwrap();
-    assert_eq!(failures.len(), 1);
-    super::super::lifecycle::persist_ci_watch_results(root, session, vec![], vec![], vec![], failures);
+/// Exercise the daemon's listing, shared check cache, retry and both failure relays.
+pub async fn relay_failed_run(root: &Path, session: &str, request: &crate::factory_ci_retry::Retry) {
+    let poll = poll_and_retry(root, session, || {
+        let transport = GhCiTransport::from_project(&request.repo)?;
+        // Each fixture update represents the next poll. Refresh only the listing.
+        let runs = &transport.page(SystemTime::now())?.runs;
+        let delivery = AwaitingMergeDelivery {
+            task_id: request.task.clone(), worker: request.worktree.clone(),
+            branch: request.branch.clone(), branch_tip: Some(request.sha.clone()), pr_number: Some(659),
+        };
+        let pull = armed_pull(659, &request.branch, &request.sha, true, "2026-08-31T20:31:00Z");
+        let mut poll = GithubPoll::default();
+        poll.failures = collect_failures(&transport, &BTreeSet::from([request.branch.clone()]))?;
+        poll.queue_poll.pr_lane_failures = collect_pr_lane_failures(&transport, &[delivery], &[pull], runs)?;
+        Ok(poll)
+    }).await.unwrap();
+    assert_eq!(poll.failures.len(), 1);
+    assert_eq!(poll.queue_poll.pr_lane_failures.len(), 1);
+    super::super::lifecycle::persist_ci_watch_results(
+        root, session, vec![], vec![], poll.queue_poll.pr_lane_failures, poll.failures,
+    );
 }
 
 impl CiTransport for FakeTransport {

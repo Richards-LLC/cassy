@@ -1902,10 +1902,13 @@ async fn pending_ci_merge_retry_is_bound_to_parked_sha() {
 if [ "$1 $2" = 'repo view' ]; then printf '{"nameWithOwner":"%s"}\n' "$3"; exit 0; fi
 if [ "$1 $2" = 'api graphql' ]; then printf '%s\n' '{"data":{"repository":{"mergeQueue":null}}}'; exit 0; fi
 if [ "$3" = POST ]; then printf '%s\n' "$4" >> "$CAS_CI_RETRY_TEST_RESPONSE.reruns"; exit 0; fi
+if [ "$1 $2" = 'run view' ]; then exit 0; fi
 case "$4" in
+  */actions/runs) cat "$CAS_CI_RETRY_TEST_RESPONSE.list"; exit $? ;;
   */commits/*/check-runs) ref=${4%/check-runs}; file="$CAS_CI_RETRY_TEST_RESPONSE.${ref##*/}"
     if [ -f "$file" ]; then cat "$file"; exit 0; fi ;;
   */jobs) ref=${4%/jobs}; cat "$CAS_CI_RETRY_TEST_RESPONSE.jobs.${ref##*/}"; exit $? ;;
+  */actions/runs/[0-9]*) cat "$CAS_CI_RETRY_TEST_RESPONSE.run.${4##*/}"; exit $? ;;
   */annotations) cat "$CAS_CI_RETRY_TEST_RESPONSE.annotations"; exit $? ;;
 esac
 if [ "$(cat "$CAS_CI_RETRY_TEST_RESPONSE")" = gh-failure ]; then exit 1; fi
@@ -1923,6 +1926,7 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         let fixture = arm_delivery_with_selector(&slug, &slug, &mut env,
             &format!("project:github.com/org/{slug}"), fast_lane, candidate_ci).await;
         run_git(&["push", "origin", "--all"], &fixture.repo.root);
+        if outcome == "infra" { env.set("CAS_TEST_GH_BUDGET", "1"); }
         let refusal = run_merge(&fixture).await;
         assert_eq!(delivery_state(&fixture), TaskStatus::AwaitingMerge);
         let request = fixture.cas_root.join("merge-ci-retries").join(format!("{}.json", fixture.task_id));
@@ -1936,14 +1940,15 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         let mut supervisor_name = format!("{slug}-supervisor");
         // A different factory cannot consume the intent; genuinely pending
         // CI retains it without a supervisor notice.
-        retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, "other-factory").await;
-        retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, &session).await;
+        cas::factory_ci_retry::retry_pending(&fixture.cas_root, "other-factory").await.unwrap();
+        cas::factory_ci_retry::retry_pending(&fixture.cas_root, &session).await.unwrap();
         assert!(request.exists());
         assert_eq!(git_stdout(&fixture.repo.root, &["rev-parse", "main"]), fixture.receipt.target_sha);
         if outcome == "infra" {
             // #2941: three deliveries lose their service containers. The third
             // replacement also has a real frontend test failure.
             use cas::factory_ci_retry::{Retry, arm, is_armed};
+            use cas_factory_runtime::factory::daemon::runtime::ci_watch::{REQUIRED_PR_LANE_CHECK, tests::relay_failed_run};
             use serde_json::json;
             let root = &fixture.cas_root;
             let first: Retry = serde_json::from_value(saved).unwrap();
@@ -1959,50 +1964,73 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             let write = |suffix: &str, value: serde_json::Value| {
                 std::fs::write(response.with_extension(format!("json.{suffix}")), value.to_string()).unwrap();
             };
+            let repo = format!("org/{slug}");
+            let cached = cas_runtime::gh_budget::stored_check_runs(&repo, &first.sha).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&cached).unwrap()["check_runs"][0]["status"], "in_progress");
             write("annotations", json!([{"annotation_level":"failure",
-                "message":"Docker pull failed: authentication required GH_TOKEN=fixture-secret\nsecond-line"}]));
+                "message":"Docker pull failed: DOCKER_PASSWORD=fixture-secret GH_TOKEN=fixture-secret\nsecond-line"}]));
+            let workflow = |index: usize, attempt: Option<usize>| {
+                let r = &requests[index];
+                let run = 77 + index;
+                let mut data = json!({
+                    "id":run, "name":"CI", "event":"push", "path":".github/workflows/lane.yml",
+                    "repository":{"full_name":repo}, "head_repository":{"full_name":repo},
+                    "status":"completed", "conclusion":"failure", "head_branch":r.branch, "head_sha":r.sha,
+                    "html_url":format!("https://github.com/{repo}/actions/runs/{run}")
+                });
+                if let Some(attempt) = attempt { data["run_attempt"] = attempt.into(); }
+                data
+            };
             let fail = |index: usize, attempt: usize| {
                 let sha = &requests[index].sha;
                 let run = 77 + index;
+                let data = workflow(index, Some(attempt));
+                write(&format!("run.{run}"), data.clone());
                 let mut checks = Vec::new();
                 let mut jobs = Vec::new();
-                for (n, name) in ["backend tests 1/2", "backend tests 2/2", "frontend tests"].iter().enumerate() {
+                for (n, name) in [REQUIRED_PR_LANE_CHECK, "backend tests 2/2", "frontend tests"].iter().enumerate() {
                     let step = match n {
                         2 if index == 2 && attempt == 2 => "Run tests <bad> ghp_fixture",
                         2 => continue,
                         _ => "Initialize containers",
                     };
                     let id = run * 100 + attempt * 10 + n;
-                    let url = format!("https://github.com/org/{slug}/actions/runs/{run}/job/{id}");
+                    let url = format!("https://github.com/{repo}/actions/runs/{run}/job/{id}");
                     checks.push(json!({"name":name, "id":id, "html_url":url, "status":"completed", "conclusion":"failure"}));
-                    jobs.push(json!({"head_sha":sha, "run_id":run, "run_attempt":attempt, "html_url":url,
+                    jobs.push(json!({"name":name, "head_sha":sha, "run_id":run, "run_attempt":attempt, "html_url":url,
                         "conclusion":"failure", "steps":[{"name":step, "conclusion":"failure"}]}));
                 }
-                write(sha, json!({"check_runs":checks}));
+                if index == 0 {
+                    // Same commit and failed setup, but a manual deployment is outside delivery CI.
+                    let mut deploy = data;
+                    deploy["id"] = 99.into();
+                    deploy["event"] = "workflow_dispatch".into();
+                    deploy["path"] = ".github/workflows/deploy.yml".into();
+                    deploy["run_attempt"] = 1.into();
+                    deploy["html_url"] = format!("https://github.com/{repo}/actions/runs/99").into();
+                    let url = format!("https://github.com/{repo}/actions/runs/99/job/9901");
+                    checks.push(json!({"name":"Deploy", "id":9901, "html_url":url, "status":"completed", "conclusion":"failure"}));
+                    write("run.99", deploy);
+                    write("jobs.99", json!({"total_count":1, "jobs":[{"name":"Deploy", "head_sha":sha,
+                        "run_id":99, "run_attempt":1, "html_url":url, "conclusion":"failure",
+                        "steps":[{"name":"Set up job", "conclusion":"failure"}]}]}));
+                }
+                write(sha, json!({"total_count":checks.len(), "check_runs":checks}));
                 write(&format!("jobs.{run}"), json!({"total_count":jobs.len(), "jobs":jobs}));
             };
             let queue = cas::store::open_prompt_queue_store(root).unwrap();
-            let relay = |index: usize, attempt: Option<u64>| {
-                let r = &requests[index];
-                let id = 77 + index;
-                let mut run = json!({
-                    "id":id, "name":"CI", "event":"push",
-                    "status":"completed", "conclusion":"failure",
-                    "head_branch":r.branch, "head_sha":r.sha,
-                    "html_url":format!("https://github.com/org/{slug}/actions/runs/{id}")
-                });
-                if let Some(attempt) = attempt {
-                    run["run_attempt"] = attempt.into();
-                }
-                let run = serde_json::from_value(run).unwrap();
-                cas_factory_runtime::factory::daemon::runtime::ci_watch::tests::relay_failed_run(root, &session, run);
+            let relay = |index: usize, attempt: Option<usize>| {
+                write("list", json!({"workflow_runs":[workflow(index, attempt)]}));
+                relay_failed_run(root, &session, &requests[index])
             };
+            let tasks = open_task_store(root).unwrap();
+            let state = |index: usize| tasks.get(&requests[index].task).unwrap().status;
             let notices = || queue.peek_all(100).unwrap().into_iter().filter(|p|
                 p.source.starts_with("lifecycle-wake:ci-") || p.source.starts_with("lifecycle-wake:merge-ci-retry:")).collect::<Vec<_>>();
             for i in 0..3 {
                 fail(i, 1);
-                retry_pending_on_fresh_ci(home.path(), root, &session).await;
-                relay(i, Some(1));
+                relay(i, Some(1)).await;
+                assert_eq!(state(i), TaskStatus::AwaitingMerge);
                 assert!(requests.iter().all(|r| is_armed(root, &r.task)));
                 let rows = notices();
                 assert_eq!(rows.len(), usize::from(i > 0), "{rows:?}");
@@ -2014,9 +2042,14 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                     assert!(!row.prompt.contains("fixture-secret") && !row.prompt.contains("second-line"));
                 }
             }
-            for i in 0..3 { fail(i, 2); }
-            retry_pending_on_fresh_ci(home.path(), root, &session).await;
-            for i in 0..3 { relay(i, Some(2)); }
+            for i in 0..3 {
+                fail(i, 2);
+                relay(i, Some(2)).await;
+                assert_eq!(state(i), if i == 2 { TaskStatus::Open } else { TaskStatus::AwaitingMerge });
+            }
+            let repairs: Vec<_> = queue.peek_all(100).unwrap().into_iter()
+                .filter(|p| p.source == "pr-lane-failed").map(|p| p.target).collect();
+            assert_eq!(repairs, ["third"]);
             assert!(requests.iter().all(|r| !is_armed(root, &r.task)));
             let posts = std::fs::read_to_string(response.with_extension("json.reruns")).unwrap();
             assert_eq!(posts.lines().collect::<Vec<_>>(), (77..80).map(|id|
@@ -2029,11 +2062,15 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             for (i, r) in requests.iter().enumerate() {
                 let reasons = cas_store::delivery_reasons_for_task(root, &r.task).unwrap();
                 assert_eq!(reasons.iter().any(|row| row.reason == "ci_red"), i == 2);
+                assert!(reasons.iter().filter_map(|row| row.detail.as_deref()).all(|d| !d.contains("fixture-secret")));
             }
             // Missing metadata must not match attempt one. A later attempt
             // can also fail before the retry reads it.
-            relay(0, None);
-            relay(1, Some(3));
+            relay(0, None).await;
+            relay(1, Some(3)).await;
+            assert!(!cas::factory_ci_retry::is_infrastructure_attempt(
+                root, &format!("https://github.com/{repo}/actions/runs/78"), 78, 2, &requests[1].sha, &first.branch,
+            ));
             assert!(!cas::factory_ci_retry::is_infrastructure_attempt(
                 root, "https://github.com/org/other/actions/runs/78", 78, 2, &requests[1].sha, &requests[1].branch,
             ));

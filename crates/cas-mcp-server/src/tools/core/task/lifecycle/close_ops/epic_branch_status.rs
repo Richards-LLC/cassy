@@ -1742,7 +1742,11 @@ pub(super) fn render_epic_status_report_with_stack_and_view(
     }
     out.push('\n');
     if statuses.is_empty() {
-        out.push_str("(no child tasks)\n");
+        if view.is_some_and(|v| v.total_children > 0) {
+            out.push_str("No children checked on this page. Review the full epic before closing.\n");
+        } else {
+            out.push_str("(no child tasks)\n");
+        }
         return out;
     }
     out.push_str(
@@ -1860,17 +1864,6 @@ pub(super) fn render_epic_status_report_with_stack_and_view(
                  Restore any lost changes.\n",
             );
         }
-        if stranded == 0
-            && content_failures.iter().all(|s| {
-                s.task_status == TaskStatus::Closed && s.content_check_error.is_none()
-            })
-        {
-            out.push_str(
-                "For closed children, verify that every flagged change landed and was intentionally \
-                 superseded. Only then may a live registered supervisor record the paths and \
-                 superseding commits in `stranded_branch_override` on epic close.\n",
-            );
-        }
     }
     // cas-2a99 (GH #131): unresolved-ref rows are reported separately. They
     // are not stranded (no measurement says so) and they are not proven merged
@@ -1897,19 +1890,39 @@ pub(super) fn render_epic_status_report_with_stack_and_view(
             "\n⚠️  {stranded} child task(s) carry stranded factory commits. \
              Epic close will be hard-blocked until they are merged.\n",
         ));
-    } else if !retained_tasks.is_empty() {
+    }
+    // An epic override covers every child, including work outside the displayed page.
+    // One readable lane can also mask a missing ref on a reassigned child.
+    let incomplete_view = view.is_some_and(|v| {
+        v.summary || v.budget_exhausted || v.offset != 0 || statuses.len() != v.total_children
+    });
+    let missing_ref = statuses
+        .iter()
+        .flat_map(|s| &s.checked_ref_reads)
+        .any(|r| r.read_ref().is_none());
+    if !retained_tasks.is_empty() {
         out.push_str("\n⚠️ Retained worker local work needs review; historical delivery proofs do not account for it.\n");
-    } else if retained_inventory_partial || view.is_some_and(|view| view.budget_exhausted) {
-        out.push_str("\n⚠️ Inventory incomplete; merge state is not fully known.\n");
-    } else if !content_failures.is_empty() {
-        return out;
-    } else if unresolved.is_empty() {
-        out.push_str("\n✓ All child factory branches are merged into the parent epic branch.\n");
-    } else {
-        out.push_str(
-            "\n✓ Every child factory branch that could be read is merged into the parent \
-             epic branch (see unreadable refs above).\n",
-        );
+    }
+    if incomplete_view || retained_inventory_partial || !unresolved.is_empty() || missing_ref {
+        out.push_str(&format!(
+            "\n⚠️ Review incomplete. Resolve any unreadable refs and check retained work. \
+             Review all children with `factory action=epic_status id={epic_id} full=true` \
+             without paging before closing.\n",
+        ));
+    } else if stranded == 0 && retained_tasks.is_empty() {
+        if content_failures.is_empty() {
+            out.push_str("\n✓ All child factory branches are merged into the parent epic branch.\n");
+        } else if view.is_some()
+            && content_failures.iter().all(|s| {
+                s.task_status == TaskStatus::Closed && s.content_check_error.is_none()
+            })
+        {
+            out.push_str(
+                "For closed children, verify that every flagged change landed and was intentionally \
+                 superseded. Only then may a live registered supervisor record the paths and \
+                 superseding commits in `stranded_branch_override` on epic close.\n",
+            );
+        }
     }
     out
 }

@@ -49,7 +49,7 @@ fn cas_f439_contained_deliveries_await_worker_close() {
     let containment = DeliveryContainmentCache::default();
     ci.lock().unwrap().insert(("factory/wa-cas-a".into(), anchor.clone()), (std::time::Instant::now(), false));
     let classify = |facts: &ParkedFacts| {
-        let request = CiStatusRequest::new(repo.into(), &HashMap::from([("cas-a".into(), facts.clone())]), Arc::clone(&ci), Arc::clone(&containment)).unwrap();
+        let request = CiStatusRequest::new(repo.into(), &HashMap::from([("cas-a".into(), facts.clone())]), &[], Arc::clone(&ci), Arc::clone(&containment)).unwrap();
         let git = request.run().git;
         let evidence = combine(&HashMap::from([("cas-a".into(), facts.clone())]), &git);
         let mut data = DirectorData {

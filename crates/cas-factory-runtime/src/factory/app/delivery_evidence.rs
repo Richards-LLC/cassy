@@ -304,30 +304,103 @@ impl StallEvidenceRequest {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct ReleaseWait {
+    pub(super) epic: String,
+    pub(super) due: chrono::DateTime<Utc>,
+    scheduled: chrono::DateTime<Utc>,
+    sha: String,
+    members: Arc<[cas_types::Task]>,
+    key: Arc<str>,
+    at_send: Option<bool>,
+}
+
+impl ReleaseWait {
+    pub(super) fn new(
+        epic: &str, sha: String, due: chrono::DateTime<Utc>, scheduled: chrono::DateTime<Utc>,
+        members: Arc<[cas_types::Task]>,
+    ) -> Option<Self> {
+        // Include the delivery cycle, original review anchor and full batch pin.
+        // A result from an older external job cannot quiet a replacement delivery.
+        let inputs: Vec<_> = members.iter().map(|task| (
+            &task.id, task.task_type, task.updated_at, task.closed_at, &task.deliverables,
+        )).collect();
+        let key = serde_json::to_string(&(epic, &sha, due, scheduled, inputs)).ok()?.into();
+        Some(Self { epic: epic.into(), due, scheduled, sha, members, key, at_send: None })
+    }
+
+    pub(super) fn confirmed(&self, evidence: &StallExternalEvidence) -> bool {
+        self.at_send.unwrap_or_else(|| evidence.releases.contains(&self.key))
+    }
+
+    // The delivery job is external. Re-prove even a previous success because
+    // the tag or a delivery ref can change without a task-store write.
+    pub(super) fn recheck(&mut self, repo: &Path) {
+        self.at_send = Some(self.published(repo, None));
+    }
+
+    fn published(&self, repo: &Path, cache: Option<&DeliveryContainmentCache>) -> bool {
+        use crate::git_evidence::git_text;
+
+        let Some(tags) = git_text(repo, &["tag", "--points-at", &self.sha, "--list", "v*"]) else {
+            return false;
+        };
+        static VERSION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(||
+            regex::Regex::new(r"^v[0-9]+[.][0-9]+[.][0-9]+$").unwrap());
+        if !tags.lines().any(|tag| VERSION.is_match(tag)) { return false }
+        let Some(at) = git_text(repo, &["log", "-1", "--format=%ct", &self.sha, "--"])
+            .and_then(|stamp| stamp.parse::<i64>().ok()) else { return false };
+        if at > self.scheduled.timestamp() || self.members.iter()
+            .any(|task| task.closed_at.is_none_or(|close| close.timestamp() > at))
+        {
+            return false;
+        }
+        self.members.iter().all(|task| {
+            let ships = || services().tag_ships_delivery(repo, task, &self.sha);
+            // Cache only positive proofs for immutable delivery identities.
+            // A branch-only receipt must be resolved again on each pass.
+            if let Some(cache) = cache
+                && task.deliverables.factory_branch_anchor.is_some()
+                && let Ok(key) = serde_json::to_string(&(
+                    "release", repo, &self.sha, &task.id, task.updated_at, &task.deliverables,
+                ))
+            {
+                return cached_containment(cache, key, || ships().then_some(true)) == Some(true);
+            }
+            ships()
+        })
+    }
+}
+
 /// External stall evidence: delivery Git/CI. Git and `gh` reads belong here,
 /// never on the shared read lane.
 #[derive(Debug, Clone)]
 pub struct CiStatusRequest {
     repo_root: PathBuf,
     facts: Vec<ParkedFacts>,
+    release_waits: Vec<ReleaseWait>,
     lane_ci_pending: LaneCiCache,
     containment: DeliveryContainmentCache,
 }
 
+#[derive(Default)]
 pub struct StallExternalEvidence {
     pub git: GitEvidenceMap,
+    releases: HashSet<Arc<str>>,
 }
 
 impl CiStatusRequest {
-    /// `None` when no parked delivery needs git evidence.
+    /// `None` when no delivery or scheduled measurement needs Git evidence.
     pub fn new(
         repo_root: PathBuf,
         facts: &ParkedFactsMap,
+        release_waits: &[ReleaseWait],
         lane_ci_pending: LaneCiCache,
         containment: DeliveryContainmentCache,
     ) -> Option<Self> {
         let facts: Vec<ParkedFacts> = facts.values().filter(|f| f.needs_git()).cloned().collect();
-        (!facts.is_empty()).then_some(Self {
+        (!facts.is_empty() || !release_waits.is_empty()).then_some(Self {
+            release_waits: release_waits.to_vec(),
             repo_root,
             facts,
             lane_ci_pending,
@@ -337,7 +410,12 @@ impl CiStatusRequest {
 
     /// Resolve deliveries off the loop.
     pub fn run(&self) -> StallExternalEvidence {
-        StallExternalEvidence { git: self.run_git() }
+        StallExternalEvidence {
+            git: self.run_git(),
+            releases: self.release_waits.iter()
+                .filter(|wait| wait.published(&self.repo_root, Some(&self.containment)))
+                .map(|wait| wait.key.clone()).collect(),
+        }
     }
 
     fn run_git(&self) -> GitEvidenceMap {
@@ -783,9 +861,9 @@ pub mod tests {
         assert_eq!(combined["cas-d"].hold, Some(DeliveryHold::EvidencePending));
 
         // Only deliveries without a store hold need the external job.
-        let request = CiStatusRequest::new(PathBuf::from("/nonexistent"), &facts, LaneCiCache::default(), DeliveryContainmentCache::default())
+        let request = CiStatusRequest::new(PathBuf::from("/nonexistent"), &facts, &[], LaneCiCache::default(), DeliveryContainmentCache::default())
             .expect("three deliveries need git evidence");
         assert_eq!(request.facts.len(), 3);
-        assert!(CiStatusRequest::new(PathBuf::new(), &ParkedFactsMap::new(), LaneCiCache::default(), DeliveryContainmentCache::default()).is_none());
+        assert!(CiStatusRequest::new(PathBuf::new(), &ParkedFactsMap::new(), &[], LaneCiCache::default(), DeliveryContainmentCache::default()).is_none());
     }
 }

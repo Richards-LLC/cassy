@@ -222,6 +222,7 @@ pub struct SessionProgressRead {
     /// `ASSEMBLY_PROOF` (GH #2825): its integration gate has run, so "assemble
     /// the epic" is no next step however long its close stays held.
     pub assembled_epic: Option<String>,
+    pub(super) release_waits: Vec<delivery_evidence::ReleaseWait>,
 }
 
 pub(super) fn session_metadata_named(session: &str) -> Option<SessionMetadata> {
@@ -242,6 +243,7 @@ pub fn session_progress_named(session: &str) -> SessionProgressRead {
         crown_merges: std::collections::HashMap::new(),
         idle_wake_blocked: false,
         assembled_epic: None,
+        release_waits: Vec::new(),
     }
 }
 

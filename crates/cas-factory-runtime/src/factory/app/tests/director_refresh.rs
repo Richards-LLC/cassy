@@ -1517,16 +1517,7 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
         app.last_db_fingerprint = None;
         app.supervisor_stall_tracker = None;
         let load = app.director_refresh_request().read(Some(&stores));
-        // As `refresh_data`: the git half of the delivery evidence first.
-        if let Some(facts) = load.facts()
-            && let Some(request) = super::delivery_evidence::CiStatusRequest::new(
-                app.delivery_repo_root(), facts,
-                std::sync::Arc::clone(&app.lane_ci_pending),
-                std::sync::Arc::clone(&app.delivery_containment),
-            )
-        {
-            app.apply_ci_status(request.run());
-        }
+        app.resolve_snapshot_ci(&load);
         app.apply_director_refresh(load).unwrap().into_iter().filter_map(|event| {
             if let DirectorEvent::SupervisorStalled { next_step, .. } = event {
                 Some(next_step)
@@ -1548,8 +1539,10 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
             if branches.iter().map(|(task, ..)| task.as_str()).eq([parked.id.as_str()])
     ), "{merge:?}");
 
+    let shipped = now - chrono::Duration::hours(3);
     for task in [&mut child, &mut parked] {
         task.status = TaskStatus::Closed;
+        task.closed_at = Some(shipped - chrono::Duration::hours(1));
         stores.task_store.update(task).unwrap();
     }
     let reminders = stores.reminder_store.as_ref().unwrap();
@@ -1627,6 +1620,7 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     ), "{merge:?}");
     let mut reparked = stores.task_store.get(&parked.id).unwrap();
     reparked.status = TaskStatus::Closed;
+    reparked.closed_at = Some(shipped - chrono::Duration::minutes(28));
     stores.task_store.update(&reparked).unwrap();
     assert!(refresh(&mut app).is_empty());
 
@@ -1687,6 +1681,251 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     assert!(refresh(&mut app).is_empty(), "supervisor-id release watch stays quiet without idle fallback");
     reminders.cancel(by_id, &supervisor.id).unwrap();
     assert_eq!(refresh(&mut app), assemble, "cancelled release watch restores assembly wake");
+
+    use super::delivery_evidence::tests::git;
+    let repo = project.path();
+    git(repo, &["init", "-b", "main"]);
+    git(repo, &["config", "user.name", "Fixture"]);
+    git(repo, &["config", "user.email", "fixture@example.test"]);
+    // Stage executable bits explicitly, independent of the host filesystem.
+    git(repo, &["config", "core.filemode", "false"]);
+    let stage = |name: &str, bytes: &[u8]| {
+        std::fs::write(repo.join(name), bytes).unwrap();
+        git(repo, &["add", name]);
+    };
+    let commit = |label: &str, at: chrono::DateTime<chrono::Utc>| {
+        let output = crate::bounded_process::Command::new("git")
+            .current_dir(repo).env("GIT_COMMITTER_DATE", at.to_rfc3339())
+            .args(["commit", "-m", label]).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        git(repo, &["rev-parse", "HEAD"])
+    };
+    let before = |minutes| shipped - chrono::Duration::minutes(minutes);
+    stage("asset.bin", b"old\0asset");
+    stage("obsolete.bin", b"obsolete\0asset");
+    stage("run.sh", b"echo old\n");
+    commit("base", before(75));
+    stage("unrelated", b"unrelated");
+    let checkout = commit("unrelated", before(65));
+    git(repo, &["rm", "unrelated"]);
+    stage("dependency", b"dependency");
+    let skipped = commit("dependency", before(50));
+    git(repo, &["switch", "-c", "batch"]);
+    stage("asset.bin", b"delivered\0asset");
+    git(repo, &["rm", "obsolete.bin"]);
+    stage("run.sh", b"echo delivered\n");
+    git(repo, &["update-index", "--chmod=+x", "run.sh"]);
+    let reviewed = commit("feature", before(45));
+    stage("companion", b"companion");
+    let tip = commit("companion", before(44));
+    git(repo, &["switch", "-c", "epic", &skipped]);
+    git(repo, &["merge", "--squash", "batch"]);
+    let squash = commit("squash", before(42));
+    git(repo, &["switch", "main"]);
+    git(repo, &["merge", "--no-ff", "--no-commit", "epic"]);
+    commit("release", before(12));
+    assert_eq!(git(repo, &["rev-parse", "HEAD^2"]), squash);
+    stage("asset.bin", b"evolved\0asset");
+    stage("run.sh", b"echo delivered\necho later\n");
+    let first = commit("evolve", before(10));
+    git(repo, &["tag", "-a", "v5.10.0", "-m", "v5.10.0"]);
+
+    // Each alternate tag loses exactly one property of the delivered batch.
+    git(repo, &["switch", "--detach"]);
+    let damaged = |tag: &str| {
+        let sha = commit("edit", before(8));
+        git(repo, &["tag", tag]);
+        git(repo, &["switch", "--detach", &first]);
+        sha
+    };
+    git(repo, &["rm", "companion"]);
+    let dropped = damaged("v5.10.1");
+    git(repo, &["rm", "asset.bin"]);
+    let missing = damaged("v5.10.2");
+    stage("obsolete.bin", b"new\0bytes");
+    let recreated = damaged("v5.10.3");
+    git(repo, &["update-index", "--chmod=-x", "run.sh"]);
+    let mode = damaged("v5.10.4");
+    stage("asset.bin", b"old\0asset");
+    let restored = damaged("v5.10.5");
+    let link = git(repo, &["rev-parse", "HEAD:companion"]);
+    git(repo, &["rm", "asset.bin"]);
+    git(repo, &["update-index", "--add", "--cacheinfo", "120000", &link, "asset.bin"]);
+    let replaced = damaged("v5.10.6");
+    git(repo, &["switch", "main"]);
+    stage("later", b"later");
+    let later = commit("later", now - chrono::Duration::hours(1));
+    git(repo, &["tag", "v5.11.0"]);
+    reparked.deliverables.factory_branch_anchor = Some(skipped.clone());
+    stores.task_store.update(&reparked).unwrap();
+    child.deliverables.factory_branch_anchor = Some(reviewed.clone());
+    child.deliverables.integration_batch = Some(cas_types::IntegrationBatchEvidence {
+        branch: "batch".into(), base: skipped.clone(), tip, delivered_head: reviewed.clone(),
+        supervisor_id: supervisor.id.clone(), recorded_at: before(43),
+    });
+    stores.task_store.update(&child).unwrap();
+
+    // The Dec 20 epic included an evidence-only spike predating the
+    // structured outcome, and an artifact linked after it closed elsewhere.
+    let target = cas_types::WorkTarget { repo_selector: "fixture".into(), target_branch: "main".into() };
+    let mut focused = stores.task_store.get(&epic.id).unwrap();
+    focused.deliverables.work_target = Some(target.clone());
+    stores.task_store.update(&focused).unwrap();
+    let mut spike = Task::new("cas-spike".into(), "Investigation".into());
+    spike.task_type = TaskType::Spike;
+    spike.labels.push("evidence-only".into());
+    spike.deliverables.work_target = Some(target.clone());
+    spike.deliverables.factory_branch_start = Some(cas_types::FactoryBranchStart {
+        branch: "factory/spike".into(), assignee: worker.id.clone(), base_sha: skipped.clone(),
+        work_target: target.clone(),
+    });
+    let target = cas_types::WorkTarget { target_branch: "epic/old".into(), ..target };
+    let mut prior = Task::new("cas-prior".into(), "Earlier release".into());
+    prior.task_type = TaskType::Epic;
+    prior.status = TaskStatus::Cancelled;
+    prior.deliverables.work_target = Some(target.clone());
+    stores.task_store.add(&prior).unwrap();
+    let mut docs = Task::new("cas-docs".into(), "PR body".into());
+    docs.task_type = TaskType::Chore;
+    docs.deliverables.work_target = Some(target.clone());
+    docs.deliverables.pre_close_hook = Some(cas_types::PreCloseHookEvidence {
+        repo_selector: target.repo_selector, target_branch: target.target_branch,
+        worktree_branch: Some("factory/docs".into()), task_tip: Some(checkout),
+    });
+    let mut report = Task::new("cas-report".into(), "Evidence only".into());
+    report.terminal_outcome = Some(cas_types::TaskTerminalOutcome::EvidenceOnly);
+    report.deliverables.factory_branch_anchor = Some(later.clone());
+    for task in [&mut spike, &mut docs, &mut report] {
+        task.status = TaskStatus::Closed;
+        task.closed_at = Some(if task.id == "cas-report" { now } else { before(30) });
+        stores.task_store.add(task).unwrap();
+        stores.task_store.add_dependency(&Dependency::new(
+            task.id.clone(), epic.id.clone(), DependencyType::ParentChild,
+        )).unwrap();
+    }
+
+    let mut original = Dependency::new(docs.id.clone(), prior.id.clone(), DependencyType::ParentChild);
+    original.created_at = before(64);
+    stores.task_store.add_dependency(&original).unwrap();
+
+    let db = rusqlite::Connection::open(cas.join("cas.db")).unwrap();
+    let release_run = |owner: &str, task: &str, sha: &str, at: chrono::DateTime<chrono::Utc>| {
+        let id = reminders.create_with_scope(
+            owner, None, "watch", cas_store::ReminderTriggerType::Event, None,
+            Some("ci_completed"), Some(&serde_json::json!({"sha": sha, "workflow": "248982239"})),
+            604_800, Some(session), Some(session), true, Some(task),
+        ).unwrap();
+        assert!(reminders.mark_fired(id, Some(&serde_json::json!({
+            "event_type": "ci_completed", "data": {"sha": sha, "outcome": "success",
+                "runs": [{"name": "Release", "status": "completed", "conclusion": "success",
+                          "event": "push", "head_branch": "main", "head_sha": sha}]}
+        }))).unwrap());
+        db.execute(
+            "UPDATE reminders SET created_at=?1, fired_at=?1 WHERE id=?2",
+            rusqlite::params![at.to_rfc3339(), id],
+        ).unwrap();
+    };
+    let due = shipped + chrono::Duration::hours(24);
+    let schedule = |owner: &str, cross_session: bool| {
+        let id = reminders.create_with_scope(
+            owner, None, "read counters", cas_store::ReminderTriggerType::Time,
+            Some(due), None, None, 259_200, Some(session), Some(owner), cross_session, Some(&epic.id),
+        ).unwrap();
+        db.execute("UPDATE reminders SET created_at=?1 WHERE id=?2",
+            rusqlite::params![(shipped + chrono::Duration::minutes(2)).to_rfc3339(), id],
+        ).unwrap();
+        id
+    };
+    let previous = "previous-supervisor";
+    let measurement = schedule(previous, true);
+    release_run(&supervisor.id, &other_epic.id, &later, now - chrono::Duration::minutes(42));
+    assert_eq!(refresh(&mut app), assemble, "another epic's release cannot cover this one");
+    release_run(previous, &epic.id, &skipped, shipped - chrono::Duration::minutes(12));
+    assert_eq!(refresh(&mut app), assemble, "success without a release tag needs assembly");
+    let events = [already_detected];
+    let delivers_assembly = |app: &mut super::FactoryApp| {
+        let inputs = app.delivery_request(&events).read(Some(&stores));
+        !app.revalidate_and_prompt_for_delivery_from(&events, inputs).0.is_empty()
+    };
+    for (sha, damage) in [
+        (dropped, "dropped sibling"), (missing, "deleted modified binary"),
+        (recreated, "recreated deleted binary"), (mode, "lost executable bit"),
+        (restored, "restored original bytes"), (replaced, "binary replaced by symlink"),
+    ] {
+        release_run(previous, &epic.id, &sha, shipped);
+        assert_eq!(refresh(&mut app), assemble, "refresh: {damage}");
+        assert!(delivers_assembly(&mut app), "dispatch: {damage}");
+    }
+    release_run(previous, &epic.id, &first, shipped);
+    assert!(refresh(&mut app).is_empty(), "measurement is the only remaining step");
+    app.supervisor_stall_tracker = None;
+    assert!(app.detect_supervisor_stall_at(shipped + chrono::Duration::hours(12)).is_none());
+    // The director counts the shared child under its original parent.
+    assert_eq!(app.unfiltered_director_data.epic_closed_counts[&epic.id], 4);
+    assert_eq!(app.unfiltered_director_data.epic_closed_counts[&prior.id], 1);
+    assert!(!delivers_assembly(&mut app), "the tag carries the batch, the late report needs no merge");
+
+    docs.deliverables.files_changed.push("src/unknown.rs".into());
+    stores.task_store.update(&docs).unwrap();
+    assert!(delivers_assembly(&mut app), "a changed file needs proof even on a shared child");
+    assert_eq!(refresh(&mut app), assemble);
+    docs.deliverables.files_changed.clear();
+    stores.task_store.update(&docs).unwrap();
+    stores.task_store.remove_dependency(&docs.id, &prior.id).unwrap();
+    assert!(delivers_assembly(&mut app), "a hook checkout alone cannot establish non-code work");
+    assert_eq!(refresh(&mut app), assemble);
+    stores.task_store.add_dependency(&original).unwrap();
+    assert!(!delivers_assembly(&mut app));
+    assert!(refresh(&mut app).is_empty());
+
+    // Revalidate without refreshing the cache first, in both directions.
+    git(repo, &["tag", "-d", "v5.10.0"]);
+    assert!(delivers_assembly(&mut app), "a removed tag invalidates cached success");
+    git(repo, &["tag", "v5.10.0", &first]);
+    child.deliverables.integration_batch.as_mut().unwrap().delivered_head = skipped.clone();
+    stores.task_store.update(&child).unwrap();
+    assert!(delivers_assembly(&mut app), "a stale batch cannot cover the reviewed head");
+    assert_eq!(refresh(&mut app), assemble);
+    child.deliverables.integration_batch.as_mut().unwrap().delivered_head = reviewed.clone();
+    stores.task_store.update(&child).unwrap();
+    assert!(!delivers_assembly(&mut app), "restored proof retracts a queued assembly wake");
+    assert!(refresh(&mut app).is_empty());
+
+    assert!(reminders.list_all_pending().unwrap().iter()
+        .any(|row| row.id == measurement && row.trigger_at == Some(due)));
+    reminders.cancel(measurement, previous).unwrap();
+    for (owner, cross_session) in [(previous, false), (supervisor.id.as_str(), true)] {
+        let id = schedule(owner, cross_session);
+        assert!(refresh(&mut app).is_empty(), "measurement by {owner}, cross_session={cross_session}");
+        reminders.cancel(id, owner).unwrap();
+    }
+    let measurement = schedule(&supervisor.id, false);
+    assert!(refresh(&mut app).is_empty());
+
+    stores.agent_store.register(&worker).unwrap();
+    reparked.status = TaskStatus::AwaitingMerge;
+    stores.task_store.update(&reparked).unwrap();
+    assert_eq!(refresh(&mut app), merge, "a ready merge still wakes during measurement");
+    reparked.status = TaskStatus::Closed;
+    reparked.closed_at = Some(shipped - chrono::Duration::minutes(5));
+    stores.task_store.update(&reparked).unwrap();
+    assert_eq!(refresh(&mut app), assemble, "a late CI observation cannot cover a newer delivery");
+    reparked.closed_at = Some(shipped - chrono::Duration::minutes(28));
+    stores.task_store.update(&reparked).unwrap();
+    assert!(refresh(&mut app).is_empty());
+    reparked.deliverables.delivery_cycle += 1;
+    reparked.deliverables.historical_factory_branch_anchors.push(skipped);
+    reparked.deliverables.factory_branch_anchor = None;
+    reparked.deliverables.merge_commit = Some(first);
+    stores.task_store.update(&reparked).unwrap();
+    assert!(delivers_assembly(&mut app), "retired evidence cannot prove a missing delivery");
+    assert_eq!(refresh(&mut app), assemble);
+    reparked.deliverables.factory_branch_anchor = Some(later);
+    stores.task_store.update(&reparked).unwrap();
+    assert!(delivers_assembly(&mut app), "newer main cannot prove membership at send");
+    assert_eq!(refresh(&mut app), assemble, "the tagged tree lacks the new reviewed delivery");
+    assert!(reminders.list_all_pending().unwrap().iter()
+        .any(|row| row.id == measurement && row.trigger_at == Some(due)));
 }
 
 /// cas-bff7: Dec 4 a supervisor with no workers, no work of its own and

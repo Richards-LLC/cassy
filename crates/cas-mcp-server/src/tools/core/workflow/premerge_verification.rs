@@ -1554,8 +1554,7 @@ impl Approval {
         self.recheck(root, task, true)
     }
 
-    /// A queue poll applies the same target-movement policy as the merge.
-    /// Only the merge records the carried approval under the target lock.
+    // gate-audit[record_advance]: selector Both paths validate the approval. Only the locked merge records a target advance.
     pub(super) fn recheck(&self, root: &Path, task: &Task, record_advance: bool) -> Result<(), MergeRecheck> {
         let changed = |reason: String| MergeRecheck::Changed(crate::gates::tag("G-104", reason));
         let candidate = &self.candidate;

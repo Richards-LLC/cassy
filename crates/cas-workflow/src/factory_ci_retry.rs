@@ -16,7 +16,7 @@ use crate::factory_build_routing::Application;
 pub trait CiRetryHooks {
     fn gate_released(&self, root: &Path, request: &Retry) -> bool;
     fn ci_status(&self, root: &Path, request: &Retry) -> CiStatus;
-    fn rerun(&self, cwd: &Path, repo: &str, run: &str) -> bool;
+    fn rerun(&self, cwd: &Path, repo: &str, run: &str, failed_only: bool) -> bool;
     /// Re-enter the merge handler as `supervisor`. The future owns its inputs.
     fn merge_checked(
         &self,
@@ -448,7 +448,9 @@ pub fn arm(root: &Path, request: &Retry) -> Result<()> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum CiStatus {
     Green { sha: String },
-    Red { sha: String },
+    Red { sha: String, detail: Option<String> },
+    /// Each pair identifies the workflow run and the failing attempt.
+    Infrastructure { repo: String, runs: Vec<(u64, u64)>, detail: String },
     Pending,
     /// Cancelled with no replacement run: the cancelled workflow `runs` in
     /// `repo`, their commit, and the ids of the cancelled `checks` they hold.
@@ -1522,6 +1524,91 @@ fn mark_rerun(root: &Path, request: &Retry, checks: &[u64]) -> Result<bool> {
     Ok(true)
 }
 
+/// Under runner.lock, share the one-shot claim across intents and daemon
+/// restarts. A rerun keeps the same workflow run ID but replaces its jobs.
+#[derive(Serialize, Deserialize)]
+struct InfraIncident {
+    repo: String,
+    run: u64,
+    branch: String,
+    task: String,
+    at: chrono::DateTime<chrono::Utc>,
+    requested: bool,
+    outage: bool,
+}
+
+fn infrastructure_failure(
+    root: &Path,
+    request: &Retry,
+    session: &str,
+    repo: &str,
+    runs: &[(u64, u64)],
+    detail: &str,
+) -> Result<bool> {
+    use chrono::{Duration, Utc};
+    let path = directory(root).join("infrastructure.state");
+    let mut incidents: Vec<InfraIncident> = match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let now = Utc::now();
+    // Keep claims for the entire merge wait, even after the outage window.
+    incidents.retain(|i| now - i.at < Duration::hours(2));
+    let mut stopped = false;
+    for &(run, attempt) in runs {
+        if let Some(prior) = incidents.iter().find(|i| i.repo == repo && i.run == run) {
+            stopped |= attempt > 1 || !prior.requested;
+            continue;
+        }
+        incidents.push(InfraIncident {
+            repo: repo.into(), run, branch: request.branch.clone(), task: request.task.clone(),
+            at: now, requested: false, outage: false,
+        });
+        persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
+        if attempt == 1 && Application.rerun(&request.repo, repo, &run.to_string(), true) {
+            incidents.last_mut().unwrap().requested = true;
+            persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
+        } else {
+            stopped = true;
+        }
+    }
+    if stopped && let Some(task) = request.task_id() {
+        cas_store::note_delivery_reason(root, task, &cas_store::DeliveryReason::held("ci_infrastructure"),
+            Some(detail), &request.supervisor);
+    }
+    let recent = incidents.iter().filter(|i| i.repo == repo && now - i.at < Duration::hours(1));
+    if recent.clone().any(|i| i.outage) {
+        return Ok(stopped);
+    }
+    let branches = recent.clone().map(|i| &i.branch).collect::<std::collections::HashSet<_>>();
+    let outage = branches.len() >= 2;
+    if outage || stopped {
+        let Some(last) = recent.clone().next_back() else { return Ok(stopped) };
+        let (key, message) = if outage {
+            let count = recent.map(|i| &i.task).collect::<std::collections::HashSet<_>>().len();
+            (format!("ci-infra-outage:{repo}:{}", last.run),
+                format!("CI infrastructure outage in {repo}. {count} deliveries affected. {detail}"))
+        } else {
+            (format!("ci-infra-stop:{repo}:{}", runs[0].0),
+                format!("Automatic merge stopped for {} after a CI infrastructure failure. {detail}", request.task))
+        };
+        crate::store::open_prompt_queue_store(root)?.enqueue_idempotent(
+            &format!("lifecycle-wake:{key}"), "supervisor", &message, Some(session),
+            Some("CI infrastructure failure"), Some(cas_store::NotificationPriority::High),
+            &key, Some(&cas_store::QueueOrigin::Daemon),
+        )?;
+        if outage {
+            let run = last.run;
+            if let Some(i) = incidents.iter_mut().find(|i| i.repo == repo && i.run == run) {
+                i.outage = true;
+                persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
+            }
+        }
+    }
+    Ok(stopped)
+}
+
 fn live_supervisor_in(agent: &cas_types::Agent, session: &str) -> bool {
     agent.role == cas_types::AgentRole::Supervisor
         && agent.is_alive()
@@ -1735,7 +1822,7 @@ async fn attempt(
                 if !mark_rerun(root, request, &checks)? {
                     return Ok(false);
                 }
-                if runs.iter().all(|run| Application.rerun(&request.repo, &repo, run)) {
+                if runs.iter().all(|run| Application.rerun(&request.repo, &repo, run, false)) {
                     return Ok(false);
                 }
             } else if checks.iter().all(|check| request.ci_rerun.contains(check)) {
@@ -1748,8 +1835,13 @@ async fn attempt(
             notice(&detail, None)?;
             return Ok(true);
         }
-        CiStatus::Red { sha } => {
-            notice("CI completed red", Some(sha.as_str()))?;
+        CiStatus::Infrastructure { repo, runs, detail } => {
+            source?;
+            return infrastructure_failure(root, request, session, &repo, &runs, &detail);
+        }
+        CiStatus::Red { sha, detail } => {
+            let detail = detail.map(|line| format!("CI completed red. {line}"));
+            notice(detail.as_deref().unwrap_or("CI completed red"), Some(sha.as_str()))?;
             return Ok(true);
         }
         CiStatus::Green { sha } => {

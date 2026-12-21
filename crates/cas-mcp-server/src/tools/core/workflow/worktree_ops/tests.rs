@@ -323,12 +323,12 @@ fn retry_rebinds_to_the_tip_run_that_cancelled_the_watched_run_cas_f9bf() {
     // An earlier green code run cannot clear a pending or red docs tip.
     for (tip_response, code_response, expected) in [
         (r#"{"check_runs":[{"name":"Docs Lint","status":"in_progress","conclusion":null}]}"#, green, CiStatus::Pending),
-        (r#"{"check_runs":[{"name":"Docs Lint","status":"completed","conclusion":"failure"}]}"#, green, CiStatus::Red { sha: tip.clone() }),
+        (r#"{"check_runs":[{"name":"Docs Lint","status":"completed","conclusion":"failure"}]}"#, green, CiStatus::Red { sha: tip.clone(), detail: None }),
         (docs_green, green, CiStatus::Green { sha: tip.clone() }),
-        (docs_green, r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, CiStatus::Red { sha: code_sha.clone() }),
+        (docs_green, r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, CiStatus::Red { sha: code_sha.clone(), detail: None }),
         (r#"{"check_runs":[{"name":"Classify CI diff","status":"in_progress","conclusion":null,"html_url":"https://github.com/acme/cas/actions/runs/41910920188/job/2"}]}"#, cancelled.as_str(), CiStatus::Pending),
-        (r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, cancelled.as_str(), CiStatus::Red { sha: tip.clone() }),
-        (r#"{"check_runs":[]}"#, r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, CiStatus::Red { sha: code_sha.clone() }),
+        (r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, cancelled.as_str(), CiStatus::Red { sha: tip.clone(), detail: None }),
+        (r#"{"check_runs":[]}"#, r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, CiStatus::Red { sha: code_sha.clone(), detail: None }),
         // cas-fef6: no newer run; the armed retry gets the run to re-run.
         (r#"{"check_runs":[]}"#, cancelled.as_str(), CiStatus::Cancelled { sha: code_sha.clone(), repo: "acme/cas".into(), runs: vec!["41910660428".into()], checks: vec![501] }),
     ] {

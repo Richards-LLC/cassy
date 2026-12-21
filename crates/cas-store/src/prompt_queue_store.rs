@@ -6675,10 +6675,12 @@ impl SqlitePromptQueueStore {
              WHERE lower(target) = 'operator'
                AND factory_session = ?1
                AND processed_at IS NULL
-               AND (acked_at IS NULL OR kind IS NOT 'ask' OR NOT EXISTS (
+               AND (acked_at IS NULL OR COALESCE(kind, CASE WHEN json_valid(prompt)
+                    THEN json_extract(prompt, '$.kind') END) IS NOT 'ask' OR NOT EXISTS (
                    SELECT 1 FROM prompt_queue r WHERE r.id > prompt_queue.id
                      AND r.factory_session = ?1 AND r.source LIKE 'commander:%'
                      AND r.origin_kind = 'paired_device' AND r.operator_verified = 1
+                     AND lower(r.target) <> 'operator' AND json_valid(r.attribution_json)
                      AND json_extract(r.attribution_json, '$.in_reply_to') = prompt_queue.id
                      AND json_type(r.attribution_json, '$.reply_text') = 'text'))
                AND (next_attempt_at IS NULL OR julianday(next_attempt_at) <= julianday(?3))
@@ -18124,7 +18126,7 @@ mod tests {
             rows[0].1
         );
 
-        store.ack(first).unwrap();
+        commander_replay::answer(&store, "sess", first);
         assert!(store.queued_prompt(rows[0].0).unwrap().unwrap().processed_at.is_none(),
             "answering one request must preserve the other request's alert");
         store.mark_transport_delivered(rows[0].0).unwrap();

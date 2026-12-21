@@ -302,7 +302,8 @@ impl SqlitePromptQueueStore {
         // advances it to Confirmed, after which the receipt is idempotent.
         let eligible: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM prompt_queue WHERE id = ? AND acked_at IS NULL
-                AND (lower(target) <> 'operator' OR kind IS NOT 'ask' OR highest_stage = 'confirmed'))",
+                AND (lower(target) <> 'operator' OR highest_stage = 'confirmed'
+                     OR COALESCE(kind, CASE WHEN json_valid(prompt) THEN json_extract(prompt, '$.kind') END) IS NOT 'ask'))",
             [id], |row| row.get(0),
         )?;
         if eligible {
@@ -321,7 +322,8 @@ impl SqlitePromptQueueStore {
         let changed = tx.execute(
             "UPDATE prompt_queue SET processed_at = COALESCE(processed_at, ?),
                  next_attempt_at = NULL WHERE id = ? AND factory_session = ?
-                 AND lower(target) = 'operator' AND kind = 'ask'
+                 AND lower(target) = 'operator'
+                 AND COALESCE(kind, CASE WHEN json_valid(prompt) THEN json_extract(prompt, '$.kind') END) = 'ask'
                  AND (processed_at IS NULL OR highest_stage IS NOT 'confirmed')",
             params![now, prompt_id, session],
         )?;

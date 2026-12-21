@@ -621,10 +621,23 @@ async fn operator_send_without_a_commander_is_held_and_connected_sends_still_que
     assert!(response.contains("Commander status held for delivery"), "{response}");
     assert_eq!(queued(), 1, "unprompted turn is durable before a viewer attaches");
 
+    // Threading our own progress under a held ask cannot answer it.
+    let mut ask = request();
+    ask.kind = Some("ask".into());
+    ask.message = Some("Ship the build?".into());
+    service.message_send(ask).await.expect("held ask");
+    let queue = crate::store::open_prompt_queue_store(&cas_root).unwrap();
+    let pending = || queue.peek_operator_replies("factory-no-commander", 10).unwrap();
+    let ask_id = pending().iter().find(|row| row.kind.as_deref() == Some("ask")).unwrap().id;
+    let mut update = request();
+    update.in_reply_to = Some(ask_id);
+    service.message_send(update).await.expect("threaded progress");
+
     write_clients(Some(1));
+    assert!(pending().iter().any(|row| row.id == ask_id && row.acked_at.is_none()));
     let response = response_text(service.message_send(request()).await.expect("queued"));
     assert!(response.contains("Commander status queued"), "{response}");
-    assert_eq!(queued(), 2);
+    assert_eq!(queued(), 4);
 
     std::fs::remove_file(crate::factory_daemon_health::status_path(
         &cas_root,

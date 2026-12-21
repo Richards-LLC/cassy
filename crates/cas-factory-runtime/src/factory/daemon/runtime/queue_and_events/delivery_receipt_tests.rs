@@ -281,24 +281,15 @@ pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
     // Same labels, device, session and text, but no authenticated principal.
     let mut claim = attribution.clone();
     claim.credential_id = None;
-    let unverified = super::super::delivery::enqueue_commander_message(
-        &cas_dir, "factory-1", "patient-pelican-9", "Fix in-train", None, false, Some(ask_id), &claim,
-    ).unwrap().id();
+    let send = |client_ref, sender| super::super::delivery::delivery_host()
+        .enqueue_commander_message_with_client_ref(
+            &cas_dir, "factory-1", "patient-pelican-9", "Fix in-train",
+            Some("Cassy Cloud message"), false, Some(ask_id), Some(client_ref), sender,
+        ).unwrap().id();
+    let unverified = send("claim", &claim);
     queue.mark_transport_delivered(unverified).unwrap();
     assert!(queue.verified_operator_replies_to(ask_id).unwrap().is_empty());
-    let reply_id = super::super::delivery::enqueue_commander_message(
-        &cas_dir,
-        "factory-1",
-        "patient-pelican-9",
-        "Fix in-train",
-        Some("Cassy Cloud message"),
-        false,
-        Some(ask_id),
-        &attribution,
-    )
-    .unwrap()
-    .id();
-
+    let reply_id = send("verified", &attribution);
     assert_ne!(unverified, reply_id);
     assert_eq!(queue.verified_operator_replies_to(ask_id).unwrap()[0].id, reply_id);
     let queued = queue.peek_all(10).unwrap();

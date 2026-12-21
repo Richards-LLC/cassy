@@ -1,5 +1,29 @@
 use super::*;
 
+pub(super) fn answer(store: &SqlitePromptQueueStore, session: &str, id: i64) {
+    let reply = format!("[CAS reply: explicitly acknowledges notification_id={id}]\nYes");
+    store
+        .enqueue_operator_message(
+            "commander:Operator@desktop",
+            "lead",
+            &reply,
+            Some(session),
+            None,
+            None,
+            false,
+            Some(&serde_json::json!({"in_reply_to": id, "reply_text": "Yes"})),
+            &OperatorStamp {
+                operator: "Operator".into(),
+                device_id: "desktop".into(),
+                device_label: "desktop".into(),
+                scopes: vec!["message:send".into()],
+                verified: true,
+            },
+        )
+        .unwrap();
+    store.ack(id).unwrap();
+}
+
 #[test]
 fn delayed_commander_answer_retires_only_its_pending_alerts() {
     let (_temp, store) = create_test_store();
@@ -27,30 +51,6 @@ fn delayed_commander_answer_retires_only_its_pending_alerts() {
         store
             .peek_for_targets(&["supervisor"], Some(session), 10)
             .unwrap()
-    };
-
-    let answer = |id| {
-        let reply = format!("[CAS reply: explicitly acknowledges notification_id={id}]\nYes");
-        store
-            .enqueue_operator_message(
-                "commander:Operator@desktop",
-                "lead",
-                &reply,
-                Some(session),
-                None,
-                None,
-                false,
-                Some(&serde_json::json!({"in_reply_to": id, "reply_text": "Yes"})),
-                &OperatorStamp {
-                    operator: "Operator".into(),
-                    device_id: "desktop".into(),
-                    device_label: "desktop".into(),
-                    scopes: vec!["message:send".into()],
-                    verified: true,
-                },
-            )
-            .unwrap();
-        store.ack(id).unwrap();
     };
 
     // Dec 21: a second device stores the ask. The addressed device
@@ -93,7 +93,7 @@ fn delayed_commander_answer_retires_only_its_pending_alerts() {
 
     let missing = ask("Another decision?");
     store.record_selected(missing).unwrap();
-    answer(id);
+    answer(&store, session, id);
     let confirmed = report(id).confirmed_at.unwrap();
     store.ack(id).unwrap();
     let answered = report(id);
@@ -121,32 +121,23 @@ fn delayed_commander_answer_retires_only_its_pending_alerts() {
     let open = store.conversation_open_attention(session, "phone").unwrap();
     assert_eq!(open.iter().map(|row| row.id).collect::<Vec<_>>(), [missing]);
 
-    // A status threaded under a disconnected ask is not an answer.
-    let sibling = ask("Continue?");
+    // Older senders carried the ask kind only in the wire payload.
+    let sibling = store
+        .enqueue_with_session(
+            "supervisor",
+            "operator",
+            r#"{"kind":"ask","message":"Continue?"}"#,
+            session,
+        )
+        .unwrap();
     store.ack(sibling).unwrap();
     assert!(report(sibling).confirmed_at.is_none());
-    let followup = store
-        .record_operator_turn(&OperatorTurn {
-            source: "supervisor",
-            target: "operator",
-            prompt: "Working",
-            factory_session: Some(session),
-            metadata: OperatorTurnMetadata {
-                kind: Some("status"),
-                acknowledge_prompt_id: Some(sibling),
-                ..Default::default()
-            },
-        })
-        .unwrap()
-        .id();
-    assert!(report(sibling).confirmed_at.is_none());
-    store.mark_transport_delivered(followup).unwrap();
     assert_eq!(
         store.peek_operator_replies(session, 10).unwrap()[0].id,
         sibling
     );
 
-    // Either answer order must keep the episode open until its last ask is answered.
+    // Answering the first ask must leave the sibling's only stall notice actionable.
     let second = ask("Ship?");
     let shared = store
         .enqueue_delivery_stalled_bounce(sibling, session, "stall", "stall")
@@ -158,13 +149,13 @@ fn delayed_commander_answer_retires_only_its_pending_alerts() {
             .unwrap()
             .is_none()
     );
-    answer(sibling);
+    answer(&store, session, sibling);
     assert!(pending().iter().any(|row| row.id == shared));
     assert_eq!(
         store.peek_operator_replies(session, 10).unwrap()[0].id,
         second
     );
-    answer(second);
+    answer(&store, session, second);
     assert!(!pending().iter().any(|row| row.id == shared));
     assert_eq!(
         pending().len(),

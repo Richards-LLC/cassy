@@ -1579,9 +1579,8 @@ pub(super) fn log_write_root_uses(cas_root: &Path, input: &HookInput, uses: &[Wr
     }
 }
 
-/// The workspace contract refusal: two lines, what was refused and the write
-/// roots this agent may use (operator roots and task grants included). The
-/// caller's `gates::tag` puts the gate code inline on the second line.
+/// Leave room for the caller's literal artifact assignment and gate code.
+/// The rejection event retains the full paths.
 pub(super) fn factory_workspace_contract_denial_with_roots(
     input: &HookInput,
     violation: &FactoryWriteViolation,
@@ -1602,9 +1601,13 @@ pub(super) fn factory_workspace_contract_denial_with_roots(
         ),
         "an unresolved shell payload" => "a shell command whose filesystem effects cannot be resolved (an unresolved shell payload; for gh issue or PR text, pass a literal `--body-file <path>`)".to_string(),
         "a write with an unresolved effective working directory"
-        | "a link with an unresolved effective working directory"
-        | "an unresolved shell executable"
-        | "an unresolved shell write target"
+        | "a link with an unresolved effective working directory" => format!(
+            "{rule}. Use a literal absolute directory for `cd` and an absolute target under an allowed root"
+        ),
+        "an unresolved shell executable" => format!(
+            "{rule}. Name the program directly instead of using a variable"
+        ),
+        "an unresolved shell write target"
         | "an unresolved arithmetic operand"
         | "a shell command without a resolvable payload"
         | "a shell payload beyond the resolution limit"
@@ -1620,7 +1623,7 @@ pub(super) fn factory_workspace_contract_denial_with_roots(
                     .take_while(|ch| *ch == '_' || ch.is_ascii_alphanumeric()).collect();
                 format!("${name}")
             };
-            format!("`{evaluated}` (unexpanded `{variable}`; start from a literal allowed root or bind it with a simple earlier assignment)")
+            format!("unexpanded `{variable}`. Use a literal absolute path or assign the literal directory before the command that uses it (`{evaluated}`)")
         }
         _ if rule.starts_with("link") || rule.starts_with("a path through") => format!(
             "`{evaluated}` -> `{resolved}` ({rule}; a write is judged where it lands, and a link may not point at, into or above a Cassy policy path)"
@@ -1629,6 +1632,12 @@ pub(super) fn factory_workspace_contract_denial_with_roots(
         "none" => format!("`{resolved}`"),
         _ => format!("`{resolved}` ({rule})"),
     };
+    let mut refused = refused.replace(['\n', '\r'], " ");
+    if refused.len() > 320 {
+        refused.truncate(refused.floor_char_boundary(317));
+        refused.push('…');
+    }
+    let mut reason = format!("{WORKSPACE_CONTRACT_DENIAL}: refused {refused}.\n");
     let artifacts = crate::config::resolved_factory_artifacts_root(configured_artifacts_root);
     let mut roots = vec![
         format!("worktree `{}`", worktree.display()),
@@ -1647,8 +1656,26 @@ pub(super) fn factory_workspace_contract_denial_with_roots(
         )),
         SessionScratch::Unavailable => {}
     }
-    roots.extend(policy.describe(task_ids).into_iter().map(|root| format!("operator root {root}")));
-    format!("{WORKSPACE_CONTRACT_DENIAL}: refused {refused}.\nAllowed write roots: {}.", roots.join("; "))
+    const DETAILS: &str = "Run `cas config get factory.write_roots`. Task grants are in `.cas/operator/write-policy.toml`.";
+    let operators = policy.describe(task_ids).map(|root| format!("operator root {root}"));
+    let base_count = roots.len();
+    for (index, root) in roots.into_iter().chain(operators).enumerate() {
+        let prefix = if index == 0 { "Allowed write roots: " } else { ", " };
+        if (index == base_count && rule.contains("unresolved"))
+            || reason.len() + prefix.len() + root.len() + 2 + DETAILS.len() > 700
+            || root.contains(['\n', '\r'])
+        {
+            if index != 0 {
+                reason.push_str(". ");
+            }
+            reason.push_str(DETAILS);
+            return reason;
+        }
+        reason.push_str(prefix);
+        reason.push_str(&root);
+    }
+    reason.push('.');
+    reason
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

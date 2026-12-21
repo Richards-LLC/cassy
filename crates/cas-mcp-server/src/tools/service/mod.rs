@@ -443,7 +443,7 @@ impl CasService {
     // ========================================================================
 
     #[tool(
-        description = "Task lifecycle and dependencies. Workers follow close guidance."
+        description = format!("Tasks and dependencies. Default note cap: {} characters.", crate::config::DEFAULT_NOTE_MAX_CHARS)
     )]
     pub async fn task(
         &self,

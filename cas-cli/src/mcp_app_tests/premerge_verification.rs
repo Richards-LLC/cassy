@@ -956,7 +956,7 @@ fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_de
 
 /// `approver`'s supervisor-direct approval of the exact candidate.
 fn record_approval(root: &Path, dispatch: &VerificationDispatch, approver: &str) {
-    let mut verdict = Verification::new("ver-approved".into(), dispatch.task_id.clone());
+    let mut verdict = Verification::new(format!("ver-approved-{}", dispatch.id), dispatch.task_id.clone());
     verdict.status = VerificationStatus::Approved;
     verdict.provenance = VerificationProvenance::SupervisorDirect;
     verdict.agent_id = Some(approver.to_string());
@@ -1055,16 +1055,18 @@ done
         env.set("CAS_AGENT_ROLE", "supervisor");
         stage_parked(&root, repo, "main", &parked).unwrap();
         let first = publications();
+        assert!(first.is_empty(), "automatic staging published before review: {first:?}");
         let good = &parked[0];
         let held = core.worktree_merge(LANE, false, Some(ID), false, Some(false), false, None).await.unwrap_err();
         let latest = |id| cas_store::get_latest_verification_dispatch(&root, id).unwrap().unwrap();
         let review = latest(ID);
         assert_eq!(held.data.as_ref().unwrap()["dispatch_id"], review.id, "{held}");
         assert!(record_queued_merge(&root, &review.id));
+        assert!(publications().is_empty(), "direct merge published before approval");
         eprintln!("mixed={mixed} {:?} first review, auto={first:?}, direct={:?}", start.elapsed(), publications());
         if mixed {
             let peer = &parked[1];
-            let mut task = tasks.get(&peer.task).unwrap();
+            let task = tasks.get(&peer.task).unwrap();
             core.prepare_premerge_verification(&task, repo, &peer.branch, "main").unwrap_err();
             let dispatch = latest(&peer.task);
             let mut rejection = Verification::new("ver-rejected".into(), peer.task.clone());
@@ -1075,14 +1077,15 @@ done
             rejection.dispatch_id = Some(dispatch.id.clone());
             record_supervisor_rejection(&root, &rejection, &dispatch);
             eprintln!("{:?} peer rejected, pushes={:?}", start.elapsed(), publications());
-            task.status = TaskStatus::InProgress;
-            tasks.update(&task).unwrap();
-            stage_parked(&root, repo, "main", &parked[..1]).unwrap();
+            stage_parked(&root, repo, "main", &parked).unwrap();
+            assert!(publications().is_empty());
+            assert_eq!(latest(&peer.task).id, dispatch.id);
         }
         record_approval(&root, &review, &review.owner_agent_id);
         let detail = core.continue_premerge_after_verdict(&review, VerificationStatus::Approved).await.unwrap();
         let built = publications();
-        eprintln!("{:?} approved, pushes={built:?} {detail}", start.elapsed());
+        eprintln!("{:?} approved, pushes={built:?}", start.elapsed());
+        assert_eq!(built.len(), 1, "{detail}");
         assert!(!landed(repo, &good.sha, "origin/main") && crate::factory_ci_retry::is_armed(&root, ID), "{detail}");
         let head = built.last().unwrap();
         fs::write(root.join(format!("{head}.green")), "").unwrap();
@@ -1090,7 +1093,30 @@ done
         assert_eq!(run(repo, &["rev-parse", "origin/main"]), *head, "{:?}", cas_store::delivery_reasons_for_task(&root, ID));
         let rejected = built.iter().filter(|sha| mixed && landed(repo, &parked[1].sha, sha)).count();
         eprintln!("mixed={mixed} first merge {:?}, publications={} rejected={rejected}", start.elapsed(), built.len());
-        assert_eq!(rejected, usize::from(mixed));
+        assert_eq!(rejected, 0);
+        assert!(landed(repo, &good.sha, head));
+        if mixed {
+            let peer = &mut parked[1];
+            let old = latest(&peer.task);
+            peer.sha = commit_file(&lane, "peer.rs", "fn fixed() {}\n", "repair peer");
+            run(&lane, &["push", "-q", "origin", &peer.branch]);
+            let mut task = tasks.get(&peer.task).unwrap();
+            task.deliverables.factory_branch_anchor = Some(peer.sha.clone());
+            tasks.update(&task).unwrap();
+            let stage = || stage_parked(&root, repo, "main", std::slice::from_ref(peer)).unwrap();
+            stage();
+            core.prepare_premerge_verification(&task, repo, &peer.branch, "main").unwrap_err();
+            let fresh = latest(&peer.task);
+            assert_ne!(fresh.id, old.id);
+            stage();
+            assert_eq!(publications(), built);
+            record_approval(&root, &fresh, &fresh.owner_agent_id);
+            stage();
+            let repaired = publications();
+            assert_eq!(repaired.len(), 2);
+            assert_eq!(run(repo, &["rev-parse", &format!("{}^2", repaired[1])]), peer.sha);
+            eprintln!("fresh review {} -> {}, corrected candidate {}", old.id, fresh.id, repaired[1]);
+        }
     }
 }
 

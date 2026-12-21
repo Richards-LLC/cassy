@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 
 use crate::tools::core::imports::*;
 use crate::tools::core::task::lifecycle::{repository_proof, review_tier};
+use crate::tools::core::task::lifecycle::report_proof::{ReportGate, require_report_verdict};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Candidate {
@@ -1405,15 +1406,69 @@ impl Candidate {
     }
 }
 
-impl Approval {
-    pub(super) fn for_batch_recheck(root: &Path, dispatch: &VerificationDispatch, verdict: &str) -> Option<Self> {
-        let (candidate, target_catch_up) = bound_candidate(root, dispatch).ok()??;
-        Some(Self {
-            candidate, dispatch_id: dispatch.id.clone(), verdict_id: verdict.into(), target_catch_up,
-            target_advance: TargetAdvancePolicy::ExistingProof,
-        })
+/// Dispatch and publication share the same exemptions. Mechanical and
+/// sampled work cannot skip a review that is already on record.
+fn review_required(
+    root: &Path, task: &Task, repo: &Path, source: &str, target: &str,
+    report: &ReportGate, dispatched: bool,
+) -> Result<bool, McpError> {
+    use crate::harness_policy::{supervisor_harness_from_env, verification_policy, worker_harness_from_env};
+    if report.covered() {
+        return Ok(true);
     }
+    let fast_lane = crate::fast_lane::owns_review(root, task, repo, Some((source, target)));
+    if task.task_type == cas_types::TaskType::Epic
+        || (task.depth == cas_types::TaskDepth::Light && !fast_lane)
+        || !verification_policy(supervisor_harness_from_env(), worker_harness_from_env()).task_required()
+    {
+        return Ok(false);
+    }
+    if dispatched || fast_lane || crate::store::open_verification_store(root).map_err(fail)?
+        .get_latest_for_task(&task.id).map_err(fail)?.is_some()
+    {
+        return Ok(true);
+    }
+    if review_tier::tier_for_delivery(task, repo)
+        .is_some_and(|tier| tier.tier == review_tier::VerificationTier::Mechanical)
+    {
+        return Ok(false);
+    }
+    let skipped = !crate::rapid_response::verification_sampled(&task.id)
+        && crate::rapid_response::active_for_task_at(root, task, None).is_some_and(|window| {
+            crate::rapid_response::record_skip(
+                root, &window, &task.id, "verification",
+                "pre-merge verification not sampled (one task in four runs it)",
+            )
+        });
+    Ok(!skipped)
+}
 
+impl Approval {
+    /// Read the current proof without dispatching a verifier from the daemon.
+    /// Only a policy exemption may return success without an approval.
+    pub(super) fn for_landing(
+        root: &Path, task: &Task, repo: &Path, source: &str, target: &str,
+    ) -> Result<Option<Self>, McpError> {
+        if !crate::config::Config::load(root).map_err(fail)?.verification_enabled() {
+            return Ok(None);
+        }
+        let report = require_report_verdict(root, true, task, task).map_err(fail)?;
+        let latest = cas_store::get_latest_verification_dispatch(root, &task.id).map_err(fail)?;
+        if !review_required(root, task, repo, source, target, &report, latest.is_some())? {
+            return Ok(None);
+        }
+        let dispatch = latest.filter(|d| d.state == cas_types::VerificationDispatchState::Resolved)
+            .ok_or_else(|| fail("review outstanding"))?;
+        let verdict = cas_store::get_verification_for_dispatch(root, &dispatch.id).map_err(fail)?
+            .filter(|v| v.status == VerificationStatus::Approved)
+            .ok_or_else(|| fail("review did not approve this delivery"))?;
+        let (candidate, target_catch_up) = bound_candidate(root, &dispatch).map_err(fail)?
+            .ok_or_else(|| fail("review has no bound candidate"))?;
+        Ok(Some(Self {
+            candidate, dispatch_id: dispatch.id, verdict_id: verdict.id, target_catch_up,
+            target_advance: TargetAdvancePolicy::ExistingProof,
+        }))
+    }
 
     fn promotion(&self) -> Result<Option<Promotion>, String> {
         let path = self.candidate.directory()?.join("promotion.json");
@@ -1850,9 +1905,6 @@ impl CasCore {
         {
             return Ok(Some("\nThis verdict reviewed a superseded delivery and was discarded; the current tip was re-dispatched.".into()));
         }
-        if held.as_ref().is_err_and(|held| held.data.as_ref().is_some_and(|data| data["reason"] == super::worktree_ops::REVIEW_AWAITS_BUILD)) {
-            return Ok(Some("\nThis verdict reviewed a superseded delivery and was discarded; the current tip is reviewed once its landing candidate builds.".into()));
-        }
         held.map(|_| None)
     }
 
@@ -1947,10 +1999,7 @@ impl CasCore {
 
     /// Return a reusable approval, or dispatch this delivery's existing task
     /// verifier and return a hold. This runs before acquiring the target lock.
-    ///
-    /// cas-8ac3: every review entry comes through here. On a target that takes
-    /// landing receipts a review waits for the build of the delivery's landing
-    /// candidate, whoever asks for it.
+    // gate[G-104 merge-admission as-of]: Pre-merge verification hold on the candidate
     pub fn prepare_premerge_verification(
         &self,
         task: &Task,
@@ -1958,27 +2007,6 @@ impl CasCore {
         source: &str,
         target: &str,
     ) -> Result<Option<Approval>, McpError> {
-        if let Some(held) = super::worktree_ops::review_hold(&self.cas_root, repo, target, task, source) {
-            let mut error = fail(held);
-            error.data = Some(serde_json::json!({"reason": super::worktree_ops::REVIEW_AWAITS_BUILD}));
-            return Err(error);
-        }
-        self.review_delivery(task, repo, source, target)
-    }
-
-    /// [`Self::prepare_premerge_verification`] once the build of the
-    /// delivery's landing candidate is known green, or its target takes none.
-    // gate[G-104 merge-admission as-of]: Pre-merge verification hold on the candidate
-    pub(crate) fn review_delivery(
-        &self,
-        task: &Task,
-        repo: &Path,
-        source: &str,
-        target: &str,
-    ) -> Result<Option<Approval>, McpError> {
-        use crate::harness_policy::{
-            supervisor_harness_from_env, verification_policy, worker_harness_from_env,
-        };
         // A target/context change must not buy another review of an unchanged
         // rejected delivery. The replicated receipt survives dispatch invalidation.
         let current = self.open_task_store()?.get(&task.id).map_err(fail)?;
@@ -1996,54 +2024,14 @@ impl CasCore {
             error.data = Some(serde_json::json!({"reason": "premerge_repair_requires_new_commit", "dispatch_id": receipt.dispatch_id}));
             return Err(error);
         }
-        let config = self.load_config();
-        let fast_lane =
-            crate::fast_lane::owns_review(&self.cas_root, task, repo, Some((source, target)));
-        use crate::tools::core::task::lifecycle::report_proof::require_report_verdict;
-        let report = require_report_verdict(&self.cas_root, config.verification_enabled(), &current, task)
+        if !self.load_config().verification_enabled() {
+            return Ok(None);
+        }
+        let report = require_report_verdict(&self.cas_root, true, &current, task)
             .and_then(|gate| gate.retire_stale(&self.cas_root))
             .map_err(|message| fail(crate::gates::tag("G-68", message)))?;
-        if (task.task_type == cas_types::TaskType::Epic && !report.covered())
-            || (task.depth == cas_types::TaskDepth::Light && !fast_lane && !report.covered())
-            || !config.verification_enabled()
-            || (!report.covered()
-                && !verification_policy(supervisor_harness_from_env(), worker_harness_from_env())
-                    .task_required())
-        {
-            return Ok(None);
-        }
-        let latest =
-            cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id).map_err(fail)?;
-        let recorded = latest.is_some()
-            || self
-                .open_verification_store()?
-                .get_latest_for_task(&task.id)
-                .map_err(fail)?
-                .is_some();
-        if !recorded
-            && !fast_lane
-            && !report.covered()
-            && review_tier::tier_for_delivery(task, repo)
-                .is_some_and(|tier| tier.tier == review_tier::VerificationTier::Mechanical)
-        {
-            return Ok(None);
-        }
-        if !recorded
-            && !fast_lane
-            && !report.covered()
-            && !crate::rapid_response::verification_sampled(&task.id)
-            && crate::rapid_response::active_for_task_at(&self.cas_root, task, None).is_some_and(
-                |window| {
-                    crate::rapid_response::record_skip(
-                        &self.cas_root,
-                        &window,
-                        &task.id,
-                        "verification",
-                        "pre-merge verification not sampled (one task in four runs it)",
-                    )
-                },
-            )
-        {
+        let latest = cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id).map_err(fail)?;
+        if !review_required(&self.cas_root, task, repo, source, target, &report, latest.is_some())? {
             return Ok(None);
         }
         // A peer machine's committed evidence lands where the verifier reads,

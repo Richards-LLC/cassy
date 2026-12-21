@@ -20,7 +20,7 @@ use merge_target::*;
 pub use branch_ci::delivery_tip_ci_conclusion;
 pub use branch_ci::{delivery_ci_pending, delivery_tip_ci_reading, rerun_workflow_run, retry_ci_status, standing_ci_reads};
 pub use branch_ci::{check_runs_still_running, check_suite_passed};
-pub use landing_candidate::{REVIEW_AWAITS_BUILD, REVIEW_HOLD_REASONS, candidate_ci_status, review_hold, stage_parked};
+pub use landing_candidate::{REVIEW_HOLD_REASONS, candidate_ci_status, stage_parked};
 pub(crate) use branch_ci::{delivery_tip_rust_tests};
 
 // Epic close has stricter required-check and exact-tree rules than lane CI.

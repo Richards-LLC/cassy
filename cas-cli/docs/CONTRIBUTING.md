@@ -128,16 +128,25 @@ and disables Cassy previews. This setting does not change model selection.
   and stderr. Claude keeps control of failures, image results and results it
   already saved (`persistedOutputPath`).
 - Cassy's `mcp_execute` and `mcp_search` use the same text budget. A smaller
-  `max_length` reduces it. Retrieval paths survive even a tiny limit. Proxy
-  images share 128 KiB of base64 per call. Large PNG and JPEG screenshots get
-  JPEG previews when decoding and size limits permit. Use the originals for
-  pixel checks and for any images omitted from a batch.
+  `max_length` reduces it. When necessary the retrieval handle and error
+  code take precedence over a tiny limit. Proxy images share 128 KiB of
+  base64 per call. Large PNG and JPEG screenshots get JPEG previews when
+  decoding and size limits permit. Use the originals for pixel checks.
+  Failed batches keep their error status and identify the first failed
+  call in the preview. JSON-RPC failures count both message and data.
 
-Paths refer to private local temporary directories. Read the file directly
-before temporary storage is cleaned. Images in batches are numbered from 1.
-No automatic publication occurs. If saving fails, Cassy logs a warning and
-keeps the original inline. Byte counts describe payloads before JSON framing.
-They cannot identify cache hits or predict quota savings.
+For a full proxy response, pass the displayed `cas-output:…` handle as
+`mcp_execute`'s `code` in the same registered session. This returns the
+original result or error once per request without running the tool again.
+The server checks the agent, role, factory session and current task leases.
+It holds up to 64 recent responses in memory, dropping the oldest above
+64 MiB of payload and always keeping the newest. Handles expire on eviction
+or server restart. No proxy originals are written to temporary files.
+
+Claude Bash paths point to local temporary files accessible to the same
+Unix account. Read them before temporary storage is cleaned. If saving fails,
+Cassy logs a warning and keeps the shell output inline. No automatic
+publication occurs. Payload sizes cannot establish cache hits or quota savings.
 
 ### Factory worker account selection
 

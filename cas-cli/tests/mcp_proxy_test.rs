@@ -239,27 +239,11 @@ command = "cas-f7ac-intentionally-missing-upstream"
 async fn mcp_execute_previews_large_results_without_losing_failure_evidence() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use cas::mcp::{CasCore, CasService};
-    use cmcp_core::{PreparedProxyCall, ProxyCallInterceptor};
+    use cas_types::AgentRole;
+    use cmcp_core::{ExternalToolAllowlistPolicy, ExternalToolRoute};
     use rmcp::handler::server::wrapper::Parameters;
-    use rmcp::model::{CallToolResult, ContentBlock};
+    use rmcp::model::{CallToolResult, ContentBlock, ErrorCode};
     use std::sync::Arc;
-
-    struct Screenshot(CallToolResult);
-    impl ProxyCallInterceptor for Screenshot {
-        fn prepare<'a>(
-            &'a self,
-            _: &'a ProxyCaller,
-            _: &'a str,
-            _: &'a str,
-            arguments: Option<serde_json::Map<String, Value>>,
-        ) -> futures::future::BoxFuture<'a, anyhow::Result<PreparedProxyCall>> {
-            Box::pin(async move {
-                let mut call = PreparedProxyCall::forward(arguments);
-                call.response = Some(self.0.clone());
-                Ok(call)
-            })
-        }
-    }
 
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let home = env.home().to_owned();
@@ -268,8 +252,50 @@ async fn mcp_execute_previews_large_results_without_losing_failure_evidence() {
     let core = CasCore::with_daemon(home.join(".cas"), None, None);
     core.register_agent("preview".into(), "preview".into(), None)
         .unwrap();
-    let engine = Arc::new(ProxyEngine::from_configs(HashMap::new()).await.unwrap());
-    let service = CasService::new(core, Some(engine.clone()));
+    let agents = core.open_agent_store().unwrap();
+    let set_role = |role| {
+        let mut agent = agents.get("preview").unwrap();
+        agent.role = role;
+        agents.update(&agent).unwrap();
+    };
+    set_role(AgentRole::Supervisor);
+    let upstream = ServerConfig::Stdio {
+        command: "python3".into(),
+        args: vec![
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/mock_mcp_neon_server.py"
+            )
+            .into(),
+        ],
+        env: HashMap::new(),
+    };
+    let engine = ProxyEngine::from_configs(HashMap::from([("neon".into(), upstream)]))
+        .await
+        .unwrap();
+    let policy = ExternalToolAllowlistPolicy::new([]).with_supervisor_routes([
+        ExternalToolRoute::new("neon", "run_sql"),
+        ExternalToolRoute::new("neon", "list_projects"),
+    ]);
+    engine.set_policy(Arc::new(policy)).await;
+    let service = CasService::new(core, Some(Arc::new(engine)));
+    let execute = |code: String, max_length| {
+        service.mcp_execute(Parameters(cas_mcp::ExecuteRequest { code, max_length }))
+    };
+    let fetch = |text: &str| {
+        execute(
+            text.split_once("mcp_execute code=")
+                .unwrap()
+                .1
+                .lines()
+                .next()
+                .unwrap()
+                .to_owned(),
+            None,
+        )
+    };
+    let echo = |result| json!({"server":"neon","tool":"list_projects","args":{"result":result}});
+
     for side in [8, 512] {
         let mut png = Vec::new();
         let mut encoder = png::Encoder::new(&mut png, side, side);
@@ -285,16 +311,8 @@ async fn mcp_execute_previews_large_results_without_losing_failure_evidence() {
             ContentBlock::text(log.clone()),
             ContentBlock::image(STANDARD.encode(&png), "image/png"),
         ]);
-        engine
-            .set_call_interceptor(Arc::new(Screenshot(original.clone())))
-            .await;
-        let result = service
-            .mcp_execute(Parameters(cas_mcp::ExecuteRequest {
-                code: "fixture.screenshot({})".into(),
-                max_length: Some(8000),
-            }))
-            .await
-            .unwrap();
+        let code = echo(json!(original)).to_string();
+        let result = execute(code.clone(), Some(8000)).await.unwrap();
         if side == 8 {
             assert_eq!(result, original);
             continue;
@@ -309,20 +327,6 @@ async fn mcp_execute_previews_large_results_without_losing_failure_evidence() {
                 && text.text.starts_with("start ")
                 && text.text.contains("exit 17")
         );
-        let path = |marker| {
-            text.text
-                .split_once(marker)
-                .unwrap()
-                .1
-                .lines()
-                .next()
-                .unwrap()
-        };
-        assert_eq!(
-            std::fs::read_to_string(path("full output at ")).unwrap(),
-            log
-        );
-        assert_eq!(std::fs::read(path("Originals at ")).unwrap(), png);
         assert_eq!(image.mime_type, "image/jpeg");
         assert!(image.data.len() <= 128 * 1024);
         assert!(
@@ -331,7 +335,58 @@ async fn mcp_execute_previews_large_results_without_losing_failure_evidence() {
                 .unwrap()
                 .starts_with(&[0xff, 0xd8])
         );
+        assert_eq!(fetch(&text.text).await.unwrap(), original);
+        set_role(AgentRole::Worker);
+        assert!(
+            execute(code, None)
+                .await
+                .unwrap_err()
+                .message
+                .contains("supervisors only")
+        );
+        assert!(
+            fetch(&text.text)
+                .await
+                .unwrap_err()
+                .message
+                .contains("unavailable")
+        );
+        set_role(AgentRole::Supervisor);
     }
+
+    let sql = json!({"server":"neon","tool":"run_sql","args":{}});
+    let small = execute(sql.to_string(), None).await.unwrap_err();
+    assert_eq!(small.data.unwrap()["data"]["sqlstate"], "42703");
+    let detail = "λ".repeat(24_000);
+    let mut large = sql.clone();
+    large["args"]["detail"] = json!(detail);
+    let error = execute(large.to_string(), None).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::INTERNAL_ERROR);
+    assert_eq!(error.data.as_ref().unwrap()["code"], -32602);
+    assert!(serde_json::to_vec(&error).unwrap().len() <= 16000);
+    let full = fetch(&error.message).await.unwrap_err();
+    assert_eq!(full.data.unwrap()["data"]["detail"], detail);
+
+    let ok = echo(json!(CallToolResult::success(vec![ContentBlock::text(
+        "a".repeat(12_000)
+    )])));
+    let batch = execute(json!([ok, sql, ok]).to_string(), None)
+        .await
+        .unwrap();
+    assert_eq!(batch.is_error, Some(true));
+    let ContentBlock::Text(text) = &batch.content[0] else {
+        panic!()
+    };
+    assert!(text.text.contains("batch call 2 failed") && text.text.len() <= 16000);
+    let original = fetch(&text.text).await.unwrap();
+    assert_eq!(original.is_error, Some(true));
+    assert!(serde_json::to_string(&original).unwrap().contains("42703"));
+    assert!(
+        !std::fs::read_dir(home)
+            .unwrap()
+            .flatten()
+            .any(|f| f.file_name().to_string_lossy().starts_with("cas-output-"))
+    );
 }
 
 // ── Config round-trip ────────────────────────────────────────────────

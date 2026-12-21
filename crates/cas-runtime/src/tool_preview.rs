@@ -8,7 +8,7 @@ pub fn text_budget() -> Option<usize> {
 }
 
 /// One private directory per spill. Only keep it after every write succeeds.
-pub fn private_directory() -> io::Result<TempDir> {
+fn private_directory() -> io::Result<TempDir> {
     let mut builder = tempfile::Builder::new();
     builder.prefix("cas-output-").rand_bytes(16);
     #[cfg(unix)]
@@ -42,6 +42,14 @@ pub fn preview_text(text: &str, budget: usize) -> Option<String> {
         text.len(),
         path.display()
     );
+    Some(head_tail(text, budget, &marker))
+}
+
+/// Fit a retrieval notice and both UTF-8 ends into one payload budget.
+pub fn head_tail(text: &str, budget: usize, marker: &str) -> String {
+    if text.len() + marker.len() <= budget {
+        return format!("{text}{marker}");
+    }
     let half = budget.saturating_sub(marker.len()) / 2;
     let mut head = half;
     let mut tail = text.len() - half;
@@ -56,5 +64,5 @@ pub fn preview_text(text: &str, budget: usize) -> Option<String> {
         inline_bytes = head + marker.len() + text.len() - tail,
         "tool text preview"
     );
-    Some(format!("{}{marker}{}", &text[..head], &text[tail..]))
+    format!("{}{marker}{}", &text[..head], &text[tail..])
 }

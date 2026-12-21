@@ -34,8 +34,10 @@ pub struct ExecuteResult {
     pub text: String,
     /// Images returned by the execution.
     pub images: Vec<ImageResult>,
-    /// Whether any upstream tool result was marked as an error.
+    /// Whether dispatch or an upstream tool failed.
     pub is_error: bool,
+    /// One-based batch position, independent of text truncation.
+    pub first_failed_call: Option<usize>,
 }
 
 /// An image returned from MCP tool execution.
@@ -1146,10 +1148,9 @@ impl ProxyEngine {
         }
 
         let mut json = serde_json::to_string_pretty(&results)?;
-        if let Some(max) = max_length {
-            if json.len() > max {
-                json.truncate(max);
-            }
+        if let Some(mut max) = max_length.filter(|&n| n < json.len()) {
+            while !json.is_char_boundary(max) { max -= 1; }
+            json.truncate(max);
         }
 
         Ok(Value::String(json))
@@ -1184,9 +1185,10 @@ impl ProxyEngine {
     ) -> Result<ExecuteResult> {
         let calls = parse_dispatch(code)?;
 
-        let mut text_parts: Vec<String> = Vec::new();
-        let mut images: Vec<ImageResult> = Vec::new();
+        let mut text_parts = Vec::new();
+        let mut images = Vec::new();
         let mut is_error = false;
+        let mut first_failed_call = None;
 
         if calls.len() == 1 {
             let call = &calls[0];
@@ -1202,7 +1204,6 @@ impl ProxyEngine {
             is_error = result.is_error == Some(true);
             collect_result(&result, &mut text_parts, &mut images);
         } else {
-            // Execute in parallel
             let futures: Vec<_> = calls
                 .iter()
                 .map(|call| {
@@ -1221,10 +1222,11 @@ impl ProxyEngine {
             for (i, result) in results.into_iter().enumerate() {
                 match result {
                     Ok(result) => {
-                        is_error |= result.is_error == Some(true);
+                        if result.is_error == Some(true) { first_failed_call.get_or_insert(i + 1); }
                         collect_result(&result, &mut text_parts, &mut images);
                     }
                     Err(e) => {
+                        first_failed_call.get_or_insert(i + 1);
                         text_parts.push(format!(
                             "[{}.{} error]: {}",
                             public_upstream_id(&calls[i].server),
@@ -1237,16 +1239,14 @@ impl ProxyEngine {
         }
 
         let mut text = text_parts.join("\n\n");
-        if let Some(max) = max_length {
-            if text.len() > max {
-                text.truncate(max);
-            }
+        if let Some(mut max) = max_length.filter(|&n| n < text.len()) {
+            while !text.is_char_boundary(max) { max -= 1; }
+            text.truncate(max);
         }
 
         Ok(ExecuteResult {
-            text,
-            images,
-            is_error,
+            text, images, first_failed_call,
+            is_error: is_error || first_failed_call.is_some(),
         })
     }
 

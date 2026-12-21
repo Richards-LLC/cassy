@@ -520,7 +520,7 @@ pub(super) fn register_coordination_lease_telemetry_and_missing(registry: &mut C
         key: "factory.tool_output_tokens",
         section: "factory",
         name: "Agent Shell Output Cap (tokens)",
-        description: "Factory tool output budget. Codex gets tool_output_token_limit. Claude Bash successes and MCP proxy text keep both ends at four bytes per token, with a local path to the full result. Proxy images share 128 KiB of base64. Read at daemon startup. CAS_FACTORY_TOOL_OUTPUT_TOKENS overrides the setting. 0 disables factory previews.",
+        description: "Factory tool output budget. Codex gets tool_output_token_limit. Claude Bash successes and MCP proxy text keep both ends at four bytes per token, with a Bash file path or a session-scoped proxy handle for the full result. Proxy images share 128 KiB of base64. Read at daemon startup. CAS_FACTORY_TOOL_OUTPUT_TOKENS overrides the setting. 0 disables factory previews.",
         value_type: ConfigType::Int,
         default: "4000",
         constraint: Constraint::Range(0, 100000),

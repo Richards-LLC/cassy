@@ -147,6 +147,8 @@ enum RebuildStatus {
 struct State {
     waiting: Vec<Member>,
     singles: Vec<Member>,
+    /// The active group's retries and bisection halves. Deferred reviews
+    /// stay in waiting, outside the halves that can rejoin after isolation.
     pending_batches: Vec<Vec<Member>>,
     rebuild: Option<Rebuild>,
     candidate: Option<Candidate>,
@@ -198,46 +200,7 @@ impl State {
         self.pending_batches.retain(|batch| !batch.is_empty());
     }
 
-    fn protect(&mut self, candidate: &Candidate, live: Vec<Member>) {
-        if live.is_empty() {
-            return;
-        }
-        if live.len() < candidate.members.len() {
-            self.record_loss(candidate, &live);
-        }
-        // A partially admitted batch can still have peers in review. Give
-        // those that passed their own gates first turn, never their old proof.
-        let (admitted, rest): (Vec<Member>, Vec<Member>) = live.into_iter()
-            .partition(|member| candidate.admitted.iter().any(|own| own.task == member.task));
-        if !rest.is_empty() {
-            self.pending_batches.insert(0, rest);
-            // Rejoin bisected halves on the first loss. A later loss must
-            // not bring back peers set aside on the previous pass.
-            if self.rebuild.as_ref().is_some_and(|prior| matches!(prior.status, RebuildStatus::First)) {
-                self.rebatch_pending();
-            }
-        }
-        if !admitted.is_empty() {
-            self.pending_batches.insert(0, admitted);
-        }
-    }
-
-    fn take_batch(&mut self) -> Vec<Member> {
-        // An aborted publication can return survivors to the general queue.
-        if let Some(prior) = &self.rebuild {
-            let retry: Vec<_> = self.waiting.extract_if(.., |member| prior.members.contains(member)).collect();
-            if !retry.is_empty() {
-                return retry;
-            }
-        }
-        if self.pending_batches.is_empty() {
-            std::mem::take(&mut self.waiting)
-        } else {
-            self.pending_batches.remove(0)
-        }
-    }
-
-    fn record_loss(&mut self, candidate: &Candidate, live: &[Member]) {
+    fn record_loss(&mut self, candidate: &Candidate, live: &[Member], cause: &str) {
         if let Some(prior) = &mut self.rebuild
             && prior.base == candidate.base
             && prior.members.iter().any(|member| live.contains(member))
@@ -246,7 +209,7 @@ impl State {
             if matches!(prior.status, RebuildStatus::First) {
                 let departed = candidate.members.iter().filter(|member| !live.contains(member))
                     .map(|member| member.task.as_str()).collect::<Vec<_>>().join(", ");
-                prior.status = RebuildStatus::Repeated { departed };
+                prior.status = RebuildStatus::Repeated { departed: format!("{departed} {cause}") };
             }
         } else {
             self.rebuild = Some(Rebuild {
@@ -254,13 +217,6 @@ impl State {
                 members: live.to_vec(), status: RebuildStatus::First,
             });
         }
-    }
-
-    /// Spend the in-flight proof and keep the unchanged members together.
-    fn dissolve(&mut self, task: &str) -> Candidate {
-        let candidate = self.candidate.take().expect("candidate in flight");
-        self.protect(&candidate, candidate.members.iter().filter(|own| own.task != task).cloned().collect());
-        candidate
     }
 
     fn remember_retired(&mut self, commits: &[String]) {
@@ -541,6 +497,64 @@ impl Engine<'_> {
         red.next().is_none().then_some(first)
     }
 
+    /// Scheduling only. A review may already stand before the full suite
+    /// allows admission. Read its dispatch and verdict in one snapshot.
+    fn approved(&self, member: &Member, tip: &str, candidate: &Candidate) -> bool {
+        let Ok((dispatch, verdict)) = cas_store::current_verification(self.root, &member.task) else { return false };
+        let Some(dispatch) = dispatch else {
+            // A delivery exempt from review can have passed its own gates.
+            return candidate.admitted.iter().any(|own| own.task == member.task && own.review.is_none());
+        };
+        if dispatch.state != cas_types::VerificationDispatchState::Resolved
+            || !verdict.is_some_and(|v| v.status == cas_types::VerificationStatus::Approved)
+        {
+            return false;
+        }
+        let Ok(Some(review)) = super::super::premerge_verification::candidate_for_dispatch(self.root, &dispatch)
+            else { return false };
+        review.task_id == member.task && review.source_sha == member.sha
+            && review.source_branch == member.branch && review.target_branch == self.target
+            && queue_repo(&review.repository) == queue_repo(self.repo)
+            && review.tree_on(tip).is_ok()
+            && crate::store::open_task_store(self.root).ok().and_then(|store| store.get(&member.task).ok())
+                .is_some_and(|task| review.validate(self.root, &task).is_ok())
+    }
+
+    /// Keep a displaced group ahead of arrivals. If only some are approved,
+    /// defer the rest outside the bisection queue. No admission carries over.
+    fn survivors(&self, state: &mut State, candidate: &Candidate, live: Vec<Member>, tip: &str, cause: &str) -> Vec<Member> {
+        if live.is_empty() {
+            return live;
+        }
+        if live.len() < candidate.members.len() {
+            state.record_loss(candidate, &live, cause);
+        }
+        if live.len() == 1 {
+            return live;
+        }
+        let (approved, rest): (Vec<_>, Vec<_>) = live.into_iter()
+            .partition(|member| self.approved(member, tip, candidate));
+        if approved.is_empty() {
+            return rest;
+        }
+        state.waiting.splice(0..0, rest);
+        approved
+    }
+
+    fn protect(&self, state: &mut State, candidate: &Candidate, live: Vec<Member>, tip: &str) {
+        let survivors = self.survivors(state, candidate, live, tip, "left the batch");
+        if !survivors.is_empty() {
+            state.pending_batches.insert(0, survivors);
+        }
+    }
+
+    fn dissolve(&self, state: &mut State, task: &str) -> Candidate {
+        let candidate = state.candidate.take().expect("candidate in flight");
+        let live = candidate.members.iter().filter(|own| own.task != task).cloned().collect();
+        self.protect(state, &candidate, live, &candidate.base);
+        candidate
+    }
+
     fn commit_merge(
         &self,
         retired: &[String],
@@ -646,7 +660,19 @@ impl Engine<'_> {
         let (again, held): (Vec<Unbuilt>, Vec<Unbuilt>) = std::mem::take(&mut state.unbuilt).into_iter()
             .partition(|unbuilt| unbuilt.cause == Cause::Publication || unbuilt.base != tip);
         state.unbuilt = held;
-        state.waiting.extend(again.into_iter().map(|unbuilt| unbuilt.member));
+        // A failed push belongs to one batch. Retry it intact, even when
+        // target progress has cleared the stall history.
+        let mut retry = Vec::new();
+        for unbuilt in again {
+            if unbuilt.cause == Cause::Publication {
+                retry.push(unbuilt.member);
+            } else {
+                state.waiting.push(unbuilt.member);
+            }
+        }
+        if !retry.is_empty() {
+            state.pending_batches.insert(0, retry);
+        }
         state.unbuilt.retain(|unbuilt| standing(&unbuilt.member));
         // Enqueue already counted these deliveries as queued. Give them a
         // fresh proof on the new base without consulting the old head's CI.
@@ -674,7 +700,7 @@ impl Engine<'_> {
                 if !git.is_ancestor(&head, tip) {
                     self.retire(state, &candidate);
                 }
-                state.protect(&candidate, live);
+                self.protect(state, &candidate, live, tip);
             } else {
                 match self.runs(&head).map(|runs| proof(self.policy, &runs, candidate.published_at)) {
                     Some(Proof::Cancelled { .. }) if !candidate.republished => {
@@ -693,10 +719,11 @@ impl Engine<'_> {
                             state.red.extend(candidate.members.iter().map(red));
                             state.rebatch_pending();
                         } else if let Some(culprit) = culprit {
-                            let mut reduced = candidate.members;
+                            let mut reduced = candidate.members.clone();
                             state.red.push(red(&reduced.remove(culprit)));
                             state.rebatch_pending();
-                            next = Some((reduced, true, false));
+                            let survivors = self.survivors(state, &candidate, reduced, tip, "failed CI");
+                            next = Some((survivors, true, false));
                         } else {
                             let mid = candidate.members.len().div_ceil(2);
                             let mut left = candidate.members;
@@ -715,14 +742,34 @@ impl Engine<'_> {
         if state.candidate.is_none() {
             let (members, reproof, republished) = match next {
                 Some(next) => next,
+                None if !state.pending_batches.is_empty() => (state.pending_batches.remove(0), false, false),
                 None if !state.singles.is_empty() => (vec![state.singles.remove(0)], false, false),
-                None => (state.take_batch(), false, false),
+                None => (std::mem::take(&mut state.waiting), false, false),
             };
             self.build(state, tip, members, reproof, republished);
         }
         // A review waits only for a delivery the queue still holds.
         let queued: Vec<String> = state.members().map(|member| member.task.clone()).collect();
         state.unreviewed.retain(|task| queued.contains(task));
+    }
+
+    /// The active lead owns the default branch queue, including deliveries
+    /// from remote trains. Only the lead's machine can enqueue this action.
+    fn stall_recipient(&self, affected: &[&Member]) -> Result<Option<crate::supervisor_notices::Recipient>, crate::error::CasError> {
+        use crate::supervisor_notices::{Recipient, delivery_recovery_recipient, is_live};
+        if let Some(crown) = crate::cloud::crown::snapshot(self.root)
+            && crown.holder.expires_at > chrono::Utc::now() && lead_only_branch(&self.git(), self.target)
+        {
+            return Ok(crate::store::open_agent_store(self.root)?.list(None)?.iter()
+                .find(|agent| agent.id == crown.holder.agent_id && is_live(agent)).map(Recipient::agent));
+        }
+        let tasks = crate::store::open_task_store_local(self.root)?;
+        for member in affected {
+            if let Some(owner) = delivery_recovery_recipient(self.root, &tasks.get(&member.task)?, None)? {
+                return Ok(Some(owner));
+            }
+        }
+        Ok(None)
     }
 
     /// Only a published rebuild with the same tips after two lost peers is a
@@ -732,10 +779,8 @@ impl Engine<'_> {
         let RebuildStatus::Repeated { departed } = &history.status else { return Ok(()) };
         let affected: Vec<_> = candidate.members.iter()
             .filter(|member| member.parked && history.members.contains(member)).collect();
-        let Some(first) = affected.first() else { return Ok(()) };
-        let task = crate::store::open_task_store_local(self.root)?.get(&first.task)?;
-        let Some(recipient) = crate::supervisor_notices::delivery_recovery_recipient(self.root, &task, None)?
-            else { return Ok(()) };
+        if affected.is_empty() { return Ok(()) }
+        let Some(recipient) = self.stall_recipient(&affected)? else { return Ok(()) };
 
         let now = chrono::Utc::now();
         let age = |at: chrono::DateTime<chrono::Utc>| {
@@ -758,7 +803,7 @@ impl Engine<'_> {
         crate::supervisor_notices::enqueue_once(
             self.root, &recipient, "landing_rebuild_stall",
             &format!(
-                "Landing stalled on {}@{:.12} ({progress}). Rebuilding {tips} again ({wait}) because another delivery left the batch ({departed}). \
+                "Landing stalled on {}@{:.12} ({progress}). Rebuilding {tips} again ({wait}) because {departed}. \
                  Keep repairs queued. When candidate {:.12} passes CI, retry worktree_merge for the listed deliveries.",
                 self.target, history.base, candidate.head(),
             ),
@@ -771,7 +816,7 @@ impl Engine<'_> {
     fn enqueue(&self, state: &mut State, member: &Member) {
         let keep = |own: &Member| own.task != member.task || own == member;
         if state.candidate.as_ref().is_some_and(|candidate| candidate.members.iter().any(|own| !keep(own))) {
-            let spent = state.dissolve(&member.task);
+            let spent = self.dissolve(state, &member.task);
             self.retire(state, &spent);
         }
         state.waiting.retain(keep);
@@ -870,7 +915,7 @@ impl Engine<'_> {
         let Some(gone) = candidate.members.iter().find(|own| (self.standing)(own) == Some(false)).cloned() else {
             return candidate.members.iter().try_for_each(|own| self.measure(own));
         };
-        let spent = state.dissolve(&gone.task);
+        let spent = self.dissolve(state, &gone.task);
         self.retire(state, &spent);
         Err(Hold { code: Some(code::PROOF_SPENT), ..pending(&member.sha, None, format!(
             "Landing candidate {}: {} is no longer parked at its commit for {} in this repository, so the proof is spent. The next pass proves what still stands.\n\n",
@@ -902,18 +947,21 @@ impl Engine<'_> {
             ) });
         }
         if let Some(index) = state.unbuilt.iter().position(|unbuilt| own(&unbuilt.member)) {
-            // Reported once; the next pass builds it again.
-            let unbuilt = state.unbuilt.remove(index);
-            state.waiting.push(unbuilt.member);
+            let unbuilt = &state.unbuilt[index];
             let code = match unbuilt.cause {
                 Cause::Conflict => code::CONFLICT,
                 Cause::Generation => code::NOT_GENERATED,
                 Cause::Publication => code::NOT_PUBLISHED,
             };
-            return Err(refused(code, format!(
+            let hold = refused(code, format!(
                 "LANDING CANDIDATE NOT BUILT: {} at {} has no candidate on {} at {}: {}. No merge was attempted. Fix that, then retry worktree_merge, which builds the candidate again.",
                 member.task, member.sha, self.target, unbuilt.base, unbuilt.reason,
-            )));
+            ));
+            // A failed publication retries as a group on the next pass.
+            if unbuilt.cause != Cause::Publication {
+                state.waiting.push(state.unbuilt.remove(index).member);
+            }
+            return Err(hold);
         }
         if !state.candidate.as_ref().is_some_and(|candidate| candidate.base == tip && candidate.position(member).is_some()) {
             let note = match state.candidate.as_ref() {
@@ -998,7 +1046,7 @@ impl Engine<'_> {
         self.measure_candidate(state, member)?;
         let head = proven.receipt.head.as_str();
         if proven.batch() && let Err(error) = covers {
-            let spent = state.dissolve(&member.task);
+            let spent = self.dissolve(state, &member.task);
             state.singles.push(member.clone());
             self.retire(state, &spent);
             return Err(pending(&member.sha, None, format!(
@@ -1755,6 +1803,76 @@ mod tests {
         assert!(fixture.state().members().next().is_none(), "a landed delivery never rejoins the queue");
     }
 
+    /// A build can finish and review can approve a delivery while another
+    /// required job is running. No admission exists at that point.
+    #[test]
+    fn reviewed_survivors_stay_together_through_target_move_and_bisection() {
+        use super::super::super::premerge_verification::context_digest;
+        use cas_types::{Verification, VerificationProofBoundary, VerificationProvenance, VerificationStatus};
+        let fixture = Fixture::new();
+        let root = fixture.root();
+        let tasks = crate::store::open_task_store(root).unwrap();
+        let (a, b, c, d) = (fixture.delivery("a"), fixture.delivery("b"), fixture.delivery("c"), fixture.delivery("d"));
+        fixture.stage(&[a.clone(), b.clone(), c.clone(), d.clone()]);
+        let batch = fixture.candidate();
+        fixture.checks(batch.head(), &complete_except("suite shard 2/3", None));
+        fixture.write(".cas/config.toml", "[project]\ncanonical_id = \"landing-fixture\"\n[verification]\nenabled = true\n");
+        let core = CasCore::with_daemon(root.to_path_buf(), None, None);
+        let supervisor = cas_types::Agent::new_with_role("lead".into(), "lead".into(), cas_types::AgentRole::Supervisor);
+        crate::store::open_agent_store(root).unwrap().register(&supervisor).unwrap();
+        core.set_agent_id_for_testing(supervisor.id.clone());
+        for member in [&a, &b, &c] {
+            // Bind a real review in the local project, with main as its worktree parent.
+            let mut task = fixture.task(member);
+            task.deliverables.work_target = None;
+            tasks.update(&task).unwrap();
+            crate::store::open_worktree_store(root).unwrap().add(&cas_types::Worktree::new(
+                task.id.clone(), member.branch.clone(), "main".into(), fixture.repo.join(&task.id),
+            )).unwrap();
+            let candidate = core.build_verification_candidate_sync(&task, &fixture.repo, &member.branch, "main",
+                context_digest(root, &task).unwrap(), None).unwrap();
+            let dispatch = cas_store::create_verification_dispatch_bound(root, &task.id, &supervisor.id, &supervisor.id,
+                &VerificationProofBoundary::task_at(candidate.proof), chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
+            if member == &c { continue }
+            let mut verdict = Verification::new(format!("ver-{}", task.id), task.id);
+            verdict.status = VerificationStatus::Approved;
+            verdict.provenance = VerificationProvenance::SupervisorDirect;
+            verdict.agent_id = Some(supervisor.id.clone());
+            verdict.issuer_agent_id = Some(supervisor.id.clone());
+            verdict.dispatch_id = Some(dispatch.id.clone());
+            let mut db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+            let tx = db.transaction().unwrap();
+            cas_store::add_verification_with_conn(&tx, &verdict).unwrap();
+            assert!(cas_store::resolve_verification_dispatch_with_conn(&tx, &dispatch.id, &supervisor.id, None, true).unwrap().is_some());
+            tx.commit().unwrap();
+        }
+        assert_eq!(waits_on(&fixture.admit(&a).unwrap_err()), batch.head());
+        assert!(fixture.candidate().admitted.is_empty());
+        let mut withdrawn = fixture.task(&d);
+        withdrawn.status = cas_types::TaskStatus::InProgress;
+        tasks.update(&withdrawn).unwrap();
+        fixture.stage(&[]);
+        assert_eq!(fixture.candidate().members, [a.clone(), b.clone()], "pending C must not delay approved A and B");
+        let moved = fixture.move_main("peer");
+        fixture.stage(&[fixture.delivery("fresh")]);
+        let rebuilt = fixture.candidate();
+        assert_eq!(rebuilt.base, moved);
+        assert_eq!(rebuilt.members, [a.clone(), b.clone()]);
+        assert!(fixture.state().rebuild.is_none());
+        let red = complete_except("suite shard 2/3", Some("failure"));
+        fixture.checks(rebuilt.head(), &red);
+        fixture.stage(&[]);
+        let left = fixture.candidate();
+        assert_eq!(left.members, [a]);
+        fixture.checks(left.head(), &red);
+        fixture.stage(&[]);
+        let right = fixture.candidate();
+        assert_eq!(right.members, [b.clone()], "isolating A must not rejoin deferred C");
+        assert!(fixture.state().rebuild.is_none(), "bisection alone is not repeated displacement");
+        fixture.checks(right.head(), &complete());
+        assert_eq!(fixture.admit(&b).unwrap().proven.receipt.head, right.head());
+    }
+
     /// GH #2967: consecutive withdrawals and fresh arrivals on one target.
     #[test]
     fn approved_survivors_land_despite_churn() {
@@ -1773,6 +1891,17 @@ mod tests {
         };
         let start = std::time::Instant::now();
         let (a, b, c, d) = (fixture.delivery("a"), fixture.delivery("b"), fixture.delivery("c"), fixture.delivery("d"));
+        // The local lead owns main even when the first survivor's epic is remote.
+        let mut epic = cas_types::Task::new("cas-parent".into(), "Remote train".into());
+        epic.task_type = cas_types::TaskType::Epic;
+        epic.epic_verification_owner = Some("remote".into());
+        tasks.add(&epic).unwrap();
+        tasks.add_dependency(&cas_types::Dependency::new(a.task.clone(), epic.id, cas_types::DependencyType::ParentChild)).unwrap();
+        let now = chrono::Utc::now();
+        crate::cloud::crown::record(fixture.root(), "landing-fixture", &crate::cloud::crown::Holder {
+            agent_id: supervisor.id.clone(), name: supervisor.name.clone(), machine: "local".into(), renewed_at: now,
+            expires_at: now + chrono::Duration::minutes(10), epoch: 1, renewal_count: 1,
+        }, now).unwrap();
         let repair = fixture.delivery("repair");
         fixture.stage(&[a.clone(), b.clone(), c.clone(), d.clone()]);
         let first = fixture.candidate();
@@ -1847,10 +1976,15 @@ mod tests {
         fixture.stage(&[fixture.delivery("g")]);
         assert_eq!(fixture.candidate().members, [replacement.clone(), e.clone()]);
         assert_eq!(notices().len(), 1);
-        withdraw(&e);
+        let red = complete_except("suite shard 2/3", Some("failure"));
+        fixture.checks(fixture.candidate().head(), &red);
+        fixture.checks(&e.sha, &red);
+        fixture.stage(&[]);
         fixture.stage(&[]);
         assert_eq!(fixture.candidate().members, [replacement]);
+        assert!(fixture.candidate().reproof);
         assert_eq!(notices().len(), 2, "a new target re-arms the warning");
+        assert!(notices().iter().any(|notice| notice.prompt.contains(&e.task) && notice.prompt.contains("failed CI")));
     }
 
     /// cas-8ac3: a proof covers the deliveries as they were proven. A member

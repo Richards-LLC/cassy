@@ -69,19 +69,28 @@ fn every_wake_attempt_state_reads_differently() {
     );
 }
 
-/// A confirmed surfacing outranks whatever the nudge did: the message
-/// demonstrably reached a turn.
+/// A confirmed surfacing is reported whatever the nudge did: the message
+/// demonstrably reached a turn. GH #2949: that observation never stands in
+/// for the nudge, so an absent, failed and fired wake still read apart.
 #[test]
 fn an_observed_wake_reports_the_surfacing_regardless_of_the_nudge() {
     use cas_store::{ObservationStatus, WakeAttempt};
-    for attempt in [
+    let mut lines: Vec<String> = [
         WakeAttempt::Fired,
         WakeAttempt::Failed,
         WakeAttempt::NotAttempted,
-    ] {
+    ]
+    .into_iter()
+    .map(|attempt| {
         let line = super::wake_attempt_narrative(attempt, ObservationStatus::Observed);
-        assert!(line.contains("injected into a turn"), "{attempt}: {line}");
-    }
+        assert!(line.contains("recipient activity was observed"), "{attempt}: {line}");
+        assert_eq!(line.contains("Cassy nudged"), attempt == WakeAttempt::Fired, "{attempt}: {line}");
+        line
+    })
+    .collect();
+    lines.sort();
+    lines.dedup();
+    assert_eq!(lines.len(), 3, "{lines:?}");
 }
 
 /// cas-ac7e (GH #130): the 7183 shape — delivered per the writer, with
@@ -268,6 +277,14 @@ fn message_report_is_enriched_only_by_target_codex_rollout_records() {
     assert!(report.wake_evidence.as_deref().is_some_and(|evidence| {
         evidence.contains("task_started") && evidence.contains("rollout-live-worker")
     }));
+    // GH #2949: rollout activity names no message, so status claims no
+    // message-specific receipt and no wake Cassy did not attempt.
+    let narrative = super::wake_attempt_narrative(report.wake_attempt, report.wake);
+    let verdict = super::recipient_verdict(&report, chrono::Utc::now(), 1800);
+    for line in [narrative, verdict] {
+        assert!(line.contains("recipient activity was observed"), "{line}");
+        assert!(!line.contains("started with this message") && !line.contains("shown in its own turn"), "{line}");
+    }
 }
 
 #[test]

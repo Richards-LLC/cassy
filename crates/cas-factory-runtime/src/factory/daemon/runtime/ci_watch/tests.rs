@@ -321,9 +321,8 @@ pub fn delivery_wake_arms_no_ci_watch_that_cannot_fire_cas_be96() {
 /// cas-0bc1 (soundwave and prowl, Nov 22): each pending `ci_completed`
 /// reminder and each parked delivery cost one run read per commit per 30 s
 /// poll, and exhausted the shared quota (4,319 core calls an hour). Forty
-/// commits over ten polls cost one run list a poll; a commit the list cuts
-/// off costs one read of its own per cache lifetime, counted across the
-/// expiry; a finished commit's check-runs are read once until its runs change.
+/// commits over ten polls cost one run list a poll. When the page no
+/// longer covers them, the same watches share the background allowance.
 // app-test #[test]
 pub fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
     use super::super::queue_and_events;
@@ -351,13 +350,27 @@ pub fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
     std::fs::create_dir_all(&dir).unwrap();
     let write = |name: &str, body: serde_json::Value| std::fs::write(dir.join(name), body.to_string()).unwrap();
     write("runs.json", serde_json::json!({"workflow_runs": []}));
-    write("by-sha.json", serde_json::json!({"workflow_runs": []}));
     write("checks.json", serde_json::json!({"check_runs": []}));
     let gh = dir.join("gh");
-    crate::test_paths::warm_stub(&gh, &format!(
-        "#!/bin/sh\necho \"$@\" >> '{dir}/calls.log'\ncase \"$4\" in\nrepos/org/repo/actions/runs) case \"$*\" in *head_sha=*) cat '{dir}/by-sha.json' ;; *) cat '{dir}/runs.json' ;; esac ;;\nrepos/org/repo/commits/*/check-runs) cat '{dir}/checks.json' ;;\nrepos/org/repo/actions/runs/7/jobs) cat '{dir}/jobs.json' ;;\nrepos/org/repo/branches/*) cat '{dir}/branch.json' ;;\n*) exit 97 ;;\nesac\n",
-        dir = dir.display(),
-    ));
+    crate::test_paths::warm_stub(&gh, &r#"#!/bin/sh
+if [ "$1" = repo ]; then echo '{"nameWithOwner":"org/repo"}'; exit 0; fi
+echo "$@" >> 'DIR/calls.log'
+case "$4" in
+  repos/org/repo/actions/runs) case "$6" in
+    head_sha=FIRST) exit 1 ;;
+    head_sha=LAST) printf 'HTTP/2.0 200 OK\nEtag: current\n\n'; cat 'DIR/by-sha.json' ;;
+    head_sha=*) case "$*" in
+      *"If-None-Match: empty"*) printf 'HTTP/2.0 304 Not Modified\n\n'; exit 1 ;;
+      *) printf 'HTTP/2.0 200 OK\nEtag: empty\n\n{"workflow_runs":[]}' ;;
+    esac ;;
+    *) cat 'DIR/runs.json' ;;
+  esac ;;
+  repos/org/repo/commits/*/check-runs) cat 'DIR/checks.json' ;;
+  repos/org/repo/actions/runs/7/jobs) cat 'DIR/jobs.json' ;;
+  repos/org/repo/branches/*) cat 'DIR/branch.json' ;;
+  *) exit 97 ;;
+esac
+"#.replace("DIR", &dir.display().to_string()).replace("FIRST", &shas[0]).replace("LAST", &shas[PARKED - 1]));
     let calls = || std::fs::read_to_string(dir.join("calls.log")).map_or(0, |log| log.lines().count());
     // Polls are 30 s apart, past the shared run list's lifetime (cas-2c0b8).
     let transport = || {
@@ -378,10 +391,8 @@ pub fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
     poll(POLLS);
     assert!(calls() <= POLLS + 1, "{} core calls for {PARKED} commits over {POLLS} polls", calls());
 
-    // Its runs finish: the first look reads the run list and its checks (the
-    // list holds every run of the repo, so it is the commit's runs too); four
-    // more polls add only their run lists.
-    let sha = &shas[0];
+    // All readers sharing the same page can share its checks.
+    let sha = &shas[PARKED - 1];
     let run = |attempt: u64, status: &str| serde_json::json!({"workflow_runs": [{"id": 7, "run_attempt": attempt,
         "name": "CI", "head_branch": "factory/x", "head_sha": sha, "html_url": "https://github.test/runs/7",
         "status": status, "conclusion": (status == "completed").then_some("success"), "event": "push", "check_suite_id": 7}]});
@@ -389,12 +400,12 @@ pub fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
         "conclusion": "success", "check_suite": {"id": 7}}]}));
     write("runs.json", run(1, "completed"));
     let before = calls();
+    let shared = transport();
     for _ in 0..5 {
-        let transport = transport();
-        assert_eq!(transport.runs_for_sha(sha).unwrap().len(), 1);
-        assert_eq!(transport.check_runs_for_sha(sha).unwrap().unwrap().len(), 1);
+        assert_eq!(shared.runs_for_sha(sha).unwrap().len(), 1);
+        assert_eq!(shared.check_runs_for_sha(sha).unwrap().unwrap().len(), 1);
     }
-    assert_eq!(calls() - before, 2 + 4);
+    assert_eq!(calls() - before, 2);
 
     // A rerun is seen in the run list, and the finished checks are read again.
     write("runs.json", run(2, "in_progress"));
@@ -417,34 +428,82 @@ pub fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
     }
     assert_eq!(calls() - before, 2);
 
-    // Now the newest 100 runs cut every parked commit off. Each is read by its
-    // own request once, not once a poll, and again only after its cache
-    // expires: the recurring refresh is counted across the expiry.
+    // Two fired deliveries share the rotation with pending rows. The first
+    // probe fails permanently. The last also has two new manual subscribers.
+    let reminders = crate::store::open_reminder_store(&root).unwrap();
+    for index in [0, PARKED - 1] {
+        let mut task = tasks.get(&format!("cas-0bc1-{index}")).unwrap();
+        task.status = cas_types::TaskStatus::AwaitingMerge;
+        task.deliverables.factory_branch_anchor = Some(shas[index].clone());
+        tasks.update(&task).unwrap();
+        let row = reminders.list_for_task(&task.id).unwrap().remove(0);
+        reminders.mark_fired(row.id, Some(&serde_json::json!({"event_type": "ci_completed",
+            "data": {"sha": shas[index], "runs": [{"id": 7, "attempt": 1}]}}))).unwrap();
+    }
+    for (target, filter) in [("peer", serde_json::json!({"sha": sha})),
+                              ("other", serde_json::json!({"sha": sha, "workflow": "CI"}))] {
+        reminders.create_with_scope(&owner.id, Some(target), "new watch", cas_store::ReminderTriggerType::Event,
+            None, Some("ci_completed"), Some(&filter), 0, Some("bc1"), None, true, None).unwrap();
+    }
+    git(&project, &["init", "-q"]);
+    git(&project, &["remote", "add", "origin", "https://github.com/org/repo.git"]);
+    env.set(crate::github_repo::GH_BIN_ENV, &gh);
+    // Simulate a restart with a completed answer on disk and no local
+    // observation of this attempt under the new account.
+    env.set("GH_TOKEN", "restarted-fixture");
+    crate::gh_budget::remember(&crate::gh_budget::check_runs_key("org/repo", sha, &ci_host()),
+        &std::fs::read(dir.join("checks.json")).unwrap());
+    crate::gh_budget::conditional_read_by(
+        &ci_cache_key(&format!("runs-by-sha org/repo {sha}")), |_| Duration::ZERO,
+        |_| Ok::<_, CiWatchError>(crate::gh_budget::Conditional::Modified {
+            body: run(1, "completed").to_string().into_bytes(), etag: Some("previous".into()),
+        }),
+    ).unwrap();
+    write("by-sha.json", run(2, "completed"));
+    write("checks.json", serde_json::json!({"check_runs": [{"id": 2, "name": "CI", "status": "in_progress",
+        "conclusion": null, "check_suite": {"id": 7}}]}));
     let others: Vec<_> = (0..100u64).map(|n| serde_json::json!({"id": 1000 + n, "run_attempt": 1,
         "name": "CI", "head_branch": "main", "head_sha": format!("{:040x}", 5000 + n),
         "html_url": "https://github.test/runs/x", "status": "completed", "conclusion": "success",
         "event": "push", "check_suite_id": 1000 + n})).collect();
     write("runs.json", serde_json::json!({"workflow_runs": others}));
     let before = calls();
-    poll(POLLS);
-    assert_eq!(calls() - before, POLLS + PARKED, "one run list a poll, one read of its own per cut-off commit");
-    let before = calls();
-    poll(POLLS);
-    assert_eq!(calls() - before, POLLS, "no cut-off commit is read again before its cache expires");
-    age_gh_cache(env.home(), 40 * 60);
-    let before = calls();
-    poll(POLLS);
-    assert_eq!(calls() - before, POLLS + PARKED, "expiry costs one read per cut-off commit, not one a poll");
-
-    let condition = CiCompleted { sha: sha.clone(), workflow: Some("CI".into()) };
-    let before = calls();
-    for status in ["in_progress", "completed", "completed"] {
-        write("by-sha.json", run(3, status));
+    let mut reached = 0;
+    for tick in 0..2 * POLLS {
+        env.set("CAS_TEST_GH_BUDGET_NOW", (1000 + 30 * tick).to_string());
         age_gh_cache(env.home(), 30);
-        let result = ci_completed_runs(&transport(), &condition).unwrap();
-        assert_eq!(result.is_some(), status == "completed");
+        let start = calls();
+        let observed = read_github(&root, &project, "bc1", &BTreeSet::new(), &BTreeSet::new(),
+            &BTreeSet::new(), &BTreeSet::new(), &Default::default()).unwrap();
+        let log = std::fs::read_to_string(dir.join("calls.log")).unwrap();
+        let requests = log.lines().skip(start).collect::<Vec<_>>();
+        assert!(requests.len() < 10, "must leave room in the ten-call refill: {requests:?}");
+        let (wakes, waiting) = observed.ci_wakes;
+        assert!(waiting);
+        if !requests.iter().any(|line| line.contains(sha)) {
+            assert!(wakes.is_empty() && observed.ci_rearms.is_empty());
+            continue;
+        }
+        reached += 1;
+        assert_eq!(requests.iter().filter(|line| line.contains(sha)).count(), 2, "one run and one check");
+        if reached == 1 {
+            assert!(requests.iter().any(|line| line.contains("If-None-Match: previous")));
+            assert!(wakes.is_empty(), "previous attempt's green checks cannot settle the rerun");
+            let [(supervisor, task, filter)] = observed.ci_rearms.as_slice() else { panic!("expected one rearm") };
+            crate::factory_delivery_wake::arm_event(&root, supervisor, task, "ci_completed", filter, true).unwrap();
+            write("checks.json", serde_json::json!({"check_runs": [{"id": 2, "name": "CI", "status": "completed",
+                "conclusion": "success", "check_suite": {"id": 7}}]}));
+        } else {
+            assert!(observed.ci_rearms.is_empty());
+            assert_eq!(wakes.len(), 3);
+            assert!(wakes.iter().all(|wake| wake.runs[0].run_attempt == 2));
+            assert!(log.lines().skip(before).any(|line| line.contains("If-None-Match: empty")));
+            assert!(log.lines().skip(before).any(|line| line.contains(&shas[0])));
+            break;
+        }
     }
-    assert_eq!(calls() - before, 3 + 2 + 1, "three lists, two SHA reads, one check on completion");
+    assert_eq!(reached, 2, "both watch kinds must progress past the empty and failed SHAs");
+    assert_eq!(crate::gh_budget::usage(Duration::from_secs(3600), 10).refused, 0);
 }
 
 /// cas-e845 / cas-ae6a: `ci_completed` waits only while a check-run of the
@@ -945,12 +1004,6 @@ esac
     age(30);
     assert_eq!(poll().iter().map(|o| o.merge_commit.as_deref()).collect::<Vec<_>>(), [Some("merge-tip")]);
     assert_eq!(calls(), 3, "one refresh each for opening and merging PR 9");
-
-    // Run lists cached together do not expire together, and none outlives its lifetime.
-    let expiry = |sha: &str| crate::gh_budget::jittered(OUTSIDE_LISTING_RUNS_TTL, &format!("runs org/repo {sha}"));
-    let (a, b) = (expiry(&format!("{:040x}", 1)), expiry(&format!("{:040x}", 2)));
-    assert_ne!(a, b);
-    assert!(a.max(b) <= OUTSIDE_LISTING_RUNS_TTL && a.min(b) >= OUTSIDE_LISTING_RUNS_TTL.mul_f64(0.9));
 }
 
 // app-test #[test]

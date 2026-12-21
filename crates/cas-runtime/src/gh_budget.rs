@@ -74,6 +74,16 @@ impl Drop for Background {
     }
 }
 
+/// How many calls a poll can plan for without draining the burst. This is
+/// an estimate only. Every call still reserves its slot under the shared lock.
+pub fn background_allowance(interval: Duration, other_calls: u64) -> u64 {
+    let refill = interval.as_secs() / BACKGROUND_CALL_INTERVAL_SECS;
+    let next = cas_home().and_then(|home| std::fs::read_to_string(home.join(BACKGROUND_NEXT)).ok())
+        .and_then(|stamp| stamp.parse::<u64>().ok()).unwrap_or_default();
+    let used = next.saturating_sub(now_secs()).div_ceil(BACKGROUND_CALL_INTERVAL_SECS);
+    BACKGROUND_BURST.saturating_sub(used).min(refill.saturating_sub(other_calls))
+}
+
 fn reserve_background_call() -> anyhow::Result<bool> {
     let home = cas_home().ok_or_else(|| anyhow::anyhow!("Cassy home is unavailable"))?;
     std::fs::create_dir_all(&home)?;
@@ -588,6 +598,12 @@ pub fn remember(key: &str, bytes: &[u8]) {
     if std::fs::write(&staging, bytes).is_ok() {
         let _ = std::fs::rename(&staging, dir.join(format!("{name}.json")));
     }
+}
+
+/// Age of the last successful read, including a conditional validation.
+pub fn cache_age(key: &str) -> Option<Duration> {
+    let path = cas_home()?.join("gh-cache").join(format!("{}.json", cache_name(key)));
+    std::fs::metadata(path).ok()?.modified().ok()?.elapsed().ok()
 }
 
 /// The answer [`remember`] kept under `key`, while it is under `ttl` old.

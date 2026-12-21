@@ -53,11 +53,13 @@
 - `crates/cas-mcp-server/src/tools/core/task/lifecycle/` — park/close orchestration (`close_ops.rs`, `close_ops/`), merge close, QA dispatch and source claims.
 - `crates/cas-mcp-server/src/tools/core/task/repeat_review.rs` — repeated rejection checks, `FLOW.md` validation and review evidence.
 - `crates/cas-mcp-server/src/tools/core/workflow/` — `premerge_verification.rs`, `worktree_ops.rs`, `protected_pr.rs`, `gate_hold.rs`.
+- `crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/` — `branch_ci.rs` classifies preview and test checks. `landing_receipt.rs` verifies required landing jobs.
 - `crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/` — `automatic.rs` handles review notices and `automatic/rejection.rs` selects the outcome for a rejected delivery.
 - `crates/cas-factory/src/director.rs` tracks merge activity. `crates/cas-workflow/src/factory_delivery_wake.rs` selects the live supervisor and reports stalled merges.
 - `crates/cas-mcp-server/src/tools/service/` — bounded tool dispatch (`server_handler.rs`, `mutation_receipt.rs`, `merge_response.rs`, `close_continuation.rs`, `factory_ops/`, `agent_search_system/`).
 - `crates/cas-store/src/agent_store/` — `ops_agent.rs` (transactional registration, claim-metadata preservation, `patch_metadata`), `continuity.rs` (`SessionEnd` snapshots, Commander handoff receipts, claims and lineage checks).
 - `crates/cas-store/src/prompt_queue_store/recipient_delivery.rs` — automatic inbox delivery and reference-only reads of commands reserved during handoff.
+- `crates/cas-store/src/prompt_queue_store/delivery_classification.rs` classifies actionable status updates. `crates/cas-workflow/src/supervisor_message_wakes.rs` applies wake limits and reports the requested wake.
 - `crates/cas-store/src/verification_store/current.rs` — current dispatch and verdict selection for close and recovery.
 - `crates/cas-workflow/src/cloud/` — `presence.rs` (Cloud supervisor presence), `peer_claims.rs` (focus/source claim renewal), `crown.rs` (project crown), `epic_split.rs`, `shutdown.rs`, `peer_mailbox/`.
 - `crates/cas-factory-ops/build.rs` — generates the gate registry using `crates/cas-factory-ops/src/gates/declarations.rs`.

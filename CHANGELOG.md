@@ -7,6 +7,26 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.12.0] - 2026-12-21
+
+### Fixed — Factory
+
+- **A worker status that asks for action wakes the supervisor** — Was: a
+  worker's `kind=status` reached an idle supervisor only when a later turn
+  happened to show it, so a finished review could wait half an hour with no
+  wake attempt. Now: a status whose `need:` line asks the supervisor to act
+  wakes it once after the usual short debounce. Routine progress (`need: none`),
+  receipts and `wake=false` stay quiet, and an earlier quiet need folded into a
+  later status does not wake.
+- **Message status tells a wake from a later look** — Was: when a worker's
+  message to the supervisor was only shown by a later turn, status read as if
+  that message had woken the supervisor, and it never said what wake the sender
+  asked for. Now: status names the requested wake (quiet, state, immediate or
+  debounced), keeps Cassy's own wake attempt separate, and labels a message that
+  reached nothing before a later turn showed it as passive, with the last
+  recorded hold.
+- **Preview-only repositories can merge again** — A repository whose only check is a finished deployment preview, such as Vercel Preview Comments, had every code merge refused as unvalidated. Cassy now treats a complete list of finished previews like a repository with no test checks: the merge proceeds with an advisory note and never reports the preview as passing tests. Any other check, an unnamed or unfinished check, skipped tests, an incomplete or unreadable check list and branches that require a landing receipt still block.
+
 ## [5.11.0] - 2026-12-21
 
 ### Fixed — Commander

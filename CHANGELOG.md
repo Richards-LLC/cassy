@@ -7,6 +7,32 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.11.0] - 2026-12-21
+
+### Fixed — Commander
+
+- **Supervisor recovery keeps unconfirmed requests visible** — A crash could hide
+  a request sent to a busy pane and bring back acknowledged work. The next
+  supervisor now sees which requests need confirmation before acting.
+
+### Fixed — Factory
+
+- **Unread supervisor messages outlast a deferred restart** — Was: when a
+  message reached the supervisor's pane but no turn started, the delivery
+  watchdog asked for one supervisor restart. If the supervisor was busy or held
+  a draft at that moment, the restart was dropped and nothing watched the
+  message again. Now: the message stays watched. Each later check, a minute
+  apart and at most five in all, first confirms it is still unread with no turn
+  since, then asks again. A draft is never typed over and a live turn is never
+  interrupted; a read, an acknowledgment or a new turn ends the watch without a
+  restart.
+- **Starting a factory leaves other projects running** — Was: `cas factory`
+  (including `--new`) ended every session on the machine whose socket file was
+  missing, so one project's launch could stop another project's supervisor and
+  workers. Now: the launch only cleans up its own project's orphaned sessions;
+  other projects keep running.
+- **Verification follows the current review** — A timed-out review no longer blocks checkpoint pushes. A new review protects the branch immediately, and a late verdict from an older review no longer changes which deliveries the supervisor can recover.
+
 ## [5.10.0] - 2026-12-20
 
 ### Added — Factory Close Gate & Worker Recovery

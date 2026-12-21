@@ -3901,6 +3901,11 @@ bug_families:
     title: Worker context status band and displayed checkpoint limit agree with the configured checkpoint threshold and restart rearm decision
     tasks: [cas-8832]
     journeys: [FACTORY-SPAWN]
+  commander-uncertain-handoff:
+    title: Supervisor recovery keeps unconfirmed Commander inputs once without reopening acknowledged work
+    tasks: [cas-1e65]
+    journeys: [HUB-J5]
+    invariants: [HUB-J5-UNREAD-SUCCESSION]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

@@ -234,7 +234,10 @@ exclusive. Without dates the command covers the trailing seven days.
   precision when it records entry into `awaiting_merge`. Advancing an already
   parked branch never starts the clock. The end is the first successful push
   containing the member, recorded to the second in the local `origin/main`
-  reflog. A later proof correction cannot move it to another batch. A fetch,
+  reflog. The ledger uses the old and new tips in each file-backed reflog
+  entry to identify the batch, even when a member has no database observation.
+  If the previous tip is unavailable, only the pushed tip has direct evidence.
+  A later proof correction cannot move a member to another batch. A fetch,
   missing or expired push record, missing precise park or reversed clock leaves
   the duration unknown. Without a push, the main observation time or, failing
   that, commit time places the unknown in a window. `publication.deliveries`

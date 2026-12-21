@@ -256,20 +256,33 @@ pub(super) fn compute(
     }
 }
 
-/// Keep fetches as boundaries: they prove containment before a later push,
-/// but cannot tell us when the fetched commits were published.
-fn main_updates(repo: &Path) -> BTreeMap<String, Option<DateTime<Utc>>> {
-    git_output(repo, &["reflog", "show", "--date=unix", "--format=%H %gD %gs", "refs/remotes/origin/main"])
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| {
-            let (sha, rest) = line.split_once(' ')?;
-            let (selector, action) = rest.split_once('}')?;
-            let (_, seconds) = selector.rsplit_once("@{")?;
-            let at = DateTime::from_timestamp(seconds.parse().ok()?, 0)?;
-            Some((sha.to_owned(), (action.trim() == "update by push").then_some(at)))
-        })
-        .collect()
+#[derive(Clone, Copy)]
+struct MainUpdate<'a> {
+    tip: &'a str,
+    pushed_at: Option<DateTime<Utc>>,
+}
+
+/// First containment in (old, new]. Only the raw reflog retains both ends
+/// of an advance when the preceding entry has expired.
+fn main_updates<'a>(repo: &Path, tips: &BTreeMap<&'a str, usize>) -> BTreeMap<usize, MainUpdate<'a>> {
+    let mut updates = BTreeMap::new();
+    let log = git_output(repo, &["rev-parse", "--git-path", "logs/refs/remotes/origin/main"])
+        .and_then(|path| std::fs::read(repo.join(path)).ok())
+        .unwrap_or_default();
+    for line in String::from_utf8_lossy(&log).lines() {
+        let (entry, action) = line.split_once('\t').unwrap_or((line, ""));
+        let mut fields = entry.split_whitespace();
+        let (Some(old), Some(new)) = (fields.next(), fields.next()) else { continue };
+        let Some((&tip, &start)) = tips.get_key_value(new) else { continue };
+        let end = tips.get(old).copied().unwrap_or(start + 1);
+        let pushed_at = fields.rev().nth(1)
+            .filter(|_| action == "update by push")
+            .and_then(|s| DateTime::from_timestamp(s.parse().ok()?, 0));
+        for index in start..end {
+            updates.entry(index).or_insert(MainUpdate { tip, pushed_at });
+        }
+    }
+    updates
 }
 
 fn parks(db: &Connection) -> Result<BTreeMap<String, sensors::Park>> {
@@ -303,35 +316,29 @@ fn landings(
             }
         }
     }
-    let updates = main_updates(repo);
     let cycles = db.table_exists(None, "delivery_cycles")?;
     // A commit-time cutoff can skip a prebuilt member, even one committed
     // days ago. Walk the chain once and classify only rows in either window.
     let log = git_output(repo, &["log", "--first-parent", "--format=%H %P %cI%x09%s", main_ref])
         .with_context(|| format!("git log {main_ref} failed"))?;
     let mut out = vec![];
-    let mut tips = BTreeMap::new();
-    let mut first_update = None;
+    let tips: BTreeMap<_, _> = log.lines().enumerate()
+        .filter_map(|(i, line)| Some((line.split_once(' ')?.0, i))).collect();
+    let updates = main_updates(repo, &tips);
     for (index, line) in log.lines().enumerate() {
         let Some((metadata, subject)) = line.split_once('\t') else { continue };
         let Some((merge, parents_and_time)) = metadata.split_once(' ') else { continue };
-        tips.insert(merge, index);
-        if let Some(at) = updates.get(merge) {
-            first_update = Some((index, merge, *at));
-        }
         let fields: Vec<_> = parents_and_time.split_whitespace().collect();
         let [base, source, .., at] = fields[..] else { continue };
         let landed_at = parse_time(at).context("merge commit time unreadable")?;
         let observation = observations.get(source).and_then(|rows| rows.iter()
-            .find(|(_, tip, _)| tips.contains_key(tip.as_str())));
-        // A proof-scope correction observes the then-current containing tip.
-        // Walking newest to oldest, the nearest ref update between that upper
-        // bound and this member is the first known publication of the batch.
-        let bound = observation.map_or(merge, |(_, tip, _)| tip.as_str());
-        let (_, tip, pushed) = first_update.filter(|(i, _, _)| *i >= tips[bound])
-            .unwrap_or((index, bound, None));
-        let observed_at = observation.and_then(|(_, _, at)| *at).filter(|at| tip == bound && *at >= landed_at);
-        let published_at = pushed.filter(|at| *at >= landed_at);
+            .find(|(_, tip, _)| tips.get(tip.as_str()).is_some_and(|&i| i <= index)));
+        let bound = observation.map(|(_, tip, _)| tip.as_str());
+        let update = updates.get(&index)
+            .filter(|u| bound.is_none_or(|limit| tips[u.tip] >= tips[limit]));
+        let tip = update.map_or_else(|| bound.unwrap_or(merge), |u| u.tip);
+        let observed_at = observation.and_then(|(_, _, at)| *at).filter(|at| *at >= landed_at);
+        let published_at = update.and_then(|u| u.pushed_at).filter(|at| *at >= landed_at);
         if !in_window(landed_at, since, until)
             && !in_window(published_at.or(observed_at).unwrap_or(landed_at), since, until)
         {
@@ -520,6 +527,8 @@ mod tests {
         std::fs::write(&classifier, include_str!("../../../scripts/classify-ci-diff.sh")).unwrap();
         git(repo, None, &["add", "-A"]);
         git(repo, Some("2026-12-15T12:00:00Z"), &["commit", "-qm", "root"]);
+        git(repo, Some("2026-12-15T12:05:00Z"), &["update-ref", "-m", "fetch origin main",
+            "refs/remotes/origin/main", "HEAD"]);
         let mut sources = vec![];
         for (branch, file, message) in [
             ("factory/a", "crates/x/src/lib.rs", "fix(x): a (cas-a)"),
@@ -636,6 +645,21 @@ mod tests {
         assert_eq!(p.deliveries[0].published_at, Some(at(pushed)));
         assert!(render(&after).contains("1/2 (50.0%)"), "{}", render(&after));
 
+        let batch = (at(pushed), at("2026-12-15T20:21:00Z"));
+        db.execute("DELETE FROM observed_delivery_merges WHERE task_id='cas-a'", []).unwrap();
+        let missing = report(batch);
+        assert_eq!(missing.landed_deliveries, 0);
+        let p = &missing.publication;
+        assert_eq!((p.all.timed, p.all.unknown, p.all.under_20, p.all.p90_minutes), (2, 0, 1, Some(20.0)));
+        assert_eq!((p.rust.timed, p.rust.under_20), (1, 0));
+        let initiator = &p.deliveries[0];
+        assert_eq!(initiator.task_id, "cas-a");
+        assert_eq!(initiator.tip, landed[1]);
+        assert_eq!(initiator.observed_at, None);
+        assert_eq!(initiator.published_at, Some(at(pushed)));
+        assert_eq!(initiator.park_to_main_minutes, Some(20.0));
+        assert!(render(&missing).contains("2 timed, 0 unknown, 1/2 (50.0%)"));
+
         // A proof correction observes all three sources at a later containing
         // tip. A and B already shipped together, and C was only fetched here.
         git(repo, Some("2026-12-15T22:10:00Z"), &["update-ref", "-m", "update by push",
@@ -645,7 +669,6 @@ mod tests {
             db.execute("INSERT INTO observed_delivery_merges VALUES(?1,'main',?2,?3,'2026-12-15T22:10:05Z')",
                 [*task, source, &landed[3]]).unwrap();
         }
-        let batch = (at(pushed), at("2026-12-15T20:21:00Z"));
         let early = report(batch).publication;
         assert_eq!(early.all.timed, 2);
         assert!(early.deliveries.iter().all(|d| d.tip == landed[1] && d.published_at == Some(at(pushed))));
@@ -664,5 +687,11 @@ mod tests {
         }
         let result = compute(batch, "main", &landings(repo, &db, "main", batch).unwrap(), &repaired, &runs);
         assert_eq!((result.publication.all.timed, result.publication.all.unknown), (0, 2));
+
+        git(repo, None, &["update-ref", "-d", "refs/remotes/origin/main"]);
+        git(repo, Some("2026-12-15T22:30:00Z"), &["update-ref", "-m", "update by push",
+            "refs/remotes/origin/main", &landed[3]]);
+        let expired = report(window).publication;
+        assert_eq!((expired.all.timed, expired.all.unknown), (0, 3));
     }
 }

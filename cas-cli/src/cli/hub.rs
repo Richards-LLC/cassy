@@ -759,17 +759,9 @@ fn reap_factory_daemon(args: &HubReapDaemonArgs) -> Result<()> {
         "unsupported supervisor CLI"
     );
     let child = Command::new(executable)
-        .args(["factory", "daemon", "--session", &args.session, "--cwd"])
-        .arg(&args.cwd)
-        .args([
-            "--workers",
-            &args.workers.to_string(),
-            "--supervisor-cli",
-            supervisor_cli.backend().name(),
-            "--worker-cli",
-            supervisor_cli.backend().name(),
-            "--foreground",
-        ])
+        .args(crate::hub::server::factory_daemon_args(
+            &args.cwd, &args.session, args.workers, supervisor_cli,
+        ))
         .stdin(Stdio::null())
         .spawn()?;
     let receipt = crate::hub::reap_spawned_daemon(&args.session, child, store)?;

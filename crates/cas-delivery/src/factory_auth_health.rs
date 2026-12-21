@@ -562,7 +562,11 @@ pub fn apply_frontier_quota_preference(
             (*cli, model_for_order)
         })
         .collect();
-    Ok(quota.order_harnesses(&refs, now))
+    Ok(if lane.trim() == "standard" {
+        quota.order_standard_workers(&refs, now)
+    } else {
+        quota.order_harnesses(&refs, now)
+    })
 }
 
 /// Resolve a lane only after its account has been selected. General capability
@@ -1301,9 +1305,7 @@ mod tests {
         assert!(!gateway.contains("CLAUDE_CONFIG_DIR"), "{gateway}");
     }
 
-    /// cas-df20e: frontier lanes (`standard`/`heavy`) pick the eligible provider
-    /// with the highest live headroom (skipping exhausted or cooled-down
-    /// providers), while non-frontier `light` keeps its static Codex order.
+    /// Standard prefers eligible Opus, heavy balances headroom and light keeps its recipe.
     #[test]
     fn frontier_lane_quota_balancing_picks_headroom_and_preserves_light_lane_cas_df20e() {
         use cas_workflow::account_registry::UsageWindow;
@@ -1353,7 +1355,7 @@ mod tests {
             .map(str::to_string)
             .collect();
 
-        // Agy has most headroom (80% left) -> standard & heavy pick agy_default.
+        // Agy has most headroom (80% left), but only heavy prefers it.
         let agy_wins = score_hub_accounts(
             &[
                 account(QuotaProvider::Claude, 80.0, None),
@@ -1363,7 +1365,10 @@ mod tests {
             90,
             now,
         );
-        for lane in ["standard", "heavy"] {
+        for (lane, expected, cli, model) in [
+            ("standard", "claude_opus_5_6", cas_mux::SupervisorCli::Claude, "claude-opus-5-6"),
+            ("heavy", "agy_default", cas_mux::SupervisorCli::Agy, "gemini-4-neon-xhigh"),
+        ] {
             let mut specs = vec![cas_mux::WorkerSpec::builtin_default()];
             let (recipe, _) = resolve_lane_account_models_with_quota(
                 lane,
@@ -1374,9 +1379,9 @@ mod tests {
                 now,
             )
             .unwrap();
-            assert_eq!(recipe, "agy_default", "{lane}");
-            assert_eq!(specs[0].cli, cas_mux::SupervisorCli::Agy, "{lane}");
-            assert_eq!(specs[0].model.as_deref(), Some("gemini-4-neon-xhigh"), "{lane}");
+            assert_eq!(recipe, expected, "{lane}");
+            assert_eq!(specs[0].cli, cli, "{lane}");
+            assert_eq!(specs[0].model.as_deref(), Some(model), "{lane}");
         }
 
         // Light lane is NOT frontier-balanced: stays Codex even when Agy/Claude have more headroom.

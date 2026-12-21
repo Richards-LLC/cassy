@@ -925,7 +925,7 @@ fn test_llm_harness_reset_sentinel_clears_to_stock_floor() {
         None,
         "reset must clear harness back to unset, not persist the literal \"(default)\" string"
     );
-    assert_eq!(config.llm().harness_for_role("worker"), "codex");
+    assert_eq!(config.llm().harness_for_role("worker"), "claude");
     assert_eq!(config.llm().harness_for_role("supervisor"), "claude");
 }
 
@@ -939,7 +939,7 @@ fn test_llm_harness_set_empty_string_clears_to_stock_floor() {
         .expect("clearing via an empty string must not hard-error on a OneOf-constrained field");
 
     assert_eq!(config.llm().harness, None);
-    assert_eq!(config.llm().harness_for_role("worker"), "codex");
+    assert_eq!(config.llm().harness_for_role("worker"), "claude");
     assert_eq!(config.llm().harness_for_role("supervisor"), "claude");
 }
 
@@ -954,19 +954,10 @@ fn test_llm_harness_still_rejects_invalid_values() {
 
 #[test]
 fn test_llm_harness_top_level_override_suppresses_worker_stock_floor() {
-    // Coverage gap flagged in review: a top-level `llm.harness = "claude"`
-    // with no `[llm.worker]` block must still win over the worker stock
-    // floor — proving step 2 of the fallback chain (top-level override)
-    // suppresses step 3 (worker-only stock default).
     let mut config = Config::default();
-    config.set("llm.harness", "claude").unwrap();
-
-    assert_eq!(
-        config.llm().harness_for_role("worker"),
-        "claude",
-        "explicit top-level harness must suppress the codex stock floor for workers"
-    );
-    assert_eq!(config.llm().harness_for_role("supervisor"), "claude");
+    config.set("llm.harness", "codex").unwrap();
+    assert_eq!(config.llm().harness_for_role("worker"), "codex");
+    assert_eq!(config.llm().harness_for_role("supervisor"), "codex");
 }
 
 #[test]

@@ -444,8 +444,8 @@ pub enum FactoryCommands {
         supervisor_cli: Option<String>,
 
         /// Worker CLI to use (claude, codex, grok, opencode or agy)
-        #[arg(long, default_value = "claude")]
-        worker_cli: String,
+        #[arg(long)]
+        worker_cli: Option<String>,
 
         /// Use tabbed worker view
         #[arg(long)]

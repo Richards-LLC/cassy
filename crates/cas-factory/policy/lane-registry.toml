@@ -291,8 +291,8 @@ status = "active"
 reason = "Gemini 4 Neon, frontier peer in standard and heavy lanes (operator, #4337064, 2026-12-18)"
 required_capability = "agy-account"
 
-# Frontier lanes balance across Claude, Codex, and Antigravity by live Home Gateway
-# headroom (operator #4337064, 2026-12-18); Sonnet routes nowhere (#8070).
+# Standard prefers eligible Opus. Gateway headroom ranks its fallbacks and
+# the heavy lane. Sonnet requires an explicit request.
 [lanes.light]
 candidates = ["codex_sol_6_2_medium"]
 fallbacks = ["claude_fable_5_2_low"]

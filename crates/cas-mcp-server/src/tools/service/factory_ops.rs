@@ -768,7 +768,6 @@ impl CasService {
             })
             .await
             .ok()
-            .filter(|snapshot| snapshot.is_ok())
         } else {
             None
         };

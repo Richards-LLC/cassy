@@ -45,3 +45,52 @@ fn cas_2567_explicit_claude_overrides_a_codex_project_default() {
     assert_eq!(mixed[2].model.as_deref(), Some("claude-opus-5-6"));
     assert_eq!(mixed[2].effort, Some(cas_mux::Effort::Medium));
 }
+
+#[test]
+fn cli_and_commander_initial_workers_use_opus_under_every_supervisor() {
+    use cas_mux::Effort::{High, Medium, XHigh};
+    use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
+
+    let _home = crate::test_env_guard::TestEnvGuard::temp_home();
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().join(".cas");
+    std::fs::create_dir(&root).unwrap();
+    for (cli, model, effort) in [
+        (Codex, "gpt-6.3-astra", High),
+        (Claude, "claude-opus-5-6", XHigh),
+        (Grok, "grok-4.5", High),
+        (Agy, "gemini-4-neon-xhigh", XHigh),
+        (OpenCode, "qwencloud/qwen3.8-max", Medium),
+    ] {
+        let name = cli.backend().name();
+        let direct = parse_factory_flags(&["--supervisor-cli", name]);
+        let (effective, _, explicit) = apply_config_cli_defaults(&direct, Some(&root));
+        assert!(!explicit);
+        assert_eq!(effective.worker_cli_or_default(), "claude");
+
+        let args = crate::hub::server::factory_daemon_args(project.path(), "demo", 2, cli);
+        let flags: Vec<_> = args[1..].iter().map(|arg| arg.to_str().unwrap()).collect();
+        let Some(FactoryCommands::Daemon { supervisor_cli, worker_cli, .. }) =
+            parse_factory_flags(&flags).command else { panic!("expected daemon") };
+        assert_eq!(supervisor_cli.as_deref(), Some(name));
+        assert_eq!(worker_cli, None);
+        let mut sources = ConfigSources {
+            project_config: Some(root.join("config.toml")),
+            cli_flag: Some(cli),
+            ..Default::default()
+        };
+        let mut supervisor = resolve_supervisor_spec(sources.clone()).unwrap();
+        normalize_supervisor_spec(&mut supervisor, &sources).unwrap();
+        assert_eq!(supervisor.cli, cli);
+        assert_eq!(supervisor.model.as_deref(), Some(model));
+        assert_eq!(supervisor.effort, Some(effort));
+
+        sources.cli_flag = worker_cli.as_deref().map(parse_supervisor_cli).transpose().unwrap();
+        let workers = resolve_initial_worker_specs(2, &sources, &Default::default()).unwrap();
+        for spec in workers {
+            assert_eq!(spec.cli, Claude, "{name}");
+            assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"));
+            assert_eq!(spec.effort, Some(Medium));
+        }
+    }
+}

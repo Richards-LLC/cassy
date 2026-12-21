@@ -128,10 +128,6 @@ fn build_factory_daemon_args(
     project_dir: &std::path::Path,
     workers: u8,
 ) -> Vec<std::ffi::OsString> {
-    let worker_cli = start
-        .worker_cli
-        .clone()
-        .unwrap_or_else(|| "claude".to_string());
     let mut args: Vec<std::ffi::OsString> = vec![
         "factory".into(),
         "daemon".into(),
@@ -154,8 +150,10 @@ fn build_factory_daemon_args(
         args.push("--supervisor-cli".into());
         args.push(supervisor_cli.into());
     }
-    args.push("--worker-cli".into());
-    args.push(worker_cli.into());
+    if let Some(cli) = start.worker_cli.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--worker-cli".into());
+        args.push(cli.into());
+    }
     if start.no_worktrees {
         args.push("--no-worktrees".into());
     }
@@ -217,6 +215,7 @@ mod tests {
                 std::path::Path::new("/tmp/project"),
                 0,
             );
+            assert!(!args.iter().any(|arg| arg == "--worker-cli"));
             let idx = args
                 .iter()
                 .position(|arg| arg == "--supervisor-cli")

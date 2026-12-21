@@ -2087,14 +2087,8 @@ pub fn resolve_live_worker_harness_returns_codex_after_config_change() {
     );
 }
 
-/// Absent config (no config.toml) resolves through the empty-config
-/// cascade to the worker-only stock floor — Codex (cas-fbac). This is
-/// NOT the same code path as a genuinely unparseable/unreadable config;
-/// `Config::load` returns `Ok(Config::default())` for a missing file, so
-/// it goes through `harness_for_role("worker")` like any other config
-/// and only the parse-failure branch below falls back to Claude.
 // app-test #[test]
-pub fn resolve_live_worker_harness_defaults_to_codex_when_config_absent() {
+pub fn resolve_live_worker_harness_defaults_to_claude_when_config_absent() {
     let temp = TempDir::new().unwrap();
     let empty_cas_dir = temp.path().join(".cas");
     std::fs::create_dir_all(&empty_cas_dir).unwrap();
@@ -2102,8 +2096,8 @@ pub fn resolve_live_worker_harness_defaults_to_codex_when_config_absent() {
     let harness = resolve_live_worker_harness(&empty_cas_dir);
     assert_eq!(
         harness,
-        cas_mux::SupervisorCli::Codex,
-        "missing config must resolve to the worker stock floor SupervisorCli::Codex"
+        cas_mux::SupervisorCli::Claude,
+        "missing config must resolve to Claude"
     );
 }
 

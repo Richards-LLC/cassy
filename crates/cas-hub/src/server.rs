@@ -69,6 +69,7 @@ use device_auth::{
     installation_revoke, lease_status, operator_pairing, pairing_exchange, refresh_credential,
     release_lease, websocket_ticket,
 };
+pub use launch::factory_daemon_args;
 use launch::{launch_profiles, launch_session};
 #[cfg(test)]
 use operations::EndSessionReceipt;
@@ -1191,7 +1192,7 @@ mod launch_tests {
         );
         assert_eq!(args[5], std::ffi::OsString::from("/tmp/project; touch /tmp/escape"));
         assert_eq!(args[9], std::ffi::OsString::from("codex"));
-        assert_eq!(args.len(), 13);
+        assert!(!args.iter().any(|arg| arg == "--worker-cli"));
     }
 
     #[cfg(target_os = "linux")]

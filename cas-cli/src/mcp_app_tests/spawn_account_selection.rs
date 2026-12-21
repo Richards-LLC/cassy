@@ -636,11 +636,11 @@ exit 1
     let queue = crate::store::open_spawn_queue_store(&root).unwrap();
 
     // 1. Zero local OAuth folders: Claude 15% left, Codex 40% left, Agy 80% left (fused) ->
-    //    unpinned standard, heavy, and bare spawns all pick Agy automatically.
+    //    standard and bare spawns prefer healthy Opus while heavy picks Agy.
     for (name, req) in [
-        ("qb-std-agy", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-std-agy","lane":"standard"})),
+        ("qb-std-opus", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-std-opus","lane":"standard"})),
         ("qb-hvy-agy", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-hvy-agy","lane":"heavy"})),
-        ("qb-bare-agy", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-bare-agy"})),
+        ("qb-bare-opus", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"qb-bare-opus"})),
     ] {
         service
             .factory_spawn_workers_in_with_name_source(&ctx, serde_json::from_value(req).unwrap(), None, &mut || panic!("explicit"))
@@ -648,8 +648,14 @@ exit 1
             .unwrap_or_else(|e| panic!("{name} failed: {e}"));
         let rows = queue.peek(32).unwrap();
         let spec: cas_mux::WorkerSpec = serde_json::from_str(rows.last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
-        assert_eq!(spec.cli, cas_mux::SupervisorCli::Agy, "{name}");
-        assert_eq!(spec.model.as_deref(), Some("gemini-4-neon-xhigh"), "{name}");
+        if name == "qb-hvy-agy" {
+            assert_eq!(spec.cli, cas_mux::SupervisorCli::Agy);
+            assert_eq!(spec.model.as_deref(), Some("gemini-4-neon-xhigh"));
+        } else {
+            assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude, "{name}");
+            assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"), "{name}");
+            assert_eq!(spec.effort, Some(cas_mux::Effort::Medium), "{name}");
+        }
     }
 
     // 2. Visibility: worker_status (summary=true & default) and <cas-state> surface compact headroom line.
@@ -712,14 +718,14 @@ exit 1
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
     assert_eq!(spec.model.as_deref(), Some("gpt-6.3-astra"));
 
-    // 4b. Bare unpinned spawn falls through to Codex when hub lists active Agy
+    // 4b. Bare unpinned spawn falls through to Codex when Claude is exhausted and hub lists active Agy
     //     (80% left via agy usage) whose /v1/models only serves gemini-2.5-pro
     //     (missing gemini-4-neon-xhigh/gemini-4-neon).
     *gw_body.lock().unwrap() =
         r#"{"data":[{"id":"claude-opus-5-6"},{"id":"gpt-6.3-astra"},{"id":"gemini-2.5-pro"}]}"#.to_string();
     *dash_body.lock().unwrap() = serde_json::json!({"files": [
         {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
-            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.60", "Anthropic-Ratelimit-Unified-7d-Reset": reset
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.95", "Anthropic-Ratelimit-Unified-7d-Reset": reset
         }}},
         {"provider": "codex", "email": "x@example.com", "id_token": {"plan_type": "pro"}, "quota": {"observed_at": observed, "signals": {
             "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "50", "X-Codex-Primary-Reset-At": reset
@@ -854,10 +860,10 @@ exit 1
     assert_eq!(spec.model.as_deref(), Some("gpt-6.3-astra"));
 
     // 4e. End-to-end lane=standard model cooldown fallback:
-    //     - gpt-6.3-astra cooled down -> intra-harness fallback to gpt-6.2-sol
-    //     - when gpt-6.2-sol is also unlisted on /v1/models -> cross-harness fallback to Claude
+    //     - Opus unlisted and gpt-6.3-astra cooled down -> intra-harness fallback to gpt-6.2-sol
+    //     - when Opus returns and gpt-6.2-sol is unlisted -> cross-harness fallback to Claude
     *gw_body.lock().unwrap() =
-        r#"{"data":[{"id":"claude-opus-5-6"},{"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#.to_string();
+        r#"{"data":[{"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#.to_string();
     *dash_body.lock().unwrap() = serde_json::json!({"files": [
         {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
             "Anthropic-Ratelimit-Unified-7d-Utilization": "0.70", "Anthropic-Ratelimit-Unified-7d-Reset": reset
@@ -946,7 +952,7 @@ exit 1
     ]})
     .to_string();
     for (lane, expected_cli, expected_model) in [
-        ("standard", cas_mux::SupervisorCli::Agy, "gemini-4-neon-xhigh"),
+        ("standard", cas_mux::SupervisorCli::Claude, "claude-opus-5-6"),
         ("heavy", cas_mux::SupervisorCli::Agy, "gemini-4-neon-xhigh"),
         ("taste", cas_mux::SupervisorCli::Claude, "claude-fable-5-2"),
         ("light", cas_mux::SupervisorCli::Codex, "gpt-6.2-sol"),
@@ -982,16 +988,10 @@ exit 1
     // 8 (cas-bd5e0): Direct-mode negative controls — when `enabled = false`
     // (both globally and as a project override over user `enabled = true`) with
     // `dashboard` configured, bare `spawn_workers` MUST NOT apply hub
-    // `provider_quota`: it stays on direct-mode Codex (never routing to
+    // `provider_quota`: it stays on direct-mode Claude (never routing to
     // unprobed `agy` when hub Claude/Codex are 95% used, and never refusing
     // when all three hub providers are exhausted/cooled down), and verifier
     // gateway resolution returns `Ok(None)`.
-    std::fs::create_dir_all(env.home().join(".codex")).unwrap();
-    std::fs::write(
-        env.home().join(".codex/auth.json"),
-        r#"{"auth_mode":"apikey"}"#,
-    )
-    .unwrap();
     *dash_body.lock().unwrap() = serde_json::json!({"files": [
         {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
             "Anthropic-Ratelimit-Unified-7d-Utilization": "0.95", "Anthropic-Ratelimit-Unified-7d-Reset": reset
@@ -1004,7 +1004,7 @@ exit 1
     .to_string();
 
     // 8a. Global enabled = false with user dashboard set (hub says Claude/Codex
-    //     95% used, Agy 80% left): stays on Codex (never unprobed `agy`).
+    //     95% used, Agy 80% left): stays on Claude (never unprobed `agy`).
     std::fs::write(
         env.home().join(".cas/config.toml"),
         format!(
@@ -1032,12 +1032,12 @@ exit 1
         queue.peek(64).unwrap().last().unwrap().worker_spec.as_deref().unwrap(),
     )
     .unwrap();
-    assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
     assert!(cas_mux::gateway::resolve_for_verifier(&root).unwrap().is_none());
 
     // 8b. Project enabled = false overriding user enabled = true + dashboard set,
     //     with ALL THREE hub providers exhausted/cooled down: direct mode still
-    //     succeeds on healthy local Codex instead of refusing on hub exhaustion.
+    //     succeeds on healthy local Claude instead of refusing on hub exhaustion.
     *dash_body.lock().unwrap() = serde_json::json!({"files": [
         {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
             "Anthropic-Ratelimit-Unified-7d-Utilization": "0.95", "Anthropic-Ratelimit-Unified-7d-Reset": reset
@@ -1080,6 +1080,6 @@ exit 1
         queue.peek(64).unwrap().last().unwrap().worker_spec.as_deref().unwrap(),
     )
     .unwrap();
-    assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
     assert!(cas_mux::gateway::resolve_for_verifier(&root).unwrap().is_none());
 }

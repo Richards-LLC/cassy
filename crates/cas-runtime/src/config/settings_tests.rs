@@ -591,18 +591,9 @@ harness = "codex"
     );
 }
 
-/// cas-fbac guardrail: a genuinely empty `[llm]` section round-trips
-/// (serialize -> deserialize) to worker=codex / supervisor=claude —
-/// pinning both sides of the stock-floor split in a single test, via a
-/// real serialize+deserialize cycle rather than just `LlmConfig::default()`.
-///
-/// Also confirms the `skip_serializing_if = "Option::is_none"` attribute
-/// on `harness` still holds: an unset harness must NOT be written to disk
-/// as a literal `harness = "..."` line (that would defeat the whole
-/// point of distinguishing "unset" from "explicitly claude"), matching
-/// the `model`/`reasoning_effort` precedent this field now mirrors.
+/// Unset harnesses survive serialization without becoming explicit pins.
 #[test]
-fn harness_empty_config_roundtrips_and_resolves_worker_codex_supervisor_claude() {
+fn harness_empty_config_roundtrips_to_claude_for_both_roles() {
     let llm = LlmConfig::default();
     let serialized = toml::to_string(&llm).expect("serialize default LlmConfig");
     assert!(
@@ -621,8 +612,8 @@ fn harness_empty_config_roundtrips_and_resolves_worker_codex_supervisor_claude()
 
     assert_eq!(
         llm.harness_for_role("worker"),
-        "codex",
-        "round-tripped empty config: worker must resolve to the Codex stock floor"
+        "claude",
+        "round-tripped empty config must retain the worker default"
     );
     assert_eq!(
         llm.harness_for_role("supervisor"),
@@ -662,14 +653,15 @@ fn worker_stock_default_kicks_in_when_nothing_configured() {
         "empty config must resolve worker reasoning_effort to the stock default"
     );
     // Sanity-check the constant values match the shipped routing policy.
-    assert_eq!(STOCK_WORKER_HARNESS, "codex");
-    assert_eq!(STOCK_WORKER_MODEL, "gpt-6.3-astra");
-    assert_eq!(STOCK_WORKER_REASONING_EFFORT, "high");
+    assert_eq!(STOCK_WORKER_HARNESS, "claude");
+    assert_eq!(STOCK_WORKER_MODEL, "claude-opus-5-6");
+    assert_eq!(STOCK_WORKER_REASONING_EFFORT, "medium");
 
-    for source in ["harness = 'claude'", "[worker]\nharness = 'claude'"] {
+    for source in ["harness = 'codex'", "[worker]\nharness = 'codex'", "[worker]\nmodel = 'gpt-6.3-astra'"] {
         let llm: LlmConfig = toml::from_str(source).unwrap();
-        assert_eq!(llm.model_for_role("worker"), Some("claude-opus-5-6"));
-        assert_eq!(llm.reasoning_effort_for_role("worker"), Some("medium"));
+        assert_eq!(llm.harness_for_role("worker"), "codex");
+        assert_eq!(llm.model_for_role("worker"), Some("gpt-6.3-astra"));
+        assert_eq!(llm.reasoning_effort_for_role("worker"), Some("high"));
         assert_eq!(llm.model_for_role("supervisor"), None);
         assert_eq!(llm.reasoning_effort_for_role("supervisor"), None);
     }

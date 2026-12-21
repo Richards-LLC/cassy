@@ -630,42 +630,52 @@ fn resolve_initial_worker_specs(
 ) -> Result<Vec<cas_mux::WorkerSpec>> {
     let mut specs = resolve_specs(count, sources.clone())
         .map_err(|e| anyhow::anyhow!("Failed to resolve worker specs: {e}"))?;
-    let role_model = llm.model_for_role("worker");
-    let role_effort = llm.reasoning_effort_for_role("worker").and_then(|s| s.parse().ok());
-    let claude_role = llm.harness_for_role("worker") == "claude";
-    let claude_effort_pinned = claude_role && (llm.reasoning_effort.is_some()
-        || llm.worker.as_ref().is_some_and(|worker| worker.reasoning_effort.is_some()));
+    let worker = llm.worker.as_ref();
+    let role_cli = worker.and_then(|w| w.harness.as_deref()).or(llm.harness.as_deref())
+        .map(parse_supervisor_cli).transpose()?;
+    let role_model = worker.and_then(|w| w.model.as_deref()).or(llm.model.as_deref());
+    let role_effort = worker.and_then(|w| w.reasoning_effort.as_deref())
+        .or(llm.reasoning_effort.as_deref()).and_then(|s| s.parse().ok());
+    let mut gateway_default = None;
     for slot in 0..specs.len() {
-        let json_model = worker_json_override_has_field(&sources.worker_spec_jsons, &specs, slot, "model");
-        let json_effort = worker_json_override_has_field(&sources.worker_spec_jsons, &specs, slot, "effort");
-        let model_explicit = json_model || cas_factory::worker_slot_model_configured(slot, sources)?;
-        let effort_explicit = json_effort || cas_factory::worker_slot_effort_configured(slot, sources)?;
+        let json = |field| worker_json_override_has_field(&sources.worker_spec_jsons, &specs, slot, field);
+        let cli_explicit = json("cli") || sources.cli_flag.is_some() || cas_factory::worker_slot_cli_configured(slot, sources)?;
+        let model_explicit = json("model") || cas_factory::worker_slot_model_configured(slot, sources)?;
+        let effort_explicit = json("effort") || cas_factory::worker_slot_effort_configured(slot, sources)?;
         let spec = &mut specs[slot];
+        if !cli_explicit {
+            if let Some(cli) = spec.model.as_deref().and_then(cas_factory::model_harness)
+                .or(role_cli).or_else(|| role_model.and_then(cas_factory::model_harness))
+            {
+                spec.cli = cli;
+            } else if !model_explicit && role_model.is_none()
+                && let Some(root) = sources.project_config.as_deref().and_then(std::path::Path::parent)
+                && cas_mux::gateway::routes_worker_client(root, "claude")
+            {
+                if gateway_default.is_none() {
+                    let ctx = crate::factory_auth_health::collect_lane_capability_context(root, "standard")
+                        .map_err(anyhow::Error::msg)?;
+                    gateway_default = resolve_cli_lane_specs(root, "standard", 1, &[], false, &[], &ctx)?.0.pop();
+                }
+                if let Some(route) = &gateway_default {
+                    spec.cli = route.cli;
+                    spec.model.clone_from(&route.model);
+                }
+            }
+        }
         let default = default_spec_for_harness(spec.cli, false)?;
-        // Claude defaults fill only unpinned Claude fields. Other roles keep
-        // their existing precedence between factory config and JSON.
-        let (inherit_model, inherit_effort) = if spec.cli == cas_mux::SupervisorCli::Claude {
-            (!model_explicit, !effort_explicit)
-        } else if claude_role {
-            (false, false)
-        } else {
-            (!json_model, !json_effort)
-        };
-        if inherit_model && let Some(model) = role_model {
+        let inherits = role_cli.is_none_or(|cli| cli == spec.cli);
+        if !model_explicit && inherits && let Some(model) = role_model {
             spec.model = Some(model.to_owned());
         }
-        if inherit_effort {
-            spec.effort = if spec.cli == cas_mux::SupervisorCli::Claude
-                && model_explicit && spec.model.as_deref() != role_model && !claude_effort_pinned
-            {
-                spec.model.as_deref()
-                    .and_then(|model| cas_factory::default_effort_for_model(spec.cli, model))
-                    .or(spec.effort)
-            } else {
-                role_effort.or(spec.effort)
-            };
+        let inherited_effort = role_effort.filter(|_| inherits
+            && role_model.is_none_or(|model| spec.model.as_deref() == Some(model)));
+        if !effort_explicit {
+            spec.effort = inherited_effort.or_else(|| spec.model.as_deref()
+                .and_then(|model| cas_factory::default_effort_for_model(spec.cli, model)))
+                .or(default.effort);
         }
-        cas_factory::normalize_spec_for_harness(spec, &default, model_explicit, effort_explicit)
+        cas_factory::normalize_spec_for_harness(spec, &default, model_explicit, effort_explicit || inherited_effort.is_some())
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     }
     Ok(specs)
@@ -887,7 +897,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                     .as_deref()
                     .map(parse_supervisor_cli)
                     .transpose()?,
-                parse_supervisor_cli(worker_cli)?,
+                worker_cli.as_deref().map(parse_supervisor_cli).transpose()?,
                 *foreground,
                 *boot_progress,
                 supervisor_name.clone(),
@@ -1254,13 +1264,8 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
             )?;
             (specs, None, Some(notice))
         } else {
-            // EPIC cas-8888 (cas-9a31, Phase 1) SILENT SITE — audited: this
-            // `!= Claude` check is harness-agnostic by construction ("only pass
-            // an explicit override when it's not the Claude default"), so Grok
-            // already flows through correctly as `Some(Grok)` — no code change
-            // needed here.
             let sources = ConfigSources {
-                cli_flag: worker_cli_cascade_flag(preflight.worker_cli, worker_cli_explicit),
+                cli_flag: worker_cli_explicit.then_some(preflight.worker_cli),
                 model_flag: None,
                 effort_flag: None,
                 config_dir_flag: None,
@@ -1291,11 +1296,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         fmt.info(&format!("Factory lane route: {notice}"))?;
     }
 
-    // cas-7199 / cas-a487: any resolved worker spec that landed on Codex
-    // (built-in default since cas-fbac, project config, CLI flag, or a
-    // per-worker --worker-spec/[[factory.workers]] override — this single
-    // post-cascade check catches all of those regardless of which layer
-    // set it) must actually be usable. Default mode rewrites to Claude
+    // Check Codex availability after all overrides. Default mode rewrites to Claude
     // with a loud, non-suppressible notice; --strict-cli / [factory]
     // strict_cli bails instead. An incompatible Codex model is replaced by
     // the cascaded `[factory.defaults].model`, if configured.
@@ -1428,7 +1429,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         TeamsManager::build_configs_for_mux(&session_name, &supervisor_name, &worker_names)
     };
 
-    let (_, worker_model, worker_effort) = resolved_worker_specs
+    let (worker_cli, worker_model, worker_effort) = resolved_worker_specs
         .first()
         .map(launch_fields_from_spec)
         .unwrap_or((preflight.worker_cli, None, None));
@@ -1442,7 +1443,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         supervisor_name: Some(supervisor_name.clone()),
         worker_host: args.worker_host.clone(),
         supervisor_cli,
-        worker_cli: preflight.worker_cli,
+        worker_cli,
         supervisor_model,
         worker_model,
         supervisor_effort,
@@ -2975,7 +2976,7 @@ mod tests {
     }
 
     /// cas-2567 (AC1): `--worker-cli claude` must be distinguishable from no
-    /// flag, or the stock codex worker floor silently replaces it.
+    /// flag so configured worker defaults cannot replace it.
     #[test]
     fn cas_2567_explicit_worker_cli_claude_is_distinguishable_from_no_flag() {
         assert_eq!(parse_factory_flags(&[]).worker_cli, None);
@@ -3155,7 +3156,7 @@ mod tests {
 
         // 1. Gateway-only host with zero local OAuth logins on a stock project
         //    (no `[llm.worker]` override): `apply_config_cli_defaults` fills
-        //    `effective_args.worker_cli = Some("codex")` with `worker_cli_explicit = false`,
+        //    `effective_args.worker_cli = Some("claude")` with `worker_cli_explicit = false`,
         //    all 5 lanes resolve through Home Gateway, and frontier lanes pick
         //    Codex (75% left vs Claude 8%).
         for (lane, expected_cli, expected_model) in [
@@ -3174,8 +3175,8 @@ mod tests {
                 apply_config_cli_defaults(&raw_args, Some(&root));
             assert_eq!(
                 effective_args.worker_cli.as_deref(),
-                Some("codex"),
-                "stock config must populate codex worker default without marking explicit"
+                Some("claude"),
+                "stock config must populate Claude worker default without marking explicit"
             );
             assert!(!worker_cli_explicit, "{lane}");
             let ctx = crate::factory_auth_health::collect_lane_capability_context(&root, lane)
@@ -3195,6 +3196,13 @@ mod tests {
             assert_eq!(specs[0].cli, expected_cli, "{lane}: {notice}");
             assert_eq!(specs[0].model.as_deref(), Some(expected_model), "{lane}: {notice}");
         }
+
+        let sources = ConfigSources {
+            project_config: Some(root.join("config.toml")),
+            ..Default::default()
+        };
+        let initial = resolve_initial_worker_specs(1, &sources, &Default::default()).unwrap();
+        assert_eq!(initial[0].cli, cas_mux::SupervisorCli::Codex);
 
         // Negative control: explicit `--worker-cli` (including `claude` or `codex`)
         // combined with `--lane` MUST be rejected.
@@ -3223,10 +3231,10 @@ mod tests {
             assert!(!err.to_string().is_empty(), "{explicit_cli}");
         }
 
-        // Flip headroom so Claude leads -> standard and heavy shift to Claude.
+        // Claude becomes eligible again, though Codex has more headroom.
         *dash_body.lock().unwrap() = serde_json::json!({"files": [
             {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
-                "Anthropic-Ratelimit-Unified-7d-Utilization": "0.15", "Anthropic-Ratelimit-Unified-7d-Reset": reset
+                "Anthropic-Ratelimit-Unified-7d-Utilization": "0.75", "Anthropic-Ratelimit-Unified-7d-Reset": reset
             }}},
             {"provider": "codex", "email": "x@example.com", "id_token": {"plan_type": "pro"}, "quota": {"observed_at": observed, "signals": {
                 "X-Codex-Primary-Window-Minutes": "10080", "X-Codex-Primary-Used-Percent": "70", "X-Codex-Primary-Reset-At": reset
@@ -3249,6 +3257,13 @@ mod tests {
         assert_eq!(std_specs[0].cli, cas_mux::SupervisorCli::Claude);
         assert_eq!(std_specs[0].model.as_deref(), Some("claude-opus-5-6"));
         assert_eq!(std_specs[0].effort, Some(cas_mux::Effort::Medium));
+
+        let sources = ConfigSources {
+            project_config: Some(root.join("config.toml")),
+            ..Default::default()
+        };
+        let initial = resolve_initial_worker_specs(1, &sources, &Default::default()).unwrap();
+        assert_eq!(initial[0].cli, cas_mux::SupervisorCli::Claude);
 
         // 2. Unreachable gateway fails closed before any worker spec resolves.
         let closed = std::net::TcpListener::bind("127.0.0.1:0")

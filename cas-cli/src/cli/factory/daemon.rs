@@ -19,7 +19,7 @@ pub(super) fn execute_daemon(
     record: bool,
     phone_home: bool,
     supervisor_cli: Option<cas_mux::SupervisorCli>,
-    worker_cli: cas_mux::SupervisorCli,
+    worker_cli: Option<cas_mux::SupervisorCli>,
     foreground: bool,
     boot_progress: bool,
     supervisor_name: Option<String>,
@@ -73,15 +73,8 @@ pub(super) fn execute_daemon(
 
     // Resolve per-worker specs from the cascade (cas-2992).
     let mut resolved_worker_specs = {
-        // EPIC cas-8888 (cas-9a31, Phase 1) SILENT SITE — audited:
-        // harness-agnostic, Grok flows through as Some(Grok) correctly
-        // (same pattern as cli/factory/mod.rs).
         let sources = ConfigSources {
-            cli_flag: if worker_cli != cas_mux::SupervisorCli::Claude {
-                Some(worker_cli)
-            } else {
-                None
-            },
+            cli_flag: worker_cli,
             model_flag: None,
             effort_flag: None,
             config_dir_flag: None,
@@ -141,10 +134,10 @@ pub(super) fn execute_daemon(
         TeamsManager::build_configs_for_mux(session, &resolved_supervisor_name, &worker_names)
     };
 
-    let (_, worker_model, worker_effort) = resolved_worker_specs
+    let (worker_cli, worker_model, worker_effort) = resolved_worker_specs
         .first()
         .map(super::launch_fields_from_spec)
-        .unwrap_or((worker_cli, None, None));
+        .unwrap_or((worker_cli.unwrap_or(super::parse_supervisor_cli(llm.harness_for_role("worker"))?), None, None));
     let (supervisor_cli, supervisor_model, supervisor_effort) =
         super::launch_fields_from_spec(&resolved_supervisor_spec);
 

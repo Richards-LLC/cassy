@@ -133,8 +133,8 @@ fn release_worker_task_bindings_skips_closed() {
 }
 
 #[test]
-fn resolve_live_worker_harness_defaults_to_codex_when_config_absent() {
-    real::resolve_live_worker_harness_defaults_to_codex_when_config_absent();
+fn resolve_live_worker_harness_defaults_to_claude_when_config_absent() {
+    real::resolve_live_worker_harness_defaults_to_claude_when_config_absent();
 }
 
 #[test]

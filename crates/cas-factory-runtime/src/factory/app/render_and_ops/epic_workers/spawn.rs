@@ -35,14 +35,7 @@ pub(super) fn validate_live_spawn_repo_root(
 /// Exists as a standalone function so unit tests can verify the on-disk
 /// config-read path directly, without needing a full `FactoryApp`.
 ///
-/// Falls back to `SupervisorCli::Claude` only when the config file is
-/// *unparseable* (`Config::load` returns `Err`) or the persisted harness
-/// string doesn't parse as a known `SupervisorCli` — degraded but not
-/// broken. An *absent* config file is NOT degraded: `Config::load` returns
-/// `Ok(Config::default())` for a missing file, so it flows through
-/// `harness_for_role("worker")` like any other empty config and resolves to
-/// the worker-only stock floor, `STOCK_WORKER_HARNESS` = `"codex"` (cas-fbac).
-///
+/// Missing config uses the stock Claude worker. Parse failures also fall back to Claude.
 /// In production code the equivalent logic lives inside
 /// `FactoryApp::sync_worker_config_from_live_settings`, which also
 /// re-reads model and effort in the same config load.

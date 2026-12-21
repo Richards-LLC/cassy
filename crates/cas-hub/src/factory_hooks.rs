@@ -85,7 +85,7 @@ pub trait HubFactoryHooks: Send + Sync {
     fn wake_daemon_after_enqueue(&self, root: &Path);
     fn secret_turn_kind(&self) -> &'static str;
     fn valid_secret_name(&self, name: &str) -> bool;
-    fn model_list(&self, cli: SupervisorCli, dir: Option<&Path>) -> Option<ModelList>;
+    fn model_list(&self, cli: SupervisorCli, dir: Option<&Path>, gateway_root: Option<&Path>) -> Option<ModelList>;
     fn pick_is_session_only(&self, cli: SupervisorCli) -> bool;
 
     fn valid_session_name(&self, name: &str) -> bool;

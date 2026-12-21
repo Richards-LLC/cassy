@@ -1489,6 +1489,19 @@ pub async fn native_clear_and_a_repeat_codex_compact_are_observed() {
     daemon.buffer_pane_output(&name, status.as_bytes());
     assert_eq!(daemon_status(&mut daemon, "cmd-status", &owner).await, Phase::Observed);
 }
+/// Keep the same registered supervisor alive while the hub test changes its listing.
+pub async fn claude_gateway_picker(account: &std::path::Path) -> (tempfile::TempDir, impl AsyncFn(&str) -> anyhow::Result<String>) {
+    let (project, daemon) = super::super::supervisor_single_turn_tests::fixture().await;
+    let store = crate::store::open_agent_store(daemon.app.cas_dir()).unwrap();
+    let mut agent = store.get("single-sup").unwrap();
+    agent.metadata.insert("supervisor_account_dir".into(), account.display().to_string());
+    agent.metadata.insert("supervisor_transport".into(), "gateway".into());
+    store.update(&agent).unwrap();
+    (project, async move |id: &str| {
+        daemon.checked_model_line(ModelPick { id: Some(id.into()), effort: None, speed: None }).await
+    })
+}
+
 // app-test #[test]
 pub fn a_model_pick_types_only_what_the_served_list_holds_in_each_harness_own_form() {
     use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};

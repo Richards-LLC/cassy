@@ -55,7 +55,12 @@ fn read(row: HubSession) -> Option<Models> {
     let cli = crate::harness_policy::parse_harness(row.harness.as_deref()?)?;
     let home = dirs::home_dir()?;
     let dir = row.account.as_deref().and_then(|key| crate::hub::session_account::dir(&home, key));
-    let list = factory_host().model_list(cli, dir.as_deref());
+    let gateway_root = match (cli, row.supervisor_route.as_deref(), row.project_dir.as_deref()) {
+        (cas_mux::SupervisorCli::Claude, Some("gateway"), Some(project)) =>
+            crate::store::project_cas_root(std::path::Path::new(project)),
+        _ => None,
+    };
+    let list = factory_host().model_list(cli, dir.as_deref(), gateway_root.as_deref());
     Some(Models {
         session: row.name,
         harness: cli.backend().name().to_owned(),

@@ -129,6 +129,92 @@ async fn session_models_route_serves_pane_read_and_keeps_the_last_list_cas_3786(
 
 #[cfg(unix)]
 #[tokio::test]
+async fn claude_picker_refreshes_only_the_routed_session_and_rechecks_the_pick() {
+    use cas_factory_runtime::factory::daemon::runtime::supervisor_commands::tests::claude_gateway_picker;
+    use std::os::unix::fs::PermissionsExt;
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::{header, method, path}};
+
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let cas = crate::test_env_guard::fake_cas_on_path();
+    env.set("PATH", cas.path());
+    let account = env.home().join(".claude-work");
+    let (project, pick) = claude_gateway_picker(&account).await;
+    let gateway = MockServer::start().await;
+    let key = project.path().join("client.key");
+    std::fs::write(&key, "test-key").unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(project.path().join(".cas/config.toml"), format!(
+        "[factory.gateway]\nenabled = true\nendpoint = {:?}\nkey_file = {:?}\nclients = ['claude']\n",
+        gateway.uri(), key,
+    )).unwrap();
+    let mut direct = fixture_session("direct");
+    direct.harness = Some("claude".into());
+    direct.project_dir = Some(project.path().display().to_string());
+    direct.account = Some("claude:work".into());
+    let mut routed = direct.clone();
+    routed.name = "routed".into();
+    routed.supervisor_route = Some("gateway".into());
+    let events = MachineEventBus::new(16);
+    let app = router(HubState::new(
+        SessionCatalog::new(RecordingReadModel::with_sessions(vec![direct, routed])),
+        Arc::new(ExactOriginReadAuthorizer("https://controller.example")), MachineIdentity { id: "machine-test".into() },
+        DaemonConnector::new(SessionMultiplexer::new(8), events.clone()), events,
+    ));
+    let read = |session: &str| {
+        let request = Request::get(format!("/v1/sessions/{session}/models"))
+            .header("origin", "https://controller.example").body(Body::empty()).unwrap();
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+            let ids = body["groups"][0]["models"].as_array().unwrap().iter()
+                .map(|model| model["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+            (ids, body["stale"].as_bool().unwrap())
+        }
+    };
+    let listing = |ids: &[&str]| Mock::given(method("GET")).and(path("/v1/models"))
+        .and(header("authorization", "Bearer test-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": ids.iter().map(|id| serde_json::json!({"id": id})).collect::<Vec<_>>()
+        })));
+    let fresh = "claude-opus-99-7";
+    let default = cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude);
+    let (baseline, _) = read("direct").await;
+    assert!(gateway.received_requests().await.unwrap().is_empty());
+    assert!(!baseline.iter().any(|id| id == fresh));
+    listing(&["claude-sonnet-99-1"]).mount(&gateway).await;
+    tokio::time::pause();
+    let (before, stale) = read("routed").await;
+    assert!(!stale && before.iter().any(|id| id == "claude-sonnet-99-1"));
+    assert!(!before.iter().any(|id| id == fresh));
+    assert_eq!(read("routed").await.0, before);
+    assert_eq!(gateway.received_requests().await.unwrap().len(), 1);
+    gateway.reset().await;
+    listing(&[fresh, fresh, "claude-haiku-99", "opus", "gpt-99", "claude-opus-99x"]).mount(&gateway).await;
+    std::fs::create_dir_all(&account).unwrap();
+    std::fs::write(account.join(".claude.json"), r#"{"additionalModelOptionsCache":[{"value":"local-only","label":"Local"}]}"#).unwrap();
+    tokio::time::advance(std::time::Duration::from_secs(16)).await;
+    let (mut after, stale) = read("routed").await;
+    assert!(!stale);
+    assert_eq!(after.pop().as_deref(), Some(fresh));
+    assert_eq!(after.pop().as_deref(), Some("local-only"));
+    assert_eq!(after, baseline);
+    assert_eq!(pick(fresh).await.unwrap(), format!("/model {fresh}"));
+    gateway.reset().await;
+    assert!(pick(fresh).await.is_err(), "a withdrawn ID must not reach the pane");
+    tokio::time::advance(std::time::Duration::from_secs(16)).await;
+    let (fallback, stale) = read("routed").await;
+    assert!(stale && fallback.iter().any(|id| id == "local-only"));
+    assert!(!fallback.iter().any(|id| id == fresh));
+    assert_eq!(read("direct").await, (fallback, false));
+    assert_eq!(gateway.received_requests().await.unwrap().len(), 2);
+    assert_eq!(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude), default);
+    assert!(!cas_factory::registry().unwrap().recipes.values().any(|recipe| recipe.model == fresh));
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn launch_profiles_follow_the_resolved_projects_account_policy() {
     use std::os::unix::fs::PermissionsExt;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

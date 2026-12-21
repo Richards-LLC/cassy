@@ -14675,7 +14675,7 @@ async fn cas_5087_a_supervisor_message_crosses_sessions_and_wakes_the_recipient(
 /// THE MEASURED STALL. A worker's blocker is one of exactly two messages a lane
 /// cannot make progress without, and it was free text — so it stayed
 /// inbox-only, and an idle Claude supervisor reads its inbox only at a turn
-/// boundary it does not have. `kind=blocker` makes CAS attach the envelope, and
+/// boundary it does not have. `blocker=true` makes CAS attach the envelope, and
 /// the envelope is what the wake gate reads.
 ///
 /// This drives the whole production path — the MCP send, the row CAS actually
@@ -14701,7 +14701,7 @@ async fn cas_8725_a_registered_workers_blocker_wakes_the_supervisor_pane() {
 
     let words = "The epic branch will not rebase; I need a decision before I can continue.";
     let mut blocker = coord_msg("message", "supervisor", words, None);
-    blocker.kind = Some("blocker".into());
+    blocker.blocker = Some(true);
     blocker.task_id = Some("cas-8725".to_string());
     let send = get_text(
         &env.service
@@ -14769,10 +14769,7 @@ async fn cas_8725_a_registered_workers_blocker_wakes_the_supervisor_pane() {
         .coordination(Parameters(retry.clone()))
         .await
         .expect_err("status and blocker are separate message types");
-    assert!(
-        error.message.contains("omit kind") && error.message.contains("kind=blocker"),
-        "{error}"
-    );
+    assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     retry.kind = Some("secret".into());
     env.service
         .coordination(Parameters(retry.clone()))
@@ -14780,11 +14777,16 @@ async fn cas_8725_a_registered_workers_blocker_wakes_the_supervisor_pane() {
         .expect_err("a blocker flag cannot authorize an operator-only kind");
     assert_eq!(env.prompt_queue().peek_all(10).unwrap().len(), rows.len());
 
-    retry.kind = None;
+    let suggested = error.message.split_whitespace()
+        .filter_map(|word| word.strip_prefix("kind="))
+        .find(|kind| !kind.contains('|'))
+        .expect("a single kind to retry");
+    retry.kind = Some(suggested.into());
+    retry.blocker = None;
     let sent = env.service
         .coordination(Parameters(retry))
         .await
-        .expect("flag-only retry");
+        .expect("the suggested kind works alone");
     let retry_id = queued_notification_id(&get_text(&sent));
     assert!(
         env.prompt_queue().peek_all(10).unwrap().iter()

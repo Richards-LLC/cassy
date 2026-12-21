@@ -1058,7 +1058,7 @@ done
         assert!(first.is_empty(), "automatic staging published before review: {first:?}");
         let good = &parked[0];
         let held = core.worktree_merge(LANE, false, Some(ID), false, Some(false), false, None).await.unwrap_err();
-        let latest = |id| cas_store::get_latest_verification_dispatch(&root, id).unwrap().unwrap();
+        let latest = |id: &str| cas_store::get_latest_verification_dispatch(&root, id).unwrap().unwrap();
         let review = latest(ID);
         assert_eq!(held.data.as_ref().unwrap()["dispatch_id"], review.id, "{held}");
         assert!(record_queued_merge(&root, &review.id));

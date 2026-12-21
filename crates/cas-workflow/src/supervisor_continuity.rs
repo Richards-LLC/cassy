@@ -46,7 +46,6 @@ fn integrated_recovery(root: &Path, agent_id: &str, deadline: std::time::Instant
     let Some(project) = cas_project::cloud::resolve_canonical_id(root) else { return Ok(String::new()) };
     let tasks = crate::store::open_task_store(root)?;
     let merge_allowed = Application.merge_guard(root);
-    let verifications = crate::store::open_verification_store(root)?;
     let mut parked = tasks.list(Some(TaskStatus::AwaitingMerge))?;
     parked.sort_by(|a, b| a.id.cmp(&b.id));
     let mut rows = Vec::new();
@@ -72,11 +71,7 @@ fn integrated_recovery(root: &Path, agent_id: &str, deadline: std::time::Instant
         // An adverse or unanswered decision is substantive review work, not
         // a missing receipt. A malformed row stays closed to recovery without
         // hiding the other deliveries or the already-claimed session handoff.
-        let metadata = (|| -> anyhow::Result<_> {
-            Ok((verifications.get_latest_for_task(&task.id)?,
-                cas_store::get_latest_verification_dispatch(root, &task.id)?))
-        })();
-        let (latest, dispatch) = match metadata {
+        let (dispatch, latest) = match cas_store::current_verification(root, &task.id) {
             Ok(metadata) => metadata,
             Err(error) => {
                 skipped.push(format!("- {}: verification metadata unreadable; inspect/repair this row before retrying recovery ({error}).\n", task.id));
@@ -86,10 +81,7 @@ fn integrated_recovery(root: &Path, agent_id: &str, deadline: std::time::Instant
         if latest.as_ref().is_some_and(|v| matches!(v.status, VerificationStatus::Rejected | VerificationStatus::SupervisorCall | VerificationStatus::Skipped)) {
             continue;
         }
-        if dispatch.as_ref().is_some_and(|d| {
-            matches!(d.state, cas_types::VerificationDispatchState::Pending | cas_types::VerificationDispatchState::Claimed)
-                && d.deadline_at > chrono::Utc::now()
-        }) {
+        if dispatch.as_ref().is_some_and(|d| d.is_live_at(chrono::Utc::now())) {
             continue;
         }
         let review = Application.review_path(&task, &repo);

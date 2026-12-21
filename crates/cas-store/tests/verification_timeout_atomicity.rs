@@ -1,10 +1,11 @@
 //! Regression coverage for exact verification-dispatch timeout identity.
 
 use cas_store::{
-    SqliteVerificationStore, VerificationStore, create_verification_dispatch,
-    get_latest_verification_dispatch, get_verification_dispatch, timeout_verification_dispatch,
+    SqliteTaskStore, SqliteVerificationStore, TaskStore, VerificationStore,
+    create_verification_dispatch, get_latest_verification_dispatch, get_verification_dispatch,
+    timeout_verification_dispatch,
 };
-use cas_types::VerificationDispatchState;
+use cas_types::{Task, VerificationDispatchState};
 use chrono::{Duration, Utc};
 use rusqlite::Connection;
 
@@ -13,6 +14,11 @@ fn timeout_returns_the_exact_row_mutated_when_a_replacement_is_created() {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = SqliteVerificationStore::open(dir.path()).expect("verification store");
     store.init().expect("initialize verification schema");
+    let tasks = SqliteTaskStore::open(dir.path()).expect("task store");
+    tasks.init().expect("initialize task schema");
+    let mut task = Task::new("cas-timeout-atomic".into(), "Review".into());
+    task.pending_verification = true;
+    tasks.add(&task).expect("waiting task");
     let due = create_verification_dispatch(
         dir.path(),
         "cas-timeout-atomic",
@@ -66,4 +72,10 @@ fn timeout_returns_the_exact_row_mutated_when_a_replacement_is_created() {
         .expect("replacement");
     assert_eq!(latest.id, "vdispatch-replacement");
     assert_eq!(latest.state, VerificationDispatchState::Pending);
+    assert!(
+        tasks
+            .get(&task.id)
+            .expect("replacement task")
+            .pending_verification
+    );
 }

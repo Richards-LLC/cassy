@@ -31,6 +31,12 @@ use cas_types::{
     VerifierCapability, WorkerDeliveryState,
 };
 
+mod current;
+use current::latest_for_task_with_conn;
+pub use current::{
+    current_verification, get_latest_verification_dispatch, get_latest_verification_dispatch_with_conn,
+};
+
 #[derive(Debug, Clone)]
 pub enum ParentDependencyUpdate {
     Unchanged,
@@ -1052,35 +1058,6 @@ fn parse_dispatch(row: &rusqlite::Row) -> rusqlite::Result<VerificationDispatch>
         resolved_at: parse_optional_time(12)?,
         recovery_action,
     })
-}
-
-pub fn get_latest_verification_dispatch_with_conn(
-    conn: &Connection,
-    task_id: &str,
-) -> Result<Option<VerificationDispatch>> {
-    conn.query_row(
-        "SELECT id, task_id, receipt_id, delivery_transaction_id, repository_proof, requester_agent_id,
-                owner_agent_id, verifier_agent_id, capability_id, state, requested_at,
-                deadline_at, resolved_at, recovery_action, owner_factory_session, owner_machine_id
-         FROM verification_dispatches
-         WHERE task_id = ?1
-         ORDER BY requested_at DESC, id DESC
-         LIMIT 1",
-        params![task_id],
-        parse_dispatch,
-    )
-    .optional()
-    .map_err(StoreError::Database)
-}
-
-/// Return the latest typed dispatch for one task.
-pub fn get_latest_verification_dispatch(
-    cas_dir: &Path,
-    task_id: &str,
-) -> Result<Option<VerificationDispatch>> {
-    let store = SqliteVerificationStore::open(cas_dir)?;
-    let conn = crate::shared_db::lock_connection(&store.conn)?;
-    get_latest_verification_dispatch_with_conn(&conn, task_id)
 }
 
 /// cas-e54c: whether the task's criteria stand amended since the rejected review
@@ -2125,6 +2102,20 @@ pub fn timeout_verification_dispatch(
         return Err(StoreError::Parse(
             "verification dispatch timeout selection raced".to_string(),
         ));
+    }
+    // Standalone verification stores need no tasks table. Clear the legacy
+    // projection only while the expired dispatch still owns this task.
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name='pending_verification')",
+        [], |row| row.get::<_, bool>(0),
+    )? {
+        tx.execute(
+            "UPDATE tasks SET pending_verification = 0, updated_at = ?2
+             WHERE id = ?1 AND pending_verification = 1
+               AND ?3 = (SELECT id FROM verification_dispatches WHERE task_id = ?1
+                         ORDER BY requested_at DESC, id DESC LIMIT 1)",
+            params![task_id, now.to_rfc3339(), dispatch_id],
+        )?;
     }
     let timed_out = get_verification_dispatch_with_conn(&tx, &dispatch_id)?;
     tx.commit()?;
@@ -4605,27 +4596,7 @@ impl VerificationStore for SqliteVerificationStore {
 
     fn get_latest_for_task(&self, task_id: &str) -> Result<Option<Verification>> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
-
-        let verification = conn
-            .query_row(
-                "SELECT id, task_id, agent_id, verification_type, provenance, capability_id,
-                        dispatch_id, issuer_agent_id, status, confidence, summary, files_reviewed,
-                        duration_ms, created_at, status_detail, duration_source
-                 FROM verifications WHERE task_id = ?1
-                 ORDER BY created_at DESC LIMIT 1",
-                params![task_id],
-                Self::parse_verification,
-            )
-            .optional()
-            .map_err(StoreError::Database)?;
-
-        match verification {
-            Some(mut v) => {
-                v.issues = SqliteVerificationStore::load_issues(&conn, &v.id)?;
-                Ok(Some(v))
-            }
-            None => Ok(None),
-        }
+        latest_for_task_with_conn(&conn, task_id, None)
     }
 
     fn get_latest_for_task_by_type(
@@ -6173,6 +6144,13 @@ mod tests {
     #[test]
     fn verification_dispatch_timeout_is_exact_task_only() {
         let (_store, dir) = create_test_store();
+        let tasks = SqliteTaskStore::open(dir.path()).unwrap();
+        tasks.init().unwrap();
+        for id in ["cas-timeout-a", "cas-timeout-b"] {
+            let mut task = Task::new(id.into(), "Waiting for review".into());
+            task.pending_verification = true;
+            tasks.add(&task).unwrap();
+        }
         let past = Utc::now() - Duration::minutes(1);
         let future = Utc::now() + Duration::minutes(10);
         create_verification_dispatch(
@@ -6203,6 +6181,8 @@ mod tests {
         ).expect("due dispatches include a close-persisted timeout");
         assert_eq!(expired.iter().map(|dispatch| dispatch.id.as_str()).collect::<Vec<_>>(),
             vec![timed_out.id.as_str()], "a close retry must not hide the dispatch from its expiry relay");
+        assert!(!tasks.get("cas-timeout-a").unwrap().pending_verification);
+        assert!(tasks.get("cas-timeout-b").unwrap().pending_verification);
         assert!(!has_active_verification_dispatch(dir.path(), "cas-timeout-a").unwrap());
         assert!(has_active_verification_dispatch(dir.path(), "cas-timeout-b").unwrap());
         assert!(

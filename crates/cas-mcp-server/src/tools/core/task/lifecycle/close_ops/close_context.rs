@@ -233,7 +233,10 @@ pub fn close_cycle_verdict(
 ) -> cas_store::Result<Option<cas_types::Verification>> {
     match dispatch {
         Some(dispatch) if dispatch.state == cas_types::VerificationDispatchState::Resolved => {
-            cas_store::get_verification_for_dispatch(root, &dispatch.id)
+            // An unbound system rejection can veto reuse, but cannot be
+            // attributed to the verifier or authorize a typed close.
+            let (_, verdict) = cas_store::current_verification(root, &dispatch.task_id)?;
+            Ok(verdict.filter(|row| row.dispatch_id.as_deref() == Some(&dispatch.id)))
         }
         None => Ok(legacy.filter(|row| row.dispatch_id.is_none()).cloned()),
         _ => Ok(None),
@@ -507,15 +510,8 @@ pub(super) fn published_delivery_proof(
     }
     // Publication cannot erase a current rejection. Missing or unreadable
     // verification state leaves the ordinary close gates in control.
-    let latest = crate::store::open_verification_store(root).ok()?
-        .get_latest_for_task(&task.id).ok()?;
+    let (_, latest) = cas_store::current_verification(root, &task.id).ok()?;
     if latest.is_some_and(|verdict| verdict.status == VerificationStatus::Rejected) { return None; }
-    if let Some(dispatch) = cas_store::get_latest_verification_dispatch(root, &task.id).ok()?
-        && let Some(verdict) = cas_store::get_verification_for_dispatch(root, &dispatch.id).ok()?
-        && verdict.status == VerificationStatus::Rejected
-    {
-        return None;
-    }
     let branch = crate::tools::core::task::repo_context::resolve_default_branch(&repo).ok()?;
     let target = format!("refs/remotes/origin/{branch}");
     let target_sha = crate::qa_batch::commit(&repo, &target)?;

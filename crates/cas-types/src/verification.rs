@@ -746,6 +746,11 @@ pub struct VerificationDispatch {
 }
 
 impl VerificationDispatch {
+    pub fn is_live_at(&self, now: DateTime<Utc>) -> bool {
+        matches!(self.state, VerificationDispatchState::Pending | VerificationDispatchState::Claimed)
+            && self.deadline_at > now
+    }
+
     pub fn receipt(&self) -> Result<VerificationReceipt<'_>, String> {
         VerificationReceipt::parse(
             self.receipt_id.as_deref(),

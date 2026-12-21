@@ -20,13 +20,8 @@ pub(super) const SPAWN_HISTORY_WINDOW_SECS: i64 = 1800;
 /// action owner instead of the worker. A Blocked task counts only when the
 /// documented verification wait is its sole hold.
 pub(super) fn pending_verification_summary(cas_root: &std::path::Path, task: &cas_types::Task) -> Option<String> {
-    use cas_types::VerificationDispatchState;
     let dispatch = cas_store::get_latest_verification_dispatch(cas_root, &task.id).ok()??;
-    if !matches!(
-        dispatch.state,
-        VerificationDispatchState::Pending | VerificationDispatchState::Claimed
-    ) || dispatch.deadline_at <= chrono::Utc::now()
-    {
+    if !dispatch.is_live_at(chrono::Utc::now()) {
         return None;
     }
     if task.status == cas_types::TaskStatus::Blocked

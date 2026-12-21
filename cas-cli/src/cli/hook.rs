@@ -232,7 +232,9 @@ fn execute_worker_checkpoint_push() -> anyhow::Result<()> {
             || task.deliverables.handoff_branches.contains(&branch)
     }) {
         ensure!(task.status != TaskStatus::AwaitingMerge && (task.is_terminal()
-            || (!task.pending_verification && task.deliverables.review_envelope.is_none())),
+            || (task.deliverables.review_envelope.is_none()
+                && !cas_store::get_latest_verification_dispatch(&root, &task.id)?
+                    .map_or(task.pending_verification, |dispatch| dispatch.is_live_at(chrono::Utc::now())))),
             "H-40: {} is parked or under review; merge the target into its branch", task.id);
         if task.is_terminal() && let Some(anchor) = &task.deliverables.factory_branch_anchor {
             ensure!(git.is_ancestor(anchor, &local), "H-40: {} has a recorded delivered anchor that must remain reachable", task.id);

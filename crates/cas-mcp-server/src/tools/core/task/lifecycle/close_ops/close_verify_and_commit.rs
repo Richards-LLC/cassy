@@ -250,16 +250,6 @@ impl CasCore {
                         ),
                         data: None,
                     })?;
-                    persist_close_flags(task_store.as_ref(), &task, |task| {
-                        task.pending_verification = false;
-                    })
-                        .map_err(|error| McpError {
-                            code: ErrorCode::INTERNAL_ERROR,
-                            message: Cow::from(format!(
-                                "Failed to recover timed-out task transition: {error}"
-                            )),
-                            data: None,
-                        })?;
                     if let Ok(agent_store) = self.open_agent_store() {
                         let _ = agent_store.release_lease_for_task(
                             &req.id,

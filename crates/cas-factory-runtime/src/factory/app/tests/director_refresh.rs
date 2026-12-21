@@ -1688,7 +1688,7 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     git(repo, &["config", "user.name", "Fixture"]);
     git(repo, &["config", "user.email", "fixture@example.test"]);
     let commit = |label: &str, at: chrono::DateTime<chrono::Utc>| {
-        if label != "squash" {
+        if !matches!(label, "squash" | "release" | "revert") {
             std::fs::write(repo.join(label), label).unwrap();
             git(repo, &["add", label]);
         }
@@ -1700,15 +1700,25 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     };
     let before = |minutes| shipped - chrono::Duration::minutes(minutes);
     commit("base", before(75));
-    let direct = commit("docs", before(65));
+    let checkout = commit("unrelated", before(65));
+    git(repo, &["rm", "unrelated"]);
     let skipped = commit("dependency", before(50));
     git(repo, &["switch", "-c", "batch"]);
     let reviewed = commit("feature", before(45));
     let tip = commit("companion", before(44));
-    git(repo, &["switch", "main"]);
+    git(repo, &["switch", "-c", "epic", &skipped]);
     git(repo, &["merge", "--squash", "batch"]);
-    let first = commit("squash", before(10));
+    let squash = commit("squash", before(42));
+    git(repo, &["switch", "main"]);
+    git(repo, &["merge", "--no-ff", "--no-commit", "epic"]);
+    let first = commit("release", before(10));
+    assert_eq!(git(repo, &["rev-parse", "HEAD^2"]), squash);
     git(repo, &["tag", "-a", "v5.10.0", "-m", "v5.10.0"]);
+    git(repo, &["switch", "-c", "dropped"]);
+    git(repo, &["rm", "companion"]);
+    let dropped = commit("revert", before(8));
+    git(repo, &["tag", "v5.10.1"]);
+    git(repo, &["switch", "main"]);
     let later = commit("later", now - chrono::Duration::hours(1));
     git(repo, &["tag", "v5.11.0"]);
     reparked.deliverables.factory_branch_anchor = Some(skipped.clone());
@@ -1720,21 +1730,32 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     });
     stores.task_store.update(&child).unwrap();
 
-    // The Dec 20 epic also had a zero-change spike and a direct hook close.
+    // The Dec 20 epic included an evidence-only spike predating the
+    // structured outcome, and an artifact linked after it closed elsewhere.
     let target = cas_types::WorkTarget { repo_selector: "fixture".into(), target_branch: "main".into() };
+    let mut focused = stores.task_store.get(&epic.id).unwrap();
+    focused.deliverables.work_target = Some(target.clone());
+    stores.task_store.update(&focused).unwrap();
     let mut spike = Task::new("cas-spike".into(), "Investigation".into());
     spike.task_type = TaskType::Spike;
-    git(repo, &["branch", "factory/spike", &skipped]);
+    spike.labels.push("evidence-only".into());
     spike.deliverables.work_target = Some(target.clone());
     spike.deliverables.factory_branch_start = Some(cas_types::FactoryBranchStart {
         branch: "factory/spike".into(), assignee: worker.id.clone(), base_sha: skipped.clone(),
         work_target: target.clone(),
     });
-    let mut docs = Task::new("cas-docs".into(), "Direct close".into());
+    let target = cas_types::WorkTarget { target_branch: "epic/old".into(), ..target };
+    let mut prior = Task::new("cas-prior".into(), "Earlier release".into());
+    prior.task_type = TaskType::Epic;
+    prior.status = TaskStatus::Cancelled;
+    prior.deliverables.work_target = Some(target.clone());
+    stores.task_store.add(&prior).unwrap();
+    let mut docs = Task::new("cas-docs".into(), "PR body".into());
+    docs.task_type = TaskType::Chore;
     docs.deliverables.work_target = Some(target.clone());
     docs.deliverables.pre_close_hook = Some(cas_types::PreCloseHookEvidence {
         repo_selector: target.repo_selector, target_branch: target.target_branch,
-        worktree_branch: None, task_tip: Some(direct),
+        worktree_branch: Some("factory/docs".into()), task_tip: Some(checkout),
     });
     let mut report = Task::new("cas-report".into(), "Evidence only".into());
     report.terminal_outcome = Some(cas_types::TaskTerminalOutcome::EvidenceOnly);
@@ -1747,6 +1768,10 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
             task.id.clone(), epic.id.clone(), DependencyType::ParentChild,
         )).unwrap();
     }
+
+    let mut original = Dependency::new(docs.id.clone(), prior.id.clone(), DependencyType::ParentChild);
+    original.created_at = before(64);
+    stores.task_store.add_dependency(&original).unwrap();
 
     let db = rusqlite::Connection::open(cas.join("cas.db")).unwrap();
     let release_run = |owner: &str, task: &str, sha: &str, at: chrono::DateTime<chrono::Utc>| {
@@ -1782,17 +1807,34 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     assert_eq!(refresh(&mut app), assemble, "another epic's release cannot cover this one");
     release_run(previous, &epic.id, &skipped, shipped - chrono::Duration::minutes(12));
     assert_eq!(refresh(&mut app), assemble, "success without a release tag needs assembly");
+    release_run(previous, &epic.id, &dropped, shipped);
+    assert_eq!(refresh(&mut app), assemble, "the tagged tree dropped a pinned sibling path");
     release_run(previous, &epic.id, &first, shipped);
     assert!(refresh(&mut app).is_empty(), "measurement is the only remaining step");
     app.supervisor_stall_tracker = None;
     assert!(app.detect_supervisor_stall_at(shipped + chrono::Duration::hours(12)).is_none());
-    assert_eq!(app.unfiltered_director_data.epic_closed_counts[&epic.id], 5);
+    // The director counts the shared child under its original parent.
+    assert_eq!(app.unfiltered_director_data.epic_closed_counts[&epic.id], 4);
+    assert_eq!(app.unfiltered_director_data.epic_closed_counts[&prior.id], 1);
     let events = [already_detected];
     let delivers_assembly = |app: &mut super::FactoryApp| {
         let inputs = app.delivery_request(&events).read(Some(&stores));
         !app.revalidate_and_prompt_for_delivery_from(&events, inputs).0.is_empty()
     };
     assert!(!delivers_assembly(&mut app), "the tag carries the batch, the late report needs no merge");
+
+    docs.deliverables.files_changed.push("src/unknown.rs".into());
+    stores.task_store.update(&docs).unwrap();
+    assert!(delivers_assembly(&mut app), "a changed file needs proof even on a shared child");
+    assert_eq!(refresh(&mut app), assemble);
+    docs.deliverables.files_changed.clear();
+    stores.task_store.update(&docs).unwrap();
+    stores.task_store.remove_dependency(&docs.id, &prior.id).unwrap();
+    assert!(delivers_assembly(&mut app), "a hook checkout alone cannot establish non-code work");
+    assert_eq!(refresh(&mut app), assemble);
+    stores.task_store.add_dependency(&original).unwrap();
+    assert!(!delivers_assembly(&mut app));
+    assert!(refresh(&mut app).is_empty());
 
     // Revalidate without refreshing the cache first, in both directions.
     git(repo, &["tag", "-d", "v5.10.0"]);

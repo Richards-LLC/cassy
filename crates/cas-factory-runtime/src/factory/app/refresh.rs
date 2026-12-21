@@ -22,6 +22,40 @@ fn successful_release_sha(watch: &cas_store::Reminder) -> Option<String> {
     Some(sha)
 }
 
+/// Older artifact handoffs predate EvidenceOnly. A checkout observed by a
+/// close hook says nothing about the work this child delivered.
+fn historical_artifact(store: &dyn cas_store::TaskStore, epic: &str, task: &cas_types::Task) -> bool {
+    use cas_types::{DependencyType, TaskType};
+
+    let d = &task.deliverables;
+    if task.branch.is_some() || task.worktree_id.is_some() || d.delivery_cycle != 0
+        || !d.files_changed.is_empty() || d.commit_hash.is_some() || d.merge_commit.is_some()
+        || d.factory_branch_anchor.is_some() || !d.historical_factory_branch_anchors.is_empty()
+        || d.parked_branch.is_some() || !d.handoff_branches.is_empty() || d.published_delivery.is_some()
+        || d.integration_batch.is_some() || d.green_merge_commit.is_some() || d.delivery_pr_number.is_some()
+        || d.delivery_pr_merge_commit.is_some() || d.premerge_approval.is_some()
+        || !d.declined_factory_anchors().is_empty() || !d.test_receipts.is_empty()
+        || !d.authorized_merge_sources.is_empty() || d.review_envelope.is_some()
+    {
+        return false;
+    }
+    if task.labels.iter().any(|label| label == "evidence-only") {
+        return true;
+    }
+    let (Some(target), Some(closed)) = (&d.work_target, task.closed_at) else { return false };
+    if d.factory_branch_start.is_some() { return false }
+    // A second link added after closure cannot make a prior epic's artifact
+    // into code for this one. Require the original parent and target binding.
+    let Ok(edges) = store.get_dependencies(&task.id) else { return false };
+    let mut parents = edges.iter().filter(|edge| edge.dep_type == DependencyType::ParentChild);
+    parents.clone().any(|edge| edge.to_id == epic && edge.created_at > closed)
+        && store.get(epic).is_ok_and(|current| current.deliverables.work_target.as_ref()
+            .is_some_and(|current_target| current_target != target))
+        && parents.any(|edge| edge.to_id != epic && edge.created_at <= closed
+            && store.get(&edge.to_id).is_ok_and(|prior| prior.task_type == TaskType::Epic
+                && prior.is_terminal() && prior.deliverables.work_target.as_ref() == Some(target)))
+}
+
 impl SessionProgressRead {
     pub(super) fn read_post_release_waits(&mut self, cas: &Path, session: &str, data: &DirectorData) {
         use cas_store::{ReminderStatus, ReminderStore, ReminderTriggerType, TaskStore};
@@ -39,12 +73,13 @@ impl SessionProgressRead {
                 .filter_map(successful_release_sha)
                 .collect();
             if releases.is_empty() { continue }
-            let Ok(children) = cas_store::SqliteTaskStore::open(cas)
-                .and_then(|store| store.get_subtasks(epic)) else { continue };
+            let Ok(store) = cas_store::SqliteTaskStore::open(cas) else { continue };
+            let Ok(children) = store.get_subtasks(epic) else { continue };
             // Director counts include reports. Only terminal integration obligations
             // define the release contents and the latest permitted close time.
             let mut members: Vec<_> = children.into_iter()
                 .filter(|task| task.counts_as_delivered() && task.has_delivery_to_integrate())
+                .filter(|task| !historical_artifact(&store, epic, task))
                 .collect();
             members.sort_unstable_by(|a, b| a.id.cmp(&b.id));
             let members: std::sync::Arc<[_]> = members.into();

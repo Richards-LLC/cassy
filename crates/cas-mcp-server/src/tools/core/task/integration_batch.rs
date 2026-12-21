@@ -92,8 +92,15 @@ fn squash_content_survives(
     let origin = format!("origin/{target}");
     let target = if ancestor(repo, squash, &origin) { &origin } else { target };
     let Some(target) = revision(repo, target) else { return false; };
+    squash_content_survives_on_commit(repo, parent, squash, &target, squash_delta)
+}
+
+fn squash_content_survives_on_commit(
+    repo: &Path, parent: &str, squash: &str, target: &str,
+    squash_delta: &BTreeMap<Vec<u8>, (String, String)>,
+) -> bool {
     let Some(before) = tree_delta(repo, squash, parent) else { return false; };
-    let Some(current) = tree_delta(repo, squash, &target) else { return false; };
+    let Some(current) = tree_delta(repo, squash, target) else { return false; };
     // Restoring a changed blob (or a mode-only change) is a revert, including
     // binary files and paths which did not exist before the squash.
     if before.iter().any(|(path, original)| current.get(path).is_some_and(|now| {
@@ -104,7 +111,7 @@ fn squash_content_survives(
         return false;
     }
     let text_paths = before.keys().filter_map(|path| String::from_utf8(path.clone()).ok()).collect::<Vec<_>>();
-    squash_text_paths_survive(repo, parent, squash, &target, &text_paths)
+    squash_text_paths_survive(repo, parent, squash, target, &text_paths)
 }
 
 impl CasCore {
@@ -228,9 +235,7 @@ pub fn tag_ships_delivery(repo: &Path, task: &Task, tag_sha: &str) -> bool {
     {
         return false;
     }
-    let Some(anchor) = resolved_delivery_anchor(repo, task, tag_sha)
-        .or_else(|| legacy_close_tip(repo, task))
-    else {
+    let Some(anchor) = resolved_delivery_anchor(repo, task, tag_sha) else {
         return false;
     };
     if let Some(batch) = &d.integration_batch {
@@ -242,39 +247,26 @@ pub fn tag_ships_delivery(repo: &Path, task: &Task, tag_sha: &str) -> bool {
         if !ancestor(repo, &batch.tip, tag_sha) {
             // A multi-task squash has a different tree from the individual
             // review. Prove its complete pinned delta and survival on this tag.
-            return landed_batch_squash(task, repo, tag_sha, None)
-                .is_some_and(|squash| ancestor(repo, &squash, tag_sha));
+            return tag_contains_batch_squash(repo, batch, tag_sha);
         }
     }
     release_tag_ships_delivery(&repo.join(".cas"), repo, task, &anchor, tag_sha)
 }
 
-/// Older direct closes recorded only the executable hook's measured tip.
-/// A zero-change spike can instead prove its lane never advanced from start.
-fn legacy_close_tip(repo: &Path, task: &Task) -> Option<String> {
-    use super::lifecycle::close_ops::has_recorded_code_delivery;
-
-    let d = &task.deliverables;
-    if has_recorded_code_delivery(task) || d.green_merge_commit.is_some()
-        || d.parked_branch.is_some() || !d.handoff_branches.is_empty()
-    {
-        return None;
-    }
-    let target = d.work_target.as_ref()?;
-    if let Some(start) = &d.factory_branch_start {
-        if task.task_type != cas_types::TaskType::Spike || &start.work_target != target
-            || d.pre_close_hook.is_some() || !full_sha(&start.base_sha)
-        {
-            return None;
-        }
-        return revision(repo, &format!("origin/{}", start.branch))
-            .or_else(|| revision(repo, &start.branch))
-            .filter(|tip| tip == &start.base_sha);
-    }
-    let hook = d.pre_close_hook.as_ref()?;
-    let tip = hook.task_tip.as_ref()?;
-    (hook.repo_selector == target.repo_selector && hook.target_branch == target.target_branch
-        && full_sha(tip)).then(|| tip.clone())
+/// A squash accepted on the epic branch can be on a second parent of
+/// the release. Search only non-merge commits reachable from the watched
+/// commit since the batch base. Never consult a moving branch here.
+fn tag_contains_batch_squash(repo: &Path, batch: &IntegrationBatchEvidence, tag_sha: &str) -> bool {
+    let Some(expected) = final_delta(repo, &batch.base, &batch.tip) else { return false };
+    let range = format!("{}..{tag_sha}", batch.base);
+    let Some(history) = git(repo, &["rev-list", "--parents", "--no-merges", &range, "--"]) else {
+        return false;
+    };
+    String::from_utf8_lossy(&history).lines().any(|line| {
+        let Some((candidate, parent)) = line.split_once(' ') else { return false };
+        final_delta(repo, parent, candidate).as_ref() == Some(&expected)
+            && squash_content_survives_on_commit(repo, parent, candidate, tag_sha, &expected)
+    })
 }
 
 /// Accept only a target-reachable commit whose own first-parent delta matches

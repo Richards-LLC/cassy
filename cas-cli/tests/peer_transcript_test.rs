@@ -330,17 +330,28 @@ async fn worker_reads_only_its_own_supervisors_transcript_cas_0fec() {
     std::fs::create_dir_all(&grok).unwrap();
     std::fs::write(grok.join("updates.jsonl"), &body).unwrap();
 
-    let call = |caller: &str, peer: &str, session: &str| {
+    let dispatch = |caller: &str, args: Value| {
         let core = CasCore::with_daemon(root.clone(), None, None);
         core.set_agent_id_for_testing(caller.into());
         let service = CasService::new(core, None);
-        let request = serde_json::from_value(json!({
-            "action":"peer_transcript", "peer":peer, "session_id":session, "message":"/mcp", "limit":0
-        }))
-        .unwrap();
+        let request = serde_json::from_value(args).unwrap();
         async move { service.coordination(Parameters(request)).await }
     };
+    for missing in ["peer", "message"] {
+        let mut args = json!({"action":"peer_transcript", "peer":"supervisor", "message":"/mcp"});
+        args.as_object_mut().unwrap().remove(missing);
+        let error = dispatch("worker", args).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+        let example = serde_json::from_str(error.message.lines().last().unwrap()).unwrap();
+        let reply = text(dispatch("worker", example).await.unwrap());
+        assert!(reply.contains("OWN-MATCH"), "{reply}");
+    }
 
+    let call = |caller: &str, peer: &str, session: &str| {
+        dispatch(caller, json!({
+            "action":"peer_transcript", "peer":peer, "session_id":session, "message":"/mcp", "limit":0
+        }))
+    };
     for (caller, peer) in [
         ("worker", "sup-1"),
         ("worker", "supervisor"),

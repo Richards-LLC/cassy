@@ -7,6 +7,60 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.13.0] - 2026-12-21
+
+### Fixed — Factory
+
+- **Retired candidates release CI runners** — Obsolete runs could keep building after the landing queue deleted their branches. The queue now requests cancellation when it can identify the exact active run. A failed request leaves the replacement free to proceed.
+- **Worker blocker requests** — Workers now see how to retry a rejected status update as a blocker so the supervisor receives the escalation.
+- **Post-release measurements** — The factory no longer asks supervisors to release an epic again while a scheduled measurement is pending. Ready merges and new deliveries still prompt action.
+- **Draft pull requests in CI warnings** — Merge warnings report when a pull
+  request is a draft alongside pending or failed checks. Mark it ready for
+  review and wait for its checks to pass before retrying the merge.
+- **Message status keeps the recorded delivery class after a worker retires** — A supervisor can still see that Cassy stored a status without a wake. The receipt marks the sender’s settings as unknown.
+- **Workspace refusals and tool calls** — Long lists of write roots used to
+  bury the retry instructions. Refusals now point to the full list and give
+  specific guidance for compound commands. Cassy also shows the default task
+  note limit and gives a read-only example when a task or coordination call
+  omits its action.
+- **CI watchers share GitHub requests** — Concurrent watchers share matching PR lookups, pause during GitHub backoff and stop querying PRs when merge waits end. Each subscriber still receives its CI result.
+- **Runner outages get one alert** — Was: a failed service container woke workers to fix code on every affected branch. Now: a parked merge retries failed jobs once and alerts the supervisor when two branches hit runner failures within an hour. A failed test still flags its delivery.
+- **Epic status separates missing content from unmerged commits** — The full report used to tell supervisors to merge deliveries already on the target. It now shows the unmerged count and identifies the paths and commits to review. Missing changes still block epic close.
+- **Coordination examples** — CI reminders now show how to watch a commit even when workflows share a name. Transcript lookup shows workers how to search their supervisor’s current session with `peer` and a `message` regex.
+- **Approved deliveries keep their place** — When a batch loses a delivery, approved peers get a separate CI run ahead of new arrivals. Peers approved during that run keep their place, too. If the same revisions need another rebuild before the target advances, the supervisor gets one warning with the wait time and the next merge step.
+- **Unrelated merges skip repeated builtin history scans** — After one branch changed a skill, later branches from the same base could hold the merge lock while rebuilding an unchanged ledger. Cassy now skips those scans while preserving edits made during merges and revisions later reverted.
+- **Already landed work closes quietly** — When Cassy verifies a parked tip on origin and closes the task after the response deadline, the supervisor receives a quiet closure record. Lock failures and unresolved close gates still wake the supervisor.
+- **Idle alerts respect supervisor responses** — A supervisor reply could trigger another operator alert two hours later for the same backlog. The factory now keeps that backlog quiet after a response and still escalates unanswered wakes and new work.
+- **Oversized tool results keep their originals** — Factory agents can retrieve long Claude Bash output from a local file and full proxy responses with a session-scoped handle. Large screenshots share a preview budget. Failed batches identify the first failed call, and long JSON-RPC errors keep their codes.
+- **First park to main** — Prebuilt merges made delivery times look shorter.
+  `cas ledger ci` now shows how many timed deliveries reached main in under
+  20 minutes, the p90 and how many lack timing evidence. It keeps the CI v2
+  estimate for historical comparisons.
+
+### Changed — Factory
+
+- **Review before full integration CI** — Parked changes used to start full
+  builds before review could reject them. The landing queue now waits for
+  required approvals and lets approved peers proceed while a worker repairs
+  a rejected change. The full suite still runs on the exact tree that lands.
+
+### Fixed — Tasks
+
+- **Large task details stay readable** — `task show full=true` could return the entire note history twice. Oversized replies now point to byte pages that preserve the complete record.
+
+### Fixed — Search
+
+- **Code search reclaims abandoned index files** — Repeated code updates could
+  leave gigabytes of segment files on disk. Each batch now opens a fresh writer
+  and waits for merges to finish before releasing its lock. The next write can
+  remove files untouched for an hour when neither index manifest references
+  them. Active, pending and recently written files stay in place.
+
+### Fixed — Commander
+
+- **Device receipts** — Replies saved on another device could appear to have reached no device. Message status, five-minute alerts and expiry notices now show which replies still lack a receipt from the addressed device.
+- **Answered questions stop retrying** — A verified reply from another device now stops retries and clears pending alerts for that question. Unanswered questions stay visible.
+
 ## [5.12.0] - 2026-12-21
 
 ### Fixed — Factory

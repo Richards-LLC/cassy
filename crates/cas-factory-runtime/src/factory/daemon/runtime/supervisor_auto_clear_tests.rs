@@ -480,6 +480,10 @@ pub fn over_budget_wake_defers_for_unanswered_operator_ask_within_bounded_limit(
 
     // 2. Bounded deferral expiry + hard release-lock protection negative control.
     let mut bounded = Lane::new();
+    let action = "Send the signed contract.";
+    let seen = bounded.queue.enqueue_operator_message("commander:op@Phone", &bounded.agents[0].name,
+        action, Some(SESSION), None, None, false, None, &stamp).unwrap().id();
+    bounded.queue.surface_wake_named_for_recipient(&bounded.agents[0].name, Some(SESSION), &[seen]).unwrap();
     let ask_text = "Confirm abundant-mines migration before restarting";
     let term_ask_id = bounded
         .queue
@@ -551,6 +555,9 @@ pub fn over_budget_wake_defers_for_unanswered_operator_ask_within_bounded_limit(
         "handoff memory must keep the unanswered ask: {}",
         bounded.current_handoff().content
     );
+    let content = bounded.current_handoff().content;
+    let line = content.lines().find(|line| line.contains(action)).unwrap();
+    assert!(line.contains(&format!("#{seen}: Received, completion unknown")) && line.contains("Do not replay"), "{content}");
     let receipt_path = std::fs::read_dir(bounded.root.join("supervisor-handoffs"))
         .unwrap()
         .next()

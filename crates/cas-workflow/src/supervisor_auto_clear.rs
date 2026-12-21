@@ -365,7 +365,11 @@ fn render(snapshot: &cas_store::SupervisorLaneSnapshot, state: &State, receipt: 
         .filter(|ask| ask["answered_at"].is_null())
         .map(|ask| {
             let id = ask["id"].as_i64().map(|id| format!("#{id}")).unwrap_or_else(|| "open".into());
-            let caution = if ask["status"] == "uncertain" { "Delivery uncertain. Do not replay. " } else { "" };
+            let caution = match ask["status"].as_str() {
+                Some("uncertain") => "Delivery uncertain. Do not replay. ",
+                Some("surfaced") => "Received, completion unknown. Verify before acting. Do not replay. ",
+                _ => "",
+            };
             format!("- {id}: {caution}{}\n", clip_text(ask["ask"].as_str().unwrap_or_default(), 140))
         })
         .collect();

@@ -673,6 +673,8 @@ fn open_operator_asks(asks: &[&serde_json::Value]) -> String {
     for (index, ask) in asks.iter().enumerate().skip(older) {
         let status = if ask["status"] == "uncertain" {
             format!("Commander #{} delivery uncertain", ask["id"])
+        } else if ask["status"] == "surfaced" {
+            format!("Commander #{} received, completion unknown", ask["id"])
         } else {
             "no answer recorded".to_owned()
         };

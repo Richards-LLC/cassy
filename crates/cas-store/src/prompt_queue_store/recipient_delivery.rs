@@ -84,10 +84,13 @@ impl SqlitePromptQueueStore {
                 Some(POLL_NAMED_BODY_RENDERED | POLL_REDELIVERY_BODY_RENDERED));
             // A first batch poll can race the next turn. References and
             // provisional handoffs still allow a full read by ID.
-            if needs_full_recovery(&row) || !body_seen || (named_read && !poll_rendered_body) {
+            if poll_settled.as_deref() == Some(HANDOFF_REFERENCE) {
+                "check the supervisor handoff before acting. Do not replay".to_string()
+            } else if needs_full_recovery(&row) || !body_seen || (named_read && !poll_rendered_body) {
                 return Ok(RecipientDelivery::Full(row));
+            } else {
+                "already surfaced; not acknowledged".to_string()
             }
-            "already surfaced; not acknowledged".to_string()
         };
         row.reference_only = true;
         row.prompt = format!("Message {}: {status}.", row.id);

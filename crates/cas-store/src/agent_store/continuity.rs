@@ -349,26 +349,29 @@ fn capture_prompts(conn: &Connection, handoff: &mut SessionEnd) -> Result<()> {
         conn,
         "prompt_queue",
         &format!("WITH replies AS MATERIALIZED (
-            SELECT id,created_at,prompt FROM prompt_queue
-            WHERE factory_session IS ?3 AND lower(target)='operator' AND source='supervisor'
-              AND CASE WHEN json_valid(prompt) THEN
-                COALESCE(kind,json_extract(prompt,'$.kind'),'answer') IN ('answer','status') END
+            SELECT id,created_at,prompt,COALESCE(kind,json_extract(prompt,'$.kind'),'answer') AS reply_kind
+            FROM prompt_queue WHERE factory_session IS ?3 AND lower(target)='operator' AND source='supervisor'
+              AND json_valid(prompt)
          ), links AS (
-            SELECT id,created_at,json_extract(prompt,'$.reply_to') AS ask FROM replies
+            SELECT id,created_at,reply_kind,json_extract(prompt,'$.reply_to') AS ask FROM replies
               WHERE COALESCE(json_extract(prompt,'$.reply_to_session'),?3) IS ?3
-            UNION ALL SELECT r.id,r.created_at,j.value FROM replies r, json_each(r.prompt,'$.answered_ids') j
-            UNION ALL SELECT r.id,r.created_at,a.prompt_id FROM replies r
+            UNION ALL SELECT r.id,r.created_at,r.reply_kind,j.value FROM replies r, json_each(r.prompt,'$.answered_ids') j
+            UNION ALL SELECT r.id,r.created_at,r.reply_kind,a.prompt_id FROM replies r
               JOIN commander_explicit_answers a ON a.reply_id=r.id
          ), answers AS (
-            SELECT ask,MIN(created_at) AS answered_at FROM links WHERE id>ask AND typeof(ask)='integer' GROUP BY ask
+            SELECT ask,MIN(created_at) FILTER (WHERE reply_kind IN ('answer','status')) AS answered_at,
+                   MIN(created_at) FILTER (WHERE reply_kind='receipt') AS receipt_at
+            FROM links WHERE id>ask AND typeof(ask)='integer' GROUP BY ask
          )
          SELECT q.id,source,target,prompt,kind,created_at,operator_device_id,answered_at,
             CASE WHEN json_valid(attribution_json) THEN json_extract(attribution_json,'$.reply_text') END AS reply_text,
             CASE WHEN answered_at IS NOT NULL THEN 'answered'
                  WHEN source='terminal' THEN NULL
-                 WHEN acked_at IS NOT NULL OR highest_stage IN ('confirmed','dropped','suppressed','abandoned')
+                 WHEN highest_stage IN ('dropped','suppressed','abandoned')
                    OR EXISTS (SELECT 1 FROM prompt_queue_recipient_ack a
                               WHERE a.prompt_id=q.id AND a.recipient IN (?1,?2,'supervisor')) THEN 'settled'
+                 WHEN acked_via='hook_surfaced' OR (receipt_at IS NOT NULL AND receipt_at=acked_at) THEN 'surfaced'
+                 WHEN acked_at IS NOT NULL OR highest_stage='confirmed' THEN 'settled'
                  WHEN EXISTS (SELECT 1 FROM prompt_queue_recipient_seen s
                               WHERE s.prompt_id=q.id AND s.recipient IN (?1,?2,'supervisor')
                                 AND s.source IN {SURFACED_RECEIPT_SOURCES_SQL}) THEN 'surfaced'
@@ -429,8 +432,10 @@ fn operator_asks(directions: &[Value]) -> Vec<Value> {
             ("answered", "check the recorded answer before taking further action")
         } else if direction["delivery"] == "uncertain" {
             ("uncertain", "check with the operator before acting. Do not replay")
+        } else if direction["delivery"] == "surfaced" {
+            ("surfaced", "verify the outcome with the operator. Do not replay")
         } else {
-            ("unanswered", "answer it or do it now")
+            ("unanswered", "check what remains before responding")
         };
         Some(serde_json::json!({"id": direction["id"], "key": key, "ask": ask, "at": direction["created_at"],
             "status": status, "answered_at": direction["answered_at"], "next_step": next_step}))
@@ -764,7 +769,26 @@ impl SqliteAgentStore {
                 "UPDATE agent_session_ends SET claimed_by=?,claimed_epoch=? WHERE id=?",
                 params![successor.id, epoch, id],
             )?;
-            result.push(decode(payload, reason)?);
+            let end = decode(payload, reason)?;
+            // A watchdog restart can inherit the same inbox. Reserve previously
+            // delivered commands for reconciliation without claiming a body read
+            // or an acknowledgement. The original receipt and its source survive.
+            if end.factory_session == successor.factory_session && !end.directions.is_empty() {
+                tx.execute(
+                    "INSERT INTO prompt_queue_recipient_seen (prompt_id,recipient,seen_at,source,poll_settled)
+                     SELECT q.id,q.target,COALESCE(q.transport_delivered_at,q.processed_at), 'transport_delivered', ?1
+                     FROM agent_session_ends e, json_each(e.payload,'$.directions') d
+                     JOIN prompt_queue q ON q.id=json_extract(d.value,'$.id')
+                     WHERE e.id=?2 AND json_extract(d.value,'$.delivery') IN ('uncertain','surfaced','answered')
+                       AND q.factory_session IS ?3 AND q.target IN (?4,?5,'supervisor')
+                       AND q.origin_kind='paired_device' AND q.operator_verified=1 AND q.source LIKE 'commander:%'
+                       AND (q.transport_delivered_at IS NOT NULL OR q.processed_at IS NOT NULL)
+                     ON CONFLICT(prompt_id,recipient) DO UPDATE SET poll_settled=excluded.poll_settled",
+                    params![crate::prompt_queue_store::HANDOFF_REFERENCE, id,
+                        successor.factory_session, successor.name, successor.id],
+                )?;
+            }
+            result.push(end);
         }
         tx.commit()?;
         Ok(result)

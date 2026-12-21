@@ -9395,25 +9395,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 params![now, prompt_id], |row| row.get::<_, Option<String>>(0),
             ).optional()?.flatten();
             if let Some(session) = ask {
-                // Pending counts and retention use processed_at. Preserve
-                // any earlier expiry or delivery, and never stamp transport.
-                tx.execute(
-                    "UPDATE prompt_queue SET processed_at = COALESCE(processed_at, ?),
-                         next_attempt_at = NULL WHERE id = ?",
-                    params![now, prompt_id],
-                )?;
-                // The answer can reach us before the supervisor drains the
-                // stall and expiry notices. Preserve claimed or surfaced mail.
-                tx.execute(
-                    "UPDATE prompt_queue SET processed_at = ?1, highest_stage = 'suppressed',
-                         last_pending_reason = 'superseded_stale', last_pending_detail = 'Commander request answered',
-                         next_attempt_at = NULL
-                     WHERE id > ?2 AND factory_session = ?3 AND source = 'delivery-watchdog'
-                       AND origin_kind = 'daemon' AND attribution_json = ?4
-                       AND processed_at IS NULL AND transport_delivered_at IS NULL AND acked_at IS NULL
-                       AND NOT EXISTS (SELECT 1 FROM prompt_queue_recipient_seen WHERE prompt_id = prompt_queue.id)",
-                    params![now, prompt_id, session, operator_watchdog_subject(prompt_id)],
-                )?;
+                Self::settle_operator_ask_in_tx(&tx, prompt_id, &session, &now)?;
             }
             tx.commit()?;
             Ok(())

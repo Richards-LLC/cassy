@@ -1,44 +1,39 @@
 use super::*;
+use crate::factory_delivery_wake::Parked;
+use crate::mcp::tools::core::task::lifecycle::close_ops::blast_radius_park_tests::{
+    Fixture, ID, LANE, PROJECT, call, fixture,
+};
+use crate::mcp::tools::core::workflow::stage_parked;
+use cas_types::{TaskStatus, Worktree};
+use std::fs;
 
-/// Replay a normal park, the daemon's pass, review and the automatic CI retry
-/// against a local bare origin. Only GitHub's job results are simulated.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn review_before_integration_cas_1cd6() {
-    use crate::factory_delivery_wake::Parked;
-    use crate::mcp::tools::core::task::lifecycle::close_ops::blast_radius_park_tests::{
-        ID, LANE, PROJECT, call, fixture,
-    };
-    use crate::mcp::tools::core::workflow::stage_parked;
-    use cas_types::{TaskStatus, Worktree};
-    use std::fs;
+const SESSION: &str = "landing";
 
-    for mixed in [true, false] {
-        let mut env = TestEnvGuard::temp_home();
-        let f = fixture(&mut env);
-        let (repo, root) = (f.dir.path(), f.cas_dir());
-        let session = "landing";
-        env.set("CAS_FACTORY_SESSION", session);
-        let core = CasCore::with_daemon(root.clone(), None, None);
-        core.set_agent_id_for_testing("br-supervisor-session".into());
-        let agents = core.open_agent_store().unwrap();
-        for id in ["br-worker-session", "br-supervisor-session"] {
-            let mut agent = agents.get(id).unwrap();
-            agent.factory_session = Some(session.into());
-            agents.update(&agent).unwrap();
-        }
-        fs::write(root.join("config.toml"), format!(
-            "[project]\ncanonical_id='{PROJECT}'\n[worktrees]\nenabled=true\n[verification]\nenabled=true\n"
-        )).unwrap();
-        run(repo, &["config", "user.name", "Fixture"]);
-        run(repo, &["config", "user.email", "fixture@example.invalid"]);
-        let remote = "git@github.com:org/landing.git";
-        run(repo, &["config", &format!("url.{}.insteadOf", f._origin.path().display()), remote]);
-        run(repo, &["remote", "set-url", "origin", remote]);
-        commit_file(repo, ".github/landing-receipt.json",
-            r#"{"version":1,"branches":["main"],"workflow":"CI","required_jobs":["Archive","Validation"]}"#, "policy");
-        run(repo, &["push", "-q", "origin", "main"]);
-        let gh = root.join("gh");
-        crate::test_paths::warm_stub(&gh, r#"#!/bin/sh
+fn landing_fixture(env: &mut TestEnvGuard) -> (Fixture, CasCore) {
+    let f = fixture(env);
+    let (repo, root) = (f.dir.path(), f.cas_dir());
+    env.set("CAS_FACTORY_SESSION", SESSION);
+    let core = CasCore::with_daemon(root.clone(), None, None);
+    core.set_agent_id_for_testing("br-supervisor-session".into());
+    let agents = core.open_agent_store().unwrap();
+    for id in ["br-worker-session", "br-supervisor-session"] {
+        let mut agent = agents.get(id).unwrap();
+        agent.factory_session = Some(SESSION.into());
+        agents.update(&agent).unwrap();
+    }
+    fs::write(root.join("config.toml"), format!(
+        "[project]\ncanonical_id='{PROJECT}'\n[worktrees]\nenabled=true\n[verification]\nenabled=true\n"
+    )).unwrap();
+    run(repo, &["config", "user.name", "Fixture"]);
+    run(repo, &["config", "user.email", "fixture@example.invalid"]);
+    let remote = "git@github.com:org/landing.git";
+    run(repo, &["config", &format!("url.{}.insteadOf", f._origin.path().display()), remote]);
+    run(repo, &["remote", "set-url", "origin", remote]);
+    commit_file(repo, ".github/landing-receipt.json",
+        r#"{"version":1,"branches":["main"],"workflow":"CI","required_jobs":["Archive","Validation"]}"#, "policy");
+    run(repo, &["push", "-q", "origin", "main"]);
+    let gh = root.join("gh");
+    crate::test_paths::warm_stub(&gh, r#"#!/bin/sh
 case "$1 $2" in
   'repo view') echo '{"nameWithOwner":"org/landing"}'; exit 0 ;;
   'api graphql') echo '{"data":{"repository":{"mergeQueue":null}}}'; exit 0 ;;
@@ -54,19 +49,32 @@ case "$4" in
   *) exit 1 ;;
 esac
 "#);
-        env.set(crate::github_issue_attach::GH_BIN_ENV, gh);
-        let pushes = f._origin.path().join("publications");
-        crate::test_paths::warm_stub(&f._origin.path().join("hooks/post-receive"), r#"#!/bin/sh
+    env.set(crate::github_issue_attach::GH_BIN_ENV, gh);
+    crate::test_paths::warm_stub(&f._origin.path().join("hooks/post-receive"), r#"#!/bin/sh
 while read old new ref; do
   case "$ref" in refs/heads/factory/candidate/*) test "$new" != 0000000000000000000000000000000000000000 && echo "$new" >> publications ;; esac
 done
 "#);
+    core.open_worktree_store().unwrap().add(&Worktree::new(
+        LANE.into(), LANE.into(), "main".into(), f.worker_path.clone(),
+    )).unwrap();
+    (f, core)
+}
+
+/// Replay a normal park, the daemon's pass, review and the automatic CI retry
+/// against a local bare origin. Only GitHub's job results are simulated.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_before_integration_cas_1cd6() {
+    for mixed in [true, false] {
+        let mut env = TestEnvGuard::temp_home();
+        let (f, core) = landing_fixture(&mut env);
+        let (repo, root) = (f.dir.path(), f.cas_dir());
+        let pushes = f._origin.path().join("publications");
         let publications = || fs::read_to_string(&pushes).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
         let good = Parked { task: ID.into(), branch: LANE.into(), sha: run(repo, &["rev-parse", LANE]) };
         let mut parked = vec![good];
         let tasks = core.open_task_store().unwrap();
         let worktrees = core.open_worktree_store().unwrap();
-        worktrees.add(&Worktree::new(LANE.into(), LANE.into(), "main".into(), f.worker_path.clone())).unwrap();
         let lane = root.join("worktrees/peer");
         if mixed {
             let branch = "factory/peer";
@@ -125,7 +133,7 @@ done
         assert!(!landed(repo, &good.sha, "origin/main") && crate::factory_ci_retry::is_armed(&root, ID), "{detail}");
         let head = built.last().unwrap();
         fs::write(root.join(format!("{head}.green")), "").unwrap();
-        crate::factory_ci_retry::retry_pending(&root, session).await.unwrap();
+        crate::factory_ci_retry::retry_pending(&root, SESSION).await.unwrap();
         assert_eq!(run(repo, &["rev-parse", "origin/main"]), *head, "{:?}", cas_store::delivery_reasons_for_task(&root, ID));
         let rejected = built.iter().filter(|sha| mixed && landed(repo, &parked[1].sha, sha)).count();
         eprintln!("mixed={mixed} first merge {:?}, publications={} rejected={rejected}", start.elapsed(), built.len());
@@ -167,4 +175,36 @@ done
             eprintln!("fresh review {} -> {}, corrected candidate {}", old.id, fresh.id, repaired[1]);
         }
     }
+}
+
+/// Returning a docs-only delivery retires its exemption, even on the same lane.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resumed_code_cannot_inherit_docs_review_cas_1cd6() {
+    let mut env = TestEnvGuard::temp_home();
+    let (f, core) = landing_fixture(&mut env);
+    let (repo, root) = (f.dir.path(), f.cas_dir());
+    let lane = &f.worker_path;
+    run(lane, &["revert", "--no-commit", "HEAD"]);
+    let docs = commit_file(lane, "docs/guide.md", "Guide\n", "docs(cas-br01): document gear");
+    run(lane, &["push", "-q", "origin", LANE]);
+    env.set("CAS_AGENT_ROLE", "worker");
+    let parked = call(&f.worker, serde_json::json!({"action":"close","id":ID,"reason":"gear guide"})).await;
+    assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{parked}");
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    assert!(core.prepare_premerge_verification(&f.task(), repo, LANE, "main").unwrap().is_none());
+    let returned = call(&f.supervisor, serde_json::json!({"action":"request_changes","id":ID,"reason":"also turn the gear"})).await;
+    assert_eq!(f.task().status, TaskStatus::Open, "{returned}");
+    env.set("CAS_AGENT_ROLE", "worker");
+    let started = call(&f.worker, serde_json::json!({"action":"start","id":ID})).await;
+    let task = f.task();
+    assert_eq!(task.status, TaskStatus::InProgress, "{started}");
+    assert_eq!(task.deliverables.historical_factory_branch_anchors.last(), Some(&docs));
+    assert!(task.deliverables.factory_branch_anchor.is_none());
+    let code = commit_file(lane, "crates/widget/src/gear.rs", "pub fn turn() { let _ = 2; }\n", "fix(cas-br01): turn gear");
+    run(lane, &["push", "-q", "origin", LANE]);
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    assert!(cas_store::get_latest_verification_dispatch(&root, ID).unwrap().is_none());
+    let held = core.worktree_merge(LANE, false, Some(ID), true, Some(false), false, None).await.unwrap_err();
+    let pushed = fs::read_to_string(f._origin.path().join("publications")).unwrap_or_default();
+    eprintln!("docs={docs} resumed={code} candidates={pushed:?} hold={held}");
 }

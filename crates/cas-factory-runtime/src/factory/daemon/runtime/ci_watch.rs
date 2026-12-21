@@ -5,6 +5,7 @@
 
 use crate::factory::daemon::mcp_hooks::mcp;
 use crate::gh_budget::{ci_cache_key, ci_host};
+use crate::factory_ci_retry::DeliveryRun;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -61,6 +62,7 @@ pub struct CiFailure {
     pub branch: String,
     pub head_sha: String,
     pub run_id: u64,
+    pub delivery: Option<DeliveryRun>,
     pub run_url: String,
     pub failing_job: String,
     pub failing_test: Option<String>,
@@ -87,6 +89,8 @@ impl CiFailure {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrLaneFailure {
+    pub branch: String,
+    pub delivery: Option<DeliveryRun>,
     pub task_id: String,
     pub worker: String,
     pub pr_number: u64,
@@ -242,6 +246,17 @@ pub struct CiRun {
     /// The run's check suite; its jobs are the check-runs that carry this id.
     #[serde(default)]
     pub check_suite_id: Option<u64>,
+}
+
+impl CiRun {
+    fn delivery(&self) -> Option<DeliveryRun> {
+        let repo = self.html_url.strip_prefix("https://github.com/")?
+            .strip_suffix(&format!("/actions/runs/{}", self.id))?;
+        Some(DeliveryRun {
+            repo: repo.into(), workflow_id: self.workflow_id?, run: self.id,
+            attempt: self.run_attempt, event: self.event.clone(),
+        })
+    }
 }
 
 /// The watcher's runs, as the deterministic-red check reads them.
@@ -1357,6 +1372,21 @@ pub struct GithubPoll {
     pub completed_runs: Vec<CiRun>,
 }
 
+/// Read the listing first. A completed run fences the shared pending checks
+/// before an armed retry classifies it and before either failure relay runs.
+/// A listing error must not prevent independent merge intents from progressing.
+pub(super) async fn poll_and_retry(
+    root: &Path,
+    session: &str,
+    poll: impl FnOnce() -> Result<GithubPoll, CiWatchError>,
+) -> Result<GithubPoll, CiWatchError> {
+    let result = poll();
+    if let Err(error) = crate::factory_ci_retry::retry_pending(root, session).await {
+        tracing::warn!(%error, "CI merge retry scan failed");
+    }
+    result
+}
+
 /// cas-c24e: the daemon's poll and `cas factory ci-watch-dry-run` share this
 /// read, so the dry run spends exactly what one daemon poll spends.
 pub fn read_github(
@@ -1685,6 +1715,8 @@ pub fn collect_pr_lane_failures(
             continue;
         }
         failures.push(PrLaneFailure {
+            branch: run.head_branch.clone(),
+            delivery: run.delivery(),
             task_id: delivery.task_id.clone(),
             worker: delivery.worker.clone(),
             pr_number,
@@ -1773,6 +1805,7 @@ pub fn collect_failures(
             branch: run.head_branch.clone(),
             head_sha: run.head_sha.clone(),
             run_id: run.id,
+            delivery: run.delivery(),
             run_url: run.html_url.clone(),
             failing_job,
             failing_test,

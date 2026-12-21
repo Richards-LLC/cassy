@@ -16,7 +16,7 @@ use crate::factory_build_routing::Application;
 pub trait CiRetryHooks {
     fn gate_released(&self, root: &Path, request: &Retry) -> bool;
     fn ci_status(&self, root: &Path, request: &Retry) -> CiStatus;
-    fn rerun(&self, cwd: &Path, repo: &str, run: &str) -> bool;
+    fn rerun(&self, cwd: &Path, repo: &str, run: &str, failed_only: bool) -> bool;
     /// Re-enter the merge handler as `supervisor`. The future owns its inputs.
     fn merge_checked(
         &self,
@@ -59,6 +59,9 @@ pub struct Retry {
     /// forever or acquire a new lease every time the daemon reads them.
     #[serde(default)]
     pub armed_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Bound once while arming. Older or ambiguous intents cannot restart failed jobs.
+    #[serde(default)]
+    pub delivery: Option<DeliveryRun>,
     /// Cancelled checks for which this intent already requested one replacement.
     /// They can remain the latest checks until the new run appears.
     #[serde(default)]
@@ -448,7 +451,8 @@ pub fn arm(root: &Path, request: &Retry) -> Result<()> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum CiStatus {
     Green { sha: String },
-    Red { sha: String },
+    Red { sha: String, detail: Option<String> },
+    Infrastructure { sha: String, delivery: DeliveryRun, detail: String },
     Pending,
     /// Cancelled with no replacement run: the cancelled workflow `runs` in
     /// `repo`, their commit, and the ids of the cancelled `checks` they hold.
@@ -1593,6 +1597,162 @@ fn mark_rerun(root: &Path, request: &Retry, checks: &[u64]) -> Result<bool> {
     Ok(true)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeliveryRun {
+    pub repo: String,
+    #[serde(default)]
+    pub workflow_id: u64,
+    pub run: u64,
+    pub attempt: u64,
+    #[serde(default)]
+    pub event: String,
+}
+
+impl DeliveryRun {
+    fn same_run(&self, other: &Self) -> bool {
+        self.workflow_id != 0 && self.workflow_id == other.workflow_id
+            && self.run != 0 && self.run == other.run && self.repo.eq_ignore_ascii_case(&other.repo)
+            && self.event == other.event && matches!(self.event.as_str(), "push" | "pull_request")
+    }
+}
+
+/// Under runner.lock, share the one-shot claim across intents and daemon restarts.
+#[derive(Serialize, Deserialize)]
+struct InfraIncident {
+    #[serde(flatten)]
+    delivery: DeliveryRun,
+    sha: String,
+    branch: String,
+    task: String,
+    at: chrono::DateTime<chrono::Utc>,
+    requested: bool,
+    outage: bool,
+}
+
+fn infra_incidents(root: &Path) -> Result<Vec<InfraIncident>> {
+    match std::fs::read(directory(root).join("infrastructure.state")) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FailureRelay {
+    Report,
+    Defer,
+    Infrastructure,
+}
+
+/// A watcher may not own this retry, or the owner may still hold runner.lock.
+/// Read the intent *before* the receipt: the owner persists its classification
+/// before retiring the intent, so a concurrent handoff cannot miss both.
+pub fn failure_relay(
+    root: &Path, task_id: Option<&str>, delivery: Option<&DeliveryRun>, sha: &str, branch: &str,
+) -> FailureRelay {
+    let Some(run) = delivery.filter(|run| run.attempt > 0) else {
+        return FailureRelay::Report;
+    };
+    let matching_task = |task: &str| task_id.is_none_or(|id| id == task);
+    let matching_intent = |entry: std::fs::DirEntry| {
+        let path = entry.path();
+        if path.extension()? != "json" { return None; }
+        let request: Retry = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+        let bound = request.delivery.as_ref()?;
+        if request.branch != branch || request.ci_sha != sha || request.unparked.is_some()
+            || request.gate_hold.is_some() || expired(&request) || !matching_task(&request.task)
+            || !bound.same_run(run)
+            || path.file_stem() != Some(request.task.as_ref())
+        {
+            return None;
+        }
+        let task = crate::store::open_task_store(root).ok()?.get(&request.task).ok()?;
+        (!obsolete(&task, &request)
+            && task.deliverables.parked_branch.as_deref().is_none_or(|parked| parked == branch)
+            && crate::github_repo::origin_slug(&request.repo, Duration::from_secs(2))
+                .is_ok_and(|slug| slug.is_some_and(|slug| slug.eq_ignore_ascii_case(&run.repo))))
+            .then_some((request.task, bound.attempt))
+    };
+    let pending: Vec<_> = std::fs::read_dir(directory(root)).into_iter().flatten()
+        .flatten().filter_map(matching_intent).collect();
+    let incidents = infra_incidents(root).unwrap_or_default();
+    let matching = incidents.iter().filter(|i| i.delivery.same_run(run) && i.sha == sha
+        && i.branch == branch && matching_task(&i.task));
+    if matching.clone().any(|i| i.delivery.attempt == run.attempt) {
+        FailureRelay::Infrastructure
+    } else if pending.iter().any(|(task, attempt)| *attempt == run.attempt
+        || (*attempt == 1 && run.attempt == 2 && matching.clone().any(|i|
+            i.task == *task && i.requested && i.delivery.attempt == 1))) {
+        FailureRelay::Defer
+    } else {
+        FailureRelay::Report
+    }
+}
+
+fn infrastructure_failure(
+    root: &Path,
+    request: &Retry,
+    session: &str,
+    sha: &str,
+    delivery: &DeliveryRun,
+    detail: &str,
+) -> Result<bool> {
+    use chrono::{Duration, Utc};
+    let path = directory(root).join("infrastructure.state");
+    let mut incidents = infra_incidents(root)?;
+    let now = Utc::now();
+    incidents.retain(|i| now - i.at < Duration::hours(2));
+    let repo = &delivery.repo;
+    let run = delivery.run;
+    if let Some(prior) = incidents.iter().find(|i| i.delivery == *delivery) {
+        return Ok(!prior.requested);
+    }
+    let intent = directory(root).join(format!("{}.json", request.task));
+    if serde_json::from_slice::<Retry>(&std::fs::read(intent)?)? != *request || moved_on(root, request) {
+        return Ok(false);
+    }
+    incidents.push(InfraIncident {
+        delivery: delivery.clone(), sha: sha.into(), branch: request.branch.clone(), task: request.task.clone(),
+        at: now, requested: false, outage: false,
+    });
+    persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
+    let stopped = delivery.attempt != 1 || !Application.rerun(&request.repo, repo, &run.to_string(), true);
+    if !stopped {
+        incidents.last_mut().unwrap().requested = true;
+        persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
+    }
+    if stopped && let Some(task) = request.task_id() {
+        cas_store::note_delivery_reason(root, task, &cas_store::DeliveryReason::held("ci_infrastructure"),
+            Some(detail), &request.supervisor);
+    }
+    let recent = incidents.iter().filter(|i| &i.delivery.repo == repo && now - i.at < Duration::hours(1));
+    if recent.clone().any(|i| i.outage) {
+        return Ok(stopped);
+    }
+    let branches = recent.clone().map(|i| &i.branch).collect::<std::collections::HashSet<_>>();
+    let outage = branches.len() >= 2;
+    if outage || stopped {
+        let (key, message) = if outage {
+            let count = recent.map(|i| &i.task).collect::<std::collections::HashSet<_>>().len();
+            (format!("ci-infra-outage:{repo}:{}:{}", run, delivery.attempt),
+                format!("CI infrastructure outage in {repo}. {count} deliveries affected. {detail}"))
+        } else {
+            (format!("ci-infra-stop:{repo}:{run}"),
+                format!("Automatic merge stopped for {} after a CI infrastructure failure. {detail}", request.task))
+        };
+        crate::store::open_prompt_queue_store(root)?.enqueue_idempotent(
+            &format!("lifecycle-wake:{key}"), "supervisor", &message, Some(session),
+            Some("CI infrastructure failure"), Some(cas_store::NotificationPriority::High),
+            &key, Some(&cas_store::QueueOrigin::Daemon),
+        )?;
+        if outage {
+            incidents.last_mut().unwrap().outage = true;
+            persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
+        }
+    }
+    Ok(stopped)
+}
+
 fn live_supervisor_in(agent: &cas_types::Agent, session: &str) -> bool {
     agent.role == cas_types::AgentRole::Supervisor
         && agent.is_alive()
@@ -1806,7 +1966,7 @@ async fn attempt(
                 if !mark_rerun(root, request, &checks)? {
                     return Ok(false);
                 }
-                if runs.iter().all(|run| Application.rerun(&request.repo, &repo, run)) {
+                if runs.iter().all(|run| Application.rerun(&request.repo, &repo, run, false)) {
                     return Ok(false);
                 }
             } else if checks.iter().all(|check| request.ci_rerun.contains(check)) {
@@ -1819,8 +1979,21 @@ async fn attempt(
             notice(&detail, None)?;
             return Ok(true);
         }
-        CiStatus::Red { sha } => {
-            notice("CI completed red", Some(sha.as_str()))?;
+        CiStatus::Infrastructure { sha, delivery, detail } => {
+            source?;
+            if request.delivery.as_ref() != Some(&delivery) && !(delivery.attempt == 2
+                && request.delivery.as_ref().is_some_and(|bound| bound.attempt == 1 && bound.same_run(&delivery))
+                && infra_incidents(root)?.iter().any(|i| i.requested && i.delivery.attempt == 1
+                    && i.delivery.same_run(&delivery) && i.sha == sha && i.branch == request.branch && i.task == request.task))
+            {
+                notice("CI completed red", Some(&sha))?;
+                return Ok(true);
+            }
+            return infrastructure_failure(root, request, session, &sha, &delivery, &detail);
+        }
+        CiStatus::Red { sha, detail } => {
+            let detail = detail.map(|line| format!("CI completed red. {line}"));
+            notice(detail.as_deref().unwrap_or("CI completed red"), Some(sha.as_str()))?;
             return Ok(true);
         }
         CiStatus::Green { sha } => {
@@ -2045,7 +2218,7 @@ async fn reopened_merge_intent_retires_without_worker_blocker_cas_ae2c() {
     let request = Retry { task: task.id, worktree: "worker".into(), branch: "factory/worker".into(),
         sha: "a".repeat(40), ci_sha: "a".repeat(40), target: "epic/train".into(), repo: temp.path().into(),
         supervisor: supervisor.id, session: "ci-retry".into(), force: false, allow_trunk: false,
-        cleanup: None, armed_at: Some(chrono::Utc::now()), ci_rerun: Vec::new(), fast_lane: false, gate_hold: None,
+        cleanup: None, armed_at: Some(chrono::Utc::now()), delivery: None, ci_rerun: Vec::new(), fast_lane: false, gate_hold: None,
         unparked: None };
     assert!(attempt(&root, &request, &request.session, None, false).await.unwrap());
     assert!(crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap().is_empty());
@@ -2066,7 +2239,7 @@ async fn a_task_closed_while_its_retry_is_armed_retires_the_record_cas_dc01() {
     let request = Retry { task: task.id.clone(), worktree: "worker".into(), branch: "factory/worker".into(),
         sha: sha.clone(), ci_sha: sha, target: "main".into(), repo: temp.path().into(),
         supervisor: "gone".into(), session: "dead-factory".into(), force: false, allow_trunk: false,
-        cleanup: None, armed_at: Some(chrono::Utc::now()), ci_rerun: Vec::new(), fast_lane: false,
+        cleanup: None, armed_at: Some(chrono::Utc::now()), delivery: None, ci_rerun: Vec::new(), fast_lane: false,
         gate_hold: None, unparked: None };
     let record = directory(&root).join("cas-parked.json");
 

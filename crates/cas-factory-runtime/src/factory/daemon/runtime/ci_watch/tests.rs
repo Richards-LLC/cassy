@@ -21,6 +21,28 @@ struct FakeTransport {
     calls: Cell<u8>,
 }
 
+/// Exercise the daemon's listing, shared check cache, retry and both failure relays.
+pub async fn relay_failed_run(root: &Path, session: &str, request: &crate::factory_ci_retry::Retry) {
+    let poll = poll_and_retry(root, session, || {
+        let transport = GhCiTransport::from_project(&request.repo)?;
+        // Each fixture update represents the next poll. Refresh only the listing.
+        let runs = &transport.page(SystemTime::now())?.runs;
+        let mut delivery = super::super::merge_queue_ejection::awaiting_merge_deliveries(root)
+            .into_iter().find(|delivery| delivery.task_id == request.task).unwrap();
+        delivery.pr_number = Some(659);
+        let pull = armed_pull(659, &request.branch, &request.sha, true, "2026-08-31T20:31:00Z");
+        let mut poll = GithubPoll::default();
+        poll.failures = collect_failures(&transport, &BTreeSet::from([request.branch.clone()]))?;
+        poll.queue_poll.pr_lane_failures = collect_pr_lane_failures(&transport, &[delivery], &[pull], runs)?;
+        Ok(poll)
+    }).await.unwrap();
+    assert_eq!(poll.failures.len(), 1);
+    assert_eq!(poll.queue_poll.pr_lane_failures.len(), usize::from(poll.failures[0].failing_job == REQUIRED_PR_LANE_CHECK));
+    super::super::lifecycle::persist_ci_watch_results(
+        root, session, vec![], vec![], poll.queue_poll.pr_lane_failures, poll.failures,
+    );
+}
+
 impl CiTransport for FakeTransport {
     fn completed_runs(&self) -> Result<Vec<CiRun>, CiWatchError> {
         Ok(self.runs.clone())
@@ -172,7 +194,7 @@ pub fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
                 task: task.id.clone(), worktree: "worker".into(), branch: "factory/worker".into(),
                 sha: FIXTURE_SHA.into(), ci_sha: FIXTURE_SHA.into(), target: "main".into(),
                 repo: project.clone(), supervisor: owner.id.clone(), session: "rerun-session".into(),
-                force: false, allow_trunk: false, cleanup: None, armed_at: Some(chrono::Utc::now()), ci_rerun: Vec::new(), fast_lane: false, gate_hold: None, unparked: None,
+                force: false, allow_trunk: false, cleanup: None, armed_at: Some(chrono::Utc::now()), delivery: None, ci_rerun: Vec::new(), fast_lane: false, gate_hold: None, unparked: None,
             }).unwrap();
         }
         for _ in 0..2 {
@@ -692,7 +714,7 @@ esac
     parked.deliverables.green_merge_commit = Some("f".repeat(40));
     crate::store::open_task_store_local(&shared_root).unwrap().update(&parked).unwrap();
 
-    // daemon_loop runs standing merge retries before read_github. Repeating
+    // Standing merge retries share pending checks between polls. Repeating
     // these ten checks would consume the entire 30-second refill.
     use crate::factory_ci_retry::{CiStatus, Retry};
     let mut retries = Vec::new();
@@ -705,7 +727,7 @@ esac
             task: format!("cas-retry-{n}"), worktree: "fixture".into(), branch: "factory/x".into(),
             sha: tip.clone(), ci_sha: tip.clone(), target: tip.clone(), repo: repo.clone(),
             supervisor: "supervisor".into(), session: "retry".into(), force: false, allow_trunk: false,
-            cleanup: None, armed_at: None, ci_rerun: vec![], fast_lane: false, gate_hold: None, unparked: None,
+            cleanup: None, armed_at: None, delivery: None, ci_rerun: vec![], fast_lane: false, gate_hold: None, unparked: None,
         });
         let tests = serde_json::json!({"id": 2000+n, "run_attempt": 1, "name": "Tests", "head_branch": "factory/x",
             "head_sha": tip, "html_url": "https://github.test/runs/x", "status": "in_progress",
@@ -1750,6 +1772,7 @@ pub fn repeat_failure_has_one_stable_branch_sha_dedupe_key() {
         branch: "main".to_string(),
         head_sha: "abc123".to_string(),
         run_id: 1,
+        delivery: None,
         run_url: "url".to_string(),
         failing_job: "test".to_string(),
         failing_test: None,
@@ -1772,6 +1795,7 @@ pub fn red_run_on_a_merged_lane_is_a_blocker_naming_the_integration_branch() {
         branch: "factory/noble-gopher-88-cas-38e7".to_string(),
         head_sha: "bc452ab0d".to_string(),
         run_id: 38684348776,
+        delivery: None,
         run_url: "https://github.test/runs/38684348776".to_string(),
         failing_job: "Scoped Validation".to_string(),
         failing_test: None,
@@ -1838,6 +1862,7 @@ pub fn mark_merged_failures_names_the_branch_that_contains_the_red_commit() {
         branch: branch.to_string(),
         head_sha: sha.to_string(),
         run_id: 1,
+        delivery: None,
         run_url: "url".to_string(),
         failing_job: "Scoped Validation".to_string(),
         failing_test: None,
@@ -1867,6 +1892,7 @@ pub fn red_run_receipt_survives_delivery_cleanup_and_reopened_watch_cycle() {
         branch: "main".to_string(),
         head_sha: "abc123".to_string(),
         run_id: 1,
+        delivery: None,
         run_url: "https://github.test/runs/1".to_string(),
         failing_job: "Fast Validation".to_string(),
         failing_test: None,
@@ -2258,6 +2284,7 @@ pub fn auto_merge_arm_loss_after_green_checks_is_one_episode() {
 // app-test #[test]
 pub fn pr_lane_failure_dedupe_is_pr_head_scoped() {
     let failure = PrLaneFailure {
+        branch: "factory/bright-otter".into(), delivery: None,
         task_id: "cas-pr-lane".to_string(),
         worker: "bright-otter".to_string(),
         pr_number: 659,

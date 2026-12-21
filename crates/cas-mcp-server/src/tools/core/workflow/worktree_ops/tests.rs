@@ -328,12 +328,12 @@ fn retry_rebinds_to_the_tip_run_that_cancelled_the_watched_run_cas_f9bf() {
     // An earlier green code run cannot clear a pending or red docs tip.
     for (tip_response, code_response, expected) in [
         (r#"{"check_runs":[{"name":"Docs Lint","status":"in_progress","conclusion":null}]}"#, green, CiStatus::Pending),
-        (r#"{"check_runs":[{"name":"Docs Lint","status":"completed","conclusion":"failure"}]}"#, green, CiStatus::Red { sha: tip.clone() }),
+        (r#"{"check_runs":[{"name":"Docs Lint","status":"completed","conclusion":"failure"}]}"#, green, CiStatus::Red { sha: tip.clone(), detail: None }),
         (docs_green, green, CiStatus::Green { sha: tip.clone() }),
-        (docs_green, r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, CiStatus::Red { sha: code_sha.clone() }),
+        (docs_green, r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, CiStatus::Red { sha: code_sha.clone(), detail: None }),
         (r#"{"check_runs":[{"name":"Classify CI diff","status":"in_progress","conclusion":null,"html_url":"https://github.com/acme/cas/actions/runs/41910920188/job/2"}]}"#, cancelled.as_str(), CiStatus::Pending),
-        (r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, cancelled.as_str(), CiStatus::Red { sha: tip.clone() }),
-        (r#"{"check_runs":[]}"#, r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, CiStatus::Red { sha: code_sha.clone() }),
+        (r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, cancelled.as_str(), CiStatus::Red { sha: tip.clone(), detail: None }),
+        (r#"{"check_runs":[]}"#, r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, CiStatus::Red { sha: code_sha.clone(), detail: None }),
         // cas-fef6: no newer run; the armed retry gets the run to re-run.
         (r#"{"check_runs":[]}"#, cancelled.as_str(), CiStatus::Cancelled { sha: code_sha.clone(), repo: "acme/cas".into(), runs: vec!["41910660428".into()], checks: vec![501] }),
     ] {
@@ -342,7 +342,7 @@ fn retry_rebinds_to_the_tip_run_that_cancelled_the_watched_run_cas_f9bf() {
         ));
         env.set(crate::github_issue_attach::GH_BIN_ENV, &fake_gh);
         let watched = if code_response == green || tip_response == docs_green { &tip } else { &code_sha };
-        assert_eq!(super::retry_ci_status(None, &tip, "main", repo.path(), watched), expected, "tip CI: {tip_response}");
+        assert_eq!(super::retry_ci_status(None, None, &tip, "main", repo.path(), watched), expected, "tip CI: {tip_response}");
     }
 }
 
@@ -367,7 +367,7 @@ fn pending_ci_retry_passes_share_one_checks_read_cas_ce88() {
     ));
     env.set(crate::github_issue_attach::GH_BIN_ENV, &fake_gh);
     let reads = || std::fs::read_to_string(&log).map_or(0, |log| log.lines().count());
-    let status = || super::retry_ci_status(None, &tip, "main", repo.path(), &tip);
+    let status = || super::retry_ci_status(None, None, &tip, "main", repo.path(), &tip);
     let age_cache = |secs: u64| {
         let aged = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
         for entry in std::fs::read_dir(env.home().join(".cas/gh-cache")).unwrap().flatten() {
@@ -419,7 +419,7 @@ fn displaced_heavy_slot_job_does_not_cancel_a_green_lane_cas_7dd2d() {
         env.set(crate::github_issue_attach::GH_BIN_ENV, repo.path().join("gh-fixture"));
         let state = super::lookup_branch_ci(&code_sha, "main", repo.path()).state;
         assert_eq!(admit_branch_ci(&state).is_ok(), green, "{state:?}");
-        let status = super::retry_ci_status(None, &code_sha, "main", repo.path(), &code_sha);
+        let status = super::retry_ci_status(None, None, &code_sha, "main", repo.path(), &code_sha);
         let expected = if green { CiStatus::Green { sha: code_sha.clone() } } else {
             CiStatus::Cancelled {
                 sha: code_sha, repo: "acme/cas".into(), runs: vec!["47460159236".into()], checks: vec![145498159701],
@@ -449,7 +449,7 @@ fn cancelled_slot_probe_run_is_not_code_ci_cas_631a() {
         env.set(crate::github_issue_attach::GH_BIN_ENV, repo.path().join("gh-fixture"));
         let state = super::lookup_branch_ci(&code_sha, "main", repo.path()).state;
         assert_eq!(admit_branch_ci(&state).is_ok(), green, "{state:?}");
-        let status = super::retry_ci_status(None, &code_sha, "main", repo.path(), &code_sha);
+        let status = super::retry_ci_status(None, None, &code_sha, "main", repo.path(), &code_sha);
         let expected = if green { CiStatus::Green { sha: code_sha.clone() } } else {
             CiStatus::Cancelled { sha: code_sha, repo: "acme/cas".into(), runs: vec!["48713961054".into()], checks: vec![1] }
         };

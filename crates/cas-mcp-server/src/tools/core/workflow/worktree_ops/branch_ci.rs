@@ -3,6 +3,9 @@
 
 use super::*;
 
+mod failed_steps;
+pub(super) use failed_steps::bind_delivery;
+
 /// A bounded response from the `gh api` invocation used by the merge receipt.
 /// Keeping status, stdout, and stderr together lets classification distinguish
 /// an empty/no-PR response from an authentication or transport failure.
@@ -161,7 +164,7 @@ impl BranchCiState {
 /// still running is answered from the commit's shared check-runs answer, one
 /// read per commit for every poll on the machine. Any other answer is read
 /// again fresh before the retry acts on it.
-pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, sha: &str, target: &str, cwd: &Path, ci_sha: &str) -> crate::factory_ci_retry::CiStatus {
+pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, delivery: Option<(&str, &crate::factory_ci_retry::DeliveryRun)>, sha: &str, target: &str, cwd: &Path, ci_sha: &str) -> crate::factory_ci_retry::CiStatus {
     use crate::factory_ci_retry::CiStatus;
     // An origin-only target has no local branch until the merge reconciles it.
     let fetched = crate::git_evidence::resolve_ref_commit_sha(cwd, &format!("refs/remotes/origin/{target}"));
@@ -189,7 +192,11 @@ pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, sha: &st
     match lookup.state {
         BranchCiState::Green { .. } if ci_sha == sha && lookup.tip_green => CiStatus::Green { sha: sha.to_string() },
         BranchCiState::Green { sha, .. } => CiStatus::Green { sha },
-        BranchCiState::Red { sha, .. } => CiStatus::Red { sha },
+        BranchCiState::Red { sha, url, .. } => {
+            delivery.filter(|(_, run)| sha == ci_sha && lookup.repo.as_ref() == Some(&run.repo))
+                .and_then(|(branch, run)| failed_steps::classify(cwd, run, branch, &sha, url.as_deref()?))
+                .unwrap_or(CiStatus::Red { sha, detail: None })
+        }
         BranchCiState::Pending { waiting_for_rerun: true, ref sha, .. }
         | BranchCiState::CodePending { waiting_for_rerun: true, ref sha, .. } => {
             let binary = crate::github_repo::gh_binary();
@@ -739,13 +746,14 @@ fn cancelled_workflow_runs(output: &GhApiOutput, run_cancelled: impl Fn(&str) ->
     (ids, checks)
 }
 
-/// cas-fef6: re-run a whole cancelled workflow run, as `gh run rerun <id>` does.
-pub fn rerun_workflow_run(cwd: &Path, repo: &str, run_id: &str) -> bool {
+/// Replace a cancelled workflow in full, or just the failed jobs after runner trouble.
+pub fn rerun_workflow_run(cwd: &Path, repo: &str, run_id: &str, failed_only: bool) -> bool {
+    let action = if failed_only { "rerun-failed-jobs" } else { "rerun" };
     let mut command = Command::new(crate::github_repo::gh_binary());
     command
         .current_dir(cwd)
         .env("GH_HOST", "github.com")
-        .args(["api", "--method", "POST", &format!("repos/{repo}/actions/runs/{run_id}/rerun")]);
+        .args(["api", "--method", "POST", &format!("repos/{repo}/actions/runs/{run_id}/{action}")]);
     crate::bounded_process::run_command(
         &mut command,
         crate::bounded_process::Deadline::after(BRANCH_CI_LOOKUP_TIMEOUT),

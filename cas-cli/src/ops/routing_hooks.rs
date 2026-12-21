@@ -106,6 +106,7 @@ impl CiRetryHooks for Host {
             .flatten();
         workflow::retry_ci_status(
             lane.as_ref(),
+            request.delivery.as_ref().map(|run| (request.branch.as_str(), run)),
             &request.sha,
             &request.target,
             &request.repo,
@@ -113,8 +114,8 @@ impl CiRetryHooks for Host {
         )
     }
 
-    fn rerun(&self, cwd: &Path, repo: &str, run: &str) -> bool {
-        workflow::rerun_workflow_run(cwd, repo, run)
+    fn rerun(&self, cwd: &Path, repo: &str, run: &str, failed_only: bool) -> bool {
+        workflow::rerun_workflow_run(cwd, repo, run, failed_only)
     }
 
     fn merge_checked(

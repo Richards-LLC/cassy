@@ -1,4 +1,5 @@
 use crate::factory::daemon::mcp_hooks::mcp;
+use crate::factory_ci_retry::{FailureRelay, failure_relay};
 use super::super::{ci_watch, delivery};
 use super::{
     WorkerAttentionRelayOutcome, delivery_relay_factory_session,
@@ -493,6 +494,13 @@ pub(in super::super) fn enqueue_pr_lane_failure_relay(
     cas_dir: &std::path::Path,
     failure: &ci_watch::PrLaneFailure,
 ) -> WorkerAttentionRelayOutcome {
+    match failure_relay(
+        cas_dir, Some(&failure.task_id), failure.delivery.as_ref(), &failure.head_sha, &failure.branch,
+    ) {
+        FailureRelay::Defer => return WorkerAttentionRelayOutcome::Pending,
+        FailureRelay::Infrastructure => return WorkerAttentionRelayOutcome::NotApplicable,
+        FailureRelay::Report => {}
+    }
     let mut detail = format!(
         "Delivery PR #{} for {} failed required check {} in run {} at {} (head {}).",
         failure.pr_number,
@@ -622,7 +630,7 @@ pub(super) fn enqueue_delivery_pr_merged_wake(
 /// Persist one completed CI-watch poll: PR observations, merge timeouts,
 /// merge-queue ejections, PR-lane failures and red-run wakes. Runs on the
 /// daemon's store worker, never on the UI loop (GH #1165).
-pub(super) fn persist_ci_watch_results(
+pub(in super::super) fn persist_ci_watch_results(
     cas_dir: &std::path::Path,
     session_name: &str,
     delivery_pr_observations: Vec<ci_watch::DeliveryPrObservation>,
@@ -712,6 +720,13 @@ pub(super) fn persist_ci_watch_results(
         }
     };
     for failure in failures {
+        if failure.failing_test.is_none() && failure.merged_into.is_none()
+            && failure_relay(
+                cas_dir, None, failure.delivery.as_ref(), &failure.head_sha, &failure.branch,
+            ) != FailureRelay::Report
+        {
+            continue;
+        }
         match ci_watch::emit_failure(queue.as_ref(), session_name, &failure) {
             Ok(true) => {
                 delivery::wake_daemon_after_enqueue(cas_dir);

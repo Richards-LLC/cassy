@@ -77,6 +77,7 @@ impl CasCore {
             session: supervisor.factory_session.clone()?, supervisor: supervisor.id.clone(),
             force, allow_trunk, cleanup,
             armed_at: Some(chrono::Utc::now()),
+            delivery: branch_ci::bind_delivery(repo, branch, ci_sha),
             ci_rerun: Vec::new(),
             fast_lane,
             gate_hold: None,
@@ -1039,7 +1040,7 @@ impl CasCore {
                             supervisor: supervisor.id.clone(), session,
                             force, allow_trunk, cleanup,
                             armed_at: Some(chrono::Utc::now()),
-                            ci_rerun: Vec::new(),
+                            delivery: None, ci_rerun: Vec::new(),
                             fast_lane: fast_lane_head.is_some(),
                             gate_hold: Some(run.head.clone()),
                             unparked: (!parked).then(|| crate::factory_ci_retry::Unparked {

@@ -419,10 +419,14 @@ async fn park_delivery(
 }
 
 async fn run_merge(fixture: &DeliveryFixture) -> String {
+    run_merge_for(fixture, &fixture.task_id, &fixture.receipt.source_branch).await
+}
+
+async fn run_merge_for(fixture: &DeliveryFixture, task: &str, branch: &str) -> String {
     let supervisor_service = delivery_service(&fixture.cas_root, &fixture.supervisor_id);
     let mut merge = coord_req("worktree_merge");
-    merge.id = Some(fixture.receipt.source_branch.clone());
-    merge.task_id = Some(fixture.task_id.clone());
+    merge.id = Some(branch.into());
+    merge.task_id = Some(task.into());
     merge.allow_trunk = Some(true);
     merge.cleanup = Some(false);
     match supervisor_service.factory(Parameters(merge)).await {
@@ -1892,7 +1896,7 @@ async fn retry_pending_on_fresh_ci(home: &std::path::Path, root: &std::path::Pat
 /// Drive real admission, persistence and daemon retry with a Git/SQLite fixture.
 #[tokio::test]
 async fn pending_ci_merge_retry_is_bound_to_parked_sha() {
-    for outcome in ["green", "red", "moved", "no-checks", "expired", "green-held", "cancelled", "green-after-cancelled-rerun", "green-after-gh-failure", "green-bad-neighbor", "missing-supervisor", "green-after-supervisor-restart", "green-after-supervisor-handoff", "unknown", "unvalidated", "missing-commit", "fast-lane-green", "source-unreachable-on-green"] {
+    for outcome in ["green", "red", "infra", "docker", "dockerstop", "ambiguous", "ambiguousworkflow", "incomplete", "basic", "bearer", "token", "moved", "no-checks", "expired", "green-held", "cancelled", "green-after-cancelled-rerun", "green-after-gh-failure", "green-bad-neighbor", "missing-supervisor", "green-after-supervisor-restart", "green-after-supervisor-handoff", "unknown", "unvalidated", "missing-commit", "fast-lane-green", "source-unreachable-on-green"] {
         let home = TempDir::new().unwrap();
         let fake_bin = TempDir::new().unwrap();
         let gh = fake_bin.path().join("gh");
@@ -1902,6 +1906,17 @@ async fn pending_ci_merge_retry_is_bound_to_parked_sha() {
 if [ "$1 $2" = 'repo view' ]; then printf '{"nameWithOwner":"%s"}\n' "$3"; exit 0; fi
 if [ "$1 $2" = 'api graphql' ]; then printf '%s\n' '{"data":{"repository":{"mergeQueue":null}}}'; exit 0; fi
 if [ "$3" = POST ]; then printf '%s\n' "$4" >> "$CAS_CI_RETRY_TEST_RESPONSE.reruns"; exit 0; fi
+if [ "$1 $2" = 'run view' ]; then exit 0; fi
+case "$4" in
+  */actions/workflows) cat "$CAS_CI_RETRY_TEST_RESPONSE.registry"; exit $? ;;
+  */actions/runs?head_sha=*) cat "$CAS_CI_RETRY_TEST_RESPONSE.bound.${4##*=}"; exit $? ;;
+  */actions/runs) cat "$CAS_CI_RETRY_TEST_RESPONSE.list"; exit $? ;;
+  */commits/*/check-runs) ref=${4%/check-runs}; file="$CAS_CI_RETRY_TEST_RESPONSE.${ref##*/}"
+    if [ -f "$file" ]; then cat "$file"; exit 0; fi ;;
+  */jobs) ref=${4%/jobs}; cat "$CAS_CI_RETRY_TEST_RESPONSE.jobs.${ref##*/}"; exit $? ;;
+  */actions/runs/[0-9]*) cat "$CAS_CI_RETRY_TEST_RESPONSE.run.${4##*/}"; exit $? ;;
+  */annotations) cat "$CAS_CI_RETRY_TEST_RESPONSE.annotations"; exit $? ;;
+esac
 if [ "$(cat "$CAS_CI_RETRY_TEST_RESPONSE")" = gh-failure ]; then exit 1; fi
 if [ "$(cat "$CAS_CI_RETRY_TEST_RESPONSE")" = gh-timeout ]; then exec sleep 5; fi
 if [ "$(cat "$CAS_CI_RETRY_TEST_RESPONSE")" = missing-commit ]; then echo 'HTTP 422: no commit found' >&2; exit 1; fi
@@ -1917,6 +1932,57 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         let fixture = arm_delivery_with_selector(&slug, &slug, &mut env,
             &format!("project:github.com/org/{slug}"), fast_lane, candidate_ci).await;
         run_git(&["push", "origin", "--all"], &fixture.repo.root);
+        use serde_json::json;
+        let write = |suffix: &str, value: serde_json::Value| {
+            std::fs::write(response.with_extension(format!("json.{suffix}")), value.to_string()).unwrap();
+        };
+        let repo = format!("org/{slug}");
+        let run_data = |id: usize, branch: &str, sha: &str| json!({
+            "id":id, "workflow_id":41, "name":"CI", "event":"push", "path":".github/workflows/checks.yml",
+            "repository":{"full_name":repo}, "head_repository":{"full_name":repo},
+            "head_branch":branch, "head_sha":sha, "run_attempt":1, "status":"in_progress", "conclusion":null,
+            "html_url":format!("https://github.com/{repo}/actions/runs/{id}")
+        });
+        let auth = match outcome {
+            "basic" => Some("Basic fixture-abc"),
+            "bearer" => Some("Bearer fixture-xyz"),
+            "token" => Some("token fixture-123"),
+            "dockerstop" => Some("token = fixture-secret"),
+            _ => None,
+        };
+        let unrelated = [(97, "pull_request", "Fork tests"), (98, "push", "Deploy validation"),
+            (99, "workflow_dispatch", "Manual tests")];
+        let pending = |id, receipt: &WorkerCompletionReceiptInput| {
+            let run = |id| run_data(id, &receipt.source_branch, &receipt.commit_sha);
+            let mut delivery = run(id);
+            if auth.is_some() { delivery["run_attempt"] = 2.into(); }
+            let mut runs = vec![delivery];
+            if id == 77 {
+                for (other, event, _) in unrelated {
+                    let mut sibling = run(other);
+                    sibling["event"] = event.into();
+                    if other == 97 { sibling["head_repository"]["full_name"] = "fork/project".into(); }
+                    if other == 98 { sibling["workflow_id"] = 42.into(); sibling["path"] = ".github/workflows/deploy.yml".into(); }
+                    runs.push(sibling);
+                }
+            }
+            if matches!(outcome, "ambiguous" | "ambiguousworkflow") {
+                let mut second = run(96);
+                if outcome == "ambiguousworkflow" { second["workflow_id"] = 43.into(); }
+                runs.push(second);
+            }
+            let total = runs.len() + usize::from(outcome == "incomplete");
+            write(&format!("bound.{}", receipt.commit_sha), json!({"total_count":total, "workflow_runs":runs}));
+        };
+        let grouped = matches!(outcome, "infra" | "docker");
+        let incident = auth.is_some() || grouped || matches!(outcome, "ambiguous" | "ambiguousworkflow" | "incomplete");
+        if incident || outcome == "expired" {
+            env.set("CAS_TEST_GH_BUDGET", "1");
+            write("registry", json!({"total_count":3, "workflows":[
+                {"name":"CI","id":43}, {"name":"Deploy","id":42}, {"name":"CI","id":41}
+            ]}));
+            pending(77, &fixture.receipt);
+        }
         let refusal = run_merge(&fixture).await;
         assert_eq!(delivery_state(&fixture), TaskStatus::AwaitingMerge);
         let request = fixture.cas_root.join("merge-ci-retries").join(format!("{}.json", fixture.task_id));
@@ -1930,14 +1996,216 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         let mut supervisor_name = format!("{slug}-supervisor");
         // A different factory cannot consume the intent; genuinely pending
         // CI retains it without a supervisor notice.
-        retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, "other-factory").await;
-        retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, &session).await;
+        cas::factory_ci_retry::retry_pending(&fixture.cas_root, "other-factory").await.unwrap();
+        cas::factory_ci_retry::retry_pending(&fixture.cas_root, &session).await.unwrap();
         assert!(request.exists());
         assert_eq!(git_stdout(&fixture.repo.root, &["rev-parse", "main"]), fixture.receipt.target_sha);
+        if incident {
+            // #2941: three deliveries lose their service containers. The third
+            // replacement also has a real frontend test failure.
+            use cas::factory_ci_retry::{CiStatus, FailureRelay, Retry, failure_relay, is_armed};
+            use cas_factory_runtime::factory::daemon::runtime::ci_watch::{REQUIRED_PR_LANE_CHECK, tests::relay_failed_run};
+            let root = &fixture.cas_root;
+            let first: Retry = serde_json::from_value(saved).unwrap();
+            let mut requests = vec![first.clone()];
+            for worker in ["second", "third"].into_iter().filter(|_| grouped) {
+                let (task, receipt) = park_delivery(&fixture.repo, root, &fixture.supervisor_id, worker,
+                    &format!("project:github.com/org/{slug}"), "main", &format!("{worker}.txt"), false).await;
+                pending(77 + requests.len(), &receipt);
+                let result = run_merge_for(&fixture, &task, &receipt.source_branch).await;
+                assert!(result.contains("ci_pending_retry_armed"), "{result}");
+                let record = request.with_file_name(format!("{task}.json"));
+                requests.push(serde_json::from_slice(&std::fs::read(record).unwrap()).unwrap());
+            }
+            let cached = cas_runtime::gh_budget::stored_check_runs(&repo, &first.sha).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&cached).unwrap()["check_runs"][0]["status"], "in_progress");
+            let workflow = |index: usize, attempt: Option<usize>| {
+                let r = &requests[index];
+                let mut data = run_data(77 + index, &r.branch, &r.sha);
+                data["status"] = "completed".into();
+                data["conclusion"] = "failure".into();
+                if let Some(attempt) = attempt { data["run_attempt"] = attempt.into(); }
+                else { data.as_object_mut().unwrap().remove("run_attempt"); }
+                data
+            };
+            let timeout = "Service container health probe timed out";
+            let registry = "authentication required - incorrect username or password";
+            let (message, cause) = match outcome {
+                "docker" | "dockerstop" => (format!(
+                    r#"Error: Error response from daemon: Head "https://fixture-user:fixture-pass@registry.invalid/v2/": unauthorized: {registry}"#
+                ), registry),
+                "infra" | "basic" => (format!("Error: {timeout}"), timeout),
+                "bearer" => (format!("eRrOr response from daemon: {timeout}"), timeout),
+                _ => (timeout.to_string(), timeout),
+            };
+            let fail = |index: usize, attempt: usize| {
+                let sha = &requests[index].sha;
+                let run = 77 + index;
+                let suffix = auth.unwrap_or(if index == 0 { r#"DOCKER_PASSWORD = "fixture-secret a""# } else { "token = fixture-secret" });
+                let first_line = if attempt == 3 { timeout } else { &message };
+                write("annotations", json!([{"annotation_level":"failure",
+                    "message":format!("\n  {first_line} {suffix} https://fixture-user:fixture-pass@registry.invalid GH_TOKEN=fixture-secret\nsecond-line")}]));
+                write(&format!("run.{run}"), workflow(index, Some(attempt)));
+                let mut checks = Vec::new();
+                let mut jobs = Vec::new();
+                // Run 78 skips dependent tests, then loses only the journey once the backend passes.
+                let setup = "Initialize containers";
+                let mut results = if index == 1 && attempt != 1 {
+                    vec![("backend tests 1/2", setup, "success"), ("backend tests 2/2", setup, "success"),
+                        ("Proto financed-order browser journey", setup, "failure")]
+                } else if index == 1 {
+                    vec![("Prepare services", setup, "failure"), ("backend tests", setup, "skipped")]
+                } else {
+                    vec![(REQUIRED_PR_LANE_CHECK, setup, "failure"), ("backend tests 2/2", setup, "failure")]
+                };
+                if index == 2 && attempt == 2 {
+                    results.push(("frontend tests", "Run tests <bad> ghp_fixture", "failure"));
+                }
+                for (n, (name, step, conclusion)) in results.into_iter().enumerate() {
+                    let id = run * 100 + attempt * 10 + n;
+                    let url = format!("https://github.com/{repo}/actions/runs/{run}/job/{id}");
+                    checks.push(json!({"name":name, "id":id, "html_url":url, "status":"completed", "conclusion":conclusion}));
+                    let steps = if attempt == 3 { json!([]) } else { json!([{"name":step, "conclusion":conclusion}]) };
+                    jobs.push(json!({"name":name, "head_sha":sha, "run_id":run, "run_attempt":attempt, "html_url":url,
+                        "conclusion":conclusion, "steps":steps}));
+                }
+                if index == 0 {
+                    // None of these same-SHA setup failures authorizes a rerun.
+                    for (id, _, name) in unrelated {
+                        let url = format!("https://github.com/{repo}/actions/runs/{id}/job/{id}01");
+                        checks.push(json!({"name":name, "id":id * 100 + 1, "html_url":url, "status":"completed", "conclusion":"failure"}));
+                        write(&format!("jobs.{id}"), json!({"total_count":1, "jobs":[{"name":name, "head_sha":sha,
+                            "run_id":id, "run_attempt":1, "html_url":url, "conclusion":"failure",
+                            "steps":[{"name":"Set up job", "conclusion":"failure"}]}]}));
+                    }
+                }
+                write(sha, json!({"total_count":checks.len(), "check_runs":checks}));
+                write(&format!("jobs.{run}"), json!({"total_count":jobs.len(), "jobs":jobs}));
+            };
+            let queue = cas::store::open_prompt_queue_store(root).unwrap();
+            let relay = |index: usize, attempt: Option<usize>, owner: bool| {
+                write("list", json!({"workflow_runs":[workflow(index, attempt)]}));
+                relay_failed_run(root, if owner { &session } else { "other-factory" }, &requests[index])
+            };
+            let tasks = open_task_store(root).unwrap();
+            let state = |index: usize| tasks.get(&requests[index].task).unwrap().status;
+            let notices = || queue.peek_all(100).unwrap().into_iter().filter(|p|
+                p.source.starts_with("lifecycle-wake:ci-") || p.source.starts_with("lifecycle-wake:merge-ci-retry:")).collect::<Vec<_>>();
+            let reruns = response.with_extension("json.reruns");
+            let safe = |s: &str| !["fixture-", "registry.invalid", "unauthorized:", "second-line"]
+                .iter().any(|part| s.contains(part));
+            if auth.is_some() {
+                assert_eq!(first.delivery.as_ref().unwrap().attempt, 2);
+                fail(0, 2);
+                relay(0, Some(2), false).await;
+                assert!(is_armed(root, &first.task) && notices().is_empty());
+                relay(0, Some(2), true).await;
+                assert!(!is_armed(root, &first.task) && !reruns.exists());
+                assert_eq!(state(0), TaskStatus::AwaitingMerge);
+                let rows = notices();
+                assert_eq!(rows.len(), 1);
+                assert!(rows[0].source.starts_with("lifecycle-wake:ci-infra-stop:"));
+                assert!(safe(&rows[0].prompt) && rows[0].prompt.contains(cause));
+                let reasons = cas_store::delivery_reasons_for_task(root, &first.task).unwrap();
+                let details = reasons.iter().filter_map(|row| row.detail.as_deref());
+                assert!(details.clone().all(safe) && details.into_iter().any(|line| line.contains(cause)));
+                continue;
+            }
+            if !grouped {
+                assert!(first.delivery.is_none());
+                fail(0, 1);
+                relay(0, Some(1), true).await;
+                assert!(!reruns.exists() && !is_armed(root, &first.task));
+                assert!(notices().iter().any(|row| row.source.starts_with("lifecycle-wake:ci-red-run:")));
+                continue;
+            }
+            for i in 0..3 {
+                fail(i, 1);
+                if i == 0 {
+                    let before = queue.peek_all(100).unwrap().len();
+                    let mut other = first.delivery.clone().unwrap();
+                    other.workflow_id = 42;
+                    for task in [None, Some(first.task.as_str())] {
+                        assert_eq!(failure_relay(root, task, Some(&other), &first.sha, &first.branch), FailureRelay::Report);
+                    }
+                    for busy in [false, true] {
+                        let _lock = busy.then(|| {
+                            let file = std::fs::File::open(request.with_file_name("runner.lock")).unwrap();
+                            fs2::FileExt::lock_exclusive(&file).unwrap();
+                            file
+                        });
+                        relay(i, Some(1), busy).await;
+                        assert_eq!(state(i), TaskStatus::AwaitingMerge);
+                        assert_eq!(queue.peek_all(100).unwrap().len(), before);
+                        assert!(is_armed(root, &first.task) && !reruns.exists());
+                    }
+                }
+                relay(i, Some(1), true).await;
+                assert_eq!(state(i), TaskStatus::AwaitingMerge);
+                assert!(requests.iter().all(|r| is_armed(root, &r.task)));
+                let rows = notices();
+                assert_eq!(rows.len(), usize::from(i > 0), "{rows:?}");
+                if let Some(row) = rows.first() {
+                    assert!(row.source.starts_with("lifecycle-wake:ci-infra-outage:"));
+                    assert_eq!(row.target, "supervisor");
+                    assert!(cas_factory_ops::prompt_revalidation::parse_blocker_envelope(&row.prompt).is_none());
+                    assert!(row.prompt.contains("Initialize containers") && row.prompt.contains(cause));
+                    assert!(safe(&row.prompt));
+                }
+            }
+            for i in 0..3 {
+                fail(i, 2);
+                if i == 2 {
+                    relay(i, Some(2), false).await;
+                    assert_eq!(state(i), TaskStatus::AwaitingMerge);
+                    assert_eq!(notices().len(), 1);
+                }
+                relay(i, Some(2), true).await;
+                assert_eq!(state(i), if i == 2 { TaskStatus::Open } else { TaskStatus::AwaitingMerge });
+            }
+            let repairs: Vec<_> = queue.peek_all(100).unwrap().into_iter()
+                .filter(|p| p.source == "pr-lane-failed").map(|p| p.target).collect();
+            assert_eq!(repairs, ["third"]);
+            assert!(requests.iter().all(|r| !is_armed(root, &r.task)));
+            let posts = std::fs::read_to_string(reruns).unwrap();
+            assert_eq!(posts.lines().collect::<Vec<_>>(), (77..80).map(|id|
+                format!("repos/org/{slug}/actions/runs/{id}/rerun-failed-jobs")).collect::<Vec<_>>());
+            let rows = notices();
+            assert_eq!(rows.len(), 2, "{rows:?}");
+            let red = rows.iter().find(|r| r.source.starts_with("lifecycle-wake:ci-red-run:")).unwrap();
+            assert_eq!(red.source, format!("lifecycle-wake:ci-red-run:{}:{}", requests[2].branch, requests[2].sha));
+            assert!(red.prompt.contains("Run tests") && !red.prompt.contains("<bad>") && !red.prompt.contains("ghp_fixture"));
+            for (i, r) in requests.iter().enumerate() {
+                let reasons = cas_store::delivery_reasons_for_task(root, &r.task).unwrap();
+                assert_eq!(reasons.iter().any(|row| row.reason == "ci_red"), i == 2);
+                let details = reasons.iter().filter_map(|row| row.detail.as_deref());
+                assert!(details.clone().all(safe));
+                if i < 2 { assert!(details.into_iter().any(|line| line.contains(cause))); }
+            }
+            // Without the setup step the unfamiliar message proves nothing.
+            fail(1, 3);
+            assert!(matches!(cas::factory_build_routing::Application.ci_status(root, &requests[1]), CiStatus::Red { .. }));
+            // Missing metadata must not match attempt one. A later attempt
+            // can also fail before the retry reads it.
+            relay(0, None, true).await;
+            relay(1, Some(3), true).await;
+            let mut observed = requests[1].delivery.clone().unwrap();
+            observed.attempt = 2;
+            let decision = |run: &cas::factory_ci_retry::DeliveryRun, branch: &str| failure_relay(root, None, Some(run), &requests[1].sha, branch);
+            assert_eq!(decision(&observed, &first.branch), FailureRelay::Report);
+            observed.repo = "org/other".into();
+            assert_eq!(decision(&observed, &requests[1].branch), FailureRelay::Report);
+            assert_eq!(notices().len(), 4);
+            continue;
+        }
         if outcome == "expired" {
             let mut old = saved.clone();
             old["armed_at"] = serde_json::json!("2000-01-01T00:00:00Z");
             std::fs::write(&request, serde_json::to_vec(&old).unwrap()).unwrap();
+            assert_eq!(cas::factory_ci_retry::failure_relay(
+                &fixture.cas_root, Some(&fixture.task_id), Some(&serde_json::from_value(saved["delivery"].clone()).unwrap()),
+                &fixture.receipt.commit_sha, &fixture.receipt.source_branch,
+            ), cas::factory_ci_retry::FailureRelay::Report);
         }
         if outcome == "missing-supervisor" {
             let mut orphan = saved.clone();
@@ -2456,7 +2724,7 @@ async fn dead_pid_preparing_merge_receipt_reconciles_uncommitted_and_landed_with
             allow_trunk: true,
             cleanup: Some(false),
             armed_at: Some(chrono::Utc::now()),
-            ci_rerun: Vec::new(),
+            delivery: None, ci_rerun: Vec::new(),
             fast_lane: false,
             gate_hold: None,
             unparked: None,

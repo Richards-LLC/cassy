@@ -100,14 +100,6 @@ pub struct DirectorRefreshLoad {
     project_id: Option<String>,
 }
 
-impl DirectorRefreshLoad {
-    /// The store facts read with this snapshot, for a caller that resolves
-    /// the git half on its own thread.
-    pub(super) fn facts(&self) -> Option<&ParkedFactsMap> {
-        self.facts.as_ref()
-    }
-}
-
 enum DirectorLoad {
     /// The database is unchanged and git is not due: nothing was read.
     Unchanged,
@@ -755,11 +747,22 @@ impl FactoryApp {
         ))
     }
 
-    /// External evidence for parked deliveries. Without one, there is no
-    /// job (cas-223f review M1).
+    pub(super) fn resolve_snapshot_ci(&mut self, load: &DirectorRefreshLoad) {
+        if let Some(facts) = &load.facts
+            && let Some(request) = self.stall_ci_request(facts, load.session.as_ref())
+        {
+            self.apply_ci_status(request.run());
+        }
+    }
+
     pub fn ci_status_request(&self) -> Option<CiStatusRequest> {
+        self.stall_ci_request(&self.parked_facts, Some(&self.session_progress))
+    }
+
+    fn stall_ci_request(&self, facts: &ParkedFactsMap, progress: Option<&SessionProgressRead>) -> Option<CiStatusRequest> {
         CiStatusRequest::new(
-            self.delivery_repo_root(), &self.parked_facts,
+            self.delivery_repo_root(), facts,
+            progress.map_or(&[], |p| p.release_waits.as_slice()),
             std::sync::Arc::clone(&self.lane_ci_pending),
             std::sync::Arc::clone(&self.delivery_containment),
         )
@@ -767,7 +770,7 @@ impl FactoryApp {
 
     /// Apply a finished `CiStatus` job.
     pub fn apply_ci_status(&mut self, evidence: StallExternalEvidence) {
-        self.git_evidence = evidence.git;
+        self.git_evidence = evidence;
     }
 
     /// Capture what the delivery stage's fresh read needs to revalidate
@@ -846,7 +849,7 @@ impl FactoryApp {
         }
         if let Some(mut session) = load.session {
             if !matches!(load.director, DirectorLoad::Loaded(_)) {
-                session.post_release_until = std::mem::take(&mut self.session_progress.post_release_until);
+                session.release_waits = std::mem::take(&mut self.session_progress.release_waits);
             }
             self.session_progress = session;
         }

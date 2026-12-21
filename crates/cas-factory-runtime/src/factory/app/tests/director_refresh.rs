@@ -1515,16 +1515,7 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
         app.last_db_fingerprint = None;
         app.supervisor_stall_tracker = None;
         let load = app.director_refresh_request().read(Some(&stores));
-        // As `refresh_data`: the git half of the delivery evidence first.
-        if let Some(facts) = load.facts()
-            && let Some(request) = super::delivery_evidence::CiStatusRequest::new(
-                app.delivery_repo_root(), facts,
-                std::sync::Arc::clone(&app.lane_ci_pending),
-                std::sync::Arc::clone(&app.delivery_containment),
-            )
-        {
-            app.apply_ci_status(request.run());
-        }
+        app.resolve_snapshot_ci(&load);
         app.apply_director_refresh(load).unwrap().into_iter().filter_map(|event| {
             if let DirectorEvent::SupervisorStalled { next_step, .. } = event {
                 Some(next_step)
@@ -1691,8 +1682,26 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     reminders.cancel(by_id, &supervisor.id).unwrap();
     assert_eq!(refresh(&mut app), assemble, "cancelled release watch restores assembly wake");
 
-    // cas-23a0: v5.10 shipped, its supervisor set a 24h measurement, then
-    // v5.11 shipped under a new registration in the same factory.
+    use super::delivery_evidence::tests::git;
+    let repo = project.path();
+    git(repo, &["init", "-b", "main"]);
+    git(repo, &["config", "user.name", "Fixture"]);
+    git(repo, &["config", "user.email", "fixture@example.test"]);
+    let commit = |label: &str, at: chrono::DateTime<chrono::Utc>| {
+        let output = crate::bounded_process::Command::new("git")
+            .current_dir(repo).env("GIT_COMMITTER_DATE", at.to_rfc3339())
+            .args(["commit", "--allow-empty", "-m", label]).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        git(repo, &["rev-parse", "HEAD"])
+    };
+    let skipped = commit("dependency update", shipped - chrono::Duration::minutes(15));
+    let first = commit("release", shipped - chrono::Duration::minutes(10));
+    git(repo, &["tag", "-a", "v5.10.0", "-m", "v5.10.0"]);
+    let later = commit("later release", now - chrono::Duration::hours(1));
+    git(repo, &["tag", "v5.11.0"]);
+    reparked.deliverables.factory_branch_anchor = Some(skipped.clone());
+    stores.task_store.update(&reparked).unwrap();
+
     let db = rusqlite::Connection::open(cas.join("cas.db")).unwrap();
     let release_run = |owner: &str, task: &str, sha: &str, at: chrono::DateTime<chrono::Utc>| {
         let id = reminders.create_with_scope(
@@ -1705,24 +1714,29 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
                 "runs": [{"name": "Release", "status": "completed", "conclusion": "success",
                           "event": "push", "head_branch": "main", "head_sha": sha}]}
         }))).unwrap());
-        // Outside the director's recently-fired window, without sleeping.
         db.execute(
             "UPDATE reminders SET created_at=?1, fired_at=?1 WHERE id=?2",
             rusqlite::params![at.to_rfc3339(), id],
         ).unwrap();
     };
     let due = shipped + chrono::Duration::hours(24);
-    let measurement = reminders.create_with_scope(
-        "previous-supervisor", None, "read counters", cas_store::ReminderTriggerType::Time,
-        Some(due), None, None, 259_200, Some(session), Some(session), true, Some(&epic.id),
-    ).unwrap();
-    db.execute("UPDATE reminders SET created_at=?1 WHERE id=?2",
-        rusqlite::params![(shipped + chrono::Duration::minutes(2)).to_rfc3339(), measurement],
-    ).unwrap();
-    release_run(&supervisor.id, &other_epic.id, "1a0852adaca0fa44e81f4b483f8177eb3cfbb76c",
-        now - chrono::Duration::minutes(42));
+    let schedule = |owner: &str, cross_session: bool| {
+        let id = reminders.create_with_scope(
+            owner, None, "read counters", cas_store::ReminderTriggerType::Time,
+            Some(due), None, None, 259_200, Some(session), Some(owner), cross_session, Some(&epic.id),
+        ).unwrap();
+        db.execute("UPDATE reminders SET created_at=?1 WHERE id=?2",
+            rusqlite::params![(shipped + chrono::Duration::minutes(2)).to_rfc3339(), id],
+        ).unwrap();
+        id
+    };
+    let previous = "previous-supervisor";
+    let measurement = schedule(previous, true);
+    release_run(&supervisor.id, &other_epic.id, &later, now - chrono::Duration::minutes(42));
     assert_eq!(refresh(&mut app), assemble, "another epic's release cannot cover this one");
-    release_run("previous-supervisor", &epic.id, "5a48e0185920d8ed132bef38b77ae8adc3de69ba", shipped);
+    release_run(previous, &epic.id, &skipped, shipped - chrono::Duration::minutes(12));
+    assert_eq!(refresh(&mut app), assemble, "success without a release tag needs assembly");
+    release_run(previous, &epic.id, &first, shipped);
     assert!(refresh(&mut app).is_empty(), "measurement is the only remaining step");
     app.supervisor_stall_tracker = None;
     assert!(app.detect_supervisor_stall_at(shipped + chrono::Duration::hours(12)).is_none());
@@ -1730,14 +1744,29 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     let inputs = app.delivery_request(&events).read(Some(&stores));
     assert!(app.revalidate_and_prompt_for_delivery_from(&events, inputs).0.is_empty());
 
+    assert!(reminders.list_all_pending().unwrap().iter()
+        .any(|row| row.id == measurement && row.trigger_at == Some(due)));
+    reminders.cancel(measurement, previous).unwrap();
+    for (owner, cross_session) in [(previous, false), (supervisor.id.as_str(), true)] {
+        let id = schedule(owner, cross_session);
+        assert!(refresh(&mut app).is_empty(), "measurement by {owner}, cross_session={cross_session}");
+        reminders.cancel(id, owner).unwrap();
+    }
+    let measurement = schedule(&supervisor.id, false);
+    assert!(refresh(&mut app).is_empty());
+
     stores.agent_store.register(&worker).unwrap();
     reparked.status = TaskStatus::AwaitingMerge;
     stores.task_store.update(&reparked).unwrap();
     assert_eq!(refresh(&mut app), merge, "a ready merge still wakes during measurement");
     reparked.status = TaskStatus::Closed;
-    reparked.closed_at = Some(now);
+    reparked.closed_at = Some(shipped - chrono::Duration::minutes(5));
     stores.task_store.update(&reparked).unwrap();
-    assert_eq!(refresh(&mut app), assemble, "newly delivered work needs assembly");
+    assert_eq!(refresh(&mut app), assemble, "a late CI observation cannot cover a newer delivery");
+    reparked.closed_at = Some(shipped - chrono::Duration::minutes(28));
+    reparked.deliverables.factory_branch_anchor = Some(later);
+    stores.task_store.update(&reparked).unwrap();
+    assert_eq!(refresh(&mut app), assemble, "the tagged tree lacks the child's delivery");
     assert!(reminders.list_all_pending().unwrap().iter()
         .any(|row| row.id == measurement && row.trigger_at == Some(due)));
 }

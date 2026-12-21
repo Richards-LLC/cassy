@@ -1,7 +1,7 @@
 use super::*;
 use crate::factory::director::SupervisorStallDetector;
 
-fn successful_release_at(watch: &cas_store::Reminder) -> Option<DateTime<Utc>> {
+fn successful_release_sha(watch: &cas_store::Reminder) -> Option<String> {
     use crate::factory::daemon::runtime::ci_watch::parse_ci_completed;
 
     let filter = watch.trigger_filter.as_ref()?;
@@ -19,39 +19,45 @@ fn successful_release_at(watch: &cas_store::Reminder) -> Option<DateTime<Utc>> {
         run["name"] == "Release" && run["head_sha"] == sha && run["event"] == "push"
             && run["status"] == "completed" && run["conclusion"] == "success"
     })?;
-    watch.fired_at.or(watch.cancelled_at)
+    Some(sha)
 }
 
 impl SessionProgressRead {
-    /// The panel drops fired watches after 60 seconds. Look up their receipts
-    /// off the loop, only for epics with a pending measurement. The supervisor
-    /// registration can change between release and refresh (cas-23a0).
     pub(super) fn read_post_release_waits(&mut self, cas: &Path, session: &str, data: &DirectorData) {
         use cas_store::{ReminderStatus, ReminderStore, ReminderTriggerType, TaskStore};
 
         for timer in data.reminders.iter().filter(|row| {
             row.status == ReminderStatus::Pending && row.trigger_type == ReminderTriggerType::Time
-                && row.cross_session && row.session_id.as_deref() == Some(session)
-                && row.owner_id == row.target_id
+                && row.session_id.as_deref() == Some(session) && row.owner_id == row.target_id
         }) {
             let (Some(epic), Some(due)) = (timer.task_id.as_deref(), timer.trigger_at) else { continue };
             if !data.epic_closed_counts.contains_key(epic) { continue }
             let Ok(history) = cas_store::SqliteReminderStore::open(cas)
                 .and_then(|store| store.list_for_task(epic)) else { continue };
-            let release = history.iter()
-                .filter(|watch| watch.session_id == timer.session_id && watch.target_id == timer.target_id)
-                .filter_map(successful_release_at)
-                .filter(|at| *at <= timer.created_at)
-                .max();
-            // A new delivery since that release needs its own assembly.
-            if let Some(at) = release
-                && let Ok(children) = cas_store::SqliteTaskStore::open(cas)
-                    .and_then(|store| store.get_subtasks(epic))
-                && children.iter().filter(|task| task.counts_as_delivered())
-                    .all(|task| task.closed_at.is_some_and(|closed| closed <= at))
-            {
-                self.post_release_until.entry(epic.into())
-                    .and_modify(|until| *until = (*until).max(due)).or_insert(due);
+            let releases: HashSet<_> = history.iter()
+                .filter(|watch| watch.session_id == timer.session_id && watch.owner_id == watch.target_id)
+                .filter_map(successful_release_sha)
+                .collect();
+            if releases.is_empty() { continue }
+            let Ok(children) = cas_store::SqliteTaskStore::open(cas)
+                .and_then(|store| store.get_subtasks(epic)) else { continue };
+            let delivered = children.iter().filter(|task| task.counts_as_delivered());
+            if delivered.clone().any(|task| task.closed_at.is_none()) { continue }
+            let Some(last_close) = delivered.clone().filter_map(|task| task.closed_at).max() else { continue };
+            let mut anchors: Vec<_> = delivered.filter_map(|task| {
+                let d = &task.deliverables;
+                d.merge_commit.as_ref().or(d.delivery_pr_merge_commit.as_ref())
+                    .or(d.factory_branch_anchor.as_ref())
+                    .or_else(|| d.published_delivery.as_ref().map(|delivery| &delivery.commit))
+                    .or_else(|| d.pre_close_hook.as_ref()?.task_tip.as_ref())
+                    .or(d.commit_hash.as_ref()).cloned()
+            }).collect();
+            anchors.sort_unstable();
+            for sha in releases {
+                self.release_waits.push(delivery_evidence::ReleaseWait {
+                    epic: epic.into(), sha, due, scheduled: timer.created_at, last_close,
+                    anchors: anchors.clone(),
+                });
             }
         }
     }
@@ -191,7 +197,7 @@ impl FactoryApp {
         // with the latest git evidence. It never falls back to cached facts.
         let evidence = facts
             .as_ref()
-            .map(|facts| delivery_evidence::combine(facts, &self.git_evidence));
+            .map(|facts| delivery_evidence::combine(facts, &self.git_evidence.git));
         // cas-ae6d (GH #100): the instant the snapshot backing a "no
         // dispatchable tasks" claim was actually read. That claim is counted
         // from `director_data` (session/epic-scoped — see the comment on
@@ -511,16 +517,7 @@ impl FactoryApp {
             .read(self.director_stores.as_ref());
         // Synchronous callers resolve the git half of the stall evidence
         // here too; the daemon runs it as a `CiStatus` job instead.
-        if let Some(facts) = load.facts()
-            && let Some(request) = delivery_evidence::CiStatusRequest::new(
-                self.delivery_repo_root(),
-                facts,
-                std::sync::Arc::clone(&self.lane_ci_pending),
-                std::sync::Arc::clone(&self.delivery_containment),
-            )
-        {
-            self.apply_ci_status(request.run());
-        }
+        self.resolve_snapshot_ci(&load);
         let events = self.apply_director_refresh(load);
         // The daemon writes a changed stall tracker on its store worker;
         // a synchronous refresh writes it here.
@@ -576,7 +573,7 @@ impl FactoryApp {
         let before = tracker.clone();
         // cas-223f: the git, CI and task-store evidence arrived with the
         // snapshot; this only looks it up.
-        let evidence = delivery_evidence::combine(&self.parked_facts, &self.git_evidence);
+        let evidence = delivery_evidence::combine(&self.parked_facts, &self.git_evidence.git);
         let actionable = if self.session_progress.awaiting_operator {
             None
         } else {
@@ -714,7 +711,10 @@ impl FactoryApp {
             match state {
                 SupervisorActionableState::AssembleGatePipeline { epic_id } => {
                     session_progress.assembled_epic.as_deref() != Some(epic_id.as_str())
-                        && session_progress.post_release_until.get(epic_id).is_none_or(|due| *due <= now)
+                        && !session_progress.release_waits.iter().any(|wait| {
+                            wait.epic == *epic_id && wait.due > now
+                                && self.git_evidence.releases.get(wait) != Some(&false)
+                        })
                         && !supervisor_reminder_watches_epic_release(
                             data,
                             &self.supervisor_name,

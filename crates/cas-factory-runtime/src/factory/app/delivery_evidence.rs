@@ -304,30 +304,69 @@ impl StallEvidenceRequest {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ReleaseWait {
+    pub(super) epic: String,
+    pub(super) due: chrono::DateTime<Utc>,
+    pub(super) scheduled: chrono::DateTime<Utc>,
+    pub(super) sha: String,
+    pub(super) last_close: chrono::DateTime<Utc>,
+    pub(super) anchors: Vec<String>,
+}
+
+impl ReleaseWait {
+    fn published(&self, repo: &Path) -> bool {
+        use crate::git_evidence::git_text;
+
+        let Some(tags) = git_text(repo, &["tag", "--points-at", &self.sha, "--list", "v*"]) else {
+            return false;
+        };
+        static VERSION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(||
+            regex::Regex::new(r"^v[0-9]+[.][0-9]+[.][0-9]+$").unwrap());
+        if !tags.lines().any(|tag| VERSION.is_match(tag)) { return false }
+        let Some(at) = git_text(repo, &["log", "-1", "--format=%ct", &self.sha, "--"])
+            .and_then(|stamp| stamp.parse::<i64>().ok()) else { return false };
+        if at < self.last_close.timestamp() || at > self.scheduled.timestamp() { return false }
+        if self.anchors.is_empty() { return true }
+        let mut args = vec!["rev-list", "--max-count=1"];
+        for anchor in &self.anchors {
+            if anchor.len() != 40 || !anchor.bytes().all(|b| b.is_ascii_hexdigit()) { return false }
+            args.push(anchor);
+        }
+        args.extend(["--not", &self.sha, "--"]);
+        git_text(repo, &args).is_some_and(|missing| missing.is_empty())
+    }
+}
+
 /// External stall evidence: delivery Git/CI. Git and `gh` reads belong here,
 /// never on the shared read lane.
 #[derive(Debug, Clone)]
 pub struct CiStatusRequest {
     repo_root: PathBuf,
     facts: Vec<ParkedFacts>,
+    release_waits: Vec<ReleaseWait>,
     lane_ci_pending: LaneCiCache,
     containment: DeliveryContainmentCache,
 }
 
+#[derive(Default)]
 pub struct StallExternalEvidence {
     pub git: GitEvidenceMap,
+    pub(super) releases: HashMap<ReleaseWait, bool>,
 }
 
 impl CiStatusRequest {
-    /// `None` when no parked delivery needs git evidence.
+    /// `None` when no delivery or scheduled measurement needs Git evidence.
     pub fn new(
         repo_root: PathBuf,
         facts: &ParkedFactsMap,
+        release_waits: &[ReleaseWait],
         lane_ci_pending: LaneCiCache,
         containment: DeliveryContainmentCache,
     ) -> Option<Self> {
         let facts: Vec<ParkedFacts> = facts.values().filter(|f| f.needs_git()).cloned().collect();
-        (!facts.is_empty()).then_some(Self {
+        (!facts.is_empty() || !release_waits.is_empty()).then_some(Self {
+            release_waits: release_waits.to_vec(),
             repo_root,
             facts,
             lane_ci_pending,
@@ -337,7 +376,10 @@ impl CiStatusRequest {
 
     /// Resolve deliveries off the loop.
     pub fn run(&self) -> StallExternalEvidence {
-        StallExternalEvidence { git: self.run_git() }
+        StallExternalEvidence {
+            git: self.run_git(),
+            releases: self.release_waits.iter().map(|wait| (wait.clone(), wait.published(&self.repo_root))).collect(),
+        }
     }
 
     fn run_git(&self) -> GitEvidenceMap {
@@ -783,9 +825,9 @@ pub mod tests {
         assert_eq!(combined["cas-d"].hold, Some(DeliveryHold::EvidencePending));
 
         // Only deliveries without a store hold need the external job.
-        let request = CiStatusRequest::new(PathBuf::from("/nonexistent"), &facts, LaneCiCache::default(), DeliveryContainmentCache::default())
+        let request = CiStatusRequest::new(PathBuf::from("/nonexistent"), &facts, &[], LaneCiCache::default(), DeliveryContainmentCache::default())
             .expect("three deliveries need git evidence");
         assert_eq!(request.facts.len(), 3);
-        assert!(CiStatusRequest::new(PathBuf::new(), &ParkedFactsMap::new(), LaneCiCache::default(), DeliveryContainmentCache::default()).is_none());
+        assert!(CiStatusRequest::new(PathBuf::new(), &ParkedFactsMap::new(), &[], LaneCiCache::default(), DeliveryContainmentCache::default()).is_none());
     }
 }

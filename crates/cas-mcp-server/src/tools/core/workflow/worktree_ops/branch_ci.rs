@@ -1119,8 +1119,11 @@ pub(super) fn classify_branch_ci_response(_branch: &str, sha: &str, output: GhAp
             waiting_for_rerun,
         };
     }
+    // GH #2958: every check finished and none is a test job, e.g. a
+    // deployment preview alone. That is confirmed absence of test CI, not a
+    // failed read, so it takes the empty list's advisory and is never green.
     if test_checks.is_empty() {
-        return BranchCiState::Unknown {
+        return BranchCiState::NoChecks {
             sha: sha.to_string(),
             reason: format!(
                 "no test check-runs found; observed: {}",
@@ -1130,6 +1133,7 @@ pub(super) fn classify_branch_ci_response(_branch: &str, sha: &str, output: GhAp
                     observed_checks.join(", ")
                 }
             ),
+            stderr: None,
         };
     }
     if pending {
@@ -1400,7 +1404,7 @@ pub(super) fn describe_branch_ci_state(branch: &str, state: &BranchCiState) -> S
         } => (
             sha,
             format!(
-                "no CI checks found for {sha} ({reason}){}",
+                "no test CI checks found for {sha} ({reason}){}",
                 stderr
                     .as_deref()
                     .map(|stderr| format!(" gh stderr: {stderr}"))

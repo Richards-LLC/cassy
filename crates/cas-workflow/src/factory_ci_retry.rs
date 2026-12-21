@@ -575,10 +575,13 @@ fn cancel_retired_run(repo: &Path, gh: &Path, origin: &str, reference: &str, sha
     let _background = crate::gh_budget::background();
     let timeout = Duration::from_secs(10);
     let deadline = Deadline::after(timeout);
+    // Follow GitHub's spelling and redirects for Actions, but recheck the
+    // configured origin that owned the deletion before sending the POST.
+    let canonical = crate::github_repo::resolve_slug(origin, repo, gh, deadline.remaining()).ok()?.canonical;
     let api = |method: &str, path: &str| {
         let mut command = Command::new(gh);
         command.current_dir(repo).env("GH_HOST", "github.com")
-            .args(["api", "-X", method, &format!("repos/{origin}/actions/{path}")]);
+            .args(["api", "-X", method, &format!("repos/{canonical}/actions/{path}")]);
         let output = run_command(&mut command, deadline, timeout).ok()?;
         output.status.success().then_some(output.stdout)
     };
@@ -586,8 +589,11 @@ fn cancel_retired_run(repo: &Path, gh: &Path, origin: &str, reference: &str, sha
     let response: serde_json::Value = serde_json::from_slice(&list).ok()?;
     let runs = response["workflow_runs"].as_array()?;
     if response["total_count"].as_u64()? != runs.len() as u64 { return None; }
+    let matches_repo = |repo: &serde_json::Value| {
+        repo["full_name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(&canonical))
+    };
     let mut active = runs.iter().filter(|run| {
-        run["repository"]["full_name"] == origin && run["head_repository"]["full_name"] == origin
+        matches_repo(&run["repository"]) && matches_repo(&run["head_repository"])
             && run["path"] == ".github/workflows/candidate.yml" && run["event"] == "push"
             && run["head_branch"] == reference && run["head_sha"] == sha
             && matches!(run["status"].as_str(), Some("queued" | "in_progress"))
@@ -1894,7 +1900,8 @@ fn retirement_only_cancels_the_spent_candidate_once() {
     run(&["init", "-b", "main"]);
     run(&["init", "--bare", "origin.git"]);
     run(&["remote", "add", "origin", origin]);
-    run(&["config", &format!("url.{}.insteadOf", repo.join("origin.git").display()), origin]);
+    let local = format!("url.{}.insteadOf", repo.join("origin.git").display());
+    run(&["config", &local, origin]);
     run(&["config", "user.email", "fixture@example.test"]);
     run(&["config", "user.name", "Fixture"]);
     run(&["commit", "--allow-empty", "-m", "base"]);
@@ -1908,11 +1915,19 @@ fn retirement_only_cancels_the_spent_candidate_once() {
     crate::test_paths::warm_stub(&gh, r#"#!/bin/sh
 set -eu
 test "$GH_HOST" = github.com
+if test "$1 $2" = "repo view"; then
+    case "$3" in
+      acme/cas|former/project) echo '{"nameWithOwner":"Acme/Cas"}' ;;
+      *) exit 97 ;;
+    esac
+    exit 0
+fi
 test "$1" = api
 echo "$3 $4" >> requests
 case "$3" in
   GET)
     if test -p release; then read -r signal < release; fi
+    if test -f switch-origin; then git remote set-url origin https://github.com/acme/cas.git; fi
     if test -f reclaim; then git --git-dir=origin.git update-ref "$REF" "$SHA"; fi
     cat runs.json ;;
   POST)
@@ -1926,7 +1941,7 @@ esac
     let spent = json!({
         "id": 50844763534_u64, "head_branch": reference, "head_sha": sha,
         "path": ".github/workflows/candidate.yml", "event": "push",
-        "repository": {"full_name":"acme/cas"}, "head_repository": {"full_name":"acme/cas"},
+        "repository": {"full_name":"Acme/Cas"}, "head_repository": {"full_name":"Acme/Cas"},
         "status": "in_progress", "conclusion": null
     });
     let mut current = spent.clone();
@@ -1965,15 +1980,26 @@ esac
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].0, "GET");
     let (path, query) = requests[0].1.split_once('?').unwrap();
-    assert_eq!(path, "repos/acme/cas/actions/workflows/candidate.yml/runs");
+    assert_eq!(path, "repos/Acme/Cas/actions/workflows/candidate.yml/runs");
     assert!(query.contains(&format!("head_sha={sha}")));
-    assert_eq!(requests[1], ("POST", "repos/acme/cas/actions/runs/50844763534/cancel"));
+    assert_eq!(requests[1], ("POST", "repos/Acme/Cas/actions/runs/50844763534/cancel"));
 
-    // Completion after selection must not retry or affect the replacement.
+    // A renamed repository resolves to the same run. Completion after
+    // selection must not retry or affect the replacement.
+    let alias = "https://github.com/former/project.git";
+    run(&["config", "--add", &local, alias]);
+    run(&["remote", "set-url", "origin", alias]);
     fs::write(repo.join("completed"), "").unwrap();
     publish(&sha);
     retire();
     assert_eq!(calls(), first.repeat(2));
+    // Even another alias of the same repository cannot inherit the lease.
+    fs::write(repo.join("switch-origin"), "").unwrap();
+    publish(&sha);
+    retire();
+    assert_eq!(run(&["config", "--get", "remote.origin.url"]), origin);
+    assert_eq!(calls().matches("POST").count(), 2);
+    fs::remove_file(repo.join("switch-origin")).unwrap();
     fs::write(repo.join("reclaim"), "").unwrap();
     publish(&sha);
     retire();

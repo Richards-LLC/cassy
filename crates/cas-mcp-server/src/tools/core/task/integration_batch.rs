@@ -101,14 +101,17 @@ fn squash_content_survives_on_commit(
 ) -> bool {
     let Some(before) = tree_delta(repo, squash, parent) else { return false; };
     let Some(current) = tree_delta(repo, squash, target) else { return false; };
-    // Restoring a changed blob (or a mode-only change) is a revert, including
-    // binary files and paths which did not exist before the squash.
-    if before.iter().any(|(path, original)| current.get(path).is_some_and(|now| {
-        squash_delta.get(path).is_none_or(|delivered| {
-            if original.1 != delivered.1 { now.1 == original.1 } else { now.0 == original.0 }
-        })
-    })) {
-        return false;
+    for (path, (mode, blob)) in squash_delta {
+        let Some((old_mode, old_blob)) = before.get(path) else { return false };
+        let Some((now_mode, now_blob)) = current.get(path) else { continue };
+        // The first three octal digits of a raw Git mode identify the entry
+        // type, including 000 for absence. Binary paths have no line proof.
+        if now_mode.get(..3) != mode.get(..3)
+            || (old_mode != mode && now_mode != mode)
+            || (old_blob != blob && now_blob == old_blob)
+        {
+            return false;
+        }
     }
     let text_paths = before.keys().filter_map(|path| String::from_utf8(path.clone()).ok()).collect::<Vec<_>>();
     squash_text_paths_survive(repo, parent, squash, target, &text_paths)

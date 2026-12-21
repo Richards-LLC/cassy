@@ -1687,11 +1687,13 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     git(repo, &["init", "-b", "main"]);
     git(repo, &["config", "user.name", "Fixture"]);
     git(repo, &["config", "user.email", "fixture@example.test"]);
+    // Stage executable bits explicitly, independent of the host filesystem.
+    git(repo, &["config", "core.filemode", "false"]);
+    let stage = |name: &str, bytes: &[u8]| {
+        std::fs::write(repo.join(name), bytes).unwrap();
+        git(repo, &["add", name]);
+    };
     let commit = |label: &str, at: chrono::DateTime<chrono::Utc>| {
-        if !matches!(label, "squash" | "release" | "revert") {
-            std::fs::write(repo.join(label), label).unwrap();
-            git(repo, &["add", label]);
-        }
         let output = crate::bounded_process::Command::new("git")
             .current_dir(repo).env("GIT_COMMITTER_DATE", at.to_rfc3339())
             .args(["commit", "-m", label]).output().unwrap();
@@ -1699,26 +1701,59 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
         git(repo, &["rev-parse", "HEAD"])
     };
     let before = |minutes| shipped - chrono::Duration::minutes(minutes);
+    stage("asset.bin", b"old\0asset");
+    stage("obsolete.bin", b"obsolete\0asset");
+    stage("run.sh", b"echo old\n");
     commit("base", before(75));
+    stage("unrelated", b"unrelated");
     let checkout = commit("unrelated", before(65));
     git(repo, &["rm", "unrelated"]);
+    stage("dependency", b"dependency");
     let skipped = commit("dependency", before(50));
     git(repo, &["switch", "-c", "batch"]);
+    stage("asset.bin", b"delivered\0asset");
+    git(repo, &["rm", "obsolete.bin"]);
+    stage("run.sh", b"echo delivered\n");
+    git(repo, &["update-index", "--chmod=+x", "run.sh"]);
     let reviewed = commit("feature", before(45));
+    stage("companion", b"companion");
     let tip = commit("companion", before(44));
     git(repo, &["switch", "-c", "epic", &skipped]);
     git(repo, &["merge", "--squash", "batch"]);
     let squash = commit("squash", before(42));
     git(repo, &["switch", "main"]);
     git(repo, &["merge", "--no-ff", "--no-commit", "epic"]);
-    let first = commit("release", before(10));
+    commit("release", before(12));
     assert_eq!(git(repo, &["rev-parse", "HEAD^2"]), squash);
+    stage("asset.bin", b"evolved\0asset");
+    stage("run.sh", b"echo delivered\necho later\n");
+    let first = commit("evolve", before(10));
     git(repo, &["tag", "-a", "v5.10.0", "-m", "v5.10.0"]);
-    git(repo, &["switch", "-c", "dropped"]);
+
+    // Each alternate tag loses exactly one property of the delivered batch.
+    git(repo, &["switch", "--detach"]);
+    let damaged = |tag: &str| {
+        let sha = commit("edit", before(8));
+        git(repo, &["tag", tag]);
+        git(repo, &["switch", "--detach", &first]);
+        sha
+    };
     git(repo, &["rm", "companion"]);
-    let dropped = commit("revert", before(8));
-    git(repo, &["tag", "v5.10.1"]);
+    let dropped = damaged("v5.10.1");
+    git(repo, &["rm", "asset.bin"]);
+    let missing = damaged("v5.10.2");
+    stage("obsolete.bin", b"new\0bytes");
+    let recreated = damaged("v5.10.3");
+    git(repo, &["update-index", "--chmod=-x", "run.sh"]);
+    let mode = damaged("v5.10.4");
+    stage("asset.bin", b"old\0asset");
+    let restored = damaged("v5.10.5");
+    let link = git(repo, &["rev-parse", "HEAD:companion"]);
+    git(repo, &["rm", "asset.bin"]);
+    git(repo, &["update-index", "--add", "--cacheinfo", "120000", &link, "asset.bin"]);
+    let replaced = damaged("v5.10.6");
     git(repo, &["switch", "main"]);
+    stage("later", b"later");
     let later = commit("later", now - chrono::Duration::hours(1));
     git(repo, &["tag", "v5.11.0"]);
     reparked.deliverables.factory_branch_anchor = Some(skipped.clone());
@@ -1807,8 +1842,20 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     assert_eq!(refresh(&mut app), assemble, "another epic's release cannot cover this one");
     release_run(previous, &epic.id, &skipped, shipped - chrono::Duration::minutes(12));
     assert_eq!(refresh(&mut app), assemble, "success without a release tag needs assembly");
-    release_run(previous, &epic.id, &dropped, shipped);
-    assert_eq!(refresh(&mut app), assemble, "the tagged tree dropped a pinned sibling path");
+    let events = [already_detected];
+    let delivers_assembly = |app: &mut super::FactoryApp| {
+        let inputs = app.delivery_request(&events).read(Some(&stores));
+        !app.revalidate_and_prompt_for_delivery_from(&events, inputs).0.is_empty()
+    };
+    for (sha, damage) in [
+        (dropped, "dropped sibling"), (missing, "deleted modified binary"),
+        (recreated, "recreated deleted binary"), (mode, "lost executable bit"),
+        (restored, "restored original bytes"), (replaced, "binary replaced by symlink"),
+    ] {
+        release_run(previous, &epic.id, &sha, shipped);
+        assert_eq!(refresh(&mut app), assemble, "refresh: {damage}");
+        assert!(delivers_assembly(&mut app), "dispatch: {damage}");
+    }
     release_run(previous, &epic.id, &first, shipped);
     assert!(refresh(&mut app).is_empty(), "measurement is the only remaining step");
     app.supervisor_stall_tracker = None;
@@ -1816,11 +1863,6 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     // The director counts the shared child under its original parent.
     assert_eq!(app.unfiltered_director_data.epic_closed_counts[&epic.id], 4);
     assert_eq!(app.unfiltered_director_data.epic_closed_counts[&prior.id], 1);
-    let events = [already_detected];
-    let delivers_assembly = |app: &mut super::FactoryApp| {
-        let inputs = app.delivery_request(&events).read(Some(&stores));
-        !app.revalidate_and_prompt_for_delivery_from(&events, inputs).0.is_empty()
-    };
     assert!(!delivers_assembly(&mut app), "the tag carries the batch, the late report needs no merge");
 
     docs.deliverables.files_changed.push("src/unknown.rs".into());

@@ -274,12 +274,10 @@ pub(super) use attention_relays::{
     redrive_folded_worker_deaths_relay,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub(super) use attention_relays::enqueue_correlated_worker_deaths_relay;
+pub(super) use {attention_relays::enqueue_correlated_worker_deaths_relay, delivery_ci::persist_ci_watch_results};
 #[cfg(any(test, feature = "test-support"))]
 use daemon_loop::persist_communication_session_summary;
 pub use delivery_ci::apply_delivery_pr_observation;
-#[cfg(any(test, feature = "test-support"))]
-pub(super) use delivery_ci::persist_ci_watch_results;
 pub(super) use delivery_ci::{
     MergeQueueExit, enqueue_merge_queue_ejection_relay, enqueue_pr_lane_failure_relay,
 };

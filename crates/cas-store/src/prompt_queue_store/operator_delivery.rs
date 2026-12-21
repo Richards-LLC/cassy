@@ -313,6 +313,57 @@ impl SqlitePromptQueueStore {
         Ok(())
     }
 
+    // Older binaries confirmed any threaded follow-up but left the ask pending.
+    // Repair the row before selection, expiry or status can disagree about it.
+    pub(super) fn reconcile_pending_asks(conn: &Connection) -> Result<()> {
+        let sql = format!(
+            "SELECT a.id, a.factory_session,
+                    (SELECT r.created_at FROM prompt_queue r
+                      WHERE r.factory_session = a.factory_session AND r.id > a.id
+                        AND ({VERIFIED_ANSWER_ID}) = a.id ORDER BY r.id LIMIT 1) AS answered_at
+             FROM prompt_queue a
+             WHERE a.processed_at IS NULL AND lower(a.target) = 'operator'
+               AND COALESCE(a.kind, CASE WHEN json_valid(a.prompt) THEN json_extract(a.prompt, '$.kind') END) = 'ask'
+               AND (a.acked_at IS NOT NULL OR a.highest_stage = 'confirmed' OR answered_at IS NOT NULL)"
+        );
+        // Queue opens are frequent. Acquire the writer lock only for a real
+        // repair, then reselect in case a receipt or reply won the race.
+        if !conn.prepare_cached(&sql)?.exists([])? {
+            return Ok(());
+        }
+        let tx = ImmediateTx::new(conn)?;
+        let pending = tx.prepare_cached(&sql)?.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        for (id, session, answered_at) in pending {
+            if let (Some(session), Some(at)) = (session, answered_at) {
+                Self::settle_operator_ask_in_tx(&tx, id, &session, &at)?;
+                Self::ack_in_tx(&tx, id, &at)?;
+            } else {
+                // A false confirmation is the one regression the normal
+                // monotonic stage writer cannot perform. Preserve every clock.
+                tx.execute(
+                    "UPDATE prompt_queue SET acked_at = NULL, acked_via = NULL,
+                        processed_at = transport_delivered_at,
+                        highest_stage = CASE
+                            WHEN transport_delivered_at IS NOT NULL AND assumed_seen_at IS NOT NULL THEN 'assumed_seen'
+                            WHEN transport_delivered_at IS NOT NULL THEN 'delivered'
+                            WHEN selected_at IS NULL THEN 'enqueued'
+                            WHEN next_attempt_at IS NOT NULL AND delivery_attempts = 0 THEN 'gated'
+                            ELSE 'selected' END,
+                        last_pending_reason = CASE WHEN transport_delivered_at IS NOT NULL THEN 'awaiting_ack'
+                            WHEN next_attempt_at IS NOT NULL AND delivery_attempts = 0 THEN 'gated_not_ready'
+                            ELSE 'awaiting_delivery' END,
+                        last_pending_detail = 'awaiting a verified Commander reply'
+                     WHERE id = ?",
+                    [id],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     fn settle_operator_ask_in_tx(
         tx: &Connection,
         prompt_id: i64,
@@ -332,26 +383,90 @@ impl SqlitePromptQueueStore {
         }
         Self::atomic_stage_stamp_in_tx(tx, prompt_id, DeliveryStage::Confirmed, AtomicStampOpts::clear_reason())?;
 
-        // Remove only this subject from unclaimed notices. A second request
-        // may have joined the same stall episode after the notice was written.
-        let path = format!("$.operator_requests.{prompt_id}");
-        tx.execute(
-            "UPDATE prompt_queue SET attribution_json = json_remove(attribution_json, ?2)
-             WHERE factory_session = ?1 AND source = 'delivery-watchdog' AND origin_kind = 'daemon'
-               AND processed_at IS NULL AND transport_delivered_at IS NULL AND acked_at IS NULL
-               AND assumed_seen_at IS NULL AND json_extract(attribution_json, ?2) = 1
-               AND NOT EXISTS (SELECT 1 FROM prompt_queue_recipient_seen WHERE prompt_id = prompt_queue.id)",
-            params![session, path],
-        )?;
-        tx.execute(
-            "UPDATE prompt_queue SET processed_at = ?1, highest_stage = 'suppressed',
-                 last_pending_reason = 'superseded_stale', last_pending_detail = 'Commander request answered',
-                 next_attempt_at = NULL
-             WHERE factory_session = ?2 AND source = 'delivery-watchdog' AND origin_kind = 'daemon'
-               AND processed_at IS NULL AND attribution_json = '{\"operator_requests\":{}}'",
-            params![now, session],
-        )?;
+        let notices = tx.prepare_cached(
+            "SELECT id FROM prompt_queue WHERE factory_session = ?1
+               AND source = 'delivery-watchdog' AND processed_at IS NULL
+               AND json_extract(attribution_json, ?2) = 1",
+        )?.query_map(params![session, format!("$.operator_requests.{prompt_id}")], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        for notice in notices {
+            let removal = serde_json::json!({"operator_requests": {prompt_id.to_string(): null}});
+            Self::revise_operator_notice(tx, notice, &removal.to_string(), now)?;
+        }
         Ok(())
+    }
+
+    // JSON merge patch adds unresolved IDs or removes one with null. Only an
+    // unclaimed, bound episode may change. Keep its two inbox views in sync.
+    pub(super) fn revise_operator_notice(
+        tx: &Connection,
+        notice: i64,
+        patch: &str,
+        now: &str,
+    ) -> Result<bool> {
+        let Some((key, subjects)) = tx.query_row(
+            "UPDATE prompt_queue SET attribution_json = json_patch(attribution_json, ?2)
+             WHERE id = ?1 AND source = 'delivery-watchdog' AND origin_kind = 'daemon'
+               AND processed_at IS NULL AND transport_delivered_at IS NULL AND acked_at IS NULL
+               AND assumed_seen_at IS NULL AND json_type(attribution_json, '$.operator_requests') = 'object'
+               AND NOT EXISTS (SELECT 1 FROM prompt_queue_recipient_seen WHERE prompt_id = ?1)
+             RETURNING dedupe_key, json_extract(attribution_json, '$.operator_requests')",
+            params![notice, patch], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        ).optional()? else {
+            return Ok(false);
+        };
+        let requests = tx.prepare_cached(
+            "SELECT CAST(j.key AS INTEGER) AS request_id, COALESCE(q.target, 'operator')
+               FROM json_each(?1) j LEFT JOIN prompt_queue q ON q.id = CAST(j.key AS INTEGER)
+              ORDER BY request_id",
+        )?.query_map([subjects], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if requests.is_empty() {
+            tx.execute(
+                "UPDATE prompt_queue SET processed_at = ?1, highest_stage = 'suppressed',
+                     last_pending_reason = 'superseded_stale', last_pending_detail = 'Commander request answered',
+                     next_attempt_at = NULL, dedupe_key = NULL WHERE id = ?2",
+                params![now, notice],
+            )?;
+            return Ok(true);
+        }
+
+        let expired = key.starts_with("delivery-abandoned-operator");
+        let mirror = key.starts_with("operator-mirror-undelivered:");
+        let reason = if expired {
+            "Commander delivery expired"
+        } else if mirror {
+            "Commander device receipt missing"
+        } else {
+            "Commander delivery confirmation missing"
+        };
+        let mut summary = reason.to_owned();
+        for (index, (id, target)) in requests.iter().enumerate() {
+            let item = format!(" notification_id={id} to {target}");
+            // Reserve space for the action, update wrapper and overflow count.
+            if hook_surface_cost(&summary) + item.chars().count() + 512 > HOOK_SURFACE_BUDGET_CHARS {
+                summary.push_str(&format!(" and {} more", requests.len() - index));
+                break;
+            }
+            summary.push_str(&item);
+        }
+        let mut prompt = if expired {
+            format!("{summary}. For each message, no Commander device received it before it expired. Check message_status before resending.")
+        } else {
+            format!("{summary}. Check message_status and look for a reply before resending.")
+        };
+        if key.starts_with("delivery-abandoned-operator-update:") {
+            prompt = abandonment_update_notice(&prompt);
+        } else if mirror {
+            prompt.push_str("\n\n<cas-blocker worker=\"delivery-watchdog\"></cas-blocker>");
+        } else if !expired {
+            prompt = format!("<system-notice>{prompt}</system-notice>");
+        }
+        tx.execute(
+            "UPDATE prompt_queue SET prompt = ?2, summary = ?3 WHERE id = ?1",
+            params![notice, prompt, summary],
+        )?;
+        Ok(true)
     }
 
     pub fn operator_delivery_event(&self, prompt_id: i64) -> Result<Option<OperatorDeliveryEvent>> {

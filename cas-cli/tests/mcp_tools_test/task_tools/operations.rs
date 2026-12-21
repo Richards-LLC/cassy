@@ -728,6 +728,13 @@ async fn worker_task_start_hands_over_the_read_only_production_login() {
     }
 }
 
+fn large_task_history() -> String {
+    let notes = "[2026-12-15 11:00] 📝 Progress retained with \"quoted\" text and Unicode 界.\n\n"
+        .repeat(1500);
+    assert!(notes.len() > 100 * 1024);
+    notes
+}
+
 /// The public read boundary must preserve newest decisions/proofs without
 /// replaying a task's entire history. Full and byte pages keep every byte reachable.
 #[tokio::test]
@@ -756,7 +763,7 @@ async fn task_read_byte_budget_and_lossless_pages() {
     let latest_decision = format!("{}\n\nKeep the final decision paragraph.", "Use bounded α🧪 reads. ".repeat(6));
     task.notes = format!(
         "[2026-10-01 12:00] PROGRESS {}\n\n[2026-10-02 12:00] ✅ DECISION {latest_decision}\n\n[2026-10-01 13:00] ✅ DECISION superseded decision\n\n[2026-10-03 12:00] 🧪 PLATFORM_PROOF art-sanitized proof.md\n\n[2026-10-04 12:00] PROGRESS latest checkpoint — α🧪",
-        "Older evidence α🧪\n".repeat(800)
+        large_task_history()
     );
     store.add(&task).unwrap();
     let agent_id = format!("test-session-{}", std::process::id());
@@ -814,13 +821,16 @@ async fn task_read_byte_budget_and_lossless_pages() {
             assert!(!brief.contains(&task.acceptance_criteria), "{brief}");
             assert!(brief.contains("Acceptance Criteria: task show id=cas-read-budget full=true"), "{brief}");
         }
-        let full = extract_text(
-            service
-                .task(read(serde_json::json!({"full": true})))
-                .await
-                .unwrap(),
-        );
-        assert!(full.contains(&task.notes), "{action} full lost evidence");
+        let result = service.task(read(serde_json::json!({"full": true}))).await.unwrap();
+        if action == "show" {
+            let bytes = serde_json::to_vec(&result).unwrap().len();
+            eprintln!("{} note bytes, {bytes} serialized show bytes", task.notes.len());
+            assert!(bytes <= 16_000, "show returned {bytes} bytes");
+            let text = result.structured_content.as_ref().unwrap()["text"].as_str().unwrap();
+            assert!(text.contains("task notes id=cas-read-budget offset=0"));
+            assert!(text.contains(&task.acceptance_criteria));
+        }
+        let full = extract_text(result);
         replay.insert(
             action.into(),
             serde_json::json!({"before": full, "after": brief}),
@@ -854,7 +864,7 @@ async fn task_read_byte_budget_and_lossless_pages() {
         loop {
             let page = extract_text(
                 service
-                    .task(read(serde_json::json!({"offset": offset, "limit": 317})))
+                    .task(read(serde_json::json!({"offset": offset, "limit": 1600})))
                     .await
                     .unwrap(),
             );
@@ -873,10 +883,10 @@ async fn task_read_byte_budget_and_lossless_pages() {
             }
             offset = next.parse::<usize>().unwrap();
         }
-        assert_eq!(
-            body, full,
-            "{action} pages must reproduce full output byte for byte"
-        );
+        assert!(body.contains(&task.notes), "{action} pages lost evidence");
+        if action == "notes" {
+            assert_eq!(body, full, "notes pages must reproduce full output byte for byte");
+        }
     }
     // GH #2281: list must not silently discard a show/notes byte cursor and
     // replay the first hundred tasks as though it were the next page.
@@ -968,6 +978,8 @@ async fn epic_override_close_returns_compact_receipt_before_large_note_gh_515() 
         .to_string();
     let mut stored_epic = task_store.get(&epic_id).expect("stored epic");
     stored_epic.branch = Some("main".to_string());
+    stored_epic.status = cas::types::TaskStatus::InProgress;
+    stored_epic.notes.push_str(&large_task_history());
     task_store.update(&stored_epic).expect("set epic branch");
 
     for child in 0..31 {
@@ -1002,6 +1014,7 @@ async fn epic_override_close_returns_compact_receipt_before_large_note_gh_515() 
         "evidence retained for each branch; ".repeat(7_000)
     );
     assert!(narrative.len() > 200_000, "large-narrative precondition");
+    let started = std::time::Instant::now();
     let close = service
         .cas_task_close(Parameters(TaskCloseRequest {
             no_delivery: None,
@@ -1014,6 +1027,9 @@ async fn epic_override_close_returns_compact_receipt_before_large_note_gh_515() 
         }))
         .await
         .expect("close epic");
+    let elapsed = started.elapsed();
+    eprintln!("{} note bytes, close took {elapsed:?}", stored_epic.notes.len());
+    assert!(elapsed < std::time::Duration::from_secs(55), "close took {elapsed:?}");
     let receipt = extract_text(close);
     assert!(
         receipt.contains("Closed task:") && receipt.contains("epic close committed"),

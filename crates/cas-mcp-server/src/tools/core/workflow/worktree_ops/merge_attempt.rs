@@ -720,15 +720,25 @@ impl CasCore {
                     if origin_verified {
                         crate::factory_ci_retry::clean_landed_candidate_ci(&cwd, &worktree.branch, &target_tip);
                     }
+                    let mut contained_close = None;
                     let receipt = if deferred_contained_review {
                         format!("{receipt}\n\nNo review verdict was inferred from containment. A live registered supervisor can record its review directly with {}verification action=add task_id={} dispatch_id=null status=approved|rejected summary=\"<review evidence>\"; the verdict binds the integrated target and parked anchor.",
                             crate::tools::core::guidance::caller_prefix(),
                             scoped_task.as_deref().map(|task| task.id.as_str()).unwrap_or_default())
-                    } else if let Some(task) = scoped_task.as_deref() {
-                        let closed = self
-                            .close_contained_parked_delivery(task, &worktree.branch, &worktree.parent_branch, &target_tip)
-                            .await;
-                        format!("{receipt}{closed}")
+                    } else if let Some(task) = scoped_task.as_deref()
+                        && let Some(close) = self.close_contained_parked_delivery(
+                            task, &worktree.branch, &worktree.parent_branch, &target_tip,
+                        ).await
+                    {
+                        use crate::tools::core::task::lifecycle::merge_close::CassyMergeClose;
+                        if origin_verified && !pending_observation_recovery {
+                            crate::tools::service::mutation_receipt::merge_followup(&close.followup(&task.id));
+                            contained_close = Some(serde_json::json!({
+                                "reason": "already_contained", "task_id": task.id, "origin_target_tip": target_tip,
+                                "closed": matches!(close, CassyMergeClose::Closed { .. } | CassyMergeClose::AlreadyClosed),
+                            }));
+                        }
+                        format!("{receipt}{}", close.receipt(&task.id))
                     } else { receipt };
                     // Preserve the existing behind-local checkout repair, but only
                     // after origin has proved that this source needs no CI/merge.
@@ -740,7 +750,9 @@ impl CasCore {
                     }
                     if !pending_observation_recovery {
                         let refreshed = manager.git().reconcile_target_with_fetched_origin(&worktree.parent_branch);
-                        return Ok(Self::success(format!("{receipt}{}", describe_target_reconcile(&worktree.parent_branch, &refreshed))));
+                        let mut result = Self::success(format!("{receipt}{}", describe_target_reconcile(&worktree.parent_branch, &refreshed)));
+                        result.structured_content = contained_close;
+                        return Ok(result);
                     }
                 }
                 Containment::Unverified(message) => return Ok(Self::tool_error(crate::gates::tag("G-110", message))),

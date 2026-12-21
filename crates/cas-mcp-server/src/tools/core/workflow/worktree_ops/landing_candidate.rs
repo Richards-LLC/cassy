@@ -1,16 +1,16 @@
-//! CI v2 phase 2 (cas-8ac3): prove the exact landing tree once, at park.
+//! CI v2 phase 2 (cas-8ac3): prove the exact landing tree after review.
 //!
 //! On a branch that takes landing receipts ([`landing_receipt`]), parked
 //! deliveries wait in one queue per target. A candidate is the merge of every
-//! waiting delivery onto the target's fetched tip, one commit per delivery
+//! eligible delivery onto the target's fetched tip, one commit per delivery
 //! with the repository's generated output inside it. Its head is pushed to
 //! `factory/candidate/<worker>/<head>`, where the full suite runs once, and the
 //! target fast-forwards to that head on its receipt, so main CI reuses the
 //! proof by tree hash.
 //!
 //! No timer batches work: a candidate is built only when none is in flight,
-//! from everything waiting then. A moved target or a changed member spends the
-//! proof and the candidate is rebuilt. A red batch drops the one member whose
+//! from deliveries whose required reviews stand. A moved target or a changed
+//! member spends the proof and the candidate is rebuilt. A red batch drops the one member whose
 //! own tip run is red and proves the reduced batch once; with no single
 //! culprit, or a red re-proof, a multi-member batch bisects into halves until a
 //! failing member is isolated, and remaining queued halves re-batch with
@@ -134,9 +134,6 @@ struct State {
     candidate: Option<Candidate>,
     red: Vec<Red>,
     unbuilt: Vec<Unbuilt>,
-    /// Tasks whose review waits for the build of their candidate, whichever
-    /// candidate that turns out to be.
-    unreviewed: Vec<String>,
     retired_commits: Vec<String>,
 }
 
@@ -155,14 +152,6 @@ impl State {
             && own.task == member.task && own.branch == member.branch
             && own.sha == member.sha && own.parked == member.parked)
             .unwrap_or(member).clone()
-    }
-
-    /// Record whether `task`'s review still waits for its candidate's build.
-    fn intend(&mut self, task: &str, reviewed: bool) {
-        self.unreviewed.retain(|own| own != task);
-        if !reviewed {
-            self.unreviewed.push(task.to_string());
-        }
     }
 
     fn rebatch_pending(&mut self) {
@@ -538,6 +527,11 @@ impl Engine<'_> {
         let Some(first) = kept.first() else {
             return;
         };
+        // Generation can take minutes. Never publish a stale local batch.
+        if !kept.iter().all(|member| (self.standing)(member) == Some(true) && self.review_stands(member, tip, None)) {
+            state.pending_batches.insert(0, kept);
+            return;
+        }
         let reference = format!("factory/candidate/{}/{head}", namespace(first));
         let outcome = git.publish_pinned_source_to_origin(&reference, &head, Duration::from_secs(120));
         if !outcome.is_published() {
@@ -578,9 +572,13 @@ impl Engine<'_> {
             state.remember_retired(std::slice::from_ref(&red.head));
             state.waiting.push(red.member);
         }
-        state.waiting.retain(&standing);
-        state.singles.retain(&standing);
-        state.retain_pending(&standing);
+        // A saved queue can predate review-first staging or hold an approval
+        // that no longer covers this tip. Leave those deliveries to their
+        // review entry points while their eligible peers proceed.
+        let ready = |member: &Member| standing(member) && self.review_stands(member, tip, None);
+        state.waiting.retain(&ready);
+        state.singles.retain(&ready);
+        state.retain_pending(&ready);
         // A red run that was rerun is red no longer: the delivery is forgiven
         // and proven again from the queue.
         state.red.retain(|red| standing(&red.member) && !self.runs(&red.head).is_some_and(|runs| {
@@ -590,7 +588,7 @@ impl Engine<'_> {
         let mut next = None;
         if let Some(candidate) = state.candidate.take() {
             let head = candidate.head().to_string();
-            let live: Vec<Member> = candidate.members.iter().filter(|member| standing(member)).cloned().collect();
+            let live: Vec<Member> = candidate.members.iter().filter(|member| ready(member)).cloned().collect();
             if live.len() != candidate.members.len() || candidate.base != tip {
                 // A member left, the target moved or the candidate landed: the
                 // proof is spent. What still stands is proven again, first.
@@ -642,9 +640,6 @@ impl Engine<'_> {
             };
             self.build(state, tip, members, reproof, republished);
         }
-        // A review waits only for a delivery the queue still holds.
-        let queued: Vec<String> = state.members().map(|member| member.task.clone()).collect();
-        state.unreviewed.retain(|task| queued.contains(task));
     }
 
     fn enqueue(&self, state: &mut State, member: &Member) {
@@ -663,45 +658,16 @@ impl Engine<'_> {
         }
     }
 
-    pub(super) fn stage(&self, tip: &str, members: &[Member]) -> Result<(), String> {
+    pub(super) fn stage(&self, tip: &str, members: &[Member], passive: bool) -> Result<(), String> {
         let Some(mut queue) = Queue::open(self.root, self.repo, self.target)? else {
             return Ok(());
         };
         for member in members {
-            let observed = queue.state.passive_member(member);
+            let observed = if passive { queue.state.passive_member(member) } else { member.clone() };
             self.enqueue(&mut queue.state, &observed);
         }
         self.advance(&mut queue.state, tip);
         queue.save()
-    }
-
-    /// [`Self::stage`] for a review entry of `member`: whether the build of
-    /// its candidate on `tip` is green, so the review may start. While it is
-    /// not, the queue keeps that the review waits, through any rebuild.
-    fn stage_review(&self, tip: &str, member: &Member, passive: bool) -> bool {
-        let observed = |state: &State| if passive { state.passive_member(member) } else { member.clone() };
-        let Ok(Some(mut queue)) = Queue::open(self.root, self.repo, self.target) else {
-            // Another pass holds the queue: what it last saved is read, not changed.
-            let state = read_state(&queue_path(self.root, self.repo, self.target));
-            return self.build_green(&state, tip, &observed(&state));
-        };
-        let member = observed(&queue.state);
-        self.enqueue(&mut queue.state, &member);
-        self.advance(&mut queue.state, tip);
-        let green = self.build_green(&queue.state, tip, &member);
-        queue.state.intend(&member.task, green);
-        if let Err(error) = queue.save() {
-            tracing::warn!(task = %member.task, %error, "landing candidate not staged");
-        }
-        green
-    }
-
-    /// Whether the build of `member`'s candidate on `tip` is green. A
-    /// candidate on an older tip is not the tree that lands.
-    fn build_green(&self, state: &State, tip: &str, member: &Member) -> bool {
-        state.candidate.as_ref().filter(|candidate| candidate.base == tip && candidate.position(member).is_some())
-            .and_then(|candidate| self.runs(candidate.head()))
-            .is_some_and(|runs| landing_receipt::build_green(self.policy, &runs))
     }
 
     fn open(&self, member: &Member) -> Result<Queue, Hold> {
@@ -760,16 +726,14 @@ impl Engine<'_> {
 
     /// The landing gate, under the target lock: `member` is admitted on the
     /// receipt of the candidate that holds it, built on the fetched target
-    /// `tip`. `reviewed` is false while its review waits for the candidate's
-    /// build, and such a delivery is never admitted.
-    pub(super) fn admit(&self, tip: &str, member: &Member, reviewed: bool) -> Result<Proven, Hold> {
+    /// `tip`.
+    pub(super) fn admit(&self, tip: &str, member: &Member) -> Result<Proven, Hold> {
         self.measure(member)?;
-        self.locked(member, |state| self.admit_in(state, tip, member, reviewed))
+        self.locked(member, |state| self.admit_in(state, tip, member))
     }
 
-    fn admit_in(&self, state: &mut State, tip: &str, member: &Member, reviewed: bool) -> Result<Proven, Hold> {
+    fn admit_in(&self, state: &mut State, tip: &str, member: &Member) -> Result<Proven, Hold> {
         self.enqueue(state, member);
-        state.intend(&member.task, reviewed);
         let own = |queued: &Member| queued == member;
         if let Some(red) = state.red.iter().find(|red| own(&red.member)) {
             let refusal = match &red.job {
@@ -815,8 +779,7 @@ impl Engine<'_> {
         };
         match proof(self.policy, &runs, candidate.published_at) {
             Proof::Running { url } => return Err(pending(&head, url, format!(
-                "Landing candidate {head} ({reference}): the full suite is running on the exact landing tree.{}\n\n",
-                if reviewed { "" } else { " Review starts when its build is green." },
+                "Landing candidate {head} ({reference}): the full suite is running on the exact landing tree.\n\n",
             ))),
             // The next pass republishes the candidate once; after that the
             // rerun is owed by whoever cancelled it.
@@ -831,27 +794,36 @@ impl Engine<'_> {
                 code: None,
             }),
             Proof::Red { job: None, reason, .. } => return Err(landing_receipt::no_receipt(&head, reason).into()),
-            Proof::Complete if !reviewed => return Err(pending(&head, None, format!(
-                "Landing candidate {head} ({reference}): the suite is green; this delivery's review starts now.\n\n",
-            ))),
             Proof::Complete => {}
         }
         let receipt = landing_receipt::gate(self.policy, self.repo, &head, tip, Some(&runs), self.slug)?;
         Ok(Proven { receipt, commit: candidate.commits[index].clone(), members: candidate.members.clone() })
     }
 
-    fn review_stands(&self, member: &Member, review: &Option<(String, String)>) -> bool {
-        let Some((id, verdict)) = review else { return true };
-        let Some(dispatch) = cas_store::get_latest_verification_dispatch(self.root, &member.task).ok().flatten()
-            .filter(|dispatch| dispatch.id == *id && dispatch.task_id == member.task) else { return false };
-        let Some(approval) = super::super::premerge_verification::Approval::for_batch_recheck(self.root, &dispatch, verdict)
-            else { return false };
+    /// Publication needs a valid review. A batch peer already admitted under
+    /// the target lock must still have the same dispatch and verdict.
+    fn review_stands(&self, member: &Member, base: &str, admitted: Option<&Admitted>) -> bool {
+        use super::super::premerge_verification::Approval;
+        let Ok(tasks) = crate::store::open_task_store(self.root) else { return false };
+        let task = match tasks.get(&member.task) {
+            Ok(task) => task,
+            Err(cas_store::StoreError::NotFound(_) | cas_store::StoreError::TaskNotFound(_)) => {
+                return !member.parked && member.task == format!("merge-{}", member.sha);
+            }
+            Err(_) => return false,
+        };
+        let approval = match Approval::for_landing(self.root, &task, self.repo, &member.sha, self.target, base) {
+            Ok(Some(approval)) => approval,
+            Ok(None) => return admitted.is_none_or(|own| own.review.is_none()),
+            Err(_) => return false,
+        };
         let candidate = &approval.candidate;
         candidate.task_id == member.task && candidate.source_sha == member.sha
             && candidate.source_branch == member.branch && candidate.target_branch == self.target
             && queue_repo(&candidate.repository) == queue_repo(self.repo)
-            && crate::store::open_task_store(self.root).ok().and_then(|store| store.get(&member.task).ok())
-                .is_some_and(|task| approval.validate_for_merge(self.root, &task).is_ok())
+            && admitted.is_none_or(|own| own.review.as_ref().is_some_and(|(id, verdict)|
+                *id == approval.dispatch_id && *verdict == approval.verdict_id))
+            && approval.recheck(self.root, &task, Some(base), false).is_ok()
     }
 
     /// The last step before the merge, once `member` passed every other gate
@@ -884,11 +856,21 @@ impl Engine<'_> {
                 "Landing candidate {head}: this delivery cannot land behind its batch ({error}). It is proven alone.\n\n",
             )));
         }
+        // The caller rechecks approvals under the target lock. Recheck an
+        // exemption here too, before recording this member as admitted.
+        let current = Admitted { task: member.task.clone(), review };
+        let base = &proven.receipt.base;
+        if current.review.is_none() && !self.review_stands(member, base, Some(&current)) {
+            return Err(refused(code::SCOPE_CHANGED, format!(
+                "Cannot confirm the review exemption for {} at {}. Retry worktree_merge for the current delivery.",
+                member.task, member.sha,
+            )));
+        }
         let candidate = state.candidate.as_mut().expect("candidate in flight");
         let members = candidate.members.clone();
         candidate.admitted.retain(|own| own.task != member.task
-            && members.iter().any(|queued| queued.task == own.task && self.review_stands(queued, &own.review)));
-        candidate.admitted.push(Admitted { task: member.task.clone(), review });
+            && members.iter().any(|queued| queued.task == own.task && self.review_stands(queued, base, Some(own))));
+        candidate.admitted.push(current);
         let owed: Vec<&str> = members.iter().map(|own| own.task.as_str())
             .filter(|task| !candidate.admitted.iter().any(|own| own.task == *task)).collect();
         if owed.is_empty() {
@@ -935,54 +917,17 @@ fn receipt_target(repo: &Path, target: &str) -> Option<Result<ReceiptTarget, Str
         .map(|policy| Ok((tip, policy?, slug(repo))))
 }
 
-/// A review entry of `member`, before the target lock: it joins its target's
-/// queue, which builds its candidate when none is in flight. `Ok(false)`
-/// while that candidate's build is not green yet, so the review waits and the
-/// queue remembers that it does. `Err` when the target takes receipts and
-/// could not be measured, which starts no review either. `None` when the
-/// target takes no receipts.
-pub(super) fn stage_delivery(root: &Path, repo: &Path, target: &str, member: &Member, passive: bool) -> Option<Result<bool, String>> {
-    let (tip, policy, slug) = match receipt_target(repo, target)? {
-        Ok(measured) => measured,
-        Err(error) => return Some(Err(error)),
-    };
-    // Origin already holds it: nothing is left to build or to wait for.
+/// Stage an explicit merge outside the target lock. Admission re-reads the
+/// fetched policy and requires a receipt even if this pass could not stage.
+pub(super) fn stage_delivery(root: &Path, repo: &Path, target: &str, member: &Member) {
+    let Some(Ok((tip, policy, slug))) = receipt_target(repo, target) else { return };
     if GitOperations::new(repo.to_path_buf()).is_ancestor(&member.sha, &tip) {
-        return Some(Ok(true));
+        return;
     }
     let standing = standing_in(root, repo, target);
-    Some(Ok(Engine { root, repo, target, policy: &policy, slug: slug.as_deref(), standing: &standing }.stage_review(&tip, member, passive)))
-}
-
-/// `worktree_merge` refusal reason of a review that waits for its candidate's build.
-pub const REVIEW_AWAITS_BUILD: &str = "landing_candidate_build_pending";
-
-/// Every review entry other than `worktree_merge` itself (a followed parked
-/// push, a finished preparation, a superseded verdict): the hold while the
-/// build of `task`'s landing candidate is not green. `worktree_merge` waits
-/// on that build and starts the review when it is.
-pub fn review_hold(root: &Path, repo: &Path, target: &str, task: &cas_types::Task, source: &str) -> Option<String> {
-    if task.delivery_mode == cas_types::DeliveryMode::LocalMerge {
-        return None;
-    }
-    let parked = task.status == cas_types::TaskStatus::AwaitingMerge;
-    let sha = task.deliverables.factory_branch_anchor.clone().filter(|_| parked)
-        .or_else(|| GitOperations::new(repo.to_path_buf()).resolve_commit(source))?;
-    let member = Member {
-        task: task.id.clone(), branch: source.to_string(), sha, parked, allow_trunk: false,
-    };
-    match stage_delivery(root, repo, target, &member, true)? {
-        Ok(true) => None,
-        Ok(false) => Some(format!(
-            "LANDING CANDIDATE BUILD PENDING: the review of {} at {} starts when the build of its landing candidate on {target} is green. \
-             No review was dispatched. worktree_merge of this delivery waits on that build and starts the review.",
-            task.id, member.sha,
-        )),
-        Err(error) => Some(format!(
-            "LANDING CANDIDATE BUILD PENDING: {target} takes landing receipts and could not be measured: {error}. \
-             No review of {} at {} was dispatched. worktree_merge of this delivery measures again and starts the review.",
-            task.id, member.sha,
-        )),
+    let engine = Engine { root, repo, target, policy: &policy, slug: slug.as_deref(), standing: &standing };
+    if let Err(error) = engine.stage(&tip, std::slice::from_ref(member), false) {
+        tracing::warn!(task = %member.task, %error, "landing candidate not staged");
     }
 }
 
@@ -1000,13 +945,13 @@ pub(super) struct Landing {
 /// published and is being finished has nothing left to prove, and never
 /// rejoins the queue.
 pub(super) fn admit(
-    root: &Path, repo: &Path, target: &str, policy: Policy, slug: Option<&str>, tip: &str, member: Member, reviewed: bool,
+    root: &Path, repo: &Path, target: &str, policy: Policy, slug: Option<&str>, tip: &str, member: Member,
 ) -> Result<Option<Landing>, Hold> {
     if GitOperations::new(repo.to_path_buf()).is_ancestor(&member.sha, tip) {
         return Ok(None);
     }
     let standing = standing_in(root, repo, target);
-    let proven = Engine { root, repo, target, policy: &policy, slug, standing: &standing }.admit(tip, &member, reviewed)?;
+    let proven = Engine { root, repo, target, policy: &policy, slug, standing: &standing }.admit(tip, &member)?;
     Ok(Some(Landing { policy, slug: slug.map(str::to_string), member, proven }))
 }
 
@@ -1052,9 +997,7 @@ impl Landing {
     }
 }
 
-/// The daemon's pass: the parked deliveries of `target` join its queue, so a
-/// candidate starts at park and the next batch starts when the previous
-/// candidate finishes.
+/// The daemon batches eligible parked deliveries without starting reviews.
 pub fn stage_parked(root: &Path, repo: &Path, target: &str, parked: &[crate::factory_delivery_wake::Parked]) -> Result<(), String> {
     let Some(measured) = receipt_target(repo, target) else {
         return Ok(());
@@ -1067,7 +1010,7 @@ pub fn stage_parked(root: &Path, repo: &Path, target: &str, parked: &[crate::fac
     let standing = standing_in(root, repo, target);
     let engine = Engine { root, repo, target, policy: &policy, slug: slug.as_deref(), standing: &standing };
     // A background poll: its GitHub reads are shared, not fresh per pass.
-    standing_ci_reads(|| engine.stage(&tip, &members))
+    standing_ci_reads(|| engine.stage(&tip, &members, true))
 }
 
 /// What an armed merge retry of `task` waits on when `target` takes landing
@@ -1095,8 +1038,6 @@ pub fn candidate_ci_status(root: &Path, repo: &Path, target: &str, task: &str, c
     };
     let admitted = candidate.admitted.iter().any(|own| own.task == task);
     match proof(&policy, &runs, candidate.published_at) {
-        // Its review starts as soon as the build is green.
-        Proof::Running { .. } if state.unreviewed.iter().any(|own| own == task) && landing_receipt::build_green(&policy, &runs) => reenter,
         Proof::Running { .. } => Some(CiStatus::Pending),
         // Through its own gates, and waiting for the rest of its batch.
         Proof::Complete if admitted && candidate.admitted.len() < candidate.members.len() => Some(CiStatus::Pending),
@@ -1153,7 +1094,7 @@ mod tests {
             fixture.git(&["config", "user.name", "Fixture"]);
             fixture.git(&["config", "user.email", "fixture@example.test"]);
             fixture.write(".git/info/exclude", "/.cas/\n");
-            fixture.write(".cas/config.toml", "[project]\ncanonical_id = \"landing-fixture\"\n");
+            fixture.write(".cas/config.toml", "[project]\ncanonical_id = \"landing-fixture\"\n[verification]\nenabled = false\n");
             fixture.write(landing_receipt::POLICY_PATH, SHIPPED_POLICY);
             fixture.write(crate::worktree::git::REGENERATE_ARTIFACTS_SCRIPT, REGENERATE);
             fixture.base = fixture.commit("base.rs", "// base\n");
@@ -1257,7 +1198,7 @@ mod tests {
         /// The daemon's pass over the parked `members`.
         fn stage(&self, members: &[Member]) {
             let tip = self.tip();
-            self.engine(|engine| engine.stage(&tip, members)).unwrap();
+            self.engine(|engine| engine.stage(&tip, members, true)).unwrap();
         }
 
         fn state(&self) -> State {
@@ -1273,15 +1214,10 @@ mod tests {
             candidate_ci_status(self.root(), &self.repo, "main", &member.task, &member.sha).expect("main takes receipts")
         }
 
-        /// The review entry of `member` outside `worktree_merge`.
-        fn review_hold(&self, member: &Member) -> Option<String> {
-            review_hold(self.root(), &self.repo, "main", &self.task(member), &member.branch)
-        }
-
         /// `worktree_merge`'s landing gate for `member` on the fetched target.
         fn admit(&self, member: &Member) -> Result<Landing, Hold> {
             let tip = self.tip();
-            Ok(admit(self.root(), &self.repo, "main", self.policy.clone(), Some("acme/cas"), &tip, member.clone(), true)?
+            Ok(admit(self.root(), &self.repo, "main", self.policy.clone(), Some("acme/cas"), &tip, member.clone())?
                 .expect("origin does not hold the delivery yet"))
         }
 
@@ -1367,6 +1303,32 @@ mod tests {
         assert_eq!(fixture.generated(candidate.head()), "a.rs\nbase.rs");
     }
 
+    #[test]
+    fn unreviewed_candidate_cannot_outlive_its_exemption() {
+        let fixture = Fixture::new();
+        let mut member = fixture.delivery_of("guide", "docs/guide.md", "Guide\n");
+        let mut task = fixture.task(&member);
+        task.status = cas_types::TaskStatus::InProgress;
+        task.deliverables.retain_factory_branch_anchor_as_history();
+        crate::store::open_task_store(fixture.root()).unwrap().update(&task).unwrap();
+        fixture.git(&["switch", "-q", &member.branch]);
+        member.sha = fixture.commit("gear.rs", "fn turn() {}\n");
+        member.parked = false;
+        member.allow_trunk = true;
+        fixture.stage(std::slice::from_ref(&member));
+        let candidate = fixture.candidate();
+        fixture.checks(candidate.head(), &complete());
+        let landing = fixture.admit(&member).unwrap();
+
+        // Review becomes mandatory while this explicit merge is in flight.
+        fixture.write(".cas/config.toml", "[project]\ncanonical_id = \"landing-fixture\"\n[verification]\nenabled = true\n");
+        let held = landing.confirm(fixture.root(), &fixture.repo, "main", None, Ok(())).unwrap_err();
+        assert_eq!(held.code, Some(code::SCOPE_CHANGED));
+        fixture.stage(&[]);
+        assert!(fixture.state().candidate.is_none());
+        assert!(!fixture.on_origin(&candidate.reference));
+    }
+
     /// cas-8ac3: the target moving under a candidate spends its proof. The
     /// candidate is rebuilt on the new target and only that receipt lands.
     #[test]
@@ -1392,8 +1354,7 @@ mod tests {
 
     /// cas-8ac3: a red batch drops the member whose own tip is red and proves
     /// the rest once more. The culprit is refused and the rest lands on the
-    /// new receipt, never on the red one. A review that waited for the batch's
-    /// build still waits for the reduced candidate's.
+    /// new receipt, never on the red one.
     #[test]
     fn red_batch_reproves_without_its_culprit() {
         let mut fixture = Fixture::new();
@@ -1403,8 +1364,6 @@ mod tests {
         fixture.stage(&[a.clone(), b.clone()]);
         let batch = fixture.candidate();
         assert_eq!(batch.members, [a.clone(), b.clone()], "everything parked goes into one candidate");
-        let tip = fixture.tip();
-        fixture.engine(|engine| engine.admit(&tip, &a, false)).expect_err("its review waits for the build");
         let red = complete_except("suite shard 2/3", Some("failure"));
         fixture.checks(batch.head(), &red);
         fixture.checks(&b.sha, &red);
@@ -1415,7 +1374,7 @@ mod tests {
         assert_ne!(reduced.head(), batch.commits[0], "reduced candidate must not reuse a retired batch commit");
         assert_eq!(fixture.retry(&a), CiStatus::Pending);
         fixture.checks(reduced.head(), &complete_except("suite shard 2/3", None));
-        assert_eq!(fixture.retry(&a), CiStatus::Green { sha: reduced.head().to_string() }, "its review starts on the reduced candidate's build");
+        assert_eq!(fixture.retry(&a), CiStatus::Pending, "the reduced candidate still needs every shard");
 
         let hold = fixture.merge(&a).unwrap_err();
         assert_eq!(waits_on(&hold), reduced.head());
@@ -1628,9 +1587,9 @@ mod tests {
         assert!(!cas_store::has_pending_observed_delivery_merge(fixture.root(), &a.task, &a.branch, "main", &a.sha).unwrap());
         fixture.stage(&[]);
         let tip = fixture.tip();
-        let finished = admit(fixture.root(), &fixture.repo, "main", fixture.policy.clone(), Some("acme/cas"), &tip, a.clone(), true);
+        let finished = admit(fixture.root(), &fixture.repo, "main", fixture.policy.clone(), Some("acme/cas"), &tip, a.clone());
         assert!(matches!(finished, Ok(None)), "origin holds it: nothing is left to prove");
-        assert_eq!(stage_delivery(fixture.root(), &fixture.repo, "main", &a, false), Some(Ok(true)));
+        stage_delivery(fixture.root(), &fixture.repo, "main", &a);
         assert!(fixture.state().members().next().is_none(), "a landed delivery never rejoins the queue");
     }
 
@@ -1697,12 +1656,12 @@ mod tests {
         assert_eq!(standing(&member), Some(false));
         member.task = format!("merge-{}", member.sha);
         assert_eq!(standing(&member), Some(true));
-        assert_eq!(stage_delivery(fixture.root(), &fixture.repo, "main", &member, false), Some(Ok(false)));
+        stage_delivery(fixture.root(), &fixture.repo, "main", &member);
         let prior = fixture.candidate();
         member.allow_trunk = false;
         assert_eq!(standing(&member), Some(false));
         assert_eq!(prior.position(&member), None);
-        assert_eq!(stage_delivery(fixture.root(), &fixture.repo, "main", &member, false), Some(Ok(false)));
+        stage_delivery(fixture.root(), &fixture.repo, "main", &member);
         assert!(fixture.state().candidate.is_none());
         let worktrees = crate::store::open_worktree_store(fixture.root()).unwrap();
         let mut wt = cas_types::Worktree::new("wt-source".into(), member.branch.clone(), "main".into(), fixture.repo.clone());
@@ -1735,65 +1694,28 @@ mod tests {
         assert_eq!(fixture.retry(&broken), CiStatus::Green { sha: broken.sha.clone() }, "an armed retry re-enters the merge; it never waits on nothing");
     }
 
-    /// cas-8ac3: a review waits for the build of the delivery's landing
-    /// candidate at every entry, and the queue keeps that it waits while the
-    /// delivery sits behind another candidate. Only a green build on the
-    /// fetched tip starts it: not an unmeasured target, not an older tip.
+    /// A poll never grants trunk authority. An explicit merge can grant it
+    /// for its own delivery, and a new tip cannot inherit it.
     #[test]
-    fn review_waits_for_the_build_of_its_candidate() {
+    fn passive_poll_preserves_authority_only_at_the_explicit_tip() {
         let fixture = Fixture::new();
-        let (a, b) = (fixture.delivery("a"), fixture.delivery("b"));
-        fixture.stage(std::slice::from_ref(&a));
-        let ahead = fixture.candidate();
-        let held = fixture.review_hold(&b).expect("no build, no review");
-        assert!(held.contains("LANDING CANDIDATE BUILD PENDING") && held.contains(&b.task), "{held}");
-        assert_eq!(fixture.retry(&b), CiStatus::Pending, "it waits behind the candidate in flight");
-
-        fixture.checks(ahead.head(), &complete());
-        fixture.merge(&a).unwrap();
-        let b = Member { allow_trunk: true, ..b };
-        assert_eq!(stage_delivery(fixture.root(), &fixture.repo, "main", &b, false), Some(Ok(false)));
+        let b = Member { allow_trunk: true, ..fixture.delivery("b") };
+        stage_delivery(fixture.root(), &fixture.repo, "main", &b);
         let own = fixture.candidate();
-        assert_eq!(own.members, [b.clone()]);
-        fixture.checks(own.head(), &complete_except("suite shard 2/3", None));
-        let parked = crate::factory_delivery_wake::Parked {
+        let mut parked = crate::factory_delivery_wake::Parked {
             task: b.task.clone(), branch: b.branch.clone(), sha: b.sha.clone(),
         };
-        stage_parked(fixture.root(), &fixture.repo, "main", &[parked]).unwrap();
-        assert_eq!(fixture.retry(&b), CiStatus::Green { sha: own.head().to_string() }, "the review starts at the build, not at the end of the suite");
-        assert_eq!(fixture.review_hold(&b), None);
+        stage_parked(fixture.root(), &fixture.repo, "main", std::slice::from_ref(&parked)).unwrap();
         assert_eq!(fixture.candidate(), own);
-        assert!(fixture.on_origin(&own.reference));
-
-        // Origin cannot be fetched: a receipt target that is not measured starts no review.
-        let (origin, away) = (fixture.dir.path().join("origin.git"), fixture.dir.path().join("away.git"));
-        std::fs::rename(&origin, &away).unwrap();
-        assert!(fixture.review_hold(&b).is_some(), "an unmeasured receipt target is not a target without receipts");
-        std::fs::rename(&away, &origin).unwrap();
-
-        // Another pass holds the queue: the saved candidate answers, when it is on the fetched tip.
-        let busy = Queue::open(fixture.root(), &fixture.repo, "main").unwrap().expect("the queue is free");
-        assert_eq!(fixture.review_hold(&b), None, "its build on the fetched tip is green");
-        let unauthorised = Member { allow_trunk: false, ..b.clone() };
-        assert_eq!(stage_delivery(fixture.root(), &fixture.repo, "main", &unauthorised, false), Some(Ok(false)));
-        fixture.move_main("moved");
-        assert!(fixture.review_hold(&b).is_some(), "a green build on an older tip is not the tree that lands");
-        drop(busy);
-
-        assert!(fixture.review_hold(&b).is_some(), "rebuilt on the moved tip, its build has not run");
-        let rebuilt = fixture.candidate();
-        assert_ne!(rebuilt.head(), own.head());
-        fixture.checks(rebuilt.head(), &complete_except("suite shard 2/3", None));
-        assert_eq!(fixture.review_hold(&b), None);
-        assert_eq!(fixture.retry(&b), CiStatus::Pending, "reviewed, it waits for the suite");
-
+        assert_eq!(own.members, [b.clone()]);
         fixture.git(&["switch", "-q", &b.branch]);
         let mut task = fixture.task(&b);
         let sha = fixture.commit("b.rs", "// replacement\n");
         task.deliverables.factory_branch_anchor = Some(sha.clone());
         crate::store::open_task_store(fixture.root()).unwrap().update(&task).unwrap();
-        assert!(fixture.review_hold(&b).is_some());
-        assert!(!fixture.on_origin(&rebuilt.reference));
+        parked.sha = sha.clone();
+        stage_parked(fixture.root(), &fixture.repo, "main", &[parked]).unwrap();
+        assert!(!fixture.on_origin(&own.reference));
         assert_eq!(fixture.candidate().members, [Member { sha, allow_trunk: false, ..b }]);
     }
 }

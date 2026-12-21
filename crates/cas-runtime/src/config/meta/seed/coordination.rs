@@ -520,7 +520,7 @@ pub(super) fn register_coordination_lease_telemetry_and_missing(registry: &mut C
         key: "factory.tool_output_tokens",
         section: "factory",
         name: "Agent Shell Output Cap (tokens)",
-        description: "Most tokens one shell/exec tool call returns into a factory agent's context. A Claude pane keeps the head and tail of a successful Bash result over it (four characters per token); a Codex pane gets tool_output_token_limit. Read when the factory daemon starts; a CAS_FACTORY_TOOL_OUTPUT_TOKENS value in the shell wins. 0 leaves each harness at its own default.",
+        description: "Factory tool output budget. Codex gets tool_output_token_limit. Claude Bash successes and MCP proxy text keep both ends at four bytes per token, with a Bash file path or a session-scoped proxy handle for the full result. Proxy images share 128 KiB of base64. Read at daemon startup. CAS_FACTORY_TOOL_OUTPUT_TOKENS overrides the setting. 0 disables factory previews.",
         value_type: ConfigType::Int,
         default: "4000",
         constraint: Constraint::Range(0, 100000),

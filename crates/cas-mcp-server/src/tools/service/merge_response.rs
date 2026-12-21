@@ -327,7 +327,7 @@ impl MutationResponseReceipt {
             None if self.kind == Kind::Record => ("completed", "NOT_COMMITTED"),
             None if joined.is_err() || receipt.merge_unconfirmed.load(std::sync::atomic::Ordering::Relaxed) => ("interrupted", "UNKNOWN"),
             None if queued_dispatch(joined).is_some() => ("queued_on_verdict", "NOT_COMMITTED"),
-            None if merge_is_held(joined) => ("held", "NOT_COMMITTED"),
+            None if contained_close(joined).is_some() || merge_is_held(joined) => ("held", "NOT_COMMITTED"),
             None => ("refused", "NOT_COMMITTED"),
         };
         self.save(json!({"state":state, "result":result, "task_status":task_status,
@@ -487,12 +487,16 @@ impl MutationResponseReceipt {
 
     // gate-audit[allow_trunk]: input Forwarded to the held-merge record for the approval's continuation merge, which passes it to the G-140 resolver; no refusal is decided here.
     fn finish_merge(
-        &self,
+        mut self,
         service: &CasService,
         joined: Joined,
         receipt: &Receipt,
         answered: tokio::sync::oneshot::Sender<ToolResult>,
     ) {
+        let contained_closed = contained_close(&joined).is_some_and(|(task, closed)| {
+            let id = self.task.get_or_insert_with(|| task.to_owned());
+            closed && id.as_str() == task
+        });
         let current = {
             let _wait = cas_store::wait_budget::bound_waits_for(Duration::from_millis(100));
             self.task.as_deref().and_then(|task| service.inner.open_task_store().ok()?.get(task).ok())
@@ -551,7 +555,9 @@ impl MutationResponseReceipt {
                 Some(close) => close,
                 None => summary,
             };
-            let detail = format!("Merge {state} for {} (receipt {}); task status now `{}`. Close outcome: {outcome}. Full result: {}",
+            let closed = contained_closed && current.as_ref().is_some_and(|task| task.status == cas_types::TaskStatus::Closed);
+            let label = if state == "held" && closed { "already contained" } else { state };
+            let detail = format!("Merge {label} for {} (receipt {}); task status now `{}`. Close outcome: {outcome}. Full result: {}",
                 self.source.as_deref().unwrap_or("<unknown>"), self.id,
                 status.as_deref().unwrap_or("unknown"), self.path.display());
             if let Some(task) = &self.task {
@@ -573,12 +579,21 @@ impl MutationResponseReceipt {
                 crate::supervisor_notices::publish_merge_outcome(&service.inner.cas_root, owner.as_deref(),
                     &detail, &occurrence, json!({"receipt_id":self.id, "receipt_path":self.path, "task_id":self.task,
                         "task_status":status, "merge_close_outcome":receipt.followup.lock().ok().and_then(|followup| followup.clone()),
-                        "no_action":state == "held" && automatic_hold && self.task.is_some()}))
+                        "no_action":state == "held" && (automatic_hold || closed) && self.task.is_some()}))
         })();
         if let Err(error) = recorded {
             tracing::warn!(%error, "MCP merge outcome notice could not be recorded");
         }
     }
+}
+
+fn contained_close(joined: &Joined) -> Option<(&str, bool)> {
+    let Ok(Ok(result)) = joined else { return None };
+    let data = result.structured_content.as_ref()?;
+    if result.is_error != Some(false) || data["reason"] != "already_contained" || !data["origin_target_tip"].is_string() {
+        return None;
+    }
+    Some((data["task_id"].as_str()?, data["closed"].as_bool()?))
 }
 
 fn queued_dispatch(joined: &Joined) -> Option<(&str, Option<&str>)> {

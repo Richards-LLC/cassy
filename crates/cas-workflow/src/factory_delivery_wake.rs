@@ -41,7 +41,7 @@ pub trait DeliveryWakeHooks {
     fn git_probe(&self, project: &Path, args: &[&str]) -> Option<GitProbe>;
     fn published_tip(&self, project: &Path, task: &Task) -> Option<(String, String)>;
     fn pushed_continuation(&self, project: &Path, task: &Task) -> Option<(String, String)>;
-    /// cas-8ac3: put the parked deliveries of `target` in its landing queue.
+    /// Offer parked deliveries to the target's landing queue for review checks.
     /// A no-op unless the target lands on receipts.
     fn stage_landing_candidates(
         &self, root: &Path, project: &Path, target: &str, parked: &[Parked],
@@ -250,6 +250,12 @@ pub struct ArmPlan {
     pub ci_state: Option<&'static str>,
 }
 
+pub fn published(task: &Task) -> bool {
+    let delivery = &task.deliverables;
+    delivery.green_merge_commit.is_some()
+        || (delivery.delivery_pr_merge_commit.is_some() && delivery.delivery_pr_merged_at.is_some())
+}
+
 pub fn plan_task(root: &Path, task: &Task, actor: &str) -> Result<Option<ArmPlan>> {
     if task.status != TaskStatus::AwaitingMerge { return Ok(None); }
     let Some(supervisor) = owner(root, task, actor)? else { return Ok(None) };
@@ -264,7 +270,8 @@ pub fn plan_task(root: &Path, task: &Task, actor: &str) -> Result<Option<ArmPlan
     let project = delivery_context(root, tasks.as_ref(), task)
         .map(|(project, _)| project)
         .unwrap_or_else(|_| root.parent().unwrap_or(root).to_path_buf());
-    let has_ci_workflow = !contained(&project, sha, &target) && Application.local_workflow_defined(&project, "CI");
+    let has_ci_workflow = !published(task) && !contained(&project, sha, &target)
+        && Application.local_workflow_defined(&project, "CI");
     let ci_state = (has_ci_workflow && task.delivery_mode == cas_types::DeliveryMode::PushBranch)
         .then(|| Application.tip_ci_state(&project, sha));
     let ci = has_ci_workflow
@@ -450,7 +457,8 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
         if task.status == TaskStatus::AwaitingMerge && holds_crown && crown_merge(root, &task).is_some() {
             let result = (|| -> Result<()> {
                 if !watched(root, &task, &supervisor)? {
-                    let has_ci_workflow = landed.is_none() && Application.local_workflow_defined(&project, "CI");
+                    let has_ci_workflow = !published(&task) && landed.is_none()
+                        && Application.local_workflow_defined(&project, "CI");
                     let ci_state = (has_ci_workflow && task.delivery_mode == cas_types::DeliveryMode::PushBranch)
                         .then(|| Application.tip_ci_state(&project, anchor));
                     arm_plan(root, &ArmPlan {
@@ -724,9 +732,8 @@ pub struct Parked {
     pub sha: String,
 }
 
-/// cas-8ac3: candidate CI starts at park. Every parked pushed delivery of this
-/// session joins its target's landing queue, which proves whatever is waiting
-/// in one candidate as soon as the previous one finishes.
+/// Group parked pushes by target. The landing queue checks each delivery's
+/// required approval before it publishes a candidate for full CI.
 pub fn stage_landing_candidates(root: &Path, session: &str) -> Result<()> {
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
     let project_id = crate::cloud::resolve_canonical_id(root);
@@ -847,12 +854,13 @@ pub fn advance_task(
 /// cas-33fb: a delivery watch whose commit its task has since replaced (a
 /// conflict re-park or request-changes reopen). Explicit reminders carry no
 /// `delivery_wake` flag and keep SHA-only meaning; an unreadable task keeps
-/// the watch, so only a retired anchor of the same task drops it.
+/// the watch. Publication retires only the automatic CI subscription.
 pub fn replaced(tasks: &dyn cas_store::TaskStore, row: &cas_store::Reminder) -> bool {
     let (Some(task), Some(filter)) = (row.task_id.as_deref(), row.trigger_filter.as_ref()) else { return false };
     let Some(sha) = filter.get("sha").or_else(|| filter.get("commit")).and_then(Value::as_str) else { return false };
     if filter["delivery_wake"] != true { return false }
     let Ok(task) = tasks.get(task) else { return false };
+    if row.trigger_event.as_deref() == Some("ci_completed") && published(&task) { return true; }
     let deliverables = &task.deliverables;
     deliverables.factory_branch_anchor.as_deref().is_none_or(|anchor| !anchor.eq_ignore_ascii_case(sha))
         && deliverables.historical_factory_branch_anchors.iter().any(|old| old.eq_ignore_ascii_case(sha))

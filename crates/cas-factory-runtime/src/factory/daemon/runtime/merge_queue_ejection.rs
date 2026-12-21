@@ -24,10 +24,7 @@ pub fn awaiting_merge_deliveries(cas_dir: &Path) -> Vec<AwaitingMergeDelivery> {
         .and_then(|store| store.list(Some(cas_types::TaskStatus::AwaitingMerge)).ok())
         .unwrap_or_default()
         .into_iter()
-        .filter(|task| {
-            task.deliverables.delivery_pr_merge_commit.is_none()
-                || task.deliverables.delivery_pr_merged_at.is_none()
-        })
+        .filter(|task| !crate::factory_delivery_wake::published(task))
         .filter_map(|task| {
             let worker = task.assignee?;
             // GH #2282: every configured target, not only main.
@@ -62,7 +59,7 @@ pub fn supervisor_prs(cas_dir: &Path) -> Vec<SupervisorPr> {
     ]
     .into_iter()
     .flat_map(|status| store.list(Some(status)).unwrap_or_default())
-    .filter(|task| task.task_type == cas_types::TaskType::Epic)
+    .filter(|task| task.task_type == cas_types::TaskType::Epic && !crate::factory_delivery_wake::published(task))
     .filter_map(|task| {
         let branch = task.branch.filter(|branch| branch.starts_with("epic/"))?;
         Some(SupervisorPr {

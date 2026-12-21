@@ -1,15 +1,11 @@
-//! CI baseline sensor (CI v2 phase 0): minutes from first park to landing on
-//! main for Rust deliveries, GitHub-hosted runner-minutes per landed delivery,
-//! and red main CI runs, over one `[since, until)` window.
-//!
-//! Landings come from main's first-parent history, not from this machine's
-//! merge records, because another machine's supervisor lands deliveries too.
+//! Preserve CI v2's commit-time baseline. Measure the delivery target separately
+//! because a whole batch can be published long after its merges were built.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 use serde::Serialize;
 
@@ -20,6 +16,10 @@ use super::{git_output, median, parse_time, sensors};
 pub(super) struct Landing {
     pub merge: String,
     pub landed_at: DateTime<Utc>,
+    tip: String,
+    published_at: Option<DateTime<Utc>>,
+    observed_at: Option<DateTime<Utc>>,
+    legacy_tasks: BTreeSet<String>,
     /// Cassy tasks this merge delivered; empty for release and epic PRs.
     pub tasks: Vec<String>,
     /// `scripts/classify-ci-diff.sh` printed `rust-touched` for the merge.
@@ -54,10 +54,62 @@ struct Delivery {
 }
 
 #[derive(Debug, Serialize)]
+struct Publication {
+    task_id: String,
+    merge: String,
+    tip: String,
+    rust: bool,
+    first_park: Option<DateTime<Utc>>,
+    published_at: Option<DateTime<Utc>>,
+    observed_at: Option<DateTime<Utc>>,
+    park_to_main_minutes: Option<f64>,
+}
+
+#[derive(Debug, Serialize)]
+struct Target {
+    timed: usize,
+    unknown: usize,
+    under_20: usize,
+    fraction_under_20: Option<f64>,
+    p90_minutes: Option<f64>,
+}
+
+fn target<'a>(deliveries: impl Iterator<Item = &'a Publication>) -> Target {
+    let mut minutes = vec![];
+    let mut unknown = 0;
+    for delivery in deliveries {
+        match delivery.park_to_main_minutes {
+            Some(m) => minutes.push(m),
+            None => unknown += 1,
+        }
+    }
+    minutes.sort_by(f64::total_cmp);
+    let timed = minutes.len();
+    let under_20 = minutes.partition_point(|m| *m < 20.0);
+    Target {
+        timed,
+        unknown,
+        under_20,
+        fraction_under_20: (timed > 0).then(|| under_20 as f64 / timed as f64),
+        p90_minutes: (timed > 0).then(|| minutes[(timed * 9).div_ceil(10) - 1]),
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct PublicationReport {
+    all: Target,
+    rust: Target,
+    merges_without_task: Vec<String>,
+    deliveries: Vec<Publication>,
+}
+
+#[derive(Debug, Serialize)]
 pub(super) struct Baseline {
     since: DateTime<Utc>,
     until: DateTime<Utc>,
     main_ref: String,
+    publication: PublicationReport,
+    estimate_basis: &'static str,
     landed_deliveries: usize,
     rust_deliveries: usize,
     rust_park_to_main_samples: usize,
@@ -88,20 +140,49 @@ pub(super) fn compute(
     (since, until): (DateTime<Utc>, DateTime<Utc>),
     main_ref: &str,
     landings: &[Landing],
-    first_parks: &BTreeMap<String, DateTime<Utc>>,
+    first_parks: &BTreeMap<String, sensors::Park>,
     runs: &[Run],
 ) -> Baseline {
+    let mut published = vec![];
+    let mut unidentified = vec![];
+    let mut seen = BTreeSet::new();
+    for landing in landings.iter().rev() {
+        // An observation or commit can place an unknown in the report, but
+        // neither can qualify it for the target.
+        let at = landing.published_at.or(landing.observed_at).unwrap_or(landing.landed_at);
+        if !in_window(at, since, until) {
+            continue;
+        }
+        if landing.tasks.is_empty() {
+            unidentified.push(landing.merge.clone());
+        }
+        for task in landing.tasks.iter().filter(|task| seen.insert(*task)) {
+            let first_park = first_parks.get(task).and_then(|p| p.precise_at);
+            published.push(Publication {
+                task_id: task.clone(),
+                merge: landing.merge.clone(),
+                tip: landing.tip.clone(),
+                rust: landing.rust,
+                first_park,
+                published_at: landing.published_at,
+                observed_at: landing.observed_at,
+                park_to_main_minutes: first_park.zip(landing.published_at)
+                    .filter(|(start, end)| start <= end)
+                    .map(|(start, end)| (end - start).num_milliseconds() as f64 / 60_000.0),
+            });
+        }
+    }
     let mut deliveries = vec![];
     let mut seen = BTreeSet::new();
     let mut merges_without_task = vec![];
     let mut ordered: Vec<_> = landings.iter().filter(|l| in_window(l.landed_at, since, until)).collect();
     ordered.sort_by_key(|l| l.landed_at);
     for landing in ordered {
-        if landing.tasks.is_empty() {
+        if landing.legacy_tasks.is_empty() {
             merges_without_task.push(landing.merge.clone());
         }
-        for task in landing.tasks.iter().filter(|task| seen.insert((*task).clone())) {
-            let first_park = first_parks.get(task).copied().filter(|at| *at <= landing.landed_at);
+        for task in landing.legacy_tasks.iter().filter(|task| seen.insert(*task)) {
+            let first_park = first_parks.get(task).map(|p| p.parked_at).filter(|at| *at <= landing.landed_at);
             deliveries.push(Delivery {
                 task_id: task.clone(),
                 merge: landing.merge.clone(),
@@ -148,6 +229,13 @@ pub(super) fn compute(
         since,
         until,
         main_ref: main_ref.into(),
+        publication: PublicationReport {
+            all: target(published.iter()),
+            rust: target(published.iter().filter(|d| d.rust)),
+            merges_without_task: unidentified,
+            deliveries: published,
+        },
+        estimate_basis: "CI v2 deliveries and Rust latency use merge commit time",
         landed_deliveries: deliveries.len(),
         rust_deliveries: rust.len(),
         rust_park_to_main_samples: minutes.len(),
@@ -168,13 +256,42 @@ pub(super) fn compute(
     }
 }
 
-fn table_exists(db: &Connection, name: &str) -> Result<bool> {
-    Ok(db.table_exists(None, name)?)
+#[derive(Clone, Copy)]
+struct MainUpdate<'a> {
+    tip: &'a str,
+    pushed_at: Option<DateTime<Utc>>,
 }
 
-/// First-parent merges on `main_ref` that landed in the window, each mapped to
-/// the Cassy tasks it delivered and to CI's own Rust classification.
-pub(super) fn landings(
+/// First containment in (old, new]. Only the raw reflog retains both ends
+/// of an advance when the preceding entry has expired.
+fn main_updates<'a>(repo: &Path, tips: &BTreeMap<&'a str, usize>) -> BTreeMap<usize, MainUpdate<'a>> {
+    let mut updates = BTreeMap::new();
+    let log = git_output(repo, &["rev-parse", "--git-path", "logs/refs/remotes/origin/main"])
+        .and_then(|path| std::fs::read(repo.join(path)).ok())
+        .unwrap_or_default();
+    for line in String::from_utf8_lossy(&log).lines() {
+        let (entry, action) = line.split_once('\t').unwrap_or((line, ""));
+        let mut fields = entry.split_whitespace();
+        let (Some(old), Some(new)) = (fields.next(), fields.next()) else { continue };
+        let Some((&tip, &start)) = tips.get_key_value(new) else { continue };
+        let end = tips.get(old).copied().unwrap_or(start + 1);
+        let pushed_at = fields.rev().nth(1)
+            .filter(|_| action == "update by push")
+            .and_then(|s| DateTime::from_timestamp(s.parse().ok()?, 0));
+        for index in start..end {
+            updates.entry(index).or_insert(MainUpdate { tip, pushed_at });
+        }
+    }
+    updates
+}
+
+fn parks(db: &Connection) -> Result<BTreeMap<String, sensors::Park>> {
+    Ok(sensors::parks(db)?.into_iter().map(|p| (p.task_id.clone(), p)).collect())
+}
+
+/// Index observations by the second parent of each member merge. All members
+/// record the *same* published tip, which must be on this first-parent chain.
+fn landings(
     repo: &Path,
     db: &Connection,
     main_ref: &str,
@@ -182,15 +299,49 @@ pub(super) fn landings(
 ) -> Result<Vec<Landing>> {
     let classifier = repo.join("scripts/classify-ci-diff.sh");
     ensure!(classifier.is_file(), "{} is missing; this sensor measures the Cassy source repository", classifier.display());
-    let floor = format!("--since={}", (since - Duration::days(2)).to_rfc3339());
-    let log = git_output(repo, &["log", "--first-parent", "--merges", "--format=%H %P %cI", floor.as_str(), main_ref])
+    let mut observations = BTreeMap::<String, Vec<_>>::new();
+    let mut by_tip = BTreeMap::<String, BTreeSet<String>>::new();
+    if db.table_exists(None, "observed_delivery_merges")? {
+        let mut stmt = db.prepare("SELECT source_commit_sha, task_id, merge_commit_sha, created_at, target_branch
+            FROM observed_delivery_merges ORDER BY created_at")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let task = row.get::<_, String>(1)?;
+            let tip = row.get::<_, String>(2)?;
+            by_tip.entry(tip.clone()).or_default().insert(task.clone());
+            if row.get::<_, String>(4)? == "main" {
+                observations.entry(row.get(0)?).or_default().push((
+                    task, tip, parse_time(&row.get::<_, String>(3)?),
+                ));
+            }
+        }
+    }
+    let cycles = db.table_exists(None, "delivery_cycles")?;
+    // A commit-time cutoff can skip a prebuilt member, even one committed
+    // days ago. Walk the chain once and classify only rows in either window.
+    let log = git_output(repo, &["log", "--first-parent", "--format=%H %P %cI%x09%s", main_ref])
         .with_context(|| format!("git log {main_ref} failed"))?;
     let mut out = vec![];
-    for line in log.lines() {
-        let fields: Vec<_> = line.split_whitespace().collect();
-        let [merge, base, source, .., at] = fields[..] else { continue };
+    let tips: BTreeMap<_, _> = log.lines().enumerate()
+        .filter_map(|(i, line)| Some((line.split_once(' ')?.0, i))).collect();
+    let updates = main_updates(repo, &tips);
+    for (index, line) in log.lines().enumerate() {
+        let Some((metadata, subject)) = line.split_once('\t') else { continue };
+        let Some((merge, parents_and_time)) = metadata.split_once(' ') else { continue };
+        let fields: Vec<_> = parents_and_time.split_whitespace().collect();
+        let [base, source, .., at] = fields[..] else { continue };
         let landed_at = parse_time(at).context("merge commit time unreadable")?;
-        if !in_window(landed_at, since, until) {
+        let observation = observations.get(source).and_then(|rows| rows.iter()
+            .find(|(_, tip, _)| tips.get(tip.as_str()).is_some_and(|&i| i <= index)));
+        let bound = observation.map(|(_, tip, _)| tip.as_str());
+        let update = updates.get(&index)
+            .filter(|u| bound.is_none_or(|limit| tips[u.tip] >= tips[limit]));
+        let tip = update.map_or_else(|| bound.unwrap_or(merge), |u| u.tip);
+        let observed_at = observation.and_then(|(_, _, at)| *at).filter(|at| *at >= landed_at);
+        let published_at = update.and_then(|u| u.pushed_at).filter(|at| *at >= landed_at);
+        if !in_window(landed_at, since, until)
+            && !in_window(published_at.or(observed_at).unwrap_or(landed_at), since, until)
+        {
             continue;
         }
         let class = crate::bounded_process::Command::new("bash")
@@ -200,13 +351,7 @@ pub(super) fn landings(
             .output()
             .context("classify-ci-diff.sh could not start")?;
         let mut tasks = BTreeSet::new();
-        if table_exists(db, "observed_delivery_merges")? {
-            let mut stmt = db.prepare("SELECT task_id FROM observed_delivery_merges WHERE merge_commit_sha=?1")?;
-            for task in stmt.query_map([merge], |r| r.get::<_, String>(0))? {
-                tasks.insert(task?);
-            }
-        }
-        if table_exists(db, "delivery_cycles")? {
+        if cycles {
             let mut stmt = db.prepare("SELECT task_id, anchors FROM delivery_cycles WHERE instr(anchors, ?1) > 0")?;
             for row in stmt.query_map([source], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
                 let (task, anchors) = row?;
@@ -215,17 +360,38 @@ pub(super) fn landings(
                 }
             }
         }
-        if tasks.is_empty()
+        // CI v2 also attached every observation to the tip. Retain this
+        // denominator even when the first member predates the window.
+        let mut legacy_tasks = by_tip.remove(merge).unwrap_or_default();
+        legacy_tasks.extend(tasks.iter().cloned());
+        if let Some((task, _, _)) = observation {
+            tasks = BTreeSet::from([task.clone()]);
+        } else if let Some((_, task)) = subject.strip_prefix("Merge factory/")
+            .and_then(|s| s.strip_suffix(") into main"))
+            .and_then(|s| s.rsplit_once(" ("))
+        {
+            tasks = BTreeSet::from([task.to_owned()]);
+        }
+        if (tasks.is_empty() || legacy_tasks.is_empty())
             // A delivery this machine never recorded: its commits name the task.
             && let Some(task) = git_output(repo, &["log", "-1", "--format=%s", source])
                 .and_then(|subject| subject.trim_end().strip_suffix(')')?.rsplit_once('(').map(|(_, id)| id.to_owned()))
             && db.query_row("SELECT 1 FROM tasks WHERE id=?1", [&task], |_| Ok(())).is_ok()
         {
-            tasks.insert(task);
+            if legacy_tasks.is_empty() {
+                legacy_tasks.insert(task.clone());
+            }
+            if tasks.is_empty() {
+                tasks.insert(task);
+            }
         }
         out.push(Landing {
             merge: merge.into(),
             landed_at,
+            tip: tip.to_owned(),
+            published_at,
+            observed_at,
+            legacy_tasks,
             tasks: tasks.into_iter().collect(),
             // CI runs the Rust suite for every class but the named Rust-unaffected ones.
             rust: !class.status.success() || String::from_utf8_lossy(&class.stdout).trim() == "rust-touched",
@@ -276,7 +442,7 @@ pub(super) fn measure(root: &Path, since: DateTime<Utc>, until: DateTime<Utc>, m
     let repo_root = root.parent().unwrap_or(root);
     let actions = crate::github_issue_attach::default_repo_for(root).context("GitHub repository not configured")?;
     let db = crate::qa_batch::release_close::read_connection(root).map_err(anyhow::Error::msg)?;
-    let first_parks: BTreeMap<_, _> = sensors::parks(&db)?.into_iter().map(|p| (p.task_id, p.parked_at)).collect();
+    let first_parks = parks(&db)?;
     let landings = landings(repo_root, &db, main_ref, (since, until))?;
     let runs = runs(&actions, since, until)?;
     let tip = git_output(repo_root, &["rev-parse", "--short=10", main_ref]).unwrap_or_default();
@@ -287,9 +453,15 @@ pub(super) fn render(b: &Baseline) -> String {
     let minutes = |m: Option<f64>| m.map_or_else(|| "unknown".into(), |m| format!("{m:.1} min"));
     let mut out = String::new();
     let _ = writeln!(out, "CI baseline [{}, {}) on {}", b.since.to_rfc3339(), b.until.to_rfc3339(), b.main_ref);
+    let _ = writeln!(out, "  First park to main push (target 90% under 20 min)");
+    for (label, cohort) in [("All", &b.publication.all), ("Rust", &b.publication.rust)] {
+        let fraction = cohort.fraction_under_20.map_or_else(|| "unknown".into(), |f| format!("{:.1}%", f * 100.0));
+        let _ = writeln!(out, "    {label}: {} timed, {} unknown, {}/{} ({fraction}) under 20 min, p90 {}",
+            cohort.timed, cohort.unknown, cohort.under_20, cohort.timed, minutes(cohort.p90_minutes));
+    }
     let _ = writeln!(
         out,
-        "  First park to main, Rust deliveries: p50 {}, p90 {} ({} of {} with a park record; {} landed deliveries)",
+        "  CI v2 estimate by merge commit time, Rust deliveries: p50 {}, p90 {} ({} of {} with a park record; {} landed deliveries)",
         minutes(b.park_to_main_median_minutes),
         minutes(b.park_to_main_p90_minutes),
         b.rust_park_to_main_samples,
@@ -309,8 +481,8 @@ pub(super) fn render(b: &Baseline) -> String {
         let _ = writeln!(out, "    {workflow}: {m:.1} min");
     }
     let _ = writeln!(out, "  Red main CI runs: {} of {}", b.red_main_ci_runs, b.main_ci_runs);
-    if !b.merges_without_task.is_empty() {
-        let _ = writeln!(out, "  Main merges with no Cassy task (release or epic PRs): {}", b.merges_without_task.len());
+    if !b.publication.merges_without_task.is_empty() {
+        let _ = writeln!(out, "  Excluded main merges with no identified task: {}", b.publication.merges_without_task.len());
     }
     out
 }
@@ -355,6 +527,8 @@ mod tests {
         std::fs::write(&classifier, include_str!("../../../scripts/classify-ci-diff.sh")).unwrap();
         git(repo, None, &["add", "-A"]);
         git(repo, Some("2026-12-15T12:00:00Z"), &["commit", "-qm", "root"]);
+        git(repo, Some("2026-12-15T12:05:00Z"), &["update-ref", "-m", "fetch origin main",
+            "refs/remotes/origin/main", "HEAD"]);
         let mut sources = vec![];
         for (branch, file, message) in [
             ("factory/a", "crates/x/src/lib.rs", "fix(x): a (cas-a)"),
@@ -381,8 +555,9 @@ mod tests {
 
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(
-            "CREATE TABLE tasks(id TEXT, notes TEXT); CREATE TABLE prompt_queue(id INTEGER, prompt TEXT);
-             CREATE TABLE observed_delivery_merges(task_id TEXT, merge_commit_sha TEXT);
+            "CREATE TABLE tasks(id TEXT, notes TEXT); CREATE TABLE prompt_queue(id INTEGER PRIMARY KEY, prompt TEXT);
+             CREATE TABLE observed_delivery_merges(task_id TEXT, target_branch TEXT, source_commit_sha TEXT,
+                                                   merge_commit_sha TEXT, created_at TEXT);
              CREATE TABLE delivery_cycles(task_id TEXT, anchors TEXT);",
         )
         .unwrap();
@@ -391,12 +566,13 @@ mod tests {
             db.execute("INSERT INTO tasks VALUES(?1, ?2)", rusqlite::params![task, notes]).unwrap();
         }
         // cas-a: recorded merge here; cas-b: delivery cycle; cas-c: only its commit names it.
-        db.execute("INSERT INTO observed_delivery_merges VALUES('cas-a', ?1)", [&landed[0]]).unwrap();
+        db.execute("INSERT INTO observed_delivery_merges VALUES('cas-a','main',?1,?2,'2026-12-15T19:00:05Z')",
+            [&sources[0], &landed[0]]).unwrap();
         db.execute("INSERT INTO delivery_cycles VALUES('cas-b', ?1)", [serde_json::json!([sources[1]]).to_string()]).unwrap();
 
         let window = (at("2026-12-15T18:40:00Z"), at("2026-12-16T18:40:00Z"));
         let found = landings(repo, &db, "main", window).unwrap();
-        let first_parks: BTreeMap<_, _> = sensors::parks(&db).unwrap().into_iter().map(|p| (p.task_id, p.parked_at)).collect();
+        let first_parks = parks(&db).unwrap();
         let job = |hosted, start: &str, end: &str| Job { hosted, started: Some(at(start)), completed: Some(at(end)) };
         let run = |id, path: &str, event: &str, branch: &str, conclusion: &str, created: &str, jobs| Run {
             id, path: path.into(), event: event.into(), branch: branch.into(),
@@ -431,5 +607,91 @@ mod tests {
         let text = render(&b);
         assert!(text.contains("p50 45.0 min, p90 60.0 min"), "{text}");
         assert!(text.contains("Red main CI runs: 1 of 2"), "{text}");
+        assert_eq!((b.publication.all.timed, b.publication.all.unknown), (0, 3));
+        assert_eq!(b.publication.all.fraction_under_20, None);
+
+        // Prebuilt A and B share one main push. Only B is under 20 min.
+        // Neither a repair nor a relay may move A's exact first park.
+        db.execute_batch("DELETE FROM observed_delivery_merges;
+            UPDATE tasks SET notes='[2026-12-15 20:00] Close rejected: test. Task parked as awaiting_merge; [CAS_PARK parked_at=2026-12-15T20:00:00Z]
+[2026-12-15 20:15] Close rejected: repair. Task parked as awaiting_merge;' WHERE id='cas-a';
+            UPDATE tasks SET notes='[2026-12-15 20:00] Close rejected: test. Task parked as awaiting_merge;' WHERE id='cas-b';
+            UPDATE tasks SET notes=notes || ' [CAS_PARK parked_at=2026-12-15T20:30:00Z]' WHERE id='cas-c';").unwrap();
+        for (i, task) in ["cas-a", "cas-b"].iter().enumerate() {
+            db.execute("INSERT INTO observed_delivery_merges VALUES(?1,'main',?2,?3,'2026-12-15T20:20:05Z')",
+                [*task, &sources[i], &landed[1]]).unwrap();
+            let prompt = format!(r#"<task-lifecycle transition="task_awaiting_merge" task_id="{task}" old="in_progress" new="awaiting_merge" occurrence="2026-12-15T20:00:01Z">"#);
+            db.execute("INSERT INTO prompt_queue(prompt) VALUES(?1)", [prompt]).unwrap();
+        }
+        let pushed = "2026-12-15T20:20:00Z";
+        git(repo, Some(pushed), &["update-ref", "-m", "update by push", "refs/remotes/origin/main", &landed[1]]);
+        git(repo, Some("2026-12-15T21:05:00Z"), &["update-ref", "-m", "fetch origin main: fast-forward",
+            "refs/remotes/origin/main", &landed[2]]);
+        let first_parks = parks(&db).unwrap();
+        let report = |range| compute(range, "main", &landings(repo, &db, "main", range).unwrap(), &first_parks, &runs);
+        let before = report((window.0, at(pushed)));
+        assert_eq!(before.landed_deliveries, 2);
+        assert!(before.publication.deliveries.is_empty());
+        // The historical seven-day window starts at the second commit.
+        assert_eq!(report((at("2026-12-15T20:00:00Z"), window.1)).landed_deliveries, 3);
+        let after = report((at(pushed), window.1));
+        assert_eq!(after.landed_deliveries, 1);
+        let p = &after.publication;
+        assert_eq!((p.all.timed, p.all.unknown, p.all.under_20), (2, 1, 1));
+        assert_eq!(p.all.fraction_under_20, Some(0.5));
+        assert_eq!(p.all.p90_minutes, Some(20.0));
+        assert_eq!((p.rust.timed, p.rust.unknown, p.rust.under_20), (1, 1, 0));
+        assert_eq!(p.deliveries[0].merge, landed[0]);
+        assert_eq!(p.deliveries[0].published_at, Some(at(pushed)));
+        assert!(render(&after).contains("1/2 (50.0%)"), "{}", render(&after));
+
+        let batch = (at(pushed), at("2026-12-15T20:21:00Z"));
+        db.execute("DELETE FROM observed_delivery_merges WHERE task_id='cas-a'", []).unwrap();
+        let missing = report(batch);
+        assert_eq!(missing.landed_deliveries, 0);
+        let p = &missing.publication;
+        assert_eq!((p.all.timed, p.all.unknown, p.all.under_20, p.all.p90_minutes), (2, 0, 1, Some(20.0)));
+        assert_eq!((p.rust.timed, p.rust.under_20), (1, 0));
+        let initiator = &p.deliveries[0];
+        assert_eq!(initiator.task_id, "cas-a");
+        assert_eq!(initiator.tip, landed[1]);
+        assert_eq!(initiator.observed_at, None);
+        assert_eq!(initiator.published_at, Some(at(pushed)));
+        assert_eq!(initiator.park_to_main_minutes, Some(20.0));
+        assert!(render(&missing).contains("2 timed, 0 unknown, 1/2 (50.0%)"));
+
+        // A proof correction observes all three sources at a later containing
+        // tip. A and B already shipped together, and C was only fetched here.
+        git(repo, Some("2026-12-15T22:10:00Z"), &["update-ref", "-m", "update by push",
+            "refs/remotes/origin/main", &landed[3]]);
+        db.execute("DELETE FROM observed_delivery_merges", []).unwrap();
+        for (task, source) in ["cas-a", "cas-b", "cas-c"].iter().zip(&sources) {
+            db.execute("INSERT INTO observed_delivery_merges VALUES(?1,'main',?2,?3,'2026-12-15T22:10:05Z')",
+                [*task, source, &landed[3]]).unwrap();
+        }
+        let early = report(batch).publication;
+        assert_eq!(early.all.timed, 2);
+        assert!(early.deliveries.iter().all(|d| d.tip == landed[1] && d.published_at == Some(at(pushed))));
+        let wide = report(window).publication;
+        assert_eq!((wide.all.timed, wide.all.unknown, wide.all.p90_minutes), (2, 1, Some(20.0)));
+
+        // An anchor advance is neither a relay-only park nor a refinement
+        // of a minute-only note. The legacy series still refines both.
+        db.execute_batch("UPDATE tasks SET notes='' WHERE id='cas-a';
+            UPDATE prompt_queue SET prompt=replace(replace(prompt,'in_progress','awaiting_merge'),'20:00:01','20:00:45');
+            INSERT INTO prompt_queue(prompt) SELECT replace(replace(prompt,'old=\"awaiting_merge\"','old=\"in_progress\"'),
+                '20:00:45','20:00:50') FROM prompt_queue WHERE prompt LIKE '%cas-b%';").unwrap();
+        let repaired = parks(&db).unwrap();
+        for task in ["cas-a", "cas-b"] {
+            assert_eq!(repaired[task].parked_at, at("2026-12-15T20:00:45Z"));
+        }
+        let result = compute(batch, "main", &landings(repo, &db, "main", batch).unwrap(), &repaired, &runs);
+        assert_eq!((result.publication.all.timed, result.publication.all.unknown), (0, 2));
+
+        git(repo, None, &["update-ref", "-d", "refs/remotes/origin/main"]);
+        git(repo, Some("2026-12-15T22:30:00Z"), &["update-ref", "-m", "update by push",
+            "refs/remotes/origin/main", &landed[3]]);
+        let expired = report(window).publication;
+        assert_eq!((expired.all.timed, expired.all.unknown), (0, 3));
     }
 }

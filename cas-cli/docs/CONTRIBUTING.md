@@ -116,6 +116,38 @@ credentials. Existing explicit project grants and the operator-provisioned
 read-only GitHub token remain available unless denied here; this policy adds
 no credentials to any harness.
 
+### Factory tool output
+
+`factory.tool_output_tokens` defaults to 4000. The daemon reads it at startup.
+`CAS_FACTORY_TOOL_OUTPUT_TOKENS` takes precedence. Zero keeps harness defaults
+and disables Cassy previews. This setting does not change model selection.
+
+- Codex owns shell output and native image tools. Cassy passes
+  `tool_output_token_limit` at launch and cannot recover output Codex omits.
+- Claude's successful Bash hook splits four UTF-8 bytes per token across stdout
+  and stderr. Claude keeps control of failures, image results and results it
+  already saved (`persistedOutputPath`).
+- Cassy's `mcp_execute` and `mcp_search` use the same text budget. A smaller
+  `max_length` reduces it. When necessary the retrieval handle and error
+  code take precedence over a tiny limit. Proxy images share 128 KiB of
+  base64 per call. Large PNG and JPEG screenshots get JPEG previews when
+  decoding and size limits permit. Use the originals for pixel checks.
+  Failed batches keep their error status and identify the first failed
+  call in the preview. JSON-RPC failures count both message and data.
+
+For a full proxy response, pass the displayed `cas-output:…` handle as
+`mcp_execute`'s `code` in the same registered session. This returns the
+original result or error once per request without running the tool again.
+The server checks the agent, role, factory session and current task leases.
+It holds up to 64 recent responses in memory, dropping the oldest above
+64 MiB of payload and always keeping the newest. Handles expire on eviction
+or server restart. No proxy originals are written to temporary files.
+
+Claude Bash paths point to local temporary files accessible to the same
+Unix account. Read them before temporary storage is cleaned. If saving fails,
+Cassy logs a warning and keeps the shell output inline. No automatic
+publication occurs. Payload sizes cannot establish cache hits or quota savings.
+
 ### Factory worker account selection
 
 `cas accounts rename` and `cas accounts remove` refuse accounts held by readable
@@ -214,12 +246,51 @@ Tool and CLI status text follows [Status words and their evidence](../../docs/st
 Name cached or recorded state as such; a successful mutation does not establish
 that its follow-up, release publication, or installation on another host completed.
 
+### Measure delivery time with `cas ledger ci`
+
+Run in the publishing clone with an up-to-date `origin/main`. For the original
+seven days after CI v2 rolled out, use the following window once it ends.
+
+```sh
+cas ledger ci --since 2026-12-17T21:19:06-05:00 --until 2026-12-24T21:19:06-05:00 --json
+```
+
+Repeat with the next seven days for comparison. Start is inclusive and end
+exclusive. Without dates the command covers the trailing seven days.
+
+- `publication.all` and `publication.rust` report the share of timed deliveries
+  strictly under 20 minutes (goal 90%) and nearest-rank p90. Check unknowns
+  before drawing conclusions. Each identified task counts once. Each member
+  keeps its own Rust classification and shares its batch's push time.
+- The clock starts at the first precise park. A relay can supply missing
+  precision when it records entry into `awaiting_merge`. Advancing an already
+  parked branch never starts the clock. The end is the first successful push
+  containing the member, recorded to the second in the local `origin/main`
+  reflog. The ledger uses the old and new tips in each file-backed reflog
+  entry to identify the batch, even when a member has no database observation.
+  If the previous tip is unavailable, only the pushed tip has direct evidence.
+  A later proof correction cannot move a member to another batch. A fetch,
+  missing or expired push record, missing precise park or reversed clock leaves
+  the duration unknown. Without a push, the main observation time or, failing
+  that, commit time places the unknown in a window. `publication.deliveries`
+  shows the evidence. Unidentified first-parent merges such as release PRs
+  appear in `publication.merges_without_task`. Direct commits are outside scope.
+- For the original CI v2 comparison keep using top-level `deliveries`, Rust
+  p50/p90, hosted minutes per landed delivery and red main runs. The legacy
+  estimate uses merge commit time and historical park refinement. Prebuilt
+  merges can understate waits and put a batch in a different window.
+
 ### Worker checks, targeted tests and merge-queue integration
 
 Receipts retain the tested commit, runner and identities. Park reads those
 receipts as advice; missing coverage never refuses. Fix or delete flaky tests
 instead of retrying them. No failing-first receipt or test-first execution note
 is required; never stage a red baseline for proof.
+
+On receipt targets, keep running scoped checks before park. Cassy prepares a
+local review candidate and waits for any required approval before starting
+[full integration CI](../../docs/factory/cas-src-factory-notes.md#landing-candidates-on-receipt-targets).
+The merge still requires the complete suite on the exact landing tree.
 
 ### macOS worker sandbox
 

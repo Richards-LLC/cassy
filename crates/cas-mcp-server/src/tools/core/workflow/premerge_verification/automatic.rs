@@ -139,9 +139,12 @@ pub fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatch) -> R
         parent_input = serde_json::Value::Null;
     }
     // The measured tier, so the verifier never guesses which deliveries owe adversarial evidence.
-    let verification_tier = dispatch.repository.as_ref()
-        .and_then(|proof| review_tier::tier_for_delivery(task, Path::new(&proof.repository_root)))
-        .map(|decision| decision.tier.number());
+    let verification_tier = match &candidate {
+        Some(candidate) => review_paths(&candidate.repository, &candidate.source_sha, &candidate.target_sha)
+            .and_then(|paths| review_tier::tier_for_tip(task, &candidate.source_sha, &paths)),
+        None => dispatch.repository.as_ref()
+            .and_then(|proof| review_tier::tier_for_delivery(task, Path::new(&proof.repository_root))),
+    }.map(|decision| decision.tier.number());
     let inputs = serde_json::json!({
         "task": task_input, "parent": parent_input, "dispatch": dispatch, "review":review,
         "verification_tier": verification_tier,

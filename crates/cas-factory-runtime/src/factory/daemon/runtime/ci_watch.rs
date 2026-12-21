@@ -1,13 +1,13 @@
 //! Low-frequency GitHub Actions failure watcher for live factory lanes.
 //!
-//! The factory refreshes its local state every two seconds, but GitHub is
-//! deliberately queried only once a minute.  That is at most sixty REST calls
-//! per hour for the run list plus the occasional failed-run detail lookup.
+//! Active reminders and queued PRs use the fast cadence. Branch failure
+//! monitoring continues independently after those subscriptions end.
 
 use crate::factory::daemon::mcp_hooks::mcp;
+use crate::gh_budget::{ci_cache_key, ci_host};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use cas_store::{NotificationPriority, PromptQueueStore};
 use serde::Deserialize;
@@ -21,9 +21,11 @@ pub mod tests;
 
 pub use delivery_wake::{
     CiCompleted, CiWake, DELIVERY_MERGE_CLOSE_GRACE, DeliveryPrObservation,
-    EXTERNAL_CI_COMPLETED_EVENT, collect_ci_wakes, collect_delivery_pr_observations,
-    delivery_ci_rearms, local_workflow_defined, parse_ci_completed,
+    EXTERNAL_CI_COMPLETED_EVENT, collect_delivery_pr_observations,
+    local_workflow_defined, parse_ci_completed,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use delivery_wake::{collect_ci_wakes, delivery_ci_rearms};
 pub use git_wake::{
     EXTERNAL_BRANCH_CONTAINED_EVENT, EXTERNAL_TAG_EXISTS_EVENT, EXTERNAL_WAKE_INTERVAL,
     ExternalGitOutput, ExternalProbeKey, ExternalWakeCondition, ExternalWakeObservation,
@@ -33,8 +35,7 @@ pub use git_wake::{
 #[cfg(any(test, feature = "test-support"))]
 pub use git_wake::{external_wake_condition_observation, external_wake_condition_satisfied};
 
-/// The GitHub Actions polling cadence.  A factory uses at most 60 list calls
-/// per hour; failed runs add one jobs call and one optional log lookup.
+/// The normal GitHub Actions polling cadence.
 pub const CI_WATCH_INTERVAL: Duration = Duration::from_secs(60);
 /// The watcher's cadence while a `ci_completed` reminder is pending, so a
 /// completed run wakes the supervisor within a minute.
@@ -107,13 +108,15 @@ pub enum CiWatchError {
     /// `gh` missing, unauthenticated, rate-limited, or otherwise unavailable.
     /// The daemon logs this only once per process and keeps running.
     Unavailable(String),
+    /// The shared budget or a rate-limit hold deferred this probe.
+    Deferred(String),
     Malformed(String),
 }
 
 impl std::fmt::Display for CiWatchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unavailable(reason) => write!(f, "{reason}"),
+            Self::Unavailable(reason) | Self::Deferred(reason) => write!(f, "{reason}"),
             Self::Malformed(reason) => write!(f, "{reason}"),
         }
     }
@@ -220,8 +223,6 @@ pub struct FailedJob {
 #[derive(Debug, Clone, Deserialize)]
 pub struct CiRun {
     pub id: u64,
-    /// Zero means the listing did not identify an attempt. It cannot match
-    /// an infrastructure receipt, even when this run failed on attempt one.
     #[serde(default)]
     pub run_attempt: u64,
     #[serde(default)]
@@ -283,17 +284,16 @@ pub fn ci_completed_runs(
     transport: &impl CiTransport,
     condition: &CiCompleted,
 ) -> Result<Option<Vec<CiRun>>, CiWatchError> {
-    let runs: Vec<CiRun> = transport
-        .runs_for_sha(&condition.sha)?
-        .into_iter()
-        .filter(|run| match &condition.workflow {
-            Some(workflow) => match workflow.parse::<u64>() {
-                Ok(id) => run.workflow_id == Some(id),
-                Err(_) => &run.name == workflow, // Existing reminders retain name matching.
-            },
-            None => run.event != "schedule",
-        })
-        .collect();
+    let runs = transport.runs_for_sha(&condition.sha)?;
+    completed_selection(&runs, condition, || transport.check_runs_for_sha(&condition.sha))
+}
+
+fn completed_selection(
+    runs: &[CiRun],
+    condition: &CiCompleted,
+    checks: impl FnOnce() -> Result<Option<Vec<serde_json::Value>>, CiWatchError>,
+) -> Result<Option<Vec<CiRun>>, CiWatchError> {
+    let runs: Vec<_> = runs.iter().filter(|run| condition.matches(run)).cloned().collect();
     let done = !runs.is_empty() && runs.iter().all(|run| run.status == "completed");
     if !done {
         return Ok(None);
@@ -304,7 +304,7 @@ pub fn ci_completed_runs(
     // wake. cas-ae6a: a failed check, or one cancelled with no rerun, settles.
     // Runs without a suite id keep run status.
     let suites: Option<Vec<u64>> = runs.iter().map(|run| run.check_suite_id).collect();
-    if let (Some(suites), Some(checks)) = (suites, transport.check_runs_for_sha(&condition.sha)?) {
+    if let Some(suites) = suites && let Some(checks) = checks()? {
         let suite_of = |check: &serde_json::Value| check.pointer("/check_suite/id").and_then(serde_json::Value::as_u64);
         let ours: Vec<serde_json::Value> = checks
             .into_iter()
@@ -488,7 +488,7 @@ pub struct SupervisorPr {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MergeQueuePoll {
     /// Reuse the bounded poll's actual PR records for read-only peer awareness.
-    pub observed_prs: Vec<crate::cloud::peers_detail::PeerPr>,
+    pub observed_prs: Option<Vec<crate::cloud::peers_detail::PeerPr>>,
     pub queued_prs: BTreeSet<u64>,
     pub ejections: Vec<MergeQueueEjection>,
     pub auto_merge_prs: BTreeSet<u64>,
@@ -595,7 +595,14 @@ pub struct GhCiTransport {
     completed: std::sync::OnceLock<Vec<CiRun>>,
     /// cas-0bc1: the newest runs of every status, one read per poll; every
     /// commit looks itself up here instead of asking GitHub by sha.
-    recent: std::sync::OnceLock<Vec<CiRun>>,
+    recent: std::sync::OnceLock<Result<RunPage, CiWatchError>>,
+}
+
+struct RunPage {
+    runs: Vec<CiRun>,
+    observed: SystemTime,
+    // A SHA read can be newer than the shared page, even after a 304.
+    off_page: std::sync::Mutex<BTreeMap<String, SystemTime>>,
 }
 
 impl GhCiTransport {
@@ -691,6 +698,11 @@ impl GhCiTransport {
             args.extend(["-H".into(), format!("If-None-Match: {etag}")]);
         }
         let output = self.gh_output(&args)?;
+        // Another daemon can take the last slot between planning and the
+        // locked reservation. Keep this subscriber's turn on a refusal.
+        if let Some(reason) = crate::gh_budget::background_refusal(&output) {
+            return Err(CiWatchError::Deferred(reason));
+        }
         let (status, etag, body) = crate::gh_budget::included(&output.stdout);
         if status == Some(304) {
             return Ok(crate::gh_budget::Conditional::NotModified);
@@ -703,8 +715,15 @@ impl GhCiTransport {
 
     #[track_caller]
     fn gh_output(&self, args: &[String]) -> Result<std::process::Output, CiWatchError> {
+        // Avoid submitting a known-held probe for each subscriber. Cached
+        // answers and the other quota remain usable during the hold.
+        if let Some(wait) = crate::gh_budget::backoff_for(|| {
+            crate::gh_budget::endpoint_class(&args.iter().map(|s| s.as_ref()).collect::<Vec<_>>())
+        }) {
+            return Err(CiWatchError::Deferred(format!("GitHub rate-limit backoff ({}s remaining)", wait.as_secs())));
+        }
         let mut command = Command::new(&self.gh_binary);
-        command.args(args).current_dir(&self.cwd);
+        command.args(args).current_dir(&self.cwd).env("GH_HOST", ci_host());
         run_command(
             &mut command,
             Deadline::after(GH_CALL_TIMEOUT),
@@ -726,7 +745,7 @@ impl GhCiTransport {
     /// The run and companion plan bind each caused test to this exact head.
     fn run_artifacts(&self, run_id: u64) -> Result<Vec<Artifact>, CiWatchError> {
         let response: Artifacts = serde_json::from_slice(&crate::gh_budget::shared_read(
-            &format!("run-artifacts {} {run_id}", self.repo),
+            &ci_cache_key(&format!("run-artifacts {} {run_id}", self.repo)),
             RUN_EVIDENCE_TTL,
             || self.gh_bytes(&["api".into(), format!("repos/{}/actions/runs/{run_id}/artifacts?per_page=100", self.repo)]),
         )?)
@@ -745,7 +764,7 @@ impl GhCiTransport {
         }).take(8) {
             // Artifact IDs are immutable; repeated red polls reuse the bytes.
             let bytes = crate::gh_budget::shared_read(
-                &format!("lane-impact-{}-{}", self.repo, artifact.id), Duration::from_secs(86400),
+                &ci_cache_key(&format!("lane-impact-{}-{}", self.repo, artifact.id)), Duration::from_secs(86400),
                 || self.gh_bytes(&["api".into(), format!("repos/{}/actions/artifacts/{}/zip", self.repo, artifact.id)]),
             )?;
             let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
@@ -794,7 +813,7 @@ impl GhCiTransport {
         // cas-c24e: every daemon on this machine shares one listing per repo
         // per minute instead of each polling it every 30 s.
         let bytes = crate::gh_budget::shared_read(
-            &format!("merge-queue-{}", self.repo),
+            &ci_cache_key(&format!("merge-queue-{}", self.repo)),
             if fresh { Duration::ZERO } else { MERGE_QUEUE_PROBE_TTL },
             || self.gh_bytes(&args),
         )?;
@@ -812,26 +831,13 @@ impl GhCiTransport {
 
     #[track_caller]
     fn gh_text(&self, args: &[String]) -> Result<String, CiWatchError> {
-        let mut command = Command::new(&self.gh_binary);
-        command.args(args).current_dir(&self.cwd);
-        let output = run_command(
-            &mut command,
-            Deadline::after(GH_CALL_TIMEOUT),
-            GH_CALL_TIMEOUT,
-        )
-        .map_err(|_| CiWatchError::Unavailable("gh log lookup unavailable".to_string()))?;
+        let output = self.gh_output(args)?;
         if !output.status.success() {
             return Ok(String::new()); // Test extraction is optional.
         }
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
 }
-
-/// How long the run list of a commit the newest runs do not cover is reused
-/// while the newest runs show the same runs of it (cas-0bc1). A finished commit
-/// changes only by a rerun of an old run, which the newest runs cannot show; 30
-/// minutes bounds that miss at 2 requests an hour per commit.
-const OUTSIDE_LISTING_RUNS_TTL: Duration = Duration::from_secs(1800);
 
 /// The runs read in one request. A shorter answer holds every run of the repo.
 const RUNS_PAGE: usize = 100;
@@ -840,34 +846,11 @@ const RUNS_PAGE: usize = 100;
 /// newer than their oldest, so a commit is covered once its first run, the push
 /// or merge group that created it, is among them; a commit with no listed run,
 /// or only later ones (a schedule or a dispatch), may have older runs left out.
-fn listing_covers(recent: &[CiRun], listed: &[CiRun]) -> bool {
+fn listing_covers(recent: &[CiRun], sha: &str) -> bool {
     recent.len() < RUNS_PAGE
-        || listed
-            .iter()
+        || recent.iter().filter(|run| run.head_sha == sha)
             .min_by_key(|run| run.id)
             .is_some_and(|first| matches!(first.event.as_str(), "push" | "merge_group"))
-}
-
-/// The runs of one commit by id, attempt and status, so a new run, a rerun or
-/// a finished run changes it.
-fn runs_signature(runs: &[CiRun]) -> String {
-    let mut parts: Vec<String> =
-        runs.iter().map(|run| format!("{}:{}:{}", run.id, run.run_attempt, run.status)).collect();
-    parts.sort();
-    parts.join(",")
-}
-
-/// A commit whose runs changed since this daemon last looked has new checks,
-/// so its shared check-runs answer is dropped (cas-0bc1).
-fn note_runs_signature(repo: &str, sha: &str, signature: &str) {
-    static SEEN: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
-    let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let previous = seen
-        .get_or_insert_with(Default::default)
-        .insert(format!("{repo} {sha}"), signature.to_string());
-    if previous.is_some_and(|previous| previous != signature) {
-        crate::gh_budget::invalidate(&crate::gh_budget::check_runs_key(repo, sha));
-    }
 }
 
 /// How long every daemon on the machine shares one repo's newest runs
@@ -876,17 +859,119 @@ fn note_runs_signature(repo: &str, sha: &str, signature: &str) {
 const RECENT_RUNS_TTL: Duration = Duration::from_secs(25);
 
 fn recent_runs_key(repo: &str) -> String {
-    format!("recent-runs {repo}")
+    ci_cache_key(&format!("recent-runs {repo}"))
 }
 
 /// How long a failed run's jobs, log and artifact list are shared (cas-0bc1):
 /// they change only by a rerun, and a red run was re-read on every poll.
 const RUN_EVIDENCE_TTL: Duration = Duration::from_secs(600);
 
+fn active_status(status: &str) -> bool {
+    matches!(status, "queued" | "in_progress" | "waiting" | "requested" | "pending")
+}
+
 impl GhCiTransport {
+    fn observe_runs(&self, sha: &str, runs: &[CiRun], observed: SystemTime) {
+        let mut suites = BTreeMap::new();
+        let mut ids = BTreeSet::new();
+        for run in runs.iter().filter(|run| run.head_sha == sha) {
+            let suite = run.check_suite_id.unwrap_or_default();
+            let valid = match run.conclusion.as_deref() {
+                None => active_status(&run.status),
+                Some("success" | "neutral" | "skipped") => run.status == "completed",
+                _ => false,
+            };
+            if !valid || suite == 0 || run.id == 0 || run.run_attempt == 0
+                || !ids.insert(run.id) || suites.insert(suite, run).is_some()
+            {
+                suites.clear();
+                break;
+            }
+        }
+        let attempts: Vec<_> = suites.iter().map(|(&suite, run)| (run.id, run.run_attempt, suite)).collect();
+        crate::gh_budget::fence_check_runs(&self.repo, sha, observed, &attempts, |bytes| {
+            let Ok(answer) = serde_json::from_slice::<serde_json::Value>(bytes) else { return false };
+            let Some(checks) = answer["check_runs"].as_array() else { return false };
+            let mut check_ids = BTreeSet::new();
+            checks.iter().all(|check| {
+                let Some(id) = check["id"].as_u64() else { return false };
+                let Some(suite) = check["check_suite"]["id"].as_u64() else { return false };
+                let Some(run) = suites.get(&suite) else { return false };
+                id != 0 && check_ids.insert(id) && match check["status"].as_str() {
+                    Some("completed") => matches!(check["conclusion"].as_str(), Some("success" | "neutral" | "skipped")),
+                    Some(status) => active_status(status) && run.conclusion.is_none()
+                        && check.get("conclusion").is_some_and(serde_json::Value::is_null),
+                    None => false,
+                }
+            }) && mcp().check_runs_still_running(checks)
+        });
+    }
+
+    fn read_runs(&self, sha: &str, admit: impl FnOnce() -> Result<(), CiWatchError>) -> Result<Vec<CiRun>, CiWatchError> {
+        let page = self.page(SystemTime::UNIX_EPOCH)?;
+        if listing_covers(&page.runs, sha) {
+            return Ok(page.runs.iter().filter(|run| run.head_sha == sha).cloned().collect());
+        }
+        let (bytes, observed) = crate::gh_budget::conditional_read_since(
+            &ci_cache_key(&format!("runs-by-sha {} {sha}", self.repo)),
+            page.observed, |_| RECENT_RUNS_TTL,
+            |etag| {
+                admit()?;
+                self.gh_conditional(&[
+                    "api".into(), "-X".into(), "GET".into(),
+                    format!("repos/{}/actions/runs", self.repo),
+                    "-f".into(), format!("head_sha={sha}"),
+                    "-f".into(), "per_page=100".into(),
+                ], etag)
+            },
+        )?;
+        let response: RunsResponse = serde_json::from_slice(&bytes)
+            .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
+        self.observe_runs(sha, &response.workflow_runs, observed);
+        page.off_page.lock().unwrap_or_else(|e| e.into_inner()).insert(sha.into(), observed);
+        Ok(response.workflow_runs)
+    }
+
+    fn read_checks(
+        &self, sha: &str, admit: impl FnOnce() -> Result<(), CiWatchError>,
+    ) -> Result<Option<Vec<serde_json::Value>>, CiWatchError> {
+        let since = self.recent.get().and_then(|page| page.as_ref().ok()).and_then(|page| {
+            if listing_covers(&page.runs, sha) {
+                Some(page.observed)
+            } else {
+                page.off_page.lock().unwrap_or_else(|e| e.into_inner()).get(sha).copied()
+            }
+        }).unwrap_or_else(SystemTime::now);
+        let (bytes, _) = crate::gh_budget::conditional_read_since(
+            &crate::gh_budget::check_runs_key(&self.repo, sha, &ci_host()),
+            since, |_| RECENT_RUNS_TTL,
+            |etag| {
+                admit()?;
+                self.gh_conditional(&[
+                    "api".to_string(),
+                    "-X".to_string(),
+                    "GET".to_string(),
+                    format!("repos/{}/commits/{sha}/check-runs", self.repo),
+                    "-f".to_string(),
+                    "per_page=100".to_string(),
+                ], etag)
+            },
+        )?;
+        let response: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
+        response
+            .get("check_runs")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .map(Some)
+            .ok_or_else(|| {
+                CiWatchError::Malformed("check-runs response omitted check_runs".to_string())
+            })
+    }
+
     fn run_jobs(&self, run_id: u64) -> Result<JobsResponse, CiWatchError> {
         let bytes = crate::gh_budget::shared_read(
-            &format!("run-jobs {} {run_id}", self.repo),
+            &ci_cache_key(&format!("run-jobs {} {run_id}", self.repo)),
             RUN_EVIDENCE_TTL,
             || self.gh_bytes(&[
                 "api".to_string(),
@@ -899,10 +984,15 @@ impl GhCiTransport {
             .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))
     }
 
-    fn recent_runs(&self) -> Result<Vec<CiRun>, CiWatchError> {
-        if let Some(runs) = self.recent.get() {
-            return Ok(runs.clone());
-        }
+    fn page(&self, since: SystemTime) -> Result<&RunPage, CiWatchError> {
+        self.recent.get_or_init(|| self.fetch_recent_runs(since)).as_ref().map_err(Clone::clone)
+    }
+
+    fn recent_runs(&self) -> Result<&[CiRun], CiWatchError> {
+        Ok(&self.page(SystemTime::UNIX_EPOCH)?.runs)
+    }
+
+    fn fetch_recent_runs(&self, since: SystemTime) -> Result<RunPage, CiWatchError> {
         // cas-2c0b8: one listing per repo per poll for every daemon on the
         // machine, and a 304 when no run changed.
         let args = [
@@ -913,13 +1003,17 @@ impl GhCiTransport {
             "-f".to_string(),
             format!("per_page={RUNS_PAGE}"),
         ];
-        let bytes = crate::gh_budget::conditional_read_by(&recent_runs_key(&self.repo), |_| RECENT_RUNS_TTL, |etag| {
+        let (bytes, observed) = crate::gh_budget::conditional_read_since(&recent_runs_key(&self.repo), since, |_| RECENT_RUNS_TTL, |etag| {
             self.gh_conditional(&args, etag)
         })?;
         let response: RunsResponse = serde_json::from_slice(&bytes)
             .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
-        let _ = self.recent.set(response.workflow_runs.clone());
-        Ok(response.workflow_runs)
+        // Registration reads checks independently of completion selection.
+        // Fence every observed SHA even when it gets no probe this poll.
+        for sha in response.workflow_runs.iter().map(|run| &run.head_sha).collect::<BTreeSet<_>>() {
+            self.observe_runs(sha, &response.workflow_runs, observed);
+        }
+        Ok(RunPage { runs: response.workflow_runs, observed, off_page: Default::default() })
     }
 }
 
@@ -938,8 +1032,8 @@ impl CiTransport for GhCiTransport {
         if let Some(runs) = self.completed.get() {
             return Ok(runs.clone());
         }
-        let runs: Vec<CiRun> = self.recent_runs()?.into_iter()
-            .filter(|run| run.status == "completed").collect();
+        let runs: Vec<CiRun> = self.recent_runs()?.iter()
+            .filter(|run| run.status == "completed").cloned().collect();
         let _ = self.completed.set(runs.clone());
         Ok(runs)
     }
@@ -957,7 +1051,7 @@ impl CiTransport for GhCiTransport {
         // An unreadable tip (a deleted branch, a transient API error) keeps
         // the pre-cas-c188 behaviour rather than silencing a real red run.
         Ok(crate::gh_budget::conditional_read_by(
-            &format!("branch-tip {} {branch}", self.repo),
+            &ci_cache_key(&format!("branch-tip {} {branch}", self.repo)),
             |_| Duration::from_secs(60),
             |etag| self.gh_conditional(&[
                 "api".to_string(),
@@ -974,7 +1068,7 @@ impl CiTransport for GhCiTransport {
 
     fn failed_log(&self, run_id: u64) -> Result<Option<String>, CiWatchError> {
         let cached = crate::gh_budget::shared_read(
-            &format!("failed-log {} {run_id}", self.repo),
+            &ci_cache_key(&format!("failed-log {} {run_id}", self.repo)),
             RUN_EVIDENCE_TTL,
             || match self.gh_text(&[
                 "run".to_string(),
@@ -996,77 +1090,12 @@ impl CiTransport for GhCiTransport {
         }
     }
 
-    /// Every run of the commit. The newest runs answer it when a run is still
-    /// going (all a pending `ci_completed` reminder waits on) or when they hold
-    /// every run of the commit. Only a commit they cut off is read by its own
-    /// request, and re-read when its newest runs changed or 30 minutes passed:
-    /// at most 2 requests an hour for a parked delivery, not one a poll
-    /// (cas-0bc1: 4,319 core calls an hour exhausted the quota).
     fn runs_for_sha(&self, sha: &str) -> Result<Vec<CiRun>, CiWatchError> {
-        let recent = self.recent_runs()?;
-        let listed: Vec<CiRun> = recent.iter().filter(|run| run.head_sha == sha).cloned().collect();
-        let signature = runs_signature(&listed);
-        note_runs_signature(&self.repo, sha, &signature);
-        if listed.iter().any(|run| run.status != "completed") || listing_covers(&recent, &listed) {
-            return Ok(listed);
-        }
-        let key = format!("runs {} {sha}", self.repo);
-        let fresh = |cached: &[u8]| {
-            let same = serde_json::from_slice::<serde_json::Value>(cached)
-                .is_ok_and(|entry| entry["signature"] == signature.as_str());
-            if same { crate::gh_budget::jittered(OUTSIDE_LISTING_RUNS_TTL, &key) } else { Duration::ZERO }
-        };
-        let bytes = crate::gh_budget::shared_read_by(&key, fresh, || {
-            let answer = self.gh_bytes(&[
-                "api".to_string(),
-                "-X".to_string(),
-                "GET".to_string(),
-                format!("repos/{}/actions/runs", self.repo),
-                "-f".to_string(),
-                format!("head_sha={sha}"),
-                "-f".to_string(),
-                "per_page=100".to_string(),
-            ])?;
-            let response: serde_json::Value = serde_json::from_slice(&answer)
-                .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
-            Ok(serde_json::json!({"signature": signature, "response": response}).to_string().into_bytes())
-        })?;
-        let entry: serde_json::Value = serde_json::from_slice(&bytes)
-            .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
-        serde_json::from_value::<RunsResponse>(entry["response"].clone())
-            .map(|response| response.workflow_runs)
-            .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))
+        self.read_runs(sha, || Ok(()))
     }
 
-    fn check_runs_for_sha(
-        &self,
-        sha: &str,
-    ) -> Result<Option<Vec<serde_json::Value>>, CiWatchError> {
-        // cas-0bc1: one answer per commit for every reader on the machine.
-        let bytes = crate::gh_budget::conditional_read_by(
-            &crate::gh_budget::check_runs_key(&self.repo, sha),
-            crate::gh_budget::check_runs_ttl,
-            |etag| {
-                self.gh_conditional(&[
-                    "api".to_string(),
-                    "-X".to_string(),
-                    "GET".to_string(),
-                    format!("repos/{}/commits/{sha}/check-runs", self.repo),
-                    "-f".to_string(),
-                    "per_page=100".to_string(),
-                ], etag)
-            },
-        )?;
-        let response: serde_json::Value = serde_json::from_slice(&bytes)
-            .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
-        response
-            .get("check_runs")
-            .and_then(serde_json::Value::as_array)
-            .cloned()
-            .map(Some)
-            .ok_or_else(|| {
-                CiWatchError::Malformed("check-runs response omitted check_runs".to_string())
-            })
+    fn check_runs_for_sha(&self, sha: &str) -> Result<Option<Vec<serde_json::Value>>, CiWatchError> {
+        self.read_checks(sha, || Ok(()))
     }
 
     fn failed_job_detail(&self, run_id: u64) -> Result<Option<FailedJob>, CiWatchError> {
@@ -1109,7 +1138,7 @@ impl CiTransport for GhCiTransport {
     }
 
     fn pending_merge_group_run(&self, pr_number: u64) -> Result<Option<u64>, CiWatchError> {
-        Ok(pending_queue_run(&self.recent_runs()?, pr_number))
+        Ok(pending_queue_run(self.recent_runs()?, pr_number))
     }
 
     fn known_flaky_tests(
@@ -1205,7 +1234,20 @@ impl CiTransport for GhCiTransport {
                 args.push("-f".to_string());
                 args.push(format!("h{n}={branch}"));
             }
-            let answer: serde_json::Value = self.gh_json(&args)?;
+            // Alias positions belong to this exact ordered batch. Share
+            // simultaneous reads and slow empty discovery to once a minute.
+            let key = ci_cache_key(&format!("delivery-pr {} {chunk:?}", self.repo));
+            let ttl = |bytes: &[u8]| {
+                let empty = serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|answer| {
+                    answer["data"]["repository"].as_object().is_some_and(|prs| {
+                        prs.values().all(|pr| pr["nodes"].as_array().is_some_and(Vec::is_empty))
+                    })
+                });
+                crate::gh_budget::jittered(if empty { CI_WATCH_INTERVAL } else { RECENT_RUNS_TTL }, &key)
+            };
+            let bytes = crate::gh_budget::shared_read_by(&key, ttl, || self.gh_bytes(&args))?;
+            let answer: serde_json::Value = serde_json::from_slice(&bytes)
+                .map_err(|e| CiWatchError::Malformed(format!("invalid delivery PR JSON: {e}")))?;
             for (n, branch) in chunk.iter().enumerate() {
                 let pulls = serde_json::from_value(answer["data"]["repository"][format!("pr{n}")]["nodes"].clone())
                     .map_err(|e| CiWatchError::Malformed(format!("invalid delivery PR JSON: {e}")))?;
@@ -1298,6 +1340,7 @@ pub fn collect_merge_queue_ejections_with_arm_state(
 }
 
 /// One CI-watch poll's GitHub reads, without persisting anything.
+#[derive(Default)]
 pub struct GithubPoll {
     pub failures: Vec<CiFailure>,
     pub queue_poll: MergeQueuePoll,
@@ -1306,7 +1349,7 @@ pub struct GithubPoll {
     pub ejections: Vec<(MergeQueueEjection, Option<String>, bool)>,
     pub delivery_pr_observations: Vec<DeliveryPrObservation>,
     pub ci_wakes: (Vec<CiWake>, bool),
-    pub ci_rearms: Vec<(cas_types::Agent, String, serde_json::Value)>,
+    pub ci_rearms: Vec<delivery_wake::Rearm>,
     /// cas-503b: tests that passed only on a merge-queue retry, from runs
     /// this watcher reads for the first time.
     pub retry_flakes: Vec<RetryFlake>,
@@ -1330,15 +1373,36 @@ pub fn read_github(
     let _background = crate::gh_budget::background();
     let deliveries = super::merge_queue_ejection::awaiting_merge_deliveries(cas_dir);
     let supervisor_prs = super::merge_queue_ejection::supervisor_prs(cas_dir);
-    let transport = GhCiTransport::from_project(project)?;
-    let ci_rearms = delivery_ci_rearms(cas_dir, session_name, &transport)?;
     let candidates = super::queue_and_events::ci_completed_candidates(cas_dir, session_name);
-    let ci_wakes = (collect_ci_wakes(&transport, &candidates), !candidates.is_empty() || !ci_rearms.is_empty());
     // Train deliveries have lane CI even when their target is not main.
     // Keep their exact parked branch/anchor separate from the PR-only list.
     let tasks = crate::store::open_task_store_cached(cas_dir).ok();
-    let lanes = tasks.as_ref().and_then(|store| store.list(Some(cas_types::TaskStatus::AwaitingMerge)).ok())
+    let mut lanes = tasks.as_ref().and_then(|store| store.list(Some(cas_types::TaskStatus::AwaitingMerge)).ok())
         .unwrap_or_default();
+    lanes.retain(|task| !crate::factory_delivery_wake::published(task));
+    let track_prs = !deliveries.is_empty() || !supervisor_prs.is_empty();
+    let mut pending = crate::quality_ledger::estimates::pending_pipeline_subjects(cas_dir);
+    if !track_prs && watched_branches.is_empty() && candidates.is_empty()
+        && lanes.is_empty() && pending.is_empty()
+    {
+        return Ok(GithubPoll::default());
+    }
+    let turn = crate::gh_budget::ci_turn(&ci_cache_key(&format!("{cas_dir:?} {session_name}")));
+    let transport = GhCiTransport::from_project(project)?;
+    // A new subscription cannot be consumed using a pre-subscription page.
+    let since = candidates.iter().map(|(row, _)| row.created_at).max()
+        .map(SystemTime::from).unwrap_or(SystemTime::UNIX_EPOCH);
+    let page = transport.page(since)?;
+    let cursor = ci_cache_key(&format!("ci-next {} {cas_dir:?} {session_name}", transport.repo));
+    let (wakes, ci_rearms) = delivery_wake::collect_subscriptions(
+        &candidates, delivery_wake::rearm_candidates(cas_dir, session_name, &lanes),
+        Some((&page.runs, &cursor)),
+        |sha, admit| transport.read_runs(sha, admit),
+        |sha, admit| transport.read_checks(sha, admit),
+    );
+    let waiting = wakes.len() < candidates.len() || !ci_rearms.is_empty();
+    drop(turn);
+    let ci_wakes = (wakes, waiting);
     let mut watched = watched_branches.clone();
     watched.extend(lanes.iter().filter_map(|task| task.deliverables.parked_branch.clone()));
     // Include completed main failures even if a newer run already superseded their wake.
@@ -1352,7 +1416,14 @@ pub fn read_github(
             );
         }
     }
-    let failures = mark_merged_failures(project, collect_failures(&transport, &watched)?);
+    let failures = match collect_failures(&transport, &watched) {
+        Ok(failures) => mark_merged_failures(project, failures),
+        Err(error) if !ci_wakes.0.is_empty() || !ci_rearms.is_empty() => {
+            tracing::warn!(%error, "branch failure details deferred");
+            Vec::new()
+        }
+        Err(error) => return Err(error),
+    };
     for failure in &failures {
         let matching: Vec<_> = lanes.iter().filter(|task|
             task.deliverables.parked_branch.as_deref() == Some(failure.branch.as_str())
@@ -1363,6 +1434,7 @@ pub fn read_github(
                 // A slow artifact read must not attach facts to a replacement delivery.
                 if tasks.as_ref().and_then(|store| store.get(&task.id).ok()).is_some_and(|current|
                     current.status == cas_types::TaskStatus::AwaitingMerge
+                        && !crate::factory_delivery_wake::published(&current)
                         && current.deliverables.parked_branch == task.deliverables.parked_branch
                         && current.deliverables.factory_branch_anchor == task.deliverables.factory_branch_anchor)
                 {
@@ -1374,14 +1446,23 @@ pub fn read_github(
     }
     // Parked branches augment evidence collection, not the caller's relay scope.
     let failures = failures.into_iter().filter(|failure| watched_branches.contains(&failure.branch)).collect();
-    let mut queue_poll = collect_tracked_merge_queue_ejections(
-        &transport,
-        &deliveries,
-        &supervisor_prs,
-        previously_queued,
-        previously_armed,
-        previously_held,
-    )?;
+    let mut queue_poll = if track_prs {
+        // A GraphQL failure must neither erase queue history nor discard
+        // completed REST subscriptions. Confirm exits on a successful read.
+        collect_tracked_merge_queue_ejections(
+            &transport, &deliveries, &supervisor_prs, previously_queued, previously_armed, previously_held,
+        ).unwrap_or_else(|error| {
+            tracing::debug!(%error, "merge queue probe deferred");
+            MergeQueuePoll {
+                queued_prs: previously_queued.clone(),
+                auto_merge_prs: previously_armed.clone(),
+                held_exits: previously_held.clone(),
+                ..Default::default()
+            }
+        })
+    } else {
+        MergeQueuePoll::default()
+    };
     // cas-fd0a: name each ejection's failing job for the wake.
     let ejections = std::mem::take(&mut queue_poll.ejections)
         .into_iter()
@@ -1395,11 +1476,14 @@ pub fn read_github(
             (ejection, job, group_mate)
         })
         .collect();
-    let delivery_pr_observations = collect_delivery_pr_observations(&transport, &deliveries)?;
+    let delivery_pr_observations = collect_delivery_pr_observations(&transport, &deliveries)
+        .unwrap_or_else(|error| {
+            tracing::debug!(%error, "delivery PR probe deferred");
+            Vec::new()
+        });
     let retry_flakes = lookups.retry_flakes(&transport);
     // Settle outstanding promises from the poll's existing completed-run read.
     // Job timestamps are fetched only for a matching unsettled promise.
-    let mut pending=crate::quality_ledger::estimates::pending_pipeline_subjects(cas_dir);
     let mut remaining=3;
     if !pending.is_empty() && let Some(runs)=transport.completed.get() {
         for run in runs.iter().filter(|run|run.conclusion.as_deref()==Some("success")) {
@@ -1467,14 +1551,14 @@ pub fn collect_tracked_merge_queue_ejections(
     }
 
     let mut poll = MergeQueuePoll::default();
-    poll.observed_prs = pulls.iter().map(|pr| crate::cloud::peers_detail::PeerPr {
+    poll.observed_prs = Some(pulls.iter().map(|pr| crate::cloud::peers_detail::PeerPr {
         url: pr.url.clone(),
         head_sha: pr.head_sha.clone(),
         branch: pr.head_branch.clone(),
         number: pr.number,
         state: "OPEN".into(),
         in_merge_queue: pr.is_in_merge_queue,
-    }).collect();
+    }).collect());
     let tracked = deliveries
         .iter()
         .map(|delivery| (&delivery.task_id, delivery.worker.as_str(), &delivery.branch))

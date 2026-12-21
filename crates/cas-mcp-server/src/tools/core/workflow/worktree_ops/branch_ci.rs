@@ -814,6 +814,8 @@ pub fn standing_ci_reads<T>(read: impl FnOnce() -> T) -> T {
     read()
 }
 
+const BRANCH_CI_HOST: &str = "github.com";
+
 /// API endpoints bind the canonical repository explicitly; gh api has no -R.
 /// Fresh unless the caller is inside [`standing_ci_reads`].
 #[track_caller]
@@ -826,7 +828,8 @@ pub(super) fn fetch_branch_ci(sha: &str, cwd: &Path, repo: &str, binary: &Path) 
             response.success.then_some(response.stdout).ok_or(())
         };
         if standing {
-            crate::gh_budget::shared_read(&endpoint, crate::gh_budget::UNFINISHED_CHECK_RUNS_TTL, fetch).ok()
+            let key = crate::gh_budget::ci_cache_key_for_host(&endpoint, BRANCH_CI_HOST);
+            crate::gh_budget::shared_read(&key, crate::gh_budget::UNFINISHED_CHECK_RUNS_TTL, fetch).ok()
         } else {
             fetch().ok()
         }
@@ -934,10 +937,11 @@ fn fetch_branch_check_runs(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> 
     // idle-relay lookup, 988 core calls an hour. A failure is not shared,
     // except the 422 for a commit GitHub does not have (cas-cf7d): a parked
     // candidate that was never pushed answered it on every pass.
-    let missing_key = format!("{} missing", crate::gh_budget::check_runs_key(repo, sha));
+    let key = crate::gh_budget::check_runs_key(repo, sha, BRANCH_CI_HOST);
+    let missing_key = format!("{key} missing");
     let shared = crate::gh_budget::shared_read_by(
-        &crate::gh_budget::check_runs_key(repo, sha),
-        crate::gh_budget::check_runs_ttl,
+        &key,
+        |bytes| crate::gh_budget::check_runs_ttl(bytes, crate::gh_budget::UNFINISHED_CHECK_RUNS_TTL),
         || {
             let remembered = crate::gh_budget::remembered(&missing_key, crate::gh_budget::UNFINISHED_CHECK_RUNS_TTL)
                 .and_then(|bytes| serde_json::from_slice::<GhApiOutput>(&bytes).ok());
@@ -978,7 +982,7 @@ pub(super) fn gh_api_get(endpoint: &str, cwd: &Path, binary: &Path) -> GhApiOutp
     let mut command = Command::new(binary);
     command
         .current_dir(cwd)
-        .env("GH_HOST", "github.com")
+        .env("GH_HOST", BRANCH_CI_HOST)
         .args(["api", "--method", "GET"]);
     command.arg(endpoint).args(["-F", "per_page=100"]);
     match crate::bounded_process::run_command(

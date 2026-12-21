@@ -74,15 +74,89 @@ impl Drop for Background {
     }
 }
 
-fn reserve_background_call() -> anyhow::Result<bool> {
-    let home = cas_home().ok_or_else(|| anyhow::anyhow!("Cassy home is unavailable"))?;
-    std::fs::create_dir_all(&home)?;
+// The first session that could not make progress gets room for an origin,
+// a page, a SHA and its check on the next refill. Other calls can spend the
+// rest. Expire abandoned turns after two normal watcher intervals.
+thread_local! {
+    static CI_SESSION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+pub struct CiTurn(Option<u64>);
+
+pub fn ci_turn(session: &str) -> CiTurn {
+    CiTurn(CI_SESSION.with(|id| id.replace(Some(fnv(session.as_bytes())))))
+}
+
+impl Drop for CiTurn {
+    fn drop(&mut self) {
+        CI_SESSION.with(|id| id.set(self.0));
+    }
+}
+
+fn waiters(home: &Path) -> Vec<(u64, u64)> {
+    let mut queue: Vec<(u64, u64)> = std::fs::read(home.join("gh-ci-waiters")).ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+    let now = now_secs();
+    queue.retain(|(_, at)| now.saturating_sub(*at) < 120);
+    queue
+}
+
+fn protected_slots(home: &Path) -> u64 {
+    match waiters(home).first() {
+        Some(&(head, _)) if CI_SESSION.with(|id| id.get()) != Some(head) => 4,
+        _ => 0,
+    }
+}
+
+fn update_waiters(home: &Path, waiting: bool) -> anyhow::Result<()> {
+    let Some(session) = CI_SESSION.with(|id| id.get()) else { return Ok(()) };
+    let mut queue = waiters(home);
+    let index = queue.iter().position(|(id, _)| *id == session);
+    match (waiting, index) {
+        (true, None) => queue.push((session, now_secs())),
+        (true, Some(index)) => queue[index].1 = now_secs(),
+        (false, Some(index)) => { queue.remove(index); }
+        (false, None) => return Ok(()),
+    }
+    atomic_write(&home.join("gh-ci-waiters"), &serde_json::to_string(&queue)?)
+}
+
+pub fn ci_waiting(waiting: bool) {
+    if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() { return; }
+    let Some(home) = cas_home() else { return };
+    if !waiting && !home.join("gh-ci-waiters").exists() { return; }
+    if let Ok(_held) = background_lock(&home) {
+        let _ = update_waiters(&home, waiting);
+    }
+}
+
+/// Burst slots still available. The reservation under the shared lock is
+/// authoritative if another poll spends a slot between planning and launch.
+pub fn background_slots() -> u64 {
+    let next = cas_home().and_then(|home| std::fs::read_to_string(home.join(BACKGROUND_NEXT)).ok())
+        .and_then(|stamp| stamp.parse::<u64>().ok()).unwrap_or_default();
+    let used = next.saturating_sub(now_secs()).div_ceil(BACKGROUND_CALL_INTERVAL_SECS);
+    BACKGROUND_BURST.saturating_sub(used + cas_home().map_or(0, |home| protected_slots(&home)))
+}
+
+pub fn background_refill(interval: Duration) -> u64 {
+    interval.as_secs() / BACKGROUND_CALL_INTERVAL_SECS
+}
+
+fn background_lock(home: &Path) -> anyhow::Result<std::fs::File> {
+    std::fs::create_dir_all(home)?;
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(home.join("gh-background.lock"))?;
     fs2::FileExt::lock_exclusive(&lock)?;
+    Ok(lock)
+}
+
+fn reserve_background_call() -> anyhow::Result<bool> {
+    let home = cas_home().ok_or_else(|| anyhow::anyhow!("Cassy home is unavailable"))?;
+    let _held = background_lock(&home)?;
 
     let now = now_secs();
     let path = home.join(BACKGROUND_NEXT);
@@ -92,7 +166,8 @@ fn reserve_background_call() -> anyhow::Result<bool> {
         Err(error) => return Err(error.into()),
     };
     let reserved_until = next.max(now).saturating_add(BACKGROUND_CALL_INTERVAL_SECS);
-    if reserved_until - now > BACKGROUND_BURST * BACKGROUND_CALL_INTERVAL_SECS {
+    if reserved_until - now > (BACKGROUND_BURST - protected_slots(&home)) * BACKGROUND_CALL_INTERVAL_SECS {
+        update_waiters(&home, true)?;
         return Ok(false);
     }
     atomic_write(&path, &reserved_until.to_string())?;
@@ -148,9 +223,7 @@ impl GhCall {
         if self.class == "api rate_limit" || self.class.starts_with("auth ") {
             return None;
         }
-        let (outcome, message) = if let Some(remaining) = backoff_remaining()
-            && backoff_cause().is_none_or(|cause| cause.limit.holds(&self.class))
-        {
+        let (outcome, message) = if let Some(remaining) = backoff_for(|| self.class.clone()) {
             ("backoff", refusal(remaining))
         } else if self.background {
             let reason = match reserve_background_call() {
@@ -406,6 +479,12 @@ pub struct Cause {
     pub armed_at: u64,
 }
 
+/// The locked reservation failed before launch. A remote 429 also returns
+/// a temporary failure, but it has already spent a call.
+pub fn background_refusal(output: &Output) -> Option<String> {
+    local_refusal(output).filter(|message| message.starts_with(BACKGROUND_REFUSAL))
+}
+
 pub fn local_refusal(output: &Output) -> Option<String> {
     (output.status.code() == Some(TEMPFAIL_EXIT))
         .then(|| String::from_utf8_lossy(&output.stderr).trim().to_string())
@@ -475,19 +554,38 @@ pub fn shared_read_by<E>(
     ttl_for: impl Fn(&[u8]) -> Duration,
     fetch: impl FnOnce() -> Result<Vec<u8>, E>,
 ) -> Result<Vec<u8>, E> {
+    shared_observation(key, UNIX_EPOCH, ttl_for, fetch).map(|(bytes, _)| bytes)
+}
+
+/// Bind the observation time to the same file as its body. A concurrent
+/// replacement must not give an old answer the timestamp of a newer one.
+fn shared_observation<E>(
+    key: &str,
+    since: SystemTime,
+    ttl_for: impl Fn(&[u8]) -> Duration,
+    fetch: impl FnOnce() -> Result<Vec<u8>, E>,
+) -> Result<(Vec<u8>, SystemTime), E> {
+    let read = || {
+        let started = SystemTime::now();
+        fetch().map(|bytes| (bytes, started))
+    };
     if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
-        return fetch();
+        return read();
     }
-    let Some(dir) = cas_home().map(|home| home.join("gh-cache")) else { return fetch() };
+    let Some(dir) = cas_home().map(|home| home.join("gh-cache")) else { return read() };
     let name = cache_name(key);
     let path = dir.join(format!("{name}.json"));
-    let fresh = |path: &Path| -> Option<Vec<u8>> {
-        let age = std::fs::metadata(path).and_then(|meta| meta.modified()).ok()?.elapsed().ok()?;
-        let bytes = std::fs::read(path).ok()?;
-        (age < ttl_for(&bytes)).then_some(bytes)
+    let fresh = || {
+        use std::io::Read;
+        let mut file = std::fs::File::open(&path).ok()?;
+        let observed = file.metadata().ok()?.modified().ok()?;
+        if observed < since { return None; }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        (observed.elapsed().ok()? < ttl_for(&bytes)).then_some((bytes, observed))
     };
-    if let Some(bytes) = fresh(&path) {
-        return Ok(bytes);
+    if let Some(answer) = fresh() {
+        return Ok(answer);
     }
     let _ = std::fs::create_dir_all(&dir);
     let lock = std::fs::OpenOptions::new()
@@ -496,12 +594,13 @@ pub fn shared_read_by<E>(
         .write(true)
         .open(dir.join(format!("{name}.lock")));
     let _held = lock.ok().filter(|file| fs2::FileExt::lock_exclusive(file).is_ok());
-    if let Some(bytes) = fresh(&path) {
-        return Ok(bytes);
+    if let Some(answer) = fresh() {
+        return Ok(answer);
     }
-    let bytes = fetch()?;
-    remember(key, &bytes);
-    Ok(bytes)
+    let (bytes, observed) = read()?;
+    remember_at(key, &bytes, observed);
+    let _ = std::fs::remove_file(path.with_extension("prior"));
+    Ok((bytes, observed))
 }
 
 /// A conditional GitHub read's answer (cas-2c0b8).
@@ -520,7 +619,18 @@ pub fn conditional_read_by<E>(
     ttl_for: impl Fn(&[u8]) -> Duration,
     fetch: impl FnOnce(Option<&str>) -> Result<Conditional, E>,
 ) -> Result<Vec<u8>, E> {
-    shared_read_by(key, ttl_for, || {
+    conditional_read_since(key, UNIX_EPOCH, ttl_for, fetch).map(|(bytes, _)| bytes)
+}
+
+/// Only reuse an answer validated since the observation it depends on.
+/// A 304 advances the observation time just like a new body.
+pub fn conditional_read_since<E>(
+    key: &str,
+    since: SystemTime,
+    ttl_for: impl Fn(&[u8]) -> Duration,
+    fetch: impl FnOnce(Option<&str>) -> Result<Conditional, E>,
+) -> Result<(Vec<u8>, SystemTime), E> {
+    shared_observation(key, since, ttl_for, || {
         let stored = stored_with_etag(key);
         match fetch(stored.as_ref().map(|(_, etag)| etag.as_str()))? {
             Conditional::NotModified => Ok(stored.map(|(body, _)| body).unwrap_or_default()),
@@ -551,7 +661,8 @@ fn stored_with_etag(key: &str) -> Option<(Vec<u8>, String)> {
     let path = etag_path(key)?;
     let tag = std::fs::read_to_string(&path).ok()?;
     let (hash, etag) = tag.split_once('\t')?;
-    let body = std::fs::read(path.with_extension("json")).ok()?;
+    let body = std::fs::read(path.with_extension("json"))
+        .or_else(|_| std::fs::read(path.with_extension("prior"))).ok()?;
     (hash == format!("{:016x}", fnv(&body))).then(|| (body, etag.to_string()))
 }
 
@@ -580,6 +691,10 @@ pub fn included(stdout: &[u8]) -> (Option<u16>, Option<String>, &[u8]) {
 /// cas-cf7d: keep one answer under `key` for [`remembered`] to return,
 /// including a failure, which [`shared_read_by`] never shares.
 pub fn remember(key: &str, bytes: &[u8]) {
+    remember_at(key, bytes, SystemTime::now());
+}
+
+fn remember_at(key: &str, bytes: &[u8], observed: SystemTime) {
     if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return;
     }
@@ -587,7 +702,11 @@ pub fn remember(key: &str, bytes: &[u8]) {
     let _ = std::fs::create_dir_all(&dir);
     let name = cache_name(key);
     let staging = dir.join(format!("{name}.{}", std::process::id()));
-    if std::fs::write(&staging, bytes).is_ok() {
+    // A subscription created while the request was in flight must revalidate.
+    if let Ok(mut file) = std::fs::File::create(&staging)
+        && file.write_all(bytes).is_ok()
+        && file.set_modified(observed).is_ok()
+    {
         let _ = std::fs::rename(&staging, dir.join(format!("{name}.json")));
     }
 }
@@ -614,7 +733,9 @@ pub fn invalidate(key: &str) {
         return;
     }
     if let Some(dir) = cas_home().map(|home| home.join("gh-cache")) {
-        let _ = std::fs::remove_file(dir.join(format!("{}.json", cache_name(key))));
+        let path = dir.join(format!("{}.json", cache_name(key)));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("prior"));
     }
 }
 
@@ -622,20 +743,13 @@ pub fn invalidate(key: &str) {
 /// a commit GitHub does not have stays remembered (cas-cf7d).
 pub const UNFINISHED_CHECK_RUNS_TTL: Duration = Duration::from_secs(180);
 
-/// How long a commit's check-runs answer is shared (cas-0bc1, cas-ce88): three
-/// minutes while any check is unfinished, ten once all have completed. The CI
-/// watch reads the run list every poll and answers any change in a commit's
-/// runs, a finish included, with [`invalidate`]; the lifetimes only bound a
-/// change it cannot see. Each pending commit costs about 20 reads an hour.
-pub fn check_runs_ttl(bytes: &[u8]) -> Duration {
-    let finished = serde_json::from_slice::<serde_json::Value>(bytes)
-        .ok()
-        .and_then(|answer| answer.get("check_runs")?.as_array().cloned())
-        .is_some_and(|runs| {
-            !runs.is_empty()
-                && runs.iter().all(|run| run.get("status").and_then(|status| status.as_str()) == Some("completed"))
-        });
-    if finished { Duration::from_secs(600) } else { UNFINISHED_CHECK_RUNS_TTL }
+pub fn check_runs_ttl(bytes: &[u8], unfinished: Duration) -> Duration {
+    let finished = serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|answer| {
+        answer["check_runs"].as_array().is_some_and(|runs| {
+            !runs.is_empty() && runs.iter().all(|run| run["status"] == "completed" && run["conclusion"].is_string())
+        })
+    });
+    if finished { Duration::from_secs(600) } else { unfinished }
 }
 
 /// A shared answer's lifetime less up to a tenth, by a fixed share of its key
@@ -647,13 +761,82 @@ pub fn jittered(ttl: Duration, key: &str) -> Duration {
     ttl.mul_f64(1.0 - f64::from(share) / 1000.0)
 }
 
+pub fn ci_host() -> String {
+    std::env::var("GH_HOST").ok().filter(|host| !host.is_empty()).unwrap_or_else(|| "github.com".into())
+}
+
+/// Share watcher answers only within the same gh host and credential context.
+/// A gh auth switch rewrites hosts.yml even when the token lives in a keyring.
+pub fn ci_cache_key(key: &str) -> String {
+    ci_cache_key_for_host(key, &ci_host())
+}
+
+pub fn ci_cache_key_for_host(key: &str, host: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(host.as_bytes());
+    digest.update([0]);
+    for name in ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"] {
+        digest.update(std::env::var_os(name).unwrap_or_default().as_encoded_bytes());
+        digest.update([0]);
+    }
+    let config = std::env::var_os("GH_CONFIG_DIR").map(PathBuf::from)
+        .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(|dir| PathBuf::from(dir).join("gh")))
+        .or_else(|| dirs::home_dir().map(|dir| dir.join(".config/gh")));
+    if let Some(dir) = config {
+        digest.update(dir.as_os_str().as_encoded_bytes());
+        if let Ok(stamp) = std::fs::metadata(dir.join("hosts.yml")).and_then(|meta| meta.modified()) {
+            digest.update(format!("{stamp:?}"));
+        }
+    }
+    format!("{key} {:x}", digest.finalize())
+}
+
+/// Keep a pending standing read at its original age only for the same
+/// (run, attempt, suite) set. A newer check fetch wins the race.
+pub fn fence_check_runs(
+    repo: &str, sha: &str, observed: SystemTime, attempts: &[(u64, u64, u64)],
+    pending: impl FnOnce(&[u8]) -> bool,
+) {
+    if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() { return; }
+    let Some(dir) = cas_home().map(|home| home.join("gh-cache")) else { return };
+    let key = check_runs_key(repo, sha, &ci_host());
+    let name = cache_name(&key);
+    let path = dir.join(format!("{name}.json"));
+    let lock = dir.join(format!("{name}.lock"));
+    if !path.exists() && !lock.exists() { return; }
+    let Ok(mut held) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock) else { return };
+    if fs2::FileExt::lock_exclusive(&held).is_err() { return; }
+    // The lock belongs to this check key across both listing paths. Keep
+    // attempt identity here without touching the check body's timestamp.
+    type Observation = (SystemTime, Vec<(u64, u64, u64)>);
+    let previous = std::fs::read(&lock).ok().and_then(|bytes| serde_json::from_slice::<Observation>(&bytes).ok());
+    if previous.as_ref().is_some_and(|(time, _)| *time > observed) { return; }
+    let same = previous.as_ref().is_some_and(|(_, runs)| runs == attempts);
+    if previous.as_ref().is_none_or(|(time, _)| *time < observed) && held.set_len(0).is_ok() {
+        let _ = serde_json::to_writer(&mut held, &(observed, attempts));
+    }
+    if std::fs::metadata(&path).and_then(|meta| meta.modified()).is_ok_and(|time| time < observed) {
+        // A suite identifies the initial attempt. Reruns can reuse it.
+        let initial = previous.is_none() && attempts.iter().all(|(_, attempt, _)| *attempt == 1);
+        if !attempts.is_empty() && (same || initial) && std::fs::read(&path).is_ok_and(|bytes| pending(&bytes)) {
+            return;
+        }
+        if path.with_extension("etag").exists() {
+            let _ = std::fs::rename(&path, path.with_extension("prior"));
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 /// The shared key of one commit's check-runs answer, for every reader.
-pub fn check_runs_key(repo: &str, sha: &str) -> String {
-    format!("check-runs {repo} {sha}")
+pub fn check_runs_key(repo: &str, sha: &str, host: &str) -> String {
+    ci_cache_key_for_host(&format!("check-runs {repo} {sha}"), host)
 }
 
 pub fn stored_check_runs(repo: &str, sha: &str) -> Option<Vec<u8>> {
-    let name = cache_name(&check_runs_key(repo, sha));
+    let name = cache_name(&check_runs_key(repo, sha, "github.com"));
     std::fs::read(cas_home()?.join("gh-cache").join(format!("{name}.json"))).ok()
 }
 
@@ -739,6 +922,14 @@ pub fn backoff_remaining() -> Option<Duration> {
     let until = read_stamp()?;
     let now = now_secs();
     (until > now).then(|| Duration::from_secs(until - now))
+}
+
+/// Allow a standing watcher to defer before submitting a known-held call.
+pub fn backoff_for(class: impl FnOnce() -> String) -> Option<Duration> {
+    if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
+        return None;
+    }
+    backoff_remaining().filter(|_| backoff_cause().is_none_or(|cause| cause.limit.holds(&class())))
 }
 
 /// What armed the standing backoff, or `None` when none stands or its stamp

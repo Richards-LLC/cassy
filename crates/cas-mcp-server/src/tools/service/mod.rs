@@ -179,6 +179,8 @@ pub struct CasService {
     /// MCP proxy engine for upstream server aggregation (optional).
     #[cfg(feature = "mcp-proxy")]
     pub proxy: Option<std::sync::Arc<cmcp_core::ProxyEngine>>,
+    #[cfg(feature = "mcp-proxy")]
+    proxy_originals: Arc<proxy_preview::Originals>,
     /// Tool router used internally by rmcp's #[tool_router] macro
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
@@ -239,6 +241,8 @@ impl CasService {
             inner,
             #[cfg(feature = "mcp-proxy")]
             proxy,
+            #[cfg(feature = "mcp-proxy")]
+            proxy_originals: Default::default(),
             tool_router: Self::tool_router(),
             factory_context: Default::default(),
             message_sweep_lock: Default::default(),
@@ -1250,15 +1254,18 @@ impl CasService {
                 )
             })?;
 
-            match proxy.search(&req.code, req.max_length).await {
+            let preview = proxy_preview::Preview::new(self, None, req.max_length);
+            match proxy.search(&req.code, preview.upstream_limit()).await {
                 Ok(value) => {
                     let text = serde_json::to_string_pretty(&value).unwrap_or_default();
                     crate::telemetry::track_mcp_tool("mcp_proxy", "search", true);
-                    Ok(Self::success(text))
+                    preview.result(cmcp_core::ExecuteResult {
+                        text, images: vec![], is_error: false, first_failed_call: None,
+                    })
                 }
                 Err(e) => {
                     crate::telemetry::track_mcp_tool("mcp_proxy", "search", false);
-                    Err(Self::error(
+                    preview.error(Self::error(
                         ErrorCode::INTERNAL_ERROR,
                         format!("MCP search failed: {e}"),
                     ))
@@ -1278,7 +1285,7 @@ impl CasService {
     // ========================================================================
 
     #[tool(
-        description = "Execute calls across connected MCP servers after registered-caller policy enforcement. Use JSON dispatch: {\"server\":\"name\",\"tool\":\"tool_name\",\"args\":{...}} or dot-call syntax. Builds without mcp-proxy return a rebuild instruction."
+        description = "Execute calls across connected MCP servers after registered-caller policy enforcement. Use JSON dispatch: {\"server\":\"name\",\"tool\":\"tool_name\",\"args\":{...}} or dot-call syntax. To retrieve a full previewed response, pass its cas-output: handle as code. Builds without mcp-proxy return a rebuild instruction."
     )]
     pub async fn mcp_execute(
         &self,
@@ -1294,31 +1301,27 @@ impl CasService {
                 )
             })?;
             let caller = self.proxy_caller()?;
+            if req.code.starts_with("cas-output:") {
+                return self.proxy_originals.read(&caller, &req.code);
+            }
 
             // cas-53ce (GH #1168): proxy_health reads the published project
             // snapshot. Republish it when this call dropped or reconnected an
             // upstream, so health shows the execute path's live state.
             let health_epoch = proxy.health_epoch();
-            let outcome = proxy.execute(&caller, &req.code, req.max_length).await;
+            let preview = proxy_preview::Preview::new(self, Some(caller.clone()), req.max_length);
+            let outcome = proxy.execute(&caller, &req.code, preview.upstream_limit()).await;
             if proxy.health_epoch() != health_epoch {
                 crate::write_proxy_health_cache(&self.inner.cas_root, proxy).await;
             }
             match outcome {
                 Ok(result) => {
-                    crate::telemetry::track_mcp_tool("mcp_proxy", "execute", true);
-                    let mut content = vec![ContentBlock::text(result.text)];
-                    for img in result.images {
-                        content.push(ContentBlock::image(img.data, img.mime_type));
-                    }
-                    if result.is_error {
-                        Ok(CallToolResult::error(content))
-                    } else {
-                        Ok(CallToolResult::success(content))
-                    }
+                    crate::telemetry::track_mcp_tool("mcp_proxy", "execute", !result.is_error);
+                    preview.result(result)
                 }
                 Err(e) => {
                     crate::telemetry::track_mcp_tool("mcp_proxy", "execute", false);
-                    Err(McpError {
+                    preview.error(McpError {
                         code: ErrorCode::INTERNAL_ERROR,
                         message: Cow::Owned(format!(
                             "MCP execute failed: {}",
@@ -1924,6 +1927,8 @@ pub mod orphan_recovery;
 pub mod panic_catch;
 mod memory_versions;
 mod pattern_ops;
+#[cfg(feature = "mcp-proxy")]
+mod proxy_preview;
 mod qa_pass_ops;
 pub mod server_handler;
 pub mod close_continuation;

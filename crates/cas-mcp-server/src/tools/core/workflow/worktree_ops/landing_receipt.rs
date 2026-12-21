@@ -229,16 +229,6 @@ pub(super) fn judge(policy: &Policy, runs: &[serde_json::Value]) -> Jobs {
     judged.into_iter().min_by_key(rank).unwrap_or(Jobs::NoRuns)
 }
 
-/// Whether a run's first required job passed and none failed. On cas-src that
-/// job is the suite archive build: the tree compiles, so a review of it is
-/// worth starting while the shards run.
-pub(super) fn build_green(policy: &Policy, runs: &[serde_json::Value]) -> bool {
-    let required = |run: &&serde_json::Value| text(run, "name").map(job_name)
-        .is_some_and(|job| policy.required_jobs.iter().any(|pattern| matches(pattern, job)));
-    !matches!(judge(policy, runs), Jobs::Red { .. })
-        && runs.iter().filter(required).any(|run| text(run, "conclusion") == Some("success"))
-}
-
 pub(super) fn git_line(cwd: &Path, args: &[&str]) -> Result<String, String> {
     let deadline = crate::bounded_process::Deadline::after(BRANCH_CI_LOOKUP_TIMEOUT);
     Ok(String::from_utf8_lossy(&ci_git(cwd, args, deadline)?).trim().to_string())

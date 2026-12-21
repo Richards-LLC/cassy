@@ -6,7 +6,7 @@
 //! failing one keeps 5000 characters from each end of only its first
 //! `BASH_MAX_OUTPUT_LENGTH` characters, silently dropping the rest. So a
 //! pane gets no such variable. Its PostToolUse hook shortens an oversized
-//! successful Bash result to its head and tail, with the omitted size
+//! successful Bash result to its head and tail, with the original size
 //! counted, the way a Codex pane's `tool_output_token_limit` does.
 //!
 //! Results Claude has already saved to a file (past 30,000 characters, the
@@ -14,10 +14,8 @@
 //! command's excerpt is never over 10,000 characters.
 
 use cas_core::hooks::{HookInput, HookOutput};
+use cas_runtime::tool_preview::{preview_text, text_budget};
 use serde_json::Value;
-
-/// Characters per token the cap assumes.
-const CHARS_PER_TOKEN: usize = 4;
 
 /// `output`, shortening the Bash result in `input` when the pane's cap
 /// (`CAS_FACTORY_TOOL_OUTPUT_TOKENS`) is set and the result is over it.
@@ -34,7 +32,7 @@ fn capped_response(input: &HookInput) -> Option<Value> {
     {
         return None;
     }
-    let budget = cas_pty::tool_output_tokens()? as usize * CHARS_PER_TOKEN;
+    let budget = text_budget()?;
     let mut response = input.tool_response.clone()?;
     let fields = response.as_object_mut()?;
     if fields.contains_key("persistedOutputPath")
@@ -42,27 +40,33 @@ fn capped_response(input: &HookInput) -> Option<Value> {
     {
         return None;
     }
-    let kept = head_and_tail(fields.get("stdout")?.as_str()?, budget)?;
-    fields.insert("stdout".to_string(), Value::String(kept));
-    Some(response)
-}
-
-/// The first and last `budget / 2` characters of `text` around a count of
-/// what was left out; `None` when `text` fits.
-fn head_and_tail(text: &str, budget: usize) -> Option<String> {
-    let total = text.chars().count();
-    if total <= budget {
+    let stdout = fields
+        .get("stdout")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let stderr = fields
+        .get("stderr")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if stdout.len() + stderr.len() <= budget {
         return None;
     }
-    let half = budget / 2;
-    let head_end = text.char_indices().nth(half)?.0;
-    let tail_start = text.char_indices().nth(total - half)?.0;
-    let omitted_tokens = (total - 2 * half).div_ceil(CHARS_PER_TOKEN);
-    Some(format!(
-        "{}\n… ~{omitted_tokens} tokens omitted …\n{}",
-        &text[..head_end],
-        &text[tail_start..]
-    ))
+    // A short stream keeps its share intact. Split the rest between long streams.
+    let err_budget = stderr
+        .len()
+        .min((budget / 2).max(budget.saturating_sub(stdout.len())));
+    let out = preview_text(stdout, budget - err_budget);
+    let err = preview_text(stderr, err_budget);
+    if out.is_none() && err.is_none() {
+        return None;
+    }
+    if let Some(text) = out {
+        fields.insert("stdout".into(), Value::String(text));
+    }
+    if let Some(text) = err {
+        fields.insert("stderr".into(), Value::String(text));
+    }
+    Some(response)
 }
 
 #[cfg(test)]
@@ -86,30 +90,38 @@ mod tests {
         stdout.as_str().map(str::to_string)
     }
 
-    /// The measured shape of Claude 2.1.339's result for `seq 1 4000` (18,892
-    /// characters, a third past a 4000-token cap's 16,000).
     #[test]
-    fn an_oversized_success_keeps_its_head_and_tail_and_counts_the_rest() {
-        let mut env = TestEnvGuard::new();
+    fn an_oversized_success_keeps_its_head_and_tail_and_saves_both_streams() {
+        let mut env = TestEnvGuard::temp_home();
+        let home = env.home().to_owned();
+        env.set("TMPDIR", &home);
         env.set(TOOL_OUTPUT_TOKENS_ENV, "4000");
-        let numbers: Vec<String> = (1..=4000).map(|n| n.to_string()).collect();
-        let stdout = numbers.join("\n");
-        let result =
-            bash_result(serde_json::json!({"stdout": stdout, "stderr": "", "interrupted": false}));
-
-        let kept = stdout_the_model_reads(&result).expect("over the cap, so shortened");
-
-        assert!(kept.starts_with("1\n2\n3\n"), "the head survives");
-        assert!(kept.ends_with("\n3999\n4000"), "the final line survives");
-        let omitted = (stdout.chars().count() - 16_000).div_ceil(4);
-        assert!(
-            kept.contains(&format!("~{omitted} tokens omitted")),
-            "{kept}"
-        );
-        assert!(
-            kept.chars().count() < 16_100,
-            "within the cap plus its marker"
-        );
+        let stdout = (1..=4000)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let stderr = format!("warning {} last diagnostic", "猫".repeat(4000));
+        let input = bash_result(serde_json::json!({
+            "stdout": stdout, "stderr": stderr, "interrupted": false, "exitCode": 0
+        }));
+        let wire = serde_json::to_value(cap_bash_result(HookOutput::empty(), &input)).unwrap();
+        let result = &wire["hookSpecificOutput"]["updatedToolOutput"];
+        assert_eq!(result["exitCode"], 0);
+        assert_eq!(result["interrupted"], false);
+        for (key, original) in [("stdout", stdout), ("stderr", stderr)] {
+            let kept = result[key].as_str().unwrap();
+            assert!(kept.len() <= 8000 && kept.starts_with(&original[..5]));
+            assert!(kept.ends_with(&original[original.len() - 5..]));
+            assert!(kept.contains(&format!("{} bytes total", original.len())));
+            let path = kept
+                .split_once("full output at ")
+                .unwrap()
+                .1
+                .lines()
+                .next()
+                .unwrap();
+            assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+        }
     }
 
     #[test]

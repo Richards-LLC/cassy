@@ -104,7 +104,7 @@ pub(crate) fn request_merge_text(
 /// `in_reply_to` in the coordination `message` tool: the referenced row must
 /// exist and be a supervisor→operator turn of this factory session, the
 /// queued text carries the explicit reply reference the supervisor's inbox
-/// renders, and the ask is confirmed (`acked_via = 'explicit_ack'`) so it
+/// renders, and a verified reply confirms the ask (`acked_via = 'explicit_ack'`) so it
 /// stops reading as unanswered.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn enqueue_commander_message(
@@ -187,7 +187,7 @@ pub(crate) fn enqueue_commander_message_with_client_ref(
         Some(&attribution_json),
         &operator,
     )?;
-    if let Some(notification_id) = in_reply_to {
+    if let Some(notification_id) = in_reply_to.filter(|_| operator.verified) {
         queue
             .ack(notification_id)
             .context(ReplyQueuedAskUnconfirmed)

@@ -535,13 +535,84 @@ pub fn sweep_candidate_ci(repo: &Path, worker: &str, delete: impl Fn(&str) -> bo
     }
 }
 
-/// cas-8ac3: delete the ref of a landing candidate that left its queue
-/// (landed, rebuilt or red), only while it still names that commit.
+/// The landing queue retires a spent proof under its lock. Only the caller
+/// that deleted the pinned ref can cancel its run, outside the queue lock.
 pub fn retire_candidate_ci(repo: &Path, reference: &str, sha: &str) {
-    if !crate::worktree::GitOperations::new(repo.to_path_buf()).has_origin_remote() { return; }
+    drop(retire_candidate(repo, reference, sha));
+}
+
+fn retire_candidate(repo: &Path, reference: &str, sha: &str) -> Option<std::thread::JoinHandle<()>> {
+    let (prefix, suffix) = reference.rsplit_once('/')?;
+    let worker = prefix.strip_prefix("factory/candidate/")?;
+    if suffix != sha || !crate::factory_delivery_wake::full_sha(sha)
+        || candidate_branch_prefix(worker).is_none() || !git_has_origin_remote(repo)
+    {
+        return None;
+    }
+    let origin = candidate_origin(repo);
     if let Err(error) = delete_candidate_ci_refs(repo, &[(format!("refs/heads/{reference}"), sha.to_owned())]) {
         tracing::warn!(%reference, %error, "landing candidate ref cleanup deferred");
+        return None;
     }
+    let origin = origin?;
+    let gh = crate::github_repo::gh_binary();
+    let (repo, reference, sha) = (repo.to_owned(), reference.to_owned(), sha.to_owned());
+    std::thread::Builder::new().name("retire-candidate-ci".into()).spawn(move || {
+        if let Some(id) = cancel_retired_run(&repo, &gh, &origin, &reference, &sha) {
+            tracing::info!(%reference, %origin, id, "requested cancellation of retired candidate CI");
+        }
+    }).ok()
+}
+
+// Verify the configured identity without relying on a cached slug after a
+// remote change. Multiple URLs or a separate push URL are ambiguous.
+fn candidate_origin(repo: &Path) -> Option<String> {
+    let config = git_isolated(repo, &["config", "--get-regexp", r"^remote\.origin\.(url|pushurl)$"]).ok()?;
+    let url = config.strip_prefix("remote.origin.url ")?;
+    let slug = crate::github_repo::origin_slug(repo, Duration::from_secs(2)).ok()??;
+    (!url.contains('\n') && crate::git_evidence::parse_origin_url(url)?.full_name() == slug).then_some(slug)
+}
+
+fn cancel_retired_run(repo: &Path, gh: &Path, origin: &str, reference: &str, sha: &str) -> Option<u64> {
+    let _background = crate::gh_budget::background();
+    let timeout = Duration::from_secs(10);
+    let deadline = Deadline::after(timeout);
+    // Follow GitHub's spelling and redirects for Actions, but recheck the
+    // configured origin that owned the deletion before sending the POST.
+    let canonical = crate::github_repo::resolve_slug(origin, repo, gh, deadline.remaining()).ok()?.canonical;
+    let api = |method: &str, path: &str| {
+        let mut command = Command::new(gh);
+        command.current_dir(repo).env("GH_HOST", "github.com")
+            .args(["api", "-X", method, &format!("repos/{canonical}/actions/{path}")]);
+        let output = run_command(&mut command, deadline, timeout).ok()?;
+        output.status.success().then_some(output.stdout)
+    };
+    let list = api("GET", &format!("workflows/candidate.yml/runs?event=push&head_sha={sha}&branch={reference}"))?;
+    let response: serde_json::Value = serde_json::from_slice(&list).ok()?;
+    let runs = response["workflow_runs"].as_array()?;
+    if response["total_count"].as_u64()? != runs.len() as u64 { return None; }
+    let matches_repo = |repo: &serde_json::Value| {
+        repo["full_name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(&canonical))
+    };
+    let mut active = runs.iter().filter(|run| {
+        matches_repo(&run["repository"]) && matches_repo(&run["head_repository"])
+            && run["path"] == ".github/workflows/candidate.yml" && run["event"] == "push"
+            && run["head_branch"] == reference && run["head_sha"] == sha
+            && matches!(run["status"].as_str(), Some("queued" | "in_progress"))
+            && run.get("conclusion").is_some_and(serde_json::Value::is_null)
+    });
+    let id = active.next()?["id"].as_u64()?;
+    // A late response cannot spend a recreated ref or a commit now reachable
+    // from a branch. Completion racing the POST is terminal, never retried.
+    if id == 0 || active.next().is_some()
+        || !git_isolated(repo, &["for-each-ref", "--contains", sha, "--count=1", "refs/heads", "refs/remotes"]).ok()?.is_empty()
+        || !git_isolated(repo, &["ls-remote", "--heads", "origin", &format!("refs/heads/{reference}")]).ok()?.is_empty()
+        || candidate_origin(repo).as_deref() != Some(origin)
+    {
+        return None;
+    }
+    api("POST", &format!("runs/{id}/cancel"))?;
+    Some(id)
 }
 
 pub fn clean_landed_candidate_ci(repo: &Path, branch: &str, source: &str) {
@@ -1923,6 +1994,151 @@ async fn attempt(
             Ok(true)
         }
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn retirement_only_cancels_the_spent_candidate_once() {
+    use serde_json::json;
+    use std::fs;
+    use std::io::Write;
+
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    let run = |args: &[&str]| git(repo, args).unwrap();
+    let origin = "https://github.com/acme/cas.git";
+    run(&["init", "-b", "main"]);
+    run(&["init", "--bare", "origin.git"]);
+    run(&["remote", "add", "origin", origin]);
+    let local = format!("url.{}.insteadOf", repo.join("origin.git").display());
+    run(&["config", &local, origin]);
+    run(&["config", "user.email", "fixture@example.test"]);
+    run(&["config", "user.name", "Fixture"]);
+    run(&["commit", "--allow-empty", "-m", "base"]);
+    let sha = run(&["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "spent"]);
+    let next = run(&["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "replacement"]);
+    let reference = format!("factory/candidate/a/{sha}");
+    let replacement = format!("factory/candidate/a/{next}");
+    let publish = |head: &str| run(&["push", "origin", &format!("{head}:refs/heads/{reference}")]);
+    run(&["push", "origin", "main", &format!("{next}:refs/heads/{replacement}")]);
+    let gh = repo.join("gh");
+    crate::test_paths::warm_stub(&gh, r#"#!/bin/sh
+set -eu
+test "$GH_HOST" = github.com
+if test "$1 $2" = "repo view"; then
+    case "$3" in
+      acme/cas|former/project) echo '{"nameWithOwner":"Acme/Cas"}' ;;
+      *) exit 97 ;;
+    esac
+    exit 0
+fi
+test "$1" = api
+echo "$3 $4" >> requests
+case "$3" in
+  GET)
+    if test -p release; then read -r signal < release; fi
+    if test -f switch-origin; then git remote set-url origin https://github.com/acme/cas.git; fi
+    if test -f reclaim; then git --git-dir=origin.git update-ref "$REF" "$SHA"; fi
+    cat runs.json ;;
+  POST)
+    if test -f completed; then echo 'HTTP 409' >&2; exit 1; fi ;;
+  *) exit 97 ;;
+esac
+"#);
+    env.set(crate::github_repo::GH_BIN_ENV, gh);
+    env.set("REF", format!("refs/heads/{reference}"));
+    env.set("SHA", &sha);
+    let spent = json!({
+        "id": 50844763534_u64, "head_branch": reference, "head_sha": sha,
+        "path": ".github/workflows/candidate.yml", "event": "push",
+        "repository": {"full_name":"Acme/Cas"}, "head_repository": {"full_name":"Acme/Cas"},
+        "status": "in_progress", "conclusion": null
+    });
+    let mut current = spent.clone();
+    current["id"] = json!(50845598520_u64);
+    current["head_branch"] = json!(replacement);
+    current["head_sha"] = json!(next);
+    let mut runs = vec![current, spent.clone()];
+    for (key, value) in [
+        ("head_branch", "main"), ("head_branch", "factory/a"), ("head_branch", &format!("factory/candidate/b/{sha}")),
+        ("head_sha", next.as_str()), ("path", ".github/workflows/release.yml"),
+        ("status", "completed"), ("event", "workflow_dispatch"), ("conclusion", "success"),
+        ("repository", "foreign"), ("head_repository", "fork"),
+    ] {
+        let mut other = spent.clone();
+        other["id"] = json!(runs.len());
+        other[key] = if key.ends_with("repository") { json!({"full_name":value}) } else { json!(value) };
+        runs.push(other);
+    }
+    let respond = |rows: &[serde_json::Value]| fs::write(repo.join("runs.json"),
+        json!({"total_count": rows.len(), "workflow_runs": rows}).to_string()).unwrap();
+    respond(&runs);
+    let retire = || retire_candidate(repo, &reference, &sha).unwrap().join().unwrap();
+    let calls = || fs::read_to_string(repo.join("requests")).unwrap();
+    publish(&sha);
+    // The lookup cannot complete until retirement gives the queue control back.
+    assert!(Command::new("mkfifo").current_dir(repo).arg("release").status().unwrap().success());
+    let mut release = fs::OpenOptions::new().read(true).write(true).open(repo.join("release")).unwrap();
+    let lookup = retire_candidate(repo, &reference, &sha).unwrap();
+    writeln!(release, "continue").unwrap();
+    lookup.join().unwrap();
+    fs::remove_file(repo.join("release")).unwrap();
+    assert!(retire_candidate(repo, &reference, &sha).is_none(), "lease already spent");
+    assert!(git_origin_lacks_branch(repo, &reference));
+    let first = calls();
+    let requests: Vec<_> = first.lines().map(|line| line.split_once(' ').unwrap()).collect();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].0, "GET");
+    let (path, query) = requests[0].1.split_once('?').unwrap();
+    assert_eq!(path, "repos/Acme/Cas/actions/workflows/candidate.yml/runs");
+    assert!(query.contains(&format!("head_sha={sha}")));
+    assert_eq!(requests[1], ("POST", "repos/Acme/Cas/actions/runs/50844763534/cancel"));
+
+    // A renamed repository resolves to the same run. Completion after
+    // selection must not retry or affect the replacement.
+    let alias = "https://github.com/former/project.git";
+    run(&["config", "--add", &local, alias]);
+    run(&["remote", "set-url", "origin", alias]);
+    fs::write(repo.join("completed"), "").unwrap();
+    publish(&sha);
+    retire();
+    assert_eq!(calls(), first.repeat(2));
+    // Even another alias of the same repository cannot inherit the lease.
+    fs::write(repo.join("switch-origin"), "").unwrap();
+    publish(&sha);
+    retire();
+    assert_eq!(run(&["config", "--get", "remote.origin.url"]), origin);
+    assert_eq!(calls().matches("POST").count(), 2);
+    fs::remove_file(repo.join("switch-origin")).unwrap();
+    fs::write(repo.join("reclaim"), "").unwrap();
+    publish(&sha);
+    retire();
+    assert!(!git_origin_lacks_branch(repo, &reference), "ref reclaimed during lookup");
+    fs::remove_file(repo.join("reclaim")).unwrap();
+    let mut duplicate = spent;
+    duplicate["id"] = json!(50844763535_u64);
+    duplicate["status"] = json!("queued");
+    runs.push(duplicate);
+    respond(&runs);
+    retire();
+    runs.pop();
+    respond(&runs);
+    publish(&next);
+    assert!(retire_candidate(repo, &reference, &sha).is_none(), "changed lease");
+    assert!(run(&["ls-remote", "origin", &reference]).starts_with(&next));
+    run(&["push", "origin", &format!("+{sha}:refs/heads/{reference}")]);
+    run(&["update-ref", "refs/heads/main", &sha]);
+    retire();
+    assert_eq!(calls().matches("POST").count(), 2, "reclaimed, ambiguous and landed runs protected");
+    assert!(run(&["ls-remote", "origin", &replacement]).starts_with(&next));
+    env.set("CAS_TEST_GH_BUDGET", "1");
+    crate::gh_budget::set_backoff(Duration::from_secs(120));
+    let before = calls();
+    publish(&sha);
+    retire();
+    assert_eq!(calls(), before);
+    assert!(git_origin_lacks_branch(repo, &reference));
 }
 
 #[cfg(test)]

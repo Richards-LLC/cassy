@@ -1,6 +1,99 @@
 use super::*;
 use crate::factory::director::SupervisorStallDetector;
 
+fn successful_release_sha(watch: &cas_store::Reminder) -> Option<String> {
+    use crate::factory::daemon::runtime::ci_watch::parse_ci_completed;
+
+    let filter = watch.trigger_filter.as_ref()?;
+    let event = watch.fired_event.as_ref()?;
+    let result = &event["data"];
+    if !watch.observed_completion() || watch.trigger_event.as_deref() != Some("ci_completed")
+        || filter["delivery_wake"] == true || event["event_type"] != "ci_completed"
+        || result["outcome"] != "success"
+    {
+        return None;
+    }
+    let sha = parse_ci_completed(filter).ok()?.sha;
+    if result["sha"] != sha { return None }
+    result["runs"].as_array()?.iter().find(|run| {
+        run["name"] == "Release" && run["head_sha"] == sha && run["event"] == "push"
+            && run["status"] == "completed" && run["conclusion"] == "success"
+    })?;
+    Some(sha)
+}
+
+/// Older artifact handoffs predate EvidenceOnly. A checkout observed by a
+/// close hook says nothing about the work this child delivered.
+fn historical_artifact(store: &dyn cas_store::TaskStore, epic: &str, task: &cas_types::Task) -> bool {
+    use cas_types::{DependencyType, TaskType};
+
+    let d = &task.deliverables;
+    if task.branch.is_some() || task.worktree_id.is_some() || d.delivery_cycle != 0
+        || !d.files_changed.is_empty() || d.commit_hash.is_some() || d.merge_commit.is_some()
+        || d.factory_branch_anchor.is_some() || !d.historical_factory_branch_anchors.is_empty()
+        || d.parked_branch.is_some() || !d.handoff_branches.is_empty() || d.published_delivery.is_some()
+        || d.integration_batch.is_some() || d.green_merge_commit.is_some() || d.delivery_pr_number.is_some()
+        || d.delivery_pr_merge_commit.is_some() || d.premerge_approval.is_some()
+        || !d.declined_factory_anchors().is_empty() || !d.test_receipts.is_empty()
+        || !d.authorized_merge_sources.is_empty() || d.review_envelope.is_some()
+    {
+        return false;
+    }
+    if task.labels.iter().any(|label| label == "evidence-only") {
+        return true;
+    }
+    let (Some(target), Some(closed)) = (&d.work_target, task.closed_at) else { return false };
+    if d.factory_branch_start.is_some() { return false }
+    // A second link added after closure cannot make a prior epic's artifact
+    // into code for this one. Require the original parent and target binding.
+    let Ok(edges) = store.get_dependencies(&task.id) else { return false };
+    let mut parents = edges.iter().filter(|edge| edge.dep_type == DependencyType::ParentChild);
+    parents.clone().any(|edge| edge.to_id == epic && edge.created_at > closed)
+        && store.get(epic).is_ok_and(|current| current.deliverables.work_target.as_ref()
+            .is_some_and(|current_target| current_target != target))
+        && parents.any(|edge| edge.to_id != epic && edge.created_at <= closed
+            && store.get(&edge.to_id).is_ok_and(|prior| prior.task_type == TaskType::Epic
+                && prior.is_terminal() && prior.deliverables.work_target.as_ref() == Some(target)))
+}
+
+impl SessionProgressRead {
+    pub(super) fn read_post_release_waits(&mut self, cas: &Path, session: &str, data: &DirectorData) {
+        use cas_store::{ReminderStatus, ReminderStore, ReminderTriggerType, TaskStore};
+
+        for timer in data.reminders.iter().filter(|row| {
+            row.status == ReminderStatus::Pending && row.trigger_type == ReminderTriggerType::Time
+                && row.session_id.as_deref() == Some(session) && row.owner_id == row.target_id
+        }) {
+            let (Some(epic), Some(due)) = (timer.task_id.as_deref(), timer.trigger_at) else { continue };
+            if !data.epic_closed_counts.contains_key(epic) { continue }
+            let Ok(history) = cas_store::SqliteReminderStore::open(cas)
+                .and_then(|store| store.list_for_task(epic)) else { continue };
+            let releases: HashSet<_> = history.iter()
+                .filter(|watch| watch.session_id == timer.session_id && watch.owner_id == watch.target_id)
+                .filter_map(successful_release_sha)
+                .collect();
+            if releases.is_empty() { continue }
+            let Ok(store) = cas_store::SqliteTaskStore::open(cas) else { continue };
+            let Ok(children) = store.get_subtasks(epic) else { continue };
+            // Director counts include reports. Only terminal integration obligations
+            // define the release contents and the latest permitted close time.
+            let mut members: Vec<_> = children.into_iter()
+                .filter(|task| task.counts_as_delivered() && task.has_delivery_to_integrate())
+                .filter(|task| !historical_artifact(&store, epic, task))
+                .collect();
+            members.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+            let members: std::sync::Arc<[_]> = members.into();
+            for sha in releases {
+                if let Some(wait) = delivery_evidence::ReleaseWait::new(
+                    epic, sha, due, timer.created_at, members.clone(),
+                ) {
+                    self.release_waits.push(wait);
+                }
+            }
+        }
+    }
+}
+
 impl FactoryApp {
     pub(super) fn filter_director_agents_to_current_session(&mut self) {
         let mut allowed = std::collections::HashSet::with_capacity(self.worker_names.len() + 1);
@@ -135,7 +228,7 @@ impl FactoryApp {
         // with the latest git evidence. It never falls back to cached facts.
         let evidence = facts
             .as_ref()
-            .map(|facts| delivery_evidence::combine(facts, &self.git_evidence));
+            .map(|facts| delivery_evidence::combine(facts, &self.git_evidence.git));
         // cas-ae6d (GH #100): the instant the snapshot backing a "no
         // dispatchable tasks" claim was actually read. That claim is counted
         // from `director_data` (session/epic-scoped — see the comment on
@@ -455,16 +548,7 @@ impl FactoryApp {
             .read(self.director_stores.as_ref());
         // Synchronous callers resolve the git half of the stall evidence
         // here too; the daemon runs it as a `CiStatus` job instead.
-        if let Some(facts) = load.facts()
-            && let Some(request) = delivery_evidence::CiStatusRequest::new(
-                self.delivery_repo_root(),
-                facts,
-                std::sync::Arc::clone(&self.lane_ci_pending),
-                std::sync::Arc::clone(&self.delivery_containment),
-            )
-        {
-            self.apply_ci_status(request.run());
-        }
+        self.resolve_snapshot_ci(&load);
         let events = self.apply_director_refresh(load);
         // The daemon writes a changed stall tracker on its store worker;
         // a synchronous refresh writes it here.
@@ -520,7 +604,7 @@ impl FactoryApp {
         let before = tracker.clone();
         // cas-223f: the git, CI and task-store evidence arrived with the
         // snapshot; this only looks it up.
-        let evidence = delivery_evidence::combine(&self.parked_facts, &self.git_evidence);
+        let evidence = delivery_evidence::combine(&self.parked_facts, &self.git_evidence.git);
         let actionable = if self.session_progress.awaiting_operator {
             None
         } else {
@@ -658,6 +742,10 @@ impl FactoryApp {
             match state {
                 SupervisorActionableState::AssembleGatePipeline { epic_id } => {
                     session_progress.assembled_epic.as_deref() != Some(epic_id.as_str())
+                        && !session_progress.release_waits.iter().any(|wait| {
+                            wait.epic == *epic_id && wait.due > now
+                                && wait.confirmed(&self.git_evidence)
+                        })
                         && !supervisor_reminder_watches_epic_release(
                             data,
                             &self.supervisor_name,

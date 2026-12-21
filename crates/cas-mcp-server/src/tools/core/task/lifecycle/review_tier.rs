@@ -163,6 +163,13 @@ pub fn tier_for_paths(paths: &[String]) -> Option<(VerificationTier, String)> {
     Some((VerificationTier::Mechanical, format!("All {} changed paths are docs or tests.", paths.len())))
 }
 
+pub(crate) fn recorded_target(task: &Task) -> Option<&str> {
+    let delivery = &task.deliverables;
+    delivery.work_target.as_ref()
+        .or_else(|| delivery.factory_branch_start.as_ref().map(|start| &start.work_target))
+        .map(|target| target.target_branch.as_str())
+}
+
 /// The delivered tier, measured on the delivery's own effect against its
 /// current target: nothing the target changed since is charged to it.
 /// cas-bc15: request_changes retires the anchor; the latest retired one is
@@ -173,15 +180,17 @@ pub fn tier_for_delivery(task: &Task, repo: &std::path::Path) -> Option<TierDeci
     }
     let tip = task.deliverables.factory_branch_anchor.as_deref()
         .or(task.deliverables.historical_factory_branch_anchors.last().map(String::as_str))?;
-    let start = task.deliverables.factory_branch_start.as_ref();
-    let target = task.deliverables.work_target.as_ref().or(start.map(|start| &start.work_target))?;
     let identity = crate::delivery_identity::DeliveryIdentity::measure(
         repo,
         tip,
-        &target.target_branch,
-        start.map(|start| start.base_sha.as_str()),
+        recorded_target(task)?,
+        task.deliverables.factory_branch_start.as_ref().map(|start| start.base_sha.as_str()),
     )?;
-    let (mut tier, mut reason) = tier_for_paths(&identity.paths)?;
+    tier_for_tip(task, tip, &identity.paths)
+}
+
+pub(crate) fn tier_for_tip(task: &Task, tip: &str, paths: &[String]) -> Option<TierDecision> {
+    let (mut tier, mut reason) = tier_for_paths(paths)?;
     if tier == VerificationTier::Mechanical && task.labels.iter().any(|label| label == FORCE_VERIFIER_LABEL) {
         tier = VerificationTier::Standard;
         reason = format!("A supervisor set the {FORCE_VERIFIER_LABEL} label.");

@@ -201,7 +201,7 @@ pub struct FactoryApp {
     /// The git half (delivery tips, lane CI, merged state), from the latest
     /// `CiStatus` job on the external lane. The stall check joins the two in
     /// memory and only looks them up.
-    git_evidence: delivery_evidence::GitEvidenceMap,
+    git_evidence: delivery_evidence::StallExternalEvidence,
     /// cas-3b16: the session metadata the supervisor-stall check reads, from
     /// the latest director snapshot job (never read on the loop).
     session_progress: SessionProgressRead,

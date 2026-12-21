@@ -950,26 +950,8 @@ async fn epic_override_close_returns_compact_receipt_before_large_note_gh_515() 
     let epic = service
         .cas_task_create(Parameters(TaskCreateRequest {
             depth: Some("light".to_string()),
-            title: "large override epic".to_string(),
-            description: None,
-            priority: 2,
             task_type: "epic".to_string(),
-            risk: Some("none".to_string()),
-            door: None,
-            review_dispatch_id: None,
-            proof_targets: None,
-            supervisor_override: None,
-            reason: None,
-            labels: None,
-            notes: None,
-            blocked_by: None,
-            design: None,
-            acceptance_criteria: None,
-            external_ref: None,
-            assignee: None,
-            demo_statement: None,
-            execution_note: None,
-            epic: None,
+            ..basic_create("large override epic", None)
         }))
         .await
         .expect("create epic");

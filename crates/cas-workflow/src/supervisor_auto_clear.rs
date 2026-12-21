@@ -319,6 +319,11 @@ fn compact_snapshot(snapshot: &mut cas_store::SupervisorLaneSnapshot, now: DateT
         let summary = [payload.get("message"), row.get("prompt"), row.get("message")].into_iter()
             .flatten().find_map(Value::as_str).filter(|text| !text.trim_start().starts_with(['{', '[']))
             .map(|text| clip_text(text, 100)).unwrap_or_default();
+        let summary = if row["delivery"] == "uncertain" {
+            "Commander delivery uncertain. Check the receipt. Do not replay.".into()
+        } else {
+            summary
+        };
         *row = serde_json::json!({"id":row["id"], "actor":clip_text(actor, 60), "kind":clip_text(kind, 60),
             "task_id":clip_text(task, 80), "age_minutes":age_minutes, "summary":summary});
     }
@@ -360,7 +365,12 @@ fn render(snapshot: &cas_store::SupervisorLaneSnapshot, state: &State, receipt: 
         .filter(|ask| ask["answered_at"].is_null())
         .map(|ask| {
             let id = ask["id"].as_i64().map(|id| format!("#{id}")).unwrap_or_else(|| "open".into());
-            format!("- {id}: {}\n", clip_text(ask["ask"].as_str().unwrap_or_default(), 140))
+            let caution = match ask["status"].as_str() {
+                Some("uncertain") => "Delivery uncertain. Do not replay. ",
+                Some("surfaced") => "Received, completion unknown. Verify before acting. Do not replay. ",
+                _ => "",
+            };
+            format!("- {id}: {caution}{}\n", clip_text(ask["ask"].as_str().unwrap_or_default(), 140))
         })
         .collect();
     // Compacted notes hold only decisions; the stable sort puts operator approvals first.

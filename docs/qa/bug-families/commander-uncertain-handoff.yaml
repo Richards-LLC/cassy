@@ -1,0 +1,4 @@
+title: Supervisor recovery keeps unconfirmed Commander inputs once without reopening acknowledged work
+tasks: [cas-1e65]
+journeys: [HUB-J5]
+invariants: [HUB-J5-UNREAD-SUCCESSION]

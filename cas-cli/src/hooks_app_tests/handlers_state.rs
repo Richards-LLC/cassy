@@ -47,8 +47,12 @@ fn successor_startup_leads_with_the_newest_supervisor_receipt() {
 #[test]
 fn gated_operator_and_violet_messages_survive_supervisor_exit() {
     let mut env = super::fixtures::home_env();
-    let next_session = "new-session";
-    for successor in ["successor", "ending"] {
+    use cas_store::SurfacingSource;
+    for (successor, next_session, source) in [
+        ("successor", "new-session", SurfacingSource::ObservedWake),
+        ("ending", "new-session", SurfacingSource::HookSurfaced),
+        ("ending", "old-session", SurfacingSource::InboxPoll),
+    ] {
         let temp = tempfile::TempDir::new().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         let agents = open_agent_store(&root).unwrap();
@@ -94,14 +98,24 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
             let report = queue.message_delivery_report(*id).unwrap().unwrap();
             assert_eq!(report.stage, cas_store::DeliveryStage::Gated);
         }
-        // cas-1dbd: the ending supervisor already read a phone ship-now and a
-        // passing meeting mention; the operator then typed a hold in the pane,
-        // and an older pane go is captured last.
+        // A busy pane received the transport but never confirmed a turn. An
+        // explicit acknowledgement can also leave processed_at unset.
+        let acked = queue.enqueue_operator_message("commander:fixture@Phone", "ending", "Already handled.",
+            Some("old-session"), None, None, false, None, &stamp).unwrap().id();
+        queue.ack(acked).unwrap();
+        assert!(queue.queued_prompt(acked).unwrap().unwrap().processed_at.is_none());
+        for (text, session, verified) in [("Other session", "other-session", true), ("Unverified", "old-session", false)] {
+            let id = queue.enqueue_operator_message("commander:fixture@Phone", "ending", text,
+                Some(session), None, None, false, None, &cas_store::OperatorStamp { verified, ..stamp.clone() }).unwrap().id();
+            queue.mark_transport_delivered(id).unwrap();
+        }
+        // cas-1dbd: the operator typed a hold in the pane, and an older pane
+        // go is captured last.
         let before = chrono::Utc::now();
-        let [ship, meeting] = ["Ship it to production now.", "FYI: review meeting at 2 PM."].map(|text| {
+        let [ship, meeting] = ["Ship it to production now.", "Schedule the review meeting at 2 PM."].map(|text| {
             let id = queue.enqueue_operator_message("commander:fixture@Phone", "ending", text,
                 Some("old-session"), None, None, false, None, &stamp).unwrap().id();
-            queue.mark_processed(id).unwrap();
+            queue.mark_transport_delivered(id).unwrap();
             (id, text)
         });
         let typed = |turn, text, at| (queue.record_terminal_transcript_turn("old-session", "pane", turn, text, at).unwrap(), text);
@@ -143,7 +157,36 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         queue.mark_processed(thanks).unwrap();
         let thanks_text = queue.queued_prompt(thanks).unwrap().unwrap().prompt;
         assert!(thanks_text.starts_with("[CAS reply: "), "{thanks_text}");
-        let directions = [(thanks, thanks_text.as_str()), zaprite, refunds, orders, hold, meeting, ship, (phone, "Go"), stale];
+        queue.record_recipient_surfaced(thanks, "ending", cas_store::SurfacingSource::ObservedWake).unwrap();
+        let action = "Send the signed contract.";
+        let seen = queue.enqueue_operator_message("commander:fixture@Phone", "ending", action,
+            Some("old-session"), None, None, false, None, &stamp).unwrap().id();
+        match source {
+            SurfacingSource::ObservedWake => {
+                queue.mark_transport_delivered(seen).unwrap();
+                queue.record_recipient_surfaced(seen, "ending", source).unwrap();
+            }
+            SurfacingSource::HookSurfaced => {
+                queue.surface_wake_named_for_recipient("ending", Some("old-session"), &[seen]).unwrap();
+            }
+            _ => {
+                queue.poll_named_for_recipient("ending", Some("old-session"), &[seen]).unwrap();
+            }
+        }
+        assert_eq!(queue.recipient_receipt(seen, "ending").unwrap(), Some(source));
+        let directions = [(seen, action), (thanks, thanks_text.as_str()), zaprite, refunds, orders, hold, meeting, ship,
+            (acked, "Already handled."), (phone, "Go"), stale];
+        let ask = queue.record_operator_turn(&cas_store::OperatorTurn {
+            source: "supervisor", target: "operator", prompt: r#"{"kind":"ask","message":"Which build?"}"#,
+            factory_session: Some("old-session"), metadata: cas_store::OperatorTurnMetadata {
+                kind: Some("ask"), ..Default::default()
+            },
+        }).unwrap().id();
+        queue.mark_transport_delivered(ask).unwrap();
+        crate::store::open_reminder_store(&root).unwrap().create(
+            &ending.id, None, "Awaiting build choice", cas_store::ReminderTriggerType::Time,
+            Some(now + chrono::Duration::hours(1)), None, Some(&serde_json::json!({"operator_ask": ask})),
+            0, Some("old-session")).unwrap();
         handle_session_end(&HookInput { session_id: ending.id.clone(),
             reason: Some("prompt_input_exit".into()), ..Default::default() }, Some(&root)).unwrap();
         env.set("CAS_AGENT_ROLE", "supervisor");
@@ -160,20 +203,33 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
             "SELECT prompt FROM prompt_queue WHERE source = 'supervisor-handoff' AND target = ?1",
             [successor], |row| row.get(0)).unwrap();
         assert!(handoff.contains("Before acting, read each in the receipt and reconcile"), "{handoff}");
-        assert!(handoff.contains("OPEN OPERATOR ASKS (7)"), "{handoff}");
-        let open = [stale, ship, meeting, hold, orders, refunds, zaprite];
+        assert!(handoff.contains("OPEN OPERATOR ASKS (6)"), "{handoff}");
+        assert!(!handoff.contains("Already handled.") && !handoff.contains(ship.1), "{handoff}");
+        let open = [stale, meeting, hold, orders, zaprite, (seen, action)];
         let asks: Vec<_> = open.map(|(_, text)| text.replace('\n', " ")).iter().enumerate().map(|(index, text)| {
             assert_eq!(handoff.matches(text.as_str()).count(), 1, "{handoff}");
             let at = handoff.find(&format!("{}. \"{text}\" at ", index + 1)).unwrap_or_else(|| panic!("ask {text} missing: {handoff}"));
             handoff[at..].lines().next().unwrap()
         }).collect();
-        assert!(asks[1].contains(": answered ") && asks[1].ends_with("next: confirm it is done; finish it if not."), "{handoff}");
-        assert!(asks[3].ends_with(": no answer recorded; next: answer it or do it now."), "{handoff}");
-        assert!(asks[5].contains(": answered "), "{handoff}");
-        let listed: Vec<_> = directions.iter().map(|(id, _)| {
-            handoff.find(&format!("- #{id} at ")).unwrap_or_else(|| panic!("direction #{id} missing: {handoff}"))
+        assert_eq!(handoff.matches(&format!("Commander #{} delivery uncertain", meeting.0)).count(), 1, "{handoff}");
+        assert!(asks[1].contains("Do not replay"), "{handoff}");
+        assert!(asks[2].contains("no answer recorded"), "{handoff}");
+        let compact = crate::supervisor_continuity::compact_startup(&handoff);
+        for view in [&handoff, &compact] {
+            let line = view.lines().find(|line| line.contains(action)).unwrap();
+            assert!(line.contains(&format!("Commander #{seen} received, completion unknown"))
+                && line.contains("Do not replay") && !view.contains("do it now"), "{view}");
+        }
+        // Eleven directions can exceed the startup byte budget. The preview
+        // must be a newest-first prefix, and the receipt must contain them all.
+        let listed: Vec<_> = handoff.lines().filter_map(|line| {
+            line.strip_prefix("- #")?.split_once(" at ")?.0.parse::<i64>().ok()
         }).collect();
-        assert!(listed.is_sorted(), "newest direction first: {handoff}");
+        assert!(listed.len() >= 9, "{handoff}");
+        assert_eq!(listed, &directions.map(|(id, _)| id)[..listed.len()], "{handoff}");
+        if listed.len() < directions.len() {
+            assert!(handoff.contains(&format!("- {} additional row(s): see receipt.", directions.len() - listed.len())), "{handoff}");
+        }
         let receipt = handoff.lines().find_map(|line| line.strip_prefix("Receipt: ")).unwrap();
         let receipt: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(receipt).unwrap()).unwrap();
         let rows: Vec<_> = receipt["directions"].as_array().unwrap().iter()
@@ -181,7 +237,31 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         assert_eq!(rows, directions, "{receipt}");
         let asks: Vec<_> = receipt["operator_asks"].as_array().unwrap().iter()
             .map(|ask| (ask["id"].as_i64().unwrap(), ask["status"].as_str().unwrap(), ask["at"].is_string())).collect();
-        assert_eq!(asks, open.map(|(id, _)| (id, if id == ship.0 || id == refunds.0 { "answered" } else { "unanswered" }, true)));
+        let history = [stale, ship, meeting, hold, orders, refunds, zaprite, (seen, action)];
+        assert_eq!(asks, history.map(|(id, _)| (id, if id == ship.0 || id == refunds.0 { "answered" }
+            else if id == meeting.0 { "uncertain" } else if id == seen { "surfaced" } else { "unanswered" }, true)));
+        let pending = receipt["pending"].as_array().unwrap();
+        let commander: Vec<_> = pending.iter().filter(|row| row["source"] == "commander:fixture@Phone").collect();
+        assert_eq!(commander.len(), 2, "{pending:?}");
+        assert_eq!(commander[0]["id"], meeting.0);
+        assert_eq!(commander[0]["delivery"], "uncertain");
+        assert_eq!(commander[0]["operator_device_id"], "phone-1");
+        assert_eq!(commander[0]["prompt"], meeting.1);
+        assert_eq!(commander[1]["id"], phone);
+        assert!(pending.iter().any(|row| row["message"] == "Awaiting build choice"));
+        assert_eq!(pending.iter().filter(|row| row["id"] == ask && row["kind"] == "ask").count(), 1);
+        let original = queue.queued_prompt(meeting.0).unwrap().unwrap();
+        assert!(original.processed_at.is_some() && original.factory_session.as_deref() == Some("old-session"));
+        if next_session == "old-session" {
+            // A watchdog restart keeps the alias inbox as well as the named inbox.
+            let alias = queue.poll_unseen_for_recipient("supervisor", Some(next_session), 100).unwrap();
+            carried.retain(|(id, body)| !alias.iter().any(|row| row.id == *id && row.prompt == *body));
+            let references = queue.poll_named_for_recipient(successor, Some(next_session), &[meeting.0, seen]).unwrap();
+            assert_eq!(references.len(), 2);
+            assert!(references.iter().all(|r| r.reference_only && r.prompt.contains("Do not replay")), "{references:?}");
+            assert_eq!(queue.recipient_receipt(seen, successor).unwrap(), Some(source));
+            assert!(queue.queued_prompt(meeting.0).unwrap().unwrap().acked_at.is_none());
+        }
         for (id, body) in &carried {
             let row = queue.queued_prompt(*id).unwrap().unwrap();
             assert_eq!((row.target.as_str(), row.factory_session.as_deref()),
@@ -195,12 +275,14 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
                 "already-read, foreign-session or unstamped lookalike row {id} must not move");
         }
         let delivered = queue.poll_unseen_for_recipient(successor, Some(next_session), 100).unwrap();
+        let recovered = [meeting.0, seen, acked, ship.0];
+        assert!(!delivered.iter().any(|row| recovered.contains(&row.id)), "{delivered:?}");
         for (id, body) in &carried {
             assert!(delivered.iter().any(|row| row.id == *id && row.prompt == *body),
                 "the successor's normal inbox must surface gated row {id}");
         }
         let again = queue.poll_unseen_for_recipient(successor, Some(next_session), 100).unwrap();
-        assert!(!again.iter().any(|row| carried.iter().any(|(id, _)| *id == row.id)),
+        assert!(!again.iter().any(|row| recovered.contains(&row.id) || carried.iter().any(|(id, _)| *id == row.id)),
             "a repeated succession or drain must never copy/redeliver a carried row");
     }
 }

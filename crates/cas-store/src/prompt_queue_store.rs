@@ -384,9 +384,7 @@ const SUPERVISOR_RELAY_DRAFT_HOLD_SQL: &str = "COALESCE(q.last_pending_detail,
          THEN q.holding_detail END) = ?
     AND q.processed_at IS NULL AND q.origin_kind IS NOT 'paired_device' AND q.urgent = 0";
 
-/// cas-286c: explicit-read cards never consume automatic delivery slots.
-const NOT_RECOVERY_REFERENCE_Q_SQL: &str = "AND NOT (COALESCE(q.origin_kind, '') = 'daemon'
-     AND q.source = 'delivery-watchdog' AND COALESCE(q.kind, '') = 'recovery_reference')";
+pub(crate) const HANDOFF_REFERENCE: &str = "supervisor_handoff";
 
 /// cas-bf890: only [`NOTICE_DIGEST_KIND`] rows, over the `q` alias.
 /// cas-757f: plus quiet `state` notes a worker or peer wrote to the
@@ -5834,6 +5832,7 @@ impl SqlitePromptQueueStore {
         } else {
             "AND q.factory_session IS NULL"
         };
+        let automatic = recipient_delivery::automatic_delivery_sql();
         let sql = format!(
             "FROM prompt_queue q
              LEFT JOIN prompt_queue_recipient_seen seen
@@ -5841,7 +5840,7 @@ impl SqlitePromptQueueStore {
              WHERE 1 = 1
                {UNCLAIMED_RECIPIENT_RECEIPT_SQL}
                {UNSURFACED_UNLESS_EXPLICIT_ACK_SQL}
-               {NOT_RECOVERY_REFERENCE_Q_SQL}
+               {automatic}
                AND COALESCE(q.kind, '') NOT IN ('state', 'delete')
                AND COALESCE(q.kind, '') NOT LIKE 'state:%'
                {deliverable_sql}
@@ -11612,7 +11611,7 @@ impl SqlitePromptQueueStore {
                 "AND (q.highest_stage IS NULL
                      OR q.highest_stage NOT IN ('dropped', 'suppressed', 'abandoned'))"
             };
-            let reference_sql = if named_read { "" } else { NOT_RECOVERY_REFERENCE_Q_SQL };
+            let reference_sql = if named_read { String::new() } else { recipient_delivery::automatic_delivery_sql() };
             let deliverable_sql = format!("AND q.created_at >= ? {terminal_stage_sql} {reference_sql}");
             // Filtering after the drain would already acknowledge and consume
             // the alarm. Keep all automatic hook variants on this SQL boundary.

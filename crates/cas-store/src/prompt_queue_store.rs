@@ -9395,6 +9395,13 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 params![now, prompt_id], |row| row.get::<_, Option<String>>(0),
             ).optional()?.flatten();
             if let Some(session) = ask {
+                // Pending counts and retention use processed_at. Preserve
+                // any earlier expiry or delivery, and never stamp transport.
+                tx.execute(
+                    "UPDATE prompt_queue SET processed_at = COALESCE(processed_at, ?),
+                         next_attempt_at = NULL WHERE id = ?",
+                    params![now, prompt_id],
+                )?;
                 // The answer can reach us before the supervisor drains the
                 // stall and expiry notices. Preserve claimed or surfaced mail.
                 tx.execute(
@@ -18135,6 +18142,7 @@ mod tests {
     fn gh_1196_abandonment_notices_fold_into_one_episode_per_recipient() {
         let (_temp, store) = create_test_store();
         let first = gh_1196_abandon_one(&store, "operator");
+        store.stamp_operator_reply(first, "ask", &[]).unwrap();
         assert_eq!(gh_1196_notices(&store).len(), 1);
         let folded = gh_1196_abandon_one(&store, "commander:phone");
         let rows = gh_1196_notices(&store);
@@ -18146,6 +18154,9 @@ mod tests {
             rows[0].1
         );
 
+        store.ack(first).unwrap();
+        assert!(store.queued_prompt(rows[0].0).unwrap().unwrap().processed_at.is_none(),
+            "answering one request must preserve the other request's alert");
         store.mark_transport_delivered(rows[0].0).unwrap();
         let updated = gh_1196_abandon_one(&store, "operator");
         let rows = gh_1196_notices(&store);

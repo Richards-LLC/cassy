@@ -303,6 +303,7 @@ pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
     assert_eq!(after.confirmation_source, cas_store::ConfirmationSource::ExplicitAck);
     assert!(after.confirmed_at.is_some(), "the ask is confirmed by the operator's answer");
     assert!(after.delivered_at.is_none() && after.recipient_receipt.is_none());
+    assert_eq!(queue.pending_count().unwrap(), 1, "only the answer is pending");
     assert!(queue.peek_operator_replies("factory-1", 10).unwrap().is_empty());
     assert!(queue.conversation_open_attention("factory-1", "phone").unwrap().is_empty());
     assert!(queue.delivery_stalled_candidates("factory-1", 0, 0, 10).unwrap().is_empty());
@@ -333,7 +334,7 @@ pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
         .to_string();
         assert!(error.contains(expected), "{error}");
     }
-    assert_eq!(queue.peek_all(10).unwrap().len(), 3, "refused replies queue nothing");
+    assert_eq!(queue.peek_all(10).unwrap().len(), 2, "refused replies queue nothing");
 }
 
 /// cas-f65d: a Commander semantic message and the equivalent MCP

@@ -115,8 +115,8 @@ fn query(request: &Request, key: &str) -> Option<String> {
         .map(|(_, value)| value.into_owned())
 }
 
-/// Every request a store's cloud received carries that store's identity
-/// and token, and its pushes carry only that store's rows.
+/// Every cloud request carries the store's identity and token, and its
+/// pushes carry only that store's rows.
 async fn assert_only_own_identity(
     server: &MockServer,
     project: &str,
@@ -128,6 +128,16 @@ async fn assert_only_own_identity(
     let mut pushes = 0;
     let mut pulls = 0;
     for request in &requests {
+        // Wiremock also records unmatched loopback probes. Only a bare,
+        // anonymous GET / is outside the sweep's identity checks.
+        if request.method.as_str() == "GET"
+            && request.url.path() == "/"
+            && request.url.query().is_none()
+            && request.body.is_empty()
+            && !request.headers.contains_key("authorization")
+        {
+            continue;
+        }
         let auth = request
             .headers
             .get("authorization")

@@ -330,7 +330,7 @@ async fn dispatch_tool(
     {
         let hint = match name.as_str() {
             "task" => r#"For example, {"action":"list"}."#,
-            "coordination" => r#"For example, {"action":"whoami"}."#,
+            "coordination" => r#"For example, {"action":"peers"}."#,
             _ => "Choose an action from this tool's input schema.",
         };
         return Err(rmcp::ErrorData::invalid_params(

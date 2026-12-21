@@ -262,8 +262,9 @@ fn enqueue_notice(
         Some(&QueueOrigin::Daemon),
     )?;
     sq.mark_prompt_delivered(id)?;
-    if kind != "factory_binary_skew" {
-        Application.wake_daemon(root);
+    // The standalone queue can persist a notice without a running application.
+    if kind != "factory_binary_skew" && let Some(host) = crate::host::try_host() {
+        host.wake_daemon(root);
     }
     Ok(())
 }

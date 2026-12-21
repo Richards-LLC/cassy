@@ -327,7 +327,6 @@ impl MutationResponseReceipt {
             None if self.kind == Kind::Record => ("completed", "NOT_COMMITTED"),
             None if joined.is_err() || receipt.merge_unconfirmed.load(std::sync::atomic::Ordering::Relaxed) => ("interrupted", "UNKNOWN"),
             None if queued_dispatch(joined).is_some() => ("queued_on_verdict", "NOT_COMMITTED"),
-            // The delivery may already be closed, but this request made no commit.
             None if contained_close(joined).is_some() || merge_is_held(joined) => ("held", "NOT_COMMITTED"),
             None => ("refused", "NOT_COMMITTED"),
         };
@@ -488,12 +487,16 @@ impl MutationResponseReceipt {
 
     // gate-audit[allow_trunk]: input Forwarded to the held-merge record for the approval's continuation merge, which passes it to the G-140 resolver; no refusal is decided here.
     fn finish_merge(
-        &self,
+        mut self,
         service: &CasService,
         joined: Joined,
         receipt: &Receipt,
         answered: tokio::sync::oneshot::Sender<ToolResult>,
     ) {
+        let contained_closed = contained_close(&joined).is_some_and(|(task, closed)| {
+            let id = self.task.get_or_insert_with(|| task.to_owned());
+            closed && id.as_str() == task
+        });
         let current = {
             let _wait = cas_store::wait_budget::bound_waits_for(Duration::from_millis(100));
             self.task.as_deref().and_then(|task| service.inner.open_task_store().ok()?.get(task).ok())
@@ -508,7 +511,6 @@ impl MutationResponseReceipt {
         let held_on_verdict = queued.is_some() || matches!(&joined, Ok(Err(error))
             if error.data.as_ref().is_some_and(|data| data["reason"] == "candidate_preparation_pending"));
         let automatic_hold = hold_needs_no_action(&joined);
-        let contained = contained_close(&joined);
         let mut result = joined.unwrap_or_else(|error| Err(rmcp::ErrorData::internal_error(
             format!("Merge handler ended abnormally: {error}"), None)));
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
@@ -553,7 +555,7 @@ impl MutationResponseReceipt {
                 Some(close) => close,
                 None => summary,
             };
-            let closed = contained == Some(true) && status.as_deref() == Some("closed");
+            let closed = contained_closed && current.as_ref().is_some_and(|task| task.status == cas_types::TaskStatus::Closed);
             let label = if state == "held" && closed { "already contained" } else { state };
             let detail = format!("Merge {label} for {} (receipt {}); task status now `{}`. Close outcome: {outcome}. Full result: {}",
                 self.source.as_deref().unwrap_or("<unknown>"), self.id,
@@ -585,15 +587,13 @@ impl MutationResponseReceipt {
     }
 }
 
-/// Only the verified origin path reports its own close. A concurrent close
-/// cannot settle a gate hold or a failed merge on this request's behalf.
-fn contained_close(joined: &Joined) -> Option<bool> {
+fn contained_close(joined: &Joined) -> Option<(&str, bool)> {
     let Ok(Ok(result)) = joined else { return None };
     let data = result.structured_content.as_ref()?;
     if result.is_error != Some(false) || data["reason"] != "already_contained" || !data["origin_target_tip"].is_string() {
         return None;
     }
-    data["closed"].as_bool()
+    Some((data["task_id"].as_str()?, data["closed"].as_bool()?))
 }
 
 fn queued_dispatch(joined: &Joined) -> Option<(&str, Option<&str>)> {

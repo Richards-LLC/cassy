@@ -758,6 +758,9 @@ impl CasCore {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        if result.is_error == Some(true) {
+            return self.held_after_verdict(store, task_id, release, text);
+        }
         if text.starts_with(ALREADY_CLOSED_PREFIX) {
             return CassyMergeClose::AlreadyClosed;
         }

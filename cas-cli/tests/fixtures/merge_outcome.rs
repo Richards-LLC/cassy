@@ -57,18 +57,16 @@ pub async fn check_contained_close(
     if case == Landing::WorkerOnly {
         request.task_id = None;
     } else if case == Landing::ConcurrentClose {
-        let root = cas_root.to_owned();
+        let store = tasks.clone();
         let task_id = id.clone();
         lifecycle_race_hook::before_terminal_write(&id, move || {
-            let store = cas::store::open_task_store(&root).unwrap();
             let mut task = store.get(&task_id).unwrap();
             task.proof_targets = vec!["corrected::scope".into()];
             store.update(&task).unwrap();
         });
-        let root = cas_root.to_owned();
+        let store = tasks.clone();
         let task_id = id.clone();
         lifecycle_race_hook::before_queue_handoff(&id, move || {
-            let store = cas::store::open_task_store(&root).unwrap();
             let mut task = store.get(&task_id).unwrap();
             assert_ne!(task.status, TaskStatus::Closed);
             task.status = TaskStatus::Closed;
@@ -91,10 +89,9 @@ pub async fn check_contained_close(
             }
         }).await.unwrap();
         resume.send(()).unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(20), service.tool_work.wait_idle()).await.unwrap();
-        let data = answer.structured_content.unwrap();
-        let saved: Value = serde_json::from_slice(&std::fs::read(data["receipt_path"].as_str().unwrap()).unwrap()).unwrap();
-        assert_eq!(saved["receipt_id"], data["receipt_id"]);
+        let saved = late_receipt(cas_root, &id, answer.structured_content.as_ref().unwrap()).await;
+        assert_eq!(saved["task_id"], id);
+        assert_eq!(saved["task_status"], "closed");
         assert_eq!(saved["mutation_outcome"], "NOT_COMMITTED");
         assert!(saved["commit"].is_null());
         let db = rusqlite::Connection::open(cas_root.join("cas.db")).unwrap();
@@ -105,8 +102,8 @@ pub async fn check_contained_close(
         assert_eq!(count, 1, "one supervisor notice per receipt");
         let task = tasks.get(&id).unwrap();
         assert_eq!(task.status, TaskStatus::Closed);
-        let noted = task.notes.contains(saved["receipt_id"].as_str().unwrap());
-        eprintln!("{case:?} state={} task={} status={} note={noted} kind={kind:?} action_wakes={} close={}", saved["state"], saved["task_id"], saved["task_status"], u8::from(kind.is_none()), saved["merge_close_outcome"]);
+        eprintln!("{case:?} state={} task={} status={} kind={kind:?} action_wakes={} close={}",
+            saved["state"], saved["task_id"], saved["task_status"], u8::from(kind.is_none()), saved["merge_close_outcome"]);
         (saved, kind)
     };
     let (saved, kind) = late(None).await;
@@ -116,9 +113,15 @@ pub async fn check_contained_close(
     assert!(result.contains("Already contained"), "{result}");
     assert!(saved["merge_close_outcome"].as_str().is_some_and(|line| result.contains(line)));
     assert!(!tasks.get(&id).unwrap().notes.contains("Merge refused"));
-    if case == Landing::Explicit {
+    if case == Landing::ConcurrentClose {
+        assert_eq!(kind, None);
+        assert!(saved["merge_close_outcome"].as_str().unwrap().contains("G-84"), "{result}");
+    } else {
         assert_eq!(kind.as_deref(), Some("state:merge_outcome_held"), "{saved}");
         assert!(result.contains("Cassy closed"), "{result}");
+        assert!(tasks.get(&id).unwrap().notes.contains("Merge already contained"));
+    }
+    if case == Landing::Explicit {
         let lock = rmcp::ErrorData::invalid_request("Target lock busy", Some(serde_json::json!({"reason":"target_lock_wait_expired"})));
         let (failed, kind) = late(Some(lock)).await;
         assert_eq!(failed["state"], "refused");

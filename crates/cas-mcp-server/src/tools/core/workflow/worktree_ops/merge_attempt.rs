@@ -734,7 +734,7 @@ impl CasCore {
                         if origin_verified && !pending_observation_recovery {
                             crate::tools::service::mutation_receipt::merge_followup(&close.followup(&task.id));
                             contained_close = Some(serde_json::json!({
-                                "reason": "already_contained", "origin_target_tip": target_tip,
+                                "reason": "already_contained", "task_id": task.id, "origin_target_tip": target_tip,
                                 "closed": matches!(close, CassyMergeClose::Closed { .. } | CassyMergeClose::AlreadyClosed),
                             }));
                         }

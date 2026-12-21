@@ -7225,7 +7225,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             ));
         };
         let origin_agent_id = agent_id.as_str();
-        const FOLD_END: &str = "--- end of earlier undelivered messages ---";
+        const FOLD_END: &str = delivery_classification::WORKER_ACTION_FOLD_END;
 
         let outcome = crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
@@ -7409,8 +7409,15 @@ impl PromptQueueStore for SqlitePromptQueueStore {
 
             // Classify the complete fold, not just the latest body: an older
             // actionable message keeps its wake when the latest is quiet.
+            // GH #2949: a fold that drops the marker keeps the latest status's
+            // own wake=false over its `need:`.
+            let classified = if new_quiet && !all_quiet && delivery_classification::status_needs_supervisor(&new_prompt) {
+                format!("{QUIET_MESSAGE_MARKER}\n{stored_prompt}")
+            } else {
+                stored_prompt.clone()
+            };
             let kind = if folded_wake { None } else {
-                supervisor_delivery_kind(&tx, source, target, &stored_prompt, Some(factory_session), urgent, Some(origin))?
+                supervisor_delivery_kind(&tx, source, target, &classified, Some(factory_session), urgent, Some(origin))?
             };
             tx.execute("UPDATE prompt_queue SET prompt = ?1, kind = ?2 WHERE id = ?3", params![stored_prompt, kind, id])?;
             delivery_classification::record_default_wake(&tx, id, source, kind.as_deref())?;
@@ -12767,6 +12774,45 @@ mod tests {
         assert_eq!(rows.len(), 1);
         // pin: the daemon consumes this prefix as a wake opt-out; absorption cannot add it.
         assert!(!rows[0].prompt.contains(quiet), "an identical quiet resend cannot cancel a wake: {}", rows[0].prompt);
+    }
+
+    /// GH #2949: only the current status's own `need:` wakes, and its own
+    /// wake=false opts it out. A quiet earlier need folded into routine
+    /// progress stays state; an earlier genuine need keeps its wake.
+    #[test]
+    fn status_need_wakes_only_for_the_current_unquieted_action_gh_2949() {
+        let origin = QueueOrigin::RegisteredAgent { agent_id: "worker-agent-id".into() };
+        let envelope = "<cas-worker-action kind=\"status\" worker=\"swift-fox\"></cas-worker-action>";
+        let need = "status: partial\nneed: direct the author to repair the guard";
+        let routine = "status: in_progress\nneed: none, still reviewing";
+        let quiet_need = format!("{QUIET_MESSAGE_MARKER}\n{need}");
+        let (wake, progress, quiet) = (None, Some("state:agent_msg:status"), Some("state:supervisor_digest:quiet"));
+        for (earlier, current, kind) in [
+            (None, need, wake),
+            (None, routine, progress),
+            (None, quiet_need.as_str(), quiet),
+            (Some(quiet_need.as_str()), routine, progress),
+            (Some(routine), quiet_need.as_str(), quiet),
+            (Some(need), routine, wake),
+        ] {
+            let (_temp, store) = create_test_store();
+            let send = |body: &str| match store
+                .enqueue_worker_action_with_outcome(
+                    "swift-fox", "cosmic-bear-43", &format!("{body}\n\n{envelope}"), "swift-fox",
+                    "session-1", Some("status"), None, false, &origin,
+                )
+                .unwrap()
+            {
+                EnqueueOutcome::Created(id) => id,
+                other => panic!("{other:?}"),
+            };
+            let folded = earlier.map(&send);
+            let row = store.queued_prompt(send(current)).unwrap().unwrap();
+            assert_eq!(row.kind.as_deref(), kind, "{earlier:?} then {current:?}: {}", row.prompt);
+            if let Some(folded) = folded {
+                assert!(row.prompt.contains(&format!("Earlier message #{folded}")), "{}", row.prompt);
+            }
+        }
     }
 
     /// GH #1163: recipient-activity evidence compares instants, not text, so

@@ -39,6 +39,7 @@ pub(super) fn explicit_class(kind: &str) -> Option<DeliveryClass> {
     use DeliveryClass::*;
     Some(match kind {
         "wake" | "ask" | "answer" | "blocker" | "secret" | "operator_commander_msg" | "worker_status:blocked"
+        | "worker_status:need"
         | "lifecycle_relay:task_blocked" | "worker_attention:progress_stalled"
         | "supervisor_unread" | "director_ci_failed"
         | "premerge_candidate_ready" | "director_ready_to_merge" | "task_awaiting_merge"
@@ -80,6 +81,22 @@ pub(super) fn record_default_wake(conn: &Connection, id: i64, source: &str, kind
             '$.delivery_classification',json(?2)) WHERE id=?1", params![id, fact.to_string()])?;
     }
     Ok(())
+}
+
+/// Closes the earlier undelivered messages a worker action carries.
+pub(super) const WORKER_ACTION_FOLD_END: &str = "--- end of earlier undelivered messages ---";
+
+/// GH #2949: the current status action, after any folded earlier messages,
+/// has a return-contract `need:` naming supervisor action; `need: none`,
+/// `nothing` or `n/a` is routine. An earlier folded need keeps its wake only
+/// through its own stored kind.
+pub(super) fn status_needs_supervisor(prompt: &str) -> bool {
+    let current = prompt.rsplit_once(&format!("\n\n{WORKER_ACTION_FOLD_END}")).map_or(prompt, |(_, current)| current);
+    current.contains("<cas-worker-action kind=\"status\"")
+        && current.lines().filter_map(|line| line.trim().strip_prefix("need:")).any(|need| {
+            let first = need.trim().split(|c: char| c.is_whitespace() || matches!(c, '.' | ',' | ';')).next().unwrap_or_default();
+            !matches!(first.to_ascii_lowercase().as_str(), "" | "none" | "nothing" | "n/a" | "no" | "-")
+        })
 }
 
 fn attribute<'a>(text: &'a str, name: &str) -> Option<&'a str> {
@@ -279,7 +296,9 @@ pub(super) fn event(conn: &Connection, source: &str, prompt: &str, daemon: bool)
     } else if daemon && cas_types::parse_ci_red_run_envelope(prompt).is_some() {
         "director_ci_failed".into()
     } else if prompt.contains("<cas-worker-action kind=\"status\"") {
-        "agent_msg:status".into()
+        // GH #2949: a status whose `need:` asks the supervisor to act wakes
+        // it; routine progress stays state.
+        if status_needs_supervisor(prompt) { "worker_status:need" } else { "agent_msg:status" }.into()
     } else if daemon && prompt.contains("<cas-director-ready>") {
         "director_ready_to_merge".into()
     } else if !daemon {

@@ -2228,7 +2228,9 @@ fn cas_bf890_peer_messages_lead_and_fifteen_notices_fold_into_one_digest_row() {
 /// now reaches the supervisor's next turn start in the digest, once.
 /// cas-c2d5c: so does a non-quiet `kind=status` message (4313895, 4316973),
 /// which stores as state and also aged to quarantine unseen. A quiet reply
-/// framed by a `[CAS reply: …]` header is digested the same way.
+/// framed by a `[CAS reply: …]` header is digested the same way. GH #2949: a
+/// status whose `need:` asks the supervisor to act now wakes it instead, so
+/// the digested status is routine progress.
 #[test]
 fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
     let mut env = TestEnvGuard::temp_home();
@@ -2259,14 +2261,14 @@ fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
             WORKER,
             "loyal-bear-96",
             &crate::prompt_revalidation::attach_worker_action_envelope(
-                "status: partial\nneed: request_changes on the parked delivery",
+                "status: partial\nneed: none, CI is running on the parked delivery",
                 crate::prompt_revalidation::WorkerActionKind::Status,
                 WORKER,
                 Some("cas-5662"),
             ),
             WORKER,
             SESSION,
-            Some("Parked delivery needs request_changes"),
+            Some("Parked delivery CI running"),
             None,
             false,
             &cas_store::QueueOrigin::RegisteredAgent { agent_id: "status-worker-id".into() },
@@ -2292,7 +2294,7 @@ fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
 
     let context = context_of(&handle_user_prompt_submit(&input("supervisor"), Some(temp.path())).unwrap());
     assert!(
-        context.contains(&format!("[digest] 9 inbox updates: #{id} Shared test file note; #{status} Parked delivery needs request_changes; #{framed} Quiet threaded reply; #")),
+        context.contains(&format!("[digest] 9 inbox updates: #{id} Shared test file note; #{status} Parked delivery CI running; #{framed} Quiet threaded reply; #")),
         "{context}"
     );
     let again = handle_user_prompt_submit(&input("supervisor"), Some(temp.path())).unwrap();

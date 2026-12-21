@@ -661,8 +661,8 @@ pub fn recipe_route_identity(recipe: &RouteRecipe, account_profile: &str) -> Rou
     )
 }
 
-/// Frontier lanes whose multi-provider recipes (Claude, Codex, Antigravity)
-/// balance automatically by live Home Gateway quota headroom when unpinned.
+/// Gateway quota determines eligibility for standard and heavy workers.
+/// It ranks standard fallbacks and the full heavy lane.
 pub fn is_frontier_balanced_lane(lane: &str) -> bool {
     matches!(lane.trim(), "standard" | "heavy")
 }

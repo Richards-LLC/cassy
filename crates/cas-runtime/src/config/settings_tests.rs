@@ -671,8 +671,7 @@ fn worker_stock_default_kicks_in_when_nothing_configured() {
 /// `[llm.worker]` block) still wins over the stock. This is the
 /// non-negotiable back-compat hinge — users who set top-level model
 /// expecting all roles to inherit must keep getting that behavior.
-/// `reasoning_effort` is None at top level so it falls through to the
-/// stock floor.
+/// The older Opus 5 recipe retains its own high effort.
 #[test]
 fn worker_top_level_model_wins_over_stock_default() {
     let llm = LlmConfig {
@@ -685,12 +684,7 @@ fn worker_top_level_model_wins_over_stock_default() {
         "top-level llm.model must still flow through to workers — \
              stock fallback only fires when both role and top-level are None"
     );
-    assert_eq!(
-        llm.reasoning_effort_for_role("worker"),
-        Some(STOCK_WORKER_REASONING_EFFORT),
-        "top-level model set but top-level effort unset → worker effort \
-             still gets the stock floor"
-    );
+    assert_eq!(llm.reasoning_effort_for_role("worker"), Some("high"));
 }
 
 /// Full top-level inherit: both model and effort set top-level, no role

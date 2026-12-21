@@ -70,11 +70,13 @@ regenerate_reference_history() {
   if [ ! -x scripts/gen-builtin-reference-history.sh ]; then
     return 0
   fi
-  # Endpoint trees can match after an edit is reverted. The ledger still
-  # includes that revision. Walk every merged parent so TREESAME merge
-  # simplification cannot hide a side branch's intermediate builtin edits.
+  # Walk all parents for reverted side-branch edits, but compare each merge
+  # only with its first parent. An older second parent can lack changes the
+  # target already recorded. Check paths because even an empty merge diff
+  # can print a commit ID under --full-history.
   local changed
-  changed=$(git log --full-history -m -1 --format=%H "$old..$new" -- "${inputs[@]}")
+  changed=$(git log --full-history --diff-merges=first-parent --no-renames \
+    --format= --name-only "$old..$new" -- "${inputs[@]}")
   if [ -z "$changed" ]; then
     return 0
   fi

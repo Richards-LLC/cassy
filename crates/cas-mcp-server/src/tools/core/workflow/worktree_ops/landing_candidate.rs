@@ -58,6 +58,12 @@ pub struct Member {
     pub allow_trunk: bool,
 }
 
+impl Member {
+    fn same_revision(&self, other: &Self) -> bool {
+        self.task == other.task && self.branch == other.branch && self.sha == other.sha && self.parked == other.parked
+    }
+}
+
 /// The merge of `members` onto `base`, pushed for one full CI run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Candidate {
@@ -126,21 +132,19 @@ struct Unbuilt {
     reason: String,
 }
 
-/// A lost peer costs a new proof. Track the same surviving revisions across
-/// those losses, independently of their admissions (which always expire).
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct Rebuild {
     base: String,
-    since: chrono::DateTime<chrono::Utc>,
-    members: Vec<Member>,
-    status: RebuildStatus,
+    losses: Vec<PeerLoss>,
+    reported: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-enum RebuildStatus {
-    First,
-    Repeated { departed: String },
-    Reported,
+struct PeerLoss {
+    survivor: Member,
+    since: chrono::DateTime<chrono::Utc>,
+    repeat_cause: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -173,9 +177,7 @@ impl State {
     }
 
     fn passive_member(&self, member: &Member) -> Member {
-        self.members().find(|own| own.allow_trunk
-            && own.task == member.task && own.branch == member.branch
-            && own.sha == member.sha && own.parked == member.parked)
+        self.members().find(|own| own.allow_trunk && own.same_revision(member))
             .unwrap_or(member).clone()
     }
 
@@ -222,27 +224,26 @@ impl State {
     }
 
     fn record_loss(&mut self, candidate: &Candidate, live: &[Member], cause: &str) {
-        if let Some(prior) = &mut self.rebuild
-            && prior.base == candidate.base
-            && prior.members.iter().any(|member| live.contains(member))
-        {
-            prior.members.retain(|member| live.contains(member));
-            if matches!(prior.status, RebuildStatus::First) {
-                let departed = candidate.members.iter().filter(|member| !live.contains(member))
-                    .map(|member| member.task.as_str()).collect::<Vec<_>>().join(", ");
-                prior.status = RebuildStatus::Repeated { departed: format!("{departed} {cause}") };
+        if live.is_empty() || live.len() == candidate.members.len() {
+            return;
+        }
+        let history = self.rebuild.get_or_insert_with(|| Rebuild { base: candidate.base.clone(), ..Rebuild::default() });
+        if history.reported { return }
+        let departed = candidate.members.iter().filter(|member| !live.contains(member))
+            .map(|member| member.task.as_str()).collect::<Vec<_>>().join(", ");
+        for member in live.iter().filter(|member| member.parked) {
+            if let Some(loss) = history.losses.iter_mut().find(|loss| loss.survivor.same_revision(member)) {
+                loss.repeat_cause = Some(format!("{departed} {cause}"));
+            } else {
+                history.losses.push(PeerLoss {
+                    survivor: member.clone(), since: candidate.published_at, repeat_cause: None,
+                });
             }
-        } else {
-            self.rebuild = Some(Rebuild {
-                base: candidate.base.clone(), since: candidate.published_at,
-                members: live.to_vec(), status: RebuildStatus::First,
-            });
         }
     }
 
     fn protect(&mut self, candidate: &Candidate, mut live: Vec<Member>) {
         if !live.is_empty() && live.len() < candidate.members.len() {
-            self.record_loss(candidate, &live, "left the batch");
             // An exempt delivery has no verdict. Keep the ones that already
             // passed their gates together, but never carry admissions over.
             let confirmed = live.extract_if(.., |member| candidate.admitted.iter()
@@ -254,9 +255,12 @@ impl State {
         }
     }
 
-    fn dissolve(&mut self, task: &str) -> Candidate {
+    fn dissolve(&mut self, task: &str, loss: Option<&str>) -> Candidate {
         let candidate = self.candidate.take().expect("candidate in flight");
-        let live = candidate.members.iter().filter(|own| own.task != task).cloned().collect();
+        let live: Vec<_> = candidate.members.iter().filter(|own| own.task != task).cloned().collect();
+        if let Some(cause) = loss {
+            self.record_loss(&candidate, &live, cause);
+        }
         self.protect(&candidate, live);
         candidate
     }
@@ -705,15 +709,18 @@ impl Engine<'_> {
         let mut next = None;
         if let Some(candidate) = state.candidate.take() {
             let head = candidate.head().to_string();
-            let (live, reviewing): (Vec<_>, Vec<_>) = candidate.members.iter()
-                .filter(|member| standing(member)).cloned().partition(|member| self.review_stands(member, tip, None));
-            if live.len() != candidate.members.len() || candidate.base != tip {
+            let live: Vec<_> = candidate.members.iter().filter(|member| standing(member)).cloned().collect();
+            if candidate.base == tip {
+                state.record_loss(&candidate, &live, "left the batch");
+            }
+            let (ready, reviewing): (Vec<_>, Vec<_>) = live.into_iter().partition(|member| self.review_stands(member, tip, None));
+            if ready.len() != candidate.members.len() || candidate.base != tip {
                 // A member left, the target moved or the candidate landed: the
                 // proof is spent. What still stands is proven again, first.
                 if !git.is_ancestor(&head, tip) {
                     self.retire(state, &candidate);
                 }
-                state.protect(&candidate, live);
+                state.protect(&candidate, ready);
                 if !reviewing.is_empty() {
                     state.pending_batches.push(reviewing);
                 }
@@ -750,9 +757,6 @@ impl Engine<'_> {
                 }
             }
         }
-        if state.rebuild.as_ref().is_some_and(|history| history.base != tip) {
-            state.rebuild = None;
-        }
         if state.candidate.is_none() {
             let (members, reproof, republished) = next.unwrap_or_else(|| {
                 let members = self.next_group(state, tip);
@@ -760,6 +764,12 @@ impl Engine<'_> {
                 (members, reproof, false)
             });
             self.build(state, tip, members, reproof, republished);
+        }
+        if let Some(mut history) = state.rebuild.take() && history.base == tip {
+            history.losses.retain(|loss| state.members().any(|member| member.same_revision(&loss.survivor)));
+            if history.reported || !history.losses.is_empty() {
+                state.rebuild = Some(history);
+            }
         }
     }
 
@@ -786,10 +796,21 @@ impl Engine<'_> {
     /// stall. Polls and the expected steps of a red bisection never count.
     fn report_stall(&self, state: &mut State) -> Result<(), crate::error::CasError> {
         let (Some(history), Some(candidate)) = (&mut state.rebuild, &state.candidate) else { return Ok(()) };
-        let RebuildStatus::Repeated { departed } = &history.status else { return Ok(()) };
-        let affected: Vec<_> = candidate.members.iter()
-            .filter(|member| member.parked && history.members.contains(member)).collect();
+        if history.reported { return Ok(()) }
+        let mut affected = Vec::new();
+        let mut causes = Vec::new();
+        let mut since = candidate.published_at;
+        for loss in &history.losses {
+            if let Some(cause) = loss.repeat_cause.as_deref()
+                && let Some(member) = candidate.members.iter().find(|member| member.same_revision(&loss.survivor))
+            {
+                affected.push(member);
+                since = since.min(loss.since);
+                if !causes.contains(&cause) { causes.push(cause); }
+            }
+        }
         if affected.is_empty() { return Ok(()) }
+        let departed = causes.join(" and ");
         let Some(recipient) = self.stall_recipient(&affected)? else { return Ok(()) };
 
         let now = chrono::Utc::now();
@@ -800,14 +821,14 @@ impl Engine<'_> {
         let oldest = affected.iter().filter_map(|member| cas_store::first_park_at(self.root, &member.task).ok().flatten())
             .filter_map(|at| at.parse::<chrono::DateTime<chrono::Utc>>().ok()).min();
         let wait = oldest.map(|at| format!("oldest first park {} ago", age(at)))
-            .unwrap_or_else(|| format!("waiting at least {} since the first build", age(history.since)));
+            .unwrap_or_else(|| format!("waiting at least {} since the first build", age(since)));
         // The merge commit can predate the actual advance by a whole CI run.
         let remote = format!("refs/remotes/origin/{}", self.target);
         let progress = landing_receipt::git_line(self.repo, &["reflog", "show", "-1", "--date=unix", "--format=%H %gD", &remote])
             .ok().and_then(|line| line.strip_prefix(&format!("{} {remote}@{{", history.base))?.strip_suffix('}')?.parse().ok())
             .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
             .map(|at| format!("last observed move {} ago", age(at)))
-            .unwrap_or_else(|| format!("unchanged for at least {}", age(history.since)));
+            .unwrap_or_else(|| format!("unchanged for at least {}", age(since)));
         let tips = affected.iter().map(|member| format!("{}@{:.12}", member.task, member.sha)).collect::<Vec<_>>().join(", ");
         let target_key = crate::worktree::target_lock::delivery_target_key(&queue_repo(self.repo), self.target);
         crate::supervisor_notices::enqueue_once(
@@ -819,14 +840,16 @@ impl Engine<'_> {
             ),
             &format!("{target_key}:{}", history.base), None,
         )?;
-        history.status = RebuildStatus::Reported;
+        history.reported = true;
+        history.losses.clear();
         Ok(())
     }
 
     fn enqueue(&self, state: &mut State, member: &Member) {
         let keep = |own: &Member| own.task != member.task || own == member;
-        if state.candidate.as_ref().is_some_and(|candidate| candidate.members.iter().any(|own| !keep(own))) {
-            let spent = state.dissolve(&member.task);
+        if let Some(old) = state.candidate.as_ref().and_then(|candidate| candidate.members.iter().find(|own| !keep(own))) {
+            let loss = (!old.same_revision(member)).then_some("was replaced");
+            let spent = state.dissolve(&member.task, loss);
             self.retire(state, &spent);
         }
         state.waiting.retain(keep);
@@ -896,7 +919,7 @@ impl Engine<'_> {
         let Some(gone) = candidate.members.iter().find(|own| (self.standing)(own) == Some(false)).cloned() else {
             return candidate.members.iter().try_for_each(|own| self.measure(own));
         };
-        let spent = state.dissolve(&gone.task);
+        let spent = state.dissolve(&gone.task, Some("left the batch"));
         self.retire(state, &spent);
         Err(Hold { code: Some(code::PROOF_SPENT), ..pending(&member.sha, None, format!(
             "Landing candidate {}: {} is no longer parked at its commit for {} in this repository, so the proof is spent. The next pass proves what still stands.\n\n",
@@ -1033,7 +1056,7 @@ impl Engine<'_> {
         self.measure_candidate(state, member)?;
         let head = proven.receipt.head.as_str();
         if proven.batch() && let Err(error) = covers {
-            let spent = state.dissolve(&member.task);
+            let spent = state.dissolve(&member.task, None);
             state.singles.push(member.clone());
             self.retire(state, &spent);
             return Err(pending(&member.sha, None, format!(
@@ -1920,7 +1943,7 @@ mod tests {
 
     #[test]
     fn stall_follows_the_revision_while_review_is_pending() {
-        for case in ["pending", "mixed", "target moved", "review only"] {
+        for (case, expected) in [("pending", 1), ("mixed", 1), ("target moved", 0), ("review only", 0), ("standalone", 0)] {
             let fixture = Fixture::new();
             let (a, b, c) = (fixture.delivery("a"), fixture.delivery("b"), fixture.delivery("c"));
             if case == "mixed" {
@@ -1943,7 +1966,7 @@ mod tests {
             } else {
                 fixture.stage(&[a.clone(), b.clone(), c.clone()]);
                 dispatch_reviews(&fixture, &[&a, &b, &c]);
-                if case != "review only" {
+                if !matches!(case, "review only" | "standalone") {
                     fixture.withdraw(&c);
                     fixture.stage(&[]);
                     assert!(fixture.state().candidate.is_none());
@@ -1951,21 +1974,34 @@ mod tests {
             }
             approve(&fixture, &a);
             approve(&fixture, &b);
+            if case == "standalone" {
+                let approval = approve(&fixture, &c);
+                fixture.checks(fixture.candidate().head(), &complete());
+                fixture.admit(&c).unwrap().confirm(fixture.root(), &fixture.repo, "main", Some(approval),
+                    Err("requires its own proof".into())).unwrap_err();
+            }
             fixture.stage(&[]);
             assert_eq!(fixture.candidate().members, [a.clone(), b.clone()]);
             assert!(fixture.stalls().is_empty());
-            if case == "target moved" {
-                fixture.move_main("peer");
+            let base = if case == "target moved" {
+                let moved = fixture.move_main("peer");
                 fixture.stage(&[]);
-            }
+                moved
+            } else {
+                fixture.base.clone()
+            };
             fixture.withdraw(&b);
             fixture.stage(&[]);
             let published = fixture.candidate();
+            assert_eq!(published.base, base);
             assert_eq!(published.members, [a.clone()]);
             assert!(fixture.on_origin(&published.reference));
+            assert_eq!(fixture.stalls().len(), expected, "{case}");
             fixture.stage(&[]);
+            assert_eq!(fixture.candidate(), published);
             let notices = fixture.stalls();
             eprintln!("GH #2967 {case}: {} warnings for {} on {}", notices.len(), published.head(), published.base);
+            assert_eq!(notices.len(), expected, "{case}");
             if let Some(notice) = notices.first() {
                 eprintln!("{}", notice.prompt);
                 assert!(notice.prompt.contains(&a.sha[..12]) && notice.prompt.contains(&b.task));

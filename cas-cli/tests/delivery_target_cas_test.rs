@@ -1947,7 +1947,7 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         if outcome == "infra" {
             // #2941: three deliveries lose their service containers. The third
             // replacement also has a real frontend test failure.
-            use cas::factory_ci_retry::{CiRetryHooks, CiStatus, FailureRelay, Retry, arm, failure_relay, is_armed};
+            use cas::factory_ci_retry::{CiStatus, FailureRelay, Retry, arm, failure_relay, is_armed};
             use cas_factory_runtime::factory::daemon::runtime::ci_watch::{REQUIRED_PR_LANE_CHECK, tests::relay_failed_run};
             use serde_json::json;
             let root = &fixture.cas_root;
@@ -1988,18 +1988,24 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 write(&format!("run.{run}"), data.clone());
                 let mut checks = Vec::new();
                 let mut jobs = Vec::new();
-                for (n, name) in [REQUIRED_PR_LANE_CHECK, "backend tests 2/2", "frontend tests"].iter().enumerate() {
-                    let step = match n {
-                        2 if index == 2 && attempt == 2 => "Run tests <bad> ghp_fixture",
-                        2 => continue,
-                        _ => "Initialize containers",
-                    };
+                // Run 78 loses only the browser journey after both backend jobs pass.
+                let setup = "Initialize containers";
+                let mut results = if index == 1 {
+                    vec![("backend tests 1/2", setup, "success"), ("backend tests 2/2", setup, "success"),
+                        ("Proto financed-order browser journey", setup, "failure")]
+                } else {
+                    vec![(REQUIRED_PR_LANE_CHECK, setup, "failure"), ("backend tests 2/2", setup, "failure")]
+                };
+                if index == 2 && attempt == 2 {
+                    results.push(("frontend tests", "Run tests <bad> ghp_fixture", "failure"));
+                }
+                for (n, (name, step, conclusion)) in results.into_iter().enumerate() {
                     let id = run * 100 + attempt * 10 + n;
                     let url = format!("https://github.com/{repo}/actions/runs/{run}/job/{id}");
-                    checks.push(json!({"name":name, "id":id, "html_url":url, "status":"completed", "conclusion":"failure"}));
-                    let steps = if attempt == 3 { json!([]) } else { json!([{"name":step, "conclusion":"failure"}]) };
+                    checks.push(json!({"name":name, "id":id, "html_url":url, "status":"completed", "conclusion":conclusion}));
+                    let steps = if attempt == 3 { json!([]) } else { json!([{"name":step, "conclusion":conclusion}]) };
                     jobs.push(json!({"name":name, "head_sha":sha, "run_id":run, "run_attempt":attempt, "html_url":url,
-                        "conclusion":"failure", "steps":steps}));
+                        "conclusion":conclusion, "steps":steps}));
                 }
                 if index == 0 {
                     // None of these same-SHA setup failures authorizes a rerun.

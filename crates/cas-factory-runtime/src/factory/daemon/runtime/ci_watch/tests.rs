@@ -38,7 +38,7 @@ pub async fn relay_failed_run(root: &Path, session: &str, request: &crate::facto
         Ok(poll)
     }).await.unwrap();
     assert_eq!(poll.failures.len(), 1);
-    assert_eq!(poll.queue_poll.pr_lane_failures.len(), 1);
+    assert_eq!(poll.queue_poll.pr_lane_failures.len(), usize::from(poll.failures[0].failing_job == REQUIRED_PR_LANE_CHECK));
     super::super::lifecycle::persist_ci_watch_results(
         root, session, vec![], vec![], poll.queue_poll.pr_lane_failures, poll.failures,
     );

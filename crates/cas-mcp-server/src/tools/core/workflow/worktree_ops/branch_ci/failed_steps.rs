@@ -73,7 +73,7 @@ pub(super) fn classify(cwd: &Path, repo: &str, branch: &str, sha: &str, url: &st
     }
     let (latest, _) = select_latest_check_runs(checks);
     let mut failed = BTreeMap::<u64, BTreeMap<&str, &Value>>::new();
-    for check in latest.into_iter().filter(|check| check_run_failed(check)) {
+    for check in latest.iter().copied().filter(|check| check_run_failed(check)) {
         let id = check_run_workflow_id(check)?.parse().ok()?;
         let job = check["html_url"].as_str()?;
         if !job.starts_with(&prefix) || failed.entry(id).or_default().insert(job, check).is_some() {
@@ -88,10 +88,13 @@ pub(super) fn classify(cwd: &Path, repo: &str, branch: &str, sha: &str, url: &st
     let mut pending = false;
     for (id, mut checks) in failed {
         let run = read(format!("actions/runs/{id}"))?;
-        // CI is selected by name at arm time. A validation check, not the
-        // workflow filename, distinguishes delivery CI from a deployment.
-        let authorized = delivery_run(&run, repo, branch, sha, id) && checks.values().any(|check| {
-            check["name"].as_str().is_some_and(|name| is_test_check_run(check, name))
+        // A validation job can pass while a sibling fails during setup.
+        // Never borrow validation from a different workflow on the same SHA.
+        let run_prefix = format!("{prefix}{id}/");
+        let authorized = delivery_run(&run, repo, branch, sha, id) && latest.iter().any(|check| {
+            (check["conclusion"] == "success" || check_run_failed(check))
+                && check["html_url"].as_str().is_some_and(|url| url.starts_with(&run_prefix))
+                && check["name"].as_str().is_some_and(|name| is_test_check_run(check, name))
         });
         let response = read(format!("actions/runs/{id}/jobs"))?;
         let jobs = response["jobs"].as_array()?;

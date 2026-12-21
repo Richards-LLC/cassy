@@ -603,8 +603,13 @@ impl CasCore {
         } else {
             None
         };
-        // cas-8ac3: on a receipt target the delivery first joins its landing
-        // candidate, and its review waits for that candidate's build.
+        // Prepare the local review before any candidate push. Approval resumes
+        // this same path, outside the target lock and through every merge gate.
+        let premerge_approval = if let Some(task) = scoped_task.as_deref().filter(|_| !deferred_contained_review) {
+            self.prepare_premerge_verification(task, &cwd, &worktree.branch, &worktree.parent_branch)?
+        } else {
+            None
+        };
         let landing_member = remote_source.as_ref().map(|source| source.anchor.clone())
             .or_else(|| manager.git().resolve_commit(&worktree.branch))
             .filter(|_| !scoped_task.as_deref().is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge))
@@ -615,19 +620,9 @@ impl CasCore {
                 allow_trunk,
                 sha,
             });
-        // A receipt target that could not be measured starts no review either.
-        let review_deferred = !deferred_contained_review && landing_member.as_ref().is_some_and(|member| {
-            landing_candidate::stage_delivery(&cas_root, &cwd, &worktree.parent_branch, member, false)
-                .is_some_and(|build| build != Ok(true))
-        });
-        let premerge_approval = if deferred_contained_review || review_deferred {
-            None
-        } else if let Some(task) = scoped_task.as_deref() {
-            // The build of its candidate was just measured green, or the target takes no receipts.
-            self.review_delivery(task, &cwd, &worktree.branch, &worktree.parent_branch)?
-        } else {
-            None
-        };
+        if !deferred_contained_review && let Some(member) = &landing_member {
+            landing_candidate::stage_delivery(&cas_root, &cwd, &worktree.parent_branch, member);
+        }
 
         // All Cassy merges of this target serialize from the first origin
         // refresh through publication and durable delivery state. Waiting for
@@ -892,7 +887,7 @@ impl CasCore {
                         }
                         Some((tip, member)) => match landing_candidate::admit(
                             &cas_root, &cwd, &worktree.parent_branch, policy, branch_ci_lookup.repo.as_deref(),
-                            &tip, member, !review_deferred,
+                            &tip, member,
                         ) {
                             // Origin already holds this delivery: nothing is
                             // left to prove, and nothing more may be published.
@@ -921,16 +916,6 @@ impl CasCore {
         } else {
             None
         };
-        // cas-8ac3: the review waited on a candidate, and the target fetched
-        // since takes no receipts: that review is still owed.
-        if review_deferred && !receipt_owed && landing_refusal.is_none() {
-            landing_code = Some(landing_candidate::REVIEW_AWAITS_BUILD);
-            landing_refusal = Some(crate::gates::tag("G-108", format!(
-                "LANDING REVIEW NOT STARTED: the review of {} waited on a landing candidate, and {} takes no landing receipts at its fetched tip. \
-                 Retry worktree_merge to start the review. No merge was attempted.",
-                worktree.branch, worktree.parent_branch,
-            )));
-        }
         // cas-fd0a: CI state alone admits the merge; the daemon's red-epic
         // integration gate (cas-6f48) is retired with the rolling sweep.
         let branch_ci_admission = admit_branch_ci(&branch_ci_state)
@@ -1141,14 +1126,7 @@ impl CasCore {
                 else { manager.git().reconcile_target_with_origin(&worktree.parent_branch) };
             if let crate::worktree::git::TargetReconcile::PreparationFailed { reason } = &reconcile
             {
-                return Err(McpError {
-                    code: ErrorCode::INTERNAL_ERROR,
-                    message: Cow::from(crate::gates::tag("G-110", format!(
-                        "Cannot prepare merge target {} from origin: {reason}. No merge was attempted.",
-                        worktree.parent_branch,
-                    ))),
-                    data: None,
-                });
+                return Err(target_preparation_error(&worktree.parent_branch, reason));
             }
             if let crate::worktree::git::TargetReconcile::Diverged {
                 local,
@@ -1157,14 +1135,14 @@ impl CasCore {
                 behind,
             } = &reconcile
             {
-                return Ok(Self::tool_error(crate::gates::tag("G-110", target_diverged_error(
+                return Ok(Self::tool_error(target_diverged_error(
                     &ci_prefix,
                     &worktree.parent_branch,
                     local,
                     remote,
                     *ahead,
                     *behind,
-                ))));
+                )));
             }
             if premerge_approval.is_none()
                 && let crate::worktree::git::TargetReconcile::AheadOfRemote { local, .. } = &reconcile
@@ -1218,7 +1196,8 @@ impl CasCore {
                 let current = self.open_task_store()?.get(&approval.candidate.task_id)
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
                 let catch_up = std::time::Instant::now();
-                let validated = approval.validate_for_merge(&cas_root, &current);
+                let base = proven_landing.as_ref().map(|landing| landing.proven.receipt.base.as_str());
+                let validated = approval.recheck(&cas_root, &current, base, true);
                 tracing::info!(task_id = %approval.candidate.task_id, lap = delivery_target_lock.lap(),
                     catch_up_ms = catch_up.elapsed().as_millis() as u64, ok = validated.is_ok(),
                     "approved candidate catch-up lap");

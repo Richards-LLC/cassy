@@ -81,6 +81,21 @@ Phase 4's full final-tree gate for cross-task integration is the merge queue run
 This combined-tip check addresses the regressions found in
 <https://github.com/Richards-LLC/cassy/issues/759>.
 
+## Landing candidates on receipt targets
+
+Worker pushes keep their scoped checks. For a target listed in
+`.github/landing-receipt.json`, Cassy prepares the review locally. When review
+is required, both the daemon and `worktree_merge` wait for approval of that
+delivery before publishing it to `factory/candidate/<worker>/<sha>`. A pending
+or rejected peer stays out of the batch. A repair that changes the delivered
+code needs fresh approval.
+
+The full suite runs on the combined candidate. Approval resumes a queued
+merge, and a pending suite holds it for automatic retry. Under the target
+lock Cassy rechecks the approvals and requires the full receipt for the
+exact landing tree. A moved base spends the receipt and requires a new
+candidate. An unchanged delivery can keep its review across a disjoint move.
+
 ## Standalone factory candidate CI
 
 The merge gate reuses covering worker CI when it can. When the supervisor's

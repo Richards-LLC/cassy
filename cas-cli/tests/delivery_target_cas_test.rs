@@ -1896,7 +1896,7 @@ async fn retry_pending_on_fresh_ci(home: &std::path::Path, root: &std::path::Pat
 /// Drive real admission, persistence and daemon retry with a Git/SQLite fixture.
 #[tokio::test]
 async fn pending_ci_merge_retry_is_bound_to_parked_sha() {
-    for outcome in ["green", "red", "infra", "ambiguous", "ambiguousworkflow", "moved", "no-checks", "expired", "green-held", "cancelled", "green-after-cancelled-rerun", "green-after-gh-failure", "green-bad-neighbor", "missing-supervisor", "green-after-supervisor-restart", "green-after-supervisor-handoff", "unknown", "unvalidated", "missing-commit", "fast-lane-green", "source-unreachable-on-green"] {
+    for outcome in ["green", "red", "infra", "ambiguous", "ambiguousworkflow", "incomplete", "basic", "bearer", "token", "moved", "no-checks", "expired", "green-held", "cancelled", "green-after-cancelled-rerun", "green-after-gh-failure", "green-bad-neighbor", "missing-supervisor", "green-after-supervisor-restart", "green-after-supervisor-handoff", "unknown", "unvalidated", "missing-commit", "fast-lane-green", "source-unreachable-on-green"] {
         let home = TempDir::new().unwrap();
         let fake_bin = TempDir::new().unwrap();
         let gh = fake_bin.path().join("gh");
@@ -1909,7 +1909,7 @@ if [ "$3" = POST ]; then printf '%s\n' "$4" >> "$CAS_CI_RETRY_TEST_RESPONSE.reru
 if [ "$1 $2" = 'run view' ]; then exit 0; fi
 case "$4" in
   */actions/workflows) cat "$CAS_CI_RETRY_TEST_RESPONSE.registry"; exit $? ;;
-  */actions/workflows/41/runs?head_sha=*) cat "$CAS_CI_RETRY_TEST_RESPONSE.bound.${4##*=}"; exit $? ;;
+  */actions/runs?head_sha=*) cat "$CAS_CI_RETRY_TEST_RESPONSE.bound.${4##*=}"; exit $? ;;
   */actions/runs) cat "$CAS_CI_RETRY_TEST_RESPONSE.list"; exit $? ;;
   */commits/*/check-runs) ref=${4%/check-runs}; file="$CAS_CI_RETRY_TEST_RESPONSE.${ref##*/}"
     if [ -f "$file" ]; then cat "$file"; exit 0; fi ;;
@@ -1943,18 +1943,42 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             "head_branch":branch, "head_sha":sha, "run_attempt":1, "status":"in_progress", "conclusion":null,
             "html_url":format!("https://github.com/{repo}/actions/runs/{id}")
         });
+        let auth = match outcome {
+            "basic" => Some("Basic fixture-abc"),
+            "bearer" => Some("Bearer fixture-xyz"),
+            "token" => Some("token fixture-123"),
+            _ => None,
+        };
+        let unrelated = [(97, "pull_request", "Fork tests"), (98, "push", "Deploy validation"),
+            (99, "workflow_dispatch", "Manual tests")];
         let pending = |id, receipt: &WorkerCompletionReceiptInput| {
             let run = |id| run_data(id, &receipt.source_branch, &receipt.commit_sha);
-            let mut runs = vec![run(id)];
-            if outcome == "ambiguous" { runs.push(run(96)); }
-            write(&format!("bound.{}", receipt.commit_sha), json!({"total_count":runs.len(), "workflow_runs":runs}));
+            let mut delivery = run(id);
+            if auth.is_some() { delivery["run_attempt"] = 2.into(); }
+            let mut runs = vec![delivery];
+            if id == 77 {
+                for (other, event, _) in unrelated {
+                    let mut sibling = run(other);
+                    sibling["event"] = event.into();
+                    if other == 97 { sibling["head_repository"]["full_name"] = "fork/project".into(); }
+                    if other == 98 { sibling["workflow_id"] = 42.into(); sibling["path"] = ".github/workflows/deploy.yml".into(); }
+                    runs.push(sibling);
+                }
+            }
+            if matches!(outcome, "ambiguous" | "ambiguousworkflow") {
+                let mut second = run(96);
+                if outcome == "ambiguousworkflow" { second["workflow_id"] = 43.into(); }
+                runs.push(second);
+            }
+            let total = runs.len() + usize::from(outcome == "incomplete");
+            write(&format!("bound.{}", receipt.commit_sha), json!({"total_count":total, "workflow_runs":runs}));
         };
-        let incident = matches!(outcome, "infra" | "ambiguous" | "ambiguousworkflow");
+        let incident = auth.is_some() || matches!(outcome, "infra" | "ambiguous" | "ambiguousworkflow" | "incomplete");
         if incident || outcome == "expired" {
             env.set("CAS_TEST_GH_BUDGET", "1");
-            let mut workflows = vec![json!({"name":"CI","id":41,"path":".github/workflows/checks.yml"})];
-            if outcome == "ambiguousworkflow" { workflows.push(json!({"name":"CI","id":42,"path":".github/workflows/deploy.yml"})); }
-            write("registry", json!({"total_count":workflows.len(), "workflows":workflows}));
+            write("registry", json!({"total_count":3, "workflows":[
+                {"name":"CI","id":43}, {"name":"Deploy","id":42}, {"name":"CI","id":41}
+            ]}));
             pending(77, &fixture.receipt);
         }
         let refusal = run_merge(&fixture).await;
@@ -2006,11 +2030,10 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             let fail = |index: usize, attempt: usize| {
                 let sha = &requests[index].sha;
                 let run = 77 + index;
-                let suffix = if index == 0 { r#"DOCKER_PASSWORD = "fixture-secret a""# } else { "token = fixture-secret" };
+                let suffix = auth.unwrap_or(if index == 0 { r#"DOCKER_PASSWORD = "fixture-secret a""# } else { "token = fixture-secret" });
                 write("annotations", json!([{"annotation_level":"failure",
                     "message":format!("\n  {cause} {suffix} https://fixture-user:fixture-pass@registry.invalid GH_TOKEN=fixture-secret\nsecond-line")}]));
-                let data = workflow(index, Some(attempt));
-                write(&format!("run.{run}"), data.clone());
+                write(&format!("run.{run}"), workflow(index, Some(attempt)));
                 let mut checks = Vec::new();
                 let mut jobs = Vec::new();
                 // Run 78 skips dependent tests, then loses only the journey once the backend passes.
@@ -2036,18 +2059,9 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 }
                 if index == 0 {
                     // None of these same-SHA setup failures authorizes a rerun.
-                    for (id, event, name) in [(97, "pull_request", "Fork tests"), (98, "push", "Deploy validation"),
-                        (99, "workflow_dispatch", "Manual tests")] {
-                        let mut other = data.clone();
-                        other["id"] = id.into();
-                        other["event"] = event.into();
-                        if id == 97 { other["head_repository"]["full_name"] = "fork/project".into(); }
-                        if id == 98 { other["workflow_id"] = 42.into(); other["path"] = ".github/workflows/deploy.yml".into(); }
-                        other["run_attempt"] = 1.into();
-                        other["html_url"] = format!("https://github.com/{repo}/actions/runs/{id}").into();
+                    for (id, _, name) in unrelated {
                         let url = format!("https://github.com/{repo}/actions/runs/{id}/job/{id}01");
                         checks.push(json!({"name":name, "id":id * 100 + 1, "html_url":url, "status":"completed", "conclusion":"failure"}));
-                        write(&format!("run.{id}"), other);
                         write(&format!("jobs.{id}"), json!({"total_count":1, "jobs":[{"name":name, "head_sha":sha,
                             "run_id":id, "run_attempt":1, "html_url":url, "conclusion":"failure",
                             "steps":[{"name":"Set up job", "conclusion":"failure"}]}]}));
@@ -2067,6 +2081,23 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 p.source.starts_with("lifecycle-wake:ci-") || p.source.starts_with("lifecycle-wake:merge-ci-retry:")).collect::<Vec<_>>();
             let reruns = response.with_extension("json.reruns");
             let safe = |s: &str| !s.contains("fixture-") && !s.contains("second-line");
+            if auth.is_some() {
+                assert_eq!(first.delivery.as_ref().unwrap().attempt, 2);
+                fail(0, 2);
+                relay(0, Some(2), false).await;
+                assert!(is_armed(root, &first.task) && notices().is_empty());
+                relay(0, Some(2), true).await;
+                assert!(!is_armed(root, &first.task) && !reruns.exists());
+                assert_eq!(state(0), TaskStatus::AwaitingMerge);
+                let rows = notices();
+                assert_eq!(rows.len(), 1);
+                assert!(rows[0].source.starts_with("lifecycle-wake:ci-infra-stop:"));
+                assert!(safe(&rows[0].prompt) && rows[0].prompt.contains(cause));
+                let reasons = cas_store::delivery_reasons_for_task(root, &first.task).unwrap();
+                let details = reasons.iter().filter_map(|row| row.detail.as_deref());
+                assert!(details.clone().all(safe) && details.into_iter().any(|line| line.contains(cause)));
+                continue;
+            }
             if outcome != "infra" {
                 assert!(first.delivery.is_none());
                 fail(0, 1);
@@ -2147,7 +2178,7 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             relay(1, Some(3), true).await;
             let mut observed = requests[1].delivery.clone().unwrap();
             observed.attempt = 2;
-            let decision = |run, branch: &str| failure_relay(root, None, Some(run), &requests[1].sha, branch);
+            let decision = |run: &cas::factory_ci_retry::DeliveryRun, branch: &str| failure_relay(root, None, Some(run), &requests[1].sha, branch);
             assert_eq!(decision(&observed, &first.branch), FailureRelay::Report);
             observed.repo = "org/other".into();
             assert_eq!(decision(&observed, &requests[1].branch), FailureRelay::Report);

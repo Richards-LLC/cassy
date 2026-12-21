@@ -26,6 +26,10 @@ fn setup_from_error(line: &str) -> Option<&'static str> {
 // Keep only the plain cause. The entire structured suffix (including
 // spaced assignments, quoted values, headers and URLs) is untrusted.
 fn diagnostic(line: &str) -> String {
+    static AUTH: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(?:basic|bearer|token)\b").unwrap()
+    });
+    let line = AUTH.splitn(line, 2).next().unwrap_or_default();
     let end = line.find([':', '=', '@', '/', '"', '\'', '`']).unwrap_or(line.len());
     let mut cause = line[..end].trim_end();
     if line[end..].starts_with(['=', '@', '/']) || line[end..].starts_with("://") {
@@ -60,15 +64,25 @@ pub(in super::super) fn bind_delivery(cwd: &Path, branch: &str, sha: &str) -> Op
         output.success.then(|| serde_json::from_slice::<Value>(&output.stdout).ok()).flatten()
     };
     let registry = read("workflows")?;
-    let mut workflows = complete(&registry, "workflows")?.iter().filter(|w| w["name"] == "CI");
-    let workflow_id = workflows.next()?["id"].as_u64()?;
-    if workflow_id == 0 || workflows.next().is_some() { return None; }
-    let page = read(&format!("workflows/{workflow_id}/runs?head_sha={sha}"))?;
-    let mut matches = complete(&page, "workflow_runs")?.iter().filter(|run| on_head(run, &repo, branch, sha));
-    let run = matches.next()?;
+    // Several workflows can be named CI. Only one may have run on this head.
+    let workflows = complete(&registry, "workflows")?.iter()
+        .filter(|w| w["name"] == "CI")
+        .map(|w| w["id"].as_u64().filter(|id| *id > 0))
+        .collect::<Option<Vec<_>>>()?;
+    if workflows.is_empty() { return None; }
+    let page = read(&format!("runs?head_sha={sha}"))?;
+    let mut selected = None;
+    for run in complete(&page, "workflow_runs")? {
+        let workflow_id = run["workflow_id"].as_u64()?;
+        if workflows.contains(&workflow_id) && on_head(run, &repo, branch, sha) {
+            if selected.is_some() { return None; }
+            selected = Some((workflow_id, run));
+        }
+    }
+    let (workflow_id, run) = selected?;
     let id = run["id"].as_u64()?;
     let attempt = run["run_attempt"].as_u64()?;
-    if matches.next().is_some() || id == 0 || attempt == 0 || run["workflow_id"] != workflow_id
+    if id == 0 || attempt == 0
         || run["html_url"] != format!("https://github.com/{repo}/actions/runs/{id}") {
         return None;
     }

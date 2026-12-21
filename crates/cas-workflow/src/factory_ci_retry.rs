@@ -1654,36 +1654,35 @@ pub fn failure_relay(
         return FailureRelay::Report;
     };
     let matching_task = |task: &str| task_id.is_none_or(|id| id == task);
-    let matches_intent = |entry: std::fs::DirEntry| {
+    let matching_intent = |entry: std::fs::DirEntry| {
         let path = entry.path();
-        if path.extension().is_none_or(|ext| ext != "json") {
-            return false;
-        }
-        let Some(request) = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Retry>(&bytes).ok())
-            else { return false };
+        if path.extension()? != "json" { return None; }
+        let request: Retry = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+        let bound = request.delivery.as_ref()?;
         if request.branch != branch || request.ci_sha != sha || request.unparked.is_some()
             || request.gate_hold.is_some() || expired(&request) || !matching_task(&request.task)
-            || !request.delivery.as_ref().is_some_and(|bound| bound.same_run(run)
-                && (bound.attempt == run.attempt || (bound.attempt == 1 && run.attempt == 2)))
+            || !bound.same_run(run)
             || path.file_stem() != Some(request.task.as_ref())
         {
-            return false;
+            return None;
         }
-        crate::store::open_task_store(root).ok().and_then(|tasks| tasks.get(&request.task).ok()).is_some_and(|task| {
-            !obsolete(&task, &request)
-                && task.deliverables.parked_branch.as_deref().is_none_or(|parked| parked == branch)
-                && crate::github_repo::origin_slug(&request.repo, Duration::from_secs(2))
-                    .is_ok_and(|slug| slug.is_some_and(|slug| slug.eq_ignore_ascii_case(&run.repo)))
-        })
+        let task = crate::store::open_task_store(root).ok()?.get(&request.task).ok()?;
+        (!obsolete(&task, &request)
+            && task.deliverables.parked_branch.as_deref().is_none_or(|parked| parked == branch)
+            && crate::github_repo::origin_slug(&request.repo, Duration::from_secs(2))
+                .is_ok_and(|slug| slug.is_some_and(|slug| slug.eq_ignore_ascii_case(&run.repo))))
+            .then_some((request.task, bound.attempt))
     };
-    let pending = std::fs::read_dir(directory(root))
-        .is_ok_and(|entries| entries.flatten().any(matches_intent));
+    let pending: Vec<_> = std::fs::read_dir(directory(root)).into_iter().flatten()
+        .flatten().filter_map(matching_intent).collect();
     let incidents = infra_incidents(root).unwrap_or_default();
-    let mut matching = incidents.iter().filter(|i| i.delivery.same_run(run) && i.sha == sha
+    let matching = incidents.iter().filter(|i| i.delivery.same_run(run) && i.sha == sha
         && i.branch == branch && matching_task(&i.task));
     if matching.clone().any(|i| i.delivery.attempt == run.attempt) {
         FailureRelay::Infrastructure
-    } else if pending && (run.attempt == 1 || matching.any(|i| i.requested && i.delivery.attempt == 1)) {
+    } else if pending.iter().any(|(task, attempt)| *attempt == run.attempt
+        || (*attempt == 1 && run.attempt == 2 && matching.clone().any(|i|
+            i.task == *task && i.requested && i.delivery.attempt == 1))) {
         FailureRelay::Defer
     } else {
         FailureRelay::Report

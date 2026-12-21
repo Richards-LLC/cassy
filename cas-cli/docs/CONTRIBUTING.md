@@ -221,6 +221,11 @@ receipts as advice; missing coverage never refuses. Fix or delete flaky tests
 instead of retrying them. No failing-first receipt or test-first execution note
 is required; never stage a red baseline for proof.
 
+On receipt targets, keep running scoped checks before park. Cassy prepares a
+local review candidate and waits for any required approval before starting
+[full integration CI](../../docs/factory/cas-src-factory-notes.md#landing-candidates-on-receipt-targets).
+The merge still requires the complete suite on the exact landing tree.
+
 ### macOS worker sandbox
 
 If the macOS worker sandbox refuses a required fixture, the registered supervisor proves it at the

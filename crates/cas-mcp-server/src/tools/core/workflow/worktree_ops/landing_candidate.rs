@@ -9,8 +9,8 @@
 //! proof by tree hash.
 //!
 //! No timer batches work: a candidate is built only when none is in flight,
-//! from deliveries whose required reviews stand. A moved target or a changed member spends the
-//! proof and the candidate is rebuilt. A red batch drops the one member whose
+//! from deliveries whose required reviews stand. A moved target or a changed
+//! member spends the proof and the candidate is rebuilt. A red batch drops the one member whose
 //! own tip run is red and proves the reduced batch once; with no single
 //! culprit, or a red re-proof, a multi-member batch bisects into halves until a
 //! failing member is isolated, and remaining queued halves re-batch with
@@ -823,7 +823,7 @@ impl Engine<'_> {
             && queue_repo(&candidate.repository) == queue_repo(self.repo)
             && admitted.is_none_or(|own| own.review.as_ref().is_some_and(|(id, verdict)|
                 *id == approval.dispatch_id && *verdict == approval.verdict_id))
-            && approval.validate_for_merge(self.root, &task).is_ok()
+            && approval.recheck(self.root, &task, false).is_ok()
     }
 
     /// The last step before the merge, once `member` passed every other gate

@@ -1066,7 +1066,7 @@ done
         eprintln!("mixed={mixed} {:?} first review, auto={first:?}, direct={:?}", start.elapsed(), publications());
         if mixed {
             let peer = &parked[1];
-            let task = tasks.get(&peer.task).unwrap();
+            let mut task = tasks.get(&peer.task).unwrap();
             core.prepare_premerge_verification(&task, repo, &peer.branch, "main").unwrap_err();
             let dispatch = latest(&peer.task);
             let mut rejection = Verification::new("ver-rejected".into(), peer.task.clone());
@@ -1077,9 +1077,10 @@ done
             rejection.dispatch_id = Some(dispatch.id.clone());
             record_supervisor_rejection(&root, &rejection, &dispatch);
             eprintln!("{:?} peer rejected, pushes={:?}", start.elapsed(), publications());
-            stage_parked(&root, repo, "main", &parked).unwrap();
+            task.status = TaskStatus::InProgress;
+            tasks.update(&task).unwrap();
+            stage_parked(&root, repo, "main", &parked[..1]).unwrap();
             assert!(publications().is_empty());
-            assert_eq!(latest(&peer.task).id, dispatch.id);
         }
         record_approval(&root, &review, &review.owner_agent_id);
         let detail = core.continue_premerge_after_verdict(&review, VerificationStatus::Approved).await.unwrap();
@@ -1098,20 +1099,33 @@ done
         if mixed {
             let peer = &mut parked[1];
             let old = latest(&peer.task);
+            let mut task = tasks.get(&peer.task).unwrap();
+            // Even if a rejected tip is still parked, the daemon must not
+            // publish it or start a replacement review on its own.
+            task.status = TaskStatus::AwaitingMerge;
+            tasks.update(&task).unwrap();
+            let stage = |peer: &Parked| stage_parked(&root, repo, "main", std::slice::from_ref(peer)).unwrap();
+            stage(peer);
+            assert_eq!(publications(), built);
+            assert_eq!(latest(&peer.task).id, old.id);
             peer.sha = commit_file(&lane, "peer.rs", "fn fixed() {}\n", "repair peer");
             run(&lane, &["push", "-q", "origin", &peer.branch]);
-            let mut task = tasks.get(&peer.task).unwrap();
             task.deliverables.factory_branch_anchor = Some(peer.sha.clone());
             tasks.update(&task).unwrap();
-            let stage = || stage_parked(&root, repo, "main", std::slice::from_ref(peer)).unwrap();
-            stage();
+            stage(peer);
             core.prepare_premerge_verification(&task, repo, &peer.branch, "main").unwrap_err();
             let fresh = latest(&peer.task);
             assert_ne!(fresh.id, old.id);
-            stage();
+            stage(peer);
             assert_eq!(publications(), built);
             record_approval(&root, &fresh, &fresh.owner_agent_id);
-            stage();
+            let mut stale = task.clone();
+            stale.title.push_str(" with changed scope");
+            tasks.update(&stale).unwrap();
+            stage(peer);
+            assert_eq!(publications(), built, "the approved verdict no longer covers the review context");
+            tasks.update(&task).unwrap();
+            stage(peer);
             let repaired = publications();
             assert_eq!(repaired.len(), 2);
             assert_eq!(run(repo, &["rev-parse", &format!("{}^2", repaired[1])]), peer.sha);

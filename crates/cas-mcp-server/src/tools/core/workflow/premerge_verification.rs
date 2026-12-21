@@ -1443,6 +1443,14 @@ fn review_required(
     Ok(!skipped)
 }
 
+fn target_advance_policy(approved: bool, report: &ReportGate, transactional: bool) -> TargetAdvancePolicy {
+    if approved && !report.covered() && !transactional {
+        TargetAdvancePolicy::RequireDisjoint
+    } else {
+        TargetAdvancePolicy::ExistingProof
+    }
+}
+
 impl Approval {
     /// Read the current proof without dispatching a verifier from the daemon.
     /// Only a policy exemption may return success without an approval.
@@ -1464,9 +1472,10 @@ impl Approval {
             .ok_or_else(|| fail("review did not approve this delivery"))?;
         let (candidate, target_catch_up) = bound_candidate(root, &dispatch).map_err(fail)?
             .ok_or_else(|| fail("review has no bound candidate"))?;
+        let transactional = dispatch.receipt().map_err(fail)?.transaction().is_some();
         Ok(Some(Self {
             candidate, dispatch_id: dispatch.id, verdict_id: verdict.id, target_catch_up,
-            target_advance: TargetAdvancePolicy::ExistingProof,
+            target_advance: target_advance_policy(true, &report, transactional),
         }))
     }
 
@@ -1542,6 +1551,12 @@ impl Approval {
     }
 
     pub fn validate_for_merge(&self, root: &Path, task: &Task) -> Result<(), MergeRecheck> {
+        self.recheck(root, task, true)
+    }
+
+    /// A queue poll applies the same target-movement policy as the merge.
+    /// Only the merge records the carried approval under the target lock.
+    pub(super) fn recheck(&self, root: &Path, task: &Task, record_advance: bool) -> Result<(), MergeRecheck> {
         let changed = |reason: String| MergeRecheck::Changed(crate::gates::tag("G-104", reason));
         let candidate = &self.candidate;
         let unmeasured = |error: String| MergeRecheck::Unmeasured(crate::gates::tag("G-104", format!(
@@ -1558,7 +1573,7 @@ impl Approval {
         {
             return Err(changed("the exact candidate approval is no longer current".into()));
         }
-        let report = crate::tools::core::task::lifecycle::report_proof::require_report_verdict(root, true, task, task);
+        let report = require_report_verdict(root, true, task, task);
         let Ok(report) = report else {
             return Err(changed("the approved report proof is no longer current".into()));
         };
@@ -1567,7 +1582,7 @@ impl Approval {
         }
         match candidate.validate_on_target(root, task, self.target_advance).map_err(&unmeasured)? {
             Standing::Stands { target, tree } => {
-                if self.target_advance == TargetAdvancePolicy::RequireDisjoint && target != candidate.target_sha {
+                if record_advance && self.target_advance == TargetAdvancePolicy::RequireDisjoint && target != candidate.target_sha {
                     self.record_target_advance(&target, &tree).map_err(&unmeasured)?;
                 }
                 Ok(())
@@ -2063,11 +2078,7 @@ impl CasCore {
                 });
             let approved = dispatch.state == cas_types::VerificationDispatchState::Resolved
                 && verdict.as_ref().is_some_and(|verdict| verdict.status == VerificationStatus::Approved);
-            let target_advance = if approved && !report.covered() && receipt.transaction().is_none() {
-                TargetAdvancePolicy::RequireDisjoint
-            } else {
-                TargetAdvancePolicy::ExistingProof
-            };
+            let target_advance = target_advance_policy(approved, &report, receipt.transaction().is_some());
             if dispatch.state == cas_types::VerificationDispatchState::Resolved
                 && !unbound_report_approval
                 && candidate.repository == repository

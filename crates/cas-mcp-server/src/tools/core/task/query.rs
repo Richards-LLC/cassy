@@ -208,6 +208,7 @@ pub(super) fn excerpt(text: &str, budget: usize) -> String {
 }
 
 const DEFAULT_DETAIL_BUDGET: usize = 2_000;
+const FULL_SHOW_BUDGET: usize = 16_000;
 pub(super) const TASK_PAGE_LIMIT: usize = 1_600;
 const CLIPPED_WARNING: &str = "\nRead clipped instructions before acting.";
 
@@ -263,6 +264,52 @@ pub(super) fn render_task_page(
         )));
     }
     Ok(None)
+}
+
+/// Full show repeats the text in structuredContent. Count both copies and JSON
+/// escapes, but never serialize an obviously oversized history just to measure it.
+fn full_task_show(
+    mut output: String,
+    history: std::ops::Range<usize>,
+    task: &Task,
+    mut metadata: serde_json::Value,
+    raw: bool,
+) -> CallToolResult {
+    let mut envelope = CasCore::success("");
+    metadata["text"] = "".into();
+    envelope.structured_content = Some(metadata);
+    let overhead = serde_json::to_vec(&envelope).unwrap().len();
+    let fits = |text: &str| {
+        text.len() <= FULL_SHOW_BUDGET / 2
+            && overhead + 2 * (serde_json::to_string(text).unwrap().len() - 2) <= FULL_SHOW_BUDGET
+    };
+    // Keep instructions and deliverables after the notes visible whenever possible.
+    let bytes = output.len();
+    if !history.is_empty() && !fits(&output) {
+        output.replace_range(history, &format!(
+            "\nNotes ({} bytes) are paged. Read task notes id={} offset=0 limit={TASK_PAGE_LIMIT} and follow next=.\n",
+            task.notes.len(), task.id,
+        ));
+    }
+
+    // The remaining fields or the QA metadata alone can exceed the budget.
+    if !fits(&output) {
+        let qa = if raw { " include_qa_impact=true" } else { "" };
+        output = format!(
+            "Task show ({bytes} bytes) is paged. Read task show id={} offset=0 limit={TASK_PAGE_LIMIT}{qa} and follow next=.\n{}",
+            task.id, excerpt(&output, 1000),
+        );
+        if !fits(&output) {
+            return CasCore::success(format!(
+                "{}\nFor raw QA data, page task show with include_qa_impact=true.",
+                excerpt(&output, 2000),
+            ));
+        }
+    }
+    let mut result = CasCore::success(&output);
+    envelope.structured_content.as_mut().unwrap()["text"] = output.into();
+    result.structured_content = envelope.structured_content;
+    result
 }
 
 pub(super) struct TaskReadDetails(Vec<(&'static str, String)>);
@@ -737,10 +784,13 @@ impl CasCore {
             Ok(impact) => output.push_str(&format!("\nCurrent predicted QA impact:\n{}", super::lifecycle::qa_impact::render(impact))),
             Err(error) => output.push_str(&format!("\nCurrent predicted QA impact unavailable: {error:#}\n")),
         }
+        let history_start = output.len();
         if !task.notes.is_empty() {
             let history = cas_store::task_note_markers::gate_notes_for_show(&task.notes, req.read.include_qa_impact);
             output.push_str(&format!("\nNotes (saved history):\n{history}\n"));
         }
+
+        let history_range = history_start..output.len();
 
         // cas-7d54: surface web-authored comments (read-only mirror, contract
         // §2). Best-effort fetch off the async runtime via spawn_blocking;
@@ -1064,6 +1114,41 @@ impl CasCore {
             }
         }
 
+        if req.read.full {
+            let mut structured = match current_qa {
+                Ok(mut impact) => {
+                    if !req.read.include_qa_impact
+                        && let Some(journeys) = impact["journeys"].as_array_mut()
+                    {
+                        for journey in journeys {
+                            if let Some(items) = journey["invariants"].as_array_mut() {
+                                for invariant in items {
+                                    *invariant = serde_json::json!({"id": invariant["id"]});
+                                }
+                            }
+                            if let Some(fields) = journey.as_object_mut() {
+                                fields.retain(|key, _| matches!(key.as_str(), "id" | "status" | "share_pct" | "invariants"));
+                            }
+                        }
+                    }
+                    serde_json::json!({"qa_impact": impact})
+                },
+                Err(error) => serde_json::json!({
+                    "qa_impact": null,
+                    "qa_impact_error": format!("{error:#}"),
+                }),
+            };
+            if let Some(cadence) = qa_walk_cadence {
+                structured["qa_walk_cadence"] = serde_json::json!(cadence);
+            }
+            return Ok(full_task_show(output, history_range, &task, structured, req.read.include_qa_impact));
+        }
+        if req.read.include_qa_impact
+            && (req.read.offset.is_some() || req.read.limit.is_some() || req.read.tail)
+            && let Ok(impact) = current_qa
+        {
+            output.push_str(&format!("\nCurrent QA impact (JSON):\n{impact}\n"));
+        }
         let origin_summary = if foreign_origin {
             format!(
                 "{} — this task is owned elsewhere",
@@ -1094,7 +1179,7 @@ impl CasCore {
             batch_summary,
             task_show_notes(&task.notes, &task.id, &mut clipping)
         );
-        let mut answer = Self::success(match render_task_page(&output, "show", &req.read)? {
+        Ok(Self::success(match render_task_page(&output, "show", &req.read)? {
             Some(page) => page,
             None => details.render(
                 &task.id,
@@ -1104,38 +1189,7 @@ impl CasCore {
                 clipping.clipped,
                 |_| summary,
             ),
-        });
-        if req.read.full {
-            let mut structured = match current_qa {
-                Ok(mut impact) => {
-                    if !req.read.include_qa_impact
-                        && let Some(journeys) = impact["journeys"].as_array_mut()
-                    {
-                        for journey in journeys {
-                            if let Some(items) = journey["invariants"].as_array_mut() {
-                                for invariant in items {
-                                    *invariant = serde_json::json!({"id": invariant["id"]});
-                                }
-                            }
-                            if let Some(fields) = journey.as_object_mut() {
-                                fields.retain(|key, _| matches!(key.as_str(), "id" | "status" | "share_pct" | "invariants"));
-                            }
-                        }
-                    }
-                    serde_json::json!({"text": output, "qa_impact": impact})
-                },
-                Err(error) => serde_json::json!({
-                    "text": output,
-                    "qa_impact": null,
-                    "qa_impact_error": format!("{error:#}"),
-                }),
-            };
-            if let Some(cadence) = qa_walk_cadence {
-                structured["qa_walk_cadence"] = serde_json::json!(cadence);
-            }
-            answer.structured_content = Some(structured);
-        }
-        Ok(answer)
+        }))
     }
 
     /// List blocked tasks

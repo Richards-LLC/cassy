@@ -104,18 +104,25 @@ async fn cas_598f_show_and_start_read_assigned_checkout_metadata() {
             "action":"show", "id":task.id, "full":full, "include_qa_impact":raw,
         })).unwrap())).await.unwrap();
         let wire = serde_json::to_string(&answer).unwrap();
-        assert_eq!(wire.contains("Long invariant statement"), raw);
+        assert!(wire.len() <= 16_000, "{} bytes", wire.len());
         if !full {
             assert!(wire.contains("WORKER-J[ARRIVED]"), "{wire}");
         }
         if !raw {
-            assert!(wire.len() < 16_384, "{} bytes", wire.len());
+            assert!(!wire.contains("Long invariant statement"));
         }
         if full {
             let data = answer.structured_content.unwrap();
             let text = data["text"].as_str().unwrap();
-            assert!(text.contains("keep progress") && text.contains("ARRIVED"));
-            assert_eq!(text.contains(&prose), raw);
+            if raw {
+                assert!(text.contains("offset=0") && text.contains("include_qa_impact=true"));
+                let page = service.task(Parameters(serde_json::from_value(serde_json::json!({
+                    "action":"show", "id":task.id, "offset":1600, "include_qa_impact":true,
+                })).unwrap())).await.unwrap();
+                assert!(serde_json::to_string(&page).unwrap().contains("Long invariant statement"));
+            } else {
+                assert!(text.contains("keep progress") && text.contains("ARRIVED"));
+            }
             let invariant = &data["qa_impact"]["journeys"][0]["invariants"][0];
             assert_eq!(invariant["id"], "ARRIVED");
             assert_eq!(invariant.get("statement").is_some(), raw);

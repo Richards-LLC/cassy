@@ -531,7 +531,7 @@ pub struct TaskReadOptions {
     /// Include raw stored and predicted QA impact on show.
     #[serde(default)]
     pub include_qa_impact: bool,
-    /// Return the entire text, without a byte ceiling.
+    /// Request full detail. Oversized show results point to UTF-8 byte pages.
     #[serde(default)]
     pub full: bool,
     /// UTF-8 byte cursor into the full rendered text.

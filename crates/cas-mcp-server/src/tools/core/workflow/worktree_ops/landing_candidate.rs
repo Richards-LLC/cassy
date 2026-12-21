@@ -1634,6 +1634,62 @@ mod tests {
         assert!(fixture.state().members().next().is_none(), "a landed delivery never rejoins the queue");
     }
 
+    /// GH #2967: consecutive withdrawals and fresh arrivals on one target.
+    #[test]
+    fn approved_survivors_land_despite_churn() {
+        let fixture = Fixture::new();
+        let tasks = crate::store::open_task_store(fixture.root()).unwrap();
+        let withdraw = |member: &Member| {
+            let mut task = fixture.task(member);
+            task.status = cas_types::TaskStatus::InProgress;
+            tasks.update(&task).unwrap();
+        };
+        let start = std::time::Instant::now();
+        let (a, b, c, d) = (fixture.delivery("a"), fixture.delivery("b"), fixture.delivery("c"), fixture.delivery("d"));
+        let repair = fixture.delivery("repair");
+        fixture.stage(&[a.clone(), b.clone(), c.clone(), d.clone()]);
+        let first = fixture.candidate();
+        fixture.stage(std::slice::from_ref(&repair));
+        assert_eq!(fixture.candidate(), first, "an arrival cannot interrupt a valid run");
+        fixture.checks(first.head(), &complete());
+        for member in [&a, &b, &c] {
+            assert_eq!(waits_on(&fixture.merge(member).unwrap_err()), first.head());
+        }
+        assert_eq!(fixture.candidate().admitted.len(), 3);
+
+        withdraw(&d);
+        fixture.stage(&[]);
+        let second = fixture.candidate();
+        assert_ne!(second.head(), first.head());
+        assert!(second.admitted.is_empty());
+        fixture.checks(second.head(), &complete());
+        let stale = fixture.admit(&a).unwrap();
+
+        fixture.git(&["switch", "-q", &c.branch]);
+        let replacement = Member { sha: fixture.commit("c.rs", "// replacement\n"), ..c.clone() };
+        let mut task = fixture.task(&c);
+        task.deliverables.factory_branch_anchor = Some(replacement.sha.clone());
+        tasks.update(&task).unwrap();
+        fixture.stage(std::slice::from_ref(&replacement));
+        let third = fixture.candidate();
+        assert_ne!(third.head(), second.head());
+        assert_eq!(stale.confirm(fixture.root(), &fixture.repo, "main", None, Ok(())).unwrap_err().code, Some(code::CANDIDATE_CHANGED));
+
+        withdraw(&repair);
+        fixture.stage(&[fixture.delivery("fresh")]);
+        let last = fixture.candidate();
+        assert_eq!(fixture.tip(), fixture.base, "no earlier receipt may advance main");
+        fixture.checks(last.head(), &complete());
+        assert_eq!(fixture.land_batch(&last.members), last.head());
+        assert_eq!(fixture.tip(), last.head());
+        let elapsed = start.elapsed();
+        let snapshots = [&first, &second, &third, &last].map(|batch|
+            (batch.head(), batch.members.iter().map(|member| member.task.as_str()).collect::<Vec<_>>()));
+        eprintln!("GH #2967 replay through origin/main in {elapsed:?}: {snapshots:?}");
+        assert!(last.members.contains(&a) && last.members.contains(&b));
+        assert!(!last.members.contains(&c) && !last.members.contains(&d));
+    }
+
     /// cas-8ac3: a proof covers the deliveries as they were proven. A member
     /// retargeted while it stays parked at its commit spends the proof at the
     /// next gate, and an admission made on the old head cannot confirm the

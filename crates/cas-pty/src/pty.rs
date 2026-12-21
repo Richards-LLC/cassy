@@ -2531,14 +2531,10 @@ fn push_worker_quiet_network_env(env: &mut Vec<(String, String)>, role: &str) {
     env.push(("DISABLE_AUTOUPDATER".to_string(), "1".to_string()));
 }
 
-/// Shell/exec output cap for a factory pane, in tokens. `cas` exports it from
-/// the `factory.tool_output_tokens` config key (default 4000) before it builds
-/// any pane; a value already in the shell wins.
+/// Shell override for `factory.tool_output_tokens` (default 4000).
 pub const TOOL_OUTPUT_TOKENS_ENV: &str = "CAS_FACTORY_TOOL_OUTPUT_TOKENS";
 
-/// The cap both harnesses share: `None` (harness default) when the variable
-/// is unset, 0 or not a number. Codex gets it as `tool_output_token_limit`;
-/// a Claude pane's PostToolUse hook reads it.
+/// Shared shell and proxy budget. Unset, zero or invalid disables the cap.
 pub fn tool_output_tokens() -> Option<u32> {
     std::env::var(TOOL_OUTPUT_TOKENS_ENV)
         .ok()?

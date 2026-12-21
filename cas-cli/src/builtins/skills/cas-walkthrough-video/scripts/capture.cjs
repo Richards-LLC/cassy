@@ -3,9 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { fileURLToPath } = require('node:url');
-const { chromium } = require(process.env.WALKTHROUGH_PLAYWRIGHT || 'playwright');
-
 const plan = JSON.parse(fs.readFileSync('plan.json'));
+const { chromium } = require(process.env.WALKTHROUGH_PLAYWRIGHT || require.resolve('playwright', { paths: [plan.root] }));
 const css = fs.readFileSync('brand.css', 'utf8');
 const viewport = { width: 1280, height: 800 };
 const jpeg = { type: 'jpeg', quality: 92 };
@@ -198,7 +197,7 @@ async function record(page, cdp, b, theme, save) {
     if (save) {
       // Remove load latency. The first verified result lands three frames after the click.
       const ripple = await motion(cdp, page, 'ripple');
-      for (const f of ripple) packets.push({ image: f.image, time: .1 + f.time - ripple[0].time });
+      for (const f of ripple) packets.push({ image: f.image, time: .1 + (f.time - ripple[0].time) });
       after = await frame(result, b.id + ' result', false, false);
       packets.push({ image: await page.screenshot(jpeg), time: packets.at(-1).time + 1/60 });
     }

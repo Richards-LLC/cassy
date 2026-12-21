@@ -125,9 +125,12 @@ def align(audio, text, tmp):
             "--out", tmp / "words.json")
         return json.loads((tmp / "words.json").read_text())["words"]
     # The same local model on hosts without a qwen3-align CLI.
+    import torch
     from qwen_asr import Qwen3ForcedAligner
-    engine = Qwen3ForcedAligner.from_pretrained(os.environ["QWEN3_ALIGNER_MODEL_DIR"], device_map="cpu")
-    return [dict(word=w.text, start=w.start_time, end=w.end_time)
+    model = Path(os.environ["QWEN3_ALIGNER_MODEL_DIR"])
+    require(model.is_dir(), f"missing local forced aligner at {model}")
+    engine = Qwen3ForcedAligner.from_pretrained(str(model), device_map="cpu", dtype=torch.float32)
+    return [dict(word=w.text, start=float(w.start_time), end=float(w.end_time))
             for w in engine.align(audio=str(audio), text=text, language="English")[0]]
 
 
@@ -161,13 +164,14 @@ def narration(beats, tmp):
     for b in beats:
         line = tokens(b["narration"])
         cue = aligned[offset + line.index(b["cue_word"].casefold())][1]
-        frame = round(cue["start"] * FPS)
-        require(b["start"] <= frame < b["end"] and cue["end"] > cue["start"],
+        start = max(aligned[offset][1]["start"], b["start"] / FPS)
+        end = min(aligned[offset + len(line) - 1][1]["end"], b["end"] / FPS)
+        require(start <= cue["start"] < cue["end"] <= end,
                 f"{b['id']}: cue outside beat or missing")
+        frame = round(cue["start"] * FPS)
         if b["action"] == "click":
             require(b["end"] - frame >= FPS * .7, f"{b['id']}: leave time to see the result")
-        b.update(cue=cue["start"], frame=frame, speech_start=aligned[offset][1]["start"],
-                 speech_end=aligned[offset + len(line) - 1][1]["end"])
+        b.update(cue=cue["start"], frame=frame, speech_start=start, speech_end=end)
         offset += len(line)
     return words
 
@@ -181,10 +185,10 @@ def brand(root, tmp):
     return receipt["design"], uri
 
 
-def capture(data, beats, mark, recapture, cache, tmp):
-    plan = dict(project=data["project"], intro=data["title"], outro=data["outro"],
+def capture(data, beats, mark, args, cache, tmp):
+    plan = dict(project=data["project"], root=str(args.root.resolve()), intro=data["title"], outro=data["outro"],
                 disclosure=data.get("disclosure", ""), mark=mark, beats=beats,
-                cache=str(cache), recapture=recapture)
+                cache=str(cache), recapture=args.recapture)
     (tmp / "plan.json").write_text(json.dumps(plan))
     env = os.environ.copy()
     for name in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY", "PWDEBUG"):
@@ -244,7 +248,9 @@ def audit(movie, beats, frames):
     internal = [[a, b] for a, b in gaps if min(b, (frames-OUTRO)/FPS) - max(a, INTRO/FPS) > 1.5]
     require(not internal, f"internal silence over 1.5 s: {internal}")
     decoded = movie.with_suffix(".wav")
-    run("ffmpeg", "-v", "error", "-i", movie, "-vn", "-ac", "1", "-ar", "16000", decoded)
+    # Skip only the deliberately silent outro for ASR. Measure silence and LUFS on the full movie.
+    run("ffmpeg", "-v", "error", "-i", movie, "-t", str(beats[-1]["end"]/FPS),
+        "-vn", "-ac", "1", "-ar", "16000", decoded)
     model = Path(os.environ["WHISPER_MODEL"])
     require("large-v3-turbo" in model.name, "set WHISPER_MODEL to the large-v3-turbo ggml model")
     run(os.getenv("WHISPER_CLI", "whisper-cli"), "--no-gpu", "-np", "-m", model, "-l", "en", "-oj",
@@ -307,7 +313,7 @@ def render(args):
             engine = speak(beats, "kokoro", args.regen, cache, tmp)
         print(f"{engine}: aligning normalized speech", flush=True)
         words = narration(beats, tmp)
-        frames = capture(data, beats, mark, args.recapture, cache, tmp)
+        frames = capture(data, beats, mark, args, cache, tmp)
         movie = tmp / "walkthrough.mp4"
         print(f"Encoding {frames} frames", flush=True)
         run("ffmpeg", "-v", "error", "-framerate", str(FPS), "-i", tmp / "%07d.jpg", "-i", tmp / "narration.wav",
@@ -316,13 +322,15 @@ def render(args):
         qc = audit(movie, beats, frames)
         review(movie, data, beats, frames, args.srt)
         for b in beats:
-            del b["wav"]
+            del b["wav"], b["url"]
         qc.update(design=design, tts=engine, voice=VOICES[engine], words=words, beats=beats)
         (tmp / "audio_qc.json").write_text(json.dumps(qc, indent=2, ensure_ascii=False) + "\n")
-        for name in ["SCRIPT.md", "audio_qc.json", "sync-strip.png", "contact-sheet.jpg", "walkthrough.mp4"]:
-            (tmp / name).replace(out / name)
         if args.srt:
             movie.with_suffix(".srt").replace(out / "walkthrough.srt")
+        else:
+            (out / "walkthrough.srt").unlink(missing_ok=True)
+        for name in ["SCRIPT.md", "audio_qc.json", "sync-strip.png", "contact-sheet.jpg", "walkthrough.mp4"]:
+            (tmp / name).replace(out / name)
         print(f"Verified {out / movie.name} ({qc['bytes']} bytes, {qc['lufs']} LUFS, {qc['word_similarity']:.1%} words)")
 
 
@@ -338,4 +346,4 @@ if __name__ == "__main__":
     try:
         render(parser.parse_args())
     except (ValueError, KeyError, OSError, ImportError, subprocess.CalledProcessError) as exc:
-        sys.exit(f"Walkthrough stopped: {exc}")
+        sys.exit(f"Walkthrough stopped: {exc}\nNo new video was exported. Any existing MP4 is from a previous run.")

@@ -1428,8 +1428,12 @@ fn review_required(
     {
         return Ok(true);
     }
-    if review_tier::tier_for_delivery(task, repo)
-        .is_some_and(|tier| tier.tier == review_tier::VerificationTier::Mechanical)
+    // A retired anchor is evidence for release QA only. Match the live anchor
+    // to the submitted branch (direct merge) or pinned commit (landing queue).
+    if let Some(tip) = task.deliverables.factory_branch_anchor.as_deref()
+        && (source == tip || git(repo, &["rev-parse", "--verify", source]).as_deref() == Ok(tip))
+        && review_tier::tier_at(task, repo, tip, target)
+            .is_some_and(|tier| tier.tier == review_tier::VerificationTier::Mechanical)
     {
         return Ok(false);
     }
@@ -1455,14 +1459,14 @@ impl Approval {
     /// Read the current proof without dispatching a verifier from the daemon.
     /// Only a policy exemption may return success without an approval.
     pub(super) fn for_landing(
-        root: &Path, task: &Task, repo: &Path, source: &str, target: &str,
+        root: &Path, task: &Task, repo: &Path, source_sha: &str, target: &str,
     ) -> Result<Option<Self>, McpError> {
         if !crate::config::Config::load(root).map_err(fail)?.verification_enabled() {
             return Ok(None);
         }
         let report = require_report_verdict(root, true, task, task).map_err(fail)?;
         let latest = cas_store::get_latest_verification_dispatch(root, &task.id).map_err(fail)?;
-        if !review_required(root, task, repo, source, target, &report, latest.is_some())? {
+        if !review_required(root, task, repo, source_sha, target, &report, latest.is_some())? {
             return Ok(None);
         }
         let dispatch = latest.filter(|d| d.state == cas_types::VerificationDispatchState::Resolved)

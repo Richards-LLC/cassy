@@ -214,6 +214,29 @@ async fn resumed_code_cannot_inherit_docs_review_cas_1cd6() {
     env.set("CAS_AGENT_ROLE", "supervisor");
     assert!(cas_store::get_latest_verification_dispatch(&root, ID).unwrap().is_none());
     let held = core.worktree_merge(LANE, false, Some(ID), true, Some(false), false, None).await.unwrap_err();
-    let pushed = fs::read_to_string(f._origin.path().join("publications")).unwrap_or_default();
-    eprintln!("docs={docs} resumed={code} candidates={pushed:?} hold={held}");
+    let pushes = f._origin.path().join("publications");
+    assert!(!pushes.exists(), "{held}");
+    assert_eq!(held.data.as_ref().unwrap()["reason"], "delivery_not_parked");
+    eprintln!("docs={docs} resumed={code} candidates=0 hold={held}");
+
+    // Even a live docs anchor cannot cover a moved source or a target
+    // against which the docs commit also reverts the gear change.
+    let mut snapshot = task;
+    snapshot.deliverables.factory_branch_anchor = Some(docs.clone());
+    let gear = run(repo, &["rev-parse", &format!("{docs}^")]);
+    for (source, target) in [(LANE, "main"), (docs.as_str(), gear.as_str())] {
+        let held = core.prepare_premerge_verification(&snapshot, repo, source, target).unwrap_err();
+        assert_eq!(held.data.as_ref().unwrap()["reason"], "delivery_not_parked");
+    }
+
+    env.set("CAS_AGENT_ROLE", "worker");
+    crate::factory_worker_check::record_passing_test_for_tests(&root, lane, &code, "widget", "test(gear)");
+    let parked = call(&f.worker, serde_json::json!({"action":"close","id":ID,"reason":"gear turns"})).await;
+    assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{parked}");
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    stage_parked(&root, repo, "main", &[Parked { task: ID.into(), branch: LANE.into(), sha: code }]).unwrap();
+    let held = core.worktree_merge(LANE, false, Some(ID), true, Some(false), false, None).await.unwrap_err();
+    let dispatch = cas_store::get_latest_verification_dispatch(&root, ID).unwrap().unwrap();
+    assert_eq!(held.data.as_ref().unwrap()["dispatch_id"], dispatch.id, "{held}");
+    assert!(!pushes.exists(), "{held}");
 }

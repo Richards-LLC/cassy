@@ -812,7 +812,7 @@ impl Engine<'_> {
             }
             Err(_) => return false,
         };
-        let approval = match Approval::for_landing(self.root, &task, self.repo, &member.branch, self.target) {
+        let approval = match Approval::for_landing(self.root, &task, self.repo, &member.sha, self.target) {
             Ok(Some(approval)) => approval,
             Ok(None) => return admitted.is_none_or(|own| own.review.is_none()),
             Err(_) => return false,
@@ -856,11 +856,20 @@ impl Engine<'_> {
                 "Landing candidate {head}: this delivery cannot land behind its batch ({error}). It is proven alone.\n\n",
             )));
         }
+        // The caller rechecks approvals under the target lock. Recheck an
+        // exemption here too, before recording this member as admitted.
+        let current = Admitted { task: member.task.clone(), review };
+        if current.review.is_none() && !self.review_stands(member, Some(&current)) {
+            return Err(refused(code::SCOPE_CHANGED, format!(
+                "Cannot confirm the review exemption for {} at {}. Retry worktree_merge for the current delivery.",
+                member.task, member.sha,
+            )));
+        }
         let candidate = state.candidate.as_mut().expect("candidate in flight");
         let members = candidate.members.clone();
         candidate.admitted.retain(|own| own.task != member.task
             && members.iter().any(|queued| queued.task == own.task && self.review_stands(queued, Some(own))));
-        candidate.admitted.push(Admitted { task: member.task.clone(), review });
+        candidate.admitted.push(current);
         let owed: Vec<&str> = members.iter().map(|own| own.task.as_str())
             .filter(|task| !candidate.admitted.iter().any(|own| own.task == *task)).collect();
         if owed.is_empty() {
@@ -1291,6 +1300,32 @@ mod tests {
         assert_eq!(fixture.merge(&a).unwrap(), candidate.head());
         assert_eq!(fixture.tip(), candidate.head(), "main fast-forwards to the proven commit");
         assert_eq!(fixture.generated(candidate.head()), "a.rs\nbase.rs");
+    }
+
+    #[test]
+    fn unreviewed_candidate_cannot_outlive_its_exemption() {
+        let fixture = Fixture::new();
+        let mut member = fixture.delivery_of("guide", "docs/guide.md", "Guide\n");
+        let mut task = fixture.task(&member);
+        task.status = cas_types::TaskStatus::InProgress;
+        task.deliverables.retain_factory_branch_anchor_as_history();
+        crate::store::open_task_store(fixture.root()).unwrap().update(&task).unwrap();
+        fixture.git(&["switch", "-q", &member.branch]);
+        member.sha = fixture.commit("gear.rs", "fn turn() {}\n");
+        member.parked = false;
+        member.allow_trunk = true;
+        fixture.stage(std::slice::from_ref(&member));
+        let candidate = fixture.candidate();
+        fixture.checks(candidate.head(), &complete());
+        let landing = fixture.admit(&member).unwrap();
+
+        // Review becomes mandatory while this explicit merge is in flight.
+        fixture.write(".cas/config.toml", "[project]\ncanonical_id = \"landing-fixture\"\n[verification]\nenabled = true\n");
+        let held = landing.confirm(fixture.root(), &fixture.repo, "main", None, Ok(())).unwrap_err();
+        assert_eq!(held.code, Some(code::SCOPE_CHANGED));
+        fixture.stage(&[]);
+        assert!(fixture.state().candidate.is_none());
+        assert!(!fixture.on_origin(&candidate.reference));
     }
 
     /// cas-8ac3: the target moving under a candidate spends its proof. The

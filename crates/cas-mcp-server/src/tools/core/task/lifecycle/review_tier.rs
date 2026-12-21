@@ -175,11 +175,16 @@ pub fn tier_for_delivery(task: &Task, repo: &std::path::Path) -> Option<TierDeci
         .or(task.deliverables.historical_factory_branch_anchors.last().map(String::as_str))?;
     let start = task.deliverables.factory_branch_start.as_ref();
     let target = task.deliverables.work_target.as_ref().or(start.map(|start| &start.work_target))?;
+    tier_at(task, repo, tip, &target.target_branch)
+}
+
+/// Measure the submitted commit against the destination resolved by the merge.
+pub(crate) fn tier_at(task: &Task, repo: &std::path::Path, tip: &str, target: &str) -> Option<TierDecision> {
     let identity = crate::delivery_identity::DeliveryIdentity::measure(
         repo,
         tip,
-        &target.target_branch,
-        start.map(|start| start.base_sha.as_str()),
+        target,
+        task.deliverables.factory_branch_start.as_ref().map(|start| start.base_sha.as_str()),
     )?;
     let (mut tier, mut reason) = tier_for_paths(&identity.paths)?;
     if tier == VerificationTier::Mechanical && task.labels.iter().any(|label| label == FORCE_VERIFIER_LABEL) {

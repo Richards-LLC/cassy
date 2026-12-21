@@ -519,7 +519,7 @@ fn pr_ci_refusal(cwd: &Path, merge: &GithubMerge) -> Option<String> {
     command.args(["pr", "view"]);
     if let Some(selector) = selector { command.arg(selector); }
     if let Some(repo) = &merge.repo { command.args(["--repo", repo]); }
-    command.args(["--json", "headRefOid,statusCheckRollup"]).current_dir(cwd);
+    command.args(["--json", "headRefOid,statusCheckRollup,isDraft"]).current_dir(cwd);
     let bytes = run_bounded_detailed(command, GH_LOOKUP_TIMEOUT).ok()?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     let head = value.get("headRefOid")?.as_str()?.trim();
@@ -546,8 +546,14 @@ fn pr_ci_refusal(cwd: &Path, merge: &GithubMerge) -> Option<String> {
     let mut reasons = Vec::new();
     if !pending.is_empty() { reasons.push(format!("PR_CI_PENDING: {}", pending.join(", "))); }
     if !failed.is_empty() { reasons.push(format!("PR_CI_FAILED: {}", failed.join(", "))); }
+    let next_step = if value.get("isDraft").and_then(serde_json::Value::as_bool) == Some(true) {
+        reasons.push("PR_DRAFT: PR is a draft".into());
+        "Mark the PR ready for review and wait for this head's checks to succeed"
+    } else {
+        "Wait for this head's checks to succeed"
+    };
     Some(crate::gates::tag("G-108", format!(
-        "{} (PR head {head}). Wait for this head's checks to succeed, then retry the same merge command. GitHub --auto does not guarantee waiting on an unprotected target.",
+        "{} (PR head {head}). {next_step}, then retry the same merge command. GitHub --auto does not guarantee waiting on an unprotected target.",
         reasons.join("; "),
     )))
 }

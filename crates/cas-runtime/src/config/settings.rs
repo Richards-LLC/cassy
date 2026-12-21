@@ -1,4 +1,5 @@
 use cas_factory::AutoPromptConfig;
+use cas_mux::SupervisorCli;
 use serde::{Deserialize, Serialize};
 
 use super::QaRegistryConfig;
@@ -2025,16 +2026,7 @@ pub struct TelemetryConfig {
     pub consent_given: Option<bool>,
 }
 
-/// Stock worker model used as the final fallback for `[llm.worker.model]`.
-///
-/// Applied by `LlmConfig::model_for_role("worker")` when both the role-
-/// specific override (`[llm.worker.model]`) and the top-level fallback
-/// (`[llm.model]`) are unset. New installs and upgraders without an
-/// explicit `[llm.worker]` block pick up this model automatically; users
-/// who want a different worker model add an explicit `[llm.worker] model
-/// = "..."` to their `.cas/config.toml`.
-///
-/// The stock Codex worker default is GPT-6.3 Astra/high. Terra remains suspended.
+/// Stock Codex worker model. Selecting Claude uses the Claude registry defaults.
 pub const STOCK_WORKER_MODEL: &str = "gpt-6.3-astra";
 
 /// Stock worker reasoning effort used as the final fallback for
@@ -2158,10 +2150,8 @@ impl LlmConfig {
     /// 1. `[llm.<role>.model]` — role-specific override (highest priority).
     /// 2. `[llm.model]` — top-level fallback (preserves the existing-user
     ///    case where a single top-level model is meant to apply to all roles).
-    /// 3. **Worker-only stock floor:** if `role == "worker"` AND both above
-    ///    are unset, returns [`STOCK_WORKER_MODEL`]. Other roles still
-    ///    return `None` at step 3 — the stock is deliberately scoped to the
-    ///    worker lane.
+    /// 3. Workers use the Claude registry default when Claude is selected,
+    ///    otherwise [`STOCK_WORKER_MODEL`]. Other roles return `None`.
     pub fn model_for_role(&self, role: &str) -> Option<&str> {
         let role_override = match role {
             "supervisor" => self.supervisor.as_ref().and_then(|r| r.model.as_deref()),
@@ -2171,6 +2161,9 @@ impl LlmConfig {
         let resolved = role_override.or(self.model.as_deref());
         match (resolved, role) {
             (Some(_), _) => resolved,
+            (None, "worker") if self.harness_for_role(role) == "claude" => {
+                Some(cas_factory::default_worker_model_for_cli(SupervisorCli::Claude))
+            }
             (None, "worker") => Some(STOCK_WORKER_MODEL),
             (None, _) => None,
         }
@@ -2181,9 +2174,8 @@ impl LlmConfig {
     /// Three-step fallback chain (cas-05e3):
     /// 1. `[llm.<role>.reasoning_effort]` — role-specific override.
     /// 2. `[llm.reasoning_effort]` — top-level fallback.
-    /// 3. **Worker-only stock floor:** if `role == "worker"` AND both above
-    ///    are unset, returns [`STOCK_WORKER_REASONING_EFFORT`]. Other roles
-    ///    still return `None` at step 3.
+    /// 3. Workers use the Claude registry default for the stock Claude model,
+    ///    otherwise [`STOCK_WORKER_REASONING_EFFORT`]. Other roles return `None`.
     pub fn reasoning_effort_for_role(&self, role: &str) -> Option<&str> {
         let role_override = match role {
             "supervisor" => self
@@ -2199,6 +2191,13 @@ impl LlmConfig {
         let resolved = role_override.or(self.reasoning_effort.as_deref());
         match (resolved, role) {
             (Some(_), _) => resolved,
+            (None, "worker")
+                if self.harness_for_role(role) == "claude"
+                    && self.model_for_role(role)
+                        == Some(cas_factory::default_worker_model_for_cli(SupervisorCli::Claude)) =>
+            {
+                Some(cas_factory::default_worker_effort_for_cli(SupervisorCli::Claude).as_str())
+            }
             (None, "worker") => Some(STOCK_WORKER_REASONING_EFFORT),
             (None, _) => None,
         }

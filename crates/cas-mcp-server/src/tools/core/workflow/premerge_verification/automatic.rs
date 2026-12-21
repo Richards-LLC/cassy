@@ -517,7 +517,7 @@ fn launch_gateway(
 fn verifier_recipe(cli: cas_mux::SupervisorCli) -> Result<&'static cas_factory::RouteRecipe, String> {
     let recipe_name = match cli {
         cas_mux::SupervisorCli::Codex => "codex_astra_6_3_high",
-        cas_mux::SupervisorCli::Claude => "claude_opus_5_6",
+        cas_mux::SupervisorCli::Claude => "claude_opus_5_6_xhigh",
         cas_mux::SupervisorCli::Agy => "agy_default",
         other => return Err(format!("unsupported verifier harness: {other:?}")),
     };

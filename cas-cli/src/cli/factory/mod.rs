@@ -553,7 +553,7 @@ fn resolve_cli_lane_specs(
 }
 
 /// Build the registry-backed fallback recipe for a selected harness. The
-/// supervisor keeps the dedicated supervisor lane's Claude recipe (Fable),
+/// supervisor keeps the dedicated supervisor lane's Claude recipe,
 /// while workers use the per-harness stock defaults.
 fn default_spec_for_harness(
     cli: cas_mux::SupervisorCli,
@@ -623,39 +623,47 @@ fn worker_json_override_has_field(
 /// Reconcile direct-CLI worker specs after the final worker harness is known.
 /// Role-level `[llm]` model/effort values are inherited; factory recipe fields
 /// and per-worker JSON fields remain explicit and fail closed when crossed.
-fn normalize_worker_specs(
-    specs: &mut [cas_mux::WorkerSpec],
+fn resolve_initial_worker_specs(
+    count: usize,
     sources: &ConfigSources,
-) -> Result<()> {
-    let configured = (0..specs.len())
-        .map(|slot| {
-            Ok((
-                cas_factory::worker_slot_model_configured(slot, sources)
-                    .map_err(|error| anyhow::anyhow!(error.to_string()))?,
-                cas_factory::worker_slot_effort_configured(slot, sources)
-                    .map_err(|error| anyhow::anyhow!(error.to_string()))?,
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let json_model_explicit = (0..specs.len())
-        .map(|slot| {
-            worker_json_override_has_field(&sources.worker_spec_jsons, specs, slot, "model")
-        })
-        .collect::<Vec<_>>();
-    let json_effort_explicit = (0..specs.len())
-        .map(|slot| {
-            worker_json_override_has_field(&sources.worker_spec_jsons, specs, slot, "effort")
-        })
-        .collect::<Vec<_>>();
-
-    for (slot, spec) in specs.iter_mut().enumerate() {
-        let model_explicit = configured[slot].0 || json_model_explicit[slot];
-        let effort_explicit = configured[slot].1 || json_effort_explicit[slot];
+    llm: &crate::config::LlmConfig,
+) -> Result<Vec<cas_mux::WorkerSpec>> {
+    let mut specs = resolve_specs(count, sources.clone())
+        .map_err(|e| anyhow::anyhow!("Failed to resolve worker specs: {e}"))?;
+    let role_model = llm.model_for_role("worker");
+    let role_effort = llm.reasoning_effort_for_role("worker").and_then(|s| s.parse().ok());
+    for slot in 0..specs.len() {
+        let json_model = worker_json_override_has_field(&sources.worker_spec_jsons, &specs, slot, "model");
+        let json_effort = worker_json_override_has_field(&sources.worker_spec_jsons, &specs, slot, "effort");
+        let model_explicit = json_model || cas_factory::worker_slot_model_configured(slot, sources)?;
+        let effort_explicit = json_effort || cas_factory::worker_slot_effort_configured(slot, sources)?;
+        let spec = &mut specs[slot];
         let default = default_spec_for_harness(spec.cli, false)?;
+        // Apply inherited Claude defaults only to unpinned fields. Other harnesses
+        // retain the existing role override between factory config and JSON.
+        let (keep_model, keep_effort) = if spec.cli == cas_mux::SupervisorCli::Claude {
+            (model_explicit, effort_explicit)
+        } else {
+            (json_model, json_effort)
+        };
+        if !keep_model && let Some(model) = role_model {
+            spec.model = Some(model.to_owned());
+        }
+        if !keep_effort {
+            spec.effort = if spec.cli == cas_mux::SupervisorCli::Claude
+                && model_explicit && spec.model.as_deref() != role_model
+            {
+                spec.model.as_deref()
+                    .and_then(|model| cas_factory::default_effort_for_model(spec.cli, model))
+                    .or(spec.effort)
+            } else {
+                role_effort.or(spec.effort)
+            };
+        }
         cas_factory::normalize_spec_for_harness(spec, &default, model_explicit, effort_explicit)
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     }
-    Ok(())
+    Ok(specs)
 }
 
 /// Reconcile the supervisor spec after the final supervisor harness is known.
@@ -1248,10 +1256,8 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
             // needed here.
             let sources = ConfigSources {
                 cli_flag: worker_cli_cascade_flag(preflight.worker_cli, worker_cli_explicit),
-                model_flag: llm.model_for_role("worker").map(String::from),
-                effort_flag: llm
-                    .reasoning_effort_for_role("worker")
-                    .and_then(|s| s.parse().ok()),
+                model_flag: None,
+                effort_flag: None,
                 config_dir_flag: None,
                 worker_spec_jsons: args.worker_spec.clone(),
                 supervisor_spec_json: None,
@@ -1260,9 +1266,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
             };
             let fallback_model = cas_factory::configured_factory_default_model(&sources)
                 .map_err(|e| anyhow::anyhow!("Failed to resolve factory defaults: {e}"))?;
-            let mut specs = resolve_specs(args.workers as usize, sources.clone())
-                .map_err(|e| anyhow::anyhow!("Failed to resolve worker specs: {e}"))?;
-            normalize_worker_specs(&mut specs, &sources)?;
+            let specs = resolve_initial_worker_specs(args.workers as usize, &sources, &llm)?;
             apply_worker_spec_names(&mut worker_names, &specs, &supervisor_name)?;
             (specs, fallback_model, None)
         }
@@ -2497,7 +2501,7 @@ mod tests {
         let now = cas_factory::CapabilitySnapshot::now_ms();
         let mut snapshot = CapabilitySnapshot::default();
         snapshot.record(
-            cas_factory::recipe_route_identity(&registry.recipes["claude_opus_5_6"], "default"),
+            cas_factory::recipe_route_identity(&registry.recipes["claude_opus_5_6_xhigh"], "default"),
             cas_factory::CapabilityEvidence::new(
                 cas_factory::CapabilityAvailability::Unavailable,
                 now,
@@ -3020,6 +3024,7 @@ mod tests {
         normalize_supervisor_spec(&mut spec, &sources).unwrap();
         assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
         assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
     }
 
     /// cas-2567 (AC1): an explicit Claude reaches the cascade as a flag; an
@@ -3046,11 +3051,13 @@ mod tests {
             project_config: Some(config.clone()),
             ..Default::default()
         };
-        let explicit = resolve_specs(2, sources(true)).unwrap();
+        let explicit = resolve_initial_worker_specs(2, &sources(true), &Default::default()).unwrap();
         assert!(
             explicit
                 .iter()
-                .all(|spec| spec.cli == cas_mux::SupervisorCli::Claude),
+                .all(|spec| spec.cli == cas_mux::SupervisorCli::Claude
+                    && spec.model.as_deref() == Some("claude-opus-5-6")
+                    && spec.effort == Some(cas_mux::Effort::Medium)),
             "{explicit:?}"
         );
         let implicit = resolve_specs(2, sources(false)).unwrap();
@@ -3060,6 +3067,17 @@ mod tests {
                 .all(|spec| spec.cli == cas_mux::SupervisorCli::Codex),
             "without the flag the project default still decides: {implicit:?}"
         );
+
+        std::fs::write(
+            &config,
+            "[[factory.workers]]\nmodel = 'claude-sonnet-5-6'\neffort = 'low'\n",
+        ).unwrap();
+        let llm = toml::from_str("harness = 'claude'").unwrap();
+        let mixed = resolve_initial_worker_specs(2, &sources(true), &llm).unwrap();
+        assert_eq!(mixed[0].model.as_deref(), Some("claude-sonnet-5-6"));
+        assert_eq!(mixed[0].effort, Some(cas_mux::Effort::Low));
+        assert_eq!(mixed[1].model.as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(mixed[1].effort, Some(cas_mux::Effort::Medium));
     }
 
     mod worker_names;
@@ -3266,6 +3284,7 @@ mod tests {
         .unwrap();
         assert_eq!(std_specs[0].cli, cas_mux::SupervisorCli::Claude);
         assert_eq!(std_specs[0].model.as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(std_specs[0].effort, Some(cas_mux::Effort::Medium));
 
         // 2. Unreachable gateway fails closed before any worker spec resolves.
         let closed = std::net::TcpListener::bind("127.0.0.1:0")

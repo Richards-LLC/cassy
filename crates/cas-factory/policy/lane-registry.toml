@@ -1,8 +1,8 @@
 schema_version = 1
 
 [defaults.claude]
-model = "opus"
-effort = "high"
+model = "claude-opus-5-6"
+effort = "medium"
 
 [defaults.codex]
 model = "gpt-6.3-astra"
@@ -145,6 +145,15 @@ required_capability = "claude-account"
 harness = "claude"
 provider = "anthropic"
 model = "claude-opus-5-6"
+default_effort = "medium"
+allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
+status = "active"
+required_capability = "claude-account"
+
+[recipes.claude_opus_5_6_xhigh]
+harness = "claude"
+provider = "anthropic"
+model = "claude-opus-5-6"
 default_effort = "xhigh"
 allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
 status = "active"
@@ -224,7 +233,7 @@ status = "active"
 required_capability = "codex-account"
 
 # The automatic verifier runs codex_astra_6_3_high on Codex deliveries and
-# claude_opus_5_6 on Claude deliveries (operator decision #597615).
+# claude_opus_5_6_xhigh on Claude deliveries (operator decision #597615).
 [recipes.codex_astra_6_3_high]
 harness = "codex"
 provider = "openai"
@@ -294,11 +303,11 @@ fallbacks = ["codex_astra_6_3_high", "codex_sol_6_2", "agy_default"]
 
 [lanes.taste]
 candidates = ["claude_fable_5_2_high"]
-fallbacks = ["claude_opus_5_6"]
+fallbacks = ["claude_opus_5_6_xhigh"]
 no_fallback = false
 
 [lanes.supervisor]
-candidates = ["claude_opus_5_6"]
+candidates = ["claude_opus_5_6_xhigh"]
 fallbacks = ["claude_fable_5_2_medium"]
 no_fallback = false
 

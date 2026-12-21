@@ -6,10 +6,10 @@ Pay for reasoning only where reasoning is the bottleneck. You own each worker's 
 | Lane | Recipe | Provider | CLI | Model | Effort | Status | Fallback | Notes |
 |---|---|---|---|---|---|---|---|---|
 | `light` | `codex_sol_6_2_medium` | `openai` | `codex` | `gpt-6.2-sol` | `medium` | `active` | `fallback: claude_fable_5_2_low` |  |
-| `standard` | `claude_opus_5_6` | `anthropic` | `claude` | `claude-opus-5-6` | `xhigh` | `active` | `fallback: codex_astra_6_3_high, codex_sol_6_2, agy_default` |  |
-| `taste` | `claude_fable_5_2_high` | `anthropic` | `claude` | `claude-fable-5-2` | `high` | `active` | `fallback: claude_opus_5_6` |  |
+| `standard` | `claude_opus_5_6` | `anthropic` | `claude` | `claude-opus-5-6` | `medium` | `active` | `fallback: codex_astra_6_3_high, codex_sol_6_2, agy_default` |  |
+| `taste` | `claude_fable_5_2_high` | `anthropic` | `claude` | `claude-fable-5-2` | `high` | `active` | `fallback: claude_opus_5_6_xhigh` |  |
 | `heavy` | `claude_fable_5_2_high` | `anthropic` | `claude` | `claude-fable-5-2` | `high` | `active` | `fallback: claude_opus_5_6_max, codex_astra_6_3_max, agy_default` |  |
-| `supervisor` | `claude_opus_5_6` | `anthropic` | `claude` | `claude-opus-5-6` | `xhigh` | `active` | `fallback: claude_fable_5_2_medium` |  |
+| `supervisor` | `claude_opus_5_6_xhigh` | `anthropic` | `claude` | `claude-opus-5-6` | `xhigh` | `active` | `fallback: claude_fable_5_2_medium` |  |
 | `— (explicit only)` | `claude_fable` | `anthropic` | `claude` | `claude-fable-5-1` | `medium` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `claude_fable_high` | `anthropic` | `claude` | `claude-fable-5-1` | `high` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `claude_opus` | `anthropic` | `claude` | `claude-opus-5` | `high` | `active` | `not lane-routed` |  |
@@ -45,9 +45,11 @@ Score each task while breaking down the EPIC:
 
 Why: Oct 24 to Nov 24, 183 of 563 spawns were Opus 5.5 high, and about 20% of those were QA passes, release mechanics or docs.
 
-`effort=high` is the ceiling except for the standard and supervisor lanes' xhigh recipes (Opus 5.6, `agy_default` / Gemini 4 Neon, and Sol 6.2 as a standard fallback), the heavy lane's `max` fallbacks, and an explicit operator request for `max` on a recipe that lists it, after a task already failed at `high`/`xhigh`. Choose `claude-sonnet-5-6` only on explicit request. No lane routes to Sonnet. If a route is unavailable, report it and choose another active registry lane deliberately; never invent a fallback.
+Claude workers default to Opus 5.6 at `medium`. Claude supervisors, the taste fallback and the Claude verifier use `xhigh`. Choose `claude-sonnet-5-6` only on explicit request. No lane routes to Sonnet.
 
-In `standard` and `heavy` lanes, unpinned spawns balance automatically across Claude, Codex, and Antigravity (`agy_default` / `gemini-4-neon-xhigh`) using live Home Gateway quota headroom (skipping providers at or above the exhaustion threshold or in hub cooldown) without asking the operator; explicit `cli=` overrides stay honored. The automatic pre-merge verifier likewise orders `claude_opus_5_6`, `codex_astra_6_3_high`, and `agy_default` by live quota headroom when gateway quota is available, falling back to the delivery's own provider first when gateway quota is off or unreachable.
+Use at most `high` outside the registry’s `xhigh` recipes and heavy lane’s `max` fallbacks. An operator may explicitly request `max` on a recipe that lists it after a task has failed at `high` or `xhigh`. If a route is unavailable, report it and choose another active registry lane deliberately.
+
+In `standard` and `heavy` lanes, unpinned spawns balance automatically across Claude, Codex, and Antigravity (`agy_default` / `gemini-4-neon-xhigh`) using live Home Gateway quota headroom (skipping providers at or above the exhaustion threshold or in hub cooldown) without asking the operator; explicit `cli=` overrides stay honored. The automatic pre-merge verifier likewise orders `claude_opus_5_6_xhigh`, `codex_astra_6_3_high`, and `agy_default` by live quota headroom when gateway quota is available, falling back to the delivery's own provider first when gateway quota is off or unreachable.
 
 ## Workflow
 
@@ -60,7 +62,7 @@ In `standard` and `heavy` lanes, unpinned spawns balance automatically across Cl
 # Codex stock fallback
 factory action=spawn_workers count=1 isolate=true cli=codex model=gpt-6.3-astra effort=high
 # Claude stock fallback
-factory action=spawn_workers count=1 isolate=true cli=claude model=opus effort=high
+factory action=spawn_workers count=1 isolate=true cli=claude model=claude-opus-5-6 effort=medium
 ```
 
 ### OpenCode lane (route-specific conformance)

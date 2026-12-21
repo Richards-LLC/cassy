@@ -897,7 +897,7 @@ exit 1
     let spec: cas_mux::WorkerSpec = serde_json::from_str(queue.peek(32).unwrap().last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
     assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"));
-    assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
+    assert_eq!(spec.effort, Some(cas_mux::Effort::Medium));
 
     // 5. Explicit cli= override fails closed when gateway=on and hub is unreachable.
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();

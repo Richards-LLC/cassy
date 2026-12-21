@@ -42,15 +42,15 @@ Copy-paste commands generated from the registry; every recipe pins `cli`, `model
 factory action=spawn_workers count=1 isolate=true cli=codex model=gpt-6.2-sol effort=medium
 
 # standard — recipe claude_opus_5_6 (fallback: codex_astra_6_3_high, codex_sol_6_2, agy_default)
-factory action=spawn_workers count=1 isolate=true cli=claude model=claude-opus-5-6 effort=xhigh
+factory action=spawn_workers count=1 isolate=true cli=claude model=claude-opus-5-6 effort=medium
 
-# taste — recipe claude_fable_5_2_high (fallback: claude_opus_5_6)
+# taste — recipe claude_fable_5_2_high (fallback: claude_opus_5_6_xhigh)
 factory action=spawn_workers count=1 isolate=true cli=claude model=claude-fable-5-2 effort=high
 
 # heavy — recipe claude_fable_5_2_high (fallback: claude_opus_5_6_max, codex_astra_6_3_max, agy_default)
 factory action=spawn_workers count=1 isolate=true cli=claude model=claude-fable-5-2 effort=high
 
-# supervisor — recipe claude_opus_5_6 (fallback: claude_fable_5_2_medium)
+# supervisor — recipe claude_opus_5_6_xhigh (fallback: claude_fable_5_2_medium)
 factory action=spawn_workers count=1 isolate=true cli=claude model=claude-opus-5-6 effort=xhigh
 
 ```

@@ -21,8 +21,8 @@ fn spawn_spec_cli_claude_without_model_effort_uses_safe_floor() {
     let spec = decoded_spawn_spec(&json);
 
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
-    assert_eq!(spec.model.as_deref(), Some("opus"));
-    assert_eq!(spec.effort, Some(cas_mux::Effort::High));
+    assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"));
+    assert_eq!(spec.effort, Some(cas_mux::Effort::Medium));
 }
 
 #[test]
@@ -392,7 +392,7 @@ fn lane_spawn_specs_name_fallback_in_the_spawn_receipt_warning() {
     );
     snapshot.record(
         cas_factory::recipe_route_identity(
-            &registry.recipes["claude_opus_5_6"],
+            &registry.recipes["claude_opus_5_6_xhigh"],
             "default",
         ),
         cas_factory::CapabilityEvidence::new(
@@ -409,7 +409,7 @@ fn lane_spawn_specs_name_fallback_in_the_spawn_receipt_warning() {
         &snapshot,
     )
     .expect("taste fallback should resolve");
-    assert_eq!(recipe, "claude_opus_5_6");
+    assert_eq!(recipe, "claude_opus_5_6_xhigh");
     assert_eq!(specs[0].model.as_deref(), Some("claude-opus-5-6"));
     assert_eq!(specs[0].effort, Some(cas_mux::Effort::XHigh));
     assert!(!warnings.is_empty());
@@ -519,7 +519,7 @@ fn spawn_spec_omitted_cli_follows_an_explicit_claude_model() {
     for (model, effort) in [
         ("claude-opus-5", cas_mux::Effort::High),
         ("claude-opus-5-5", cas_mux::Effort::High),
-        ("claude-opus-5-6", cas_mux::Effort::XHigh),
+        ("claude-opus-5-6", cas_mux::Effort::Medium),
         ("claude-sonnet-5-6", cas_mux::Effort::High),
     ] {
         let json = build_spawn_spec_json(None, Some(model), None).unwrap();
@@ -1063,8 +1063,8 @@ fn spawn_explicit_harness_repairs_incompatible_worker_role_model() {
     )
     .unwrap();
     assert_eq!(specs[0].cli, cas_mux::SupervisorCli::Claude);
-    assert_eq!(specs[0].model.as_deref(), Some("opus"));
-    assert_eq!(specs[0].effort, Some(cas_mux::Effort::High));
+    assert_eq!(specs[0].model.as_deref(), Some("claude-opus-5-6"));
+    assert_eq!(specs[0].effort, Some(cas_mux::Effort::Medium));
 }
 
 

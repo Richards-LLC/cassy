@@ -4,7 +4,7 @@ use crate::ui::factory::{
     daemon_log_path, daemonize, fork_first_daemon, run_boot_screen_client,
 };
 use anyhow::{Result, bail};
-use cas_factory::spec_resolver::{ConfigSources, resolve_specs, resolve_supervisor_spec};
+use cas_factory::spec_resolver::{ConfigSources, resolve_supervisor_spec};
 use std::time::Duration;
 
 #[allow(clippy::too_many_arguments)]
@@ -82,20 +82,15 @@ pub(super) fn execute_daemon(
             } else {
                 None
             },
-            model_flag: llm.model_for_role("worker").map(String::from),
-            effort_flag: llm
-                .reasoning_effort_for_role("worker")
-                .and_then(|s| s.parse().ok()),
+            model_flag: None,
+            effort_flag: None,
             config_dir_flag: None,
             worker_spec_jsons,
             supervisor_spec_json: None,
             user_config: None, // auto-resolve from home dir
             project_config: Some(cas_root.join("config.toml")),
         };
-        let mut specs = resolve_specs(effective_workers, sources.clone())
-            .map_err(|e| anyhow::anyhow!("Failed to resolve worker specs: {e}"))?;
-        super::normalize_worker_specs(&mut specs, &sources)?;
-        specs
+        super::resolve_initial_worker_specs(effective_workers, &sources, &llm)?
     };
 
     if let Some(home) = dirs::home_dir() {

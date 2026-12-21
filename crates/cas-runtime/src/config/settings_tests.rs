@@ -665,6 +665,14 @@ fn worker_stock_default_kicks_in_when_nothing_configured() {
     assert_eq!(STOCK_WORKER_HARNESS, "codex");
     assert_eq!(STOCK_WORKER_MODEL, "gpt-6.3-astra");
     assert_eq!(STOCK_WORKER_REASONING_EFFORT, "high");
+
+    for source in ["harness = 'claude'", "[worker]\nharness = 'claude'"] {
+        let llm: LlmConfig = toml::from_str(source).unwrap();
+        assert_eq!(llm.model_for_role("worker"), Some("claude-opus-5-6"));
+        assert_eq!(llm.reasoning_effort_for_role("worker"), Some("medium"));
+        assert_eq!(llm.model_for_role("supervisor"), None);
+        assert_eq!(llm.reasoning_effort_for_role("supervisor"), None);
+    }
 }
 
 /// Existing-user preservation: a top-level `[llm] model = "X"` (no

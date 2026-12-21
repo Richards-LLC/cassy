@@ -9,14 +9,17 @@ fn setup(step: &str) -> bool {
     matches!(step, "Initialize containers" | "Set up job" | "Pull service container" | "Runner lost")
 }
 
+fn registry_failure(lowercase: &str) -> Option<&'static str> {
+    ["authentication required - incorrect username or password", "toomanyrequests", "docker pull failed"]
+        .into_iter().find(|cause| lowercase.contains(*cause))
+}
+
 // Without a failed step only a known runner diagnostic identifies setup.
 fn setup_from_error(line: &str) -> Option<&'static str> {
     let line = line.to_ascii_lowercase();
     if line.contains("runner lost communication with the server") {
         Some("Runner lost")
-    } else if line.contains("toomanyrequests") || line.contains("docker pull failed")
-        || line.contains("authentication required - incorrect username or password")
-    {
+    } else if registry_failure(&line).is_some() {
         Some("Pull service container")
     } else {
         None
@@ -26,9 +29,20 @@ fn setup_from_error(line: &str) -> Option<&'static str> {
 // Keep only the plain cause. The entire structured suffix (including
 // spaced assignments, quoted values, headers and URLs) is untrusted.
 fn diagnostic(line: &str) -> String {
+    static WRAPPER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^(?:error(?: response from daemon)?:\s*)+").unwrap()
+    });
     static AUTH: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)\b(?:basic|bearer|token)\b").unwrap()
     });
+    let line = WRAPPER.find(line).map_or(line, |prefix| &line[prefix.end()..]);
+    // Docker can quote a registry URL before the error. Only emit a known
+    // constant from that suffix, never the URL or arbitrary text following it.
+    if let Some((_, suffix)) = line.split_once("://")
+        && let Some(cause) = registry_failure(&suffix.to_ascii_lowercase())
+    {
+        return cause.into();
+    }
     let line = AUTH.splitn(line, 2).next().unwrap_or_default();
     let end = line.find([':', '=', '@', '/', '"', '\'', '`']).unwrap_or(line.len());
     let mut cause = line[..end].trim_end();

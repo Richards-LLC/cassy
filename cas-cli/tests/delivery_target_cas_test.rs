@@ -1896,7 +1896,7 @@ async fn retry_pending_on_fresh_ci(home: &std::path::Path, root: &std::path::Pat
 /// Drive real admission, persistence and daemon retry with a Git/SQLite fixture.
 #[tokio::test]
 async fn pending_ci_merge_retry_is_bound_to_parked_sha() {
-    for outcome in ["green", "red", "infra", "ambiguous", "ambiguousworkflow", "incomplete", "basic", "bearer", "token", "moved", "no-checks", "expired", "green-held", "cancelled", "green-after-cancelled-rerun", "green-after-gh-failure", "green-bad-neighbor", "missing-supervisor", "green-after-supervisor-restart", "green-after-supervisor-handoff", "unknown", "unvalidated", "missing-commit", "fast-lane-green", "source-unreachable-on-green"] {
+    for outcome in ["green", "red", "infra", "docker", "dockerstop", "ambiguous", "ambiguousworkflow", "incomplete", "basic", "bearer", "token", "moved", "no-checks", "expired", "green-held", "cancelled", "green-after-cancelled-rerun", "green-after-gh-failure", "green-bad-neighbor", "missing-supervisor", "green-after-supervisor-restart", "green-after-supervisor-handoff", "unknown", "unvalidated", "missing-commit", "fast-lane-green", "source-unreachable-on-green"] {
         let home = TempDir::new().unwrap();
         let fake_bin = TempDir::new().unwrap();
         let gh = fake_bin.path().join("gh");
@@ -1947,6 +1947,7 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             "basic" => Some("Basic fixture-abc"),
             "bearer" => Some("Bearer fixture-xyz"),
             "token" => Some("token fixture-123"),
+            "dockerstop" => Some("token = fixture-secret"),
             _ => None,
         };
         let unrelated = [(97, "pull_request", "Fork tests"), (98, "push", "Deploy validation"),
@@ -1973,7 +1974,8 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             let total = runs.len() + usize::from(outcome == "incomplete");
             write(&format!("bound.{}", receipt.commit_sha), json!({"total_count":total, "workflow_runs":runs}));
         };
-        let incident = auth.is_some() || matches!(outcome, "infra" | "ambiguous" | "ambiguousworkflow" | "incomplete");
+        let grouped = matches!(outcome, "infra" | "docker");
+        let incident = auth.is_some() || grouped || matches!(outcome, "ambiguous" | "ambiguousworkflow" | "incomplete");
         if incident || outcome == "expired" {
             env.set("CAS_TEST_GH_BUDGET", "1");
             write("registry", json!({"total_count":3, "workflows":[
@@ -2006,7 +2008,7 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             let root = &fixture.cas_root;
             let first: Retry = serde_json::from_value(saved).unwrap();
             let mut requests = vec![first.clone()];
-            for worker in ["second", "third"].into_iter().filter(|_| outcome == "infra") {
+            for worker in ["second", "third"].into_iter().filter(|_| grouped) {
                 let (task, receipt) = park_delivery(&fixture.repo, root, &fixture.supervisor_id, worker,
                     &format!("project:github.com/org/{slug}"), "main", &format!("{worker}.txt"), false).await;
                 pending(77 + requests.len(), &receipt);
@@ -2026,13 +2028,23 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 else { data.as_object_mut().unwrap().remove("run_attempt"); }
                 data
             };
-            let cause = "Service container health probe timed out";
+            let timeout = "Service container health probe timed out";
+            let registry = "authentication required - incorrect username or password";
+            let (message, cause) = match outcome {
+                "docker" | "dockerstop" => (format!(
+                    r#"Error: Error response from daemon: Head "https://fixture-user:fixture-pass@registry.invalid/v2/": unauthorized: {registry}"#
+                ), registry),
+                "infra" | "basic" => (format!("Error: {timeout}"), timeout),
+                "bearer" => (format!("eRrOr response from daemon: {timeout}"), timeout),
+                _ => (timeout.to_string(), timeout),
+            };
             let fail = |index: usize, attempt: usize| {
                 let sha = &requests[index].sha;
                 let run = 77 + index;
                 let suffix = auth.unwrap_or(if index == 0 { r#"DOCKER_PASSWORD = "fixture-secret a""# } else { "token = fixture-secret" });
+                let first_line = if attempt == 3 { timeout } else { &message };
                 write("annotations", json!([{"annotation_level":"failure",
-                    "message":format!("\n  {cause} {suffix} https://fixture-user:fixture-pass@registry.invalid GH_TOKEN=fixture-secret\nsecond-line")}]));
+                    "message":format!("\n  {first_line} {suffix} https://fixture-user:fixture-pass@registry.invalid GH_TOKEN=fixture-secret\nsecond-line")}]));
                 write(&format!("run.{run}"), workflow(index, Some(attempt)));
                 let mut checks = Vec::new();
                 let mut jobs = Vec::new();
@@ -2080,7 +2092,8 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             let notices = || queue.peek_all(100).unwrap().into_iter().filter(|p|
                 p.source.starts_with("lifecycle-wake:ci-") || p.source.starts_with("lifecycle-wake:merge-ci-retry:")).collect::<Vec<_>>();
             let reruns = response.with_extension("json.reruns");
-            let safe = |s: &str| !s.contains("fixture-") && !s.contains("second-line");
+            let safe = |s: &str| !["fixture-", "registry.invalid", "unauthorized:", "second-line"]
+                .iter().any(|part| s.contains(part));
             if auth.is_some() {
                 assert_eq!(first.delivery.as_ref().unwrap().attempt, 2);
                 fail(0, 2);
@@ -2098,7 +2111,7 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 assert!(details.clone().all(safe) && details.into_iter().any(|line| line.contains(cause)));
                 continue;
             }
-            if outcome != "infra" {
+            if !grouped {
                 assert!(first.delivery.is_none());
                 fail(0, 1);
                 relay(0, Some(1), true).await;

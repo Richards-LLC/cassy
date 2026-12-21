@@ -52,7 +52,8 @@ fn starting_an_ungranted_task_relaunches_the_sandboxed_worker() {
     )
     .unwrap();
     spawned.name = Some(worker.name.clone());
-    assert_eq!(spawned.effort, Some(cas_mux::Effort::High));
+    assert_eq!(spawned.model.as_deref(), Some("claude-opus-5-6"));
+    assert_eq!(spawned.effort, Some(cas_mux::Effort::Medium));
     let effort = spawned.effort.map(|effort| effort.to_string());
     let pane = cas_pty::PtyConfig::claude(
         &worker.name,
@@ -79,14 +80,14 @@ fn starting_an_ungranted_task_relaunches_the_sandboxed_worker() {
         "hook_event_name": "SessionStart",
         "cwd": temp.path(),
         "model": "claude-opus-5-5",
-        "effort": {"level": "medium"},
+        "effort": {"level": "high"},
     }))
     .unwrap();
     crate::agent_model::record_hook(&root, "SessionStart", &hook);
     let worker = agents.get(&worker.id).unwrap();
     assert_eq!(
         crate::agent_model::AgentModel::from_agent(&worker).effort.as_deref(),
-        Some("medium"),
+        Some("high"),
     );
     assert!(!relaunch_for_started_task(&root, &worker, "cas-a").unwrap(), "granted");
     assert!(queue.peek(100).unwrap().is_empty());

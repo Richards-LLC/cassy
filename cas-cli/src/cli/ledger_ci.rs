@@ -534,7 +534,7 @@ mod tests {
 
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(
-            "CREATE TABLE tasks(id TEXT, notes TEXT); CREATE TABLE prompt_queue(id INTEGER, prompt TEXT);
+            "CREATE TABLE tasks(id TEXT, notes TEXT); CREATE TABLE prompt_queue(id INTEGER PRIMARY KEY, prompt TEXT);
              CREATE TABLE observed_delivery_merges(task_id TEXT, target_branch TEXT, source_commit_sha TEXT,
                                                    merge_commit_sha TEXT, created_at TEXT);
              CREATE TABLE delivery_cycles(task_id TEXT, anchors TEXT);",
@@ -594,12 +594,13 @@ mod tests {
         db.execute_batch("DELETE FROM observed_delivery_merges;
             UPDATE tasks SET notes='[2026-12-15 20:00] Close rejected: test. Task parked as awaiting_merge; [CAS_PARK parked_at=2026-12-15T20:00:00Z]
 [2026-12-15 20:15] Close rejected: repair. Task parked as awaiting_merge;' WHERE id='cas-a';
-            UPDATE tasks SET notes='[2026-12-15 20:00] Close rejected: test. Task parked as awaiting_merge;' WHERE id='cas-b';").unwrap();
+            UPDATE tasks SET notes='[2026-12-15 20:00] Close rejected: test. Task parked as awaiting_merge;' WHERE id='cas-b';
+            UPDATE tasks SET notes=notes || ' [CAS_PARK parked_at=2026-12-15T20:30:00Z]' WHERE id='cas-c';").unwrap();
         for (i, task) in ["cas-a", "cas-b"].iter().enumerate() {
             db.execute("INSERT INTO observed_delivery_merges VALUES(?1,'main',?2,?3,'2026-12-15T20:20:05Z')",
                 [*task, &sources[i], &landed[1]]).unwrap();
             let prompt = format!(r#"<task-lifecycle transition="task_awaiting_merge" task_id="{task}" occurrence="2026-12-15T20:00:01Z">"#);
-            db.execute("INSERT INTO prompt_queue VALUES(?1,?2)", rusqlite::params![i, prompt]).unwrap();
+            db.execute("INSERT INTO prompt_queue(prompt) VALUES(?1)", [prompt]).unwrap();
         }
         let pushed = "2026-12-15T20:20:00Z";
         git(repo, Some(pushed), &["update-ref", "-m", "update by push", "refs/remotes/origin/main", &landed[1]]);

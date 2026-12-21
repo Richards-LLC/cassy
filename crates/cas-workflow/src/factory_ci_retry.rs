@@ -1907,7 +1907,9 @@ fn retirement_only_cancels_the_spent_candidate_once() {
     let gh = repo.join("gh");
     crate::test_paths::warm_stub(&gh, r#"#!/bin/sh
 set -eu
-echo "$GH_HOST $*" >> requests
+test "$GH_HOST" = github.com
+test "$1" = api
+echo "$3 $4" >> requests
 case "$3" in
   GET)
     if test -p release; then read -r signal < release; fi
@@ -1959,10 +1961,13 @@ esac
     assert!(retire_candidate(repo, &reference, &sha).is_none(), "lease already spent");
     assert!(git_origin_lacks_branch(repo, &reference));
     let first = calls();
-    assert_eq!(first.lines().count(), 2);
-    assert!(first.starts_with("github.com api -X GET repos/acme/cas/actions/workflows/candidate.yml/runs?"));
-    assert!(first.contains(&format!("head_sha={sha}")));
-    assert!(first.ends_with("github.com api -X POST repos/acme/cas/actions/runs/50844763534/cancel\n"));
+    let requests: Vec<_> = first.lines().map(|line| line.split_once(' ').unwrap()).collect();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].0, "GET");
+    let (path, query) = requests[0].1.split_once('?').unwrap();
+    assert_eq!(path, "repos/acme/cas/actions/workflows/candidate.yml/runs");
+    assert!(query.contains(&format!("head_sha={sha}")));
+    assert_eq!(requests[1], ("POST", "repos/acme/cas/actions/runs/50844763534/cancel"));
 
     // Completion after selection must not retry or affect the replacement.
     fs::write(repo.join("completed"), "").unwrap();

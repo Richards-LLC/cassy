@@ -1341,6 +1341,18 @@ mod tests {
             crate::store::open_task_store(self.root()).unwrap().get(&member.task).unwrap()
         }
 
+        fn withdraw(&self, member: &Member) {
+            let mut task = self.task(member);
+            task.status = cas_types::TaskStatus::InProgress;
+            crate::store::open_task_store(self.root()).unwrap().update(&task).unwrap();
+        }
+
+        fn stalls(&self) -> Vec<cas_store::QueuedPrompt> {
+            crate::store::open_prompt_queue_store(self.root()).unwrap().peek_all(20).unwrap().into_iter()
+                .filter(|row| matches!(crate::supervisor_notices::parse_notice(&row.prompt), Some(("landing_rebuild_stall", _))))
+                .collect()
+        }
+
         /// Another writer lands its own `<name>.rs` on origin's main.
         fn move_main(&self, name: &str) -> String {
             self.git(&["switch", "-q", "--detach", &self.tip()]);
@@ -1843,9 +1855,7 @@ mod tests {
                 landing.confirm(fixture.root(), &fixture.repo, "main", Some(approval.clone()),
                     Err("requires its own proof".into())).unwrap_err();
             } else {
-                let mut withdrawn = fixture.task(&d);
-                withdrawn.status = cas_types::TaskStatus::InProgress;
-                crate::store::open_task_store(fixture.root()).unwrap().update(&withdrawn).unwrap();
+                fixture.withdraw(&d);
             }
             fixture.stage(&[]);
             let first = fixture.candidate();
@@ -1875,7 +1885,6 @@ mod tests {
     #[test]
     fn reviewed_survivors_stay_together_through_target_move_and_bisection() {
         let fixture = Fixture::new();
-        let tasks = crate::store::open_task_store(fixture.root()).unwrap();
         let (a, b, c, d) = (fixture.delivery("a"), fixture.delivery("b"), fixture.delivery("c"), fixture.delivery("d"));
         fixture.stage(&[a.clone(), b.clone(), c.clone(), d.clone()]);
         let batch = fixture.candidate();
@@ -1885,9 +1894,7 @@ mod tests {
         approve(&fixture, &b);
         assert_eq!(waits_on(&fixture.admit(&a).unwrap_err()), batch.head());
         assert!(fixture.candidate().admitted.is_empty());
-        let mut withdrawn = fixture.task(&d);
-        withdrawn.status = cas_types::TaskStatus::InProgress;
-        tasks.update(&withdrawn).unwrap();
+        fixture.withdraw(&d);
         fixture.stage(&[]);
         assert_eq!(fixture.candidate().members, [a.clone(), b.clone()], "pending C must not delay approved A and B");
         let moved = fixture.move_main("peer");
@@ -1911,22 +1918,69 @@ mod tests {
         assert_eq!(fixture.admit(&b).unwrap().proven.receipt.head, right.head());
     }
 
+    #[test]
+    fn stall_follows_the_revision_while_review_is_pending() {
+        for case in ["pending", "mixed", "target moved", "review only"] {
+            let fixture = Fixture::new();
+            let (a, b, c) = (fixture.delivery("a"), fixture.delivery("b"), fixture.delivery("c"));
+            if case == "mixed" {
+                let (x, d, e) = (fixture.delivery("x"), fixture.delivery("d"), fixture.delivery("e"));
+                fixture.stage(&[a.clone(), b.clone(), c.clone(), x.clone()]);
+                dispatch_reviews(&fixture, &[&a, &b, &x, &d, &e]);
+                for member in [&x, &d, &e] {
+                    approve(&fixture, member);
+                }
+                fixture.withdraw(&c);
+                fixture.stage(&[]);
+                assert_eq!(fixture.candidate().members, [x.clone()]);
+                fixture.withdraw(&x);
+                fixture.stage(&[d.clone(), e.clone()]);
+                assert_eq!(fixture.candidate().members, [d.clone(), e.clone()]);
+                fixture.withdraw(&e);
+                fixture.stage(&[]);
+                assert_eq!(fixture.candidate().members, [d.clone()]);
+                fixture.withdraw(&d);
+            } else {
+                fixture.stage(&[a.clone(), b.clone(), c.clone()]);
+                dispatch_reviews(&fixture, &[&a, &b, &c]);
+                if case != "review only" {
+                    fixture.withdraw(&c);
+                    fixture.stage(&[]);
+                    assert!(fixture.state().candidate.is_none());
+                }
+            }
+            approve(&fixture, &a);
+            approve(&fixture, &b);
+            fixture.stage(&[]);
+            assert_eq!(fixture.candidate().members, [a.clone(), b.clone()]);
+            assert!(fixture.stalls().is_empty());
+            if case == "target moved" {
+                fixture.move_main("peer");
+                fixture.stage(&[]);
+            }
+            fixture.withdraw(&b);
+            fixture.stage(&[]);
+            let published = fixture.candidate();
+            assert_eq!(published.members, [a.clone()]);
+            assert!(fixture.on_origin(&published.reference));
+            fixture.stage(&[]);
+            let notices = fixture.stalls();
+            eprintln!("GH #2967 {case}: {} warnings for {} on {}", notices.len(), published.head(), published.base);
+            if let Some(notice) = notices.first() {
+                eprintln!("{}", notice.prompt);
+                assert!(notice.prompt.contains(&a.sha[..12]) && notice.prompt.contains(&b.task));
+                assert!(!notice.prompt.contains(&c.task));
+            }
+        }
+    }
+
     /// GH #2967: consecutive withdrawals and fresh arrivals on one target.
     #[test]
     fn approved_survivors_land_despite_churn() {
         let fixture = Fixture::new();
         let supervisor = cas_types::Agent::new_with_role("lead".into(), "lead".into(), cas_types::AgentRole::Supervisor);
         crate::store::open_agent_store(fixture.root()).unwrap().register(&supervisor).unwrap();
-        let prompts = crate::store::open_prompt_queue_store(fixture.root()).unwrap();
-        let notices = || prompts.peek_all(20).unwrap().into_iter()
-            .filter(|row| matches!(crate::supervisor_notices::parse_notice(&row.prompt), Some(("landing_rebuild_stall", _))))
-            .collect::<Vec<_>>();
         let tasks = crate::store::open_task_store(fixture.root()).unwrap();
-        let withdraw = |member: &Member| {
-            let mut task = fixture.task(member);
-            task.status = cas_types::TaskStatus::InProgress;
-            tasks.update(&task).unwrap();
-        };
         let start = std::time::Instant::now();
         let (a, b, c, d) = (fixture.delivery("a"), fixture.delivery("b"), fixture.delivery("c"), fixture.delivery("d"));
         // The local lead owns main even when the first survivor's epic is remote.
@@ -1951,13 +2005,13 @@ mod tests {
         }
         assert_eq!(fixture.candidate().admitted.len(), 3);
 
-        withdraw(&d);
+        fixture.withdraw(&d);
         fixture.stage(&[]);
         let second = fixture.candidate();
         assert_ne!(second.head(), first.head());
         assert_eq!(second.members, [a.clone(), b.clone(), c.clone()]);
         assert!(second.admitted.is_empty());
-        assert!(notices().is_empty());
+        assert!(fixture.stalls().is_empty());
         fixture.checks(second.head(), &complete());
         let stale = fixture.admit(&a).unwrap();
 
@@ -1970,10 +2024,10 @@ mod tests {
         let third = fixture.candidate();
         assert_ne!(third.head(), second.head());
         assert_eq!(third.members, [a.clone(), b.clone()]);
-        assert_eq!(notices().len(), 1);
+        assert_eq!(fixture.stalls().len(), 1);
         assert_eq!(stale.confirm(fixture.root(), &fixture.repo, "main", None, Ok(())).unwrap_err().code, Some(code::CANDIDATE_CHANGED));
 
-        withdraw(&repair);
+        fixture.withdraw(&repair);
         fixture.stage(&[fixture.delivery("fresh")]);
         let last = fixture.candidate();
         assert_eq!(last, third);
@@ -1985,8 +2039,9 @@ mod tests {
         let snapshots = [&first, &second, &third, &last].map(|batch|
             (batch.head(), batch.members.iter().map(|member| member.task.as_str()).collect::<Vec<_>>()));
         eprintln!("GH #2967 replay through origin/main in {elapsed:?}: {snapshots:?}");
-        assert_eq!(notices().len(), 1);
-        let notice = &notices()[0];
+        let notices = fixture.stalls();
+        assert_eq!(notices.len(), 1);
+        let notice = &notices[0];
         assert_eq!(notice.target, supervisor.name);
         let warning = &notice.prompt;
         assert!(crate::supervisor_notices::is_action_envelope(warning));
@@ -2005,7 +2060,7 @@ mod tests {
         for member in [&replacement, &e] {
             assert_eq!(waits_on(&fixture.merge(member).unwrap_err()), next.head());
         }
-        withdraw(&f);
+        fixture.withdraw(&f);
         let origin = fixture.dir.path().join("origin.git");
         fixture.git_in(&origin, &["config", "receive.hideRefs", "refs/heads/factory/candidate/"]);
         fixture.stage(&[]);
@@ -2014,7 +2069,7 @@ mod tests {
         fixture.git_in(&origin, &["config", "--unset", "receive.hideRefs"]);
         fixture.stage(&[fixture.delivery("g")]);
         assert_eq!(fixture.candidate().members, [replacement.clone(), e.clone()]);
-        assert_eq!(notices().len(), 1);
+        assert_eq!(fixture.stalls().len(), 1);
         let red = complete_except("suite shard 2/3", Some("failure"));
         fixture.checks(fixture.candidate().head(), &red);
         fixture.checks(&e.sha, &red);
@@ -2022,8 +2077,9 @@ mod tests {
         fixture.stage(&[]);
         assert_eq!(fixture.candidate().members, [replacement]);
         assert!(fixture.candidate().reproof);
-        assert_eq!(notices().len(), 2, "a new target re-arms the warning");
-        assert!(notices().iter().any(|notice| notice.prompt.contains(&e.task) && notice.prompt.contains("failed CI")));
+        let notices = fixture.stalls();
+        assert_eq!(notices.len(), 2, "a new target re-arms the warning");
+        assert!(notices.iter().any(|notice| notice.prompt.contains(&e.task) && notice.prompt.contains("failed CI")));
     }
 
     /// cas-8ac3: a proof covers the deliveries as they were proven. A member

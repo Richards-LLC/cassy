@@ -170,6 +170,7 @@ fn interleaved_code_batches_leave_no_unlisted_files_and_keep_readers_searchable(
 fn code_cleanup_respects_locks_and_protects_live_and_pending_files() {
     use std::fs;
     use std::time::{Duration, SystemTime};
+    use tantivy::Directory;
     use tantivy::directory::META_LOCK;
 
     let temp = tempfile::tempdir().unwrap();
@@ -234,8 +235,43 @@ fn code_cleanup_respects_locks_and_protects_live_and_pending_files() {
     assert!(!reopened.exists("pending").unwrap());
 }
 
+#[cfg(unix)]
+#[test]
+fn rebuild_through_symlink_preserves_unrelated_files() {
+    use std::fs;
+
+    let temp = tempfile::tempdir().unwrap();
+    let target = temp.path().join("storage/search");
+    let link = temp.path().join("project/.cas/index/code");
+    fs::create_dir_all(&target).unwrap();
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let index = Bm25Index::open(&link).unwrap();
+    index.index(&TestDoc::new("old", "obsolete")).unwrap();
+
+    let sentinels = [
+        target.with_extension("tmp"),
+        target.with_extension("bak"),
+        target,
+    ]
+    .map(|dir| {
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sentinel");
+        fs::write(&path, b"keep").unwrap();
+        path
+    });
+    assert_eq!(index.rebuild_atomic([]).unwrap(), 0);
+    for path in sentinels {
+        assert_eq!(fs::read(path).unwrap(), b"keep");
+    }
+    assert!(link.is_symlink());
+    assert_eq!(Bm25Index::open(&link).unwrap().num_docs().unwrap(), 0);
+}
+
 #[test]
 fn test_rebuild_atomic_disk() {
+    use std::fs;
+
     let temp_dir = tempfile::tempdir().unwrap();
     let index_path = temp_dir.path().join("bm25_index");
 
@@ -252,6 +288,26 @@ fn test_rebuild_atomic_disk() {
     let docs2: Vec<TestDoc> = (0..10)
         .map(|i| TestDoc::new(&format!("new-{i}"), &format!("New content {i}")))
         .collect();
+
+    // Force the final manifest replacement to fail after the writer opens.
+    // Undo only the injected obstruction, leaving all segment files untouched.
+    let meta = index_path.join("meta.json");
+    let saved = temp_dir.path().join("previous-manifest");
+    let blocked = std::iter::once_with(|| {
+        assert_eq!(Bm25Index::open(&index_path).unwrap().num_docs().unwrap(), 5);
+        fs::rename(&meta, &saved).unwrap();
+        fs::create_dir(&meta).unwrap();
+        &docs2[0] as &dyn SearchDocument
+    });
+    assert!(index.rebuild_atomic(blocked).is_err());
+    fs::remove_dir(&meta).unwrap();
+    fs::rename(&saved, &meta).unwrap();
+    let previous = Bm25Index::open(&index_path).unwrap();
+    assert_eq!(previous.num_docs().unwrap(), 5);
+    assert!(previous.exists("doc-0").unwrap());
+    assert!(!previous.exists("new-0").unwrap());
+
+    // A retry on the original handle must publish the complete replacement.
     let refs2: Vec<&dyn SearchDocument> = docs2.iter().map(|d| d as &dyn SearchDocument).collect();
     let count = index.rebuild_atomic(refs2).unwrap();
 

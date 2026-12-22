@@ -3,6 +3,10 @@
 use super::*;
 use std::process::Stdio;
 
+use cas_runtime::agent_liveness::VERIFIER_HARNESS_KEY;
+#[cfg(unix)]
+use cas_runtime::agent_liveness::verifier_harness;
+
 use crate::accounts::FinalRootCleanupHooks as _;
 use crate::config::LlmRoleConfig;
 use crate::tools::core::workflow_bindings::run_harness;
@@ -992,7 +996,10 @@ pub fn launch_with_runner(
         // Account/login probes, review context and notices may block. The
         // exact dispatch is already claimed, so the merge can return its hold
         // while startup continues; retries cannot launch another verifier.
+        // Held until this thread ends, so a sweep never takes its result.
+        let waiting = own_result(&worker.cas_root, &child.id);
         let result = (|| {
+            waiting.as_ref().map_err(Clone::clone)?;
             let mut prompt = ReviewPrompt::new(&worker, &task, &live)?;
             // Kept even when no reviewer starts; each launch rewrites its own.
             prompt.write_for(cas_mux::SupervisorCli::Claude, &output)?;
@@ -1536,6 +1543,9 @@ pub fn run_harness_with_timing(
         return Err(error);
     }
     let mut child = command.spawn().map_err(|e| format!("harness failed to start: {e}"))?;
+    let harness = crate::daemon::read_pid_starttime(child.id())
+        .map(|starttime| format!("{}:{starttime}:{}", child.id(), output.display()));
+    record_harness(root, dispatch, harness.as_deref());
     let written = || [Some(stderr.as_path()), Some(stdout.as_path()), transcript].into_iter().flatten()
         .filter_map(|path| std::fs::metadata(path).ok()).map(|metadata| metadata.len()).sum::<u64>();
     let (mut seen, mut progressed) = (0, None);
@@ -1579,8 +1589,92 @@ pub fn run_harness_with_timing(
         }
         std::thread::sleep(HARNESS_POLL);
     };
+    record_harness(root, dispatch, None);
     let read = |path: &Path| std::fs::read(path).map_err(|e| e.to_string());
     Ok(std::process::Output { status, stdout: read(&stdout)?, stderr: read(&stderr)? })
+}
+
+/// Name the reviewer process this server waits on, or clear it once the wait
+/// has its result, on the verifier's own registration.
+fn record_harness(root: &Path, dispatch: &VerificationDispatch, harness: Option<&str>) {
+    let Some(verifier) = dispatch.verifier_agent_id.as_deref() else { return };
+    let recorded = crate::store::open_agent_store(root).map_err(|e| e.to_string()).and_then(|agents| {
+        let child = agents.get(verifier).map_err(|e| store_refusal(&e))?;
+        agents.patch_metadata(&child, VERIFIER_HARNESS_KEY, harness).map_err(|e| store_refusal(&e))
+    });
+    if let Err(error) = recorded {
+        tracing::warn!(dispatch_id = %dispatch.id, %error, "Verifier process not recorded; a restart would lose this review");
+    }
+}
+
+/// The right to submit one verifier's result. The operating system drops the
+/// lock when its holder's process ends or re-executes itself, so holding it
+/// proves no other thread anywhere still waits on that reviewer.
+fn own_result(root: &Path, verifier: &str) -> Result<std::fs::File, String> {
+    let directory = root.join("locks/verifier-results");
+    std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+    let lock = std::fs::File::create(directory.join(format!("{verifier}.lock"))).map_err(|e| e.to_string())?;
+    fs2::FileExt::try_lock_exclusive(&lock).map_err(|e| format!("verifier result is owned elsewhere: {e}"))?;
+    Ok(lock)
+}
+
+/// cas-0e5bcabf: a server that restarts mid-review loses the thread waiting on
+/// the reviewer, while the reviewer runs on and writes its verdict. Submit
+/// what each of this session's ended reviewers left, as a normal exit would.
+/// Output that holds no verdict leaves the claim to expiry.
+/// A reviewer still running is waited for, and stopped at its deadline.
+/// Returns the threads submitting verdicts.
+#[cfg(unix)]
+pub fn record_ended_reviews(root: &Path, session: &str) -> Result<Vec<std::thread::JoinHandle<()>>, String> {
+    let now = chrono::Utc::now();
+    let lifetime = chrono::Duration::minutes(cas_store::VERIFIER_CAPABILITY_TTL_MINUTES);
+    let held = cas_store::expired_verification_dispatches(root, now - lifetime, now + lifetime, 1000)
+        .map_err(|e| store_refusal(&e))?;
+    let agents = crate::store::open_agent_store(root).map_err(|e| e.to_string())?;
+    let mut submitting = Vec::new();
+    for dispatch in held {
+        if dispatch.owner_factory_session.as_deref() != Some(session) { continue; }
+        let Some(child) = dispatch.verifier_agent_id.as_deref().and_then(|id| agents.get(id).ok())
+            .filter(|child| child.status != cas_types::AgentStatus::Shutdown) else { continue };
+        let Some(harness) = verifier_harness(&child) else { continue };
+        if harness.running {
+            if dispatch.deadline_at <= now {
+                // The reviewer leads its own process group; its wait would have stopped it here.
+                unsafe { libc::kill(-(harness.pid as i32), libc::SIGKILL); }
+            }
+            continue;
+        }
+        let Ok(waiting) = own_result(root, &child.id) else { continue };
+        let output = harness.output;
+        let core = super::factory_launch::owner_core(root, &dispatch.owner_agent_id)?;
+        let agents = agents.clone();
+        // An approval continues its merge here; keep that off the sweep.
+        submitting.push(std::thread::Builder::new().name(format!("verifier-{}", dispatch.task_id)).spawn(move || {
+            let _waiting = waiting;
+            let recorded = (|| {
+                // A restarted server's own row goes stale; its verdict still counts.
+                if !child.is_alive() { agents.revive(&child.id).map_err(|e| store_refusal(&e))?; }
+                let task = core.open_task_store().map_err(|e| e.to_string())?
+                    .get(&dispatch.task_id).map_err(|e| store_refusal(&e))?;
+                let read = |name: &str| std::fs::read(output.with_file_name(name)).map_err(|e| e.to_string());
+                let result = std::process::Output {
+                    // Only the lost wait knew the exit code; a complete verdict stands for it.
+                    status: std::process::ExitStatus::default(),
+                    stdout: read("harness.stdout")?, stderr: read("harness.log")?,
+                };
+                review(&core, &task, &dispatch, &child.id, HarnessRun::Exited(result), &output,
+                    prompt::asked_coverage(&output))
+            })();
+            notify_retired(&core, &dispatch);
+            match recorded {
+                Ok(()) => { let _ = agents.graceful_shutdown(&child.id); }
+                Err(error) => tracing::warn!(dispatch_id = %dispatch.id,
+                    error = %crate::tools::service::agent_search_system::system::redact_known_credentials(&error),
+                    "Ended review left no verdict to record"),
+            }
+        }).map_err(|e| e.to_string())?);
+    }
+    Ok(submitting)
 }
 
 /// GH #2930: an attempt runs only on its own live claim. Recovery releasing

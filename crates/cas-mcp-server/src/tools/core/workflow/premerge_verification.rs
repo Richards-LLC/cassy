@@ -407,6 +407,8 @@ pub use automatic::{launch_with_preparation as launch_verifier_with, prompt as v
 #[cfg(unix)]
 pub mod factory_launch;
 #[cfg(unix)]
+pub use automatic::record_ended_reviews;
+#[cfg(unix)]
 pub use factory_launch::launch as launch_factory_verifier;
 #[cfg(test)]
 pub(crate) use factory_launch::launch_with as launch_factory_verifier_with;

@@ -221,6 +221,11 @@ pub trait DaemonMcpHooks: Send + Sync {
         task_id: &str,
         dispatch_id: &str,
     ) -> Result<Option<std::thread::JoinHandle<()>>, String>;
+    fn record_ended_reviews(
+        &self,
+        root: &Path,
+        session: &str,
+    ) -> Result<Vec<std::thread::JoinHandle<()>>, String>;
     fn waiting_on_exhausted_accounts(&self, verification: &Verification) -> bool;
 
     fn commander_reply_framing(&self, root: Option<&Path>, row: &QueuedPrompt) -> Option<String>;

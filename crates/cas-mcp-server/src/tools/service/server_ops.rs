@@ -6,62 +6,17 @@
 //! "what is listening and who started it" without `ps`/`lsof` archaeology.
 
 use crate::tools::service::imports::*;
-use crate::tools::{Application, HostValue};
+use crate::tools::Application;
+pub use cas_sessions::server_registry::{RegisteredServer, ServerLiveness, ServerState};
+use cas_sessions::server_registry;
 use std::{io, path::Path};
 
-/// Lifecycle state of a registry entry. `Running` is a claim about the last
-/// observation; resolve [`ServerLiveness`] before acting on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ServerState {
-    Running,
-    Stopped,
-    Dead,
-}
-
-impl ServerState {
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            ServerState::Running => "running",
-            ServerState::Stopped => "stopped",
-            ServerState::Dead => "dead",
-        }
+fn state_label(state: ServerState) -> &'static str {
+    match state {
+        ServerState::Running => "running",
+        ServerState::Stopped => "stopped",
+        ServerState::Dead => "dead",
     }
-}
-
-/// Live verdict on a record's pid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ServerLiveness {
-    Live,
-    Gone,
-    Replaced,
-    Unverifiable,
-}
-
-/// A registered server, carried intact (including its process fingerprints
-/// and the host's Docker workload) between lookup, authorization and stop.
-#[derive(Debug, Clone)]
-pub struct RegisteredServer {
-    pub id: String,
-    pub name: String,
-    pub command: String,
-    pub cwd: std::path::PathBuf,
-    pub pid: u32,
-    pub pgid: Option<u32>,
-    pub process_group_scope: Option<u32>,
-    pub pid_starttime: Option<u64>,
-    pub expected_port: Option<u16>,
-    pub owner_task: Option<String>,
-    pub owner_worker: Option<String>,
-    pub owner_agent_id: Option<String>,
-    pub factory_session: Option<String>,
-    pub shared: bool,
-    pub cgroup: Option<std::path::PathBuf>,
-    pub log_path: Option<std::path::PathBuf>,
-    pub docker: Option<HostValue>,
-    pub started_at: chrono::DateTime<chrono::Utc>,
-    pub state: ServerState,
-    pub ended_at: Option<chrono::DateTime<chrono::Utc>>,
-    pub ended_detail: Option<String>,
 }
 
 /// What `server_start` asks the host to launch.
@@ -88,21 +43,9 @@ pub enum StopOutcome {
 
 /// The process work behind the server registry.
 pub trait ServerRegistryHooks: std::any::Any + Send + Sync {
-    fn find(&self, root: &Path, handle: &str) -> io::Result<Option<RegisteredServer>>;
-    fn list(&self, root: &Path) -> io::Result<Vec<RegisteredServer>>;
-    fn refresh(&self, root: &Path) -> io::Result<Vec<RegisteredServer>>;
-    fn prune_history(&self, root: &Path, records: &[RegisteredServer]) -> io::Result<usize>;
     fn start(&self, root: &Path, spec: &ServerSpec) -> io::Result<RegisteredServer>;
     fn stop(&self, root: &Path, record: &RegisteredServer) -> io::Result<StopOutcome>;
-    fn liveness(&self, record: &RegisteredServer) -> ServerLiveness;
-    fn listening_ports(&self, record: &RegisteredServer) -> Vec<u16>;
-    fn live_descendant_count(&self, record: &RegisteredServer) -> usize;
 
-    #[cfg(any(test, feature = "test-support"))]
-    #[allow(unused_variables)]
-    fn write_record(&self, root: &Path, record: &RegisteredServer) -> io::Result<()> {
-        unreachable!("the cas application implements this test hook")
-    }
 }
 
 static HOST: std::sync::OnceLock<&'static dyn ServerRegistryHooks> = std::sync::OnceLock::new();
@@ -121,22 +64,6 @@ fn host() -> &'static dyn ServerRegistryHooks {
 }
 
 impl Application {
-    pub(crate) fn find(root: &Path, handle: &str) -> io::Result<Option<RegisteredServer>> {
-        host().find(root, handle)
-    }
-
-    pub(crate) fn list(root: &Path) -> io::Result<Vec<RegisteredServer>> {
-        host().list(root)
-    }
-
-    pub(crate) fn refresh(root: &Path) -> io::Result<Vec<RegisteredServer>> {
-        host().refresh(root)
-    }
-
-    pub(crate) fn prune_history(root: &Path, records: &[RegisteredServer]) -> io::Result<usize> {
-        host().prune_history(root, records)
-    }
-
     pub(crate) fn start(root: &Path, spec: &ServerSpec) -> io::Result<RegisteredServer> {
         host().start(root, spec)
     }
@@ -145,22 +72,6 @@ impl Application {
         host().stop(root, record)
     }
 
-    pub(crate) fn liveness(record: &RegisteredServer) -> ServerLiveness {
-        host().liveness(record)
-    }
-
-    pub(crate) fn listening_ports(record: &RegisteredServer) -> Vec<u16> {
-        host().listening_ports(record)
-    }
-
-    pub fn live_descendant_count(record: &RegisteredServer) -> usize {
-        host().live_descendant_count(record)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn write_record(root: &Path, record: &RegisteredServer) -> io::Result<()> {
-        host().write_record(root, record)
-    }
 }
 
 const DEFAULT_SERVER_LIST_LIMIT: usize = 20;
@@ -203,7 +114,7 @@ pub fn render_server_line(
         (ServerState::Running, ServerLiveness::Replaced) => "dead (pid reused)".to_string(),
         (ServerState::Running, ServerLiveness::Unverifiable) => "unverified".to_string(),
         (ServerState::Running, ServerLiveness::Gone) => "dead".to_string(),
-        (state, _) => state.label().to_string(),
+        (state, _) => state_label(state).to_string(),
     };
 
     let ports = if !observed_ports.is_empty() {
@@ -401,12 +312,12 @@ impl CasService {
             .map(str::to_string)
             .unwrap_or_else(|| default_server_name(command));
 
-        if let Some(existing) = Application::find(&self.inner.cas_root, &name)
+        if let Some(existing) = server_registry::find(&self.inner.cas_root, &name)
             .ok()
             .flatten()
             .filter(|record| {
                 record.state == ServerState::Running
-                    && matches!(Application::liveness(record), ServerLiveness::Live)
+                    && matches!(server_registry::liveness(record), ServerLiveness::Live)
             })
         {
             return Err(Self::error(
@@ -446,12 +357,12 @@ impl CasService {
         };
 
         if let Some(port) = port {
-            let claimed: Vec<(u16, String)> = Application::list(&self.inner.cas_root)
+            let claimed: Vec<(u16, String)> = server_registry::list(&self.inner.cas_root)
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|record| {
                     record.state == ServerState::Running
-                        && matches!(Application::liveness(record), ServerLiveness::Live)
+                        && matches!(server_registry::liveness(record), ServerLiveness::Live)
                 })
                 .filter_map(|record| {
                     Some((record.expected_port?, record.owner_worker.unwrap_or(record.name)))
@@ -532,7 +443,7 @@ impl CasService {
                 )
             })?;
 
-        let record = Application::find(&self.inner.cas_root, handle)
+        let record = server_registry::find(&self.inner.cas_root, handle)
             .map_err(|e| {
                 Self::error(
                     ErrorCode::INTERNAL_ERROR,
@@ -650,7 +561,7 @@ impl CasService {
             .min(MAX_SERVER_LIST_LIMIT);
         // Reconcile before reporting: a listing that shows a long-dead pid as
         // running is worse than no listing at all.
-        let records = Application::refresh(&self.inner.cas_root).map_err(|e| {
+        let records = server_registry::refresh(&self.inner.cas_root).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
                 format!("Failed to read the server registry: {e}"),
@@ -659,7 +570,7 @@ impl CasService {
 
         // Keep the registry bounded: terminal entries age out, live ones never
         // do. Best-effort — a failed prune must not deny the listing.
-        let _ = Application::prune_history(&self.inner.cas_root, &records);
+        let _ = server_registry::prune_history(&self.inner.cas_root, &records);
 
         let task_filter = req
             .task_id
@@ -683,12 +594,12 @@ impl CasService {
                 continue;
             }
             let liveness = if record.state == ServerState::Running {
-                Application::liveness(record)
+                server_registry::liveness(record)
             } else {
                 ServerLiveness::Gone
             };
             let effective_status = if record.state != ServerState::Running {
-                record.state.label()
+                state_label(record.state)
             } else {
                 match liveness {
                     ServerLiveness::Live => "running",
@@ -705,8 +616,8 @@ impl CasService {
                     record.state == ServerState::Running && liveness == ServerLiveness::Live;
                 let (ports, descendants) = if observed {
                     (
-                        Application::listening_ports(record),
-                        Application::live_descendant_count(record),
+                        server_registry::listening_ports(record),
+                        server_registry::live_descendant_count(record),
                     )
                 } else {
                     (Vec::new(), 0)

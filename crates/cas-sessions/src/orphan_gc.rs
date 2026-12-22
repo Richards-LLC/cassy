@@ -743,8 +743,8 @@ pub mod tests {
     // Pure disposition matrix — no processes required.
     // ---------------------------------------------------------------
 
-    // app-test #[test]
-    pub fn registry_shared_entries_are_spared_even_when_their_session_is_gone() {
+    #[test]
+    fn registry_shared_entries_are_spared_even_when_their_session_is_gone() {
         assert_eq!(
             registry_disposition(ServerLiveness::Live, true, false),
             OrphanDisposition::SparedShared,
@@ -757,8 +757,8 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
-    pub fn registry_live_session_is_never_touched() {
+    #[test]
+    fn registry_live_session_is_never_touched() {
         for shared in [true, false] {
             assert_eq!(
                 registry_disposition(ServerLiveness::Live, shared, true),
@@ -767,8 +767,8 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
-    pub fn registry_identity_failures_refuse_before_ownership_is_considered() {
+    #[test]
+    fn registry_identity_failures_refuse_before_ownership_is_considered() {
         // Ordering matters: an unprovable pid must never be signalled, even
         // when every ownership signal says "orphan".
         assert_eq!(
@@ -785,8 +785,8 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
-    pub fn a_process_with_a_live_parent_is_not_a_candidate() {
+    #[test]
+    fn a_process_with_a_live_parent_is_not_a_candidate() {
         // The developer's editor / test runner case: cwd is inside a worktree
         // but a real parent owns it.
         assert_eq!(
@@ -795,8 +795,8 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
-    pub fn adopted_process_matrix() {
+    #[test]
+    fn adopted_process_matrix() {
         for parent in [ParentState::Reaped, ParentState::Gone] {
             assert_eq!(
                 worktree_process_disposition(parent, true, false, false),
@@ -817,8 +817,8 @@ pub mod tests {
 
     // cas-4614 (GH #107): a build tool whose parent has been reaped is waste
     // even inside a live worker's process group.
-    // app-test #[test]
-    pub fn orphaned_build_tool_is_not_spared_by_a_live_process_group() {
+    #[test]
+    fn orphaned_build_tool_is_not_spared_by_a_live_process_group() {
         for parent in [ParentState::Reaped, ParentState::Gone] {
             assert_eq!(
                 worktree_process_disposition(parent, true, true, true),
@@ -830,8 +830,8 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
-    pub fn a_running_build_is_never_a_candidate_even_though_it_is_a_build_tool() {
+    #[test]
+    fn a_running_build_is_never_a_candidate_even_though_it_is_a_build_tool() {
         // The regression that would matter most: killing rustc out from under
         // a live cargo. `parent.is_adopted()` is checked first, so a build
         // tool with a live parent is not a candidate at all.
@@ -845,8 +845,8 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
-    pub fn build_tool_flag_does_not_bypass_the_fingerprint_refusal() {
+    #[test]
+    fn build_tool_flag_does_not_bypass_the_fingerprint_refusal() {
         // Identity still outranks everything: an unverifiable pid may already
         // be a different process, so being a build tool must not license a kill.
         assert_eq!(
@@ -855,8 +855,8 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
-    pub fn build_tool_detection_matches_comm_exactly() {
+    #[test]
+    fn build_tool_detection_matches_comm_exactly() {
         for comm in ["rustc", "rustdoc"] {
             assert!(looks_like_build_tool(comm), "{comm} should be a build tool");
         }
@@ -887,8 +887,8 @@ pub mod tests {
     /// was found on the dev host during review: a working `cargo test`
     /// adopted by `systemd --user`, cwd inside a worktree, which the first
     /// draft classified `Reapable`.
-    // app-test #[test]
-    pub fn cargo_is_not_a_build_tool_because_adopted_cargo_is_usually_working() {
+    #[test]
+    fn cargo_is_not_a_build_tool_because_adopted_cargo_is_usually_working() {
         assert!(
             !looks_like_build_tool("cargo"),
             "an adopted cargo is routinely a live backgrounded build; giving it \
@@ -901,8 +901,8 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
-    pub fn dev_server_annotation_matches_the_documented_patterns() {
+    #[test]
+    fn dev_server_annotation_matches_the_documented_patterns() {
         for command in [
             "node server.js",
             "/usr/bin/vite --port 5173",
@@ -915,8 +915,8 @@ pub mod tests {
         assert!(!looks_like_dev_server("/usr/bin/sleep 300"));
     }
 
-    // app-test #[test]
-    pub fn proc_stat_is_parsed_from_the_last_paren() {
+    #[test]
+    fn proc_stat_is_parsed_from_the_last_paren() {
         let stat = "42 (my (weird) server) S 1 42 42 0 -1 4194304 0 0";
         let parsed = parse_proc_stat(stat).expect("parse");
         assert_eq!(parsed.comm, "my (weird) server");
@@ -925,8 +925,8 @@ pub mod tests {
         assert_eq!(parsed.pgid, 42);
     }
 
-    // app-test #[test]
-    pub fn a_running_session_keeps_its_servers_out_of_the_report() {
+    #[test]
+    fn a_running_session_keeps_its_servers_out_of_the_report() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
         std::fs::create_dir_all(&cas_root).unwrap();

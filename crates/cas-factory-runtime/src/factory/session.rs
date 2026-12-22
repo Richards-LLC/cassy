@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 pub mod socket_cleanup;
 
-pub use crate::factory::sessions::session::*;
+pub use cas_sessions::session::*;
 
 /// Log file path for daemon tracing
 pub fn daemon_trace_log_path(session_name: &str) -> PathBuf {

@@ -264,13 +264,13 @@ pub fn age(record: &TrackedProcessGroup) -> Duration {
         .unwrap_or_default()
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod tests {
+#[cfg(test)]
+mod tests {
     use super::*;
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
-    pub fn parses_linux_process_group_from_stat_with_spaces_in_comm() {
+    #[test]
+    fn parses_linux_process_group_from_stat_with_spaces_in_comm() {
         let stat = "123 (worker name) S 10 456 456 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 99";
         assert_eq!(process_state_and_group_from_stat(stat), Some(('S', 456)));
     }

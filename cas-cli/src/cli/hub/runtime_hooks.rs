@@ -7,8 +7,6 @@ use crate::mcp::tools::service::{agent_liveness, factory_ops};
 
 pub(super) fn application_hooks() -> HubRuntimeHooks {
     HubRuntimeHooks {
-        #[cfg(unix)]
-        socket_path: crate::mcp::socket::socket_path,
         authoritative_agents: |agents| factory_ops::dedupe_authoritative_agents(agents).0,
         worker_stale_secs: agent_liveness::WORKER_STALE_SECS,
         quality_reports: ledger::quality_reports,

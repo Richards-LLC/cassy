@@ -507,19 +507,19 @@ pub fn build_hash() -> &'static str {
     cas_factory_ops::host::host().build_identity().0
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod tests {
+#[cfg(test)]
+mod tests {
     use super::*;
 
-    // app-test #[test]
-    pub fn remove_absent_metadata_is_idempotent_cas_c636() {
+    #[test]
+    fn remove_absent_metadata_is_idempotent_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         SessionManager::new().remove_metadata("absent").unwrap();
         assert!(!sessions_dir().exists());
     }
 
-    // app-test #[test]
-    pub fn test_generate_session_name_without_project() {
+    #[test]
+    fn test_generate_session_name_without_project() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let name = generate_session_name(None);
         // Should be adjective-noun-number format (e.g., "swift-falcon-42")
@@ -527,8 +527,8 @@ pub mod tests {
         assert_eq!(parts.len(), 3, "Name should have 3 parts: {name}");
     }
 
-    // app-test #[test]
-    pub fn test_generate_session_name_with_project() {
+    #[test]
+    fn test_generate_session_name_with_project() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let name = generate_session_name(Some("/home/user/my-project"));
         // Should be project-adjective-noun-number (e.g., "my-project-swift-falcon-42")
@@ -538,8 +538,8 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
-    pub fn test_find_session_for_project() {
+    #[test]
+    fn test_find_session_for_project() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
 
@@ -551,5 +551,16 @@ pub mod tests {
             result.is_none()
                 || result.unwrap().metadata.project_dir != Some("/some/project".to_string())
         );
+    }
+
+    #[test]
+    fn test_session_manager_no_sessions() {
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        // Characterization: find_session_for_project returns None when no sessions exist
+        let manager = SessionManager::new();
+        let result = manager
+            .find_session_for_project(None, "/nonexistent/project/path")
+            .unwrap();
+        assert!(result.is_none());
     }
 }

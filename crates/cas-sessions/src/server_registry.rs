@@ -502,13 +502,13 @@ pub fn forget(cas_root: &Path, id: &str) -> io::Result<()> {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod tests {
+#[cfg(test)]
+mod tests {
     use super::*;
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
-    pub fn zombie_state_is_parsed_from_the_last_paren_not_the_first() {
+    #[test]
+    fn zombie_state_is_parsed_from_the_last_paren_not_the_first() {
         // comm can contain spaces and parens; a naive split mis-reads the state.
         assert!(parse_zombie_state("123 (my (weird) server) Z 1 1 1"));
         assert!(!parse_zombie_state("123 (my (weird) server) S 1 1 1"));

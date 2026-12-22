@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub use crate::factory::sessions::server_registry::docker::*;
+pub use cas_sessions::server_registry::docker::*;
 
 /// Preserve shell expansion in the arguments; only inject the CID-file option
 /// after a direct Docker `run`. Shell wrappers are not inferred as Docker runs.
@@ -59,25 +59,22 @@ pub(super) fn prepare(
     ))
 }
 
-impl DockerRun {
-
-    pub(super) fn stop(&self, cwd: &Path) -> io::Result<()> {
-        let id = self.container_id()?;
-        let stopped = self.command(cwd, &["stop", "--time=2", &id])?;
-        let inspected = self.command(cwd, &["inspect", "--format={{.State.Running}}", &id])?;
-        if container_removed(&inspected)
-            || (inspected.status.success()
-                && String::from_utf8_lossy(&inspected.stdout).trim() == "false")
-        {
-            return Ok(());
-        }
-        Err(io::Error::other(format!(
-            "Docker container {id} was not confirmed stopped (stop {}, inspect {}): {}",
-            stopped.status,
-            inspected.status,
-            String::from_utf8_lossy(&inspected.stderr).trim()
-        )))
+pub(super) fn stop(docker: &DockerRun, cwd: &Path) -> io::Result<()> {
+    let id = docker.container_id()?;
+    let stopped = docker.command(cwd, &["stop", "--time=2", &id])?;
+    let inspected = docker.command(cwd, &["inspect", "--format={{.State.Running}}", &id])?;
+    if container_removed(&inspected)
+        || (inspected.status.success()
+            && String::from_utf8_lossy(&inspected.stdout).trim() == "false")
+    {
+        return Ok(());
     }
+    Err(io::Error::other(format!(
+        "Docker container {id} was not confirmed stopped (stop {}, inspect {}): {}",
+        stopped.status,
+        inspected.status,
+        String::from_utf8_lossy(&inspected.stderr).trim()
+    )))
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -125,7 +122,7 @@ pub mod tests {
             executable,
             cid_file,
         };
-        let error = docker.stop(temp.path()).unwrap_err();
+        let error = stop(&docker, temp.path()).unwrap_err();
     }
 
     #[cfg(unix)]
@@ -143,7 +140,7 @@ pub mod tests {
             executable,
             cid_file,
         };
-        docker.stop(temp.path()).unwrap();
-        docker.stop(temp.path()).unwrap();
+        stop(&docker, temp.path()).unwrap();
+        stop(&docker, temp.path()).unwrap();
     }
 }

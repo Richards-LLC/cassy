@@ -18,6 +18,8 @@
 //! The module is best-effort: I/O and git failures are swallowed because
 //! hygiene instrumentation must never break a session-end hook.
 
+use cas_sessions::{orphan_gc::{self, OrphanReport}, process_groups, session::SessionManager};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
 use std::process::Stdio;
@@ -933,11 +935,12 @@ pub(crate) fn render_issues_target_banner() -> SessionStartBanner {
 /// Full + compact renderings of the orphan/stale-server banner (cas-b114).
 pub fn build_session_start_orphan_banner_sized(cas_root: &Path) -> Option<SessionStartBanner> {
     let retained = crate::worktree::retained::scan(cas_root);
-    let report = integration::host().scan_factory_orphans(cas_root);
-    if report.is_empty() && !retained.needs_attention() {
+    let report = scan_factory_orphans(cas_root);
+    let no_orphans = report.processes.is_empty() && report.servers.is_empty();
+    if no_orphans && !retained.needs_attention() {
         return None;
     }
-    let mut banner = if report.is_empty() {
+    let mut banner = if no_orphans {
         SessionStartBanner { full: String::new(), compact: String::new() }
     } else {
         render_orphan_banner(&report)
@@ -949,11 +952,28 @@ pub fn build_session_start_orphan_banner_sized(cas_root: &Path) -> Option<Sessio
     Some(banner)
 }
 
+fn scan_factory_orphans(root: &Path) -> OrphanReport {
+    let live_sessions = SessionManager::new()
+        .list_sessions()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|session| session.is_running)
+        .map(|session| session.name)
+        .collect();
+    let live_worker_pgids = process_groups::list(root)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(process_groups::is_live)
+        .map(|group| group.pgid)
+        .collect();
+    orphan_gc::scan(root, &live_sessions, &live_worker_pgids, &HashSet::new())
+}
+
 /// Pure renderer for the orphan banner — separated from the process scan so the
 /// SessionStart budget test (cas-b114) can drive a worst-case report.
-pub(crate) fn render_orphan_banner(report: &integration::OrphanReport) -> SessionStartBanner {
+pub(crate) fn render_orphan_banner(report: &OrphanReport) -> SessionStartBanner {
     let prefix = crate::harness_policy::own_tool_prefix();
-    let ports = &report.squatted_ports;
+    let ports = report.squatted_ports();
     let mut out = format!(
         "⚠ Leftovers from earlier sessions: {} orphan process(es) in worktrees, \
          {} stale server registration(s){}.\n",
@@ -988,17 +1008,17 @@ pub(crate) fn render_orphan_banner(report: &integration::OrphanReport) -> Sessio
             format!(
                 "  [process] pid {} ({}) — {}\n",
                 p.pid,
-                p.command,
-                p.disposition
+                p.comm,
+                p.disposition.label()
             )
         })
         .chain(report.servers.iter().map(|s| {
             format!(
                 "  [server ] {} pid {} (session {}) — {}\n",
-                s.name,
-                s.pid,
-                s.session.as_deref().unwrap_or("none"),
-                s.disposition
+                s.record.name,
+                s.record.pid,
+                s.record.factory_session.as_deref().unwrap_or("none"),
+                s.disposition.label()
             )
         }))
         .collect();

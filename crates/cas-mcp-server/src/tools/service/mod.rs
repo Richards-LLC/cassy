@@ -34,11 +34,10 @@ mod imports;
 
 pub struct Application;
 
-/// The application owns the operator wire format and factory activity tracking.
+/// The application owns the operator wire format.
 pub trait ServiceUiHooks: std::any::Any + Send + Sync {
     fn messages(&self) -> &'static MessageDelivery;
     fn receipt_policy(&self) -> &'static ReceiptPolicy;
-    fn record_supervisor_mcp_call(&self);
 }
 
 static SERVICE_UI_HOST: std::sync::OnceLock<&'static dyn ServiceUiHooks> =
@@ -53,16 +52,6 @@ fn service_ui_host() -> &'static dyn ServiceUiHooks {
     *SERVICE_UI_HOST
         .get()
         .expect("Cassy MCP service UI host is not installed")
-}
-
-impl Application {
-    /// Only a factory supervisor's calls are recorded, so no other caller
-    /// reaches the application.
-    pub(crate) fn record_supervisor_mcp_call() {
-        if crate::harness_policy::is_supervisor_from_env() {
-            service_ui_host().record_supervisor_mcp_call();
-        }
-    }
 }
 
 /// The daemon's delivery deadlines and marker, shared by the receipt formatters.
@@ -380,7 +369,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_guidance("memory", this.inner.clone(), async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             let action = req.action.clone();
             let is_mutating = matches!(
                 req.action.as_str(),
@@ -456,7 +445,7 @@ impl CasService {
         let this = self.clone();
         // cas-1567: box the action match once, as in coordination_dispatch.
         panic_catch::dispatch_with_guidance("task", this.inner.clone(), Box::pin(async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             let mut req = req;
             let action = canonical_task_action(&req.action).to_string();
             req.action.clone_from(&action);
@@ -596,7 +585,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("rule", async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             let action = req.action.clone();
             let is_mutating = matches!(
                 req.action.as_str(),
@@ -656,7 +645,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("skill", async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             let action = req.action.clone();
             let is_mutating = matches!(
                 req.action.as_str(),
@@ -779,7 +768,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("search", async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             let action = req.action.clone();
             let result = match req.action.as_str() {
                 "search" => this.search_impl(req).await,
@@ -827,7 +816,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("system", async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             // cas-3b51 regression seam: double-underscore action cannot
             // collide with real input; only a unit-test process honors it.
             #[cfg(any(test, feature = "test-support"))]
@@ -888,7 +877,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("verification", async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             let action = req.action.clone();
             let result = match req.action.as_str() {
                 "shadow" => this.inner.shadow_review(req.review.as_deref()).await,
@@ -939,7 +928,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("artifact", async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             let action = req.action.clone();
             let is_mutating = matches!(action.as_str(), "publish" | "post" | "fetch" | "revoke");
 
@@ -982,7 +971,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("fixy", async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             let action = req.action.clone();
             let links_task = action == "create" && req.task_id.is_some();
             let result = match action.as_str() {
@@ -1013,7 +1002,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("knowledge", async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             let action = req.action.clone();
             let is_mutating = action == "write";
 
@@ -1055,7 +1044,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("theme", async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             let action = req.action.clone();
 
             let result = match action.as_str() {
@@ -1097,7 +1086,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("team", async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             let action = req.action.clone();
             let result = match req.action.as_str() {
                 "list" => this.team_list(req).await,
@@ -1134,7 +1123,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("pattern", async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             let action = req.action.clone();
             let result = match req.action.as_str() {
                 "create" => this.pattern_create(req).await,
@@ -1184,7 +1173,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("spec", async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             let action = req.action.clone();
             let is_mutating = matches!(
                 req.action.as_str(),
@@ -1245,7 +1234,7 @@ impl CasService {
         &self,
         #[allow(unused_variables)] Parameters(req): Parameters<ExecuteRequest>,
     ) -> Result<CallToolResult, McpError> {
-        Application::record_supervisor_mcp_call();
+        cas_sessions::session_metadata::record_supervisor_mcp_call();
         #[cfg(feature = "mcp-proxy")]
         {
             let proxy = self.proxy.as_ref().ok_or_else(|| {
@@ -1292,7 +1281,7 @@ impl CasService {
         &self,
         Parameters(req): Parameters<ExecuteRequest>,
     ) -> Result<CallToolResult, McpError> {
-        Application::record_supervisor_mcp_call();
+        cas_sessions::session_metadata::record_supervisor_mcp_call();
         #[cfg(feature = "mcp-proxy")]
         {
             let proxy = self.proxy.as_ref().ok_or_else(|| {
@@ -1404,7 +1393,7 @@ impl CasService {
         // on the caller's 2 MiB test/request thread. Box it once here so the
         // wrappers move a pointer.
         panic_catch::dispatch_with_guidance("coordination", this.inner.clone(), Box::pin(async move {
-            Application::record_supervisor_mcp_call();
+            cas_sessions::session_metadata::record_supervisor_mcp_call();
             let mut req = req;
             let action = canonical_coordination_action(&req.action).to_string();
             req.action.clone_from(&action);

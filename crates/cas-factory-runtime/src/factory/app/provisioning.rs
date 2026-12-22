@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub use crate::factory::sessions::provisioner::*;
+pub use cas_sessions::provisioner::*;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct ProvisionedWorker {

@@ -79,13 +79,13 @@ pub fn installed_provisioner_build_hash() -> anyhow::Result<String> {
     probe_build_hash_from_executable(&provisioner_executable()?)
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod tests {
+#[cfg(test)]
+mod tests {
     use super::*;
 
     #[cfg(unix)]
-    // app-test #[test]
-    pub fn build_id_probe_reads_the_internal_factory_build_flag() {
+    #[test]
+    fn build_id_probe_reads_the_internal_factory_build_flag() {
         let dir = tempfile::tempdir().unwrap();
         let executable = dir.path().join("cas-probe");
         std::fs::write(

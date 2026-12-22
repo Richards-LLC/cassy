@@ -3,11 +3,11 @@
 use std::{fs, io, path::Path};
 
 #[cfg(target_os = "macos")]
-pub use crate::factory::sessions::session::socket_cleanup::macos;
+pub use cas_sessions::session::socket_cleanup::macos;
 
-use crate::factory::sessions::session::socket_cleanup::transition_lock;
+use cas_sessions::session::socket_cleanup::transition_lock;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use crate::factory::sessions::session::socket_cleanup::remove_locked;
+use cas_sessions::session::socket_cleanup::remove_locked;
 
 /// Serialize stale checks/unlink/bind with GC. After bind, the kernel holder
 /// inventory protects the listener, so the transition lock need not outlive it.

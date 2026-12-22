@@ -12,7 +12,7 @@ use std::path::Path;
 
 use anyhow::{Context as _, ensure};
 
-pub use crate::factory::sessions::relay_token::*;
+pub use cas_sessions::relay_token::*;
 
 // The daemon logs a refusal. Keep OS details and private paths out of it.
 fn directory_error(error: std::io::Error) -> anyhow::Error {

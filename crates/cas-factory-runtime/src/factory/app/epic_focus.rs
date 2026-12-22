@@ -1,6 +1,6 @@
 use super::*;
 
-pub use crate::factory::sessions::epic_focus::*;
+pub use cas_sessions::epic_focus::*;
 
 /// Resolve the branch recorded on the active epic task.
 ///

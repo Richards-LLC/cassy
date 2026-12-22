@@ -283,7 +283,7 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn uncertain_inventory_and_replaced_inode_retain_owned_socket_cas_f2c7() {
         let home = tempfile::tempdir_in("/tmp").unwrap();
         let sessions = home.path().join("sessions");

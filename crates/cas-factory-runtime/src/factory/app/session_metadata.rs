@@ -1,6 +1,6 @@
 use super::*;
 
-pub use crate::factory::sessions::session_metadata::*;
+pub use cas_sessions::session_metadata::*;
 
 impl FactoryApp {
     /// Defer epic-focus writes to the caller (the daemon's store worker).

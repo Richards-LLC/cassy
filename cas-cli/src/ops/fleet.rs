@@ -16,7 +16,7 @@
 
 use std::path::Path;
 
-pub(crate) use super::commander_message::*;
+pub(crate) use cas_sessions::commander_message::*;
 
 pub(crate) use cas_mcp_server::fleet::{FleetContext, OperationError};
 

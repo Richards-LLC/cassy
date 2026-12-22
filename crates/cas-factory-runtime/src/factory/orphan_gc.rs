@@ -29,7 +29,7 @@ use cas_runtime::process_liveness;
 use std::io;
 use std::path::Path;
 
-pub use crate::factory::sessions::orphan_gc::*;
+pub use cas_sessions::orphan_gc::*;
 
 /// Result of a cleanup pass. `killed`/`records_cleared` are zero on a dry run
 /// by construction — nothing in `cleanup` acts unless `authorized`.
@@ -142,9 +142,9 @@ pub mod tests {
     use std::collections::HashSet;
     use std::path::PathBuf;
     use crate::bounded_process::Command;
-    use crate::factory::sessions::orphan_gc::tests::server_record;
+    use cas_sessions::orphan_gc::tests::server_record;
     #[cfg(target_os = "linux")]
-    use crate::factory::sessions::orphan_gc::tests::{
+    use cas_sessions::orphan_gc::tests::{
         PlantedProcess, kill_if_alive, plant_orphan, plant_orphan_command,
     };
     use std::time::{Duration, Instant};

@@ -275,7 +275,7 @@ impl CasService {
         let mut stale_pruned = 0usize;
         let held_workers = factory_session
             .as_deref()
-            .and_then(Application::worker_holds)
+            .and_then(cas_sessions::session_metadata::worker_holds_from_session_metadata_named)
             .unwrap_or_default();
         if let Ok(stale_agents) = store.list_stale(worker_stale_threshold_secs) {
             for agent in stale_agents {
@@ -859,7 +859,7 @@ impl CasService {
             let focus = session
                 .map(str::trim)
                 .filter(|session| !session.is_empty())
-                .and_then(Application::preferred_epic_id);
+                .and_then(cas_sessions::epic_focus::preferred_epic_id_from_session_metadata_named);
             crate::factory_supervisor_overlap::resolve_supervisor_epic(
                 agent_id,
                 agent_name,
@@ -869,7 +869,8 @@ impl CasService {
         };
         let actionable_idle_label = |session: Option<&str>| {
             session
-                .and_then(|session| Application::actionable_idle_minutes(session, now))
+                .and_then(cas_sessions::session_metadata::supervisor_progress_from_session_metadata_named)
+                .map(|(_, tracker)| tracker.actionable_idle_minutes_at(now))
                 .map(|minutes| format!(" [actionable-idle: {minutes}m]"))
                 .unwrap_or_default()
         };

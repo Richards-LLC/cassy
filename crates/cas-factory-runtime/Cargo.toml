@@ -34,6 +34,7 @@ test-support = [
     "cas-factory-ops/test-support",
     "cas-workflow/test-support",
     "cas-delivery/test-support",
+    "cas-sessions/test-support",
 ]
 
 [dependencies]
@@ -53,6 +54,7 @@ cas-project = { path = "../cas-project" }
 cas-factory-ops = { path = "../cas-factory-ops" }
 cas-workflow = { path = "../cas-workflow" }
 cas-delivery = { path = "../cas-delivery" }
+cas-sessions = { path = "../cas-sessions" }
 
 anyhow.workspace = true
 thiserror.workspace = true
@@ -102,6 +104,7 @@ cas-project = { path = "../cas-project", features = ["test-support"] }
 cas-factory-ops = { path = "../cas-factory-ops", features = ["test-support"] }
 cas-workflow = { path = "../cas-workflow", features = ["test-support"] }
 cas-delivery = { path = "../cas-delivery", features = ["test-support"] }
+cas-sessions = { path = "../cas-sessions", features = ["test-support"] }
 cas-tui-test = { path = "../cas-tui-test" }
 filetime = "0.2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }

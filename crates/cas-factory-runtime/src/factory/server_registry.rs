@@ -40,7 +40,7 @@ use std::process::Stdio;
 
 pub mod docker;
 
-pub use crate::factory::sessions::server_registry::*;
+pub use cas_sessions::server_registry::*;
 
 const LOG_DIR: &str = "logs";
 
@@ -468,7 +468,7 @@ fn stop_inner(
     // Containers are owned by the Docker daemon, even if their client exited
     // or its pid was reused. Target only the immutable ID written by this run.
     if let Some(ref docker) = record.docker {
-        docker.stop(&record.cwd)?;
+        docker::stop(docker, &record.cwd)?;
     }
     let outcome = match liveness(&record) {
         ServerLiveness::Live => {

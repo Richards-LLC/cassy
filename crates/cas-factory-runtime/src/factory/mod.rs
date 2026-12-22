@@ -94,8 +94,7 @@ pub mod renderer;
 /// cas-7c93 (GH #87): sanctioned lifecycle for servers that outlive a task.
 pub mod server_registry;
 pub mod session;
-pub mod sessions;
-pub use sessions::epic_focus::{
+pub use cas_sessions::epic_focus::{
     preferred_epic_id_from_session_metadata, preferred_epic_id_from_session_metadata_named,
 };
 pub mod status_bar;

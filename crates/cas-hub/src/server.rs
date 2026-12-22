@@ -23,11 +23,11 @@ use super::{
     SessionCatalog, SessionReadModel,
     TransportSecurity, ViewerRecvError, required_scope,
 };
-use crate::hub::factory_hooks::{bridge_host, factory_host};
+use crate::hub::factory_hooks::bridge_host;
 use crate::hub::factory_wire::{ClientMessage, DaemonMessage, MessageAttribution};
 
 fn valid_session_name(name: &str) -> bool {
-    factory_host().valid_session_name(name)
+    cas_sessions::session::valid_session_name(name)
 }
 
 #[path = "composer_upload.rs"]

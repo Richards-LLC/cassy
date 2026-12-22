@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::BufReader;
 use tokio::net::{UnixListener, UnixStream};
 
-pub use crate::daemon_socket::socket_path;
+pub use cas_sessions::daemon_socket::socket_path;
 pub use crate::server_signals::ExeIdentity;
 
 /// Events sent from hooks to the daemon

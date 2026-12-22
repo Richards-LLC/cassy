@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::Mutex;
 
-pub use crate::factory::sessions::cgroup::*;
+pub use cas_sessions::cgroup::*;
 
 /// A process reaped by containment teardown, described for the operator.
 #[derive(Debug, Clone, PartialEq, Eq)]

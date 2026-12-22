@@ -1381,7 +1381,6 @@ pub fn release_front_session(
 
 /// Application callbacks the server runtime uses.
 pub struct ServerHooks {
-    pub classify_parent: fn(u32) -> parent_watchdog::ParentState,
     #[cfg(unix)]
     pub format_error: fn(&anyhow::Error) -> String,
     #[cfg(feature = "mcp-proxy")]

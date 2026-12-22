@@ -231,12 +231,12 @@ fn remove_empty_descendant_scopes(dir: &Path) {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod tests {
+#[cfg(test)]
+mod tests {
     use super::*;
 
-    // app-test #[test]
-    pub fn own_cgroup_path_reads_the_v2_line_only() {
+    #[test]
+    fn own_cgroup_path_reads_the_v2_line_only() {
         let v2_only = "0::/user.slice/user-1000.slice/session-3.scope\n";
         assert_eq!(
             parse_own_cgroup_path(v2_only).as_deref(),
@@ -259,8 +259,8 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
-    pub fn listening_ports_are_read_from_proc_net_tcp() {
+    #[test]
+    fn listening_ports_are_read_from_proc_net_tcp() {
         // Real shape: sl, local_address, rem_address, st, tx/rx, tr/when,
         // retrnsmt, uid, timeout, inode.
         let net_tcp = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
@@ -279,15 +279,15 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
-    pub fn socket_inode_is_extracted_from_the_fd_link() {
+    #[test]
+    fn socket_inode_is_extracted_from_the_fd_link() {
         assert_eq!(socket_inode("socket:[987654]"), Some(987654));
         assert_eq!(socket_inode("/dev/pts/3"), None);
         assert_eq!(socket_inode("socket:[]"), None);
     }
 
-    // app-test #[test]
-    pub fn shared_scope_root_ascends_out_of_cassy_worker_and_server_scopes() {
+    #[test]
+    fn shared_scope_root_ascends_out_of_cassy_worker_and_server_scopes() {
         let worker = Path::new("/delegated/session/cas-worker-factory-worker-a");
         assert_eq!(
             containment_root(worker),
@@ -304,8 +304,8 @@ pub mod tests {
         assert_eq!(containment_root(lookalike), lookalike);
     }
 
-    // app-test #[test]
-    pub fn private_server_scope_remains_owned_when_nested_under_plain_caller() {
+    #[test]
+    fn private_server_scope_remains_owned_when_nested_under_plain_caller() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("delegated");
         let own = root.join("terminal.scope");
@@ -316,8 +316,8 @@ pub mod tests {
         assert!(!scope_is_safe(&own, &own));
     }
 
-    // app-test #[test]
-    pub fn private_server_scope_remains_owned_when_nested_under_worker() {
+    #[test]
+    fn private_server_scope_remains_owned_when_nested_under_worker() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("delegated");
         let own = root.join("cas-worker-session-own");

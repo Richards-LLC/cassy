@@ -30,24 +30,30 @@ pub(super) fn validate_live_spawn_repo_root(
     Ok(())
 }
 
-/// Resolve the current worker harness from the live on-disk `LlmConfig`.
-///
-/// Exists as a standalone function so unit tests can verify the on-disk
-/// config-read path directly, without needing a full `FactoryApp`.
-///
-/// Missing config uses the stock Claude worker. Parse failures also fall back to Claude.
-/// In production code the equivalent logic lives inside
-/// `FactoryApp::sync_worker_config_from_live_settings`, which also
-/// re-reads model and effort in the same config load.
+/// The worker settings on disk now, for a spawn that carries no spec.
+fn live_worker_spec(
+    cas_dir: &std::path::Path,
+) -> Result<cas_mux::WorkerSpec, cas_factory::SpecResolverError> {
+    let sources = cas_factory::ConfigSources {
+        project_config: Some(cas_dir.join("config.toml")),
+        ..Default::default()
+    };
+    let worker = cas_factory::resolve_workers(1, &sources)?.remove(0);
+    let mut spec = worker.spec;
+    let model = spec.model.get_or_insert_with(|| {
+        cas_factory::default_worker_model_for_cli(spec.cli).to_string()
+    });
+    if worker.effort == cas_factory::Source::Stock {
+        spec.effort = cas_factory::default_effort_for_model(spec.cli, model)
+            .or(Some(cas_factory::default_worker_effort_for_cli(spec.cli)));
+    }
+    spec.name = None;
+    Ok(spec)
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::factory::app::render_and_ops) fn resolve_live_worker_harness(cas_dir: &std::path::Path) -> cas_mux::SupervisorCli {
-    use std::str::FromStr;
-    Config::load(cas_dir)
-        .ok()
-        .map(|c| c.llm())
-        .as_ref()
-        .and_then(|llm| cas_mux::SupervisorCli::from_str(llm.harness_for_role("worker")).ok())
-        .unwrap_or(cas_mux::SupervisorCli::Claude)
+    live_worker_spec(cas_dir).map_or(cas_mux::SupervisorCli::Claude, |spec| spec.cli)
 }
 
 /// Human-readable provision receipt. Keep the session store implicit in this
@@ -506,46 +512,21 @@ impl FactoryApp {
     /// prompt (`queue_codex_worker_intro_prompt`) uses the correct harness.
     ///
     /// On I/O or parse failure the existing cached values are retained —
-    /// degraded but not broken.
-    fn sync_worker_config_from_live_settings(&mut self) {
-        use std::str::FromStr;
-
-        let config = match Config::load(self.cas_dir()) {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!(
-                    "failed to re-read live config before spawn; \
-                     cached worker harness retained: {}",
-                    e
-                );
-                return;
+    /// degraded but not broken. A model its harness cannot run is an error.
+    fn sync_worker_config_from_live_settings(&mut self) -> anyhow::Result<()> {
+        match live_worker_spec(self.cas_dir()) {
+            Ok(spec) => {
+                self.worker_cli = spec.cli;
+                self.mux.set_default_worker_spec(spec);
             }
-        };
-        let llm = config.llm();
-
-        // Harness — the field that was previously cached and never refreshed.
-        let live_cli = cas_mux::SupervisorCli::from_str(llm.harness_for_role("worker"))
-            .unwrap_or(cas_mux::SupervisorCli::Claude);
-        // Keep FactoryApp's own field in sync so queue_codex_worker_intro_prompt
-        // and generate_prompt pick up the updated harness as well.
-        self.worker_cli = live_cli;
-
-        // Re-read model and effort for consistency; these were already correct
-        // at startup but can drift if config changes mid-session.
-        let worker_model = llm.model_for_role("worker").map(ToOwned::to_owned);
-        let worker_effort = llm
-            .reasoning_effort_for_role("worker")
-            .and_then(|effort| effort.parse::<cas_mux::Effort>().ok());
-        self.mux.set_default_worker_spec(cas_mux::WorkerSpec {
-            name: None,
-            cli: live_cli,
-            model: worker_model,
-            effort: worker_effort,
-            config_dir: None,
-            requester_config_dir: None,
-            requester_secure_storage_dir: None,
-            ..Default::default()
-        });
+            Err(error @ cas_factory::SpecResolverError::ModelHarnessMismatch { .. }) => {
+                anyhow::bail!("spawn refused: {error}");
+            }
+            Err(error) => tracing::warn!(
+                "failed to re-read live config before spawn; cached worker harness retained: {error}"
+            ),
+        }
+        Ok(())
     }
 
     /// Crash handling drops the live roster entry but retains the pane's last
@@ -756,7 +737,10 @@ impl FactoryApp {
     ) -> anyhow::Result<String> {
         // cas-9bc6: re-read live LlmConfig so harness/model/effort changes made
         // via `cas config set` after daemon boot are reflected in this spawn.
-        self.sync_worker_config_from_live_settings();
+        let synced = self.sync_worker_config_from_live_settings();
+        if spec.is_none() {
+            synced?;
+        }
 
         let worker_name = result.worker_name;
         let cwd = result.cwd;
@@ -1133,7 +1117,10 @@ impl FactoryApp {
     ) -> anyhow::Result<()> {
         // cas-9bc6: re-read live LlmConfig so harness/model/effort changes made
         // via `cas config set` after daemon boot are reflected in this respawn.
-        self.sync_worker_config_from_live_settings();
+        let synced = self.sync_worker_config_from_live_settings();
+        if requested_spec.is_none() {
+            synced?;
+        }
 
         // Respawn has no resolver call of its own: it reuses the Mux's
         // effective per-worker/default spec after the live config sync. Keep

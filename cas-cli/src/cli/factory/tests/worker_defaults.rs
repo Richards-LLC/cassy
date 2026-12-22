@@ -15,7 +15,7 @@ fn cas_2567_explicit_claude_overrides_a_codex_project_default() {
         project_config: Some(config.clone()),
         ..Default::default()
     };
-    let explicit = resolve_initial_worker_specs(2, &sources(true), &Default::default()).unwrap();
+    let explicit = resolve_initial_worker_specs(2, &sources(true)).unwrap();
     assert!(
         explicit
             .iter()
@@ -34,12 +34,11 @@ fn cas_2567_explicit_claude_overrides_a_codex_project_default() {
 
     std::fs::write(
         &config,
-        "[[factory.workers]]\nmodel = 'claude-sonnet-5-6'\neffort = 'low'\n\
+        "[llm.worker]\nharness = 'claude'\n[[factory.workers]]\nmodel = 'claude-sonnet-5-6'\neffort = 'low'\n\
          [[factory.workers]]\ncli = 'codex'\nmodel = 'gpt-6.2-sol'\neffort = 'high'\n",
     )
     .unwrap();
-    let llm = toml::from_str("harness = 'claude'").unwrap();
-    let mixed = resolve_initial_worker_specs(3, &sources(false), &llm).unwrap();
+    let mixed = resolve_initial_worker_specs(3, &sources(false)).unwrap();
     assert_eq!(mixed[0].model.as_deref(), Some("claude-sonnet-5-6"));
     assert_eq!(mixed[0].effort, Some(cas_mux::Effort::Low));
     assert_eq!(mixed[1].model.as_deref(), Some("gpt-6.2-sol"));
@@ -75,13 +74,12 @@ fn cli_and_commander_initial_workers_use_the_stock_model_under_every_supervisor(
             cli_flag: Some(cli),
             ..Default::default()
         };
-        let mut supervisor = resolve_supervisor_spec(sources.clone()).unwrap();
-        normalize_supervisor_spec(&mut supervisor, &sources).unwrap();
+        let supervisor = resolve_supervisor_launch(&sources).unwrap();
         assert_eq!(supervisor.cli, cli);
         assert_eq!((supervisor.model, supervisor.effort), (stock.model, stock.effort));
 
         sources.cli_flag = worker_cli.as_deref().map(parse_supervisor_cli).transpose().unwrap();
-        let workers = resolve_initial_worker_specs(2, &sources, &Default::default()).unwrap();
+        let workers = resolve_initial_worker_specs(2, &sources).unwrap();
         for spec in workers {
             assert_eq!(spec.cli, Claude, "{name}");
             assert_eq!(spec.model.as_deref(), Some(cas_factory::default_worker_model_for_cli(Claude)));
@@ -120,8 +118,7 @@ fn an_unknown_model_in_settings_is_the_next_default_everywhere_cas_010f0() {
         .unwrap();
         let effort = Some(cas_factory::default_worker_effort_for_cli(cli));
         let sources = ConfigSources { project_config: Some(config.clone()), ..Default::default() };
-        let llm = Config::load(&root).unwrap().llm();
-        let direct = resolve_initial_worker_specs(1, &sources, &llm).unwrap().remove(0);
+        let direct = resolve_initial_worker_specs(1, &sources).unwrap().remove(0);
         let mcp: cas_mux::WorkerSpec =
             serde_json::from_str(&mcp_spec(None, None, None, Some(config.clone())).unwrap()).unwrap();
         for spec in [direct, mcp] {
@@ -137,8 +134,7 @@ fn an_unknown_model_in_settings_is_the_next_default_everywhere_cas_010f0() {
         .cli;
         for cli_flag in [None, Some(commander)] {
             let sources = ConfigSources { cli_flag, ..sources.clone() };
-            let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
-            normalize_supervisor_spec(&mut spec, &sources).unwrap();
+            let spec = resolve_supervisor_launch(&sources).unwrap();
             assert_eq!((spec.cli, spec.model.as_deref(), spec.effort), (cli, Some(model), Some(Effort::Low)));
         }
 
@@ -154,33 +150,28 @@ fn an_unknown_model_in_settings_is_the_next_default_everywhere_cas_010f0() {
     )
     .unwrap();
     let sources = ConfigSources { project_config: Some(config.clone()), ..Default::default() };
-    let llm = Config::load(&root).unwrap().llm();
-    let direct = resolve_initial_worker_specs(1, &sources, &llm).unwrap_err().to_string();
+    let direct = resolve_initial_worker_specs(1, &sources).unwrap_err().to_string();
     let mcp = mcp_spec(None, None, None, Some(config)).unwrap_err();
     for refused in [direct, mcp] {
         assert!(refused.contains("llm.worker.model"), "{refused}");
     }
-    let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
-    let refused = normalize_supervisor_spec(&mut spec, &sources).unwrap_err().to_string();
+    let refused = resolve_supervisor_launch(&sources).unwrap_err().to_string();
     assert!(refused.contains("llm.supervisor.model"), "{refused}");
 }
 
 #[test]
 fn claude_supervisor_repairs_inherited_codex_recipe() {
+    let project = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(project.path(), "[llm.supervisor]\nharness = \"codex\"\nmodel = \"gpt-5.6-luna\"\n").unwrap();
     let sources = ConfigSources {
         user_config: Some(std::path::PathBuf::from(
             "/nonexistent/user/.cas/config.toml",
         )),
-        project_config: Some(std::path::PathBuf::from(
-            "/nonexistent/project/.cas/config.toml",
-        )),
+        project_config: Some(project.path().to_path_buf()),
         cli_flag: Some(cas_mux::SupervisorCli::Claude),
-        model_flag: Some("gpt-5.6-luna".to_string()),
-        effort_flag: Some(cas_mux::Effort::XHigh),
         ..ConfigSources::default()
     };
-    let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
-    normalize_supervisor_spec(&mut spec, &sources).unwrap();
+    let spec = resolve_supervisor_launch(&sources).unwrap();
 
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
     assert_eq!(spec.model, default_spec_for_harness(cas_mux::SupervisorCli::Claude, true).unwrap().model);
@@ -237,9 +228,122 @@ fn explicit_supervisor_cli_claude_is_distinguishable_from_omission_cas_ef1d() {
         project_config: Some(project_cas.join("config.toml")),
         ..ConfigSources::default()
     };
-    let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
-    normalize_supervisor_spec(&mut spec, &sources).unwrap();
+    let spec = resolve_supervisor_launch(&sources).unwrap();
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
     assert_eq!(spec.model, default_spec_for_harness(cas_mux::SupervisorCli::Claude, true).unwrap().model);
     assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
+}
+
+/// cas-73f74: every reader takes a model from the same place, whichever way
+/// the agent starts. `None` is a refusal naming both settings.
+#[test]
+fn every_reader_follows_one_model_precedence_cas_73f74() {
+    use crate::mcp::tools::service::factory_ops::build_spawn_spec_json_with_project_config as mcp_spec;
+
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let host = env.home().join(".cas");
+    std::fs::create_dir_all(&host).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let config = project.path().join("config.toml");
+    let stock = |role| match role {
+        "supervisor" => default_spec_for_harness(cas_mux::SupervisorCli::Claude, true).unwrap().model.unwrap(),
+        "reviewer" => String::new(),
+        _ => cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude).to_string(),
+    };
+    let (low, high, gpt) = ("claude-opus-5", "claude-opus-5-5", "gpt-6.3-astra");
+    let model = |section: &str, model: &str| format!("[{section}]\nmodel = \"{model}\"\n");
+    // ROLE is the reader's own section; the reviewer reads no other one.
+    for (user, project, expected, reviewer) in [
+        (model("llm", low), String::new(), Some(low), false),
+        (model("llm", low) + &model("llm.ROLE", high), String::new(), Some(high), true),
+        (model("llm.ROLE", low) + &model("factory.defaults", high), String::new(), Some(high), false),
+        (model("llm.ROLE", low), model("llm", high), Some(high), false),
+        (model("llm.ROLE", low), model("llm.ROLE", high), Some(high), true),
+        (model("factory.defaults", low), model("llm", high), Some(high), false),
+        (model("factory.defaults", low), model("llm.ROLE", high), Some(high), false),
+        // The model comes from the harness's file or a higher one: refused.
+        (String::new(), "[llm.ROLE]\nharness = \"claude\"\n".to_string() + &format!("model = \"{gpt}\"\n"), None, true),
+        (String::new(), model("llm", gpt) + "[llm.ROLE]\nharness = \"claude\"\n", None, false),
+        ("[llm.ROLE]\nharness = \"claude\"\n".into(), model("llm.ROLE", gpt), None, true),
+        // The harness's file does not inherit a lower file's model.
+        (model("llm.ROLE", gpt), "[llm.ROLE]\nharness = \"claude\"\n".into(), Some("stock"), true),
+    ] {
+        for role in ["worker", "supervisor", "reviewer"] {
+            if role == "reviewer" && !reviewer {
+                continue;
+            }
+            std::fs::write(host.join("config.toml"), user.replace("ROLE", role)).unwrap();
+            std::fs::write(&config, project.replace("ROLE", role)).unwrap();
+            let sources = ConfigSources { project_config: Some(config.clone()), ..Default::default() };
+            let results = match role {
+                "worker" => vec![
+                    resolve_initial_worker_specs(1, &sources)
+                        .map(|mut specs| specs.remove(0).model.unwrap())
+                        .map_err(|error| error.to_string()),
+                    mcp_spec(None, None, None, Some(config.clone())).map(|json| {
+                        serde_json::from_str::<cas_mux::WorkerSpec>(&json).unwrap().model.unwrap()
+                    }),
+                ],
+                "supervisor" => vec![
+                    resolve_supervisor_launch(&sources)
+                        .map(|spec| spec.model.unwrap())
+                        .map_err(|error| error.to_string()),
+                ],
+                _ => vec![
+                    cas_factory::configured_reviewer(&sources)
+                        .map(|(_, model, _)| model.unwrap_or_default())
+                        .map_err(|error| error.to_string()),
+                ],
+            };
+            for result in results {
+                let row = format!("{role}\nuser:\n{user}project:\n{project}");
+                match expected {
+                    Some("stock") => assert_eq!(result.unwrap(), stock(role), "{row}"),
+                    Some(expected) => assert_eq!(result.unwrap(), expected, "{row}"),
+                    None => {
+                        let refused = result.expect_err(&row);
+                        assert!(refused.contains(".model") && refused.contains(".harness"), "{row}{refused}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// cas-73f74: a launch refused for its model leaves the session it would
+/// replace running, and the corrected launch ends it.
+#[cfg(unix)]
+#[test]
+fn a_refused_replacement_keeps_the_running_session_cas_73f74() {
+    use crate::ui::factory::{SessionManager, create_metadata};
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let project = env.home().join("project");
+    let root = crate::store::init_cas_dir(&project).unwrap();
+    let mut daemon = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    let metadata = create_metadata(
+        "running-session", daemon.id(), "supervisor", &[], None, Some(&project.to_string_lossy()), None,
+    );
+    SessionManager::new().save_metadata(&metadata).unwrap();
+    let preflight = FactoryPreflight {
+        cas_root: root.clone(),
+        supervisor_cli: cas_mux::SupervisorCli::Claude,
+        worker_cli: cas_mux::SupervisorCli::Claude,
+        lane_capability: Default::default(),
+        enable_worktrees: false,
+        notices: Vec::new(),
+    };
+    let args = FactoryArgs { workers: 1, ..Default::default() };
+    let launch = || plan_then_replace(
+        &args, &project, Some(&root), &preflight, None, false, false, Some("running-session"),
+    );
+
+    std::fs::write(root.join("config.toml"), "[llm.worker]\nharness = \"claude\"\nmodel = \"gpt-6.3-astra\"\n").unwrap();
+    assert!(launch().is_err());
+    assert!(daemon.try_wait().unwrap().is_none(), "the refused launch ended the session");
+
+    std::fs::write(root.join("config.toml"), "[llm.worker]\nmodel = \"claude-opus-5\"\n").unwrap();
+    let reaper = std::thread::spawn(move || daemon.wait().unwrap());
+    let plan = launch().unwrap();
+    assert_eq!(plan.resolved_worker_specs[0].model.as_deref(), Some("claude-opus-5"));
+    assert!(!reaper.join().unwrap().success());
 }

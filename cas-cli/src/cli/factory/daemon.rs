@@ -4,7 +4,7 @@ use crate::ui::factory::{
     daemon_log_path, daemonize, fork_first_daemon, run_boot_screen_client,
 };
 use anyhow::{Result, bail};
-use cas_factory::spec_resolver::{ConfigSources, resolve_supervisor_spec};
+use cas_factory::spec_resolver::ConfigSources;
 use std::time::Duration;
 
 #[allow(clippy::too_many_arguments)]
@@ -83,7 +83,7 @@ pub(super) fn execute_daemon(
             user_config: None, // auto-resolve from home dir
             project_config: Some(cas_root.join("config.toml")),
         };
-        super::resolve_initial_worker_specs(effective_workers, &sources, &llm)?
+        super::resolve_initial_worker_specs(effective_workers, &sources)?
     };
 
     if let Some(home) = dirs::home_dir() {
@@ -102,10 +102,7 @@ pub(super) fn execute_daemon(
             user_config: None, // auto-resolve from home dir
             project_config: Some(cas_root.join("config.toml")),
         };
-        let mut spec = resolve_supervisor_spec(sources.clone())
-            .map_err(|e| anyhow::anyhow!("Failed to resolve supervisor spec: {e}"))?;
-        super::normalize_supervisor_spec(&mut spec, &sources)?;
-        spec
+        super::resolve_supervisor_launch(&sources)?
     };
     if let Some(home) = dirs::home_dir() {
         crate::account_registry::resolve_worker_accounts(std::slice::from_mut(&mut resolved_supervisor_spec), &home)?;

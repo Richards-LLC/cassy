@@ -312,7 +312,7 @@ Doctor reports which cloud bucket the project resolves to and why, warns when tw
 └── worktrees/      # factory worker checkouts
 ```
 
-Host-level state (session registry, known repos, recordings, `[factory.defaults]`) lives in `~/.cas/`; the cross-project "global" memory scope lives in `~/.config/cas/`.
+Host-level state (session registry, known repos, recordings, `[factory.defaults]`) lives in `~/.cas/`; the cross-project "global" memory scope lives in `~/.config/cas/`. Which file wins for harness, model and effort: [Model settings](docs/guides/model-settings.md).
 
 ### Workspace
 

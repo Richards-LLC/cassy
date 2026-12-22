@@ -185,7 +185,7 @@ fn test_cc74_target_must_be_live_supervisor_identity() {
         AgentRole::Supervisor,
         AgentStatus::Active,
     );
-    assert!(validate_epic_owner_target_agent(&sup, EPIC_OWNER_TARGET_STALE_SECS).is_ok());
+    assert!(validate_epic_owner_target_agent(&sup).is_ok());
 
     let director = agent(
         "dir-1",
@@ -193,11 +193,11 @@ fn test_cc74_target_must_be_live_supervisor_identity() {
         AgentRole::Director,
         AgentStatus::Active,
     );
-    assert!(validate_epic_owner_target_agent(&director, EPIC_OWNER_TARGET_STALE_SECS).is_ok());
+    assert!(validate_epic_owner_target_agent(&director).is_ok());
 
     let worker = agent("w-1", "worker-1", AgentRole::Worker, AgentStatus::Active);
     let err =
-        validate_epic_owner_target_agent(&worker, EPIC_OWNER_TARGET_STALE_SECS).unwrap_err();
+        validate_epic_owner_target_agent(&worker).unwrap_err();
     assert!(
         err.contains("cas-cc74"),
         "worker target must fail: {err}"
@@ -210,12 +210,12 @@ fn test_cc74_target_must_be_live_supervisor_identity() {
         AgentStatus::Shutdown,
     );
     let err =
-        validate_epic_owner_target_agent(&dead, EPIC_OWNER_TARGET_STALE_SECS).unwrap_err();
+        validate_epic_owner_target_agent(&dead).unwrap_err();
 
     dead.status = AgentStatus::Active;
     dead.last_heartbeat = chrono::Utc::now() - chrono::Duration::seconds(10_000);
     let err =
-        validate_epic_owner_target_agent(&dead, EPIC_OWNER_TARGET_STALE_SECS).unwrap_err();
+        validate_epic_owner_target_agent(&dead).unwrap_err();
 }
 
 #[test]

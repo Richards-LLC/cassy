@@ -2,6 +2,8 @@
 
 use super::*;
 
+/// `stall_secs` is the worker's own window: callers scale the base setting with
+/// [`cas_factory::agent_stall_threshold_secs`] first.
 pub fn worker_liveness_for_agent(
     cas_root: &std::path::Path,
     agent: &cas_types::Agent,
@@ -97,7 +99,54 @@ pub fn worker_liveness_for_agent(
             observation.evidence = format!("recent {source} {age}s ago; {}", observation.evidence);
         }
     }
+    // A provider error ended the turn, so its CI result does not explain the
+    // silence. Any other quiet worker waiting for its own push is healthy.
+    // Its turn may still be open, and `WaitingForInput` lets the wake gate type
+    // into the pane, so report it as busy.
+    if observation.state == super::super::worker_liveness::Liveness::Stalled
+        && !observation.evidence.contains("fatal provider error")
+        && let Some(wait) = own_tip_wait(cas_root, agent, &clone_path)
+    {
+        observation.state = super::super::worker_liveness::Liveness::Executing;
+        observation.evidence = format!("{wait}; {}", observation.evidence);
+    }
     observation
+}
+
+/// The registered CI or merge reminder that will wake `agent` about the tip it
+/// pushed, as one status line. A push is proven by a remote-tracking ref at the
+/// clone's HEAD, so a reminder for another commit never excuses silence.
+pub(super) fn own_tip_wait(
+    cas_root: &std::path::Path,
+    agent: &cas_types::Agent,
+    clone: &std::path::Path,
+) -> Option<String> {
+    let reminders = crate::store::open_reminder_store(cas_root).ok()?.list_all_pending().ok()?;
+    let mut waits = reminders
+        .into_iter()
+        .filter(|reminder| reminder.target_id == agent.id || reminder.target_id == agent.name)
+        .filter_map(|reminder| {
+            let (key, event) = match reminder.trigger_event.as_deref()? {
+                "ci_completed" => ("sha", "CI"),
+                "branch_contained_in" => ("commit", "merge"),
+                _ => return None,
+            };
+            let sha = reminder.trigger_filter.as_ref()?.get(key)?.as_str()?.to_string();
+            Some((reminder.id, event, sha))
+        })
+        .peekable();
+    waits.peek()?;
+    let pushed = run_git(
+        clone,
+        &["for-each-ref", "--points-at", "HEAD", "--format=%(objectname)", "refs/remotes"],
+    )
+    .ok()?;
+    let tip = pushed.lines().next()?;
+    waits
+        .find(|(_, _, sha)| sha.eq_ignore_ascii_case(tip))
+        .map(|(id, event, sha)| {
+            format!("waiting on reminder #{id} for {event} on its pushed tip {}; do not interrupt", &sha[..12])
+        })
 }
 
 /// cas-9bf6: the execution evidence `worker_status` reports for `worker`,
@@ -172,7 +221,12 @@ pub(super) fn worker_liveness_rows_for_agents(
         .map(|agent| {
             (
                 agent.name.clone(),
-                worker_liveness_for_agent(cas_root, agent, now, stall_secs),
+                worker_liveness_for_agent(
+                    cas_root,
+                    agent,
+                    now,
+                    cas_factory::agent_stall_threshold_secs(agent, stall_secs),
+                ),
             )
         })
         .collect();

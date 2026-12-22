@@ -285,10 +285,6 @@ impl FactoryOpsUiHooks for Host {
             .map(|(_, tracker)| tracker.actionable_idle_minutes_at(now))
     }
 
-    fn effective_stall_threshold_secs(&self, base: u64, effort: Option<cas_mux::Effort>) -> u64 {
-        factory::effective_stall_threshold_secs(base, effort)
-    }
-
     fn daemon_identity_is_live(&self, metadata: &SessionMetadata) -> bool {
         metadata_into(metadata).is_ok_and(|metadata| factory::daemon_identity_is_live(&metadata))
     }

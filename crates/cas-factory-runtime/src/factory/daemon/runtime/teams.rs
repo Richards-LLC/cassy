@@ -481,19 +481,6 @@ pub fn teams_root_dir() -> PathBuf {
     claude_config_dir_from(&home, env_config_dir.as_deref()).join("teams")
 }
 
-fn daemon_pid_alive(pid: u32) -> bool {
-    let Ok(pid) = i32::try_from(pid) else {
-        return true;
-    };
-    if pid <= 0 {
-        return true;
-    }
-    // SAFETY: signal 0 probes existence without signalling the process.
-    // EPERM and unexpected failures are not evidence that a daemon is dead.
-    (unsafe { libc::kill(pid, 0) == 0 })
-        || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-}
-
 /// cas-7aa2 (GH #176): neutralise Claude Code's NATIVE `SendMessage` copies
 /// that were written into a config-dir teams tree the factory does not deliver
 /// into.
@@ -1862,7 +1849,7 @@ impl TeamsManager {
             {
                 continue;
             }
-            if config.cas_daemon_pid.is_none_or(daemon_pid_alive) {
+            if config.cas_daemon_pid.is_none_or(cas_runtime::process_liveness::pid_alive) {
                 continue;
             }
             // An absent socket during daemon startup is not a death receipt.

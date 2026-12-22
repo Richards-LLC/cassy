@@ -771,15 +771,9 @@ pub enum DeadMergeDisposition {
 /// optional `process_starttime` fingerprint. Rejects non-positive / out-of-range
 /// PIDs so `kill(0, 0)` or `kill(-1, 0)` can never execute.
 fn receipt_process_alive(pid: u32, starttime: Option<u64>) -> bool {
-    if pid == 0 || i32::try_from(pid).is_err() {
-        return false;
-    }
     match starttime {
         Some(expected) => cas_runtime::process_liveness::pid_matches_fingerprint(pid, expected),
-        None => {
-            cas_runtime::process_liveness::pid_alive(pid)
-                && !cas_runtime::process_liveness::pid_is_zombie(pid)
-        }
+        None => cas_runtime::process_liveness::pid_alive(pid),
     }
 }
 

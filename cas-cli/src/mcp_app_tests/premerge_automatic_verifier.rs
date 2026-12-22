@@ -1323,4 +1323,8 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     assert_eq!(std::fs::read_to_string(&launches).unwrap().lines().collect::<Vec<_>>(), [".claude-review", ".codex", ".codex-review"]);
     let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
     assert_eq!(verdict.status, VerificationStatus::Rejected);
+    // cas-416f: each model reads its own wording, also after a failover.
+    let asked: Vec<_> = std::fs::read_dir(core.cas_root.join("verification-runs").join(&dispatch.id)).unwrap()
+        .map(|attempt| std::fs::read_to_string(attempt.unwrap().path().join("prompt.txt")).unwrap().contains("review_areas")).collect();
+    assert_eq!((asked.len(), asked.iter().filter(|asked| **asked).count()), (3, 1), "only Claude's attempt asks for review areas");
 }

@@ -165,7 +165,7 @@ fn registered_cassy_servers(root: &std::path::Path, session: &str, supervisor: &
         server.role == cas_types::AgentRole::Supervisor && server.name == supervisor
             && server.session.as_deref() == Some(session)
             && server.version.as_deref().is_some_and(|version| !version.trim().is_empty() && version != "unknown")
-            && cas_runtime::process_liveness::pid_alive(server.pid) && !cas_runtime::process_liveness::pid_is_zombie(server.pid)
+            && cas_runtime::process_liveness::pid_alive(server.pid)
     }).collect::<Vec<_>>();
     servers.sort_by_cached_key(|server| std::cmp::Reverse((crate::factory_binary_skew::process_started_at(server.pid), server.pid)));
     Some(servers)

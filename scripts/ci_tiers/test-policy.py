@@ -452,6 +452,8 @@ class PolicyTests(unittest.TestCase):
                'BRIDGE_NEEDED':'needs.ci-diff.outputs.bridge-check-needed'}
         gated={lane:[s for s in job['steps'] if f'env.{lane}' in s.get('if','')] for lane in lanes}
         self.assertTrue(all(gated.values()),gated)
+        self.assertEqual([s['name'] for steps in gated.values() for s in steps if s.get('continue-on-error')],[],
+                         'cas-5642: a red check here stops the landing')
         for rust_unaffected,web,bridge in itertools.product(('true','false'),repeat=3):
             outputs={'needs.ci-diff.outputs.class':'rust-touched','needs.ci-diff.outputs.run-fast-validation':'true',
                      'needs.ci-diff.outputs.rust-unaffected':rust_unaffected,
@@ -557,7 +559,7 @@ elif [[ "$1 $2" == '-m venv' ]]; then
   cp "$FIXTURE/pip" "$3/bin/pip"
   cp "$FIXTURE/venv-python" "$3/bin/python3"
 elif [[ "$1" == scripts/ci-script-tests-for-diff.py ]]; then
-  [[ "$*" == 'scripts/ci-script-tests-for-diff.py --all --scope-base verified-base' ]]
+  [[ "$*" == 'scripts/ci-script-tests-for-diff.py --all --compare --scope-base verified-base' ]]
   echo tier >> "$CALLS"
   command -v python3 >> "$CALLS"
   {interpreter} {parser} job .github/workflows/ci.yml fast-validation >/dev/null
@@ -1444,6 +1446,17 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
                     (self.root / 'scripts/test-journey-bundles.py').write_text('raise SystemExit(17)\n')
                     failed = self.run_body(run['run'], env)
                     self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+                    # cas-5642: a suite the base already fails is named, not held.
+                    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                        '-c', 'commit.gpgsign=false', 'commit', '-qam', 'broken on the base')
+                    file.write_text('PR input changed again\n')
+                    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                        '-c', 'commit.gpgsign=false', 'commit', '-qam', 'later PR')
+                    known = self.run_body(run['run'], env)
+                    self.assertEqual(known.returncode, 0, known.stdout + known.stderr)
+                    named = [line.split()[1] for line in known.stdout.splitlines() if line.startswith('NOTICE: ')]
+                    self.assertEqual(named, ['scripts/test-journey-bundles.py'])
+                    git('reset', '--hard', 'HEAD~2')
                 git('reset', '--hard', 'HEAD^')
                 output.unlink()
 

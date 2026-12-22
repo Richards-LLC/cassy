@@ -1,3 +1,0 @@
-title: An approved merge lands on origin and keeps files the operator edited, staged or left untracked on the same paths in the main checkout
-tasks: [cas-43d5b]
-journeys: [FACTORY-MERGE]

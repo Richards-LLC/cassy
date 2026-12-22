@@ -75,7 +75,7 @@ pub mod daemon;
 pub mod director;
 #[cfg(any(test, feature = "test-support"))]
 pub use director::{run_worker_health_probe, WorkerHealthRequest};
-pub use director::{effective_stall_threshold_secs, notes_await_decision, SUPERVISOR_STALL_REFIRE_SECS};
+pub use director::{notes_await_decision, SUPERVISOR_STALL_REFIRE_SECS};
 pub use director::DirectorData;
 #[cfg(any(test, feature = "test-support"))]
 pub use director::delivery_marked_ready;

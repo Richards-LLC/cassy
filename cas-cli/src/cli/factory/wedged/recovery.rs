@@ -7,8 +7,6 @@ use std::time::Duration;
 #[cfg(target_os = "macos")]
 use crate::agent_id::{macos_bsd_info, process_executable};
 
-#[cfg(target_os = "linux")]
-use super::is_zombie_state;
 #[cfg(target_os = "macos")]
 use super::ResolvedWorker;
 #[cfg(target_os = "macos")]
@@ -173,21 +171,6 @@ pub(crate) fn decide_post_kill_action(
     }
 }
 
-/// Whether `pid` is currently a zombie (exited but not yet reaped by its
-/// parent). Linux-only (`/proc`); non-Linux always reports `false` — see
-/// `verify_death` doc for why that's the safe default there.
-#[cfg(target_os = "linux")]
-fn pid_is_zombie(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()
-        .is_some_and(|raw| is_zombie_state(&raw))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn pid_is_zombie(_pid: u32) -> bool {
-    false
-}
-
 /// Poll pid liveness briefly after SIGKILL. The signal-delivery syscall
 /// returning success is not proof of death — the kernel needs a scheduling
 /// tick to actually reap the process — and cas-f781 AC b requires the lease
@@ -204,12 +187,12 @@ fn pid_is_zombie(_pid: u32) -> bool {
 /// stuck InProgress with no way to reclaim it short of a manual reset.
 fn verify_death(pid: u32) -> bool {
     for _ in 0..10 {
-        if !crate::mcp::daemon::pid_alive(pid) || pid_is_zombie(pid) {
+        if !crate::mcp::daemon::pid_alive(pid) {
             return true;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    !crate::mcp::daemon::pid_alive(pid) || pid_is_zombie(pid)
+    !crate::mcp::daemon::pid_alive(pid)
 }
 
 /// `cas factory kill <worker>`: SIGKILL the worker process and release any
@@ -692,7 +675,7 @@ mod tests {
         // interval, so unrelated host zombies cannot affect the assertion.
         let mut became_zombie = false;
         for _ in 0..100 {
-            if pid_is_zombie(pid) {
+            if crate::mcp::daemon::pid_is_zombie(pid) {
                 became_zombie = true;
                 break;
             }

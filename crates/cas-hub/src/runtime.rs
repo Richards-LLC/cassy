@@ -172,7 +172,7 @@ impl HubRuntimePaths {
                 holder.phase = (!owner.phase.is_empty())
                     .then_some(owner.phase.clone())
                     .or_else(|| holder.phase.clone());
-            } else if holders.is_empty() && process_is_alive(owner.pid) {
+            } else if holders.is_empty() && cas_runtime::process_liveness::pid_alive(owner.pid) {
                 holders.push(HubLockHolder {
                     pid: owner.pid,
                     age: owner_age(&owner.acquired_at),
@@ -301,20 +301,6 @@ fn owner_age(acquired_at: &str) -> Option<Duration> {
     let acquired_at = acquired_at.parse::<DateTime<Utc>>().ok()?;
     let seconds = (Utc::now() - acquired_at).num_seconds();
     (seconds >= 0).then_some(Duration::from_secs(seconds as u64))
-}
-
-fn process_is_alive(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        // SAFETY: signal 0 only performs the kernel existence/permission
-        // check and does not deliver a signal.
-        let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
-        result == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-    }
-    #[cfg(not(unix))]
-    {
-        pid == std::process::id()
-    }
 }
 
 /// The command line a PID currently runs, on Linux and macOS. `cas kill

@@ -23,6 +23,19 @@ use crate::process_liveness::{
 /// prune / dual-signal (same constant as `factory_ops::WORKER_STALE_SECS`).
 pub const WORKER_STALE_SECS: i64 = 30;
 
+/// Heartbeat age at which an agent with no live process is shown as **dead**
+/// and its transcript offered for salvage. Two missed heartbeats past the
+/// prune window, so scheduler jitter cannot produce a false label (cas-8240).
+pub const WORKER_DEAD_SECS: i64 = 75;
+
+/// Heartbeat age after which an agent with no live process loses its claim:
+/// its task may be taken over and it is no longer a target for new work.
+pub const RECLAIM_STALE_SECS: i64 = cas_types::DEFAULT_HEARTBEAT_TIMEOUT_SECS;
+
+/// Heartbeat age within which a second registry row for the same worker name
+/// counts as the live successor of a superseded row (GH #924).
+pub const LIVE_SUCCESSOR_STALE_SECS: i64 = 600;
+
 /// Effective liveness for supervisor tooling (cas-e98e).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SupervisionLiveness {
@@ -172,6 +185,13 @@ pub fn supervisor_card_live(agent: &Agent) -> bool {
 /// Production path.
 pub fn evaluate_supervision_liveness(agent: &Agent) -> SupervisionLiveness {
     evaluate_supervision_liveness_with(agent, agent_process_is_alive(agent), WORKER_STALE_SECS)
+}
+
+/// Whether `agent` still holds its work: a heartbeat within
+/// [`RECLAIM_STALE_SECS`], or a live process however old the heartbeat is.
+pub fn holds_its_work(agent: &Agent) -> bool {
+    evaluate_supervision_liveness_with(agent, agent_process_is_alive(agent), RECLAIM_STALE_SECS)
+        .is_live()
 }
 
 /// Whether any registry row for a visible worker name is supervision-live.

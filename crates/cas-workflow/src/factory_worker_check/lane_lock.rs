@@ -199,20 +199,7 @@ pub(super) fn lane_holder_age(holder: &LaneLockHolder, now: chrono::DateTime<chr
 
 #[cfg(unix)]
 pub(super) fn lane_holder_is_alive(pid: u32) -> Option<bool> {
-    if pid == 0 || pid > i32::MAX as u32 {
-        return Some(false);
-    }
-    // SAFETY: signal zero only checks whether this recorded PID exists.
-    let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    if result == 0 {
-        Some(true)
-    } else {
-        match std::io::Error::last_os_error().raw_os_error() {
-            Some(libc::ESRCH) => Some(false),
-            Some(libc::EPERM) => Some(true),
-            _ => None,
-        }
-    }
+    Some(cas_runtime::process_liveness::pid_alive(pid))
 }
 
 #[cfg(not(unix))]

@@ -49,6 +49,35 @@ fn agents_md_write_and_check_have_expected_staleness_behavior() {
         .args(["sync", "agents-md", "--check"])
         .assert()
         .failure();
+
+    // In a repository only its own files count. Another process's untracked
+    // directory can vanish mid-walk (cas-b788), so it is never entered; a
+    // tracked file that is missing still fails, by name.
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git").current_dir(&project).args(args).status().unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    let check = || {
+        let mut cmd = cas_cmd(project.path());
+        cmd.current_dir(&project).args(["sync", "agents-md", "--check"]);
+        cmd.assert()
+    };
+    for dir in ["docs", ".tmpOther"] {
+        std::fs::create_dir(project.path().join(dir)).unwrap();
+        std::fs::write(project.path().join(dir).join("CLAUDE.md"), "@AGENTS.md\n").unwrap();
+    }
+    std::fs::write(project.path().join("CLAUDE.md"), "@AGENTS.md\n").unwrap();
+    std::fs::write(project.path().join("docs/AGENTS.md"), "canonical\n").unwrap();
+    git(&["init", "-q"]);
+    git(&["add", "CLAUDE.md", "AGENTS.md", "docs"]);
+    check().success();
+
+    for missing in ["docs/AGENTS.md", "docs/CLAUDE.md"] {
+        std::fs::remove_file(project.path().join(missing)).unwrap();
+        let failed = check().failure();
+        let stderr = String::from_utf8_lossy(&failed.get_output().stderr);
+        assert!(stderr.contains(missing), "{stderr}");
+    }
 }
 
 /// Skills audit L6 F7: the tracked AGENTS.md went stale for a week because

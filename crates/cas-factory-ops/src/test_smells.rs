@@ -252,14 +252,34 @@ impl<'a> Scanner<'a> {
             match parent.kind() {
                 "loop_expression" | "while_expression" => return false,
                 "for_expression" if exits_early(parent) => return false,
+                "async_block" if self.blocked_on(parent) => node = parent,
                 "closure_expression" | "async_block" => return false,
-                "function_item" => return parent.child_by_field_name("return_type").is_none()
+                "function_item" => return (self.is_test_function(parent) || parent.child_by_field_name("return_type").is_none())
                     && parent
                         .parent()
                         .and_then(|list| list.parent())
                         .is_none_or(|item| item.kind() != "impl_item" || item.child_by_field_name("trait").is_none()),
                 _ => node = parent,
             }
+        }
+        false
+    }
+
+    fn blocked_on(&self, block: Node<'_>) -> bool {
+        block
+            .parent()
+            .filter(|parent| parent.kind() == "arguments")
+            .and_then(|arguments| arguments.parent())
+            .is_some_and(|call| self.field(call, "function").ends_with("block_on"))
+    }
+
+    fn is_test_function(&self, function: Node<'_>) -> bool {
+        let mut sibling = function.prev_named_sibling();
+        while let Some(node) = sibling.filter(|node| matches!(node.kind(), "attribute_item" | "line_comment" | "block_comment")) {
+            if TEST_ATTRIBUTE.is_match(self.text(node)) && !self.text(node).contains("cfg") {
+                return true;
+            }
+            sibling = node.prev_named_sibling();
         }
         false
     }
@@ -413,6 +433,21 @@ impl<'a> Scanner<'a> {
         (awaited || (literal && returned)) && self.runs_in_test(promise, true)
     }
 
+    /// `it(name, cb)`; `it.each(rows)(name, cb)` or `it.each`rows`(name, cb)`,
+    /// whose callee is itself a call; or a project's own alias or stage helper,
+    /// known by its title in words: an event, route or module name has no spaces.
+    fn registers_test(&self, call: Node<'_>) -> bool {
+        let mut callee = call.child_by_field_name("function");
+        while let Some(inner) = callee.filter(|callee| callee.kind() == "call_expression") {
+            callee = inner.child_by_field_name("function");
+        }
+        let title = call.child_by_field_name("arguments").and_then(|arguments| arguments.named_child(0));
+        callee.is_some_and(|callee| TEST_CALLBACK.is_match(self.text(callee)))
+            || title.is_some_and(|title| {
+                matches!(title.kind(), "string" | "template_string") && self.text(title).contains(' ')
+            })
+    }
+
     /// A `for` that stops on a condition other than its counter.
     fn script_poll(&self, node: Node<'_>) -> bool {
         exits_early(node) || self.field(node, "condition").contains(['&', '|', '(', '!'])
@@ -435,7 +470,7 @@ impl<'a> Scanner<'a> {
                         "variable_declarator" => !timer || !returns_value(parent),
                         "arguments" => owner
                             .parent()
-                            .is_some_and(|call| TEST_CALLBACK.is_match(self.field(call, "function"))),
+                            .is_some_and(|call| self.registers_test(call)),
                         _ => false,
                     };
                 }

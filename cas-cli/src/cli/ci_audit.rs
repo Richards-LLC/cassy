@@ -95,8 +95,9 @@ pub fn execute(cmd: &CiCommands, cli: &Cli) -> anyhow::Result<()> {
         std::fs::write(path, serde_json::to_string(&snap)?).with_context(|| format!("write {}", path.display()))?;
     }
     let mut report = report(&snap, calls);
-    // `--repo` names a repository this checkout may not hold.
-    report.test_smells = args.repo.is_none().then(|| checkout_smells(Path::new("."))).flatten();
+    if args.repo.as_deref().is_none_or(|repo| is_checkout_of(Path::new("."), repo)) {
+        report.test_smells = checkout_smells(Path::new("."));
+    }
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -118,6 +119,13 @@ fn read_shared(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
         eprintln!("Reused this machine's read from the last hour: no GitHub API calls.");
     }
     Ok((serde_json::from_slice(&bytes).context("parse snapshot")?, calls))
+}
+
+fn is_checkout_of(dir: &Path, repo: &str) -> bool {
+    crate::github_repo::origin_slug(dir, std::time::Duration::from_secs(10))
+        .ok()
+        .flatten()
+        .is_some_and(|slug| slug.eq_ignore_ascii_case(repo))
 }
 
 fn checkout_smells(dir: &Path) -> Option<BTreeMap<Kind, usize>> {
@@ -337,6 +345,8 @@ fn render(r: &Report) -> String {
         let (waits, pins): (Vec<Kind>, Vec<Kind>) = Kind::ALL.into_iter().partition(|kind| kind.is_wait());
         lines.push(format!("j waits     {}", waits.iter().map(count).collect::<Vec<_>>().join(", ")));
         lines.push(format!("k pins      {}", pins.iter().map(count).collect::<Vec<_>>().join(", ")));
+    } else {
+        lines.push(format!("j waits     not counted: run this in a checkout of {}", r.repo));
     }
     lines.push(String::new());
     lines.push(format!("{} runs, {} jobs, {} API calls, read-only. Details: --json", r.runs, r.jobs, r.api_calls));
@@ -369,6 +379,9 @@ mod tests {
         ).unwrap();
         git(&["add", "."]);
         let mut r = report(&detect::tests::cassy(), 0);
+        assert!(render(&r).contains("j waits     not counted"));
+        git(&["remote", "add", "origin", "https://github.com/Owner/name.git"]);
+        assert!(is_checkout_of(dir.path(), "owner/name") && !is_checkout_of(dir.path(), "owner/other"));
         r.test_smells = checkout_smells(dir.path());
         let text = render(&r);
         assert!(text.contains("j waits     2 waitForTimeout, 1 networkidle, 0 JS sleep, 0 Rust sleep\n"), "{text}");

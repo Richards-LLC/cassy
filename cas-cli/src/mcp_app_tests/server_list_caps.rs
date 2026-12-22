@@ -1,6 +1,5 @@
 //! MCP tests from `crates/cas-mcp-server/src/tools/service/server_ops_tests.rs` that need the `cas` application.
 
-use crate::mcp::tools::Application;
 use crate::mcp::tools::service::server_ops::tests::record;
 #[cfg(target_os = "linux")]
 use crate::mcp::tools::service::server_ops::{ServerLiveness, render_server_line};
@@ -23,12 +22,12 @@ async fn cas_ced2_server_list_caps_running_and_excludes_unverified() {
         server.pid = pid;
         server.pgid = None;
         server.pid_starttime = Some(starttime);
-        Application::write_record(&root, &server).unwrap();
+        cas_sessions::server_registry::write_record(&root, &server).unwrap();
     }
     let mut unverified = record("unverified-server", true);
     unverified.pid = pid;
     unverified.pid_starttime = None;
-    Application::write_record(&root, &unverified).unwrap();
+    cas_sessions::server_registry::write_record(&root, &unverified).unwrap();
     let text = |result: CallToolResult| {
         result
             .content
@@ -78,7 +77,7 @@ impl HostTreeAtPid {
         let mut probe = record("probe", true);
         probe.pid = parent.id();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while Application::live_descendant_count(&probe) == 0
+        while cas_sessions::server_registry::live_descendant_count(&probe) == 0
             && std::time::Instant::now() < deadline
         {
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -107,7 +106,7 @@ fn listing_ignores_the_host_process_tree_at_the_record_pid_cas_5a88() {
     let mut adversarial = record("web", true);
     adversarial.pid = host.0.id();
     assert!(
-        Application::live_descendant_count(&adversarial) > 0,
+        cas_sessions::server_registry::live_descendant_count(&adversarial) > 0,
         "fixture: the host has a live child at pid {}",
         adversarial.pid
     );

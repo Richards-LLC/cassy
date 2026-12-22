@@ -246,7 +246,7 @@ pub mod tests {
     }
 
     // XNU returns just the opening generation for a globally empty table.
-    pub(in crate::factory::session) fn with_empty_inventory<T>(
+    pub fn with_empty_inventory<T>(
         stream: u64,
         dgram: u64,
         run: impl FnOnce() -> T,
@@ -283,7 +283,7 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn uncertain_inventory_and_replaced_inode_retain_owned_socket_cas_f2c7() {
         let home = tempfile::tempdir_in("/tmp").unwrap();
         let sessions = home.path().join("sessions");

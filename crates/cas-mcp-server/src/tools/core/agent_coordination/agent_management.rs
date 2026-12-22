@@ -49,7 +49,7 @@ impl CasCore {
         if agent.role == cas_types::AgentRole::Supervisor && let Some(session) = agent.factory_session {
             let root = self.cas_root.clone();
             let builds = tokio::task::spawn_blocking(move || {
-                Application::supervisor_build(&root, &session, &agent.name)
+                supervisor_build(&root, &session, &agent.name)
             }).await.ok().flatten();
             output.push_str("\n\n");
             output.push_str(builds.as_deref().unwrap_or("Supervisor build: unverified (no live factory session)"));
@@ -355,4 +355,22 @@ impl CasCore {
 
         Ok(Self::success(output))
     }
+}
+
+/// The build a live session's supervisor and its MCP server run.
+fn supervisor_build(root: &std::path::Path, session: &str, name: &str) -> Option<String> {
+    use crate::factory_binary_skew::{snapshot_with_installed, supervisor_runtime};
+
+    let metadata = cas_sessions::session::SessionManager::new()
+        .live_metadata(session)
+        .filter(|metadata| metadata.supervisor.name == name)?;
+    let snapshot = snapshot_with_installed(root, "unknown", chrono::Utc::now()).ok();
+    let matches = snapshot
+        .as_ref()
+        .map_or_else(Vec::new, |snapshot| snapshot.supervisor_servers(session, name));
+    let server = match matches.as_slice() {
+        [server] => Some(*server),
+        _ => None,
+    };
+    Some(supervisor_runtime(root, &metadata, server).render())
 }

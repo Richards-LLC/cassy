@@ -173,7 +173,7 @@ pub(crate) async fn run(fd: i32, standby: bool, hooks: ServerHooks) -> Result<()
     let harness_pid = crate::agent_id::get_cc_pid_for_mcp();
     let harness_starttime = crate::daemon::read_pid_starttime(harness_pid);
     let root = super::runtime::resolve_mcp_serve_root()?;
-    let watchdog = super::parent_watchdog::spawn(hooks.classify_parent);
+    let watchdog = super::parent_watchdog::spawn();
     if !crate::store::detect::cas_store_present(&root) {
         let error = anyhow::anyhow!("no initialized Cassy store; run cas init first");
         if !standby {

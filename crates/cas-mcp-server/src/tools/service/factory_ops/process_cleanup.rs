@@ -245,9 +245,31 @@ pub(super) fn process_group_has_live_owner(
     )) || live_workers.contains(&(record.worker_name.clone(), None))
 }
 
+/// Every factory session whose daemon is alive.
+fn running_sessions() -> impl Iterator<Item = cas_delivery::factory_wire::session::SessionInfo> {
+    cas_sessions::session::SessionManager::new()
+        .list_sessions()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|session| session.is_running)
+}
+
+/// Whether the recorded group is gone, or its number now belongs to another.
+pub(super) fn group_is_stale(group: &TrackedProcessGroup) -> bool {
+    matches!(
+        process_groups::status(group),
+        process_groups::ProcessGroupStatus::Gone
+            | process_groups::ProcessGroupStatus::FingerprintMismatch
+    )
+}
+
+pub(super) fn group_is_unverifiable(group: &TrackedProcessGroup) -> bool {
+    process_groups::status(group) == process_groups::ProcessGroupStatus::Unverifiable
+}
+
 /// Factory sessions currently running, by name.
 pub(super) fn live_factory_sessions() -> std::collections::HashSet<String> {
-    Application::running_sessions()
+    running_sessions()
         .map(|session| session.name)
         .collect()
 }
@@ -262,16 +284,16 @@ pub fn scan_orphan_processes(
     live_workers: &LiveFactoryWorkers,
 ) -> OrphanReport {
     let protected_pgids: std::collections::HashSet<u32> =
-        Application::process_groups(cas_root)
+        process_groups::list(cas_root)
             .unwrap_or_default()
             .into_iter()
             .filter(|record| {
-                Application::group_is_live(record)
+                process_groups::is_live(record)
                     || process_group_has_live_owner(record, live_workers)
             })
             .map(|record| record.pgid)
             .collect();
-    Application::scan_orphans(
+    cas_sessions::orphan_gc::scan(
         cas_root,
         &live_factory_sessions(),
         &protected_pgids,
@@ -286,7 +308,7 @@ pub(super) fn deregistered_worker_worktrees(
     let repo_root = cas_root.parent().unwrap_or(cas_root);
     let config = crate::config::Config::load(cas_root).unwrap_or_default();
     let default_root = config.worktrees().resolve_base_path(repo_root);
-    Application::running_sessions()
+    running_sessions()
         .flat_map(|session| {
             let session_name = session.name;
             let worktree_root = default_root.clone();
@@ -321,21 +343,21 @@ pub fn orphan_process_groups(
     Vec<TrackedProcessGroup>,
 ) {
     let live_sessions = live_factory_sessions();
-    let records = Application::process_groups(cas_root).unwrap_or_default();
+    let records = process_groups::list(cas_root).unwrap_or_default();
     let stale_records = records
         .iter()
-        .filter(|record| Application::group_is_stale(record))
+        .filter(|record| group_is_stale(record))
         .count();
     let unverifiable_records: Vec<_> = records
         .iter()
-        .filter(|record| Application::group_is_unverifiable(record))
+        .filter(|record| group_is_unverifiable(record))
         .cloned()
         .collect();
     let minimum_age = std::time::Duration::from_secs(stale_after_secs.max(0) as u64);
     let candidates: Vec<_> = records
         .into_iter()
-        .filter(Application::group_is_live)
-        .filter(|record| Application::group_age(record) >= minimum_age)
+        .filter(process_groups::is_live)
+        .filter(|record| process_groups::age(record) >= minimum_age)
         .filter(|record| {
             !live_sessions.contains(&record.factory_session)
                 || !process_group_has_live_owner(record, live_workers)

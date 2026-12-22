@@ -1,5 +1,7 @@
 use super::*;
 
+pub use cas_sessions::epic_focus::*;
+
 /// Resolve the branch recorded on the active epic task.
 ///
 /// The task store is authoritative because an operator may deliberately move
@@ -204,19 +206,6 @@ pub enum EpicStateChange {
     Completed { epic_id: String, epic_title: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EpicFocusSource {
-    Pinned,
-    SessionDefault,
-    Inference,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct SessionEpicFocus {
-    pub epic_id: Option<String>,
-    pub source: Option<EpicFocusSource>,
-}
-
 /// Detect the initial epic state from loaded data.
 ///
 /// If `preferred_epic_id` is set (from session metadata or explicit tracking),
@@ -303,47 +292,9 @@ pub fn preferred_epic_id_from_session_metadata_named(session_name: &str) -> Opti
     preferred_epic_focus_from_session_metadata_named(session_name).epic_id
 }
 
-pub fn preferred_epic_focus_from_session_metadata() -> SessionEpicFocus {
-    let Some(session_name) = std::env::var("CAS_FACTORY_SESSION").ok() else {
-        return SessionEpicFocus::default();
-    };
-    preferred_epic_focus_from_session_metadata_named(&session_name)
-}
-
-pub fn preferred_epic_focus_from_session_metadata_named(
-    session_name: &str,
-) -> SessionEpicFocus {
-    let Some(metadata) = session_metadata_named(session_name) else {
-        return SessionEpicFocus::default();
-    };
-    preferred_epic_focus_from_metadata(&metadata)
-}
-
 #[cfg(any(test, feature = "test-support"))]
 pub fn preferred_epic_id_from_metadata(metadata: &SessionMetadata) -> Option<String> {
     preferred_epic_focus_from_metadata(metadata).epic_id
-}
-
-pub fn preferred_epic_focus_from_metadata(metadata: &SessionMetadata) -> SessionEpicFocus {
-    if let Some(epic_id) = metadata
-        .pinned_epic_id
-        .as_ref()
-        .filter(|id| !id.trim().is_empty())
-    {
-        return SessionEpicFocus {
-            epic_id: Some(epic_id.clone()),
-            source: Some(EpicFocusSource::Pinned),
-        };
-    }
-
-    if let Some(epic_id) = metadata.epic_id.as_ref().filter(|id| !id.trim().is_empty()) {
-        return SessionEpicFocus {
-            epic_id: Some(epic_id.clone()),
-            source: Some(EpicFocusSource::SessionDefault),
-        };
-    }
-
-    SessionEpicFocus::default()
 }
 
 pub fn persist_session_metadata_epic_id_at(

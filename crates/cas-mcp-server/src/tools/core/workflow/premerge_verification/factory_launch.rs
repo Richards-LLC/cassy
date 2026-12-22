@@ -43,6 +43,19 @@ fn owner_authority(core: &CasCore) -> Result<(), String> {
     Ok(())
 }
 
+/// The daemon's core acting as a review's owning supervisor.
+pub(super) fn owner_core(root: &Path, owner: &str) -> Result<CasCore, String> {
+    let daemon =
+        crate::daemon::EmbeddedDaemon::new(crate::daemon::EmbeddedDaemonConfig {
+            cas_root: root.to_path_buf(),
+            ..Default::default()
+        });
+    let core = CasCore::with_daemon(root.to_path_buf(), None, Some(std::sync::Arc::new(daemon)));
+    core.bind_agent_identity(owner.into(), crate::AgentIdentitySource::ServerInternal)
+        .map_err(|e| e.to_string())?;
+    Ok(core)
+}
+
 /// This local control carries identity only, never executable arguments or a root.
 pub fn launch(
     root: &Path,
@@ -76,14 +89,7 @@ pub fn launch_with(
                 .into(),
         );
     }
-    let daemon =
-        crate::daemon::EmbeddedDaemon::new(crate::daemon::EmbeddedDaemonConfig {
-            cas_root: root.to_path_buf(),
-            ..Default::default()
-        });
-    let core = CasCore::with_daemon(root.to_path_buf(), None, Some(std::sync::Arc::new(daemon)));
-    core.bind_agent_identity(owner.id.clone(), crate::AgentIdentitySource::ServerInternal)
-        .map_err(|e| e.to_string())?;
+    let core = owner_core(root, &owner.id)?;
     owner_authority(&core)?;
     let task = core
         .open_task_store()

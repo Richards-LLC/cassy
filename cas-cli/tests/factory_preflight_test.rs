@@ -85,20 +85,13 @@ fn command(project: &TempDir, home: &TempDir) -> Command {
     command
 }
 
-/// The built `cas`, without the configuration of the factory worker running the
-/// suite: an inherited gateway route blocks preflight in a HOME that has no
-/// gateway (cas-ca385c0e).
 fn cas_command() -> Command {
-    let mut command = Command::new(cas::test_paths::binary(
+    let mut command = std::process::Command::new(cas::test_paths::binary(
         "cas",
         option_env!("CARGO_BIN_EXE_cas").map(Into::into),
     ));
-    for (name, _) in std::env::vars_os() {
-        if name.to_str().is_some_and(crate::test_env_guard::is_scrubbed_ambient_env_key) {
-            command.env_remove(name);
-        }
-    }
-    command
+    crate::test_env_guard::scrub_child_environment(&mut command);
+    Command::from_std(command)
 }
 
 fn command_at(cwd: &std::path::Path, home: &TempDir) -> Command {

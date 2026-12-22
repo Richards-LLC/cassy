@@ -33,7 +33,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use tempfile::TempDir;
 
 // The grouped integration harness owns the process-wide env/cwd lock.
-use crate::test_env_guard::TestEnvGuard;
+use crate::test_env_guard::{TestEnvGuard, scrub_child_environment};
 #[path = "factory_mcp_ops_test/requests.rs"]
 mod requests;
 use requests::{coord_req, factory_req};
@@ -408,17 +408,6 @@ const ACCOUNT_SELECTOR_ENV: &[&str] = &[
     "GROK_HOME",
 ];
 
-/// A child gets its configuration from the fixture, not from the factory worker
-/// running the suite: an inherited gateway route refuses every spawn in a HOME
-/// that has no gateway (cas-ca385c0e). Call before setting the child's own values.
-fn scrub_ambient_environment(command: &mut std::process::Command) {
-    for (name, _) in std::env::vars_os() {
-        if name.to_str().is_some_and(crate::test_env_guard::is_scrubbed_ambient_env_key) {
-            command.env_remove(name);
-        }
-    }
-}
-
 fn assert_no_account_selectors() {
     let codex_child = std::env::var_os("CAS_FACTORY_CODEX_ISOLATED_CHILD").is_some();
     for name in ACCOUNT_SELECTOR_ENV {
@@ -483,7 +472,7 @@ fn run_isolated_codex_test(child_test: &str, state: IsolatedCodexState) {
     let mut command = std::process::Command::new(
         std::env::current_exe().expect("current integration-test executable"),
     );
-    scrub_ambient_environment(&mut command);
+    scrub_child_environment(&mut command);
     command
         .args(["--exact", &child_filter, "--include-ignored", "--nocapture"])
         .env("CAS_FACTORY_CODEX_ISOLATED_CHILD", child_test)
@@ -7985,7 +7974,7 @@ exec "$REVIEW_GC_REAL_GIT_75AE" "$@"
         let filter =
             "factory_mcp_ops_test::test_gc_retains_file_written_after_dirty_probe_cas_75ae";
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        scrub_ambient_environment(&mut command);
+        scrub_child_environment(&mut command);
         command
             .args(["--exact", filter, "--nocapture"])
             .env(CHILD, "1")

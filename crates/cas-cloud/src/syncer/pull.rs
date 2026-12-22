@@ -124,6 +124,16 @@ fn record_parked_pull_row(
     Ok(())
 }
 
+/// The error for a pulled row whose upsert failed. The saved position still
+/// moves past the row, so this line is what tells the user which row it was.
+fn unsaved_row_error(kind: &str, id: &str, error: &CasError) -> String {
+    format!(
+        "{kind} error: {id}: {error}\n      Cassy could not confirm that it was saved. \
+         `cas cloud pull --full` asks for it again, but can replace local edits that Cloud \
+         does not have. Copy those edits first."
+    )
+}
+
 /// Metadata key of a team scope's last completed pull (cas-53d5).
 fn team_pull_watermark_key(team_id: &str, project_id: &str) -> String {
     format!("last_team_pull_at_{team_id}_{project_id}")
@@ -338,54 +348,6 @@ impl CloudSyncer {
         };
         if let Err(error) = settled {
             result.errors.push(format!("revision reconciliation {} {id}: {error}", entity.as_str()));
-        }
-    }
-
-    /// Report a pulled row whose upsert failed. The saved position still moves
-    /// past it, so the error names the row and says how to fetch it again, and
-    /// the conflict journal keeps the wire row for pulls nobody watches. The
-    /// journal copy is evidence only: nothing applies it.
-    ///
-    /// The advice syncs first because a full pull re-reads every row, and under
-    /// the team's remote-wins rule a Cloud copy replaces an unpushed local edit.
-    /// It names `sync` because `cas cloud push` can leave team rows queued.
-    pub(super) fn report_unsaved_row(
-        &self,
-        entity: EntityType,
-        row: &serde_json::Value,
-        error: &CasError,
-        result: &mut SyncResult,
-    ) {
-        let (kind, label) = match entity {
-            EntityType::Entry => ("entry", "Entry"),
-            EntityType::Task => ("task", "Task"),
-            EntityType::Rule => ("rule", "Rule"),
-            _ => ("skill", "Skill"),
-        };
-        // The row is stored; only a later sync step failed.
-        if let CasError::StoreErr(cas_store::StoreError::SyncDegradedAfterCommit { .. }) = error {
-            result.errors.push(format!("{label} error: {error}"));
-            return;
-        }
-        let id = pull_wire_id(row);
-        result.errors.push(format!(
-            "{label} error: {error}\n      Could not confirm that {kind} {id} was saved, and Cassy will not retry it.\n      \
-             To get it back: run `cas cloud sync`, check that `cas cloud queue` shows no edits of yours \
-             still waiting, then run `cas cloud pull --full`. A full pull can replace local edits that \
-             were not pushed."
-        ));
-        if let Err(journal_error) = self.queue.record_conflict(
-            entity.as_str(),
-            id,
-            &row.to_string(),
-            "parked",
-            "pull_row_not_saved",
-            None,
-            crate::wire_revision(row),
-        ) {
-            result.errors.push(format!(
-                "Could not record unsaved {kind} {id} in `cas cloud conflicts`: {journal_error}"
-            ));
         }
     }
 
@@ -668,7 +630,6 @@ impl CloudSyncer {
             if let Some(id) = &entry_revision_id {
                 self.note_incoming_revision(EntityType::Entry, id, &raw_entry);
             }
-            let wire_row = raw_entry.clone();
             let remote_entry: Entry = match deserialize_pulled_entity(raw_entry, "entry") {
                 Ok(e) => e,
                 Err(e) => {
@@ -720,7 +681,7 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    self.report_unsaved_row(EntityType::Entry, &wire_row, &e, &mut result);
+                    result.errors.push(unsaved_row_error("Entry", entry_revision_id.as_deref().unwrap_or(&remote_entry_id), &e));
                 }
             }
         }
@@ -864,7 +825,7 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    self.report_unsaved_row(EntityType::Task, &raw_task_for_parking, &e, &mut result);
+                    result.errors.push(unsaved_row_error("Task", &remote_task.id, &e));
                 }
             }
         }
@@ -902,7 +863,6 @@ impl CloudSyncer {
             if let Some(id) = raw_rule.get("id").and_then(serde_json::Value::as_str) {
                 self.note_incoming_revision(EntityType::Rule, id, &raw_rule);
             }
-            let wire_row = raw_rule.clone();
             let remote_rule: Rule = match deserialize_pulled_entity(raw_rule, "rule") {
                 Ok(r) => r,
                 Err(e) => {
@@ -932,7 +892,7 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    self.report_unsaved_row(EntityType::Rule, &wire_row, &e, &mut result);
+                    result.errors.push(unsaved_row_error("Rule", &remote_rule_id, &e));
                 }
             }
         }
@@ -947,7 +907,6 @@ impl CloudSyncer {
             if let Some(id) = raw_skill.get("id").and_then(serde_json::Value::as_str) {
                 self.note_incoming_revision(EntityType::Skill, id, &raw_skill);
             }
-            let wire_row = raw_skill.clone();
             let remote_skill: Skill = match deserialize_pulled_entity(raw_skill, "skill") {
                 Ok(s) => s,
                 Err(e) => {
@@ -979,7 +938,7 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    self.report_unsaved_row(EntityType::Skill, &wire_row, &e, &mut result);
+                    result.errors.push(unsaved_row_error("Skill", &remote_skill_id, &e));
                 }
             }
         }
@@ -1961,7 +1920,7 @@ impl CloudSyncer {
                 // A row lost to a lock must not be consumed by the watermark.
                 Err(e) if e.is_busy() => return Err(e),
                 Err(e) => {
-                    self.report_unsaved_row(EntityType::Task, &raw_task_for_parking, &e, &mut result);
+                    result.errors.push(unsaved_row_error("Task", &remote_task.id, &e));
                 }
             }
         }
@@ -1993,7 +1952,6 @@ impl CloudSyncer {
             if let Some(id) = raw_rule.get("id").and_then(serde_json::Value::as_str) {
                 self.note_incoming_revision(EntityType::Rule, id, &raw_rule);
             }
-            let wire_row = raw_rule.clone();
             let remote_rule: Rule = match deserialize_pulled_entity(raw_rule, "rule") {
                 Ok(r) => r,
                 Err(e) => {
@@ -2029,7 +1987,7 @@ impl CloudSyncer {
                 }
                 Err(e) if e.is_busy() => return Err(e),
                 Err(e) => {
-                    self.report_unsaved_row(EntityType::Rule, &wire_row, &e, &mut result);
+                    result.errors.push(unsaved_row_error("Rule", &remote_rule_id, &e));
                 }
             }
         }
@@ -2044,7 +2002,6 @@ impl CloudSyncer {
             if let Some(id) = raw_skill.get("id").and_then(serde_json::Value::as_str) {
                 self.note_incoming_revision(EntityType::Skill, id, &raw_skill);
             }
-            let wire_row = raw_skill.clone();
             let remote_skill: Skill = match deserialize_pulled_entity(raw_skill, "skill") {
                 Ok(s) => s,
                 Err(e) => {
@@ -2077,7 +2034,7 @@ impl CloudSyncer {
                 }
                 Err(e) if e.is_busy() => return Err(e),
                 Err(e) => {
-                    self.report_unsaved_row(EntityType::Skill, &wire_row, &e, &mut result);
+                    result.errors.push(unsaved_row_error("Skill", &remote_skill_id, &e));
                 }
             }
         }
@@ -2144,7 +2101,6 @@ impl CloudSyncer {
                 self.note_incoming_revision(EntityType::Entry, id, &raw_entry);
             }
         }
-        let wire_row = raw_entry.clone();
         let remote_entry: Entry = match deserialize_pulled_entity(raw_entry, "entry") {
             Ok(e) => e,
             Err(e) => {
@@ -2197,7 +2153,7 @@ impl CloudSyncer {
             }
             Err(e) if e.is_busy() => return Err(e),
             Err(e) => {
-                self.report_unsaved_row(EntityType::Entry, &wire_row, &e, result);
+                result.errors.push(unsaved_row_error("Entry", entry_revision_id.as_deref().unwrap_or(&remote_entry_id), &e));
             }
         }
         Ok(())

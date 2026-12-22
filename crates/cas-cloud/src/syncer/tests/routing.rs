@@ -265,8 +265,8 @@ async fn team_pull_survives_a_write_lock_held_past_the_busy_wait_cas_581f() {
 }
 
 /// cas-4b3a2: a pulled row whose local write failed was an anonymous error, and
-/// the saved position moved past it. The position still moves; the row must be
-/// named and kept once in the conflict journal, and never applied from there.
+/// the saved position moved past it. The position still moves, and the error
+/// must name the row.
 async fn unsaved_pulled_rows_are_reported(team: bool) {
     use crate::store::{
         open_commit_link_store, open_event_store, open_file_change_store, open_prompt_store,
@@ -292,7 +292,7 @@ async fn unsaved_pulled_rows_are_reported(team: bool) {
     let skill = owned(serde_json::to_value(Skill::new("skill-lost".into(), "skill".into())).unwrap());
     let task = |id: &str| team_task_fixture(id, TaskStatus::Open, PROJECT, PROJECT, chrono::Utc::now());
     let (lost_task, good_task) = (task("cas-lost"), task("cas-good"));
-    let lost = [&entry, &lost_task, &rule, &skill].map(|row| (row["id"].as_str().unwrap().to_owned(), row.clone()));
+    let lost = [&entry, &lost_task, &rule, &skill].map(|row| row["id"].as_str().unwrap().to_owned());
 
     // Cloud sends the rows to a pull without `since`, and nothing after that.
     let server = MockServer::start().await;
@@ -329,21 +329,6 @@ async fn unsaved_pulled_rows_are_reported(team: bool) {
             &*open_commit_link_store(&root).unwrap())
     }.unwrap();
     let key = if team { format!("last_team_pull_at_{TEAM}_{PROJECT}") } else { "last_pull_at".into() };
-    let saved = || [
-        entries.get("mem-lost").is_ok(), tasks.get("cas-lost").is_ok(),
-        rules.get("rule-901").is_ok(), skills.get("skill-lost").is_ok(),
-    ];
-    let journaled = || {
-        let mut rows: Vec<_> = queue.list_conflicts(50).unwrap().into_iter()
-            .filter(|row| row.strategy == "pull_row_not_saved")
-            .map(|row| (row.entity_id, serde_json::from_str::<serde_json::Value>(&row.discarded_row_json).unwrap()))
-            .collect();
-        rows.sort_by(|a, b| a.0.cmp(&b.0));
-        rows
-    };
-    let mut expected = lost.to_vec();
-    expected.sort_by(|a, b| a.0.cmp(&b.0));
-
     let faults = rusqlite::Connection::open(root.join("cas.db")).unwrap();
     for (table, id) in [("entries", "mem-lost"), ("tasks", "cas-lost"), ("rules", "rule-901"), ("skills", "skill-lost")] {
         faults.execute_batch(&format!(
@@ -352,28 +337,24 @@ async fn unsaved_pulled_rows_are_reported(team: bool) {
         )).unwrap();
     }
 
-    // The same rows fail twice: the second read stands in for `pull --full`.
-    for _ in 0..2 {
-        queue.delete_metadata(&key).unwrap();
-        let reported = pull().errors;
-        for (id, _) in &lost {
-            assert_eq!(reported.iter().filter(|line| line.contains(id.as_str())).count(), 1, "{id}: {reported:?}");
-        }
-        assert!(tasks.get("cas-good").is_ok(), "a failed row must not hold back the others");
-        assert_eq!(queue.get_metadata(&key).unwrap().as_deref(), Some(PULLED_AT));
-        assert_eq!(journaled(), expected);
+    let reported = pull().errors;
+    for id in &lost {
+        assert_eq!(reported.iter().filter(|line| line.contains(id.as_str())).count(), 1, "{id}: {reported:?}");
     }
+    assert!(tasks.get("cas-good").is_ok(), "a failed row must not hold back the others");
+    assert_eq!(queue.get_metadata(&key).unwrap().as_deref(), Some(PULLED_AT));
+    assert!(queue.list_conflicts(1).unwrap().is_empty(), "a failed row must not displace journaled edits");
 
+    // The advice asks for every row again; that must bring the rows back.
     for table in ["entries", "tasks", "rules", "skills"] {
         faults.execute_batch(&format!("DROP TRIGGER fault_{table};")).unwrap();
     }
     assert_eq!(pull().errors, Vec::<String>::new());
-    assert_eq!(saved(), [false; 4], "a journaled row must not be applied");
-
-    // What the reported advice does: clear the position and read everything.
+    assert!(tasks.get("cas-lost").is_err(), "an incremental pull does not retry the row");
     queue.delete_metadata(&key).unwrap();
     assert_eq!(pull().errors, Vec::<String>::new());
-    assert_eq!(saved(), [true; 4]);
+    assert!(entries.get("mem-lost").is_ok() && tasks.get("cas-lost").is_ok());
+    assert!(rules.get("rule-901").is_ok() && skills.get("skill-lost").is_ok());
 }
 
 #[tokio::test]
@@ -384,21 +365,4 @@ async fn personal_pull_reports_unsaved_rows_cas_4b3a2() {
 #[tokio::test]
 async fn team_pull_reports_unsaved_rows_cas_4b3a2() {
     unsaved_pulled_rows_are_reported(true).await;
-}
-
-/// The row reached the store and only a later sync step failed, so the error
-/// is reported but no conflict record may claim the row was lost.
-#[test]
-fn committed_row_is_not_recorded_as_unsaved_cas_4b3a2() {
-    let temp = tempfile::tempdir().unwrap();
-    let queue = Arc::new(SyncQueue::open(temp.path()).unwrap());
-    queue.init().unwrap();
-    let syncer = CloudSyncer::new(Arc::clone(&queue), crate::CloudConfig::default(), CloudSyncerConfig::default());
-    let degraded = crate::error::CasError::StoreErr(cas_store::StoreError::SyncDegradedAfterCommit {
-        entity_type: "task".into(), entity_id: "cas-saved".into(), operation: "update".into(), reason: "queue".into(),
-    });
-    let mut result = SyncResult::default();
-    syncer.report_unsaved_row(crate::EntityType::Task, &serde_json::json!({"id": "cas-saved"}), &degraded, &mut result);
-    assert_eq!(result.errors.len(), 1);
-    assert!(queue.list_conflicts(1).unwrap().is_empty());
 }

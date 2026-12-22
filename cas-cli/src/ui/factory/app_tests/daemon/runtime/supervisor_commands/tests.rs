@@ -20,11 +20,6 @@ fn a_grok_turn_end_from_before_the_newest_turn_start_does_not_make_it_idle() {
     real::a_grok_turn_end_from_before_the_newest_turn_start_does_not_make_it_idle();
 }
 
-#[test]
-fn a_model_pick_types_only_what_the_served_list_holds_in_each_harness_own_form() {
-    real::a_model_pick_types_only_what_the_served_list_holds_in_each_harness_own_form();
-}
-
 #[tokio::test(flavor = "current_thread")]
 async fn a_rewind_picker_can_be_observed_and_closed_even_after_timeout() {
     real::a_rewind_picker_can_be_observed_and_closed_even_after_timeout().await;
@@ -38,11 +33,6 @@ async fn an_mcp_panel_on_screen_keeps_the_pane_held_whoever_owns_it() {
 #[test]
 fn codex_rollout_is_busy_from_turn_start_until_its_end_even_past_one_tail_window() {
     real::codex_rollout_is_busy_from_turn_start_until_its_end_even_past_one_tail_window();
-}
-
-#[test]
-fn command_echo_is_not_execution_and_codex_model_selection_reads_only_its_own_info_cell() {
-    real::command_echo_is_not_execution_and_codex_model_selection_reads_only_its_own_info_cell();
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -63,11 +53,6 @@ fn each_harness_settles_a_typed_model_line_on_its_own_captured_reply() {
 #[tokio::test(flavor = "current_thread")]
 async fn finish_accepts_an_idle_supervisor_with_a_repainting_background_shell_cas_88ca() {
     real::finish_accepts_an_idle_supervisor_with_a_repainting_background_shell_cas_88ca().await;
-}
-
-#[test]
-fn finish_needs_its_own_completed_harness_turn_not_an_echo_or_unrelated_reply() {
-    real::finish_needs_its_own_completed_harness_turn_not_an_echo_or_unrelated_reply();
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -93,11 +78,6 @@ async fn native_dispatch_refuses_busy_and_foreign_callers_and_recovers_a_closed_
 #[test]
 fn opencode_supervisor_idle_boundary_uses_its_projected_session() {
     real::opencode_supervisor_idle_boundary_uses_its_projected_session();
-}
-
-#[test]
-fn prompt_readiness_refuses_busy_and_modal_screens() {
-    real::prompt_readiness_refuses_busy_and_modal_screens();
 }
 
 #[tokio::test(flavor = "current_thread")]

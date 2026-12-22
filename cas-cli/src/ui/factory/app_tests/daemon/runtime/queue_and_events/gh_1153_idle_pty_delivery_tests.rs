@@ -31,16 +31,6 @@ async fn gh_1163_executing_long_turn_waits_without_a_nudge_or_relay() {
 }
 
 #[tokio::test]
-async fn gh_1163_outbound_reply_after_delivery_retires_the_watchdog() {
-    real::gh_1163_outbound_reply_after_delivery_retires_the_watchdog().await;
-}
-
-#[tokio::test]
-async fn gh_1163_recipient_note_after_delivery_retires_the_watchdog() {
-    real::gh_1163_recipient_note_after_delivery_retires_the_watchdog().await;
-}
-
-#[tokio::test]
 async fn idle_pty_recipient_that_takes_the_turn_retires_the_watchdog_silently() {
     real::idle_pty_recipient_that_takes_the_turn_retires_the_watchdog_silently().await;
 }

@@ -1379,11 +1379,11 @@ fn spawn_watchdog_with_exit(
         .ok()
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
 
-    // app-test #[test]
+    #[test]
     pub fn health_cadence_refreshes_clocks_at_ten_seconds_and_state_changes_immediately() {
         use crate::factory_daemon_health::{PhaseLatency, read_status};
 
@@ -1482,7 +1482,7 @@ pub mod tests {
     /// Factory loop v2 §6.1–6.3 (cas-6931): a step over its budget is named,
     /// with its lane, in the slow ring, the `cas::loop_watchdog` log and the
     /// TUI status line, which shows it for 10 s. Fake clock.
-    // app-test #[test]
+    #[test]
     pub fn flv2_watchdog_names_slow_step() {
         let clock = FakeClock::new();
         let progress = LoopProgress::with_clock(LoopClock::Fake(Arc::clone(&clock)));
@@ -1564,7 +1564,7 @@ pub mod tests {
     /// leaving a silent daemon that `cas kill` could not end. It now keeps
     /// watching, and after WEDGED_SHUTDOWN_EXIT it writes the reason to
     /// daemon.log and ends the process.
-    // app-test #[test]
+    #[test]
     pub fn gh1363_wedged_loop_exits_with_recorded_reason_after_shutdown() {
         let _home = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
@@ -1607,7 +1607,7 @@ pub mod tests {
     /// wedged with its step, within the 250 ms heartbeat of the 1 s wedge,
     /// in `loop.json` and the status line; a job pending past its budget is
     /// a named jobs-lane wedge.
-    // app-test #[test]
+    #[test]
     pub fn flv2_wedge_reports_step_and_duration() {
         let temp = tempfile::tempdir().unwrap();
         let progress = LoopProgress::new();
@@ -1805,7 +1805,7 @@ pub mod tests {
 
     /// The daemon's real job runtime (cas-1240) is what the watchdog reads:
     /// a job running on a lane appears in `loop.json`'s `job_lanes`.
-    // app-test #[test]
+    #[test]
     pub fn flv2_watchdog_reads_the_job_framework_lanes() {
         use super::super::jobs::{Criticality, JobRuntime, JobSpec};
         let runtime: Arc<JobRuntime<()>> = Arc::new(JobRuntime::start(4));
@@ -1851,7 +1851,7 @@ pub mod tests {
     /// cas-77f39 (GH #1210): `loop.json` carries the window's frames by
     /// cause, the coalesced causes, the median frame size and the window
     /// length, so frames/s is visible without external sampling.
-    // app-test #[test]
+    #[test]
     pub fn flv2_frames_per_cause_reach_loop_json() {
         let clock = FakeClock::new();
         let progress = LoopProgress::with_clock(LoopClock::Fake(Arc::clone(&clock)));
@@ -1894,7 +1894,7 @@ pub mod tests {
     /// window and changes at most once a second, so a stream of small slow
     /// steps (each change is a redraw, itself a possible slow step) cannot
     /// make it churn. Fake clock.
-    // app-test #[test]
+    #[test]
     pub fn flv2_badge_holds_worst_step_and_changes_at_most_once_a_second() {
         let clock = FakeClock::new();
         let progress = LoopProgress::with_clock(LoopClock::Fake(Arc::clone(&clock)));
@@ -1965,7 +1965,7 @@ pub mod tests {
         assert_eq!(shown.len(), 4, "{shown:?}");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn pass_window_reports_max_p99_and_slow_passes_then_resets() {
         let progress = LoopProgress::new();
         assert_eq!(progress.take_pass_window(), PassWindow::default());
@@ -1990,7 +1990,7 @@ pub mod tests {
     /// cas-ee9ab: the 5 s status file can only name the phase the loop is in
     /// now. The per-phase window attributes each slow pass to the phase that
     /// spent the time, and never times the idle sleep.
-    // app-test #[test]
+    #[test]
     pub fn phase_window_attributes_slow_time_to_its_phase_cas_ee9ab() {
         let progress = LoopProgress::new();
         progress.begin_pass();
@@ -2042,7 +2042,7 @@ pub mod tests {
         assert!(parsed.phase_latency.is_empty());
     }
 
-    // app-test #[test]
+    #[test]
     pub fn etime_parses_every_ps_shape() {
         assert_eq!(parse_etime("05"), None);
         assert_eq!(parse_etime("01:05"), Some(65));
@@ -2051,7 +2051,7 @@ pub mod tests {
         assert_eq!(parse_etime("x:05"), None);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn only_old_helper_children_of_the_daemon_are_candidates() {
         let listing = "\
             100   1 10:00 /usr/bin/cas\n\
@@ -2076,7 +2076,7 @@ pub mod tests {
     /// A real hung helper: `git cat-file --batch` blocks on its stdin, the way
     /// a git waiting on a lock or a prompt blocks a daemon pass.
     #[cfg(unix)]
-    // app-test #[test]
+    #[test]
     pub fn a_hung_git_child_is_killed_and_named() {
         use std::os::unix::process::ExitStatusExt;
         let mut child = Command::new("git")
@@ -2097,7 +2097,7 @@ pub mod tests {
         assert_eq!(status.signal(), Some(libc::SIGKILL));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn progress_reports_phase_passes_and_spawn_state() {
         let progress = LoopProgress::new();
         let now = Utc::now();
@@ -2114,7 +2114,7 @@ pub mod tests {
         assert_eq!(progress.status(7, "cas-src-test", Utc::now()).passes, 1);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn the_watchdog_publishes_a_wedged_loop_and_removes_its_file_on_shutdown() {
         let temp = tempfile::tempdir().unwrap();
         let progress = LoopProgress::new();

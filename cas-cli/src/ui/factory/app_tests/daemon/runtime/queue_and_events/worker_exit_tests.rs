@@ -11,16 +11,6 @@ fn ct2_p2_pane_tail_clean_and_capped_cas_b06f() {
 }
 
 #[test]
-fn simultaneous_exits_group_once_the_window_closes_cas_2ffe() {
-    real::simultaneous_exits_group_once_the_window_closes_cas_2ffe();
-}
-
-#[test]
 fn worker_exit_cause_is_structured_and_redacted_cas_2ffe() {
     real::worker_exit_cause_is_structured_and_redacted_cas_2ffe();
-}
-
-#[test]
-fn worker_exit_info_reports_status_and_bounded_tail_without_guessing() {
-    real::worker_exit_info_reports_status_and_bounded_tail_without_guessing();
 }

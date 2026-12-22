@@ -3926,6 +3926,10 @@ bug_families:
     title: The new-session form never keeps a supervisor the chosen machine doesn't have
     tasks: [cas-289bf]
     journeys: [HUB-J13]
+  held-merge-ready-duplicate:
+    title: A worker's ready after a merge held for missing tests wakes the supervisor
+    tasks: [cas-cd3f2570]
+    journeys: [FACTORY-MERGE]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

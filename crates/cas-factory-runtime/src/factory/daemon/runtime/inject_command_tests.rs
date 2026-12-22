@@ -706,7 +706,7 @@ pub async fn a_restart_between_claim_and_inject_releases_the_claim() {
 
 /// cas-786a6 review M4: an operator urgent inject that arrives while another
 /// settles on the same pane waits for it, and both are typed in order.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn an_operator_urgent_inject_queues_behind_a_settling_one() {
     let (_root, cas_dir) = project_with_worker();
     let mut daemon = super::provisioning_tests::daemon(&cas_dir);

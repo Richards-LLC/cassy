@@ -253,7 +253,7 @@ fn parse_summary(value: &Value) -> anyhow::Result<SessionCardSummary> {
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -272,7 +272,7 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn defaults_are_private_and_explicitly_low_effort() {
         let config = AiEnrichmentConfig::default();
         assert!(!config.enabled);
@@ -280,7 +280,7 @@ pub mod tests {
         assert_eq!(config.effort, "low");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn transcript_is_redacted_compact_and_bounded() {
         let text = format!(
             "ok\n\n\nAPI_KEY=hunter2\nAuthorization: Bearer abc.def\n-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----\n{}",
@@ -295,7 +295,7 @@ pub mod tests {
         assert!(!redacted.contains("\n\n\n"));
     }
 
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn idle_sessions_make_zero_provider_calls() {
         let calls = Arc::new(AtomicUsize::new(0));
         let config = AiEnrichmentConfig {
@@ -323,7 +323,7 @@ pub mod tests {
         assert!(summarizer.in_flight.is_none());
     }
 
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn meaningful_output_is_summarized_once_server_side() {
         let calls = Arc::new(AtomicUsize::new(0));
         let config = AiEnrichmentConfig {

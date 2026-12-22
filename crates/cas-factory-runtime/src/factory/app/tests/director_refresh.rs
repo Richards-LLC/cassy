@@ -91,7 +91,7 @@ fn epic_summary(id: &str, title: &str, status: TaskStatus) -> TaskSummary {
 /// `epic_tasks` itself rather than trusting it's already non-closed, or
 /// a task blocked by an already-closed epic stays gated forever (over-
 /// excluding a task `TaskStore::list_ready()` would correctly show ready).
-// app-test #[test]
+#[test]
 pub fn test_a91b_non_closed_task_ids_excludes_closed_epics() {
     let data = DirectorData {
         ready_tasks: vec![],
@@ -182,7 +182,7 @@ pub mod task_belongs_to_current_session_tests {
     /// EITHER lookup set (e.g. a worker that just crashed/reconnected).
     /// Epic membership alone must be sufficient — assignee format must
     /// never exclude an epic-tagged in-progress task.
-    // app-test #[test]
+    #[test]
     pub fn epic_tagged_task_is_visible_regardless_of_assignee_shape() {
         let t = task(Some("cas-ff98"), Some("sess-id-abc123"));
         assert!(task_belongs_to_current_session(
@@ -199,7 +199,7 @@ pub mod task_belongs_to_current_session_tests {
     /// the root cause of the false "has closed task" broadcast in
     /// cas-9eae: the task disappeared from the director's tracked set
     /// while still genuinely `InProgress`.
-    // app-test #[test]
+    #[test]
     pub fn epic_less_task_visible_via_session_id_assignee() {
         let t = task(None, Some("sess-id-abc123"));
         assert!(task_belongs_to_current_session(
@@ -213,7 +213,7 @@ pub mod task_belongs_to_current_session_tests {
     /// Same read-race case, but assignee is display-name keyed (legacy
     /// manual assignment path) — must still be visible via
     /// `allowed_names`.
-    // app-test #[test]
+    #[test]
     pub fn epic_less_task_visible_via_display_name_assignee() {
         let t = task(None, Some("swift-fox"));
         assert!(task_belongs_to_current_session(
@@ -227,7 +227,7 @@ pub mod task_belongs_to_current_session_tests {
     /// Negative control: no epic link and an assignee absent from both
     /// lookup sets (cross-project leakage / a worker from a different
     /// session) must stay excluded.
-    // app-test #[test]
+    #[test]
     pub fn epic_less_task_with_unknown_assignee_is_excluded() {
         let t = task(None, Some("sess-id-other-session"));
         assert!(!task_belongs_to_current_session(
@@ -241,7 +241,7 @@ pub mod task_belongs_to_current_session_tests {
     /// Negative control: task belongs to a DIFFERENT epic than the one
     /// currently tracked — must stay excluded even if the assignee is a
     /// current-session worker (prevents cross-epic task leakage).
-    // app-test #[test]
+    #[test]
     pub fn task_tagged_to_a_different_epic_is_excluded() {
         let t = task(Some("cas-other-epic"), Some("sess-id-abc123"));
         assert!(!task_belongs_to_current_session(
@@ -254,7 +254,7 @@ pub mod task_belongs_to_current_session_tests {
 
     /// Negative control: no epic link and no assignee at all — nothing
     /// to match against, must stay excluded.
-    // app-test #[test]
+    #[test]
     pub fn epic_less_unassigned_task_is_excluded() {
         let t = task(None, None);
         assert!(!task_belongs_to_current_session(
@@ -266,7 +266,7 @@ pub mod task_belongs_to_current_session_tests {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn epic_state_update_before_filter_retains_new_epic_tasks() {
     use cas_factory::{EpicState, TaskSummary};
     use cas_types::{Priority, TaskStatus, TaskType};
@@ -420,7 +420,7 @@ pub fn epic_state_update_before_filter_retains_new_epic_tasks() {
 /// other-epic task. Second half proves the fix: feeding it the
 /// preserved unfiltered snapshot (what `FactoryApp.unfiltered_director_data`
 /// now holds) does not.
-// app-test #[test]
+#[test]
 pub fn cas_dbbe_stale_filtered_snapshot_falsely_completes_other_epic_task() {
     use super::{DirectorEvent, DirectorEventDetector};
 
@@ -505,7 +505,7 @@ pub fn cas_dbbe_stale_filtered_snapshot_falsely_completes_other_epic_task() {
 /// `unfiltered_director_data` — the canonical snapshot that change
 /// detection and the `TaskCompleted` safety net rely on to see tasks
 /// belonging to a second epic worked concurrently in the same session.
-// app-test #[test]
+#[test]
 pub fn cas_dbbe_filter_leaves_unfiltered_snapshot_untouched() {
     use cas_factory::EpicState;
 
@@ -567,7 +567,7 @@ pub fn cas_dbbe_filter_leaves_unfiltered_snapshot_untouched() {
 /// ready/in-progress tasks are also included; an epic with no branch is
 /// silently dropped; an epic_tasks entry not referenced by anything
 /// (current epic, ready, or in-progress) is excluded.
-// app-test #[test]
+#[test]
 pub fn branch_visible_epics_for_ahead_behind_selects_current_and_referenced_epics_with_branches() {
     use cas_factory::TaskSummary;
     use cas_types::{Priority, TaskStatus, TaskType};
@@ -650,7 +650,7 @@ pub fn branch_visible_epics_for_ahead_behind_selects_current_and_referenced_epic
 /// Duplicate references (current_epic_id also referenced by a ready
 /// task's `epic` field) must not produce a duplicate entry — the
 /// underlying HashSet dedupes before the epic_tasks filter runs.
-// app-test #[test]
+#[test]
 pub fn branch_visible_epics_for_ahead_behind_dedupes_current_epic_referenced_by_a_task() {
     use cas_factory::TaskSummary;
     use cas_types::{Priority, TaskStatus, TaskType};
@@ -717,7 +717,7 @@ pub fn branch_visible_epics_for_ahead_behind_dedupes_current_epic_referenced_by_
 ///
 /// Uses the canonical `TestEnvGuard` to override `HOME`, so parallel tests
 /// cannot interleave process-global environment writes.
-// app-test #[test]
+#[test]
 pub fn set_factory_session_handles_missing_malformed_and_valid_created_at() {
     use crate::factory::protocol::{AgentInfo, SessionMetadata};
 
@@ -991,7 +991,7 @@ pub fn normal_worker_shutdown_cancels_held_reminder_after_agent_deletion() {
 
 /// Same-name cache entries from another factory session must not release
 /// that session's held reminders.
-// app-test #[test]
+#[test]
 pub fn worker_removal_does_not_cancel_same_named_foreign_session_reminder() {
     use crate::store::{ReminderStore, ReminderTriggerType};
     use crate::types::{Agent, AgentRole};
@@ -1063,7 +1063,7 @@ pub fn worker_removal_does_not_cancel_same_named_foreign_session_reminder() {
 }
 
 /// A session shutdown cancels every held worker's reminders.
-// app-test #[test]
+#[test]
 pub fn session_shutdown_cancels_held_workers_reminders_cas_5f4b() {
     use crate::types::{Agent, AgentRole};
 
@@ -1357,7 +1357,7 @@ fn spawn_cat_worker_pane(pty_id: &str, pane_id: &str) -> Option<cas_mux::Pane> {
 /// sync, and asserts the Worker pane's title changed while the Director
 /// pane's did not — proving the wiring (not just that *a* title update
 /// happened somewhere).
-// app-test #[test]
+#[test]
 pub fn sync_worker_pane_branch_titles_only_touches_worker_panes() {
     let Some(mut worker_pane) = spawn_cat_worker_pane("test-worker-1", "worker-1") else {
         eprintln!("skipping: `cat`/PTY-backed pane unavailable in this environment");
@@ -1414,7 +1414,7 @@ pub fn sync_worker_pane_branch_titles_only_touches_worker_panes() {
 /// real `FactoryApp`/focused pane to prove the wiring itself. Placed
 /// here (not in status_bar.rs) because `FactoryApp`'s `project_dir` and
 /// `branch_visibility` fields are private to this module.
-// app-test #[test]
+#[test]
 pub fn render_status_bar_surfaces_focused_worker_pane_branch_label() {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -2112,7 +2112,7 @@ pub fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     assert_eq!(pages(), 2, "new work still reaches the operator during prolonged silence");
 }
 
-// app-test #[test]
+#[test]
 pub fn preserves_previous_changes_when_git_refresh_not_due() {
     let previous = data_with_changes(
         true,
@@ -2140,7 +2140,7 @@ pub fn preserves_previous_changes_when_git_refresh_not_due() {
     assert_eq!(merged.changes[0].source_name, "main");
 }
 
-// app-test #[test]
+#[test]
 pub fn keeps_loaded_changes_when_git_refresh_is_due() {
     let previous = data_with_changes(true, Vec::new());
     let loaded_with_git = data_with_changes(

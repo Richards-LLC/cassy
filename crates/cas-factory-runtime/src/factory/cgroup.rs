@@ -517,18 +517,18 @@ fn kill_scope_with_own(dir: &Path, own: Option<&Path>) -> io::Result<Vec<ReapedP
     Ok(reaped)
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
 
-    // app-test #[test]
+    #[test]
     pub fn procs_parsing_tolerates_blank_and_partial_reads() {
         assert_eq!(parse_procs("123\n456\n"), vec![123, 456]);
         assert_eq!(parse_procs(""), Vec::<u32>::new());
         assert_eq!(parse_procs("123\n\nnot-a-pid\n789\n"), vec![123, 789]);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn scope_names_cannot_escape_the_parent_directory() {
         let name = scope_name("../../evil", "worker/../..");
         assert!(!name.contains('/'), "{name}");
@@ -539,7 +539,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn kill_scope_decision_table_rejects_inherited_and_unknown_scopes() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("delegated");
@@ -608,7 +608,7 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn reap_summary_names_pids_comms_and_ports() {
         let summary = describe_reaped(&[
             ReapedProcess {
@@ -634,7 +634,7 @@ pub mod tests {
     /// the worker's process group, but remains a member of its cgroup. Keep
     /// this unit test hermetic by exercising the in-memory scope model rather
     /// than moving or killing a real process in the test runner's cgroup.
-    // app-test #[test]
+    #[test]
     pub fn fake_cgroup_reaps_a_descendant_that_escaped_the_process_group() {
         let fake = FakeScopeOps::default();
         let dir = fake
@@ -654,7 +654,7 @@ pub mod tests {
 
     /// Teardown of a scope that is already empty (or was never created) is a
     /// no-op, not an error — every teardown path calls it unconditionally.
-    // app-test #[test]
+    #[test]
     pub fn killing_a_missing_scope_is_a_no_op() {
         let fake = FakeScopeOps::default();
         let missing = fake.root.path().join("never-created");

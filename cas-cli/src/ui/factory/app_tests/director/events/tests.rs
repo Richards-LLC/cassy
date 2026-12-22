@@ -3,9 +3,6 @@
 
 pub use cas_factory_runtime::factory::director::events::tests::*;
 
-#[path = "tests/task_and_epic.rs"]
-pub mod task_and_epic;
-
 #[path = "tests/worker_idle.rs"]
 pub mod worker_idle;
 

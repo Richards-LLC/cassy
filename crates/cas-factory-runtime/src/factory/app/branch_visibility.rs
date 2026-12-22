@@ -294,7 +294,7 @@ fn ahead_behind(path: &Path, branch: &str, base: &str) -> Option<(u32, u32)> {
     Some((ahead, behind))
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
     use std::fs;
@@ -335,7 +335,7 @@ pub mod tests {
         tempdir
     }
 
-    // app-test #[test]
+    #[test]
     pub fn cache_ttl_and_miss_degrade() {
         let now = Instant::now();
         let cache = BranchVisibilityCache::with_ttl(Duration::from_secs(10));
@@ -355,7 +355,7 @@ pub mod tests {
         assert_eq!(cache.branch_for_path(Path::new("/tmp/missing")), None);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn branch_title_format_truncates_middle() {
         assert_eq!(
             format_pane_title_with_branch("worker", Some("factory/short")),
@@ -372,7 +372,7 @@ pub mod tests {
         assert!(title.contains('…'));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn worker_title_cache_miss_does_not_fall_back_to_supervisor_branch() {
         let cache = BranchVisibilityCache::default();
         let project_dir = PathBuf::from("/repo");
@@ -389,14 +389,14 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn ahead_behind_orientation_matches_git_left_right_count() {
         let tempdir = scratch_diverged_repo();
 
         assert_eq!(ahead_behind(tempdir.path(), "topic", "main"), Some((1, 3)));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn refresh_collects_current_branches_and_focused_epic_ahead_behind() {
         let tempdir = scratch_diverged_repo();
         let now = Instant::now();
@@ -432,7 +432,7 @@ pub mod tests {
     /// already-in-flight refresh must return without touching the snapshot
     /// or clearing the flag (only the spawned thread's completion clears
     /// it), and must not spawn a second thread.
-    // app-test #[test]
+    #[test]
     pub fn refresh_short_circuits_when_already_in_flight() {
         let cache = BranchVisibilityCache::default();
         // Simulate a refresh already in progress — no real thread needed to
@@ -457,7 +457,7 @@ pub mod tests {
     /// `#[cfg(any(test, feature = "test-support"))]`-only synchronous `refresh_now_for_test` shortcut every
     /// other test in this file uses): the background thread must populate
     /// the snapshot and clear the in-flight guard on completion.
-    // app-test #[test]
+    #[test]
     pub fn refresh_production_threaded_path_populates_snapshot_and_clears_guard() {
         let tempdir = scratch_diverged_repo();
         let cache = BranchVisibilityCache::default();

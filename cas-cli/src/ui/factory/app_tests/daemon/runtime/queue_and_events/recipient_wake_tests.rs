@@ -21,11 +21,6 @@ fn a_peer_supervisors_message_wakes_the_supervisor_pane() {
 }
 
 #[test]
-fn a_recipient_with_unreadable_transcript_evidence_is_still_woken_when_parked() {
-    real::a_recipient_with_unreadable_transcript_evidence_is_still_woken_when_parked();
-}
-
-#[test]
 fn a_refused_eligible_row_is_reported_differently_from_a_non_wake_row() {
     real::a_refused_eligible_row_is_reported_differently_from_a_non_wake_row();
 }
@@ -61,43 +56,13 @@ fn a_verification_dispatch_handoff_wakes_the_supervisor_pane() {
 }
 
 #[test]
-fn a_worker_mid_turn_or_awaiting_approval_is_never_typed_into() {
-    real::a_worker_mid_turn_or_awaiting_approval_is_never_typed_into();
-}
-
-#[test]
-fn a_worker_the_registry_wrongly_calls_busy_is_still_reachable() {
-    real::a_worker_the_registry_wrongly_calls_busy_is_still_reachable();
-}
-
-#[test]
 fn an_ordinary_worker_message_wakes_an_idle_supervisor_cas_1e7e2() {
     real::an_ordinary_worker_message_wakes_an_idle_supervisor_cas_1e7e2();
 }
 
 #[test]
-fn an_unknown_agent_is_not_woken_on_pane_evidence_alone() {
-    real::an_unknown_agent_is_not_woken_on_pane_evidence_alone();
-}
-
-#[test]
 fn awaiting_merge_lifecycle_row_wakes_an_idle_supervisor_pane() {
     real::awaiting_merge_lifecycle_row_wakes_an_idle_supervisor_pane();
-}
-
-#[test]
-fn busy_recipient_protection_survives_the_tri_state_change() {
-    real::busy_recipient_protection_survives_the_tri_state_change();
-}
-
-#[test]
-fn each_veto_reports_a_distinct_reason() {
-    real::each_veto_reports_a_distinct_reason();
-}
-
-#[test]
-fn idle_nudge_excludes_supervisor_display_name_but_keeps_idle_worker() {
-    real::idle_nudge_excludes_supervisor_display_name_but_keeps_idle_worker();
 }
 
 #[test]
@@ -126,16 +91,6 @@ fn supervisor_wake_stays_narrow_and_cannot_be_forged_by_source_alone() {
 }
 
 #[test]
-fn test_agent_match_is_exact_not_substring() {
-    real::test_agent_match_is_exact_not_substring();
-}
-
-#[test]
-fn the_taskless_worker_path_keeps_its_original_bar() {
-    real::the_taskless_worker_path_keeps_its_original_bar();
-}
-
-#[test]
 fn the_throttle_only_covers_genuine_lifecycle_wake_rows() {
     real::the_throttle_only_covers_genuine_lifecycle_wake_rows();
 }
@@ -153,34 +108,4 @@ fn verified_commander_text_reaches_idle_and_busy_harness_input_cas_e999() {
 #[test]
 fn wake_rows_are_identifiable_for_retry_regardless_of_pane_state() {
     real::wake_rows_are_identifiable_for_retry_regardless_of_pane_state();
-}
-
-#[test]
-fn worker_looks_idle_false_for_unknown_agent() {
-    real::worker_looks_idle_false_for_unknown_agent();
-}
-
-#[test]
-fn worker_looks_idle_false_when_current_task_set() {
-    real::worker_looks_idle_false_when_current_task_set();
-}
-
-#[test]
-fn worker_looks_idle_false_when_heartbeat_and_activity_both_fresh() {
-    real::worker_looks_idle_false_when_heartbeat_and_activity_both_fresh();
-}
-
-#[test]
-fn worker_looks_idle_true_for_taskless_worker_with_no_signals() {
-    real::worker_looks_idle_true_for_taskless_worker_with_no_signals();
-}
-
-#[test]
-fn worker_looks_idle_true_when_heartbeat_or_activity_is_stale() {
-    real::worker_looks_idle_true_when_heartbeat_or_activity_is_stale();
-}
-
-#[test]
-fn worker_nudge_behavior_is_unchanged_by_the_supervisor_wake() {
-    real::worker_nudge_behavior_is_unchanged_by_the_supervisor_wake();
 }

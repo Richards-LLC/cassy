@@ -6,31 +6,6 @@ pub use cas_factory_runtime::factory::daemon::runtime::queue_and_events::supervi
 use cas_factory_runtime::factory::daemon::runtime::queue_and_events::supervisor_decision_wake_tests as real;
 
 #[test]
-fn cas_901f_fired_self_reminder_wakes_a_worker_whose_turn_has_ended() {
-    real::cas_901f_fired_self_reminder_wakes_a_worker_whose_turn_has_ended();
-}
-
-#[test]
 fn cas_cd3f_startup_brief_wakes_a_freshly_launched_supervisor() {
     real::cas_cd3f_startup_brief_wakes_a_freshly_launched_supervisor();
-}
-
-#[test]
-fn forged_or_foreign_session_senders_cannot_use_the_supervisor_decision_wake() {
-    real::forged_or_foreign_session_senders_cannot_use_the_supervisor_decision_wake();
-}
-
-#[test]
-fn hard_vetoes_still_hold_for_a_supervisor_decision() {
-    real::hard_vetoes_still_hold_for_a_supervisor_decision();
-}
-
-#[test]
-fn ordinary_message_to_a_running_worker_keeps_the_normal_policy() {
-    real::ordinary_message_to_a_running_worker_keeps_the_normal_policy();
-}
-
-#[test]
-fn same_session_supervisor_decision_wakes_a_parked_worker_promptly() {
-    real::same_session_supervisor_decision_wakes_a_parked_worker_promptly();
 }

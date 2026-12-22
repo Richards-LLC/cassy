@@ -26,11 +26,6 @@ fn a_progressing_verifier_keeps_its_dispatch_until_the_hard_cap_cas_d4b7() {
 }
 
 #[test]
-fn a_stuck_death_group_does_not_block_later_deaths_cas_26c8() {
-    real::a_stuck_death_group_does_not_block_later_deaths_cas_26c8();
-}
-
-#[test]
 fn an_expired_verification_dispatch_wakes_the_supervisor_once_gh1302() {
     real::an_expired_verification_dispatch_wakes_the_supervisor_once_gh1302();
 }
@@ -38,11 +33,6 @@ fn an_expired_verification_dispatch_wakes_the_supervisor_once_gh1302() {
 #[test]
 fn an_operator_flagged_idle_page_reaches_the_operator_once_per_episode_gh1302() {
     real::an_operator_flagged_idle_page_reaches_the_operator_once_per_episode_gh1302();
-}
-
-#[test]
-fn cas_160f_unregistered_or_sessionless_worker_cannot_wake_ambient_supervisor() {
-    real::cas_160f_unregistered_or_sessionless_worker_cannot_wake_ambient_supervisor();
 }
 
 #[test]
@@ -88,11 +78,6 @@ fn every_declared_attention_kind_wakes_the_supervisor_through_the_gate() {
 #[test]
 fn expired_dispatches_past_one_sweeps_cap_are_reached_on_the_next_sweep() {
     real::expired_dispatches_past_one_sweeps_cap_are_reached_on_the_next_sweep();
-}
-
-#[test]
-fn folded_group_step_covers_every_recovery_path_cas_ff42() {
-    real::folded_group_step_covers_every_recovery_path_cas_ff42();
 }
 
 #[test]

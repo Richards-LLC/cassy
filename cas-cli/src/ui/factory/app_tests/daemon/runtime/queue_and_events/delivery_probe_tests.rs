@@ -10,12 +10,6 @@ async fn cas_031e_normal_probe_runs_under_enforced_daemon_step() {
     real::cas_031e_normal_probe_runs_under_enforced_daemon_step().await;
 }
 
-#[test]
-#[should_panic(expected = "enforce mode: move it to the jobs lane")]
-fn cas_031e_old_probe_read_panics_under_enforcement_control() {
-    real::cas_031e_old_probe_read_panics_under_enforcement_control();
-}
-
 #[tokio::test]
 async fn cas_031e_poison_idle_probe_runs_under_enforced_daemon_step() {
     real::cas_031e_poison_idle_probe_runs_under_enforced_daemon_step().await;
@@ -29,18 +23,6 @@ async fn cas_031e_superseded_message_discards_its_held_probe_result() {
 #[tokio::test]
 async fn cas_cc89_idle_validation_discards_acked_replaced_and_dead_rows() {
     real::cas_cc89_idle_validation_discards_acked_replaced_and_dead_rows().await;
-}
-
-#[test]
-#[should_panic(expected = "enforce mode: move it to the jobs lane")]
-fn cas_cc89_old_completion_read_panics_under_enforcement_control() {
-    real::cas_cc89_old_completion_read_panics_under_enforcement_control();
-}
-
-#[test]
-#[should_panic(expected = "enforce mode: move it to the jobs lane")]
-fn cas_cc89_old_sweep_shape_panics_under_enforcement_control() {
-    real::cas_cc89_old_sweep_shape_panics_under_enforcement_control();
 }
 
 #[tokio::test]

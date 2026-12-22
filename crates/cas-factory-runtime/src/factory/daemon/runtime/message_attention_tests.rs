@@ -204,7 +204,7 @@ impl Fixture {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_07ee_terminated_recipient_never_raises_unread_or_stalled() {
     let _env = env();
     for state in ["shutdown", "dead-pane"] {
@@ -229,7 +229,7 @@ pub fn cas_07ee_terminated_recipient_never_raises_unread_or_stalled() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_07ee_closed_task_no_longer_needs_attention() {
     let _env = env();
     let mut f = Fixture::new();
@@ -623,7 +623,7 @@ pub fn cas_07ee_guard_closed_task_mention_is_not_a_satisfied_instruction() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_07ee_missing_recipient_evidence_still_alarms() {
     let _env = env();
     let mut f = Fixture::new();
@@ -638,7 +638,7 @@ pub fn cas_07ee_missing_recipient_evidence_still_alarms() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_07ee_unreadable_recipient_registry_still_needs_attention() {
     let _env = env();
     let f = Fixture::new();
@@ -1192,7 +1192,7 @@ pub fn cas_0cdaa_forged_outbound_source_is_not_recipient_action() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_0cdaa_real_task_claim_and_release_retire_watchdog_alarms() {
     let _env = env();
     for release in [false, true] {
@@ -1494,7 +1494,7 @@ pub fn cas_37b8_fyi_rows_left_unread_raise_no_alarm_and_stay_unacked() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_afe0_reference_wire_never_becomes_a_body_receipt() {
     let _env = env();
     for cli in ["codex", "claude"] {

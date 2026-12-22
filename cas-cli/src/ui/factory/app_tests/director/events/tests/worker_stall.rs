@@ -6,16 +6,6 @@ pub use cas_factory_runtime::factory::director::events::tests::worker_stall::*;
 use cas_factory_runtime::factory::director::events::tests::worker_stall as real;
 
 #[test]
-fn c3b16_deferred_stall_check_reads_no_transcript_on_the_loop() {
-    real::c3b16_deferred_stall_check_reads_no_transcript_on_the_loop();
-}
-
-#[test]
-fn cas_6de2e_own_task_bound_reminder_is_a_declared_wait_not_a_stall() {
-    real::cas_6de2e_own_task_bound_reminder_is_a_declared_wait_not_a_stall();
-}
-
-#[test]
 fn cold_stall_confirmation_backs_off_real_probes_between_ticks() {
     real::cold_stall_confirmation_backs_off_real_probes_between_ticks();
 }
@@ -31,28 +21,8 @@ fn ct2_p2_sleep_poll_one_nudge_per_window() {
 }
 
 #[test]
-fn ct2_p2_stall_episode_baseline_tracks_activity() {
-    real::ct2_p2_stall_episode_baseline_tracks_activity();
-}
-
-#[test]
 fn ct2_p2_transcript_activity_within_threshold() {
     real::ct2_p2_transcript_activity_within_threshold();
-}
-
-#[test]
-fn flv2_worker_health_probe_single_flight() {
-    real::flv2_worker_health_probe_single_flight();
-}
-
-#[test]
-fn released_worker_with_no_pending_wake_raises_supervisor_attention() {
-    real::released_worker_with_no_pending_wake_raises_supervisor_attention();
-}
-
-#[test]
-fn stall_confirmation_does_not_open_stores_below_threshold() {
-    real::stall_confirmation_does_not_open_stores_below_threshold();
 }
 
 #[test]
@@ -66,28 +36,13 @@ fn stall_confirmation_real_resolution_failure_keeps_checkpoint_fallback() {
 }
 
 #[test]
-fn stall_cooldown_survives_checkpoint_streak_resets() {
-    real::stall_cooldown_survives_checkpoint_streak_resets();
-}
-
-#[test]
 fn test_058e_background_process_suppresses_director_stall_alarm() {
     real::test_058e_background_process_suppresses_director_stall_alarm();
 }
 
 #[test]
-fn test_09d0_effective_stall_threshold_secs_scaling_table() {
-    real::test_09d0_effective_stall_threshold_secs_scaling_table();
-}
-
-#[test]
 fn test_09d0_fresh_transcript_suppresses_stall_alert() {
     real::test_09d0_fresh_transcript_suppresses_stall_alert();
-}
-
-#[test]
-fn test_09d0_no_effort_worker_uses_unscaled_threshold() {
-    real::test_09d0_no_effort_worker_uses_unscaled_threshold();
 }
 
 #[test]
@@ -101,33 +56,8 @@ fn test_09d0_transcript_confirms_stall_for_age_pure_cases() {
 }
 
 #[test]
-fn test_09d0_xhigh_effort_worker_gets_longer_grace_before_stalling() {
-    real::test_09d0_xhigh_effort_worker_gets_longer_grace_before_stalling();
-}
-
-#[test]
-fn test_60dd_held_worker_never_flags_stalled() {
-    real::test_60dd_held_worker_never_flags_stalled();
-}
-
-#[test]
 fn test_728b_transcript_confirms_stall_for_path_freshness_decision() {
     real::test_728b_transcript_confirms_stall_for_path_freshness_decision();
-}
-
-#[test]
-fn test_728b_worker_stalled_suppressed_within_grace_window_then_fires_once_elapsed() {
-    real::test_728b_worker_stalled_suppressed_within_grace_window_then_fires_once_elapsed();
-}
-
-#[test]
-fn test_78bf_assigned_open_past_threshold_escalates_to_supervisor() {
-    real::test_78bf_assigned_open_past_threshold_escalates_to_supervisor();
-}
-
-#[test]
-fn test_78bf_assigned_open_within_threshold_keeps_dbbb_grace_window() {
-    real::test_78bf_assigned_open_within_threshold_keeps_dbbb_grace_window();
 }
 
 #[test]
@@ -138,31 +68,6 @@ fn test_7e85_in_flight_tool_call_suppresses_stall_alert() {
 #[test]
 fn test_7e85_no_in_flight_call_does_not_suppress_genuine_stall() {
     real::test_7e85_no_in_flight_call_does_not_suppress_genuine_stall();
-}
-
-#[test]
-fn test_9829_worker_stalled_escalates_after_nudge() {
-    real::test_9829_worker_stalled_escalates_after_nudge();
-}
-
-#[test]
-fn test_9829_worker_stalled_fires_auto_nudge_on_first_detection() {
-    real::test_9829_worker_stalled_fires_auto_nudge_on_first_detection();
-}
-
-#[test]
-fn test_9829_worker_stalled_requires_fresh_heartbeat() {
-    real::test_9829_worker_stalled_requires_fresh_heartbeat();
-}
-
-#[test]
-fn test_9829_worker_stalled_streak_resets_when_activity_resumes() {
-    real::test_9829_worker_stalled_streak_resets_when_activity_resumes();
-}
-
-#[test]
-fn test_9829_worker_stalled_threshold_is_configurable() {
-    real::test_9829_worker_stalled_threshold_is_configurable();
 }
 
 #[test]
@@ -183,11 +88,6 @@ fn test_ab80_codex_mid_window_transcript_suppresses_stall_alert() {
 #[test]
 fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
     real::test_ab80_harness_specific_transcript_window_matches_is_wedged();
-}
-
-#[test]
-fn test_c14e4_stalled_in_progress_wins_over_assigned_open_escalation() {
-    real::test_c14e4_stalled_in_progress_wins_over_assigned_open_escalation();
 }
 
 #[test]

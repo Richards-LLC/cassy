@@ -340,6 +340,6 @@ pub fn file_retry_flakes(cas_dir: &Path, flakes: &[RetryFlake]) {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[path = "merge_queue_ejection_tests.rs"]
 pub mod tests;

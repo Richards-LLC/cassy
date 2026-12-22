@@ -1995,14 +1995,6 @@ impl Mux {
         }
     }
 
-    /// Inject a prompt into the focused pane
-    pub async fn inject_focused(&self, prompt: &str) -> Result<()> {
-        let pane = self
-            .focused()
-            .ok_or_else(|| Error::pty("No focused pane"))?;
-        pane.inject_prompt(prompt).await
-    }
-
     /// Inject a prompt into all workers
     pub async fn inject_all_workers(&self, prompt: &str) -> Result<()> {
         for pane in self.workers() {

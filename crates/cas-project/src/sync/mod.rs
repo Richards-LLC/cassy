@@ -35,7 +35,7 @@ pub mod rule_projection;
 pub mod skill_suggest;
 pub mod skills;
 
-pub use skills::{SkillSyncer, create_planning_skill, generate_planning_skill};
+pub use skills::SkillSyncer;
 
 use std::collections::HashSet;
 use std::fs;

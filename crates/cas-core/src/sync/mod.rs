@@ -38,7 +38,7 @@ pub use agents_md::{
     AgentsMdFileReport, AgentsMdSyncMode, AgentsMdSyncReport, GENERATED_HEADER, sync_agents_md,
     transform_agents_md,
 };
-pub use skills::{SkillSyncReport, SkillSyncer, create_planning_skill, generate_planning_skill};
+pub use skills::{SkillSyncReport, SkillSyncer};
 pub use specs::{SpecSyncReport, SpecSyncer};
 pub use yaml_scalar::yaml_scalar;
 

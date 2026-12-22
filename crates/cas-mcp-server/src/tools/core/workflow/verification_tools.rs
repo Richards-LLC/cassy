@@ -1663,7 +1663,7 @@ impl CasCore {
             } else {
                 // cas-eda0: a delivery Cassy merged green is closed by Cassy now;
                 // the supervisor owns recovery when a gate still holds.
-                use crate::tools::core::task::lifecycle::merge_close::CassyMergeClose;
+                use crate::tools::core::task::lifecycle::merge_close::{CassyMergeClose, held_gate};
                 let cassy_close = self
                     .close_green_merged_delivery_after_verdict(&req.task_id, Some(&verification.id))
                     .await;
@@ -1674,7 +1674,18 @@ impl CasCore {
                     // retry cannot pass where it held. The gate is the
                     // supervisor's to resolve; never relay it to the worker.
                     CassyMergeClose::Held(_) if cassy_merged => {
-                        "\nNo worker close retry was queued: the gate above is the supervisor's to resolve before this merged delivery can close.".to_string()
+                        let queued = match (
+                            held_gate(&cassy_close.receipt(&req.task_id)),
+                            crate::qa_batch::task_context(&self.cas_root, &task),
+                        ) {
+                            (Some(gate), Ok((repo, target))) => match task_store.get(&req.task_id) {
+                                Ok(current) => self.return_merged_delivery_for_source_fix(&current, &repo, &target, gate),
+                                Err(error) => format!("\nSupervisor close recovery was not queued: {error}."),
+                            },
+                            (Some(_), Err(error)) => format!("\nSupervisor close recovery was not queued: {error}."),
+                            (None, _) => String::new(),
+                        };
+                        format!("\nNo worker close retry was queued: the gate above is the supervisor's to resolve before this merged delivery can close.{queued}")
                     }
                     CassyMergeClose::NotEligible | CassyMergeClose::Held(_) => match task_store.get(&req.task_id) {
                         Ok(current) => match crate::tools::core::task::lifecycle::supervisor_push::queue_approved_verification_close_recovery(

@@ -7,6 +7,7 @@ use crate::factory_ci_retry::{
     CI_PENDING_RETRY_ARMED, CiRetryHooks, CiStatus, MergeFuture, MergeOutcome, PR_MERGE_QUEUED,
     Retry,
 };
+use crate::mcp::tools::core::task::lifecycle::merge_close::held_gate;
 use crate::mcp::tools::core::workflow::{self, gate_hold};
 use crate::mcp::tools::service::factory_ops;
 use crate::mcp::{AgentIdentitySource, CasCore};
@@ -161,10 +162,8 @@ impl CiRetryHooks for Host {
                         .as_ref()
                         .and_then(|data| data["reason"].as_str())
                         == Some(PR_MERGE_QUEUED),
-                    close_held: result.content.iter().any(|content| {
-                        matches!(content,
-                        ContentBlock::Text(text) if text.text.contains("Merge landed; close held"))
-                    }),
+                    close_held: result.content.iter()
+                        .find_map(|block| held_gate(&block.as_text()?.text).map(str::to_string)),
                 },
             })
         })

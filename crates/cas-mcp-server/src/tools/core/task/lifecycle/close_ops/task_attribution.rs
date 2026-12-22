@@ -2042,6 +2042,16 @@ fn merge_tip_content_presence_selected(
                         append_unique(&mut dropped_paths, vec![path]);
                         continue;
                     }
+                    // cas-ffa990b8: split into a new file, then move it.
+                    if explicit_commits.is_none()
+                        && let Some(undone_by) = undone_by_delivery(
+                            repo, merge_tip, &first_parent_commits, &commits, &measurements, &path,
+                        )
+                    {
+                        append_unique(&mut superseded_paths, vec![path]);
+                        append_unique(&mut superseding_commits, vec![undone_by]);
+                        continue;
+                    }
                     // cas-68d2 / GH #1404: a rename inside the anchor may
                     // also edit a migration ID. Prove the earlier task owns
                     // the source up to the merge, then measure the net
@@ -2211,6 +2221,38 @@ fn merge_tip_content_presence_selected(
             paths: present_paths,
         })
     }
+}
+
+/// cas-ffa990b8: the task commit that returned `path` to its state before the
+/// task first touched it, when the delivery's tip still has that state: the
+/// path was never delivered, so it cannot be dropped. Equal ends alone prove
+/// nothing, because a lane merge that loses the task's file also restores its
+/// first state. So the lane's last change to the path must be the task's own
+/// ordinary commit, and that commit's effect must stand on the target. A file
+/// moved elsewhere is still measured at its new path.
+fn undone_by_delivery(
+    repo: &Path,
+    merge_tip: &str,
+    first_parent: &[&str],
+    commits: &[String],
+    measurements: &[DeliveryContentPresence],
+    path: &str,
+) -> Option<String> {
+    let own = |sha: &str| commits.iter().position(|commit| commit == sha);
+    let start = first_parent.iter().find(|sha| own(sha).is_some())?;
+    let changes = git_text(repo, &[
+        "log", "--first-parent", "--no-renames", "--format=%H",
+        &format!("{start}^1..{merge_tip}"), "--", path,
+    ])?;
+    let last = changes.lines().next()?;
+    let first = changes.lines().filter(|sha| own(sha).is_some()).last()?;
+    let stands = match &measurements[own(last)?] {
+        DeliveryContentPresence::Dropped { paths } => !paths.iter().any(|dropped| dropped == path),
+        DeliveryContentPresence::Unknown { .. } => false,
+        _ => true,
+    };
+    (stands && git_diff_is_empty(repo, &format!("{first}^1"), merge_tip, path)?)
+        .then(|| last.to_string())
 }
 
 /// Only a rename in the supplied anchor's first-parent diff can carry an

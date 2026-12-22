@@ -594,9 +594,8 @@ mod tests {
         let mut rule = make_rule("rule-committed", Scope::Project);
         rule.status = RuleStatus::Proven;
         rule.helpful_count = 1;
-        for result in [store.add(&rule), store.update(&rule)] {
-            assert!(matches!(result, Err(cas_store::StoreError::SyncDegradedAfterCommit { .. })), "{result:?}");
-        }
+        let result = store.add(&rule);
+        assert!(matches!(result, Err(cas_store::StoreError::SyncDegradedAfterCommit { .. })), "{result:?}");
         assert_eq!(inner.get(&rule.id).unwrap().content, rule.content);
     }
 

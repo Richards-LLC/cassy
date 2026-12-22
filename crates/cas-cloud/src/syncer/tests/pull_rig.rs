@@ -4,6 +4,23 @@ use crate::SyncQueue;
 use crate::store::TaskStore;
 use crate::syncer::SyncResult;
 
+/// Install `sql` on `conn` with a function `busy_once(name)`, which fails as a
+/// busy database on its first call per name. Temporary triggers and views hold
+/// it to one statement of one connection, which a held lock cannot do.
+pub fn busy_once(conn: &rusqlite::Connection, sql: &str) {
+    use rusqlite::{ffi, functions::FunctionFlags};
+    let met = std::sync::Mutex::new(std::collections::HashSet::new());
+    conn.create_scalar_function("busy_once", 1, FunctionFlags::SQLITE_UTF8, move |call| {
+        if met.lock().unwrap().insert(call.get::<String>(0)?) {
+            let busy = ffi::Error::new(ffi::SQLITE_BUSY);
+            return Err(rusqlite::Error::SqliteFailure(busy, None));
+        }
+        Ok(false)
+    })
+    .unwrap();
+    conn.execute_batch(sql).unwrap();
+}
+
 /// Pulls through the real HTTP route of either scope into a temporary store.
 /// `bodies` answers the pulls in order; the last one repeats.
 pub struct PullRig {
@@ -16,6 +33,8 @@ pub struct PullRig {
     pub tasks: Arc<dyn TaskStore>,
     pub bodies: Arc<std::sync::Mutex<std::collections::VecDeque<serde_json::Value>>>,
     pub team: bool,
+    /// Runs once, while Cloud is answering the next pull.
+    pub during_pull: Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>>,
 }
 
 impl PullRig {
@@ -33,11 +52,16 @@ impl PullRig {
         let bodies: Arc<std::sync::Mutex<std::collections::VecDeque<serde_json::Value>>> =
             Arc::default();
         let answers = Arc::clone(&bodies);
+        let during_pull: Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>> = Arc::default();
+        let during = Arc::clone(&during_pull);
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .respond_with(move |request: &wiremock::Request| {
                 if !request.url.path().ends_with("/sync/pull") {
                     return ResponseTemplate::new(404);
+                }
+                if let Some(step) = during.lock().unwrap().take() {
+                    step();
                 }
                 let mut answers = answers.lock().unwrap();
                 let body = if answers.len() > 1 {
@@ -77,6 +101,7 @@ impl PullRig {
             tasks,
             bodies,
             team,
+            during_pull,
         }
     }
 
@@ -111,6 +136,16 @@ impl PullRig {
 
     pub fn position(&self) -> Option<String> {
         self.queue.get_metadata(&self.position_key()).unwrap()
+    }
+
+    /// The query strings of the pulls sent so far.
+    pub async fn pull_queries(&self) -> Vec<String> {
+        let requests = self._server.received_requests().await.unwrap();
+        requests
+            .iter()
+            .filter(|request| request.url.path().ends_with("/sync/pull"))
+            .map(|request| request.url.query().unwrap_or_default().to_owned())
+            .collect()
     }
 
     pub fn sql(&self, sql: &str) {

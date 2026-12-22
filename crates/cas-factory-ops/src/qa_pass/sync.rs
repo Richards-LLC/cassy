@@ -185,7 +185,7 @@ pub fn import(cas_root: &Path, task: &Task, receipts: &[String]) -> anyhow::Resu
             }
         }
         if accepted {
-            store.append_trusted_note(&task.id, receipt)?;
+            store.append_synced_note(&task.id, receipt)?;
         }
     }
     anyhow::ensure!(errors.is_empty(), "{}", errors.join("; "));

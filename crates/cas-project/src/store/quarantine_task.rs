@@ -148,10 +148,14 @@ impl TaskStore for QuarantineFilteringTaskStore {
         self.inner.append_trusted_note(task_id, formatted_note)
     }
 
-    fn rewind_sync_clock(
-        &self, task_id: &str, expected: DateTime<Utc>, to: DateTime<Utc>,
-    ) -> Result<bool> {
-        self.inner.rewind_sync_clock(task_id, expected, to)
+    fn append_synced_note(&self, task_id: &str, formatted_note: &str) -> Result<()> {
+        self.inner.append_synced_note(task_id, formatted_note)
+    }
+
+    fn with_commit_step(
+        &self, db: &std::path::Path, step: cas_store::CommitStep,
+    ) -> Option<Box<dyn TaskStore>> {
+        self.inner.with_commit_step(db, step)
     }
 
     fn append_trusted_note_with_mutation_receipt(

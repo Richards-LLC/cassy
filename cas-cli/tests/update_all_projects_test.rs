@@ -592,3 +592,65 @@ fn all_projects_migrates_a_legacy_store_before_reading_its_rules() {
         .unwrap();
     assert_eq!(tasks, 1, "the missing task table is installed");
 }
+
+/// cas-0b93: a pull may wait up to 130 s for a busy database, and a sweep
+/// holds its workers' output until they exit. The worker leaves a file for the
+/// sweep's progress line after the first long wait, then finishes the pull.
+#[tokio::test]
+async fn a_worker_reports_a_busy_database_while_its_pull_waits() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method, matchers::path};
+    // Fixture cloud credentials may only be written under the temp directory.
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().to_path_buf();
+    let project = root.join("projects/busy");
+    init_project(&root, &project);
+    let store = project.join(".cas");
+    cas::cloud::set_canonical_id_in_config_toml(&store, "busy").unwrap();
+
+    let server = MockServer::start().await;
+    let mut entry = serde_json::to_value(Entry::new("mem-busy".into(), "cloud".into())).unwrap();
+    entry["project_id"] = serde_json::json!("busy");
+    entry["origin_project"] = serde_json::json!("busy");
+    let db = store.join("cas.db");
+    Mock::given(method("GET"))
+        .and(path("/api/sync/pull"))
+        .respond_with(move |_: &wiremock::Request| {
+            // Another process writes for 7 s, starting while Cloud answers.
+            let holder = rusqlite::Connection::open(&db).unwrap();
+            holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(7));
+                holder.execute_batch("COMMIT").unwrap();
+            });
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "entries": [entry], "pulled_at": "2026-12-01T01:00:00Z",
+            }))
+        })
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    let mut cloud = cas::cloud::CloudConfig::default();
+    cloud.endpoint = server.uri();
+    cloud.token = Some("synthetic-test-token".into());
+    cloud.save_to_cas_dir(&store).unwrap();
+
+    let sweep = root.join("sweep");
+    std::fs::create_dir_all(&sweep).unwrap();
+    std::fs::write(sweep.join(".sweep-token"), "token").unwrap();
+    let receipt = sweep.join("0.json");
+    tokio::task::spawn_blocking(move || {
+        cas_cmd(&root)
+            .env("CAS_UPDATE_SWEEP_TOKEN", "token")
+            .args(["update", "--refresh-project"])
+            .arg(&project)
+            .arg("--project-receipt")
+            .arg(&receipt)
+            .assert()
+            .success();
+    })
+    .await
+    .unwrap();
+    assert!(sweep.join("0.busy").exists(), "the sweep was not told about the wait");
+    let entries = cas::store::open_store_local(&store).unwrap();
+    assert_eq!(entries.get("mem-busy").unwrap().content, "cloud");
+}

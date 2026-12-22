@@ -23,13 +23,17 @@
 use std::collections::BTreeMap;
 
 use chrono::Utc;
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 use crate::cloud::sync_queue::queue_ops::drop_queued_rows;
 use crate::cloud::sync_queue::{EntityType, SyncQueue};
 use crate::error::CasError;
 
 pub use crate::migration::migrations::UNAUTHORED_PULL_STATEMENTS;
+
+/// Why a pulled row is recorded here.
+pub const PULLED_WITHOUT_ORIGIN: &str =
+    "pulled without origin_project; the project scope echoes the request";
 
 impl SyncQueue {
     /// Record that a pull is creating a row this project cannot prove it
@@ -44,7 +48,16 @@ impl SyncQueue {
         entity_id: &str,
         reason: &str,
     ) -> Result<bool, CasError> {
-        let conn = self.conn.lock().unwrap();
+        Self::record_unauthored_pull_on(&self.conn.lock().unwrap(), entity_type, entity_id, reason)
+    }
+
+    /// [`Self::record_unauthored_pull`] on the caller's transaction.
+    pub(super) fn record_unauthored_pull_on(
+        conn: &Connection,
+        entity_type: &str,
+        entity_id: &str,
+        reason: &str,
+    ) -> Result<bool, CasError> {
         let inserted = conn.execute(
             "INSERT OR IGNORE INTO unauthored_pulled_rows
                  (entity_type, entity_id, reason, recorded_at)
@@ -65,14 +78,24 @@ impl SyncQueue {
     ) -> Result<bool, CasError> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let removed = Self::forget_unauthored_pull_on(&tx, entity_type, entity_id)?;
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    /// [`Self::forget_unauthored_pull`] on the caller's transaction.
+    pub(super) fn forget_unauthored_pull_on(
+        tx: &Connection,
+        entity_type: &str,
+        entity_id: &str,
+    ) -> Result<bool, CasError> {
         let removed = tx.execute(
             "DELETE FROM unauthored_pulled_rows WHERE entity_type = ?1 AND entity_id = ?2",
             params![entity_type, entity_id],
         )?;
         if removed > 0 {
-            drop_queued_rows(&tx, entity_type, entity_id)?;
+            drop_queued_rows(tx, entity_type, entity_id)?;
         }
-        tx.commit()?;
         Ok(removed > 0)
     }
 

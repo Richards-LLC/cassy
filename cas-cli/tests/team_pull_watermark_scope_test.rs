@@ -525,3 +525,74 @@ fn cas_7e38_real_purge_dry_run_uses_active_team_freshness() {
     assert_eq!(unsafe_scope["refusals"][0]["code"], "never_pulled");
     assert!(queue.get_metadata(&key).unwrap().is_none());
 }
+
+/// cas-0b93: purge clears the team position so the next pull asks for
+/// everything. A pull already running when the real command cleared it must
+/// not save its own position over that.
+#[tokio::test]
+async fn a_purge_during_a_team_pull_leaves_the_position_cleared() {
+    let env = test_env_guard::TestEnvGuard::temp_home();
+    let project = env.home().join("purge-project");
+    std::fs::create_dir_all(&project).unwrap();
+    let root = cas::store::init_cas_dir(&project).unwrap();
+    cas::cloud::set_canonical_id_in_config_toml(&root, "purge-project").unwrap();
+    init_stores(&root);
+    let empty = |pulled_at: &str| {
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "entries": [], "tasks": [], "rules": [], "skills": [], "pulled_at": pulled_at,
+        }))
+    };
+
+    // Purge's own pull after the deletion.
+    let purge_cloud = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/sync/pull"))
+        .respond_with(empty("2026-12-01T03:00:00Z"))
+        .expect(1)
+        .mount(&purge_cloud)
+        .await;
+    let mut cloud = cas::cloud::CloudConfig::default();
+    cloud.endpoint = purge_cloud.uri();
+    cloud.token = Some("synthetic-test-token".into());
+    cloud.set_team(TEST_TEAM, "fixture");
+    cloud.save_to_cas_dir(&root).unwrap();
+    let queue = SyncQueue::open(&root).unwrap();
+    let key = format!("last_team_pull_at_{TEST_TEAM}_purge-project");
+    queue.set_metadata(&key, &chrono::Utc::now().to_rfc3339()).unwrap();
+
+    // The running pull: the purge happens while Cloud is answering it.
+    let pull_cloud = MockServer::start().await;
+    let answer = empty("2026-12-01T01:00:00Z");
+    let (purge_dir, purge_root) = (project.clone(), root.clone());
+    Mock::given(method("GET"))
+        .and(path(format!("/api/teams/{TEST_TEAM}/sync/pull")))
+        .respond_with(move |_: &wiremock::Request| {
+            let output = std::process::Command::new(cas::test_paths::cas_binary())
+                .current_dir(&purge_dir)
+                .env("CAS_ROOT", &purge_root)
+                .args(["--json", "cloud", "purge-foreign"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            answer.clone()
+        })
+        .expect(1)
+        .mount(&pull_cloud)
+        .await;
+    let (syncer, pull_root) = (syncer_for(pull_cloud.uri(), &root), root.clone());
+    let pulled = tokio::task::spawn_blocking(move || {
+        syncer.pull_team(
+            TEST_TEAM,
+            "purge-project",
+            &*open_store(&pull_root).unwrap(),
+            &*open_task_store(&pull_root).unwrap(),
+            &*open_rule_store(&pull_root).unwrap(),
+            &*open_skill_store(&pull_root).unwrap(),
+        )
+    })
+    .await
+    .unwrap()
+    .expect("the running pull finishes");
+    assert!(pulled.errors.is_empty(), "{:?}", pulled.errors);
+    assert_eq!(queue.get_metadata(&key).unwrap(), None);
+}

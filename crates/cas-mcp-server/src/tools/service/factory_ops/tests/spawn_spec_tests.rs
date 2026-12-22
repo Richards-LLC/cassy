@@ -1,20 +1,6 @@
 use super::*;
 
 #[test]
-fn synthesized_path_matches_claude_code_escape() {
-    // Observed in the field (crisp-badger-65): keep this pinned as the
-    // fallback contract for Synthesized / Ambiguous branches.
-    let clone = "/home/pippenz/Petrastella/cas-src/.cas/worktrees/crisp-badger-65";
-    let session = "064e7b23-331d-4dae-9c6a-721cbbe9c024";
-    let got = synthesized_transcript_path(clone, session);
-    assert_eq!(
-        got,
-        "~/.claude/projects/-home-pippenz-Petrastella-cas-src--cas-worktrees-crisp-badger-65/\
-             064e7b23-331d-4dae-9c6a-721cbbe9c024.jsonl"
-    );
-}
-
-#[test]
 fn spawn_spec_cli_claude_without_model_effort_uses_safe_floor() {
     let _home = TestEnvGuard::temp_home();
     let json = build_spawn_spec_json(Some("claude"), None, None).unwrap();
@@ -1229,13 +1215,4 @@ fn resolved_codex_spec_falls_back_to_claude_when_codex_unavailable_in_isolated_c
         assert_eq!(spec.model.as_deref(), Some(claude_default_model));
         assert_eq!(notices.len(), 1);
     }
-}
-
-/// GH #2343, observed on disk: Claude stores `petra_stella_tools` as
-/// `petra-stella-tools`. Keeping the underscore named a folder that does
-/// not exist, so the worker's transcript never resolved.
-#[test]
-fn synthesized_path_replaces_every_non_alphanumeric_character() {
-    let got = synthesized_transcript_path("/tmp/my_proj.sub dir", "abc");
-    assert_eq!(got, "~/.claude/projects/-tmp-my-proj-sub-dir/abc.jsonl");
 }

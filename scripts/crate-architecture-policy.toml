@@ -23,7 +23,7 @@ layers = [
         "cas-types", "code-mode-mcp", "ghostty_vt", "ghostty_vt_sys",
     ],
     ["cas-runtime", "cas-project", "cas-repo-facts", "cas-factory-ops", "cas-cloud"],
-    ["cas-workflow", "cas-delivery", "cas-sessions", "cas-hooks"],
+    ["cas-workflow", "cas-delivery", "cas-observe", "cas-sessions", "cas-hooks"],
     ["cas-mcp-server", "cas-factory-runtime", "cas-hub"],
     ["cas"],
 ]
@@ -46,8 +46,9 @@ cas-factory-ops = ["cas-cloud", "cas-project", "cas-repo-facts", "cas-runtime"]
 cas-project = ["cas-runtime"]
 cas-repo-facts = ["cas-project", "cas-runtime"]
 cas-delivery = ["cas-workflow"]
+cas-observe = ["cas-delivery", "cas-workflow"]
 cas-sessions = ["cas-delivery", "cas-workflow"]
-cas-hooks = ["cas-delivery", "cas-sessions", "cas-workflow"]
+cas-hooks = ["cas-delivery", "cas-observe", "cas-sessions", "cas-workflow"]
 
 # A crate whose installed host makes the application's authority decisions
 # (operator classification, process ownership, agent registration) may be a
@@ -62,7 +63,7 @@ cas-mcp-server = ["cas"]
 # Not counted, so moving wiring there is no real fall: a bare fn or closure passed as an argument, a field typed by a fn alias, an impl made by a macro.
 # List them: python3 scripts/check-crate-architecture.py --callbacks
 [callbacks]
-cas-cli-functions = 416
+cas-cli-functions = 381
 
 # Lists that decide review strictness by source path. A move that forgets one lowers
 # the bar silently, so every path in them must exist. A "module" entry is name.rs or

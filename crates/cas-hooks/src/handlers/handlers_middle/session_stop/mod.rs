@@ -1,5 +1,4 @@
 use crate::handlers::*;
-use crate::integration;
 
 pub fn add_loop_completion_note(
     cas_root: &std::path::Path,
@@ -529,7 +528,7 @@ pub fn emit_worker_final_git_state(
     let summary = format!(
         "checkpoint git-state: {} @ {} [{}] {} ahead:{} behind:{} PR: {}",
         gs.branch,
-        integration::head_sha_for_display(&gs.head_sha),
+        cas_observe::worker_git::head_sha_for_display(&gs.head_sha),
         dirty_tag,
         pushed_tag,
         gs.ahead,

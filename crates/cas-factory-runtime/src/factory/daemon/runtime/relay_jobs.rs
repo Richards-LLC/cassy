@@ -18,9 +18,9 @@
 //! generation in flight, so a late one is ignored, and writes are applied
 //! before reads (review M2/M3).
 
-use crate::factory::daemon::mcp_hooks::{
-    DeathRelay, UnstampedWorkerDeath, UsageLimitEvidence, mcp,
-};
+use crate::factory::daemon::mcp_hooks::mcp;
+use cas_observe::orphan_recovery::{DeathRelay, UnstampedWorkerDeath};
+use cas_observe::transcripts::UsageLimitEvidence;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

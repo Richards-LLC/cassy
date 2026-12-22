@@ -4865,6 +4865,7 @@ journeys:
   - crates/cas-factory-ops/src/artifacts/retention.rs
   - crates/cas-factory-ops/src/artifacts/retention/**
   - cas-cli/src/mcp/daemon_hooks.rs
+  - crates/cas-observe/src/**
   - cas-cli/src/ops/delivery_provenance.rs
   - crates/cas-hooks/src/delivery_provenance.rs
   - cas-cli/src/ops/factory_ops_host.rs
@@ -5053,6 +5054,7 @@ journeys:
   - crates/cas-mcp-server/src/tools/service/coordination_external_work.rs
   - crates/cas-mcp-server/src/tools/service/factory_ops.rs
   - crates/cas-mcp-server/src/tools/service/factory_ops/**
+  - crates/cas-observe/src/**
   - crates/cas-delivery/src/factory_auth_health.rs
   - crates/cas-workflow/src/finding_triage.rs
   - crates/cas-mcp-server/src/tools/core/task/lifecycle/epic_lane.rs
@@ -7086,6 +7088,9 @@ journeys:
   - cas-cli/src/cli/factory/wedged/**
   - crates/cas-mcp-server/src/tools/service/worker_liveness.rs
   - crates/cas-mcp-server/src/tools/service/worker_liveness/**
+  - crates/cas-observe/src/worker_git.rs
+  - crates/cas-observe/src/worker_liveness.rs
+  - crates/cas-observe/src/workers.rs
   - crates/cas-runtime/src/worker_process.rs
   - crates/cas-mcp-server/src/tools/service/factory_ops/worker_git.rs
   - cas-cli/src/ops/bridge.rs

@@ -807,7 +807,7 @@ pub fn test_7e85_no_in_flight_call_does_not_suppress_genuine_stall() {
 /// independent of the DirectorEventDetector plumbing above.
 // app-test #[test]
 pub fn test_09d0_transcript_confirms_stall_for_age_pure_cases() {
-    let transcript_fresh_window = integration::host().transcript_fresh_window();
+    let transcript_fresh_window = cas_observe::transcript_evidence::TRANSCRIPT_FRESH_WINDOW;
     assert!(
         !transcript_confirms_stall_for_age(
             Some(std::time::Duration::from_secs(5)),
@@ -847,7 +847,7 @@ pub fn test_09d0_transcript_confirms_stall_for_age_pure_cases() {
 /// transcript parsing has already recorded `in-flight tool call: false`.
 // app-test #[test]
 pub fn test_058e_background_process_suppresses_director_stall_alarm() {
-    let transcript_fresh_window = integration::host().transcript_fresh_window();
+    let transcript_fresh_window = cas_observe::transcript_evidence::TRANSCRIPT_FRESH_WINDOW;
     assert!(
         !transcript_confirms_stall_for_age_with_background(
             Some(std::time::Duration::from_secs(10 * 60)),
@@ -875,7 +875,7 @@ pub fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
     );
     assert_eq!(
         host.activity_fresh_window(SupervisorCli::Claude),
-        host.transcript_fresh_window()
+        cas_observe::transcript_evidence::TRANSCRIPT_FRESH_WINDOW
     );
     // cas-7e85: Grok kept at its own (unwidened) constant — deliberately NOT
     // the same value as Claude's TRANSCRIPT_FRESH_WINDOW anymore.

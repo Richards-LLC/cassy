@@ -27,7 +27,6 @@ use crate::factory_build_routing::Application;
 
 /// Account discovery and launch use the same profile policy as the CLI.
 pub trait FinalRootCleanupHooks {
-    fn is_account_profile_name(&self, name: &str) -> bool;
     fn claude_login_state(&self, profile: &str, folder: &Path) -> crate::account_registry::LoginState;
     fn launch_environment(
         &self,
@@ -368,7 +367,7 @@ pub fn discover_aliases(provider: Provider, home: &Path) -> io::Result<Vec<Accou
                 continue;
             };
             if provider.retiring().contains(&label.as_str())
-                || !Application.is_account_profile_name(name)
+                || !crate::login_prompt::is_account_profile_name(name)
                 || !real_dir(&entry.path())
             {
                 continue;

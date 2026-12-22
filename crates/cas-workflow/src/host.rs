@@ -24,7 +24,6 @@ pub trait WorkflowHost:
     + crate::factory_capacity_wait::FactoryCapacityHooks
     + crate::factory_ci_retry::CiRetryHooks
     + crate::factory_delivery_wake::DeliveryWakeHooks
-    + crate::factory_isolation::IsolationHooks
     + crate::factory_review_scratch::ReviewScratchHooks
     + crate::factory_session_scope::SessionScopeHooks
     + crate::factory_target_cache::TargetCacheHooks

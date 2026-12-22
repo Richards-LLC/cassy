@@ -46,10 +46,6 @@ impl HubFactoryHooks for HubFactoryHost {
         model_catalog::session_model_list(cli, dir, gateway_root, std::time::Duration::from_secs(15))
     }
 
-    fn pick_is_session_only(&self, cli: SupervisorCli) -> bool {
-        model_catalog::pick_is_session_only(cli)
-    }
-
     #[cfg(target_os = "linux")]
     fn create_daemon_scope(&self, name: &str) -> anyhow::Result<PathBuf> {
         use super::cgroup;
@@ -181,10 +177,6 @@ pub(crate) mod worker_tests {
                 #[cfg(feature = "mcp-proxy")]
                 None,
             ))
-        }
-
-        fn retire_dead_worker(root: &Path, name: &str) -> crate::Result<Option<usize>> {
-            service::factory_ops::retire_dead_worker_for_shutdown(root, name, None)
         }
 
         fn recover_worker_vanished(

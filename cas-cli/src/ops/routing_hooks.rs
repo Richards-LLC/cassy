@@ -75,13 +75,6 @@ impl BuildRoutingHooks for Host {
             Some(root.join("config.toml")),
         )
     }
-
-    fn worker_tool_prefix(&self, worker: &cas_types::Agent) -> &'static str {
-        factory_ops::worker_cli_from_agent(worker)
-            .backend()
-            .capabilities()
-            .tool_prefix
-    }
 }
 
 impl CiRetryHooks for Host {

@@ -879,7 +879,7 @@ fn read_wake_inputs(
         let cli = if is_supervisor {
             agent.metadata.get("supervisor_cli").and_then(|value| value.parse().ok()).unwrap_or(cas_mux::SupervisorCli::Claude)
         } else {
-            mcp().worker_cli_from_agent(agent)
+            cas_factory_ops::worker_cli::worker_cli_from_agent(agent)
         };
         let path = if is_supervisor && cli != cas_mux::SupervisorCli::Claude {
             agent.factory_session.as_deref().and_then(|session|

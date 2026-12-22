@@ -158,7 +158,7 @@ fn reset_stale_preassign_holder(
     let tasks = open_task_store_cached(cas_dir)
         .map_err(|e| format!("could not open task store to inspect '{holder}' hold: {e}"))?;
     if task.status == cas_types::TaskStatus::Blocked
-        && services().block_hold(tasks.as_ref(), &task.id)?
+        && cas_factory_ops::answered_blocker::read(tasks.as_ref(), &task.id)?
             .is_some_and(|hold| hold.who.starts_with(INTERRUPTED_HOLD_WHO))
     {
         return Err(format!(
@@ -289,13 +289,14 @@ pub fn settle_retired_worker_bindings_reporting(
     let recovered = if crate::factory_standby::holds(cas_dir, &agent.name) {
         Vec::new()
     } else {
-        services().recover_retired(
+        cas_recovery::worker_deaths::recover_worker_retired_on_request(
             cas_dir,
             agent_store,
             agent,
             held_task_ids,
             "worker terminated by shutdown request",
         )
+        .recovered_task_ids
     };
 
     // cas-7a94: clear pure Open pre-assigns and any binding the recovery

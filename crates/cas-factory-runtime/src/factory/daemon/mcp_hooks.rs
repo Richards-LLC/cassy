@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use cas_mux::SupervisorCli;
 use cas_observe::harness_observation::HarnessObservations;
-use cas_observe::orphan_recovery::{OrphanRecoverySummary, UnstampedWorkerDeath};
 use cas_store::{
     AgentStore, PromptQueueStore, QueuedPrompt, RequestChangesOutcome, SupervisorQueueStore,
     TaskStore,
@@ -47,19 +46,11 @@ pub struct OwningSupervisor {
     pub name: String,
 }
 
-/// Worker-death rows folded by one coalescing pass.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct WorkerDeathCoalesceReport {
-    pub families: usize,
-    pub duplicates: usize,
-}
-
 pub trait DaemonMcpHooks: Send + Sync {
     fn expired_dispatch_escalation_window_hours(&self) -> i64;
     fn lifecycle_source_prefix(&self) -> &'static str;
     fn verifier_factory_store_budget(&self) -> Duration;
     fn spawn_boot_verification_window_secs(&self) -> i64;
-    fn worker_death_coalesce_scan_limit(&self) -> usize;
 
     #[cfg(feature = "mcp-proxy")]
     fn load_proxy_config_for_process(
@@ -73,9 +64,6 @@ pub trait DaemonMcpHooks: Send + Sync {
         config: &'a cmcp_core::config::Config,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
 
-    fn supervisor_prefix(&self) -> &'static str;
-
-    fn answered_blocker_alert(&self, root: &Path, row: &QueuedPrompt) -> bool;
     fn current_hold_reason(&self, store: &dyn TaskStore, id: &str, who: &str) -> Option<String>;
     fn reason_is_operator_owned(&self, reason: &str) -> bool;
 
@@ -149,7 +137,6 @@ pub trait DaemonMcpHooks: Send + Sync {
         root: &Path,
         agent: &Agent,
     ) -> crate::factory_auth_health::AuthFailureEvidence;
-    fn worker_cli_from_agent(&self, agent: &Agent) -> SupervisorCli;
     fn worker_shutdown_state(&self, root: &Path, agent: &Agent) -> String;
 
     fn latest_turn_observations(&self, path: &Path, cli: SupervisorCli) -> HarnessObservations;
@@ -159,24 +146,6 @@ pub trait DaemonMcpHooks: Send + Sync {
         cli: SupervisorCli,
         after: DateTime<Utc>,
     ) -> Option<DateTime<Utc>>;
-
-    fn coalesce_pending_worker_deaths(
-        &self,
-        prompt_queue: &dyn PromptQueueStore,
-        supervisor_queue: Option<&dyn SupervisorQueueStore>,
-        rows: &[QueuedPrompt],
-    ) -> Result<WorkerDeathCoalesceReport, cas_store::StoreError>;
-    fn has_coalescible_worker_deaths(&self, rows: &[QueuedPrompt]) -> bool;
-    fn inject_unstamped_worker_death(&self, root: &Path, death: &UnstampedWorkerDeath) -> bool;
-    fn relay_worker_death(
-        &self,
-        root: &Path,
-        agents: &dyn AgentStore,
-        agent: &Agent,
-        summary: &OrphanRecoverySummary,
-        reason: &str,
-        exit: Option<&crate::prompt_revalidation::WorkerExitCause>,
-    );
 
     fn potentially_mutating_call(&self, tool: &str, action: &str) -> bool;
 

@@ -59,7 +59,7 @@ fn stall_nudge_resumed(
         cas_observe::transcripts::resolve_worker_transcript_path_for_account(
             agent.metadata.get("clone_path").map(String::as_str),
             agent.cc_session_id.as_deref().unwrap_or(&agent.id),
-            mcp().worker_cli_from_agent(agent),
+            cas_factory_ops::worker_cli::worker_cli_from_agent(agent),
             agent.metadata.get("worker_account_dir").map(String::as_str))
     }).and_then(|path| std::fs::metadata(path).ok())
         .and_then(|metadata| metadata.modified().ok())
@@ -170,7 +170,7 @@ pub fn read_row_facts(
     row: &cas_store::QueuedPrompt,
 ) -> RowFacts {
     let mut facts = RowFacts {
-        answered_blocker: mcp().answered_blocker_alert(cas_dir, row),
+        answered_blocker: cas_factory_ops::answered_blocker::answered_blocker_alert(cas_dir, row),
         wake_gate: queue.wake_gate_state(row.id).ok(),
         deferred_inbox: queue.deferred_inbox_state(row.id).ok().flatten(),
         assignment_stale: if match queue.is_abandonment_recovery(row.id) {
@@ -401,10 +401,10 @@ pub fn run_queue_select(
     // duplicates takes the writer to collapse them.
     let coalesce_deaths = !targets.is_empty() && {
         let target_refs: Vec<&str> = targets.iter().map(String::as_str).collect();
-        mcp().has_coalescible_worker_deaths(&queue.peek_for_targets(
+        cas_recovery::worker_deaths::has_coalescible_worker_deaths(&queue.peek_for_targets(
             &target_refs,
             Some(session),
-            mcp().worker_death_coalesce_scan_limit(),
+            cas_recovery::worker_deaths::WORKER_DEATH_COALESCE_SCAN_LIMIT,
         )?)
     };
 
@@ -576,7 +576,7 @@ fn coalesce_worker_deaths(
     let death_candidates = queue.peek_for_targets(
         targets,
         Some(session),
-        mcp().worker_death_coalesce_scan_limit(),
+        cas_recovery::worker_deaths::WORKER_DEATH_COALESCE_SCAN_LIMIT,
     )?;
     let supervisor_queue = super::super::prompt_queue_jobs::job_thread_store(
         "supervisor_queue",
@@ -584,7 +584,7 @@ fn coalesce_worker_deaths(
         |dir| Ok(crate::store::open_supervisor_queue_store(dir)?),
     )
     .ok();
-    match mcp().coalesce_pending_worker_deaths(
+    match cas_recovery::worker_deaths::coalesce_pending_worker_deaths(
         queue,
         supervisor_queue.as_deref(),
         &death_candidates,

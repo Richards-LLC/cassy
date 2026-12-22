@@ -5,6 +5,8 @@
 //! upstream accounts come from the hub's existing dashboard. Neither key nor
 //! address leaves this machine, and Codex Team accounts are never listed.
 use crate::account_registry::{Account, QuotaReading, UsageSource, UsageWindow};
+use cas_workflow::gateway_settings::dashboard;
+pub use cas_workflow::gateway_settings::{effective_gateway_settings, quota_on};
 use crate::hub::{HubRuntimeHooks, UsageReading};
 use crate::provider_quota::{
     HubAccountQuotaInput, ProviderQuotaSnapshot, ProviderQuotaSource, QuotaProvider,
@@ -111,85 +113,6 @@ pub struct GatewayInventory {
     pub team_accounts: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_read_at: Option<DateTime<Utc>>,
-}
-
-#[derive(serde::Deserialize, Default)]
-#[serde(default)]
-struct RawGatewayConfig {
-    enabled: Option<bool>,
-    endpoint: Option<String>,
-    key_file: Option<String>,
-    clients: Option<Vec<String>>,
-    dashboard: Option<String>,
-    dashboard_key_file: Option<String>,
-}
-
-fn read_project_gateway(path: &Path) -> RawGatewayConfig {
-    #[derive(serde::Deserialize, Default)]
-    #[serde(default)]
-    struct Factory {
-        gateway: RawGatewayConfig,
-    }
-    #[derive(serde::Deserialize, Default)]
-    #[serde(default)]
-    struct Document {
-        factory: Factory,
-    }
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| toml::from_str::<Document>(&raw).ok())
-        .map(|document| document.factory.gateway)
-        .unwrap_or_default()
-}
-
-/// Effective `[factory.gateway]` settings merging user `~/.cas/config.toml`,
-/// optional project `<cas_root>/config.toml`, and `CAS_FACTORY_GATEWAY`.
-/// An explicit project `enabled` overrides the user setting; otherwise user
-/// `enabled` applies machine-wide.
-pub fn effective_gateway_settings(
-    home: &Path,
-    project_cas_root: Option<&Path>,
-) -> FactoryGatewayConfig {
-    let user = cas_mux::gateway::user_settings(home);
-    let user_cas = home.join(".cas");
-    let project = project_cas_root
-        .filter(|root| {
-            let same = *root == user_cas.as_path()
-                || root
-                    .canonicalize()
-                    .ok()
-                    .zip(user_cas.canonicalize().ok())
-                    .is_some_and(|(a, b)| a == b);
-            !same
-        })
-        .map(|root| read_project_gateway(&root.join("config.toml")))
-        .unwrap_or_default();
-    let configured_enabled = project.enabled.unwrap_or(user.enabled);
-    let enabled = match std::env::var(cas_mux::gateway::ROUTE_ENV)
-        .ok()
-        .as_deref()
-        .map(str::trim)
-    {
-        Some("gateway") => true,
-        Some("direct") => false,
-        _ => configured_enabled,
-    };
-    let (dashboard, dashboard_key_file) =
-        if user.dashboard.as_deref().is_some_and(|url| !url.trim().is_empty()) {
-            (user.dashboard, user.dashboard_key_file)
-        } else if project.dashboard.as_deref().is_some_and(|url| !url.trim().is_empty()) {
-            (project.dashboard, project.dashboard_key_file)
-        } else {
-            (None, None)
-        };
-    FactoryGatewayConfig {
-        enabled,
-        endpoint: project.endpoint.or(user.endpoint),
-        key_file: project.key_file.or(user.key_file),
-        clients: project.clients.or(user.clients),
-        dashboard,
-        dashboard_key_file,
-    }
 }
 
 /// Whether machine-level Home Gateway unified mode is enabled.
@@ -404,15 +327,6 @@ pub fn provider_quota(
         let _ = cas_runtime::fs_stamp::atomic_write(&cache_path, &payload);
     }
     snapshot
-}
-
-/// Whether the user-level dashboard is configured, so the hub is the only usage source.
-pub fn quota_on(home: &Path) -> bool {
-    dashboard(&cas_mux::gateway::user_settings(home)).is_some()
-}
-
-fn dashboard(settings: &cas_types::factory_gateway::FactoryGatewayConfig) -> Option<&str> {
-    settings.dashboard.as_deref().filter(|url| !url.trim().is_empty())
 }
 
 /// `None` when no dashboard is configured, else the hub's quotas or why they're unreadable.

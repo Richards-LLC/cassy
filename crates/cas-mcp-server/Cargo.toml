@@ -38,6 +38,7 @@ cas-landing = { path = "../cas-landing" }
 cas-workflow = { path = "../cas-workflow" }
 cas-delivery = { path = "../cas-delivery" }
 cas-observe = { path = "../cas-observe" }
+cas-recovery = { path = "../cas-recovery" }
 cas-sessions = { path = "../cas-sessions" }
 cmcp_core = { package = "code-mode-mcp", path = "../cas-mcp-proxy", optional = true }
 

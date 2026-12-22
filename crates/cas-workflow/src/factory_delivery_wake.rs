@@ -19,7 +19,6 @@ pub trait DeliveryWakeHooks {
     fn worker_supervisor_id(&self, agents: &dyn AgentStore, session: Option<&str>) -> Option<String>;
     fn live_session_supervisors(&self, agents: &dyn AgentStore, session: &str) -> Vec<String>;
     fn notice_recipient_id(&self, agents: &dyn AgentStore, session: Option<&str>) -> String;
-    fn supervisor_prefix(&self) -> &'static str;
 
     fn normalize_target(&self, target: &str) -> String;
     fn local_workflow_defined(&self, project: &Path, selector: &str) -> bool;
@@ -519,7 +518,7 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
         )?;
     }
     if recoveries.is_empty() { return Ok(()) }
-    let prefix = Application.supervisor_prefix();
+    let prefix = cas_factory_ops::tool_prefix::supervisor_prefix();
     for ((_, kind), (recipient, action, mut entries)) in recoveries {
         entries.sort();
         let detail = entries.iter().map(|entry| match &entry.recovery {
@@ -792,7 +791,7 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
             }
             _ => "no merge was attempted".into(),
         };
-        let prefix = Application.supervisor_prefix();
+        let prefix = cas_factory_ops::tool_prefix::supervisor_prefix();
         crate::supervisor_notices::enqueue_once(
             root, &crate::supervisor_notices::Recipient::agent(&supervisor), "green_unmerged_delivery",
             &format!(

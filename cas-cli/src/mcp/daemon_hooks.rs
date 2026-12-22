@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use cas_mux::SupervisorCli;
 use cas_observe::harness_observation::HarnessObservations;
-use cas_observe::orphan_recovery::{OrphanRecoverySummary, UnstampedWorkerDeath};
 use cas_store::{
     AgentStore, PromptQueueStore, QueuedPrompt, RequestChangesOutcome, SupervisorQueueStore,
     TaskStore,
@@ -18,7 +17,6 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::tools::core::{
-    guidance,
     task::{
         self, block_hold,
         lifecycle::{close_ops, supervisor_push},
@@ -30,9 +28,8 @@ use super::tools::service::{
     self,
     agent_search_system::message,
     factory_ops,
-    harness_observation, orphan_recovery,
+    harness_observation,
 };
-use crate::prompt_revalidation::WorkerExitCause;
 use crate::ui::factory::daemon::mcp_hooks::{self as hooks, DaemonMcpHooks};
 
 struct McpHost;
@@ -78,10 +75,6 @@ impl DaemonMcpHooks for McpHost {
         factory_ops::SPAWN_BOOT_VERIFICATION_WINDOW_SECS
     }
 
-    fn worker_death_coalesce_scan_limit(&self) -> usize {
-        orphan_recovery::WORKER_DEATH_COALESCE_SCAN_LIMIT
-    }
-
     #[cfg(feature = "mcp-proxy")]
     fn load_proxy_config_for_process(
         &self,
@@ -97,14 +90,6 @@ impl DaemonMcpHooks for McpHost {
         config: &'a cmcp_core::config::Config,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         Box::pin(super::install_proxy_policy(engine, config))
-    }
-
-    fn supervisor_prefix(&self) -> &'static str {
-        guidance::supervisor_prefix()
-    }
-
-    fn answered_blocker_alert(&self, root: &Path, row: &QueuedPrompt) -> bool {
-        block_hold::answered_blocker_alert(root, row)
     }
 
     fn current_hold_reason(&self, store: &dyn TaskStore, id: &str, who: &str) -> Option<String> {
@@ -262,10 +247,6 @@ impl DaemonMcpHooks for McpHost {
         factory_ops::worker_auth_failure_evidence(root, agent)
     }
 
-    fn worker_cli_from_agent(&self, agent: &Agent) -> SupervisorCli {
-        factory_ops::worker_cli_from_agent(agent)
-    }
-
     fn worker_shutdown_state(&self, root: &Path, agent: &Agent) -> String {
         factory_ops::worker_shutdown_state(root, agent)
     }
@@ -285,40 +266,6 @@ impl DaemonMcpHooks for McpHost {
         after: DateTime<Utc>,
     ) -> Option<DateTime<Utc>> {
         harness_observation::turn_completion_after(path, cli, after)
-    }
-
-    fn coalesce_pending_worker_deaths(
-        &self,
-        prompt_queue: &dyn PromptQueueStore,
-        supervisor_queue: Option<&dyn SupervisorQueueStore>,
-        rows: &[QueuedPrompt],
-    ) -> Result<hooks::WorkerDeathCoalesceReport, cas_store::StoreError> {
-        orphan_recovery::coalesce_pending_worker_deaths(prompt_queue, supervisor_queue, rows).map(
-            |report| hooks::WorkerDeathCoalesceReport {
-                families: report.families,
-                duplicates: report.duplicates,
-            },
-        )
-    }
-
-    fn has_coalescible_worker_deaths(&self, rows: &[QueuedPrompt]) -> bool {
-        orphan_recovery::has_coalescible_worker_deaths(rows)
-    }
-
-    fn inject_unstamped_worker_death(&self, root: &Path, death: &UnstampedWorkerDeath) -> bool {
-        orphan_recovery::inject_unstamped_worker_death(root, death)
-    }
-
-    fn relay_worker_death(
-        &self,
-        root: &Path,
-        agents: &dyn AgentStore,
-        agent: &Agent,
-        summary: &OrphanRecoverySummary,
-        reason: &str,
-        exit: Option<&WorkerExitCause>,
-    ) {
-        orphan_recovery::relay_worker_death(root, agents, agent, summary, reason, exit)
     }
 
     fn potentially_mutating_call(&self, tool: &str, action: &str) -> bool {
@@ -488,14 +435,6 @@ mod test_bindings {
 
         fn peer_copy_text(&self, sender: &str, recipient: &str, text: &str) -> String {
             message::peer_copy_text(sender, recipient, text)
-        }
-
-        fn shutdown_guards(
-            &self,
-            root: &Path,
-            workers: [&str; 1],
-        ) -> Result<Vec<std::fs::File>, String> {
-            service::close_continuation::shutdown_guards(root, workers)
         }
 
         fn worker_context_usage(

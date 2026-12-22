@@ -9,7 +9,6 @@ pub use crate::host::Application;
 pub trait WorkerHooks {
     fn try_shutdown_guard(&self, root: &Path, worker: &str) -> Result<Option<File>, String>;
     fn transcript_path(&self, root: &Path, worker: &Agent) -> Option<PathBuf>;
-    fn worker_cli(&self, worker: &Agent) -> cas_mux::SupervisorCli;
     /// The worker's latest-call occupancy and, when the harness reports it,
     /// its model window (the same accounting as the worker's MCP notice).
     fn context_usage(
@@ -252,7 +251,7 @@ pub fn reconcile_context(
     task: &Task,
     transcript: Option<&Path>,
 ) -> crate::Result<()> {
-    let cli = Application.worker_cli(worker);
+    let cli = cas_factory_ops::worker_cli::worker_cli_from_agent(worker);
     if !matches!(
         cli,
         cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex

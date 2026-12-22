@@ -230,7 +230,6 @@ mod tests {
             worker_stale_secs: 30,
             quality_reports: |_, _| Ok(serde_json::Value::Null),
             end_session: |_| Ok(None),
-            validate_profile: |_, _| Ok(()),
             summarize_account: |_, _| None,
             check_usage: |_, _, _| axum::response::IntoResponse::into_response(()),
             gateway_reason: |source| match source {

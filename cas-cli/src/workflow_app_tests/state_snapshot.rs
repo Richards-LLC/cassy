@@ -207,6 +207,55 @@ fn claude_snapshot_is_bounded_shared_and_reset_after_start_compaction_clear() {
             .unwrap()
             .contains(&format!("msg {red}"))
     );
+    // cas-244b8b12: open work that can start is named in one line, three ids
+    // at most. Until now nothing could start, so there was no such line.
+    assert!(!resolved.contains("can start now"));
+    for n in 0..4 {
+        tasks
+            .add(&crate::types::Task::new(format!("cas-snapshot-open-{n}"), "open fixture".into()))
+            .unwrap();
+    }
+    let offered = surface(&root, &tool).unwrap();
+    assert_eq!(
+        offered.lines().filter(|line| line.starts_with("can start now")).collect::<Vec<_>>(),
+        ["can start now: cas-snapshot-open-0 (files unknown), cas-snapshot-open-1 (files unknown), \
+          cas-snapshot-open-2 (files unknown)"]
+    );
+    let line = || {
+        let state = cas_workflow::state_snapshot::render(&root, "snapshot-factory", "snapshot-supervisor").unwrap();
+        state.text.lines().filter(|line| line.starts_with("can start now")).map(str::to_owned).collect::<Vec<_>>()
+    };
+    let change = |id: &str, edit: &dyn Fn(&mut crate::types::Task)| {
+        let mut task = tasks.get(id).unwrap();
+        edit(&mut task);
+        tasks.update(&task).unwrap();
+    };
+    // The answer is reused for a minute while no task starts or ends, so a
+    // new priority waits for the next read.
+    change("cas-snapshot-open-3", &|task| task.priority = crate::types::Priority(0));
+    assert_eq!(line(), offered.lines().filter(|line| line.starts_with("can start now")).collect::<Vec<_>>());
+    // A start is a new read: the started task leaves the line.
+    let start = |id: &str, worker: &'static str| {
+        change(id, &|task| {
+            task.status = TaskStatus::InProgress;
+            task.assignee = Some(worker.into());
+        });
+    };
+    start("cas-snapshot-open-0", "snapshot-worker");
+    assert_eq!(
+        line(),
+        ["can start now: cas-snapshot-open-3 (files unknown), cas-snapshot-open-1 (files unknown), \
+          cas-snapshot-open-2 (files unknown)"]
+    );
+    // No free worker slot at the next start: the line is gone.
+    let mut busy = crate::types::Agent::new_with_role("busy-id".into(), "busy-worker".into(), AgentRole::Worker);
+    busy.pid = Some(std::process::id());
+    crate::store::open_agent_store(&root).unwrap().register(&busy).unwrap();
+    let mut config = crate::config::Config::load(&root).unwrap();
+    config.factory.get_or_insert_with(Default::default).max_workers = Some(1);
+    config.save(&root).unwrap();
+    start("cas-snapshot-open-1", "busy-worker");
+    assert!(line().is_empty(), "{:?}", line());
 }
 
 #[test]

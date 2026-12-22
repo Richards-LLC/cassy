@@ -2,7 +2,7 @@
 name = "cas"
 # Tests are modules of the explicit harnesses below; do not auto-link each source.
 autotests = false
-version = "5.20.0"
+version = "5.21.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Coding Agent System - unified tasks, memory, rules, and skills for AI agents"
@@ -80,6 +80,7 @@ cas-factory-ops = { path = "../crates/cas-factory-ops" }
 cas-workflow = { path = "../crates/cas-workflow" }
 cas-delivery = { path = "../crates/cas-delivery" }
 cas-observe = { path = "../crates/cas-observe" }
+cas-recovery = { path = "../crates/cas-recovery" }
 cas-sessions = { path = "../crates/cas-sessions" }
 cas-factory-runtime = { path = "../crates/cas-factory-runtime" }
 cas-hooks = { path = "../crates/cas-hooks" }

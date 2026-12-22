@@ -543,8 +543,7 @@ pub fn adopt_recorded_delivery_advice(worker_name: &str, task_id: &str) -> Strin
          to_agent={worker_name} adopt_branch=true` (a supervisor adds `supervisor_override=true`) \
          from a clean checkout; it moves you onto '{own}' at the recorded tip, then retry \
          `{prefix}task action=start id={task_id}`.",
-        // `CloudWorkflowHooks` has a method of the same name.
-        prefix = IsolationHooks::caller_prefix(&*Application),
+        prefix = cas_factory_ops::tool_prefix::caller_prefix(),
         own = worker_task_branch(worker_name, task_id),
     )
 }
@@ -988,10 +987,6 @@ pub fn stage_dead_worker_cleanup(
 }
 
 pub use crate::host::Application;
-
-pub trait IsolationHooks {
-    fn caller_prefix(&self) -> &'static str;
-}
 
 #[cfg(test)]
 mod tests {

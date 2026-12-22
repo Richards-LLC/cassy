@@ -551,6 +551,7 @@ CRATE_SUITES = {
     "crates/cas-mcp-server/": "integration_factory",
     "crates/cas-workflow/": "integration_factory",
     "crates/cas-observe/": "integration_factory",
+    "crates/cas-recovery/": "integration_factory",
     "crates/cas-repo-facts/": "integration_factory",
     "crates/cas-landing/": "integration_factory",
     "crates/cas-sessions/": "integration_factory",

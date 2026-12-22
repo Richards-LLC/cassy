@@ -3,6 +3,7 @@ use std::any::Any;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
+use cas_recovery::close_guards;
 use cas_store::{AgentStore, TaskStore};
 use cas_types::{Agent, Task};
 use chrono::{DateTime, Utc};
@@ -13,7 +14,7 @@ use crate::mcp::tools::core::task::{
     lifecycle::{review_tier, supervisor_push},
     repeat_review,
 };
-use crate::mcp::tools::service::{close_continuation, factory_ops};
+use crate::mcp::tools::service::factory_ops;
 use crate::ops::workflow_host::Host;
 use crate::supervisor_auto_clear::AutoClearHooks;
 use crate::supervisor_continuity::ContinuityHooks;
@@ -24,15 +25,11 @@ use crate::worker_task_queue::{QueueHooks, WorkflowContext};
 
 impl WorkerHooks for Host {
     fn try_shutdown_guard(&self, root: &Path, worker: &str) -> Result<Option<File>, String> {
-        close_continuation::try_shutdown_guard(root, worker)
+        close_guards::try_shutdown_guard(root, worker)
     }
 
     fn transcript_path(&self, root: &Path, worker: &Agent) -> Option<PathBuf> {
         factory_ops::worker_transcript_path_for_agent(root, worker)
-    }
-
-    fn worker_cli(&self, worker: &Agent) -> cas_mux::SupervisorCli {
-        factory_ops::worker_cli_from_agent(worker)
     }
 
     fn context_usage(

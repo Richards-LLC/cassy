@@ -1,5 +1,4 @@
 use cas_factory::AutoPromptConfig;
-use cas_mux::SupervisorCli;
 use serde::{Deserialize, Serialize};
 
 use super::QaRegistryConfig;
@@ -2172,61 +2171,6 @@ impl LlmConfig {
                 .and_then(cas_factory::model_harness)
                 .map_or(STOCK_WORKER_HARNESS, |cli| cli.backend().name()),
             (None, _) => "claude",
-        }
-    }
-
-    /// Resolve the model for a given role.
-    ///
-    /// Three-step fallback chain (cas-05e3):
-    /// 1. `[llm.<role>.model]` — role-specific override (highest priority).
-    /// 2. `[llm.model]` — top-level fallback (preserves the existing-user
-    ///    case where a single top-level model is meant to apply to all roles).
-    /// 3. Workers use their harness default. Other roles return `None`.
-    pub fn model_for_role(&self, role: &str) -> Option<&str> {
-        let role_override = match role {
-            "supervisor" => self.supervisor.as_ref().and_then(|r| r.model.as_deref()),
-            "worker" => self.worker.as_ref().and_then(|r| r.model.as_deref()),
-            _ => None,
-        };
-        let resolved = role_override.or(self.model.as_deref());
-        match (resolved, role) {
-            (Some(_), _) => resolved,
-            (None, "worker") => Some(cas_factory::default_worker_model_for_cli(
-                self.harness_for_role(role).parse().unwrap_or(SupervisorCli::Claude),
-            )),
-            (None, _) => None,
-        }
-    }
-
-    /// Resolve the reasoning effort for a given role.
-    ///
-    /// Three-step fallback chain (cas-05e3):
-    /// 1. `[llm.<role>.reasoning_effort]` — role-specific override.
-    /// 2. `[llm.reasoning_effort]` — top-level fallback.
-    /// 3. Workers use the selected recipe's effort. Other roles return `None`.
-    pub fn reasoning_effort_for_role(&self, role: &str) -> Option<&str> {
-        let role_override = match role {
-            "supervisor" => self
-                .supervisor
-                .as_ref()
-                .and_then(|r| r.reasoning_effort.as_deref()),
-            "worker" => self
-                .worker
-                .as_ref()
-                .and_then(|r| r.reasoning_effort.as_deref()),
-            _ => None,
-        };
-        let resolved = role_override.or(self.reasoning_effort.as_deref());
-        match (resolved, role) {
-            (Some(_), _) => resolved,
-            (None, "worker") => {
-                let cli = self.harness_for_role(role).parse().unwrap_or(SupervisorCli::Claude);
-                let effort = self.model_for_role(role)
-                    .and_then(|model| cas_factory::default_effort_for_model(cli, model))
-                    .unwrap_or_else(|| cas_factory::default_worker_effort_for_cli(cli));
-                Some(effort.as_str())
-            }
-            (None, _) => None,
         }
     }
 }

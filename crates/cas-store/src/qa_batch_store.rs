@@ -1,7 +1,7 @@
 //! Immutable, project-scoped staging QA receipts (GH #1203).
 use crate::{Result, error::StoreError};
 use chrono::Utc;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -297,11 +297,86 @@ fn receipts_for_task(
         .collect())
 }
 
+/// Lease release reason of a completed supervisor branch recovery; the full
+/// recovered head follows it. Callers cannot choose a release reason, so the
+/// append-only lease history is the durable recovery record.
+pub const BRANCH_RECOVERY_COMPLETED: &str = "supervisor branch recovery completed at ";
+/// Release reason of a recovery that did not finish. Never a recovery record.
+pub const BRANCH_RECOVERY_INCOMPLETE: &str = "supervisor branch recovery incomplete";
+/// Written before cas-f739 for finished and failed recoveries alike,
+/// without the head.
+const LEGACY_BRANCH_RECOVERY: &str = "bounded supervisor branch recovery ended";
+
+/// One agent's only involvement in a task: moving a stranded branch at `head`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchRecovery {
+    pub agent_id: String,
+    pub head: String,
+    /// The record predates [`BRANCH_RECOVERY_COMPLETED`]: `head` is the anchor
+    /// recorded before the recovery, and completion must be proven elsewhere.
+    pub legacy: bool,
+}
+
+/// The task's one completed branch recovery, when every lease its agent ever
+/// held on the task was for a recovery. `None` when any of that is unproven.
+pub fn branch_recovery(root: &Path, task: &str) -> Result<Option<BranchRecovery>> {
+    let conn = crate::shared_db::shared_connection(&root.join("cas.db"))?;
+    let guard = crate::shared_db::lock_connection(&conn)?;
+    let mut stmt = guard.prepare(
+        "SELECT agent_id, event_type, timestamp, COALESCE(reason, ''), COALESCE(previous_agent_id, '')
+         FROM task_lease_history WHERE task_id = ?1 AND event_type != 'renewed' ORDER BY id",
+    )?;
+    let rows = stmt
+        .query_map([task], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+        })?
+        .collect::<rusqlite::Result<Vec<(String, String, String, String, String)>>>()?;
+    let finished = |reason: &str| reason == LEGACY_BRANCH_RECOVERY || reason.starts_with(BRANCH_RECOVERY_COMPLETED);
+    let mut completed = rows.iter().filter(|row| finished(&row.3));
+    let (Some(done), None) = (completed.next(), completed.next()) else { return Ok(None) };
+    let agent_id = &done.0;
+    let own: Vec<_> = rows.iter().filter(|row| &row.0 == agent_id || &row.4 == agent_id).collect();
+    let mut claimed_at = None;
+    for lease in own.chunks(2) {
+        let [claim, release] = lease else { return Ok(None) };
+        if claim.1 != "claimed" || release.1 != "released"
+            || !(finished(&release.3) || release.3 == BRANCH_RECOVERY_INCOMPLETE)
+        {
+            return Ok(None);
+        }
+        if finished(&release.3) {
+            claimed_at = Some(&claim.2);
+        }
+    }
+    let Some(claimed_at) = claimed_at else { return Ok(None) };
+    if let Some(head) = done.3.strip_prefix(BRANCH_RECOVERY_COMPLETED) {
+        return Ok(Some(BranchRecovery { agent_id: agent_id.clone(), head: head.into(), legacy: false }));
+    }
+    // The newest delivery cycle, untouched since before the recovery's claim.
+    let cycle: Option<(String, String)> = guard
+        .query_row(
+            "SELECT anchors, updated_at FROM delivery_cycles WHERE task_id = ?1 ORDER BY cycle DESC LIMIT 1",
+            [task],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((anchors, updated_at)) = cycle else { return Ok(None) };
+    let time = |value: &str| chrono::DateTime::parse_from_rfc3339(value).ok();
+    if !time(&updated_at).zip(time(claimed_at)).is_some_and(|(updated, claimed)| updated < claimed) {
+        return Ok(None);
+    }
+    Ok(serde_json::from_str::<Vec<String>>(&anchors)?
+        .pop()
+        .map(|head| BranchRecovery { agent_id: agent_id.clone(), head, legacy: true }))
+}
+
 /// Every recorded implementer identity, across all assignment/delivery cycles.
 /// Read existing audit tables without installing schemas or truncating history.
 /// Integration/verifier event actors are deliberately excluded: merging or
 /// verifying another worker's delivery does not make someone its implementer.
-pub fn qa_task_implementation_actors(root: &Path, task: &str) -> Result<Vec<String>> {
+/// `recovered_by` names an agent whose only leases were a branch recovery
+/// ([`branch_recovery`]), so its lease rows are not authorship.
+pub fn qa_task_implementation_actors(root: &Path, task: &str, recovered_by: Option<&str>) -> Result<Vec<String>> {
     let conn = crate::shared_db::shared_connection(&root.join("cas.db"))?;
     let guard = crate::shared_db::lock_connection(&conn)?;
     let mut actors = std::collections::BTreeSet::new();
@@ -329,7 +404,8 @@ pub fn qa_task_implementation_actors(root: &Path, task: &str) -> Result<Vec<Stri
             ))?;
             for actor in stmt.query_map([task], |row| row.get::<_, String>(0))? {
                 let actor = actor?;
-                if !actor.trim().is_empty() {
+                let recovery_lease = table.starts_with("task_lease") && recovered_by == Some(actor.as_str());
+                if !actor.trim().is_empty() && !recovery_lease {
                     actors.insert(actor);
                 }
             }
@@ -346,7 +422,7 @@ mod tests {
     fn qa_batch_store_all_recorded_implementation_actors_cas_d697() {
         let root = tempfile::tempdir().unwrap();
         assert!(
-            qa_task_implementation_actors(root.path(), "cas-one")
+            qa_task_implementation_actors(root.path(), "cas-one", None)
                 .unwrap()
                 .is_empty()
         );
@@ -383,7 +459,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            qa_task_implementation_actors(root.path(), "cas-one").unwrap(),
+            qa_task_implementation_actors(root.path(), "cas-one", None).unwrap(),
             vec![
                 "delivery-id",
                 "delivery-name",

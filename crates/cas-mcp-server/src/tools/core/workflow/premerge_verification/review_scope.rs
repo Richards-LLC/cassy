@@ -52,16 +52,43 @@ fn criteria(text: &str) -> Vec<&str> {
     starts.iter().zip(ends).map(|(&start, end)| text[start..end].trim()).collect()
 }
 
+/// Every earlier review round, oldest first: each verdict with its findings, and
+/// each unrecorded rejection a supervisor passed on. `repair` is what
+/// the delivery then changed, up to the next round or this `review`.
+pub(super) fn earlier_reviews(core: &CasCore, task: &Task, dispatch: &str, review: &serde_json::Value)
+    -> Result<Vec<serde_json::Value>, String>
+{
+    let mut rounds: Vec<_> = reviewed_history(core, task, dispatch)?.into_iter().map(|verdict| {
+        let scope: Option<Scope> = verdict.dispatch_id.as_deref()
+            .and_then(|id| std::fs::read(path(&core.cas_root, id)).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let findings: Vec<_> = verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue)).collect();
+        (verdict.created_at, scope.map(|scope| scope.head), serde_json::json!({
+            "verdict":verdict.id, "status":verdict.status, "summary":verdict.summary, "findings":findings}))
+    }).collect();
+    for (at, returned) in crate::tools::core::task::repeat_review::supervisor_returns(&core.cas_root, &task.id).map_err(|e| e.to_string())? {
+        if returned["rejection"] != true { continue; }
+        rounds.push((at, returned["head"].as_str().map(str::to_owned), serde_json::json!({"status":"returned by the supervisor", "summary":returned["reason"]})));
+    }
+    rounds.sort_by_key(|(at, ..)| *at);
+    let text = |key: &str| review[key].as_str().map(str::to_owned);
+    let (repository, base, mut next) = (text("repository"), text("base"), text("head"));
+    for (_, head, round) in rounds.iter_mut().rev() {
+        if let (Some(repository), Some(base), Some(head), Some(next)) = (&repository, &base, head.as_ref(), &next) {
+            round["repair"] = serde_json::json!(git(Path::new(repository), &["log", "--reverse", "--no-merges", "--stat",
+                "--format=%h %s%n%b", next, &format!("^{head}"), &format!("^{base}")]).ok());
+        }
+        round["reviewed_sha"] = serde_json::json!(head);
+        next = head.clone().or(next);
+    }
+    Ok(rounds.into_iter().map(|(_, _, round)| round).collect())
+}
+
 /// The scope of an independent review: the whole delivery, whatever earlier
-/// rounds covered, with every earlier verdict's findings.
+/// rounds covered.
 pub(super) fn independent(core: &CasCore, task: &Task) -> Result<serde_json::Value, String> {
     let history = reviewed_history(core, task, "")?;
-    let earlier: Vec<_> = history.iter().rev().map(|verdict| serde_json::json!({
-        "verdict":verdict.id, "status":verdict.status, "summary":verdict.summary,
-        "findings":verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue)).collect::<Vec<_>>(),
-    })).collect();
-    let mut review = serde_json::json!({"mode":"full", "reason":"independent_review",
-        "earlier_reviews":earlier, "known_limits":known_limits(&history)});
+    let mut review = serde_json::json!({"mode":"full", "reason":"independent_review", "known_limits":known_limits(&history)});
     let start = task.deliverables.factory_branch_start.as_ref();
     let Some(target) = task.deliverables.work_target.as_ref().or(start.map(|start| &start.work_target)) else { return Ok(review); };
     let repository = crate::tools::core::task::repo_context::resolve_repo_context(&core.cas_root, target)?.repo_root;
@@ -206,7 +233,7 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
     }
     let (consumers, consumer_search_complete) = find_consumers(&current, &symbols, &changed)?;
     Ok(serde_json::json!({
-        "mode":"delta", "prior_reviewed_sha":previous.head, "head":current.head,
+        "mode":"delta", "prior_reviewed_sha":previous.head, "base":current.base, "head":current.head,
         "prior_blocking_findings":blocking, "known_limits":known_limits,
         "prior_verdict":prior.summary, "diff":diff, "consumer_candidates":consumers,
         "consumer_symbols":symbols, "consumer_search_complete":consumer_search_complete,

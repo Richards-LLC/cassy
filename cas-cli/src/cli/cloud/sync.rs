@@ -362,7 +362,18 @@ pub(crate) fn print_backfill_notice(cli: &Cli, outcome: &BackfillOutcome) {
 /// `execute_team_push` / `execute_team_pull`.
 #[doc(hidden)]
 pub fn execute_sync(args: &CloudSyncArgs, cli: &Cli, cas_root: &Path) -> anyhow::Result<()> {
-    execute_sync_with_output(args, cli, cas_root, Some(&mut io::stdout())).map(|_| ())
+    let summaries = execute_sync_with_output(args, cli, cas_root, Some(&mut io::stdout()))?;
+    let complete = summaries
+        .iter()
+        .filter(|summary| summary.is_pull())
+        .try_for_each(super::require_complete_pull);
+    if args.background
+        && let Err(error) = &complete
+    {
+        eprintln!("Error: {error}");
+        std::process::exit(crate::cloud::sync_lease::SYNC_INCOMPLETE_EXIT);
+    }
+    complete
 }
 
 /// Execute a cloud sync and return the display-ready summaries for the

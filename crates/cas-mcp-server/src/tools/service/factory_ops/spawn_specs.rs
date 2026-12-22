@@ -1,6 +1,7 @@
 //! Spawn spec resolution: model/harness validation, lane specs, account recommendation and warnings.
 
 use super::*;
+use cas_factory::Source;
 
 /// cas-28a4 (GH #71): which worker CLI a model slug belongs to.
 ///
@@ -308,69 +309,20 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
         worker_spec_jsons: worker_spec_jsons.clone(),
         ..Default::default()
     };
-    let llm = cas_factory::configured_worker_llm_defaults(&sources)
-        .map_err(|error| format!("failed to resolve worker LLM config: {error}"))?;
-    let configured: Vec<(bool, bool, bool)> = (0..slots)
-        .map(|slot| {
-            Ok((
-                cas_factory::worker_slot_cli_configured(slot, &sources)
-                    .map_err(|e| format!("failed to inspect worker cli config: {e}"))?,
-                cas_factory::worker_slot_effort_configured(slot, &sources)
-                    .map_err(|e| format!("failed to inspect worker effort config: {e}"))?,
-                cas_factory::worker_slot_model_configured(slot, &sources)
-                    .map_err(|e| format!("failed to inspect worker model config: {e}"))?,
-            ))
-        })
-        .collect::<Result<_, String>>()?;
-    let mut specs = cas_factory::resolve_specs(slots, sources)
-        .map_err(|e| format!("failed to resolve worker spec: {e}"))?;
+    let resolved = cas_factory::resolve_workers(slots, &sources)
+        .map_err(|e| format!("spawn refused: {e}"))?;
     let opencode_accepted_efforts = configured_opencode_efforts(project_config.as_deref())?;
     let mut source_notices = Vec::new();
     // Slots whose model is only the registry's stock default, the one kind of
     // model that may fall back when an account's catalogue lacks it (cas-3857).
     let mut registry_model = Vec::new();
 
-    // Apply role fallbacks only to fields omitted by factory recipes and
-    // the request. Lane requests bypass this cascade entirely.
-    for (slot, spec) in specs.iter_mut().enumerate() {
-        let override_value = worker_spec_jsons
-            .get(slot)
-            .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok());
-        let override_has = |field| {
-            override_value
-                .as_ref()
-                .and_then(|value| value.get(field))
-                .is_some_and(|value| !value.is_null())
-        };
-        let cli_explicit = cli.is_some() || override_has("cli");
-        let model_explicit = model.is_some() || override_has("model");
-        let effort_explicit = effort.is_some() || override_has("effort");
-        let (configured_cli, configured_effort, configured_model) = configured[slot];
-        let source = |explicit, factory, llm| {
-            if explicit {
-                "explicit"
-            } else if factory {
-                "factory config"
-            } else if llm {
-                "llm config"
-            } else {
-                "registry"
-            }
-        };
-        let mut cli_source = source(cli_explicit, configured_cli, llm.cli.is_some());
-
-        if !cli_explicit
-            && !configured_cli
-            && let Some(cli) = llm.cli
-        {
-            spec.cli = cli;
-        }
-        if !cli_explicit
-            && !configured_cli
-            && llm.cli.is_none()
-            && !model_explicit
-            && !configured_model
-            && llm.model.is_none()
+    let mut specs = Vec::with_capacity(slots);
+    for (slot, worker) in resolved.into_iter().enumerate() {
+        let mut spec = worker.spec;
+        let mut cli_source = worker.cli.to_string();
+        if worker.cli == Source::Stock
+            && worker.model == Source::Stock
             && let Some(quota) = quota
         {
             let claude_model = canonical_frontier_model_for_cli(cas_mux::SupervisorCli::Claude);
@@ -406,78 +358,11 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
             };
             spec.cli = chosen;
             if chosen != cas_mux::SupervisorCli::Claude {
-                cli_source = if quota.is_ok() { "quota" } else { "gateway" };
-            }
-        } else if !cli_explicit && !configured_cli && llm.cli.is_none()
-            && let Some(cli) = spec.model.as_deref().or(llm.model.as_deref()).and_then(cli_for_model_slug)
-        {
-            spec.cli = cli;
-        }
-        // cas-28a4 (GH #71): an unambiguous per-worker model slug is the
-        // strongest per-slot statement of intent when cli was omitted.
-        let requested_model = override_value
-            .as_ref()
-            .and_then(|value| value.get("model"))
-            .and_then(serde_json::Value::as_str)
-            .or(model);
-        if !cli_explicit {
-            if let Some(model_cli) = requested_model.and_then(cli_for_model_slug) {
-                if model_cli != spec.cli {
-                    tracing::info!(
-                        target: "cas::factory",
-                        requested_model = %requested_model.unwrap_or_default(),
-                        resolved_cli = %spec.cli.backend().name(),
-                        model_cli = %model_cli.backend().name(),
-                        slot = slot + 1,
-                        "cas-28a4: explicit model slug overrides the resolved default cli"
-                    );
-                    spec.cli = model_cli;
-                    cli_source = "explicit model";
-                }
+                cli_source = if quota.is_ok() { "quota" } else { "gateway" }.to_string();
             }
         }
-        // Resolve the final harness before inheriting its role recipe. A
-        // Codex role default must not supply model/effort to OpenCode (or
-        // another harness) selected by explicit input or factory config.
-        let llm_applies = llm.cli.is_none_or(|cli| cli == spec.cli);
-        let mut model_source = source(
-            model_explicit,
-            configured_model,
-            llm_applies && llm.model.is_some(),
-        );
-        if !model_explicit
-            && !configured_model
-            && llm_applies
-            && let Some(model) = &llm.model
-        {
-            spec.model = Some(model.clone());
-        }
-        if !model_explicit
-            && !configured_model
-            && spec
-                .model
-                .as_deref()
-                .and_then(cli_for_model_slug)
-                .is_some_and(|model_cli| model_cli != spec.cli)
-        {
-            spec.model = None;
-            model_source = "registry";
-        }
-        if !model_explicit && spec.model.is_none() {
+        if spec.model.is_none() {
             spec.model = Some(default_worker_model_for_cli(spec.cli).to_string());
-        }
-        let llm_effort = llm.effort.filter(|_| {
-            llm_applies
-                && llm.model.as_deref().is_none_or(|model| {
-                    spec.model.as_deref().is_some_and(|chosen| model.eq_ignore_ascii_case(chosen))
-                })
-        });
-        let effort_source = source(effort_explicit, configured_effort, llm_effort.is_some());
-        if !effort_explicit
-            && !configured_effort
-            && let Some(effort) = llm_effort
-        {
-            spec.effort = Some(effort);
         }
 
         // Static registry policy is authoritative and always runs before the
@@ -485,8 +370,8 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
         // malformed recipe fail with one stable policy reason while keeping
         // the hosted pre-queue gate authoritative for otherwise valid routes.
         resolve_worker_recipe(
-            spec,
-            !effort_explicit && !configured_effort && llm_effort.is_none(),
+            &mut spec,
+            worker.effort == Source::Stock,
         )
         .map_err(|error| error.to_string())?;
         if spec.cli == cas_mux::SupervisorCli::OpenCode {
@@ -514,11 +399,14 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
                 }
             }
         }
-        registry_model.push(model_source == "registry");
+        registry_model.push(worker.model == Source::Stock);
         source_notices.push(format!(
-            "slot {}: cli={cli_source}, model={model_source}, effort={effort_source}",
+            "slot {}: cli={cli_source}, model={}, effort={}",
             slot + 1,
+            worker.model,
+            worker.effort,
         ));
+        specs.push(spec);
     }
     Ok((
         specs,

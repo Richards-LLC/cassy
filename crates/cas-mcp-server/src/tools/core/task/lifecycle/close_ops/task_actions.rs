@@ -735,8 +735,8 @@ impl CasCore {
             )));
         }
 
-        let (outcome, reason) = super::super::super::repeat_review::repair_transition(
-            &self.cas_root, &task.id, &req.reason, |reason, reviewed| {
+        let (outcome, reason) = super::super::super::repeat_review::supervisor_transition(
+            &self.cas_root, &task, &supervisor_id, &req.reason, |reason, reviewed| {
                 let effective_class = crate::tools::core::task::repair_class::require_class(task_store.as_ref(), &task.id, class_audit)
                     .unwrap_or_else(|warning| {
                         tracing::warn!(task_id = %task.id, %warning);

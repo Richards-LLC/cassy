@@ -1,0 +1,13 @@
+yes	refresh CODEMAP
+yes	CODEMAP and PRODUCT_OVERVIEW refresh
+yes	docs(codemap): regenerate for v4.45.0
+yes	docs: regenerate PRODUCT_OVERVIEW
+yes	Refresh repository navigation and product overview before resumed factory staffing
+yes	No code changes, refresh .claude/CODEMAP.md
+no	Do not regenerate CODEMAP
+no	Don't touch the docs or refresh PRODUCT_OVERVIEW
+no	never edit CODEMAP; release prep refreshes it
+no	never edit .claude/CODEMAP.md or docs/PRODUCT_OVERVIEW.md; release prep regenerates them
+no	Start close check tells a worker "never edit CODEMAP/PRODUCT_OVERVIEW" even when its assigned task is to refresh exactly those docs
+no	fix: the CODEMAP gate refreshes nothing
+no	turn the gear

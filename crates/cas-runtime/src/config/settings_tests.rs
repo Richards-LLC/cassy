@@ -354,203 +354,6 @@ fn memory_config_roundtrips_explicit_opt_in() {
     );
 }
 
-// ── LlmConfig::reasoning_effort_for_role ─────────────────────────────────
-// cas-9393: critical-path method feeds supervisor_effort and worker_effort
-// through the factory spawn pipeline — must have full coverage.
-
-/// No config at all → supervisor returns None, worker returns the stock
-/// default. cas-05e3 split this from a single combined assertion: workers
-/// now have a stock-fallback floor so new installs spawn with a sensible
-/// model + effort without any `.cas/config.toml` editing.
-#[test]
-fn reasoning_effort_for_role_no_config_returns_none_for_supervisor() {
-    let llm = LlmConfig::default();
-    assert_eq!(
-        llm.reasoning_effort_for_role("supervisor"),
-        None,
-        "supervisor must NOT receive the worker stock-default — \
-             regressions that bleed it across roles must fail this test"
-    );
-}
-
-/// Top-level `reasoning_effort` is the fallback when no per-role override
-/// is present. Both supervisor and worker should see it.
-#[test]
-fn reasoning_effort_for_role_top_level_fallback() {
-    let llm = LlmConfig {
-        reasoning_effort: Some("medium".to_string()),
-        ..LlmConfig::default()
-    };
-    assert_eq!(
-        llm.reasoning_effort_for_role("supervisor"),
-        Some("medium"),
-        "supervisor should fall back to top-level reasoning_effort"
-    );
-    assert_eq!(
-        llm.reasoning_effort_for_role("worker"),
-        Some("medium"),
-        "worker should fall back to top-level reasoning_effort"
-    );
-}
-
-/// A supervisor-specific override shadows the top-level value for the
-/// supervisor role, while the worker still sees the top-level value.
-#[test]
-fn reasoning_effort_for_role_supervisor_override() {
-    let llm = LlmConfig {
-        reasoning_effort: Some("high".to_string()),
-        supervisor: Some(LlmRoleConfig {
-            reasoning_effort: Some("low".to_string()),
-            ..LlmRoleConfig::default()
-        }),
-        ..LlmConfig::default()
-    };
-    assert_eq!(
-        llm.reasoning_effort_for_role("supervisor"),
-        Some("low"),
-        "supervisor override must shadow top-level value"
-    );
-    assert_eq!(
-        llm.reasoning_effort_for_role("worker"),
-        Some("high"),
-        "worker must still see top-level when no worker override is set"
-    );
-}
-
-/// A worker-specific override shadows the top-level value for the worker
-/// role, while the supervisor still sees the top-level value.
-#[test]
-fn reasoning_effort_for_role_worker_override() {
-    let llm = LlmConfig {
-        reasoning_effort: Some("medium".to_string()),
-        worker: Some(LlmRoleConfig {
-            reasoning_effort: Some("high".to_string()),
-            ..LlmRoleConfig::default()
-        }),
-        ..LlmConfig::default()
-    };
-    assert_eq!(
-        llm.reasoning_effort_for_role("worker"),
-        Some("high"),
-        "worker override must shadow top-level value"
-    );
-    assert_eq!(
-        llm.reasoning_effort_for_role("supervisor"),
-        Some("medium"),
-        "supervisor must still see top-level when no supervisor override is set"
-    );
-}
-
-/// Per-role overrides are independent: supervisor and worker can each have
-/// their own distinct effort level without interfering with each other.
-#[test]
-fn reasoning_effort_for_role_independent_overrides() {
-    let llm = LlmConfig {
-        reasoning_effort: None,
-        supervisor: Some(LlmRoleConfig {
-            reasoning_effort: Some("low".to_string()),
-            ..LlmRoleConfig::default()
-        }),
-        worker: Some(LlmRoleConfig {
-            reasoning_effort: Some("high".to_string()),
-            ..LlmRoleConfig::default()
-        }),
-        ..LlmConfig::default()
-    };
-    assert_eq!(
-        llm.reasoning_effort_for_role("supervisor"),
-        Some("low"),
-        "supervisor-only override must not bleed into worker"
-    );
-    assert_eq!(
-        llm.reasoning_effort_for_role("worker"),
-        Some("high"),
-        "worker-only override must not bleed into supervisor"
-    );
-}
-
-/// An unknown / unrecognised role is treated as having no per-role override.
-/// It falls back to the top-level value, or None if the top-level is unset.
-#[test]
-fn reasoning_effort_for_role_unknown_role_falls_back_to_top_level() {
-    let llm_with_top = LlmConfig {
-        reasoning_effort: Some("medium".to_string()),
-        ..LlmConfig::default()
-    };
-    assert_eq!(
-        llm_with_top.reasoning_effort_for_role("orchestrator"),
-        Some("medium"),
-        "unknown role must fall back to top-level reasoning_effort"
-    );
-
-    let llm_no_top = LlmConfig::default();
-    assert_eq!(
-        llm_no_top.reasoning_effort_for_role("orchestrator"),
-        None,
-        "unknown role with no top-level must return None"
-    );
-}
-
-/// A per-role block may exist (e.g. to override harness or model) without
-/// setting `reasoning_effort`. In that case the top-level value must still
-/// be returned — the `and_then` short-circuit must not swallow the fallback.
-#[test]
-fn reasoning_effort_for_role_partial_override_falls_back_to_top_level() {
-    let llm = LlmConfig {
-        reasoning_effort: Some("high".to_string()),
-        supervisor: Some(LlmRoleConfig {
-            harness: Some("codex".to_string()),
-            reasoning_effort: None, // effort NOT set in the role block
-            ..LlmRoleConfig::default()
-        }),
-        ..LlmConfig::default()
-    };
-    assert_eq!(
-        llm.reasoning_effort_for_role("supervisor"),
-        Some("high"),
-        "partial role override (harness set, effort absent) must fall back to top-level"
-    );
-}
-
-/// Round-trip via TOML deserialization: verifies that the serde attributes
-/// on `LlmRoleConfig::reasoning_effort` are correct and that the field is
-/// not silently dropped during deserialization.
-#[test]
-fn reasoning_effort_for_role_toml_roundtrip() {
-    let toml_str = r#"
-[llm]
-reasoning_effort = "medium"
-
-[llm.supervisor]
-reasoning_effort = "low"
-
-[llm.worker]
-reasoning_effort = "high"
-"#;
-    #[derive(serde::Deserialize)]
-    struct Wrapper {
-        llm: LlmConfig,
-    }
-    let parsed: Wrapper = toml::from_str(toml_str).expect("valid toml");
-    let llm = parsed.llm;
-    assert_eq!(
-        llm.reasoning_effort_for_role("supervisor"),
-        Some("low"),
-        "supervisor reasoning_effort must survive TOML deserialization"
-    );
-    assert_eq!(
-        llm.reasoning_effort_for_role("worker"),
-        Some("high"),
-        "worker reasoning_effort must survive TOML deserialization"
-    );
-    // Top-level fallback still works after round-trip
-    assert_eq!(
-        llm.reasoning_effort_for_role("orchestrator"),
-        Some("medium"),
-        "top-level reasoning_effort must survive TOML deserialization"
-    );
-}
-
 /// Round-trip via TOML deserialization for the new `Option<String>`
 /// top-level `harness` field (cas-fbac). Explicit values at every level
 /// (top-level + both role overrides) must survive the String -> Option
@@ -623,18 +426,11 @@ fn harness_empty_config_roundtrips_to_claude_for_both_roles() {
 }
 
 // ── cas-05e3 / cas-fbac: stock worker default ───────────────────────────
-// The worker role gets a harness + model + reasoning_effort floor when
-// nothing is configured. New installs and upgraders without an
-// `[llm.worker]` block pick this up automatically; explicit config at
-// either level still wins. Supervisor MUST stay on `None` (model/effort)
-// / literal `"claude"` (harness) so future regressions can't silently
-// switch the supervisor lane onto the worker stock.
 
-/// Empty config → worker resolves to the stock harness + model + effort.
-/// The whole point of cas-05e3/cas-fbac is that brand-new installs work
-/// without editing `.cas/config.toml`.
+/// Empty config → the stock harness, and a model alone names its harness.
+/// `cas_factory::resolve_workers` owns the model and effort.
 #[test]
-// pin: Stock worker routing is a shipped compatibility policy; empty config must retain this harness, model and effort.
+// pin: Stock worker routing is a shipped compatibility policy; empty config must retain this harness.
 fn worker_stock_default_kicks_in_when_nothing_configured() {
     let llm = LlmConfig::default();
     assert_eq!(
@@ -642,108 +438,15 @@ fn worker_stock_default_kicks_in_when_nothing_configured() {
         STOCK_WORKER_HARNESS,
         "empty config must resolve worker harness to the stock default"
     );
-    assert_eq!(
-        llm.model_for_role("worker"),
-        Some(cas_factory::default_worker_model_for_cli(SupervisorCli::Claude)),
-        "empty config must resolve worker model to the stock default"
-    );
-    assert_eq!(
-        llm.reasoning_effort_for_role("worker"),
-        Some(cas_factory::default_worker_effort_for_cli(SupervisorCli::Claude).as_str()),
-        "empty config must resolve worker reasoning_effort to the stock default"
-    );
-    let codex = cas_factory::default_worker_model_for_cli(SupervisorCli::Codex);
+    let codex = cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Codex);
     for source in ["harness = 'codex'".to_string(), "[worker]\nharness = 'codex'".to_string(), format!("[worker]\nmodel = '{codex}'")] {
         let llm: LlmConfig = toml::from_str(&source).unwrap();
         assert_eq!(llm.harness_for_role("worker"), "codex");
-        assert_eq!(llm.model_for_role("worker"), Some(codex));
-        assert_eq!(
-            llm.reasoning_effort_for_role("worker"),
-            Some(cas_factory::default_worker_effort_for_cli(SupervisorCli::Codex).as_str())
-        );
-        assert_eq!(llm.model_for_role("supervisor"), None);
-        assert_eq!(llm.reasoning_effort_for_role("supervisor"), None);
     }
 }
 
-/// Existing-user preservation: a top-level `[llm] model = "X"` (no
-/// `[llm.worker]` block) still wins over the stock. This is the
-/// non-negotiable back-compat hinge — users who set top-level model
-/// expecting all roles to inherit must keep getting that behavior.
-/// The older Opus 5 recipe retains its own high effort.
-#[test]
-fn worker_top_level_model_wins_over_stock_default() {
-    let llm = LlmConfig {
-        model: Some("claude-opus-5".to_string()),
-        ..LlmConfig::default()
-    };
-    assert_eq!(
-        llm.model_for_role("worker"),
-        Some("claude-opus-5"),
-        "top-level llm.model must still flow through to workers — \
-             stock fallback only fires when both role and top-level are None"
-    );
-    assert_eq!(llm.reasoning_effort_for_role("worker"), Some("high"));
-}
-
-/// Full top-level inherit: both model and effort set top-level, no role
-/// block. Worker sees both, stock never fires.
-#[test]
-fn worker_full_top_level_inherit_suppresses_stock() {
-    let llm = LlmConfig {
-        model: Some("custom-model".to_string()),
-        reasoning_effort: Some("medium".to_string()),
-        ..LlmConfig::default()
-    };
-    assert_eq!(llm.model_for_role("worker"), Some("custom-model"));
-    assert_eq!(llm.reasoning_effort_for_role("worker"), Some("medium"));
-}
-
-/// Partial worker override (model only): stock still fires for the OTHER
-/// field. Setting `[llm.worker] model = "Y"` does not opt out of the
-/// stock effort floor.
-#[test]
-fn worker_partial_override_model_only_keeps_stock_effort() {
-    let llm = LlmConfig {
-        worker: Some(LlmRoleConfig {
-            model: Some("custom-y".to_string()),
-            ..LlmRoleConfig::default()
-        }),
-        ..LlmConfig::default()
-    };
-    assert_eq!(llm.model_for_role("worker"), Some("custom-y"));
-    assert_eq!(
-        llm.reasoning_effort_for_role("worker"),
-        Some(cas_factory::default_worker_effort_for_cli(SupervisorCli::Claude).as_str()),
-        "worker override on model must not suppress the stock effort floor"
-    );
-}
-
-/// Partial worker override (effort only): stock model floor still fires.
-#[test]
-fn worker_partial_override_effort_only_keeps_stock_model() {
-    let llm = LlmConfig {
-        worker: Some(LlmRoleConfig {
-            reasoning_effort: Some("low".to_string()),
-            ..LlmRoleConfig::default()
-        }),
-        ..LlmConfig::default()
-    };
-    assert_eq!(
-        llm.model_for_role("worker"),
-        Some(cas_factory::default_worker_model_for_cli(SupervisorCli::Claude)),
-        "worker override on effort must not suppress the stock model floor"
-    );
-    assert_eq!(llm.reasoning_effort_for_role("worker"), Some("low"));
-}
-
-/// Supervisor stock-leak guard. `model_for_role("supervisor")` and
-/// `reasoning_effort_for_role("supervisor")` MUST return None when
-/// nothing is configured, and `harness_for_role("supervisor")` MUST stay
-/// on the literal `"claude"` default. The stock is a worker-only concept;
-/// a future change that accidentally applies it to supervisor would break
-/// the supervisor's default-Opus lane (`teams.rs:402,526`) or silently
-/// spawn the supervisor under Codex (cas-fbac).
+/// The stock harness is a worker-only default; an empty config must leave the
+/// supervisor on Claude.
 #[test]
 fn supervisor_does_not_receive_worker_stock_default() {
     let llm = LlmConfig::default();
@@ -751,16 +454,6 @@ fn supervisor_does_not_receive_worker_stock_default() {
         llm.harness_for_role("supervisor"),
         "claude",
         "supervisor harness must stay \"claude\" on empty config — stock is worker-only"
-    );
-    assert_eq!(
-        llm.model_for_role("supervisor"),
-        None,
-        "supervisor model must stay None on empty config — stock is worker-only"
-    );
-    assert_eq!(
-        llm.reasoning_effort_for_role("supervisor"),
-        None,
-        "supervisor effort must stay None on empty config — stock is worker-only"
     );
 }
 

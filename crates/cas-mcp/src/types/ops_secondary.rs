@@ -383,6 +383,11 @@ pub struct VerificationRequest {
     #[serde(default)]
     pub coverage: Option<String>,
 
+    /// The approach judged, as a JSON object (for add); required to reject again
+    #[schemars(description = "add, required to reject again: JSON object {stands, why, simplest}")]
+    #[serde(default)]
+    pub approach: Option<String>,
+
     /// Files reviewed, comma-separated (for add). `files_reviewed` is
     /// accepted as an alias: verifier templates used that name, and this
     /// request does not deny unknown fields, so it used to be dropped silently.

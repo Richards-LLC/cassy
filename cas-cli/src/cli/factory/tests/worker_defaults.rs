@@ -142,3 +142,25 @@ fn an_unknown_model_in_settings_is_the_next_default_everywhere_cas_010f0() {
         assert_eq!((pin.cli, pin.model.as_deref()), (Claude, Some("claude-opus-5")));
     }
 }
+
+#[test]
+fn claude_supervisor_repairs_inherited_codex_recipe() {
+    let sources = ConfigSources {
+        user_config: Some(std::path::PathBuf::from(
+            "/nonexistent/user/.cas/config.toml",
+        )),
+        project_config: Some(std::path::PathBuf::from(
+            "/nonexistent/project/.cas/config.toml",
+        )),
+        cli_flag: Some(cas_mux::SupervisorCli::Claude),
+        model_flag: Some("gpt-5.6-luna".to_string()),
+        effort_flag: Some(cas_mux::Effort::XHigh),
+        ..ConfigSources::default()
+    };
+    let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
+    normalize_supervisor_spec(&mut spec, &sources).unwrap();
+
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
+    assert_eq!(spec.model, default_spec_for_harness(cas_mux::SupervisorCli::Claude, true).unwrap().model);
+    assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
+}

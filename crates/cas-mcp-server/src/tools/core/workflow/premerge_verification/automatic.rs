@@ -10,6 +10,9 @@ use crate::tools::core::workflow_bindings::run_harness;
 use super::super::verification_tools::INVALID_VERIFICATION_ISSUES;
 
 mod rejection;
+mod reviewer;
+pub use reviewer::codex_verifier_model;
+use reviewer::{reviewer_cli, reviewer_first, reviewer_settings, verifier_recipe};
 
 pub const OWNER_KEY: &str = cas_store::AUTOMATIC_PREMERGE_OWNER_KEY;
 const PROOF_DRIFT_CODE: &str = "verifier_dispatch_proof_drift";
@@ -273,29 +276,6 @@ struct Launch {
     notice: Option<String>,
 }
 
-pub fn codex_verifier_model(
-    reviewer: &LlmRoleConfig,
-    account: &crate::account_registry::Account,
-    installed: &dyn Fn() -> Option<String>,
-) -> Result<(String, Option<String>), String> {
-    use crate::factory_auth_health::{CodexModelSupport, codex_account_model_support, codex_model_for_account};
-    let recipe = verifier_recipe(reviewer, cas_mux::SupervisorCli::Codex)?;
-    let now = chrono::Utc::now();
-    if !matches!(codex_account_model_support(&account.folder, &recipe.model, now, installed), CodexModelSupport::Unsupported { .. }) {
-        return Ok((recipe.model.clone(), None));
-    }
-    if reviewer.model.as_ref() == Some(&recipe.model) {
-        return Err(format!("codex account {} does not list {}, set by llm.reviewer.model", account.name, recipe.model));
-    }
-    // A catalogue without the verifier's model runs the stock Codex spawn's
-    // catalogue-safe chain: the stock model, then its registry fallbacks.
-    let stock = cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Codex);
-    let model = codex_model_for_account(&account.folder, stock, now, installed).ok_or_else(|| format!(
-        "codex account {} lists neither {}, {stock} nor their registry fallbacks", account.name, recipe.model,
-    ))?;
-    Ok((model, Some(recipe.model.clone())))
-}
-
 enum LaunchFailure {
     Accounts { detail: String, exhausted: bool },
     Environment(String),
@@ -529,56 +509,6 @@ fn launch_gateway(
         detail: format!("verifier_gateway_unavailable: {}", refusals.join("; ")),
         exhausted,
     })
-}
-
-/// `[llm.reviewer]` as it is on disk now, so a change reaches the next review.
-fn reviewer_settings(root: &Path) -> Result<LlmRoleConfig, String> {
-    let config = crate::config::Config::load(root).map_err(|error| error.to_string())?;
-    Ok(config.llm().reviewer.unwrap_or_default())
-}
-
-/// The harness `[llm.reviewer]` names, directly or through its model.
-fn reviewer_cli(reviewer: &LlmRoleConfig) -> Result<Option<cas_mux::SupervisorCli>, String> {
-    let cli = match (reviewer.harness.as_deref(), reviewer.model.as_deref()) {
-        (Some(harness), _) => harness.parse()
-            .map_err(|_| format!("llm.reviewer.harness {harness:?} is not a harness"))?,
-        (None, Some(model)) => cas_factory::model_harness(model)
-            .ok_or_else(|| format!("llm.reviewer.model {model:?} names no known provider; set llm.reviewer.harness too"))?,
-        (None, None) => return Ok(None),
-    };
-    cas_factory::reviewer_recipe_for_cli(cli).map_err(|error| format!("llm.reviewer: {error}"))?;
-    Ok(Some(cli))
-}
-
-/// The configured reviewer harness goes first; the rest stay as failover.
-fn reviewer_first(
-    configured: Option<cas_mux::SupervisorCli>,
-    mut order: Vec<cas_mux::SupervisorCli>,
-) -> Vec<cas_mux::SupervisorCli> {
-    order.sort_by_key(|cli| Some(*cli) != configured);
-    order
-}
-
-/// The registry's reviewer recipe with `[llm.reviewer]` applied on its harness.
-fn verifier_recipe(
-    reviewer: &LlmRoleConfig,
-    cli: cas_mux::SupervisorCli,
-) -> Result<cas_factory::RouteRecipe, String> {
-    let mut recipe = cas_factory::reviewer_recipe_for_cli(cli)?.clone();
-    if reviewer_cli(reviewer)?.is_none_or(|configured| configured == cli) {
-        if let Some(model) = &reviewer.model {
-            recipe.model.clone_from(model);
-        }
-        if let Some(effort) = &reviewer.reasoning_effort {
-            recipe.default_effort = effort.parse().map_err(|error| format!("llm.reviewer.reasoning_effort: {error}"))?;
-        }
-        let spec = cas_mux::WorkerSpec {
-            cli, model: Some(recipe.model.clone()), effort: Some(recipe.default_effort), ..Default::default()
-        };
-        cas_factory::validate_explicit(&spec, &cas_factory::CapabilitySnapshot::default())
-            .map_err(|error| format!("llm.reviewer: {error}"))?;
-    }
-    Ok(recipe)
 }
 
 fn verifier_process(environment: &LaunchEnvironment, worktree: &Path) -> Command {
@@ -2367,7 +2297,7 @@ fn approval_receipt(core: &CasCore, dispatch: &VerificationDispatch, actor: &str
 mod tests {
     use super::*;
 
-    fn fixture_dispatch(id: &str, task_id: &str) -> VerificationDispatch {
+    pub(super) fn fixture_dispatch(id: &str, task_id: &str) -> VerificationDispatch {
         let now = chrono::Utc::now();
         VerificationDispatch {
             id: id.into(),
@@ -2387,42 +2317,6 @@ mod tests {
             resolved_at: None,
             recovery_action: Default::default(),
         }
-    }
-
-    #[test]
-    fn a_reviewer_model_in_settings_runs_the_next_review_cas_010f0() {
-        use cas_mux::SupervisorCli::{Agy, Claude, Codex};
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::write(
-            root.join("config.toml"),
-            "[llm]\nmodel = \"claude-opus-5\"\n[llm.reviewer]\nmodel = \"claude-nova-7\"\nreasoning_effort = \"low\"\n",
-        )
-        .unwrap();
-        let reviewer = reviewer_settings(root).unwrap();
-        assert_eq!(
-            reviewer_first(reviewer_cli(&reviewer).unwrap(), verifier_order(Codex).to_vec()),
-            [Claude, Codex, Agy],
-            "the configured reviewer goes first even on a Codex delivery"
-        );
-        let stock = cas_factory::reviewer_recipe_for_cli(Codex).unwrap();
-        assert_eq!(verifier_recipe(&reviewer, Codex).unwrap(), *stock);
-
-        let env = LaunchEnvironment { executable: "claude".into(), set: Vec::new(), remove: Vec::new() };
-        let prompt = root.join("prompt.txt");
-        let output = root.join("verdict.json");
-        let dispatch = fixture_dispatch("vdispatch-nova", "cas-010f0");
-        let built = command(root, &dispatch, &env, root, &prompt, &output, Claude, None, None).unwrap();
-        let args: Vec<_> = built.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
-        assert_eq!(args[..5], ["-p", "--model", "claude-nova-7", "--effort", "low"]);
-
-        let gateway = cas_mux::gateway::VerifierTransport::new_for_test(
-            "http://127.0.0.1:8317".into(), "k".into(), vec![stock.model.clone()],
-        );
-        let Err(LaunchFailure::Environment(refused)) = launch_gateway(&reviewer, Codex, &gateway, &HashMap::new(), None) else {
-            panic!("an unserved reviewer model must refuse, not fall back");
-        };
-        assert!(refused.contains("claude-nova-7") && refused.contains("llm.reviewer.model"), "{refused}");
     }
 
     #[test]

@@ -421,18 +421,40 @@ async fn cas_25eb1_archived_incumbent_and_occupied_recovery_are_preserved() {
         );
         blocker.created = a.created;
         f.entries.add(&blocker).unwrap();
-        let error = f.pull().unwrap_err().to_string();
+        // cas-0b93: refusing this row stopped every pull, and with it "later".
+        let mut later = b.clone();
+        later.id = "later-memory".into();
+        let wires: Vec<_> = [&b, &later]
+            .map(|entry| {
+                let mut wire = serde_json::to_value(entry).unwrap();
+                wire["project_id"] = serde_json::json!(PROJECT);
+                wire["updated_at"] = serde_json::json!("2099-10-16T12:00:00Z");
+                wire
+            })
+            .into();
+        f.respond_wires(wires, "2026-10-16T12:00:00Z").await;
+        for _ in 0..2 {
+            let result = f.pull().unwrap();
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            assert_eq!(result.memory_fold_conflicts, [blocker.id.clone()]);
+        }
 
         assert_eq!(f.entries.get(&a.id).unwrap().content, a.content);
         assert_eq!(f.entries.get(&blocker.id).unwrap().content, blocker.content);
+        assert_eq!(f.entries.get(&later.id).unwrap().content, later.content);
         assert!(f.syncer.queue.list_all(20).unwrap().is_empty());
-        assert!(
-            f.syncer
-                .queue
-                .get_metadata("last_pull_at")
-                .unwrap()
-                .is_none()
-        );
+        let kept = f.syncer.queue.list_conflicts(20).unwrap();
+        assert_eq!(kept.len(), 1, "a repeat is not a second conflict: {kept:?}");
+        assert_eq!(kept[0].entity_id, blocker.id);
+        let bodies: serde_json::Value =
+            serde_json::from_str(&kept[0].discarded_row_json).unwrap();
+        assert_eq!(bodies["incoming"]["content"], b.content);
+        assert_eq!(bodies["local"]["content"], blocker.content);
+
+        // Once the ID is free, the same row is saved.
+        f.entries.delete(&blocker.id).unwrap();
+        assert!(f.pull().unwrap().errors.is_empty());
+        assert_eq!(f.entries.get(&blocker.id).unwrap().content, b.content);
     }
 }
 

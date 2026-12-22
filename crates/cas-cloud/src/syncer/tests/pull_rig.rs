@@ -117,7 +117,7 @@ impl PullRig {
                 let mut synced = serde_json::Map::new();
                 for kind in ["entries", "tasks", "rules", "skills"] {
                     let Some(rows) = body[kind].as_array().filter(|rows| !rows.is_empty()) else { continue };
-                    let (mut taken, mut rejected) = (serde_json::Map::new(), Vec::new());
+                    let (mut taken, mut rejected, mut outcomes) = (serde_json::Map::new(), Vec::new(), Vec::new());
                     for row in rows {
                         let id = row["id"].as_str().unwrap();
                         // Rules and skills are pushed without a base.
@@ -125,14 +125,16 @@ impl PullRig {
                         if guarded && crate::wire_revision(row) != revision {
                             rejected.push(serde_json::json!({"id": id, "reason": "revision_conflict",
                                 "existing_canonical_id": Self::PROJECT, "current_revision": revision.unwrap().to_string()}));
+                            outcomes.push(serde_json::json!({"id": id, "outcome": "rejected", "reason": "revision_conflict"}));
                         } else {
                             taken.insert(id.into(), serde_json::json!({
                                 "revision": (revision.unwrap_or(0) + 1).to_string(), "canonical_id": Self::PROJECT}));
+                            outcomes.push(serde_json::json!({"id": id, "outcome": "updated"}));
                             log.lock().unwrap().push(row.clone());
                         }
                     }
                     synced.insert(kind.into(), serde_json::json!({"inserted": 0, "updated": taken.len(),
-                        "skipped": rejected.len(), "accepted": taken, "rejected": rejected}));
+                        "skipped": rejected.len(), "accepted": taken, "rejected": rejected, "rows": outcomes}));
                 }
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({"synced": synced}))
             })

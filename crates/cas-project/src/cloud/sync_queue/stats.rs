@@ -227,20 +227,29 @@ impl SyncQueue {
         )?)
     }
 
-    /// When the newest local change of this row that has not left the queue was
-    /// made; `None` when nothing waits. Counts uploads that failed, back off or
-    /// were given up: those edits exist nowhere else. A pull that replaces an
+    /// When the newest local edit of this row that the pulled scope (`team`, or
+    /// personal) has not received was made; `None` when nothing waits. Counts
+    /// uploads that failed, back off or were given up: those edits exist nowhere
+    /// else. Not counted in a team pull: a personal upload whose edit the team
+    /// received (its `team_delivery` receipt has the same queue time). It stays
+    /// queued for when the project leaves its team. A pull that replaces an
     /// entry, rule or skill drops its uploads. A task's stays, for the notes
     /// it may still hold; the task then has Cloud's time, not an edit's.
     pub fn waiting_since(
         &self,
         entity_type: EntityType,
         entity_id: &str,
+        team: Option<&str>,
     ) -> Result<Option<chrono::DateTime<Utc>>, CasError> {
         let conn = self.conn.lock().unwrap();
         let at: Option<String> = conn.query_row(
-            "SELECT MAX(created_at) FROM sync_queue WHERE entity_type = ?1 AND entity_id = ?2",
-            params![entity_type.as_str(), entity_id],
+            "SELECT MAX(created_at) FROM sync_queue
+             WHERE entity_type = ?1 AND entity_id = ?2 AND operation = 'upsert'
+               AND NOT (team_id = '' AND EXISTS (SELECT 1 FROM sync_metadata
+                   WHERE key = 'team_delivery_ack:' || sync_queue.id
+                     AND json_extract(value, '$.team_id') = ?3
+                     AND replace(json_extract(value, '$.created_at'), 'Z', '+00:00') = sync_queue.created_at))",
+            params![entity_type.as_str(), entity_id, team],
             |row| row.get(0),
         )?;
         at.map(|at| {

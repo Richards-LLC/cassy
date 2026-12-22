@@ -450,14 +450,10 @@ impl CloudSyncer {
         result: &mut SyncResult,
     ) {
         let settle = || {
-            self.queue.drop_replaced_upserts(entity_type, entity_id, read)?;
             if ours {
                 self.queue.forget_unauthored_pull(entity_type.as_str(), entity_id)?;
             }
-            match revision {
-                Some(revision) => self.queue.record_revision(entity_type, entity_id, revision),
-                None => Ok(()),
-            }
+            self.queue.settle_replaced_row(entity_type, entity_id, revision, read)
         };
         if let Err(error) = settle() {
             result.errors.push(unsaved_row_error(row_kind(entity_type), entity_id, &error));
@@ -490,6 +486,8 @@ impl CloudSyncer {
         if revision.is_none() && !matches!(outcome, Ok(UpsertResult::Created | UpsertResult::Updated)) {
             return;
         }
+        // Cloud's copy was saved: its revision is the base, also when lower.
+        let rebase = rebase || matches!(outcome, Ok(UpsertResult::Created | UpsertResult::Updated));
         let settled = if settlement {
             self.queue.reconcile_pulled_revision(
                 entity, id, revision, self.config.max_retries, rebase, read_payload,
@@ -750,7 +748,7 @@ impl CloudSyncer {
         decided: &mut Option<(bool, bool)>,
     ) -> Result<SyncResult, CasError> {
         self.clear_conflict_log();
-        self.clear_incoming_revisions();
+        self.begin_pull(None);
         let mut result = SyncResult::default();
         let start = Instant::now();
 
@@ -1612,7 +1610,7 @@ impl CloudSyncer {
             "start cloud sync",
         )?;
         self.clear_conflict_log();
-        self.clear_incoming_revisions();
+        self.begin_pull(Some(team_id));
         let mut result = SyncResult::default();
         let start = Instant::now();
 

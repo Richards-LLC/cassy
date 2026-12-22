@@ -652,9 +652,9 @@ impl TranscriptIndex {
             },
             _ => {}
         }
-        if mcp().claude_user_text(&value).is_some() {
+        if cas_observe::harness_observation::claude_user_text(&value).is_some() {
             self.native_boundary(at, true, None);
-        } else if mcp().claude_is_turn_end(&value) {
+        } else if cas_observe::harness_observation::claude_is_turn_end(&value) {
             let interrupted = value.get("type").and_then(Value::as_str) == Some("user");
             self.native_boundary(at, false, Some(if interrupted { "cancelled" } else { "unknown" }));
         }
@@ -1441,7 +1441,7 @@ fn supervisor_phase_for_session_at(
     let resolve = |source: &SupervisorSource| {
         if let Some((hook_source, path)) = &hooks.transcript
             && source == hook_source { return Some(path.clone()); }
-        mcp().resolve_worker_transcript_path_for_account(
+        cas_observe::transcripts::resolve_worker_transcript_path_for_account(
             project_path.to_str(), &source.harness_session, source.cli, source.account_dir.as_deref(),
         )
     };
@@ -2022,7 +2022,7 @@ fn with_index<T>(
     let scope = WorkEventScope::from_agents(session, &agents);
     let stores = WorkEventStores::open(cas_dir);
     let resolve = |source: &SupervisorSource| {
-        mcp().resolve_worker_transcript_path_for_account(
+        cas_observe::transcripts::resolve_worker_transcript_path_for_account(
             project_path.to_str(),
             &source.harness_session,
             source.cli,

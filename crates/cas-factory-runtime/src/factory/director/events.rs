@@ -1078,7 +1078,7 @@ pub fn run_worker_health_probe(
         return WorkerHealthReport::verdict(request, false);
     }
     let host = integration::host();
-    let Some(resolved) = host.resolve_worker_transcript(cas_root, &request.worker) else {
+    let Ok(resolved) = cas_observe::workers::resolve_worker(cas_root, &request.worker) else {
         return WorkerHealthReport::verdict(request, true);
     };
     let Some(path) = resolved.transcript_path.as_deref() else {
@@ -1090,9 +1090,9 @@ pub fn run_worker_health_probe(
         .and_then(|store| store.list(None).ok())
         .and_then(|agents| agents.into_iter().filter(|agent| agent.name == request.worker)
             .max_by_key(|agent| agent.registered_at))
-        .and_then(|agent| host.child_progress(&agent, request.requested_at))
+        .and_then(|agent| cas_observe::worker_liveness::child_progress(&agent, request.requested_at))
         .is_some_and(|at| (request.requested_at - at).num_seconds() < request.threshold_secs as i64);
-    let age = host.transcript_mtime_age(path);
+    let age = cas_observe::transcript_evidence::transcript_mtime_age(path);
     let window = host.activity_fresh_window(resolved.cli)
         .max(Duration::from_secs(request.threshold_secs));
     let in_flight = host.transcript_has_in_flight_tool_call(path, resolved.cli);
@@ -1700,7 +1700,7 @@ impl DirectorEventDetector {
             .transcript_window_override
             .as_ref()
             .and_then(|m| m.get(worker_name).copied())
-            .unwrap_or_else(|| integration::host().transcript_fresh_window());
+            .unwrap_or_else(|| cas_observe::transcript_evidence::TRANSCRIPT_FRESH_WINDOW);
         let in_flight = self
             .transcript_in_flight_override
             .as_ref()
@@ -2763,7 +2763,7 @@ fn transcript_confirms_stall_for_path_with_background(
     let window = host.activity_fresh_window(cli);
     let in_flight = host.transcript_has_in_flight_tool_call(path, cli);
     transcript_confirms_stall_for_age_with_background(
-        host.transcript_mtime_age(path),
+        cas_observe::transcript_evidence::transcript_mtime_age(path),
         window,
         in_flight,
         background_processes.is_active(),

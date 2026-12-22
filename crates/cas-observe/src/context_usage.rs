@@ -1,5 +1,7 @@
 //! Prompt occupancy and context windows read from harness records.
 
+use cas_workflow::supervisor_auto_clear::ContextOccupancy;
+
 /// A transcript's latest prompt occupancy and, where the harness reports it,
 /// its model's actual context window. Never infer the latter from a model
 /// name; agy's declared Gemini 4 window (`agy_declared_window`) is the one exception.
@@ -7,6 +9,16 @@
 pub struct ContextUsage {
     pub input_tokens: u64,
     pub model_context_window: Option<u64>,
+}
+
+/// A recorded supervisor turn's latest-call occupancy, as auto-clear reads it.
+impl From<ContextUsage> for ContextOccupancy {
+    fn from(usage: ContextUsage) -> Self {
+        ContextOccupancy {
+            input_tokens: usage.input_tokens,
+            model_context_window: usage.model_context_window,
+        }
+    }
 }
 
 pub fn grok_context_window(updates: &std::path::Path) -> Option<u64> {

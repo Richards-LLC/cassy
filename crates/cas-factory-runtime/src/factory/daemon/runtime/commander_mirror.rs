@@ -2,7 +2,6 @@
 //! The daemon observes Claude, Codex, Grok and agy transcripts; native harness
 //! completions reach Commander even without a Claude Stop hook.
 
-use crate::factory::daemon::mcp_hooks::mcp;
 use crate::factory::daemon::hooks;
 use crate::factory_daemon_health::MirrorAttachment;
 use chrono::{DateTime, Utc};
@@ -258,7 +257,7 @@ pub(super) fn unbound_codex_supervisor_rollout(
         .filter(|row| matches!(row.origin, Some(cas_store::QueueOrigin::Daemon)))
         .map(|row| row.id);
     let ownership = RefCell::new(HashMap::new());
-    mcp().resolve_codex_mirror_transcript(
+    cas_observe::transcripts::resolve_codex_mirror_transcript(
         Some(project_path.to_str()?),
         agent.metadata.get("supervisor_account_dir").map(String::as_str),
         &|path| codex_rollout_owns_recipient(path, queue, session, &agent.name, startup_id, true, &ownership),
@@ -429,12 +428,12 @@ fn scan_transcripts(
                 // cas-4735: eagerly registered factory Codex ids are synthetic.
                 // Never cache a same-cwd guess before this pane's rollout exists.
                 if unbound_codex {
-                    return mcp().resolve_codex_mirror_transcript(
+                    return cas_observe::transcripts::resolve_codex_mirror_transcript(
                         Some(project_path.to_str()?), account.as_deref(),
                         &|path| codex_rollout_owns_recipient(path, queue, session, &agent.name, startup_id, true, &state.codex_ownership),
                     );
                 }
-                mcp().resolve_worker_transcript_path_for_account(
+                cas_observe::transcripts::resolve_worker_transcript_path_for_account(
                     project_path.to_str(),
                     session_id,
                     cli,

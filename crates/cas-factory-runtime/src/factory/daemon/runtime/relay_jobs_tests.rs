@@ -1,7 +1,9 @@
 //! cas-4491f (factory loop v2 C2c): the relays and the director-prompt
 //! inject read and write nothing on the loop.
 use super::test_mcp_hooks::test_hooks;
-use super::super::mcp_hooks::{DeathRelay, UsageLimitEvidence, mcp};
+use super::super::mcp_hooks::mcp;
+use cas_observe::orphan_recovery::DeathRelay;
+use cas_observe::transcripts::UsageLimitEvidence;
 use super::super::imports::*;
 use super::director_refresh::DirectorRefresh;
 use cas_store::{lane_guard, wait_budget};

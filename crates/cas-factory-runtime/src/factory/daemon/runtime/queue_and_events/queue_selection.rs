@@ -49,7 +49,7 @@ fn stall_nudge_resumed(
             .is_some_and(|event| event.created_at > row.created_at)
     } else { false };
     let transcript_activity = worker.and_then(|agent| {
-        mcp().resolve_worker_transcript_path_for_account(
+        cas_observe::transcripts::resolve_worker_transcript_path_for_account(
             agent.metadata.get("clone_path").map(String::as_str),
             agent.cc_session_id.as_deref().unwrap_or(&agent.id),
             mcp().worker_cli_from_agent(agent),

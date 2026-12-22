@@ -183,7 +183,7 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
         && tasks.iter().any(|task| task.status == TaskStatus::InProgress
             && cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name)))
     {
-        if let Some(at) = mcp().child_progress(agent, now) {
+        if let Some(at) = cas_observe::worker_liveness::child_progress(agent, now) {
             fingerprint.push(format!("child {} {}", agent.id, at.to_rfc3339()));
         }
     }

@@ -1,5 +1,4 @@
 //! Read-only post-release observations, persisted independently of publication.
-use crate::qa_ledger::Application;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

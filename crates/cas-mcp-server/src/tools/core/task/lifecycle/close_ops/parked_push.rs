@@ -4,8 +4,6 @@
 //! and the pre-merge verification pipeline; it adds no merge path.
 use super::*;
 
-pub use super::delivery_branch_resolution::{published_tip, pushed_continuation};
-
 impl CasCore {
     /// Move a parked task to the tip its worker pushed. `self` acts as that
     /// worker, so the supervisor is woken: a lifecycle push is never sent to

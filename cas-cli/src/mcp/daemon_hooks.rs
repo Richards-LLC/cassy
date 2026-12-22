@@ -10,7 +10,7 @@ use cas_store::{
     TaskStore,
 };
 use cas_types::{
-    Agent, Task, TaskCloseRefusal, TaskType, Verification, VerificationDispatch, VerificationType,
+    Agent, Task, TaskType, Verification, VerificationDispatch, VerificationType,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -18,7 +18,7 @@ use serde_json::Value;
 use super::tools::core::{
     guidance,
     task::{
-        self, block_hold, close_refusal,
+        self, block_hold,
         lifecycle::{close_ops, supervisor_push},
         repair_class, repeat_review,
     },

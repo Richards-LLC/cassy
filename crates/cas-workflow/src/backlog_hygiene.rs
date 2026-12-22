@@ -24,7 +24,6 @@ use std::path::Path;
 
 use chrono::{DateTime, Utc};
 
-use crate::account_registry::RootAccountHost;
 use crate::types::{Dependency, DependencyType, Task, TaskType};
 
 pub trait TaskWorkflowHooks {

@@ -6,7 +6,6 @@ use cas_runtime::git_evidence::normalize_external_target_branch;
 use cas_store::TaskStore;
 use cas_types::{Task, TaskType};
 
-use crate::host::Application;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PinnedTarget {

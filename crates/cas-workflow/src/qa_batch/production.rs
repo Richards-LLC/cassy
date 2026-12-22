@@ -12,10 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub fn branch(root: &Path, repo: &Path) -> Option<String> {
-    branch_with(&*Application, root, repo)
+    branch_with(root, repo)
 }
 
-fn branch_with<E: DeliveryEvidence + ?Sized>(evidence: &E, root: &Path, repo: &Path) -> Option<String> {
+fn branch_with(root: &Path, repo: &Path) -> Option<String> {
     let default = cas_landing::task_target::resolve_default_branch(repo).ok()?;
     Config::configured_epic_base_branch(repo)
         .or_else(|| Config::load(root).ok()?.factory().epic_base_branch)
@@ -478,17 +478,16 @@ fn release_owes(root: &Path, repo: &Path, project: &str, id: &str, anchor: &str,
 pub fn release_deliveries(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str,
 ) -> Result<Vec<(String, String)>, String> {
-    scoped_deliveries(&*Application, root, repo, target, base, source, release_owns_visual(root))
+    scoped_deliveries(root, repo, target, base, source, release_owns_visual(root))
 }
 
 pub fn affected_deliveries(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str,
 ) -> Result<Vec<(String, String)>, String> {
-    scoped_deliveries(&*Application, root, repo, target, base, source, false)
+    scoped_deliveries(root, repo, target, base, source, false)
 }
 
-fn scoped_deliveries<E: DeliveryEvidence + ?Sized>(
-    evidence: &E,
+fn scoped_deliveries(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str, release: bool,
 ) -> Result<Vec<(String, String)>, String> {
     let deferred = cas_store::production_qa_batch_deferrals(root).map_err(|error| error.to_string())?;

@@ -11,7 +11,7 @@ use rmcp::ErrorData as McpError;
 use crate::mcp::CasCore;
 use crate::mcp::tools::core::task::{
     lifecycle::{review_tier, supervisor_push},
-    repeat_review, task_owned_by_project,
+    repeat_review,
 };
 use crate::mcp::tools::service::{close_continuation, factory_ops};
 use crate::ops::workflow_host::Host;

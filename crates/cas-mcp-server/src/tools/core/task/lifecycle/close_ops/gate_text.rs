@@ -13,8 +13,6 @@
 
 use sha2::Digest as _;
 
-pub use crate::tools::core::task::close_refusal::BATCH_CLOSE_RULE;
-
 /// Persist a full routine receipt under its content hash and return a compact
 /// reference. The create-only path makes the detail immutable.
 pub(crate) fn compact_receipt(

@@ -8,12 +8,12 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use cas_core::hooks::{ContextScorer, ContextStores, HookInput};
-use cas_types::{Entry, Task};
+use cas_types::Entry;
 
 use crate::hooks;
 use crate::mcp::CasCore;
 use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
-use crate::mcp::tools::core::task::{self, lifecycle::close_ops, repo_context};
+use crate::mcp::tools::core::task;
 use crate::qa_batch::ReleaseInventory;
 use crate::qa_batch::integration::MemberClose;
 use crate::release_reconcile::{ParentOutcome, ReleaseCore, ReleaseHooks};

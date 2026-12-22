@@ -342,23 +342,19 @@ mod tests {
 
 mod batch_evidence {
     use crate::mcp::tools::core::{
-        task::{
-            self, repo_context,
-            lifecycle::{
-                close_ops::{self, DeliveryContentPresence, TaskDeliveryRange},
-                merge_close::delivery_tip_belongs_to_task,
-                report_proof,
-                review_tier::{FORCE_VERIFIER_LABEL, VerificationTier, tier_for_delivery},
-            },
+        task::lifecycle::{
+            close_ops::{self, DeliveryContentPresence, TaskDeliveryRange},
+            report_proof,
+            review_tier::{VerificationTier, tier_for_delivery},
         },
-        workflow::{delivery_tip_ci_conclusion, premerge_verification as premerge},
+        workflow::premerge_verification as premerge,
     };
     use crate::ops::workflow_host::Host;
     use crate::qa_batch::integration::{
         DeliveryApproval, DeliveryContent, DeliveryEvidence, DeliveryRange, ReportVerdict,
         ReviewEvidence,
     };
-    use cas_types::{Task, WorkTarget};
+    use cas_types::Task;
     use std::path::Path;
 
     impl DeliveryEvidence for Host {

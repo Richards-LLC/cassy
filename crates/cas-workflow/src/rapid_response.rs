@@ -32,7 +32,6 @@ use cas_types::{Task, TaskType};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::factory_build_routing::Application;
 
 /// State file, relative to the Cassy root (operator-written only).
 pub const STATE_FILE: &str = "operator/rapid-response.toml";

@@ -139,8 +139,6 @@ pub mod delivery_branch_resolution;
 pub use delivery_branch_resolution::{close_measured_factory_branch, task_delivery_branch};
 pub(crate) use delivery_branch_resolution::{count_task_attributable_unmerged_commits, has_recorded_no_delivery_state, merge_only_delivery, never_pushed_delivery_branch, no_code_task_without_own_commits, no_code_task_without_own_commits_judged, remote_branch_name, task_changed_hands, task_without_own_commits_judged, unpushed_delivery_tip, worker_task_branch_ref};
 pub use delivery_branch_resolution::resolve_close_delivery_branch;
-#[cfg(test)]
-use delivery_branch_resolution::handoff_prior_holders;
 use delivery_branch_resolution::{
     anchored_parked_delivery_branch, checkout_is_clean, measure_no_delivery,
     no_delivery_source_is_empty_or_sibling_only, peer_lane_tip, task_delivery_branch_candidates,

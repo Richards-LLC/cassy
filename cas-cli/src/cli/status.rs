@@ -243,10 +243,7 @@ mod workflow_hooks {
 
     use cas_types::Task;
 
-    use crate::mcp::tools::core::task::{
-        lifecycle::{merge_close, review_tier},
-        repo_context,
-    };
+    use crate::mcp::tools::core::task::{lifecycle::merge_close, repo_context};
     use crate::ops::workflow_host::Host;
     use crate::{finding_triage, github_issue_attach};
 

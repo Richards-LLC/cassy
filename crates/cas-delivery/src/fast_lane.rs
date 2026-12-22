@@ -17,7 +17,6 @@ use chrono::{DateTime, Utc};
 use crate::bounded_process::Command;
 pub use crate::config::FastLaneConfig;
 
-use crate::host::Application;
 
 /// A task label that admits non-bug work, such as an operator's demo fix.
 pub const HOTFIX_LABEL: &str = "hotfix";

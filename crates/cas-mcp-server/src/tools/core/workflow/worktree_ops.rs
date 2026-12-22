@@ -19,7 +19,7 @@ use branch_ci::*;
 use merge_target::*;
 pub use crate::tools::core::task::lifecycle::close_ops::delivery_branch_resolution::task_delivery_branch_matches;
 pub use branch_ci::delivery_tip_ci_conclusion;
-pub use branch_ci::{delivery_ci_pending, delivery_tip_ci_reading, rerun_workflow_run, retry_ci_status, standing_ci_reads};
+pub use branch_ci::{delivery_ci_pending, retry_ci_status, standing_ci_reads};
 pub use branch_ci::{check_runs_still_running, check_suite_passed};
 pub use landing_candidate::{REVIEW_HOLD_REASONS, candidate_ci_status, stage_parked, withdraw};
 pub(crate) use branch_ci::{delivery_tip_rust_tests};

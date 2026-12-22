@@ -1,6 +1,6 @@
 //! Ports for delivery and review evidence owned by the application.
 
-use cas_types::{Task, WorkTarget};
+use cas_types::Task;
 use std::path::Path;
 
 pub use crate::host::Application;

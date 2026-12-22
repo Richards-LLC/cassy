@@ -9,7 +9,6 @@
 //! evidence bound to the pair survives a target move that leaves both alone.
 //! [`effect_stands`] judges a delivery's change to one path against a later target.
 use crate::git_evidence::measurement::CommandExt as _;
-use crate::account_registry::RootAccountHost;
 use crate::backlog_hygiene::TaskWorkflowHooks;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};

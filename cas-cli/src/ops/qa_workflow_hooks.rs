@@ -2,12 +2,11 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use cas_types::{Agent, Task, VerificationDispatch};
+use cas_types::Agent;
 use chrono::{DateTime, Utc};
 
 use super::workflow_host::Host;
 use crate::hooks::handlers::handlers_events::{codemap, docs_freshness::Measurement};
-use crate::mcp::tools::core::task::{close_refusal, lifecycle};
 use crate::mcp::tools::service::{factory_ops, worker_liveness};
 use crate::qa_impact::io::ImpactHooks;
 use crate::qa_walk_progress::WalkHooks;

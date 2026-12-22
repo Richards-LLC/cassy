@@ -12,7 +12,7 @@ use crate::cli::Cli;
 use crate::deterministic_red::{CiWorkflowHooks, ShellGitPush};
 use crate::hooks::handlers::handlers_events;
 use crate::mcp::socket::{self, DaemonEvent, DaemonResponse};
-use crate::mcp::tools::core::task::{self, lifecycle::close_ops, repo_context};
+use crate::mcp::tools::core::task::{self, repo_context};
 use crate::ops::workflow_host::Host;
 use crate::ui::factory::daemon::runtime::ci_watch;
 

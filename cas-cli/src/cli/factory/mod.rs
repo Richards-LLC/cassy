@@ -3242,7 +3242,7 @@ mod workflow_bindings {
 
     use anyhow::Result;
     use cas_store::AgentStore;
-    use cas_types::{Agent, Task, Verification, VerificationDispatch, WorkTarget};
+    use cas_types::Agent;
 
     use crate::factory_autostaff;
     use crate::factory_binary_skew::{BinarySkewHooks, ServingState};
@@ -3252,11 +3252,7 @@ mod workflow_bindings {
     };
     use crate::factory_session_scope::{self, SessionScopeHooks};
     use crate::factory_standby;
-    use crate::mcp::tools::core::task::{
-        self,
-        lifecycle::{close_ops, supervisor_push},
-        repo_context,
-    };
+    use crate::mcp::tools::core::task::lifecycle::supervisor_push;
     use crate::mcp::{CasCore, CasService};
     use crate::ops::workflow_host::Host;
     use crate::ui::factory::daemon::runtime::{ci_watch, teams};

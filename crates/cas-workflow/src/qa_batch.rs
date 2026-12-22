@@ -528,7 +528,7 @@ fn delivery_anchor_with<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path,
 /// GH #1641: a task merged through a GitHub PR has no recorded anchor. Resolve
 /// it as close's `commit_receipt` does: its recorded branch tip once integrated
 /// on `target`, else the commit on `target` whose tree equals that tip (squash).
-fn merged_branch_anchor<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path, task: &Task, target: &str) -> Option<String> {
+fn merged_branch_anchor(repo: &Path, task: &Task, target: &str) -> Option<String> {
     let d = &task.deliverables;
     let branches = d
         .parked_branch
@@ -563,7 +563,7 @@ fn merged_branch_anchor<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path,
                 continue;
             }
         }
-        if integration_state_with(evidence, repo, &tip, target) == Some(true) {
+        if integration_state_with(repo, &tip, target) == Some(true) {
             return Some(tip);
         }
         if let Some(squash) = cas_landing::landed_commit::find_squash_tree_match(repo, &tip, target) {
@@ -585,7 +585,7 @@ pub fn resolved_delivery_anchor(repo: &Path, task: &Task, target: &str) -> Optio
 fn resolved_delivery_anchor_with<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path, task: &Task, target: &str) -> Option<String> {
     let d = &task.deliverables;
     if d.factory_branch_anchor.is_none() && d.historical_factory_branch_anchors.is_empty() {
-        let merged = merged_branch_anchor(evidence, repo, task, target);
+        let merged = merged_branch_anchor(repo, task, target);
         if merged.is_some() || d.factory_branch_start.is_some() {
             return merged;
         }
@@ -593,7 +593,7 @@ fn resolved_delivery_anchor_with<E: DeliveryEvidence + ?Sized>(evidence: &E, rep
     delivery_anchor_with(evidence, repo, task).or_else(|| {
         let d = &task.deliverables;
         (d.factory_branch_anchor.is_none() && d.historical_factory_branch_anchors.is_empty())
-            .then(|| merged_branch_anchor(evidence, repo, task, target).or_else(|| {
+            .then(|| merged_branch_anchor(repo, task, target).or_else(|| {
                 [&d.green_merge_commit, &d.delivery_pr_merge_commit, &d.merge_commit]
                     .into_iter().flatten()
                     .find_map(|sha| commit(repo, sha).filter(|resolved| resolved.eq_ignore_ascii_case(sha)))
@@ -618,10 +618,10 @@ pub fn ancestor(repo: &Path, from: &str, to: &str) -> Option<bool> {
 }
 
 pub fn integration_state(repo: &Path, head: &str, target: &str) -> Option<bool> {
-    integration_state_with(&*Application, repo, head, target)
+    integration_state_with(repo, head, target)
 }
 
-fn integration_state_with<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path, head: &str, target: &str) -> Option<bool> {
+fn integration_state_with(repo: &Path, head: &str, target: &str) -> Option<bool> {
     // Share the actual merge gate's local OR origin authority. A stale
     // remote-tracking ref cannot turn integrated code back into a deferral.
     if cas_landing::landed_commit::commit_is_merged_into_parent(repo, head, target) {
@@ -672,10 +672,10 @@ pub fn shipped_anchor(root: &Path, task: &Task) -> Option<String> {
 
 /// Use exactly close's target inheritance and repository resolver.
 pub fn task_context(root: &Path, task: &Task) -> Result<(PathBuf, String), String> {
-    task_context_with(&*Application, root, task)
+    task_context_with(root, task)
 }
 
-fn task_context_with<E: DeliveryEvidence + ?Sized>(evidence: &E, root: &Path, task: &Task) -> Result<(PathBuf, String), String> {
+fn task_context_with(root: &Path, task: &Task) -> Result<(PathBuf, String), String> {
     let store = crate::store::open_task_store(root).map_err(|e| e.to_string())?;
     let parent = store.get_parent_epic(&task.id).map_err(|e| e.to_string())?;
     if let Some(target) = cas_landing::close_target::effective_close_work_target(task, parent.as_ref()) {
@@ -1135,7 +1135,7 @@ fn prepare_receipt_with<E: DeliveryEvidence + ReviewEvidence + ?Sized>(
                 "task {id} belongs to another project or has no project binding"
             ));
         }
-        let (repo, target) = task_context_with(evidence, root, &task)?;
+        let (repo, target) = task_context_with(root, &task)?;
         let actors = implementation_lineage(root, &task, &repo)?;
         if actors.is_empty() {
             return Err(format!("task {id} has no implementer"));
@@ -1339,7 +1339,7 @@ fn release_delivery_effect_reviewed<E: DeliveryEvidence + ?Sized>(
     reviewed_drop: Option<&str>,
 ) -> Result<(), ReleaseInventoryCode> {
     // An explicitly empty delivery has no content that can be reverted.
-    let Some((base, shipped)) = release_effect_range(evidence, repo, base, anchor, target)? else { return Ok(()) };
+    let Some((base, shipped)) = release_effect_range(repo, base, anchor, target)? else { return Ok(()) };
     let shipped = shipped.as_str();
     match evidence.content(repo, target, &DeliveryRange { base, anchor, shipped, task_id }) {
         DeliveryContent::Present => Ok(()),
@@ -1362,8 +1362,7 @@ fn release_delivery_effect_reviewed<E: DeliveryEvidence + ?Sized>(
 
 /// The measured base and shipped commit of a release delivery, or `None` for
 /// an explicitly empty delivery.
-fn release_effect_range<'a, E: DeliveryEvidence + ?Sized>(
-    evidence: &E,
+fn release_effect_range<'a>(
     repo: &Path, base: Option<&'a str>, anchor: &str, target: &str,
 ) -> Result<Option<(Option<&'a str>, String)>, ReleaseInventoryCode> {
     // A squash has the reviewed source tree but different commit identity.
@@ -1384,7 +1383,7 @@ fn prewalk_release_effects<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Pa
     let ranges: Vec<_> = members
         .iter()
         .filter_map(|(base, anchor, task_id)| {
-            let (base, shipped) = release_effect_range(evidence, repo, *base, anchor, target).ok()??;
+            let (base, shipped) = release_effect_range(repo, *base, anchor, target).ok()??;
             Some((base, *anchor, shipped, *task_id))
         })
         .collect();

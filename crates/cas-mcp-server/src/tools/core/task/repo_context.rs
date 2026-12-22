@@ -10,8 +10,10 @@ pub use cas_repo_facts::repo_context::{
     inherited_work_target_from_epic, repo_answers_to, resolve_repo_context,
     resolve_repo_context_bounded, validate_target_branch,
 };
+#[cfg(test)]
+use cas_repo_facts::repo_context::canonical;
 use cas_repo_facts::repo_context::{
-    canonical, current_epic_work_target, git_output, removed_epic_worktree_target,
+    current_epic_work_target, git_output, removed_epic_worktree_target,
     repo_identities, selector_for_repo, validate_binding,
 };
 

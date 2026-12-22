@@ -3,15 +3,14 @@
 
 use crate::worker_lifecycle::*;
 use crate::test_env_guard::TestEnvGuard;
-use std::fs::File;
 use std::path::Path;
 
+use cas_recovery::close_guards;
 use cas_types::{Agent, AgentRole, Task, TaskStatus};
 use rmcp::{ErrorData as McpError, handler::server::wrapper::Parameters, model::CallToolResult};
 use serde_json::Value;
 
 use crate::mcp::tools::core::task::lifecycle::supervisor_push;
-use crate::mcp::tools::service::close_continuation;
 use crate::mcp::{CasCore, CasService, tools::IdRequest};
 
 type ToolResult = Result<CallToolResult, McpError>;
@@ -19,7 +18,6 @@ type ToolResult = Result<CallToolResult, McpError>;
 trait LifecycleTestHooks {
     fn test_core(&self, root: &Path, agent: &str) -> impl TestCore;
     fn request_changes(&self, root: &Path, task: &Task, decision: &str, branch: &str) -> Result<i64, String>;
-    fn shutdown_guards(&self, root: &Path, worker: &str) -> Result<Vec<File>, String>;
 }
 
 trait TestCore {
@@ -49,10 +47,6 @@ impl LifecycleTestHooks for Application {
         branch: &str,
     ) -> Result<i64, String> {
         supervisor_push::queue_request_changes_notice(root, task, decision, branch)
-    }
-
-    fn shutdown_guards(&self, root: &Path, worker: &str) -> Result<Vec<File>, String> {
-        close_continuation::shutdown_guards(root, [worker])
     }
 }
 
@@ -576,7 +570,7 @@ fn a_pending_close_or_live_detached_run_holds_the_checkpoint_recycle_cas_4e18() 
         .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
 
     // cas-8a12: the worker's close holds its lock shared until CLOSE_OUTCOME.
-    let close = Application.shutdown_guards(&root, &worker.id).unwrap();
+    let close = close_guards::shutdown_guards(&root, [worker.id.as_str()]).unwrap();
     fs2::FileExt::lock_shared(&close[0]).unwrap();
     let spawns = crate::store::open_spawn_queue_store(&root).unwrap();
     for _ in 0..3 {

@@ -200,11 +200,6 @@ pub mod test_mcp_hooks {
             approved_verdict_id: Option<&str>,
         ) -> Result<(), String>;
         fn peer_copy_text(&self, sender: &str, recipient: &str, text: &str) -> String;
-        fn shutdown_guards(
-            &self,
-            root: &Path,
-            workers: [&str; 1],
-        ) -> Result<Vec<std::fs::File>, String>;
         fn worker_context_usage(
             &self,
             root: &Path,

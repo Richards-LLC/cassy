@@ -640,7 +640,7 @@ checksum = "1e748733b7cbc798e1434b6ac524f0c1ff2ab456fe201501e6497c8417a4fc33"
 
 [[package]]
 name = "cas"
-version = "5.20.0"
+version = "5.21.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -666,6 +666,7 @@ dependencies = [
  "cas-project",
  "cas-pty",
  "cas-recording",
+ "cas-recovery",
  "cas-runtime",
  "cas-search",
  "cas-sessions",
@@ -826,7 +827,7 @@ dependencies = [
 
 [[package]]
 name = "cas-core"
-version = "5.20.0"
+version = "5.21.0"
 dependencies = [
  "cas-store",
  "cas-types",
@@ -1019,6 +1020,7 @@ dependencies = [
  "cas-project",
  "cas-pty",
  "cas-recording",
+ "cas-recovery",
  "cas-repo-facts",
  "cas-runtime",
  "cas-sessions",
@@ -1167,7 +1169,7 @@ dependencies = [
 
 [[package]]
 name = "cas-mcp"
-version = "5.20.0"
+version = "5.21.0"
 dependencies = [
  "cas-core",
  "cas-store",
@@ -1198,6 +1200,7 @@ dependencies = [
  "cas-observe",
  "cas-project",
  "cas-pty",
+ "cas-recovery",
  "cas-repo-facts",
  "cas-runtime",
  "cas-search",
@@ -1401,6 +1404,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "cas-recovery"
+version = "0.1.0"
+dependencies = [
+ "cas-factory-ops",
+ "cas-mux",
+ "cas-observe",
+ "cas-project",
+ "cas-runtime",
+ "cas-store",
+ "cas-types",
+ "cas-workflow",
+ "fs2",
+ "hex",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "cas-repo-facts"
 version = "0.1.0"
 dependencies = [
@@ -1461,7 +1482,7 @@ dependencies = [
 
 [[package]]
 name = "cas-search"
-version = "5.20.0"
+version = "5.21.0"
 dependencies = [
  "anyhow",
  "cas-code",
@@ -1508,7 +1529,7 @@ dependencies = [
 
 [[package]]
 name = "cas-store"
-version = "5.20.0"
+version = "5.21.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1543,7 +1564,7 @@ dependencies = [
 
 [[package]]
 name = "cas-types"
-version = "5.20.0"
+version = "5.21.0"
 dependencies = [
  "chrono",
  "glob",

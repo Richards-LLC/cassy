@@ -215,7 +215,6 @@ pub mod worker_tests {
     #[allow(async_fn_in_trait)]
     pub trait EpicWorkerTestHooks: Sized {
         fn new(root: &Path, agent: &str) -> Self;
-        fn retire_dead_worker(root: &Path, name: &str) -> crate::Result<Option<usize>>;
         fn recover_worker_vanished(
             root: &Path,
             agents: &dyn AgentStore,

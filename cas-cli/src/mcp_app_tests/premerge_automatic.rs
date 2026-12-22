@@ -1016,8 +1016,7 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
 
 /// cas-3857 (2026-12-07): the verifier crashed with model_not_found on a
 /// ChatGPT account whose catalogue lacks its model. It now runs the next
-/// listed registry model and names the model it replaced. cas-1c89: the
-/// verifier is gpt-6.3-astra; a catalogue without it keeps the stock gpt-6.1-sol.
+/// listed registry model and names the model it replaced.
 #[test]
 fn verifier_runs_the_next_listed_model_when_the_account_lacks_its_recipe_cas_3857() {
     let home = tempfile::tempdir().unwrap();
@@ -1030,16 +1029,18 @@ fn verifier_runs_the_next_listed_model_when_the_account_lacks_its_recipe_cas_385
     }).to_string()).unwrap();
     let installed = || Some("codex-cli 99.0.0".to_string());
 
+    let recipe = cas_factory::reviewer_recipe_for_cli(cas_mux::SupervisorCli::Codex).unwrap().model.clone();
+
     catalogue(&["gpt-6-sol", "gpt-6-astra", "gpt-5.6-sol"]);
-    assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6-sol".to_string(), Some("gpt-6.3-astra".to_string()))));
+    assert_eq!(codex_verifier_model(&Default::default(), &account, &installed), Ok(("gpt-6-sol".to_string(), Some(recipe.clone()))));
     catalogue(&["gpt-6.1-sol", "gpt-6-sol"]);
-    assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6.1-sol".to_string(), Some("gpt-6.3-astra".to_string()))));
+    assert_eq!(codex_verifier_model(&Default::default(), &account, &installed), Ok(("gpt-6.1-sol".to_string(), Some(recipe.clone()))));
     catalogue(&["gpt-6.2-sol", "gpt-6.1-sol"]);
-    assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6.2-sol".to_string(), Some("gpt-6.3-astra".to_string()))));
-    catalogue(&["gpt-6.3-astra", "gpt-6.1-sol"]);
-    assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6.3-astra".to_string(), None)));
+    assert_eq!(codex_verifier_model(&Default::default(), &account, &installed), Ok(("gpt-6.2-sol".to_string(), Some(recipe.clone()))));
+    catalogue(&[&recipe, "gpt-6.1-sol"]);
+    assert_eq!(codex_verifier_model(&Default::default(), &account, &installed), Ok((recipe.clone(), None)));
     catalogue(&["gpt-6-astra"]);
-    assert!(codex_verifier_model(&account, &installed).is_err());
+    assert!(codex_verifier_model(&Default::default(), &account, &installed).is_err());
 }
 
 #[test]

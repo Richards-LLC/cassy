@@ -48,6 +48,15 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     } else {
         None
     };
+    // A configured supervisor harness or model wins over the quota pick below.
+    let configured_cli = cas_factory::configured_supervisor_cli(cas_factory::ConfigSources {
+        user_config: Some(crate::store::known_repos::host_cas_dir().join("config.toml")),
+        project_config: project_cas_root.as_ref().map(|root| root.join("config.toml")),
+        ..Default::default()
+    })
+    .ok()
+    .flatten()
+    .map(|cli| cli.backend().name());
     let hooks = state.hooks;
     let gateway_root = project_cas_root.clone();
     let gateway = tokio::task::spawn_blocking(move || match gateway_root {
@@ -93,7 +102,7 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     let codex = profile_envelope(codex);
     let grok = profile_envelope(grok);
     let agy = profile_envelope(agy);
-    let recommended_cli = gateway
+    let recommended_cli = configured_cli.or_else(|| gateway
         .as_ref()
         .filter(|option| option.preselected == "gateway")
         .and_then(|option| {
@@ -109,7 +118,7 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
                 inventory.as_ref(),
                 chrono::Utc::now(),
             )
-        });
+        }));
     let mut payload = serde_json::json!({
         "claude": claude,
         "codex": codex,

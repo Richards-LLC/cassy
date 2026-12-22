@@ -617,15 +617,34 @@ fn supervisor_slot_configured(
 ///
 /// Same error kinds as [`resolve_specs`].
 pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, SpecResolverError> {
+    resolve_supervisor(sources).map(|(spec, _)| spec)
+}
+
+/// The supervisor harness the settings name, directly or through a model, or
+/// `None` when nothing is configured and a caller may recommend one.
+pub fn configured_supervisor_cli(sources: ConfigSources) -> Result<Option<SupervisorCli>, SpecResolverError> {
+    resolve_supervisor(sources).map(|(spec, configured)| configured.then_some(spec.cli))
+}
+
+fn resolve_supervisor(sources: ConfigSources) -> Result<(WorkerSpec, bool), SpecResolverError> {
     // ── Layer 1: built-in defaults ────────────────────────────────────────
     let mut spec = resolve_lane("supervisor", &CapabilitySnapshot::default())
         .map_err(|error| SpecResolverError::InvalidSupervisorLane(error.to_string()))?
         .spec;
+    let stock_model = spec.model.take();
 
-    let apply_file = |spec: &mut WorkerSpec, path: &std::path::Path| -> Result<(), SpecResolverError> {
+    let mut cli_chosen = sources.cli_flag.is_some();
+    let mut apply_file = |spec: &mut WorkerSpec, path: &std::path::Path| -> Result<(), SpecResolverError> {
         let Some(config) = read_config_file(path)? else {
             return Ok(());
         };
+        let named = |cli: &Option<String>| cli.as_deref().is_some_and(|cli| !cli.trim().is_empty());
+        cli_chosen |= config.llm.as_ref().is_some_and(|llm| {
+            named(&llm.harness) || llm.supervisor.as_ref().is_some_and(|role| named(&role.harness))
+        }) || config.factory.as_ref().is_some_and(|factory| {
+            factory.defaults.as_ref().is_some_and(|defaults| defaults.cli.is_some())
+                || factory.supervisor.as_ref().is_some_and(|role| role.cli.is_some())
+        });
         if let Some(ref llm) = config.llm {
             apply_supervisor_llm_toml(spec, llm)?;
         }
@@ -670,10 +689,18 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
     if let Some(ref json_str) = sources.supervisor_spec_json {
         let parsed: WorkerSpecJson = serde_json::from_str(json_str)
             .map_err(|e| SpecResolverError::InvalidWorkerSpec(e.to_string()))?;
+        cli_chosen |= parsed.cli.is_some();
         apply_json_spec(&mut spec, &parsed)?;
     }
 
-    Ok(spec)
+    // A model set without a harness names its own, as it does for workers.
+    if !cli_chosen && let Some(cli) = spec.model.as_deref().and_then(crate::routing::model_harness) {
+        spec.cli = cli;
+    }
+    let configured = cli_chosen || spec.model.is_some();
+    spec.model = spec.model.or(stock_model);
+
+    Ok((spec, configured))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

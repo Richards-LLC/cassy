@@ -366,10 +366,7 @@ impl FactoryDaemon {
                     // inserted explicit triple cannot reach worktree/PTY
                     // launch, and report the same routing error to operators.
                     if let Some(error) = specs.iter().find_map(|spec| {
-                        cas_factory::validate_explicit(
-                            spec,
-                            &cas_factory::CapabilitySnapshot::default(),
-                        )
+                        cas_factory::validate_for_role(spec, cas_mux::gateway::WORKER_MODEL_SETTING)
                         .err()
                     }) {
                         let detail = format!(
@@ -1583,10 +1580,7 @@ impl FactoryDaemon {
                     })?;
                     // cas-033a: validate the replacement before the stop, so a
                     // refused recipe leaves the running worker in place.
-                    cas_factory::validate_explicit(
-                        &spec,
-                        &cas_factory::CapabilitySnapshot::default(),
-                    )
+                    cas_factory::validate_for_role(&spec, cas_mux::gateway::WORKER_MODEL_SETTING)
                     .map_err(|error| {
                         anyhow::anyhow!(
                             "recipe refused before stopping {name}; the worker keeps running: {error}"

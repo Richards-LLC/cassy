@@ -210,6 +210,7 @@ fn abandoned_segment_files(
 #[cfg(test)]
 mod tests {
     use tantivy::schema::{STORED, Schema, TEXT};
+    use tantivy::{IndexReader, ReloadPolicy};
 
     use super::*;
 
@@ -284,7 +285,13 @@ mod tests {
         drop(writer.prepare_commit().expect("prepare pending segment"));
         drop(writer);
         let live_and_pending = segment_files(index_dir);
-        let reader = index.reader().expect("reader opened before reclaim");
+        // A watching reader reloads from its own thread under the lock reclaim
+        // needs, so it could skip any pass below. This one reloads when told.
+        let reader: IndexReader = index
+            .reader_builder()
+            .reload_policy(ReloadPolicy::Manual)
+            .try_into()
+            .expect("reader opened before reclaim");
 
         let stranded = [
             plant(index_dir, &format!("{STRANDED_SEGMENT}.store")),
@@ -304,6 +311,17 @@ mod tests {
         let reclaimed = reclaim_abandoned_segment_files(&fresh, index_dir, ABANDONED_AFTER);
         assert_eq!(reclaimed, 0);
         assert!(stranded.iter().all(|path| path.exists()));
+
+        // A reader opening its segments holds this lock. The pass is skipped
+        // whole and left to the next writer.
+        let opening_reader = index
+            .directory()
+            .acquire_lock(&META_LOCK)
+            .expect("reader's lock");
+        let reclaimed = reclaim_abandoned_segment_files(&fresh, index_dir, Duration::ZERO);
+        assert_eq!(reclaimed, 0);
+        assert!(stranded.iter().all(|path| path.exists()));
+        drop(opening_reader);
 
         // With no grace at all, live and pending segments still survive.
         let reclaimed = reclaim_abandoned_segment_files(&fresh, index_dir, Duration::ZERO);

@@ -599,47 +599,8 @@ impl Config {
                     .clone()
                     .unwrap_or_else(|| "(default)".to_string()),
             ),
-            "llm.supervisor.harness" => Some(
-                self.llm()
-                    .supervisor
-                    .as_ref()
-                    .and_then(|s| s.harness.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            "llm.supervisor.model" => Some(
-                self.llm()
-                    .supervisor
-                    .as_ref()
-                    .and_then(|s| s.model.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            "llm.supervisor.reasoning_effort" => Some(
-                self.llm()
-                    .supervisor
-                    .as_ref()
-                    .and_then(|s| s.reasoning_effort.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            "llm.worker.harness" => Some(
-                self.llm()
-                    .worker
-                    .as_ref()
-                    .and_then(|s| s.harness.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            "llm.worker.model" => Some(
-                self.llm()
-                    .worker
-                    .as_ref()
-                    .and_then(|s| s.model.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            "llm.worker.reasoning_effort" => Some(
-                self.llm()
-                    .worker
-                    .as_ref()
-                    .and_then(|s| s.reasoning_effort.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
+            _ if LlmConfig::ROLE_KEYS.contains(&key) => Some(
+                self.llm().role_field(key).unwrap_or_else(|| LlmConfig::INHERIT.to_string()),
             ),
             _ => None,
         }

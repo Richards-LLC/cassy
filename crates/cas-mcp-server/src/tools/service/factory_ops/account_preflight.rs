@@ -435,7 +435,8 @@ pub(super) fn preflight_codex_model_support(
             return Err(format!(
                 "spawn refused: the codex account at {account} is a ChatGPT account whose model catalogue ({}) \
                  does not list '{model}', so every turn would fail with \"model is not supported when using Codex \
-                 with a ChatGPT account\". Listed: {}. {} No worktree was created and no task was assigned.",
+                 with a ChatGPT account\". Listed: {}. {} If you did not ask for this model, change llm.worker.model or \
+                 factory.defaults.model. No worktree was created and no task was assigned.",
                 catalog.display(),
                 listed.join(", "),
                 crate::factory_auth_health::model_refusal_remedy(account_dir.as_deref()),

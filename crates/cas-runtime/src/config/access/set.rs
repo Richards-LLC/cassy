@@ -71,14 +71,14 @@ impl Config {
         // into a hard error the moment llm.harness's seed default stopped
         // being the literal "claude", and left plain `set(key, "")` with no
         // way to reach the clear branch at all (cas-fbac). Scoped to fields
-        // whose `default` is literally "(default)" — every other field's
+        // whose `default` is literally "(default)" or "(inherit)" — every other field's
         // constraints (e.g. `NotEmpty`) still apply to "" unchanged. Every
         // match arm below already treats an empty string as "clear this
         // field to None", so routing both spellings to "" here reuses that
         // existing clear-path instead of adding a second one.
         let value = if let Some(meta) = meta::registry().get(key) {
-            let is_default_shaped = meta.default == "(default)";
-            if is_default_shaped && (value == "(default)" || value.is_empty()) {
+            let is_default_shaped = matches!(meta.default, "(default)" | LlmConfig::INHERIT);
+            if is_default_shaped && (value == meta.default || value.is_empty()) {
                 ""
             } else {
                 meta.validate(value).map_err(MemError::Parse)?;
@@ -1718,83 +1718,8 @@ impl Config {
                     Some(value.to_string())
                 };
             }
-            "llm.supervisor.harness" => {
-                let llm = self.llm.get_or_insert_with(LlmConfig::default);
-                let sup = llm.supervisor.get_or_insert(LlmRoleConfig {
-                    harness: None,
-                    model: None,
-                    reasoning_effort: None,
-                });
-                sup.harness = if value.is_empty() {
-                    None
-                } else {
-                    Some(value.to_string())
-                };
-            }
-            "llm.supervisor.model" => {
-                let llm = self.llm.get_or_insert_with(LlmConfig::default);
-                let sup = llm.supervisor.get_or_insert(LlmRoleConfig {
-                    harness: None,
-                    model: None,
-                    reasoning_effort: None,
-                });
-                sup.model = if value.is_empty() {
-                    None
-                } else {
-                    Some(value.to_string())
-                };
-            }
-            "llm.supervisor.reasoning_effort" => {
-                let llm = self.llm.get_or_insert_with(LlmConfig::default);
-                let sup = llm.supervisor.get_or_insert(LlmRoleConfig {
-                    harness: None,
-                    model: None,
-                    reasoning_effort: None,
-                });
-                sup.reasoning_effort = if value.is_empty() {
-                    None
-                } else {
-                    Some(value.to_string())
-                };
-            }
-            "llm.worker.harness" => {
-                let llm = self.llm.get_or_insert_with(LlmConfig::default);
-                let worker = llm.worker.get_or_insert(LlmRoleConfig {
-                    harness: None,
-                    model: None,
-                    reasoning_effort: None,
-                });
-                worker.harness = if value.is_empty() {
-                    None
-                } else {
-                    Some(value.to_string())
-                };
-            }
-            "llm.worker.model" => {
-                let llm = self.llm.get_or_insert_with(LlmConfig::default);
-                let worker = llm.worker.get_or_insert(LlmRoleConfig {
-                    harness: None,
-                    model: None,
-                    reasoning_effort: None,
-                });
-                worker.model = if value.is_empty() {
-                    None
-                } else {
-                    Some(value.to_string())
-                };
-            }
-            "llm.worker.reasoning_effort" => {
-                let llm = self.llm.get_or_insert_with(LlmConfig::default);
-                let worker = llm.worker.get_or_insert(LlmRoleConfig {
-                    harness: None,
-                    model: None,
-                    reasoning_effort: None,
-                });
-                worker.reasoning_effort = if value.is_empty() {
-                    None
-                } else {
-                    Some(value.to_string())
-                };
+            _ if LlmConfig::ROLE_KEYS.contains(&key) => {
+                self.llm.get_or_insert_with(LlmConfig::default).set_role_field(key, value);
             }
             "project.canonical_id" => {
                 return Err(MemError::Other(

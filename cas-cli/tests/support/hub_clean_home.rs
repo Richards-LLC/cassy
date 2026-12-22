@@ -154,3 +154,29 @@ pub(super) fn assert_health_status_and_stop(home: &Path, path: &OsStr, record: &
     assert!(!home.join(".cas/hub/process.json").exists());
     stop
 }
+
+/// A Tailscale CLI that keeps one Serve route in `$HOME/mock-serve` and runs
+/// the shell line `on_publish` once it has installed one. Returns its directory.
+#[cfg(unix)]
+pub(super) fn install_route_mock(home: &Path, on_publish: &str) -> PathBuf {
+    let bin = home.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let script = r##"#!/bin/sh
+case "$*" in
+  'status --json') printf '%s' '{"Self":{"DNSName":"legacy.tail.example."}}' ;;
+  'serve status --json')
+    if [ -f "$HOME/mock-serve" ]; then
+      target=$(/bin/cat "$HOME/mock-serve")
+      printf '{"Web":{"legacy.tail.example:443":{"Handlers":{"/":{"Proxy":"%s"}}}}}' "$target"
+    else printf '%s' '{}'; fi ;;
+  'serve --bg --yes --https=443 '*)
+    printf '%s' "$5" > "$HOME/mock-serve"
+    : > "$HOME/mock-published"
+    ON_PUBLISH ;;
+  'serve --https=443 off') /bin/rm -f "$HOME/mock-serve"; printf '%s' off >> "$HOME/mock-calls" ;;
+  *) exit 9 ;;
+esac
+"##;
+    install_tailscale_mock(home, &bin.join("tailscale"), &script.replace("ON_PUBLISH", on_publish));
+    bin
+}

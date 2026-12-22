@@ -129,7 +129,7 @@ pub use scorer::HybridContextScorer;
 // Re-export transcript functions from cas-core
 pub use cas_core::hooks::transcript::{
     ContentBlock, TranscriptEntry, TranscriptMessage, check_promise_in_transcript,
-    get_last_assistant_text, get_recent_assistant_messages,
+    get_last_assistant_text,
 };
 
 pub use context::build_context_with_scope;

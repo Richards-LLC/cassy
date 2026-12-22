@@ -8,8 +8,6 @@
 //! A consumer holding a ref asks the runtime for a fresh location.
 
 use serde::{Deserialize, Serialize};
-use std::fmt;
-use std::str::FromStr;
 
 use crate::TypeError;
 
@@ -91,53 +89,6 @@ impl ArtifactRef {
     }
 }
 
-/// Where a published artifact has got to.
-///
-/// The states are ordered by how much of the publish pipeline has completed;
-/// a row never moves backwards. `Local` is a terminal-for-now state when
-/// Cloud storage is unreachable, not an error.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ArtifactStatus {
-    /// Hashed and recorded locally; never sent, or Cloud declined it.
-    Local,
-    /// Bytes reached the upload URL; the server has not confirmed them.
-    Uploaded,
-    /// The server confirmed size and digest and owns the object.
-    Committed,
-}
-
-impl ArtifactStatus {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ArtifactStatus::Local => "local",
-            ArtifactStatus::Uploaded => "uploaded",
-            ArtifactStatus::Committed => "committed",
-        }
-    }
-}
-
-impl fmt::Display for ArtifactStatus {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for ArtifactStatus {
-    type Err = TypeError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "local" => Ok(ArtifactStatus::Local),
-            "uploaded" => Ok(ArtifactStatus::Uploaded),
-            "committed" => Ok(ArtifactStatus::Committed),
-            other => Err(TypeError::InvalidArtifact(format!(
-                "unknown artifact status: {other}"
-            ))),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,23 +148,6 @@ mod tests {
             artifact.validate().is_err(),
             "an empty artifact is a publish mistake, not a payload"
         );
-    }
-
-    #[test]
-    fn status_round_trips_through_its_wire_form() {
-        for status in [
-            ArtifactStatus::Local,
-            ArtifactStatus::Uploaded,
-            ArtifactStatus::Committed,
-        ] {
-            assert_eq!(status.as_str().parse::<ArtifactStatus>().unwrap(), status);
-            assert_eq!(
-                serde_json::to_value(status).unwrap(),
-                serde_json::Value::String(status.as_str().to_string()),
-                "the JSON form must match the column value"
-            );
-        }
-        assert!("shipped".parse::<ArtifactStatus>().is_err());
     }
 
     #[test]

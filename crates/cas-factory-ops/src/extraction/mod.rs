@@ -30,52 +30,10 @@ pub use cas_core::extraction::*;
 // Re-export submodules from cas_core for backward compatibility
 pub mod entities {
     pub use cas_core::extraction::entities::*;
-
-    // Extension trait for async entity extraction
-    use crate::error::CasError;
-    use cas_types::Entry;
-
-    /// Extension trait for async entity extraction
-    #[allow(async_fn_in_trait)]
-    pub trait EntityExtractorAsync {
-        /// Async extraction through the headless Claude Code CLI
-        async fn extract_async(
-            &self,
-            entry: &Entry,
-        ) -> Result<cas_core::extraction::EntityExtractionResult, CasError>;
-    }
-
-    impl EntityExtractorAsync for cas_core::extraction::EntityExtractor {
-        async fn extract_async(
-            &self,
-            entry: &Entry,
-        ) -> Result<cas_core::extraction::EntityExtractionResult, CasError> {
-            use crate::tracing::claude_wrapper::traced_prompt;
-            use cas_claude::QueryOptions;
-
-            let prompt_text = self.build_prompt(entry);
-
-            let mut options = QueryOptions::new().model(self.model()).max_turns(1);
-            if self.model() == "claude-opus-5-5" {
-                options = options.extra_arg("--effort").extra_arg("low");
-            }
-
-            let result = traced_prompt(&prompt_text, options, "entity_extraction")
-                .await
-                .map_err(|e| CasError::Other(format!("Entity extraction failed: {e}")))?;
-
-            self.parse_response(result.text(), &entry.id)
-                .map_err(|e| CasError::Other(e.to_string()))
-        }
-    }
 }
 
 pub mod summary {
     pub use cas_core::extraction::summary::*;
-}
-
-pub mod tasks {
-    pub use cas_core::extraction::tasks::*;
 }
 
 // Extension trait for async AI extraction
@@ -238,21 +196,6 @@ mod tests {
     use crate::extraction::*;
     use cas_types::EntryType;
 
-    #[test]
-    fn test_deferred_extractor() {
-        let extractor = DeferredExtractor;
-        let observation = Entry {
-            id: "test".to_string(),
-            entry_type: EntryType::Observation,
-            content: "Test observation".to_string(),
-            ..Default::default()
-        };
-
-        let result = extractor.extract(&observation).unwrap();
-        assert!(result.deferred);
-        assert!(result.learnings.is_empty());
-    }
-
     /// Manual provider receipt for the daemon's default extraction route.
     #[tokio::test]
     #[ignore = "requires a live Codex login and incurs model usage"]
@@ -269,119 +212,5 @@ mod tests {
             !result.learnings.is_empty(),
             "live extraction returned no learning"
         );
-    }
-
-    #[test]
-    fn test_build_prompt() {
-        let extractor = AIExtractor::new(AIExtractorConfig::default());
-        let observation = Entry {
-            id: "2024-01-15-001".to_string(),
-            entry_type: EntryType::Observation,
-            content: "Write: src/main.rs - added new handler for API endpoints".to_string(),
-            source_tool: Some("Write".to_string()),
-            ..Default::default()
-        };
-
-        let prompt = extractor.build_prompt(&observation);
-        assert!(prompt.contains("Quality Standards"));
-        assert!(prompt.contains("quality_score"));
-        assert!(prompt.contains("Project-specific"));
-        assert!(prompt.contains("[Write]"));
-    }
-
-    #[test]
-    fn test_parse_response_with_quality() {
-        let extractor = AIExtractor::new(AIExtractorConfig::default());
-        let response = r#"{
-            "learnings": [
-                {"content": "Use table-driven tests for API handlers in src/handlers/", "quality_score": 8, "confidence": 0.9, "tags": ["testing"]}
-            ],
-            "preferences": [],
-            "rules": [
-                {"content": "Always run cargo fmt before commit", "quality_score": 7, "confidence": 0.8, "tags": ["rust"]}
-            ]
-        }"#;
-
-        let result = extractor.parse_response(response, "test-id").unwrap();
-        assert_eq!(result.learnings.len(), 1);
-        assert_eq!(
-            result.learnings[0].content,
-            "Use table-driven tests for API handlers in src/handlers/"
-        );
-        assert_eq!(result.learnings[0].quality_score, Some(8));
-        assert_eq!(result.rules.len(), 1);
-    }
-
-    #[test]
-    fn test_quality_filtering() {
-        let extractor = AIExtractor::new(AIExtractorConfig::default());
-        let response = r#"{
-            "learnings": [
-                {"content": "mix compile compiles the project", "quality_score": 3, "confidence": 0.9, "tags": ["elixir"]},
-                {"content": "VouchWall API uses Phoenix with custom auth middleware", "quality_score": 8, "confidence": 0.85, "tags": ["phoenix", "auth"]}
-            ],
-            "preferences": [
-                {"content": "Uses tabs", "quality_score": 2, "confidence": 0.5}
-            ],
-            "rules": []
-        }"#;
-
-        let result = extractor.parse_response(response, "test-id").unwrap();
-        assert_eq!(result.learnings.len(), 1);
-        assert_eq!(result.learnings[0].quality_score, Some(8));
-        assert!(result.learnings[0].content.contains("VouchWall"));
-        assert_eq!(result.preferences.len(), 0);
-    }
-
-    #[test]
-    fn test_default_extractor() {
-        let extractor = default_extractor();
-        let observation = Entry {
-            id: "test".to_string(),
-            entry_type: EntryType::Observation,
-            content: "Test".to_string(),
-            ..Default::default()
-        };
-
-        let result = extractor.extract(&observation).unwrap();
-        assert!(result.deferred);
-    }
-
-    #[test]
-    fn test_ai_extractor_constructor() {
-        let extractor = ai_extractor();
-        let observation = Entry {
-            id: "test".to_string(),
-            entry_type: EntryType::Observation,
-            content: "Test observation for extraction".to_string(),
-            ..Default::default()
-        };
-
-        let result = extractor.extract(&observation).unwrap();
-        assert!(result.deferred);
-    }
-
-    #[test]
-    fn test_extractor_trait_batch() {
-        let extractor = DeferredExtractor;
-        let observations = vec![
-            Entry {
-                id: "obs1".to_string(),
-                entry_type: EntryType::Observation,
-                content: "First observation".to_string(),
-                ..Default::default()
-            },
-            Entry {
-                id: "obs2".to_string(),
-                entry_type: EntryType::Observation,
-                content: "Second observation".to_string(),
-                ..Default::default()
-            },
-        ];
-
-        let results = extractor.extract_batch(&observations).unwrap();
-        assert_eq!(results.len(), 2);
-        assert!(results[0].deferred);
-        assert!(results[1].deferred);
     }
 }

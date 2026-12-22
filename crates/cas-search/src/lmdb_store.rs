@@ -198,49 +198,6 @@ impl LmdbVectorStore {
         })
     }
 
-    /// Store multiple embeddings in a single transaction (batch insert)
-    ///
-    /// This is more efficient than calling `store()` multiple times
-    /// because it uses a single write transaction.
-    ///
-    /// # Arguments
-    /// * `items` - Iterator of (doc_id, embedding) pairs
-    ///
-    /// # Returns
-    /// Number of items stored successfully
-    pub fn store_batch<'a>(
-        &self,
-        items: impl IntoIterator<Item = (&'a str, &'a [f32])>,
-    ) -> Result<usize> {
-        let _lock = self
-            .write_lock
-            .write()
-            .map_err(|_| SearchError::storage("Write lock poisoned"))?;
-
-        let mut wtxn = self
-            .env
-            .write_txn()
-            .map_err(|e| SearchError::storage(format!("LMDB write txn: {e}")))?;
-
-        let mut count = 0;
-        for (doc_id, embedding) in items {
-            if embedding.len() != self.dimension {
-                continue; // Skip mismatched dimensions in batch
-            }
-
-            let bytes = embedding_to_bytes(embedding);
-            self.vectors
-                .put(&mut wtxn, doc_id, &bytes)
-                .map_err(|e| SearchError::storage(format!("LMDB put: {e}")))?;
-            count += 1;
-        }
-
-        wtxn.commit()
-            .map_err(|e| SearchError::storage(format!("LMDB commit: {e}")))?;
-
-        Ok(count)
-    }
-
     /// Delete multiple embeddings in a single transaction
     pub fn delete_batch<'a>(&self, doc_ids: impl IntoIterator<Item = &'a str>) -> Result<usize> {
         let _lock = self
@@ -599,29 +556,6 @@ mod tests {
             assert!(store.exists("doc-001").unwrap());
             assert!(store.exists("doc-002").unwrap());
         }
-    }
-
-    #[test]
-    fn test_batch_store() {
-        let dir = tempdir().unwrap();
-        let store = LmdbVectorStore::open(dir.path(), 128).unwrap();
-
-        let items: Vec<_> = (0..100)
-            .map(|i| {
-                let id = format!("doc-{i:03}");
-                let emb = random_embedding(128, i as u64);
-                (id, emb)
-            })
-            .collect();
-
-        let refs: Vec<_> = items
-            .iter()
-            .map(|(id, emb)| (id.as_str(), emb.as_slice()))
-            .collect();
-
-        let count = store.store_batch(refs).unwrap();
-        assert_eq!(count, 100);
-        assert_eq!(store.count().unwrap(), 100);
     }
 
     #[test]

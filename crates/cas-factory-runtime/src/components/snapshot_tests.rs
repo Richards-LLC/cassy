@@ -8,7 +8,7 @@
 mod tests {
     use crate::components::test_helpers::TestFormatter;
     use crate::components::{
-        Header, KeyValue, List, ListItem, Renderable, StatusGroup, StatusLine, Table,
+        Header, KeyValue, Renderable, StatusLine, Table,
     };
     use crate::theme::ThemeMode;
 
@@ -151,16 +151,6 @@ mod tests {
 
 
     // ========================================================================
-    // List component
-    // ========================================================================
-
-
-
-
-
-
-
-    // ========================================================================
     // Table component
     // ========================================================================
 
@@ -230,7 +220,6 @@ mod tests {
                 plain.contains("cas-1234"),
                 "Theme {mode:?} missing KeyValue"
             );
-            assert!(plain.contains("First item"), "Theme {mode:?} missing List");
             assert!(plain.contains("ID"), "Theme {mode:?} missing Table header");
         }
     }
@@ -254,12 +243,6 @@ mod tests {
             .add("Status", "open")
             .render(&mut fmt)
             .unwrap();
-        List::bullet(vec![
-            ListItem::new("First item"),
-            ListItem::new("Second item"),
-        ])
-        .render(&mut fmt)
-        .unwrap();
         Table::new()
             .columns(&["ID", "Name"])
             .rows(vec![vec!["1", "test"]])

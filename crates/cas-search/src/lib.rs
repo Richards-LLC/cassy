@@ -50,12 +50,6 @@ pub use error::{Result, SearchError};
 pub use lmdb_store::{LmdbEnvInfo, LmdbVectorStore};
 pub use traits::{ScoreSource, SearchDocument, SearchResult, TextIndex, VectorStore};
 
-// Re-export async types when parallel feature is enabled
-#[cfg(feature = "parallel")]
-pub use bm25::AsyncBm25Index;
-#[cfg(feature = "parallel")]
-pub use traits::{AsyncEmbedder, AsyncTextIndex, AsyncVectorStore};
-
 // Re-export grep types
 pub use grep::{GrepMatch, GrepOptions, GrepSearch};
 

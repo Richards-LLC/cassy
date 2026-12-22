@@ -403,7 +403,7 @@ A section removed from this file is owned by the code and tests below.
 | Measured phase outcomes | `crates/cas-delivery/src/phase_outcome.rs`; `crates/cas-types/src/task.rs` |
 | Model evaluation close proof | `crates/cas-delivery/src/model_eval.rs` |
 | Verification timing | `crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs`; `crates/cas-types/src/verification.rs` |
-| Attach socket input diagnostics | `crates/cas-factory-protocol/src/messages/model.rs` |
+| Attach socket input diagnostics | `crates/cas-delivery/src/factory_wire/protocol.rs` |
 | Explicit hub stops during updates | `cas-cli/src/cli/hub.rs` |
 | Bounded MCP status reads | `crates/cas-mcp-server/src/tools/service/factory_ops.rs`; `crates/cas-mcp-server/src/tools/core/task/query.rs` |
 | Default Codex worker account | `crates/cas-runtime/src/config/meta/seed/coordination.rs`; `crates/cas-mcp-server/src/tools/service/factory_ops.rs` |

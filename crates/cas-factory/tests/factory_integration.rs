@@ -2,18 +2,14 @@
 //! Integration tests for cas-factory crate.
 //!
 //! Tests cover:
-//! - FactoryCore lifecycle (spawn/shutdown validation without real PTYs)
 //! - DirectorData loading from CAS stores
 //! - Config types and state management
 //! - Git change tracking types
 
-use std::path::PathBuf;
-
 use cas_factory::{
-    AutoPromptConfig, EpicState, FactoryConfig, FactoryCore, FactoryError, FileChangeInfo,
-    GitFileStatus, NotifyBackend, NotifyConfig, SourceChangesInfo,
+    AutoPromptConfig, EpicState, FactoryConfig, FileChangeInfo, GitFileStatus, NotifyBackend,
+    NotifyConfig, SourceChangesInfo,
 };
-use cas_mux::SupervisorCli;
 
 // =============================================================================
 // FactoryConfig Tests
@@ -109,99 +105,6 @@ fn test_auto_prompt_config_default() {
 }
 
 // =============================================================================
-// FactoryCore Lifecycle Tests
-// =============================================================================
-
-fn test_config() -> FactoryConfig {
-    FactoryConfig {
-        cwd: std::env::temp_dir(),
-        workers: 0,
-        worker_names: vec![],
-        supervisor_name: Some("test-supervisor".to_string()),
-        worker_host: None,
-        supervisor_cli: SupervisorCli::Claude,
-        worker_cli: SupervisorCli::Claude,
-        supervisor_model: None,
-        worker_model: None,
-        supervisor_effort: None,
-        worker_effort: None,
-        enable_worktrees: false,
-        worktree_root: None,
-        notify: NotifyConfig::default(),
-        tabbed_workers: false,
-        auto_prompt: AutoPromptConfig::default(),
-        record: false,
-        session_id: None,
-        teams_configs: std::collections::HashMap::new(),
-        lead_session_id: None,
-        minions_theme: false,
-        resolved_worker_specs: vec![],
-        resolved_supervisor_spec: None,
-        stall_threshold_secs: cas_factory::DEFAULT_STALL_THRESHOLD_SECS,
-        stall_after_secs: cas_factory::DEFAULT_SUPERVISOR_STALL_AFTER_SECS,
-        ai_enrichment: cas_factory::AiEnrichmentConfig::default(),
-    }
-}
-
-#[test]
-fn test_factory_core_initial_state() {
-    let config = test_config();
-    let core = FactoryCore::new(config).unwrap();
-
-    // Initially no panes
-    assert!(core.panes().is_empty());
-    assert!(core.supervisor_name().is_none());
-    assert!(core.worker_names().is_empty());
-
-    // Terminal size should be valid
-    let (cols, rows) = core.terminal_size();
-    assert!(cols > 0);
-    assert!(rows > 0);
-}
-
-#[test]
-fn test_spawn_worker_without_supervisor_fails() {
-    let config = test_config();
-    let mut core = FactoryCore::new(config).unwrap();
-
-    // Spawning worker without supervisor should fail
-    let result = core.spawn_worker("worker-1", None);
-    assert!(matches!(result, Err(FactoryError::NoSupervisor)));
-}
-
-#[test]
-fn test_shutdown_nonexistent_worker_fails() {
-    let config = test_config();
-    let mut core = FactoryCore::new(config).unwrap();
-
-    // Shutting down non-existent worker should fail
-    let result = core.shutdown_worker("nonexistent");
-    assert!(matches!(result, Err(FactoryError::WorkerNotFound(_))));
-}
-
-#[test]
-fn test_poll_events_empty_initially() {
-    let config = test_config();
-    let mut core = FactoryCore::new(config).unwrap();
-
-    // No events on fresh factory
-    let events = core.poll_events();
-    assert!(events.is_empty());
-}
-
-#[test]
-fn test_resize() {
-    let config = test_config();
-    let mut core = FactoryCore::new(config).unwrap();
-
-    // Resize should work
-    core.resize(100, 50);
-    let (cols, rows) = core.terminal_size();
-    assert_eq!(cols, 100);
-    assert_eq!(rows, 50);
-}
-
-// =============================================================================
 // Git Change Tracking Types Tests
 // =============================================================================
 
@@ -212,25 +115,4 @@ fn test_git_file_status_symbol() {
     assert_eq!(GitFileStatus::Deleted.symbol(), "D");
     assert_eq!(GitFileStatus::Renamed.symbol(), "R");
     assert_eq!(GitFileStatus::Untracked.symbol(), "?");
-}
-
-// =============================================================================
-// Factory Error Tests
-// =============================================================================
-
-#[test]
-fn test_factory_error_display() {
-    let worker_exists = FactoryError::WorkerExists("worker-1".to_string());
-    assert!(worker_exists.to_string().contains("worker-1"));
-
-    let worker_not_found = FactoryError::WorkerNotFound("worker-2".to_string());
-    assert!(worker_not_found.to_string().contains("worker-2"));
-
-    let supervisor_exists = FactoryError::SupervisorExists;
-
-    let no_supervisor = FactoryError::NoSupervisor;
-
-    let supplied = "test mux error";
-    let mux_error = FactoryError::Mux(supplied.to_string());
-    assert!(mux_error.to_string().contains(supplied));
 }

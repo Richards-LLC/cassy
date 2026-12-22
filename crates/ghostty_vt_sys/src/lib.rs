@@ -194,14 +194,6 @@ unsafe extern "C" {
         row: u16,
     ) -> ghostty_vt_bytes_t;
 
-    /// Get rows that have changed since last call
-    ///
-    /// Returns array of u16 row indices packed as bytes.
-    pub fn ghostty_vt_terminal_take_dirty_viewport_rows(
-        terminal: *mut GhosttyVtTerminal,
-        rows: u16,
-    ) -> ghostty_vt_bytes_t;
-
     /// Get and reset viewport scroll delta
     pub fn ghostty_vt_terminal_take_viewport_scroll_delta(terminal: *mut GhosttyVtTerminal) -> i32;
 

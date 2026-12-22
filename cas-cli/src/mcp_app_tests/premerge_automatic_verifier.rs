@@ -1009,7 +1009,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         let gate = root.join("verifier-gate");
         env.set("CAS_TEST_VERIFIER_GATE", &gate);
         let response = root.join("provider-response.json");
-        std::fs::write(&response, serde_json::json!({"status": status,
+        std::fs::write(&response, serde_json::json!({"status": status, "coverage": {"task goal": "findings"},
             "summary": "no-code proof reviewed", "confidence": 0.9,
             "files_reviewed": "", "issues": "[]"}).to_string()).unwrap();
         env.set("CAS_TEST_VERIFIER_RESPONSE", &response);

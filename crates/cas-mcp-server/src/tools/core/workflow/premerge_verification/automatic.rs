@@ -13,6 +13,8 @@ mod rejection;
 pub const OWNER_KEY: &str = cas_store::AUTOMATIC_PREMERGE_OWNER_KEY;
 const PROOF_DRIFT_CODE: &str = "verifier_dispatch_proof_drift";
 const REPORT_PROOF_MISSING_CODE: &str = "verifier_dispatch_report_proof_missing";
+/// A verdict object whose fields do not decode, such as one without `status`.
+const INVALID_VERDICT_FIELDS: &str = "invalid verifier verdict fields";
 const CORRECTION_ECHO_CHARS: usize = 32 * 1024;
 
 pub fn owns(root: &Path, dispatch: &VerificationDispatch) -> bool {
@@ -1217,7 +1219,7 @@ pub fn launch_with_runner(
             }
             match review(&worker, &task, &live, &child.id, result, &output) {
                 // One correction round on this dispatch; nothing was recorded.
-                Err(refusal) if refusal.contains(INVALID_VERIFICATION_ISSUES) || refusal.contains(VERDICT_COVERAGE_REQUIRED) => {
+                Err(refusal) if [INVALID_VERIFICATION_ISSUES, VERDICT_COVERAGE_REQUIRED, INVALID_VERDICT_FIELDS].iter().any(|code| refusal.contains(code)) => {
                     let previous = std::fs::read(&output).unwrap_or_default();
                     let previous: String = String::from_utf8_lossy(&previous).chars().take(CORRECTION_ECHO_CHARS).collect();
                     std::fs::write(&input, format!(
@@ -1864,6 +1866,7 @@ fn review(
             tail(&stderr),
         )
     })?;
+    std::fs::write(output, &verdict_bytes).map_err(|e| e.to_string())?;
     arguments.insert("task_id".into(), serde_json::json!(dispatch.task_id));
     arguments.insert("dispatch_id".into(), serde_json::json!(dispatch.id));
     arguments.insert("verifier_capability".into(), serde_json::Value::Null);
@@ -1879,14 +1882,13 @@ fn review(
     );
     let request: crate::tools::VerificationAddRequest =
         serde_json::from_value(arguments.into())
-            .map_err(|e| format!("invalid verifier response: {e}"))?;
+            .map_err(|e| format!("{INVALID_VERDICT_FIELDS}: {e}"))?;
     if !matches!(
         request.status.as_str(),
         "approved" | "rejected" | "supervisor_call" | "error"
     ) {
-        return Err("invalid terminal verifier status".into());
+        return Err(format!("{INVALID_VERDICT_FIELDS}: status must be approved, rejected, supervisor_call or error"));
     }
-    std::fs::write(output, &verdict_bytes).map_err(|e| e.to_string())?;
     let verifier = CasCore::with_daemon(core.cas_root.clone(), None, core.daemon.clone());
     verifier
         .bind_agent_identity(

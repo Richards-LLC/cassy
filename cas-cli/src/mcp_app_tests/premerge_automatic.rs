@@ -56,6 +56,8 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         let mut parent = Task::new("cas-8e19-parent".into(), "Review parent".into());
         parent.task_type = cas_types::TaskType::Epic;
         parent.acceptance_criteria = "Parent obligations".into();
+        parent.origin_project = Some("fixture".into());
+        task.origin_project = parent.origin_project.clone();
         let tasks = core.open_task_store().unwrap();
         tasks.add(&parent).unwrap();
         tasks.update(&task).unwrap();
@@ -971,6 +973,7 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
         ("cas-2969-absent", vec![answer("rejected", None), answer("rejected", Some(&whole))], Rejected),
         ("cas-2969-partial", vec![answer("rejected", Some(&partial)), answer("rejected", Some(&whole))], Rejected),
         ("cas-2969-approved", vec![answer("approved", None)], Approved),
+        ("cas-2969-statusless", vec![serde_json::json!({"summary":"reviewed"}), answer("approved", None)], Approved),
         ("cas-2969-call", vec![answer("supervisor_call", None)], SupervisorCall),
     ] {
         let mut task = Task::new(id.into(), "Send the current quote".into());

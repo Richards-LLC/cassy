@@ -9,8 +9,8 @@ use crate::mcp::CasCore;
 #[cfg(target_os = "linux")]
 use crate::mcp::tools::core::workflow::premerge_verification::automatic::request_with_retry;
 use crate::mcp::tools::core::workflow::premerge_verification::automatic::{
-    OWNER_KEY, delivery_harness, launch_local, launch_with_preparation, owns, verifier_order,
-    waiting_on_exhausted_accounts,
+    DispatchTiming, HarnessRun, OWNER_KEY, delivery_harness, launch_local, launch_with_preparation,
+    launch_with_runner, owns, run_harness_with_timing, verifier_order, waiting_on_exhausted_accounts,
 };
 use crate::mcp::tools::core::workflow::premerge_verification::{
     candidate_for_dispatch, context_digest, factory_launch, git, queued_dispatch,
@@ -469,6 +469,82 @@ fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_ca
     for (case, run) in [("replaced", replaced), ("invalidated", invalidated)] {
         assert_eq!((run.0.is_none(), run.1.as_str()), (true, ""), "a {case} attempt kept running");
         assert!(run.3.starts_with("verifier_attempt_revoked"), "{case}: {}", run.3);
+    }
+}
+
+/// cas-0b5b298b (Dec 22 8:49 AM ET): a reviewer printed its approval, but a
+/// `cat` it had left waiting kept it alive, and the verdict went unread for
+/// seven minutes. Claude starts such commands in their own session, so each
+/// leftover here does too.
+#[test]
+fn a_finished_verdict_is_recorded_while_a_leftover_command_runs_cas_0b5b298b() {
+    let mut env = TestEnvGuard::temp_home();
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(dir.path()).unwrap();
+    env.set("CAS_ROOT", &root);
+    let daemon = crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
+        cas_root: root.clone(),
+        ..Default::default()
+    });
+    let core = CasCore::with_daemon(root.clone(), None, Some(std::sync::Arc::new(daemon)));
+    let owner = cas_types::Agent::new_with_role(
+        "owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
+    );
+    core.open_agent_store().unwrap().register(&owner).unwrap();
+    let first = r#"echo '{"status":"error","summary":"first"}'"#;
+    let leftover = "mkfifo held; perl -MPOSIX -e 'setsid; exec @ARGV' cat held & echo $! > leftover; wait";
+    // Quiet is two seconds here. (task, seconds until the deadline, harness, recorded summary)
+    let cases = [
+        ("cas-0b5b-leftover", 60, format!("{first}; {leftover}"), "first"),
+        // Still printing progress when the deadline comes, so never quiet.
+        ("cas-0b5b-deadline", 8,
+            format!("(for i in $(seq 100); do echo working >&2; sleep 0.3; done) & {first}; {leftover}"), "first"),
+        // An answer it goes on from, then half of the next one and a silence.
+        ("cas-0b5b-working", 60, format!(
+            r#"{first}; for i in 1 2 3 4 5 6 7 8; do echo working >&2; sleep 0.5; done
+            printf '{{"status":"error","duration_ms":[{{"half":1}}'; sleep 5; echo '],"summary":"last"}}'"#,
+        ), "last"),
+    ];
+    let launched = cases.map(|(id, seconds, script, expected)| {
+        let task = Task::new(id.into(), id.into());
+        core.open_task_store().unwrap().add(&task).unwrap();
+        let dispatch = cas_store::create_verification_dispatch_bound(
+            &root, &task.id, &owner.id, &owner.id,
+            &cas_types::VerificationProofBoundary::task(),
+            chrono::Utc::now() + chrono::Duration::minutes(10), false,
+        ).unwrap();
+        let directory = root.join("verification-runs").join(&dispatch.id);
+        std::fs::create_dir_all(&directory).unwrap();
+        let (cas_dir, cwd) = (root.clone(), directory.clone());
+        let handle = launch_with_runner(&core, &task, &dispatch, directory.join("verdict.json"), move |live, _, output| {
+            let mut live = live.clone();
+            live.deadline_at = chrono::Utc::now() + chrono::Duration::seconds(seconds);
+            rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap().execute(
+                "UPDATE verification_dispatches SET deadline_at = ?2 WHERE id = ?1",
+                rusqlite::params![live.id, live.deadline_at.to_rfc3339()],
+            ).unwrap();
+            let mut command = Command::new("sh");
+            command.arg("-c").arg(&script).current_dir(&cwd);
+            let timing = DispatchTiming {
+                ceiling: chrono::Duration::zero(),
+                extension: chrono::Duration::zero(),
+                extension_lead: chrono::Duration::zero(),
+                answer_quiet: chrono::Duration::seconds(2),
+            };
+            run_harness_with_timing(&cas_dir, &live, &mut command, &output.with_file_name("prompt.txt"), output, None, timing)
+                .map(|result| (HarnessRun::Exited(result), None))
+        }).unwrap().expect("the verifier was launched");
+        (id, dispatch.id, directory, expected, handle, std::time::Instant::now())
+    });
+    for (id, dispatch, directory, expected, handle, started) in launched {
+        handle.join().unwrap();
+        let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch).unwrap();
+        assert_eq!(verdict.map(|verdict| verdict.summary).as_deref(), Some(expected), "{id}: {}",
+            std::fs::read_to_string(directory.join("failure.log")).unwrap_or_default());
+        assert!(started.elapsed().as_secs() < 45, "{id} waited for its deadline");
+        if let Ok(pid) = std::fs::read_to_string(directory.join("leftover")) {
+            assert!(!cas_runtime::server_signals::pid_alive(pid.trim().parse().unwrap()), "{id} left its command running");
+        }
     }
 }
 

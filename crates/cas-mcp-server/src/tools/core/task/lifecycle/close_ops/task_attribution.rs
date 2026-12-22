@@ -1151,28 +1151,32 @@ pub fn delivery_own_paths(
 }
 
 /// What an excluded merge still brought of this task's own: an earlier branch
-/// of the task that had itself merged the target. Commits on the target or the
-/// released trunk, and commits claiming another task, are not the task's.
+/// of the task that had itself merged the target, or that has since landed.
+/// Commits claiming another task are not the task's, nor are unnamed ones on
+/// the target or the released trunk.
 fn own_paths_beside_foreign_work(
     repo: &Path,
     target: &str,
     merge: &str,
     identity: &TaskCommitIdentity,
 ) -> Option<Vec<String>> {
-    let mut args = vec![
-        "log".to_string(),
-        "--format=%H%x1f%P%x1f%B%x1e".into(),
-        format!("{merge}^@"),
-        format!("^{merge}^1"),
-        format!("^{}", preferred_diff_target_ref(repo, target)),
-    ];
-    args.extend(released_trunk_ref(repo, target).map(|trunk| format!("^{trunk}")));
-    let brought = git_text(repo, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
+    let (parents, first) = (format!("{merge}^@"), format!("^{merge}^1"));
+    let brought = git_text(repo, &["log", "--format=%H%x1f%P%x1f%B%x1e", &parents, &first])?;
+    let upstream: Vec<String> = std::iter::once(preferred_diff_target_ref(repo, target))
+        .chain(released_trunk_ref(repo, target))
+        .map(|reference| format!("^{reference}"))
+        .collect();
+    let mut args = vec!["rev-list", parents.as_str(), first.as_str()];
+    args.extend(upstream.iter().map(String::as_str));
+    let off_target = git_text(repo, &args)?;
+    let off_target: HashSet<&str> = off_target.lines().collect();
     let mut paths = Vec::new();
     for record in brought.split('\u{1e}') {
         let fields: Vec<_> = record.trim().splitn(3, '\u{1f}').collect();
         let [sha, parents, message] = fields[..] else { continue };
-        if claims_another_task(repo, sha, message, identity) {
+        let named = identity.matches_known_commit(sha)
+            || identity.task_id.as_deref().is_some_and(|id| message_references_task(message, id));
+        if claims_another_task(repo, sha, message, identity) || !(named || off_target.contains(sha)) {
             continue;
         }
         paths.extend(match parents.split_whitespace().count() {

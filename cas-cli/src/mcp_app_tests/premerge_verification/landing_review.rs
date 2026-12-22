@@ -346,5 +346,7 @@ async fn files_merged_in_from_main_are_not_the_deliverys_own_cas_7c9e() {
         run(repo, &["push", "-q", "origin", "main"]);
         let landed = inputs(automatic::independent_prompt(&core, &f.task()).unwrap());
         assert_eq!(landed["review"]["base"], *base, "{case}");
+        assert_eq!(crate::qa_batch::production::is_rendered_delivery(&root, repo, &f.task(), "main"), rendered,
+            "{case}: the release walk reads the landed delivery's files");
     }
 }

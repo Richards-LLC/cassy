@@ -1,8 +1,8 @@
 schema_version = 1
 
 [defaults.claude]
-model = "opus"
-effort = "high"
+model = "claude-opus-5-6"
+effort = "medium"
 
 [defaults.codex]
 model = "gpt-6.3-astra"
@@ -141,20 +141,38 @@ allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
 status = "active"
 required_capability = "claude-account"
 
-[recipes.claude_opus_5_5_xhigh]
+[recipes.claude_opus_5_6]
 harness = "claude"
 provider = "anthropic"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
+default_effort = "medium"
+allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
+status = "active"
+required_capability = "claude-account"
+
+[recipes.claude_opus_5_6_xhigh]
+harness = "claude"
+provider = "anthropic"
+model = "claude-opus-5-6"
 default_effort = "xhigh"
 allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
 status = "active"
 required_capability = "claude-account"
 
-[recipes.claude_opus_5_5_max]
+[recipes.claude_opus_5_6_max]
 harness = "claude"
 provider = "anthropic"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 default_effort = "max"
+allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
+status = "active"
+required_capability = "claude-account"
+
+[recipes.claude_sonnet_5_6]
+harness = "claude"
+provider = "anthropic"
+model = "claude-sonnet-5-6"
+default_effort = "high"
 allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
 status = "active"
 required_capability = "claude-account"
@@ -215,7 +233,7 @@ status = "active"
 required_capability = "codex-account"
 
 # The automatic verifier runs codex_astra_6_3_high on Codex deliveries and
-# claude_opus_5_5_xhigh on Claude deliveries (operator decision #597615).
+# claude_opus_5_6_xhigh on Claude deliveries (operator decision #597615).
 [recipes.codex_astra_6_3_high]
 harness = "codex"
 provider = "openai"
@@ -273,26 +291,26 @@ status = "active"
 reason = "Gemini 4 Neon, frontier peer in standard and heavy lanes (operator, #4337064, 2026-12-18)"
 required_capability = "agy-account"
 
-# Frontier lanes balance across Claude, Codex, and Antigravity by live Home Gateway
-# headroom (operator #4337064, 2026-12-18); Sonnet routes nowhere (#8070).
+# Standard prefers eligible Opus. Gateway headroom ranks its fallbacks and
+# the heavy lane. Sonnet requires an explicit request.
 [lanes.light]
 candidates = ["codex_sol_6_2_medium"]
 fallbacks = ["claude_fable_5_2_low"]
 
 [lanes.standard]
-candidates = ["claude_opus_5_5_xhigh"]
+candidates = ["claude_opus_5_6"]
 fallbacks = ["codex_astra_6_3_high", "codex_sol_6_2", "agy_default"]
 
 [lanes.taste]
 candidates = ["claude_fable_5_2_high"]
-fallbacks = ["claude_opus_5_5_xhigh"]
+fallbacks = ["claude_opus_5_6_xhigh"]
 no_fallback = false
 
 [lanes.supervisor]
-candidates = ["claude_opus_5_5_xhigh"]
+candidates = ["claude_opus_5_6_xhigh"]
 fallbacks = ["claude_fable_5_2_medium"]
 no_fallback = false
 
 [lanes.heavy]
 candidates = ["claude_fable_5_2_high"]
-fallbacks = ["claude_opus_5_5_max", "codex_astra_6_3_max", "agy_default"]
+fallbacks = ["claude_opus_5_6_max", "codex_astra_6_3_max", "agy_default"]

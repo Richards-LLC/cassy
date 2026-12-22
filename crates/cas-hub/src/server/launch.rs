@@ -896,7 +896,7 @@ pub(super) fn systemd_unit_placement(
     Ok(None)
 }
 
-pub(super) fn factory_daemon_args(
+pub fn factory_daemon_args(
     root: &std::path::Path,
     name: &str,
     workers: u8,
@@ -907,7 +907,6 @@ pub(super) fn factory_daemon_args(
         "factory".into(), "daemon".into(), "--session".into(), name.into(),
         "--cwd".into(), root.as_os_str().to_owned(), "--workers".into(),
         workers.to_string().into(), "--supervisor-cli".into(),
-        OsString::from(cli.backend().name()), "--worker-cli".into(),
         OsString::from(cli.backend().name()), "--foreground".into(),
     ]
 }

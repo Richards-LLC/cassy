@@ -319,6 +319,17 @@ impl ProviderQuotaSnapshot {
         (ordered, excluded)
     }
 
+    /// Ordinary workers prefer eligible Claude. Headroom ranks the fallbacks.
+    pub fn order_standard_workers(
+        &self,
+        candidates: &[(SupervisorCli, Option<&str>)],
+        now: DateTime<Utc>,
+    ) -> (Vec<SupervisorCli>, Vec<(SupervisorCli, String)>) {
+        let (mut ordered, excluded) = self.order_harnesses(candidates, now);
+        ordered.sort_by_key(|cli| *cli != SupervisorCli::Claude);
+        (ordered, excluded)
+    }
+
     /// Compact one-line per-provider headroom summary (no prefix) for
     /// `worker_status` and `<cas-state>`. Returns `None` when hub quota is off.
     pub fn format_compact_summary(&self, now: DateTime<Utc>) -> Option<String> {

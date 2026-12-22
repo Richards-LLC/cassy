@@ -545,7 +545,7 @@ pub fn apply_frontier_quota_preference(
     // `snapshot` above; only pass a model cooldown to `order_harnesses` (which
     // excludes the entire harness) when EVERY active recipe for that harness in
     // `lane` is cooled down, so intra-harness fallbacks (e.g.
-    // `claude_opus_5_5_max` in heavy, `codex_sol_6_2` in standard) remain usable.
+    // `claude_opus_5_6_max` in heavy, `codex_sol_6_2` in standard) remain usable.
     let refs: Vec<(cas_mux::SupervisorCli, Option<&str>)> = candidates
         .iter()
         .map(|(cli, models)| {
@@ -562,7 +562,11 @@ pub fn apply_frontier_quota_preference(
             (*cli, model_for_order)
         })
         .collect();
-    Ok(quota.order_harnesses(&refs, now))
+    Ok(if lane.trim() == "standard" {
+        quota.order_standard_workers(&refs, now)
+    } else {
+        quota.order_harnesses(&refs, now)
+    })
 }
 
 /// Resolve a lane only after its account has been selected. General capability
@@ -1301,9 +1305,7 @@ mod tests {
         assert!(!gateway.contains("CLAUDE_CONFIG_DIR"), "{gateway}");
     }
 
-    /// cas-df20e: frontier lanes (`standard`/`heavy`) pick the eligible provider
-    /// with the highest live headroom (skipping exhausted or cooled-down
-    /// providers), while non-frontier `light` keeps its static Codex order.
+    /// Standard prefers eligible Opus, heavy balances headroom and light keeps its recipe.
     #[test]
     fn frontier_lane_quota_balancing_picks_headroom_and_preserves_light_lane_cas_df20e() {
         use cas_workflow::account_registry::UsageWindow;
@@ -1334,9 +1336,9 @@ mod tests {
         let now_ms = cas_factory::CapabilitySnapshot::now_ms();
         let mut snapshot = cas_factory::CapabilitySnapshot::default();
         for id in [
-            "claude_opus_5_5_xhigh",
+            "claude_opus_5_6",
             "claude_fable_5_2_high",
-            "claude_opus_5_5_max",
+            "claude_opus_5_6_max",
             "codex_astra_6_3_high",
             "codex_sol_6_2",
             "codex_astra_6_3_max",
@@ -1348,12 +1350,12 @@ mod tests {
                 cas_factory::CapabilityEvidence::new(cas_factory::CapabilityAvailability::Available, now_ms),
             );
         }
-        let hub_models: Vec<String> = ["claude-opus-5-5", "claude-fable-5-2", "gpt-6.3-astra", "gpt-6.2-sol", "gemini-4-neon-xhigh"]
+        let hub_models: Vec<String> = ["claude-opus-5-6", "claude-fable-5-2", "gpt-6.3-astra", "gpt-6.2-sol", "gemini-4-neon-xhigh"]
             .into_iter()
             .map(str::to_string)
             .collect();
 
-        // Agy has most headroom (80% left) -> standard & heavy pick agy_default.
+        // Agy has most headroom (80% left), but only heavy prefers it.
         let agy_wins = score_hub_accounts(
             &[
                 account(QuotaProvider::Claude, 80.0, None),
@@ -1363,7 +1365,10 @@ mod tests {
             90,
             now,
         );
-        for lane in ["standard", "heavy"] {
+        for (lane, expected, cli, model) in [
+            ("standard", "claude_opus_5_6", cas_mux::SupervisorCli::Claude, "claude-opus-5-6"),
+            ("heavy", "agy_default", cas_mux::SupervisorCli::Agy, "gemini-4-neon-xhigh"),
+        ] {
             let mut specs = vec![cas_mux::WorkerSpec::builtin_default()];
             let (recipe, _) = resolve_lane_account_models_with_quota(
                 lane,
@@ -1374,9 +1379,9 @@ mod tests {
                 now,
             )
             .unwrap();
-            assert_eq!(recipe, "agy_default", "{lane}");
-            assert_eq!(specs[0].cli, cas_mux::SupervisorCli::Agy, "{lane}");
-            assert_eq!(specs[0].model.as_deref(), Some("gemini-4-neon-xhigh"), "{lane}");
+            assert_eq!(recipe, expected, "{lane}");
+            assert_eq!(specs[0].cli, cli, "{lane}");
+            assert_eq!(specs[0].model.as_deref(), Some(model), "{lane}");
         }
 
         // Light lane is NOT frontier-balanced: stays Codex even when Agy/Claude have more headroom.
@@ -1420,7 +1425,7 @@ mod tests {
 
         // Model-scoped cooldown on a multi-recipe harness's primary recipe must
         // keep intra-harness fallbacks eligible: heavy falls back from
-        // claude-fable-5-2 to claude_opus_5_5_max, and standard falls back from
+        // claude-fable-5-2 to claude_opus_5_6_max, and standard falls back from
         // gpt-6.3-astra to codex_sol_6_2.
         let mut claude_fable_cooled = account(QuotaProvider::Claude, 20.0, None);
         claude_fable_cooled
@@ -1445,7 +1450,7 @@ mod tests {
             now,
         )
         .unwrap();
-        assert_eq!(heavy_recipe, "claude_opus_5_5_max");
+        assert_eq!(heavy_recipe, "claude_opus_5_6_max");
         assert_eq!(heavy_specs[0].cli, cas_mux::SupervisorCli::Claude);
 
         let mut codex_astra_cooled = account(QuotaProvider::Codex, 30.0, None);
@@ -1482,7 +1487,7 @@ mod tests {
             .push(("claude-fable-5-2".into(), now + chrono::Duration::minutes(15)));
         claude_all_cooled
             .model_cooldowns
-            .push(("claude-opus-5-5".into(), now + chrono::Duration::minutes(15)));
+            .push(("claude-opus-5-6".into(), now + chrono::Duration::minutes(15)));
         let heavy_all_claude_cooled = score_hub_accounts(
             &[
                 claude_all_cooled,

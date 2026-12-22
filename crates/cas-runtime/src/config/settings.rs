@@ -1,4 +1,5 @@
 use cas_factory::AutoPromptConfig;
+use cas_mux::SupervisorCli;
 use serde::{Deserialize, Serialize};
 
 use super::QaRegistryConfig;
@@ -2025,39 +2026,10 @@ pub struct TelemetryConfig {
     pub consent_given: Option<bool>,
 }
 
-/// Stock worker model used as the final fallback for `[llm.worker.model]`.
-///
-/// Applied by `LlmConfig::model_for_role("worker")` when both the role-
-/// specific override (`[llm.worker.model]`) and the top-level fallback
-/// (`[llm.model]`) are unset. New installs and upgraders without an
-/// explicit `[llm.worker]` block pick up this model automatically; users
-/// who want a different worker model add an explicit `[llm.worker] model
-/// = "..."` to their `.cas/config.toml`.
-///
-/// The stock Codex worker default is GPT-6.3 Astra/high. Terra remains suspended.
-pub const STOCK_WORKER_MODEL: &str = "gpt-6.3-astra";
-
-/// Stock worker reasoning effort used as the final fallback for
-/// `[llm.worker.reasoning_effort]`. Same chain rules as
-/// [`STOCK_WORKER_MODEL`]: applied only when both the role override and
-/// the top-level `[llm] reasoning_effort` are unset.
-pub const STOCK_WORKER_REASONING_EFFORT: &str = "high";
-
-/// Stock worker harness used as the final fallback for `[llm.worker.harness]`.
-/// Same chain rules as [`STOCK_WORKER_MODEL`]: applied only when both the
-/// role override and the top-level `[llm] harness` are unset.
-///
-/// Added in cas-fbac alongside the Codex stock-model flip. The model constant
-/// alone cannot flip the harness — [`harness_for_role`][LlmConfig::harness_for_role]
-/// used to resolve unconditionally to `"claude"` for every role (the
-/// top-level `harness` field was a plain `String`, never `None`), so a
-/// worker with no explicit config would have come up as the **Claude**
-/// harness attempting to run a Codex model string — broken.
-/// This constant plus the `Option<String>` top-level `harness` field give
-/// the worker role its own stock floor, exactly mirroring the model/effort
-/// treatment, while the supervisor and any other role keep resolving to the
-/// literal `"claude"` default when unset.
-pub const STOCK_WORKER_HARNESS: &str = "codex";
+/// Unconfigured workers use the same recipe under every supervisor.
+pub const STOCK_WORKER_HARNESS: &str = "claude";
+pub const STOCK_WORKER_MODEL: &str = "claude-opus-5-6";
+pub const STOCK_WORKER_REASONING_EFFORT: &str = "medium";
 
 /// LLM configuration for harness and model selection
 ///
@@ -2128,16 +2100,8 @@ impl Default for LlmConfig {
 impl LlmConfig {
     /// Resolve the harness for a given role.
     ///
-    /// Three-step fallback chain (cas-fbac, mirroring [`model_for_role`]):
-    /// 1. `[llm.<role>.harness]` — role-specific override (highest priority).
-    /// 2. `[llm.harness]` — top-level fallback.
-    /// 3. **Worker-only stock floor:** if `role == "worker"` AND both above
-    ///    are unset, returns [`STOCK_WORKER_HARNESS`] (`"codex"`). Every
-    ///    other role falls back to the literal `"claude"` — harness (unlike
-    ///    model/effort) always resolves to a concrete CLI, never "use the
-    ///    backend's own default", so there is no `None` case here.
-    ///
-    /// [`model_for_role`]: LlmConfig::model_for_role
+    /// Role and top-level harness pins win. An unambiguous worker model
+    /// also selects its harness when neither harness is set.
     pub fn harness_for_role(&self, role: &str) -> &str {
         let role_override = match role {
             "supervisor" => self.supervisor.as_ref().and_then(|r| r.harness.as_deref()),
@@ -2147,7 +2111,11 @@ impl LlmConfig {
         let resolved = role_override.or(self.harness.as_deref());
         match (resolved, role) {
             (Some(h), _) => h,
-            (None, "worker") => STOCK_WORKER_HARNESS,
+            (None, "worker") => self.worker.as_ref()
+                .and_then(|worker| worker.model.as_deref())
+                .or(self.model.as_deref())
+                .and_then(cas_factory::model_harness)
+                .map_or(STOCK_WORKER_HARNESS, |cli| cli.backend().name()),
             (None, _) => "claude",
         }
     }
@@ -2158,10 +2126,7 @@ impl LlmConfig {
     /// 1. `[llm.<role>.model]` — role-specific override (highest priority).
     /// 2. `[llm.model]` — top-level fallback (preserves the existing-user
     ///    case where a single top-level model is meant to apply to all roles).
-    /// 3. **Worker-only stock floor:** if `role == "worker"` AND both above
-    ///    are unset, returns [`STOCK_WORKER_MODEL`]. Other roles still
-    ///    return `None` at step 3 — the stock is deliberately scoped to the
-    ///    worker lane.
+    /// 3. Workers use their harness default. Other roles return `None`.
     pub fn model_for_role(&self, role: &str) -> Option<&str> {
         let role_override = match role {
             "supervisor" => self.supervisor.as_ref().and_then(|r| r.model.as_deref()),
@@ -2171,7 +2136,9 @@ impl LlmConfig {
         let resolved = role_override.or(self.model.as_deref());
         match (resolved, role) {
             (Some(_), _) => resolved,
-            (None, "worker") => Some(STOCK_WORKER_MODEL),
+            (None, "worker") => Some(self.harness_for_role(role).parse()
+                .map(cas_factory::default_worker_model_for_cli)
+                .unwrap_or(STOCK_WORKER_MODEL)),
             (None, _) => None,
         }
     }
@@ -2181,9 +2148,7 @@ impl LlmConfig {
     /// Three-step fallback chain (cas-05e3):
     /// 1. `[llm.<role>.reasoning_effort]` — role-specific override.
     /// 2. `[llm.reasoning_effort]` — top-level fallback.
-    /// 3. **Worker-only stock floor:** if `role == "worker"` AND both above
-    ///    are unset, returns [`STOCK_WORKER_REASONING_EFFORT`]. Other roles
-    ///    still return `None` at step 3.
+    /// 3. Workers use the selected recipe's effort. Other roles return `None`.
     pub fn reasoning_effort_for_role(&self, role: &str) -> Option<&str> {
         let role_override = match role {
             "supervisor" => self
@@ -2199,7 +2164,13 @@ impl LlmConfig {
         let resolved = role_override.or(self.reasoning_effort.as_deref());
         match (resolved, role) {
             (Some(_), _) => resolved,
-            (None, "worker") => Some(STOCK_WORKER_REASONING_EFFORT),
+            (None, "worker") => {
+                let cli = self.harness_for_role(role).parse().unwrap_or(SupervisorCli::Claude);
+                let effort = self.model_for_role(role)
+                    .and_then(|model| cas_factory::default_effort_for_model(cli, model))
+                    .unwrap_or_else(|| cas_factory::default_worker_effort_for_cli(cli));
+                Some(effort.as_str())
+            }
             (None, _) => None,
         }
     }

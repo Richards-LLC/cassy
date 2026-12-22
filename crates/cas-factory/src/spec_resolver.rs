@@ -683,11 +683,8 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
 /// Apply the post-cascade Codex availability fallback to a batch of already-
 /// resolved specs, IN PLACE.
 ///
-/// Any layer of [`resolve_specs`]'s cascade (built-in default, config file,
-/// CLI flag, or a per-worker `--worker-spec`/`[[factory.workers]]` override)
-/// can independently land a spec on `cli = Codex` — cas-fbac made it the
-/// built-in default too, so this now runs on effectively every fresh
-/// install. Call this once, after the cascade has fully resolved, so the
+/// A config file, CLI flag or per-worker override can select Codex.
+/// Call this once, after the cascade has fully resolved, so the
 /// fallback decision is made exactly once per spec regardless of which
 /// layer set `cli = Codex`, and BEFORE the spec is queued for spawn — a
 /// worker whose spec is already rewritten to `claude` here never goes

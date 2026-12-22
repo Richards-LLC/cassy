@@ -4,7 +4,7 @@ use crate::ui::factory::{
     daemon_log_path, daemonize, fork_first_daemon, run_boot_screen_client,
 };
 use anyhow::{Result, bail};
-use cas_factory::spec_resolver::{ConfigSources, resolve_specs, resolve_supervisor_spec};
+use cas_factory::spec_resolver::{ConfigSources, resolve_supervisor_spec};
 use std::time::Duration;
 
 #[allow(clippy::too_many_arguments)]
@@ -19,7 +19,7 @@ pub(super) fn execute_daemon(
     record: bool,
     phone_home: bool,
     supervisor_cli: Option<cas_mux::SupervisorCli>,
-    worker_cli: cas_mux::SupervisorCli,
+    worker_cli: Option<cas_mux::SupervisorCli>,
     foreground: bool,
     boot_progress: bool,
     supervisor_name: Option<String>,
@@ -73,29 +73,17 @@ pub(super) fn execute_daemon(
 
     // Resolve per-worker specs from the cascade (cas-2992).
     let mut resolved_worker_specs = {
-        // EPIC cas-8888 (cas-9a31, Phase 1) SILENT SITE — audited:
-        // harness-agnostic, Grok flows through as Some(Grok) correctly
-        // (same pattern as cli/factory/mod.rs).
         let sources = ConfigSources {
-            cli_flag: if worker_cli != cas_mux::SupervisorCli::Claude {
-                Some(worker_cli)
-            } else {
-                None
-            },
-            model_flag: llm.model_for_role("worker").map(String::from),
-            effort_flag: llm
-                .reasoning_effort_for_role("worker")
-                .and_then(|s| s.parse().ok()),
+            cli_flag: worker_cli,
+            model_flag: None,
+            effort_flag: None,
             config_dir_flag: None,
             worker_spec_jsons,
             supervisor_spec_json: None,
             user_config: None, // auto-resolve from home dir
             project_config: Some(cas_root.join("config.toml")),
         };
-        let mut specs = resolve_specs(effective_workers, sources.clone())
-            .map_err(|e| anyhow::anyhow!("Failed to resolve worker specs: {e}"))?;
-        super::normalize_worker_specs(&mut specs, &sources)?;
-        specs
+        super::resolve_initial_worker_specs(effective_workers, &sources, &llm)?
     };
 
     if let Some(home) = dirs::home_dir() {
@@ -146,10 +134,10 @@ pub(super) fn execute_daemon(
         TeamsManager::build_configs_for_mux(session, &resolved_supervisor_name, &worker_names)
     };
 
-    let (_, worker_model, worker_effort) = resolved_worker_specs
+    let (worker_cli, worker_model, worker_effort) = resolved_worker_specs
         .first()
         .map(super::launch_fields_from_spec)
-        .unwrap_or((worker_cli, None, None));
+        .unwrap_or((worker_cli.unwrap_or(super::parse_supervisor_cli(llm.harness_for_role("worker"))?), None, None));
     let (supervisor_cli, supervisor_model, supervisor_effort) =
         super::launch_fields_from_spec(&resolved_supervisor_spec);
 

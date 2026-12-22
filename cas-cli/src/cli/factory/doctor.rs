@@ -890,7 +890,7 @@ mod tests {
         for (harness, model, availability) in [
             (
                 Harness::ClaudeCode,
-                "opus",
+                "claude-opus-5-6",
                 CapabilityAvailability::Available,
             ),
             (Harness::CodexCli, "gpt-6.3-astra", codex),
@@ -1117,7 +1117,7 @@ mod tests {
         capability.record(
             crate::capability::harness_route_identity(
                 Harness::ClaudeCode,
-                "opus",
+                "claude-opus-5-6",
                 &account_profile,
             ),
             cas_factory::CapabilityEvidence::new(

@@ -763,7 +763,14 @@ fn configured_role_policy_makes_optional_unvalidated_harnesses_informational() {
 fn default_role_policy_requires_real_supervisor_and_worker_harnesses() {
     let project = tempfile::tempdir().unwrap();
     std::fs::create_dir(project.path().join(".cas")).unwrap();
-    std::fs::write(project.path().join(".cas/config.toml"), "").unwrap();
+    let config = project.path().join(".cas/config.toml");
+    std::fs::write(&config, "").unwrap();
+    assert_eq!(
+        required_harnesses(project.path()),
+        [Harness::ClaudeCode].into_iter().collect()
+    );
+
+    std::fs::write(&config, "[llm.worker]\nharness = \"codex\"\n").unwrap();
     assert_eq!(
         required_harnesses(project.path()),
         [Harness::ClaudeCode, Harness::CodexCli]

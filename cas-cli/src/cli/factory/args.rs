@@ -76,11 +76,6 @@ pub struct FactoryArgs {
     #[arg(long, value_name = "CLI")]
     pub supervisor_cli: Option<String>,
 
-    // cas-2567: an `Option`, not a `"claude"` default, so an explicit
-    // `--worker-cli claude` can be told apart from no flag at all. The old
-    // string default made it indistinguishable from omission, and the stock
-    // codex worker floor silently replaced it. (A `//` comment: clap renders
-    // `///` doc comments as help text.)
     /// Worker CLI to use (claude, codex, grok, opencode or agy). Default: [llm.worker]
     /// harness, else the stock worker default.
     #[arg(long, value_name = "CLI")]
@@ -444,8 +439,8 @@ pub enum FactoryCommands {
         supervisor_cli: Option<String>,
 
         /// Worker CLI to use (claude, codex, grok, opencode or agy)
-        #[arg(long, default_value = "claude")]
-        worker_cli: String,
+        #[arg(long)]
+        worker_cli: Option<String>,
 
         /// Use tabbed worker view
         #[arg(long)]

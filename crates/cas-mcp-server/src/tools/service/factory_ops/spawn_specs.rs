@@ -240,7 +240,7 @@ pub fn build_spawn_specs_with_project_config(
 
 /// Canonical model ID for a frontier harness's bare unpinned default so hub
 /// model-scoped cooldowns and `/v1/models` checks match canonical model IDs
-/// (for example `claude-opus-5-5` instead of the short `opus` alias).
+/// (for example `claude-opus-5-6` instead of the short `opus` alias).
 pub(super) fn canonical_frontier_model_for_cli(cli: cas_mux::SupervisorCli) -> String {
     if cli == cas_mux::SupervisorCli::Claude
         && let Ok(candidates) = cas_factory::lane_candidate_harnesses("standard")
@@ -370,7 +370,8 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
             && llm.cli.is_none()
             && !model_explicit
             && !configured_model
-            && let Some(quota) = quota.filter(|quota| quota.is_ok())
+            && llm.model.is_none()
+            && let Some(quota) = quota
         {
             let claude_model = canonical_frontier_model_for_cli(cas_mux::SupervisorCli::Claude);
             let codex_model = canonical_frontier_model_for_cli(cas_mux::SupervisorCli::Codex);
@@ -380,7 +381,7 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
                 (cas_mux::SupervisorCli::Codex, Some(codex_model.as_str())),
                 (cas_mux::SupervisorCli::Agy, Some(agy_model.as_str())),
             ];
-            let (ordered, mut excluded) = quota.order_harnesses(&frontier, now);
+            let (ordered, mut excluded) = quota.order_standard_workers(&frontier, now);
             let mut chosen = None;
             for candidate in ordered {
                 if let Some((_, reason)) = unavailable_frontier
@@ -404,13 +405,13 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
                 ));
             };
             spec.cli = chosen;
-            cli_source = "quota";
-        } else if !cli_explicit
-            && !configured_cli
-            && llm.cli.is_none()
-            && spec.cli == cas_mux::SupervisorCli::Claude
+            if chosen != cas_mux::SupervisorCli::Claude {
+                cli_source = if quota.is_ok() { "quota" } else { "gateway" };
+            }
+        } else if !cli_explicit && !configured_cli && llm.cli.is_none()
+            && let Some(cli) = spec.model.as_deref().or(llm.model.as_deref()).and_then(cli_for_model_slug)
         {
-            spec.cli = cas_mux::SupervisorCli::Codex;
+            spec.cli = cli;
         }
         // cas-28a4 (GH #71): an unambiguous per-worker model slug is the
         // strongest per-slot statement of intent when cli was omitted.

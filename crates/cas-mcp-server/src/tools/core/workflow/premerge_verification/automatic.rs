@@ -517,7 +517,7 @@ fn launch_gateway(
 fn verifier_recipe(cli: cas_mux::SupervisorCli) -> Result<&'static cas_factory::RouteRecipe, String> {
     let recipe_name = match cli {
         cas_mux::SupervisorCli::Codex => "codex_astra_6_3_high",
-        cas_mux::SupervisorCli::Claude => "claude_opus_5_5_xhigh",
+        cas_mux::SupervisorCli::Claude => "claude_opus_5_6_xhigh",
         cas_mux::SupervisorCli::Agy => "agy_default",
         other => return Err(format!("unsupported verifier harness: {other:?}")),
     };
@@ -2442,7 +2442,7 @@ mod tests {
             "http://127.0.0.1:8317".into(),
             "secret-gateway-token".into(),
             vec![
-                "claude-opus-5-5".into(),
+                "claude-opus-5-6".into(),
                 "gpt-6.3-astra".into(),
                 "gemini-4-neon".into(),
                 "gemini-4-neon-xhigh".into(),
@@ -2689,7 +2689,7 @@ mod tests {
         let gateway = cas_mux::gateway::VerifierTransport::new_for_test(
             "http://127.0.0.1:8317".into(),
             "k".into(),
-            vec!["claude-opus-5-5".into(), "gpt-6.3-astra".into(), "gemini-4-neon-xhigh".into()],
+            vec!["claude-opus-5-6".into(), "gpt-6.3-astra".into(), "gemini-4-neon-xhigh".into()],
         );
         let err = launch_gateway(Claude, &gateway, &HashMap::new(), Some(&all_spent))
             .err()

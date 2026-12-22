@@ -272,7 +272,7 @@ pub fn plan_task(root: &Path, task: &Task, actor: &str) -> Result<Option<ArmPlan
     let project = delivery_context(root, tasks.as_ref(), task)
         .map(|(project, _)| project)
         .unwrap_or_else(|_| root.parent().unwrap_or(root).to_path_buf());
-    let has_ci_workflow = !published(task) && !contained(&project, sha, &target)
+    let has_ci_workflow = !published(task) && landed(&project, sha, &target).is_none()
         && Application.local_workflow_defined(&project, "CI");
     let ci_state = (has_ci_workflow && task.delivery_mode == cas_types::DeliveryMode::PushBranch)
         .then(|| Application.tip_ci_state(&project, sha));

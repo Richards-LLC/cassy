@@ -116,15 +116,7 @@ pub(crate) fn observed_merged_delivery_tip(
         return None;
     }
     let _ = fetch_parent_branch_best_effort(repo, target);
-    for candidate in [format!("origin/{target}"), target.to_string()] {
-        let Some(tip) = resolve_branch_sha(repo, &candidate) else {
-            continue;
-        };
-        if git_commit_is_ancestor(repo, delivery, &tip) {
-            return Some(tip);
-        }
-    }
-    None
+    crate::git_evidence::landed(repo, delivery, target).map(|(_, tip)| tip)
 }
 
 /// Delivery authorization companion to [`commit_is_merged_into_parent`].

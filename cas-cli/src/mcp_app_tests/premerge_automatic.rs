@@ -129,6 +129,7 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         assert_eq!(input["supervisor_decisions"], serde_json::json!([ruling]), "{change}");
         // Only a delivery that reaches guard code is Tier 2 (adversarial evidence owed).
         assert_eq!(input["verification_tier"], if change == "guard" { 2 } else { 1 }, "{change}");
+        assert_eq!(independent["verification_tier"], input["verification_tier"], "{change}");
         if matches!(change, "repair" | "merged_repair" | "same_module") {
             assert_eq!(input["review"]["mode"], "delta", "{change}");
             assert_eq!(input["review"]["prior_reviewed_sha"], head);

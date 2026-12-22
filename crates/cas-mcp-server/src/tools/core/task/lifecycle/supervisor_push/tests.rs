@@ -1577,4 +1577,10 @@ fn repair_and_request_changes_prompts_carry_class_fix_instruction_cas_60ea() {
     assert_eq!(repeat_rows.len(), 1);
     assert!(repeat_rows[0].prompt.contains("FIX_THE_CLASS:"), "{}", repeat_rows[0].prompt);
     assert!(repeat_rows[0].prompt.contains("FLOW.md"), "{}", repeat_rows[0].prompt);
+
+    // Once a later review approves the repair, its class is no longer the worker's problem.
+    let mut approved = Verification::new("ver-approved".into(), task.id.clone());
+    approved.status = VerificationStatus::Approved;
+    verifications.add(&approved).unwrap();
+    assert_eq!(failure_classes(temp.path(), &task.id), None);
 }

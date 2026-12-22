@@ -449,9 +449,13 @@ fn is_production_source(file: &str) -> bool {
         && !parts.any(|dir| test_word(dir) || matches!(dir, "e2e" | "docs" | "dist" | "node_modules"))
 }
 
+/// A defect files whatever failure class its `category` names; the fixed words
+/// keep an undeclared one and tell a real improvement from a nit.
 fn files_followup(issue: &VerificationIssue) -> bool {
+    use cas_types::ReviewImpact::{Correctness, Safety};
     let category = issue.category.trim().to_ascii_lowercase().replace('-', "_");
-    matches!(category.as_str(), "correctness" | "missing_edge_case" | "missing_validation")
+    (matches!(issue.impact, Some(Correctness | Safety))
+        || matches!(category.as_str(), "correctness" | "missing_edge_case" | "missing_validation"))
         && is_production_source(&issue.file)
 }
 
@@ -1699,7 +1703,7 @@ impl CasCore {
             self.continue_premerge_after_verdict(&proof_dispatch, verification.status).await.unwrap_or_else(|error| format!("\nVerdict recorded; merge continuation unavailable: {}. Retry this exact verdict or worktree_merge.", error.message))
         } else if verification.status == VerificationStatus::SupervisorCall {
             peer_guidance.clone().map(|guidance| format!("\n{guidance}")).unwrap_or_else(|| format!(
-                "\nSupervisor decision required. Answer on this dispatch: {}verification action=add task_id={} dispatch_id={} status=approved|rejected summary=\"<answer and final verdict>\". No re-dispatch is needed.",
+                "\nSupervisor decision required. Answer on this dispatch: {}verification action=add task_id={} dispatch_id={} status=approved|rejected summary=\"<answer and final verdict>\" (a rejection also needs coverage). No re-dispatch is needed.",
                 crate::tools::core::guidance::caller_prefix(),
                 req.task_id,
                 requested_dispatch_id,

@@ -143,6 +143,9 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
     let verification_tier = match &candidate {
         Some(candidate) => review_paths(&candidate.repository, &candidate.source_sha, &candidate.target_sha)
             .and_then(|paths| review_tier::tier_for_tip(task, &candidate.source_sha, &paths)),
+        None if independent => review["head"].as_str().zip(review["base"].as_str()).zip(review["repository"].as_str())
+            .and_then(|((head, base), repository)| review_paths(Path::new(repository), head, base)
+                .and_then(|paths| review_tier::tier_for_tip(task, head, &paths))),
         None => dispatch.repository.as_ref()
             .and_then(|proof| review_tier::tier_for_delivery(task, Path::new(&proof.repository_root))),
     }.map(|decision| decision.tier.number());

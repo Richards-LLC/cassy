@@ -2538,7 +2538,7 @@ mod tests {
             assert!(state.candidate.is_none(), "{state:?}");
             assert!(state.unbuilt.iter().any(|own| own.member == broken && own.base == base), "{state:?}");
             let held = fixture.retry(&broken);
-            assert!(matches!(&held, CiStatus::Held(why) if why.contains("built again when the target moves")), "{held:?}");
+            assert!(matches!(&held, CiStatus::Held(why) if why.contains(&broken.sha)), "{held:?}");
         };
         let tip = fixture.tip();
         fixture.stage(&[]);

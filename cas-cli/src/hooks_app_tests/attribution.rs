@@ -195,7 +195,7 @@ fn edit_file(cas_root: &std::path::Path, repo: &std::path::Path, file: &str) {
 }
 
 #[test]
-fn captured_claude_commit_records_anchor_file_links_and_doc_marks() {
+fn captured_claude_commit_records_file_links_and_doc_marks() {
     let (_env, _temp, cas_root, _agent, task, task_store) = worker_task_fixture(CLAUDE_SESSION);
     let repo = cas_root.parent().expect("repo");
     std::fs::write(cas_root.join("config.toml"), "[project_overview]\nwatch_dirs = [\"src\"]\n").unwrap();
@@ -206,8 +206,8 @@ fn captured_claude_commit_records_anchor_file_links_and_doc_marks() {
 
     replay_claude(CLAUDE_COMMITS.lines().next().unwrap(), repo, &cas_root, &sha);
 
-    let anchored = task_store.get(&task.id).expect("anchored task");
-    assert_eq!(anchored.deliverables.factory_branch_anchor.as_deref(), Some(sha.as_str()));
+    // Close rules read an anchor as a delivery, so Claude records none.
+    assert_eq!(task_store.get(&task.id).unwrap().deliverables.factory_branch_anchor, None);
     let link = open_commit_link_store(&cas_root).unwrap().get(&sha).unwrap().expect("commit link");
     assert_eq!(link.files_changed, vec!["src/work.rs"]);
     assert_eq!(open_file_change_store(&cas_root).unwrap().list_by_commit(&sha).unwrap().len(), 1);
@@ -219,17 +219,49 @@ fn captured_claude_commit_records_anchor_file_links_and_doc_marks() {
 
 #[test]
 fn captured_claude_commit_that_made_nothing_records_nothing() {
-    let (_env, _temp, cas_root, _agent, task, task_store) = worker_task_fixture(CLAUDE_SESSION);
+    let (_env, _temp, cas_root, ..) = worker_task_fixture(CLAUDE_SESSION);
     let repo = cas_root.parent().expect("repo");
     let head = git_output(repo, &["rev-parse", "HEAD"]).trim().to_string();
     edit_file(&cas_root, repo, "src/work.rs");
 
     for refused in CLAUDE_COMMITS.lines().skip(1) {
         replay_claude(refused, repo, &cas_root, &head);
-        let task = task_store.get(&task.id).expect("task");
-        assert_eq!(task.deliverables.factory_branch_anchor, None, "{refused}");
         let changes = open_file_change_store(&cas_root).unwrap();
         assert_eq!(changes.list_uncommitted(CLAUDE_SESSION).unwrap().len(), 1, "{refused}");
         assert!(!cas_root.join("codemap-pending.json").exists(), "{refused}");
     }
+}
+
+/// Commit now, unlike `git`, so the reflog dates the commit inside the call.
+fn commit_now(repo: &std::path::Path, args: &[&str]) -> String {
+    git_output(repo, &[&["commit", "-q", "--allow-empty"], args].concat());
+    git_output(repo, &["rev-parse", "HEAD"]).trim().to_string()
+}
+
+#[test]
+fn claude_commit_is_told_apart_from_another_process_and_from_the_one_it_amended() {
+    let (_env, _temp, cas_root, ..) = worker_task_fixture(CLAUDE_SESSION);
+    let repo = cas_root.parent().expect("repo");
+    let changes = open_file_change_store(&cas_root).unwrap();
+    let calls: Vec<_> = CLAUDE_COMMITS.lines().collect();
+
+    // The captured quiet call made nothing; another process had just committed.
+    edit_file(&cas_root, repo, "src/one.rs");
+    let foreign = commit_now(repo, &["-m", "another process"]);
+    replay_claude(calls[3], repo, &cas_root, &foreign);
+    assert_eq!(changes.list_uncommitted(CLAUDE_SESSION).unwrap().len(), 1);
+
+    // The same quiet call makes its commit, then the other process commits again.
+    let quiet = commit_now(repo, &["-m", "nothing to commit, quiet"]);
+    let foreign = commit_now(repo, &["-m", "another process"]);
+    replay_claude(calls[3], repo, &cas_root, &foreign);
+    assert_eq!(changes.list_by_commit(&quiet).unwrap().len(), 1);
+
+    // `gitOperation` names the first commit of a call, here the replaced one.
+    edit_file(&cas_root, repo, "src/two.rs");
+    let subject = "fix(cas-02fd1144): count an automatic background move as running";
+    let replaced = commit_now(repo, &["-m", subject]);
+    let amended = commit_now(repo, &["--amend", "-m", &format!("{subject}\n\nbody")]);
+    replay_claude(calls[0], repo, &cas_root, &replaced);
+    assert_eq!(changes.list_by_commit(&amended).unwrap().len(), 1);
 }

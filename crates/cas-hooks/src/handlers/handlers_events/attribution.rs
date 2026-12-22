@@ -187,6 +187,9 @@ pub fn detect_and_link_git_commit(cas_root: &std::path::Path, input: &HookInput)
     // active task lease below.
     let outcome = commit_outcome(input);
     let codex_response = outcome == CommitOutcome::Unreported;
+    // Claude records no task anchor, on purpose: close, spawn and transfer rules
+    // read one as a delivery and would refuse work they accept today (cas-02fd1144).
+    let records_anchor = !matches!(outcome, CommitOutcome::Created(_));
     let commit_hash = match outcome {
         CommitOutcome::NotCreated => return,
         CommitOutcome::Created(sha) => sha,
@@ -203,8 +206,8 @@ pub fn detect_and_link_git_commit(cas_root: &std::path::Path, input: &HookInput)
     // merge-before-first-close order-independent: once that SHA is an
     // ancestor of the epic branch, the zero-commit gate can prove real work
     // existed even though the live worker branch is now 0 commits ahead.
-    let anchored =
-        persist_active_task_factory_anchor(cas_root, input, &commit_hash, codex_response);
+    let anchored = records_anchor
+        && persist_active_task_factory_anchor(cas_root, input, &commit_hash, codex_response);
     if codex_response && !anchored {
         return;
     }
@@ -312,13 +315,18 @@ pub(crate) fn commit_outcome(input: &HookInput) -> CommitOutcome {
         .map_or(CommitOutcome::NotCreated, CommitOutcome::Created)
 }
 
-/// The newest commit `git commit` made in this checkout while the tool ran,
-/// from the checkout's own reflog. Without `duration_ms` (older Claude) the
-/// call cannot be dated, so only a commit the output names is recorded.
+/// The newest commit this call's `git commit` made, from the checkout's own
+/// reflog. Without `duration_ms` (older Claude) the call cannot be dated, so
+/// only a commit the output names is recorded.
+///
+/// Another process can commit in the same checkout, so time alone proves
+/// nothing: the commit's subject must appear in the command. `--amend` may
+/// reuse a subject the command lacks, so there an amended entry is enough. A
+/// message read from a file matches neither, and nothing is recorded.
 fn commit_made_during_call(input: &HookInput) -> Option<String> {
-    /// This hook starts a moment after the tool ends. An edit and a second,
-    /// refused commit cannot follow the last commit this closely.
-    const HOOK_START_MS: i64 = 2_000;
+    /// How long after the tool ended this hook may start on a loaded host.
+    const HOOK_START_MS: i64 = 10_000;
+    let command_line = input.tool_input.as_ref()?.get("command")?.as_str()?;
     let ran_for = i64::try_from(input.duration_ms?).ok()?;
     let started = (chrono::Utc::now().timestamp_millis() - ran_for - HOOK_START_MS) / 1000;
     let mut command = crate::bounded_process::Command::new("git");
@@ -332,7 +340,10 @@ fn commit_made_during_call(input: &HookInput) -> Option<String> {
         let mut fields = entry.splitn(3, ' ');
         let sha = fields.next()?;
         let at: i64 = fields.next()?.strip_prefix("HEAD@{")?.strip_suffix('}')?.parse().ok()?;
-        (at >= started && fields.next()?.starts_with("commit")).then(|| sha.to_string())
+        let (action, subject) = fields.next()?.split_once(": ")?;
+        let ours = command_line.contains(subject)
+            || (action == "commit (amend)" && command_line.contains("--amend"));
+        (at >= started && action.starts_with("commit") && ours).then(|| sha.to_string())
     })
 }
 
@@ -872,36 +883,18 @@ mod commit_anchor_tests {
         String::from_utf8(output.stdout).expect("git stdout")
     }
 
-    /// The repository's first commit, made long before the call under test.
-    fn seed_commit(dir: &std::path::Path) {
-        std::fs::write(dir.join("seed.txt"), "seed\n").unwrap();
-        git(dir, &["add", "seed.txt"]);
-        let status = Command::new("git")
-            .args(["-c", "user.name=test", "-c", "user.email=test@test", "commit", "-q", "-m", "seed"])
-            .current_dir(dir)
-            .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .status()
-            .expect("seed commit");
-        assert!(status.success());
-    }
-
-    /// The captured Claude 2.1.355 commit payload, carrying `command` and its
-    /// real output. Claude names the first commit the output does, if any.
-    fn claude_post_tool_use(session: &str, repo: &std::path::Path, command: &str, stdout: &str) -> HookInput {
-        let captured = include_str!("../../../../cas-core/src/hooks/fixtures/claude-2.1.355-git-commit.jsonl");
-        let mut payload: serde_json::Value =
-            serde_json::from_str(captured.lines().next().unwrap()).unwrap();
-        payload["session_id"] = session.into();
-        payload["cwd"] = repo.display().to_string().into();
-        payload["tool_input"]["command"] = command.into();
-        payload["tool_response"]["stdout"] = stdout.into();
-        match stdout.lines().find_map(extract_commit_hash) {
-            Some(sha) => payload["tool_response"]["gitOperation"]["commit"]["sha"] = sha.into(),
-            None => { payload["tool_response"].as_object_mut().unwrap().remove("gitOperation"); }
-        }
-        serde_json::from_value(payload).unwrap()
+    /// A Grok terminal call that exited 0 with `stdout`.
+    fn grok_post_tool_use(session: &str, repo: &std::path::Path, command: &str, stdout: &str) -> HookInput {
+        serde_json::from_value(serde_json::json!({
+            "hookEventName": "post_tool_use",
+            "sessionId": session,
+            "cwd": repo,
+            "workspaceRoot": repo,
+            "toolName": "run_terminal_command",
+            "toolInput": {"command": command},
+            "toolResult": {"exitCode": 0, "stdout": stdout},
+        }))
+        .unwrap()
     }
 
     fn worker_task_fixture() -> (
@@ -920,7 +913,9 @@ mod commit_anchor_tests {
         let repo = temp.path().to_path_buf();
         let cas_root = init_cas_dir(&repo).expect("init cas");
         git(&repo, &["init", "-q", "-b", "main"]);
-        seed_commit(&repo);
+        std::fs::write(repo.join("seed.txt"), "seed\n").unwrap();
+        git(&repo, &["add", "seed.txt"]);
+        git(&repo, &["commit", "-q", "-m", "seed"]);
         git(&repo, &["checkout", "-q", "-b", "factory/test-worker"]);
 
         let agent_store = open_agent_store(&cas_root).expect("agent store");
@@ -971,7 +966,7 @@ mod commit_anchor_tests {
 
         detect_and_link_git_commit(
             &cas_root,
-            &claude_post_tool_use(&agent.id, repo, "git commit -m 'fix: task work' && git reset --hard HEAD~1", &stdout),
+            &grok_post_tool_use(&agent.id, repo, "git commit -m 'fix: task work' && git reset --hard HEAD~1", &stdout),
         );
 
         let anchored = task_store.get(&task.id).expect("anchored task");
@@ -1016,7 +1011,7 @@ mod commit_anchor_tests {
 
         detect_and_link_git_commit(
             &cas_root,
-            &claude_post_tool_use(&agent.id, repo, "git commit -m 'work v1' && printf '\\n// amended\\n' >> work.rs \
+            &grok_post_tool_use(&agent.id, repo, "git commit -m 'work v1' && printf '\\n// amended\\n' >> work.rs \
                                 && git add work.rs && git commit --amend -m 'work v2'", &stdout),
         );
 
@@ -1118,7 +1113,7 @@ mod commit_anchor_tests {
 
         detect_and_link_git_commit(
             &cas_root,
-            &claude_post_tool_use(&agent.id, repo, &shell_command, ""),
+            &grok_post_tool_use(&agent.id, repo, &shell_command, ""),
         );
 
         let anchored = task_store.get(&task.id).expect("anchored task");
@@ -1167,7 +1162,7 @@ mod commit_anchor_tests {
 
         detect_and_link_git_commit(
             &cas_root,
-            &claude_post_tool_use(&agent.id, hook_repo, &shell_command, ""),
+            &grok_post_tool_use(&agent.id, hook_repo, &shell_command, ""),
         );
 
         let anchored = task_store.get(&task.id).expect("task after hook");
@@ -1183,7 +1178,9 @@ mod commit_anchor_tests {
         let hook_repo = cas_root.parent().expect("hook repo");
         let other = tempfile::tempdir().expect("other repo");
         git(other.path(), &["init", "-q", "-b", "factory/other"]);
-        seed_commit(other.path());
+        std::fs::write(other.path().join("seed.txt"), "seed\n").unwrap();
+        git(other.path(), &["add", "seed.txt"]);
+        git(other.path(), &["commit", "-q", "-m", "seed"]);
         std::fs::write(other.path().join("other.rs"), "fn other() {}\n").unwrap();
         git(other.path(), &["add", "other.rs"]);
 
@@ -1211,7 +1208,7 @@ mod commit_anchor_tests {
         );
         detect_and_link_git_commit(
             &cas_root,
-            &claude_post_tool_use(&agent.id, hook_repo, &env_command, &env_stdout),
+            &grok_post_tool_use(&agent.id, hook_repo, &env_command, &env_stdout),
         );
         assert!(
             task_store
@@ -1225,7 +1222,7 @@ mod commit_anchor_tests {
 
         detect_and_link_git_commit(
             &cas_root,
-            &claude_post_tool_use(&agent.id, hook_repo, "cd /tmp/other && GIT commit -q -m work", ""),
+            &grok_post_tool_use(&agent.id, hook_repo, "cd /tmp/other && GIT commit -q -m work", ""),
         );
         assert!(
             task_store
@@ -1267,7 +1264,7 @@ mod commit_anchor_tests {
             .to_string();
         detect_and_link_git_commit(
             &cas_root,
-            &claude_post_tool_use(&agent.id, hook_repo, &statement_command, ""),
+            &grok_post_tool_use(&agent.id, hook_repo, &statement_command, ""),
         );
         assert_eq!(
             task_store
@@ -1329,7 +1326,7 @@ mod commit_anchor_tests {
 
         detect_and_link_git_commit(
             &cas_root,
-            &claude_post_tool_use(&bob.id, repo, "git commit -m 'fix: bob work'", &stdout),
+            &grok_post_tool_use(&bob.id, repo, "git commit -m 'fix: bob work'", &stdout),
         );
 
         let after = task_store.get(&task.id).expect("task after bob commit");
@@ -1355,7 +1352,9 @@ mod commit_anchor_tests {
         let repo = temp.path();
         let cas_root = init_cas_dir(repo).expect("init cas");
         git(repo, &["init", "-q", "-b", "main"]);
-        seed_commit(repo);
+        std::fs::write(repo.join("seed.txt"), "seed\n").unwrap();
+        git(repo, &["add", "seed.txt"]);
+        git(repo, &["commit", "-q", "-m", "seed"]);
         git(repo, &["checkout", "-q", "-b", "factory/test-worker"]);
 
         let agent_store = open_agent_store(&cas_root).expect("agent store");
@@ -1384,7 +1383,7 @@ mod commit_anchor_tests {
 
         detect_and_link_git_commit(
             &cas_root,
-            &claude_post_tool_use(&agent.id, repo, "git commit -q -m 'fix: task work'", ""),
+            &grok_post_tool_use(&agent.id, repo, "git commit -q -m 'fix: task work'", ""),
         );
 
         let anchored = task_store.get(&task.id).expect("anchored task");

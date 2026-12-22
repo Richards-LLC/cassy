@@ -15,7 +15,7 @@ use std::path::Path;
 #[derive(Debug, Args)]
 #[group(required = true, multiple = false)]
 pub struct PolishArgs {
-    /// Read the tasks named in this commit range's subjects, e.g. v5.18.0..HEAD
+    /// Read the tasks named in this commit range's subjects, e.g. v9.98.0..HEAD
     #[arg(long)]
     range: Option<String>,
     /// Read this epic's closed tasks
@@ -180,7 +180,7 @@ mod tests {
         assert_eq!(ids.into_iter().collect::<Vec<_>>(), ["cas-01b4", "cas-9d54"]);
 
         let result = sweep(
-            "v5.17.0..v5.18.0",
+            "v9.98.0..v9.99.0",
             vec![
                 (
                     "cas-01b4".into(),

@@ -5,12 +5,10 @@ No builds are performed by plan/history/record. Unknown inputs select the worksp
 module uncertainty selects the affected crate, never an empty successful run.
 """
 import argparse
-import datetime
 import io
 import hashlib
 import json
 import os
-import platform
 from pathlib import Path
 import re
 import shlex
@@ -455,28 +453,110 @@ def plan(root, base, zero, history, delivery=False):
         return full(result, "uncertain graph/diff/history: " + str(error))
 
 
-def gated_module(src, path, feature):
-    """Check the module declaration and its ancestors in both Rust layouts."""
-    parts = path.relative_to(src).with_suffix("").parts
-    for index, module in enumerate(parts):
-        parent = src.joinpath(*parts[:index])
-        owners = [src / "lib.rs"] if not index else [parent / "mod.rs", parent.with_suffix(".rs")]
-        gate = (rf'#\[\s*cfg\(\s*feature\s*=\s*"{re.escape(feature)}"\s*\)\s*\]\s*'
-                rf'(?:pub(?:\([^)]*\))?\s+)?mod\s+{re.escape(module)}\s*;')
-        if any(owner.is_file() and re.search(gate, owner.read_text()) for owner in owners):
-            return True
-    return False
+def rust_items(ts, ps, begin, end):
+    """Yield each module and function as (kind, name, attributes, body), without entering module bodies."""
+    attributes, index = [], begin
+    while index < end:
+        value = "" if ts[index].string else ts[index].value
+        if value == "#" and index + 1 in ps:
+            attributes.append([token.value for token in ts[index + 2:ps[index + 1]]])
+            index = ps[index + 1]
+        elif value in {"mod", "fn"} and index + 2 < end and SAFE.fullmatch(ts[index + 1].value):
+            body = (index + 3, ps[index + 2]) if value == "mod" and index + 2 in ps else None
+            yield value, ts[index + 1].value, attributes, body
+            attributes, index = [], ps[index + 2] if body else index + 1
+        elif value in {";", "{", "}"}:
+            attributes = []
+        index += 1
+
+
+def runs_here(attributes):
+    """False when the capped runner builds without the item, or nextest skips it."""
+    return not any(row[0] == "ignore" or row[0] == "cfg_attr" and "ignore" in row
+                   or row[0] == "cfg" and ({"not", "windows"} & set(row) or '"macos"' in row and '"linux"' not in row
+                                           or "feature" in row and not {"any", "test"} <= set(row))
+                   for row in attributes if row)
+
+
+def is_test(attributes):
+    return any(row and row[0] not in {"cfg", "cfg_attr"} and "test" in row for row in attributes)
+
+
+def module_tests(source, directory, body=None, parsed=None):
+    """Whether a module holds a test that runs here (True), only others (False) or none (None)."""
+    from rust_test_source import tokens, pairs
+    if parsed is None:
+        ts = tokens(source.read_text())
+        parsed = ts, pairs(ts)
+    found = None
+    for kind, name, attributes, inner in rust_items(*parsed, *(body or (0, len(parsed[0])))):
+        if kind == "fn":
+            state = True if is_test(attributes) else None
+        else:
+            state = child_tests(source, directory, name, attributes, inner, parsed)
+        if state is not None:
+            found = found or (state and runs_here(attributes))
+            if found:
+                return True
+    return found
+
+
+def child_tests(source, directory, name, attributes, inner, parsed):
+    if inner:
+        return module_tests(source, directory / name, inner, parsed)
+    path = next((row[2].strip('"') for row in attributes if row[:2] == ["path", "="]), None)
+    if path:
+        child = source.parent / path
+        return module_tests(child, child.parent) if child.is_file() else None
+    child = next((file for file in (directory / f"{name}.rs", directory / name / "mod.rs") if file.is_file()), None)
+    return module_tests(child, directory / name) if child else None
+
+
+def root_tests(source):
+    """Name filters covering every test of a library or harness, and the ones that cannot run here.
+
+    The capped worker runs named tests only and refuses a name that matches
+    nothing, so a whole suite is the union of its root modules that hold tests.
+    """
+    from rust_test_source import tokens, pairs
+    ts = tokens(source.read_text())
+    parsed = ts, pairs(ts)
+    names, skipped = [], []
+    for kind, name, attributes, inner in rust_items(*parsed, 0, len(ts)):
+        if kind == "fn":
+            state = True if is_test(attributes) else None
+        else:
+            state = child_tests(source, source.parent, name, attributes, inner, parsed)
+        if state is not None:
+            (names if state and runs_here(attributes) else skipped).append(name + ("::" if kind == "mod" else ""))
+    return names, skipped
+
+
+def harnesses(root, member, manifest):
+    """Integration harness names and their root files."""
+    base = root / member
+    found = {row["name"]: base / row["path"] for row in manifest.get("test", []) if "path" in row}
+    if manifest["package"].get("autotests", True):
+        for path in [*base.glob("tests/*.rs"), *base.glob("tests/*/main.rs")]:
+            found.setdefault(path.parent.name if path.name == "main.rs" else path.stem, path)
+    return {name: path for name, path in found.items() if path.is_file()}
+
+
+# Text and snapshot tests that any delivery can break (cas-7834).
+TEXT_HARNESSES = ("integration_contracts", "builtin_archive_portability_test")
+# cas-7834: these cost 4 to 10 minutes per delivery and more machine time than
+# they save, so a worker runs them only when their own module changed.
+LANDING_ONLY = re.compile(r"(?:ui|\w+_app_tests)::")
 
 
 # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
 def lane_split(root, selection):
-    """Split the unchanged selection for lane CI (cas-2e1b, cas-260e).
+    """Turn the selection into a suite filter and the worker's own commands.
 
-    Own tests: unit tests of the directly changed top-level modules, edited
-    integration suites, and directly changed crates. Lane CI runs `lane`, the
-    union of own and everything else a scoped plan selected, in parallel
-    shards of one build. A whole-workspace plan runs its own tests only; the
-    train's full set owns the rest (cas-3a12).
+    `lane` is what the main suite runs: `own` (changed modules, edited suites
+    and changed crates) and everything else a scoped plan selected. `worker`
+    is the set a worker runs once before hand-in: the unit suite of every
+    directly changed crate, edited suites, and the text and snapshot tests.
     """
     paths = selection["paths"]
     if selection["mode"] != "scoped":
@@ -496,72 +576,77 @@ def lane_split(root, selection):
         selected = " or ".join(selected)
     embedded_filters = [f"package({name})" for name in selection.get("embedded_packages", [])]
     own = [row["filter"] for row in selection.get("file_contracts", [])] + embedded_filters
-    # Workers can check one package or run named tests. A package check
-    # doesn't execute tests, so keep the full package in lane CI.
-    worker_args, local, limitations = [], [], []
-    worker, ci_only = {}, list(embedded_filters)
-    def prove(package, harness, name):
-        worker.setdefault((package, harness), []).append(f"test({name})")
+    local, unrun, worker = [], [], {}
+    def suite_of(package, source):
+        names, skipped = root_tests(source)
+        unrun.extend(f"{package} {name}: every test in it is ignored or needs a feature or another OS" for name in skipped)
+        return names
+    def prove(package, harness, *names):
+        for name in names:
+            if WORKER_NAME.fullmatch(name):
+                worker.setdefault((package, harness), set()).add(f"test({name})")
+            else:
+                unrun.append(f"{package} {name}: the capped runner cannot name it")
     for row in selection.get("file_contracts", []):
-        package, _, harness = row["binary"].partition("::")
-        if WORKER_NAME.fullmatch(row["test"]):
-            prove(row["package"], harness or None, row["test"])
-        else:
-            ci_only.append(row["filter"])
+        _, _, harness = row["binary"].partition("::")
+        prove(row["package"], harness or None, row["test"])
     try:
         crates, _ = workspace(root)
-        direct = sorted({package_owner(path, crates) for path in paths} - {None})
+        direct = {package_owner(path, crates) for path in paths} - {None}
         mapping = inventory(root, crates["cas"][1]) if "cas" in direct else {}
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        direct = []
-    for name in direct:
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        crates, direct, mapping = {}, set(), {}
+        unrun.append(f"changed crates: the workspace could not be read ({error})")
+    for name in sorted(direct | (set(selection.get("embedded_packages", [])) & crates.keys())):
+        member, manifest = crates[name]
+        library = root / member / "src/lib.rs"
         if name != "cas":
-            own.append(f"package({name})")
-            ci_only.append(f"package({name})")
-            # A cfg(test) ancestor can hide any filename from check --lib.
-            args = ["-p", name, "--tests"]
-            member, manifest = crates[name]
-            src = root / member / "src"
+            if name in direct:
+                own.append(f"package({name})")
+            if library.is_file():
+                prove(name, None, *suite_of(name, library))
+            if any(path.startswith(member + "/tests/") for path in paths):
+                for harness, source in harnesses(root, member, manifest).items():
+                    prove(name, harness, *suite_of(name, source))
+            # The capped runner admits no --features argument, so it builds the
+            # crate without the features `cas` turns on for it.
             cli = crates["cas"][1].get("features", {}) if "cas" in crates else {}
-            features = [f for f in cli.get("default", []) if f in manifest.get("features", {})
-                        and f"{name}/{f}" in cli.get(f, [])]
-            # Match the CLI's default feature forwarding even for inline cfg
-            # blocks. The capped worker admits no --features argument.
-            flags = ",".join(features)
-            if flags:
-                limitations.append(f"{name}: worker cannot enable {flags}. Lane CI enables it through cas.")
-            local_args = [*args, "--features", flags] if flags else args
-            local.append(shlex.join(["scripts/run-scoped-tests.sh", *local_args]))
-            sources = [root / p for p in paths if p.startswith(member + "/src/") and p.endswith(".rs")]
-            if not any(gated_module(src, path, f) for f in features for path in sources):
-                worker_args.append(args)
+            features = ",".join(f for f in cli.get("default", []) if f in manifest.get("features", {})
+                                and f"{name}/{f}" in cli.get(f, []))
+            if features:
+                unrun.append(f"{name} tests behind {features}: the capped runner builds without that feature")
+                local.append(shlex.join(["scripts/run-scoped-tests.sh", "-p", name, "--lib", "--features", features]))
             continue
         modules = {p.split("/")[2].removesuffix(".rs") for p in paths if p.startswith("cas-cli/src/")}
         modules.update(*library_test_owners(root, paths).values())
         modules = [module for module in sorted(modules - {"lib", "main"}) if SAFE.fullmatch(module) and "-" not in module]
         parts = [f"(binary(cas) and test(/^{module}::/))" for module in modules]
-        for module in modules:
-            prove("cas", None, f"{module}::")
+        whole = name in selection.get("embedded_packages", []) or any(path.startswith("cas-cli/src/") for path in paths)
+        prove("cas", None, *(unit for unit in suite_of("cas", library) if unit.removesuffix("::") in modules
+                             or whole and not LANDING_ONLY.fullmatch(unit)))
+        roots = harnesses(root, member, manifest)
         for stem, target in sorted(mapping.items()):
             files = integration_sources(root, stem)
             if any(owns(stem, p, files) for p in paths):
                 parts.append(f"binary({target})" if target == stem else f"(binary({target}) and test({stem}::))")
-                if target == stem:
-                    ci_only.append(f"(package(cas) and binary({target}))")
-                else:
-                    prove("cas", target, f"{stem}::")
+                prove("cas", target, *(suite_of("cas", roots[target]) if target == stem else [f"{stem}::"]))
         if parts:
             own.append("(package(cas) and (" + " or ".join(parts) + "))")
+    if "cas" in crates:
+        prove("cas", None, "cli::tests::")
+        roots = harnesses(root, *crates["cas"])
+        for target in TEXT_HARNESSES:
+            if target in roots:
+                prove("cas", target, *suite_of("cas", roots[target]))
+            else:
+                unrun.append(f"cas::{target}: no such harness")
     # Existing whole-tree refusal audits belong in own for production Rust
     # changes, even when their module has no import edge to the edit.
     # Test fixtures cannot introduce a shipped refusal and keep their scope.
     if any(path.endswith(".rs") and "/tests/" not in path for path in paths):
         audit = "(package(cas) and binary(cas) and test(gates::registry_tests::))"
         own.append(audit)
-        if direct and "cas" not in direct:
-            ci_only.append(audit)
-        else:
-            prove("cas", None, "gates::registry_tests::")
+        prove("cas", None, "gates::registry_tests::")
         selected = f"({selected}) or ({audit})" if selected else audit
         if not build:
             build = ["-p", "cas", "--lib"]
@@ -571,75 +656,25 @@ def lane_split(root, selection):
             if "--test" in build and "--lib" not in build:
                 build.append("--lib")
     own = " or ".join(own) or None
+    commands = []
     for (package, harness), filters in sorted(worker.items(), key=lambda item: (item[0][0], item[0][1] or "")):
-        worker_args.append(["nextest", "run", "-p", package, *(["--lib"] if harness is None else ["--test", harness]),
-                            "-E", " | ".join(sorted(set(filters)))])
-    commands = [{"args": args, "command": 'cas factory worker-check --cas-root "$CAS_ROOT" -- ' + shlex.join(args)}
-                for args in worker_args]
+        args = ["nextest", "run", "-p", package, *(["--lib"] if harness is None else ["--test", harness]),
+                "-E", " | ".join(sorted(filters))]
+        commands.append({"args": args, "command": 'cas factory worker-check --cas-root "$CAS_ROOT" -- ' + shlex.join(args)})
     parts = [own, selected if selection["mode"] == "scoped" else None]
     lane = " or ".join(f"({part})" for part in parts if part) or None
     return {"build": build, "selected": selected, "own": own, "lane": lane, "worker": commands,
-            "local": local, "limitations": limitations, "ci_only": ci_only}
+            "local": local, "unrun": unrun}
+
 
 # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
 def lane_count(root, source, expression):
-    """Count the non-ignored tests a filter selects, so no phase runs empty."""
+    """Count the non-ignored tests a filter selects, so no suite runs empty."""
     if not expression:
         return 0
     output = subprocess.check_output([os.environ.get("CARGO", "cargo"), "nextest", "list", *source, "-E", expression, "--message-format", "json"], cwd=root, text=True)
     suites = json.loads(output)["rust-suites"].values()
     return sum(1 for suite in suites for case in suite["testcases"].values() if case["filter-match"]["status"] == "matches" and not case.get("ignored"))
-
-
-def lane_run(root, selection, source, expression, extra, destination, role):
-    """Run one phase. Parsed test failures wait for base attribution; a
-    failure without a parsed failed test fails the phase at once."""
-    log = Path(destination).parent / f"{role}.log"
-    log.parent.mkdir(parents=True, exist_ok=True)
-    # Preserve archive compiler identity while binding the actual runtime.
-    selection = dict(selection, configuration=proof_configuration(root, selection.get("configuration")))
-    started = time.monotonic()
-    # build.rs watches scripts/ recursively. Python helpers invoked by tests
-    # must not create __pycache__ there and invalidate the build just consumed.
-    env = dict(os.environ, VERIFIED_TEST_LOG=str(log.resolve()), PYTHONDONTWRITEBYTECODE="1")
-    invocation = ["nextest", "run", *source, "-E", expression, *extra, "--no-fail-fast"]
-    status = subprocess.run([str(root / "scripts/run-verified-tests.sh"), *invocation], cwd=root, env=env).returncode
-    receipt = record(selection, [str(log)], status, time.monotonic() - started, destination, role)
-    receipt["invocation"] = invocation
-    write(destination, receipt)
-    # Attribution may clear the status only when every unsuccessful test is
-    # named: the summary's run-minus-passed count must match the parsed set.
-    counts = re.findall(r"Summary\s+\[.*?\]\s+(\d+) tests? run:\s+(\d+) passed", strip_ansi(log.read_text()))
-    named = {(f["package"], f["binary"], f["test"]) for f in receipt["failures"]}
-    unsuccessful = sum(int(run) - int(passed) for run, passed in counts)
-    accounted = bool(named) and len(counts) > 0 and unsuccessful == len(named)
-    if status and named and not accounted:
-        print(f"Lane impact: {unsuccessful} unsuccessful tests but {len(named)} named; the unaccounted outcomes keep this phase red", file=sys.stderr)
-    return status, bool(status and accounted)
-
-
-def proof_configuration(root, compiled=None):
-    """Bind reusable results to the actual runner, tools and test profile.
-
-    The receipt's exact head SHA binds repository inputs (including nextest
-    configuration); these fields bind inputs outside that tree. Missing tool
-    identity disables reuse rather than inventing a compatible baseline.
-    """
-    try:
-        def version(*command):
-            return subprocess.check_output(command, cwd=root, text=True, stderr=subprocess.DEVNULL, timeout=15).strip()
-        return {"version": 1, "platform": platform.system(), "arch": platform.machine(),
-                "image": [os.environ.get(key, "") for key in ("ImageOS", "ImageVersion")],
-                "rustc": compiled["rustc"] if compiled else version("rustc", "-Vv"),
-                "nextest": version(os.environ.get("CARGO", "cargo"), "nextest", "--version"),
-                "profile": "default",
-                "repository_config": compiled["repository_config"] if compiled else git(root, "ls-tree", "-r", "HEAD", "--", ".cargo", ".config/nextest.toml", "rust-toolchain", "rust-toolchain.toml"),
-                "environment": {key: value for key, value in sorted(os.environ.items())
-                    if key.startswith(("CARGO_PROFILE_", "NEXTEST_")) or key in {
-                        "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTDOCFLAGS",
-                        "CARGO_BUILD_TARGET", "RUST_TEST_THREADS", "CI", "GITHUB_ACTIONS"}}}
-    except (OSError, subprocess.SubprocessError):
-        return None
 
 
 def github_fetcher():
@@ -669,69 +704,6 @@ def github_fetcher():
 def failure_key(failure):
     identity = failure["package"], failure["binary"], failure["test"]
     return identity + (failure["project"], failure["signature"]) if "signature" in failure else identity
-
-
-# cas-rule: rule-176 scope: "(2) Each check runs once per change, at the cheapest point that catches its defect. Running the same check in more places is a defect."
-def base_failure_proof(base, configuration, failures):
-    """Only explicit failed identities at this exact SHA/config can be inherited.
-
-    Read existing CI artifacts, never inferred selection or additive history.
-    Old receipts without configuration and unavailable artifacts are misses.
-    Bounded lookup and downloads leave the existing job time for a replay.
-    """
-    proven = {}
-    if not configuration or not re.fullmatch(r"[0-9a-f]{40}", base):
-        return []
-    wanted = {failure_key(failure) for failure in failures}
-    try:
-        repo, fetch = github_fetcher()
-        runs = json.loads(fetch(f"/actions/runs?head_sha={base}&status=completed&per_page=5"))["workflow_runs"]
-        candidates = []
-        for run in runs[:5]:
-            if (run["head_sha"] != base or run["head_repository"]["full_name"] != repo
-                    or run["path"] not in {".github/workflows/lane.yml", ".github/workflows/candidate.yml", ".github/workflows/ci.yml"}):
-                continue
-            artifacts = json.loads(fetch(f"/actions/runs/{int(run['id'])}/artifacts?per_page=100"))["artifacts"]
-            candidates.extend((artifact, run["id"], False) for artifact in artifacts)
-        # Earlier lanes can have replayed this same recorded train base. Their
-        # base-receipt is explicit proof at the base, even though the lane head
-        # differs. Consult recent same-repository artifacts without a new job.
-        recent = json.loads(fetch("/actions/artifacts?per_page=100"))["artifacts"]
-        for artifact in recent:
-            producer = artifact.get("workflow_run") or {}
-            if producer.get("repository_id") and producer.get("repository_id") == producer.get("head_repository_id"):
-                candidates.append((artifact, producer["id"], True))
-        seen = set()
-        for artifact, run_id, replay_only in candidates:
-            if artifact["expired"] or not artifact["name"].startswith(("lane-impact-", "ci-test-impact-")) or artifact["name"] == "lane-impact-archive":
-                continue
-            if artifact["id"] in seen:
-                continue
-            if len(seen) == 12:
-                break
-            seen.add(artifact["id"])
-            try:
-                archive = zipfile.ZipFile(io.BytesIO(fetch(f"/actions/artifacts/{int(artifact['id'])}/zip")))
-                for info in archive.infolist():
-                    if not info.filename.endswith("receipt.json") or info.file_size > 1_000_000:
-                        continue
-                    if replay_only and Path(info.filename).name != "base-receipt.json":
-                        continue
-                    receipt = json.loads(archive.read(info))
-                    if receipt.get("head") != base or receipt.get("configuration") != configuration or receipt.get("uncertain", True):
-                        continue
-                    for failure in receipt["failures"]:
-                        key = failure_key(failure)
-                        if key in wanted:
-                            proven[key] = {"failure": failure, "run_id": run_id, "artifact_id": artifact["id"], "receipt": info.filename}
-                if wanted <= proven.keys():
-                    return list(proven.values())
-            except (OSError, ValueError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile) as error:
-                print(f"Base proof artifact unavailable: {error}", file=sys.stderr)
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
-        print(f"Base proof unavailable; replay required: {error}", file=sys.stderr)
-    return list(proven.values())
-
 
 
 def web_results(root, report):
@@ -782,7 +754,7 @@ def web_results(root, report):
 
 
 def replay_web(checkout, failures, settings, destination, phase, run):
-    """Lane attribution's Playwright adapter: only replay the failing identities."""
+    """Only replay the failing identities."""
     package = checkout / settings["package"]
     executable = checkout / settings["executable"]
     if phase == "base":
@@ -820,44 +792,25 @@ def replay_web(checkout, failures, settings, destination, phase, run):
 
 
 # cas-rule: rule-176 scope: "(3) Remove steps before adding them. A new check must fit an existing stage budget or replace something."
-def lane_attribute(root, base, failures, destination, configuration=None, base_source="no attribution base", web=None, invocation=None):
-    """Reuse exact-base failures, replay misses, and fail closed on incomplete work."""
+def web_attribute(root, base, failures, destination, web):
+    """Replay failed journeys at the merge base, and fail closed on incomplete work."""
     started = time.monotonic()
-    # Twenty minutes for lookup/preparation/build/test, within the existing
-    # 45-minute job. This is a bound, never permission to inherit a missing test.
+    # A bound for the whole replay, never permission to inherit a missing test.
     deadline = started + 20 * 60
     failures = list({failure_key(f): f for f in failures}.values())
     result = {"base": base, "inherited": [], "caused": [], "unattributed": [], "unresolved": failures,
-              "reused": [], "status": "pending", "timings": {
-                  "lookup_seconds": 0, "worktree_seconds": 0, "build_seconds": 0, "test_seconds": 0}}
+              "status": "pending", "timings": {}}
     def save():
         result["elapsed_seconds"] = time.monotonic() - started
         write(destination, result)
     save()  # Durable even if preparation is interrupted.
-    lookup = time.monotonic()
-    result["reused"] = [] if web else base_failure_proof(base, configuration, failures)
-    result["timings"]["lookup_seconds"] = time.monotonic() - lookup
-    known = {failure_key(row["failure"]) for row in result["reused"]}
-    result["inherited"] = [f for f in failures if failure_key(f) in known]
-    pending = [f for f in failures if failure_key(f) not in known]
-    result["unresolved"] = pending
-    if result["inherited"]:
-        # Carry reusable proof forward so a busy train does not age its sole
-        # successful base replay out of the bounded recent-artifact window.
-        write(Path(destination).with_name("base-receipt.json"), {
-            "version": VERSION, "head": base, "configuration": configuration,
-            "failures": result["inherited"], "uncertain": False, "reused": result["reused"]})
-    save()
-    temporary = tempfile.TemporaryDirectory(prefix="cas-web-base-") if web else None
-    work = Path(temporary.name) / "checkout" if temporary else Path(os.environ.get("RUNNER_TEMP") or root / "target") / "lane-impact-base"
     def remaining():
         return max(0.001, deadline - time.monotonic())
-    def timed_command(command, phase, log, env, cwd=None):
+    def timed_command(command, phase, log, env, cwd):
         phase_start = time.monotonic()
         try:
-            # Stream output to disk throughout compilation/test execution.
             with open(log, "a") as handle:
-                process = subprocess.Popen(command, cwd=cwd or work, env=env, stdout=handle, stderr=subprocess.STDOUT, start_new_session=True)
+                process = subprocess.Popen(command, cwd=cwd, env=env, stdout=handle, stderr=subprocess.STDOUT, start_new_session=True)
                 handlers = {}
                 def stop(signum, _frame):
                     # Worker cancellation must reach the replay's owned group,
@@ -866,9 +819,8 @@ def lane_attribute(root, base, failures, destination, configuration=None, base_s
                         os.killpg(process.pid, signal.SIGKILL)
                         process.wait()
                     raise RuntimeError(f"web replay interrupted by signal {signum}")
-                if web:
-                    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-                        handlers[signum] = signal.signal(signum, stop)
+                for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                    handlers[signum] = signal.signal(signum, stop)
                 try:
                     return process.wait(timeout=remaining())
                 except subprocess.TimeoutExpired:
@@ -881,152 +833,49 @@ def lane_attribute(root, base, failures, destination, configuration=None, base_s
         finally:
             result["timings"][phase] = time.monotonic() - phase_start
             save()
-    if pending and not base:
-        # cas-0e97: nothing to replay at; never pass git an empty ref.
-        result["error"] = f"base unresolved: {base_source}"
-        print(f"Lane impact: {result['error']}", file=sys.stderr)
-    elif pending:
+    with tempfile.TemporaryDirectory(prefix="cas-web-base-") as temporary:
+        work = Path(temporary) / "checkout"
         try:
-            if not web:
-                # cas-c53a1: replay the original archive/build, filter and shard
-                # BEFORE the base build replaces dependencies in root/target.
-                # Cargo can otherwise reuse those newer base artifacts when
-                # rebuilding head, turning a deterministic regression green.
-                if (not isinstance(invocation, list) or invocation[:2] != ["nextest", "run"]
-                        or not all(isinstance(arg, str) for arg in invocation)):
-                    raise RuntimeError("missing original Rust invocation; attribution requires a fresh lane receipt")
-                head_log = Path(destination).with_suffix(".head.log")
-                head_log.write_text("")
-                cargo = os.environ.get("CARGO", "cargo")
-                status = timed_command([cargo, *invocation], "head_test_seconds", head_log, dict(os.environ), cwd=root)
-                head_text = strip_ansi(head_log.read_text())
-                at_head = {failure_key(f) for f in parse_failures(head_text)}
-                if not sum(map(int, re.findall(r"Summary\s+\[.*?\]\s+(\d+) tests? run:", head_text))):
-                    raise RuntimeError("head rerun completed without executed tests")
-                if status and not at_head:
-                    raise RuntimeError(f"head rerun failed without a test result: {status}")
+            if not base:
+                raise RuntimeError("base unresolved")
             preparation = time.monotonic()
             try:
-                subprocess.run(["git", "worktree", "remove", "--force", str(work)], cwd=root, capture_output=True, timeout=remaining())
                 subprocess.check_call(["git", "worktree", "add", "--detach", str(work), base], cwd=root, timeout=remaining())
                 subprocess.check_call(["git", "submodule", "update", "--init", "--recursive"], cwd=work, timeout=remaining())
             finally:
                 result["timings"]["worktree_seconds"] = time.monotonic() - preparation
                 save()
-            if web:
-                at_base = replay_web(work, pending, web, destination, "base", timed_command)
-                base_configuration = None
-            else:
-                packages = sorted({f["package"] for f in pending})
-                build = ["--workspace"] if len(packages) > 1 else ["-p", packages[0]]
-                if len(packages) == 1:
-                    targets = sorted({f["binary"] for f in pending})
-                    build += [arg for target in targets for arg in (["--lib"] if target == packages[0] else ["--test", target])]
-                identity = lambda f: f["package"] if f["binary"] == f["package"] else f"{f['package']}::{f['binary']}"
-                expression = " or ".join(f"(binary_id({identity(f)}) and test(={f['test']}))" for f in pending)
-                env = dict(os.environ, CARGO_TARGET_DIR=str(root / "target"))
-                cargo = os.environ.get("CARGO", "cargo")
-                log = Path(destination).with_suffix(".log")
-                log.with_suffix(".build.log").write_text("")
-                # List performs the build separately so a stalled compiler and a
-                # stalled test have distinct durations in the failure receipt.
-                status = timed_command([cargo, "nextest", "list", *build, "-E", expression, "--message-format", "json"], "build_seconds", log.with_suffix(".build.log"), env)
-                if status:
-                    raise RuntimeError(f"base build failed: {status}")
-                log.write_text("")
-                status = timed_command([cargo, "nextest", "run", *build, "-E", expression, "--no-fail-fast", "--no-tests=pass"], "test_seconds", log, env)
-                text = strip_ansi(log.read_text())
-                at_base = {failure_key(f) for f in parse_failures(text)}
-                if status and not at_base:
-                    raise RuntimeError(f"base run failed without a test result: {status}")
-                base_configuration = proof_configuration(work)
-            base_failures = [f for f in pending if failure_key(f) in at_base]
-            write(Path(destination).with_name("base-receipt.json"), {
-                "version": VERSION, "head": base, "configuration": base_configuration,
-                "failures": result["inherited"] + base_failures if base_configuration == configuration else base_failures,
-                "uncertain": False, "reused": result["reused"]})
-            result["inherited"] += base_failures
-            passed_at_base = [f for f in pending if failure_key(f) not in at_base]
+            at_base = replay_web(work, failures, web, destination, "base", timed_command)
+            result["inherited"] = [f for f in failures if failure_key(f) in at_base]
+            passed_at_base = [f for f in failures if failure_key(f) not in at_base]
             if passed_at_base:
-                # cas-ae6ae: one failure here and one pass at base is not causal
-                # proof, and a log cannot show a repeat (nextest prints every
-                # FAIL twice; CI runs without retries). The original Rust
-                # invocation was replayed before the base build; web replays
-                # are independent of that shared Cargo target.
-                if web:
-                    at_head = replay_web(root, passed_at_base, web, destination, "head", timed_command)
+                # cas-ae6ae: one failure here and one pass at base is not causal proof.
+                at_head = replay_web(root, passed_at_base, web, destination, "head", timed_command)
                 result["caused"] = [f for f in passed_at_base if failure_key(f) in at_head]
                 result["unattributed"] = [f for f in passed_at_base if failure_key(f) not in at_head]
             result["unresolved"] = []
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, RuntimeError) as error:
             result["error"] = str(error)
-            print(f"Lane impact: unresolved base attribution: {error}", file=sys.stderr)
+            print(f"Web attribution: unresolved: {error}", file=sys.stderr)
         finally:
             try:
                 subprocess.run(["git", "worktree", "remove", "--force", str(work)], cwd=root, capture_output=True, timeout=15)
             except (OSError, subprocess.SubprocessError) as error:
                 result["cleanup_error"] = str(error)
-            if temporary:
-                temporary.cleanup()
     result["status"] = ("unresolved" if result["unresolved"] else "caused" if result["caused"]
                         else "unattributed" if result["unattributed"] else "inherited")
     save()
-    lines = [f"Lane impact: inherited from base {base[:12]} (fails there too): {f['binary']} {f['test']}" for f in result["inherited"]]
-    lines += [f"Lane impact: caused by this delivery (fails again on a rerun here, passes or is absent at base): {f['binary']} {f['test']}" for f in result["caused"]]
-    lines += [f"Lane impact: unattributed (passed on a rerun here and at base {base[:12]}; not proof this delivery caused it): {f['binary']} {f['test']}" for f in result["unattributed"]]
-    lines += [f"Lane impact: own failure, base unresolved ({base_source}): {f['binary']} {f['test']}" if not base
-              else f"Lane impact: unresolved at base: {f['binary']} {f['test']}" for f in result["unresolved"]]
-    print("\n".join(lines))
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as handle:
-            handle.write("\n" + "\n".join(f"- {line}" for line in lines) + "\n")
+    for label, reason in [("inherited", f"fails at base {base[:12]} too"), ("caused", "fails again here, passes or is absent at base"),
+                          ("unattributed", "passed on a rerun here and at base; not proof this delivery caused it"),
+                          ("unresolved", "no answer from the base")]:
+        for failure in result[label]:
+            print(f"Web attribution: {label} ({reason}): {failure['binary']} {failure['test']}")
     # An unattributed failure still happened: it stays red, under an honest label.
     return 1 if result["caused"] or result["unattributed"] or result["unresolved"] else 0
 
 
-def lane_base(root, recorded_ref, inferred):
-    """Attribute against the newest target commit already contained in HEAD.
-
-    The plan resolves the live target merge-base. A recorded ancestor is
-    only a fallback when that target cannot be resolved.
-    """
-    if inferred:
-        return inferred, "live target merge-base"
-    if not recorded_ref:
-        return inferred, "inferred: no record requested"
-    found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{recorded_ref}^{{commit}}"], cwd=root, capture_output=True, text=True)
-    if found.returncode:
-        return inferred, f"inferred: no record at {recorded_ref}"
-    recorded = found.stdout.strip()
-    if subprocess.run(["git", "merge-base", "--is-ancestor", recorded, "HEAD"], cwd=root).returncode:
-        return inferred, f"inferred: recorded start base {recorded[:12]} is not an ancestor of HEAD"
-    return recorded, "recorded start base"
-
-
-# cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
-IMPACT_JOBS = ("Scoped Validation — impact build", "Scoped Validation — impact tests")
-# cas-260e: the four cas-lane-light slots (soundwave lanes 3-6) run the shards;
-# a shard of fewer tests costs more in setup than it saves.
-LANE_SLOTS, SHARD_TESTS = 4, 500
-
-
-def lane_overrun(root, args):
-    """Name the plan and elapsed time of an impact job that ended without a
-    verdict (cas-3a12). A runner that stops responding uploads no log and runs
-    no always() step, so its timeout reads only as "cancelled"."""
-    selection = plan(root, args.base_sha, args.zero_base_ref, args.history, delivery=True)
-    split = lane_split(root, selection)
-    _, fetch = github_fetcher()
-    run, attempt = os.environ["GITHUB_RUN_ID"], os.environ.get("GITHUB_RUN_ATTEMPT", "1")
-    jobs = json.loads(fetch(f"/actions/runs/{int(run)}/attempts/{int(attempt)}/jobs?per_page=100"))["jobs"]
-    job = next(job for job in jobs if job["name"].startswith(IMPACT_JOBS) and job["conclusion"] in (None, "cancelled"))
-    stamp = lambda value: datetime.datetime.fromisoformat(value.replace("Z", "+00:00")) if value else datetime.datetime.now(datetime.timezone.utc)
-    minutes = (stamp(job["completed_at"]) - stamp(job["started_at"])).total_seconds() / 60
-    print(f"::error title=Lane impact overrun::{job['name']} ended {job['conclusion'] or 'unfinished'} after {minutes:.1f} min "
-          f"with a {selection['mode']} plan ({'; '.join(selection['reasons']) or 'delivery range'}); own: {split['own']}")
-    return 1
-
-
+# A shard of fewer tests costs more in setup than it saves.
+SHARD_TESTS = 500
 # cas-9b47: the main suite keeps its six hosted shards at most (cas-6758: was three).
 SUITE_SHARDS = 6
 
@@ -1072,79 +921,23 @@ def suite(root, args):
 
 
 def lane(root, args):
-    """Lane CI phases: plan, build (one archive of the selection), shard (a
-    partition of the lane tests), attribute (rerun a shard's failures at the
-    base), overrun and suite (the main suite's selection)."""
-    out = Path(args.out)
-    outputs = {}
-    if args.phase == "overrun":
-        return lane_overrun(root, args)
+    """Print the tests a worker runs before hand-in, or select the main suite."""
     if args.phase == "suite":
         return suite(root, args)
-    if args.phase == "plan":
-        selection = plan(root, args.base_sha, args.zero_base_ref, args.history, delivery=True)
-        # cas-0e97: infer from the resolved merge-base, never the raw BASE_SHA,
-        # which is empty or all zeros on a branch's first push.
-        base, source = lane_base(root, args.recorded_base_ref, selection.get("base", ""))
-        if not base:
-            source = "neither a recorded start base nor a target merge-base resolved"
-        selection["attribution_base"] = base
-        selection["base_source"] = "live target merge-base"
-        selection["attribution_base_source"] = source
-        print(f"Lane impact base: {selection.get('base', args.base_sha)} (live target merge-base)")
-        print(f"Lane attribution base: {base or 'none'} ({source})")
-        selection["configuration"] = proof_configuration(root)
-        split = lane_split(root, selection)
-        write(out, {"plan": selection, "split": split})
-        outputs = {"mode": selection["mode"], "base-source": selection["base_source"]}
-        print(f"Lane impact: {selection['mode']} ({'; '.join(selection['reasons']) or 'delivery range'}); own: {split['own']}; lane: {split['lane']}")
-        # GH #2140: the own expression above is lane CI's; these are the worker's.
-        for row in split["worker"]:
-            kind = "compile only" if row["args"][0] == "-p" else "named tests"
-            print(f"Worker proof ({kind}): {row['command']}")
-        for limitation in split["limitations"]:
-            print(limitation)
-        print("Tests left to lane CI: " + (", ".join(split["ci_only"]) or "none"))
-        for command in split["local"]:
-            print(f"Local package tests outside the factory: {command}")
-        print("Subprocess suites: " + ", ".join(selection.get("subprocess_stems", [])))
-        status = 0
-    else:
-        saved = json.loads(out.read_text())
-        selection, split = saved["plan"], saved["split"]
-        if args.phase == "attribute":
-            receipt = json.loads(out.with_name("shard-receipt.json").read_text())
-            return lane_attribute(root, selection.get("attribution_base", selection.get("base", "")), receipt["failures"], out.with_name("shard-attribution.json"),
-                                  receipt.get("configuration"), selection.get("attribution_base_source", "no attribution base"),
-                                  invocation=receipt.get("invocation"))
-        # cas-260e: unpack (~2.7 GB) on disk; four parallel shards filled the
-        # lane host's tmpfs /tmp, and the attribution rerun reuses the directory.
-        extract = root / "target/lane-extract"
-        extract.mkdir(parents=True, exist_ok=True)
-        source = ["--archive-file", args.archive, "--workspace-remap", str(root),
-                  "--extract-to", str(extract), "--extract-overwrite"]
-        if args.phase == "build":
-            # cas-260e: compile once; every shard runs from this archive.
-            status, tests = 0, 0
-            if split["lane"]:
-                cargo = os.environ.get("CARGO", "cargo")
-                status = subprocess.run([cargo, "nextest", "archive", *split["build"], "--archive-file", args.archive], cwd=root).returncode
-                tests = 0 if status else lane_count(root, source, split["lane"])
-            if selection["mode"] != "scoped":
-                print(f"Lane impact: whole-workspace plan ({'; '.join(selection['reasons'])}); own tests only, the train full set owns the rest")
-            shards = min(LANE_SLOTS, -(-tests // SHARD_TESTS))
-            print(f"Lane impact: {tests} tests in {shards} shard(s)")
-            outputs = {"shards": json.dumps(list(range(1, shards + 1))), "shard-total": str(shards), "tests": str(tests)}
-        else:
-            status, failed = lane_run(root, selection, source, split["lane"], ["--partition", f"count:{args.shard}"],
-                                      out.with_name("shard-receipt.json"), "lane-shard")
-            outputs = {"failed": str(failed).lower()}
-            if failed:
-                status = 0
-    if args.github_output:
-        with open(args.github_output, "a") as handle:
-            handle.writelines(f"{key}={value}\n" for key, value in outputs.items())
-    return status
+    selection = plan(root, args.base_sha, args.zero_base_ref, args.history, delivery=True)
+    split = lane_split(root, selection)
+    write(args.out, {"plan": selection, "split": split})
+    print(f"Base: {selection.get('base', args.base_sha)} (target merge-base); plan: {selection['mode']} ({'; '.join(selection['reasons']) or 'delivery range'})")
+    print(f"Run these {len(split['worker'])} commands once, on the final commit, before hand-in:")
+    for row in split["worker"]:
+        print(row["command"])
+    for row in split["unrun"]:
+        print(f"Not run: {row}")
+    for command in split["local"]:
+        print(f"Runs them outside the factory: {command}")
+    print("Lane CI runs no Rust tests. The landing run is the first full suite, and the first to run app tests and other crates' tests.")
+    print("Subprocess suites: " + ", ".join(selection.get("subprocess_stems", [])))
+    return 0
 
 
 def collect_history(destination):
@@ -1222,7 +1015,7 @@ def record(plan, logs, status, elapsed, destination, role):
         count += sum(map(int, re.findall(r"Summary\s+\[.*?\]\s+(\d+) tests? run:", text)))
         failures.extend(parse_failures(text))
     misses = [failure for failure in failures if not selected_failure(plan, failure)] if role == "full" else []
-    receipt = {"version": VERSION, "head": plan["head"], "base": plan.get("base"), "role": role, "configuration": plan.get("configuration"), "plan": plan, "selected_test_count": count, "elapsed_seconds": elapsed, "status": status, "failures": failures, "uncertain": status != 0 and not failures, "post_merge_missed": misses, "recall": (len(failures) - len(misses)) / len(failures) if failures and role == "full" else None}
+    receipt = {"version": VERSION, "head": plan["head"], "base": plan.get("base"), "role": role, "plan": plan, "selected_test_count": count, "elapsed_seconds": elapsed, "status": status, "failures": failures, "uncertain": status != 0 and not failures, "post_merge_missed": misses, "recall": (len(failures) - len(misses)) / len(failures) if failures and role == "full" else None}
     write(destination, receipt)
     print(f"CI impact: {plan['mode']}, {count} tests, {elapsed:.2f}s, status={status}, misses={len(misses)}, recall={receipt['recall']}")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -1237,11 +1030,9 @@ def main():
     parser.add_argument("mode", choices=["plan", "run", "history", "record", "summarize", "lane", "web-attribute"])
     parser.add_argument("--web-report")
     parser.add_argument("--web-run")
-    parser.add_argument("--phase", choices=["plan", "build", "shard", "attribute", "overrun", "suite"], default="plan")
+    parser.add_argument("--phase", choices=["plan", "suite"], default="plan")
     parser.add_argument("--archive", default="lane-impact.tar.zst")
-    parser.add_argument("--shard", default="1/1")
     parser.add_argument("--github-output", default="")
-    parser.add_argument("--recorded-base-ref", default="")
     parser.add_argument("--base-sha", default=os.environ.get("BASE_SHA", ""))
     parser.add_argument("--zero-base-ref", default=os.environ.get("ZERO_BASE_REF", ""))
     parser.add_argument("--history", default="target/ci-impact/history.json")
@@ -1270,8 +1061,7 @@ def main():
         failures = [row for row in web_results(root, report) if row.pop("passed") is False]
         if not failures:
             raise ValueError("failed Playwright command has no attributable test failures")
-        return lane_attribute(root, args.base_sha, failures, Path(args.out), base_source="worker merge base",
-                              web=json.loads(Path(args.web_run).read_text()))
+        return web_attribute(root, args.base_sha, failures, Path(args.out), json.loads(Path(args.web_run).read_text()))
     if args.mode == "lane":
         return lane(root, args)
     selection = plan(root, args.base_sha, args.zero_base_ref, args.history)
@@ -1279,11 +1069,8 @@ def main():
         write(args.out, selection)
         return 0
     if args.mode == "record":
-        # An externally executed archive/profile needs its own producer identity;
-        # legacy recall-only receipts cannot safely stand in for base proof.
         record(selection, args.log, args.status, args.elapsed, args.out, args.role)
         return 0
-    selection["configuration"] = proof_configuration(root)
     started = time.monotonic()
     logs = []
     status = 0

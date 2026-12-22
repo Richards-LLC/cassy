@@ -254,7 +254,7 @@ fn listed_park_refusals(
             .collect::<Vec<_>>();
         if !foreign.is_empty() {
             refusals.push(crate::gates::tag("G-61", format!(
-                "PLATFORM_TEST_PROOF_REQUIRED: task {} changes tests that this {host} host cannot build: {}. Do not run them here; the capped runner selects 0 of them. A test that builds on {lane_os} is proven when lane CI's Rust test job passes at {short} (lane CI now: {state}); a test for any other OS needs a named passing test recorded on that OS at {short}. Lane CI on the exact tip is the proof; park continues.",
+                "PLATFORM_TEST_PROOF_REQUIRED: task {} changes tests that this {host} host cannot build: {}. Do not run them here; the capped runner selects 0 of them. A test that builds on {lane_os} is proven only by a Rust test job that passes at {short} (lane CI now: {state}); a test for any other OS needs a named passing test recorded on that OS at {short}. The landing run is the first full suite; park continues.",
                 task.id,
                 foreign.iter().map(|test| format!("{}::{} (target_os {})", test.path, test.name,
                     gates[test].iter().cloned().collect::<Vec<_>>().join(" or "))).collect::<Vec<_>>().join(", "),
@@ -270,7 +270,7 @@ fn listed_park_refusals(
                 }
             }).collect::<String>();
             refusals.push(crate::gates::tag("G-61", format!(
-                "CHANGED_TEST_STABILITY_REQUIRED: task {} needs a named passing test at {short} for: {}.{voided} Fix or delete a failing test; never retry-wrap it. Run only these changed tests through the capped runner: {}. Lane CI on the exact tip is the proof; park continues.",
+                "CHANGED_TEST_STABILITY_REQUIRED: task {} needs a named passing test at {short} for: {}.{voided} Fix or delete a failing test; never retry-wrap it. Run only these changed tests through the capped runner: {}. The landing run is the first full suite; park continues.",
                 task.id, missing.iter().map(|test| format!("{}::{}", test.path, test.name)).collect::<Vec<_>>().join(", "),
                 stability::rerun_commands(cas_root, proof_repo, head, &missing).join("; "),
             )));
@@ -313,7 +313,7 @@ fn listed_park_refusals(
     // one cannot be judged yet; running its tests may already cover the module.
     if !untested.is_empty() {
         refusals.push(crate::gates::tag("G-61", format!(
-            "⚠️ FOCUSED PROOF REQUIRED (cas-eac2): task {id} changes Rust in crates that have no passing worker test receipt at {short}: {crates}.\n\nNext: at {short}, run a named test for the changed behaviour in each crate through the capped runner (`cas factory worker-check --cas-root {root} -- nextest run -p <crate> --lib -E 'test(<name>)'`, or `--test <harness>`). Lane CI on the exact tip {short} is the proof; park continues.",
+            "⚠️ FOCUSED PROOF REQUIRED (cas-eac2): task {id} changes Rust in crates that have no passing worker test receipt at {short}: {crates}.\n\nNext: at {short}, run a named test for the changed behaviour in each crate through the capped runner (`cas factory worker-check --cas-root {root} -- nextest run -p <crate> --lib -E 'test(<name>)'`, or `--test <harness>`). The landing run is the first full suite; park continues.",
             id = task.id,
             crates = untested.join(", "),
             root = cas_root.display(),

@@ -1134,6 +1134,7 @@ exit 1
         tailscale_serve_target: None,
         transport_warning: None,
         nofile_limit: None,
+        kernel_assigned_port: false,
     };
     let new_record_path = fixture.path().join("new-process.json");
     fs::write(&new_record_path, serde_json::to_vec(&new_record).unwrap()).unwrap();
@@ -1188,6 +1189,7 @@ exit 1
         tailscale_serve_target: None,
         transport_warning: None,
         nofile_limit: None,
+        kernel_assigned_port: false,
     };
     fs::write(
         hub_root.join("process.json"),

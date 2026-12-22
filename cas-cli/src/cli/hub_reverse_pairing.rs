@@ -1413,6 +1413,7 @@ mod tests {
                 tailscale_serve_target: None,
                 transport_warning: None,
                 nofile_limit: None,
+                kernel_assigned_port: false,
             })
             .unwrap();
     }

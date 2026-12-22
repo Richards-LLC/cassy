@@ -111,6 +111,7 @@ fn record(version: &str, port: u16, tailscale_serve_port: Option<u16>) -> HubPro
         pgid: None,
         bind: "127.0.0.1".to_owned(),
         port,
+        kernel_assigned_port: false,
         version: version.to_owned(),
         started_at: "2026-09-01T12:00:00Z".to_owned(),
         cgroup: None,
@@ -802,7 +803,7 @@ fn update_publication_policy_ignores_old_record_flags_and_honors_opt_out() {
         spec.transport_mode.publishes(),
         "old loopback record must adopt the default"
     );
-    assert_eq!(spec.port, old.port);
+    assert_eq!((spec.port, spec.preferred_port), (4310, None), "a chosen port stays pinned");
     let published = record("3.4.1", 4310, Some(8443));
     let disabled = update_restart_spec(
         Some(&published),

@@ -236,6 +236,19 @@ async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
         (verified, vec![code_read(Some("correctness"), "data_loss", "refunds")], Approved, 0, vec![Warning]),
         (verified, vec![replayed, broken.clone(), code_read(None, "broken", "stripe-replay")], Rejected, 1, vec![Blocking, Warning, Warning]),
     ];
+    // cas-6443: dispatch vdispatch-d62011e6 lost two blockers to a warning's `minor`.
+    let worded = |severity: &str, impact: &str, triage: serde_json::Value| serde_json::json!({"file":"scripts/check-assignee-matching.py",
+        "line":75, "severity":severity, "category":"lint misses renamed assignee bindings", "code":"", "impact":impact,
+        "problem":"The lint misses a renamed binding", "suggestion":"Follow the binding", "triage":triage});
+    let blocker = worded("blocking", "correctness", serde_json::json!({"journey":null, "severity":"broken", "reach":"main",
+        "likelihood":"common_path", "repro":"call lint() on a let match binding", "regression":"repair 4774890365"}));
+    let minor = worded("warning", "improvement", serde_json::json!({"journey":null, "severity":"minor", "reach":"theoretical",
+        "likelihood":"common_path", "repro":"None: read the listed lines"}));
+    let unknown = worded("blocking", "correctness", serde_json::json!({"severity":"critical", "reach":"everywhere",
+        "likelihood":"often", "repro":"call lint()"}));
+    rows.push((verified, vec![blocker.clone(), blocker, minor], Rejected, 2, vec![Blocking, Blocking, Warning]));
+    rows.push((verified, vec![unknown], Rejected, 1, vec![Blocking]));
+    rows.push((verified, vec![code_read(Some("correctness"), "critical", "checkout")], Rejected, 0, vec![Warning]));
     // G-172: identifiers, labels and chained criteria cannot hide a NOT VERIFIED verdict.
     for summary in [
         "AC2 EMAIL_VERIFIED gate: NOT VERIFIED — the flag is never set",
@@ -262,6 +275,16 @@ async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
         let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
         assert_eq!((verdict.status, verdict.blocking_count()), (expected, blocking), "{summary} {}", issues[0]);
         assert_eq!(verdict.issues.iter().map(|issue| issue.severity).collect::<Vec<_>>(), severities, "{summary}");
+    }
+    let (_dir, core, task, dispatch) = fixture(&mut env);
+    for (unreadable, named) in [
+        (serde_json::json!({"problem":"No class"}), "item 1 is missing required field(s) `category`"),
+        (serde_json::json!({"category":"scope", "problem":7}), "item 1 field `problem` must be a string, got 7"),
+    ] {
+        let issues = serde_json::json!([signal(1), unreadable]).to_string();
+        let request = serde_json::json!({"task_id":task.id, "dispatch_id":dispatch.id, "status":"rejected", "summary":verified, "issues":issues});
+        let refusal = core.cas_verification_add(Parameters(serde_json::from_value(request).unwrap())).await.unwrap_err();
+        assert!(refusal.message.contains(named), "{}", refusal.message);
     }
 }
 

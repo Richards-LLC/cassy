@@ -4,7 +4,7 @@ use super::provisioning_tests::daemon;
 use cas_mux::{Pane, PaneKind, Pty, PtyConfig, SupervisorCli};
 use std::os::fd::AsRawFd;
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn refused_reexec_preflight_leaves_live_session_untouched() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
@@ -62,7 +62,7 @@ pub async fn refused_reexec_preflight_leaves_live_session_untouched() {
     pane.kill_tree_force();
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     use crate::factory::app::render_and_ops::epic_workers::{
         CrashCleanupOutcome, WorkerCleanupJob, WORKER_CLEANUP_DEADLINE, WORKER_CLEANUP_WARN_AFTER,
@@ -237,7 +237,7 @@ pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     daemon.app.prepare_handoff().await.unwrap();
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn reexec_refuses_while_spawn_ingress_holds_a_dequeued_batch_cas_c7bf() {
     use super::queue_control_jobs::SpawnPollRequest;
     let env = crate::test_env_guard::TestEnvGuard::temp_home();

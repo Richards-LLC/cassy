@@ -40,11 +40,6 @@ async fn ct2_p2_gate_decline_counts_as_activity() {
     real::ct2_p2_gate_decline_counts_as_activity().await;
 }
 
-#[test]
-fn only_a_tool_call_in_flight_counts_as_activity() {
-    real::only_a_tool_call_in_flight_counts_as_activity();
-}
-
 #[tokio::test(flavor = "current_thread")]
 async fn urgent_send_to_a_worker_mid_tool_call_reports_the_hold_gh2275() {
     real::urgent_send_to_a_worker_mid_tool_call_reports_the_hold_gh2275().await;

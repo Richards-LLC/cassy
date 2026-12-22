@@ -5,16 +5,6 @@ pub use cas_factory_runtime::factory::daemon::runtime::relay_jobs_tests::*;
 
 use cas_factory_runtime::factory::daemon::runtime::relay_jobs_tests as real;
 
-#[test]
-fn c4491f_assignment_read_names_a_stale_task() {
-    real::c4491f_assignment_read_names_a_stale_task();
-}
-
-#[tokio::test]
-async fn c4491f_assignment_wake_reads_its_task_off_the_loop() {
-    real::c4491f_assignment_wake_reads_its_task_off_the_loop().await;
-}
-
 #[tokio::test]
 async fn c4491f_auth_failure_relay_reads_nothing_on_the_loop() {
     real::c4491f_auth_failure_relay_reads_nothing_on_the_loop().await;
@@ -31,56 +21,6 @@ async fn c4491f_due_tick_with_a_finished_snapshot_reads_once() {
 }
 
 #[test]
-fn c4491f_escalation_rechecks_each_candidate_under_its_write() {
-    real::c4491f_escalation_rechecks_each_candidate_under_its_write();
-}
-
-#[tokio::test]
-async fn c4491f_expired_recheck_leaves_the_assignment_unread() {
-    real::c4491f_expired_recheck_leaves_the_assignment_unread().await;
-}
-
-#[tokio::test]
-async fn c4491f_late_relay_read_is_ignored_and_its_rerun_reports() {
-    real::c4491f_late_relay_read_is_ignored_and_its_rerun_reports().await;
-}
-
-#[test]
-fn c4491f_notice_opened_during_the_read_is_not_resolved() {
-    real::c4491f_notice_opened_during_the_read_is_not_resolved();
-}
-
-#[tokio::test]
-async fn c4491f_permission_relay_reads_nothing_on_the_loop() {
-    real::c4491f_permission_relay_reads_nothing_on_the_loop().await;
-}
-
-#[tokio::test]
-async fn c4491f_refused_relay_scans_are_retried() {
-    real::c4491f_refused_relay_scans_are_retried().await;
-}
-
-#[tokio::test]
-async fn c4491f_relay_escalation_reads_nothing_on_the_loop() {
-    real::c4491f_relay_escalation_reads_nothing_on_the_loop().await;
-}
-
-#[tokio::test]
-async fn c4491f_relay_write_is_never_given_up() {
-    real::c4491f_relay_write_is_never_given_up().await;
-}
-
-#[test]
-fn c4491f_unread_assignment_is_checked_before_it_is_delivered() {
-    real::c4491f_unread_assignment_is_checked_before_it_is_delivered();
-}
-
-#[tokio::test]
-async fn c4491f_unread_assignment_wake_is_never_injected_unchecked() {
-    real::c4491f_unread_assignment_wake_is_never_injected_unchecked().await;
-}
-
-#[test]
 fn c4491f_unread_live_assignment_writes_its_assignment_row() {
     real::c4491f_unread_live_assignment_writes_its_assignment_row();
 }
@@ -91,23 +31,8 @@ async fn c4491f_usage_limit_relay_reads_nothing_on_the_loop() {
 }
 
 #[test]
-fn c4491f_write_records_do_not_accumulate() {
-    real::c4491f_write_records_do_not_accumulate();
-}
-
-#[test]
-fn c4491f_writes_apply_before_reads_and_stale_reads_do_not_rewrite() {
-    real::c4491f_writes_apply_before_reads_and_stale_reads_do_not_rewrite();
-}
-
-#[test]
 fn c54a2_focus_change_just_before_shutdown_persists() {
     real::c54a2_focus_change_just_before_shutdown_persists();
-}
-
-#[test]
-fn c54a2_shutdown_drain_is_bounded() {
-    real::c54a2_shutdown_drain_is_bounded();
 }
 
 #[test]
@@ -140,11 +65,6 @@ async fn cas_58a3_a_cleanup_that_keeps_failing_is_given_up_and_releases_the_name
     real::cas_58a3_a_cleanup_that_keeps_failing_is_given_up_and_releases_the_name().await;
 }
 
-#[test]
-fn cas_58a3_a_name_stays_reserved_while_another_cleanup_of_it_is_pending() {
-    real::cas_58a3_a_name_stays_reserved_while_another_cleanup_of_it_is_pending();
-}
-
 #[tokio::test]
 async fn cas_58a3_a_panicked_death_record_still_runs_the_crash_cleanup() {
     real::cas_58a3_a_panicked_death_record_still_runs_the_crash_cleanup().await;
@@ -156,11 +76,6 @@ async fn cas_58a3_a_respawn_waits_for_the_crashed_workers_cleanup() {
 }
 
 #[tokio::test]
-async fn cas_58a3_a_same_batch_record_is_not_mistaken_for_a_vanished_one() {
-    real::cas_58a3_a_same_batch_record_is_not_mistaken_for_a_vanished_one().await;
-}
-
-#[tokio::test]
 async fn cas_58a3_an_exit_waits_for_its_crash_cleanup_before_it_is_relayed() {
     real::cas_58a3_an_exit_waits_for_its_crash_cleanup_before_it_is_relayed().await;
 }
@@ -169,12 +84,6 @@ async fn cas_58a3_an_exit_waits_for_its_crash_cleanup_before_it_is_relayed() {
 #[tokio::test]
 async fn cas_58a3_exit_reaps_the_group_and_worktree_off_the_enforced_step() {
     real::cas_58a3_exit_reaps_the_group_and_worktree_off_the_enforced_step().await;
-}
-
-#[tokio::test]
-#[should_panic(expected = "enforce mode: move it to the jobs lane")]
-async fn cas_58a3_inline_crash_cleanup_trips_the_enforced_step() {
-    real::cas_58a3_inline_crash_cleanup_trips_the_enforced_step().await;
 }
 
 #[tokio::test]
@@ -202,31 +111,10 @@ async fn cas_ff42_crash_stale_mark_writes_nothing_inside_the_enforced_step() {
     real::cas_ff42_crash_stale_mark_writes_nothing_inside_the_enforced_step().await;
 }
 
-#[tokio::test]
-#[should_panic(expected = "enforce mode: move it to the jobs lane")]
-async fn cas_ff42_inline_death_record_trips_the_enforced_step() {
-    real::cas_ff42_inline_death_record_trips_the_enforced_step().await;
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn disconnected_worker_mcp_relays_once_per_lost_channel_cas_3c8a1() {
     real::disconnected_worker_mcp_relays_once_per_lost_channel_cas_3c8a1().await;
-}
-
-#[tokio::test]
-async fn e1d3_finished_work_event_answer_without_a_client_is_dropped() {
-    real::e1d3_finished_work_event_answer_without_a_client_is_dropped().await;
-}
-
-#[tokio::test]
-async fn external_work_reconcile_job_reschedules_cloud_outage() {
-    real::external_work_reconcile_job_reschedules_cloud_outage().await;
-}
-
-#[tokio::test]
-async fn external_work_reconcile_job_runs_due_row_without_turn_or_hook() {
-    real::external_work_reconcile_job_runs_due_row_without_turn_or_hook().await;
 }
 
 #[tokio::test]

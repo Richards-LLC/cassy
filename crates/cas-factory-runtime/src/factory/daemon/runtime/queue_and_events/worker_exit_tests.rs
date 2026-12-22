@@ -56,7 +56,7 @@ pub fn ct2_p2_pane_tail_clean_and_capped_cas_b06f() {
 
 /// cas-2ffe (GH #915): the reported shape. Three exits within 1.2 s are
 /// one group once the window closes. A later exit starts its own group.
-// app-test #[test]
+#[test]
 pub fn simultaneous_exits_group_once_the_window_closes_cas_2ffe() {
     let t0 = chrono::Utc::now() - chrono::Duration::seconds(30);
     let exit = |worker: &str, offset_ms: i64| ObservedWorkerExit {
@@ -90,7 +90,7 @@ pub fn simultaneous_exits_group_once_the_window_closes_cas_2ffe() {
 }
 
 
-// app-test #[test]
+#[test]
 pub fn worker_exit_info_reports_status_and_bounded_tail_without_guessing() {
     let code = worker_exit_info(Some(23), None, Some("last worker line"));
     assert!(code.contains("exited with code 23"), "{code}");

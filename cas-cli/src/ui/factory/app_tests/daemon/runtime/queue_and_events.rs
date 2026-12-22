@@ -6,32 +6,17 @@ pub use cas_factory_runtime::factory::daemon::runtime::queue_and_events::*;
 #[path = "queue_and_events/commander_tests.rs"]
 pub mod commander_tests;
 
-#[path = "queue_and_events/declined_wake_retry_tests_cas_913c.rs"]
-pub mod declined_wake_retry_tests_cas_913c;
-
-#[path = "queue_and_events/delivery_attention_tests.rs"]
-pub mod delivery_attention_tests;
-
 #[path = "queue_and_events/delivery_probe_tests.rs"]
 pub mod delivery_probe_tests;
 
 #[path = "queue_and_events/delivery_receipt_tests.rs"]
 pub mod delivery_receipt_tests;
 
-#[path = "queue_and_events/delivery_retry_tests.rs"]
-pub mod delivery_retry_tests;
-
 #[path = "queue_and_events/gh_1153_idle_pty_delivery_tests.rs"]
 pub mod gh_1153_idle_pty_delivery_tests;
 
-#[path = "queue_and_events/injection_storm_regressions_cas_366b.rs"]
-pub mod injection_storm_regressions_cas_366b;
-
 #[path = "queue_and_events/message_attention_tests.rs"]
 pub mod message_attention_tests;
-
-#[path = "queue_and_events/prompt_queue_tests.rs"]
-pub mod prompt_queue_tests;
 
 #[path = "queue_and_events/queue_control_tests.rs"]
 pub mod queue_control_tests;
@@ -48,14 +33,8 @@ pub mod reminder_dispatch_tests;
 #[path = "queue_and_events/reminder_lifecycle_tests.rs"]
 pub mod reminder_lifecycle_tests;
 
-#[path = "queue_and_events/spawn_startup_tests.rs"]
-pub mod spawn_startup_tests;
-
 #[path = "queue_and_events/stall_nudge_rework_tests.rs"]
 pub mod stall_nudge_rework_tests;
-
-#[path = "queue_and_events/stalled_recipient_episode_tests_gh1119.rs"]
-pub mod stalled_recipient_episode_tests_gh1119;
 
 #[path = "queue_and_events/supervisor_decision_wake_tests.rs"]
 pub mod supervisor_decision_wake_tests;
@@ -66,14 +45,8 @@ pub mod supervisor_notice_wake_tests;
 #[path = "queue_and_events/tests.rs"]
 pub mod tests;
 
-#[path = "queue_and_events/urgent_wake_probe_tests.rs"]
-pub mod urgent_wake_probe_tests;
-
 #[path = "queue_and_events/usage_limit_relay_tests.rs"]
 pub mod usage_limit_relay_tests;
-
-#[path = "queue_and_events/wake_recipient_regressions_gh1101.rs"]
-pub mod wake_recipient_regressions_gh1101;
 
 #[path = "queue_and_events/worker_exit_tests.rs"]
 pub mod worker_exit_tests;

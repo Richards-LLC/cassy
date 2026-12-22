@@ -10,37 +10,7 @@ async fn accepted_request_whose_binding_fails_ends_failed_and_notifies_cas_3766(
     real::accepted_request_whose_binding_fails_ends_failed_and_notifies_cas_3766().await;
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn daemon_drop_cancels_stalled_provisioner() {
-    real::daemon_drop_cancels_stalled_provisioner().await;
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn daemon_provisioning_deadline_retires_only_stalled_generation() {
-    real::daemon_provisioning_deadline_retires_only_stalled_generation().await;
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn dynamic_spawn_names_keep_clear_of_other_namespaces_cas_dc08() {
-    real::dynamic_spawn_names_keep_clear_of_other_namespaces_cas_dc08().await;
-}
-
 #[test]
 fn provisioning_failure_marks_the_spawn_request_failed_with_its_reason_cas_d741() {
     real::provisioning_failure_marks_the_spawn_request_failed_with_its_reason_cas_d741();
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn restart_spawn_queue_cancels_stalled_provisioner_and_recovers() {
-    real::restart_spawn_queue_cancels_stalled_provisioner_and_recovers().await;
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn stalled_provisioner_keeps_loop_passes_and_reports_timeout() {
-    real::stalled_provisioner_keeps_loop_passes_and_reports_timeout().await;
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn targeted_shutdown_kills_stalled_provisioner_without_retiring_other_names() {
-    real::targeted_shutdown_kills_stalled_provisioner_without_retiring_other_names().await;
 }

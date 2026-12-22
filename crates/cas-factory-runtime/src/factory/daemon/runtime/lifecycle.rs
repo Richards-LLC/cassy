@@ -1603,7 +1603,7 @@ pub mod worker_attention_tests {
 
     /// cas-26c8 review L1: every closed group is listed on its own, so a group
     /// whose folded relay is retried never holds back a later lone death.
-    // app-test #[test]
+    #[test]
     pub fn a_stuck_death_group_does_not_block_later_deaths_cas_26c8() {
         use super::super::queue_and_events::{
             ObservedWorkerExit, WORKER_DEATH_CORRELATION_WINDOW, closed_death_groups,
@@ -1637,7 +1637,7 @@ pub mod worker_attention_tests {
     /// outside the session) keeps retrying, then gives up with a warning. The
     /// per-worker fallback only covers a fold that never committed, so no
     /// path sends twice.
-    // app-test #[test]
+    #[test]
     pub fn folded_group_step_covers_every_recovery_path_cas_ff42() {
         use super::super::queue_and_events::{FoldedGroupStep, folded_group_step};
         let young = chrono::Duration::seconds(30);
@@ -2354,7 +2354,7 @@ pub mod worker_attention_tests {
         assert_eq!(operator(), 0, "the first real failure returns the task, it does not page");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn cas_160f_unregistered_or_sessionless_worker_cannot_wake_ambient_supervisor() {
         let mut env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "local-watcher")]);
         for sessionless in [false, true] {
@@ -2885,7 +2885,7 @@ done
         assert!(!crate::cloud::shutdown::is_ended(&root, &elsewhere).unwrap(), "and gets no shutdown");
     }
 
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn held_cleanup_cannot_hold_daemon_exit_past_budget_cas_af63() {
         use crate::factory::app::render_and_ops::epic_workers::{WorkerCleanupJob, CrashCleanupOutcome};
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -2907,7 +2907,7 @@ done
         assert!(still_reserved, "detaching must not allow name reuse during teardown");
     }
 
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn cas_7e24_factory_session_end_persists_summary() {
         let project = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(project.path()).unwrap();

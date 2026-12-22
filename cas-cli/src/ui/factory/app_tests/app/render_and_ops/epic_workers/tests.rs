@@ -6,11 +6,6 @@ pub use cas_factory_runtime::factory::app::render_and_ops::epic_workers::tests::
 use cas_factory_runtime::factory::app::render_and_ops::epic_workers::tests as real;
 
 #[test]
-fn a_worker_with_no_open_work_gets_no_resume_brief_cas_a622() {
-    real::a_worker_with_no_open_work_gets_no_resume_brief_cas_a622();
-}
-
-#[test]
 fn assign_task_to_new_worker_does_not_overwrite_existing_assignee() {
     real::assign_task_to_new_worker_does_not_overwrite_existing_assignee();
 }
@@ -21,16 +16,6 @@ fn assign_task_to_new_worker_idempotent_for_same_worker() {
 }
 
 #[test]
-fn assign_task_to_new_worker_missing_task_does_not_panic() {
-    real::assign_task_to_new_worker_missing_task_does_not_panic();
-}
-
-#[test]
-fn assign_task_to_new_worker_refuses_terminal_tasks() {
-    real::assign_task_to_new_worker_refuses_terminal_tasks();
-}
-
-#[test]
 fn assign_task_to_new_worker_sets_assignee() {
     real::assign_task_to_new_worker_sets_assignee();
 }
@@ -38,16 +23,6 @@ fn assign_task_to_new_worker_sets_assignee() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cas_50713_stale_reset_releases_cloud_then_replacement_starts_without_claim_lost() {
     real::cas_50713_stale_reset_releases_cloud_then_replacement_starts_without_claim_lost::<crate::ui::factory::relay_token::worker_tests::WorkerMcp>().await;
-}
-
-#[tokio::test]
-async fn dead_pane_recycle_reports_and_retries_retirement_failure_cas_f501() {
-    real::dead_pane_recycle_reports_and_retries_retirement_failure_cas_f501().await;
-}
-
-#[test]
-fn exit_joins_held_cleanup_before_releasing_name_cas_af63() {
-    real::exit_joins_held_cleanup_before_releasing_name_cas_af63();
 }
 
 #[test]
@@ -64,11 +39,6 @@ fn failed_qa_release_keeps_binding_for_retry_cas_3172() {
 #[tokio::test]
 async fn held_worktree_cleanup_leaves_control_and_reserves_name_cas_f9f7() {
     real::held_worktree_cleanup_leaves_control_and_reserves_name_cas_f9f7().await;
-}
-
-#[tokio::test]
-async fn idle_cleanup_queue_is_not_reopened_every_tick() {
-    real::idle_cleanup_queue_is_not_reopened_every_tick().await;
 }
 
 #[test]
@@ -93,63 +63,8 @@ fn qa_claim_survives_live_holder_and_mismatched_cleanup_cas_3172() {
 }
 
 #[test]
-fn qa_claim_tracks_shutdown_and_aborted_preassignment_cas_3172() {
-    real::qa_claim_tracks_shutdown_and_aborted_preassignment_cas_3172();
-}
-
-#[test]
-fn recycle_resume_brief_is_queued_to_the_worker_cas_a622() {
-    real::recycle_resume_brief_is_queued_to_the_worker_cas_a622();
-}
-
-#[test]
-fn recycle_retirement_keeps_every_task_binding_cas_a622() {
-    real::recycle_retirement_keeps_every_task_binding_cas_a622();
-}
-
-#[test]
 fn recycle_retirement_preserves_reassigned_snapshot_cas_35af() {
     real::recycle_retirement_preserves_reassigned_snapshot_cas_35af::<crate::ui::factory::relay_token::worker_tests::WorkerMcp>();
-}
-
-#[test]
-fn release_preassign_if_bound_only_clears_matching_worker() {
-    real::release_preassign_if_bound_only_clears_matching_worker();
-}
-
-#[test]
-fn release_worker_task_bindings_clears_open_preassign() {
-    real::release_worker_task_bindings_clears_open_preassign();
-}
-
-#[test]
-fn release_worker_task_bindings_resets_in_progress_ghost() {
-    real::release_worker_task_bindings_resets_in_progress_ghost();
-}
-
-#[test]
-fn release_worker_task_bindings_skips_closed() {
-    real::release_worker_task_bindings_skips_closed();
-}
-
-#[test]
-fn resolve_live_worker_harness_defaults_to_claude_when_config_absent() {
-    real::resolve_live_worker_harness_defaults_to_claude_when_config_absent();
-}
-
-#[test]
-fn resolve_live_worker_harness_falls_back_on_unknown_harness_string() {
-    real::resolve_live_worker_harness_falls_back_on_unknown_harness_string();
-}
-
-#[test]
-fn resolve_live_worker_harness_reflects_config_rewrites() {
-    real::resolve_live_worker_harness_reflects_config_rewrites();
-}
-
-#[test]
-fn resolve_live_worker_harness_returns_codex_after_config_change() {
-    real::resolve_live_worker_harness_returns_codex_after_config_change();
 }
 
 #[tokio::test]
@@ -180,34 +95,4 @@ fn spawn_onto_declined_delivery_starts_on_its_tip_cas_0299() {
 #[tokio::test]
 async fn spawn_workers_replaces_dead_qa_reviewer_same_round_cas_3172() {
     real::spawn_workers_replaces_dead_qa_reviewer_same_round_cas_3172::<crate::ui::factory::relay_token::worker_tests::WorkerMcp>().await;
-}
-
-#[tokio::test]
-async fn staged_cleanup_adoption_waits_for_file_commit_cas_c35a() {
-    real::staged_cleanup_adoption_waits_for_file_commit_cas_c35a().await;
-}
-
-#[test]
-fn targeted_shutdown_selects_every_same_session_duplicate_identity() {
-    real::targeted_shutdown_selects_every_same_session_duplicate_identity();
-}
-
-#[test]
-fn worker_has_open_tasks_false_when_only_closed_tasks() {
-    real::worker_has_open_tasks_false_when_only_closed_tasks();
-}
-
-#[test]
-fn worker_has_open_tasks_false_when_open_task_belongs_to_other_agent() {
-    real::worker_has_open_tasks_false_when_open_task_belongs_to_other_agent();
-}
-
-#[test]
-fn worker_has_open_tasks_true_for_in_progress() {
-    real::worker_has_open_tasks_true_for_in_progress();
-}
-
-#[test]
-fn worker_has_open_tasks_true_when_assigned_and_not_closed() {
-    real::worker_has_open_tasks_true_when_assigned_and_not_closed();
 }

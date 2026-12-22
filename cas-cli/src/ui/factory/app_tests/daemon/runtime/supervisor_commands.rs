@@ -3,8 +3,5 @@
 
 pub use cas_factory_runtime::factory::daemon::runtime::supervisor_commands::*;
 
-#[path = "supervisor_commands/reload_menu.rs"]
-pub mod reload_menu;
-
 #[path = "supervisor_commands/tests.rs"]
 pub mod tests;

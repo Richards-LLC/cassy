@@ -11,11 +11,6 @@ fn cas_07ee_closed_before_a_new_instruction_still_alarms() {
 }
 
 #[test]
-fn cas_07ee_closed_task_no_longer_needs_attention() {
-    real::cas_07ee_closed_task_no_longer_needs_attention();
-}
-
-#[test]
 fn cas_07ee_closure_without_merge_evidence_still_alarms() {
     real::cas_07ee_closure_without_merge_evidence_still_alarms();
 }
@@ -48,11 +43,6 @@ fn cas_07ee_guard_unrelated_author_activity_does_not_hide_unread() {
 #[test]
 fn cas_07ee_merged_delivery_no_longer_needs_attention() {
     real::cas_07ee_merged_delivery_no_longer_needs_attention();
-}
-
-#[test]
-fn cas_07ee_missing_recipient_evidence_still_alarms() {
-    real::cas_07ee_missing_recipient_evidence_still_alarms();
 }
 
 #[test]
@@ -96,16 +86,6 @@ fn cas_07ee_teammate_surface_confirms_supervisor_and_never_alerts() {
 }
 
 #[test]
-fn cas_07ee_terminated_recipient_never_raises_unread_or_stalled() {
-    real::cas_07ee_terminated_recipient_never_raises_unread_or_stalled();
-}
-
-#[test]
-fn cas_07ee_unreadable_recipient_registry_still_needs_attention() {
-    real::cas_07ee_unreadable_recipient_registry_still_needs_attention();
-}
-
-#[test]
 fn cas_07ee_unsurfaced_merge_envelope_still_alarms() {
     real::cas_07ee_unsurfaced_merge_envelope_still_alarms();
 }
@@ -131,11 +111,6 @@ fn cas_0cdaa_only_the_recipients_later_authored_action_retires_watchdog_alarms()
 }
 
 #[test]
-fn cas_0cdaa_real_task_claim_and_release_retire_watchdog_alarms() {
-    real::cas_0cdaa_real_task_claim_and_release_retire_watchdog_alarms();
-}
-
-#[test]
 fn cas_37b8_fyi_rows_left_unread_raise_no_alarm_and_stay_unacked() {
     real::cas_37b8_fyi_rows_left_unread_raise_no_alarm_and_stay_unacked();
 }
@@ -158,11 +133,6 @@ fn cas_9c34_acting_on_a_merge_request_retires_both_alarms_for_that_task_only() {
 #[test]
 fn cas_ad3d_consumed_injection_is_durable_and_transport_only_stays_unread() {
     real::cas_ad3d_consumed_injection_is_durable_and_transport_only_stays_unread();
-}
-
-#[test]
-fn cas_afe0_reference_wire_never_becomes_a_body_receipt() {
-    real::cas_afe0_reference_wire_never_becomes_a_body_receipt();
 }
 
 #[test]

@@ -21,35 +21,17 @@ pub mod delivery_matrix_tests;
 #[path = "runtime/director_refresh.rs"]
 pub mod director_refresh;
 
-#[path = "runtime/external_wake.rs"]
-pub mod external_wake;
-
 #[path = "runtime/gui_client.rs"]
 pub mod gui_client;
 
 #[path = "runtime/inject_command_tests.rs"]
 pub mod inject_command_tests;
 
-#[path = "runtime/injection_events.rs"]
-pub mod injection_events;
-
-#[path = "runtime/jobs.rs"]
-pub mod jobs;
-
 #[path = "runtime/lifecycle.rs"]
 pub mod lifecycle;
 
 #[path = "runtime/loop_latency_tests.rs"]
 pub mod loop_latency_tests;
-
-#[path = "runtime/loop_watchdog.rs"]
-pub mod loop_watchdog;
-
-#[path = "runtime/merge_queue_ejection.rs"]
-pub mod merge_queue_ejection;
-
-#[path = "runtime/pane_size.rs"]
-pub mod pane_size;
 
 #[path = "runtime/peer_mailbox_wake_tests.rs"]
 pub mod peer_mailbox_wake_tests;
@@ -69,29 +51,17 @@ pub mod queue_and_events;
 #[path = "runtime/reexec_tests.rs"]
 pub mod reexec_tests;
 
-#[path = "runtime/relay.rs"]
-pub mod relay;
-
 #[path = "runtime/relay_jobs_tests.rs"]
 pub mod relay_jobs_tests;
 
 #[path = "runtime/reminder_wake_tests.rs"]
 pub mod reminder_wake_tests;
 
-#[path = "runtime/render_scheduler.rs"]
-pub mod render_scheduler;
-
 #[path = "runtime/send_dedupe.rs"]
 pub mod send_dedupe;
 
-#[path = "runtime/session_summarizer.rs"]
-pub mod session_summarizer;
-
 #[path = "runtime/shutdown_tests.rs"]
 pub mod shutdown_tests;
-
-#[path = "runtime/store_worker.rs"]
-pub mod store_worker;
 
 #[path = "runtime/supervisor_auto_clear_tests.rs"]
 pub mod supervisor_auto_clear_tests;
@@ -108,9 +78,6 @@ pub mod supervisor_single_turn_tests;
 #[path = "runtime/teams.rs"]
 pub mod teams;
 
-#[path = "runtime/terminal_exchange.rs"]
-pub mod terminal_exchange;
-
 #[path = "runtime/violet_activity.rs"]
 pub mod violet_activity;
 
@@ -119,9 +86,6 @@ pub mod violet_consumer;
 
 #[path = "runtime/violet_intake.rs"]
 pub mod violet_intake;
-
-#[path = "runtime/violet_reader.rs"]
-pub mod violet_reader;
 
 #[path = "runtime/work_events.rs"]
 pub mod work_events;

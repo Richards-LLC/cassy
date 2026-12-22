@@ -78,7 +78,7 @@ fn assert_ptys_match_render(app: &mut FactoryApp, transition: &str) -> (u16, u16
     (rect.width, rect.height)
 }
 
-// app-test #[test]
+#[test]
 pub fn pane_ptys_follow_every_layout_transition() {
     let Some(mut app) = app_with_supervisor() else {
         eprintln!("skipping: PTY spawn unavailable in this environment");
@@ -142,7 +142,7 @@ pub fn pane_ptys_follow_every_layout_transition() {
 /// the layout as it is now, not as it was at the last terminal resize: workers
 /// spawning after startup changed the layout without a terminal resize, and a
 /// viewer attaching later re-applied the stale 177-column snapshot.
-// app-test #[test]
+#[test]
 pub fn dashboard_allocation_tracks_workers_spawned_after_the_last_terminal_resize() {
     let Some(mut app) = app_with_supervisor() else {
         eprintln!("skipping: PTY spawn unavailable in this environment");

@@ -336,7 +336,7 @@ fn assert_unknown_sender_unresolvable(
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_round3_missing_inputs_grace_expires_and_escalates_under_c6() {
     assert_unknown_grace_expires("missing");
 }
@@ -344,12 +344,12 @@ pub fn cas_7b6b_round3_missing_inputs_grace_expires_and_escalates_under_c6() {
 pub fn cas_7b6b_round3_unregistered_grace_expires_across_reads_and_escalates_under_c6() {
     assert_unknown_grace_expires("unregistered");
 }
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_round3_failed_read_grace_expires_across_reads_and_escalates_under_c6() {
     assert_unknown_grace_expires("failed");
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_round3_timed_out_wake_reads_release_batch_under_c6() {
     use super::super::jobs::{Criticality, JobSpec, Lane};
     let (_temp, root, batch) = unusable_read_fixture();
@@ -401,7 +401,7 @@ pub fn cas_7b6b_round3_timed_out_wake_reads_release_batch_under_c6() {
     assert!(jobs.drain_for_shutdown(&root, Duration::from_secs(3)));
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_round2_spawn_request_is_built_only_when_submission_is_possible() {
     use super::super::queue_control_jobs::{SpawnIngress, SpawnPollRequest};
     let temp = tempfile::tempdir().unwrap();
@@ -435,7 +435,7 @@ pub fn cas_7b6b_round2_spawn_request_is_built_only_when_submission_is_possible()
     assert!(jobs.drain_for_shutdown(&root, Duration::from_secs(5)));
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_round2_spawn_poll_failure_keeps_cas2702_error_diagnostic() {
     #[derive(Clone)]
     struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
@@ -501,7 +501,7 @@ fn unusable_read_fixture() -> (
     (temp, root, batch)
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_round2_failed_reads_eventually_release_batch_with_unknown_evidence() {
     let (_temp, root, batch) = unusable_read_fixture();
     let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
@@ -714,7 +714,7 @@ fn dequeued_fixture() -> (tempfile::TempDir, FactoryDaemon, i64) {
     (temp, daemon, id)
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_reset_accounts_for_dequeued_completion_before_control_applies_it() {
     let (_temp, mut daemon, id) = dequeued_fixture();
     crate::factory_daemon_health::request_reset(
@@ -754,7 +754,7 @@ pub fn cas_7b6b_reset_accounts_for_dequeued_completion_before_control_applies_it
     });
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_shutdown_accounts_for_dequeued_completion_before_draining_results() {
     let (_temp, mut daemon, id) = dequeued_fixture();
     assert!(
@@ -773,7 +773,7 @@ pub fn cas_7b6b_shutdown_accounts_for_dequeued_completion_before_draining_result
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_spawn_poll_touches_no_store_on_control() {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -801,7 +801,7 @@ pub fn cas_7b6b_spawn_poll_touches_no_store_on_control() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_prompt_wake_gate_touches_no_store_on_control() {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -830,7 +830,7 @@ pub fn cas_7b6b_prompt_wake_gate_touches_no_store_on_control() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_held_writer_does_not_block_control_or_duplicate_spawn_requests() {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -894,7 +894,7 @@ pub fn cas_7b6b_held_writer_does_not_block_control_or_duplicate_spawn_requests()
 /// up to 3.0 s on every 100 ms poll. With 500 stalled rows for another session
 /// a poll reads, and reports a stalled row, while the writer is held, and no
 /// poll holds the writer for 1 s.
-// app-test #[test]
+#[test]
 pub fn cas_b355_spawn_poll_reads_while_the_writer_is_held() {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -942,7 +942,7 @@ pub fn cas_b355_spawn_poll_reads_while_the_writer_is_held() {
 /// session cas-src-agile-jaguar-54, was reported as stalled by every daemon
 /// start. A row whose session has ended is dropped once, not re-reported, even
 /// when it was already reported at 60 s, long before it turned orphan at 24 h.
-// app-test #[test]
+#[test]
 pub fn spawn_request_for_an_ended_session_is_dropped_not_rereported() {
     let _home = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
@@ -1169,7 +1169,7 @@ pub fn cas_7b6b_wake_snapshot_reuses_fresh_inputs_and_refreshes_after_cadence() 
     assert!(!preparation.recipient("worker-a").unwrap().wait.task_blocked);
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_wake_completion_remains_ready_after_another_owner_applies_results() {
     use super::super::jobs::{Criticality, JobSpec, Lane};
     use super::super::prompt_queue_jobs::QueueJobs;
@@ -1337,7 +1337,7 @@ pub fn cas_7b6b_wake_inputs_prefer_active_registration_over_newer_stale_namesake
 /// shutdown and relaunch abandoned the brief, although a successor was
 /// coming. Mail stays pending for the successor; with no successor queued
 /// the unknown target is still abandoned.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn failed_inject_during_recycle_keeps_mail_for_the_successor_gh_1731() {
     for successor_queued in [true, false] {
         let temp = tempfile::tempdir().unwrap();

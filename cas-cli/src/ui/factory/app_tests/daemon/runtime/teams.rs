@@ -3,8 +3,5 @@
 
 pub use cas_factory_runtime::factory::daemon::runtime::teams::*;
 
-#[path = "teams/tests.rs"]
-pub mod tests;
-
 #[path = "teams/worker_hooks.rs"]
 pub mod worker_hooks;

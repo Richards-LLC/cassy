@@ -25,11 +25,6 @@ async fn a_restart_between_claim_and_inject_releases_the_claim() {
     real::a_restart_between_claim_and_inject_releases_the_claim().await;
 }
 
-#[tokio::test]
-async fn an_operator_urgent_inject_queues_behind_a_settling_one() {
-    real::an_operator_urgent_inject_queues_behind_a_settling_one().await;
-}
-
 #[tokio::test(start_paused = true)]
 async fn cas_bdbc_blocked_write_escalates_once_without_retyping() {
     real::cas_bdbc_blocked_write_escalates_once_without_retyping().await;

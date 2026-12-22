@@ -6,26 +6,6 @@ pub use cas_factory_runtime::factory::daemon::runtime::send_dedupe::tests::*;
 use cas_factory_runtime::factory::daemon::runtime::send_dedupe::tests as real;
 
 #[test]
-fn a_failed_send_is_not_remembered() {
-    real::a_failed_send_is_not_remembered();
-}
-
-#[test]
-fn a_repeat_returns_the_first_receipt_and_enqueues_nothing() {
-    real::a_repeat_returns_the_first_receipt_and_enqueues_nothing();
-}
-
-#[test]
 fn a_resend_through_the_real_queue_is_stored_once() {
     real::a_resend_through_the_real_queue_is_stored_once();
-}
-
-#[test]
-fn no_client_ref_other_device_or_other_content_is_a_new_send() {
-    real::no_client_ref_other_device_or_other_content_is_a_new_send();
-}
-
-#[test]
-fn receipts_expire_after_the_window_and_the_oldest_go_past_capacity() {
-    real::receipts_expire_after_the_window_and_the_oldest_go_past_capacity();
 }

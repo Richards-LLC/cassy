@@ -77,11 +77,11 @@ pub(super) fn stop(docker: &DockerRun, cwd: &Path) -> io::Result<()> {
     )))
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
 
-    // app-test #[test]
+    #[test]
     pub fn cas_9723_docker_command_preserves_shell_arguments() {
         let temp = tempfile::tempdir().unwrap();
         let original = "exec docker run --rm --name 'quoted name' -e KEY=$VALUE image";
@@ -108,7 +108,7 @@ pub mod tests {
     }
 
     #[cfg(unix)]
-    // app-test #[test]
+    #[test]
     pub fn cas_9723_docker_stop_failure_never_claims_success() {
         let temp = tempfile::tempdir().unwrap();
         let executable = temp.path().join("docker");
@@ -126,7 +126,7 @@ pub mod tests {
     }
 
     #[cfg(unix)]
-    // app-test #[test]
+    #[test]
     pub fn cas_9723_docker_rm_and_already_stopped_are_idempotent() {
         let temp = tempfile::tempdir().unwrap();
         let executable = temp.path().join("docker");

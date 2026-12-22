@@ -61,6 +61,15 @@ async fn start_advisory_cuts_the_lowest_value_line_first_and_names_it() {
     assert!(cut.ends_with("Cut for length, saved in full: test principle."), "{cut}");
     assert!(cut_to_fit(&advisory, 50).is_none());
 
+    // Where the lane script exists the review waits for its set, so a cut
+    // response still names the command.
+    let lane = "`python3 scripts/ci-test-impact.py lane --base-sha origin/main`";
+    assert!(advisory.contains("- Proof: ") && !advisory.contains(lane), "{advisory}");
+    std::fs::create_dir_all(f.worker_path.join("scripts")).unwrap();
+    std::fs::write(f.worker_path.join("scripts/ci-test-impact.py"), "").unwrap();
+    git(&f.worker_path, &["add", "scripts"]);
+    git(&f.worker_path, &["commit", "-qm", "lane script"]);
+
     let mut wide = task.clone();
     wide.proof_targets = (0..60).map(|i| format!("cas-cli mcp::tools::core::task::lifecycle::close_ops::target_{i:03}")).collect();
     let wide_advisory = format!("{}\n\n🧪 {}", core.close_requirements(&wide), crate::task_assignment::TEST_PRINCIPLE);
@@ -68,6 +77,7 @@ async fn start_advisory_cuts_the_lowest_value_line_first_and_names_it() {
     for limit in [1400, 900, 500] {
         let fit = cut_to_fit(&wide_advisory, limit).unwrap_or_else(|| panic!("nothing fits {limit} bytes"));
         assert!(fit.len() <= limit && !fit.contains("target_059"), "{limit}: {fit}");
+        assert!(limit < 900 || fit.contains(lane), "{limit}: {fit}");
         assert!(fit.contains("saved in full:") && fit.contains("Proof targets"), "{limit}: {fit}");
     }
 }

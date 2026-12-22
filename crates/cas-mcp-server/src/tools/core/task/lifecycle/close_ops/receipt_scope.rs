@@ -312,11 +312,14 @@ fn listed_park_refusals(
     // The module check below reads these receipts, so a crate that still owes
     // one cannot be judged yet; running its tests may already cover the module.
     if !untested.is_empty() {
+        let next = match crate::tools::core::workflow::premerge_verification::lane_command(proof_repo, head, target) {
+            Some(lane) => format!("run `{lane}`, then every command it prints, once and unchanged. The merge is held until all of them have passed at the delivered commit; park continues."),
+            None => format!("run a named test for the changed behaviour in each crate through the capped runner (`cas factory worker-check --cas-root {} -- nextest run -p <crate> --lib -E 'test(<name>)'`, or `--test <harness>`). The landing run is the first full suite; park continues.", cas_root.display()),
+        };
         refusals.push(crate::gates::tag("G-61", format!(
-            "⚠️ FOCUSED PROOF REQUIRED (cas-eac2): task {id} changes Rust in crates that have no passing worker test receipt at {short}: {crates}.\n\nNext: at {short}, run a named test for the changed behaviour in each crate through the capped runner (`cas factory worker-check --cas-root {root} -- nextest run -p <crate> --lib -E 'test(<name>)'`, or `--test <harness>`). The landing run is the first full suite; park continues.",
+            "⚠️ FOCUSED PROOF REQUIRED (cas-eac2): task {id} changes Rust in crates that have no passing worker test receipt at {short}: {crates}.\n\nNext: at {short}, {next}",
             id = task.id,
             crates = untested.join(", "),
-            root = cas_root.display(),
         )));
         return refusals;
     }
@@ -1176,6 +1179,17 @@ mod tests {
         git(&["commit", "-qam", "delivery"]);
         let head = git(&["rev-parse", "HEAD"]);
         let changed = vec!["cas-cli/src/lib.rs".to_string()];
+        // A review is held for the printed set only where the lane script exists.
+        let lane = "`python3 scripts/ci-test-impact.py lane --base-sha origin/main`";
+        let advisory = |head: &str| park_refusal(&root, git_repo.path(), &task, &changed, head, "main", None).unwrap();
+        let without = advisory(&head);
+        assert!(without.contains("nextest run -p <crate>") && !without.contains(lane), "{without}");
+        std::fs::create_dir_all(git_repo.path().join("scripts")).unwrap();
+        std::fs::write(git_repo.path().join("scripts/ci-test-impact.py"), "").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "lane script"]);
+        let with = advisory(&git(&["rev-parse", "HEAD"]));
+        assert!(with.contains(lane) && !with.contains("--lib -E 'test(<name>)'"), "{with}");
         crate::factory_worker_check::record_passing_test_for_tests(&root, git_repo.path(), &head, "cas", "test(worker)");
         crate::store::open_task_store(&root).unwrap().patch_execution_state(
             &task.id, &serde_json::json!({"class_audit": "test(factory_mcp_ops_test::test_assignment_) | test(factory_mcp_ops_test::)"}),

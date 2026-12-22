@@ -251,7 +251,11 @@ impl CasCore {
         }
         lines.push("Dead code: park names every function, method, export, type or CSS class the delivery leaves without a caller; delete it or keep its caller.".to_string());
         if !receipt_scope::workspace_package_dirs(&repo).is_empty() {
-            lines.push("Proof: named tests run once on the final commit, before hand-in; missing local receipts warn. Park runs nothing, and the landing run is the first full suite.".to_string());
+            // Not labelled `Proof`, which CUT_FIRST drops from the brief start response.
+            lines.push(match crate::tools::core::workflow::premerge_verification::lane_command(&repo, "HEAD", target.as_deref().unwrap_or("<target>")) {
+                Some(lane) => format!("Tests: for a Rust change, the review is held until every command `{lane}` prints has passed on the final commit. Run each once, unchanged, before hand-in."),
+                None => "Proof: named tests run once on the final commit, before hand-in; missing local receipts warn. Park runs nothing, and the landing run is the first full suite.".to_string(),
+            });
         }
         if qa.evidence_gate {
             lines.push(format!(

@@ -63,7 +63,7 @@ pub enum CasError {
     CircularDependency(String, String),
 
     #[error("database error: {0}")]
-    Database(#[from] rusqlite::Error),
+    Database(#[source] rusqlite::Error),
 
     #[error("search error: {0}")]
     Search(#[from] tantivy::TantivyError),
@@ -127,6 +127,13 @@ pub enum CasError {
 
     #[error("core error: {0}")]
     Core(#[from] cas_core::CoreError),
+}
+
+impl From<rusqlite::Error> for CasError {
+    fn from(error: rusqlite::Error) -> Self {
+        cas_store::wait_budget::note_sqlite_error(&error);
+        Self::Database(error)
+    }
 }
 
 impl CasError {

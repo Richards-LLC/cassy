@@ -61,7 +61,8 @@ pub(super) fn recovery_id(entry: &Entry) -> String {
     format!("{}-recovered-{:x}", entry.id, hash.finalize())
 }
 
-pub(super) fn verify_recovery_birth(local: &Entry, incoming: &Entry) -> Result<(), CasError> {
+/// Whether `incoming`'s recovery ID already holds a memory of another creation.
+fn recovery_id_taken(local: &Entry, incoming: &Entry) -> bool {
     let recovery = incoming
         .id
         .rsplit_once("-recovered-")
@@ -75,13 +76,7 @@ pub(super) fn verify_recovery_birth(local: &Entry, incoming: &Entry) -> Result<(
     } else {
         !same_memory(local, incoming)
     };
-    if recovery && different_birth {
-        return Err(CasError::Other(format!(
-            "Memory collision recovery target {} belongs to another creation; no memory was overwritten",
-            incoming.id
-        )));
-    }
-    Ok(())
+    recovery && different_birth
 }
 
 fn existing_entry(store: &dyn Store, id: &str) -> Result<Option<Entry>, CasError> {
@@ -96,11 +91,20 @@ fn existing_entry(store: &dyn Store, id: &str) -> Result<Option<Entry>, CasError
     }
 }
 
+/// The saved entry, active or archived, as a push sends it.
+pub(super) fn saved_entry_payload(store: &dyn Store, id: &str) -> Result<String, CasError> {
+    let saved = existing_entry(store, id)?
+        .ok_or_else(|| cas_store::StoreError::EntryNotFound(id.to_owned()))?;
+    Ok(serde_json::to_string(&saved)?)
+}
+
 impl CloudSyncer {
     /// Preserve both bodies durably before consuming a contested Cloud key.
     /// Returning a local conflict lets the pull advance its watermark instead
     /// of fetching this row forever. The incumbent (active or archived) stays
-    /// untouched and the incoming copy is inspectable in cloud conflicts.
+    /// untouched and the incoming copy is inspectable in cloud conflicts. An
+    /// occupied recovery ID is kept the same way: refusing it stopped every
+    /// pull, and all the rows after it, until the occupant was gone (cas-0b93).
     pub(super) fn preserve_fold_conflict(
         &self,
         local: &Entry,
@@ -108,12 +112,16 @@ impl CloudSyncer {
         remote_updated_at: DateTime<Utc>,
         warnings: &mut Vec<String>,
     ) -> Result<bool, CasError> {
-        if !cloud_fold_id(&incoming.id) || same_memory(local, incoming) {
+        let reason = if recovery_id_taken(local, incoming) {
+            "recovery_id_occupied"
+        } else if cloud_fold_id(&incoming.id) && !same_memory(local, incoming) {
+            "fold_conflict"
+        } else {
             return Ok(false);
-        }
+        };
         let journal = serde_json::to_string(&serde_json::json!({
             "local": local, "incoming": incoming,
-            "remote_updated_at": remote_updated_at, "reason": "fold_conflict",
+            "remote_updated_at": remote_updated_at, "reason": reason,
         }))?;
         self.queue.record_conflict(
             EntityType::Entry.as_str(),
@@ -162,8 +170,9 @@ impl CloudSyncer {
         let source_id = incoming.id.clone();
         incoming.id = recovery_id(&incoming);
         let recovered = existing_entry(store, &incoming.id)?;
-        if let Some(row) = &recovered {
-            verify_recovery_birth(row, &incoming)?;
+        if recovered.as_ref().is_some_and(|row| recovery_id_taken(row, &incoming)) {
+            // Nothing to publish: the merge journals both copies.
+            return Ok(incoming);
         }
         let needs_publish = match &recovered {
             None => true,

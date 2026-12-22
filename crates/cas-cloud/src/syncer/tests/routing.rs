@@ -559,9 +559,15 @@ async fn an_unsaved_rule_or_skill_revision_is_reported() {
         rig.answer([serde_json::json!({"rules": [rule], "skills": [skill], "pulled_at": PULLED_AT})]);
         rig.fail("INSERT ON sync_revisions");
         let result = rig.pull();
-        assert_eq!((result.pulled_rules, result.pulled_skills), (1, 1));
+        // Neither is saved without it (cas-0b93), and `--full` brings both back.
+        assert_eq!((result.pulled_rules, result.pulled_skills), (0, 0));
         assert_named(&result, "rule-901");
         assert_named(&result, "skill-1");
+        rig.sql("DROP TRIGGER \"INSERT ON sync_revisions\";");
+        rig.queue.delete_metadata(&rig.position_key()).unwrap();
+        let result = rig.pull();
+        assert_eq!((result.pulled_rules, result.pulled_skills), (1, 1), "{:?}", result.errors);
+        assert_eq!(rig.queue.revision(crate::EntityType::Rule, "rule-901").unwrap(), Some(4));
     }
 }
 
@@ -596,6 +602,591 @@ async fn personal_only_kinds_name_the_row_that_was_not_saved() {
     }
     let event = result.errors.iter().find(|line| line.contains("90210")).unwrap();
     assert!(event.contains("second time") && event.contains("local edits"), "{event}");
+}
+
+/// cas-0b93: a pull that was already running saved its position after `--full`
+/// or purge had cleared it, so the full pull asked only for newer rows.
+#[tokio::test]
+async fn a_running_pull_does_not_restore_a_cleared_position() {
+    type Clear = fn(&SyncQueue, &str);
+    let full: Clear = |queue, key| queue.delete_metadata(key).unwrap();
+    // The call purge makes for every team scope.
+    let purge: Clear = |queue, _| {
+        assert_eq!(queue.delete_metadata_with_prefix("last_team_pull_at_").unwrap(), 1);
+    };
+    for (case, team, knowledge, clear) in [
+        ("personal --full", false, false, full),
+        ("team --full", true, false, full),
+        ("team purge", true, false, purge),
+        ("knowledge --full", false, true, full),
+    ] {
+        let rig = PullRig::new(team, &()).await;
+        let key = if knowledge { "last_knowledge_pull_at".into() } else { rig.position_key() };
+        let pages = cas_store::SqliteKnowledgeStore::open(&rig.root).unwrap();
+        let pull = || {
+            if knowledge {
+                assert!(rig.syncer.pull_knowledge_pages(&pages).unwrap().errors.is_empty(), "{case}");
+            } else {
+                assert!(rig.pull().errors.is_empty(), "{case}");
+            }
+        };
+        rig.queue.set_metadata(&key, "2026-12-01T00:00:00Z").unwrap();
+        rig.answer([serde_json::json!({"pulled_at": PULLED_AT})]);
+        let (queue, cleared) = (Arc::clone(&rig.queue), key.clone());
+        *rig.during_pull.lock().unwrap() = Some(Box::new(move || clear(&queue, &cleared)));
+        pull();
+        assert_eq!(rig.queue.get_metadata(&key).unwrap(), None, "{case}");
+        pull();
+        let sent = rig.pull_queries().await;
+        assert_eq!(
+            sent.iter().map(|query| query.contains("since=")).collect::<Vec<_>>(),
+            [true, false],
+            "{case}: {sent:?}"
+        );
+    }
+}
+
+/// cas-0b93: a task whose revision could not be settled, or a memory whose
+/// recovery could not be prepared, stopped the pull without naming the row.
+#[tokio::test]
+async fn a_row_that_cannot_be_settled_does_not_stop_the_pull() {
+    use crate::types::{Entry, Task};
+    let old = chrono::Utc::now() - chrono::Duration::hours(2);
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        let mut task = Task::new("cas-stuck".into(), "same".into());
+        task.origin_project = Some(PullRig::PROJECT.into());
+        task.updated_at = old;
+        task.notes = "local note".into();
+        rig.tasks.add(&task).unwrap();
+        task.notes = "cloud note".into();
+        let mut task = PullRig::owned(task);
+        task["revision"] = serde_json::json!("8");
+
+        // Two births under one legacy counter ID: the second needs a recovery ID.
+        let entries = crate::store::open_store_local(&rig.root).unwrap();
+        let mut held = Entry::new("2026-12-01-1".into(), "local".into());
+        held.created = old;
+        entries.add(&held).unwrap();
+        let memory = PullRig::owned(Entry::new("2026-12-01-1".into(), "cloud".into()));
+        let next = PullRig::owned(Entry::new("mem-next".into(), "cloud".into()));
+        let mut later = Task::new("cas-later".into(), "cloud".into());
+        later.origin_project = Some(PullRig::PROJECT.into());
+        let [mut saved, mut rule] = [
+            PullRig::owned(Task { id: "cas-revision".into(), ..later.clone() }),
+            PullRig::owned(crate::types::Rule::new("rule-revision".into(), "cloud".into())),
+        ];
+        saved["revision"] = serde_json::json!("8");
+        rule["revision"] = serde_json::json!("8");
+
+        rig.answer([serde_json::json!({
+            "entries": [memory, next],
+            "tasks": [task, saved, PullRig::owned(later)],
+            "rules": [rule],
+            "pulled_at": PULLED_AT,
+        })]);
+        rig.fail("INSERT ON sync_revisions");
+        rig.fail("UPDATE ON tasks WHEN NEW.id = 'cas-stuck'");
+        rig.fail("INSERT ON sync_conflicts WHEN NEW.entity_id = '2026-12-01-1'");
+        let result = rig.pull();
+        for id in ["cas-stuck", "2026-12-01-1", "cas-revision", "rule-revision"] {
+            assert_named(&result, id);
+        }
+        let back = result.errors.iter().filter(|line| line.contains("cas cloud pull --full"));
+        assert_eq!(back.count(), 4, "{:?}", result.errors);
+        assert_eq!(entries.get("mem-next").unwrap().content, "cloud", "team={team}");
+        assert_eq!(rig.tasks.get("cas-later").unwrap().title, "cloud", "team={team}");
+        assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
+    }
+}
+
+/// cas-0b93: a busy database was retried for a team entry only. A personal
+/// entry or a dependency in either scope was reported and skipped, and the
+/// position moved past it.
+#[tokio::test]
+async fn a_busy_database_repeats_the_pull_before_its_position_moves() {
+    use crate::types::{Dependency, DependencyType, Entry, Event, EventEntityType, EventType, Task};
+    const STARTED_AT: &str = "2026-12-01T00:00:00Z";
+    for (team, edge) in [(false, false), (false, true), (true, true)] {
+        let rig = PullRig::new(team, &()).await;
+        for id in ["cas-a", "cas-b"] {
+            let mut task = Task::new(id.into(), id.into());
+            task.origin_project = Some(PullRig::PROJECT.into());
+            rig.tasks.add(&task).unwrap();
+        }
+        let mut body = serde_json::json!({"pulled_at": PULLED_AT});
+        if edge {
+            let dependency =
+                Dependency::new("cas-a".into(), "cas-b".into(), DependencyType::Blocks);
+            body["task_dependencies"] = serde_json::json!([PullRig::owned(dependency)]);
+        } else {
+            body["entries"] =
+                serde_json::json!([PullRig::owned(Entry::new("mem-busy".into(), "cloud".into()))]);
+        }
+        if !team {
+            let event =
+                Event::new(EventType::TaskCreated, EventEntityType::Task, "cas-a", "stored once");
+            body["events"] = serde_json::json!([PullRig::owned(event)]);
+        }
+        rig.answer([body]);
+        rig.queue.set_metadata(&rig.position_key(), STARTED_AT).unwrap();
+
+        // The store gives up after about two seconds here instead of thirty.
+        let db = rig.root.join("cas.db");
+        let shared = cas_store::shared_db::shared_connection(&db).unwrap();
+        shared.lock().unwrap().busy_timeout(Duration::from_millis(1)).unwrap();
+        *rig.during_pull.lock().unwrap() = Some(Box::new(move || {
+            let holder = rusqlite::Connection::open(db).unwrap();
+            holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(3_500));
+                holder.execute_batch("COMMIT").unwrap();
+            });
+        }));
+        let result = rig.pull();
+        assert!(result.errors.is_empty(), "team={team} edge={edge}: {:?}", result.errors);
+        if edge {
+            assert_eq!(rig.tasks.list_dependencies(None).unwrap().len(), 1, "team={team}");
+        } else {
+            let entries = crate::store::open_store_local(&rig.root).unwrap();
+            assert_eq!(entries.get("mem-busy").unwrap().content, "cloud");
+        }
+        // The dependency repair reads its own snapshot, which has no position.
+        let mut sent = rig.pull_queries().await;
+        sent.retain(|query| !query.contains("types="));
+        assert!(sent.len() > 1, "team={team} edge={edge}: the lock was never met");
+        assert!(sent.iter().all(|query| query.contains(STARTED_AT)), "{sent:?}");
+        assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
+        let events = crate::store::open_event_store(&rig.root).unwrap();
+        let copies = events.list_recent(50).unwrap();
+        let copies = copies.iter().filter(|event| event.summary == "stored once").count();
+        assert_eq!(copies, usize::from(!team));
+    }
+}
+
+/// Restores a proof on its second call. The first meets a busy database.
+struct BusyProof(std::sync::atomic::AtomicBool);
+impl pull::PullHooks for BusyProof {
+    fn restore_task_qa(
+        &self,
+        _: Option<&std::path::Path>,
+        store: &dyn crate::store::TaskStore,
+        _: &crate::types::Task,
+        remote: &crate::types::Task,
+        _: &[String],
+    ) -> Result<(), crate::error::CasError> {
+        if !self.0.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let busy = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY);
+            return Err(rusqlite::Error::SqliteFailure(busy, None).into());
+        }
+        store.append_trusted_note(&remote.id, "[PROOF]")?;
+        Ok(())
+    }
+}
+
+/// cas-0b93: a busy database met after a row was written, or while a local row
+/// was looked up, counted as a finished or a missing row. The position moved
+/// and the revision, dependency, proof or rule text was lost.
+#[tokio::test]
+async fn a_busy_step_repeats_the_pull_before_its_position_moves() {
+    use super::pull_rig::busy_once;
+    use crate::EntityType;
+    use crate::types::{Dependency, DependencyType, Entry, Rule, Task};
+    for team in [false, true] {
+        let hooks: &'static BusyProof = Box::leak(Box::new(BusyProof(false.into())));
+        let rig = PullRig::new(team, hooks).await;
+        for id in ["cas-a", "cas-b"] {
+            let mut task = Task::new(id.into(), id.into());
+            task.origin_project = Some(PullRig::PROJECT.into());
+            rig.tasks.add(&task).unwrap();
+        }
+        let mut entry = PullRig::owned(Entry::new("mem-busy".into(), "cloud".into()));
+        let mut rule = PullRig::owned(Rule::new("rule-901".into(), "cloud".into()));
+        entry["revision"] = serde_json::json!("8");
+        rule["revision"] = serde_json::json!("8");
+        let edge = Dependency::new("cas-a".into(), "cas-b".into(), DependencyType::Blocks);
+        rig.answer([serde_json::json!({
+            "entries": [entry], "rules": [rule], "task_dependencies": [PullRig::owned(edge)],
+            "pulled_at": PULLED_AT,
+        })]);
+        let on_revision = "CREATE TEMP TRIGGER busy BEFORE INSERT ON sync_revisions
+             BEGIN SELECT busy_once(NEW.entity_type); END;";
+        rig.queue.with_connection(|conn| busy_once(conn, on_revision));
+        let shared = cas_store::shared_db::shared_connection(&rig.root.join("cas.db")).unwrap();
+        busy_once(&shared.lock().unwrap(), &format!("{on_revision}
+             CREATE TEMP VIEW tasks AS SELECT * FROM main.tasks
+             WHERE id != 'cas-b' OR NOT busy_once('endpoint');"));
+        let result = rig.pull();
+        shared.lock().unwrap().execute_batch("DROP VIEW temp.tasks;").unwrap();
+        let revision = |kind, id| rig.queue.revision(kind, id).unwrap();
+        assert_eq!(
+            (
+                revision(EntityType::Entry, "mem-busy"),
+                revision(EntityType::Rule, "rule-901"),
+                rig.tasks.list_dependencies(None).unwrap().len(),
+                result.errors,
+            ),
+            (Some(8), Some(8), 1, Vec::new()),
+            "team={team}"
+        );
+        assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
+
+        // A task saved without its proof, and a rule only a marker lets Cloud replace.
+        let rules = crate::store::open_rule_store_local(&rig.root).unwrap();
+        rules.add(&Rule::new("rule-902".into(), "local".into())).unwrap();
+        rig.queue.record_unauthored_pull("rule", "rule-902", "test").unwrap();
+        let mut unowned = serde_json::to_value(Rule::new("rule-902".into(), "cloud".into())).unwrap();
+        unowned["project_id"] = serde_json::json!(PullRig::PROJECT);
+        rig.answer([serde_json::json!({
+            "tasks": [accepted_task("cas-proof")], "rules": [unowned], "pulled_at": PULLED_AT,
+        })]);
+        rig.queue.with_connection(|conn| busy_once(conn,
+            "CREATE TEMP VIEW unauthored_pulled_rows AS
+             SELECT * FROM main.unauthored_pulled_rows WHERE NOT busy_once('marker');"));
+        let result = rig.pull();
+        assert_eq!(result.errors, Vec::<String>::new(), "team={team}");
+        let notes = rig.tasks.get("cas-proof").unwrap().notes;
+        assert!(notes.contains("[PROOF]") && notes.contains("SERVER-ATTESTED"), "team={team}: {notes}");
+        // A personal pull keeps the newer of the two rules without asking.
+        assert_eq!(rules.get("rule-902").unwrap().content, "cloud", "team={team}");
+    }
+}
+
+/// A task of this project that was accepted as proposal `proposal-1`.
+fn accepted_task(id: &str) -> serde_json::Value {
+    let mut task = crate::types::Task::new(id.into(), "cloud".into());
+    task.origin_project = Some(PullRig::PROJECT.into());
+    let mut task = PullRig::owned(task);
+    task["proposal_provenance"] = serde_json::json!({
+        "server_attested": {
+            "proposal_id": "proposal-1", "target_task_id": id,
+            "creator_user_id": "user-1", "team_id": PullRig::TEAM,
+            "origin_project_canonical_id": "elsewhere",
+            "target_project_canonical_id": PullRig::PROJECT,
+            "received_at": "2026-10-20T14:00:00.000Z", "client_request_id": "request-1"
+        },
+        "client_asserted": {}
+    });
+    task
+}
+
+/// cas-0b93: the note was added after the task was saved, and a repeated pull
+/// skipped the saved task and so the note.
+#[tokio::test]
+async fn a_busy_provenance_note_is_not_lost() {
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        rig.answer([serde_json::json!({"tasks": [accepted_task("cas-new")], "pulled_at": PULLED_AT})]);
+        let shared = cas_store::shared_db::shared_connection(&rig.root.join("cas.db")).unwrap();
+        super::pull_rig::busy_once(&shared.lock().unwrap(),
+            "CREATE TEMP TRIGGER busy BEFORE UPDATE OF notes ON tasks BEGIN SELECT busy_once('note'); END;");
+        let errors = rig.pull().errors;
+        assert_eq!(errors, Vec::<String>::new(), "team={team}");
+        let notes = rig.tasks.get("cas-new").unwrap().notes;
+        assert_eq!(notes.matches("BEGIN SERVER-ATTESTED").count(), 1, "team={team}: {notes}");
+        assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
+    }
+}
+
+/// A row that does not say which project it is from.
+fn unowned(row: impl serde::Serialize) -> serde_json::Value {
+    let mut row = PullRig::owned(row);
+    row.as_object_mut().unwrap().remove("origin_project");
+    row
+}
+
+/// cas-0b93: a row without an origin was saved, and its second marker write
+/// met a busy database, which was reported as an ordinary failure of the row.
+#[tokio::test]
+async fn a_busy_marker_repeats_the_pull() {
+    use crate::types::{Entry, Rule, Skill};
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        rig.answer([serde_json::json!({
+            "entries": [unowned(Entry::new("mem-legacy".into(), "cloud".into()))],
+            "rules": [unowned(Rule::new("rule-legacy".into(), "cloud".into()))],
+            "skills": [unowned(Skill::new("skill-legacy".into(), "cloud".into()))],
+            "pulled_at": PULLED_AT,
+        })]);
+        // The first write of each marker and the first repeat of it.
+        let on_marker = "CREATE TEMP TRIGGER busy BEFORE INSERT ON unauthored_pulled_rows
+             BEGIN SELECT busy_once(NEW.entity_id || (SELECT COUNT(*) FROM unauthored_pulled_rows
+                                                      WHERE entity_id = NEW.entity_id)); END;";
+        rig.queue.with_connection(|conn| super::pull_rig::busy_once(conn, on_marker));
+        let shared = cas_store::shared_db::shared_connection(&rig.root.join("cas.db")).unwrap();
+        super::pull_rig::busy_once(&shared.lock().unwrap(), on_marker);
+        let errors = rig.pull().errors;
+        assert_eq!(errors, Vec::<String>::new(), "team={team}");
+        for (kind, id) in [("entry", "mem-legacy"), ("rule", "rule-legacy"), ("skill", "skill-legacy")] {
+            assert!(rig.queue.is_unauthored_pull(kind, id).unwrap(), "team={team}: {id}");
+        }
+        assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
+    }
+}
+
+/// Restores one proof, and makes the next read of a task meet a busy database.
+struct ProofThenBusyRead;
+impl pull::PullHooks for ProofThenBusyRead {
+    fn take_task_proofs(&self, _: &mut crate::types::Task) -> pull::TaskProofs {
+        pull::TaskProofs { published: vec!["[PROOF]".into()], ..Default::default() }
+    }
+    fn restore_task_qa(
+        &self,
+        root: Option<&std::path::Path>,
+        _: &dyn crate::store::TaskStore,
+        _: &crate::types::Task,
+        _: &crate::types::Task,
+        _: &[String],
+    ) -> Result<(), crate::error::CasError> {
+        let shared = cas_store::shared_db::shared_connection(&root.unwrap().join("cas.db"))?;
+        super::pull_rig::busy_once(&shared.lock().unwrap(),
+            "DROP VIEW IF EXISTS temp.tasks;
+             CREATE TEMP VIEW tasks AS SELECT * FROM main.tasks WHERE NOT busy_once('clock');");
+        Ok(())
+    }
+}
+
+/// cas-0b93: a restored proof stamped the task with this machine's time, and
+/// setting it back needed a read. If that failed, the owner's next change
+/// could look older than the task.
+#[tokio::test]
+async fn a_restored_proof_never_moves_the_clock_of_a_task() {
+    for team in [false, true] {
+        let rig = PullRig::new(team, &ProofThenBusyRead).await;
+        let mut task = crate::types::Task::new("cas-proof".into(), "cloud".into());
+        task.origin_project = Some(PullRig::PROJECT.into());
+        task.updated_at = chrono::Utc::now() - chrono::Duration::hours(2);
+        rig.answer([serde_json::json!({"tasks": [PullRig::owned(&task)], "pulled_at": PULLED_AT})]);
+        rig.pull();
+        let shared = cas_store::shared_db::shared_connection(&rig.root.join("cas.db")).unwrap();
+        shared.lock().unwrap().execute_batch("DROP VIEW temp.tasks;").unwrap();
+        let saved = rig.tasks.get("cas-proof").unwrap();
+        assert!(saved.notes.contains("[PROOF]"), "team={team}: {}", saved.notes);
+        assert_eq!(saved.updated_at, task.updated_at, "team={team}");
+    }
+}
+
+/// cas-0b93: a local task that could not be read was taken for "no local task".
+/// The pull then replaced another task under the same id (cas-b885), hid a
+/// local task behind a parked row, or dropped the owner's row.
+#[tokio::test]
+async fn an_unreadable_local_task_is_never_replaced_or_hidden() {
+    use crate::store::{TaskStore, mock::MockTaskStore};
+    use cas_store::StoreError;
+    let old = chrono::Utc::now() - chrono::Duration::days(99);
+    let busy: fn() -> StoreError = || {
+        let code = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY);
+        rusqlite::Error::SqliteFailure(code, None).into()
+    };
+    let broken: fn() -> StoreError = || StoreError::Parse("unreadable".into());
+    let mut wrong = Vec::new();
+    for (team, is_busy) in [(true, true), (false, false), (true, false)] {
+        // One rig for all: this test never yields, and tokio stops a task that
+        // drops some 25 mock servers without yielding.
+        let mut rig = PullRig::new(team, &()).await;
+        for nth in 0.. {
+            let local = |id: &str, origin: &str| {
+                let mut task = crate::types::Task::new(id.into(), "local".into());
+                task.origin_project = Some(origin.into());
+                task.created_at = old;
+                task
+            };
+            let store = Arc::new(MockTaskStore::with_tasks(vec![
+                local("cas-clash", PullRig::PROJECT),
+                local("cas-parked", PullRig::PROJECT),
+                local("cas-owned", "elsewhere"),
+            ]));
+            rig.tasks = store.clone();
+            rig.queue.delete_metadata(&rig.position_key()).unwrap();
+            let cloud = |id: &str, at| {
+                let mut task = local(id, PullRig::PROJECT);
+                task.title = "cloud".into();
+                (task.created_at, task.updated_at) = (at, at);
+                PullRig::owned(task)
+            };
+            // A newer task under the same id, a row of another project, and
+            // the owner's older row.
+            let clash = cloud("cas-clash", chrono::Utc::now() + chrono::Duration::hours(1));
+            let mut parked = cloud("cas-parked", old);
+            parked["origin_project"] = serde_json::json!("elsewhere");
+            parked["project_id"] = serde_json::json!("elsewhere");
+            rig.answer([serde_json::json!({
+                "tasks": [clash, parked, cloud("cas-owned", old)], "pulled_at": PULLED_AT,
+            })]);
+            store.fail_get(nth, if is_busy { busy } else { broken });
+            let errors = rig.pull().errors;
+            let met = store.take_fail_get();
+            let title = |id| store.get(id).unwrap().title;
+            let hidden = rig.queue.quarantined_ids(crate::QUARANTINE_TASK).unwrap();
+            let kept = title("cas-clash") == "local" && title("cas-parked") == "local" && hidden.is_empty();
+            // A repeat brings back what a busy read held up. Another failure is named.
+            let complete = title("cas-owned") == "cloud" && errors.is_empty();
+            if !kept || (is_busy && !complete) {
+                wrong.push(format!("team={team} busy={is_busy} read={nth}: hidden={hidden:?} {errors:?}"));
+            }
+            if !met {
+                assert!(nth > 3, "team={team}: only {nth} reads were tried");
+                break;
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// cas-0b93: a rejected task write that could not be marked for reconciliation,
+/// or a dependency that could not be queued for repair, ended the personal pull
+/// without its errors and without the rows after it.
+#[tokio::test]
+async fn a_refused_queue_write_is_named_and_the_pull_goes_on() {
+    use crate::types::{Dependency, DependencyType};
+    use crate::{EntityType, SyncOperation};
+    let rig = PullRig::new(false, &()).await;
+    let mut task = crate::types::Task::new("cas-stuck".into(), "local".into());
+    task.origin_project = Some(PullRig::PROJECT.into());
+    rig.tasks.add(&task).unwrap();
+    let mut wire = PullRig::owned(&task);
+    rig.queue
+        .enqueue(EntityType::Task, &task.id, SyncOperation::Upsert, Some(&wire.to_string()))
+        .unwrap();
+    rig.sql("UPDATE sync_queue SET last_reason = 'revision_conflict';");
+    rig.fail("UPDATE ON sync_queue WHEN NEW.entity_id = 'cas-stuck'");
+    let [from, to] = ["cas-from", "cas-to"].map(|id| crate::types::Task { id: id.into(), ..task.clone() });
+    rig.tasks.add(&from).unwrap();
+    rig.tasks.add(&to).unwrap();
+    let edge = Dependency::new(from.id.clone(), to.id.clone(), DependencyType::Blocks);
+    rig.tasks.add_dependency(&edge).unwrap();
+    rig.fail("INSERT ON sync_queue WHEN NEW.entity_type = 'task_dependency'");
+    wire["revision"] = serde_json::json!("8");
+    let rule = PullRig::owned(crate::types::Rule::new("rule-later".into(), "cloud".into()));
+    rig.answer([serde_json::json!({
+        "tasks": [wire, PullRig::owned(&from), PullRig::owned(&to)], "task_dependencies": [], "rules": [rule],
+        "pulled_at": PULLED_AT,
+    })]);
+    let result = rig.pull();
+    assert_named(&result, "cas-stuck");
+    assert_named(&result, "cas-from");
+    let rules = crate::store::open_rule_store_local(&rig.root).unwrap();
+    assert_eq!(rules.get("rule-later").unwrap().content, "cloud");
+}
+
+/// cas-0b93: the first pass used up its reason to ask for everything, so the
+/// repeat asked only for newer rows and moved the position past the others. A
+/// team pull that starts incremental must not ask for everything on a repeat:
+/// it would put old Cloud rows over newer local ones.
+#[tokio::test]
+async fn a_busy_repeat_asks_for_what_the_first_pass_asked_for() {
+    use crate::store::TaskStore;
+    use crate::types::{Entry, Task};
+    const STARTED_AT: &str = "2026-12-01T00:00:00Z";
+    for (team, reason) in [(false, "conflict"), (true, "conflict"), (true, "quarantine"), (true, "")] {
+        let rig = PullRig::new(team, &()).await;
+        let mut task = Task::new("cas-park".into(), "parked".into());
+        task.origin_project = Some(PullRig::PROJECT.into());
+        task.status = TaskStatus::AwaitingMerge;
+        let mut body = serde_json::json!({"pulled_at": PULLED_AT});
+        match reason {
+            "conflict" => {
+                crate::store::SyncingTaskStore::new(rig.tasks.clone(), rig.queue.clone())
+                    .with_cloud_config(rig.cloud_config())
+                    .add(&task)
+                    .unwrap();
+                rig.sql("UPDATE sync_queue SET last_reason = 'revision_conflict';");
+                let mut wire = PullRig::owned(&task);
+                wire["revision"] = serde_json::json!("8");
+                body["tasks"] = serde_json::json!([wire]);
+            }
+            "quarantine" => {
+                rig.queue.quarantine_row("task", "cas-hidden", "test").unwrap();
+            }
+            // This pull itself quarantines a row, which is a reason for the next one.
+            _ => {
+                let mut foreign = PullRig::owned(&task);
+                foreign["origin_project"] = serde_json::json!("elsewhere");
+                foreign["project_id"] = serde_json::json!("elsewhere");
+                body["tasks"] = serde_json::json!([foreign]);
+            }
+        }
+        let mut entry = PullRig::owned(Entry::new("mem-busy".into(), "cloud".into()));
+        entry["revision"] = serde_json::json!("8");
+        body["entries"] = serde_json::json!([entry]);
+        rig.answer([body]);
+        rig.queue.set_metadata(&rig.position_key(), STARTED_AT).unwrap();
+        rig.queue.with_connection(|conn| super::pull_rig::busy_once(conn,
+            "CREATE TEMP TRIGGER busy BEFORE INSERT ON sync_revisions WHEN NEW.entity_type = 'entry'
+             BEGIN SELECT busy_once('revision'); END;"));
+        // These end their first pass before the position is cleared.
+        if !team || reason == "quarantine" {
+            rig.queue.with_connection(|conn| conn.execute_batch(
+                "CREATE TEMP TRIGGER busy_clear BEFORE DELETE ON sync_metadata
+                 WHEN OLD.key LIKE 'last_%pull_at%' BEGIN SELECT busy_once('clear'); END;").unwrap());
+        }
+        let result = rig.pull();
+        assert_eq!(result.errors, Vec::<String>::new(), "team={team} {reason}");
+        assert_eq!(rig.queue.revision(crate::EntityType::Entry, "mem-busy").unwrap(), Some(8));
+        assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
+        let asked: Vec<bool> =
+            rig.pull_queries().await.iter().map(|query| query.contains("since=")).collect();
+        assert_eq!(asked, [reason.is_empty(); 2], "team={team} {reason}");
+        if !reason.is_empty() {
+            rig.pull();
+            let last = rig.pull_queries().await.pop().unwrap();
+            assert!(last.contains(PULLED_AT), "team={team} {reason}: asked for everything again: {last}");
+        }
+    }
+}
+
+/// cas-0b93: a pull that asked for everything cleared the saved position before
+/// Cloud answered, so a failed request lost it.
+#[tokio::test]
+async fn a_failed_request_keeps_the_position() {
+    const STARTED_AT: &str = "2026-12-01T00:00:00Z";
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        let mut task = crate::types::Task::new("cas-park".into(), "parked".into());
+        task.origin_project = Some(PullRig::PROJECT.into());
+        task.status = TaskStatus::AwaitingMerge;
+        crate::store::TaskStore::add(
+            &crate::store::SyncingTaskStore::new(rig.tasks.clone(), rig.queue.clone())
+                .with_cloud_config(rig.cloud_config()),
+            &task,
+        )
+        .unwrap();
+        rig.sql("UPDATE sync_queue SET last_reason = 'revision_conflict';");
+        rig.queue.set_metadata(&rig.position_key(), STARTED_AT).unwrap();
+        rig.answer([serde_json::json!("not a pull answer")]);
+        assert!(rig.try_pull().is_err(), "team={team}");
+        assert!(!rig.pull_queries().await[0].contains("since="), "team={team}");
+        assert_eq!(rig.position().as_deref(), Some(STARTED_AT), "team={team}");
+    }
+}
+
+/// cas-0b93: a comparison that met a busy database counted as done, so the
+/// repeat skipped it and the dependency stayed missing for six hours.
+#[tokio::test]
+async fn a_busy_dependency_comparison_runs_again() {
+    use crate::types::{Dependency, DependencyType, Task};
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        for id in ["cas-a", "cas-b"] {
+            let mut task = Task::new(id.into(), id.into());
+            task.origin_project = Some(PullRig::PROJECT.into());
+            rig.tasks.add(&task).unwrap();
+        }
+        let edge = Dependency::new("cas-a".into(), "cas-b".into(), DependencyType::Blocks);
+        let nothing_newer = serde_json::json!({"task_dependencies": [], "pulled_at": PULLED_AT});
+        let snapshot = serde_json::json!({"task_dependencies": [PullRig::owned(edge)]});
+        rig.answer([nothing_newer.clone(), snapshot.clone(), nothing_newer, snapshot]);
+        rig.queue.set_metadata(&rig.position_key(), "2026-12-01T00:00:00Z").unwrap();
+        let shared = cas_store::shared_db::shared_connection(&rig.root.join("cas.db")).unwrap();
+        super::pull_rig::busy_once(&shared.lock().unwrap(),
+            "CREATE TEMP VIEW tasks AS SELECT * FROM main.tasks
+             WHERE id != 'cas-b' OR NOT busy_once('endpoint');");
+        let result = rig.pull();
+        shared.lock().unwrap().execute_batch("DROP VIEW temp.tasks;").unwrap();
+        assert_eq!(result.errors, Vec::<String>::new(), "team={team}");
+        assert_eq!(rig.tasks.list_dependencies(None).unwrap().len(), 1, "team={team}");
+        assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
+    }
 }
 
 /// cas-575b: a pulled task was overwritten before its unpushed text was

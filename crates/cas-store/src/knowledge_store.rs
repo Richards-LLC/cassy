@@ -1118,7 +1118,7 @@ impl KnowledgeStore for SqliteKnowledgeStore {
         //    themselves transactional (see `BodyTransaction`), so an abort
         //    rolls back the database AND the filesystem together.
         let conn = self.lock();
-        let tx = ImmediateTx::new(&conn).map_err(StoreError::Database)?;
+        let tx = ImmediateTx::new(&conn)?;
         let mut report = IngestReport::default();
         let mut orphan_bodies: Vec<String> = Vec::new();
 
@@ -1305,7 +1305,7 @@ impl KnowledgeStore for SqliteKnowledgeStore {
             }
         }
 
-        tx.commit().map_err(StoreError::Database)?;
+        tx.commit()?;
         bodies.commit();
         drop(conn);
 

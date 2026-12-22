@@ -110,6 +110,13 @@ pub(super) fn launched_by_sweep(receipt_file: &Path, token: Option<&str>) -> boo
         && std::fs::read_to_string(dir.join(SWEEP_TOKEN_FILE)).is_ok_and(|saved| saved == token)
 }
 
+/// Beside its receipt, the file a worker writes when it waits for its database.
+pub(super) fn busy_file(receipt_file: &Path) -> PathBuf {
+    receipt_file.with_extension("busy")
+}
+
+const BUSY_POLL: std::time::Duration = std::time::Duration::from_millis(500);
+
 pub(super) struct Workers {
     exe: PathBuf,
     flags: Vec<OsString>,
@@ -142,23 +149,38 @@ impl Workers {
 
     /// Refresh `project` in a child process and read its receipt back, with
     /// whatever the child wrote to stderr. An `Err` says why the sweep must
-    /// refresh the project itself.
+    /// refresh the project itself. `busy` runs if the child reports that it is
+    /// waiting for its database; its own output is held until it exits.
     pub(super) fn refresh(
         &self,
         index: usize,
         project: &Path,
+        busy: impl FnOnce() + Send,
     ) -> Result<(ProjectRefreshReceipt, Vec<u8>), String> {
         let receipt_file = self.receipts.path().join(format!("{index}.json"));
-        let output = Command::new(&self.exe)
-            .args(&self.flags)
-            .env(SWEEP_TOKEN_ENV, &self.token)
-            .arg("--refresh-project")
-            .arg(project)
-            .arg("--project-receipt")
-            .arg(&receipt_file)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| format!("could not start: {error}"))?;
+        let busy_file = busy_file(&receipt_file);
+        let output = std::thread::scope(|scope| {
+            let (running, exited) = mpsc::channel::<()>();
+            scope.spawn(move || {
+                while exited.recv_timeout(BUSY_POLL) == Err(mpsc::RecvTimeoutError::Timeout) {
+                    if busy_file.exists() {
+                        return busy();
+                    }
+                }
+            });
+            let output = Command::new(&self.exe)
+                .args(&self.flags)
+                .env(SWEEP_TOKEN_ENV, &self.token)
+                .arg("--refresh-project")
+                .arg(project)
+                .arg("--project-receipt")
+                .arg(&receipt_file)
+                .stdin(Stdio::null())
+                .output();
+            drop(running);
+            output
+        })
+        .map_err(|error| format!("could not start: {error}"))?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let last = stderr.lines().rev().find(|line| !line.trim().is_empty());
@@ -199,6 +221,28 @@ mod tests {
         assert!(!launched_by_sweep(&receipt, None));
         let elsewhere = tempfile::tempdir().unwrap();
         assert!(!launched_by_sweep(&elsewhere.path().join("0.json"), Some("secret")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_waiting_worker_is_reported_before_it_exits() {
+        use std::os::unix::fs::PermissionsExt;
+        let receipts = tempfile::tempdir().unwrap();
+        let exe = receipts.path().join("worker");
+        // Exits with 7 only once the report has arrived, else 8.
+        let script = r#"#!/bin/sh
+dir=$(dirname "$0")
+touch "$dir/0.busy"
+for _ in $(seq 200); do [ -e "$dir/seen" ] && exit 7; sleep 0.05; done
+exit 8
+"#;
+        std::fs::write(&exe, script).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let seen = receipts.path().join("seen");
+        let workers = Workers { exe, flags: Vec::new(), receipts, token: "token".into() };
+        let result =
+            workers.refresh(0, Path::new("project"), || std::fs::write(&seen, "").unwrap());
+        assert!(result.err().unwrap().contains("7"), "reported only after the worker gave up");
     }
 
     #[test]

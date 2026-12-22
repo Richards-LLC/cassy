@@ -309,7 +309,9 @@ pub(super) fn refresh_all_projects_with_user_refresh(
         live::set_activity(format!("{} of {total} · {}", index + 1, names[index]));
         let project = discovery.projects[index].clone();
         let head = early.remove(&store_key(&project));
-        finish(index, refresh_project_phases(args, cli, project, head, &runtime_inventory));
+        let name = names[index].clone();
+        let busy = move || live::set_database_busy(&name);
+        finish(index, refresh_project_phases(args, cli, project, head, &runtime_inventory, busy));
     }
 
     let mut worker_runs = 0;
@@ -322,7 +324,9 @@ pub(super) fn refresh_all_projects_with_user_refresh(
             |job| {
                 let index = pooled[job];
                 live::set_activity(format!("{} of {total} · {}", index + 1, names[index]));
-                workers.refresh(index, &discovery.projects[index])
+                workers.refresh(index, &discovery.projects[index], || {
+                    live::set_database_busy(&names[index]);
+                })
             },
             |job, why| {
                 let index = pooled[job];
@@ -332,7 +336,12 @@ pub(super) fn refresh_all_projects_with_user_refresh(
                     "refresh worker failed; refreshing the project in this process"
                 );
                 let project = discovery.projects[index].clone();
-                (refresh_project_phases(args, cli, project, None, &runtime_inventory), Vec::new())
+                let name = names[index].clone();
+                let busy = move || live::set_database_busy(&name);
+                (
+                    refresh_project_phases(args, cli, project, None, &runtime_inventory, busy),
+                    Vec::new(),
+                )
             },
             |job, (receipt, diagnostics)| {
                 if cli.json {
@@ -396,13 +405,15 @@ fn lap(since: &mut Instant) -> Duration {
 /// others' failure. The sweep runs it in its own process, or inside a
 /// `--refresh-project` worker, and both build the same receipt. What follows a
 /// project (registration, notices, a running session's re-exec) is the
-/// sweep's, so `unregistered` is left for it to set.
+/// sweep's, so `unregistered` is left for it to set. `database_busy` runs once
+/// if the cloud pull waits for another process's write.
 fn refresh_project_phases(
     args: &UpdateArgs,
     cli: &Cli,
     project: PathBuf,
     head: Option<ProjectHead>,
     runtime_inventory: &crate::coordination::binding_repair::RuntimeSnapshot,
+    database_busy: impl FnOnce() + 'static,
 ) -> ProjectRefreshReceipt {
     let cas_root = project.join(".cas");
     let mut details = String::new();
@@ -461,6 +472,7 @@ fn refresh_project_phases(
         documents.push(("membership", docs));
         phase_details.push((membership.is_ok(), output));
         let ((cloud, _summaries), output, docs) = capture_phase_documents(cli, || {
+            let _notice = cas_store::wait_budget::on_long_wait(database_busy);
             sync_project_cloud(&cas_root, args.dry_run, cli)
         });
         details.push_str(&output);
@@ -514,7 +526,11 @@ pub(super) fn run_project_worker(
 ) -> anyhow::Result<()> {
     let _notices = crate::config::RetiredNoticeScope::begin(|_, _| {}, false);
     let inventory = crate::coordination::binding_repair::RuntimeSnapshot::capture(false);
-    let receipt = refresh_project_phases(args, cli, project.to_path_buf(), None, &inventory);
+    let busy_file = super::pool::busy_file(receipt_file);
+    let busy = move || {
+        let _ = std::fs::write(busy_file, "");
+    };
+    let receipt = refresh_project_phases(args, cli, project.to_path_buf(), None, &inventory, busy);
     crate::config::represented_retired_config(&project.join(".cas"));
     let bytes = serde_json::to_vec(&receipt).context("could not encode the project receipt")?;
     std::fs::write(receipt_file, bytes)

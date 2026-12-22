@@ -39,6 +39,8 @@ use std::time::Duration;
 /// backoff (in `shared_db::with_write_retry`) handles longer contention.
 pub const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
+cas_types::mark_unit_test_process!();
+
 pub mod lane_guard;
 pub mod project_hold;
 pub mod release_reconcile_store;

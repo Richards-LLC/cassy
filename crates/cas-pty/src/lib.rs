@@ -47,6 +47,8 @@
 //! }
 //! ```
 
+cas_types::mark_unit_test_process!();
+
 #[cfg(unix)]
 mod adopt;
 mod agy_config;

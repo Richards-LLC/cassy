@@ -1601,7 +1601,7 @@ where
 /// boundary retains its original temp root when archive tests remap TMPDIR.
 fn assert_test_config_is_temporary(config_path: &Path) {
     let suite_root = std::env::var_os("CAS_TEST_CODEX_CONFIG_ROOT");
-    if !cfg!(test) && suite_root.is_none() {
+    if !cas_types::in_unit_test_process() && suite_root.is_none() {
         return;
     }
     fn resolved(path: &Path) -> PathBuf {

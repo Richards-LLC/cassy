@@ -495,7 +495,28 @@ pub mod worker_attention_tests {
         set_project_cap(1);
         assert_eq!(relay(), WorkerAttentionRelayOutcome::NotApplicable);
         set_project_cap(2);
+        crate::store::open_task_store_local(&cas_dir).unwrap()
+            .add(&cas_types::Task::new("cas-ready".into(), "Ready work".into())).unwrap();
         assert!(matches!(relay(), WorkerAttentionRelayOutcome::Persisted { .. }));
+        // cas-244b8b12: the wake names what can start. On 2026-12-22 it named
+        // a focused epic whose children were all finished, three times, while
+        // ready work waited; it now names that work instead.
+        let finished_focus = crate::factory::director::DirectorEvent::SupervisorStalled {
+            next_step: crate::factory::director::SupervisorActionableState::AssembleGatePipeline { epic_id: "cas-done".into() },
+            occurrence: (chrono::Utc::now() + chrono::Duration::seconds(1)).to_rfc3339(),
+            actionable_idle_secs: 600,
+            operator_page_episode: None,
+        };
+        assert!(matches!(
+            enqueue_worker_attention_relay_for_episode(&cas_dir, &finished_focus, Some(chrono::Utc::now())),
+            WorkerAttentionRelayOutcome::Persisted { .. }
+        ));
+        let wakes = crate::store::open_prompt_queue_store(&cas_dir).unwrap().peek_all(10).unwrap();
+        assert_eq!(wakes.len(), 2);
+        for wake in &wakes {
+            assert!(wake.prompt.contains("Can start now, side by side: cas-ready (files unknown)."), "{}", wake.prompt);
+            assert!(!wake.prompt.contains("cas-done"), "{}", wake.prompt);
+        }
 
         // cas-979c: the store-worker relay is the last place a wake can drop.
         // A dropped one raises the flag the loop drains to release the key the
@@ -1309,7 +1330,7 @@ pub mod worker_attention_tests {
                 exit_signal: None,
                 output_tail: Some(format!("{name} last line")),
             };
-            let summary = mcp().recover_worker_deferring_relay(
+            let summary = cas_observe::orphan_recovery::recover_worker_deferring_relay(
                 &cas_dir,
                 agents.as_ref(),
                 &worker,
@@ -1445,9 +1466,9 @@ pub mod worker_attention_tests {
             worker.status = AgentStatus::Active;
             worker.factory_session = Some(session.to_string());
             agents.register(&worker).unwrap();
-            mcp().recover_worker_deferring_relay(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
+            cas_observe::orphan_recovery::recover_worker_deferring_relay(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
                 .expect("recorded");
-            mcp().death_incident_key(&worker)
+            cas_observe::orphan_recovery::death_incident_key(&worker)
         };
         let incidents = vec![record("codex-g", "provision-test"), record("codex-h", "provision-test")];
         record("other-w", "other-factory");
@@ -1609,7 +1630,7 @@ pub mod worker_attention_tests {
 
     /// cas-26c8 review L1: every closed group is listed on its own, so a group
     /// whose folded relay is retried never holds back a later lone death.
-    // app-test #[test]
+    #[test]
     pub fn a_stuck_death_group_does_not_block_later_deaths_cas_26c8() {
         use super::super::queue_and_events::{
             ObservedWorkerExit, WORKER_DEATH_CORRELATION_WINDOW, closed_death_groups,
@@ -1643,7 +1664,7 @@ pub mod worker_attention_tests {
     /// outside the session) keeps retrying, then gives up with a warning. The
     /// per-worker fallback only covers a fold that never committed, so no
     /// path sends twice.
-    // app-test #[test]
+    #[test]
     pub fn folded_group_step_covers_every_recovery_path_cas_ff42() {
         use super::super::queue_and_events::{FoldedGroupStep, folded_group_step};
         let young = chrono::Duration::seconds(30);
@@ -1690,7 +1711,7 @@ pub mod worker_attention_tests {
             None,
             "exited with code 1",
             None,
-            crate::factory::daemon::mcp_hooks::DeathRelay::Deferred,
+            cas_observe::orphan_recovery::DeathRelay::Deferred,
             Some(exit_at),
         );
         // A live same-name successor means no death is reported (GH #924);
@@ -1728,7 +1749,7 @@ pub mod worker_attention_tests {
             worker.factory_session = Some("provision-test".to_string());
             agents.register(&worker).unwrap();
             let summary =
-                mcp().recover_worker_deferring_relay(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
+                cas_observe::orphan_recovery::recover_worker_deferring_relay(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
                     .expect("recorded");
             ObservedWorkerExit {
                 at: t0 + chrono::Duration::milliseconds(offset_ms),
@@ -2360,7 +2381,7 @@ pub mod worker_attention_tests {
         assert_eq!(operator(), 0, "the first real failure returns the task, it does not page");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn cas_160f_unregistered_or_sessionless_worker_cannot_wake_ambient_supervisor() {
         let mut env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "local-watcher")]);
         for sessionless in [false, true] {
@@ -2891,7 +2912,7 @@ done
         assert!(!crate::cloud::shutdown::is_ended(&root, &elsewhere).unwrap(), "and gets no shutdown");
     }
 
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn held_cleanup_cannot_hold_daemon_exit_past_budget_cas_af63() {
         use crate::factory::app::render_and_ops::epic_workers::{WorkerCleanupJob, CrashCleanupOutcome};
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -2913,7 +2934,7 @@ done
         assert!(still_reserved, "detaching must not allow name reuse during teardown");
     }
 
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn cas_7e24_factory_session_end_persists_summary() {
         let project = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(project.path()).unwrap();

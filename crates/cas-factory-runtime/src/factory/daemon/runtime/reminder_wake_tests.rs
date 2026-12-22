@@ -113,7 +113,7 @@ pub fn reminder_wake_authority_cannot_be_borrowed_cas_835e() {
 /// cas-5871: the reminder's supervisor_queue record is consumed once its
 /// prompt is queued. 2,942 reminder_fired rows since May sat unconsumed,
 /// because the reminder itself is delivered through prompt_queue.
-// app-test #[test]
+#[test]
 pub fn a_fired_reminders_queue_record_is_consumed_once_its_prompt_is_queued_cas_5871() {
     let temp = tempfile::tempdir().unwrap();
     let cas = temp.path();

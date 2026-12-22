@@ -1121,7 +1121,7 @@ impl FactoryApp {
 // =============================================================================
 // Unit tests for scroll dispatch guard logic (cas-d5fa / cas-5cfd)
 // =============================================================================
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
     use cas_factory::TaskSummary;
@@ -1206,7 +1206,7 @@ pub mod tests {
         app
     }
 
-    // app-test #[test]
+    #[test]
     pub fn task_selection_helpers_map_indices_after_current_epic_scoping() {
         let mut app = app_with_scoped_tasks();
         assert_eq!(
@@ -1251,7 +1251,7 @@ pub mod tests {
     // Baseline: AltScreen returned when nothing blocks forwarding
     // -------------------------------------------------------------------------
 
-    // app-test #[test]
+    #[test]
     pub fn scroll_returns_alt_screen_when_clear() {
         let mut app = app_with_alt_screen();
         assert_eq!(
@@ -1272,7 +1272,7 @@ pub mod tests {
 
     /// When the help overlay is open, wheel events must NOT be forwarded to the
     /// PTY even if the focused pane is in alt-screen.
-    // app-test #[test]
+    #[test]
     pub fn scroll_blocked_by_show_help() {
         let mut app = app_with_alt_screen();
         app.show_help = true;
@@ -1300,7 +1300,7 @@ pub mod tests {
 
     /// When Mission Control is active with mc_focus == None (overview, no panel
     /// focused), scroll must NOT be forwarded to the background worker PTY.
-    // app-test #[test]
+    #[test]
     pub fn scroll_blocked_by_mc_focus_none() {
         let mut app = app_with_alt_screen();
         // Activate MC and ensure mc_focus is None (default after entering MC)
@@ -1316,7 +1316,7 @@ pub mod tests {
 
     /// When Mission Control is active with a non-None mc_focus, forwarding must
     /// also be suppressed (MC panel handles the scroll).
-    // app-test #[test]
+    #[test]
     pub fn scroll_blocked_by_mc_focus_workers() {
         let mut app = app_with_alt_screen();
         app.factory_view_mode = crate::factory::renderer::FactoryViewMode::MissionControl;
@@ -1339,7 +1339,7 @@ pub mod tests {
     /// When the focused pane is in alt-screen and no overlay is active,
     /// `handle_scroll_up()` returns `AltScreen` — the PgUp dispatch path in
     /// `client_input.rs` will call `mux.send_input(b"\x1b[5~")`.
-    // app-test #[test]
+    #[test]
     pub fn pgup_dispatch_fires_when_alt_screen_active() {
         let mut app = app_with_alt_screen();
         assert_eq!(
@@ -1352,7 +1352,7 @@ pub mod tests {
     /// When the focused pane is in alt-screen and no overlay is active,
     /// `handle_scroll_down()` returns `AltScreen` — the PgDn dispatch path in
     /// `client_input.rs` will call `mux.send_input(b"\x1b[6~")`.
-    // app-test #[test]
+    #[test]
     pub fn pgdn_dispatch_fires_when_alt_screen_active() {
         let mut app = app_with_alt_screen();
         assert_eq!(
@@ -1364,7 +1364,7 @@ pub mod tests {
 
     /// When the focused pane is NOT in alt-screen, `handle_scroll_up/down`
     /// returns `Done` — PgUp/PgDn fall through to normal host scrollback.
-    // app-test #[test]
+    #[test]
     pub fn pgup_pgdn_fall_through_when_not_in_alt_screen() {
         let mut app = FactoryApp::for_test();
         let pane = Pane::director("test-pane", 24, 80).unwrap();
@@ -1387,7 +1387,7 @@ pub mod tests {
 
     /// Wheel scroll on a normal (non-alt-screen) pane must return Done so the
     /// caller performs host scrollback rather than forwarding to the PTY.
-    // app-test #[test]
+    #[test]
     pub fn wheel_scroll_no_regress_when_not_in_alt_screen() {
         let mut app = FactoryApp::for_test();
         let pane = Pane::director("test-pane", 24, 80).unwrap();
@@ -1447,9 +1447,9 @@ pub mod tests {
     /// documented shape — PgUp (`\x1b[5~`) for up, PgDn (`\x1b[6~`) for
     /// down.  The daemon forwards these literals via `alt_screen_wheel_bytes`
     /// for Claude/Codex, so a silent typo would break wheel-to-PTY forward.
-    // app-test #[test]
+    #[test]
     // pin: These PgUp/PgDn and SGR bytes are terminal protocol sequences forwarded verbatim to harness PTYs.
-    pub fn scroll_arrow_consts_have_exact_byte_shape_cas_72c3() {
+    fn scroll_arrow_consts_have_exact_byte_shape_cas_72c3() {
         assert_eq!(
             SCROLL_UP_ARROWS, b"\x1b[5~",
             "SCROLL_UP_ARROWS must be the PgUp sequence (ESC [ 5 ~)"
@@ -1464,9 +1464,9 @@ pub mod tests {
     ///
     /// Grok prompt-focused no-ops on PgUp/PgDn but scrolls on SGR 1006 wheel
     /// (button 64/65). Claude/Codex keep the cas-f93a PgUp/PgDn path.
-    // app-test #[test]
+    #[test]
     // pin: These PgUp/PgDn and SGR bytes are terminal protocol sequences forwarded verbatim to harness PTYs.
-    pub fn sgr_wheel_consts_and_harness_payloads_cas_d3b5() {
+    fn sgr_wheel_consts_and_harness_payloads_cas_d3b5() {
         assert_eq!(
             SCROLL_UP_SGR, b"\x1b[<64;2;2M",
             "SCROLL_UP_SGR must be SGR 1006 wheel-up (button 64)"
@@ -1519,7 +1519,7 @@ pub mod tests {
     /// `for_test` defaults supervisor_cli/worker_cli to Claude; setting
     /// supervisor_cli=Grok and focusing the supervisor-named pane must
     /// select the SGR payload.
-    // app-test #[test]
+    #[test]
     pub fn alt_screen_scroll_payload_follows_focused_harness_cas_d3b5() {
         let mut app = app_with_alt_screen();
         // Default test harness is Claude → PgUp.
@@ -1554,7 +1554,7 @@ pub mod tests {
     // =========================================================================
 
     /// SGR left-click is press (M) + release (m) at the given 1-based cell.
-    // app-test #[test]
+    #[test]
     pub fn sgr_left_click_bytes_shape_cas_7f6f() {
         assert_eq!(
             sgr_left_click_bytes(12, 7),
@@ -1568,7 +1568,7 @@ pub mod tests {
     /// Click on an unfocused Grok pane only focuses (no SGR forward).
     /// Click on an already-focused Grok alt-screen pane forwards SGR so the
     /// on-screen Stop control can receive the event.
-    // app-test #[test]
+    #[test]
     pub fn mouse_click_forwards_sgr_only_when_already_focused_grok_alt_cas_7f6f() {
         let mut app = FactoryApp::for_test();
         // Placeholder first so the Grok pane is not auto-focused on add.
@@ -1639,7 +1639,7 @@ pub mod tests {
     /// SGR so its diff sidebar ✕ can be clicked; a Claude pane that never
     /// asked for mouse reports (classic, non-fullscreen TUI) keeps
     /// focus-only clicks.
-    // app-test #[test]
+    #[test]
     pub fn mouse_click_forwards_sgr_to_mouse_reporting_claude_pane_cas_4cd6() {
         let mut app = app_with_claude_supervisor(20, 40);
         app.mux
@@ -1818,7 +1818,7 @@ while True:
     /// closes a mouse-reporting child's overlay via its ✕, Esc closes it, an
     /// explicit key reopens it, and the pane underneath is intact after each
     /// close.
-    // app-test #[test]
+    #[test]
     pub fn diff_sidebar_overlay_open_close_by_click_and_esc_repaints_cas_4cd6() {
         const ROWS: u16 = 16;
         const COLS: u16 = 60;
@@ -1884,7 +1884,7 @@ while True:
 
     /// Full and compact geometry maps coexist — compact render must not
     /// overwrite full-client Stop coordinates (simultaneous clients).
-    // app-test #[test]
+    #[test]
     pub fn full_and_compact_geometry_independent_cas_7f6f() {
         let mut app = FactoryApp::for_test();
         app.supervisor_name = "sup".to_string();
@@ -1926,7 +1926,7 @@ while True:
     }
 
     /// submit → quiet >8s stays active; turn_ended completes; idle Esc is raw.
-    // app-test #[test]
+    #[test]
     pub fn grok_esc_submit_quiet_complete_idle_cas_7f6f() {
         assert_eq!(grok_esc_action(true), GrokEscAction::CancelTurn);
         assert_eq!(grok_esc_action(false), GrokEscAction::ForwardRaw);
@@ -2008,7 +2008,7 @@ while True:
     }
 
     /// Bracketed paste / multi-byte payloads with embedded CR must not mark submit.
-    // app-test #[test]
+    #[test]
     pub fn true_prompt_submit_not_paste_payload_cas_7f6f() {
         assert!(cas_mux::Pane::is_true_prompt_submit(b"\r"));
         assert!(cas_mux::Pane::is_true_prompt_submit(b"\n"));
@@ -2023,7 +2023,7 @@ while True:
     }
 
     /// Generic SGR click must not clear turn_in_flight (non-Stop preserves active).
-    // app-test #[test]
+    #[test]
     pub fn sgr_click_does_not_clear_turn_in_flight_cas_7f6f() {
         let mut app = FactoryApp::for_test();
         let mut pane = Pane::director("g", 10, 20).unwrap();
@@ -2052,7 +2052,7 @@ while True:
     }
 
     /// KeyStream marks submit; StructuredPaste with embedded CR never does.
-    // app-test #[test]
+    #[test]
     pub fn deliver_user_input_keystream_vs_paste_cas_7f6f() {
         let mut app = FactoryApp::for_test();
         let mut pane = Pane::director("g", 10, 20).unwrap();
@@ -2079,7 +2079,7 @@ while True:
     }
 
     /// Drop hit-testing is mode-aware so compact and full coexist.
-    // app-test #[test]
+    #[test]
     pub fn drop_target_geometry_mode_aware_cas_7f6f() {
         let mut app = FactoryApp::for_test();
         app.supervisor_name = "sup".to_string();
@@ -2123,7 +2123,7 @@ while True:
     /// never enabled mouse reporting (Claude keeps Esc cancel). A Claude
     /// child that did enable SGR mouse (fullscreen TUI) does get clicks —
     /// see `mouse_click_forwards_sgr_to_mouse_reporting_claude_pane_cas_4cd6`.
-    // app-test #[test]
+    #[test]
     pub fn mouse_click_does_not_forward_sgr_for_claude_cas_7f6f() {
         let mut app = FactoryApp::for_test();
         let pane = Pane::director("test-supervisor", 20, 40).unwrap();
@@ -2150,7 +2150,7 @@ while True:
     }
 
     /// Idle / no-pane click is harmless.
-    // app-test #[test]
+    #[test]
     pub fn mouse_click_idle_is_harmless_cas_7f6f() {
         let mut app = FactoryApp::for_test();
         assert_eq!(
@@ -2160,7 +2160,7 @@ while True:
     }
 
     /// Harness-aware turn cancel bytes (pin for Esc routing + break_turn).
-    // app-test #[test]
+    #[test]
     pub fn turn_cancel_bytes_follow_harness_cas_7f6f() {
         assert_eq!(
             cas_mux::SupervisorCli::Claude.backend().turn_cancel_bytes(),
@@ -2187,7 +2187,7 @@ while True:
     /// these flags — so even if a future refactor accidentally removed the
     /// daemon's outer `if`, the wheel event would still not get forwarded as
     /// arrow keys to the PTY.
-    // app-test #[test]
+    #[test]
     pub fn scroll_changes_dialog_blocks_alt_screen_forwarding_cas_72c3() {
         let mut app = app_with_alt_screen();
         app.show_changes_dialog = true;
@@ -2226,7 +2226,7 @@ while True:
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn daemon_dispatch_table_for_mouse_scroll_up_cas_72c3() {
         // Row 1: alt-screen + no overlays → daemon sends arrows.
         {

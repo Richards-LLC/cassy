@@ -162,21 +162,6 @@ fn collect_git_status_head_sha_is_full_40_chars() {
     );
 }
 
-/// AC2 (cas-ea51): storage stays full-width while rendering truncates, and
-/// the "?" error sentinel survives truncation rather than panicking on an
-/// out-of-bounds slice.
-#[test]
-fn head_sha_for_display_truncates_and_is_length_safe() {
-    let full = "0123456789abcdef0123456789abcdef01234567";
-    assert_eq!(head_sha_for_display(full), "01234567");
-    // The documented degradation sentinel is shorter than the display
-    // width — it must pass through, not panic.
-    assert_eq!(head_sha_for_display("?"), "?");
-    assert_eq!(head_sha_for_display(""), "");
-    // A legacy short SHA already in the DB renders unchanged.
-    assert_eq!(head_sha_for_display("abc1234"), "abc1234");
-}
-
 /// AC1 (cas-844bf): format_worker_git_status output must contain the
 /// structured fields the supervisor needs — branch, HEAD, ahead/behind,
 /// dirty state, pushed ref, and PR URL.
@@ -605,71 +590,6 @@ fn format_git_status_dirty_not_pushed() {
 }
 
 // --- cas-f53c: sync_all_workers clone_path resolution -----------------
-
-#[test]
-fn resolve_worker_clone_path_uses_convention_when_metadata_absent_and_worktree_exists() {
-    let (_tmp, project) = setup_factory_project_with_worker_worktrees(&["recipes-fixer"]);
-    let cas_root = project.join(".cas");
-    let expected = cas_root.join("worktrees/recipes-fixer");
-    let agent = cas_types::Agent::new_with_role(
-        "session-1".to_string(),
-        "recipes-fixer".to_string(),
-        AgentRole::Worker,
-    );
-    // No clone_path metadata — the post-spawn race in the bug report.
-    assert!(!agent.metadata.contains_key("clone_path"));
-
-    match resolve_worker_clone_path(&cas_root, &agent) {
-        WorkerClonePathResolve::Ready(path) => {
-            assert_eq!(path, expected);
-        }
-        other => panic!("expected Ready(convention path), got {other:?}"),
-    }
-}
-
-#[test]
-fn resolve_worker_clone_path_prefers_existing_metadata_over_convention() {
-    let (_tmp, project) = setup_factory_project_with_worker_worktrees(&["named-a", "named-b"]);
-    let cas_root = project.join(".cas");
-    let meta_path = cas_root.join("worktrees/named-b");
-    let mut agent = cas_types::Agent::new_with_role(
-        "session-1".to_string(),
-        "named-a".to_string(),
-        AgentRole::Worker,
-    );
-    agent.metadata.insert(
-        "clone_path".to_string(),
-        meta_path.to_string_lossy().to_string(),
-    );
-
-    match resolve_worker_clone_path(&cas_root, &agent) {
-        WorkerClonePathResolve::Ready(path) => assert_eq!(path, meta_path),
-        other => panic!("expected Ready(metadata path), got {other:?}"),
-    }
-}
-
-#[test]
-fn resolve_worker_clone_path_not_on_disk_when_neither_exists() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
-    let cas_root = tmp.path().join(".cas");
-    std::fs::create_dir_all(&cas_root).unwrap();
-    let agent = cas_types::Agent::new_with_role(
-        "session-1".to_string(),
-        "ghost-worker".to_string(),
-        AgentRole::Worker,
-    );
-
-    match resolve_worker_clone_path(&cas_root, &agent) {
-        WorkerClonePathResolve::NotOnDisk {
-            candidate,
-            had_metadata,
-        } => {
-            assert!(!had_metadata);
-            assert_eq!(candidate, cas_root.join("worktrees/ghost-worker"));
-        }
-        other => panic!("expected NotOnDisk, got {other:?}"),
-    }
-}
 
 /// GH #255 round 2: a Codex edit can leave no WorkerFileEdited event at
 /// all. The query-time snapshot is therefore an activity floor, not a

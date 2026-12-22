@@ -1600,7 +1600,7 @@ pub async fn flv2_retraction_reads_fresh() {
 
 /// Review round 1, M2: a snapshot job that dies without a result frees its
 /// slot, so the next pass starts a new one instead of waiting forever.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c2_failed_snapshot_frees_its_slot() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1620,7 +1620,7 @@ pub async fn c2_failed_snapshot_frees_its_slot() {
 
 /// Review round 1, M2: a delivery read that dies keeps its events: they
 /// wait for the next read instead of being lost.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c2_failed_delivery_read_requeues_its_events() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1649,7 +1649,7 @@ pub async fn c2_failed_delivery_read_requeues_its_events() {
 /// Review round 1, M4: shutdown never drops prompts waiting for their
 /// re-check. A re-check still running past the drain is handed back for the
 /// caller to re-check itself.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c2_shutdown_hands_back_pending_rechecks() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1703,7 +1703,7 @@ pub async fn c2_shutdown_hands_back_pending_rechecks() {
 
 /// Review round 1, M1: the git half of the stall evidence is its own job on
 /// the external lane, never part of a read-lane job.
-// app-test #[test]
+#[test]
 pub fn c2_ci_status_runs_on_the_external_lane() {
     let spec = super::super::factory_jobs::ci_status_spec(1);
     assert_eq!(spec.lane, super::super::jobs::Lane::External);
@@ -1720,7 +1720,7 @@ pub fn c2_ci_status_runs_on_the_external_lane() {
 /// C3 round-3 review: a lane can drop a queued snapshot and then still run
 /// the key's coalesced rerun. C2 frees its slot on Dropped and applies a
 /// later Done only when its generation is the one in flight.
-// app-test #[test]
+#[test]
 pub fn c2_dropped_then_done_applies_only_the_current_generation() {
     use super::super::jobs::JobResult;
     use super::super::prompt_queue_jobs::ExternalOutcome;
@@ -1792,7 +1792,7 @@ pub async fn c2_requeued_events_start_on_a_quiet_pass() {
 /// Review round 2, M3: a delivery read without fresh data is retried three
 /// times (four reads in all), and only then are its events delivered as
 /// detected.
-// app-test #[test]
+#[test]
 pub fn c2_stale_delivery_read_retries_before_delivering() {
     let mut refresh = DirectorRefresh::new();
     let event = || crate::factory::director::DirectorEvent::WorkerIdle {
@@ -1810,7 +1810,7 @@ pub fn c2_stale_delivery_read_retries_before_delivering() {
 
 /// Review round 2, M3: when the fresh read fails, revalidation never
 /// filters an event against the cache; every event is delivered as detected.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c2_failed_fresh_read_never_revalidates_from_the_cache() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1835,7 +1835,7 @@ pub async fn c2_failed_fresh_read_never_revalidates_from_the_cache() {
 
 /// Review round 2, L3: a delivery read that outlives its timeout gives its
 /// events to the next read, and its late result is ignored.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c2_expired_delivery_read_requeues_and_ignores_the_late_result() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1894,7 +1894,7 @@ async fn wait_for_late_results(refresh: &mut DirectorRefresh, daemon: &mut Facto
 
 /// Review round 2, L3: a prompt re-check that outlives its timeout delivers
 /// its prompts (uncertainty delivers), and its late verdicts are ignored.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c2_expired_recheck_delivers_and_ignores_the_late_result() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1992,7 +1992,7 @@ pub async fn c2_lane_drop_hands_the_probe_back_once() {
 /// submit stays in flight and its result applies; the timed-out job's result
 /// is ignored. Before the fix, every later snapshot was dropped as refused
 /// and the panels froze while reads stayed slow.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c2_coalesced_snapshot_after_timeout_still_applies() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -2062,7 +2062,7 @@ pub async fn c3b16_lifecycle_retries_a_stale_delivery_read_three_times_then_deli
 /// cas-3b16 (C2 review round 2, L2): the idle-worker liveness scan (agent
 /// store, transcripts, `/proc`) runs on the blocking lane beside the delivery
 /// read, never on the read lane, and the read is applied with its result.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c3b16_idle_liveness_runs_on_the_blocking_lane() {
     use super::super::jobs::Lane;
     let dir = tempfile::tempdir().unwrap();
@@ -2177,7 +2177,7 @@ pub async fn c3b16_later_prompt_batch_waits_behind_a_pending_recheck() {
 /// cas-3b16 (C2 review round 2, L2): a reminder pass carrying edges (this
 /// tick's director events) still fires their reminders when the job runtime
 /// refuses the scan; edges are consumed once and must not be lost.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c3b16_refused_reminder_scan_keeps_its_edges() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -2262,7 +2262,7 @@ fn idle_worker_with_task(
 /// cas-4491f (C2b review L3): an idle-worker liveness job that dies leaves
 /// the worker unobserved. The delivery read still applies, and the worker's
 /// prompt is delivered (uncertainty delivers).
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c4491f_failed_liveness_job_still_delivers_the_prompt() {
     use std::sync::atomic::AtomicUsize;
     let dir = tempfile::tempdir().unwrap();
@@ -2288,7 +2288,7 @@ pub async fn c4491f_failed_liveness_job_still_delivers_the_prompt() {
 
 /// cas-4491f (C2b review L3): the same for a liveness job that never reports
 /// and is given up at its timeout.
-// app-test #[test]
+#[test]
 pub fn c4491f_expired_liveness_job_still_delivers_the_prompt() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();

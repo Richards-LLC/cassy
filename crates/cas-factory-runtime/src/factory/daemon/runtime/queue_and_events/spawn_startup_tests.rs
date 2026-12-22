@@ -1,6 +1,6 @@
 use super::spawn_verification::enqueue_spawn_outcome_notice;
 
-// app-test #[test]
+#[test]
 pub fn spawn_binding_retries_one_wait_budget_miss_gh1640() {
     use super::spawn_verification::retry_once_on_contention;
     use cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore;
@@ -41,7 +41,7 @@ pub fn spawn_binding_retries_one_wait_budget_miss_gh1640() {
     assert_eq!(calls, 2, "only one retry");
 }
 
-// app-test #[test]
+#[test]
 pub fn claude_startup_submit_owns_only_unsent_composer_cas_aa10() {
     for (composer, footer, expected) in [
         ("❯ [cas #42 agent-authored 5s first] startup", "", true),
@@ -59,7 +59,7 @@ pub fn claude_startup_submit_owns_only_unsent_composer_cas_aa10() {
     assert!(super::injection_status_reached_transport("awaiting_turn"));
 }
 
-// app-test #[test]
+#[test]
 pub fn retired_spawn_failure_is_quiet_gh2040() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
@@ -84,7 +84,7 @@ pub fn retired_spawn_failure_is_quiet_gh2040() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn held_cleanup_logs_without_a_supervisor_prompt_cas_af63() {
     use crate::factory::app::render_and_ops::epic_workers::{WorkerCleanupJob, CrashCleanupOutcome, WORKER_CLEANUP_WARN_AFTER};
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();

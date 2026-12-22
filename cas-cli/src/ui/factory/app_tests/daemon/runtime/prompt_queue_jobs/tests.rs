@@ -11,53 +11,8 @@ fn a_carried_batch_keeps_its_passenger_out_of_a_fresh_selection() {
 }
 
 #[test]
-fn a_drop_after_a_finished_uncollected_job_is_attributed_by_generation() {
-    real::a_drop_after_a_finished_uncollected_job_is_attributed_by_generation();
-}
-
-#[test]
-fn a_dropped_job_is_reported_to_its_owner() {
-    real::a_dropped_job_is_reported_to_its_owner();
-}
-
-#[test]
-fn a_dropped_key_with_a_requeued_rerun_reports_only_its_rerun() {
-    real::a_dropped_key_with_a_requeued_rerun_reports_only_its_rerun();
-}
-
-#[test]
-fn a_panicked_non_inbox_revalidation_is_handed_back() {
-    real::a_panicked_non_inbox_revalidation_is_handed_back();
-}
-
-#[test]
-fn a_panicked_stamp_job_holds_its_row_briefly() {
-    real::a_panicked_stamp_job_holds_its_row_briefly();
-}
-
-#[test]
-fn a_refused_stamp_is_handed_to_the_store_worker() {
-    real::a_refused_stamp_is_handed_to_the_store_worker();
-}
-
-#[test]
 fn a_retry_stamp_holds_its_row_without_holding_selection() {
     real::a_retry_stamp_holds_its_row_without_holding_selection();
-}
-
-#[test]
-fn a_row_with_a_terminal_stamp_in_flight_is_held_out_of_delivery() {
-    real::a_row_with_a_terminal_stamp_in_flight_is_held_out_of_delivery();
-}
-
-#[test]
-fn a_stale_mirror_result_is_ignored() {
-    real::a_stale_mirror_result_is_ignored();
-}
-
-#[test]
-fn an_exhausted_stamp_is_deferred_not_dropped() {
-    real::an_exhausted_stamp_is_deferred_not_dropped();
 }
 
 #[test]
@@ -70,34 +25,9 @@ fn an_undelivered_selection_leaves_its_rows_deliverable() {
     real::an_undelivered_selection_leaves_its_rows_deliverable();
 }
 
-#[test]
-fn an_unsettled_inject_stops_holding_its_row() {
-    real::an_unsettled_inject_stops_holding_its_row();
-}
-
-#[test]
-fn an_untaken_claim_is_released_after_its_ttl() {
-    real::an_untaken_claim_is_released_after_its_ttl();
-}
-
-#[test]
-fn another_childs_jobs_share_the_runtime_and_come_back_typed() {
-    real::another_childs_jobs_share_the_runtime_and_come_back_typed();
-}
-
 #[tokio::test]
 async fn c3b16_refresh_delivery_runs_the_inbox_retraction() {
     real::c3b16_refresh_delivery_runs_the_inbox_retraction().await;
-}
-
-#[test]
-fn cas_062b_a_turn_parked_behind_the_pane_draft_publishes_its_hold() {
-    real::cas_062b_a_turn_parked_behind_the_pane_draft_publishes_its_hold();
-}
-
-#[test]
-fn cas_afe0_settled_broadcast_member_retires_without_fabricating_a_handoff() {
-    real::cas_afe0_settled_broadcast_member_retires_without_fabricating_a_handoff();
 }
 
 #[test]
@@ -106,28 +36,8 @@ fn codex_snapshot_renders_only_for_rows_that_become_wakes_cas_7a05() {
 }
 
 #[test]
-fn failed_relay_escalation_keeps_original_pending_cas_f66d() {
-    real::failed_relay_escalation_keeps_original_pending_cas_f66d();
-}
-
-#[test]
-fn flv2_no_double_inject() {
-    real::flv2_no_double_inject();
-}
-
-#[test]
 fn flv2_queue_stamps_on_writer() {
     real::flv2_queue_stamps_on_writer();
-}
-
-#[test]
-fn flv2_retraction_reads_fresh() {
-    real::flv2_retraction_reads_fresh();
-}
-
-#[test]
-fn flv2_retraction_reads_fresh_through_the_daemon() {
-    real::flv2_retraction_reads_fresh_through_the_daemon();
 }
 
 #[test]
@@ -143,11 +53,6 @@ fn recycle_queued_after_selection_snapshot_preserves_mail_until_failure_cas_c71e
 #[tokio::test(flavor = "current_thread")]
 async fn reexec_flush_refusal_names_writes_stuck_behind_the_store_writer_gh2227() {
     real::reexec_flush_refusal_names_writes_stuck_behind_the_store_writer_gh2227().await;
-}
-
-#[test]
-fn retraction_removes_only_the_rows_it_judged() {
-    real::retraction_removes_only_the_rows_it_judged();
 }
 
 #[test]

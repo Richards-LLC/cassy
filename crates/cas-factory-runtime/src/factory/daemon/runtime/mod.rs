@@ -102,7 +102,7 @@ pub mod test_mcp_hooks {
     use chrono::{DateTime, Utc};
     use rmcp::handler::server::wrapper::Parameters;
 
-    use super::super::mcp_hooks::ContextUsage;
+    use cas_observe::context_usage::ContextUsage;
     use super::super::reexec::ReexecReceipt;
 
     pub type ToolResult = Result<rmcp::model::CallToolResult, rmcp::ErrorData>;

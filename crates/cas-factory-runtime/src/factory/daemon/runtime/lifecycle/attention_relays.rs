@@ -11,6 +11,25 @@ fn worker_slot_free(cas_dir: &std::path::Path) -> bool {
         .map_or(true, |live| live.remaining(&config) > 0)
 }
 
+/// cas-244b8b12: the tasks that can start now, named by the two wakes that
+/// used to leave them out. Idle with ready work said "read the ready list";
+/// a finished focused epic said "assemble it" while other work could start
+/// (2026-12-22, three times). Either keeps its own text when nothing can.
+fn startable_now(
+    cas_dir: &std::path::Path,
+    next_step: &crate::factory::director::SupervisorActionableState,
+) -> Option<String> {
+    use crate::factory::director::SupervisorActionableState::{AssembleGatePipeline, IdleFactoryReadyWork};
+    let idle = match next_step {
+        IdleFactoryReadyWork { crown_holder: None, .. } => "no workers are running. ",
+        AssembleGatePipeline { .. } => "",
+        _ => return None,
+    };
+    let session = std::env::var("CAS_FACTORY_SESSION").ok();
+    let advice = cas_workflow::start_advice::current(cas_dir, session.as_deref());
+    (!advice.start.is_empty()).then(|| format!("Drive to the exit: {idle}{}", advice.sentence()))
+}
+
 /// cas-979c: whether the relay below would drop an idle-factory wake now, for
 /// a held project or a full machine. The delivery read asks first, so a wake
 /// that cannot land is dropped before its ready-set key is spent.
@@ -109,7 +128,7 @@ pub(super) fn enqueue_worker_attention_relay_for_episode(
         let detail = format!(
             "Supervisor actionable-idle for {}m. {}",
             actionable_idle_secs / 60,
-            next_step.next_step_text()
+            startable_now(cas_dir, next_step).unwrap_or_else(|| next_step.next_step_text())
         );
         return enqueue_worker_attention_relay_detail(
             cas_dir,
@@ -327,7 +346,7 @@ pub(in super::super) fn enqueue_folded_worker_deaths_relay(
     let folded_incidents = group
         .iter()
         .filter_map(|exit| exit.death.as_ref())
-        .map(|death| mcp().death_incident_key(&death.agent))
+        .map(|death| cas_observe::orphan_recovery::death_incident_key(&death.agent))
         .collect::<Vec<_>>();
     let (outcome, prompt_enqueued, recorded, recipient) = enqueue_worker_attention_relay_inner(
         cas_dir,
@@ -386,7 +405,7 @@ pub(in super::super) fn inject_fold_copy_prompt(
     );
     if prompt_queue
         .enqueue_idempotent(
-            &format!("{}worker-attention:{notification_id}", mcp().lifecycle_wake_source_prefix()),
+            &format!("{}worker-attention:{notification_id}", cas_observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX),
             &agent.name,
             &body,
             agent.factory_session.as_deref(),
@@ -812,7 +831,7 @@ fn enqueue_worker_attention_relay_inner(
             Err(_) => return (WorkerAttentionRelayOutcome::Pending, false, true, Some(supervisor.id.clone())),
         };
     }
-    let source = format!("{}worker-attention:{notification_id}", mcp().lifecycle_wake_source_prefix());
+    let source = format!("{}worker-attention:{notification_id}", cas_observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX);
     if let Err(error) = prompt_queue.enqueue_idempotent(
         &source,
         &supervisor.name,

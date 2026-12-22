@@ -3,8 +3,5 @@
 
 pub use cas_factory_runtime::factory::daemon::runtime::director_refresh::*;
 
-#[path = "director_refresh/slot_tests.rs"]
-pub mod slot_tests;
-
 #[path = "director_refresh/tests.rs"]
 pub mod tests;

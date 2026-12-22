@@ -6,7 +6,7 @@ use cas_types::{AgentStatus, Task, TaskStatus};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-// app-test #[test]
+#[test]
 pub fn external_wake_delivery_is_durable_and_not_repeated_after_restart() {
     let temp = tempfile::TempDir::new().unwrap();
     let reminder_store: Arc<dyn cas_store::ReminderStore> =
@@ -325,7 +325,7 @@ pub async fn bound_task_reminder_survives_phase_and_observes_remote_close_cas_d8
     super::cancel_task_reminder(reminders.as_ref(), &stale).unwrap();
 }
 
-// app-test #[test]
+#[test]
 pub fn worker_reminders_end_silently_on_shutdown_or_terminal_task() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (shutdown, terminal, suspended, watch_remote, retired_supervisor) in [
@@ -382,7 +382,7 @@ pub fn worker_reminders_end_silently_on_shutdown_or_terminal_task() {
 
 /// cas-0f05: a pending `ci_completed` row is a watcher candidate, and its
 /// satisfied wake fires once with the run conclusions.
-// app-test #[test]
+#[test]
 pub fn ci_completed_reminder_fires_once_with_run_conclusions() {
     let project = tempfile::TempDir::new().unwrap();
     // cas-be96: only a workflow the checkout defines is a watcher candidate.
@@ -441,7 +441,7 @@ pub fn ci_completed_reminder_fires_once_with_run_conclusions() {
 /// cas-73b89: hold, the awaited event during the hold, release, and the
 /// worker is woken with that event. Cancelling on hold left kind-hound-79
 /// with no wake for about an hour.
-// app-test #[test]
+#[test]
 pub fn held_worker_reminder_wakes_worker_with_event_caught_during_hold() {
     let temp = tempfile::TempDir::new().unwrap();
     let reminders: Arc<dyn cas_store::ReminderStore> =
@@ -489,7 +489,7 @@ pub fn held_worker_reminder_wakes_worker_with_event_caught_during_hold() {
 
 /// cas-923c / GH #1015: a missing worker pane is not a delegation to the
 /// supervisor. Only a retired supervisor's target can move to its successor.
-// app-test #[test]
+#[test]
 pub fn reminder_delivery_preserves_owner_and_target_across_retirement_cas_923c() {
     use cas_types::{Agent, AgentRole, AgentStatus};
 
@@ -696,7 +696,7 @@ pub fn operator_ask_deadline_fires_as_a_blocker_wake_cas_207e() {
 // cas-fcd4: event remind session scoping
 // -----------------------------------------------------------------------
 
-// app-test #[test]
+#[test]
 pub fn reminder_session_scope_blocks_foreign_factory_session() {
     assert!(
         !reminder_matches_factory_session(Some("session-a"), false, "session-b"),
@@ -708,7 +708,7 @@ pub fn reminder_session_scope_blocks_foreign_factory_session() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn reminder_session_scope_legacy_none_matches_any_session() {
     // Single-session / pre-cas-fcd4 rows keep working.
     assert!(reminder_matches_factory_session(None, false, "session-a"));
@@ -725,7 +725,7 @@ pub fn reminder_session_scope_legacy_none_matches_any_session() {
     ));
 }
 
-// app-test #[test]
+#[test]
 pub fn cross_session_reminder_bypasses_the_factory_session_gate() {
     assert!(reminder_matches_factory_session(
         Some("factory-session-a"),
@@ -734,7 +734,7 @@ pub fn cross_session_reminder_bypasses_the_factory_session_gate() {
     ));
 }
 
-// app-test #[test]
+#[test]
 pub fn matches_event_filter_task_id_still_works() {
     let reminder = cas_store::Reminder {
         id: 1,

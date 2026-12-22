@@ -1,6 +1,6 @@
 use super::*;
 
-// app-test #[test]
+#[test]
 pub fn test_delivery_recheck_drops_worker_idle_after_assignment() {
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
@@ -17,7 +17,7 @@ pub fn test_delivery_recheck_drops_worker_idle_after_assignment() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn test_delivery_recheck_drops_worker_idle_after_newer_supervisor_message() {
     let idle_since = chrono::Utc::now();
     let event = DirectorEvent::WorkerIdle {
@@ -42,7 +42,7 @@ pub fn test_delivery_recheck_drops_worker_idle_after_newer_supervisor_message() 
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn test_delivery_recheck_drops_ready_nudge_after_supervisor_contact() {
     let event = DirectorEvent::AgentRegistered {
         agent_id: "sess-id-abc123".to_string(),
@@ -59,7 +59,7 @@ pub fn test_delivery_recheck_drops_ready_nudge_after_supervisor_contact() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn test_delivery_recheck_drops_taskless_idle_after_active_task_assignment() {
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
@@ -88,7 +88,7 @@ pub fn test_delivery_recheck_drops_taskless_idle_after_active_task_assignment() 
 /// supervisor right after the worker was given the next one, and named
 /// that new task. A plain idle premise is withdrawn; a merge-required
 /// alert stays about its own parked task.
-// app-test #[test]
+#[test]
 pub fn idle_detected_on_one_task_never_names_a_later_assignment_gh_1731() {
     let lease = |id: &str, status| ActiveLeaseSummary {
         task_id: id.to_string(),
@@ -121,7 +121,7 @@ pub fn idle_detected_on_one_task_never_names_a_later_assignment_gh_1731() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn test_delivery_recheck_drops_stale_ready_and_blocked_signals() {
     let ready_event = DirectorEvent::AgentRegistered {
         agent_id: "sess-id-abc123".to_string(),
@@ -185,7 +185,7 @@ pub fn test_delivery_recheck_drops_stale_ready_and_blocked_signals() {
 /// through the `_` catch-all in `revalidate_event_for_delivery_with_focus` with no
 /// recheck, so the stale "You have been assigned a new task" prompt
 /// still went out for a task the worker (or supervisor) already closed.
-// app-test #[test]
+#[test]
 pub fn test_delivery_recheck_drops_task_assigned_for_already_closed_task() {
     let event = DirectorEvent::TaskAssigned {
         task_id: "cas-9789".to_string(),
@@ -207,7 +207,7 @@ pub fn test_delivery_recheck_drops_task_assigned_for_already_closed_task() {
 /// visibility-oriented `in_progress_tasks` bucket, but worker work is done.
 /// A stale assignment event must be dropped even when a different, genuinely
 /// Open task remains available for dispatch.
-// app-test #[test]
+#[test]
 pub fn test_delivery_recheck_drops_task_assigned_after_awaiting_merge_park() {
     let event = DirectorEvent::TaskAssigned {
         task_id: "cas-merge".to_string(),
@@ -245,7 +245,7 @@ pub fn test_delivery_recheck_drops_task_assigned_after_awaiting_merge_park() {
 /// The same detect-to-deliver status race applies to the director's
 /// worker-directed stalled/rescue nudge. Once close parks the task
 /// AwaitingMerge, only the supervisor merge prompt is valid.
-// app-test #[test]
+#[test]
 pub fn test_delivery_recheck_drops_worker_stalled_after_awaiting_merge_park() {
     let event = DirectorEvent::WorkerStalled {
         worker: "swift-fox".to_string(),
@@ -272,7 +272,7 @@ pub fn test_delivery_recheck_drops_worker_stalled_after_awaiting_merge_park() {
 /// fresh event carrying the new assignee would be correct, and that's a
 /// different (task_id, assignee) key handled by `detect_changes_at`'s own
 /// dedup guard, not this revalidation layer.
-// app-test #[test]
+#[test]
 pub fn test_delivery_recheck_drops_task_assigned_reassigned_to_other_worker() {
     let event = DirectorEvent::TaskAssigned {
         task_id: "cas-9789".to_string(),
@@ -291,7 +291,7 @@ pub fn test_delivery_recheck_drops_task_assigned_reassigned_to_other_worker() {
 /// Positive control: a genuinely still-valid assignment (task still Open
 /// and assigned to the same worker at delivery time) must survive
 /// revalidation and deliver normally — the fix must not over-suppress.
-// app-test #[test]
+#[test]
 pub fn test_delivery_recheck_keeps_task_assigned_when_still_valid() {
     let event = DirectorEvent::TaskAssigned {
         task_id: "cas-9789".to_string(),
@@ -318,7 +318,7 @@ pub fn test_delivery_recheck_keeps_task_assigned_when_still_valid() {
 /// Positive control: an in-progress task (rather than ready/Open) must
 /// also survive — `TaskAssigned` can be delivered slightly after the
 /// worker already called `task start`, moving the task to InProgress.
-// app-test #[test]
+#[test]
 pub fn test_delivery_recheck_keeps_task_assigned_when_in_progress() {
     let event = DirectorEvent::TaskAssigned {
         task_id: "cas-4321".to_string(),
@@ -348,7 +348,7 @@ pub fn test_delivery_recheck_keeps_task_assigned_when_in_progress() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn queued_worker_idle_is_dropped_if_assignment_lands_before_injection() {
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
@@ -382,7 +382,7 @@ pub fn queued_worker_idle_is_dropped_if_assignment_lands_before_injection() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn queued_worker_ready_is_dropped_if_assignment_lands_before_injection() {
     let event = DirectorEvent::AgentRegistered {
         agent_id: "sess-id-abc123".to_string(),
@@ -419,7 +419,7 @@ pub fn queued_worker_ready_is_dropped_if_assignment_lands_before_injection() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn test_worker_idle_suppressed_when_worker_absent_from_live_snapshot() {
     let event = DirectorEvent::WorkerIdle {
         worker: "stale-worker".to_string(),
@@ -487,7 +487,7 @@ fn make_data_with_in_progress(assignee: &str) -> DirectorData {
 /// (`live_worker_session_id`) still gates whether a prompt fires at all
 /// (cas-c790 defense-in-depth), it just isn't interpolated into the
 /// assignee field.
-// app-test #[test]
+#[test]
 pub fn test_worker_idle_assignee_uses_display_name() {
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
@@ -517,7 +517,7 @@ pub fn test_worker_idle_assignee_uses_display_name() {
 /// cas-889d: WorkerIdle must return None when the worker already has an
 /// in-progress task (ID-keyed assignee path). Prevents spurious idle nudges
 /// that race with actual work.
-// app-test #[test]
+#[test]
 pub fn test_889d_worker_idle_suppressed_when_busy_by_session_id() {
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
@@ -551,7 +551,7 @@ pub fn test_889d_worker_idle_suppressed_when_busy_by_session_id() {
 
 /// cas-889d: WorkerIdle must return None when the in-progress task uses the
 /// display-name as assignee (legacy manual assignment path).
-// app-test #[test]
+#[test]
 pub fn test_889d_worker_idle_suppressed_when_busy_by_display_name() {
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
@@ -596,7 +596,7 @@ pub fn test_889d_worker_idle_suppressed_when_busy_by_display_name() {
 /// no agents in this snapshot at all) — proving the predicate reads the
 /// task store directly and does not require a lease to recognize a real
 /// assignment.
-// app-test #[test]
+#[test]
 pub fn worker_now_has_real_assignment_true_for_in_progress_task_with_no_lease() {
     let data = make_data_with_in_progress("swift-fox");
     assert!(
@@ -608,7 +608,7 @@ pub fn worker_now_has_real_assignment_true_for_in_progress_task_with_no_lease() 
 
 /// Negative control: a worker with no matching task anywhere in the
 /// snapshot is not considered assigned.
-// app-test #[test]
+#[test]
 pub fn worker_now_has_real_assignment_false_for_unrelated_worker() {
     let data = make_data_with_in_progress("swift-fox");
     assert!(!worker_now_has_real_assignment(&data, "some-other-worker"));
@@ -618,7 +618,7 @@ pub fn worker_now_has_real_assignment_false_for_unrelated_worker() {
 /// mirrors the WorkerIdle guard's own "assigned-but-not-yet-started"
 /// gap coverage (the window between `task update assignee=` and
 /// `task start`).
-// app-test #[test]
+#[test]
 pub fn worker_now_has_real_assignment_true_for_open_assigned_task() {
     let mut data = make_data_with_in_progress("someone-else");
     data.in_progress_tasks.clear();
@@ -642,7 +642,7 @@ pub fn worker_now_has_real_assignment_true_for_open_assigned_task() {
 /// (cas-dbbb: `task mine` matches display name; session-id assignees get
 /// silently normalized back to it, so advertising the session id here
 /// just adds a spurious warning).
-// app-test #[test]
+#[test]
 pub fn test_agent_registered_assignee_uses_display_name() {
     let event = DirectorEvent::AgentRegistered {
         agent_id: "sess-id-abc123".to_string(),
@@ -669,7 +669,7 @@ pub fn test_agent_registered_assignee_uses_display_name() {
 
 /// cas-889d: AgentRegistered must return None when the worker already has an
 /// active in-progress task (reconnect after session restart).
-// app-test #[test]
+#[test]
 pub fn test_889d_agent_registered_suppressed_when_busy() {
     let event = DirectorEvent::AgentRegistered {
         agent_id: "sess-id-abc123".to_string(),
@@ -702,7 +702,7 @@ pub fn test_889d_agent_registered_suppressed_when_busy() {
 /// has an assigned Open (not yet InProgress) task. Without this, the director
 /// fires idle/registration nudges in the window between `task update assignee=X`
 /// (task stays Open) and the worker calling `task start` (task becomes InProgress).
-// app-test #[test]
+#[test]
 pub fn test_dbbb_idle_suppressed_when_worker_has_assigned_ready_task() {
     // ready_tasks (Open) with worker as the assignee — simulates the post-assign,
     // pre-start window.
@@ -783,7 +783,7 @@ pub fn test_dbbb_idle_suppressed_when_worker_has_assigned_ready_task() {
 
 /// Keep the event available for lifecycle reconciliation, without emitting
 /// a second direct prompt alongside the durable blocked episode.
-// app-test #[test]
+#[test]
 pub fn test_blocked_idle_uses_lifecycle_instead_of_a_second_prompt() {
     let blocked_task = TaskSummary {
         id: "task-blocked".to_string(),
@@ -859,7 +859,7 @@ pub fn test_blocked_idle_uses_lifecycle_instead_of_a_second_prompt() {
 /// assignee on an Open task in ready_tasks, with agent_id_to_name mapping the
 /// session ID to the worker's display name. This covers the chain()
 /// + session-ID path added in cas-dbbb.
-// app-test #[test]
+#[test]
 pub fn test_dbbb_idle_suppressed_via_session_id_in_ready_open_task() {
     let open_task = TaskSummary {
         id: "task-open-session-id".to_string(),
@@ -918,7 +918,7 @@ pub fn test_dbbb_idle_suppressed_via_session_id_in_ready_open_task() {
 /// cas-dbbb P2: AgentRegistered must be suppressed when the worker's session ID
 /// matches an assignee on an Open task in ready_tasks. This verifies the
 /// chain() + agent_id path added in cas-dbbb.
-// app-test #[test]
+#[test]
 pub fn test_dbbb_agent_registered_suppressed_via_session_id_in_ready_open_task() {
     let open_task = TaskSummary {
         id: "task-reg-session-id".to_string(),
@@ -979,7 +979,7 @@ pub fn test_dbbb_agent_registered_suppressed_via_session_id_in_ready_open_task()
 /// event detector already filters via is_worker_agent_name, but that gate can
 /// be bypassed when the supervisor's name ends up in worker_names on
 /// resume/reconnect paths (the recurrence pattern described in cas-c790).
-// app-test #[test]
+#[test]
 pub fn test_c790_worker_idle_never_fires_for_supervisor() {
     // The worker name in the event is the supervisor's name.
     let event = DirectorEvent::WorkerIdle {
@@ -1012,7 +1012,7 @@ pub fn test_c790_worker_idle_never_fires_for_supervisor() {
 
 /// cas-c790: WorkerIdle for a legitimate worker must still fire (not
 /// accidentally suppressed by the supervisor-name guard).
-// app-test #[test]
+#[test]
 pub fn test_c790_worker_idle_still_fires_for_real_workers() {
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
@@ -1057,7 +1057,7 @@ pub fn test_c790_worker_idle_still_fires_for_real_workers() {
 /// worker's MCP prefix (`mcp__cs__`).  The response instruction appended at
 /// the end must also use the Codex prefix so the worker can reply.
 
-// app-test #[test]
+#[test]
 pub fn idle_relays_and_merge_relays_use_the_status_verdict() {
     let prompt = Prompt {
         merge_ready: false, merge_alert: None,
@@ -1100,7 +1100,7 @@ pub fn idle_relays_and_merge_relays_use_the_status_verdict() {
 /// route through `factory action=worktree_merge`, and never emit manual
 /// `gh pr create` or `gh pr merge` instructions. Without any dispatch/pipeline
 /// state, protected `main` retains the PR route (negative control).
-// app-test #[test]
+#[test]
 pub fn cas_3d12_worker_idle_merge_alert_reports_dispatch_state_without_manual_pr_path() {
     use cas_factory::MergePipelineState;
     use cas_types::{VerificationDispatchState, VerificationStatus};

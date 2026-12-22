@@ -57,7 +57,7 @@ impl CiTransport for Fake<'_> {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn failing_job_names_the_job_and_its_failed_step() {
     let with_step = Fake {
         job: Some("Fast Validation — CI tiers"),
@@ -115,7 +115,7 @@ pub fn failing_job_names_the_job_and_its_failed_step() {
 /// shard and is named, by its libtest line or by nextest's `TRY 2 FAIL`
 /// alone. A test that passed on its retry printed its first failure too; it
 /// is not named.
-// app-test #[test]
+#[test]
 pub fn queue_retry_names_only_tests_that_failed_twice_cas_503b() {
     const RED: &str = "gates::registry_tests::every_registered_refusal_site_emits_its_code";
     const LOG: &str = "  TRY 1 FAIL [   0.473s] ( 587/2079) cas hub_clean_home_test::keeps_its_pid
@@ -137,7 +137,7 @@ test gates::registry_tests::every_registered_refusal_site_emits_its_code ... FAI
     assert_eq!(crate::factory::daemon::runtime::ci_watch::failing_tests(&status_only).collect::<Vec<_>>(), [RED]);
 }
 
-// app-test #[test]
+#[test]
 pub fn failing_job_degrades_to_none_without_a_run_or_a_readable_job() {
     let job = Fake {
         job: Some("macOS Check"),
@@ -163,7 +163,7 @@ pub fn failing_job_degrades_to_none_without_a_run_or_a_readable_job() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn supervisor_prs_track_open_epics_on_epic_branches_only() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -212,7 +212,7 @@ pub fn supervisor_prs_track_open_epics_on_epic_branches_only() {
 /// cas-f2ea: the entry ahead counts as the possible cause when it failed the
 /// same job, is still running, or cannot be read; only a clear entry ahead or
 /// one that failed a different job lets this run spend the repair cycle.
-// app-test #[test]
+#[test]
 pub fn ahead_may_be_cause_blames_same_job_running_or_unreadable_entries_ahead() {
     use crate::factory::daemon::runtime::ci_watch::AheadEntry;
     let blamed = |ahead_job, ahead| {
@@ -226,7 +226,7 @@ pub fn ahead_may_be_cause_blames_same_job_running_or_unreadable_entries_ahead() 
     assert!(!blamed(None, AheadEntry::Clear), "no failed entry ahead");
 }
 
-// app-test #[test]
+#[test]
 pub fn deliveries_skip_a_parked_task_whose_pr_merge_is_recorded_cas_c24e() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -256,7 +256,7 @@ pub fn deliveries_skip_a_parked_task_whose_pr_merge_is_recorded_cas_c24e() {
 /// PR #2673 was removed for `checks_timed_out`; each goes back in the queue
 /// once per head without waking anyone. A red test never does, and a second
 /// exit on the same head, or a requeue GitHub refuses, is relayed.
-// app-test #[test]
+#[test]
 pub fn infra_only_queue_exit_requeues_once_per_head_cas_dab7() {
     use crate::factory::daemon::runtime::ci_watch::{AheadEntry, MergeQueueEjection};
     const LOST: &str = "The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error.";

@@ -2,7 +2,7 @@
 //! worker_status and delivery validation with task close. The factory app
 //! installs their host when the library loads.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -52,23 +52,14 @@ impl Observation {
     }
 }
 
-pub struct WorkerTranscript {
-    pub transcript_path: Option<PathBuf>,
-    pub cli: SupervisorCli,
-}
-
 pub struct StallEvidence {
     pub executing: bool,
     pub worktree_activity_age: Option<Duration>,
 }
 
 pub trait DirectorHost: Send + Sync {
-    fn resolve_worker_transcript(&self, cas_root: &Path, worker: &str) -> Option<WorkerTranscript>;
-    fn transcript_fresh_window(&self) -> Duration;
     fn activity_fresh_window(&self, cli: SupervisorCli) -> Duration;
-    fn transcript_mtime_age(&self, path: &Path) -> Option<Duration>;
     fn transcript_has_in_flight_tool_call(&self, path: &Path, cli: SupervisorCli) -> bool;
-    fn child_progress(&self, agent: &Agent, now: DateTime<Utc>) -> Option<DateTime<Utc>>;
     fn worker_liveness_for_agent(
         &self,
         cas_root: &Path,

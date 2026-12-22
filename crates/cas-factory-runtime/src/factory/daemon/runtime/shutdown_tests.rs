@@ -6,7 +6,6 @@
 //! it signalled the pane. These tests drive the real queue row, the real
 //! pending-spawn consumer and real PTY processes under that condition.
 use super::test_mcp_hooks::test_hooks;
-use super::super::mcp_hooks::mcp;
 use super::super::imports::*;
 use super::delivery::delivery_host;
 use super::provisioning_tests::daemon;
@@ -390,7 +389,7 @@ pub fn detached_factory_attach_and_later_resize_use_the_owner_terminal_cas_9631(
     );
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn full_viewer_resize_does_not_debounce_the_owner_cas_4fde() {
     use std::io::Write;
     use std::os::unix::net::UnixStream;
@@ -437,7 +436,7 @@ pub async fn full_viewer_resize_does_not_debounce_the_owner_cas_4fde() {
     }
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn same_size_keyboard_takeover_does_not_debounce_cas_4fde() {
     use std::io::Write;
     use std::os::unix::net::UnixStream;
@@ -505,7 +504,7 @@ pub async fn same_size_keyboard_takeover_does_not_debounce_cas_4fde() {
 /// 80x24 kept it. Beside one worker that leaves the supervisor 22 columns, where Codex cuts its
 /// empty prompt short. Once no dashboard is attached, the headless terminal leaves it room, even
 /// when the dashboard's last resize arrives with its detach.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn a_headless_daemon_leaves_the_supervisor_room_for_its_prompt() {
     use std::io::Write;
     use std::os::unix::net::UnixStream;
@@ -1117,7 +1116,7 @@ pub async fn mixed_shutdown_survives_a_busy_shared_connection_cas_bc52() {
 /// its Claude account holds a malformed `.claude.json`. Relaunch preflight
 /// must catch that failure while the old worker still runs (cas-08e6), even
 /// when this pass's store-wait budget is spent.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn recycle_under_a_spent_budget_keeps_an_unlaunchable_worker_running_cas_08e6() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
@@ -1376,7 +1375,7 @@ pub async fn recycle_waits_silently_for_a_pending_close_cas_8a12() {
 /// cas-033a: a recycle whose recipe routing policy refuses never stops the
 /// worker. The row still ends `failed` and the supervisor still hears why,
 /// even under a spent pass budget.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn recycle_with_a_refused_recipe_keeps_the_worker_running_cas_033a() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
@@ -1466,7 +1465,7 @@ async fn ingest_spawn_rows(daemon: &mut FactoryDaemon, rows: usize) {
 /// first one's half-built replacement: it failed with "not found" or "already
 /// active", told the supervisor the recycle did not take effect, and released
 /// the worker's task, so the replacement booted with nothing to resume.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn a_duplicate_recycle_leaves_the_replacement_and_its_task_binding_alone_cas_83b8() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
@@ -1668,7 +1667,7 @@ pub async fn ct2_p2_requested_shutdown_one_receipt_cas_b06f() {
 /// still showed the old session's transcript"), so the operator could not see
 /// what the relaunched Codex actually printed. A successful stop drops its
 /// buffer; a refused launch must preserve the still-running session instead.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn recycle_refusal_preserves_the_running_sessions_pane_buffer_cas_08e6() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
@@ -2684,7 +2683,7 @@ async fn long_transcript_recycle(register_replacement: bool, cli: cas_mux::Super
             let boundary = crate::factory_context_reset::worker_recycle_boundary(&cas_dir, &factory_session, NAME).unwrap();
             let retired_at: std::time::SystemTime = (boundary - chrono::Duration::seconds(10)).into();
             std::fs::File::open(&rollout).unwrap().set_modified(retired_at).unwrap();
-            let path = mcp().worker_transcript_path_for_agent(&cas_dir, &replacement).unwrap();
+            let path = cas_observe::transcripts::worker_transcript_path_for_agent(&cas_dir, &replacement).unwrap();
             assert_eq!(test_hooks().worker_context_usage(&cas_dir, &replacement, &path), None);
             // Valid current-session usage can precede CAS registration.
             write_usage(427372);

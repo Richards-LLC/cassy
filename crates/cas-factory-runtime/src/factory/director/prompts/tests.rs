@@ -111,7 +111,7 @@ fn claude() -> SupervisorCli {
 /// cas-6db4: a delivery whose declared target is protected main gets the
 /// pull-request + merge-queue path, never "merge and push main locally".
 /// An epic target keeps the local merge steps.
-// app-test #[test]
+#[test]
 pub fn merge_required_for_protected_main_names_the_pr_path_cas_6db4() {
     assert!(target_is_protected_default("origin/main"));
     assert!(target_is_protected_default("master"));
@@ -122,7 +122,7 @@ pub fn merge_required_for_protected_main_names_the_pr_path_cas_6db4() {
 /// cas-03ff: the MERGE REQUIRED nudge names the task's resolved merge
 /// target (the epic branch when the lane is bundled there) and never
 /// subordinates operator chat, in either variant.
-// app-test #[test]
+#[test]
 pub fn merge_required_nudge_names_the_resolved_target_without_a_chat_rule() {
     let task = ActiveLeaseSummary {
         task_id: "cas-8d38".to_string(),
@@ -154,7 +154,7 @@ pub fn merge_required_nudge_names_the_resolved_target_without_a_chat_rule() {
 /// cas-c145: AwaitingMerge idle must be an actionable merge-queue event
 /// (task + factory branch + epic target + next action), not a vague
 /// "resolve the rejection" hint. Push-based — no polling loop wording.
-// app-test #[test]
+#[test]
 pub fn test_c145_awaiting_merge_idle_is_actionable_merge_queue_prompt() {
     let worker = "recipe{a,b}!e";
     let epic_branch = "epic/general-dosha-recipes-dual-mode-generation-standal-cas-4c77";
@@ -239,7 +239,7 @@ pub fn test_c145_awaiting_merge_idle_is_actionable_merge_queue_prompt() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn merge_verdict_owns_completion_across_harnesses_and_targets() {
     for supervisor_cli in [
         SupervisorCli::Claude,
@@ -325,7 +325,7 @@ pub fn merge_verdict_owns_completion_across_harnesses_and_targets() {
 
 /// cas-c145 characterization: non-merge close rejections keep the
 /// informational wording (not the merge-queue template).
-// app-test #[test]
+#[test]
 pub fn test_c145_non_merge_close_rejection_stays_informational() {
     let rejection = "CODE REVIEW REQUIRED";
     let event = DirectorEvent::WorkerIdle {
@@ -373,7 +373,7 @@ pub fn test_c145_non_merge_close_rejection_stays_informational() {
 /// an event enqueued with no task must now be dropped if an assignment
 /// lands later, while a close-rejected event that already named its parked
 /// task must survive and remain actionable.
-// app-test #[test]
+#[test]
 pub fn test_worker_idle_awaiting_merge_close_rejected_survives_revalidate_and_names_task() {
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
@@ -454,7 +454,7 @@ pub fn test_worker_idle_awaiting_merge_close_rejected_survives_revalidate_and_na
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_4b26f_staged_batch_suppresses_merge_nag() {
     let dir = tempfile::tempdir().unwrap();
     let cas_root = dir.path().join(".cas");

@@ -6,89 +6,8 @@ pub use cas_factory_runtime::factory::daemon::runtime::ci_watch::tests::*;
 use cas_factory_runtime::factory::daemon::runtime::ci_watch::tests as real;
 
 #[test]
-fn a_held_exit_confirms_against_github_not_the_shared_snapshot_cas_c24e() {
-    real::a_held_exit_confirms_against_github_not_the_shared_snapshot_cas_c24e();
-}
-
-#[test]
-fn a_queue_exit_without_a_failed_run_waits_one_confirming_poll_cas_73fa() {
-    real::a_queue_exit_without_a_failed_run_waits_one_confirming_poll_cas_73fa();
-}
-
-#[test]
-fn a_red_run_at_the_tip_names_its_failed_job_cas_c188() {
-    real::a_red_run_at_the_tip_names_its_failed_job_cas_c188();
-}
-
-#[test]
-fn a_red_run_for_a_commit_that_is_not_the_branch_tip_is_silent_cas_c188() {
-    real::a_red_run_for_a_commit_that_is_not_the_branch_tip_is_silent_cas_c188();
-}
-
-#[test]
-fn a_run_with_only_cancelled_jobs_is_not_red_cas_c188() {
-    real::a_run_with_only_cancelled_jobs_is_not_red_cas_c188();
-}
-
-#[test]
-fn auto_merge_arm_loss_after_green_checks_is_one_episode() {
-    real::auto_merge_arm_loss_after_green_checks_is_one_episode();
-}
-
-#[test]
-fn cas_233e_housekeeping_cannot_hide_ci_failure_or_pollute_suppressed_history() {
-    real::cas_233e_housekeeping_cannot_hide_ci_failure_or_pollute_suppressed_history();
-}
-
-#[test]
-fn cas_233e_only_ci_push_and_merge_group_define_branch_verdict() {
-    real::cas_233e_only_ci_push_and_merge_group_define_branch_verdict();
-}
-
-#[test]
-fn cas_233e_watchdog_failure_is_not_main_ci_and_enqueues_no_relay() {
-    real::cas_233e_watchdog_failure_is_not_main_ci_and_enqueues_no_relay();
-}
-
-#[test]
-fn cas_cd42_reuses_actual_poll_records_without_inventing_missing_pr_urls() {
-    real::cas_cd42_reuses_actual_poll_records_without_inventing_missing_pr_urls();
-}
-
-#[test]
-fn ci_completed_carries_a_failure_conclusion() {
-    real::ci_completed_carries_a_failure_conclusion();
-}
-
-#[test]
-fn ci_completed_filter_needs_the_full_sha() {
-    real::ci_completed_filter_needs_the_full_sha();
-}
-
-#[test]
-fn ci_completed_is_pending_until_every_run_completes() {
-    real::ci_completed_is_pending_until_every_run_completes();
-}
-
-#[test]
 fn ci_completed_settles_on_check_runs_through_gh_cas_ae6a() {
     real::ci_completed_settles_on_check_runs_through_gh_cas_ae6a();
-}
-
-#[test]
-fn ci_completed_wakes_within_a_minute() {
-    real::ci_completed_wakes_within_a_minute();
-}
-
-#[cfg(unix)]
-#[test]
-fn ci_watch_moved_origin_ignores_upstream_cas_28c8() {
-    real::ci_watch_moved_origin_ignores_upstream_cas_28c8();
-}
-
-#[test]
-fn delivery_pr_observation_ignores_stale_head_from_a_reused_branch() {
-    real::delivery_pr_observation_ignores_stale_head_from_a_reused_branch();
 }
 
 #[test]
@@ -97,104 +16,8 @@ fn delivery_wake_arms_no_ci_watch_that_cannot_fire_cas_be96() {
 }
 
 #[test]
-fn external_target_branch_drops_remote_tracking_prefix() {
-    real::external_target_branch_drops_remote_tracking_prefix();
-}
-
-#[test]
-fn external_wake_filters_have_durable_branch_and_tag_shapes() {
-    real::external_wake_filters_have_durable_branch_and_tag_shapes();
-}
-
-#[test]
-fn external_wake_git_probe_uses_fresh_origin_and_reports_observation() {
-    real::external_wake_git_probe_uses_fresh_origin_and_reports_observation();
-}
-
-#[test]
-fn failed_completed_live_lane_emits_a_relay_with_job_and_test() {
-    real::failed_completed_live_lane_emits_a_relay_with_job_and_test();
-}
-
-#[test]
-fn failed_merge_group_ejection_is_once_per_episode_and_rearms_on_requeue() {
-    real::failed_merge_group_ejection_is_once_per_episode_and_rearms_on_requeue();
-}
-
-#[test]
-fn failed_required_pr_lane_run_matches_current_head_and_delivery() {
-    real::failed_required_pr_lane_run_matches_current_head_and_delivery();
-}
-
-#[test]
-fn gh_delivery_pull_request_query_parses_stubbed_gh_output() {
-    real::gh_delivery_pull_request_query_parses_stubbed_gh_output();
-}
-
-#[test]
-fn gh_reads_job_timeouts_and_known_flakes_cas_e722() {
-    real::gh_reads_job_timeouts_and_known_flakes_cas_e722();
-}
-
-#[test]
-fn green_runs_are_silent_without_expensive_job_lookup() {
-    real::green_runs_are_silent_without_expensive_job_lookup();
-}
-
-#[cfg(unix)]
-#[test]
-fn main_red_is_seen_on_the_first_poll_cas_5a84() {
-    real::main_red_is_seen_on_the_first_poll_cas_5a84();
-}
-
-#[test]
-fn mark_merged_failures_names_the_branch_that_contains_the_red_commit() {
-    real::mark_merged_failures_names_the_branch_that_contains_the_red_commit();
-}
-
-#[test]
-fn merged_delivery_pr_observation_carries_pr_and_merge_commit() {
-    real::merged_delivery_pr_observation_carries_pr_and_merge_commit();
-}
-
-#[test]
-fn newest_red_run_is_the_only_alert_and_names_suppressed_range() {
-    real::newest_red_run_is_the_only_alert_and_names_suppressed_range();
-}
-
-#[test]
 fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
     real::parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1();
-}
-
-#[test]
-fn parked_deliveries_cost_one_pr_read_a_poll_however_many_cas_a9eb() {
-    real::parked_deliveries_cost_one_pr_read_a_poll_however_many_cas_a9eb();
-}
-
-#[test]
-fn pr_lane_failure_dedupe_is_pr_head_scoped() {
-    real::pr_lane_failure_dedupe_is_pr_head_scoped();
-}
-
-#[test]
-fn red_run_followed_by_green_is_silent_without_failed_run_lookups() {
-    real::red_run_followed_by_green_is_silent_without_failed_run_lookups();
-}
-
-#[test]
-fn red_run_on_a_merged_lane_is_a_blocker_naming_the_integration_branch() {
-    real::red_run_on_a_merged_lane_is_a_blocker_naming_the_integration_branch();
-}
-
-#[test]
-fn red_run_receipt_survives_delivery_cleanup_and_reopened_watch_cycle() {
-    real::red_run_receipt_survives_delivery_cleanup_and_reopened_watch_cycle();
-}
-
-#[test]
-fn repeat_failure_has_one_stable_branch_sha_dedupe_key() {
-    real::repeat_failure_has_one_stable_branch_sha_dedupe_key();
 }
 
 #[test]
@@ -203,31 +26,11 @@ fn replaced_delivery_ci_watch_ends_but_explicit_reminder_stays_cas_33fb() {
 }
 
 #[test]
-fn retry_passed_test_files_one_deletion_task_cas_503b() {
-    real::retry_passed_test_files_one_deletion_task_cas_503b();
-}
-
-#[test]
 fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
     real::same_sha_rerun_arms_a_new_completion_once_cas_f16b();
 }
 
 #[test]
-fn stale_head_and_other_checks_do_not_create_pr_lane_failure() {
-    real::stale_head_and_other_checks_do_not_create_pr_lane_failure();
-}
-
-#[test]
-fn two_daemons_share_one_merge_queue_listing_per_repo_per_minute_cas_c24e() {
-    real::two_daemons_share_one_merge_queue_listing_per_repo_per_minute_cas_c24e();
-}
-
-#[test]
 fn two_subscribers_on_one_sha_cost_one_fetch_and_a_304_costs_no_quota_cas_2c0b8() {
     real::two_subscribers_on_one_sha_cost_one_fetch_and_a_304_costs_no_quota_cas_2c0b8();
-}
-
-#[test]
-fn unavailable_auth_or_transport_is_a_nonfatal_result() {
-    real::unavailable_auth_or_transport_is_a_nonfatal_result();
 }

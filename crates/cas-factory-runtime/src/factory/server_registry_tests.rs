@@ -78,7 +78,7 @@ impl Drop for ProcessTreeGuard {
 /// stopping only its registered wrapper pid used to return success while this
 /// child (and its own children) stayed alive.
 #[cfg(target_os = "linux")]
-// app-test #[test]
+#[test]
 pub fn server_stop_reaps_script_wrapped_cas_factory_descendants() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -188,7 +188,7 @@ pub fn server_stop_reaps_script_wrapped_cas_factory_descendants() {
 /// registry-owned group so one stop cannot leave the grandchild holding a
 /// database connection.
 #[cfg(target_os = "linux")]
-// app-test #[test]
+#[test]
 pub fn server_stop_reaps_a_nested_grandchild() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().join("registry");
@@ -244,7 +244,7 @@ pub fn server_stop_reaps_a_nested_grandchild() {
 }
 
 /// AC1: register, query, stop — the end-to-end shape a supervisor sees.
-// app-test #[test]
+#[test]
 pub fn start_records_ownership_then_list_and_stop_resolve_it() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().join("cas");
@@ -297,7 +297,7 @@ pub fn start_records_ownership_then_list_and_stop_resolve_it() {
 /// The server must outlive the tool call that started it — it is reparented,
 /// not held as a child of the MCP process, and it must not be left a zombie
 /// that `list` would misreport as running.
-// app-test #[test]
+#[test]
 pub fn started_server_is_reparented_and_never_a_zombie_child() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().to_path_buf();
@@ -321,7 +321,7 @@ pub fn started_server_is_reparented_and_never_a_zombie_child() {
 /// GH #1850: a finite macOS eval (no cgroup) exited normally, then
 /// server_stop called the fresh record legacy and refused to retire it.
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn stop_retires_an_exited_workload_by_its_recorded_scope_and_refuses_legacy() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().to_path_buf();
@@ -357,7 +357,7 @@ pub fn stop_retires_an_exited_workload_by_its_recorded_scope_and_refuses_legacy(
 }
 
 /// AC: "dead pids are marked dead, not resurrected."
-// app-test #[test]
+#[test]
 pub fn refresh_marks_dead_pids_dead_and_never_resurrects_them() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().to_path_buf();
@@ -394,7 +394,7 @@ pub fn refresh_marks_dead_pids_dead_and_never_resurrects_them() {
 
 /// The fingerprint is what stands between this registry and killing a
 /// bystander that inherited a recycled pid. A mismatch must refuse, not kill.
-// app-test #[test]
+#[test]
 pub fn stop_refuses_to_signal_a_reused_pid() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().to_path_buf();
@@ -427,7 +427,7 @@ pub fn stop_refuses_to_signal_a_reused_pid() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn start_rejects_an_empty_command_and_a_missing_cwd() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().to_path_buf();
@@ -446,7 +446,7 @@ pub fn start_rejects_an_empty_command_and_a_missing_cwd() {
 
 /// Output must never reach the caller's stdio: the MCP server speaks protocol
 /// there, and a dev server's banner would corrupt the stream.
-// app-test #[test]
+#[test]
 pub fn server_output_is_captured_to_a_log_not_inherited() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().to_path_buf();
@@ -477,7 +477,7 @@ pub fn server_output_is_captured_to_a_log_not_inherited() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn ids_and_log_names_cannot_escape_the_registry_directory() {
     assert_eq!(sanitize_component("../../etc/passwd"), "etc-passwd");
     assert_eq!(sanitize_component("dev server!"), "dev-server");
@@ -487,7 +487,7 @@ pub fn ids_and_log_names_cannot_escape_the_registry_directory() {
     assert!(generate_id("///", 7).starts_with("srv-server-7-"));
 }
 
-// app-test #[test]
+#[test]
 pub fn a_corrupt_record_does_not_blind_the_listing() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().to_path_buf();
@@ -507,7 +507,7 @@ pub fn a_corrupt_record_does_not_blind_the_listing() {
 
 /// History ages out; a live entry never does, however old — forgetting a
 /// running server would recreate the ambient orphan this registry replaces.
-// app-test #[test]
+#[test]
 pub fn prune_history_drops_old_terminal_entries_and_never_live_ones() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().to_path_buf();
@@ -545,7 +545,7 @@ pub fn prune_history_drops_old_terminal_entries_and_never_live_ones() {
     let _ = stop(&cas_root, &live);
 }
 
-// app-test #[test]
+#[test]
 pub fn forget_removes_only_the_named_record_and_is_idempotent() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().to_path_buf();
@@ -575,7 +575,7 @@ pub fn forget_removes_only_the_named_record_and_is_idempotent() {
 /// The escape is asserted structurally rather than by killing the caller's
 /// group — that group contains the test runner.
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn every_server_leaves_the_callers_process_group() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().to_path_buf();
@@ -633,7 +633,7 @@ pub fn every_server_leaves_the_callers_process_group() {
 /// A shared server whose `setsid` did not take (so it is still in the caller's
 /// group) must never have its group signalled — the fallback is pid-only.
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn a_shared_server_still_in_the_callers_group_is_never_killpg_ed() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().to_path_buf();
@@ -657,7 +657,7 @@ pub fn a_shared_server_still_in_the_callers_group_is_never_killpg_ed() {
 /// cgroup tier: the one containment tier with no escape hatch. The fake scope
 /// backend models the worker and shared scopes so this test never writes a host
 /// cgroup or signals a process through cgroup teardown.
-// app-test #[test]
+#[test]
 pub fn shared_server_uses_a_sibling_scope_that_survives_worker_reap() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().to_path_buf();
@@ -724,7 +724,7 @@ pub fn shared_server_uses_a_sibling_scope_that_survives_worker_reap() {
 /// into another scope has stopped. Exercise the production stop adapter without
 /// writing a host cgroup; only the fingerprinted owned process may be killed.
 #[cfg(target_os = "linux")]
-// app-test #[test]
+#[test]
 pub fn server_stop_reaps_owned_process_outside_original_scope_and_spares_control() {
     struct OwnedProcessGuard(RegisteredServer);
     impl Drop for OwnedProcessGuard {
@@ -865,19 +865,19 @@ esac
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn cas_9723_stop_docker_run_reaps_daemon_owned_container() {
     docker_stop_fixture(false, false);
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn cas_9723_stop_docker_run_after_client_exit() {
     docker_stop_fixture(true, false);
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn cas_9723_stop_docker_container_spares_reused_client_pid() {
     docker_stop_fixture(false, true);
 }
@@ -957,19 +957,19 @@ esac
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn cas_7694_detached_docker_start_checks_container_instead_of_client() {
     detached_docker_start_fixture(Some(true));
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn cas_7694_detached_docker_exited_container_fails_with_log_tail() {
     detached_docker_start_fixture(Some(false));
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn cas_7694_detached_docker_missing_container_fails_with_log_tail() {
     detached_docker_start_fixture(None);
 }

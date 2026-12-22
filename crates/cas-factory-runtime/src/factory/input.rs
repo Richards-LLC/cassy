@@ -176,17 +176,17 @@ impl FeedbackCategory {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use crate::factory::input::*;
 
-    // app-test #[test]
+    #[test]
     pub fn test_input_mode_default() {
         let mode = InputMode::default();
         assert!(matches!(mode, InputMode::Normal));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_input_mode_is_pane_select() {
         assert!(!InputMode::Normal.is_pane_select());
         assert!(!InputMode::Inject.is_pane_select());
@@ -195,7 +195,7 @@ pub mod tests {
         assert!(!InputMode::Resize.is_pane_select());
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_input_mode_is_feedback() {
         assert!(!InputMode::Normal.is_feedback());
         assert!(!InputMode::Inject.is_feedback());
@@ -204,7 +204,7 @@ pub mod tests {
         assert!(!InputMode::Resize.is_feedback());
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_input_mode_is_resize() {
         assert!(!InputMode::Normal.is_resize());
         assert!(!InputMode::Inject.is_resize());
@@ -213,7 +213,7 @@ pub mod tests {
         assert!(InputMode::Resize.is_resize());
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_input_mode_is_terminal() {
         assert!(!InputMode::Normal.is_terminal());
         assert!(!InputMode::Inject.is_terminal());
@@ -223,7 +223,7 @@ pub mod tests {
         assert!(InputMode::Terminal.is_terminal());
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_layout_sizes_default() {
         let sizes = LayoutSizes::default();
         assert_eq!(sizes.workers, 50);
@@ -231,7 +231,7 @@ pub mod tests {
         assert_eq!(sizes.sidecar, 20);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_feedback_category_all() {
         let all = FeedbackCategory::all();
         assert_eq!(all.len(), 4);
@@ -241,7 +241,7 @@ pub mod tests {
         assert!(all.contains(&FeedbackCategory::Other));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_feedback_category_next() {
         assert_eq!(FeedbackCategory::Bug.next(), FeedbackCategory::Suggestion);
         assert_eq!(
@@ -252,7 +252,7 @@ pub mod tests {
         assert_eq!(FeedbackCategory::Other.next(), FeedbackCategory::Bug);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_feedback_category_prev() {
         assert_eq!(FeedbackCategory::Bug.prev(), FeedbackCategory::Other);
         assert_eq!(FeedbackCategory::Suggestion.prev(), FeedbackCategory::Bug);

@@ -158,7 +158,7 @@ pub fn task_status_icon(status: TaskStatus) -> &'static str {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use std::collections::HashMap;
 
@@ -222,7 +222,7 @@ pub mod tests {
     /// test always built agents with `current_task: None`, so it exercised
     /// only the assignee-fallback branch. This is the common-case path a
     /// healthy worker hits every render.
-    // app-test #[test]
+    #[test]
     pub fn find_agent_in_progress_task_resolves_via_current_task_id() {
         let agent = agent("agent-1", "swift-fox", Some("cas-1234"));
         // Deliberately give the matching task a DIFFERENT assignee than the
@@ -243,7 +243,7 @@ pub mod tests {
     /// A stale `current_task` (task no longer in `in_progress_tasks`, e.g.
     /// just closed) must fall through to the assignee-based lookup rather
     /// than returning `None` outright.
-    // app-test #[test]
+    #[test]
     pub fn find_agent_in_progress_task_falls_back_when_current_task_id_is_stale() {
         let agent = agent("agent-1", "swift-fox", Some("cas-9999"));
         let data = data(vec![task("cas-1234", Some("agent-1"))]);
@@ -258,7 +258,7 @@ pub mod tests {
     }
 
     /// Negative control: no `current_task` and no matching assignee → `None`.
-    // app-test #[test]
+    #[test]
     pub fn find_agent_in_progress_task_returns_none_when_nothing_matches() {
         let agent = agent("agent-1", "swift-fox", None);
         let data = data(vec![task("cas-1234", Some("someone-else"))]);

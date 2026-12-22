@@ -669,6 +669,15 @@ fn render_snapshot(
             idle += 1;
         }
     }
+    // cas-244b8b12: what can start beside the running work. One line, three
+    // ids at most; none when nothing can start or no worker slot is free.
+    // Reused for up to a minute while no task starts or ends.
+    let start = crate::start_advice::for_turn(root, session, tasks.as_ref(), &all_tasks);
+    let start = if start.is_empty() {
+        String::new()
+    } else {
+        format!("\n{}", short(&format!("can start now: {start}"), 260))
+    };
     let train: Vec<(String, String)> = Vec::new();
     let reminders = crate::store::open_reminder_store(root)?.list_all_pending()?;
     let mut reminders: Vec<_> = reminders
@@ -728,7 +737,7 @@ fn render_snapshot(
         .map(|oldest| format!("\nwatchdog: {unread} unread, unchanged · oldest msg {oldest}"))
         .unwrap_or_default();
     let text = format!(
-        "<cas-state>\n{}\n{}\n{}\nworkers: {executing} executing · {idle} idle · {blocked} blocked · {stalled} stalled\n{}\n{}{quota}{watchdog}\n</cas-state>",
+        "<cas-state>\n{}\n{}\n{}\nworkers: {executing} executing · {idle} idle · {blocked} blocked · {stalled} stalled{start}\n{}\n{}{quota}{watchdog}\n</cas-state>",
         line("asks", &asks, 240),
         merge_error
             .map(|error| format!("merge: unavailable ({error})"))

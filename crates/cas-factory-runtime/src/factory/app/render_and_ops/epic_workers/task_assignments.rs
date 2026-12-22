@@ -206,8 +206,9 @@ fn reset_stale_preassign_holder(
     clear_departed_block(&*store, &task.id);
     // Reset settles only the retired identities captured above. A replacement
     // that wins between persistence and this cloud call must keep its claim.
+    let holder_name = cas_runtime::agent_liveness::assignee_agent_name(&registered_agents, holder);
     let retired_ids: std::collections::HashSet<_> = registered_agents.iter()
-        .filter(|agent| agent.name == holder_name).map(|agent| agent.id.clone()).collect();
+        .filter(|agent| cas_types::task_assignee_matches(Some(holder_name), "", &agent.name)).map(|agent| agent.id.clone()).collect();
     {
         let cas_dir = cas_dir.to_path_buf();
         let task_id = task.id.clone();

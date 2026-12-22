@@ -206,15 +206,21 @@ pub fn has_live_agent_named<'a>(agents: impl IntoIterator<Item = &'a Agent>, nam
         .any(|agent| agent.name == name && evaluate_supervision_liveness(agent).is_live())
 }
 
-/// Whether a live agent holds a task assigned to `assignee`, stored as an id or a name.
-///
-/// An id resolves to its registered name first, so an older stale registration
-/// cannot mask a live respawn that kept the name.
-pub fn has_live_assignee(agents: &[Agent], assignee: &str) -> bool {
-    let name = agents
+/// The registered name of the agent `assignee` means, whether it is stored as
+/// an id or a name. An unregistered assignee is returned unchanged.
+pub fn assignee_agent_name<'a>(agents: &'a [Agent], assignee: &'a str) -> &'a str {
+    agents
         .iter()
         .find(|agent| cas_types::task_assignee_matches(Some(assignee), &agent.id, ""))
-        .map_or(assignee, |agent| agent.name.as_str());
+        .map_or(assignee, |agent| agent.name.as_str())
+}
+
+/// Whether a live agent holds a task assigned to `assignee`, stored as an id or a name.
+///
+/// Every row with the holder's name counts, so an older stale registration
+/// cannot mask a live respawn that kept the name.
+pub fn has_live_assignee(agents: &[Agent], assignee: &str) -> bool {
+    let name = assignee_agent_name(agents, assignee);
     agents.iter().any(|agent| {
         cas_types::task_assignee_matches(Some(name), "", &agent.name)
             && evaluate_supervision_liveness(agent).is_live()

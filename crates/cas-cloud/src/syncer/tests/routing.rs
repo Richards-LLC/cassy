@@ -263,3 +263,106 @@ async fn team_pull_survives_a_write_lock_held_past_the_busy_wait_cas_581f() {
     assert!(queue.list_conflicts(10).unwrap().iter().any(|row| row.entity_id == "cas-busy-foreign"),
         "foreign row was not parked after the retry");
 }
+
+/// cas-4b3a2: a pulled row whose local write failed was an anonymous error, and
+/// the saved position moved past it. The position still moves, and the error
+/// must name the row.
+async fn unsaved_pulled_rows_are_reported(team: bool) {
+    use crate::store::{
+        open_commit_link_store, open_event_store, open_file_change_store, open_prompt_store,
+        open_rule_store_local, open_skill_store_local, open_spec_store, open_store_local,
+        open_task_store_local,
+    };
+    use crate::types::{Entry, Rule, Skill};
+    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig};
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const PROJECT: &str = "unsaved-rows";
+    const TEAM: &str = "team-1";
+    const PULLED_AT: &str = "2026-12-01T12:10:00Z";
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let owned = |mut row: serde_json::Value| {
+        row["project_id"] = serde_json::json!(PROJECT);
+        row["origin_project"] = serde_json::json!(PROJECT);
+        row
+    };
+    let entry = owned(serde_json::to_value(Entry::new("mem-lost".into(), "memory".into())).unwrap());
+    let rule = owned(serde_json::to_value(Rule::new("rule-901".into(), "rule".into())).unwrap());
+    let skill = owned(serde_json::to_value(Skill::new("skill-lost".into(), "skill".into())).unwrap());
+    let task = |id: &str| team_task_fixture(id, TaskStatus::Open, PROJECT, PROJECT, chrono::Utc::now());
+    let (lost_task, good_task) = (task("cas-lost"), task("cas-good"));
+    let lost = [&entry, &lost_task, &rule, &skill].map(|row| row["id"].as_str().unwrap().to_owned());
+
+    // Cloud sends the rows to a pull without `since`, and nothing after that.
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).respond_with(move |request: &wiremock::Request| {
+        if !request.url.path().ends_with("/sync/pull") {
+            return ResponseTemplate::new(404);
+        }
+        let mut body = serde_json::json!({ "team_id": TEAM, "status": "ok", "pulled_at": PULLED_AT });
+        if !request.url.query_pairs().any(|(key, _)| key == "since") {
+            body["entries"] = serde_json::json!([entry]);
+            body["tasks"] = serde_json::json!([lost_task, good_task]);
+            body["rules"] = serde_json::json!([rule]);
+            body["skills"] = serde_json::json!([skill]);
+        }
+        ResponseTemplate::new(200).set_body_json(body)
+    }).mount(&server).await;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    std::fs::write(root.join("config.toml"), format!("[project]\ncanonical_id = \"{PROJECT}\"\n")).unwrap();
+    let queue = Arc::new(SyncQueue::open(&root).unwrap());
+    queue.init().unwrap();
+    let syncer = CloudSyncer::new_for_project(Arc::clone(&queue), CloudConfig {
+        endpoint: server.uri(), token: Some("test-token".into()), ..Default::default()
+    }, CloudSyncerConfig::default(), PROJECT.into(), &root);
+    let (entries, tasks) = (open_store_local(&root).unwrap(), open_task_store_local(&root).unwrap());
+    let (rules, skills) = (open_rule_store_local(&root).unwrap(), open_skill_store_local(&root).unwrap());
+    let pull = || if team {
+        syncer.pull_team(TEAM, PROJECT, &*entries, &*tasks, &*rules, &*skills)
+    } else {
+        syncer.pull(&*entries, &*tasks, &*rules, &*skills,
+            &*open_spec_store(&root).unwrap(), &*open_event_store(&root).unwrap(),
+            &*open_prompt_store(&root).unwrap(), &*open_file_change_store(&root).unwrap(),
+            &*open_commit_link_store(&root).unwrap())
+    }.unwrap();
+    let key = if team { format!("last_team_pull_at_{TEAM}_{PROJECT}") } else { "last_pull_at".into() };
+    let faults = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    for (table, id) in [("entries", "mem-lost"), ("tasks", "cas-lost"), ("rules", "rule-901"), ("skills", "skill-lost")] {
+        faults.execute_batch(&format!(
+            "CREATE TRIGGER fault_{table} BEFORE INSERT ON {table} WHEN NEW.id = '{id}'
+             BEGIN SELECT RAISE(ABORT, 'injected'); END;"
+        )).unwrap();
+    }
+
+    let reported = pull().errors;
+    for id in &lost {
+        assert_eq!(reported.iter().filter(|line| line.contains(id.as_str())).count(), 1, "{id}: {reported:?}");
+    }
+    assert!(tasks.get("cas-good").is_ok(), "a failed row must not hold back the others");
+    assert_eq!(queue.get_metadata(&key).unwrap().as_deref(), Some(PULLED_AT));
+    assert!(queue.list_conflicts(1).unwrap().is_empty(), "a failed row must not displace journaled edits");
+
+    // The advice asks for every row again; that must bring the rows back.
+    for table in ["entries", "tasks", "rules", "skills"] {
+        faults.execute_batch(&format!("DROP TRIGGER fault_{table};")).unwrap();
+    }
+    assert_eq!(pull().errors, Vec::<String>::new());
+    assert!(tasks.get("cas-lost").is_err(), "an incremental pull does not retry the row");
+    queue.delete_metadata(&key).unwrap();
+    assert_eq!(pull().errors, Vec::<String>::new());
+    assert!(entries.get("mem-lost").is_ok() && tasks.get("cas-lost").is_ok());
+    assert!(rules.get("rule-901").is_ok() && skills.get("skill-lost").is_ok());
+}
+
+#[tokio::test]
+async fn personal_pull_reports_unsaved_rows_cas_4b3a2() {
+    unsaved_pulled_rows_are_reported(false).await;
+}
+
+#[tokio::test]
+async fn team_pull_reports_unsaved_rows_cas_4b3a2() {
+    unsaved_pulled_rows_are_reported(true).await;
+}

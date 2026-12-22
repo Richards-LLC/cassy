@@ -176,8 +176,9 @@ fn apply_task_dependencies(
                     "pull_deserialize",
                     &reason,
                 ) {
-                    result.retry_row("task_dependency", raw, false,
-                        format!("{reason}; could not persist parked row: {parking_error}"));
+                    result.errors.push(format!(
+                        "{reason}; could not persist parked row: {parking_error}"
+                    ));
                 } else {
                     result.errors.push(reason);
                 }
@@ -227,8 +228,16 @@ fn apply_task_dependencies(
                 Err(error) => waiting = Some(error.to_string()),
             }
         }
+        // An undated edge was created "now"; a retry must keep this "now".
+        let dated = || {
+            let mut dated = raw.clone();
+            if raw.get("created_at").is_none() {
+                dated["created_at"] = serde_json::json!(dependency.created_at);
+            }
+            dated
+        };
         if let Some(reason) = waiting {
-            result.retry_row("task_dependency", raw, false,
+            result.retry_row("task_dependency", &dated(), false,
                 format!("Task dependency upsert error ({dependency_id}): {reason}"));
             continue;
         }
@@ -243,7 +252,7 @@ fn apply_task_dependencies(
         }
 
         if let Err(error) = task_store.add_dependency(&dependency) {
-            result.retry_row("task_dependency", raw, false, format!(
+            result.retry_row("task_dependency", &dated(), false, format!(
                 "Task dependency upsert error ({}:{}): {error}",
                 dependency.from_id, dependency.to_id
             ));

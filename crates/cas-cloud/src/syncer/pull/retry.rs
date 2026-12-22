@@ -18,8 +18,8 @@ const MAX_ATTEMPTS: u32 = 5;
 pub struct FailedPullRow {
     pub entity: String,
     pub row: Value,
-    /// The row itself was written; only its proofs, provenance or revision
-    /// were not. Writing it again could overwrite a later local edit.
+    /// The task itself was settled; only its proofs were not restored.
+    /// Writing it again could overwrite a later local edit.
     pub applied: bool,
     pub reason: String,
     pub attempts: u32,
@@ -50,21 +50,6 @@ impl SyncResult {
             });
         }
     }
-
-    /// Settle a failed attempt to park a row: a lock ends the pass so it can
-    /// be retried whole, and anything else is that row's failed attempt.
-    pub(super) fn keep_unparked(
-        &mut self,
-        parked: Result<(), CasError>,
-        row: &Value,
-    ) -> Result<(), CasError> {
-        match parked {
-            Err(error) if error.is_busy() => return Err(error),
-            Err(error) => self.retry_row("task", row, false, format!("Task parking error: {error}")),
-            Ok(()) => {}
-        }
-        Ok(())
-    }
 }
 
 pub(super) struct RetryRows {
@@ -89,7 +74,8 @@ impl RetryRows {
 
     /// A response without the dependency field must stay absent: an empty list
     /// would read as "Cloud holds no edges". Its kept rows wait. Edges that
-    /// local state has since overtaken are dropped.
+    /// local state has since overtaken are dropped, and so are those whose two
+    /// tasks the response joins or unlinks itself: a pair holds one edge.
     pub(super) fn offer_dependencies(
         &mut self,
         incoming: &mut Option<Vec<Value>>,
@@ -100,7 +86,11 @@ impl RetryRows {
         let (edges, rows) = std::mem::take(&mut self.rows).into_iter()
             .partition::<Vec<_>, _>(|kept| kept.entity == "task_dependency");
         self.rows = rows;
+        let pair = |row: &Value| (row.get("from_id").cloned(), row.get("to_id").cloned());
         for kept in edges {
+            if incoming.iter().flatten().any(|row| pair(row) == pair(&kept.row)) {
+                continue;
+            }
             match dependency_overtaken(&kept.row, task_store, queue) {
                 Ok(true) => {}
                 Ok(false) if !waits => self.rows.push(kept),
@@ -120,13 +110,6 @@ impl RetryRows {
                 kept.entity == failed.entity && kept.applied == failed.applied && kept.row == failed.row
             })
             .map_or(0, |kept| kept.attempts)
-    }
-
-    /// Whether a row that failed in this pull will be tried again.
-    pub(super) fn will_retry(&self, result: &SyncResult, entity: &str, id: &str) -> bool {
-        result.failed_rows.iter().any(|failed| {
-            failed.entity == entity && pull_wire_id(&failed.row) == id && self.attempts(failed) < MAX_ATTEMPTS
-        })
     }
 }
 

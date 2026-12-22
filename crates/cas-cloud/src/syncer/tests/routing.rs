@@ -356,7 +356,11 @@ async fn retry_after_failed_local_write(team: bool) {
         "dep_type": "blocks", "created_at": at(1), "deleted": deleted,
         "deleted_at": deleted.then(|| at(4)), "origin_project": PROJECT, "project_id": PROJECT,
     });
-    let changed_edges = vec![edge("cas-good", true), edge("cas-kept", false), edge("cas-newer", false)];
+    let changed_edges = vec![edge("cas-good", true), edge("cas-kept", false), edge("cas-newer", false), edge("cas-fault", false)];
+    let mut newer_edge = edge("cas-fault", false);
+    newer_edge["id"] = serde_json::json!("cas-from:cas-fault:related");
+    newer_edge["dep_type"] = serde_json::json!("related");
+    newer_edge["created_at"] = serde_json::json!(at(10));
     let pulls = Arc::new(AtomicUsize::new(0));
     let server = MockServer::start().await;
     let served = Arc::clone(&pulls);
@@ -369,7 +373,7 @@ async fn retry_after_failed_local_write(team: bool) {
         let (tasks, events, edges) = if changed {
             (rows.clone(), vec![event.clone()], changed_edges.clone())
         } else if query.get("since").is_some_and(|since| since == "2026-12-01T12:10:00Z") {
-            (vec![newer.clone()], vec![], vec![])
+            (vec![newer.clone()], vec![], vec![newer_edge.clone()])
         } else {
             (vec![], vec![], vec![])
         };
@@ -452,7 +456,7 @@ async fn retry_after_failed_local_write(team: bool) {
     assert_eq!(position.as_deref(), Some(at(10).as_str()), "team={team}: failed rows do not hold the position");
 
     // Before the retry the user recreates the deleted edge, links another pair
-    // differently, and a third edge is deleted.
+    // differently, and a third edge is deleted. Cloud relinks a fourth.
     db.execute_batch("DROP TRIGGER fault; DROP TRIGGER edge_fault; DROP TRIGGER new_edge_fault").unwrap();
     let mut relinked = Dependency::new("cas-from".into(), "cas-kept".into(), DependencyType::Related);
     relinked.created_at = at(6).parse().unwrap();
@@ -476,7 +480,8 @@ async fn retry_after_failed_local_write(team: bool) {
     let mut edges = tasks.get_dependencies("cas-from").unwrap().into_iter()
         .map(|edge| (edge.to_id, edge.dep_type)).collect::<Vec<_>>();
     edges.sort_by(|left, right| left.0.cmp(&right.0));
-    assert_eq!(edges, [("cas-good".into(), DependencyType::Blocks), ("cas-kept".into(), DependencyType::Related)],
+    assert_eq!(edges, [("cas-fault".into(), DependencyType::Related), ("cas-good".into(), DependencyType::Blocks),
+        ("cas-kept".into(), DependencyType::Related)],
         "team={team}: retried edges do not undo newer ones");
     let events: i64 = db.query_row(
         "SELECT COUNT(*) FROM events WHERE entity_id = 'cas-good' AND summary = 'created'", [], |row| row.get(0),

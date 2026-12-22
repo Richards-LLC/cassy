@@ -28,7 +28,6 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::account_registry::RootAccountHost;
 use crate::types::{DependencyType, Task, TaskStatus, TaskType};
 
 /// The most tasks, and the most waits, one answer names.

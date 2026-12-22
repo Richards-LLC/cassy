@@ -13,3 +13,16 @@ pub fn worker_cli_from_agent(agent: &cas_types::Agent) -> cas_mux::SupervisorCli
         .and_then(|s| s.parse::<cas_mux::SupervisorCli>().ok())
         .unwrap_or(cas_mux::SupervisorCli::Claude)
 }
+
+/// The harness a supervisor registered under, read from
+/// `Agent.metadata["supervisor_cli"]` (written by `apply_factory_worker_metadata`).
+/// A supervisor never carries `worker_cli`, so [`worker_cli_from_agent`] would
+/// name Claude for every Codex or Grok supervisor. Defaults to `Claude` when the
+/// key is missing or unparseable.
+pub fn supervisor_cli_from_agent(agent: &cas_types::Agent) -> cas_mux::SupervisorCli {
+    agent
+        .metadata
+        .get("supervisor_cli")
+        .and_then(|value| value.parse::<cas_mux::SupervisorCli>().ok())
+        .unwrap_or(cas_mux::SupervisorCli::Claude)
+}

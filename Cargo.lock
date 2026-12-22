@@ -1355,6 +1355,7 @@ dependencies = [
  "dirs",
  "filetime",
  "glob",
+ "serde",
  "serde_json",
  "tempfile",
  "tracing",

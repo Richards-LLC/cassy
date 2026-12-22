@@ -905,6 +905,9 @@ fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_de
             r#"{"version":1,"branches":["main"],"workflow":"CI","required_jobs":["Validation"]}"#).unwrap();
     }
     commit_file(repo, "README.md", &train_readme("heading", "base"), "base");
+    if target.starts_with("epic/") {
+        run(repo, &["branch", "main"]);
+    }
     let lane = root.join("worktrees/worker");
     run(repo, &["worktree", "add", "-q", "-b", "factory/worker", lane.to_str().unwrap()]);
     if let Some(path) = also_delivered {

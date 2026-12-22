@@ -202,6 +202,7 @@ async fn takeover_with_a_rebased_base_merges_the_pushed_tip() {
     std::fs::write(repo.join(".gitignore"), ".cas/\n").unwrap();
     git(repo, &["add", ".gitignore"]);
     git(repo, &["commit", "-qm", "seed"]);
+    git(repo, &["branch", "main"]);
     let lane = "epic/delivery-cas-89d85";
     git(repo, &["branch", lane]);
     let root = crate::store::init_cas_dir(repo).unwrap();
@@ -795,6 +796,7 @@ async fn an_epic_child_targeting_the_epic_base_merges_to_its_lane_gh_1689() {
     std::fs::write(path.join("shared.md"), "base\n").unwrap();
     git(path, &["add", "."]);
     git(path, &["commit", "-qm", "seed"]);
+    git(path, &["branch", "main"]);
     let lane = "epic/rebuild-cas-0ab0";
     git(path, &["branch", lane]);
     let root = crate::store::init_cas_dir(path).unwrap();
@@ -884,6 +886,7 @@ async fn an_exact_sha_merge_ignores_a_checkout_that_kept_working_cas_a13b() {
     std::fs::write(path.join(".gitignore"), ".cas/\n").unwrap();
     git(path, &["add", "."]);
     git(path, &["commit", "-qm", "seed"]);
+    git(path, &["branch", "main"]);
     let lane = "epic/rebuild-cas-a13b";
     git(path, &["branch", lane]);
     let root = crate::store::init_cas_dir(path).unwrap();

@@ -623,7 +623,7 @@ async fn orphan_gc_skips_stale_heartbeat_worker_with_live_registered_process() {
 #[cfg(target_os = "linux")]
 #[test]
 fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
-
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().to_path_buf();
     let worktree = cas_root.join("worktrees/worker-a");
@@ -692,6 +692,7 @@ fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
 
     // A live worker's detached test run: adopted by design, never an orphan.
     let mut owner = cas_types::Agent::new_with_role("runner-id".into(), "worker-b".into(), cas_types::AgentRole::Worker);
+    owner.machine_id = Some(cas_types::Agent::get_or_generate_machine_id());
     owner.metadata.insert("clone_path".into(), cas_root.join("worktrees/worker-b").display().to_string());
     std::fs::create_dir_all(cas_root.join("worktrees/worker-b")).unwrap();
     let agents = crate::store::open_agent_store(&cas_root).unwrap();

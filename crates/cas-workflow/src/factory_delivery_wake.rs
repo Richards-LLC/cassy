@@ -1,5 +1,6 @@
 //! Supervisor-owned completion edges for parked deliveries. The existing
 //! reminder observers own probing/firing; this module only persists watches.
+use crate::landing_line::ProvenCandidate;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -46,8 +47,8 @@ pub trait DeliveryWakeHooks {
     /// Offer parked deliveries to the target's landing queue for review checks.
     /// A no-op unless the target lands on receipts.
     fn stage_landing_candidates(
-        &self, root: &Path, project: &Path, target: &str, parked: &[Parked],
-    ) -> Result<(), String>;
+        &self, root: &Path, project: &Path, target: &str, parked: &[Parked], tried: &[String],
+    ) -> Result<Option<ProvenCandidate>, String>;
 
     fn close_approved(
         &self, root: &Path, dispatch: Option<&cas_types::VerificationDispatch>,
@@ -304,6 +305,12 @@ fn delivery_context(root: &Path, tasks: &dyn TaskStore, task: &Task) -> Result<(
         None => (root.parent().unwrap_or(root).to_path_buf(), target),
     };
     Ok((project, Application.normalize_target(&target)))
+}
+
+/// The repository and branch `task` is delivered to.
+pub fn task_context(root: &Path, task: &str) -> Result<(PathBuf, String)> {
+    let tasks = crate::store::open_task_store_local(root)?;
+    delivery_context(root, tasks.as_ref(), &tasks.get(task)?)
 }
 
 pub fn arm_plan(root: &Path, plan: &ArmPlan) -> Result<()> {
@@ -716,9 +723,11 @@ pub struct Parked {
 }
 
 /// Group parked pushes by target. The landing queue checks each delivery's
-/// required approval before it publishes a candidate for full CI.
-pub fn stage_landing_candidates(root: &Path, session: &str) -> Result<()> {
-    let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
+/// required approval before it publishes a candidate for full CI. Returns the
+/// candidates that are proven and wait to land. One whose head is not yet in
+/// `tried` lands before anything else of its target is staged.
+pub fn stage_landing_candidates(root: &Path, session: &str, tried: &[String]) -> Result<Vec<ProvenCandidate>> {
+    let Some(supervisor) = session_supervisor(root, session)? else { return Ok(Vec::new()) };
     let project_id = crate::cloud::resolve_canonical_id(root);
     let tasks = crate::store::open_task_store_local(root)?;
     let mut targets = std::collections::BTreeMap::<(PathBuf, String), Vec<Parked>>::new();
@@ -736,12 +745,14 @@ pub fn stage_landing_candidates(root: &Path, session: &str) -> Result<()> {
             task: task.id.clone(), branch, sha,
         });
     }
+    let mut proven = Vec::new();
     for ((project, target), parked) in targets {
-        if let Err(error) = Application.stage_landing_candidates(root, &project, &target, &parked) {
-            tracing::warn!(%target, %error, "landing candidate pass deferred");
+        match Application.stage_landing_candidates(root, &project, &target, &parked, tried) {
+            Ok(candidate) => proven.extend(candidate),
+            Err(error) => tracing::warn!(%target, %error, "landing candidate pass deferred"),
         }
     }
-    Ok(())
+    Ok(proven)
 }
 
 /// Minutes a parked tip may sit green with no active merge before the
@@ -763,7 +774,7 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
         {
             continue;
         }
-        let Ok((project, _)) = delivery_context(root, tasks.as_ref(), &task) else { continue };
+        let Ok((project, target)) = delivery_context(root, tasks.as_ref(), &task) else { continue };
         // The published tip, not the anchor: a push `follow_parked_pushes` refuses
         // to adopt leaves the anchor behind, and its green tip still wants a merge.
         let Some((branch, tip)) = Application.published_tip(&project, &task) else { continue };
@@ -775,6 +786,8 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
         else { continue };
         let waited = now.signed_duration_since(green_at);
         if waited <= chrono::Duration::minutes(GREEN_UNMERGED_MINUTES) { continue }
+        // Its closeout runs beside this poll.
+        if landed(&project, &tip, &target).is_some() { continue }
         if root.join("merge-ci-retries").join(format!("{}.json", task.id)).exists()
             || cas_store::get_latest_verification_dispatch(root, &task.id)?
                 .is_some_and(|dispatch| dispatch.requested_at >= green_at)

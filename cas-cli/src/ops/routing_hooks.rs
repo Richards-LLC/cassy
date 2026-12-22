@@ -91,13 +91,9 @@ impl CiRetryHooks for Host {
 
     fn ci_status(&self, root: &Path, request: &Retry) -> CiStatus {
         // cas-8ac3: on a receipt target the retry waits on its landing candidate.
-        if let Some(status) = workflow::candidate_ci_status(
-            root,
-            &request.repo,
-            &request.target,
-            &request.task,
-            &request.ci_sha,
-        ) {
+        if let Some(status) = workflow::candidate_ci_status(root, request, |log| {
+            cas_factory_runtime::factory::daemon::runtime::ci_watch::failing_tests(log).collect()
+        }) {
             return status;
         }
         let lane = request

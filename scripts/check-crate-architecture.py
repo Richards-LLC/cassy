@@ -498,6 +498,18 @@ def constant_paths(source, name):
     return []
 
 
+def lost_section_violations(root, policy):
+    """Sections a bad merge or edit dropped, which would switch their rules off.
+
+    A release head whose own checker predates a rule has no section for it.
+    """
+    checker = root / "scripts/check-crate-architecture.py"
+    known = checker.read_text(encoding="utf-8") if checker.is_file() else ""
+    for section, key in (("callbacks", CALLBACK_KEY), ("review-paths", "lists")):
+        if f'"{section}"' in known and policy.get(section, {}).get(key) in (None, []):
+            yield f"{POLICY_PATH}: [{section}] has no {key}, so its rule checks nothing. Restore the section."
+
+
 def review_path_violations(root, policy):
     """Paths in the review-strictness lists that name nothing any more."""
     policy = policy.get("review-paths", {})
@@ -543,6 +555,7 @@ def main():
             *dependency_violations(root, packages, policy["dependency-direction"]),
             *source_violations(root, paths, packages, policy["rust-source"]),
             *callback_violations(root, packages, policy),
+            *lost_section_violations(root, policy),
             *review_path_violations(root, policy),
         ]
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:

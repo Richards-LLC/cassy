@@ -194,7 +194,6 @@ pub trait FactoryOpsHost: Send + Sync {
         files: &[String],
         head: &str,
     ) -> Result<(BTreeMap<String, JourneySelection>, Option<Safety>), String>;
-    /// The registered agent an assignee names, by ID or name.
     /// The repository root a work target resolves to.
     fn repo_root(&self, cas_root: &Path, target: &WorkTarget) -> Result<PathBuf, String>;
     /// The work target a child inherits from its epic, unless pinned.

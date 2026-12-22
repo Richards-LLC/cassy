@@ -230,6 +230,16 @@ const ROOTS: &[&str] = &["src/qa_"];
             "gates.rs: [review-paths] ROOTS names src/qa_,",
         ])
 
+    def test_rejects_a_dropped_section_unless_the_head_predates_its_rule(self):
+        self.fixture()
+        self.assertEqual(self.check(self.fixture_root).returncode, 0)
+        self.write("scripts/check-crate-architecture.py", CHECKER.read_text(encoding="utf-8"))
+        lost = f"{POLICY_PATH}: [review-paths] has no lists"
+        self.require_violations([lost])
+        with (self.fixture_root / POLICY_PATH).open("a", encoding="utf-8") as policy:
+            policy.write("\n[review-paths]\nlists = []\n")
+        self.require_violations([lost])
+
     def set_callback_limit(self, limit):
         policy = (self.fixture_root / POLICY_PATH).read_text(encoding="utf-8")
         self.write(POLICY_PATH, re.sub(r"(?m)^cas-cli-functions = \d+", f"cas-cli-functions = {limit}", policy))

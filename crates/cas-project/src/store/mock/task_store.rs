@@ -16,6 +16,7 @@ pub struct MockTaskStore {
     dependencies: RwLock<Vec<Dependency>>,
     id_counter: IdCounter,
     error_on_next: RwLock<Option<StoreError>>,
+    fail_get: RwLock<Option<(usize, fn() -> StoreError)>>,
 }
 
 impl Default for MockTaskStore {
@@ -33,6 +34,7 @@ impl MockTaskStore {
             dependencies: RwLock::new(Vec::new()),
             id_counter: IdCounter::default(),
             error_on_next: RwLock::new(None),
+            fail_get: RwLock::new(None),
         }
     }
 
@@ -51,6 +53,16 @@ impl MockTaskStore {
     /// Inject an error.
     pub fn inject_error(&self, error: StoreError) {
         *self.error_on_next.write().unwrap() = Some(error);
+    }
+
+    /// Fail the `get` after the next `skip` ones, once.
+    pub fn fail_get(&self, skip: usize, error: fn() -> StoreError) {
+        *self.fail_get.write().unwrap() = Some((skip, error));
+    }
+
+    /// Forget [`Self::fail_get`], and say whether that `get` was reached.
+    pub fn take_fail_get(&self) -> bool {
+        self.fail_get.write().unwrap().take().is_none()
     }
 
     fn check_error(&self) -> Result<()> {
@@ -95,6 +107,12 @@ impl TaskStore for MockTaskStore {
 
     fn get(&self, id: &str) -> Result<Task> {
         self.check_error()?;
+        let mut fail = self.fail_get.write().unwrap();
+        match fail.take() {
+            Some((0, error)) => return Err(error()),
+            left => *fail = left.map(|(skip, error)| (skip - 1, error)),
+        }
+        drop(fail);
         let tasks = self.tasks.read().unwrap();
         tasks
             .get(id)

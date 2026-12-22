@@ -614,6 +614,8 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
     const CURSOR: &str = "2026-12-15T12:51:46.921Z";
     const KEPT: &str = "2026-09-14-1";
     const OMITTED: &str = "2026-08-09-21";
+    /// Cloud holds a newer copy, which replaces the local edit.
+    const NEWER: &str = "2026-09-14-2";
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let root = init_cas_dir(temp.path()).unwrap();
@@ -623,19 +625,19 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
     queue.init().unwrap();
     queue.set_metadata(&format!("last_team_pull_at_{TEAM}_{PROJECT}"), CURSOR).unwrap();
 
-    // Cloud: both rows at revision 1, written before the local edits.
+    // Cloud: rows at revision 1, written before the local edits, and a newer one.
     let created: chrono::DateTime<chrono::Utc> = "2026-08-09T10:00:00Z".parse().unwrap();
     let cloud: Arc<Mutex<HashMap<String, (serde_json::Value, i64)>>> = Arc::default();
     let writer = SyncingEntryStore::new(entries.clone(), Arc::clone(&queue)).with_cloud_config(
         Arc::new(CloudConfig { team_id: Some(TEAM.into()), team_only: true, ..Default::default() }),
     );
-    for id in [KEPT, OMITTED] {
+    for id in [KEPT, OMITTED, NEWER] {
         let mut entry = Entry::new(id.into(), format!("{id} as the team saw it"));
         entry.created = created;
         entry.origin_project = Some(PROJECT.into());
         let mut wire = serde_json::to_value(&entry).unwrap();
         wire["updated_at"] = serde_json::json!("2026-10-01T00:00:00Z");
-        cloud.lock().unwrap().insert(id.into(), (wire, 1));
+        cloud.lock().unwrap().insert(id.into(), (wire, if id == NEWER { 3 } else { 1 }));
         entry.content = format!("{id} with this machine's unsynced edit");
         writer.add(&entry).unwrap();
         queue.record_revision(EntityType::Entry, id, 2).unwrap();
@@ -670,19 +672,21 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
     Mock::given(method("GET"))
         .and(path(format!("/api/teams/{TEAM}/sync/pull")))
         .respond_with(move |request: &wiremock::Request| {
-            // Cloud filters by row modification time: the cursor is past both.
+            // Cloud filters by row modification time: the cursor is past them.
             // (No `task_dependencies`: dependency healing would add a read.)
             if request.url.query_pairs().any(|(key, _)| key == "since") {
                 return ResponseTemplate::new(200).set_body_json(serde_json::json!({
                     "entries": [], "tasks": [], "rules": [], "skills": [],
                     "pulled_at": "2026-12-15T13:00:00Z"}));
             }
-            let (wire, revision) = pulls.lock().unwrap()[KEPT].clone();
-            let mut wire = wire;
-            wire["revision"] = serde_json::json!(revision.to_string());
-            wire["project_id"] = serde_json::json!(PROJECT);
+            let rows = [NEWER, KEPT].map(|id| {
+                let (mut wire, revision) = pulls.lock().unwrap()[id].clone();
+                wire["revision"] = serde_json::json!(revision.to_string());
+                wire["project_id"] = serde_json::json!(PROJECT);
+                wire
+            });
             ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "entries": [wire], "omitted_rows": [{"entity_type": "entries", "id": OMITTED}],
+                "entries": rows, "omitted_rows": [{"entity_type": "entries", "id": OMITTED}],
                 "pulled_at": "2099-01-01T00:00:00Z"}))
         })
         .mount(&server)
@@ -703,6 +707,11 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
             open_skill_store_local(&root).unwrap().as_ref()).unwrap()
     };
     let row = |id: &str| queue.list_all(10).unwrap().into_iter().find(|row| row.entity_id == id).unwrap();
+    // cas-0b93: a pass that met a busy database parked its rows, and the repeat
+    // never asked for them.
+    queue.with_connection(|conn| super::pull_rig::busy_once(conn,
+        "CREATE TEMP TRIGGER busy_save BEFORE INSERT ON sync_conflicts BEGIN SELECT busy_once('save'); END;
+         CREATE TEMP TRIGGER busy_settle BEFORE INSERT ON sync_revisions BEGIN SELECT busy_once('settle'); END;"));
 
     // The reported state: both pushes refused, the pull finds nothing newer.
     assert_eq!(push().pushed_entries, 0);
@@ -716,6 +725,9 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
     assert_eq!((kept.retry_count, kept.last_reason), (0, None));
     assert_eq!(kept.payload, Some(serde_json::to_string(&local).unwrap()));
     assert_eq!(queue.revision(EntityType::Entry, KEPT).unwrap(), Some(1));
+    // Cloud's newer copy arrived, and its rejected write is settled too.
+    assert!(entries.get(NEWER).unwrap().content.ends_with("as the team saw it"));
+    assert_eq!((row(NEWER).retry_count, row(NEWER).last_reason), (0, None));
     // The omitted row stays explicitly unresolved on its old guarded base.
     let omitted = row(OMITTED);
     assert_eq!(omitted.last_outcome.as_deref(), Some("reconciliation_required"));
@@ -728,7 +740,7 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
     );
 
     // The next push delivers the local edit on Cloud's base; no blind retry.
-    assert_eq!(push().pushed_entries, 1);
+    assert_eq!(push().pushed_entries, 2);
     let delivered = cloud.lock().unwrap()[KEPT].clone();
     assert_eq!((delivered.0["content"].clone(), delivered.1), (serde_json::json!(local.content), 2));
     assert_eq!(cloud.lock().unwrap()[OMITTED].1, 1);
@@ -738,5 +750,6 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
             && !request.url.query_pairs().any(|(key, _)| key == "since"))
         .map(|request| request.url.query().unwrap_or_default().to_string())
         .collect();
-    assert_eq!(scoped, [format!("project_id={PROJECT}&types=entries")], "one scoped read per rejection");
+    let read = format!("project_id={PROJECT}&types=entries");
+    assert_eq!(scoped, [read.clone(), read], "one scoped read per rejection, and one for the busy repeat");
 }

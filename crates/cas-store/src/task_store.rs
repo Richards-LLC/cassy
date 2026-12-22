@@ -223,6 +223,7 @@ pub fn retire_merge_ci_retry(root: &Path, task_id: &str) {
 pub struct SqliteTaskStore {
     conn: Arc<Mutex<Connection>>,
     origin_project: Option<String>,
+    commit_step: Option<crate::CommitStep>,
     /// The task headers [`Self::list_heads_with_parent_deps_and_start_gates`]
     /// read last, keyed by id with the mutation revision each was read at.
     heads_cache: Mutex<HashMap<String, (i64, Task)>>,
@@ -257,6 +258,7 @@ impl SqliteTaskStore {
         Self {
             conn,
             origin_project: None,
+            commit_step: None,
             heads_cache: Mutex::new(HashMap::new()),
             heads_rows_read: AtomicUsize::new(0),
         }
@@ -281,6 +283,7 @@ impl SqliteTaskStore {
         Ok(Self {
             conn,
             origin_project,
+            commit_step: None,
             heads_cache: Mutex::new(HashMap::new()),
             heads_rows_read: AtomicUsize::new(0),
         })
@@ -678,6 +681,7 @@ impl SqliteTaskStore {
             if !receipt_id.is_empty() {
                 Self::record_mutation_receipt_with_conn(&tx, receipt_id, &task.id)?;
             }
+            crate::shared_db::before_commit(&self.commit_step, &tx, &task.id)?;
             tx.commit()?;
             if retires_merge_retry
                 && let Some(root) = conn.path().and_then(|db| Path::new(db).parent())
@@ -768,7 +772,6 @@ impl SqliteTaskStore {
         task
     }
 
-    // gate-audit[trusted]: input Distinguishes internal artifact and compaction records from caller notes, whose reserved markers are neutralized.
     fn append_note_inner(
         &self,
         task_id: &str,
@@ -776,55 +779,77 @@ impl SqliteTaskStore {
         receipt_id: &str,
         trusted: bool,
     ) -> Result<DateTime<Utc>> {
-        let safe_note = if trusted {
-            std::borrow::Cow::Borrowed(formatted_note)
-        } else {
-            crate::task_note_markers::neutralize_new_markers(formatted_note, None)
-        };
         crate::shared_db::with_immediate_write_txn_pooled(&self.conn, |tx| {
-            use crate::task_note_markers as markers;
-            let current: Option<(String, String)> = tx.query_row(
-                "SELECT notes, updated_at FROM tasks WHERE id = ?1",
-                params![task_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            ).optional()?;
-            let Some((notes, updated_at)) = current else {
-                return Err(StoreError::TaskNotFound(task_id.to_string()));
-            };
-            let replacement = if trusted {
-                if formatted_note.starts_with("--- BEGIN SERVER-ATTESTED PROPOSAL PROVENANCE ---") {
-                    Some(markers::replace_rendered_provenance(&notes, formatted_note))
-                } else {
-                    markers::replace_gate_snapshot(&notes, formatted_note)
-                        .or_else(|| markers::replace_raw_artifact_note(&notes, formatted_note))
-                        .or_else(|| markers::replace_evidence_sync(&notes, formatted_note))
-                        .or_else(|| markers::replace_compaction(&notes, formatted_note))
-                }
-            } else { None };
-            let next = if let Some(next) = replacement {
-                std::borrow::Cow::Owned(next)
-            } else if trusted && markers::contains_complete_lines(&notes, formatted_note) {
-                std::borrow::Cow::Borrowed(notes.as_str())
-            } else if notes.is_empty() {
-                safe_note.clone()
-            } else {
-                std::borrow::Cow::Owned(format!("{notes}\n\n{safe_note}"))
-            };
-            let compacted = markers::compact_gate_notes(&next);
-            let now = if trusted && compacted == notes.as_str() {
-                Self::parse_datetime(&updated_at)
-                    .ok_or_else(|| StoreError::Parse("invalid task updated_at".into()))?
-            } else {
-                let now = Utc::now();
-                tx.execute("UPDATE tasks SET notes = ?1, updated_at = ?2 WHERE id = ?3",
-                    params![compacted.as_ref(), now.to_rfc3339(), task_id])?;
-                now
-            };
+            let now = Self::append_note_on(tx, task_id, formatted_note, trusted, false)?;
             if !receipt_id.is_empty() {
                 Self::record_mutation_receipt_with_conn(tx, receipt_id, task_id)?;
             }
             Ok(now)
         })
+    }
+
+    /// A step that adds `note` to a pulled task in the transaction that saves
+    /// it, as [`TaskStore::append_synced_note`] would.
+    pub fn synced_note_step(note: String) -> crate::CommitStep {
+        Arc::new(move |tx, id| Self::append_note_on(tx, id, &note, true, true).map(drop))
+    }
+
+    // gate-audit[trusted]: input Distinguishes internal artifact and compaction records from caller notes, whose reserved markers are neutralized.
+    // gate-audit[synced]: input A note a pull restores is not an edit, so the row keeps its clock (GH #2105).
+    fn append_note_on(
+        tx: &Connection,
+        task_id: &str,
+        formatted_note: &str,
+        trusted: bool,
+        synced: bool,
+    ) -> Result<DateTime<Utc>> {
+        use crate::task_note_markers as markers;
+        let safe_note = if trusted {
+            std::borrow::Cow::Borrowed(formatted_note)
+        } else {
+            markers::neutralize_new_markers(formatted_note, None)
+        };
+        let current: Option<(String, String)> = tx.query_row(
+            "SELECT notes, updated_at FROM tasks WHERE id = ?1",
+            params![task_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?;
+        let Some((notes, updated_at)) = current else {
+            return Err(StoreError::TaskNotFound(task_id.to_string()));
+        };
+        let replacement = if trusted {
+            if formatted_note.starts_with("--- BEGIN SERVER-ATTESTED PROPOSAL PROVENANCE ---") {
+                Some(markers::replace_rendered_provenance(&notes, formatted_note))
+            } else {
+                markers::replace_gate_snapshot(&notes, formatted_note)
+                    .or_else(|| markers::replace_raw_artifact_note(&notes, formatted_note))
+                    .or_else(|| markers::replace_evidence_sync(&notes, formatted_note))
+                    .or_else(|| markers::replace_compaction(&notes, formatted_note))
+            }
+        } else { None };
+        let next = if let Some(next) = replacement {
+            std::borrow::Cow::Owned(next)
+        } else if trusted && markers::contains_complete_lines(&notes, formatted_note) {
+            std::borrow::Cow::Borrowed(notes.as_str())
+        } else if notes.is_empty() {
+            safe_note.clone()
+        } else {
+            std::borrow::Cow::Owned(format!("{notes}\n\n{safe_note}"))
+        };
+        let compacted = markers::compact_gate_notes(&next);
+        let unchanged = trusted && compacted == notes.as_str();
+        let now = if unchanged || synced {
+            Self::parse_datetime(&updated_at)
+                .ok_or_else(|| StoreError::Parse("invalid task updated_at".into()))?
+        } else {
+            Utc::now()
+        };
+        if !unchanged {
+            let stamp = if synced { updated_at } else { now.to_rfc3339() };
+            tx.execute("UPDATE tasks SET notes = ?1, updated_at = ?2 WHERE id = ?3",
+                params![compacted.as_ref(), stamp, task_id])?;
+        }
+        Ok(now)
     }
 
     /// Compare-and-swap reopen: rewrite the row only if it still carries
@@ -1512,6 +1537,7 @@ impl TaskStore for SqliteTaskStore {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let tx = crate::shared_db::ImmediateTx::new(&conn)?;
             Self::add_with_conn(&tx, &task, None)?;
+            crate::shared_db::before_commit(&self.commit_step, &tx, &task.id)?;
             tx.commit()?;
             Ok(())
         })
@@ -1673,28 +1699,19 @@ impl TaskStore for SqliteTaskStore {
         self.update_checked(task, "", Some(expected), true, None)
     }
 
-    fn rewind_sync_clock(
-        &self,
-        task_id: &str,
-        expected: DateTime<Utc>,
-        to: DateTime<Utc>,
-    ) -> Result<bool> {
+    fn append_synced_note(&self, task_id: &str, formatted_note: &str) -> Result<()> {
         crate::shared_db::with_immediate_write_txn_pooled(&self.conn, |tx| {
-            let clock: Option<String> = tx
-                .query_row(
-                    "SELECT updated_at FROM tasks WHERE id = ?1",
-                    params![task_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if to >= expected || clock.as_deref().and_then(Self::parse_datetime) != Some(expected) {
-                return Ok(false);
-            }
-            let rows = tx.execute(
-                "UPDATE tasks SET updated_at = ?1 WHERE id = ?2",
-                params![to.to_rfc3339(), task_id],
-            )?;
-            Ok(rows == 1)
+            Self::append_note_on(tx, task_id, formatted_note, true, true).map(drop)
+        })
+    }
+
+    fn with_commit_step(&self, db: &Path, step: crate::CommitStep) -> Option<Box<dyn TaskStore>> {
+        crate::shared_db::is_open_on(&self.conn, db).then(|| {
+            Box::new(Self {
+                origin_project: self.origin_project.clone(),
+                commit_step: Some(step),
+                ..Self::with_connection(Arc::clone(&self.conn))
+            }) as Box<dyn TaskStore>
         })
     }
 

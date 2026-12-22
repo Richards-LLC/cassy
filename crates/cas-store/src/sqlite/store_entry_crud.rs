@@ -110,7 +110,7 @@ impl SqliteStore {
                 {
                     return Err(StoreError::EntryExists(entry.id.clone()));
                 }
-                Err(error) => return Err(StoreError::Database(error)),
+                Err(error) => return Err(error.into()),
             }
 
             // Record event for sidecar activity feed (within same transaction)

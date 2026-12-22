@@ -652,10 +652,8 @@ impl TaskStore for SyncingTaskStore {
         self.inner.update_from_sync(task, expected)
     }
 
-    fn rewind_sync_clock(
-        &self, task_id: &str, expected: DateTime<Utc>, to: DateTime<Utc>,
-    ) -> Result<bool> {
-        self.inner.rewind_sync_clock(task_id, expected, to)
+    fn append_synced_note(&self, task_id: &str, formatted_note: &str) -> Result<()> {
+        self.inner.append_synced_note(task_id, formatted_note)
     }
 
     /// cas-a836: request_changes, reopen and proof-scope corrections commit

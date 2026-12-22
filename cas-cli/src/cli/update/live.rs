@@ -28,6 +28,11 @@ pub(super) fn set_activity(text: impl Into<String>) {
     }
 }
 
+/// The live line's text while `project`'s refresh waits for its database.
+pub(super) fn set_database_busy(project: &str) {
+    set_activity(format!("local database busy, still trying · {project}"));
+}
+
 fn take_activity() -> Option<String> {
     ACTIVITY.lock().ok().and_then(|mut slot| slot.take())
 }

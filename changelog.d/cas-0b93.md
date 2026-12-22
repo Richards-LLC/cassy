@@ -12,3 +12,8 @@
   failure while recording a pulled task's Cloud revision, or while giving a memory
   its recovery id, stopped the pull without naming the row. Now: the error names
   the row and the command that fetches it again, and the pull continues.
+- **A busy database repeats the pull in both scopes** — Was: only a team pull
+  tried again. A personal row, or a dependency in either scope, was reported and
+  skipped, and stayed missing until `cas cloud pull --full`. Now: the pull is
+  repeated up to three times before its position moves, and if the database is
+  still busy the next pull asks for the same rows.

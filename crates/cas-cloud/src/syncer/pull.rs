@@ -149,6 +149,32 @@ fn name_unsaved_row(
     Ok(())
 }
 
+/// Run a pull again when another process holds the write lock past the
+/// connection's own busy wait (cas-581f). Applying a row twice is a no-op and
+/// the position only moves once a pass completes, so a repeat is safe. Events
+/// would be stored twice, so from there on a busy row is reported instead.
+fn retry_busy(
+    mut pull: impl FnMut() -> Result<SyncResult, CasError>,
+) -> Result<SyncResult, CasError> {
+    const BUSY_BACKOFF_MS: [u64; 3] = [500, 1_000, 2_000];
+    let mut retries = BUSY_BACKOFF_MS.into_iter();
+    loop {
+        match pull() {
+            Err(error) if error.is_busy() => {
+                // A thread under a store wait budget never sleeps past it.
+                let Some(sleep) = retries.next().and_then(|ms| {
+                    cas_store::wait_budget::clamp_wait(std::time::Duration::from_millis(ms))
+                }) else {
+                    return Err(error);
+                };
+                tracing::warn!("[Cassy sync] pull hit a locked database, retrying: {error}");
+                std::thread::sleep(sleep);
+            }
+            finished => return finished,
+        }
+    }
+}
+
 /// The error for a pulled event that was not stored. Events have no identity
 /// the local store could match, so asking again also repeats the stored ones.
 fn unsaved_event_error(id: i64, error: &dyn std::fmt::Display) -> String {
@@ -613,6 +639,27 @@ impl CloudSyncer {
                 skill_store,
             );
         }
+        retry_busy(|| {
+            self.pull_once(
+                store, task_store, rule_store, skill_store, spec_store, event_store,
+                prompt_store, file_change_store, commit_link_store,
+            )
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pull_once(
+        &self,
+        store: &dyn Store,
+        task_store: &dyn TaskStore,
+        rule_store: &dyn RuleStore,
+        skill_store: &dyn SkillStore,
+        spec_store: &dyn SpecStore,
+        event_store: &dyn EventStore,
+        prompt_store: &dyn PromptStore,
+        file_change_store: &dyn FileChangeStore,
+        commit_link_store: &dyn CommitLinkStore,
+    ) -> Result<SyncResult, CasError> {
         self.clear_conflict_log();
         self.clear_incoming_revisions();
         let mut result = SyncResult::default();
@@ -730,9 +777,7 @@ impl CloudSyncer {
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
                 }
-                Err(e) => {
-                    result.errors.push(unsaved_row_error("Entry", entry_revision_id.as_deref().unwrap_or(&remote_entry_id), &e));
-                }
+                Err(e) => name_unsaved_row(&mut result, "Entry", entry_revision_id.as_deref().unwrap_or(&remote_entry_id), e)?,
             }
         }
 
@@ -880,9 +925,7 @@ impl CloudSyncer {
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
                 }
-                Err(e) => {
-                    result.errors.push(unsaved_row_error("Task", &remote_task.id, &e));
-                }
+                Err(e) => name_unsaved_row(&mut result, "Task", &remote_task.id, e)?,
             }
         }
 
@@ -948,9 +991,7 @@ impl CloudSyncer {
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
                 }
-                Err(e) => {
-                    result.errors.push(unsaved_row_error("Rule", &remote_rule_id, &e));
-                }
+                Err(e) => name_unsaved_row(&mut result, "Rule", &remote_rule_id, e)?,
             }
         }
 
@@ -993,9 +1034,7 @@ impl CloudSyncer {
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
                 }
-                Err(e) => {
-                    result.errors.push(unsaved_row_error("Skill", &remote_skill_id, &e));
-                }
+                Err(e) => name_unsaved_row(&mut result, "Skill", &remote_skill_id, e)?,
             }
         }
 
@@ -1027,9 +1066,7 @@ impl CloudSyncer {
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
                 }
-                Err(e) => {
-                    result.errors.push(unsaved_row_error("Spec", &remote_spec_id, &e));
-                }
+                Err(e) => name_unsaved_row(&mut result, "Spec", &remote_spec_id, e)?,
             }
         }
 
@@ -1678,12 +1715,6 @@ impl CloudSyncer {
     ///   Task rows are accepted only when their explicit origin belongs to the
     ///   requested project. A null origin may use a server-attested project
     ///   field, but never the requesting scope as an implicit owner.
-    ///
-    /// A write lock another process holds past the connection's own busy wait
-    /// no longer fails the pull on its first occurrence: the pull is retried
-    /// after a short backoff (cas-581f). Applying a row twice is a no-op, so a
-    /// retry after a partial pass is safe, and the watermark only moves once a
-    /// pass completes.
     pub fn pull_team(
         &self,
         team_id: &str,
@@ -1693,27 +1724,9 @@ impl CloudSyncer {
         rule_store: &dyn RuleStore,
         skill_store: &dyn SkillStore,
     ) -> Result<SyncResult, CasError> {
-        const BUSY_BACKOFF_MS: [u64; 3] = [500, 1_000, 2_000];
-        let mut retries = BUSY_BACKOFF_MS.into_iter();
-        loop {
-            match self.pull_team_once(
-                team_id, project_id, store, task_store, rule_store, skill_store,
-            ) {
-                Err(error) if error.is_busy() => {
-                    // A thread under a store wait budget never sleeps past it.
-                    let Some(sleep) = retries.next().and_then(|ms| {
-                        cas_store::wait_budget::clamp_wait(std::time::Duration::from_millis(ms))
-                    }) else {
-                        return Err(error);
-                    };
-                    tracing::warn!(
-                        "[Cassy sync] team pull hit a locked database, retrying: {error}"
-                    );
-                    std::thread::sleep(sleep);
-                }
-                finished => return finished,
-            }
-        }
+        retry_busy(|| {
+            self.pull_team_once(team_id, project_id, store, task_store, rule_store, skill_store)
+        })
     }
 
     fn pull_team_once(
@@ -1983,11 +1996,7 @@ impl CloudSyncer {
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
                 }
-                // A row lost to a lock must not be consumed by the watermark.
-                Err(e) if e.is_busy() => return Err(e),
-                Err(e) => {
-                    result.errors.push(unsaved_row_error("Task", &remote_task.id, &e));
-                }
+                Err(e) => name_unsaved_row(&mut result, "Task", &remote_task.id, e)?,
             }
         }
 
@@ -2052,10 +2061,7 @@ impl CloudSyncer {
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
                 }
-                Err(e) if e.is_busy() => return Err(e),
-                Err(e) => {
-                    result.errors.push(unsaved_row_error("Rule", &remote_rule_id, &e));
-                }
+                Err(e) => name_unsaved_row(&mut result, "Rule", &remote_rule_id, e)?,
             }
         }
 
@@ -2098,10 +2104,7 @@ impl CloudSyncer {
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
                 }
-                Err(e) if e.is_busy() => return Err(e),
-                Err(e) => {
-                    result.errors.push(unsaved_row_error("Skill", &remote_skill_id, &e));
-                }
+                Err(e) => name_unsaved_row(&mut result, "Skill", &remote_skill_id, e)?,
             }
         }
 
@@ -2242,10 +2245,7 @@ impl CloudSyncer {
             Ok(UpsertResult::Skipped(_)) => {
                 result.record_local_conflict();
             }
-            Err(e) if e.is_busy() => return Err(e),
-            Err(e) => {
-                result.errors.push(unsaved_row_error("Entry", entry_revision_id.as_deref().unwrap_or(&remote_entry_id), &e));
-            }
+            Err(e) => name_unsaved_row(result, "Entry", entry_revision_id.as_deref().unwrap_or(&remote_entry_id), e)?,
         }
         Ok(())
     }

@@ -683,3 +683,67 @@ async fn a_row_that_cannot_be_settled_does_not_stop_the_pull() {
         assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
     }
 }
+
+/// cas-0b93: a busy database was retried for a team entry only. A personal
+/// entry or a dependency in either scope was reported and skipped, and the
+/// position moved past it.
+#[tokio::test]
+async fn a_busy_database_repeats_the_pull_before_its_position_moves() {
+    use crate::types::{Dependency, DependencyType, Entry, Event, EventEntityType, EventType, Task};
+    const STARTED_AT: &str = "2026-12-01T00:00:00Z";
+    for (team, edge) in [(false, false), (false, true), (true, true)] {
+        let rig = PullRig::new(team, &()).await;
+        for id in ["cas-a", "cas-b"] {
+            let mut task = Task::new(id.into(), id.into());
+            task.origin_project = Some(PullRig::PROJECT.into());
+            rig.tasks.add(&task).unwrap();
+        }
+        let mut body = serde_json::json!({"pulled_at": PULLED_AT});
+        if edge {
+            let dependency =
+                Dependency::new("cas-a".into(), "cas-b".into(), DependencyType::Blocks);
+            body["task_dependencies"] = serde_json::json!([PullRig::owned(dependency)]);
+        } else {
+            body["entries"] =
+                serde_json::json!([PullRig::owned(Entry::new("mem-busy".into(), "cloud".into()))]);
+        }
+        if !team {
+            let event =
+                Event::new(EventType::TaskCreated, EventEntityType::Task, "cas-a", "stored once");
+            body["events"] = serde_json::json!([PullRig::owned(event)]);
+        }
+        rig.answer([body]);
+        rig.queue.set_metadata(&rig.position_key(), STARTED_AT).unwrap();
+
+        // The store gives up after about two seconds here instead of thirty.
+        let db = rig.root.join("cas.db");
+        let shared = cas_store::shared_db::shared_connection(&db).unwrap();
+        shared.lock().unwrap().busy_timeout(Duration::from_millis(1)).unwrap();
+        *rig.during_pull.lock().unwrap() = Some(Box::new(move || {
+            let holder = rusqlite::Connection::open(db).unwrap();
+            holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(3_500));
+                holder.execute_batch("COMMIT").unwrap();
+            });
+        }));
+        let result = rig.pull();
+        assert!(result.errors.is_empty(), "team={team} edge={edge}: {:?}", result.errors);
+        if edge {
+            assert_eq!(rig.tasks.list_dependencies(None).unwrap().len(), 1, "team={team}");
+        } else {
+            let entries = crate::store::open_store_local(&rig.root).unwrap();
+            assert_eq!(entries.get("mem-busy").unwrap().content, "cloud");
+        }
+        // The dependency repair reads its own snapshot, which has no position.
+        let mut sent = rig.pull_queries().await;
+        sent.retain(|query| !query.contains("types="));
+        assert!(sent.len() > 1, "team={team} edge={edge}: the lock was never met");
+        assert!(sent.iter().all(|query| query.contains(STARTED_AT)), "{sent:?}");
+        assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
+        let events = crate::store::open_event_store(&rig.root).unwrap();
+        let copies = events.list_recent(50).unwrap();
+        let copies = copies.iter().filter(|event| event.summary == "stored once").count();
+        assert_eq!(copies, usize::from(!team));
+    }
+}

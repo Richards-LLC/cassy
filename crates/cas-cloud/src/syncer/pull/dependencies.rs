@@ -128,6 +128,22 @@ fn local_dependency_map(
         .collect())
 }
 
+/// Report an edge that failed. A busy database ends the pull instead, before
+/// its position moves (cas-0b93).
+fn report_dependency(
+    result: &mut SyncResult,
+    what: &str,
+    edge: &str,
+    error: impl Into<CasError>,
+) -> Result<(), CasError> {
+    let error = error.into();
+    if error.is_busy() {
+        return Err(error);
+    }
+    result.errors.push(format!("Task dependency {what} error ({edge}): {error}"));
+    Ok(())
+}
+
 fn apply_task_dependencies(
     raw_dependencies: &[serde_json::Value],
     task_store: &dyn TaskStore,
@@ -135,7 +151,7 @@ fn apply_task_dependencies(
     result: &mut SyncResult,
     deleted_dependency_ids: &BTreeMap<String, DateTime<Utc>>,
     queue: &SyncQueue,
-) {
+) -> Result<(), CasError> {
     for raw in raw_dependencies {
         if !task_dependency_matches_project(raw, current_project_id) {
             continue;
@@ -178,7 +194,7 @@ fn apply_task_dependencies(
                 task_store,
                 queue,
                 result,
-            );
+            )?;
             continue;
         }
 
@@ -202,14 +218,13 @@ fn apply_task_dependencies(
         }
 
         if let Err(error) = task_store.add_dependency(&dependency) {
-            result.errors.push(format!(
-                "Task dependency upsert error ({}:{}): {error}",
-                dependency.from_id, dependency.to_id
-            ));
+            let edge = format!("{}:{}", dependency.from_id, dependency.to_id);
+            report_dependency(result, "upsert", &edge, error)?;
         } else {
             result.pulled_task_dependencies += 1;
         }
     }
+    Ok(())
 }
 
 /// Apply one cloud deletion tombstone: drop the local edge, remember the
@@ -226,7 +241,7 @@ fn apply_dependency_tombstone(
     task_store: &dyn TaskStore,
     queue: &SyncQueue,
     result: &mut SyncResult,
-) {
+) -> Result<(), CasError> {
     match task_store.remove_dependency_deleted_at(
         &dependency.from_id,
         &dependency.to_id,
@@ -237,13 +252,10 @@ fn apply_dependency_tombstone(
         Ok(DependencyRemoval::Absent) => {}
         // Recreated here after the delete: newer state that must reach the
         // cloud, so its queued upsert stays too.
-        Ok(DependencyRemoval::KeptNewer) => return,
+        Ok(DependencyRemoval::KeptNewer) => return Ok(()),
         Err(error) => {
-            result.errors.push(format!(
-                "Task dependency delete error ({}:{}): {error}",
-                dependency.from_id, dependency.to_id
-            ));
-            return;
+            let edge = format!("{}:{}", dependency.from_id, dependency.to_id);
+            return report_dependency(result, "delete", &edge, error);
         }
     }
     if let Err(error) = queue.record_dependency_tombstone(
@@ -253,13 +265,12 @@ fn apply_dependency_tombstone(
         &dependency.dep_type.to_string(),
         deleted_at,
     ) {
-        result.errors.push(format!(
-            "Task dependency tombstone error ({dependency_id}): {error}"
-        ));
+        report_dependency(result, "tombstone", dependency_id, error)?;
     }
     // The server refuses a stale resurrection anyway; dropping the queued row
     // stops every future push from retrying a request that cannot succeed.
     let _ = queue.drop_queued_dependency_upsert(dependency_id);
+    Ok(())
 }
 
 #[derive(Debug, Default)]
@@ -298,7 +309,7 @@ impl CloudSyncer {
             result,
             &remote.deleted,
             &self.queue,
-        );
+        )?;
 
         let local_after = local_dependency_map(task_store)?;
 
@@ -350,7 +361,7 @@ impl CloudSyncer {
                             result,
                             &snapshot_state.deleted,
                             &self.queue,
-                        );
+                        )?;
                         Some(snapshot_state)
                     }
                     Err(error) => {
@@ -429,10 +440,10 @@ impl CloudSyncer {
                     ) {
                         Ok(DependencyRemoval::KeptNewer) => continue,
                         Ok(_) => {}
-                        Err(error) => result.errors.push(format!(
-                            "Task dependency delete error ({}:{}): {error}",
-                            dependency.from_id, dependency.to_id
-                        )),
+                        Err(error) => {
+                            let edge = format!("{}:{}", dependency.from_id, dependency.to_id);
+                            report_dependency(result, "delete", &edge, error)?;
+                        }
                     }
                     skipped_by_tombstone += 1;
                     let _ = self.queue.record_dependency_tombstone(

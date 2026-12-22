@@ -75,6 +75,19 @@ fn quiet_for(daemon: &mut FactoryDaemon, name: &str, quiet: Duration) {
     daemon.last_pane_output_bytes.insert(name.into(), bytes);
     daemon.pane_silent_since.insert(name.into(), Instant::now() - quiet);
 }
+
+async fn wait_for_fixture_submit(daemon: &FactoryDaemon, root: &std::path::Path, previous_len: usize) {
+    let input = root.join("input");
+    // The harness can read the CR before the writer clears the pane's pending submit.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while daemon.app.mux.pane_inject_busy(daemon.app.supervisor_name())
+            || !std::fs::read(&input).unwrap()[previous_len..].ends_with(b"\r")
+        {
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("the fixture received a new submit and the pane released it");
+}
+
 // app-test #[tokio::test(flavor = "current_thread")]
 pub async fn queued_command_survives_daemon_restart_and_is_typed_once_cas_7d2d() {
     use super::super::supervisor_single_turn_tests::{fixture_child, fixture};
@@ -948,9 +961,7 @@ pub async fn native_dispatch_refuses_busy_and_foreign_callers_and_recovers_a_clo
     let first = daemon.dispatch_supervisor_command(request.clone(), "cmd-panel".into(), owner.clone()).await.unwrap();
     assert!(matches!(first, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Submitted));
     daemon.dispatch_supervisor_command(request, "cmd-panel".into(), owner.clone()).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
-    }).await.unwrap();
+    wait_for_fixture_submit(&daemon, root.path(), 0).await;
     let writes = std::fs::read(root.path().join("input")).unwrap();
     assert_eq!(String::from_utf8_lossy(&writes).matches("/rewind").count(), 1);
     let mut foreign = owner.clone(); foreign.device_id = Some("device-b".into());
@@ -1460,9 +1471,7 @@ pub async fn native_clear_and_a_repeat_codex_compact_are_observed() {
         Request::Run { command: Command::Clear, confirmed: true }, "cmd-clear".into(), owner.clone(),
     ).await.unwrap();
     assert!(matches!(submitted, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Submitted));
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
-    }).await.unwrap();
+    wait_for_fixture_submit(&daemon, root.path(), 0).await;
     daemon.app.mux.get_mut(&name).unwrap().feed(
         "\x1bc\x1b[1;1HOpenAI Codex (v0.165.0)\r\nTip: Use the desktop app.\r\n\x1b[20;1H› Ask Codex to do anything".as_bytes(),
     ).unwrap();
@@ -1752,14 +1761,10 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
         daemon.app.mux.get_mut(&name).unwrap().feed(idle_screen.as_bytes()).unwrap();
         for (step_idx, (pick, reply, expect_observed)) in picks.iter().enumerate() {
             quiet_for(&mut daemon, &name, COMMAND_SETTLE);
-            let before_len = std::fs::read(root.path().join("input")).unwrap_or_default().len();
+            let before_len = std::fs::read(root.path().join("input")).unwrap().len();
             let client_ref = format!("ef1d-{case_idx}-{step_idx}");
             daemon.dispatch_supervisor_command(Request::Model { pick: pick.clone() }, client_ref.clone(), owner.clone()).await.unwrap();
-            tokio::time::timeout(Duration::from_secs(5), async {
-                while !std::fs::read(root.path().join("input")).unwrap_or_default()[before_len..].ends_with(b"\r") {
-                    tokio::task::yield_now().await;
-                }
-            }).await.unwrap();
+            wait_for_fixture_submit(&daemon, root.path(), before_len).await;
             daemon.app.mux.get_mut(&name).unwrap().feed(reply.as_bytes()).unwrap();
             daemon.buffer_pane_output(&name, reply.as_bytes());
             let settled = daemon.dispatch_supervisor_command(Request::Status, client_ref, owner.clone()).await.unwrap();

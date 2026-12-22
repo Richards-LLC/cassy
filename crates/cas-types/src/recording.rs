@@ -80,13 +80,6 @@ impl Recording {
         }
     }
 
-    /// Create a recording for a specific session
-    pub fn for_session(session_id: String, file_path: String) -> Self {
-        let mut recording = Self::new(file_path);
-        recording.session_id = Some(session_id);
-        recording
-    }
-
     /// Mark the recording as ended
     pub fn end(&mut self) {
         let now = Utc::now();

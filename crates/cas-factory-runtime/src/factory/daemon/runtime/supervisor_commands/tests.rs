@@ -1309,7 +1309,7 @@ pub async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a
     assert!(matches!(observed, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed));
     assert_eq!(String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()).matches("/finish").count(), 1);
 }
-// app-test #[test]
+#[test]
 pub fn finish_needs_its_own_completed_harness_turn_not_an_echo_or_unrelated_reply() {
     use cas_mux::SupervisorCli::{Claude, Codex};
     use serde_json::json;
@@ -1347,7 +1347,7 @@ pub fn codex_rollout_is_busy_from_turn_start_until_its_end_even_past_one_tail_wi
     write!(file, "{}", event("task_complete", "t2")).unwrap();
     assert_eq!(codex_turn_open(&path), Some(false));
 }
-// app-test #[test]
+#[test]
 pub fn command_echo_is_not_execution_and_codex_model_selection_reads_only_its_own_info_cell() {
     let reload: Command = serde_json::from_str("\"mcp\"").expect("Commander must accept its semantic Reload Cassy command");
     assert_eq!(reload.mapping(cas_mux::SupervisorCli::Claude), Some("/mcp reconnect cas"));
@@ -1502,7 +1502,7 @@ pub async fn claude_gateway_picker(account: &std::path::Path) -> (tempfile::Temp
     })
 }
 
-// app-test #[test]
+#[test]
 pub fn a_model_pick_types_only_what_the_served_list_holds_in_each_harness_own_form() {
     use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
     let model = |id: &str, efforts: &[&str], speeds: &[&str]| ModelOption {
@@ -1572,7 +1572,7 @@ pub fn each_harness_settles_a_typed_model_line_on_its_own_captured_reply() {
     assert!(model_outcome(Claude, echoed, echoed, "").is_none(), "an unchanged screen and no new output prove nothing");
     assert!(model_outcome(Claude, echoed, &format!("{echoed}\n❯ /model sonnet"), "❯ /model sonnet").is_none(), "the typed echo is not a reply");
 }
-// app-test #[test]
+#[test]
 pub fn prompt_readiness_refuses_busy_and_modal_screens() {
     assert!(idle_prompt("Switched to Grok 4.5 (low effort)\n╭──╮\n│ ❯                │\n╰──╯\nShift+Tab:mode"), "Grok boxes its prompt");
     assert!(!idle_prompt("╭──╮\n│ ❯ draft          │\n╰──╯"));

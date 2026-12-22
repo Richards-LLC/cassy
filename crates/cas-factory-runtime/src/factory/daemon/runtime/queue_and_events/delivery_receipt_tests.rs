@@ -34,7 +34,7 @@ pub fn cas_27ad_stale_transport_snapshot_loses_to_hook_or_poll() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_27ad_atomic_channel_race_and_failed_transport_release() {
     use cas_store::PromptQueueStore;
     let temp = tempfile::TempDir::new().unwrap();
@@ -67,7 +67,7 @@ pub fn cas_27ad_atomic_channel_race_and_failed_transport_release() {
     assert!(!store.claim_recipient_transport(broadcast, "worker-b").unwrap());
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_27ad_transport_receipt_excludes_hook_and_poll() {
     use cas_store::PromptQueueStore;
     let temp = tempfile::TempDir::new().unwrap();
@@ -83,7 +83,7 @@ pub fn cas_27ad_transport_receipt_excludes_hook_and_poll() {
 
 /// cas-ad92: the post-handoff receipt still hides the row from ordinary
 /// drains, but the turn a pointer wake starts can take it by id.
-// app-test #[test]
+#[test]
 pub fn cas_ad92_transport_receipt_yields_to_the_wake_that_names_it() {
     use cas_store::PromptQueueStore;
     let temp = tempfile::TempDir::new().unwrap();
@@ -98,7 +98,7 @@ pub fn cas_ad92_transport_receipt_yields_to_the_wake_that_names_it() {
     assert_eq!(named.iter().map(|row| row.prompt.as_str()).collect::<Vec<_>>(), vec!["wake body"]);
 }
 
-// app-test #[test]
+#[test]
 pub fn a_legacy_transport_receipt_stays_pollable_until_the_recipient_claims_it() {
     use cas_store::PromptQueueStore;
     let temp = tempfile::TempDir::new().unwrap();
@@ -493,7 +493,7 @@ pub fn commander_and_mcp_messages_have_queue_and_recipient_receipt_parity() {
 ///
 /// Drives `consume_urgent_wake_row`, which IS what that arm calls, so
 /// deleting the receipt from the pairing fails here.
-// app-test #[test]
+#[test]
 pub fn an_urgent_row_consumed_on_an_observed_wake_leaves_the_unread_view_cas_1a54() {
     use cas_store::PromptQueueStore;
     let temp = tempfile::TempDir::new().unwrap();
@@ -572,7 +572,7 @@ pub fn an_urgent_row_consumed_on_an_observed_wake_leaves_the_unread_view_cas_1a5
 /// pane-keyed receipt would be silently inert — the row would look retired
 /// in the receipt table and still be re-served. Hence
 /// `UrgentWakeProbe::target`.
-// app-test #[test]
+#[test]
 pub fn the_urgent_receipt_is_keyed_by_row_target_not_pane_name_cas_1a54() {
     use cas_store::PromptQueueStore;
     let temp = tempfile::TempDir::new().unwrap();

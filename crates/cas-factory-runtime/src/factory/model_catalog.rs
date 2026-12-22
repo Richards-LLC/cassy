@@ -262,7 +262,7 @@ fn agy_rows(rows: impl Iterator<Item = (String, String)>) -> Vec<ModelOption> {
     models
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
 
@@ -270,7 +270,7 @@ pub mod tests {
         list.models.iter().map(|model| (model.id.as_str(), model.efforts.as_slice())).collect()
     }
 
-    // app-test #[test]
+    #[test]
     pub fn each_harness_reads_its_own_source_and_a_failed_read_keeps_the_last_list() {
         let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let home = env.home().to_path_buf();
@@ -318,7 +318,7 @@ pub mod tests {
         assert!(never_read.stale && !never_read.models.is_empty() && never_read.source == REGISTRY_SOURCE);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn agy_rows_collapse_effort_suffixes_into_one_model_per_family() {
         let models = agy_models("Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-pro-orchestrator-argon\tOrchestrator (Argon)\nclaude-opus-5-5-xhigh\tClaude Opus 5.5 (XHigh)\n");
         let rows: Vec<_> = models.iter().map(|model| (model.id.as_str(), model.label.as_str(), model.group.as_str(), model.efforts.join(","))).collect();

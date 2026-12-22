@@ -310,11 +310,11 @@ pub(super) fn pin_startup_image(session: &str) -> Result<()> {
     preserve_startup_image(&source, &crate::factory::provisioner_pin_path(session))
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod startup_pin_tests {
     use super::*;
 
-    // app-test #[test]
+    #[test]
     pub fn rollback_fixture_requires_the_test_process_and_root() {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let unit_test_process = cas_runtime::in_unit_test_process();
@@ -326,7 +326,7 @@ pub mod startup_pin_tests {
         assert!(use_rollback_fixture(unit_test_process));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn startup_creates_missing_rollback_pin_before_installed_image_changes() {
         let root = tempfile::tempdir().unwrap();
         let installed = root.path().join("installed-cas");

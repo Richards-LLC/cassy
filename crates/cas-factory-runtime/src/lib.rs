@@ -13,6 +13,9 @@
 
 #![cfg_attr(not(any(test, feature = "test-support")), deny(clippy::disallowed_methods))]
 #![cfg_attr(any(test, feature = "test-support"), allow(clippy::disallowed_methods))]
+// `cas` compiles this crate with `test-support` for the app tests it runs. The
+// tests this crate runs itself are not in that build, but their fixtures are.
+#![cfg_attr(all(feature = "test-support", not(test)), allow(dead_code, unused_imports))]
 
 use cas_delivery::{
     claude_lsp, decision_wait, epic_design_review, factory_auth_health, factory_autostaff,

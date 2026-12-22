@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 /// manual re-send. Before this task the row was stamped Delivered on the
 /// strength of the write alone; now the verdict is `Unobserved`, which is
 /// what keeps it pending.
-// app-test #[test]
+#[test]
 pub fn a_pane_that_never_reacts_resolves_unobserved() {
     assert_eq!(
         classify_urgent_wake(
@@ -24,7 +24,7 @@ pub fn a_pane_that_never_reacts_resolves_unobserved() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn a_pane_that_renders_after_the_interrupt_resolves_observed() {
     assert_eq!(
         classify_urgent_wake(
@@ -39,7 +39,7 @@ pub fn a_pane_that_renders_after_the_interrupt_resolves_observed() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn silence_inside_the_window_is_not_yet_a_verdict() {
     assert_eq!(
         classify_urgent_wake(
@@ -54,7 +54,7 @@ pub fn silence_inside_the_window_is_not_yet_a_verdict() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn a_pane_that_disappeared_mid_probe_resolves_unobserved() {
     assert_eq!(
         classify_urgent_wake(
@@ -74,7 +74,7 @@ pub fn a_pane_that_disappeared_mid_probe_resolves_unobserved() {
 /// so an inverted arm fails here rather than in production as either a
 /// re-run of 7206 (missed wake stamped delivered) or its mirror image
 /// (observed wake never consumed, re-interrupting a working recipient).
-// app-test #[test]
+#[test]
 pub fn only_an_observed_wake_consumes_the_row() {
     assert_eq!(
         urgent_probe_action(UrgentWakeOutcome::Observed),
@@ -94,7 +94,7 @@ pub fn only_an_observed_wake_consumes_the_row() {
 /// The storm guard's real condition, as passed at the delivery-loop call
 /// site. Pinned here because it is the third `bool` in a three-`bool`
 /// argument list — the one shape where a transposition compiles cleanly.
-// app-test #[test]
+#[test]
 pub fn only_an_urgent_row_with_a_recorded_attempt_is_cadence_gated_for_wake() {
     assert!(urgent_wake_is_unresolved(true, true));
     assert!(
@@ -112,7 +112,7 @@ pub fn only_an_urgent_row_with_a_recorded_attempt_is_cadence_gated_for_wake() {
 /// End-to-end over the two extracted seams: an unobserved wake must both
 /// hold the row AND be cadence-gated, because either one alone is a bug
 /// (consume = 7206 again; ungated = a 10Hz re-interrupt storm).
-// app-test #[test]
+#[test]
 pub fn an_unobserved_wake_both_holds_the_row_and_gates_the_retry() {
     let outcome = classify_urgent_wake(
         4_096,
@@ -136,7 +136,7 @@ pub fn an_unobserved_wake_both_holds_the_row_and_gates_the_retry() {
 /// re-interrupt at 10Hz — the GH #119/#124 storm aimed at the one transport
 /// that destroys the recipient's in-flight work. Simulate 10 minutes of
 /// polling and assert the re-interrupt rate.
-// app-test #[test]
+#[test]
 pub fn an_unobserved_urgent_wake_cannot_storm_the_pane() {
     let start = std::time::Instant::now();
     let poll = Duration::from_millis(100);
@@ -181,7 +181,7 @@ pub fn an_unobserved_urgent_wake_cannot_storm_the_pane() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn normal_watchdog_retries_idle_codex_then_flags_cas_6e76() {
     use super::{
         NORMAL_DELIVERY_MAX_NUDGES, NormalDeliveryProbeAction, NormalDeliveryTurnEvidence,
@@ -241,7 +241,7 @@ pub fn normal_watchdog_retries_idle_codex_then_flags_cas_6e76() {
 /// treated that growth as a surfaced message and retired the watchdog, so
 /// an idle worker that never started a turn was neither nudged nor
 /// flagged. With a transcript that records no turn, growth is ignored.
-// app-test #[test]
+#[test]
 pub fn echo_growth_without_a_transcript_turn_still_nudges_then_flags_gh_1153() {
     use super::{
         NormalDeliveryProbeAction, NormalDeliveryTurnEvidence, normal_delivery_probe_action,
@@ -264,7 +264,7 @@ pub fn echo_growth_without_a_transcript_turn_still_nudges_then_flags_gh_1153() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn transcript_turn_classification_gh_1153() {
     use super::{NormalDeliveryTurnEvidence, classify_normal_delivery_turn};
     use chrono::{Duration as Chrono, TimeZone, Utc};
@@ -310,7 +310,7 @@ pub fn transcript_turn_classification_gh_1153() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn watchdog_row_records_are_truthful_gh_1153() {
     use super::{
         NormalDeliveryTurnEvidence, normal_delivery_watchdog_flag_detail,
@@ -332,7 +332,7 @@ pub fn watchdog_row_records_are_truthful_gh_1153() {
     let flag = normal_delivery_watchdog_flag_detail(NormalDeliveryTurnEvidence::NoTurn, false, true);
 }
 
-// app-test #[test]
+#[test]
 pub fn normal_delivery_watchdog_never_labels_the_supervisor_as_a_worker() {
     use super::normal_delivery_probe_targets_worker;
 

@@ -25,46 +25,6 @@ async fn b8916_owned_verification_block_is_a_non_waking_receipt() {
     real::b8916_owned_verification_block_is_a_non_waking_receipt().await;
 }
 
-#[test]
-fn c2_ci_status_runs_on_the_external_lane() {
-    real::c2_ci_status_runs_on_the_external_lane();
-}
-
-#[tokio::test]
-async fn c2_coalesced_snapshot_after_timeout_still_applies() {
-    real::c2_coalesced_snapshot_after_timeout_still_applies().await;
-}
-
-#[test]
-fn c2_dropped_then_done_applies_only_the_current_generation() {
-    real::c2_dropped_then_done_applies_only_the_current_generation();
-}
-
-#[tokio::test]
-async fn c2_expired_delivery_read_requeues_and_ignores_the_late_result() {
-    real::c2_expired_delivery_read_requeues_and_ignores_the_late_result().await;
-}
-
-#[tokio::test]
-async fn c2_expired_recheck_delivers_and_ignores_the_late_result() {
-    real::c2_expired_recheck_delivers_and_ignores_the_late_result().await;
-}
-
-#[tokio::test]
-async fn c2_failed_delivery_read_requeues_its_events() {
-    real::c2_failed_delivery_read_requeues_its_events().await;
-}
-
-#[tokio::test]
-async fn c2_failed_fresh_read_never_revalidates_from_the_cache() {
-    real::c2_failed_fresh_read_never_revalidates_from_the_cache().await;
-}
-
-#[tokio::test]
-async fn c2_failed_snapshot_frees_its_slot() {
-    real::c2_failed_snapshot_frees_its_slot().await;
-}
-
 #[tokio::test]
 async fn c2_lane_drop_hands_the_probe_back_once() {
     real::c2_lane_drop_hands_the_probe_back_once().await;
@@ -76,21 +36,6 @@ async fn c2_requeued_events_start_on_a_quiet_pass() {
 }
 
 #[tokio::test]
-async fn c2_shutdown_hands_back_pending_rechecks() {
-    real::c2_shutdown_hands_back_pending_rechecks().await;
-}
-
-#[test]
-fn c2_stale_delivery_read_retries_before_delivering() {
-    real::c2_stale_delivery_read_retries_before_delivering();
-}
-
-#[tokio::test]
-async fn c3b16_idle_liveness_runs_on_the_blocking_lane() {
-    real::c3b16_idle_liveness_runs_on_the_blocking_lane().await;
-}
-
-#[tokio::test]
 async fn c3b16_later_prompt_batch_waits_behind_a_pending_recheck() {
     real::c3b16_later_prompt_batch_waits_behind_a_pending_recheck().await;
 }
@@ -98,21 +43,6 @@ async fn c3b16_later_prompt_batch_waits_behind_a_pending_recheck() {
 #[tokio::test]
 async fn c3b16_lifecycle_retries_a_stale_delivery_read_three_times_then_delivers() {
     real::c3b16_lifecycle_retries_a_stale_delivery_read_three_times_then_delivers().await;
-}
-
-#[tokio::test]
-async fn c3b16_refused_reminder_scan_keeps_its_edges() {
-    real::c3b16_refused_reminder_scan_keeps_its_edges().await;
-}
-
-#[test]
-fn c4491f_expired_liveness_job_still_delivers_the_prompt() {
-    real::c4491f_expired_liveness_job_still_delivers_the_prompt();
-}
-
-#[tokio::test]
-async fn c4491f_failed_liveness_job_still_delivers_the_prompt() {
-    real::c4491f_failed_liveness_job_still_delivers_the_prompt().await;
 }
 
 #[tokio::test]

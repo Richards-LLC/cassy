@@ -1,6 +1,6 @@
 use super::*;
 
-// app-test #[test]
+#[test]
 pub fn test_detect_worker_idle() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
@@ -44,7 +44,7 @@ pub fn test_detect_worker_idle() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn test_just_registered_worker_is_suppressed_during_spawn_assignment_window() {
     let registered_at = chrono::Utc::now();
     let mut detector =
@@ -74,7 +74,7 @@ pub fn test_just_registered_worker_is_suppressed_during_spawn_assignment_window(
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn test_finished_worker_still_emits_once_after_spawn_grace() {
     let registered_at = chrono::Utc::now() - chrono::Duration::minutes(5);
     let now = chrono::Utc::now();
@@ -123,7 +123,7 @@ pub fn test_finished_worker_still_emits_once_after_spawn_grace() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn test_worker_idle_payload_includes_close_rejected_task_state() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
@@ -186,7 +186,7 @@ pub fn test_worker_idle_payload_includes_close_rejected_task_state() {
 /// suppressed this notification for parked states — that re-hid the exact
 /// notification cas-627f fixed; this test locks in the debounce-without-
 /// silencing behavior that replaced it.
-// app-test #[test]
+#[test]
 pub fn test_worker_idle_awaiting_merge_close_rejected_debounces_after_first_fire() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
@@ -262,7 +262,7 @@ pub fn test_worker_idle_awaiting_merge_close_rejected_debounces_after_first_fire
 /// detector emitted `WorkerIdle` as soon as it observed that None, delivering
 /// a stale "idle" prompt to the supervisor after the worker had already
 /// resumed work. The consecutive-tick debounce must suppress this.
-// app-test #[test]
+#[test]
 pub fn test_no_worker_idle_on_transient_close_then_start() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
@@ -311,7 +311,7 @@ pub fn test_no_worker_idle_on_transient_close_then_start() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn test_idle_events_suppressed_for_removed_workers() {
     let mut detector = DirectorEventDetector::new(
         vec!["swift-fox".to_string(), "calm-owl".to_string()],
@@ -401,7 +401,7 @@ pub fn test_idle_events_suppressed_for_removed_workers() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn test_idle_rate_limit_longer_than_general_debounce() {
     use std::time::Duration;
 
@@ -490,7 +490,7 @@ pub fn test_idle_rate_limit_longer_than_general_debounce() {
 /// assignment from the prompt queue. The idle detector must not emit
 /// `WorkerIdle` as long as `pending_messages > 0`. Once the queue is drained
 /// (pending_messages == 0), normal debounce-threshold idle detection resumes.
-// app-test #[test]
+#[test]
 pub fn test_no_worker_idle_while_pending_messages_in_queue() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
@@ -580,7 +580,7 @@ pub fn test_no_worker_idle_while_pending_messages_in_queue() {
 /// *different* test mutating the same variable. Pinned here so the next reader
 /// of a "worker is present in director data" failure finds the mechanism
 /// instead of re-deriving it.
-// app-test #[test]
+#[test]
 pub fn factory_session_flip_between_registration_and_load_hides_the_agent() {
     use crate::test_env_guard::TestEnvGuard;
 
@@ -619,7 +619,7 @@ pub fn factory_session_flip_between_registration_and_load_hides_the_agent() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn long_backoff_supervisor_message_does_not_permanently_suppress_worker_idle() {
     // cas-acb4: pin `CAS_FACTORY_SESSION` for the whole test. This test
     // registers agents and then loads a `DirectorData` snapshot, and both
@@ -847,7 +847,7 @@ pub fn cas_521d_failed_qa_reviewer_is_not_paged_between_rounds() {
     assert!(!pass_id.is_empty());
 }
 
-// app-test #[test]
+#[test]
 pub fn delivered_supervisor_message_keeps_current_idle_streak_suppressed() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
@@ -977,7 +977,7 @@ fn active_agent_data(agent: AgentSummary) -> DirectorData {
 /// must NOT trigger WorkerIdle, even after the consecutive-tick threshold.
 /// This is the "between turns / mid-work" scenario from the cas-4038 description
 /// (e.g. agile-cobra-92 flagged idle while it had uncommitted work).
-// app-test #[test]
+#[test]
 pub fn test_no_worker_idle_for_recently_active_worker() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -1012,7 +1012,7 @@ pub fn test_no_worker_idle_for_recently_active_worker() {
 /// event. In cas-fb94 the director sent "Worker fierce-puma-23 is idle…"
 /// to the primary agent because is_factory_agent includes the supervisor.
 /// After the fix, supervisor agents are silently skipped in idle detection.
-// app-test #[test]
+#[test]
 pub fn test_supervisor_never_emits_worker_idle() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
@@ -1059,7 +1059,7 @@ pub fn test_supervisor_never_emits_worker_idle() {
 /// Once the worker's heartbeat goes stale (no heartbeat for > threshold), the
 /// fresh-heartbeat gate is inactive and normal idle detection fires after the
 /// consecutive-tick threshold.
-// app-test #[test]
+#[test]
 pub fn test_worker_idle_fires_when_heartbeat_stale() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -1104,7 +1104,7 @@ pub fn test_worker_idle_fires_when_heartbeat_stale() {
 /// `is_worker_agent_name` to return true for the lead. Two guards now close the
 /// gap: `add_worker` rejects the supervisor's own name, and `is_worker_agent_name`
 /// explicitly excludes the supervisor even if the list is corrupted.
-// app-test #[test]
+#[test]
 pub fn test_c790_worker_idle_never_fires_for_supervisor() {
     let supervisor = "team-lead-zen";
     let t0 = std::time::Instant::now();
@@ -1140,7 +1140,7 @@ pub fn test_c790_worker_idle_never_fires_for_supervisor() {
 
 /// cas-c790: Legitimate workers must still produce WorkerIdle events — the
 /// supervisor guard must not accidentally suppress real workers.
-// app-test #[test]
+#[test]
 pub fn test_c790_worker_idle_still_fires_for_real_workers() {
     let t0 = std::time::Instant::now();
     let base_utc = chrono::Utc::now();
@@ -1171,7 +1171,7 @@ pub fn test_c790_worker_idle_still_fires_for_real_workers() {
 /// AC (c): a worker explicitly put on hold must never be flagged
 /// `WorkerIdle`, no matter how many ticks it sits idle — the hold is a
 /// deliberate supervisor pause, not idle-needing-work.
-// app-test #[test]
+#[test]
 pub fn test_09d0_held_worker_never_flags_idle() {
     let mut detector =
         DirectorEventDetector::new(vec!["lively-crow".to_string()], "supervisor".to_string());
@@ -1198,7 +1198,7 @@ pub fn test_09d0_held_worker_never_flags_idle() {
 }
 
 /// Clearing a hold resumes normal idle detection on subsequent ticks.
-// app-test #[test]
+#[test]
 pub fn test_09d0_clearing_hold_resumes_idle_detection() {
     let mut detector =
         DirectorEventDetector::new(vec!["lively-crow".to_string()], "supervisor".to_string());

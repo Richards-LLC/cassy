@@ -26,11 +26,6 @@ fn cas_948d7_a_repeat_of_a_settled_secret_request_is_not_forwarded_live() {
 }
 
 #[test]
-fn commander_history_turns_keep_each_rows_own_session() {
-    real::commander_history_turns_keep_each_rows_own_session();
-}
-
-#[test]
 fn commander_tail_includes_open_attention_without_loading_older_pages() {
     real::commander_tail_includes_open_attention_without_loading_older_pages();
 }
@@ -38,9 +33,4 @@ fn commander_tail_includes_open_attention_without_loading_older_pages() {
 #[tokio::test]
 async fn notice_receipt_frames_drain_only_the_attention_lane_after_reconnect() {
     real::notice_receipt_frames_drain_only_the_attention_lane_after_reconnect().await;
-}
-
-#[test]
-fn operator_notices_mark_daemon_alerts_and_follow_their_relay() {
-    real::operator_notices_mark_daemon_alerts_and_follow_their_relay();
 }

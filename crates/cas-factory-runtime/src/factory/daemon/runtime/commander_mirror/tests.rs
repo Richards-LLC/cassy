@@ -941,7 +941,7 @@ fn codex_turn(prompt: &str) -> Vec<Value> {
     ]
 }
 
-// app-test #[test]
+#[test]
 pub fn codex_final_excludes_tool_output_and_keeps_markdown_and_reply_id() {
     let turns = completed_turns(
         &codex_turn(&super::super::delivery::attribute_for_pty("operator",
@@ -971,7 +971,7 @@ pub fn claude_only_mirrors_completed_final_text() {
     assert!(turns.iter().all(|turn| turn.text == "Done"));
 }
 
-// app-test #[test]
+#[test]
 pub fn claude_standalone_machine_turn_mirrors_as_status_without_stealing_input() {
     for entry in ["user", "attachment"] {
         let machine = if entry == "user" {
@@ -988,7 +988,7 @@ pub fn claude_standalone_machine_turn_mirrors_as_status_without_stealing_input()
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn commander_envelopes_ignore_inline_and_quoted_markers() {
     let values = codex_turn("Question with Example: [cas #8 operator Alice@phone verified 0s first] old\n> [cas #9 operator Alice@phone verified 0s first] quoted\n[cas #42 operator Alice@phone verified 0s first] actual");
     let turns = completed_turns(&values, cas_mux::SupervisorCli::Codex);
@@ -1232,7 +1232,7 @@ pub fn verdictless_answer_settles_at_the_next_input_cas_2a95() {
     assert_eq!(turns.iter().map(|turn| (turn.key.as_str(), turn.text.as_str())).collect::<Vec<_>>(), [("question", "Answer")]);
 }
 
-// app-test #[test]
+#[test]
 pub fn claude_thinking_only_end_turn_preserves_the_later_pane_answer() {
     let values = vec![
         serde_json::json!({"timestamp":"2026-09-29T16:11:33Z","type":"user","uuid":"prompt-alpha","message":{"content":"[cas #2 operator Daniel@Desktop verified 0s first] ALPHA"}}),
@@ -1431,7 +1431,7 @@ fn reconnect_after_clear_mirrors_the_answer(old_mcp_ended: bool) {
     assert_eq!(answer.device_id, "phone");
 }
 
-// app-test #[test]
+#[test]
 pub fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply() {
     let temp = tempfile::tempdir().unwrap();
     let queue = SqlitePromptQueueStore::open(temp.path()).unwrap();
@@ -1576,7 +1576,7 @@ pub fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply()
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn no_registered_supervisor_does_not_create_a_mirror_marker_or_reply() {
     let temp = tempfile::tempdir().unwrap();
     let queue = SqlitePromptQueueStore::open(temp.path()).unwrap();
@@ -1725,7 +1725,7 @@ pub fn unresolvable_supervisor_transcript_warns_once_cas_ce9d() {
     assert_eq!(state.unresolved_warnings, 1);
 }
 
-// app-test #[test]
+#[test]
 pub fn concurrent_daemon_polls_create_one_reply() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().to_path_buf();
@@ -2160,7 +2160,7 @@ pub fn unresolved_codex_resolution_does_not_poll_every_tick() {
         "a growing rollout must read only its appended records");
 }
 
-// app-test #[test]
+#[test]
 pub fn finalized_receipts_back_off_without_losing_later_delivery() {
     let (temp, root, queue) = terminal_session(vec![]);
     let stamp = OperatorStamp { operator: "Alice".into(), device_id: "phone".into(),

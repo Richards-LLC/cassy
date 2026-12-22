@@ -913,7 +913,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn orphan_cleanup_preserves_live_listener_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
@@ -956,7 +956,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn cleanup_refuses_symlinks_regular_files_and_bad_receipts_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
@@ -1090,7 +1090,7 @@ pub mod tests {
         assert!(!nonlistener_path.exists());
     }
 
-    // app-test #[test]
+    #[test]
     pub fn remove_absent_metadata_is_idempotent_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         SessionManager::new().remove_metadata("absent").unwrap();
@@ -1153,7 +1153,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_generate_session_name_without_project() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let name = generate_session_name(None);
@@ -1162,7 +1162,7 @@ pub mod tests {
         assert_eq!(parts.len(), 3, "Name should have 3 parts: {name}");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_generate_session_name_with_project() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let name = generate_session_name(Some("/home/user/my-project"));
@@ -1173,7 +1173,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_session_paths() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let name = "test-session";
@@ -1207,7 +1207,7 @@ pub mod tests {
         assert_eq!(meta.ws_port, Some(8080));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_find_session_for_project() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();

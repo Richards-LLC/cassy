@@ -229,7 +229,7 @@ pub mod tests {
         SendKey::new(Some(device), Some(client_ref), true).unwrap()
     }
 
-    // app-test #[test]
+    #[test]
     pub fn a_repeat_returns_the_first_receipt_and_enqueues_nothing() {
         let mut receipts = SendReceipts::default();
         let now = Instant::now();
@@ -275,7 +275,7 @@ pub mod tests {
         assert_eq!(calls, 1);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn no_client_ref_other_device_or_other_content_is_a_new_send() {
         assert_eq!(SendKey::new(Some("phone"), None, true), None);
         assert_eq!(SendKey::new(Some("phone"), Some("  "), true), None);
@@ -438,7 +438,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn a_failed_send_is_not_remembered() {
         let mut receipts = SendReceipts::default();
         let now = Instant::now();
@@ -474,7 +474,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn receipts_expire_after_the_window_and_the_oldest_go_past_capacity() {
         let mut receipts = SendReceipts::new(Duration::from_secs(60), 3);
         let start = Instant::now();

@@ -357,28 +357,28 @@ impl FactoryDaemon {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
 
-    // app-test #[test]
+    #[test]
     pub fn strip_ansi_plain_text_unchanged() {
         assert_eq!(strip_ansi(b"hello world"), "hello world");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn strip_ansi_removes_sgr() {
         // ESC[1;31m = bold red, ESC[0m = reset
         assert_eq!(strip_ansi(b"\x1b[1;31mERROR\x1b[0m: bad"), "ERROR: bad");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn strip_ansi_removes_csi_cursor() {
         // ESC[H = cursor home, ESC[2J = clear screen
         assert_eq!(strip_ansi(b"\x1b[H\x1b[2Jhello"), "hello");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn strip_ansi_removes_osc_bel() {
         // OSC terminated by BEL: ESC]0;title BEL
         let mut input = Vec::new();
@@ -387,24 +387,24 @@ pub mod tests {
         assert_eq!(strip_ansi(&input), "content");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn strip_ansi_removes_osc_st() {
         // OSC terminated by ST (ESC \): ESC]0;title ESC\
         assert_eq!(strip_ansi(b"\x1b]0;title\x1b\\content"), "content");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn strip_ansi_removes_two_byte_escapes() {
         // ESC M = reverse index, ESC 7 = save cursor
         assert_eq!(strip_ansi(b"\x1bM\x1b7hello"), "hello");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn strip_ansi_removes_carriage_return() {
         assert_eq!(strip_ansi(b"hello\r\nworld"), "hello\nworld");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn strip_ansi_complex_pty_output() {
         // Simulates real PTY output with mixed sequences
         let input = b"\x1b[0m\x1b[2J\x1b[H\x1b[1;32m$\x1b[0m cargo build\r\n   \x1b[1;33mCompiling\x1b[0m cas v0.1.0\r\n";
@@ -412,14 +412,14 @@ pub mod tests {
         assert_eq!(result, "$ cargo build\n   Compiling cas v0.1.0\n");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn pane_buffer_as_plain_text() {
         let mut buf = PaneBuffer::default();
         buf.append(b"\x1b[1;31mhello\x1b[0m world");
         assert_eq!(buf.as_plain_text(), "hello world");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn pane_buffer_keeps_only_the_bounded_recent_tail() {
         let mut buf = PaneBuffer::default();
         let bytes = vec![b'x'; PANE_BUFFER_CAPACITY + 97];
@@ -428,7 +428,7 @@ pub mod tests {
         assert_eq!(buf.as_bytes().len(), PANE_BUFFER_CAPACITY);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn pathological_raw_tail_starts_mid_sgr_but_keyframe_is_authoritative() {
         let styled_cell = b"\x1b[38;2;215;119;87mX";
         let mut raw = Vec::with_capacity(styled_cell.len() * 30_000);
@@ -471,7 +471,7 @@ pub mod tests {
         assert!(keyframe.len() < 128 * 1024);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn snapshot_replay_reenters_alternate_screen_before_ink_redraws() {
         let snapshot = TerminalSnapshot {
             cells: vec![cas_factory_protocol::TerminalCell {
@@ -491,7 +491,7 @@ pub mod tests {
         assert!(replay.ends_with(b"\x1b[0m\x1b[1;1H"));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn snapshot_keyframe_always_starts_at_an_escape_boundary_and_resets_modes() {
         let snapshot = TerminalSnapshot {
             cells: vec![cas_factory_protocol::TerminalCell {

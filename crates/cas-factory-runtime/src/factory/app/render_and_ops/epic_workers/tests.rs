@@ -4,7 +4,7 @@ use crate::factory_isolation::WORKER_CLEANUP_STAGED;
 use cas_types::{Task, TaskStatus};
 use tempfile::TempDir;
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn dead_pane_recycle_reports_and_retries_retirement_failure_cas_f501() {
     let env = crate::test_env_guard::TestEnvGuard::temp_home();
     for busy in [true, false] {
@@ -45,7 +45,7 @@ pub async fn dead_pane_recycle_reports_and_retries_retirement_failure_cas_f501()
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn exit_joins_held_cleanup_before_releasing_name_cas_af63() {
     use std::sync::mpsc;
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -69,7 +69,7 @@ pub fn exit_joins_held_cleanup_before_releasing_name_cas_af63() {
     assert!(!app.crash_cleanup_pending("held-worker"));
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn staged_cleanup_adoption_waits_for_file_commit_cas_c35a() {
     for legacy in [false, true] {
         let env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -109,7 +109,7 @@ pub async fn staged_cleanup_adoption_waits_for_file_commit_cas_c35a() {
     }
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn idle_cleanup_queue_is_not_reopened_every_tick() {
     let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
@@ -608,7 +608,7 @@ fn task_with(id: &str, assignee: Option<&str>, status: TaskStatus) -> Task {
     t
 }
 
-// app-test #[test]
+#[test]
 pub fn targeted_shutdown_selects_every_same_session_duplicate_identity() {
     let worker = |id: &str, session: &str| {
         let mut agent = cas_types::Agent::new(id.into(), "knowledge-worker".into());
@@ -633,7 +633,7 @@ pub fn targeted_shutdown_selects_every_same_session_duplicate_identity() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn worker_has_open_tasks_true_when_assigned_and_not_closed() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -644,7 +644,7 @@ pub fn worker_has_open_tasks_true_when_assigned_and_not_closed() {
     assert!(worker_has_open_tasks(&cas_dir, "agent-a", &[]));
 }
 
-// app-test #[test]
+#[test]
 pub fn worker_has_open_tasks_true_for_in_progress() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -659,7 +659,7 @@ pub fn worker_has_open_tasks_true_for_in_progress() {
     assert!(worker_has_open_tasks(&cas_dir, "agent-b", &[]));
 }
 
-// app-test #[test]
+#[test]
 pub fn worker_has_open_tasks_false_when_only_closed_tasks() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -670,7 +670,7 @@ pub fn worker_has_open_tasks_false_when_only_closed_tasks() {
     assert!(!worker_has_open_tasks(&cas_dir, "agent-c", &[]));
 }
 
-// app-test #[test]
+#[test]
 pub fn worker_has_open_tasks_false_when_open_task_belongs_to_other_agent() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -784,7 +784,7 @@ pub async fn spawn_workers_replaces_dead_qa_reviewer_same_round_cas_3172<W: Epic
     assert_eq!(pass.reviewer_agent_id.as_deref(), Some("replacement-reviewer"));
 }
 
-// app-test #[test]
+#[test]
 pub fn qa_claim_tracks_shutdown_and_aborted_preassignment_cas_3172() {
     for aborted in [false, true] {
         let (_temp, cas_dir) = seeded_cas_dir();
@@ -1354,7 +1354,7 @@ pub fn assign_task_to_new_worker_does_not_overwrite_existing_assignee() {
 }
 
 /// A missing task_id must not panic — best-effort, log-and-return.
-// app-test #[test]
+#[test]
 pub fn assign_task_to_new_worker_missing_task_does_not_panic() {
     let (_temp, cas_dir) = seeded_cas_dir();
     // No task seeded — "cas-missing" does not exist.
@@ -1392,7 +1392,7 @@ pub fn assign_task_to_new_worker_idempotent_for_same_worker() {
 
 /// cas-8aee (GH #336): a spawn that races a terminal close must not make
 /// the close look like a new assignment or queue start instructions.
-// app-test #[test]
+#[test]
 pub fn assign_task_to_new_worker_refuses_terminal_tasks() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -1449,7 +1449,7 @@ fn retired_worker(cas_dir: &std::path::Path) -> cas_types::Agent {
 /// cas-a622 (and the proud-newt-45 loss it cites): retiring a worker for
 /// an in-place recycle must not park or release a single binding — the
 /// same name is respawned in the same worktree at once.
-// app-test #[test]
+#[test]
 pub fn recycle_retirement_keeps_every_task_binding_cas_a622() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let held = seed_wise_raven_tasks(&cas_dir);
@@ -1525,7 +1525,7 @@ pub fn shutdown_retirement_still_releases_bindings_cas_a622() {
 
 /// cas-a622: the recycled worker's fresh conversation is told what it
 /// holds and how to resume, and only its own nonterminal tasks are named.
-// app-test #[test]
+#[test]
 pub fn recycle_resume_brief_is_queued_to_the_worker_cas_a622() {
     let (_temp, cas_dir) = seeded_cas_dir();
     seed_wise_raven_tasks(&cas_dir);
@@ -1870,7 +1870,7 @@ pub fn recycle_resume_brief_is_queued_to_the_worker_cas_a622() {
     assert!(!filtered.contains("FILTERED_"));
 }
 
-// app-test #[test]
+#[test]
 pub fn a_worker_with_no_open_work_gets_no_resume_brief_cas_a622() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let mut untouched = "existing brief".to_string();
@@ -1904,7 +1904,7 @@ pub fn a_worker_with_no_open_work_gets_no_resume_brief_cas_a622() {
 
 /// Inverse bug: Open pre-assign to a dead worker must clear on release so
 /// the next worker can transfer/start without a manual reset.
-// app-test #[test]
+#[test]
 pub fn release_worker_task_bindings_clears_open_preassign() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -1926,7 +1926,7 @@ pub fn release_worker_task_bindings_clears_open_preassign() {
 
 /// Inverse bug (observed): InProgress ghost with no live agent / no lease
 /// blocks transfer. Release must force Open + clear assignee.
-// app-test #[test]
+#[test]
 pub fn release_worker_task_bindings_resets_in_progress_ghost() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -1947,7 +1947,7 @@ pub fn release_worker_task_bindings_resets_in_progress_ghost() {
 }
 
 /// Surgical release used when isolate prep fails after early assign.
-// app-test #[test]
+#[test]
 pub fn release_preassign_if_bound_only_clears_matching_worker() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -2065,7 +2065,7 @@ pub fn shutdown_then_preassign_drops_departed_workers_block() {
 }
 
 /// Closed tasks must never be reopened by shutdown release.
-// app-test #[test]
+#[test]
 pub fn release_worker_task_bindings_skips_closed() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -2098,7 +2098,7 @@ fn cas_dir_with_config(config_toml: &str) -> (TempDir, std::path::PathBuf) {
 /// After writing `llm.worker.harness = "codex"` to disk, calling
 /// `resolve_live_worker_harness` must return `Codex`, proving the function
 /// reads the current on-disk config rather than a stale in-memory value.
-// app-test #[test]
+#[test]
 pub fn resolve_live_worker_harness_returns_codex_after_config_change() {
     let (_temp, cas_dir) = cas_dir_with_config("[llm.worker]\nharness = \"codex\"\n");
     let harness = resolve_live_worker_harness(&cas_dir);
@@ -2109,7 +2109,7 @@ pub fn resolve_live_worker_harness_returns_codex_after_config_change() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn resolve_live_worker_harness_defaults_to_claude_when_config_absent() {
     let temp = TempDir::new().unwrap();
     let empty_cas_dir = temp.path().join(".cas");
@@ -2126,7 +2126,7 @@ pub fn resolve_live_worker_harness_defaults_to_claude_when_config_absent() {
 /// Simulates the round-trip in the bug report:
 /// boot with claude → `cas config set codex` → next spawn sees codex
 /// → `cas config set claude` → next spawn reverts to claude.
-// app-test #[test]
+#[test]
 pub fn resolve_live_worker_harness_reflects_config_rewrites() {
     let (_temp, cas_dir) = cas_dir_with_config("[llm.worker]\nharness = \"codex\"\n");
     assert_eq!(
@@ -2149,7 +2149,7 @@ pub fn resolve_live_worker_harness_reflects_config_rewrites() {
 }
 
 /// Unknown/garbage harness string falls back to Claude.
-// app-test #[test]
+#[test]
 pub fn resolve_live_worker_harness_falls_back_on_unknown_harness_string() {
     let (_temp, cas_dir) = cas_dir_with_config("[llm.worker]\nharness = \"chatgpt\"\n");
     let harness = resolve_live_worker_harness(&cas_dir);

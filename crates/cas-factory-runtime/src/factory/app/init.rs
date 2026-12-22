@@ -869,7 +869,7 @@ pub fn initial_mux_cas_root(_enable_worktrees: bool, cas_dir: &std::path::Path) 
     Some(cas_dir.to_path_buf())
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
     use cas_mux::SupervisorCli;
@@ -878,7 +878,7 @@ pub mod tests {
     /// initialized project builds its initial Claude worker with a rooted,
     /// strict MCP config instead of refusing; a pane with no root still
     /// refuses.
-    // app-test #[test]
+    #[test]
     pub fn cas_10c8_no_worktree_initial_claude_worker_gets_rooted_strict_mcp_config() {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_CLAUDE_SUPPORTED_FLAGS", "--mcp-config --strict-mcp-config");
@@ -927,7 +927,7 @@ pub mod tests {
     /// cas-dc08 (N1): the daemon's fallback names skip a candidate that would
     /// own another worker's `factory/` branch by syntax, and an unreadable
     /// registry stops the launch instead of generating unchecked names.
-    // app-test #[test]
+    #[test]
     pub fn daemon_fallback_names_keep_clear_of_factory_branches_cas_dc08() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
@@ -970,7 +970,7 @@ pub mod tests {
             .map(|(_, value)| value.as_str())
     }
 
-    // app-test #[test]
+    #[test]
     pub fn legacy_daemon_session_reaches_factory_app_mux_config_before_spawn() {
         let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",

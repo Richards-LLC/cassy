@@ -749,7 +749,7 @@ fn kill_process_group_fingerprinted(pgid: u32, expected_starttime: Option<u64>) 
     Ok(true)
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
     use chrono::Utc;
@@ -873,7 +873,7 @@ pub mod tests {
     // Pure disposition matrix — no processes required.
     // ---------------------------------------------------------------
 
-    // app-test #[test]
+    #[test]
     pub fn registry_shared_entries_are_spared_even_when_their_session_is_gone() {
         assert_eq!(
             registry_disposition(ServerLiveness::Live, true, false),
@@ -887,7 +887,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn registry_live_session_is_never_touched() {
         for shared in [true, false] {
             assert_eq!(
@@ -897,7 +897,7 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn registry_identity_failures_refuse_before_ownership_is_considered() {
         // Ordering matters: an unprovable pid must never be signalled, even
         // when every ownership signal says "orphan".
@@ -915,7 +915,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn a_process_with_a_live_parent_is_not_a_candidate() {
         // The developer's editor / test runner case: cwd is inside a worktree
         // but a real parent owns it.
@@ -925,7 +925,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn adopted_process_matrix() {
         for parent in [ParentState::Reaped, ParentState::Gone] {
             assert_eq!(
@@ -947,7 +947,7 @@ pub mod tests {
 
     // cas-4614 (GH #107): a build tool whose parent has been reaped is waste
     // even inside a live worker's process group.
-    // app-test #[test]
+    #[test]
     pub fn orphaned_build_tool_is_not_spared_by_a_live_process_group() {
         for parent in [ParentState::Reaped, ParentState::Gone] {
             assert_eq!(
@@ -960,7 +960,7 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn a_running_build_is_never_a_candidate_even_though_it_is_a_build_tool() {
         // The regression that would matter most: killing rustc out from under
         // a live cargo. `parent.is_adopted()` is checked first, so a build
@@ -975,7 +975,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn build_tool_flag_does_not_bypass_the_fingerprint_refusal() {
         // Identity still outranks everything: an unverifiable pid may already
         // be a different process, so being a build tool must not license a kill.
@@ -985,7 +985,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn build_tool_detection_matches_comm_exactly() {
         for comm in ["rustc", "rustdoc"] {
             assert!(looks_like_build_tool(comm), "{comm} should be a build tool");
@@ -1017,7 +1017,7 @@ pub mod tests {
     /// was found on the dev host during review: a working `cargo test`
     /// adopted by `systemd --user`, cwd inside a worktree, which the first
     /// draft classified `Reapable`.
-    // app-test #[test]
+    #[test]
     pub fn cargo_is_not_a_build_tool_because_adopted_cargo_is_usually_working() {
         assert!(
             !looks_like_build_tool("cargo"),
@@ -1031,7 +1031,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn dev_server_annotation_matches_the_documented_patterns() {
         for command in [
             "node server.js",
@@ -1045,7 +1045,7 @@ pub mod tests {
         assert!(!looks_like_dev_server("/usr/bin/sleep 300"));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn proc_stat_is_parsed_from_the_last_paren() {
         let stat = "42 (my (weird) server) S 1 42 42 0 -1 4194304 0 0";
         let parsed = parse_proc_stat(stat).expect("parse");
@@ -1060,7 +1060,7 @@ pub mod tests {
     // ---------------------------------------------------------------
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn planted_orphan_is_reported_and_reaped_only_when_authorized() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
@@ -1138,7 +1138,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn a_live_workers_own_process_group_is_never_reaped() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
@@ -1165,7 +1165,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn deregistered_worker_pane_in_its_worktree_is_reported_and_group_reaped() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
@@ -1199,7 +1199,7 @@ pub mod tests {
     /// said "spared (live owner)", and one of them went on to block a later
     /// build in a different `CARGO_TARGET_DIR` for 57 minutes.
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn orphaned_rustc_in_a_live_workers_group_is_reaped() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
@@ -1341,7 +1341,7 @@ pub mod tests {
     #[cfg(target_os = "linux")]
     const PLANT_ATTEMPTS: usize = 5;
 
-    // app-test #[test]
+    #[test]
     pub fn stale_registry_entry_for_a_dead_session_is_reported_and_its_record_cleared() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
@@ -1388,7 +1388,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn shared_registry_entry_from_a_dead_session_survives_cleanup() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
@@ -1423,7 +1423,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn a_running_session_keeps_its_servers_out_of_the_report() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");

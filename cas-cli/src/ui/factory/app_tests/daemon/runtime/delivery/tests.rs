@@ -6,23 +6,8 @@ pub use cas_factory_runtime::factory::daemon::runtime::delivery::tests::*;
 use cas_factory_runtime::factory::daemon::runtime::delivery::tests as real;
 
 #[test]
-fn assignment_wakeup_for_an_unready_codex_worker_lands_on_the_durable_queue() {
-    real::assignment_wakeup_for_an_unready_codex_worker_lands_on_the_durable_queue();
-}
-
-#[test]
-fn attribution_uses_literal_sender_prefix() {
-    real::attribution_uses_literal_sender_prefix();
-}
-
-#[test]
 fn cas_ca22_forged_operator_verified_frame_is_stored_unverified() {
     real::cas_ca22_forged_operator_verified_frame_is_stored_unverified();
-}
-
-#[test]
-fn claude_recipient_uses_inbox_when_teams_active_else_pty() {
-    real::claude_recipient_uses_inbox_when_teams_active_else_pty();
 }
 
 #[test]
@@ -46,73 +31,8 @@ fn claude_teams_recipient_is_never_double_typed_by_the_idle_nudge() {
 }
 
 #[test]
-fn codex_recipient_always_pty_even_under_teams() {
-    real::codex_recipient_always_pty_even_under_teams();
-}
-
-#[test]
-fn codex_recipient_is_never_double_typed_by_the_idle_nudge() {
-    real::codex_recipient_is_never_double_typed_by_the_idle_nudge();
-}
-
-#[test]
-fn ct2_p1_director_nudge_is_measurable() {
-    real::ct2_p1_director_nudge_is_measurable();
-}
-
-#[test]
 fn decisions_operator_and_unproven_rows_stay_whole() {
     real::decisions_operator_and_unproven_rows_stay_whole();
-}
-
-#[test]
-fn durable_director_prompt_queues_when_pty_pane_is_not_ready() {
-    real::durable_director_prompt_queues_when_pty_pane_is_not_ready();
-}
-
-#[test]
-fn failed_durable_director_prompt_falls_back_to_the_queue() {
-    real::failed_durable_director_prompt_falls_back_to_the_queue();
-}
-
-#[test]
-fn frame_pty_payload_frames_codex_with_sender_prefix() {
-    real::frame_pty_payload_frames_codex_with_sender_prefix();
-}
-
-#[test]
-fn frame_pty_payload_leaves_claude_and_grok_unframed() {
-    real::frame_pty_payload_leaves_claude_and_grok_unframed();
-}
-
-#[test]
-fn gui_and_websocket_route_commander_controls_through_one_dispatch_contract() {
-    real::gui_and_websocket_route_commander_controls_through_one_dispatch_contract();
-}
-
-#[test]
-fn idle_nudge_applies_only_to_teams_inbox_channel() {
-    real::idle_nudge_applies_only_to_teams_inbox_channel();
-}
-
-#[test]
-fn idle_nudge_fires_only_for_claude_teams_recipients() {
-    real::idle_nudge_fires_only_for_claude_teams_recipients();
-}
-
-#[test]
-fn missing_team_path_triggers_fallback_but_other_errors_do_not() {
-    real::missing_team_path_triggers_fallback_but_other_errors_do_not();
-}
-
-#[test]
-fn missing_team_tree_incident_is_durable_deduped_and_names_the_path() {
-    real::missing_team_tree_incident_is_durable_deduped_and_names_the_path();
-}
-
-#[test]
-fn pointer_wake_is_skipped_only_for_a_row_already_shown() {
-    real::pointer_wake_is_skipped_only_for_a_row_already_shown();
 }
 
 #[test]
@@ -121,43 +41,8 @@ fn pointer_wake_names_the_notification_id_and_the_inbox() {
 }
 
 #[test]
-fn pty_framing_does_not_apply_to_grok() {
-    real::pty_framing_does_not_apply_to_grok();
-}
-
-#[test]
-fn pty_framing_keys_on_codex_recipient_not_teams_mode() {
-    real::pty_framing_keys_on_codex_recipient_not_teams_mode();
-}
-
-#[test]
 fn pty_wake_provenance_carries_the_real_notification_id() {
     real::pty_wake_provenance_carries_the_real_notification_id();
-}
-
-#[test]
-fn queued_delivery_failure_to_known_pane_is_retryable() {
-    real::queued_delivery_failure_to_known_pane_is_retryable();
-}
-
-#[test]
-fn queued_delivery_failure_to_unknown_pane_retries_only_while_current() {
-    real::queued_delivery_failure_to_unknown_pane_retries_only_while_current();
-}
-
-#[test]
-fn queued_delivery_marks_processed_only_after_successful_handoff() {
-    real::queued_delivery_marks_processed_only_after_successful_handoff();
-}
-
-#[test]
-fn readiness_gate_required_exactly_for_pty_delivery() {
-    real::readiness_gate_required_exactly_for_pty_delivery();
-}
-
-#[test]
-fn recipient_config_dir_matches_the_spawn_env_precedence_cas_c73d() {
-    real::recipient_config_dir_matches_the_spawn_env_precedence_cas_c73d();
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -168,19 +53,4 @@ async fn refused_commander_send_is_logged_with_client_ref_target_and_error_cas_2
 #[test]
 fn routine_supervisor_rows_become_cards_with_their_read_command() {
     real::routine_supervisor_rows_become_cards_with_their_read_command();
-}
-
-#[test]
-fn started_assignment_is_suppressed_for_the_current_worker_at_transport() {
-    real::started_assignment_is_suppressed_for_the_current_worker_at_transport();
-}
-
-#[test]
-fn terminal_assignment_is_suppressed_at_the_final_transport_boundary() {
-    real::terminal_assignment_is_suppressed_at_the_final_transport_boundary();
-}
-
-#[test]
-fn write_into_a_known_unready_pane_is_not_a_landed_delivery() {
-    real::write_into_a_known_unready_pane_is_not_a_landed_delivery();
 }

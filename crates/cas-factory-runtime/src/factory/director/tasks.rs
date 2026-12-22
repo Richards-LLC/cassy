@@ -444,7 +444,7 @@ fn truncate(text: &str, max_len: usize) -> String {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use std::collections::{HashMap, HashSet};
 
@@ -537,7 +537,7 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn scoped_task_view_only_keeps_focused_epic_and_session_standalone_tasks() {
         let data = data_for_scoping();
         let scoped = ScopedTaskView::new(&data, Some("cas-focused"));
@@ -563,7 +563,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn scoped_task_view_has_no_foreign_epic_groups_when_unfocused() {
         let data = data_for_scoping();
         let scoped = ScopedTaskView::new(&data, None);
@@ -581,7 +581,7 @@ pub mod tests {
     /// apply the same `epic_is_renderable_source_blind` gate the
     /// FACTORY-panel overview does and exclude it. Only "cas-focused"
     /// (session-visible subtasks) survives.
-    // app-test #[test]
+    #[test]
     pub fn scoped_task_view_lists_live_epics_only_when_unfocused() {
         let data = data_for_scoping();
 
@@ -599,7 +599,7 @@ pub mod tests {
         assert!(focused.unfocused_live_epics.is_empty());
     }
 
-    // app-test #[test]
+    #[test]
     pub fn scoped_task_view_unfocused_hint_excludes_closed_parent_residue() {
         let mut data = data_for_scoping();
         data.epic_tasks.iter_mut().find(|epic| epic.id == "cas-focused").expect("fixture includes focused epic").status = TaskStatus::Closed;
@@ -615,7 +615,7 @@ pub mod tests {
     /// unfocused TASKS-panel hint must never leak a cross-project/foreign
     /// epic's id or title, using the same `data_for_scoping()` fixture the
     /// FACTORY-panel privacy test (factory_radar.rs) already exercises.
-    // app-test #[test]
+    #[test]
     pub fn scoped_task_view_unfocused_hint_never_leaks_foreign_epic() {
         let data = data_for_scoping();
 
@@ -630,7 +630,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn scoped_task_view_keeps_focused_epic_without_session_agent_subtasks() {
         let data = data_for_scoping();
         let scoped = ScopedTaskView::new(&data, Some("cas-foreign"));
@@ -640,7 +640,7 @@ pub mod tests {
         assert_eq!(scoped.standalone.len(), 2);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn visible_row_count_tracks_agent_filter_and_epic_collapse() {
         let data = data_for_scoping();
         let scoped = ScopedTaskView::new(&data, Some("cas-focused"));
@@ -662,7 +662,7 @@ pub mod tests {
     /// the panel used to render a bare "No tasks" line even though an epic
     /// still had live work — the reported "active task went invisible"
     /// regression. It must now list the live epic and the pin hint instead.
-    // app-test #[test]
+    #[test]
     pub fn render_with_focus_hints_live_epics_when_unfocused() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
@@ -751,7 +751,7 @@ pub mod tests {
     /// never reaches the screen via the unfocused TASKS-panel hint, even
     /// though the epic has live subtask activity that WOULD otherwise
     /// qualify it for the hint.
-    // app-test #[test]
+    #[test]
     pub fn render_with_focus_unfocused_hint_does_not_render_foreign_epic() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;

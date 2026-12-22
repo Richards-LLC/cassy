@@ -741,11 +741,11 @@ fn remove_empty_descendant_scopes(dir: &Path) {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
 
-    // app-test #[test]
+    #[test]
     pub fn own_cgroup_path_reads_the_v2_line_only() {
         let v2_only = "0::/user.slice/user-1000.slice/session-3.scope\n";
         assert_eq!(
@@ -769,14 +769,14 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn procs_parsing_tolerates_blank_and_partial_reads() {
         assert_eq!(parse_procs("123\n456\n"), vec![123, 456]);
         assert_eq!(parse_procs(""), Vec::<u32>::new());
         assert_eq!(parse_procs("123\n\nnot-a-pid\n789\n"), vec![123, 789]);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn listening_ports_are_read_from_proc_net_tcp() {
         // Real shape: sl, local_address, rem_address, st, tx/rx, tr/when,
         // retrnsmt, uid, timeout, inode.
@@ -796,14 +796,14 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn socket_inode_is_extracted_from_the_fd_link() {
         assert_eq!(socket_inode("socket:[987654]"), Some(987654));
         assert_eq!(socket_inode("/dev/pts/3"), None);
         assert_eq!(socket_inode("socket:[]"), None);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn scope_names_cannot_escape_the_parent_directory() {
         let name = scope_name("../../evil", "worker/../..");
         assert!(!name.contains('/'), "{name}");
@@ -814,7 +814,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn shared_scope_root_ascends_out_of_cassy_worker_and_server_scopes() {
         let worker = Path::new("/delegated/session/cas-worker-factory-worker-a");
         assert_eq!(
@@ -832,7 +832,7 @@ pub mod tests {
         assert_eq!(containment_root(lookalike), lookalike);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn kill_scope_decision_table_rejects_inherited_and_unknown_scopes() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("delegated");
@@ -901,7 +901,7 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn private_server_scope_remains_owned_when_nested_under_plain_caller() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("delegated");
@@ -913,7 +913,7 @@ pub mod tests {
         assert!(!scope_is_safe(&own, &own));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn private_server_scope_remains_owned_when_nested_under_worker() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("delegated");
@@ -925,7 +925,7 @@ pub mod tests {
         assert!(!scope_is_safe(&own, &own));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn reap_summary_names_pids_comms_and_ports() {
         let summary = describe_reaped(&[
             ReapedProcess {
@@ -951,7 +951,7 @@ pub mod tests {
     /// the worker's process group, but remains a member of its cgroup. Keep
     /// this unit test hermetic by exercising the in-memory scope model rather
     /// than moving or killing a real process in the test runner's cgroup.
-    // app-test #[test]
+    #[test]
     pub fn fake_cgroup_reaps_a_descendant_that_escaped_the_process_group() {
         let fake = FakeScopeOps::default();
         let dir = fake
@@ -971,7 +971,7 @@ pub mod tests {
 
     /// Teardown of a scope that is already empty (or was never created) is a
     /// no-op, not an error — every teardown path calls it unconditionally.
-    // app-test #[test]
+    #[test]
     pub fn killing_a_missing_scope_is_a_no_op() {
         let fake = FakeScopeOps::default();
         let missing = fake.root.path().join("never-created");

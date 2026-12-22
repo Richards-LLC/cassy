@@ -1360,6 +1360,6 @@ pub fn forget(cas_root: &Path, id: &str) -> io::Result<()> {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[path = "server_registry_tests.rs"]
 pub mod tests;

@@ -710,7 +710,7 @@ pub mod tests {
     use super::*;
 
     #[cfg(unix)]
-    // app-test #[test]
+    #[test]
     pub fn build_id_probe_reads_the_internal_factory_build_flag() {
         let dir = tempfile::tempdir().unwrap();
         let executable = dir.path().join("cas-probe");
@@ -730,7 +730,7 @@ pub mod tests {
 
     /// cas-cef2 (GH #1242): `cas update` swaps the installed binary by
     /// rename. The daemon's pin must still hold the build it started from.
-    // app-test #[test]
+    #[test]
     pub fn pinned_provisioner_survives_an_atomic_binary_update_cas_cef2() {
         let dir = tempfile::tempdir().unwrap();
         let installed = dir.path().join("bin/cas");
@@ -751,7 +751,7 @@ pub mod tests {
     /// cas-cef2 (Linux): the pin is a link to this process's own image, not
     /// a copy of it, so a daemon start never copies the binary.
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn linux_pin_links_the_running_image_without_copying_cas_cef2() {
         use std::os::unix::fs::MetadataExt;
         let dir = tempfile::tempdir().unwrap();
@@ -785,7 +785,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn stderr_tail_is_bounded_and_keeps_failure_reason() {
         let dir = tempfile::tempdir().unwrap();
         let stderr = dir.path().join("stderr.log");
@@ -800,7 +800,7 @@ pub mod tests {
     }
 
     #[cfg(unix)]
-    // app-test #[test]
+    #[test]
     pub fn cancelled_completed_and_partial_checkouts_remove_only_owned_git_artifacts() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
@@ -900,7 +900,7 @@ pub mod tests {
         assert!(unrelated_lock.exists());
     }
 
-    // app-test #[test]
+    #[test]
     pub fn stalled_child_reap_has_a_bounded_wait() {
         let started = Instant::now();
         assert!(!wait_for_exit(Duration::from_millis(30), || Ok(None)));
@@ -908,7 +908,7 @@ pub mod tests {
     }
 
     #[cfg(unix)]
-    // app-test #[tokio::test(flavor = "current_thread")]
+    #[tokio::test(flavor = "current_thread")]
     pub async fn stalled_provisioner_times_out_without_blocking_runtime() {
         let dir = tempfile::tempdir().unwrap();
         let entered = dir.path().join("entered");
@@ -943,7 +943,7 @@ pub mod tests {
     }
 
     #[cfg(unix)]
-    // app-test #[test]
+    #[test]
     pub fn cancellation_before_launch_prevents_provisioner_writes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("should-not-exist");

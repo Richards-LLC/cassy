@@ -506,11 +506,11 @@ fn reap_survived(record: &TrackedProcessGroup) -> io::Error {
     ))
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
 
-    // app-test #[test]
+    #[test]
     pub fn track_round_trips_and_untrack_is_idempotent() {
         let temp = tempfile::tempdir().unwrap();
         let record = track(temp.path(), "worker-a", "factory-a", std::process::id()).unwrap();
@@ -529,7 +529,7 @@ pub mod tests {
 
     /// Records written before cgroup containment existed must still load and
     /// tear down — the field is optional, and its absence means PGID-only.
-    // app-test #[test]
+    #[test]
     pub fn records_without_a_cgroup_still_load_and_reap() {
         let temp = tempfile::tempdir().unwrap();
         let legacy = r#"{
@@ -568,7 +568,7 @@ pub mod tests {
     /// Two suites that create the same scope name adopt one scope, so the
     /// first teardown reaps the other suite's live leader. Hermetic names give
     /// each its own scope, and each teardown reaps only its own process.
-    // app-test #[test]
+    #[test]
     pub fn concurrent_suites_need_distinct_scopes_to_reap_only_their_own_leader() {
         use super::super::cgroup::{FakeScopeOps, ScopeOps};
         let host = FakeScopeOps::default();
@@ -595,7 +595,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn reap_kills_an_escaped_descendant_after_the_worker_cli_is_gone() {
         use crate::bounded_process::Command;
 
@@ -689,14 +689,14 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn parses_linux_process_group_from_stat_with_spaces_in_comm() {
         let stat = "123 (worker name) S 10 456 456 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 99";
         assert_eq!(process_state_and_group_from_stat(stat), Some(('S', 456)));
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn reap_refuses_a_recycled_pgid_fingerprint_at_kill_time() {
         let temp = tempfile::tempdir().unwrap();
         let pid = std::process::id();
@@ -714,7 +714,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn reap_preserves_an_unverifiable_live_record() {
         let temp = tempfile::tempdir().unwrap();
         let pid = std::process::id();
@@ -737,7 +737,7 @@ pub mod tests {
     }
 
     #[cfg(unix)]
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn reap_kills_a_synthetic_long_lived_process_group() {
         use crate::bounded_process::Command;
 
@@ -769,7 +769,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn reap_kills_group_after_the_original_leader_has_exited() {
         use crate::bounded_process::Command;
 
@@ -822,7 +822,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn reap_kills_leaderless_cas_named_child_holding_registry_file() {
         use std::io::{BufRead, BufReader, Write};
         use std::os::fd::FromRawFd;

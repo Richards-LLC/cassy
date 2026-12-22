@@ -60,7 +60,7 @@ pub(super) fn register_coordination_lease_telemetry_and_missing(registry: &mut C
          "Start a fresh worker conversation between queued tasks, retaining its name, worktree and launch recipe. Applies to newly selected handoffs; context-used notices work either way.",
          ConfigType::Bool, if crate::config::DEFAULT_RESTART_WORKER_BETWEEN_TASKS { "true" } else { "false" }, Constraint::None),
         ("factory.context_recycle_threshold_percent", "Worker Context Recycle Threshold",
-         "Context occupancy percentage at which a worker is asked to checkpoint and restart on its task, receives measured-usage MCP notices, and idle status recommends recycling; requires a harness-reported context window (200,000 input tokens when unknown). Unknown accounting is labeled unknown.",
+         "Context occupancy percentage at which a worker is asked to checkpoint and restart on its task, receives measured-usage MCP notices, and idle status recommends recycling; requires a harness-reported context window (200,000 input tokens when unknown). Claude workers are asked by 320,000 input tokens at the latest, before Claude compacts. Unknown accounting is labeled unknown.",
          ConfigType::Int, "80", Constraint::Range(1, 100)),
         ("factory.stall_after_secs", "Supervisor Silence Threshold",
          "Seconds of supervisor MCP silence before actionable focused-epic state produces a forward-motion wake.",
@@ -339,7 +339,7 @@ pub(super) fn register_coordination_lease_telemetry_and_missing(registry: &mut C
 
     registry.register(ConfigMeta {
         key: "factory.supervisor_context_budget_percent", section: "factory", name: "Supervisor Context Budget Percent",
-        description: "Share of the model's context window a supervisor turn may fill before the idle-boundary clear, so one value scales across 512K and 1M models. Inherits ~/.cas/config.toml unless the project sets it.", value_type: ConfigType::Int, default: "80",
+        description: "Share of the model's context window a supervisor turn may fill before the idle-boundary clear, so one value scales across 512K and 1M models. Claude supervisors are not cleared by size: Claude compacts by itself. Inherits ~/.cas/config.toml unless the project sets it.", value_type: ConfigType::Int, default: "80",
         constraint: Constraint::Range(1, 100), advanced: false, requires_feature: None,
         keywords: &["factory", "supervisor", "context", "window", "percent", "clear"],
         use_cases: &["Set one supervisor clear threshold per machine for every model window size"],

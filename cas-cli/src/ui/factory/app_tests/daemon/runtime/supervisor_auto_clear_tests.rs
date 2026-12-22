@@ -16,13 +16,8 @@ fn auto_clear_handoff_receipt_enforces_hard_size_cap_preserving_live_state() {
 }
 
 #[test]
-fn cached_wake_replay_uses_latest_call_and_reported_window() {
-    real::cached_wake_replay_uses_latest_call_and_reported_window();
-}
-
-#[test]
-fn claude_statusline_window_starts_handoff_near_budget_before_compaction() {
-    real::claude_statusline_window_starts_handoff_near_budget_before_compaction();
+fn claude_supervisor_restarts_on_a_hard_context_limit_not_on_size() {
+    real::claude_supervisor_restarts_on_a_hard_context_limit_not_on_size();
 }
 
 #[test]
@@ -41,8 +36,8 @@ fn handoff_receipt_and_injection_keep_only_live_work_and_readable_pending_rows()
 }
 
 #[test]
-fn over_budget_wake_at_idle_boundary_hands_off_and_clears_once() {
-    real::over_budget_wake_at_idle_boundary_hands_off_and_clears_once();
+fn legacy_cumulative_trigger_does_not_clear_a_small_context() {
+    real::legacy_cumulative_trigger_does_not_clear_a_small_context();
 }
 
 #[test]

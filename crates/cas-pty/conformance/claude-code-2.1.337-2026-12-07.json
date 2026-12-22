@@ -150,6 +150,15 @@
         "live-worker-session"
       ],
       "detail": "No deterministic >2-minute mcp__cas delay fixture exists; no claim is made about CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS behavior."
+    },
+    {
+      "id": "auto_compaction_size",
+      "required": false,
+      "status": "pass",
+      "evidence_refs": [
+        "claude-auto-compaction-2026-12-22"
+      ],
+      "detail": "Measured after this receipt, on 2.1.346 to 2.1.355: 92 automatic compactions of 1M models on the automatic setting fired at 361216 to 378696 input tokens (window 400000). On 2.1.355, `--autocompact 100000` fired at 68014, so compaction starts about 33000 tokens below the window. Cassy launches pin `--autocompact 400000` and derive their limits from that number. Not measured on 2.1.337 itself."
     }
   ],
   "evidence": [
@@ -164,6 +173,12 @@
       "kind": "live_session",
       "reference": "tasks:cas-6582,cas-bdd1; artifacts:/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-d2f3/; merge-receipts:da3dc397-2e72-415f-8870-42a116385aab,5ba36798-d517-46f9-a53c-5b8f4a33c1bf; vdispatch-b855aeed5cbbed5e2c155e36a0d10548,vdispatch-c7855b901f93d5f859242b6581fd2e6a",
       "summary": "Claude factory workers gentle-condor-68 (cas-6582) and solid-panther-82 (cas-bdd1) parked on 2026-12-07, each received an automatic pre-merge verifier dispatch, and both deliveries merged to main."
+    },
+    {
+      "id": "claude-auto-compaction-2026-12-22",
+      "kind": "live_session",
+      "reference": "task:cas-36ded6aa; path:/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-36ded6aa/compaction-measurements.md",
+      "summary": "Compaction records from seven days of Claude transcripts on one Linux host, plus one live headless session with a 100000-token pin."
     }
   ]
 }

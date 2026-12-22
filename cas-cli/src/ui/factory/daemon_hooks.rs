@@ -240,17 +240,6 @@ mod lifecycle_test_hooks {
             crate::mcp::tools::core::task::block_hold::read(store, id)
         }
 
-        fn retire_dead_worker_for_shutdown(
-            &self,
-            root: &Path,
-            name: &str,
-            session: Option<&str>,
-        ) -> crate::Result<Option<usize>> {
-            crate::mcp::tools::service::factory_ops::retire_dead_worker_for_shutdown(
-                root, name, session,
-            )
-        }
-
         fn record_close_refusal(
             &self,
             root: &Path,

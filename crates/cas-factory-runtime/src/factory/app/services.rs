@@ -2,8 +2,7 @@
 //! The application installs its host when the library loads, so off-loop reads
 //! and standalone spawn helpers that run without a FactoryApp instance use it.
 
-use cas_store::AgentStore;
-use cas_types::{Agent, Task};
+use cas_types::Task;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -41,22 +40,6 @@ pub trait Host: Send + Sync {
         cwd: &Path,
         supervisor: &str,
     ) -> Option<SpawnAdoption>;
-    fn retire_dead_worker(
-        &self,
-        root: &Path,
-        name: &str,
-        session: Option<&str>,
-    ) -> crate::Result<Option<usize>>;
-    fn shutdown_guards(&self, root: &Path, agents: &[&Agent])
-    -> Result<Vec<std::fs::File>, String>;
-    fn recover_retired(
-        &self,
-        root: &Path,
-        store: &dyn AgentStore,
-        agent: &Agent,
-        held: &[String],
-        reason: &str,
-    ) -> Vec<String>;
 
     fn ci_pending(&self, root: &Path, branch: &str, target: &str, repo: &Path) -> bool;
     fn tag_ships_delivery(&self, repo: &Path, task: &Task, tag_sha: &str) -> bool;

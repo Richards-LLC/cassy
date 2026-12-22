@@ -1480,6 +1480,7 @@ const GATE_PATHS: &[(&str, &str)] = &[
     ("crates/cas-landing/src/generated_output.rs", "close gate"),
     ("crates/cas-landing/src/landed_commit.rs", "close gate"),
     ("crates/cas-landing/src/other_task.rs", "close gate"),
+    ("crates/cas-landing/src/verification_cycle.rs", "close gate"),
     ("crates/cas-landing/src/branch_ci.rs", "merge gate"),
     ("crates/cas-landing/src/merge_target.rs", "merge gate"),
     // The review facts those gates and merge_close read.

@@ -1,4 +1,3 @@
-use crate::factory::daemon::mcp_hooks::mcp;
 use cas_observe::orphan_recovery::{DeathRelay, OrphanRecoverySummary, UnstampedWorkerDeath};
 use super::append_spawn_audit;
 use super::delivery_wakes::is_exact_agent_name_match;
@@ -306,7 +305,7 @@ fn relay_held_worker_deaths_io(cas_dir: &std::path::Path, group: &[ObservedWorke
         return;
     };
     for death in group.iter().filter_map(|exit| exit.death.as_ref()) {
-        mcp().relay_worker_death(
+        cas_recovery::worker_deaths::relay_worker_death(
             cas_dir,
             agent_store.as_ref(),
             &death.agent,
@@ -1173,7 +1172,7 @@ impl FactoryDaemon {
                 &format!("death-sweep:died:{}", death.notification_id),
                 Some(basis),
                 move || {
-                    mcp().inject_unstamped_worker_death(
+                    cas_recovery::worker_deaths::inject_unstamped_worker_death(
                         &cas_dir, &death,
                     );
                     RelayOutput::DeathSweepWritten

@@ -290,13 +290,14 @@ pub fn settle_retired_worker_bindings_reporting(
     let recovered = if crate::factory_standby::holds(cas_dir, &agent.name) {
         Vec::new()
     } else {
-        services().recover_retired(
+        cas_recovery::worker_deaths::recover_worker_retired_on_request(
             cas_dir,
             agent_store,
             agent,
             held_task_ids,
             "worker terminated by shutdown request",
         )
+        .recovered_task_ids
     };
 
     // cas-7a94: clear pure Open pre-assigns and any binding the recovery

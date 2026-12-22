@@ -7,6 +7,23 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.21.0] - 2026-12-22
+
+### Added — Factory supervision
+
+- **Cassy names the tasks that can start now, side by side** — Was: a supervisor had to compare tasks' file lists by hand to see which could run beside the work in progress, and the idle wake pointed at a finished epic while other work could start. Now: the turn state, the idle wake and the answer to a new start link name up to three tasks that can start, those whose text names no code file in common with running or parked work first; a task that shares one is still offered, with the file named. A task waits only for a result it needs or behind a start link that states a reason. A path written without its leading directories counts as the one tracked file it ends; a file name Cassy cannot place is compared as written and counted beside the task. A task that names no file is shown as "files unknown"; a directory is not a file, and a document (`.md`) many tasks cite is not compared. A task offered past a start link says the link is still set. The turn state rereads its line when a task starts or ends, and otherwise once a minute. It only informs: nothing is spawned, refused or unlinked.
+
+### Changed — Developer tests
+
+- **Daemon tests run beside their code** — Was: 1,709 factory daemon tests ran
+  inside the `cas` test build, so a change anywhere in Rust selected them all.
+  Now: the 1,049 that need nothing from the application run in
+  `cas-factory-runtime`.
+
+### Changed — Developer builds
+
+- **Reading what a worker is doing has one home** — Was: finding a worker's transcript, reading its turns and usage limits, and parking a dead worker's tasks lived in the MCP server, and the factory daemon reached them through 35 functions the application filled in. Now: they live in `cas-observe`, a small library the daemon, MCP server, hooks and CLI call directly. Nothing about how workers behave changes.
+
 ## [5.20.0] - 2026-12-22
 
 ### Changed — Supervisor guidance

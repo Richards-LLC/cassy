@@ -481,6 +481,46 @@ async fn requires_start_dependency_remains_a_hard_start_gate_cas_0487() {
     );
 }
 
+/// cas-244b8b12: a start link between two tasks that name files and share
+/// none is told so, and is added all the same. A link given a reason is taken
+/// as given. On 2026-12-22 seven deliveries were linked in a row and nobody
+/// compared their file lists.
+#[tokio::test]
+async fn start_link_between_tasks_that_share_no_file_says_so_and_is_still_added() {
+    let mut test_env = TestEnvGuard::temp_home();
+    let (temp, core) = setup_cas(&mut test_env);
+    // Files are placed by the repository's tracked list.
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git").args(args).current_dir(temp.path()).output().unwrap();
+        assert!(done.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&done.stderr));
+    };
+    git(&["init", "-q", "-b", "main"]);
+    for file in ["src/landing.rs", "src/review.rs"] {
+        std::fs::create_dir_all(temp.path().join("src")).unwrap();
+        std::fs::write(temp.path().join(file), "").unwrap();
+        git(&["add", file]);
+    }
+    let service = cas::mcp::CasService::new(core, None);
+    let landing = create_task_via_service(&service, "Move `landing.rs` into the landing crate").await;
+    let review = create_task_via_service(&service, "Split `review.rs` for the review facts").await;
+    let link = |reason: Option<&str>| {
+        Parameters(task_req(serde_json::json!({
+            "action": "dep_add", "id": review, "to_id": landing, "dep_type": "requires_start", "reason": reason,
+        })))
+    };
+
+    let answer = extract_text(service.task(link(None)).await.expect("the link is added"));
+    assert!(answer.contains("no common code file in their task text; they can run side by side"), "{answer}");
+    let links = open_task_store(&temp.path().join(".cas")).unwrap().get_dependencies(&review).unwrap();
+    assert!(
+        links.iter().any(|link| link.to_id == landing && link.dep_type == cas::types::DependencyType::RequiresStart),
+        "{links:?}"
+    );
+
+    let answer = extract_text(service.task(link(Some("review reads the landing crate"))).await.unwrap());
+    assert!(answer.contains("Added dependency") && !answer.contains("side by side"), "{answer}");
+}
+
 /// The lifecycle gate must consume only `blocks` edges. In particular, a
 /// parent-child epic link or a soft related link must never wedge task start.
 #[tokio::test]

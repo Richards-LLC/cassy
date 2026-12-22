@@ -4866,6 +4866,7 @@ journeys:
   - crates/cas-factory-ops/src/artifacts/retention/**
   - cas-cli/src/mcp/daemon_hooks.rs
   - crates/cas-observe/src/**
+  - crates/cas-recovery/src/**
   - cas-cli/src/ops/delivery_provenance.rs
   - crates/cas-hooks/src/delivery_provenance.rs
   - cas-cli/src/ops/factory_ops_host.rs
@@ -4936,6 +4937,8 @@ journeys:
   - crates/cas-landing/src/merge_target.rs
   - crates/cas-landing/src/merge_target/**
   - crates/cas-landing/src/verification_cycle.rs
+  - crates/cas-landing/src/delivery_branch.rs
+  - crates/cas-landing/src/delivery_branch/**
   - crates/cas-review-facts/src/check_runs.rs
   - crates/cas-review-facts/src/verdict.rs
   - crates/cas-types/src/verification.rs
@@ -4994,6 +4997,7 @@ journeys:
   - crates/cas-review-facts/src/assembly_proof.rs
   - crates/cas-review-facts/src/verdict.rs
   - crates/cas-landing/src/other_task.rs
+  - crates/cas-landing/src/verification_cycle.rs
   - crates/cas-mcp-server/src/tools/core/task/recover_delivery.rs
   - crates/cas-mcp-server/src/tools/core/task/update.rs
   - crates/cas-mcp-server/src/tools/core/task/update/proof_scope.rs
@@ -5079,6 +5083,7 @@ journeys:
   - crates/cas-mcp-server/src/tools/service/factory_ops.rs
   - crates/cas-mcp-server/src/tools/service/factory_ops/**
   - crates/cas-observe/src/**
+  - crates/cas-recovery/src/**
   - crates/cas-delivery/src/factory_auth_health.rs
   - crates/cas-workflow/src/finding_triage.rs
   - crates/cas-mcp-server/src/tools/core/task/lifecycle/epic_lane.rs

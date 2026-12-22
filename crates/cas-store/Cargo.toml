@@ -9,6 +9,10 @@ license = "MIT"
 [lints.clippy]
 unwrap_used = "deny"
 
+[features]
+# Turned on only from dev-dependencies: test databases skip forced disk writes.
+test-support = []
+
 [dependencies]
 # Core types
 cas-types = { path = "../cas-types" }

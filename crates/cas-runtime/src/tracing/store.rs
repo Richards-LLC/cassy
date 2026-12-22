@@ -15,7 +15,7 @@ pub struct TraceStore {
 impl TraceStore {
     /// Open or create trace store
     pub fn open(path: &Path) -> Result<Self, MemError> {
-        let db = rusqlite::Connection::open(path)?;
+        let db = cas_store::shared_db::open_writable(path)?;
 
         db.execute_batch(
             r#"

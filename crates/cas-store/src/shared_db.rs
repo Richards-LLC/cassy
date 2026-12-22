@@ -593,6 +593,34 @@ pub fn dedicated_connection(db_path: &Path) -> crate::Result<Arc<Mutex<Connectio
     Ok(Arc::new(Mutex::new(open_configured(db_path)?)))
 }
 
+/// Open a writable database whose caller sets its own PRAGMAs. Like the shared
+/// open, it skips forced disk writes in tests.
+pub fn open_writable(db_path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open(db_path)?;
+    skip_forced_writes_in_tests(&conn)?;
+    Ok(conn)
+}
+
+/// A test throws its database away, so waiting for the disk buys nothing.
+///
+/// No release can do this: `test-support` is enabled only by dev-dependencies,
+/// and release profiles have no debug assertions. A debug `cas` left by a test
+/// build can still be run by hand on a real store, so it also needs `NEXTEST`,
+/// which nextest sets for every test and the processes it starts.
+#[cfg(all(any(test, feature = "test-support"), debug_assertions))]
+pub fn skip_forced_writes_in_tests(conn: &Connection) -> rusqlite::Result<()> {
+    if std::env::var_os("NEXTEST").is_none() || crate::real_write_tests::running() {
+        return Ok(());
+    }
+    conn.execute_batch("PRAGMA synchronous=OFF;")
+}
+
+#[cfg(not(all(any(test, feature = "test-support"), debug_assertions)))]
+#[inline(always)]
+pub fn skip_forced_writes_in_tests(_conn: &Connection) -> rusqlite::Result<()> {
+    Ok(())
+}
+
 /// Open a database and apply the PRAGMAs every shared connection carries.
 fn open_configured(db_path: &Path) -> crate::Result<Connection> {
     let conn = Connection::open(db_path)?;
@@ -604,6 +632,7 @@ fn open_configured(db_path: &Path) -> crate::Result<Connection> {
          PRAGMA mmap_size=268435456;\
          PRAGMA cache_size=-8000;",
     )?;
+    skip_forced_writes_in_tests(&conn)?;
     // Bound the WAL file so a long-lived writer fleet cannot leave a journal
     // orders of magnitude larger than its live frames (cas-759f).
     conn.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT_BYTES)?;
@@ -1409,6 +1438,19 @@ mod tests {
             .unwrap();
         // NORMAL = 1
         assert_eq!(sync, 1);
+    }
+
+    #[test]
+    fn a_test_database_skips_forced_disk_writes() {
+        let temp = TempDir::new().unwrap();
+        let db_path = temp.path().join("test.db");
+        let sync = |conn: &Connection| -> i64 {
+            conn.query_row("PRAGMA synchronous", [], |r| r.get(0)).unwrap()
+        };
+        let shared = shared_connection(&db_path).unwrap();
+        // OFF = 0
+        assert_eq!(sync(&shared.lock().unwrap()), 0);
+        assert_eq!(sync(&open_writable(&db_path).unwrap()), 0);
     }
 
     #[test]

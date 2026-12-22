@@ -14,7 +14,7 @@ workspace = true
 mcp-proxy = ["dep:cmcp_core"]
 # Test hooks and hermetic-test gates for dependent crates' tests; enabled only
 # through their dev-dependencies, never in a release build.
-test-support = []
+test-support = ["cas-store/test-support"]
 
 [dependencies]
 cas-types = { path = "../cas-types" }

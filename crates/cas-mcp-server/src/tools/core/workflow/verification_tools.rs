@@ -1257,7 +1257,7 @@ impl CasCore {
         let mut resume_verifier = false;
         let (task_row_changed, is_current_dispatch) = {
             let db_path = self.cas_root.join("cas.db");
-            let conn = rusqlite::Connection::open(&db_path).map_err(|e| McpError {
+            let conn = cas_store::shared_db::open_writable(&db_path).map_err(|e| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
                 message: Cow::from(format!("Failed to open database: {e}")),
                 data: None,

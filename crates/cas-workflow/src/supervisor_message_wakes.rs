@@ -224,7 +224,7 @@ pub fn filter_batch_senders(
 }
 
 pub fn open_ledger(cas: &Path) -> anyhow::Result<Arc<Mutex<Connection>>> {
-    let connection = Connection::open(cas.join("cas.db"))?;
+    let connection = cas_store::shared_db::open_writable(&cas.join("cas.db"))?;
     connection.busy_timeout(std::time::Duration::from_millis(50))?;
     connection.execute_batch("CREATE TABLE IF NOT EXISTS supervisor_message_wakes (
             lead_id INTEGER PRIMARY KEY, recipient TEXT NOT NULL, created_at TEXT NOT NULL,

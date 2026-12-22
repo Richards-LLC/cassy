@@ -83,6 +83,7 @@ impl SyncQueue {
 
         // Enable WAL mode for better concurrency
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+        cas_store::shared_db::skip_forced_writes_in_tests(&conn)?;
 
         Ok(Self {
             conn: Mutex::new(conn),

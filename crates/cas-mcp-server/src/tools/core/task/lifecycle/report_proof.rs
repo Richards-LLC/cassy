@@ -111,7 +111,7 @@ pub(crate) fn is_report(task: &Task) -> bool {
 
 fn connection(root: &Path) -> Result<Connection, String> {
     cas_store::SqliteVerificationStore::open(root).map_err(|error| error.to_string())?;
-    let conn = Connection::open(root.join("cas.db")).map_err(|error| error.to_string())?;
+    let conn = cas_store::shared_db::open_writable(&root.join("cas.db")).map_err(|error| error.to_string())?;
     cas_store::shared_db::install_busy_handler(&conn).map_err(|error| error.to_string())?;
     Ok(conn)
 }

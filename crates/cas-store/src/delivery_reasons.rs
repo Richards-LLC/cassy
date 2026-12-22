@@ -231,7 +231,7 @@ pub fn note_delivery_reason(
 }
 
 fn open(root: &Path) -> Result<Connection> {
-    let conn = Connection::open(root.join("cas.db"))?;
+    let conn = crate::shared_db::open_writable(&root.join("cas.db"))?;
     crate::shared_db::install_busy_handler(&conn)?;
     conn.execute_batch(DELIVERY_REASON_SCHEMA)?;
     Ok(conn)
@@ -285,7 +285,7 @@ fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
 /// One task's reasons, oldest first. A read: it installs nothing, and a
 /// database that predates the table has none.
 pub fn delivery_reasons_for_task(root: &Path, task_id: &str) -> Result<Vec<DeliveryReasonRow>> {
-    let conn = Connection::open(root.join("cas.db"))?;
+    let conn = crate::shared_db::open_writable(&root.join("cas.db"))?;
     crate::shared_db::install_busy_handler(&conn)?;
     if !table_exists(&conn, "delivery_reasons")? {
         return Ok(Vec::new());

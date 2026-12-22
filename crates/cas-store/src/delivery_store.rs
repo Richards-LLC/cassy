@@ -352,7 +352,7 @@ pub(crate) fn clear_pending_observed_delivery_merge_with_conn(
 }
 
 fn open(root: &Path) -> Result<Connection> {
-    let conn = Connection::open(root.join("cas.db"))?;
+    let conn = crate::shared_db::open_writable(&root.join("cas.db"))?;
     crate::shared_db::install_busy_handler(&conn)?;
     conn.execute_batch(DELIVERY_SCHEMA)?;
     Ok(conn)

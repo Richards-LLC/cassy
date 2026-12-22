@@ -446,7 +446,7 @@ fn check_migrations_with_mode(cas_dir: &Path, read_only: bool) -> Result<Migrati
     let conn = if read_only {
         Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?
     } else {
-        Connection::open(&db_path)?
+        cas_store::shared_db::open_writable(&db_path)?
     };
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     if !read_only {
@@ -570,7 +570,7 @@ pub fn bootstrap_migrations(cas_dir: &Path) -> Result<usize> {
         return Ok(0);
     }
 
-    let conn = Connection::open(&db_path)?;
+    let conn = cas_store::shared_db::open_writable(&db_path)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.execute_batch("PRAGMA journal_mode=WAL;")?;
 

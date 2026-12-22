@@ -106,6 +106,7 @@ fn merge_retry(case: &'static str) {
     std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
     std::fs::write(root.join("config.toml"), "[worktrees]\nenabled = true\n[qa]\nmode = 'batch'\n[verification]\nenabled = true\n[code_review]\nowner = 'worker'\n").unwrap();
     commit_file(repo, "README.md", "base\n", "base");
+    run(&["branch", "main"]);
     let lane = root.join("worktrees/worker");
     run(&["worktree", "add", "-q", "-b", "factory/worker", lane.to_str().unwrap()]);
     let source = commit_file(&lane, "README.md", "delivery\n", "delivery");
@@ -626,6 +627,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
         std::fs::write(root.join("config.toml"), "[worktrees]\nenabled = true\n[qa]\nmode = 'batch'\n[verification]\nenabled = true\n[code_review]\nowner = 'worker'\n").unwrap();
         commit_file(repo, "README.md", "heading\n\nbase\n\nfooter\n", "base");
+        run(&["branch", "main"]);
         let lane = root.join("worktrees/worker");
         run(&[
             "worktree",

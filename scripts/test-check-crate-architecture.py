@@ -2,6 +2,7 @@
 """Exercise the crate architecture checker against the repo and disposable workspaces."""
 
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,7 @@ class CrateArchitectureTests(unittest.TestCase):
         subprocess.run(["git", "init", "--quiet", self.fixture_root], check=True)
         if policy is None:
             policy = (ROOT / POLICY_PATH).read_text(encoding="utf-8")
-        self.write(POLICY_PATH, policy)
+        self.write(POLICY_PATH, re.sub(r"(?m)^cas-cli-functions = \d+", "cas-cli-functions = 0", policy))
         self.write("Cargo.toml", '[workspace]\nmembers = ["cas-cli", "crates/*"]\n')
         self.write("cas-cli/Cargo.toml", '[package]\nname = "cas"\n')
 
@@ -147,6 +148,63 @@ const BAD: &str = env /* comment */ ! (
             f"{legacy}:2: [package-version]",
             "crates/cas-runtime/src/lib.rs:3: [package-version]",
         ])
+
+    def test_counts_the_functions_cas_cli_fills_in_and_names_the_growth(self):
+        self.fixture()
+        self.write("crates/cas-workflow/Cargo.toml", '[package]\nname = "cas-workflow"\n')
+        self.write("crates/cas-workflow/src/lib.rs", """\
+pub trait Landing { fn land(&self); fn retry(&self) {} }
+pub trait Evidence { fn read(&self); }
+pub struct Clock { pub now: fn() -> u64, pub zone: String }
+pub struct Local;
+impl Evidence for Local { fn read(&self) {} }
+""")
+        product = """\
+use cas_workflow::{Clock, Evidence, Landing as Lands};
+#[cfg(test)]
+mod fakes;
+mod live;
+struct Host;
+trait Own { fn own(&self); }
+impl Own for Host { fn own(&self) {} }
+impl Lands for Host { fn land(&self) {} }
+#[cfg(any(test, feature = "test-support"))]
+impl Evidence for Host { fn read(&self) {} }
+fn clock() -> Clock { match () { _ => Clock { now: || 0, zone: String::new() } } }
+"""
+        self.write("cas-cli/src/lib.rs", product)
+        self.write("cas-cli/src/live/mod.rs",
+                   "struct Evidence;\n#[cfg(not(test))]\nimpl cas_workflow::Evidence for Evidence { fn read(&self) {} }\n")
+        self.write("cas-cli/src/fakes/mod.rs", "impl cas_workflow::Landing for () { fn retry(&self) {} }\n")
+        self.assertRegex(self.set_callback_limit(4), r"\bcas-cli-functions = 3\b")
+        self.assertEqual(self.set_callback_limit(3), "")
+
+        self.write("cas-cli/src/lib.rs", product.replace(
+            "fn land(&self) {} }", "fn land(&self) {} fn retry(&self) {} }"))
+        workflow = self.fixture_root / "crates/cas-workflow/src"
+        (workflow / "lib.rs").rename(workflow / "moved.rs")
+        growth = self.check(self.fixture_root).stderr
+        self.assertRegex(growth, r"\b4\b.*\b3\b.*Landing \(crates/cas-workflow/src/moved\.rs\).*\bretry\b")
+        self.assertNotRegex(growth, r"\bland\b")
+        self.assertNotIn("Evidence", growth)
+
+    def test_the_callback_rule_never_hides_the_other_rules(self):
+        self.fixture()
+        self.write("cas-cli/src/extra.rs", "")
+        self.write("cas-cli/src/lib.rs", "fn broken( {")
+        flat = "cas-cli/src/extra.rs: [flat-file-freeze]"
+        self.require_violations([flat, f"{POLICY_PATH}: [cas-cli-callbacks]"])
+        policy = (self.fixture_root / POLICY_PATH).read_text(encoding="utf-8")
+        self.write(POLICY_PATH, re.sub(r"(?m)^\[callbacks\]\ncas-cli-functions = 0\n", "", policy))
+        self.require_violations([flat])
+
+    def set_callback_limit(self, limit):
+        policy = (self.fixture_root / POLICY_PATH).read_text(encoding="utf-8")
+        self.write(POLICY_PATH, re.sub(r"(?m)^cas-cli-functions = \d+", f"cas-cli-functions = {limit}", policy))
+        for command in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com",
+                                        "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "limit"]):
+            subprocess.run(["git", "-C", self.fixture_root, *command], check=True)
+        return self.check(self.fixture_root).stderr
 
 
 if __name__ == "__main__":

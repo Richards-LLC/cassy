@@ -125,16 +125,11 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
         && qa.visual_gate == crate::config::QaVisualGate::Delivery).and_then(|candidate| {
         let repo = &candidate.repository;
         let head = &candidate.source_sha;
-        let impact = store.get_execution_state(&task.id).ok().flatten();
-        let parked_base = impact.as_ref().map(|state| &state["qa_impact"])
-            .filter(|impact| impact["head_sha"].as_str() == Some(head.as_str()))
-            .and_then(|impact| impact["base_sha"].as_str());
-        let (base, tip) = if let Some(base) = parked_base {
-            (base.to_owned(), head.clone())
-        } else {
-            crate::qa_evidence::delivery_range(repo, head, &candidate.target_sha, None)?
-        };
-        let paths = crate::qa_evidence::range_paths(repo, &base, &tip)?;
+        // cas-7c9e: park's own answer. An unattributable delivery is measured whole, so nothing is hidden.
+        let paths = core.delivery_own_paths(task, repo, &candidate.target_sha, head).or_else(|| {
+            let (base, tip) = crate::qa_evidence::delivery_range(repo, head, &candidate.target_sha, None)?;
+            crate::qa_evidence::range_paths(repo, &base, &tip)
+        })?;
         Some((crate::qa_pass::owes_visual_evidence(task, &qa, &paths), candidate, paths))
     });
     let rendered_surface = scope.as_ref().map(|(rendered, ..)| *rendered);

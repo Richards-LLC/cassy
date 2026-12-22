@@ -101,6 +101,35 @@ pub(super) fn prediction_note(prediction: &str) -> String {
 }
 
 impl CasCore {
+    fn delivery_window(&self, task: &Task, repo: &Path) -> Result<close_ops::TaskCommitReceiptWindow> {
+        let latest = cas_store::get_latest_worker_delivery(&self.cas_root, &task.id)?
+            .map(|(r, _)| r.commit_sha);
+        let history = self
+            .open_agent_store()
+            .ok()
+            .and_then(|s| s.get_lease_history(&task.id, None).ok())
+            .unwrap_or_default();
+        Ok(close_ops::resolve_task_commit_receipt_window(
+            task.created_at,
+            &history,
+            close_ops::task_commit_identity_in_repo(repo, task, latest).map_err(|e| anyhow!(e))?,
+        ))
+    }
+
+    /// The files the delivery at `head` itself changed, as park attributes
+    /// them ([`close_ops::task_attribution::delivery_own_paths`]). `None` when
+    /// it cannot be attributed. `target` is a branch or a commit.
+    pub(crate) fn delivery_own_paths(
+        &self,
+        task: &Task,
+        repo: &Path,
+        target: &str,
+        head: &str,
+    ) -> Option<Vec<String>> {
+        let window = self.delivery_window(task, repo).ok()?;
+        close_ops::task_attribution::delivery_own_paths(repo, target, &window, Some(head))
+    }
+
     /// Cache the committed delivery using close's task attribution. A lane's
     /// later work and the caller's working-tree metadata are never selected.
     pub(crate) fn attach_delivery_qa_impact(
@@ -119,18 +148,7 @@ impl CasCore {
         {
             return Ok(impact.clone());
         }
-        let latest = cas_store::get_latest_worker_delivery(&self.cas_root, &task.id)?
-            .map(|(r, _)| r.commit_sha);
-        let history = self
-            .open_agent_store()
-            .ok()
-            .and_then(|s| s.get_lease_history(&task.id, None).ok())
-            .unwrap_or_default();
-        let window = close_ops::resolve_task_commit_receipt_window(
-            task.created_at,
-            &history,
-            close_ops::task_commit_identity_in_repo(repo, task, latest).map_err(|e| anyhow!(e))?,
-        );
+        let window = self.delivery_window(task, repo)?;
         let target = close_ops::freshest_target_ref(repo, target);
         let paths = close_ops::task_attribution::paths(repo, &target, &window, Some(head))
             .ok_or_else(|| anyhow!("delivery paths could not be attributed"))?;

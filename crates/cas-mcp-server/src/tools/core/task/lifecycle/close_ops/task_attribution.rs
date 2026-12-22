@@ -794,14 +794,17 @@ pub(super) fn has_delivery_commits(
     task_delivery_ranges(repo, target, window, Some(tip)).map(|ranges| !ranges.is_empty())
 }
 
-/// The selected delivery ranges, plus whether a target-sync merge that would
-/// otherwise have been selected was excluded (cas-2664 defect 7), or a merge
+/// The selected delivery ranges, plus the target-sync merges that would
+/// otherwise have been selected (cas-2664 defect 7), and merges
 /// that brought another task's work (cas-f2eb). Empty
-/// ranges with that flag set are a positive finding, "this task only brought
+/// ranges with such a merge are a positive finding, "this task only brought
 /// the target into its lane", not an attribution failure.
 struct DeliverySelection {
     ranges: Vec<DeliveryRange>,
-    excluded_target_sync: bool,
+    excluded_syncs: Vec<String>,
+    /// Merges nothing ties to this task by themselves. A landed merge of the
+    /// task's earlier branch is one when its subject names only branches.
+    unclaimed_merges: Vec<String>,
 }
 
 fn task_delivery_selection(
@@ -900,7 +903,8 @@ fn task_delivery_selection(
         .task_floor
         .timestamp()
         .saturating_sub(COMMIT_RECEIPT_CLOCK_SKEW_SECS);
-    let mut excluded_target_sync = false;
+    let mut excluded_syncs = Vec::new();
+    let mut unclaimed_merges = Vec::new();
     let mut selected: Vec<bool> = commits
         .iter()
         .map(|c| {
@@ -908,6 +912,9 @@ fn task_delivery_selection(
                 && !c.foreign
                 && (c.owned || (include_unowned_unmerged && unmerged.contains(&c.sha)))
                 && (in_work_window(window, c.epoch, c.owned) || (historical_receipt && c.owned));
+            if c.merge && !candidate && !c.foreign && c.epoch >= floor {
+                unclaimed_merges.push(c.sha.clone());
+            }
             // cas-2664 (7): a merge whose every non-first parent is already
             // on the target only brings the target into the lane; its tree
             // effect is other tasks' delivered content. Deselecting it also
@@ -930,7 +937,7 @@ fn task_delivery_selection(
                         &window.identity,
                     ))
             {
-                excluded_target_sync = true;
+                excluded_syncs.push(c.sha.clone());
                 return false;
             }
             candidate
@@ -976,7 +983,8 @@ fn task_delivery_selection(
     }
     Some(DeliverySelection {
         ranges,
-        excluded_target_sync,
+        excluded_syncs,
+        unclaimed_merges,
     })
 }
 
@@ -1108,9 +1116,13 @@ pub(super) fn paths_from_ranges<'a>(repo: &Path, ranges: impl IntoIterator<Item 
     Some(paths)
 }
 
-/// Reviewable paths from selected task ranges. An empty result is meaningful
-/// when the task only merged history or changed whitespace/deletions.
-pub fn qa_paths(
+/// The files this delivery itself changed: the one answer park's evidence gate
+/// and the review inputs share. Files that arrived with the target or another
+/// task's work are left out; a merge of this task's own earlier branch, and a
+/// file whose merge the worker resolved or edited, count. An empty
+/// result is meaningful when the task only merged history or changed
+/// whitespace/deletions; `None` means Git could not attribute the delivery.
+pub fn delivery_own_paths(
     repo: &Path,
     target: &str,
     window: &TaskCommitReceiptWindow,
@@ -1121,20 +1133,71 @@ pub fn qa_paths(
         .transpose()
         .ok()?;
     let selection = task_delivery_selection(repo, target, window, receipt.as_deref(), true)?;
-    let ranges = selection.ranges;
-    if ranges.is_empty() {
-        // GH #1037 / cas-2664: a task whose only candidate commit was a
-        // target-sync merge delivered no reviewable content of its own. That
-        // is an authoritative empty set; `None` would make the QA gate fall
-        // back to the lane's whole range and charge the incoming files.
-        return selection.excluded_target_sync.then(Vec::new);
+    // GH #1037 / cas-2664: a task whose only candidate commit was a
+    // target-sync merge delivered no reviewable content of its own. That
+    // is an authoritative empty set; `None` would make the QA gate fall
+    // back to the lane's whole range and charge the incoming files.
+    if selection.ranges.is_empty() && selection.excluded_syncs.is_empty() {
+        return None;
     }
     let mut paths = Vec::new();
-    for range in ranges {
+    for range in selection.ranges {
         paths.extend(crate::qa_pass::delivery_content_paths(repo, &range.base, &range.tip).ok()?);
+        // A merge selected as delivery brought only this task's work (cas-2a80).
+        let bounds = format!("{}..{}", range.base, range.tip);
+        for merge in git_text(repo, &["rev-list", "--first-parent", "--merges", &bounds])?.lines() {
+            paths.extend(crate::qa_evidence::content_paths(repo, &format!("{merge}^1"), merge).ok()?);
+        }
+    }
+    for merge in selection.excluded_syncs {
+        paths.extend(crate::qa_pass::merge_edit_paths(repo, &merge).ok()?);
+        paths.extend(own_paths_brought(repo, target, &merge, &window.identity, true)?);
+    }
+    for merge in selection.unclaimed_merges {
+        paths.extend(own_paths_brought(repo, target, &merge, &window.identity, false)?);
     }
     paths.sort();
     paths.dedup();
+    Some(paths)
+}
+
+/// What a merge outside the delivery ranges still brought of this task's own:
+/// an earlier branch of the task that had itself merged the target, or that
+/// has since landed. Commits naming or recorded for the task count. With
+/// `unnamed`, so do commits that claim no task and are on neither the target
+/// nor the released trunk.
+fn own_paths_brought(
+    repo: &Path,
+    target: &str,
+    merge: &str,
+    identity: &TaskCommitIdentity,
+    unnamed: bool,
+) -> Option<Vec<String>> {
+    let (parents, first) = (format!("{merge}^@"), format!("^{merge}^1"));
+    let brought = git_text(repo, &["log", "--format=%H%x1f%P%x1f%B%x1e", &parents, &first])?;
+    let upstream: Vec<String> = std::iter::once(preferred_diff_target_ref(repo, target))
+        .chain(released_trunk_ref(repo, target))
+        .map(|reference| format!("^{reference}"))
+        .collect();
+    let mut args = vec!["rev-list", parents.as_str(), first.as_str()];
+    args.extend(upstream.iter().map(String::as_str));
+    let off_target = git_text(repo, &args)?;
+    let off_target: HashSet<&str> = off_target.lines().collect();
+    let mut paths = Vec::new();
+    for record in brought.split('\u{1e}') {
+        let fields: Vec<_> = record.trim().splitn(3, '\u{1f}').collect();
+        let [sha, parents, message] = fields[..] else { continue };
+        let named = identity.matches_known_commit(sha)
+            || identity.task_id.as_deref().is_some_and(|id| message_references_task(message, id));
+        if claims_another_task(repo, sha, message, identity) || !(named || (unnamed && off_target.contains(sha))) {
+            continue;
+        }
+        paths.extend(match parents.split_whitespace().count() {
+            0 => continue,
+            1 => crate::qa_evidence::content_paths(repo, parents, sha).ok()?,
+            _ => crate::qa_pass::merge_edit_paths(repo, sha).ok()?,
+        });
+    }
     Some(paths)
 }
 

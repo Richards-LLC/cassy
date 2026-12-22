@@ -284,6 +284,87 @@ async fn resumed_code_cannot_inherit_docs_review_cas_1cd6() {
     assert!(!pushes.exists(), "{held}");
 }
 
+/// cas-7c9e (cas-41d9): a stylesheet that reached the lane by merging main made
+/// a backend delivery owe screenshots. Only what the task changed counts,
+/// including a merge conflict its worker resolved and an earlier branch of the
+/// task merged into a replacement lane (cas-a348).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn files_merged_in_from_main_are_not_the_deliverys_own_cas_7c9e() {
+    for (case, rendered) in [
+        ("backend", false), ("own_style", true), ("resolved", true), ("adopted", true),
+        ("adopted_synced", true), ("adopted_backend", false),
+    ] {
+        let mut env = TestEnvGuard::temp_home();
+        let (f, core) = landing_fixture(&mut env);
+        let (repo, root, lane) = (f.dir.path(), f.cas_dir(), &f.worker_path);
+        let config = fs::read_to_string(root.join("config.toml")).unwrap();
+        fs::write(root.join("config.toml"), format!("{config}[qa]\nmode='batch'\nvisual_gate='delivery'\n")).unwrap();
+        let mut task = f.task();
+        let start = run(repo, &["merge-base", "main", LANE]);
+        task.deliverables.factory_branch_start = Some(cas_types::FactoryBranchStart {
+            work_target: task.deliverables.work_target.clone().unwrap(), branch: LANE.into(),
+            assignee: task.assignee.clone().unwrap(), base_sha: start.clone(),
+        });
+        core.open_task_store().unwrap().update(&task).unwrap();
+        let restyle = |style: &str| {
+            let sha = commit_file(repo, "site/app.css", style, "restyle");
+            run(repo, &["push", "-q", "origin", "main"]);
+            sha
+        };
+        let mut merged = restyle("body {color: red;}\n");
+        run(lane, &["merge", "-q", "--no-edit", "main"]);
+        match case {
+            "own_style" => { commit_file(lane, "site/own.css", "p { margin: 0; }\n", "style(cas-br01): own page"); }
+            "resolved" => {
+                // Formatting alone is no visual change, so only the resolution makes this file the delivery's.
+                commit_file(lane, "site/app.css", "body { color: red; }\n", "style(cas-br01): format");
+                merged = restyle("body {color: blue;}\n");
+                assert!(!crate::bounded_process::Command::new("git").args(["merge", "-q", "main"])
+                    .current_dir(lane).output().unwrap().status.success(), "the merge must conflict");
+                commit_file(lane, "site/app.css", "body { color: green; }\n", "Merge main");
+            }
+            "adopted" | "adopted_synced" | "adopted_backend" => {
+                run(lane, &["checkout", "-q", "-b", "factory/replaced", "main"]);
+                let own = if case == "adopted_backend" { "crates/widget/src/own.rs" } else { "site/own.css" };
+                commit_file(lane, own, "// own\n", "fix(cas-br01): own file");
+                if case != "adopted" {
+                    merged = restyle("body {color: blue;}\n");
+                    run(lane, &["merge", "-q", "--no-edit", "main"]);
+                }
+                run(lane, &["checkout", "-q", LANE]);
+                run(lane, &["merge", "-q", "--no-ff", "--no-edit", "factory/replaced"]);
+                commit_file(lane, "crates/widget/src/gear.rs", "pub fn turn() { let _ = 2; }\n", "fix(cas-br01): turn on");
+            }
+            _ => {}
+        }
+        run(lane, &["push", "-q", "origin", LANE]);
+        let head = run(lane, &["rev-parse", "HEAD"]);
+        env.set("CAS_AGENT_ROLE", "worker");
+        crate::factory_worker_check::record_passing_test_for_tests(&root, lane, &head, "widget", "test(gear)");
+        let parked = call(&f.worker, serde_json::json!({"action":"close","id":ID,"reason":"gear turns"})).await;
+        assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{case}: {parked}");
+        env.set("CAS_AGENT_ROLE", "supervisor");
+        core.prepare_premerge_verification(&f.task(), repo, LANE, "main").unwrap_err();
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, ID).unwrap().unwrap();
+        let inputs = |prompt: String| prompt.lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|value| value.get("qa").is_some()).unwrap();
+        let input = inputs(automatic::prompt(&core, &f.task(), &dispatch).unwrap());
+        assert_eq!(input["qa"]["rendered_surface"], rendered, "{case}");
+        assert_eq!(input["review"]["base"], merged, "{case}");
+
+        // A review after the landing measures the same delivery. The backend lane's tip is its
+        // own merge of main; landed by fast-forward, only the start still bounds it.
+        let (landing, base) = if case == "backend" { ("--ff-only", &start) } else { ("--no-ff", &merged) };
+        run(repo, &["merge", "-q", landing, "--no-edit", LANE]);
+        run(repo, &["push", "-q", "origin", "main"]);
+        let landed = inputs(automatic::independent_prompt(&core, &f.task()).unwrap());
+        assert_eq!(landed["review"]["base"], *base, "{case}");
+        assert_eq!(crate::qa_batch::production::is_rendered_delivery(&root, repo, &f.task(), "main"), rendered,
+            "{case}: the release walk reads the landed delivery's files");
+    }
+}
+
 /// A pushed peer delivery `id`, parked on `factory/{name}`.
 fn park_peer(f: &Fixture, core: &CasCore, id: &str, name: &str) {
     let (repo, root) = (f.dir.path(), f.cas_dir());

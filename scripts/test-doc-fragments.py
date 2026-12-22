@@ -12,6 +12,7 @@ import unittest
 import yaml
 
 SCRIPT = Path(__file__).resolve().parent / "doc-fragments.py"
+EXAMPLES = SCRIPT.with_name("generated-docs-refresh.examples.tsv")
 REGISTRY = """version: 1
 updated: '2026-11-11'
 bug_families:
@@ -135,11 +136,13 @@ class DocFragments(unittest.TestCase):
         self.assertEqual(lane("epic/codemap", ".claude/CODEMAP.md").returncode, 0)
         self.assertEqual(lane("factory/fragment", "docs/product-overview.d/cas-aaaa.md").returncode, 0)
         # cas-cd84: a lane whose commit says it refreshes the generated doc may edit it.
-        for branch, path, message in (("factory/map", ".claude/CODEMAP.md", "docs: refresh .claude/CODEMAP.md for v4.81"),
-                                      ("factory/overview", "docs/PRODUCT_OVERVIEW.md", "docs: regenerate PRODUCT_OVERVIEW")):
-            allowed = lane(branch, path, message)
-            self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
-        self.assertEqual(lane("factory/gate", ".claude/CODEMAP.md", "fix: the CODEMAP gate refreshes nothing").returncode, 1)
+        # The start check's Rust test reads the same table (gate_preflight_start_checks.rs).
+        for index, line in enumerate(EXAMPLES.read_text().splitlines()):
+            refresh, message = line.split("\t")
+            for path in (".claude/CODEMAP.md", "docs/PRODUCT_OVERVIEW.md"):
+                with self.subTest(message=message, path=path):
+                    ran = lane(f"factory/example-{index}-{Path(path).stem}", path, message)
+                    self.assertEqual(ran.returncode, {"yes": 0, "no": 1}[refresh], ran.stdout + ran.stderr)
 
         # A release landing on main reaches the lane through a merge, not its own edit.
         git(self.repo, "checkout", "-qb", "factory/merged", "main")

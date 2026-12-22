@@ -21,17 +21,12 @@ async fn start_checks_ban_generated_doc_edits_except_for_a_refresh_task_cas_cd84
     let core = CasCore::with_daemon(cas_dir.clone(), None, None);
     let assigned = open_task_store(&cas_dir).unwrap().get(ID).unwrap();
 
-    let rows = [
-        // The incident's own words mention both files but are not a refresh.
-        ("turn the gear", "", true),
-        (
-            "Start close check tells a worker \"never edit CODEMAP/PRODUCT_OVERVIEW\" even when its assigned task is to refresh exactly those docs",
-            "A worker whose task was a CODEMAP and PRODUCT_OVERVIEW refresh got the generic line; release prep regenerates them.",
-            true,
-        ),
-        ("Refresh CODEMAP and PRODUCT_OVERVIEW", "", false),
-        ("Docs pass for v4.81", "Regenerate .claude/CODEMAP.md from the current tree.", false),
-    ];
+    // C-42's test reads the same table (scripts/test-doc-fragments.py).
+    let mut rows = vec![("Docs pass for v4.81", "Regenerate .claude/CODEMAP.md from the current tree.", false)];
+    for line in include_str!("../../../scripts/generated-docs-refresh.examples.tsv").lines() {
+        let (refresh, title) = line.split_once('\t').expect("yes or no, tab, text");
+        rows.push((title, "", refresh == "no"));
+    }
     for (title, description, banned) in rows {
         let mut task = assigned.clone();
         task.title = title.into();

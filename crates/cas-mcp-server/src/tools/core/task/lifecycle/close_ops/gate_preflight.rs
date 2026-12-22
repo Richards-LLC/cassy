@@ -8,14 +8,18 @@ use crate::config::{QaMode, RegistryEnforcement};
 const OVERVIEW_FRAGMENT_DIR: &str = "docs/product-overview.d";
 
 /// Whether the task's title or description asks to refresh CODEMAP or
-/// PRODUCT_OVERVIEW. C-42 (`scripts/doc-fragments.py`) reads the same pattern
-/// from a lane's commit messages, so the two agree on what a refresh lane is.
+/// PRODUCT_OVERVIEW. C-42 (`scripts/doc-fragments.py`) applies the same rule
+/// to a lane's commit messages, so the two agree on what a refresh lane is: the
+/// first line matches a refresh, once clauses matching the second, a negation
+/// such as "do not regenerate CODEMAP", are removed.
 fn refreshes_generated_docs(task: &Task) -> bool {
-    let pattern = include_str!("../../../../../../../../scripts/generated-docs-refresh.re").trim();
-    regex::RegexBuilder::new(pattern)
-        .case_insensitive(true)
-        .build()
-        .is_ok_and(|re| re.is_match(&task.title) || re.is_match(&task.description))
+    let mut rule = include_str!("../../../../../../../../scripts/generated-docs-refresh.re")
+        .lines()
+        .filter_map(|line| regex::RegexBuilder::new(line).case_insensitive(true).build().ok());
+    let (Some(refresh), Some(negated)) = (rule.next(), rule.next()) else {
+        return false;
+    };
+    [&task.title, &task.description].into_iter().any(|text| refresh.is_match(&negated.replace_all(text, "")))
 }
 
 /// One reply for every refusal of a park attempt. A lone refusal keeps its own

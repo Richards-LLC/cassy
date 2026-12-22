@@ -1434,3 +1434,80 @@ async fn a_save_and_its_queued_push_commit_together() {
         assert!(rig.queue.list_all(20).unwrap().iter().all(|row| row.entity_id != "mem-2"), "team={team}");
     }
 }
+
+/// cas-a830: a task delete or a link write whose push could not be queued
+/// succeeded with an empty queue, and the next full pull undid it. Each now
+/// commits with its queued pushes, or fails and changes nothing.
+#[tokio::test]
+async fn a_task_delete_or_link_write_commits_with_its_queued_pushes() {
+    use crate::store::TaskStore;
+    use crate::types::{Dependency, DependencyType, Task};
+    type Write<'a> = Box<dyn Fn() -> cas_store::Result<()> + 'a>;
+    let link = |from: &str, to: &str, kind| Dependency::new(from.into(), to.into(), kind);
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        let pulled = |dep: Dependency| serde_json::json!({
+            "from_id": dep.from_id, "to_id": dep.to_id, "dep_type": dep.dep_type.to_string(),
+            "created_at": dep.created_at, "origin_project": PullRig::PROJECT,
+        });
+        // Rows a pull writes never queue.
+        let cloud_tasks = ["a", "b", "c"].map(|id| PullRig::owned(Task::new(id.into(), "cloud".into())));
+        rig.answer([serde_json::json!({
+            "tasks": cloud_tasks,
+            "task_dependencies": [pulled(link("a", "b", DependencyType::Blocks)), pulled(link("c", "a", DependencyType::Related))],
+            "pulled_at": PULLED_AT,
+        })]);
+        assert_eq!(rig.pull().errors, Vec::<String>::new());
+        assert_eq!(rig.tasks.list_dependencies(None).unwrap().len(), 2, "team={team}");
+        assert_eq!(rig.queue.list_all(20).unwrap().len(), 0, "team={team}");
+
+        let tasks = crate::store::SyncingTaskStore::new(rig.tasks.clone(), rig.queue.clone())
+            .with_cloud_config(rig.cloud_config());
+        // What each write queues; the push that cannot be queued is the last one.
+        let writes: Vec<(&[&str], Write)> = vec![
+            (&["upsert b:c:blocks"], Box::new(|| tasks.add_dependency(&link("b", "c", DependencyType::Blocks)))),
+            (&["delete b:c:blocks", "upsert b:c:related"],
+                Box::new(|| tasks.add_dependency(&link("b", "c", DependencyType::Related)))),
+            (&["delete b:c:related"], Box::new(|| tasks.remove_dependency("b", "c"))),
+            (&["delete c:a:related"], Box::new(|| tasks
+                .remove_dependency_of_type("c", "a", DependencyType::Related).map(|removed| assert!(removed)))),
+            (&["upsert d", "upsert d:a:blocks"], Box::new(|| tasks
+                .create_atomic(&Task::new("d".into(), "new".into()), &["a".into()], None, None))),
+            (&["delete a", "delete a:b:blocks", "delete d:a:blocks"], Box::new(|| tasks.delete("a"))),
+            (&["delete b"], Box::new(|| tasks.delete("b"))),
+        ];
+        let rows = || {
+            let conn = rusqlite::Connection::open(rig.root.join("cas.db")).unwrap();
+            ["tasks", "dependencies", "sync_queue", "task_sync_intents"].map(|table| {
+                let mut rows = conn.prepare(&format!("SELECT * FROM {table} ORDER BY 1, 2")).unwrap();
+                let columns = rows.column_count();
+                rows.query_map([], |row| (0..columns).map(|i| row.get::<_, rusqlite::types::Value>(i))
+                    .collect::<rusqlite::Result<Vec<_>>>()).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()
+            })
+        };
+        let mut wrong = Vec::new();
+        for (expected, write) in writes {
+            rig.queue.clear().unwrap();
+            let before = rows();
+            let last = expected.last().unwrap().split_once(' ').unwrap().1;
+            rig.sql(&format!("CREATE TRIGGER no_queue BEFORE INSERT ON sync_queue WHEN NEW.entity_id = '{last}'
+                BEGIN SELECT RAISE(ABORT, 'injected'); END;"));
+            let refused = write();
+            rig.sql("DROP TRIGGER no_queue;");
+            if !matches!(&refused, Err(cas_store::StoreError::PushNotQueued { entity_id, .. }) if entity_id == last) {
+                wrong.push(format!("{expected:?} answered {refused:?}, queued {:?}",
+                    rig.queue.list_all(20).unwrap().iter().map(|row| row.entity_id.clone()).collect::<Vec<_>>()));
+                continue;
+            }
+            assert_eq!(rows(), before, "team={team} {expected:?}");
+
+            write().unwrap();
+            let mut queued: Vec<_> = rig.queue.list_all(20).unwrap().iter()
+                .map(|row| format!("{} {}", row.operation.as_str(), row.entity_id)).collect();
+            queued.sort();
+            assert_eq!(queued, expected, "team={team}");
+        }
+        assert_eq!(wrong, Vec::<String>::new(), "team={team}");
+        assert_eq!(rig.tasks.list_dependencies(None).unwrap().len(), 0, "team={team}");
+    }
+}

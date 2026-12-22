@@ -1021,6 +1021,7 @@ pub fn is_claude_model_slug(model: &str) -> bool {
     };
     let major = version.split('-').next().unwrap_or_default();
     !family.is_empty()
+        && !is_haiku_model(canonical)
         && family.bytes().all(|byte| byte.is_ascii_lowercase())
         && major.bytes().all(|byte| byte.is_ascii_digit())
         && version.split('-').all(|component| {

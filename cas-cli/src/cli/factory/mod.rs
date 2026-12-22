@@ -2763,6 +2763,7 @@ mod tests {
             project_config: Some(std::path::PathBuf::from(
                 "/nonexistent/project/.cas/config.toml",
             )),
+            cli_flag: Some(cas_mux::SupervisorCli::Claude),
             model_flag: Some("gpt-5.6-luna".to_string()),
             effort_flag: Some(cas_mux::Effort::XHigh),
             ..ConfigSources::default()

@@ -736,6 +736,20 @@ fn an_automatic_merge_hold_stays_in_state_and_the_inbox_while_a_refusal_wakes() 
     let polled = queue.poll_unseen_for_recipient("snapshot-supervisor", Some("snapshot-factory"), 10).unwrap();
     assert!(polled.iter().any(|row| row.prompt.contains("continues automatically")), "{polled:?}");
     let bar = || render(&root, "snapshot-factory", "snapshot-supervisor").unwrap().text;
+    // cas-9b06: a supervisor's hold covers the anchor it was recorded at, not a re-park.
+    let tasks = crate::store::open_task_store_local(&root).unwrap();
+    let mut park = |anchor: String| {
+        task.deliverables.factory_branch_anchor = Some(anchor);
+        tasks.update(&task).unwrap();
+    };
+    tasks.patch_execution_state("cas-held-merge", &serde_json::json!({"merge_hold": {
+        "owner": "Ben", "reason": "GitHub review", "supervisor": "snapshot-supervisor",
+        "until": chrono::Utc::now() + chrono::Duration::hours(1), "anchor": "a".repeat(40),
+    }})).unwrap();
+    park("a".repeat(40));
+    assert!(bar().contains("cas-held-merge GitHub review"), "{}", bar());
+    park("b".repeat(40));
+    assert!(!bar().contains("GitHub review"), "{}", bar());
     assert!(!bar().contains("held, continues automatically"), "no dispatch or retry stands behind the hold: {}", bar());
     let retry = root.join("merge-ci-retries").join("cas-held-merge.json");
     std::fs::create_dir_all(retry.parent().unwrap()).unwrap();

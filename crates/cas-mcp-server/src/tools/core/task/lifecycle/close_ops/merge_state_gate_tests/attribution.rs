@@ -1414,6 +1414,31 @@ fn parked_anchor_advance_requires_this_tasks_own_continuation_cas_ba4a() {
 
 
 
+/// cas-9b06: indentation is meaning in Python and YAML, so a rebase that
+/// changes only it is another patch; a plain rebase is still the same one.
+#[test]
+fn an_indentation_change_is_not_the_parked_patch_cas_9b06() {
+    let dir = init_factory_repo("worker");
+    let p = dir.path();
+    let base = rev_parse_local(p, "main");
+    let commit = |body: &str| {
+        std::fs::write(p.join("job.py"), body).unwrap();
+        git(p, &["add", "job.py"]);
+        git(p, &["commit", "-q", "-m", "retry the job"]);
+        rev_parse_local(p, "HEAD")
+    };
+    let parked = commit("if ready:\n    run()\n    stop()\n");
+    git(p, &["reset", "-q", "--hard", &base]);
+    commit_local(p, "other.rs", "target advanced");
+    let rebased = commit("if ready:\n    run()\n    stop()\n");
+    git(p, &["reset", "-q", "--hard", "HEAD~1"]);
+    let reindented = commit("if ready:\n    run()\nstop()\n");
+    let task = worker_task("worker");
+    use crate::tools::core::task::lifecycle::close_ops::pushed_receipt::task_tip_has_non_empty_attributed_diff;
+    assert!(task_tip_has_non_empty_attributed_diff(p, &task, &rebased, Some(&parked)));
+    assert!(!task_tip_has_non_empty_attributed_diff(p, &task, &reindented, Some(&parked)));
+}
+
 /// cas-43d2: a worker that merges its target between RED and GREEN keeps
 /// its plain-lane lineage; the target's commits are not its subjects.
 #[test]

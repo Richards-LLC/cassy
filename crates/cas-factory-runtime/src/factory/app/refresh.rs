@@ -29,11 +29,8 @@ fn historical_artifact(store: &dyn cas_store::TaskStore, epic: &str, task: &cas_
 
     let d = &task.deliverables;
     if task.branch.is_some() || task.worktree_id.is_some() || d.delivery_cycle != 0
-        || !d.files_changed.is_empty() || d.commit_hash.is_some() || d.merge_commit.is_some()
-        || d.factory_branch_anchor.is_some() || !d.historical_factory_branch_anchors.is_empty()
-        || d.parked_branch.is_some() || !d.handoff_branches.is_empty() || d.published_delivery.is_some()
-        || d.integration_batch.is_some() || d.green_merge_commit.is_some() || d.delivery_pr_number.is_some()
-        || d.delivery_pr_merge_commit.is_some() || d.premerge_approval.is_some()
+        || d.has_recorded_delivery() || d.parked_branch.is_some() || !d.handoff_branches.is_empty() || d.published_delivery.is_some()
+        || d.green_merge_commit.is_some() || d.delivery_pr_number.is_some() || d.premerge_approval.is_some()
         || !d.declined_factory_anchors().is_empty() || !d.test_receipts.is_empty()
         || !d.authorized_merge_sources.is_empty() || d.review_envelope.is_some()
     {

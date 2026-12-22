@@ -53,55 +53,16 @@ pub(super) fn task_tip_has_non_empty_attributed_diff(
         || parked_anchor.is_some_and(|anchor| commits_have_equivalent_patch(repo_path, anchor, tip))
 }
 
-/// Compare the first-parent patches of two commits. Rebase changes commit
-/// ids and can change context, while the stable patch id preserves the task's
-/// delivery identity when the original anchor remains as a dangling object.
+/// Compare the first-parent patches of two commits, whitespace included. The
+/// patch id survives a rebase while the original anchor remains as a dangling
+/// object. An empty or unreadable patch matches nothing.
 pub(super) fn commits_have_equivalent_patch(repo_path: &std::path::Path, left: &str, right: &str) -> bool {
-    use std::io::Write;
-    use crate::bounded_process::Command;
-    use std::process::Stdio;
-
-    if left.is_empty()
-        || right.is_empty()
-        || left.starts_with('-')
-        || right.starts_with('-')
-        || !git_ref_exists(repo_path, left)
-        || !git_ref_exists(repo_path, right)
-    {
-        return false;
-    }
-
     let patch_id = |commit: &str| {
-        let parent = format!("{commit}^1");
-        let diff = Command::new("git")
-            .args(["diff", &parent, commit, "--"])
-            .current_dir(repo_path)
-            .output()
-            .ok()
-            .filter(|output| output.status.success())?;
-        if diff.stdout.is_empty() {
-            return None;
-        }
-        let mut patch_id = Command::new("git")
-            .args(["patch-id", "--stable"])
-            .current_dir(repo_path)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        patch_id.stdin.as_mut()?.write_all(&diff.stdout).ok()?;
-        let output = patch_id.wait_with_output().ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        String::from_utf8_lossy(&output.stdout)
-            .split_whitespace()
-            .next()
-            .map(str::to_string)
+        (!commit.is_empty() && !commit.starts_with('-'))
+            .then(|| crate::qa_pass::change_patch_id_excluding(repo_path, commit, &format!("{commit}^1"), &[]))
+            .flatten()
     };
-
-    patch_id(left) == patch_id(right)
+    patch_id(left).is_some_and(|id| patch_id(right) == Some(id))
 }
 
 // gate-audit[forward]: G-41 Pure pre-close refusal renderer; no acceptance path.

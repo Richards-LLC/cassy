@@ -279,7 +279,7 @@ pub(super) fn run_factory_branch_merge_gate_inner(
         && task_changed_hands(task)
         && branch_ref.is_none()
         && task.deliverables.factory_branch_anchor.is_none()
-        && (assignee.is_some() || !has_recorded_code_delivery(task))
+        && (assignee.is_some() || !task.deliverables.has_recorded_delivery())
         && task.execution_note.as_deref() != Some("no-code")
         && attribution.receipt.is_none()
     {
@@ -1376,6 +1376,30 @@ pub(crate) fn parked_delivery_head(
         return Ok(delivery_branch_tip(repo_path, task, &branch));
     }
     Ok(None)
+}
+
+/// `task`'s delivery tip: the live tip of the branch close measures, else of
+/// the first [`task_delivery_branch_candidates`] lane, that holds its delivery.
+/// A lane still at the task's start base holds none. One only named for the
+/// assignee may be reused, so its tip must belong to this delivery cycle.
+pub fn delivery_tip(repo: &std::path::Path, task: &Task) -> Option<String> {
+    let start_base = task.deliverables.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
+    let mut cycle = task.clone();
+    cycle.deliverables.historical_factory_branch_anchors.clear();
+    let measured = task.assignee.as_deref()
+        .map(|assignee| close_measured_factory_branch(repo, task, assignee));
+    measured.into_iter().chain(task_delivery_branch_candidates(task)).find_map(|branch| {
+        let recorded = crate::factory_isolation::is_recorded_delivery_branch(task, remote_branch_name(&branch));
+        if !recorded && ![branch.clone(), format!("origin/{branch}")].iter()
+            .any(|reference| git_ref_exists(repo, reference))
+        {
+            return None;
+        }
+        delivery_branch_tip(repo, task, &branch).filter(|tip| {
+            (recorded && start_base != Some(tip.as_str()))
+                || super::super::merge_close::delivery_tip_belongs_to_task(repo, &cycle, &branch, tip)
+        })
+    })
 }
 
 pub fn delivery_branch_tip(repo: &std::path::Path, task: &Task, branch: &str) -> Option<String> {

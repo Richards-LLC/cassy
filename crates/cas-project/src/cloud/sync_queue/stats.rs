@@ -289,25 +289,51 @@ impl SyncQueue {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// Distinct task ids whose pulled row was parked as a
-    /// [`PULL_ID_COLLISION`](crate::cloud::PULL_ID_COLLISION), most recent
-    /// first. `cas doctor` reports these because each one is a foreign row
-    /// that the pull refused to write over a local task with the same id.
-    pub fn pull_id_collision_ids(&self) -> Result<Vec<String>, CasError> {
+    /// Local task ids that a different pulled task also uses, most recent
+    /// first, each with that task's title. Pass an id to read only that one.
+    ///
+    /// Reads the newest row parked as a
+    /// [`PULL_ID_COLLISION`](crate::cloud::PULL_ID_COLLISION) and the newest
+    /// terminal guard, which is where a clash landed before cas-b885. Each is
+    /// compared with the local task as it is now, so a pair that no longer
+    /// differs is left out.
+    pub fn pull_id_collisions(&self, id: Option<&str>) -> Result<Vec<(String, String)>, CasError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT entity_id FROM sync_conflicts
-             WHERE entity_type = ?1 AND strategy = ?2
-             GROUP BY entity_id ORDER BY MAX(id) DESC",
-        )?;
-        let rows = stmt.query_map(
-            params![
-                EntityType::Task.as_str(),
-                crate::cloud::sync_queue::PULL_ID_COLLISION
-            ],
-            |row| row.get::<_, String>(0),
-        )?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        let one = if id.is_some() { "AND c.entity_id = ?2" } else { "AND ?2 IS NULL" };
+        let mut stmt = conn.prepare(&format!(
+            "SELECT c.entity_id, c.strategy, c.discarded_row_json, t.title, t.created_at
+             FROM sync_conflicts AS c JOIN tasks AS t ON t.id = c.entity_id
+             WHERE c.id IN (SELECT MAX(id) FROM sync_conflicts AS c
+                 WHERE c.entity_type = 'task' AND c.strategy IN (?1, 'terminal_status_guard') {one}
+                 GROUP BY c.entity_id, c.strategy)
+             ORDER BY c.id DESC"
+        ))?;
+        let rows = stmt.query_map(params![super::PULL_ID_COLLISION, id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+        })?;
+        let mut seen = std::collections::HashSet::new();
+        let mut found = Vec::new();
+        for row in rows {
+            let (id, strategy, body, title, created): (String, String, String, String, String) = row?;
+            let body: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+            let parked = strategy == super::PULL_ID_COLLISION;
+            let peer = &body[if parked { "row" } else { "rejected_remote" }];
+            let peer_title = peer["title"].as_str().unwrap_or("(untitled)");
+            let at = |raw: &str| DateTime::parse_from_rfc3339(raw).ok().map(|at| at.to_utc());
+            let clash = if parked {
+                peer_title != title
+            } else {
+                at(&created).zip(peer["created_at"].as_str().and_then(at)).is_some_and(
+                    |(local, remote)| super::is_task_id_clash((&title, local), (peer_title, remote)),
+                )
+            };
+            // A parked row is the verdict on its pair, even when it says the
+            // two now match. A guard for the same task says nothing.
+            if (clash || parked) && seen.insert(id.clone()) && clash {
+                found.push((id, peer_title.to_string()));
+            }
+        }
+        Ok(found)
     }
 
     /// Opaque folded-memory IDs with retained conflict copies, newest first.
@@ -336,7 +362,8 @@ impl SyncQueue {
     /// Age one batch of discarded bodies, leaving the journal rows in place.
     /// `resolved_at` records observation time even for parked pulls. Age only
     /// known settlements and guards superseded by a newer guard. The latest
-    /// guard and keep-local decision are inputs to later pulls.
+    /// guard and keep-local decision are inputs to later pulls. A guard that
+    /// holds an id clash is what [`Self::pull_id_collisions`] reports.
     pub fn age_resolved_conflict_bodies(&self, now: DateTime<Utc>) -> Result<usize, CasError> {
         let conn = self.conn.lock().unwrap();
         let cutoff = (now - chrono::Duration::days(30)).to_rfc3339();
@@ -359,6 +386,12 @@ impl SyncQueue {
                           AND newer.entity_id = candidate.entity_id
                           AND newer.strategy = candidate.strategy AND newer.id > candidate.id
                     )))
+                  AND NOT COALESCE(candidate.strategy = 'terminal_status_guard'
+                    AND json_extract(candidate.discarded_row_json, '$.local.title')
+                        <> json_extract(candidate.discarded_row_json, '$.rejected_remote.title')
+                    AND abs(julianday(json_extract(candidate.discarded_row_json, '$.local.created_at'))
+                        - julianday(json_extract(candidate.discarded_row_json, '$.rejected_remote.created_at')))
+                        * 86400 > 1, 0)
                 ORDER BY candidate.resolved_at LIMIT 256",
             )?;
             let rows = candidates.query_map([cutoff], |row| {

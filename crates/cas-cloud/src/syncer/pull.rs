@@ -781,6 +781,9 @@ impl CloudSyncer {
                 )?;
                 continue;
             }
+            if self.park_task_id_clash(task_store, &raw_task_for_parking, &remote_task, current_project_id)? {
+                continue;
+            }
             let incoming_is_owner = remote_task
                 .origin_project
                 .as_deref()
@@ -1888,6 +1891,9 @@ impl CloudSyncer {
                     &remote_task.id,
                     current_project_id,
                 )?;
+                continue;
+            }
+            if self.park_task_id_clash(task_store, &raw_task_for_parking, &remote_task, current_project_id)? {
                 continue;
             }
             let incoming_is_owner = wire_is_owner

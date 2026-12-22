@@ -531,7 +531,7 @@ async fn task_pull_and_direct_writes_remain_isolated_by_store() {
     assert_eq!(kept.title, "project only");
     assert_eq!(kept.status, cas::types::TaskStatus::Open);
     assert_eq!(
-        queue.pull_id_collision_ids().expect("collision ids"),
+        queue.pull_id_collisions(None).expect("collision ids").into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
         vec!["cas-project-only".to_string()]
     );
     assert!(

@@ -588,6 +588,16 @@ impl CasCore {
             target,
             task_branch(&task),
         );
+        if let Ok(clashes) = crate::cloud::SyncQueue::open_read_only(&self.cas_root)
+            .and_then(|queue| queue.pull_id_collisions(Some(&task.id)))
+        {
+            for (id, other) in clashes {
+                output.push_str(&format!(
+                    "⚠️ ID CLASH: another machine has a different task under {id}: {other:?}. \
+                     Links and messages naming {id} may mean that one.\n"
+                ));
+            }
+        }
         for label in ["Active lease", "Latest close refusal"] {
             if let Some(value) = details.value(label) {
                 output.push_str(&format!("{label}: {value}\n"));

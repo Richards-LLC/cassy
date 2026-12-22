@@ -610,6 +610,8 @@ fn ages_settled_conflict_bodies_and_retains_active_lifecycle_inputs() {
     record("parked-pull", "{}", "parked", "pull_deserialize");
     record("missing-origin", "{}", "local", "pull_missing_origin");
     record("keep-local", "{}", "local", "parked_retarget_keep_local");
+    record("clash", r#"{"local":{"title":"a","created_at":"2026-01-01T00:00:00Z"},"rejected_remote":{"title":"b","created_at":"2026-02-01T00:00:00Z"}}"#,
+        "local", "terminal_status_guard");
     queue.conn.lock().unwrap().execute_batch(
         "UPDATE sync_conflicts SET resolved_at = CASE entity_id
              WHEN 'recent' THEN '2026-09-02T01:00:00+01:00'
@@ -618,7 +620,7 @@ fn ages_settled_conflict_bodies_and_retains_active_lifecycle_inputs() {
     ).unwrap();
     let now = "2026-10-01T00:00:00Z".parse().unwrap();
     let mut expected = queue.list_conflicts(20).unwrap();
-    assert_eq!(expected.len(), 8);
+    assert_eq!(expected.len(), 9);
     let latest_guard_id = expected.iter().find(|row| row.entity_id == "guarded").unwrap().id;
     for row in &mut expected {
         if row.entity_id == "settled" || row.discarded_row_json == r#""A""# {
@@ -636,11 +638,11 @@ fn ages_settled_conflict_bodies_and_retains_active_lifecycle_inputs() {
     assert_eq!(queue.kept_parked_retarget("keep-local").unwrap().as_deref(), Some("{}"));
     record("settled", "{}", "remote", "timestamp_lww");
     guard(r#""B""#);
-    assert_eq!(queue.unreviewed_conflict_count().unwrap(), 8);
+    assert_eq!(queue.unreviewed_conflict_count().unwrap(), 9);
 
     guard(r#""A""#);
     guard(r#""A""#);
-    assert_eq!(queue.unreviewed_conflict_count().unwrap(), 9);
+    assert_eq!(queue.unreviewed_conflict_count().unwrap(), 10);
     assert_eq!(queue.task_lifecycle_conflict(latest_guard_id).unwrap(), None);
     assert_eq!(queue.latest_task_lifecycle_conflicts().unwrap(), [("guarded".into(), r#""A""#.into())]);
 }

@@ -274,8 +274,8 @@ async fn team_pull_never_overwrites_a_local_task_with_a_colliding_unattributed_r
         "quarantining the bare id would hide the local task from the board"
     );
     assert_eq!(
-        queue.pull_id_collision_ids().unwrap(),
-        vec!["cas-f539".to_string()]
+        queue.pull_id_collisions(None).unwrap().into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
+        ["cas-f539"]
     );
     let conflict = queue
         .list_conflicts(10)
@@ -312,8 +312,8 @@ async fn team_pull_foreign_origin_collision_keeps_the_local_task_on_the_board() 
     assert_local_task_untouched(&task_store, &local);
     assert!(queue.quarantined_ids("task").unwrap().is_empty());
     assert_eq!(
-        queue.pull_id_collision_ids().unwrap(),
-        vec!["cas-20a3".to_string()]
+        queue.pull_id_collisions(None).unwrap().into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
+        ["cas-20a3"]
     );
 }
 
@@ -334,7 +334,7 @@ async fn team_pull_stale_legacy_copy_of_the_same_task_is_not_reported_as_a_colli
     );
     assert_local_task_untouched(&task_store, &local);
     assert!(queue.quarantined_ids("task").unwrap().is_empty());
-    assert!(queue.pull_id_collision_ids().unwrap().is_empty());
+    assert!(queue.pull_id_collisions(None).unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -356,7 +356,7 @@ async fn team_pull_unattributed_row_without_a_local_task_stays_quarantined() {
         "a foreign legacy row must not be materialized under the puller's project"
     );
     assert!(queue.quarantined_ids("task").unwrap().contains("cas-9cfa"));
-    assert!(queue.pull_id_collision_ids().unwrap().is_empty());
+    assert!(queue.pull_id_collisions(None).unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -489,4 +489,66 @@ async fn stale_quarantine_entry_for_a_later_local_task_no_longer_blocks_pull_or_
     assert_eq!(tasks.get(reissued).unwrap().status, TaskStatus::AwaitingMerge, "reissued owner row never arrived");
     assert_eq!(tasks.get(leaked).unwrap().status, TaskStatus::Open, "a quarantined row must stay out");
     assert_eq!(queue.quarantined_ids("task").unwrap().into_iter().collect::<Vec<_>>(), [leaked.to_string()]);
+}
+
+/// cas-b885: two machines of one project each gave `cas-83ff` to a new task.
+/// Measured on 8,638 tasks shared with Cloud: 8,629 had the same `created_at`
+/// and 9 did not; 3 of the 9 were clashes and 6 were one task. So neither
+/// field decides alone: checking only `created_at` would freeze those 6.
+#[tokio::test]
+async fn pull_parks_only_a_task_created_apart_and_titled_differently() {
+    use super::pull_rig::PullRig;
+    let created = chrono::Utc::now() - chrono::Duration::days(99);
+    // (created days later, title) of the pulled row, and whether it is another task.
+    for (days, title, clash) in [
+        (0, "Local task", false),
+        (0, "Local task, retitled", false),
+        (99, "Local task", false),
+        (99, "Another machine's task", true),
+    ] {
+        for (team, status) in [(true, TaskStatus::Open), (true, TaskStatus::Closed), (false, TaskStatus::Open)] {
+            let rig = PullRig::new(team, &()).await;
+            let mut local = Task::new("cas-83ff".into(), "Local task".into());
+            local.origin_project = Some(PullRig::PROJECT.into());
+            local.status = status;
+            local.created_at = created;
+            local.updated_at = created;
+            local.notes = "[2026-09-08 13:59] local note".into();
+            rig.tasks.add(&local).unwrap();
+            let local = rig.tasks.get(&local.id).unwrap();
+
+            let mut peer = local.clone();
+            peer.title = title.into();
+            peer.description = "peer edit".into();
+            peer.created_at = created + chrono::Duration::days(days);
+            peer.updated_at = chrono::Utc::now();
+            peer.notes = "[2026-12-16 19:51] peer note".into();
+            let mut row = PullRig::owned(&peer);
+            row["revision"] = serde_json::json!("7");
+            rig.answer([serde_json::json!({"tasks": [row], "pulled_at": "2026-12-16T19:56:55Z"})]);
+            rig.pull();
+
+            let case = format!("days={days} title={title:?} team={team} local={status:?}");
+            let after = rig.tasks.get(&local.id).unwrap();
+            let revision = rig.queue.revision(crate::EntityType::Task, &local.id).unwrap();
+            let reported = rig.queue.pull_id_collisions(None).unwrap();
+            if clash {
+                assert_eq!(
+                    serde_json::to_value(&after).unwrap(), serde_json::to_value(&local).unwrap(), "{case}",
+                );
+                assert_eq!(revision, None, "{case}: the other task's revision must not be adopted");
+                assert_eq!(reported, [("cas-83ff".to_string(), title.to_string())], "{case}");
+
+                peer.title = local.title.clone();
+                let row = PullRig::owned(&peer);
+                rig.answer([serde_json::json!({"tasks": [row], "pulled_at": "2026-12-16T20:00:00Z"})]);
+                rig.pull();
+                assert!(rig.queue.pull_id_collisions(None).unwrap().is_empty(), "{case}: titles match now");
+            } else {
+                assert_eq!((after.title.as_str(), after.description.as_str()), (title, "peer edit"), "{case}");
+                assert_eq!(revision, Some(7), "{case}");
+                assert!(reported.is_empty(), "{case}");
+            }
+        }
+    }
 }

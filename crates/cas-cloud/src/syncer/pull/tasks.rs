@@ -10,7 +10,7 @@ use super::scope::{
 };
 use super::{TaskProofs, record_parked_pull_row, revision_reconciliation_required};
 use crate::syncer::{CloudSyncer, ConflictAction, ConflictResolution, SyncResult, UpsertResult};
-use crate::{EntityType, PULL_ID_COLLISION};
+use crate::{EntityType, PULL_ID_COLLISION, is_task_id_clash};
 use crate::error::CasError;
 use cas_project::task_audit as audit;
 use crate::store::TaskStore;
@@ -702,7 +702,11 @@ impl CloudSyncer {
             return Err(CasError::Other("Cloud returned a different task or project".into()));
         }
         let rendered = render_task_proposal_provenance(&mut row);
+        let raw = row.clone();
         let mut task: Task = deserialize_pulled_entity(row, "task").map_err(CasError::Other)?;
+        if self.park_task_id_clash(store, &raw, &task, &project)? {
+            return Err(CasError::Other(format!("Cloud holds a different task under {task_id}")));
+        }
         if task.status != TaskStatus::AwaitingMerge {
             return Ok(Some(task.status));
         }
@@ -794,6 +798,43 @@ impl CloudSyncer {
             None,
             crate::wire_revision(raw),
         )
+    }
+
+    /// Park a pulled row that is a different task of this project under a
+    /// local task's id (cas-b885). Two machines can each have issued the id
+    /// before syncing. Applying the row would replace the local task, or mix
+    /// its notes and Cloud revision with the other task's.
+    pub(super) fn park_task_id_clash(
+        &self,
+        task_store: &dyn TaskStore,
+        raw: &serde_json::Value,
+        remote: &Task,
+        current_project_id: &str,
+    ) -> Result<bool, CasError> {
+        let owned = |task: &Task| {
+            task.origin_project.as_deref().is_some_and(|origin| project_ids_match(origin, current_project_id))
+        };
+        let Some(local) = task_store.get(&remote.id).ok().filter(|local| owned(local) && owned(remote)) else {
+            return Ok(false);
+        };
+        if is_task_id_clash((&local.title, local.created_at), (&remote.title, remote.created_at)) {
+            let reason = format!(
+                "created {}, the local task {}", remote.created_at.to_rfc3339(), local.created_at.to_rfc3339(),
+            );
+            self.park_pulled_task_row(task_store, raw, PULL_ID_COLLISION, &reason, current_project_id)?;
+            return Ok(true);
+        }
+        // Retitled to match since it was parked: record that the pair agrees.
+        if local.created_at != remote.created_at
+            && !self.queue.pull_id_collisions(Some(&remote.id))?.is_empty()
+        {
+            let row = serde_json::json!({ "row": raw, "reason": "titles now match" }).to_string();
+            self.queue.record_conflict(
+                EntityType::Task.as_str(), &remote.id, &row, "local", PULL_ID_COLLISION, None,
+                crate::wire_revision(raw),
+            )?;
+        }
+        Ok(false)
     }
 
     /// Park a pulled task row that carries no `origin_project` (cas-7a63).

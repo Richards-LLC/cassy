@@ -1089,6 +1089,15 @@ async fn test_task_show() {
 
     let text = extract_text(result);
     let id = extract_task_id(&text).expect("should have task ID");
+    // cas-b885: a pull parked another machine's task under the same id.
+    let queue = cas::cloud::SyncQueue::open(&_temp.path().join(".cas")).unwrap();
+    queue.init().unwrap();
+    queue
+        .record_conflict(
+            "task", &id, r#"{"row":{"title":"Peer task"}}"#, "local",
+            cas::cloud::PULL_ID_COLLISION, None, None,
+        )
+        .unwrap();
 
     // Show task
     let show_req = TaskShowRequest {
@@ -1105,6 +1114,7 @@ async fn test_task_show() {
         .expect("task_show should succeed");
 
     let text = extract_text(result);
+    assert!(text.contains("ID CLASH") && text.contains("Peer task"), "{text}");
     assert!(text.contains("Show task"));
     assert!(text.contains("Detailed description") || text.contains("bug"));
 }

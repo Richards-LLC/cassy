@@ -139,7 +139,7 @@ pub use me::{
     FetchTeamsOutcome, fetch_and_cache_teams, fetch_and_cache_teams_inner, teams_cache_stale,
 };
 pub use sync_queue::{
-    DependencyEndpointState, EntityType, MEMORY_FOLD_CONFLICT, PULL_ID_COLLISION,
+    DependencyEndpointState, EntityType, MEMORY_FOLD_CONFLICT, PULL_ID_COLLISION, is_task_id_clash,
     QUARANTINE_TASK, QUARANTINED_ROW_STATEMENTS, QueueHealth, QueuedSync, QuarantinedRow,
     SYNC_REVISION_STATEMENTS, SyncOperation, SyncQueue, TASK_DEPENDENCY_TOMBSTONE_RETENTION_DAYS,
     TASK_DEPENDENCY_TOMBSTONE_STATEMENTS, UNAUTHORED_PULL_STATEMENTS, parse_wire_revision,

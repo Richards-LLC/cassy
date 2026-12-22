@@ -1149,7 +1149,9 @@ pub fn registration_preassignment_delivers_the_task_brief() {
         assert!(contended(budget, "other-worker", TaskStatus::Open).is_err());
         assert_eq!(tasks.get(&task.id).unwrap().assignee.as_deref(), Some("other-worker"));
         assert!(queue.peek_all(10).unwrap().is_empty());
-        tasks.update(&task).unwrap();
+        let mut restored = tasks.get(&task.id).unwrap();
+        restored.assignee = task.assignee.clone();
+        tasks.update(&restored).unwrap();
     }
     assert!(contended(Duration::ZERO, "cosmic-crow-41", TaskStatus::InProgress).is_err());
     assert_eq!(tasks.get(&task.id).unwrap().status, TaskStatus::InProgress);

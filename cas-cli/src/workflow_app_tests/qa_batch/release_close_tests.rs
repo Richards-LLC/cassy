@@ -1338,11 +1338,12 @@ fn administrative_corrections_keep_merged_delivery_approval_cas_ed55() {
     recovered.deliverables.work_target = Some(WorkTarget { repo_selector: "project:riskfix".into(), target_branch: "epic/other".into() });
     tasks.update(&recovered).unwrap();
     assert!(held(), "{:?}", outcome());
-    recovered = reviewed.clone();
+    recovered.deliverables.work_target = reviewed.deliverables.work_target;
     recovered.proof_targets = vec!["cas --lib unreviewed".into()];
     tasks.update(&recovered).unwrap();
     assert!(held(), "{:?}", outcome());
-    tasks.update(&reviewed).unwrap();
+    recovered.proof_targets = reviewed.proof_targets;
+    tasks.update(&recovered).unwrap();
     assert!(matches!(outcome(), Some(CassyMergeClose::AlreadyClosed)), "{:?}", outcome());
     verdict("ver-rejected", "rejected");
     assert!(held(), "{:?}", outcome());

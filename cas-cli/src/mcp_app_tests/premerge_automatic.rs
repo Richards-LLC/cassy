@@ -410,7 +410,8 @@ async fn local_parent_proof_fixture(env: &mut TestEnvGuard, separate_owner: bool
         assert_eq!(context[0]["artifact_id"], record.id);
         assert!(context[0]["missing_context"].is_string());
         assert!(context[0].get("path").is_none());
-        tasks.update(&owner).unwrap();
+        foreign.origin_project = owner.origin_project.clone();
+        tasks.update(&foreign).unwrap();
     }
 
     std::fs::write(&source, vec![b'x'; bytes.len()]).unwrap();

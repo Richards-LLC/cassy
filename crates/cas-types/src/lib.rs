@@ -77,6 +77,7 @@ mod skill;
 mod sort;
 mod spec;
 mod task;
+mod task_baseline;
 mod theme_config;
 mod verification;
 mod worktree;
@@ -138,6 +139,7 @@ pub use task::{
     normalize_proof_targets, parse_proof_targets, proof_targets_to_string,
     validate_task_execution_state,
 };
+pub use task_baseline::TaskBaseline;
 pub use theme_config::{ThemeConfig, ThemeMode, ThemeVariant};
 pub use verification::{
     FindingLikelihood, FindingReach, FindingSeverity, FindingTriage, IssueSeverity, ReviewImpact, PeerPremergeAttestation, PeerPremergeReceipt, RepositoryProofBoundary, Verification, VerificationDispatch,

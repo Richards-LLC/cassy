@@ -659,6 +659,8 @@ async fn a_peer_machine_delivery_merges_from_origin_at_its_recorded_tip_cas_6b42
         // Each row is an independent fixture. A stale unguarded reset
         // correctly unions prior notes (cas-3045), which would leak the
         // preceding rework decision into the next case.
+        // Without a baseline the save replaces the whole row (cas-d209).
+        receiver.baseline = Default::default();
         let current = tasks.get(&receiver.id).unwrap();
         tasks.update_if_current(&receiver, &current).unwrap();
         server.reset().await;

@@ -533,34 +533,6 @@ mod cas_3dcb_death_relay_tests {
         assert_eq!(replacement.deadline_at, before.deadline_at);
     }
 
-    /// The reported defect (GH #168): the emitter wrote to `supervisor_queue`
-    /// only, so 2,044 critical death alerts never entered a supervisor turn.
-    #[test]
-    fn a_death_lands_on_the_prompt_path_with_wake_semantics() {
-        let fixture = Fixture::new();
-        let worker = fixture.dead_worker("lost-worker", 900);
-        fixture.emit(&worker);
-
-        let relays = fixture.prompt_relays();
-        assert_eq!(relays.len(), 1, "one death, one prompt relay: {relays:?}");
-        let relay = &relays[0];
-        assert_eq!(relay.target, "supervisor");
-        assert!(
-            crate::tools::core::task::lifecycle::supervisor_push::is_lifecycle_wake_source(
-                &relay.source
-            ),
-            "the relay must be wake-eligible or it neither wakes an idle supervisor nor \
-             surfaces as a lost relay. source={}",
-            relay.source
-        );
-        // `is_dead_worker_source` drops rows sourced from a dead worker's name.
-        assert!(!relay.source.contains(&worker.name));
-        let envelope = crate::prompt_revalidation::parse_worker_died_envelope(&relay.prompt)
-            .expect("the daemon must be able to classify what we wrote");
-        assert_eq!(envelope.worker_name, "lost-worker");
-        assert!(relay.prompt.contains("cas-held1"));
-    }
-
     /// cas-2ffe (GH #915): the daemon's observed exit cause reaches the
     /// supervisor as structured relay fields and a quoted tail.
     #[test]

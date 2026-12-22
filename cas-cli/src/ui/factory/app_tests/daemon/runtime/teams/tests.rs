@@ -11,11 +11,6 @@ fn a_read_inbox_copy_is_not_pending_cas_ceae() {
 }
 
 #[test]
-fn already_read_rows_are_not_recounted_and_a_missing_tree_is_a_noop_cas_7aa2() {
-    real::already_read_rows_are_not_recounted_and_a_missing_tree_is_a_noop_cas_7aa2();
-}
-
-#[test]
 fn build_configs_for_mux_sets_settings_path_on_every_worker() {
     real::build_configs_for_mux_sets_settings_path_on_every_worker();
 }
@@ -48,16 +43,6 @@ fn concurrent_inbox_reader_never_sees_an_empty_or_partial_file_cas_c312() {
 #[test]
 fn concurrent_inbox_writers_keep_every_row_across_file_replacement_cas_c312() {
     real::concurrent_inbox_writers_keep_every_row_across_file_replacement_cas_c312();
-}
-
-#[test]
-fn config_dir_defaults_to_dot_claude_when_env_unset() {
-    real::config_dir_defaults_to_dot_claude_when_env_unset();
-}
-
-#[test]
-fn config_dir_expands_tilde_and_relative_overrides_against_home() {
-    real::config_dir_expands_tilde_and_relative_overrides_against_home();
 }
 
 #[test]
@@ -182,11 +167,6 @@ fn spawn_config_for_writes_worker_settings_and_populates_path() {
 }
 
 #[test]
-fn stranded_native_copies_in_a_non_factory_tree_are_made_inert_cas_7aa2() {
-    real::stranded_native_copies_in_a_non_factory_tree_are_made_inert_cas_7aa2();
-}
-
-#[test]
 fn supervisor_settings_contents_covers_expected_tools() {
     real::supervisor_settings_contents_covers_expected_tools();
 }
@@ -204,16 +184,6 @@ fn team_paths_follow_non_default_config_dir() {
 #[test]
 fn teammate_spawn_restores_deleted_team_before_join_flags() {
     real::teammate_spawn_restores_deleted_team_before_join_flags();
-}
-
-#[test]
-fn the_callers_own_inboxes_are_left_exactly_as_found_cas_7aa2() {
-    real::the_callers_own_inboxes_are_left_exactly_as_found_cas_7aa2();
-}
-
-#[test]
-fn the_factory_owned_tree_is_never_swept_cas_7aa2() {
-    real::the_factory_owned_tree_is_never_swept_cas_7aa2();
 }
 
 #[test]

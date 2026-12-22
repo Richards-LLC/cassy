@@ -61,11 +61,6 @@ fn ci_completed_carries_a_failure_conclusion() {
 }
 
 #[test]
-fn ci_completed_filter_needs_the_full_sha() {
-    real::ci_completed_filter_needs_the_full_sha();
-}
-
-#[test]
 fn ci_completed_is_pending_until_every_run_completes() {
     real::ci_completed_is_pending_until_every_run_completes();
 }

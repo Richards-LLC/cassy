@@ -26,24 +26,11 @@ use super::super::FactoryDaemon;
 
 mod provenance;
 
-pub use provenance::{prepare_pty_machine_delivery, register_pty_machine_payload};
+use crate::factory::notices::director_prompt::DirectorPromptContext;
+pub use crate::factory::notices::director_prompt::parse_director_prompt;
+pub use cas_runtime::factory_session::wake_daemon_after_enqueue;
 
-/// Wake the daemon after a producer appends to `prompt_queue`.
-///
-/// The MCP message path has always sent this best-effort datagram, but daemon
-/// lifecycle producers used to rely on the timer poll. That left a spawn brief
-/// and other internally generated prompts at the mercy of the next unrelated
-/// wake. The queue remains durable when no daemon is listening; this helper is
-/// only the low-latency handoff signal.
-pub fn wake_daemon_after_enqueue(cas_dir: &Path) {
-    if let Err(error) = cas_factory::notify_daemon(cas_dir) {
-        tracing::debug!(
-            target: "cas::coordination",
-            %error,
-            "prompt_queue enqueue wake signal could not reach the daemon"
-        );
-    }
-}
+pub use provenance::{prepare_pty_machine_delivery, register_pty_machine_payload};
 
 /// cas-ac97 (GH #1153): wake detail for a PTY-channel delivery. The typed
 /// payload is the only wake this channel has, and it is not a turn until the
@@ -461,18 +448,6 @@ pub fn enqueue_director_prompt(
     Ok(id)
 }
 
-/// Retraction identity must survive a queued director wake's wait for input.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct DirectorPromptContext {
-    // Preserve the released delivery tip across queue delays and worker reuse.
-    #[serde(default)]
-    merge_alert: Option<crate::factory::director::MergeAlertEvidence>,
-    retract_worker: Option<String>,
-    retract_task: Option<String>,
-    retract_epic: Option<String>,
-    drop_if_worker_assigned: Option<String>,
-}
-
 /// Persist director wakes with daemon provenance. The source is also the
 /// stable channel used by per-turn ledger attribution; it grants no authority
 /// without the daemon stamp. Keep these rows non-urgent so normal pane/tool
@@ -498,22 +473,6 @@ fn enqueue_director_event(
     )?.id();
     wake_daemon_after_enqueue(cas_dir);
     Ok(id)
-}
-
-/// Only a daemon-stamped queue row may use this context for wake authority.
-pub fn parse_director_prompt(
-    target: &str,
-    text: &str,
-) -> Option<crate::factory::director::Prompt> {
-    let (body, json) = text.rsplit_once("\n\n<cas-director-prompt>")?;
-    let context: DirectorPromptContext =
-        serde_json::from_str(json.strip_suffix("</cas-director-prompt>")?).ok()?;
-    Some(crate::factory::director::Prompt {
-        target: target.into(), text: body.into(),
-        retract_worker: context.retract_worker, retract_task: context.retract_task,
-        retract_epic: context.retract_epic, drop_if_worker_assigned: context.drop_if_worker_assigned,
-        merge_ready: false, merge_alert: context.merge_alert, stall_nudge_task: None, durable_retry: true,
-    })
 }
 
 /// Green director readiness uses the same durable episode as park/manual mail.

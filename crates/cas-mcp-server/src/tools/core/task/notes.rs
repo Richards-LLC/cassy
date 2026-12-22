@@ -1,17 +1,5 @@
 use crate::tools::core::imports::*;
-
-/// Exact numeric notification references, without prefix collisions (#12 != #123).
-pub fn note_notification_ids(text: &str) -> Vec<i64> {
-    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '#' && c != '=')
-        .filter_map(|token| {
-            token
-                .strip_prefix('#')
-                .or_else(|| token.strip_prefix("notification_id="))
-        })
-        .filter_map(|id| id.parse::<i64>().ok())
-        .filter(|id| *id > 0)
-        .collect()
-}
+pub use crate::tools::notices::holds::note_notification_ids;
 
 /// Decision notes a live supervisor recorded on this task, oldest first. The
 /// notes tool stamps their body on the event, so a worker cannot author one.

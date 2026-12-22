@@ -1,22 +1,9 @@
-use super::{COMMANDER_REPLY_CONTRACT_POINTER, operator_turn_waiting_for_commander};
+use super::{
+    COMMANDER_REPLY_CONTRACT_POINTER, COMMANDER_SOURCE_PREFIX, commander_reply_framing,
+    operator_turn_waiting_for_commander,
+};
 use crate::tools::service::imports::*;
 use cas_delivery::factory_wire::protocol::{OperatorReplyPayload, OperatorTurnKind, valid_secret_name};
-
-/// Fixed sender namespace the Commander daemon path writes (cas-7f81). The
-/// label after it is what the client sent; identity comes from the stamp.
-pub(crate) const COMMANDER_SOURCE_PREFIX: &str = "commander:";
-
-/// How a Commander-originated row classifies (cas-7f81, EPIC cas-fbc8).
-///
-/// `Verified` requires BOTH the `commander:` source namespace and a
-/// hub-stamped [`cas_store::QueueOrigin::PairedDevice`] origin. The label is
-/// never enough on its own: it is client-typed and a spoofed one must render
-/// as `unverified:<label>`, not as the operator.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum OperatorClass {
-    Verified { operator: String, device: String },
-    Unverified { label: String },
-}
 
 /// The wire kind of a message `kind` a supervisor may send. `Progress` is
 /// written by the daemon only, so it is not one of them.
@@ -41,39 +28,6 @@ fn every_published_operator_kind_has_a_wire_kind() {
     }
 }
 
-pub(crate) fn operator_class(message: &cas_store::QueuedPrompt) -> Option<OperatorClass> {
-    let label = message.source.strip_prefix(COMMANDER_SOURCE_PREFIX)?;
-    let verified = message
-        .origin
-        .as_ref()
-        .and_then(cas_store::QueueOrigin::verified_device_id)
-        .is_some();
-    if !verified {
-        return Some(OperatorClass::Unverified {
-            label: label.to_owned(),
-        });
-    }
-    // cas-e8df: a stamped row names the operator and device from the
-    // credential record; the label is only the fallback for rows written
-    // before the operator columns existed.
-    if let Some(stamp) = message.operator.as_ref().filter(|stamp| stamp.verified) {
-        let device = if stamp.device_label.is_empty() {
-            stamp.device_id.clone()
-        } else {
-            stamp.device_label.clone()
-        };
-        return Some(OperatorClass::Verified {
-            operator: stamp.operator.clone(),
-            device,
-        });
-    }
-    let (operator, device) = label
-        .rsplit_once('@')
-        .map(|(operator, device)| (operator.to_owned(), device.to_owned()))
-        .unwrap_or_else(|| (label.to_owned(), "unknown-device".to_owned()));
-    Some(OperatorClass::Verified { operator, device })
-}
-
 fn commander_alias_reply_hint() -> String {
     format!("Follow the reply instructions on the verified message.\n{COMMANDER_REPLY_CONTRACT_POINTER}")
 }
@@ -92,26 +46,6 @@ pub(super) fn inbox_body_framing(
         }
     };
     commander_reply_framing(route, message).unwrap_or_default()
-}
-
-/// A verified question needs one answer. The daemon owns attachment evidence,
-/// including account selection and the ownership check for unbound Codex.
-pub fn commander_reply_framing(root: Option<&std::path::Path>, message: &cas_store::QueuedPrompt) -> Option<String> {
-    if !matches!(operator_class(message), Some(OperatorClass::Verified { .. })) {
-        return None;
-    }
-    let attached = root.zip(message.factory_session.as_deref()).is_some_and(|(root, session)| {
-        crate::factory_daemon_health::CommanderMirror::attached(root, session, &message.target)
-            && crate::config::Config::load(root).is_ok_and(|c| c.factory().commander_mirror_enabled)
-            && crate::config::commander_mirror_resume_floor(root).is_ok()
-    });
-    let directive = if attached {
-        "Reply once in this pane. Completed supervisor answers mirror to Commander.".to_owned()
-    } else {
-        format!("Reply once via `coordination action=message target=operator in_reply_to={} summary=<summary> message=<answer>`. \
-            Do not repeat the answer in this pane.", message.id)
-    };
-    Some(format!("{directive}\n{COMMANDER_REPLY_CONTRACT_POINTER}\n"))
 }
 
 pub(super) struct OperatorRoute<'a> {

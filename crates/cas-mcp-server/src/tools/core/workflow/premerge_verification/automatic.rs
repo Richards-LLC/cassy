@@ -9,6 +9,7 @@ use cas_runtime::agent_liveness::verifier_harness;
 
 use crate::accounts::FinalRootCleanupHooks as _;
 use crate::config::LlmRoleConfig;
+pub use crate::tools::notices::timing::{ANSWER_QUIET, DispatchTiming};
 use crate::tools::core::workflow_bindings::run_harness;
 
 use super::super::verification_tools::{INVALID_VERIFICATION_ISSUES, VERDICT_APPROACH_REQUIRED, VERDICT_COVERAGE_REQUIRED};
@@ -1505,16 +1506,6 @@ const HARNESS_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 /// Transcript growth this recent is progress (the verifier-lane window, cas-d4b7).
 const PROGRESS_WINDOW: chrono::Duration = chrono::Duration::minutes(5);
 
-pub struct DispatchTiming {
-    pub ceiling: chrono::Duration,
-    pub extension: chrono::Duration,
-    pub extension_lead: chrono::Duration,
-    pub answer_quiet: chrono::Duration,
-}
-
-/// How long a reviewer that has printed its verdict must write nothing before
-/// it counts as finished.
-pub const ANSWER_QUIET: chrono::Duration = chrono::Duration::seconds(30);
 /// This close to the deadline a printed verdict is taken without the quiet: a
 /// close review's verdict is refused once the deadline passes.
 const ANSWER_LEAD: chrono::Duration = chrono::Duration::seconds(5);

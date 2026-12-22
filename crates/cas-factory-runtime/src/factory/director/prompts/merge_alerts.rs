@@ -8,7 +8,7 @@ use crate::git_evidence::{
     resolve_ref_commit_sha,
 };
 
-use super::{Prompt, prompt_is_still_deliverable};
+use super::{MergeAlertEvidence, Prompt, prompt_is_still_deliverable};
 use super::super::data::{ActiveLeaseSummary, DirectorData, MergePipelineState};
 use super::super::events::{self, DirectorEvent};
 
@@ -40,30 +40,6 @@ pub mod merge_alert_freshness_tests;
 /// `BUG-stale-merge-required-alerts-refire-after-merge.md`, AC1).
 pub(super) fn is_merge_required_idle(task: &ActiveLeaseSummary) -> bool {
     task.task_status == TaskStatus::AwaitingMerge
-}
-
-/// Live evidence backing a MERGE REQUIRED idle alert, computed at send time
-/// (cas-6883) so the alert is self-verifying instead of asserting stale
-/// state. `epic_sha` is the epic branch's tip at the moment the unmerged
-/// count was computed — if a supervisor's own `epic_status` shows a
-/// different SHA, the branch has moved and this alert may already be
-/// out of date again.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct MergeAlertEvidence {
-    pub task_id: String,
-    pub factory_branch: String,
-    pub factory_tip: String,
-    pub unmerged_count: u32,
-    pub epic_sha: String,
-    /// Exact local or remote-tracking epic ref used for the count.
-    pub checked_epic_ref: String,
-    /// Present when local and remote-tracking refs both resolved but did
-    /// not describe the same tip/count.
-    pub ref_disagreement: Option<String>,
-    /// The local epic already contains the factory work, but the authoritative
-    /// origin epic does not. The supervisor should push the epic, not repeat
-    /// the local merge.
-    pub push_required: bool,
 }
 
 /// Outcome of the cas-6883 send-time freshness re-check for a MERGE

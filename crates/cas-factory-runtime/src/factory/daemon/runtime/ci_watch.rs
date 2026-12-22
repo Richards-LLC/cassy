@@ -20,18 +20,22 @@ mod git_wake;
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests;
 
+pub use crate::factory::notices::ci_run::{CiCompleted, CiRun, parse_ci_completed};
+pub use crate::factory::notices::reminders::{
+    EXTERNAL_BRANCH_CONTAINED_EVENT, EXTERNAL_CI_COMPLETED_EVENT, EXTERNAL_TAG_EXISTS_EVENT,
+    external_filter_string,
+};
+pub use cas_runtime::git_evidence::normalize_external_target_branch;
 pub use delivery_wake::{
-    CiCompleted, CiWake, DELIVERY_MERGE_CLOSE_GRACE, DeliveryPrObservation,
-    EXTERNAL_CI_COMPLETED_EVENT, collect_delivery_pr_observations,
-    local_workflow_defined, parse_ci_completed,
+    CiWake, DELIVERY_MERGE_CLOSE_GRACE, DeliveryPrObservation, collect_delivery_pr_observations,
+    local_workflow_defined,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use delivery_wake::{collect_ci_wakes, delivery_ci_rearms};
 pub use git_wake::{
-    EXTERNAL_BRANCH_CONTAINED_EVENT, EXTERNAL_TAG_EXISTS_EVENT, EXTERNAL_WAKE_INTERVAL,
-    ExternalGitOutput, ExternalProbeKey, ExternalWakeCondition, ExternalWakeObservation,
-    ExternalWakeProbe, external_filter_string, normalize_external_target_branch,
-    parse_external_wake_condition, run_external_git_command,
+    EXTERNAL_WAKE_INTERVAL, ExternalGitOutput, ExternalProbeKey, ExternalWakeCondition,
+    ExternalWakeObservation, ExternalWakeProbe, parse_external_wake_condition,
+    run_external_git_command,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use git_wake::{external_wake_condition_observation, external_wake_condition_satisfied};
@@ -221,73 +225,6 @@ pub struct RetryFlake {
 pub struct FailedJob {
     pub name: String,
     pub step: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct CiRun {
-    pub id: u64,
-    #[serde(default)]
-    pub run_attempt: u64,
-    #[serde(default)]
-    pub workflow_id: Option<u64>,
-    #[serde(default)]
-    pub created_at: Option<chrono::DateTime<chrono::Utc>>,
-    #[serde(default)]
-    pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
-    #[serde(default)]
-    pub name: String,
-    pub head_branch: String,
-    pub head_sha: String,
-    pub html_url: String,
-    pub status: String,
-    pub conclusion: Option<String>,
-    #[serde(default)]
-    pub event: String,
-    /// The run's check suite; its jobs are the check-runs that carry this id.
-    #[serde(default)]
-    pub check_suite_id: Option<u64>,
-}
-
-impl CiRun {
-    fn delivery(&self) -> Option<DeliveryRun> {
-        let repo = self.html_url.strip_prefix("https://github.com/")?
-            .strip_suffix(&format!("/actions/runs/{}", self.id))?;
-        Some(DeliveryRun {
-            repo: repo.into(), workflow_id: self.workflow_id?, run: self.id,
-            attempt: self.run_attempt, event: self.event.clone(),
-        })
-    }
-}
-
-/// The watcher's runs, as the deterministic-red check reads them.
-impl crate::deterministic_red::WatchedRun for CiRun {
-    fn completed_run(&self) -> crate::deterministic_red::CompletedRun {
-        crate::deterministic_red::CompletedRun {
-            id: self.id,
-            run_attempt: self.run_attempt.max(1),
-            name: self.name.clone(),
-            head_branch: self.head_branch.clone(),
-            head_sha: self.head_sha.clone(),
-            html_url: self.html_url.clone(),
-            conclusion: self.conclusion.clone(),
-        }
-    }
-}
-
-/// The watcher's runs, as delivery wakes read their CI evidence.
-impl crate::factory_delivery_wake::CiRunEvidence for CiRun {
-    fn delivery_evidence(&self) -> crate::factory_delivery_wake::DeliveryCiRun<'_> {
-        crate::factory_delivery_wake::DeliveryCiRun {
-            id: self.id,
-            run_attempt: self.run_attempt.max(1),
-            name: &self.name,
-            event: &self.event,
-            head_branch: &self.head_branch,
-            head_sha: &self.head_sha,
-            conclusion: self.conclusion.as_deref(),
-            updated_at: self.updated_at,
-        }
-    }
 }
 
 /// The commit's runs once every one has completed; `None` while any is still

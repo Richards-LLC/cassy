@@ -1,6 +1,8 @@
 //! Worker launch specs recovered from agent metadata, spawn flag parsing and OpenCode effort policy.
 
 use super::*;
+pub use crate::tools::notices::supervisors::dedupe_authoritative_agents;
+pub use crate::tools::notices::timing::SPAWN_BOOT_VERIFICATION_WINDOW_SECS;
 pub use cas_factory_ops::worker_cli::worker_cli_from_agent;
 
 /// Shared event-store freshness window for the supervisor's worker views.
@@ -10,7 +12,6 @@ pub use cas_factory_ops::worker_cli::worker_cli_from_agent;
 /// than diverging on an arbitrary event count or activity class.
 pub(super) const WORKER_ACTIVITY_WINDOW_SECS: i64 = 600;
 pub(super) const WORKER_FILE_WRITE_SCAN_LIMIT: usize = 2_000;
-pub const SPAWN_BOOT_VERIFICATION_WINDOW_SECS: i64 = 60;
 /// cas-ee68: a spawn brief is a short orientation, not a design document.
 pub(crate) const SPAWN_BRIEF_MAX_CHARS: usize = 2_000;
 
@@ -180,42 +181,6 @@ pub(super) fn factory_rehome_label(agent: &cas_types::Agent) -> String {
             )
         })
         .unwrap_or_default()
-}
-
-/// Collapse accidental duplicate registrations for one logical factory
-/// identity.
-///
-/// The registry can contain an old row and a fresh registration for the same
-/// worker after a harness restart. `worker_status` is a roster, so its stable
-/// identity is the visible role + worker name, not the registration's factory
-/// session. Prefer the freshest heartbeat: it is the strongest evidence of
-/// which same-name process is currently answering. This keeps a live respawn
-/// from being hidden behind its older ghost row.
-pub fn dedupe_authoritative_agents(agents: Vec<cas_types::Agent>) -> (Vec<cas_types::Agent>, usize) {
-    let original_len = agents.len();
-    let mut by_identity = std::collections::BTreeMap::<(String, String), cas_types::Agent>::new();
-
-    for candidate in agents {
-        let key = (candidate.role.to_string(), candidate.name.clone());
-        match by_identity.get_mut(&key) {
-            None => {
-                by_identity.insert(key, candidate);
-            }
-            Some(current) => {
-                let candidate_wins = candidate.last_heartbeat > current.last_heartbeat
-                    || (candidate.last_heartbeat == current.last_heartbeat
-                        && candidate.registered_at > current.registered_at);
-                if candidate_wins {
-                    *current = candidate;
-                }
-            }
-        }
-    }
-
-    let mut deduped: Vec<_> = by_identity.into_values().collect();
-    deduped.sort_by_key(|agent| agent.registered_at);
-    let removed = original_len.saturating_sub(deduped.len());
-    (deduped, removed)
 }
 
 pub(super) fn worker_effort_from_agent(agent: &cas_types::Agent) -> Option<cas_mux::Effort> {

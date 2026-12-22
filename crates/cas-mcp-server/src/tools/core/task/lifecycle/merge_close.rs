@@ -8,17 +8,10 @@
 //! supervisor's verification skip is withheld (see `as_cassy_merge_close`).
 
 use crate::tools::core::imports::*;
+use crate::tools::notices::holds::NO_DELIVERY_CLOSE_HELD;
+pub use crate::tools::notices::holds::no_delivery_close_hold;
 
 use super::close_ops::{ALREADY_CLOSED_PREFIX, as_cassy_merge_close};
-
-/// GH #2383: task-note marker for the gate holding Cassy's no-delivery close.
-const NO_DELIVERY_CLOSE_HELD: &str = "CASSY NO-DELIVERY CLOSE HELD on dispatch";
-
-/// The latest recorded gate holding Cassy's no-delivery close of `dispatch_id`.
-pub fn no_delivery_close_hold<'a>(notes: &'a str, dispatch_id: &str) -> Option<&'a str> {
-    let marker = format!("{NO_DELIVERY_CLOSE_HELD} {dispatch_id}: ");
-    notes.lines().rev().find_map(|line| line.split_once(marker.as_str()).map(|(_, reason)| reason.trim()))
-}
 
 fn claim_in_close_lineage(
     agents: &dyn cas_store::AgentStore, holder: &str, requester: &str, assignee: Option<&str>,

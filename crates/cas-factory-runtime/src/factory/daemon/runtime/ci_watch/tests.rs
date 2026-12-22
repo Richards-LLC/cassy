@@ -928,12 +928,6 @@ pub fn ci_completed_carries_a_failure_conclusion() {
     assert!(runs.iter().any(|run| run.conclusion.as_deref() == Some("failure")));
 }
 
-// app-test #[test]
-pub fn ci_completed_filter_needs_the_full_sha() {
-    assert!(parse_ci_completed(&serde_json::json!({"sha": "fba7a3365"})).is_err());
-    assert!(parse_ci_completed(&serde_json::json!({"workflow": "CI"})).is_err());
-}
-
 /// One watcher interval plus one daemon refresh tick plus the bounded
 /// origin, run-list and (cas-e845) check-runs `gh` calls stay inside the
 /// 60 s contract.

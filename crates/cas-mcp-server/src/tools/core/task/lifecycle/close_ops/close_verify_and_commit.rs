@@ -380,7 +380,7 @@ impl CasCore {
                             } else {
                                 format!(
                                     "{} A native Task/Agent verifier shares your MCP caller and cannot record a verdict.",
-                                    gate_text::SUPERVISOR_CLOSE_RECOVERY
+                                    crate::tools::notices::close_recovery::SUPERVISOR_CLOSE_RECOVERY
                                 )
                             }
                         ))));

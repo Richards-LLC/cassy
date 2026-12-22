@@ -50,6 +50,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+# What names one GitHub Actions run and its result.
+RUN_FIELDS = ("databaseId", "url", "workflowName", "event", "headBranch", "headSha",
+              "status", "conclusion")
+
+
 def verify(version, run, worktree, evidence):
     require(re.fullmatch(r"\d+\.\d+\.\d+", version), "expected a stable X.Y.Z version")
     tag = f"v{version}"
@@ -82,9 +87,19 @@ def verify(version, run, worktree, evidence):
     require(isinstance(manifest.get("package"), dict)
             and manifest["package"].get("version") == version, "landed runtime manifest version differs")
     workflow = json.loads((run / "release-workflow.json").read_text())
-    require(isinstance(workflow, dict) and workflow.get("headSha") == landed and workflow.get("headBranch") == tag
+    require(isinstance(workflow, dict) and workflow.get("headSha") == landed and workflow.get("headBranch") in (tag, "main")
             and workflow.get("status") == "completed" and workflow.get("conclusion") == "success",
             "missing successful publication workflow for the landed SHA/tag")
+    gh = os.environ.get("CAS_RELEASE_TRAIN_GH", "gh")
+    repo = os.environ.get("CAS_RELEASE_TRAIN_REPO", "Richards-LLC/cassy")
+    if workflow["headBranch"] == "main":
+        # CI and Release Prebuild also succeed on main at this SHA, so the
+        # receipt must agree with a run of the release workflow itself.
+        runs = json.loads(command([gh, "run", "list", "--repo", repo, "--workflow", "release.yml",
+                                   "--commit", landed, "--json", ",".join(RUN_FIELDS)]))
+        require(any(all(run[key] == workflow.get(key, run[key]) for key in RUN_FIELDS)
+                    for run in runs),
+                "workflow receipt is not a successful Release run for the landed SHA")
     publication = fields(run / "release-published.receipt")
     require(publication.get("TAG") == tag and publication.get("PUBLISHED_AT"),
             "missing published-runtime receipt for this version")
@@ -103,8 +118,6 @@ def verify(version, run, worktree, evidence):
     expected_digest = publication.get(f"{prefix}_SHA256", "")
     require(publication.get(f"{prefix}_ASSET") == asset
             and re.fullmatch(r"[0-9a-f]{64}", expected_digest), "missing published asset digest")
-    gh = os.environ.get("CAS_RELEASE_TRAIN_GH", "gh")
-    repo = os.environ.get("CAS_RELEASE_TRAIN_REPO", "Richards-LLC/cassy")
     live = json.loads(command([gh, "release", "view", tag, "--repo", repo,
                                "--json", "isDraft,publishedAt,assets"]))
     require(isinstance(live, dict) and live.get("isDraft") is False
@@ -139,8 +152,9 @@ def verify(version, run, worktree, evidence):
                          env={"HOME": str(home), "PATH": f"{installed.parent}:{os.defpath}",
                               "LANG": "C", "XDG_CONFIG_HOME": str(home / ".config"),
                               "XDG_DATA_HOME": str(home / ".local/share")})
-        build = git("rev-parse", "--short=7", landed)
-        require(re.fullmatch(rf"cas {re.escape(version)} \({build} \d{{4}}-\d{{2}}-\d{{2}}\)", output),
+        # A prebuild is made from the release PR tip, whose tree the merge keeps.
+        build = re.fullmatch(rf"cas {re.escape(version)} \(([0-9a-f]{{7,40}}) \d{{4}}-\d{{2}}-\d{{2}}\)", output)
+        require(build and git("rev-parse", f"{build[1]}^{{tree}}") == git("rev-parse", f"{landed}^{{tree}}"),
                 "clean installed binary version/build differs from the landed clean tree")
         host_command = os.environ.get("CAS_RELEASE_TRAIN_CAS", "cas")
         host_path = shutil.which(host_command)

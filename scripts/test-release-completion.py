@@ -66,6 +66,11 @@ class Fixture:
                                 for p in (self.prefix, "MACOS" if self.prefix == "LINUX" else "LINUX")]}
         self.workflow = {"headSha": self.landed, "headBranch": "v1.0.1",
                          "status": "completed", "conclusion": "success"}
+        # Every workflow that succeeded on main at the landed SHA, as v5.13.0 had.
+        self.runs = [{"databaseId": number, "url": f"https://github.test/actions/runs/{number}",
+                      "workflowName": name, "event": "push", "headBranch": "main",
+                      "headSha": self.landed, "status": "completed", "conclusion": "success"}
+                     for number, name in enumerate(("CI", "Release Prebuild", "Release"), 1)]
         self.host = {"status": "PASS", "version": "1.0.1", "cas_version": "1.0.1",
                      "hub_running": True, "hub_version": "1.0.1", "refresh_binary_version": "1.0.1"}
         self.gh = executable(root / "gh", '''#!/usr/bin/env python3
@@ -73,6 +78,13 @@ import json, os, pathlib, shutil, subprocess, sys
 root = pathlib.Path(__file__).parent
 if sys.argv[1:3] == ['release', 'view']:
     print((root / 'live.json').read_text())
+elif sys.argv[1:3] == ['run', 'list']:
+    option = lambda name: sys.argv[sys.argv.index(name) + 1]
+    names = {'release.yml': 'Release'}
+    print(json.dumps([{key: run[key] for key in option('--json').split(',')}
+                      for run in json.loads((root / 'runs.json').read_text())
+                      if run['workflowName'] == names[option('--workflow')]
+                      and run['headSha'] == option('--commit')]))
 elif sys.argv[1:3] == ['release', 'download']:
     shutil.copyfile(root / sys.argv[sys.argv.index('--pattern') + 1],
                     pathlib.Path(sys.argv[sys.argv.index('--dir') + 1]) / sys.argv[sys.argv.index('--pattern') + 1])
@@ -114,6 +126,17 @@ else:
             "".join(f"{key}={value}\n" for key, value in self.publication.items()))
         (self.receipts / "host-update.json").write_text(json.dumps(self.host))
         (self.root / "live.json").write_text(json.dumps(self.live))
+        (self.root / "runs.json").write_text(json.dumps(self.runs))
+
+    def publish_build(self, build):
+        """Publish and install a binary that reports `build`."""
+        data = self.binary.read_bytes().replace(self.landed[:7].encode(), build.encode())
+        self.binary.write_bytes(data)
+        self.write_archive(data)
+        sha = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        self.publication[f"{self.prefix}_SHA256"] = sha
+        self.live["assets"][0]["digest"] = "sha256:" + sha
+        self.save()
 
     def gate(self):
         return subprocess.run([sys.executable, str(ROOT / "release-completion.py"), "1.0.1",
@@ -127,12 +150,13 @@ class CompletionTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.f = Fixture(Path(self.temporary.name))
 
-    def assert_blocked(self):
+    def assert_blocked(self, reason=""):
         result = self.f.gate()
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         evidence = json.loads((self.f.receipts / "delivery-completion.json").read_text())
         self.assertEqual(evidence["status"], "FAIL")
         self.assertTrue(evidence["blocker"])
+        self.assertIn(reason, evidence["blocker"])
 
     def test_declared_epic_advanced_after_merge_requires_delivery_or_deferral(self):
         f = self.f
@@ -240,6 +264,32 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(evidence["binary_sha256"], hashlib.sha256(self.f.binary.read_bytes()).hexdigest())
         self.assertIsNone(evidence["announcement_embargo"])
 
+    def test_main_triggered_release_with_equal_tree_prebuild_passes(self):
+        # v5.13.0: Release run 50897290162 ran on main at merge 938411cc98 and
+        # adopted the Linux archive built at PR tip 346cc91, which has its tree.
+        f = self.f
+        f.workflow["headBranch"] = "main"
+        f.publish_build(f.git("commit-tree", f"{f.landed}^{{tree}}", "-p", f.first, "-m", "release PR tip")[:7])
+        result = f.gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_main_receipt_must_be_the_release_run_of_the_landed_head(self):
+        f = self.f
+        release = f.runs[2]
+        not_release = "not a successful Release run"
+        missing = "missing successful publication workflow"
+        bare = {key: release[key] for key in ("headSha", "headBranch", "status", "conclusion")}
+        for name, receipt, runs, reason in (
+                ("CI run", f.runs[0], f.runs, not_release),
+                ("no Release run", bare, f.runs[:2], not_release),
+                ("Release run failed", bare, [{**release, "conclusion": "failure"}], not_release),
+                ("another head", {**release, "headSha": f.first}, f.runs, missing),
+                ("another branch", {**release, "headBranch": "feature"}, f.runs, missing)):
+            with self.subTest(name):
+                f.workflow, f.runs = receipt, runs
+                f.save()
+                self.assert_blocked(reason)
+
     def test_audited_completion_without_runtime_release_fails(self):
         (self.f.receipts / "release-published.receipt").unlink()
         self.assert_blocked()
@@ -300,19 +350,12 @@ echo "cas 1.0.1 ({self.f.landed[:7]} 2099-01-01)"
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_same_version_stale_archive_build_fails(self):
-        data = self.f.binary.read_bytes().replace(self.f.landed[:7].encode(), self.f.first[:7].encode())
-        self.f.write_archive(data)
-        self.f.publication[f"{self.f.prefix}_SHA256"] = hashlib.sha256(self.f.archive.read_bytes()).hexdigest()
-        self.f.live["assets"][0]["digest"] = "sha256:" + self.f.publication[f"{self.f.prefix}_SHA256"]
-        self.f.save()
-        self.assert_blocked()
+        self.f.publish_build(self.f.first[:7])
+        self.assert_blocked("version/build differs")
 
     def test_dirty_build_fails(self):
-        self.f.write_archive(self.f.binary.read_bytes().replace(self.f.landed[:7].encode(), (self.f.landed[:7] + "-dirty").encode()))
-        self.f.publication[f"{self.f.prefix}_SHA256"] = hashlib.sha256(self.f.archive.read_bytes()).hexdigest()
-        self.f.live["assets"][0]["digest"] = "sha256:" + self.f.publication[f"{self.f.prefix}_SHA256"]
-        self.f.save()
-        self.assert_blocked()
+        self.f.publish_build(self.f.landed[:7] + "-dirty")
+        self.assert_blocked("version/build differs")
 
     def test_host_binary_replaced_after_convergence_fails(self):
         self.f.binary.write_text("#!/bin/sh\necho old-host\n")
@@ -320,7 +363,7 @@ echo "cas 1.0.1 ({self.f.landed[:7]} 2099-01-01)"
 
     def test_archive_bytes_must_match_published_digest(self):
         self.f.archive.write_bytes(b"wrong downloaded bytes")
-        self.assert_blocked()
+        self.assert_blocked("archive digest differs")
 
     def test_live_published_assets_must_match_saved_receipt(self):
         self.f.live["assets"][0]["digest"] = "sha256:" + "c" * 64

@@ -2247,6 +2247,9 @@ button.reply-task {
 /* A touch target is the tag's own box: an overhanging hit area would cover the
  * tag stacked above or below it and open the wrong task. */
 @media (pointer: coarse) { button.reply-task { padding-block: calc(2 * var(--space-unit)); } }
+/* A progress note is the supervisor's working aside: muted text on the page,
+ * inset to the bubbles' text edge, with no fill of its own. */
+.thread .bub.progress { padding-block: 0; background: transparent; color: var(--ink-mid); font-size: var(--fs-meta); }
 .thread .bub.receipt { display: flex; gap: calc(9 * var(--space-unit)); }
 .thread .bub.receipt .receipt-text { min-width: 0; }
 .thread .tick { width: 15px; height: 15px; margin-top: var(--space-1); color: var(--state-ok); flex: none; display: block; }

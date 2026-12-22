@@ -1167,12 +1167,16 @@ pub fn stop_blocked_draft_never_reaches_commander_cas_2a95() {
     let answer = |id: &str, text: &str, offset| serde_json::json!({"timestamp":at(offset),"type":"assistant","uuid":id,
         "message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":text}]}});
     let system = |subtype: &str, offset| serde_json::json!({"timestamp":at(offset),"type":"system","subtype":subtype});
+    // cas-8e45: notes written between tool calls.
+    let note = |id: &str, text: &str| serde_json::json!({"timestamp":at(2),"type":"assistant","uuid":id,
+        "message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"text","text":text}]}});
+    let notes = ["Reading the build log for the sample project.", "Two checks left before the summary."];
     let draft = "Train is green at abc1234.";
     let rewrite = "Train is green.";
     let first = [
         prompt("p-earlier", earlier, 0), answer("a-earlier", "earlier answer", 1),
         system("stop_hook_summary", 1), system("turn_duration", 1),
-        prompt("p-asked", asked, 2), answer("a-draft", draft, 3),
+        prompt("p-asked", asked, 2), note("n-1", notes[0]), note("n-2", notes[1]), answer("a-draft", draft, 3),
     ];
     let rest = [
         serde_json::json!({"timestamp":at(3),"type":"user","uuid":"feedback","promptId":"p-asked","isMeta":true,
@@ -1194,13 +1198,23 @@ pub fn stop_blocked_draft_never_reaches_commander_cas_2a95() {
     let mut scan = || scan_supervisor_replies(
         &root, temp.path(), "factory-1", &queue, &store.list(None).unwrap(), &mut state,
     );
+    // Oldest first: what the operator sees, and which question it answers.
+    let seen = || operator_replies(&queue).into_iter().rev()
+        .map(|reply| (reply.kind.as_str(), reply.reply_to, reply.message)).collect::<Vec<_>>();
+    let mut expected = vec![
+        ("answer", Some(earlier), "earlier answer".to_owned()),
+        ("progress", None, notes[0].to_owned()), ("progress", None, notes[1].to_owned()),
+    ];
     scan();
+    assert_eq!(seen(), expected, "notes arrive while the answer is still owed");
+    assert!(!queue.supervisor_answered("factory-1", asked).unwrap());
     std::fs::OpenOptions::new().append(true).open(&path).unwrap()
         .write_all(lines(&rest).as_bytes()).unwrap();
     scan();
-    let answers: Vec<_> = operator_replies(&queue).into_iter()
-        .filter(|reply| reply.reply_to == Some(asked)).map(|reply| reply.message).collect();
-    assert_eq!(answers, [rewrite], "only the reply the Stop hooks accepted reaches Commander");
+    // A restarted daemon reads the same records again.
+    scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &store.list(None).unwrap(), &mut MirrorScanState::default());
+    expected.push(("answer", Some(asked), rewrite.to_owned()));
+    assert_eq!(seen(), expected, "only the reply the Stop hooks accepted reaches Commander");
 }
 
 /// cas-2a95: an answer whose Stop verdict was never written (the harness

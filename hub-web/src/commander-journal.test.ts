@@ -461,6 +461,8 @@ describe("atomic Commander journal", () => {
     const stored = (await reload.read(scope)).replies;
     expect(stored).toHaveLength(1);
     expect(stored[0].reply.message).toBe("Reply");
+    // An unstored note is never acknowledged, so the machine would send it forever.
+    expect(await a.persistReply(scope, { ...reply, notification_id: 9_001, reply_to: null, kind: "progress" }, fence)).toBe(true);
   });
   it("a reply waiting behind a busy writer commits before authorizing ACK even after five seconds (cas-c641)", async () => {
     const { a, db, make } = journals();

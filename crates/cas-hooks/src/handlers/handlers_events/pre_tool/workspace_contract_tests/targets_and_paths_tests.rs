@@ -228,6 +228,66 @@ fn merged_parser_keeps_both_sides_fail_closed_write_forms() {
     }
 }
 
+/// `env` takes any `NAME=value` operand, not only shell identifiers, so such
+/// an operand is never the program (cas-d6ae). Commands are parsed, never run.
+#[test]
+fn env_operands_with_non_shell_names_are_not_the_program() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let root_path = root.path().canonicalize().unwrap();
+    let worktree = root_path.join("worktree");
+    let outside = root_path.join("outside");
+    std::fs::create_dir_all(&worktree).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let mut mismatches = Vec::new();
+    for prefix in [
+        "env MODE=x",
+        "env fixture-key=x",
+        "env -i fixture.key=x MODE=y",
+        "sudo env -- fixture-key=x",
+        "env -S 'fixture-key=x PROGRAM'",
+        "env -S 'env -S \"PROGRAM\"'",
+        "env -S 'MODE=x nice env -S \"fixture-key=x PROGRAM\"'",
+    ] {
+        let run = |program: &str| if prefix.contains("PROGRAM") {
+            prefix.replace("PROGRAM", program)
+        } else {
+            format!("{prefix} {program}")
+        };
+        let command = run("printf sample");
+        let found = shell_invocations(&command);
+        if !found.iter().any(|(name, args)| name == "printf" && args == &["sample"]) {
+            mismatches.push(format!("{command}: {found:?}"));
+        }
+        let command = run("cargo build");
+        if worker_command_rust_build(&command, &worktree).is_none() {
+            mismatches.push(format!("{command}: build not seen"));
+        }
+        let file = outside.join("file").display().to_string();
+        let command = run(&format!("sed -i s/a/b/ {file}"));
+        let edits = shell_effects::collect(&command, &worktree).map(|effects| effects.edits);
+        if edits != Ok(vec![file]) {
+            mismatches.push(format!("{command}: {edits:?}"));
+        }
+        for program in ["touch", "tee"] {
+            for (dir, refused) in [(&worktree, false), (&outside, true)] {
+                let command = run(&format!("{program} {}/file", dir.display()));
+                let violation = factory_write_violation(
+                    &bash_input(&command, &worktree), &None, None, true, Some(&worktree),
+                );
+                if violation.as_ref().map(|v| v.resolved_path.clone())
+                    != refused.then(|| dir.join("file"))
+                {
+                    mismatches.push(format!("{command}: refused={refused}, got {violation:?}"));
+                }
+            }
+        }
+    }
+    // Outside `env`, the shell reads a non-identifier name as the command.
+    let found = shell_invocations("fixture-key=x printf sample");
+    assert!(found.iter().all(|(name, _)| name != "printf"), "{found:?}");
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
 #[test]
 fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
     let root = tempfile::tempdir().expect("fixture root");
@@ -390,6 +450,12 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
         format!("env BASH_ENV={outside}/env.sh bash -c 'D={scratch}; printf y; printf x > \"$D/x\"'"),
         format!("X=1 bash -c 'D={scratch}; printf x > \"$D/x\"'"),
         format!("true & bash -c 'D={scratch}; printf x > \"$D/x\"'"),
+        // cas-6d0f: a prefix binds only the child it reaches, until the child redefines it.
+        "X=.. bash -c 'printf x > \"$X/new.rs\"'".to_string(),
+        "X=src bash -c 'true; X=..; printf x > \"$X/new.rs\"'".to_string(),
+        "X=src bash -c 'true'; printf x > \"$X/new.rs\"".to_string(),
+        "X=src sudo bash -c 'printf x > \"$X/new.rs\"'".to_string(),
+        "BASH_ENV=x X=src bash -c 'printf x > \"$X/new.rs\"'".to_string(),
     ] {
         if decide(&command).is_none() {
             mismatches.push(format!("allowed, expected refused: {command}"));

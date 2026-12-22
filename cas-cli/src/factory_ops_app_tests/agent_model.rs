@@ -21,11 +21,30 @@ fn session_start_records_native_model_over_launch_default() {
     }))
     .unwrap();
     Application.session_start(&input, &root).unwrap();
-    let agent = crate::store::open_agent_store(&root)
-        .unwrap()
-        .get("native-start")
-        .unwrap();
-    let identity = crate::agent_model::AgentModel::from_agent(&agent);
-    assert_eq!(identity.model.as_deref(), Some("claude-opus-5-5"));
-    assert_eq!(identity.effort.as_deref(), Some("high"));
+    let identity = || {
+        let agents = crate::store::open_agent_store(&root).unwrap();
+        crate::agent_model::AgentModel::from_agent(&agents.get("native-start").unwrap())
+    };
+    assert_eq!(identity().model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(identity().effort.as_deref(), Some("high"));
+
+    // SessionStart waits on the daemon socket, so a /model switch made there
+    // lands after the hook began and before it finishes.
+    let socket = crate::mcp::socket::socket_path(&root);
+    let daemon = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let during = std::thread::scope(|scope| {
+        let switch = scope.spawn(|| {
+            let _starting = daemon.accept().unwrap();
+            let to_model = serde_json::from_value(serde_json::json!({
+                "session_id":"native-start", "to_model":"claude-opus-5-6"
+            }))
+            .unwrap();
+            crate::hooks::handle_hook("PostModelSwitch", to_model).unwrap();
+            identity().model
+        });
+        crate::hooks::handle_hook("SessionStart", input).unwrap();
+        switch.join().unwrap()
+    });
+    assert_eq!(during.as_deref(), Some("claude-opus-5-6"));
+    assert_eq!(identity().model.as_deref(), Some("claude-opus-5-6"));
 }

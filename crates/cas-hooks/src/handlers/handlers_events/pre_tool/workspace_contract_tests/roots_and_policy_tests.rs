@@ -1021,6 +1021,9 @@ fn cas_3c26_agent_shell_cannot_spoof_or_drop_its_cassy_role() {
         "eval export CAS_AGENT_ROLE=supervisor",
         "eval 'unset CAS_AGENT_ROLE'",
         "env -S 'CAS_AGENT_ROLE=supervisor cas x'",
+        "env -S 'env CAS_AGENT_ROLE=supervisor cas x'",
+        "env -S 'env -u CAS_AGENT_ROLE cas x'",
+        "env -i env cas update",
         "cat <<EOF\n$(CAS_AGENT_ROLE=supervisor cas task list)\nEOF",
         "eval eval eval eval 'CAS_AGENT_ROLE=supervisor cas task list'",
     ] {

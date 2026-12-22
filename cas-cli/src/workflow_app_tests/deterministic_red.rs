@@ -105,6 +105,7 @@ fn identical_consecutive_red_runs_hold_the_branch_until_a_touching_fix_lands() {
             "src/ask-pulse/brand-ask.integration.spec.ts".into(),
             "src/ax/ax.integration.spec.ts".into(),
         ],
+        panicked_in: vec![],
         first_error: Some(ci_watch::log_text(FIRST.lines().nth(7).unwrap()).trim().to_string()),
     });
     assert_eq!(hold.run_ids, [47416508714, 47425740975, 47428859503]);
@@ -136,6 +137,42 @@ fn identical_consecutive_red_runs_hold_the_branch_until_a_touching_fix_lands() {
     apply_delivery_pr_observation(&root, &landed).unwrap();
     assert!(active_hold(&root, BRANCH).is_none());
     assert_eq!(unrelated(), Ok(None));
+}
+
+/// cas-9262: replays main's red runs 49888196512 and 49891197314 (trimmed), a
+/// Rust test whose log also echoes an unrelated `::error::` workflow line.
+#[test]
+fn a_rust_red_admits_a_fix_to_the_panicking_file_or_the_tests_module() {
+    const TEST: &str = "workflow_app_tests::worker_lifecycle::a_close_during_a_checkpoint_never_parks_the_task_cas_669fc";
+    const MODULE: &str = "cas-cli/src/workflow_app_tests/worker_lifecycle.rs";
+    const HELPER: &str = "crates/cas-store/src/test_support.rs";
+    let checkout = tempfile::tempdir().unwrap();
+    let repo = checkout.path();
+    git(repo, &["init", "-q", "-b", BRANCH]);
+    git(repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
+    delivery(repo, "unrelated", "cas-cli/src/workflow_app_tests/qa_batch.rs");
+    delivery(repo, "module", MODULE);
+    delivery(repo, "helper", HELPER);
+
+    for (panicked_in, admitted) in [(MODULE, &["module"][..]), (HELPER, &["module", "helper"])] {
+        let (_project, root) = project();
+        let logs = [
+            include_str!("../../tests/fixtures/ci_deterministic/fast-validation-49888196512.log"),
+            include_str!("../../tests/fixtures/ci_deterministic/fast-validation-49891197314.log"),
+        ].map(|log| log.replace(MODULE, panicked_in));
+        observe_runs(&root, &[(49888196512, &logs[0]), (49891197314, &logs[1])]);
+
+        assert_eq!(active_hold(&root, BRANCH).unwrap().signature, Signature {
+            files: vec![TEST.into()],
+            panicked_in: vec![panicked_in.into()],
+            first_error: Some(format!("panicked at {panicked_in}:230:112")),
+        });
+        assert_eq!(diagnose_tasks(&root)[0].title, format!("Diagnose deterministic CI failure on {BRANCH}: {TEST}"));
+        for source in ["unrelated", "module", "helper"] {
+            let admission = merge_admission(&root, repo, BRANCH, source, Some("cas-other"));
+            assert_eq!(admission.is_ok(), admitted.contains(&source), "{panicked_in} {source}: {admission:?}");
+        }
+    }
 }
 
 /// A held project checked out on the held branch, tagged, with local bare

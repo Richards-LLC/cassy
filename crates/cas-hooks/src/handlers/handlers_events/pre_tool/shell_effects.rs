@@ -147,15 +147,17 @@ pub(super) const ENVIRONMENT_DIRECTORIES: [&str; 3] = ["HOME", "CDPATH", "CAS_CL
 
 /// What a script may trust from the shells around it (cas-9bae).
 #[derive(Clone, Copy)]
-struct Trust {
+struct Trust<'a> {
     /// Literal bindings: every enclosing script proved its own, and none
     /// changed this shell's environment on the way in.
     bindings: bool,
     /// Directory variables: no enclosing script could change a name unseen.
     directories: bool,
+    /// Literal `NAME=value` words a proven parent put before this child shell.
+    prefix: Option<&'a HashMap<String, String>>,
 }
 
-const TRUSTED: Trust = Trust { bindings: true, directories: true };
+const TRUSTED: Trust<'static> = Trust { bindings: true, directories: true, prefix: None };
 
 /// Opt-in read projection; `None` when the command cannot be projected.
 /// Collecting workspace write effects keeps its current behavior.
@@ -1555,7 +1557,7 @@ fn collect_script(
     inherited: &HashMap<String, Vec<String>>,
     inherited_exports: &HashSet<String>,
     depth: usize,
-    trust: Trust,
+    trust: Trust<'_>,
     effects: &mut ShellEffects,
 ) -> Result<Directories, &'static str> {
     if depth > 8 {
@@ -1593,9 +1595,14 @@ fn collect_script(
     // A directory variable keeps the directory model's value only while it is
     // proven unchanged: the script never names it and nothing could rename it.
     let unmodified = |name: &str| read_mode || (stable && !mentions.contains(name));
-    let bindings = proof.bindings.filter(|_| bindings_known).unwrap_or_default();
+    // A prefix value holds while nothing in this script can redefine its name.
+    let prefix = trust.prefix.filter(|_| proof.bindings.is_some());
+    let mut bindings = proof.bindings.filter(|_| bindings_known).unwrap_or_default();
+    bindings.extend(prefix.into_iter().flatten()
+        .filter(|(name, _)| definitions(script, name) == 0)
+        .map(|(name, value)| (name.clone(), value.clone())));
     // A child or substitution binds only under a script without background jobs.
-    let nested_trust = Trust { bindings: bindings_known && !proof_background, directories: stable };
+    let nested_trust = Trust { bindings: bindings_known && !proof_background, directories: stable, prefix: None };
     // The outer environment still names an executable the script never mentions.
     let unbound: HashMap<String, Vec<String>> = mentions.iter()
         .filter(|name| is_shell_variable_name(name))
@@ -2287,14 +2294,14 @@ fn collect_script(
                 } else {
                     env_split_string_payload(&words)
                 };
-                if let Some(payload) = &payload {
+                if let Some(payload) = payload.as_deref().and_then(|payload| payload.strip_prefix("env ")) {
                     let candidates: Vec<bool> = words
                         .iter()
                         .zip(&word_literals)
                         .filter(|(word, _)| {
                             *word == payload
-                                || word.strip_prefix("-S") == Some(payload.as_str())
-                                || word.strip_prefix("--split-string=") == Some(payload.as_str())
+                                || word.strip_prefix("-S") == Some(payload)
+                                || word.strip_prefix("--split-string=") == Some(payload)
                         })
                         .map(|(_, literal)| *literal)
                         .collect();
@@ -2309,9 +2316,20 @@ fn collect_script(
                 }
                 let (child_values, child_exports) = child.as_ref().map_or((&directory_values, &exported), |(values, names)| (values, names));
                 // A command-local assignment or `env` may change the child's
-                // environment, so the child proves nothing from it.
-                let clean = !words[..index.unwrap_or(words.len())].iter()
+                // environment, so the child proves nothing of its own from it.
+                let before = &words[..index.unwrap_or(words.len())];
+                let clean = !before.iter()
                     .any(|word| word.contains('=') || shell_word_basename(word) == "env");
+                // Plain literal assignments directly before the shell do reach
+                // it. A wrapper such as sudo may drop them.
+                let prefix = (nested_trust.bindings && matches!(name, Some("sh" | "bash" | "dash")))
+                    .then(|| before.iter().map(|word| {
+                        let (name, value) = word.split_once('=')?;
+                        (is_shell_variable_name(name) && !PROTECTED_NAMES.contains(&name)
+                            && !value.is_empty() && !value.starts_with('-') && value.chars().all(safe_character))
+                            .then(|| (name.to_string(), value.to_string()))
+                    }).collect::<Option<HashMap<_, _>>>())
+                    .flatten();
                 let nested = collect_script(
                     &payload,
                     statement_dirs,
@@ -2319,7 +2337,7 @@ fn collect_script(
                     child_values,
                     child_exports,
                     depth + 1,
-                    if clean { nested_trust } else { Trust { bindings: false, directories: false } },
+                    if clean { nested_trust } else { Trust { bindings: false, directories: false, prefix: prefix.as_ref() } },
                     effects,
                 )?;
                 if name == Some("eval") {

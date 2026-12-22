@@ -143,12 +143,8 @@ fn suppress_unknown_ci(repo: &Path, data: &DirectorData, task_id: &str, branch: 
     let (_, target, _) = crate::factory::director::resolve_merge_target_for_task(data, task_id);
     let Some(target) = target else { return false; };
     let base = format!("origin/{target}");
-    let Some(paths) = crate::git_evidence::git_text(repo, &["diff", "--name-only", &base, tip, "--"])
-    else { return false; };
-    !paths.is_empty() && paths.lines().all(|path| {
-        let path = path.to_ascii_lowercase();
-        path.ends_with(".md") || path.starts_with("docs/") || path.contains("/docs/")
-    })
+    let deadline = crate::bounded_process::Deadline::after(crate::git_evidence::CI_CLASS_TIMEOUT);
+    crate::git_evidence::docs_only_diff(repo, &base, tip, deadline).unwrap_or(false)
 }
 
 /// Whether a GitHub Actions workflow at `tip` may run on a push to `branch`.

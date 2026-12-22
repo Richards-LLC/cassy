@@ -659,6 +659,7 @@ run_check() {
     local LC_NUMERIC=C TIMEFORMAT='%R %U %S'
     if { time "$function_name" >"$log" 2>&1; } 2>"$tmp_dir/$name.time"; then
         print_result PASS "$name" "$command"
+        grep '^NOTICE: ' "$log" || :
         if [[ -n "$key" ]] && git diff --quiet HEAD \
             && [[ "$(git rev-parse HEAD)" == "$cache_head" ]] \
             && [[ -z "$(git ls-files --others --exclude-standard)" ]]; then
@@ -2082,6 +2083,10 @@ check_release_notes_draft() {
 # cas-9293: the audit gates::registry_tests runs over the source tree, as the
 # installed `cas gates audit`, so an uncoded refusal or unclassified bypass is
 # refused at push with the same file:line gaps CI prints, not by a CI shard.
+# cas-47b6: gaps from a checker whose own sources differ from this tree are a
+# notice when Rust changed outside tests/. The push itself runs only these rows;
+# landing CI runs this tree's gates::registry_tests: candidate.yml in its full
+# suite, the merge queue when ci-test-impact.py selects it for such Rust.
 check_gate_audit() {
     if [[ "$fast_rows" != true ]]; then
         printf 'gate-audit: lane check; the full gate runs gates::registry_tests\n'
@@ -2114,6 +2119,13 @@ check_gate_audit() {
             cas-cli/src/cli/gates_cmd.rs crates/cas-factory-ops/src/gates/declarations.rs)"; then
         printf 'FIX: cannot verify checker %s (%s). Fetch its build commit or set CAS_BIN to a clean build from this branch\n' "$cas_bin" "$build"
     elif [[ -n "$changed" ]]; then
+        if grep -q 'mechanical gate audit gaps:$' "$errors" &&
+            [[ -n "$(git diff --name-only --no-renames "$base" HEAD -- '*.rs' ':(exclude)*/tests/*')" ]]; then
+            printf 'NOTICE: gate-audit: %s uses different checker sources in %s, so its gaps do not refuse this push. The landing candidate runs this tree'"'"'s audit (gates::registry_tests); lane CI does not\n' \
+                "$build" "${changed//$'\n'/, }"
+            sed 's/^/NOTICE:   /' "$errors"
+            return 0
+        fi
         printf 'FIX: %s uses different checker sources in %s. Set CAS_BIN to a build from this branch and rerun\n' "$build" "${changed//$'\n'/, }"
     fi
     awk '

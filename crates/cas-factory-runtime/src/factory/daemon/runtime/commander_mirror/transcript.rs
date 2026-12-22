@@ -312,6 +312,36 @@ pub(super) fn terminal_inputs(values: &[Value], cli: cas_mux::SupervisorCli) -> 
     inputs
 }
 
+/// Text the supervisor wrote between tool calls.
+pub(super) struct ProgressNote {
+    pub(super) key: String,
+    pub(super) at: DateTime<Utc>,
+    pub(super) text: String,
+}
+
+/// The harness itself marks these records as mid-turn, so an answer still
+/// waiting on its Stop hooks (`end_turn`) is never one of them. Grok and agy
+/// transcripts carry no such mark.
+pub(super) fn progress_notes(values: &[Value], cli: cas_mux::SupervisorCli) -> Vec<ProgressNote> {
+    values.iter().filter_map(|value| {
+        let field = |path: &str| value.pointer(path).and_then(Value::as_str);
+        let (key, text) = match cli {
+            cas_mux::SupervisorCli::Claude
+                if field("/type") == Some("assistant")
+                    && field("/message/stop_reason") == Some("tool_use")
+                    && value.get("isSidechain").and_then(Value::as_bool) != Some(true) =>
+                (field("/uuid")?, text_blocks(value, "/message/content", "text")?),
+            cas_mux::SupervisorCli::Codex
+                if field("/type") == Some("response_item")
+                    && field("/payload/type") == Some("message")
+                    && field("/payload/phase") == Some("commentary") =>
+                (field("/payload/id")?, text_blocks(value, "/payload/content", "output_text")?),
+            _ => return None,
+        };
+        Some(ProgressNote { key: key.to_owned(), at: timestamp(value)?, text })
+    }).collect()
+}
+
 /// A record Claude writes once a turn's Stop hooks have finished.
 fn claude_stop_settled(value: &Value) -> bool {
     value.get("type").and_then(Value::as_str) == Some("system")

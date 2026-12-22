@@ -102,8 +102,8 @@ def referenced_sources(root, revision, candidates, *, first_only=False):
     if not candidates:
         return set()
 
-    def git(*args):
-        return subprocess.check_output(['git', *args], cwd=root)
+    def git(*args, **options):
+        return subprocess.check_output(['git', *args], cwd=root, **options)
 
     revision = git('rev-parse', '--verify', f'{revision}^{{commit}}').decode().strip()
     names = git('ls-tree', '--full-tree', '-rz', '--name-only', revision).decode().split('\0')
@@ -114,10 +114,22 @@ def referenced_sources(root, revision, candidates, *, first_only=False):
     if matches.returncode not in (0, 1):
         matches.check_returncode()
     sources.update(ref.split(':', 1)[1] for ref in matches.stdout.decode().split('\0') if ref)
+    # One reader for every source: a process per file made this scan take
+    # seconds, and the merge gate waits on it.
+    ordered = sorted(sources)
+    blobs = git('cat-file', '--batch', input=''.join(f'{revision}:{source}\n' for source in ordered).encode())
     hits = set()
-    for source in sorted(sources):
+    offset = 0
+    for source in ordered:
+        header_end = blobs.index(b'\n', offset)
+        _, kind, size = blobs[offset:header_end].rsplit(b' ', 2)
+        if kind != b'blob':
+            raise ValueError(f'cannot read {source} at {revision}')
+        start = header_end + 1
+        offset = start + int(size) + 1
+        text = blobs[start:offset - 1].decode()
         manifest = next((str(parent) for parent in PurePosixPath(source).parents if str(parent) in manifests), '')
-        if consumes(git('show', f'{revision}:{source}').decode(), source, manifest, candidates):
+        if consumes(text, source, manifest, candidates):
             hits.add(source)
             if first_only:
                 break

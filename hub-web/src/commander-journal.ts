@@ -63,7 +63,7 @@ function normalizedReply(value: unknown): OperatorReply | undefined {
   const ids = value.answered_ids ?? [];
   if (!Array.isArray(ids) || ids.some(id => !Number.isSafeInteger(id) || id <= 0 || id === value.reply_to)) return undefined;
   const kind = value.kind ?? "answer";
-  if (!["answer", "status", "receipt", "ask", "blocker", "secret"].includes(kind as string)) return undefined;
+  if (!["answer", "status", "receipt", "ask", "blocker", "secret", "progress"].includes(kind as string)) return undefined;
   const attachments = value.attachments ?? [];
   if (!Array.isArray(attachments) || attachments.some(a => !object(a)
     || !["artifact_id", "name", "mime", "sha256"].every(key => boundedText(a[key], 2_000))

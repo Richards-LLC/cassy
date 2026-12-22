@@ -1827,7 +1827,7 @@ done
         missing = [name for name in sorted(selected) if 'timeout-minutes' not in jobs[name]]
         missing += [name for name, job in caller.items() if 'uses' not in job and 'timeout-minutes' not in job]
         self.assertEqual(missing, [])
-        # Leave room for pickup, a full slot timeout, one poll and the observed 1313s hosted build.
+        # Leave room for pickup, a full slot timeout, one poll, the observed 1313s hosted build and its 302s cold check (cas-62bb).
         script = (self.root / 'scripts/heavy-suite-archive.sh').read_text()
         grace, poll = map(int, re.findall(r'^\w+_seconds="\$\{HEAVY_\w+_SECONDS:-(\d+)', script, re.M))
         self.assertTrue(60 <= grace <= 90)
@@ -1837,10 +1837,10 @@ done
         self.assertEqual((heavy, adopt), (6, 8))
         wait = grace + heavy * 60 + poll
         self.assertGreaterEqual(adopt * 60, wait)
-        for attempt, mode, minutes in [('1', 'self-hosted', 30), ('1', 'hosted', 26), ('2', 'self-hosted', 26)]:
+        for attempt, mode, minutes in [('1', 'self-hosted', 36), ('1', 'hosted', 32), ('2', 'self-hosted', 32)]:
             context = {'github.run_attempt': attempt, 'needs.ci-diff.outputs.archive-mode': mode}
             self.assertEqual(self.gh_value(archive['timeout-minutes'], context), minutes)
-        self.assertGreaterEqual(30 * 60 - wait, 1313)
+        self.assertGreaterEqual(36 * 60 - wait, 1313 + 302)
 
     def mac_route(self, values):
         # Fake gh: the dispatch prints a run id (or fails), the jobs query

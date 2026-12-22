@@ -17,8 +17,8 @@
 //!
 //! Each finding carries its evidence. Kinds 1 and 2 also carry the one call
 //! that closes them through the ordinary close gates; nothing here closes,
-//! reopens or edits a task. `cas doctor` and a supervisor's SessionStart
-//! render the same report.
+//! reopens or edits a task. `cas doctor` renders every kind. A supervisor's
+//! SessionStart leaves out kind 4, whose git searches can take over a minute.
 
 use std::path::Path;
 
@@ -124,18 +124,29 @@ pub struct CitationBudget {
 }
 
 impl CitationBudget {
-    /// `cas doctor`: thorough.
+    /// `cas doctor`, the only surface that runs kind 4.
     pub const DOCTOR: Self = Self {
         max_tasks: 500,
         max_symbol_lookups: 40,
         lookup_deadline: std::time::Duration::from_secs(10),
     };
+}
+
+/// How much [`verify_delivery_trees`] may spend.
+#[derive(Debug, Clone, Copy)]
+pub struct DeliveryBudget {
+    /// Delivered candidates whose trees are compared.
+    pub max_tasks: usize,
+    /// Wall time for all comparisons.
+    pub deadline: std::time::Duration,
+}
+
+impl DeliveryBudget {
+    pub const DOCTOR: Self =
+        Self { max_tasks: 500, deadline: std::time::Duration::from_secs(10) };
     /// A supervisor's SessionStart: a fraction of the hook's budget.
-    pub const SESSION_START: Self = Self {
-        max_tasks: 200,
-        max_symbol_lookups: 6,
-        lookup_deadline: std::time::Duration::from_millis(1_500),
-    };
+    pub const SESSION_START: Self =
+        Self { max_tasks: 200, deadline: std::time::Duration::from_millis(1_500) };
 }
 
 /// What one scan found.
@@ -512,13 +523,13 @@ pub fn verify_delivery_trees(
     reference: &str,
     commits: &[CommitRecord],
     report: &mut BacklogReport,
-    budget: CitationBudget,
+    budget: DeliveryBudget,
 ) -> Result<(), String> {
     if report.delivered.is_empty() {
         return Ok(());
     }
     let candidates = std::mem::take(&mut report.delivered);
-    let deadline = std::time::Instant::now() + budget.lookup_deadline;
+    let deadline = std::time::Instant::now() + budget.deadline;
     if git_output(repo, &["rev-parse", "--is-shallow-repository"])? == b"true\n" {
         return Err("delivery tree history is shallow; unchecked receipts withheld".into());
     }
@@ -611,27 +622,20 @@ pub fn idle_open(tasks: &[Task], now: DateTime<Utc>) -> Vec<IdleOpen> {
 /// task store; kind 1 also reads the default branch of the project's git
 /// repository (the store's parent directory), and says why when it cannot.
 pub fn scan(cas_root: &Path, now: DateTime<Utc>) -> Result<BacklogReport, String> {
-    scan_with(cas_root, now, CitationBudget::DOCTOR)
+    scan_for(cas_root, now, false)
 }
 
-/// [`scan`] with kind 4 bounded by `budget`.
-pub fn scan_with(
+/// [`scan`], or the cheaper SessionStart scan: no kind 4, a tighter delivery
+/// budget, and no parked deliveries while the project is held.
+fn scan_for(
     cas_root: &Path,
     now: DateTime<Utc>,
-    budget: CitationBudget,
+    session_start: bool,
 ) -> Result<BacklogReport, String> {
-    scan_with_visibility(cas_root, now, budget, false)
-}
-
-fn scan_with_visibility(
-    cas_root: &Path,
-    now: DateTime<Utc>,
-    budget: CitationBudget,
-    hide_parked: bool,
-) -> Result<BacklogReport, String> {
+    let budget = if session_start { DeliveryBudget::SESSION_START } else { DeliveryBudget::DOCTOR };
     let store = crate::store::open_task_store_local(cas_root).map_err(|error| error.to_string())?;
     let mut tasks = store.list(None).map_err(|error| error.to_string())?;
-    if hide_parked {
+    if session_start && cas_store::project_hold::is_held(cas_root) {
         tasks.retain(|task| task.status != cas_types::TaskStatus::AwaitingMerge);
     }
     let deps = store
@@ -665,8 +669,10 @@ fn scan_with_visibility(
                 }
                 Err(error) => report.delivery_unknown = Some(error),
             }
-            (report.stale_citations, report.citations_unchecked) =
-                stale_citations(repo, &reference, &tasks, budget);
+            if !session_start {
+                (report.stale_citations, report.citations_unchecked) =
+                    stale_citations(repo, &reference, &tasks, CitationBudget::DOCTOR);
+            }
             report.default_ref = Some(reference);
         }
         Err(error) => report.delivery_unknown = Some(error),
@@ -760,15 +766,19 @@ fn short(sha: &str) -> &str {
     &sha[..sha.len().min(9)]
 }
 
-/// `1 delivered but open, 2 finished epics open, 3 idle 14+ days`.
+/// `1 delivered but open, 2 finished epics open, 3 idle 14+ days, …`.
 pub fn summary_line(report: &BacklogReport) -> String {
+    counts(report, &format!(" {} citing removed code,", report.stale_citations.len()))
+}
+
+/// The counts, with kind 4's segment supplied by surfaces that measured it.
+fn counts(report: &BacklogReport, citing: &str) -> String {
     format!(
-        "{} delivered but open, {} finished epic{} open, {} idle {IDLE_DAYS}+ days, {} citing removed code, {} delivered then reverted",
+        "{} delivered but open, {} finished epic{} open, {} idle {IDLE_DAYS}+ days,{citing} {} delivered then reverted",
         report.delivered.len(),
         report.finished_epics.len(),
         if report.finished_epics.len() == 1 { "" } else { "s" },
         report.idle.len(),
-        report.stale_citations.len(),
         report.reverted.len(),
     )
 }
@@ -839,7 +849,7 @@ pub fn session_start_block(report: &BacklogReport) -> Option<(String, String)> {
         return None;
     }
     let reference = report.default_ref.as_deref().unwrap_or("the default branch");
-    let head = format!("Backlog hygiene: {}.", summary_line(report));
+    let head = format!("Backlog hygiene: {}.", counts(report, ""));
     let compact = format!("{head} Run `cas doctor` for the evidence and close calls.");
     let mut lines: Vec<String> = Vec::new();
     let mut omitted = 0usize;
@@ -851,7 +861,6 @@ pub fn session_start_block(report: &BacklogReport) -> Option<(String, String)> {
     take(report.reverted.iter().map(|f| reverted_line(f, reference)).collect(), 2, &mut lines);
     take(report.finished_epics.iter().map(epic_line).collect(), 2, &mut lines);
     take(report.idle.iter().map(idle_line).collect(), 2, &mut lines);
-    take(report.stale_citations.iter().map(stale_citation_line).collect(), 2, &mut lines);
     if let Some(reason) = &report.delivery_unknown {
         lines.push(format!("- Delivery check unknown: {}", clip(reason, 180)));
     }
@@ -886,10 +895,7 @@ pub fn session_start_block_for_role(
     if role != Some("supervisor") {
         return None;
     }
-    session_start_block(&scan_with_visibility(
-        cas_root, now, CitationBudget::SESSION_START,
-        cas_store::project_hold::is_held(cas_root),
-    ).ok()?)
+    session_start_block(&scan_for(cas_root, now, true).ok()?)
 }
 
 /// The SessionStart block's byte cap.

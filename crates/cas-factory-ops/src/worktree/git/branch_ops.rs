@@ -1233,7 +1233,7 @@ impl GitOperations {
             }
             Ok(output)
         };
-        // GH #2866: git itself refuses only when local edits overlap the
+        // GH #2866: git itself refuses only when local files overlap the
         // incoming range, naming those paths; unrelated edits must not block.
         self.clear_clean_codemap_skip_worktree(checkout)?;
         if String::from_utf8_lossy(&run(&["symbolic-ref", "--quiet", "HEAD"])?.stdout).trim()
@@ -1244,14 +1244,22 @@ impl GitOperations {
                 checkout.display(),
             )));
         }
-        run(&[
+        let refused = run(&[
             "merge",
             "--ff-only",
             "--no-autostash",
             "--no-overwrite-ignore",
             remote,
-        ])?;
-        Ok(())
+        ]);
+        match refused {
+            // cas-43d5b: files the operator holds in the main checkout stay
+            // theirs and never refuse the merge.
+            Err(error) if *checkout == self.repo_root => {
+                self.advance_main_checkout(target, local, remote).map_err(|_| error)?;
+                self.compare_and_swap_ref(target_ref, remote, local)
+            }
+            other => other.map(|_| ()),
+        }
     }
 
     pub fn publish_branch_to_origin(&self, branch: &str) -> TargetPushOutcome {

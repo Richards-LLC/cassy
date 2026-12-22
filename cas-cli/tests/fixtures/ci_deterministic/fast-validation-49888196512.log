@@ -1,0 +1,23 @@
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T19:59:12.8109221Z ^[[36;1m  printf '::error::install-action: %s\n' "$*"^[[0m
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1886905Z ^[[32;1m        PASS^[[0m [   3.314s] ( 745/2481) ^[[35;1mcas^[[0m ^[[36mworkflow_app_tests::factory_worker_check^[[0m^[[36m::^[[0m^[[34;1mbroader_failure_preserves_only_passing_stability_cas_3a252^[[0m
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1888031Z ^[[31;1m        FAIL^[[0m [   0.036s] ( 746/2481) ^[[35;1mcas^[[0m ^[[36mworkflow_app_tests::worker_lifecycle^[[0m^[[36m::^[[0m^[[34;1ma_close_during_a_checkpoint_never_parks_the_task_cas_669fc^[[0m
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1888986Z ^[[31;1m ^[[0m ^[[31;1mstdout^[[0m ^[[31;1m───^[[0m
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1889206Z
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1889296Z     running 1 test
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1889866Z     test workflow_app_tests::worker_lifecycle::a_close_during_a_checkpoint_never_parks_the_task_cas_669fc ... FAILED
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1890455Z
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1890545Z     failures:
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1890668Z
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1890755Z     failures:
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1891152Z         workflow_app_tests::worker_lifecycle::a_close_during_a_checkpoint_never_parks_the_task_cas_669fc
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1891506Z
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1891779Z     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4500 filtered out; finished in 0.02s
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1892245Z     ^[[0m
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1892507Z ^[[31;1m ^[[0m ^[[31;1mstderr^[[0m ^[[31;1m───^[[0m
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1892711Z
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1893430Z     ^[[0m^[[31;1mthread 'workflow_app_tests::worker_lifecycle::a_close_during_a_checkpoint_never_parks_the_task_cas_669fc' (60139) panicked at cas-cli/src/workflow_app_tests/worker_lifecycle.rs:230:112:^[[0m
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1894297Z     ^[[31;1mcalled `Option::unwrap()` on a `None` value^[[0m
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.1894840Z     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace^[[0m
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:41.3379447Z ^[[31;1merror^[[0m: test run failed
+Fast Validation — suite shard 2/6	UNKNOWN STEP	2026-12-16T20:03:43.4441303Z ##[error]Process completed with exit code 100.
+Fast Validation	Require every Fast Validation lane to pass	2026-12-16T20:09:59.5481212Z ##[error]Process completed with exit code 1.

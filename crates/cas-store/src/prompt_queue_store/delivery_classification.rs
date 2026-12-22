@@ -62,7 +62,7 @@ pub(super) fn explicit_class(kind: &str) -> Option<DeliveryClass> {
         | "task_started" | "premerge_retry_armed"
         | "peer_message:status" | "peer_message:receipt" | "peer_message:quiet" | "agent_msg:status"
         | "supervisor-wake-cap" | "delivery-watchdog-unchanged"
-        | "state" | "notice_digest" | "supervisor_digest" | "worker_peer_copy" => State,
+        | "progress" | "state" | "notice_digest" | "supervisor_digest" | "worker_peer_copy" => State,
         _ if is_state_kind(kind) => State,
         // cas-5a84: one rule for every CAS supervisor notice: it wakes. A
         // per-kind list here stored merge_outcome as state, so an idle

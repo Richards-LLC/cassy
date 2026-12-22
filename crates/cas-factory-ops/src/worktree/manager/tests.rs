@@ -1942,10 +1942,10 @@ fn merge_refuses_when_shared_checkout_residue_intersects_merge_paths() {
 }
 
 /// cas-8ac3: a proven landing candidate takes every check of a merge, measured
-/// on all it brings. Operator residue on a path only the candidate's
-/// regenerated output writes refuses it before publication, and so does an
-/// untracked file its cleanup would destroy. Then the target fast-forwards to
-/// the candidate itself.
+/// on all it brings: an untracked file its cleanup would destroy refuses it
+/// before publication. Then the target fast-forwards to the candidate itself,
+/// and what the operator edited or staged on paths it writes stays theirs
+/// (cas-43d5b).
 #[test]
 fn proven_candidate_takes_every_merge_check() {
     let (_temp, repo_path) = create_test_repo();
@@ -1979,35 +1979,10 @@ fn proven_candidate_takes_every_merge_check() {
         published.set(true);
         Ok(head.to_string())
     };
-    std::fs::write(repo_path.join("generated.txt"), "operator edit\n").unwrap();
+    let operator_edit = "operator edit\n";
+    std::fs::write(repo_path.join("generated.txt"), operator_edit).unwrap();
     git(&repo_path, &["add", "generated.txt"]);
-    let residue = manager
-        .merge_preserving_worktree_at_with_publication(&mut worktree, false, false, &source, Some(&mut publish), Some(&candidate))
-        .expect_err("residue on a path only the candidate writes must refuse");
-    assert!(
-        matches!(&residue, WorktreeError::Git(GitError::MergeCheckoutDirty(details)) if details.contains("generated.txt")),
-        "{residue:?}"
-    );
-    git(&repo_path, &["rm", "-q", "-f", "--cached", "generated.txt"]);
-    std::fs::remove_file(repo_path.join("generated.txt")).unwrap();
-
-    for staged in [false, true] {
-        if staged {
-            git(&repo_path, &["mv", old, "operator.rs"]);
-        } else {
-            std::fs::write(repo_path.join(old), "operator edit\n").unwrap();
-        }
-        let conflict = manager
-            .merge_preserving_worktree_at_with_publication(&mut worktree, false, false, &source, Some(&mut publish), Some(&candidate))
-            .expect_err("both renames and edits at the incoming rename source must block publication");
-        assert!(matches!(&conflict, WorktreeError::Git(GitError::MergeCheckoutDirty(_))), "{conflict:?}");
-        assert!(!published.get());
-        if staged {
-            git(&repo_path, &["mv", "operator.rs", old]);
-        } else {
-            git(&repo_path, &["restore", "--", old]);
-        }
-    }
+    std::fs::write(repo_path.join(old), operator_edit).unwrap();
 
     let unsaved = wt_path.join("new_module.rs");
     std::fs::write(&unsaved, "pub fn not_yet_committed() {}").unwrap();
@@ -2020,10 +1995,15 @@ fn proven_candidate_takes_every_merge_check() {
 
     let landed = manager
         .merge_preserving_worktree_at_with_publication(&mut worktree, false, false, &source, Some(&mut publish), Some(&candidate))
-        .expect("a clean candidate lands");
+        .expect("the operator's files do not refuse the candidate");
     assert_eq!(landed.as_deref(), Some(candidate.as_str()), "the target takes the candidate itself, not a new merge");
     assert_eq!(git(&repo_path, &["rev-parse", &epic_branch]), candidate);
-    assert!(published.get() && repo_path.join("generated.txt").exists() && unsaved.exists());
+    assert!(published.get() && unsaved.exists());
+    for held in ["generated.txt", old] {
+        assert_eq!(std::fs::read_to_string(repo_path.join(held)).unwrap(), operator_edit, "{held}");
+    }
+    assert_eq!(git(&repo_path, &["diff", "--cached", "--name-only"]), "generated.txt", "staged work stays staged");
+    assert!(repo_path.join("worker.txt").exists() && repo_path.join("new.rs").exists(), "the rest follows the merge");
 }
 
 /// cas-4702 / GH #68: merging into a branch the main checkout is NOT on must

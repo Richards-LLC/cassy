@@ -9,6 +9,8 @@ pub struct Test {
     pub harness: Option<String>,
     source: String,
     parameterized: bool,
+    /// `#[ignore]`: a capped run skips it, so its passes can never include it.
+    ignored: bool,
     /// GH #2320: the operating systems its `cfg(target_os)` gates (on the
     /// function, its modules or its file) let it build on; `None` is any OS.
     pub platforms: Option<BTreeSet<String>>,
@@ -227,6 +229,9 @@ impl Inventory<'_> {
                         harness: harness.map(str::to_owned), source: source[begin..node.end_byte()].into(),
                         parameterized: attrs.iter().any(|(_, attr)| attribute.captures(attr)
                             .is_some_and(|kind| &kind[1] != "test")),
+                        ignored: attrs.iter().any(|(_, attr)| attr.strip_prefix("#[")
+                            .and_then(|attr| attr.trim_start().strip_prefix("ignore"))
+                            .is_some_and(|rest| rest.trim_start().starts_with([']', '=']))),
                     });
                 }
                 "mod_item" => {
@@ -490,10 +495,12 @@ pub fn filter_matches(filter: &str, name: &str) -> bool {
 /// Resolve against the tested tree, including unchanged peers in the binary.
 pub(in crate::factory_worker_check) fn proves_declarations(
     repo: &Path, head: &str, package: &str, harness: Option<&str>, proof: &Proof, names: &[&str],
-) -> bool {
+) -> Result<()> {
     let paths = proof.tests.iter().map(|test| test.path.clone()).collect::<Vec<_>>();
-    let Ok((tests, errors)) = inventory(repo, head, &paths) else { return false };
-    if errors.iter().any(|(path, _)| paths.contains(path)) { return false; }
+    let (tests, errors) = inventory(repo, head, &paths)?;
+    if let Some((path, error)) = errors.iter().find(|(path, _)| paths.contains(path)) {
+        bail!("cannot read the tests in {path}: {error}");
+    }
     let mut covered = BTreeSet::new();
     for name in names {
         let mut owners = tests.iter().filter(|test| {
@@ -504,11 +511,16 @@ pub(in crate::factory_worker_check) fn proves_declarations(
                     .is_some_and(|case| case.split("::").all(|part| !part.is_empty())))
         });
         if let Some(test) = owners.next() {
-            if owners.next().is_some() { return false; }
+            if owners.next().is_some() { bail!("{name} matches more than one test declaration"); }
             covered.insert(&test.identity);
         }
     }
-    !proof.tests.is_empty() && proof.tests.iter().all(|claim| covered.contains(claim))
+    let unproven = proof.tests.iter().filter(|claim| !covered.contains(claim))
+        .map(|claim| format!("{}::{}", claim.path, claim.name)).collect::<Vec<_>>();
+    if proof.tests.is_empty() || !unproven.is_empty() {
+        bail!("UNPROVEN_CHANGED_TEST: no PASS line for {}", unproven.join(", "));
+    }
+    Ok(())
 }
 
 pub fn selected_inputs(repo: &Path, base: &str, head: &str, test: &TargetedTest, package_dir: Option<&Path>) -> Result<(Vec<Test>, bool)> {
@@ -523,8 +535,15 @@ pub fn selected_inputs(repo: &Path, base: &str, head: &str, test: &TargetedTest,
         if let Some(crate::factory_worker_check::widened::Scope::Crate(owner)) = super::super::widened::scope(repo, &path)
             && owner != package { continue; }
         match changed(repo, base, head, std::slice::from_ref(&path)) {
-            Ok(tests) => selected.extend(tests.into_iter().filter(|own| own.package == package
-                && own.harness == test.harness && filter_matches(&test.filter, &own.identity.name))),
+            Ok(tests) => {
+                let (ignored, runnable) = tests.into_iter().filter(|own| own.package == package
+                    && own.harness == test.harness && filter_matches(&test.filter, &own.identity.name))
+                    .partition::<Vec<_>, _>(|own| own.ignored);
+                for own in ignored {
+                    eprintln!("Changed test {} is #[ignore]; this run skips it and records no proof for it", own.identity.name);
+                }
+                selected.extend(runnable);
+            }
             Err(error) if error.downcast_ref::<MissingTest>().is_some() => return Err(error),
             Err(error) => {
                 eprintln!("Changed-test classification uncertain for {path} ({error:#}); widening crate {package} once");

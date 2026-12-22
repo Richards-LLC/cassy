@@ -31,8 +31,9 @@ use crate::worktree::GitOperations;
 use landing_receipt::{Jobs, Policy, Refusal};
 use serde::{Deserialize, Serialize};
 
-/// A candidate with no required job running and no receipt is unproven once
-/// this old: its CI never started, or it skipped the suite.
+/// A candidate with no required job running and no receipt is unproven this
+/// long after its push or last finished check: its CI never started, or it
+/// skipped the suite.
 const START_GRACE_MINUTES: i64 = 10;
 /// A red run's log can take this long to appear before the notice goes without it.
 const FAILED_LOG_WAIT_MINUTES: i64 = 5;
@@ -412,7 +413,9 @@ enum Proof {
 }
 
 fn proof(policy: &Policy, runs: &[serde_json::Value], published_at: chrono::DateTime<chrono::Utc>) -> Proof {
-    let unproven = match landing_receipt::judge(policy, runs) {
+    let jobs = landing_receipt::judge(policy, runs);
+    let skipped = matches!(jobs, Jobs::Skipped { .. });
+    let unproven = match jobs {
         Jobs::Complete { .. } => return Proof::Complete,
         Jobs::Pending { url } => return Proof::Running { url },
         Jobs::Cancelled { url, .. } => return Proof::Cancelled { url },
@@ -425,9 +428,13 @@ fn proof(policy: &Policy, runs: &[serde_json::Value], published_at: chrono::Date
         Jobs::NoRuns => "no check runs exist at this commit".to_string(),
     };
     // GitHub creates a run's jobs as it reaches them: while any check still
-    // runs, or the push is recent, a missing required job has yet to start.
+    // runs, or the push or the last finished check is recent, a missing
+    // required job has yet to start. A skipped one already had its turn.
     let running = runs.iter().any(|run| run.get("status").and_then(serde_json::Value::as_str) != Some("completed"));
-    if running || chrono::Utc::now() - published_at < chrono::Duration::minutes(START_GRACE_MINUTES) {
+    let since = runs.iter().filter(|_| !skipped)
+        .filter_map(|run| run.get("completed_at")?.as_str()?.parse().ok())
+        .fold(published_at, chrono::DateTime::max);
+    if running || chrono::Utc::now() - since < chrono::Duration::minutes(START_GRACE_MINUTES) {
         return Proof::Running { url: None };
     }
     Proof::Red { job: None, url: None, reason: unproven }

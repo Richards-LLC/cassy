@@ -1,0 +1,171 @@
+//! What a pull does to local rows edited here (cas-54da7697).
+
+use super::pull_rig::PullRig;
+use crate::EntityType;
+use crate::store::*;
+use crate::syncer::UNSENT_EDIT_KEPT;
+use crate::types::{Entry, Rule, Scope, Skill, Task};
+
+/// The local edit, relative to the upload queue.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Edit {
+    Waiting,
+    /// Its upload failed until it was given up.
+    GivenUp,
+    /// Nothing waits.
+    Sent,
+}
+use Edit::*;
+
+/// Cloud's time, relative to the local edit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Cloud {
+    Older,
+    Later,
+    /// A different copy with the same time. Only a rule can have one: every
+    /// other edit moves a clock.
+    Same,
+}
+use Cloud::*;
+
+/// Every type, in every scope: which copy stays, what the next push sends, and
+/// where the other copy is.
+#[tokio::test]
+async fn a_pull_never_replaces_an_unsent_edit_with_an_older_copy() {
+    // (edit, last Cloud revision seen here, Cloud's revision, Cloud's time, Cloud's copy wins)
+    let cases = [
+        (Waiting, None, None, Older, false),
+        (Waiting, None, Some(8), Older, false),
+        (Waiting, Some(8), Some(8), Older, false),
+        (Waiting, Some(8), Some(8), Later, false),
+        (Waiting, Some(7), Some(8), Older, false),
+        (Waiting, Some(7), Some(8), Later, true),
+        (Waiting, None, None, Later, true),
+        (GivenUp, Some(7), Some(8), Older, false),
+        (GivenUp, Some(7), Some(8), Later, true),
+        (GivenUp, None, None, Later, true),
+        (Sent, Some(7), Some(8), Older, true),
+        (Sent, Some(8), Some(7), Later, false),
+        (Sent, Some(8), Some(8), Older, false),
+        (Sent, Some(8), Some(8), Later, true),
+        (Sent, None, None, Older, false),
+        (Sent, None, None, Later, true),
+        (Sent, None, Some(8), Same, true),
+        (Sent, Some(8), Some(8), Same, false),
+    ];
+    let mut wrong = Vec::new();
+    for (team, full) in [(false, true), (true, true), (true, false)] {
+        for case in cases {
+            // Dropping a mock server hangs once this task's poll budget is spent.
+            tokio::task::yield_now().await;
+            let seen = pull_then_push(team, full, case).await;
+            wrong.extend(seen.into_iter().map(|line| format!("team={team} full={full} {case:?}: {line}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+async fn pull_then_push(
+    team: bool,
+    full: bool,
+    (edit, base, revision, time, cloud_wins): (Edit, Option<i64>, Option<i64>, Cloud, bool),
+) -> Vec<String> {
+    const IDS: [(&str, EntityType); 4] = [
+        ("task", EntityType::Task), ("rule", EntityType::Rule),
+        ("skill", EntityType::Skill), ("entry", EntityType::Entry),
+    ];
+    let now = chrono::Utc::now();
+    let old = now - chrono::Duration::days(9);
+    let rig = PullRig::new(team, &()).await;
+    let pushed = rig.accept_pushes(revision).await;
+    let (entries, rules) = (open_store_local(&rig.root).unwrap(), open_rule_store_local(&rig.root).unwrap());
+    let skills = open_skill_store_local(&rig.root).unwrap();
+
+    let mut task = Task::new("task".into(), "CLOUD".into());
+    let mut rule = Rule::new("rule".into(), "CLOUD".into());
+    let mut skill = Skill::with_scope("skill".into(), "skill".into(), Scope::Project);
+    let mut entry = Entry::new("entry".into(), "CLOUD".into());
+    skill.description = "CLOUD".into();
+    for origin in [&mut task.origin_project, &mut rule.origin_project, &mut entry.origin_project] {
+        *origin = Some(PullRig::PROJECT.into());
+    }
+    (task.created_at, task.updated_at, rule.created) = (old, old, old);
+    (skill.created_at, skill.updated_at, entry.created) = (old, old, old);
+    rig.tasks.add(&task).unwrap();
+    rules.add(&rule).unwrap();
+    skills.add(&skill).unwrap();
+    entries.add(&entry).unwrap();
+
+    let at = if time == Later { now + chrono::Duration::hours(1) } else { old };
+    let wire = |row: serde_json::Value, clock: &str| {
+        let mut row = PullRig::owned(row);
+        if time != Same { row[clock] = serde_json::json!(at); }
+        if let Some(revision) = revision { row["revision"] = serde_json::json!(revision.to_string()); }
+        row
+    };
+    rig.answer([serde_json::json!({
+        "tasks": [wire(serde_json::to_value(&task).unwrap(), "updated_at")],
+        "rules": [wire(serde_json::to_value(&rule).unwrap(), "last_accessed")],
+        "skills": [wire(serde_json::to_value(&skill).unwrap(), "updated_at")],
+        "entries": [wire(serde_json::to_value(&entry).unwrap(), "updated_at")],
+        "pulled_at": "2026-12-01T12:10:00Z",
+    })]);
+    for (id, kind) in IDS {
+        if let Some(base) = base { rig.queue.record_revision(kind, id, base).unwrap(); }
+    }
+    if !full { rig.queue.set_metadata(&rig.position_key(), "2026-11-30T00:00:00Z").unwrap(); }
+
+    task.title = "MINE".into();
+    rule.content = "MINE".into();
+    skill.description = "MINE".into();
+    entry.content = "MINE".into();
+    (task.updated_at, skill.updated_at) = (now, now);
+    if edit == Sent {
+        // A waiting rule edit moves no clock of the rule, as `rule update` does not.
+        if time != Same { rule.last_accessed = Some(now); }
+        rig.tasks.update(&task).unwrap();
+        rules.update(&rule).unwrap();
+        skills.update(&skill).unwrap();
+        entries.update(&entry).unwrap();
+    } else {
+        let config = rig.cloud_config();
+        SyncingTaskStore::new(rig.tasks.clone(), rig.queue.clone())
+            .with_cloud_config(config.clone()).update(&task).unwrap();
+        SyncingRuleStore::with_cloud_queue(open_rule_store_local(&rig.root).unwrap(), rig.root.join("rules-out"), 1, rig.queue.clone())
+            .with_cloud_config(config.clone()).update(&rule).unwrap();
+        SyncingSkillStore::new(open_skill_store_local(&rig.root).unwrap(), rig.queue.clone())
+            .with_cloud_config(config.clone()).update(&skill).unwrap();
+        SyncingEntryStore::new(open_store_local(&rig.root).unwrap(), rig.queue.clone())
+            .with_cloud_config(config).update(&entry).unwrap();
+    }
+    if edit == GivenUp {
+        rig.sql("UPDATE sync_queue SET retry_count = 99, last_error = 'given up'");
+    }
+
+    let mut wrong = rig.pull().errors;
+    let kept = [
+        rig.tasks.get("task").unwrap().title, rules.get("rule").unwrap().content,
+        skills.get("skill").unwrap().description, entries.get("entry").unwrap().content,
+    ];
+    let journal = rig.queue.list_conflicts(20).unwrap();
+    rig.queue.retry_failed(5).unwrap();
+    wrong.extend(rig.push().errors);
+    let pushed = pushed.lock().unwrap();
+    for ((id, kind), kept) in IDS.into_iter().zip(kept) {
+        let cloud_wins = cloud_wins && (time != Same || kind == EntityType::Rule);
+        let (winner, loser) = if cloud_wins { ("CLOUD", "MINE") } else { ("MINE", "CLOUD") };
+        if kept != winner { wrong.push(format!("{id} is {kept}")); }
+        if edit == Sent { continue }
+        let sent: Vec<_> = pushed.iter().filter(|row| row["id"] == id).map(|row| row.to_string()).collect();
+        if sent.len() != 1 || !sent[0].contains(winner) || sent[0].contains(loser) {
+            wrong.push(format!("{id} pushed {sent:?}"));
+        }
+        // Every replaced edit is kept, and so is a newer Cloud copy that the push replaces.
+        let journaled = journal.iter().any(|row| row.entity_id == id && row.discarded_row_json.contains(loser)
+            && (row.strategy == UNSENT_EDIT_KEPT) != cloud_wins);
+        if journaled != (cloud_wins || revision > base) { wrong.push(format!("{id} journal: {journaled}")); }
+    }
+    let left = rig.queue.list_all(20).unwrap();
+    if !left.is_empty() { wrong.push(format!("still queued: {left:?}")); }
+    wrong
+}

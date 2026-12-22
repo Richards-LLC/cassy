@@ -180,8 +180,7 @@ impl<S: ?Sized> Saving<'_, S> {
 /// whether to ask for everything. The saved position is cleared just before the
 /// first task is applied: that can settle the reason, and the next pull must
 /// still ask for everything if every repeat fails. A pull that ends earlier
-/// keeps its position. A pull that starts incremental stays so: a team pull
-/// that asks for everything can put an old Cloud row over a newer local one.
+/// keeps its position. A pull that starts incremental stays so.
 fn retry_busy(
     mut pull: impl FnMut() -> Result<SyncResult, CasError>,
 ) -> Result<SyncResult, CasError> {
@@ -369,7 +368,8 @@ impl CloudSyncer {
     }
 
     /// The handles to save a pulled row with; see [`Saving`]. `with` is the
-    /// store's own `with_commit_step`.
+    /// store's own `with_commit_step`. `queued` replaces the text of the row's
+    /// waiting uploads, so an edit that lost to this row is never pushed.
     fn saving<'a, S: ?Sized + 'a>(
         &self,
         store: &'a S,
@@ -377,10 +377,11 @@ impl CloudSyncer {
         revision: Option<i64>,
         row_origin: Option<&str>,
         ours: bool,
+        queued: Option<&str>,
         with: impl Fn(&std::path::Path, cas_store::CommitStep) -> Option<Box<S>>,
     ) -> Saving<'a, S> {
         let step = |ours| {
-            with(&self.queue.db_path(), SyncQueue::pulled_row_step(entity_type, revision, ours))
+            with(&self.queue.db_path(), SyncQueue::pulled_row_step(entity_type, revision, ours, queued.map(str::to_owned)))
         };
         let update = ours.then_some(true);
         let create = if row_origin.is_none() { Some(false) } else { update };
@@ -444,9 +445,13 @@ impl CloudSyncer {
         entity_id: &str,
         revision: Option<i64>,
         ours: bool,
+        queued: Option<&str>,
         result: &mut SyncResult,
     ) {
         let settle = || {
+            if let Some(queued) = queued {
+                self.queue.replace_queued_upserts(entity_type, entity_id, queued)?;
+            }
             if ours {
                 self.queue.forget_unauthored_pull(entity_type.as_str(), entity_id)?;
             }
@@ -476,12 +481,16 @@ impl CloudSyncer {
         read_payload: impl FnMut(Option<&str>) -> Result<String, CasError>,
         result: &mut SyncResult,
     ) {
-        let Some(revision) = revision else { return };
         let settlement = match outcome {
             Ok(UpsertResult::Created | UpsertResult::Updated) => true,
             Ok(UpsertResult::Skipped(_)) => can_reconcile_skip,
             Err(_) => false,
         };
+        // Without a revision a kept local row settles nothing. A saved Cloud
+        // row still replaces the edit that waits to be uploaded.
+        if revision.is_none() && !matches!(outcome, Ok(UpsertResult::Created | UpsertResult::Updated)) {
+            return;
+        }
         let settled = if settlement {
             self.queue.reconcile_pulled_revision(
                 entity, id, revision, self.config.max_retries, rebase, read_payload,
@@ -1046,20 +1055,21 @@ impl CloudSyncer {
             Err(e) => return result.errors.push(e),
         };
         let id = rule.id.clone();
+        let queued = match serde_json::to_string(&rule) {
+            Ok(queued) => queued,
+            Err(e) => return result.errors.push(unsaved_row_error("Rule", &id, &e)),
+        };
         let ours = is_ours(row_origin, current_project_id);
         let saving = self.saving(
-            store, EntityType::Rule, revision, row_origin, ours,
+            store, EntityType::Rule, revision, row_origin, ours, Some(&queued),
             |db, step| store.with_commit_step(db, step),
         );
-        let applied = match strategy {
-            None => self.upsert_rule(&saving, rule, row_origin),
-            Some(strategy) => self.upsert_rule_with_strategy(&saving, rule, row_origin, strategy),
-        };
+        let applied = self.upsert_rule_with_strategy(&saving, rule, row_origin, strategy);
         match applied {
             Ok(UpsertResult::Created | UpsertResult::Updated) => {
                 result.pulled_rules += 1;
                 if saving.settling.is_none() {
-                    self.settle_saved_row(EntityType::Rule, &id, revision, ours, result);
+                    self.settle_saved_row(EntityType::Rule, &id, revision, ours, Some(&queued), result);
                 }
             }
             Ok(UpsertResult::Skipped(_)) => result.record_local_conflict(),
@@ -1090,103 +1100,27 @@ impl CloudSyncer {
             Err(e) => return result.errors.push(e),
         };
         let id = skill.id.clone();
+        let queued = match serde_json::to_string(&skill) {
+            Ok(queued) => queued,
+            Err(e) => return result.errors.push(unsaved_row_error("Skill", &id, &e)),
+        };
         let ours = is_ours(row_origin, current_project_id);
         let saving = self.saving(
-            store, EntityType::Skill, revision, row_origin, ours,
+            store, EntityType::Skill, revision, row_origin, ours, Some(&queued),
             |db, step| store.with_commit_step(db, step),
         );
-        let applied = match strategy {
-            None => self.upsert_skill(&saving, skill, row_origin),
-            Some(strategy) => self.upsert_skill_with_strategy(&saving, skill, row_origin, strategy),
-        };
+        let applied = self.upsert_skill_with_strategy(
+            &saving, skill, row_origin, strategy.unwrap_or_default(),
+        );
         match applied {
             Ok(UpsertResult::Created | UpsertResult::Updated) => {
                 result.pulled_skills += 1;
                 if saving.settling.is_none() {
-                    self.settle_saved_row(EntityType::Skill, &id, revision, ours, result);
+                    self.settle_saved_row(EntityType::Skill, &id, revision, ours, Some(&queued), result);
                 }
             }
             Ok(UpsertResult::Skipped(_)) => result.record_local_conflict(),
             Err(e) => result.errors.push(unsaved_row_error("Skill", &id, &e)),
-        }
-    }
-
-    fn upsert_rule(
-        &self,
-        saving: &Saving<'_, dyn RuleStore>,
-        rule: Rule,
-        row_origin: Option<&str>,
-    ) -> Result<UpsertResult, CasError> {
-        match saving.store.get(&rule.id) {
-            Ok(local) => {
-                // Compare by last_accessed or created
-                let local_time = local.last_accessed.unwrap_or(local.created);
-                let remote_time = rule.last_accessed.unwrap_or(rule.created);
-
-                if remote_time > local_time {
-                    self.journal_local_overwrite(
-                        EntityType::Rule,
-                        &rule.id,
-                        &local,
-                        "remote",
-                        "timestamp_lww",
-                    )?;
-                    saving.update().update(&rule)?;
-                    Ok(UpsertResult::Updated)
-                } else {
-                    Ok(UpsertResult::Skipped("local_conflict"))
-                }
-            }
-            Err(cas_store::StoreError::RuleNotFound(_)) => {
-                self.create_pulled_row(
-                    EntityType::Rule, &rule.id, row_origin, saving.settling.is_some(),
-                    || saving.create().add(&rule),
-                )?;
-                Ok(UpsertResult::Created)
-            }
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    fn upsert_skill(
-        &self,
-        saving: &Saving<'_, dyn SkillStore>,
-        skill: Skill,
-        row_origin: Option<&str>,
-    ) -> Result<UpsertResult, CasError> {
-        match saving.store.get(&skill.id) {
-            Ok(local) => {
-                if self.remote_supersedes_local(
-                    EntityType::Skill,
-                    &skill.id,
-                    local.updated_at,
-                    skill.updated_at,
-                )? {
-                    self.journal_local_overwrite(
-                        EntityType::Skill,
-                        &skill.id,
-                        &local,
-                        "remote",
-                        "timestamp_lww",
-                    )?;
-                    saving.update().update(&skill)?;
-                    Ok(UpsertResult::Updated)
-                } else {
-                    Ok(UpsertResult::Skipped("local_conflict"))
-                }
-            }
-            // SqliteSkillStore::get reports a missing row as the generic
-            // `NotFound`, while some store implementations use the older
-            // skill-specific variant. Both mean a team member has not pulled
-            // this shared skill yet and must take the insert path.
-            Err(cas_store::StoreError::SkillNotFound(_) | cas_store::StoreError::NotFound(_)) => {
-                self.create_pulled_row(
-                    EntityType::Skill, &skill.id, row_origin, saving.settling.is_some(),
-                    || saving.create().add(&skill),
-                )?;
-                Ok(UpsertResult::Created)
-            }
-            Err(e) => Err(e.into()),
         }
     }
 
@@ -1212,9 +1146,8 @@ impl CloudSyncer {
 
     /// Upsert a team entry by id using timestamp last-writer-wins.
     ///
-    /// Team pulls intentionally use LWW for entries even though the other
-    /// team entity kinds retain their configured conflict strategy. An entry
-    /// can legitimately exist in both personal and team scope under the same
+    /// Entries keep the more recent copy even when a team strategy is
+    /// configured. An entry can legitimately exist in both personal and team scope under the same
     /// id (GH #633); RemoteWins would overwrite a newer personal copy with an
     /// older team snapshot and would rewrite equal snapshots on every pull.
     fn upsert_entry_lww(
@@ -1278,10 +1211,12 @@ impl CloudSyncer {
         }
         let local_time = saving.store.conflict_timestamp(&local)?;
         let action = self.resolve_conflict(
-            "entry",
+            EntityType::Entry,
             &remote.id,
             local_time,
             remote_updated_at,
+            &remote,
+            false,
             ConflictResolution::KeepRecent,
         )?;
 
@@ -1303,9 +1238,9 @@ impl CloudSyncer {
         }
     }
 
-    /// Upsert rule with configurable conflict resolution for team sync.
+    /// Upsert a rule. `strategy` is the team's; a personal pull has none.
     ///
-    /// cas-42ee: a pulled row without `origin_project` never replaces a local
+    /// cas-42ee: a team-pulled row without `origin_project` never replaces a local
     /// rule this project authored. Rule ids are per-store `rule-NNN` sequence
     /// numbers, so they collide across projects, and the row's project scope
     /// only echoes the request: before this, a legacy Gabber rule overwrote
@@ -1317,11 +1252,12 @@ impl CloudSyncer {
         saving: &Saving<'_, dyn RuleStore>,
         rule: Rule,
         row_origin: Option<&str>,
-        strategy: ConflictResolution,
+        strategy: Option<ConflictResolution>,
     ) -> Result<UpsertResult, CasError> {
         match saving.store.get(&rule.id) {
             Ok(local) => {
-                if row_origin.is_none()
+                if strategy.is_some()
+                    && row_origin.is_none()
                     && !self
                         .queue
                         .is_unauthored_pull(EntityType::Rule.as_str(), &rule.id)?
@@ -1332,8 +1268,12 @@ impl CloudSyncer {
                 let local_time = local.last_accessed.unwrap_or(local.created);
                 let remote_time = rule.last_accessed.unwrap_or(rule.created);
 
-                let action =
-                    self.resolve_conflict("rule", &rule.id, local_time, remote_time, strategy)?;
+                let strategy = strategy.unwrap_or_default();
+                let differs = serde_json::to_value(&local)? != serde_json::to_value(&rule)?;
+
+                let action = self.resolve_conflict(
+                    EntityType::Rule, &rule.id, local_time, remote_time, &rule, differs, strategy,
+                )?;
 
                 match action {
                     ConflictAction::UseRemote => {
@@ -1393,7 +1333,6 @@ impl CloudSyncer {
         )
     }
 
-    /// Upsert skill with configurable conflict resolution for team sync
     fn upsert_skill_with_strategy(
         &self,
         saving: &Saving<'_, dyn SkillStore>,
@@ -1404,10 +1343,12 @@ impl CloudSyncer {
         match saving.store.get(&skill.id) {
             Ok(local) => {
                 let action = self.resolve_conflict(
-                    "skill",
+                    EntityType::Skill,
                     &skill.id,
                     local.updated_at,
                     skill.updated_at,
+                    &skill,
+                    false,
                     strategy,
                 )?;
 
@@ -1958,7 +1899,7 @@ impl CloudSyncer {
         // Its revision is settled below, for a skipped row too.
         let saving = self.saving(
             store, EntityType::Entry, None, row_origin.as_deref(), ours,
-            |db, step| store.with_commit_step(db, step),
+            None, |db, step| store.with_commit_step(db, step),
         );
         let entry_outcome = self.upsert_entry_lww(
             &saving,
@@ -1980,7 +1921,7 @@ impl CloudSyncer {
             Ok(UpsertResult::Created | UpsertResult::Updated) => {
                 result.pulled_entries += 1;
                 if saving.settling.is_none() {
-                    self.settle_saved_row(EntityType::Entry, &remote_entry_id, None, ours, result);
+                    self.settle_saved_row(EntityType::Entry, &remote_entry_id, None, ours, None, result);
                 }
             }
             Ok(UpsertResult::Skipped(_)) => {

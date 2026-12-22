@@ -105,6 +105,46 @@ impl PullRig {
         }
     }
 
+    /// Accept every push of either scope whose base is `revision`; refuse the
+    /// others as Cloud does. The accepted rows reach the returned list.
+    pub async fn accept_pushes(&self, revision: Option<i64>) -> Arc<std::sync::Mutex<Vec<serde_json::Value>>> {
+        use wiremock::{Mock, ResponseTemplate, matchers::method};
+        let accepted: Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Arc::default();
+        let log = Arc::clone(&accepted);
+        Mock::given(method("POST"))
+            .respond_with(move |request: &wiremock::Request| {
+                let body = crate::syncer::task_fixtures::decode_push_body(request);
+                let mut synced = serde_json::Map::new();
+                for kind in ["entries", "tasks", "rules", "skills"] {
+                    let Some(rows) = body[kind].as_array().filter(|rows| !rows.is_empty()) else { continue };
+                    let (mut taken, mut rejected) = (serde_json::Map::new(), Vec::new());
+                    for row in rows {
+                        let id = row["id"].as_str().unwrap();
+                        // Rules and skills are pushed without a base.
+                        let guarded = matches!(kind, "entries" | "tasks") && revision.is_some();
+                        if guarded && crate::wire_revision(row) != revision {
+                            rejected.push(serde_json::json!({"id": id, "reason": "revision_conflict",
+                                "existing_canonical_id": Self::PROJECT, "current_revision": revision.unwrap().to_string()}));
+                        } else {
+                            taken.insert(id.into(), serde_json::json!({
+                                "revision": (revision.unwrap_or(0) + 1).to_string(), "canonical_id": Self::PROJECT}));
+                            log.lock().unwrap().push(row.clone());
+                        }
+                    }
+                    synced.insert(kind.into(), serde_json::json!({"inserted": 0, "updated": taken.len(),
+                        "skipped": rejected.len(), "accepted": taken, "rejected": rejected}));
+                }
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"synced": synced}))
+            })
+            .mount(&self._server)
+            .await;
+        accepted
+    }
+
+    pub fn push(&self) -> SyncResult {
+        if self.team { self.syncer.push_team(Self::TEAM) } else { self.syncer.push() }.unwrap()
+    }
+
     pub fn answer(&self, bodies: impl IntoIterator<Item = serde_json::Value>) {
         *self.bodies.lock().unwrap() = bodies.into_iter().collect();
     }

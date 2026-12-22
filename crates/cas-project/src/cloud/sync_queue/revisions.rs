@@ -126,7 +126,9 @@ impl SyncQueue {
             }).collect())
     }
 
-    /// Rebuild pending upserts and advance their base in one write transaction.
+    /// Rebuild queued upserts and advance their base in one write transaction.
+    /// That includes uploads that were given up: a later retry must not send
+    /// text that a pull replaced. Without a `revision` the base stays.
     /// The reader must only read the local store: the SQLite write lock keeps
     /// a concurrent mutation from enqueueing between that read and this update.
     ///
@@ -138,7 +140,7 @@ impl SyncQueue {
         &self,
         entity_type: EntityType,
         entity_id: &str,
-        revision: i64,
+        revision: Option<i64>,
         max_retries: i32,
         rebase: bool,
         mut read_payload: impl FnMut(Option<&str>) -> Result<String, CasError>,
@@ -150,13 +152,14 @@ impl SyncQueue {
             params![entity_type.as_str(), entity_id], |row| row.get(0),
         ).optional()?;
         // An older replay cannot authorize a payload built on a newer base.
-        if !rebase && previous.is_some_and(|previous| previous > revision) {
+        if !rebase && previous.zip(revision).is_some_and(|(previous, revision)| previous > revision) {
             return Ok(());
         }
         let pending = {
             let mut rows = tx.prepare(
                 "SELECT id,payload FROM sync_queue WHERE entity_type=?1 AND entity_id=?2
-                 AND operation='upsert' AND (retry_count<?3 OR last_reason='revision_conflict')",
+                 AND operation='upsert'
+                   AND (retry_count<?3 OR last_reason='revision_conflict' OR payload IS NOT NULL)",
             )?;
             let captured = rows.query_map(params![entity_type.as_str(), entity_id, max_retries],
                 |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)))?
@@ -178,12 +181,14 @@ impl SyncQueue {
                 params![id, payload],
             )?;
         }
-        tx.execute(
-            "INSERT INTO sync_revisions (entity_type,entity_id,revision,updated_at)
-             VALUES (?1,?2,?3,?4) ON CONFLICT(entity_type,entity_id)
-             DO UPDATE SET revision=excluded.revision, updated_at=excluded.updated_at",
-            params![entity_type.as_str(), entity_id, revision, Utc::now().to_rfc3339()],
-        )?;
+        if let Some(revision) = revision {
+            tx.execute(
+                "INSERT INTO sync_revisions (entity_type,entity_id,revision,updated_at)
+                 VALUES (?1,?2,?3,?4) ON CONFLICT(entity_type,entity_id)
+                 DO UPDATE SET revision=excluded.revision, updated_at=excluded.updated_at",
+                params![entity_type.as_str(), entity_id, revision, Utc::now().to_rfc3339()],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -245,17 +250,47 @@ impl SyncQueue {
         Ok(())
     }
 
+    /// Make every queued upload of this row carry `payload`, the text a pull
+    /// saved over it. The rows stay queued: another scope may still need it.
+    pub fn replace_queued_upserts(
+        &self,
+        entity_type: EntityType,
+        entity_id: &str,
+        payload: &str,
+    ) -> Result<(), CasError> {
+        Self::replace_queued_upserts_on(&self.conn.lock().unwrap(), entity_type, entity_id, payload)
+    }
+
+    fn replace_queued_upserts_on(
+        conn: &Connection,
+        entity_type: EntityType,
+        entity_id: &str,
+        payload: &str,
+    ) -> Result<(), CasError> {
+        conn.execute(
+            "UPDATE sync_queue SET payload=?3
+             WHERE entity_type=?1 AND entity_id=?2 AND operation='upsert'",
+            params![entity_type.as_str(), entity_id, payload],
+        )?;
+        Ok(())
+    }
+
     /// What saving a pulled entry, rule or skill also settles, in the same
     /// transaction (cas-0b93): its Cloud `revision`, and the marker of a row not
-    /// authored here, which `ours` clears or sets; `None` leaves it. Settled
+    /// authored here, which `ours` clears or sets; `None` leaves it. `queued`
+    /// replaces the text of the row's queued uploads. Settled
     /// after the save, a failure lost it: a repeated pull skips a saved row.
     pub fn pulled_row_step(
         entity_type: EntityType,
         revision: Option<i64>,
         ours: Option<bool>,
+        queued: Option<String>,
     ) -> CommitStep {
         std::sync::Arc::new(move |tx, id| {
             let settle = || {
+                if let Some(queued) = &queued {
+                    Self::replace_queued_upserts_on(tx, entity_type, id, queued)?;
+                }
                 if let Some(revision) = revision {
                     Self::record_revision_on(tx, entity_type, id, revision)?;
                 }

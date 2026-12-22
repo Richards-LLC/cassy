@@ -56,7 +56,7 @@ impl CloudSyncer {
             remote.updated_at = receiver.get("cas-gh2309").unwrap().updated_at + chrono::Duration::minutes(1);
             let sent = remote.notes.clone();
             assert!(matches!(
-                receiver_sync.upsert_task(&**receiver, remote, "sync-gh2309", "personal_pull"),
+                receiver_sync.upsert_task_with_strategy(&**receiver, remote, crate::syncer::ConflictResolution::KeepRecent, "sync-gh2309", "personal_pull"),
                 Ok(UpsertResult::Updated)
             ));
 

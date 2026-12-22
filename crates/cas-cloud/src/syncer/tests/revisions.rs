@@ -54,6 +54,8 @@ async fn a_slow_clock_cannot_lose_a_conflict_it_wins_on_revision() {
         now,
         Some(9),
         Some(8),
+        false,
+        false,
         ConflictResolution::KeepRecent,
     );
     assert_eq!(action, ConflictAction::UseLocal);
@@ -79,6 +81,8 @@ async fn a_fast_clock_cannot_win_a_conflict_it_loses_on_revision() {
         now,
         Some(3),
         Some(4),
+        false,
+        false,
         ConflictResolution::KeepRecent,
     );
     assert_eq!(action, ConflictAction::UseRemote);
@@ -99,6 +103,8 @@ async fn revision_ten_beats_revision_nine() {
         now - chrono::Duration::minutes(1),
         crate::parse_wire_revision(Some(&serde_json::json!("9"))),
         crate::parse_wire_revision(Some(&serde_json::json!("10"))),
+        false,
+        false,
         ConflictResolution::KeepRecent,
     );
     assert_eq!(action, ConflictAction::UseRemote);
@@ -117,6 +123,8 @@ async fn equal_revisions_fall_through_to_the_timestamp_comparison() {
         now - chrono::Duration::minutes(5),
         Some(4),
         Some(4),
+        false,
+        false,
         ConflictResolution::KeepRecent,
     );
     assert_eq!(action, ConflictAction::UseLocal);
@@ -143,6 +151,8 @@ async fn a_missing_revision_on_either_side_keeps_the_timestamp_path_unchanged() 
                 now,
                 local_revision,
                 remote_revision,
+                false,
+                false,
                 ConflictResolution::KeepRecent,
             ),
             ConflictAction::UseRemote,
@@ -156,6 +166,8 @@ async fn a_missing_revision_on_either_side_keeps_the_timestamp_path_unchanged() 
                 older,
                 local_revision,
                 remote_revision,
+                false,
+                false,
                 ConflictResolution::KeepRecent,
             ),
             ConflictAction::UseLocal,
@@ -169,6 +181,8 @@ async fn a_missing_revision_on_either_side_keeps_the_timestamp_path_unchanged() 
                 now,
                 local_revision,
                 remote_revision,
+                false,
+                false,
                 ConflictResolution::KeepRecent,
             ),
             ConflictAction::Skip,
@@ -180,7 +194,7 @@ async fn a_missing_revision_on_either_side_keeps_the_timestamp_path_unchanged() 
 #[tokio::test]
 async fn an_explicit_operator_strategy_outranks_the_revisions() {
     // RemoteWins/LocalWins are deliberate operator choices, not a guess about
-    // which row is newer, so revisions must not override them.
+    // which row is newer, so neither revisions nor an unsent edit override them.
     let (_temp, syncer) = revision_syncer();
     let now = chrono::Utc::now();
     assert_eq!(
@@ -191,6 +205,8 @@ async fn an_explicit_operator_strategy_outranks_the_revisions() {
             now,
             Some(99),
             Some(1),
+            true,
+            false,
             ConflictResolution::RemoteWins,
         ),
         ConflictAction::UseRemote
@@ -203,6 +219,8 @@ async fn an_explicit_operator_strategy_outranks_the_revisions() {
             now,
             Some(1),
             Some(99),
+            true,
+            false,
             ConflictResolution::LocalWins,
         ),
         ConflictAction::UseLocal
@@ -565,9 +583,6 @@ async fn a_real_pull_lets_a_higher_local_revision_beat_a_newer_remote_timestamp(
             ..Default::default()
         },
         CloudSyncerConfig {
-            // "keep whichever is newer" is the question revisions arbitrate.
-            // The default team strategy is RemoteWins, a deliberate operator
-            // choice that revisions must NOT override.
             team_conflict_resolution: ConflictResolution::KeepRecent,
             ..CloudSyncerConfig::default()
         },
@@ -614,7 +629,9 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
     const CURSOR: &str = "2026-12-15T12:51:46.921Z";
     const KEPT: &str = "2026-09-14-1";
     const OMITTED: &str = "2026-08-09-21";
-    /// Cloud holds a newer copy, which replaces the local edit.
+    /// Cloud holds a newer copy, which replaces the local edit. Its time is
+    /// later than the edit's: a higher revision alone no longer replaces an
+    /// edit that was not sent yet (cas-54da7697).
     const NEWER: &str = "2026-09-14-2";
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
@@ -636,7 +653,11 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
         entry.created = created;
         entry.origin_project = Some(PROJECT.into());
         let mut wire = serde_json::to_value(&entry).unwrap();
-        wire["updated_at"] = serde_json::json!("2026-10-01T00:00:00Z");
+        wire["updated_at"] = if id == NEWER {
+            serde_json::json!(chrono::Utc::now() + chrono::Duration::hours(1))
+        } else {
+            serde_json::json!("2026-10-01T00:00:00Z")
+        };
         cloud.lock().unwrap().insert(id.into(), (wire, if id == NEWER { 3 } else { 1 }));
         entry.content = format!("{id} with this machine's unsynced edit");
         writer.add(&entry).unwrap();

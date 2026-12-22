@@ -292,7 +292,7 @@ fn test_default_branch_ignores_current_feature_head() {
 /// cas-7412: `init.defaultBranch` describes new repositories. It answers only
 /// when nothing in this one does, and only with a branch that exists.
 #[test]
-fn default_branch_names_an_existing_branch_or_the_command_that_sets_it() {
+fn default_branch_names_only_an_existing_branch() {
     let (_temp, repo_path) = create_test_repo();
     let git = GitOperations::new(repo_path.clone());
     let run = |args: &[&str]| {
@@ -305,8 +305,7 @@ fn default_branch_names_an_existing_branch_or_the_command_that_sets_it() {
     assert_eq!(git.default_branch().unwrap(), "master", "a dangling origin/HEAD names no branch");
 
     run(&["branch", "-m", "production"]);
-    let error = git.default_branch().unwrap_err().to_string();
-    assert!(error.contains("git config init.defaultBranch <branch>"), "{error}");
+    assert!(matches!(git.default_branch(), Err(GitError::NoDefaultBranch(_))));
     run(&["config", "init.defaultBranch", "production"]);
     assert_eq!(git.default_branch().unwrap(), "production");
 }

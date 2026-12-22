@@ -96,17 +96,20 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
     }
     // Outside the focused epic and more urgent: still offered after it. It
     // names two files no list has and delivery 3's branch changed anyway.
-    let mut other = Task::new("cas-other".into(), "Rework `cas-cli/src/cli/hub.rs` and `cas-cli/src/mcp/host.rs`".into());
+    // `cas-cli` is a directory every list has files in: it names no file.
+    let mut other =
+        Task::new("cas-other".into(), "Rework `cas-cli/src/cli/hub.rs` and `cas-cli/src/mcp/host.rs` in cas-cli.".into());
     other.priority = Priority(0);
     store.add(&other).unwrap();
-    // Names no file, so its start link is never passed over.
-    store.add(&Task::new("cas-audit".into(), "Audit the tests".into())).unwrap();
+    // Names a directory and no file, so its start link is never passed over.
+    store.add(&Task::new("cas-audit".into(), "Audit the tests in cas-cli.".into())).unwrap();
     link("cas-audit", "cas-delivery-3", DependencyType::RequiresStart);
 
     let tasks = store.list(None).unwrap();
-    let advise = |focus, slots| {
-        advise(repo, &store, &tasks, focus, slots, &|_: &Task, _: Option<&Task>| false).unwrap()
+    let read = |focus, slots, whole| {
+        advise(repo, &store, &tasks, focus, slots, &|_: &Task, _: Option<&Task>| false, whole).unwrap()
     };
+    let advise = |focus, slots| read(focus, slots, true);
     let advice = advise(Some("cas-epic"), 6);
 
     assert_eq!(advice.names(), "cas-delivery-4, cas-delivery-5, cas-delivery-8");
@@ -136,5 +139,10 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
          cas-delivery-4, cas-delivery-5"
     );
     assert_eq!(advise(Some("cas-epic"), 2).names(), "cas-delivery-4, cas-delivery-5");
+    // The turn state's read stops at its last offer: the same offer, and no
+    // wait past it.
+    let turn = read(Some("cas-epic"), 6, false);
+    assert_eq!(turn.start, advice.start);
+    assert!(turn.waits.len() < advice.waits.len(), "{:?}", turn.waits);
     assert_eq!(advise(Some("cas-epic"), 0), Advice::default());
 }

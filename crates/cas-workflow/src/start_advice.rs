@@ -7,14 +7,16 @@
 //!
 //! It only informs: it never spawns, refuses or removes a link.
 //!
-//! What is compared is the task text: the paths a title, description, design
-//! and proof targets name that exist in the repository. A task that names
-//! none is "files unknown", and its start links stand. The lists are not the
+//! What is compared is the task text: the files a title, description, design
+//! and proof targets name that exist in the repository. A directory is not a
+//! file: `cas-cli` in a sentence names nothing. A task that names no file is
+//! "files unknown", and its start links stand. The lists are not the
 //! real overlap: that day the three branches went on to change 17 or 18 files
 //! in common per pair. So where running or parked work has commits, the files
 //! its branch changed are compared too. An overlap found there is named
 //! beside the task and hides nothing.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -88,7 +90,7 @@ fn link_has_reason(from: &Task, to: &str) -> bool {
     from.notes.contains(&format!("🔗 START AFTER {to}:"))
 }
 
-/// The repository files and directories a task's text names.
+/// The repository files a task's text names.
 pub fn named_files(repo: &Path, task: &Task) -> BTreeSet<String> {
     crate::qa_impact::named_paths(&crate::qa_impact::scope_text(task))
         .into_iter()
@@ -97,21 +99,15 @@ pub fn named_files(repo: &Path, task: &Task) -> BTreeSet<String> {
             !word.is_empty()
                 && !word.starts_with(['/', '~'])
                 && !word.split('/').any(|part| part == "..")
-                && repo.join(word).exists()
+                && repo.join(word).is_file()
         })
         .map(str::to_owned)
         .collect()
 }
 
-/// The paths of `left` that `right` holds too; a directory holds what is in it.
+/// The files of `left` that `right` holds too.
 fn shared<'a>(left: &'a BTreeSet<String>, right: &BTreeSet<String>) -> Vec<&'a str> {
-    let inside = |path: &str, directory: &str| {
-        path.strip_prefix(directory).is_some_and(|rest| rest.starts_with('/'))
-    };
-    left.iter()
-        .filter(|a| right.iter().any(|b| *a == b || inside(a, b) || inside(b, a)))
-        .map(String::as_str)
-        .collect()
+    left.iter().filter(|path| right.contains(*path)).map(String::as_str).collect()
 }
 
 fn live(task: &Task) -> bool {
@@ -176,6 +172,11 @@ fn branch_overlap(own: &BTreeSet<String>, their: &str, changed: &BTreeSet<String
 /// work, or of a task offered before it, names too. A start link with no
 /// stated reason does not keep it back when both ends name files and none in
 /// common. An overlap with what a live branch changed is noted, not hidden.
+///
+/// `whole` reads every waiting task, for the waits. Without it the read stops
+/// at the last task it can offer, and a task's links, its files and the live
+/// branches are read only when a comparison needs them: the turn state asks
+/// on every turn and shows the offer alone.
 pub fn advise(
     repo: &Path,
     store: &dyn cas_store::TaskStore,
@@ -183,6 +184,7 @@ pub fn advise(
     focus: Option<&str>,
     slots: usize,
     held: &dyn Fn(&Task, Option<&Task>) -> bool,
+    whole: bool,
 ) -> anyhow::Result<Advice> {
     if slots == 0 {
         return Ok(Advice::default());
@@ -190,33 +192,31 @@ pub fn advise(
     let unfinished: BTreeMap<&str, &Task> =
         tasks.iter().filter(|task| !task.is_terminal()).map(|task| (task.id.as_str(), task)).collect();
     let work = |task: &&Task| !matches!(task.task_type, TaskType::Epic | TaskType::Gate);
-    let mut waiting = Vec::new();
-    for task in unfinished.values().copied().filter(work).filter(|task| {
-        task.status == TaskStatus::Open
-            && !live(task)
-            && !task.labels.iter().any(|label| label == cas_store::FIXY_DRAFT_HOLD)
-    }) {
-        let links = store.get_dependencies(&task.id)?;
-        let epic = links
-            .iter()
-            .find(|link| link.dep_type == DependencyType::ParentChild)
-            .and_then(|link| unfinished.get_key_value(link.to_id.as_str()));
-        if held(task, epic.map(|(_, epic)| *epic)) {
-            continue;
-        }
-        let after: Vec<&str> = links
-            .iter()
-            .filter(|link| link.dep_type == DependencyType::RequiresStart)
-            .filter_map(|link| unfinished.get_key_value(link.to_id.as_str()).map(|(id, _)| *id))
-            .collect();
-        let focused = focus.is_some() && epic.map(|(id, _)| *id) == focus;
-        waiting.push((!focused, task, after));
-    }
+    let mut waiting: Vec<&Task> = unfinished
+        .values()
+        .copied()
+        .filter(work)
+        .filter(|task| {
+            task.status == TaskStatus::Open
+                && !live(task)
+                && !task.labels.iter().any(|label| label == cas_store::FIXY_DRAFT_HOLD)
+        })
+        .collect();
     if waiting.is_empty() {
         return Ok(Advice::default());
     }
-    waiting.sort_by(|(a_other, a, _), (b_other, b, _)| {
-        (a_other, a.priority.0, a.created_at, &a.id).cmp(&(b_other, b.priority.0, b.created_at, &b.id))
+    let focused: BTreeSet<String> = match focus.filter(|focus| unfinished.contains_key(focus)) {
+        Some(focus) => store
+            .get_dependents(focus)?
+            .into_iter()
+            .filter(|link| link.dep_type == DependencyType::ParentChild)
+            .map(|link| link.from_id)
+            .collect(),
+        None => BTreeSet::new(),
+    };
+    waiting.sort_by(|a, b| {
+        (!focused.contains(&a.id), a.priority.0, a.created_at, &a.id)
+            .cmp(&(!focused.contains(&b.id), b.priority.0, b.created_at, &b.id))
     });
     // A `blocks` link or an unresolved cross-project dependency: the task
     // needs a result that does not exist yet.
@@ -226,9 +226,11 @@ pub fn advise(
         .map(|(task, blockers)| (task.id, blockers.into_iter().next().map(|blocker| blocker.id)))
         .collect();
 
-    let named: BTreeMap<&str, BTreeSet<String>> =
-        unfinished.iter().map(|(id, task)| (*id, named_files(repo, task))).collect();
-    let changed = branch_files(repo, unfinished.values().copied());
+    let files: BTreeMap<&str, OnceCell<BTreeSet<String>>> =
+        unfinished.keys().map(|id| (*id, OnceCell::new())).collect();
+    let named = |id: &str| files[id].get_or_init(|| named_files(repo, unfinished[id]));
+    let branches = OnceCell::new();
+    let changed = || branches.get_or_init(|| branch_files(repo, unfinished.values().copied()));
     let running: Vec<&str> =
         unfinished.values().copied().filter(work).filter(|task| live(task)).map(|task| task.id.as_str()).collect();
     let stands = |on: &str, why: &str| Some((on.to_owned(), format!("{why}, so the start link stands")));
@@ -236,10 +238,26 @@ pub fn advise(
     let mut advice = Advice::default();
     let mut offered: Vec<&str> = Vec::new();
     let room = slots.min(NAMED);
-    for (_, task, after) in &waiting {
-        let own = &named[task.id.as_str()];
+    for task in waiting {
+        if !whole && offered.len() >= room {
+            break;
+        }
+        let links = store.get_dependencies(&task.id)?;
+        let epic = links
+            .iter()
+            .find(|link| link.dep_type == DependencyType::ParentChild)
+            .and_then(|link| unfinished.get(link.to_id.as_str()));
+        if held(task, epic.copied()) {
+            continue;
+        }
+        let after: Vec<&str> = links
+            .iter()
+            .filter(|link| link.dep_type == DependencyType::RequiresStart)
+            .filter_map(|link| unfinished.get_key_value(link.to_id.as_str()).map(|(id, _)| *id))
+            .collect();
+        let own = named(task.id.as_str());
         let names_too = |other: &&str| {
-            shared(own, &named[*other]).first().map(|path| ((*other).to_owned(), format!("both name {path}")))
+            shared(own, named(*other)).first().map(|path| ((*other).to_owned(), format!("both name {path}")))
         };
         let wait = if let Some(need) = needs.get(&task.id) {
             need.clone().map(|on| (on, "needs its result".to_owned()))
@@ -250,14 +268,14 @@ pub fn advise(
         } else {
             after
                 .iter()
-                .find_map(|on| if named[*on].is_empty() { stands(on, "its files are unknown") } else { names_too(on) })
+                .find_map(|on| if named(*on).is_empty() { stands(on, "its files are unknown") } else { names_too(on) })
                 .or_else(|| running.iter().find_map(names_too))
                 .or_else(|| offered.iter().find_map(names_too))
                 // Passing over a start link needs every running task's files.
                 .or_else(|| {
                     running
                         .iter()
-                        .find(|other| !after.is_empty() && named[**other].is_empty() && !changed.contains_key(**other))
+                        .find(|other| !after.is_empty() && named(**other).is_empty() && !changed().contains_key(**other))
                         .and_then(|other| stands(other, "it runs with files unknown"))
                 })
         };
@@ -268,7 +286,7 @@ pub fn advise(
                 let note = if own.is_empty() {
                     Some("files unknown".to_owned())
                 } else {
-                    changed.iter().find_map(|(other, changed)| branch_overlap(own, other, changed))
+                    changed().iter().find_map(|(other, changed)| branch_overlap(own, other, changed))
                 };
                 advice.start.push((task.id.clone(), note));
                 offered.push(task.id.as_str());
@@ -300,25 +318,30 @@ pub fn link_answer(cas_root: &Path, from: &Task, to: &Task) -> String {
 }
 
 /// The advice for this project now, as the supervisor of `session` would act
-/// on it. `tasks` saves the read when the caller already holds every
-/// unfinished task. Nothing is offered on a held project, with no free worker
-/// slot, or when the stores or the worker census cannot be read.
-pub fn current(cas_root: &Path, session: Option<&str>, tasks: Option<&[Task]>) -> Advice {
+/// on it. `turn` is the turn state's open task store and every task it has
+/// read; it gets the offer alone. Without it the waits are read too. Nothing
+/// is offered on a held project, with no free worker slot, or when the stores
+/// or the worker census cannot be read.
+pub fn current(
+    cas_root: &Path,
+    session: Option<&str>,
+    turn: Option<(&dyn cas_store::TaskStore, &[Task])>,
+) -> Advice {
     let read = || -> anyhow::Result<Advice> {
         if cas_store::project_hold::is_held(cas_root) {
             return Ok(Advice::default());
         }
-        let store = crate::store::open_task_store_local(cas_root)?;
-        let loaded;
-        let tasks = match tasks {
-            Some(tasks) => tasks,
+        let (opened, loaded);
+        let (store, tasks) = match turn {
+            Some(turn) => turn,
             None => {
+                opened = crate::store::open_task_store_local(cas_root)?;
                 let mut all = Vec::new();
                 for status in [TaskStatus::Open, TaskStatus::InProgress, TaskStatus::Blocked, TaskStatus::AwaitingMerge] {
-                    all.extend(store.list(Some(status))?);
+                    all.extend(opened.list(Some(status))?);
                 }
                 loaded = all;
-                &loaded
+                (opened.as_ref(), loaded.as_slice())
             }
         };
         if !tasks.iter().any(|task| task.status == TaskStatus::Open && task.assignee.is_none()) {
@@ -331,11 +354,12 @@ pub fn current(cas_root: &Path, session: Option<&str>, tasks: Option<&[Task]>) -
         let focus = session.and_then(|session| crate::cloud::Application.preferred_epic_id(session));
         advise(
             cas_root.parent().unwrap_or(cas_root),
-            store.as_ref(),
+            store,
             tasks,
             focus.as_deref(),
             slots,
             &awaits_decision,
+            turn.is_none(),
         )
     };
     read().unwrap_or_else(|error| {

@@ -1474,6 +1474,9 @@ fn run_with_failover(
     output: &mut PathBuf,
 ) -> Result<(HarnessRun, Option<String>), String> {
     let reviewer = reviewer_settings(root)?;
+    if let Some(cli) = reviewer_cli(&reviewer)? {
+        verifier_recipe(&reviewer, cli)?;
+    }
     let gateway = cas_mux::gateway::resolve_for_verifier(root)?;
     let live_quota = verifier_live_quota_with(gateway.as_ref(), || {
         crate::provider_quota::read_for_root(Some(root), false)

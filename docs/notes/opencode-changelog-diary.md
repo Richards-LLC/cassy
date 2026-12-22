@@ -1,0 +1,325 @@
+# OpenCode Changelog Diary — Cassy Response Ledger
+
+A living, **newest-first** ledger of OpenCode (`opencode`) releases and how Cassy should respond to
+each. Sibling to `claude-code-changelog-diary.md`, `codex-changelog-diary.md`,
+`grok-changelog-diary.md` and `antigravity-changelog-diary.md`.
+
+**Cassy's OpenCode support does not work on 2.x yet.** It was built and proven on 1.18.23. On the
+installed 2.6.7 the launch is refused, and fixing the flags alone is not enough: see the
+[gap table](#gap-table-what-cassy-relies-on-against-267) and the
+[order of work](#proposed-order-of-work).
+
+OpenCode ships two lines. **2.x** is current. **1.x** still gets small fixes (latest 1.19.6) and
+moves to 2.x only when the user chooses to.
+
+## How to update
+
+1. Confirm the binary: `opencode --version`. Upgrade with `opencode upgrade`.
+2. List releases: `gh release list -R anomalyco/opencode --limit 40`. Ignore `cli-rs-*`,
+   `process-daemon-*` and `pr-*` tags; they are other products or previews.
+3. Read notes: `gh release view v<X.Y.Z> -R anomalyco/opencode --json body --jq .body`. The repo's
+   `CHANGELOG.md` holds the same 2.x notes from 2.0.26 on, and is easier to search.
+4. Verdict only what touches the [touchpoints](#cassy--opencode-touchpoints-what-a-release-can-break).
+   Most items (Desktop, Web, GUI plugins, media generation, provider catalogs, Windows) do not.
+5. Probe the install with `opencode --help`, `opencode mini --help` and `opencode run --help`. For a
+   live run use an empty folder, isolated `XDG_*` folders, `--standalone`, a provider allowlist and
+   `OPENCODE_DISABLE_FREE_MODELS=1`. **A plain `opencode` replaces a running background service of
+   another version**, so never probe without `--standalone`.
+6. Add a newest-first entry and an index row. File a Cassy task only when work is required.
+7. Keep the **validated pin**, the **installed** version and the **latest** version honest.
+
+**Verdict legend:** ✅ no action · 🟢 already covered · 👀 watch (touches a Cassy dependency, verify
+on upgrade) · 🔧 Cassy must change · 🏗 EPIC · ⏭ n/a
+
+## Version status
+
+- **Cassy validated against:** **1.18.23** (typed receipt
+  `opencode-1.18.23-hosted-token-plan-2026-08-27`). Nothing in 2.x is validated. The runs in this
+  diary used stand-ins for the model and for `cas serve`, so they are not a receipt.
+- **Installed (Linux):** **2.6.7** (`~/.opencode/bin/opencode`), updated 2026-12-22.
+- **Latest:** **2.6.7** (2026-12-22). Latest 1.x: 1.19.6 (2026-11-17).
+- **Mac:** unknown; not checked.
+- **Method:** all 47 GitHub release bodies from 1.18.23 to 2.6.7 were fetched. The 1.x notes were
+  read. The 2.x notes, taken from `CHANGELOG.md` at tag `v2.6.7`, were swept by keyword for the
+  touchpoints; the matching lines were read, not every line.
+- **Not read:** 2.0.0 to 2.0.25, 2.0.31 and 2.1.1 have tags but no GitHub release and no
+  `CHANGELOG.md` section, so what changed inside them is known only from the 2.x migration guide
+  and the source. 2.0.26 to 2.1.4 have no GitHub release either and were swept from
+  `CHANGELOG.md`. The Desktop, Web, SDK and `@opencode/ai` parts were skipped on purpose.
+
+## What 2.0 broke
+
+2.0.0 was tagged on 2026-09-11. Upstream lists three intended breaks: plugins, the server API, and
+terminal settings (`tui.json` became `cli.json`). For Cassy the list is longer:
+
+- `--model` and `--agent` are gone from the top-level command.
+- One shared background service per user is the default. It, not the client, reads
+  `OPENCODE_CONFIG_CONTENT` and starts plugins and MCP servers.
+- 1.x plugins do not run at all.
+- MCP tools sit behind a script tool (`execute`) unless the server sets `codemode: false`.
+- Ctrl+C quits the TUI while a tool runs. On 1.18.23 it stopped the tool and kept the TUI.
+- `opencode export` became `opencode session export`.
+- Tool names changed: `bash` is `shell`, `task` is `subagent`.
+- Folders outside the project are allowed unless a rule says otherwise.
+- `variant`, `prompt`, `permission` and `enabled` have new native names, but the old ones Cassy
+  writes are still translated.
+
+## Cassy ↔ OpenCode touchpoints (what a release can break)
+
+- **Launch:** `PtyConfig::opencode` (`crates/cas-pty/src/pty.rs`): flags, `OPENCODE_CONFIG_CONTENT`,
+  startup prompt, provider entries.
+- **Role projection and plugin:** `crates/cas-mux/src/opencode.rs`: role agents, permissions, MCP
+  entry, plugin source, session state file.
+- **Input and cancel:** `crates/cas-mux/src/backend/opencode.rs`: capabilities, paste framing,
+  cancel byte, tool prefix `cas_`.
+- **Liveness and transcript:** `crates/cas-mcp-server/src/tools/service/opencode_liveness.rs`.
+- **Account folders:** `crates/cas-pty/src/opencode.rs` (four XDG roots).
+- **Routes and policy:** `crates/cas-delivery/src/opencode_preflight.rs`,
+  `crates/cas-factory/policy/lane-registry.toml`, and the receipt in `crates/cas-pty/conformance/`.
+
+## Gap table: what Cassy relies on, against 2.6.7
+
+"Live" means run on 2026-12-22 against the installed 2.6.7 in empty scratch folders, with a
+scripted stand-in model and a stand-in `cas` MCP server, isolated XDG folders and `--standalone`.
+"Source" means the `v2.6.7` tag (`e78283a2217c`). "Docs" means the 2.x docs in that tag.
+
+| Cassy relies on | What 2.6.7 does | Checked | Change needed |
+| --- | --- | --- | --- |
+| Launch flags `<dir> --model --agent --prompt --auto` (`pty.rs:1777-1788`) | Top level has no `--model` or `--agent` and exits "Unrecognized flag". `<dir>`, `--auto`, `--prompt`, `--session`, `--standalone` and `--server` exist. `opencode mini` and `run` keep `--model` and `--agent`; `mini` has no `--auto`. | Live, help | Drop `--model` and `--agent`; add `--standalone`. |
+| Choosing the agent | `default_agent` in the inline config selects it for a typed prompt. | Live, 4 of 4 | Set `default_agent` to the role agent. |
+| Choosing model and effort | The V1 `model` + `variant` pair and the native `provider/model#variant` both work; `xhigh` reached the model as `reasoning_effort: xhigh`. A variant the operator picked in the TUI is kept in `state/model.json` and is preferred over the agent's (source: `tui/src/context/local.tsx`, `preferredSelection`). The top-level `model` drops any `#variant` (docs). | Live; source; docs | Keep them on the agent. Give workers their own state folder so an operator pick cannot change their effort. |
+| `OPENCODE_CONFIG_CONTENT` | Still read, and the V1 keys Cassy writes (`agent`, `mcp`, `provider`, `permission`) are translated in memory. It is read by the **server process**, so a client that joins the background service has its value ignored. | Live | `--standalone` is required. Moving to native keys is optional except for `plugins` and `codemode`. |
+| Startup prompt through `--prompt` | **Unsafe.** The TUI sends it about 0.3 s after start, before it has the configured agents. The turn ran as the built-in `build` agent, with no Cassy role prompt, in 50 of 51 launches with `default_agent` set. Upstream says so itself: since 2.4.0 the agent and model lists "can be empty or partial" right after start. Creating the session with the right agent first did not help: the TUI switched it back to `build`. With `build` disabled, the prompt was never sent (22 of 22). | Live | Do not use `--prompt` on the full-screen command. Type the startup prompt after the TUI is ready, or use `opencode mini --agent --model --prompt` (4 of 4 correct). |
+| Falling back to another model | When the first prompt beats the config, the model falls back to whatever is listed. One launch picked OpenCode's **free hosted DeepSeek model** and sent the prompt there. | Live | Always send `policies` that deny every provider and allow only the chosen one, plus `OPENCODE_DISABLE_FREE_MODELS=1`. With the allowlist alone, only the chosen provider's model was listed, and 4 of 4 `--prompt` launches stayed on it. |
+| Later messages: raw text, then Enter | Works in the TUI: 1,500 characters, embedded newlines, and a bracketed paste each arrived as one message. Typing 0.5 s after start was lost (3 of 3); from 1 s it worked (9 of 9) on this warm machine. | Live | Wait for a ready signal (plugin `setup`, or the agent name on screen), not a fixed delay. |
+| Message while a turn runs | Queued as `steer` and delivered after the running tool, before the next model step. | Live | None. |
+| Cancel byte `0x03` (`backend/opencode.rs`) | **Ctrl+C now quits the TUI**, even while a tool runs. Cancel is Esc twice within 5 s, as separate keypresses: the first only arms it, and `1b 1b` in one write did nothing. After a cancel the tool process was gone and the next message arrived intact. In `mini`, Esc Esc also cancels and one Ctrl+C asks for a second press to exit. | Live, source | Send Esc, a gap, Esc (1.5 s worked in the TUI, 0.4 s in `mini`; the shortest safe gap was not measured). Never send `0x03`. `turn_cancel_bytes` is one byte string today, so this needs a gap. |
+| `--auto` and explicit deny | `--auto` approves asks only; explicit denies held for an outside read and for a skill. But `external_directory: deny` did not stop `cat /etc/hostname` in the shell tool. | Live | Keep the denies; do not treat them as a sandbox. 1.x was not re-tested on the shell case. |
+| Default for outside folders | Allowed by default in 2.x (1.x asked). | Docs | None while Cassy sends an explicit rule. |
+| Background service | A plain `opencode` joins one shared service per user. Two workers through one (private, isolated) service: the second ran with the **first worker's role prompt and Cassy identity**, and its own MCP server never started. A client of another version also replaces the running service (source: `mismatch: "replace"`). | Live, source | Always `--standalone`, including for `session export` and `models`. |
+| Two workers at once | Two `--standalone` workers kept their own prompt, plugin and MCP identity. They share one SQLite file in the data folder: a first-ever simultaneous start on an empty folder killed one of the two (3 of 3); once the database existed, 2 and 6 at once all started. | Live | One data folder or `OPENCODE_DB` per worker, or create the database once before spawning. |
+| Killing the pane | The private server exits when its parent goes away; none were left behind. | Live | None. |
+| Session id minted by OpenCode | `--session <id>` now creates that id if it is missing. It must start with `ses`; `opencode-worker-…` is refused. | Live | Choose the id at spawn (`ses_…`) and record it, so the mapping no longer waits for the plugin. |
+| Lifecycle plugin file (`cassy-opencode-plugin.mjs`) | **Never loads.** A configured path must be a folder (the file is skipped with a log warning); in a folder it still fails: "Plugin must export a default definition with an id". | Live | Rewrite as a folder with `index.mjs` exporting `{ id, setup(ctx) }`. |
+| Plugin events `session.status`, `session.idle` | The run lifecycle is `session.execution.started`, `.succeeded`, `.failed`, `.interrupted`, with `session.tool.called/.success/.failed`. No `session.idle` or `session.status` was seen. `session.created` still fires. The payload is `event.data`, not `event.properties`. By the docs, events cover every session on that server, not only the worker's. | Live; docs | Map busy to `execution.started` and idle, error to the endings; filter on the chosen session id. |
+| Plugin tool hooks, including the Slack rule | `ctx.tool.hook("execute.before" / "execute.after")` with one event: `tool`, `sessionID`, `agent`, `id`, `input`; after adds `status`, `result` or `error`. Throwing in `before` still blocks the tool. | Live | Port both hooks. **Until then the Slack rule is not enforced on OpenCode.** |
+| MCP `cas` server and the `cas_` prefix | The V1 entry still connects and inherits the environment, but its tools are hidden behind the `execute` script tool (Code Mode). With `codemode: false` the model sees `cas_task` and `cas_coordination` directly. The first request waits at most 2 s for a slow server (docs). | Live; docs | Add `codemode: false`. |
+| Skills | `.opencode/skills`, `.claude/skills` and `.agents/skills` load from the worktree **and every parent folder** (`.agents/skills` is from the docs). Cassy's deny-all plus allow list still hides the rest. The `skill` tool takes `id`. | Live | None for the allow list. |
+| `AGENTS.md` | The worktree file and the global `~/.config/opencode/AGENTS.md` load. A `CLAUDE.md` beside an `AGENTS.md` is ignored, and an `@file` import is not expanded. Under the home folder, every `AGENTS.md` up to home also loads, so a worktree would get the main checkout's too. | Live; the home case is docs only | Decide whether workers should get the operator's global file; a per-worker config folder removes it. |
+| Built-in helpers | `subagent`, and through `execute` also session, worktree and automation tools, are on by default. | Live | Deny `subagent` and the `opencode_*` and `automation_*` tools for workers. |
+| Transcript through `opencode export <id>` (`opencode_liveness.rs`) | Removed; exits 1. It is `opencode session export <id>`, which took 0.46 s with `--standalone`. | Live | Change the command and add `--standalone`. The JSON shape was not compared with 1.x. |
+| Liveness state file | Written only by the plugin, so nothing is written today and Cassy sees only that the process is alive. | Follows from the plugin row | Fixed by the plugin port. |
+| Account folders (four XDG roots) | All four are honored. Sign-ins now live in the database and a new one imports `auth.json` from the data folder. So `OPENCODE_DB` alone separates workers and keeps a key held in `auth.json` (checked with a fake key). A key added later with `auth login` is only in the old database (source). | Live; source | Use `OPENCODE_DB` per worker for the simple case. |
+| Context reset | `/new` started a new session in the same pane, with a new id. | Live | Optional: a reset command is now possible, but the recorded session id must follow it. |
+
+### Smallest launch that works
+
+Run live on 2.6.7 in an empty scratch folder; the role prompt, model, effort and `cas` tools all
+reached the model:
+
+```bash
+export OPENCODE_DISABLE_FREE_MODELS=1
+export OPENCODE_CONFIG_CONTENT='{
+  "default_agent": "cassy-worker",
+  "agents": {"cassy-worker": {"mode": "primary", "system": "<role prompt>", "model": "<provider>/<model>#<effort>"}},
+  "policies": [
+    {"action": "provider.use", "resource": "*", "effect": "deny"},
+    {"action": "provider.use", "resource": "<provider>", "effect": "allow"}
+  ],
+  "mcp": {"servers": {"cas": {"type": "local", "command": ["cas", "serve"], "codemode": false}}}
+}'
+opencode <dir> --standalone --auto
+# wait until the agent name shows, then type the startup prompt and press Enter
+```
+
+The live run used a stand-in for `cas serve` and for the model. It also carried `permissions`, a
+probe plugin and a `provider` entry for the stand-in model, which are left out above.
+
+`opencode mini --standalone --agent cassy-worker --model <provider>/<model>#<effort> --prompt "<startup prompt>"`
+also works in one step with the same environment, but it is a different, plainer screen that
+Cassy has never been tested against.
+
+## Models
+
+The choice of model is recorded with the task, not here.
+
+**Cassy must set the title model itself** (`agents.title.model`). A worker inherits the user's global
+config, so a title model named there would receive the worker's first message, even when the worker
+runs on a local model. This follows from how the config merges; it was not run.
+
+### Free hosted models: never for project work
+
+OpenCode lists these without any sign-in, and one probe fell back to the first of them. All accept
+tool calls according to OpenCode's catalog. "Terms" is OpenCode's own published note.
+
+| Model (`opencode/…`) | Context | Terms | Project work |
+| --- | ---: | --- | --- |
+| `deepseek-v4.1-flash-free` | 200k | Zero retention, no training | **Never** |
+| `hy4-flash-free` | 1M | Zero retention, no training | **Never** |
+| `subq-savant-1.4-free` | 4M | No training; requests kept and may be reviewed | **Never** |
+| `muse-ember-1.1-free` | 1M | No training; kept 30 days | **Never** |
+| `mimo-v2.6-flash-free` | 200k | "Collecting feedback"; no exception listed | **Never** |
+| `big-pickle` | 200k | May be used to improve the model | **Never** |
+| `flint-v1.1-free` | 262k | May be used to improve the model; kept 30 days | **Never** |
+| `iceman-free` | 262k | Kept and used to improve the model | **Never** |
+| `nemotron-3.5-lightning-free` | 262k | Trial only; logged; no confidential data | **Never** |
+| `nemotron-3.5-super-vl-free` | 1M | Trial only; logged; no confidential data | **Never** |
+
+## Proposed order of work
+
+1. **Launch.** Drop `--model` and `--agent`; add `--standalone`, `default_agent`, the provider
+   allowlist, `OPENCODE_DISABLE_FREE_MODELS=1`, an explicit title model, `codemode: false`, a chosen
+   `ses_…` id and a database per worker. Type the startup prompt once the TUI is ready. Done when a
+   worker starts under its own role and a wrong or missing model fails instead of falling back.
+2. **Cancel.** Replace Ctrl+C with Esc, gap, Esc. Until this lands, an urgent message would close the
+   worker, so do not run real work before it.
+3. **Plugin.** Port it to a 2.x folder plugin: session id, busy and idle, tool activity, and the Slack
+   rule. This brings back liveness.
+4. **Transcript.** Move to `session export --standalone` and check the JSON fields Cassy reads.
+5. **Proof.** Run the full worker matrix on the installed 2.x with the model the operator picks, two
+   workers at once, record a new receipt, and update the version floor and the lane registry.
+
+Steps 2 and 4 do not depend on each other. Step 5 needs the operator's choice of model.
+
+## Index
+
+| OpenCode version | Headline | Cassy verdict | Pointer |
+| --- | --- | --- | --- |
+| 2.6.7 | `run` no longer hangs on queued prompts · mini shell output fixes | ✅ | [release](https://github.com/anomalyco/opencode/releases/tag/v2.6.7) |
+| 2.6.5–2.6.6 | Desktop and Web work | ⏭ | this doc |
+| 2.6.4 | Shell tools get non-interactive defaults · long output cut in the middle | 👀 | [release](https://github.com/anomalyco/opencode/releases/tag/v2.6.4) |
+| 2.6.0–2.6.3 | **Subagents nest two deep; agents can create sessions** · forward-only database | 👀 | [release](https://github.com/anomalyco/opencode/releases/tag/v2.6.0) |
+| 2.5.0–2.5.1 | Remote MCP servers share one connection | ✅ | this doc |
+| 2.4.4–2.4.6 | MCP tools survive dropped connections · required approvals hold under `--auto` · `-p` | 👀 | this doc |
+| 2.4.0–2.4.3 | **Lists may be partial right after start** · automations · tool hooks gain `info` and `codemode` | 🔧 | [release](https://github.com/anomalyco/opencode/releases/tag/v2.4.0) |
+| 2.3.0–2.3.2 | Subagents always run in the background · `CLAUDE.md` fallback returns | 👀 | [release](https://github.com/anomalyco/opencode/releases/tag/v2.3.0) |
+| 2.2.0–2.2.7 | 2-second MCP wait · V1 `codemode` kept · first 2.x on the releases page | 🔧 | [release](https://github.com/anomalyco/opencode/releases/tag/v2.2.0) |
+| 2.0.26–2.1.4 | `OPENCODE_DISABLE_FREE_MODELS` · free models shown by default · worktree tools | 🔧 | this doc |
+| 2.0.0–2.0.25 | **The 2.x break** (no release notes) | 🏗 | [what 2.0 broke](#what-20-broke) |
+| 1.19.0–1.19.6 | 1.x stays on 1.x; the move to 2.x is a choice | ✅ | [release](https://github.com/anomalyco/opencode/releases/tag/v1.19.0) |
+| 1.18.24–1.18.35 | Provider fixes · five-minute stream timeouts · session headers | ✅ | this doc |
+| 1.18.23 | **Seed floor:** the version Cassy validated | 🟢 | [release](https://github.com/anomalyco/opencode/releases/tag/v1.18.23) |
+
+---
+
+## Entries
+
+All entries reviewed 2026-12-22. Dates are release dates.
+
+### 2.6.7 — `run` hang fix · mini output
+
+Source: [`v2.6.7`](https://github.com/anomalyco/opencode/releases/tag/v2.6.7) (2026-12-22, latest and installed).
+
+- `opencode run` no longer hangs on queued prompts. → ✅ Cassy does not use `run`.
+- `opencode mini` keeps shell output visible and fixes duplicate lines. → ✅ unless `mini` is chosen
+  as the worker screen.
+- The gap table was measured on this version. → 🔧 see [order of work](#proposed-order-of-work).
+
+### 2.6.5–2.6.6 — Desktop and Web
+
+Sources: [`v2.6.6`](https://github.com/anomalyco/opencode/releases/tag/v2.6.6), [`v2.6.5`](https://github.com/anomalyco/opencode/releases/tag/v2.6.5) (2026-12-19 to 2026-12-20). → ⏭ nothing for Cassy.
+
+### 2.6.4 — shell defaults · middle-cut output
+
+Source: [`v2.6.4`](https://github.com/anomalyco/opencode/releases/tag/v2.6.4) (2026-12-18).
+
+- Shell commands now run with `TERM=dumb`, `NO_COLOR=1`, `GIT_TERMINAL_PROMPT=0`, `GIT_EDITOR=false`
+  and `GIT_SEQUENCE_EDITOR=false`. → 👀 good for unattended work, but a `git` step that opens an
+  editor now fails.
+- Long tool output is cut in the middle, keeping both ends. → 👀 a refusal in the middle of long
+  output can disappear.
+
+### 2.6.0–2.6.3 — deeper subagents · agents can create sessions
+
+Sources: [`v2.6.0`](https://github.com/anomalyco/opencode/releases/tag/v2.6.0), [`v2.6.1`](https://github.com/anomalyco/opencode/releases/tag/v2.6.1), [`v2.6.3`](https://github.com/anomalyco/opencode/releases/tag/v2.6.3) (2026-12-17).
+
+- Subagents may start their own subagents, and `session.create` and `session.prompt` are on by
+  default. → 👀 deny them for workers; Cassy cannot attribute that work.
+- Database changes are forward-only. → 👀 going back to an older 2.x needs a fresh database.
+- MCP tool descriptions are no longer cut at 2,048 characters. → ✅ helps the `cas` tools.
+
+### 2.5.0–2.5.1 — shared remote MCP connections
+
+Sources: [`v2.5.1`](https://github.com/anomalyco/opencode/releases/tag/v2.5.1), [`v2.5.0`](https://github.com/anomalyco/opencode/releases/tag/v2.5.0) (2026-12-09). Remote servers only; `cas serve` is
+local and stays one per worker. → ✅
+
+### 2.4.4–2.4.6 — MCP reconnects · required approvals
+
+Sources: [`v2.4.6`](https://github.com/anomalyco/opencode/releases/tag/v2.4.6), [`v2.4.5`](https://github.com/anomalyco/opencode/releases/tag/v2.4.5), [`v2.4.4`](https://github.com/anomalyco/opencode/releases/tag/v2.4.4) (2026-12-03 to 2026-12-08).
+
+- A dropped MCP server keeps its tools listed and reconnects on the next call. → 👀 `cas serve` can
+  restart without the worker noticing; its session identity must survive that.
+- With no default model, `run` and API clients use the most recent session's model. → 👀 another way
+  to land on the wrong model; always name one.
+- Approvals marked required are respected under `--auto`. → 👀 a worker can still stop on a question.
+- `-p` is short for `--prompt`. → ✅
+
+### 2.4.0–2.4.3 — partial lists after start · automations
+
+Sources: [`v2.4.3`](https://github.com/anomalyco/opencode/releases/tag/v2.4.3), [`v2.4.2`](https://github.com/anomalyco/opencode/releases/tag/v2.4.2), [`v2.4.1`](https://github.com/anomalyco/opencode/releases/tag/v2.4.1), [`v2.4.0`](https://github.com/anomalyco/opencode/releases/tag/v2.4.0)
+(2026-11-23 to 2026-11-29).
+
+- Plugins load in the background again, so right after start "a list can be empty or partial". → 🔧
+  this matches the startup-prompt failure in the gap table. Wait for readiness.
+- Automations let an agent schedule prompts and commands. → 👀 deny for workers.
+- Tool hooks receive `info`, and `codemode` when a script made the call. → 👀 use it in the plugin port.
+- `run` and `mini` use the real working folder instead of `PWD` (2.4.3). → ✅ Cassy sets both.
+
+### 2.3.0–2.3.2 — background subagents · `CLAUDE.md`
+
+Sources: [`v2.3.2`](https://github.com/anomalyco/opencode/releases/tag/v2.3.2), [`v2.3.1`](https://github.com/anomalyco/opencode/releases/tag/v2.3.1), [`v2.3.0`](https://github.com/anomalyco/opencode/releases/tag/v2.3.0) (2026-11-13 to 2026-11-18).
+
+- Subagents always run in the background and report later. → 👀 a session can go idle while its child
+  still works; do not read idle as finished.
+- `CLAUDE.md` is read again where there is no `AGENTS.md`. → ✅ this repository has both.
+- A summary for compaction is written in the background by default. → 👀 it is an extra model call,
+  which a one-request local server cannot run alongside the turn.
+
+### 2.2.0–2.2.7 — MCP wait · `codemode` · first releases-page 2.x
+
+Sources: [`v2.2.0`](https://github.com/anomalyco/opencode/releases/tag/v2.2.0) to [`v2.2.7`](https://github.com/anomalyco/opencode/releases/tag/v2.2.7) (2026-10-27 to 2026-11-10).
+
+- A model call waits up to 2 seconds for MCP servers still connecting (2.2.6). → 👀 a slow
+  `cas serve` start means the first turn has no `cas` tools.
+- A V1 MCP entry keeps its `codemode` setting. → 🔧 Cassy can add `codemode: false` without moving to
+  the native shape.
+- Denying `execute` lists every MCP and built-in tool directly. → 👀 confirmed live: 13 tools became
+  30, so prefer `codemode: false`.
+- 2.2.0 waited for plugins before listing agents; 2.4.0 describes going back to not waiting. → 👀
+
+### 2.0.26–2.1.4 — free models
+
+Source: `CHANGELOG.md` at `v2.6.7` (2026-10-08 to 2026-10-23); no GitHub releases.
+
+- Free hosted models are shown by default (2.1.0), and `OPENCODE_DISABLE_FREE_MODELS` hides them
+  (2.1.2). → 🔧 set it on every launch, together with the allowlist.
+- Agents gained worktree create, list and remove tools (2.0.27). → 👀 Cassy owns worktrees; deny them.
+
+### 2.0.0–2.0.25 — the 2.x break
+
+Source: tag `v2.0.0` (2026-09-11) and the migration guide at `v2.6.7`. No notes were published for
+these versions. → 🏗 see [what 2.0 broke](#what-20-broke).
+
+- `--session` accepted only an existing id in 2.0.0 and creates a missing one by 2.2.0 (source).
+
+### 1.19.0–1.19.6 — staying on 1.x
+
+Sources: [`v1.19.0`](https://github.com/anomalyco/opencode/releases/tag/v1.19.0) to [`v1.19.6`](https://github.com/anomalyco/opencode/releases/tag/v1.19.6) (2026-10-11 to 2026-11-17).
+
+- 1.x never offers 2.x as an ordinary update; `opencode upgrade --major` or the `/update` offer does.
+  → ✅ a machine still on 1.x stays there until someone chooses.
+- Session sharing is gone (1.19.1). → ✅ not used.
+
+### 1.18.24–1.18.35 — provider fixes
+
+Sources: [`v1.18.24`](https://github.com/anomalyco/opencode/releases/tag/v1.18.24) to [`v1.18.35`](https://github.com/anomalyco/opencode/releases/tag/v1.18.35) (2026-08-28 to 2026-10-06).
+
+- Header and stream timeouts default to five minutes (1.18.27). → ✅
+- Model requests carry session identity headers (1.18.34). → ✅
+- 1.x reads the 2.x config fields it supports (1.18.24), and accepts object plugin entrypoints
+  (1.18.29, from the plugin migration guide). → ✅ one plugin could serve both lines if ever needed.
+
+### 1.18.23 — seed floor
+
+Source: [`v1.18.23`](https://github.com/anomalyco/opencode/releases/tag/v1.18.23) (2026-08-25). The version behind Cassy's receipt. → 🟢 for 1.18.23
+only.

@@ -1051,18 +1051,44 @@ fn canonical_repo_lookup_failure_never_queries_implicit_repo_cas_28c8() {
     assert!(!receipt.contains("repository unresolved"), "{receipt}");
 }
 
+/// docs/review/pr-body.md is compiled into the binary: CI called it Rust while
+/// the merge gate asked only for Docs Lint.
+#[cfg(unix)]
 #[test]
-fn delivery_docs_paths_match_ci_classifier_cas_a9bd() {
-    for path in ["docs/guide.md", "README.md", "scripts/ci_tiers/README.md"] {
-        assert!(super::ci_docs_path(path), "{path}");
-    }
-    for path in [
-        "cas-cli/src/builtins/skills/guide.md",
-        ".github/workflows/ci.yml",
-        "scripts/ci_tiers/check.py",
-        "hub-web/app.vue",
+fn merge_gate_and_ci_agree_on_documentation_cas_0f70() {
+    let _env = crate::test_env_guard::TestEnvGuard::new();
+    let (repo, _, _) = delivery_ci_fixture(false, None);
+    let run = |program: &str, args: &[&str]| {
+        let output = crate::bounded_process::Command::new(program)
+            .current_dir(repo.path())
+            .args(args).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let commit = |path: &str, content: &str| {
+        let file = repo.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, content).unwrap();
+        run("git", &["add", path]);
+        run("git", &["-c", "user.name=CI fixture", "-c", "user.email=ci@example.test", "commit", "-qm", path]);
+    };
+    run("git", &["switch", "-q", "main"]);
+    commit("crates/cas-delivery/src/review_body.rs", "const BODY: &str = include_str!(\"../../../docs/review/pr-body.md\");\n");
+    for (path, class) in [
+        ("docs/review/pr-body.md", "rust-touched"),
+        ("cas-cli/src/builtins/skills/guide.md", "rust-touched"),
+        ("docs/guide.md", "docs-only"),
     ] {
-        assert!(!super::ci_docs_path(path), "{path}");
+        run("git", &["switch", "-qC", "factory/ci-fixture", "main"]);
+        commit(path, "changed\n");
+        let tip = run("git", &["rev-parse", "HEAD"]);
+        let ci = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/classify-ci-diff.sh");
+        assert_eq!(run("bash", &[ci, "main", &tip]), class, "{path}");
+        assert_eq!(
+            super::delivery_ci_commit("factory/ci-fixture", "main", repo.path()).unwrap(),
+            (tip.clone(), (class == "rust-touched").then_some(tip)),
+            "{path}"
+        );
     }
 }
 

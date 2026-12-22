@@ -223,12 +223,6 @@ pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, delivery
     }
 }
 
-/// Match the docs-only policy in scripts/classify-ci-diff.sh. Embedded source
-/// Markdown still affects compilation; unknown paths require code validation.
-pub(super) fn ci_docs_path(path: &str) -> bool {
-    !path.starts_with("cas-cli/src/") && (path.starts_with("docs/") || path.ends_with(".md"))
-}
-
 pub(super) fn ci_git(
     cwd: &Path,
     args: &[&str],
@@ -263,7 +257,7 @@ pub(super) fn delivery_ci_commit(
     cwd: &Path,
 ) -> Result<(String, Option<String>), String> {
     // One budget for the whole walk, so a long docs tail cannot multiply it.
-    let deadline = crate::bounded_process::Deadline::after(BRANCH_CI_LOOKUP_TIMEOUT);
+    let deadline = crate::bounded_process::Deadline::after(crate::git_evidence::CI_CLASS_TIMEOUT);
     let tip = ci_git(
         cwd,
         &["rev-parse", "--verify", &format!("{branch}^{{commit}}")],
@@ -277,26 +271,20 @@ pub(super) fn delivery_ci_commit(
     for line in String::from_utf8_lossy(&commits).lines() {
         let mut fields = line.split_whitespace();
         let Some(commit) = fields.next() else { continue };
-        let paths = if fields.nth(1).is_some() {
+        let Some(parent) = fields.next() else {
+            return Ok((tip, Some(commit.to_string())));
+        };
+        let base = if fields.next().is_some() {
             // A target-sync merge's first-parent diff includes code already
             // on the target. Compare with its common target ancestor instead,
             // keeping actual merge resolutions (including discarded target
             // edits) in the delivery's code-validation requirement.
             let target_ancestor_bytes = ci_git(cwd, &["merge-base", target, commit], deadline)?;
-            let target_ancestor = String::from_utf8_lossy(&target_ancestor_bytes);
-            ci_git(cwd, &["diff", "--name-only", "--no-renames", "-z", target_ancestor.trim(), commit], deadline)?
+            String::from_utf8_lossy(&target_ancestor_bytes).trim().to_string()
         } else {
-            ci_git(
-                cwd,
-                &["show", "--format=", "--name-only", "--no-renames", "-z", commit],
-                deadline,
-            )?
+            parent.to_string()
         };
-        if paths
-            .split(|byte| *byte == 0)
-            .filter(|path| !path.is_empty())
-            .any(|path| !ci_docs_path(&String::from_utf8_lossy(path)))
-        {
+        if !crate::git_evidence::docs_only_diff(cwd, &base, commit, deadline)? {
             return Ok((tip, Some(commit.to_string())));
         }
     }

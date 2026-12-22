@@ -20,6 +20,7 @@ pub(super) enum CloseVerificationDispatch {
 }
 
 // gate[N-10 notice]: Close-path verification dispatch creation
+// gate-audit[supervisor_recovery]: selector Records that a live supervisor may answer this dispatch; it never waives the ruling on the approach.
 pub(super) fn request_close_verification_dispatch(
     cas_root: &std::path::Path,
     task_id: &str,

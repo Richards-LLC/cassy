@@ -578,7 +578,7 @@ fn test_director_data_reports_open_requires_start_gates() {
     init_agent_store(cas_dir);
     init_event_store(cas_dir);
 
-    let mut prerequisite = create_test_task(
+    let prerequisite = create_test_task(
         "cas-7294",
         "Prerequisite",
         TaskStatus::InProgress,
@@ -587,7 +587,7 @@ fn test_director_data_reports_open_requires_start_gates() {
         Some("watchful-swan-31"),
     );
     for task in [
-        prerequisite.clone(),
+        prerequisite,
         create_test_task(
             "cas-1cd0",
             "Gate",
@@ -634,6 +634,7 @@ fn test_director_data_reports_open_requires_start_gates() {
     );
 
     for terminal in [TaskStatus::Cancelled, TaskStatus::Closed] {
+        let mut prerequisite = task_store.get("cas-7294").expect("Failed to get prerequisite");
         prerequisite.status = terminal;
         task_store
             .update(&prerequisite)

@@ -194,6 +194,7 @@ async fn cas_cb74_repaired_dependency_identity_drains_after_restart() {
     assert_eq!(reopened.list_all(10).unwrap()[0].retry_count, 5);
 
     // Simulate an explicit, verified ownership repair; sync must revalidate it.
+    let mut to = tasks.get(&to.id).unwrap();
     to.origin_project = Some(project.into());
     tasks.update(&to).unwrap();
     // Request revalidation now rather than wait for the normal inventory

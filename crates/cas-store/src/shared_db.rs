@@ -597,7 +597,18 @@ pub fn dedicated_connection(db_path: &Path) -> crate::Result<Arc<Mutex<Connectio
 /// open, it skips forced disk writes in tests.
 pub fn open_writable(db_path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(db_path)?;
-    skip_forced_writes_in_tests(&conn)?;
+    #[cfg(all(any(test, feature = "test-support"), debug_assertions))]
+    {
+        // The PRAGMA reads the database, so another connection's lock can
+        // block it. Never wait here: that connection just does real writes.
+        conn.busy_timeout(Duration::ZERO)?;
+        match skip_forced_writes_in_tests(&conn) {
+            Err(error) if !is_busy_error(&error) => return Err(error),
+            _ => {}
+        }
+        // The wait rusqlite gives every new connection.
+        conn.busy_timeout(Duration::from_secs(5))?;
+    }
     Ok(conn)
 }
 

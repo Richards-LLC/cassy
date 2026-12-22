@@ -86,7 +86,7 @@ pub(super) use close_context::gate_supervisor_authority_error;
 pub use close_context::ParkSource;
 pub mod close_proofs;
 pub use close_proofs::{assembly_proof_line};
-pub(crate) use close_proofs::{has_recorded_code_delivery, platform_risk_implausibility, retire_no_code_delivery_scope, shared_checkout_has_reviewable_changes, SharedCheckoutReviewScope, validate_supervisor_override};
+pub(crate) use close_proofs::{platform_risk_implausibility, retire_no_code_delivery_scope, shared_checkout_has_reviewable_changes, SharedCheckoutReviewScope, validate_supervisor_override};
 pub use close_proofs::VerificationSkipReason;
 use close_proofs::{
     BuildProofs, close_build_proofs, close_task_delivery_tip, concurrent_close_change,
@@ -147,7 +147,7 @@ use delivery_branch_resolution::{
     unpushed_delivery_tip_refusal,
 };
 pub mod merge_gate;
-pub use merge_gate::{delivery_branch_tip};
+pub use merge_gate::{delivery_branch_tip, delivery_tip};
 pub(crate) use merge_gate::{count_unmerged_against_targets, count_unmerged_factory_commits, MergeStateGateOutcome, parked_delivery_head, resolve_or_fetch_commit, run_factory_branch_merge_gate_with_attribution, TaskCommitAttribution};
 use merge_gate::{
     anchor_work_patches_equivalent_on_parent, commit_patches_cherry_equivalent_on_parent,

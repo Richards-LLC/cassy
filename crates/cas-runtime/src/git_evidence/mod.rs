@@ -350,8 +350,21 @@ pub fn git_commit_is_ancestor(
     answer.unwrap_or(false)
 }
 
+/// Where `commit` has landed: the ref of `target` that contains it (the fetched
+/// remote first, then the local branch) and that ref's tip. This is the one
+/// answer to "is this delivery on its target". `None` on any Git error.
+pub fn landed(repo_path: &std::path::Path, commit: &str, target: &str) -> Option<(String, String)> {
+    if commit.is_empty() || commit.starts_with('-') || !is_safe_git_refname(target) {
+        return None;
+    }
+    [format!("origin/{target}"), target.to_string()].into_iter().find_map(|reference| {
+        let tip = resolve_ref_commit_sha(repo_path, &reference)?;
+        git_commit_is_ancestor(repo_path, commit, &tip).then_some((reference, tip))
+    })
+}
+
 /// `git merge-base --is-ancestor`: `Some` only when git answered (exit 0 or 1).
-fn probe_ancestry(repo_path: &std::path::Path, commit: &str, descendant: &str) -> Option<bool> {
+pub fn probe_ancestry(repo_path: &std::path::Path, commit: &str, descendant: &str) -> Option<bool> {
     #[cfg(any(test, feature = "test-support"))]
     {
         ANCESTRY_PROBES.set(ANCESTRY_PROBES.get() + 1);

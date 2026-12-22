@@ -247,25 +247,18 @@ fn is_held(notes: &str) -> bool {
     held
 }
 
-/// GH #2278: a supervisor's structured hold for an external review covers
-/// this parked anchor until its deadline. A lapse or a re-park at another
-/// anchor makes the delivery actionable again.
+/// GH #2278: a supervisor's structured hold for an external review.
 fn merge_held(store: &dyn cas_store::TaskStore, task: &cas_types::Task, now: DateTime<Utc>) -> bool {
     store.get_execution_state(&task.id).ok().flatten()
-        .and_then(|state| serde_json::from_value::<cas_types::TaskMergeHold>(state.get("merge_hold")?.clone()).ok())
-        .is_some_and(|hold| hold.until > now
-            && task.deliverables.factory_branch_anchor.as_deref() == Some(hold.anchor.as_str()))
+        .and_then(|state| cas_types::TaskMergeHold::recorded(&state))
+        .is_some_and(|hold| hold.covers(task, now))
 }
 
 /// A parked delivery already on its recorded target waits for a receipt,
 /// not another local merge. Missing refs remain eligible for escalation.
 fn delivery_is_contained(repo: &Path, task: &cas_types::Task, target: &str) -> bool {
-    use crate::git_evidence::{git_commit_is_ancestor, resolve_ref_commit_sha};
-    let Some(anchor) = task.deliverables.factory_branch_anchor.as_deref()
-        .and_then(|anchor| resolve_ref_commit_sha(repo, anchor)) else { return false };
-    [target.to_string(), format!("origin/{target}")].iter()
-        .filter_map(|branch| resolve_ref_commit_sha(repo, branch))
-        .any(|tip| git_commit_is_ancestor(repo, &anchor, &tip))
+    task.deliverables.factory_branch_anchor.as_deref()
+        .is_some_and(|anchor| crate::git_evidence::landed(repo, anchor, target).is_some())
 }
 
 /// One watchdog sample for `session` at `now`.

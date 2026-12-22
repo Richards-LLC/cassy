@@ -1946,6 +1946,11 @@ async fn manual_epic_merge_with_approval_closes_on_reconcile_gh2282() {
     let mut env = TestEnvGuard::temp_home();
     let (f, supervisor, tasks) = parked_for(&mut env, "epic/gabber-train").await;
     let repo = f.dir.path();
+    // cas-9b06: on trunk but not on its epic, the close gate would refuse it,
+    // so the pass opens no review.
+    merge_into(repo, "main", BRANCH, "merge recovered worker into trunk");
+    crate::factory_delivery_wake::reconcile_contained(&repo.join(".cas"), "reconcile-fixture").await.unwrap();
+    assert!(cas_store::get_latest_verification_dispatch(&repo.join(".cas"), TASK).unwrap().is_none());
     merge_into(repo, "epic/gabber-train", BRANCH, "merge recovered worker");
     let review = Parameters(serde_json::from_value(serde_json::json!({
         "task_id": TASK, "dispatch_id": null, "status": "approved", "summary": "Reviewed the integrated delivery"

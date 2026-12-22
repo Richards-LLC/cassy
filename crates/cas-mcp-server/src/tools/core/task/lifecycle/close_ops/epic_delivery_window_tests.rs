@@ -181,7 +181,7 @@ fn branchless_no_code_epic_has_no_delivery_window_cas_04c6() {
     child.status = TaskStatus::Closed;
     child.deliverables.files_changed = vec!["child.rs".into()];
     let error =
-        close_task_delivery_tip(&epic, repo, None, None, has_recorded_code_delivery(&child), false)
+        close_task_delivery_tip(&epic, repo, None, None, child.deliverables.has_recorded_delivery(), false)
             .unwrap_err();
 
     epic.branch = Some("epic/missing".into());

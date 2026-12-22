@@ -27,8 +27,7 @@ pub trait DeliveryEvidence {
         &self, worktree: Option<String>, epic: Option<String>, epic_target: Option<String>, repo: &Path,
     ) -> Result<String, String>;
     fn default_branch(&self, repo: &Path) -> Result<String, String>;
-    fn delivery_branch(&self, repo: &Path, task: &Task) -> Option<String>;
-    fn delivery_tip(&self, repo: &Path, task: &Task, branch: &str) -> Option<String>;
+    fn delivery_tip(&self, repo: &Path, task: &Task) -> Option<String>;
     fn owns_tip(&self, repo: &Path, task: &Task, branch: &str, tip: &str) -> bool;
     fn owns_range_commit(&self, repo: &Path, task: &Task, commits: &str) -> bool;
     fn approved_merge_parents(&self, task: &Task) -> Vec<String>;

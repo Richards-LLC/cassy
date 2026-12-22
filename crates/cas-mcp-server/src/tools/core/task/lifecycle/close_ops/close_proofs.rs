@@ -357,17 +357,6 @@ pub(super) fn close_delivered_tip(
         .or_else(|| resolve_branch_sha(repo, "HEAD"))
 }
 
-/// Durable code evidence survives a deleted lane or a branchless parent.
-pub(crate) fn has_recorded_code_delivery(task: &Task) -> bool {
-    let delivery = &task.deliverables;
-    !delivery.files_changed.is_empty()
-        || delivery.commit_hash.is_some()
-        || delivery.merge_commit.is_some()
-        || delivery.delivery_pr_merge_commit.is_some()
-        || delivery.factory_branch_anchor.is_some()
-        || !delivery.historical_factory_branch_anchors.is_empty()
-}
-
 /// GH #2384: an operations-only epic has no structural range for the declared
 /// pre-close hook to lint. Neither it nor any child records a code delivery,
 /// every child is terminal and its epic verification is approved. Returns the
@@ -379,9 +368,9 @@ pub(super) fn ops_only_epic_close_note(
 ) -> Option<String> {
     let verdict = approved_epic_verdict?;
     (epic.task_type == TaskType::Epic
-        && !has_recorded_code_delivery(epic)
+        && !epic.deliverables.has_recorded_delivery()
         && !children.is_empty()
-        && children.iter().all(|child| child.is_terminal() && !has_recorded_code_delivery(child)))
+        && children.iter().all(|child| child.is_terminal() && !child.deliverables.has_recorded_delivery()))
     .then(|| format!(
         "decision: operations-only epic `{}`: {} child task(s) are terminal with no code \
          delivery and epic verification {verdict} is approved. It has no structural range \
@@ -452,10 +441,9 @@ pub(crate) fn retire_no_code_delivery_scope(
 /// methodology checks; it does not identify a recorded factory delivery.
 pub(super) fn has_delivery_to_measure(task: &Task) -> bool {
     task.assignee.is_some()
-        || has_recorded_code_delivery(task)
+        || task.deliverables.has_recorded_delivery()
         || task.deliverables.parked_branch.is_some()
         || !task.deliverables.handoff_branches.is_empty()
-        || task.deliverables.integration_batch.is_some()
 }
 
 /// Select one tip for the path, proof-base and snapshot consumers of close.
@@ -477,7 +465,7 @@ pub(super) fn close_task_delivery_tip(
             && receipt.is_none()
             && merged_anchor.is_none()
             && !epic_has_recorded_delivery
-            && !has_recorded_code_delivery(task)
+            && !task.deliverables.has_recorded_delivery()
         {
             return Ok(None);
         }

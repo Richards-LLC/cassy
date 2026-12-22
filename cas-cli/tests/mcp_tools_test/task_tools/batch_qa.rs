@@ -322,7 +322,7 @@ async fn recovering_a_branch_is_not_implementing_it_cas_f739() {
     git(&fx.repo, &["merge", "-q", "--no-ff", "-m", "Merge delivery", parked]);
     fx.staging = git(&fx.repo, &["rev-parse", "HEAD"]);
 
-    // Recovered and nothing added: v5.16.0's record, then the current one.
+    // Recovered and nothing added: the record without a head, then the current one.
     let current = format!("{}{head}", cas_store::BRANCH_RECOVERY_COMPLETED);
     for release in ["bounded supervisor branch recovery ended", &current] {
         sql.execute("UPDATE task_lease_history SET reason = ?1 WHERE agent_id = ?2 AND event_type = 'released'", [release, supervisor]).unwrap();

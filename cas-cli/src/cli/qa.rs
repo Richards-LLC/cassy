@@ -784,11 +784,13 @@ fn candidate(args: &CandidateArgs, cli: &Cli, cas_root: Option<&Path>) -> Result
         }
         return Ok(());
     }
-    ensure!(
-        !crate::harness_policy::is_worker_from_env(),
-        "a worker never builds a candidate in its own process; request it with \
-         `factory action=candidate_request task_id={task} revision=<sha>`"
-    );
+    // gate[G-185 cli]: Worker candidate build outside the queue
+    if crate::harness_policy::is_worker_from_env() {
+        anyhow::bail!(crate::gates::tag("G-185", format!(
+            "a worker never builds a candidate in its own process; request it with \
+             `factory action=candidate_request task_id={task} revision=<sha>`"
+        )));
+    }
     let _one_build_per_machine = crate::factory_candidate_queue::hold_machine_build_lock()?;
     // The builder imports sibling helpers whose own source-relative reads
     // must also come from --rev. Keep the caller's checkout untouched.

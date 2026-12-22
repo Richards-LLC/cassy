@@ -5,7 +5,6 @@
     "cas-cli/src/cli/factory/hold.rs#change#bail#let Some (refusal) = operator_action_refusal (\"<text>\" , \"<text>\" , caller ,)": 1,
     "cas-cli/src/cli/factory/mod.rs#execute#bail#let Some (refusal) = crate :: config :: operator_policy :: operator_action_refusal (\"<text>\" , \"<text>\" , & crate :: config :: operator_policy :: InvocationContext :: from_process () ,)": 1,
     "cas-cli/src/cli/qa.rs#author_override#bail#let Some (refusal) = operator_action_refusal (\"<text>\" , \"<text>\" , & InvocationContext :: from_process () ,)": 1,
-    "cas-cli/src/cli/qa.rs#candidate#ensure#std :: env :: var (\"CAS_AGENT_ROLE\") . ok () . as_deref () != Some (\"worker\")": 1,
     "cas-cli/src/cli/qa.rs#execute#bail#let Some (refusal) = operator_action_refusal (\"<text>\" , \"<text>\" , & InvocationContext :: from_process () ,)": 1,
     "cas-cli/src/epic_design_review.rs#lift#bail#let Some (refusal) = operator_action_refusal (\"<text>\" , \"<text>\" , & InvocationContext :: from_process () ,)": 1,
     "cas-cli/src/mcp/tools/core/agent_coordination/task_claiming.rs#cas_task_claim#Err#& task . assignee": 1,

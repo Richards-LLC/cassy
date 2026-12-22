@@ -232,6 +232,7 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
             "${local_sha:0:12}" "${failed_rows:-unknown}" "$attempt_logs" >&2
         status=1
     else
+        grep '^NOTICE: ' "$attempt_logs/gate.log" >&2
         rm -rf -- "$attempt_logs"
     fi
 done

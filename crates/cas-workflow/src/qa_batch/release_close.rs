@@ -800,7 +800,7 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence + ?Sized, O: From
                 anchors.push(anchor);
             }
             let tier_zero = delivery.anchor.as_deref().is_some_and(|anchor| {
-                !evidence.forces_verifier(&task)
+                !task.labels.iter().any(|label| label == cas_landing::review_tier::FORCE_VERIFIER_LABEL)
                     && (delivery.base_sha.as_deref() == Some(anchor)
                         || evidence.mechanical(&task, repo))
             });
@@ -815,7 +815,7 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence + ?Sized, O: From
                 return Err("REVIEW_MISSING".into());
             }
             let exempt = !report.covered() && delivery.membership != ReleaseMembership::ExplicitNoCode && no_review
-                && !evidence.forces_verifier(&task)
+                && !task.labels.iter().any(|label| label == cas_landing::review_tier::FORCE_VERIFIER_LABEL)
                 && (tier_zero || task.depth == cas_types::TaskDepth::Light
                     || crate::rapid_response::verification_was_exempted(root, repo, &task));
             let mut approved = !anchors.is_empty();
@@ -834,7 +834,7 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence + ?Sized, O: From
                         // without rewriting history during a cut preview.
                         && (task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Green
                             || (task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Advisory
-                                && evidence.green_ci(repo, anchor)))
+                                && cas_landing::branch_ci::delivery_tip_ci_conclusion(anchor, repo) == "success"))
                 }) {
                     return Err("LANE_CI_MISSING".into());
                 }

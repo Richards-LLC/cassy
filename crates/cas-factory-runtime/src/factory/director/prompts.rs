@@ -16,13 +16,14 @@ use crate::factory::director::events::DirectorEvent;
 pub mod merge_alerts;
 mod templates;
 
+pub use cas_notices::director_prompt::{MergeAlertEvidence, Prompt};
 use merge_alerts::is_merge_required_idle;
 pub use merge_alerts::{
     fresh_merge_alert_tip_evidence, merge_pipeline_action_guidance, pr_publication_guidance,
     refresh_ci_merge_signal, resolve_merge_target_for_task, target_is_protected_default,
 };
 pub use merge_alerts::{
-    MergeAlertEvidence, MergeAlertFreshness, check_merge_alert_freshness,
+    MergeAlertFreshness, check_merge_alert_freshness,
     check_merge_alert_freshness_for_task,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -617,69 +618,6 @@ pub fn revalidate_event_for_delivery_with_context(
                 worker: worker.clone(),
             }),
         _ => Some(event.clone()),
-    }
-}
-
-/// A prompt to be injected into an agent's terminal
-#[derive(Debug, Clone)]
-pub struct Prompt {
-    /// Immutable delivery identity for CI-completed signals. Final release
-    /// must not substitute a later tip from the reused worker lane.
-    pub merge_alert: Option<MergeAlertEvidence>,
-    /// Green CI intent assigned by the readiness producer, independent of prose.
-    pub merge_ready: bool,
-    /// Target agent name (worker name or "supervisor")
-    pub target: String,
-    /// Typed routing for a routine worker stall nudge; always uses the durable queue.
-    pub stall_nudge_task: Option<String>,
-    /// Prompt text to inject
-    pub text: String,
-    /// cas-ed6c/cas-38e3: `Some(worker)` when this prompt is a taskless-worker
-    /// alert about `worker` (`WorkerIdle` or `AgentRegistered`) — threaded down
-    /// to `deliver_to_worker` so the
-    /// queued inbox row can be tagged for later retraction
-    /// (`TeamsManager::prune_stale_idle_alerts`) if the worker gains a real
-    /// assignment before the recipient ever reads it. `None` for every
-    /// other prompt kind, INCLUDING MERGE REQUIRED alerts — those use
-    /// `retract_task` instead (see its doc).
-    pub retract_worker: Option<String>,
-    /// cas-e48f: `Some(task_id)` when this prompt is the actionable MERGE
-    /// REQUIRED / `AwaitingMerge` idle alert (`merge_required_idle_prompt_text`)
-    /// — threaded down to `deliver_to_worker` so the queued inbox row can be
-    /// tagged for later retraction (`TeamsManager::prune_stale_merge_alerts`)
-    /// if the merge lands, or the task leaves `AwaitingMerge`, before the
-    /// recipient ever reads it. Deliberately NOT `retract_worker`: a merge
-    /// alert's staleness is about this task's live unmerged-commit count
-    /// against the CURRENT epic tip, not about the named worker's assignment
-    /// state — a worker can be reassigned elsewhere while its own merge is
-    /// still genuinely outstanding, and a merge can land while the worker
-    /// stays idle with no new assignment at all. `None` for every other
-    /// prompt kind, including the plain informational (non-merge)
-    /// close-rejected idle wording, which still uses `retract_worker`.
-    pub retract_task: Option<String>,
-    /// Epic id carried by an `EpicAllSubtasksClosed` occurrence. The same id
-    /// drives the last-mile live-state check and best-effort retraction of an
-    /// unread Teams inbox row if the epic closes or a subtask reopens.
-    pub retract_epic: Option<String>,
-    /// Taskless worker prompts must be checked once more against a fresh
-    /// store snapshot immediately before their PTY/inbox injection. Epic
-    /// prompts use `retract_epic` for the same last-mile race; this field is
-    /// specific to worker-assignment currency.
-    pub drop_if_worker_assigned: Option<String>,
-    /// cas-ae6d (GH #100): this prompt is loss-intolerant — dropping it leaves
-    /// a worker parked with an assignment it was never told about, and the
-    /// event detector's `task_assigned_announced` guard guarantees no second
-    /// chance. The daemon routes such a prompt through the durable
-    /// `prompt_queue` (readiness-gated + retrying) whenever the recipient's
-    /// channel is a PTY that cannot take it right now, and re-queues it if a
-    /// direct attempt fails or is deferred. `false` for informational prompts,
-    /// which keep their historical one-shot delivery.
-    pub durable_retry: bool,
-}
-
-impl Prompt {
-    pub fn is_merge_ready(&self) -> bool {
-        self.merge_ready && self.merge_alert.is_some()
     }
 }
 

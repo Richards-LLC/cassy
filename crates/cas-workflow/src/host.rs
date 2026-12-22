@@ -24,7 +24,6 @@ pub trait WorkflowHost:
     + crate::factory_capacity_wait::FactoryCapacityHooks
     + crate::factory_ci_retry::CiRetryHooks
     + crate::factory_delivery_wake::DeliveryWakeHooks
-    + crate::factory_isolation::IsolationHooks
     + crate::factory_review_scratch::ReviewScratchHooks
     + crate::factory_session_scope::SessionScopeHooks
     + crate::factory_target_cache::TargetCacheHooks
@@ -34,10 +33,8 @@ pub trait WorkflowHost:
     + crate::qa_batch::integration::DeliveryEvidence
     + crate::qa_batch::integration::ReviewEvidence
     + crate::qa_impact::io::ImpactHooks
-    + crate::qa_post_release::PostReleaseHooks
     + crate::qa_walk_progress::WalkHooks
     + crate::quality_ledger::QualityHooks
-    + crate::rapid_response::VerificationCycle
     + crate::release_reconcile::ReleaseHooks
     + crate::state_snapshot::host::SnapshotHooks
     + crate::supervisor_auto_clear::AutoClearHooks

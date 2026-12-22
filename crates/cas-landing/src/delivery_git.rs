@@ -1,5 +1,5 @@
 //! Immutable Git reads shared by a release's member measurements (cas-ac43).
-use super::epic_measurement::CommandExt as _;
+use crate::git_evidence::measurement::CommandExt as _;
 use std::collections::HashMap;
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::sync::{Mutex, OnceLock};
 const LIMIT: usize = 4096;
 type Key = (PathBuf, String);
 
-pub(super) fn oid(value: &str) -> bool {
+pub fn oid(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
@@ -18,13 +18,13 @@ static COMMITS: OnceLock<Mutex<HashMap<Key, String>>> = OnceLock::new();
 
 /// Movable refs are always resolved again. Only successful immutable-object
 /// reads are reused; errors, missing objects and expired budgets stay retryable.
-pub(super) fn commit(repo: &Path, reference: &str) -> Option<String> {
+pub fn commit(repo: &Path, reference: &str) -> Option<String> {
     let key = (repo.to_path_buf(), reference.to_string());
     let cache = COMMITS.get_or_init(Default::default);
     if oid(reference) {
         if let Some(value) = cache.lock().ok().and_then(|cache| cache.get(&key).cloned()) { return Some(value); }
     }
-    let value = super::resolve_branch_sha(repo, &format!("{reference}^{{commit}}"))?;
+    let value = crate::git_evidence::resolve_branch_sha(repo, &format!("{reference}^{{commit}}"))?;
     if oid(reference) && let Ok(mut entries) = cache.lock() {
         if entries.len() >= LIMIT { entries.clear(); }
         entries.insert(key, value.clone());
@@ -33,16 +33,16 @@ pub(super) fn commit(repo: &Path, reference: &str) -> Option<String> {
 }
 
 #[derive(Clone)]
-pub(super) struct Facts {
-    pub(super) parents: Vec<String>,
-    pub(super) message: String,
-    pub(super) epoch: String,
-    pub(super) paths: Vec<String>,
+pub struct Facts {
+    pub parents: Vec<String>,
+    pub message: String,
+    pub epoch: String,
+    pub paths: Vec<String>,
 }
 
 static FACTS: OnceLock<Mutex<HashMap<Key, Facts>>> = OnceLock::new();
 
-pub(super) fn facts(repo: &Path, sha: &str) -> Option<Facts> {
+pub fn facts(repo: &Path, sha: &str) -> Option<Facts> {
     FACTS.get()?.lock().ok()?.get(&(repo.to_path_buf(), sha.to_string())).cloned()
 }
 
@@ -50,7 +50,7 @@ pub(super) fn facts(repo: &Path, sha: &str) -> Option<Facts> {
 /// `show`, `rev-parse` and `diff` children. Any malformed batch falls back to
 /// the existing probes. Raw records consume their path separately, so a
 /// filename that looks like an object ID cannot become a record boundary.
-pub(super) fn prime(repo: &Path, commits: &[String]) {
+pub fn prime(repo: &Path, commits: &[String]) {
     let missing: Vec<_> = commits.iter().filter(|sha| oid(sha) && facts(repo, sha).is_none()).collect();
     if missing.is_empty() { return; }
     let read = || -> Option<Vec<(String, Facts)>> {
@@ -104,7 +104,7 @@ pub(super) fn prime(repo: &Path, commits: &[String]) {
     }
 }
 
-pub(super) fn text(repo: &Path, args: &[&str]) -> Option<String> {
+pub fn text(repo: &Path, args: &[&str]) -> Option<String> {
     match args {
         ["show", "-s", format, sha] => {
             if let Some(facts) = facts(repo, sha) {

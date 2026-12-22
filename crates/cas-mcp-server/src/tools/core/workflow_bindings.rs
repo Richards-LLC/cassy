@@ -23,7 +23,7 @@ pub(super) fn run_harness(
         input,
         output,
         transcript,
-        crate::host::host().dispatch_timing(),
+        cas_notices::timing::DispatchTiming::FACTORY,
     )
 }
 

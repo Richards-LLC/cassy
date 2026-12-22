@@ -15,43 +15,19 @@ use crate::git_evidence::landed;
 
 pub use crate::host::Application;
 
-// `default_branch` and `parent_branch` share their names with
-// `DeliveryEvidence`'s, which `Application` also reaches, so calls to them
-// name this trait.
 pub trait DeliveryWakeHooks {
     fn worker_supervisor_id(&self, agents: &dyn AgentStore, session: Option<&str>) -> Option<String>;
     fn live_session_supervisors(&self, agents: &dyn AgentStore, session: &str) -> Vec<String>;
     fn notice_recipient_id(&self, agents: &dyn AgentStore, session: Option<&str>) -> String;
-    fn supervisor_prefix(&self) -> &'static str;
 
-    fn default_branch(&self, project: &Path) -> Result<String, String>;
-    fn effective_work_target(&self, task: &Task, epic: Option<&Task>) -> Option<WorkTarget>;
-    fn parent_branch(
-        &self, worktree: Option<String>, epic_branch: Option<String>, epic_target: Option<String>,
-        project: &Path,
-    ) -> Result<String, String>;
-    /// The default branch `task` merges into when its merge is lead-only (G-177), as `worktree_merge` resolves it.
-    fn lead_only_merge_target(&self, root: &Path, task: &Task) -> Option<String>;
-    fn branch_matches(&self, branch: &str, assignee: &str, task_id: &str) -> bool;
-    fn commit_claims_another_task(&self, project: &Path, sha: &str, task: &Task) -> bool;
-    fn task_owned_by_project(&self, task: &Task, root: &Path, project_id: Option<&str>) -> bool;
     fn normalize_target(&self, target: &str) -> String;
     fn local_workflow_defined(&self, project: &Path, selector: &str) -> bool;
-    /// Current CI conclusion for a delivery tip (`"success"`, `"failure"`, `"pending"`, `"unknown"`).
-    fn tip_ci_state(&self, project: &Path, sha: &str) -> &'static str;
     fn git_probe(&self, project: &Path, args: &[&str]) -> Option<GitProbe>;
-    fn published_tip(&self, project: &Path, task: &Task) -> Option<(String, String)>;
-    fn pushed_continuation(&self, project: &Path, task: &Task) -> Option<(String, String)>;
     /// Offer parked deliveries to the target's landing queue for review checks.
     /// A no-op unless the target lands on receipts.
     fn stage_landing_candidates(
         &self, root: &Path, project: &Path, target: &str, parked: &[Parked], tried: &[String],
     ) -> Result<Option<ProvenCandidate>, String>;
-
-    fn close_approved(
-        &self, root: &Path, dispatch: Option<&cas_types::VerificationDispatch>,
-        legacy: Option<&cas_types::Verification>,
-    ) -> cas_store::Result<bool>;
     /// A reconciler acting as `agent`.
     fn reconciler(&self, root: &Path, agent: &Agent) -> Result<Box<dyn DeliveryReconciler>>;
 }
@@ -197,7 +173,8 @@ pub fn crown_merge(root: &Path, task: &Task) -> Option<(crate::cloud::crown::Hol
     if holder.expires_at <= chrono::Utc::now() {
         return None;
     }
-    Some((holder, DeliveryWakeHooks::lead_only_merge_target(&*Application, root, task)?))
+    let tasks = crate::store::open_task_store(root).ok()?;
+    Some((holder, cas_landing::merge_target::lead_only_merge_target(root, tasks.as_ref(), task)?))
 }
 
 /// Serialize competing park/message/CI observations before pending-row dedup.
@@ -274,22 +251,27 @@ pub fn plan_task(root: &Path, task: &Task, actor: &str) -> Result<Option<ArmPlan
     let has_ci_workflow = !published(task) && landed(&project, sha, &target).is_none()
         && Application.local_workflow_defined(&project, "CI");
     let ci_state = (has_ci_workflow && task.delivery_mode == cas_types::DeliveryMode::PushBranch)
-        .then(|| Application.tip_ci_state(&project, sha));
+        .then(|| tip_ci_state(&project, sha));
     let ci = has_ci_workflow
         && !cas_factory::task_merge_in_flight(root, task)
         && !matches!(ci_state, Some("success" | "failure"));
     Ok(Some(ArmPlan { supervisor, task: task.id.clone(), sha: sha.to_string(), target, ci, ci_state }))
 }
 
+/// Current CI conclusion for a delivery tip (`"success"`, `"failure"`, `"pending"`, `"unknown"`).
+fn tip_ci_state(project: &Path, sha: &str) -> &'static str {
+    cas_landing::branch_ci::standing_ci_reads(|| cas_landing::branch_ci::delivery_tip_ci_conclusion(sha, project))
+}
+
 fn delivery_target(root: &Path, tasks: &dyn TaskStore, task: &Task) -> Result<(String, Option<WorkTarget>)> {
     let epic = tasks.get_parent_epic(&task.id)?;
-    if let Some(target) = Application.effective_work_target(task, epic.as_ref()) {
+    if let Some(target) = cas_landing::close_target::effective_close_work_target(task, epic.as_ref()) {
         return Ok((target.target_branch.clone(), Some(target)));
     }
     let worktree_parent = task.worktree_id.as_deref().and_then(|id|
         crate::store::open_worktree_store(root).ok()?.get(id).ok().map(|worktree| worktree.parent_branch));
-    let target = DeliveryWakeHooks::parent_branch(
-        &*Application, worktree_parent, epic.as_ref().and_then(|parent| parent.branch.clone()),
+    let target = cas_landing::close_target::resolve_close_parent_branch(
+        worktree_parent, epic.as_ref().and_then(|parent| parent.branch.clone()),
         epic.as_ref().and_then(|parent| parent.deliverables.work_target.as_ref().map(|target| target.target_branch.clone())),
         root.parent().unwrap_or(root),
     ).map_err(anyhow::Error::msg)?;
@@ -358,7 +340,7 @@ pub fn start_only_tip<'a>(root: &Path, task: &'a Task) -> Option<(&'a str, Strin
     let project = root.parent().unwrap_or(root);
     let branch = start.branch.as_str();
     if !full_sha(&start.base_sha)
-        || !Application.branch_matches(branch, &start.assignee, &task.id)
+        || !cas_landing::delivery_branch::task_delivery_branch_matches(branch, &start.assignee, &task.id)
         || !repo_answers_to(project, &start.work_target.repo_selector)
     {
         return None;
@@ -368,7 +350,9 @@ pub fn start_only_tip<'a>(root: &Path, task: &'a Task) -> Option<(&'a str, Strin
         && !delivery.historical_factory_branch_anchors.iter().any(|old| {
             full_sha(old) && git_commit_is_ancestor(project, &sha, old)
         })
-        && !Application.commit_claims_another_task(project, &sha, task)).then_some((branch, sha))
+        && !cas_landing::other_task::commit_claims_another_task(
+            project, &sha, &cas_landing::commit_identity::task_commit_identity(task, None),
+        )).then_some((branch, sha))
 }
 
 pub fn ready_delivery_contained(root: &Path, tasks: &dyn TaskStore, task: &Task) -> bool {
@@ -388,7 +372,7 @@ pub fn ready_delivery_contained(root: &Path, tasks: &dyn TaskStore, task: &Task)
 
     let Ok((repo, target)) = delivery_context(root, tasks, task) else { return false };
     let integration = crate::config::Config::configured_epic_base_branch(&repo);
-    let trunk = DeliveryWakeHooks::default_branch(&*Application, &repo).ok();
+    let trunk = cas_landing::task_target::resolve_default_branch(&repo).ok();
     let mut seen = std::collections::HashSet::new();
     [Some(target.as_str()), integration.as_deref(), trunk.as_deref()]
         .into_iter().flatten().map(|target| Application.normalize_target(target))
@@ -439,7 +423,7 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
         else { continue };
         let verification_active = active(&task.id);
         if (verification_active && !holds_crown)
-            || !Application.task_owned_by_project(&task, root, project_id.as_deref())
+            || !cas_landing::project_ownership::task_owned_by_project(&task, root, project_id.as_deref())
         {
             continue;
         }
@@ -451,7 +435,7 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
                     let has_ci_workflow = !published(&task) && landed.is_none()
                         && Application.local_workflow_defined(&project, "CI");
                     let ci_state = (has_ci_workflow && task.delivery_mode == cas_types::DeliveryMode::PushBranch)
-                        .then(|| Application.tip_ci_state(&project, anchor));
+                        .then(|| tip_ci_state(&project, anchor));
                     arm_plan(root, &ArmPlan {
                         supervisor: supervisor.clone(),
                         task: task.id.clone(),
@@ -498,11 +482,12 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
             crate::factory_ci_retry::clean_landed_candidate_ci(&project, branch, anchor);
         }
         crate::deterministic_red::release_fix(root, anchor);
-        let approved = Application.close_approved(
+        let approved = cas_landing::verification_cycle::close_cycle_verdict(
             root,
             cas_store::get_latest_verification_dispatch(root, &task.id)?.as_ref(),
             verifications.get_latest_for_task(&task.id)?.as_ref(),
-        )?;
+        )?
+        .is_some_and(|verdict| verdict.status == cas_types::VerificationStatus::Approved);
         if !approved && in_flight >= RECONCILE_IN_FLIGHT { continue }
         let core = match &core {
             Some(core) => core,
@@ -533,7 +518,7 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
         )?;
     }
     if recoveries.is_empty() { return Ok(()) }
-    let prefix = Application.supervisor_prefix();
+    let prefix = cas_factory_ops::tool_prefix::supervisor_prefix();
     for ((_, kind), (recipient, action, mut entries)) in recoveries {
         entries.sort();
         let detail = entries.iter().map(|entry| match &entry.recovery {
@@ -617,7 +602,7 @@ fn retired_target(
 ) -> Option<TargetRecovery> {
     if task.delivery_mode == cas_types::DeliveryMode::LocalMerge { return None }
     let git = |args: &[&str]| Application.git_probe(project, args);
-    let trunk = Application.normalize_target(&DeliveryWakeHooks::default_branch(&*Application, project).ok()?);
+    let trunk = Application.normalize_target(&cas_landing::task_target::resolve_default_branch(project).ok()?);
     let origin = |branch: &str| format!("refs/remotes/origin/{branch}");
     if !git(&["rev-parse", "--verify", "--quiet", &origin(&trunk)])?.success { return None }
     let epic = tasks.get_parent_epic(&task.id).ok()?;
@@ -669,7 +654,7 @@ fn session_supervisor(root: &Path, session: &str) -> Result<Option<Agent>> {
 fn parked_in_project(root: &Path, task: &Task, project_id: Option<&str>) -> bool {
     task.task_type != cas_types::TaskType::Epic
         && task.deliverables.green_merge_commit.is_none()
-        && Application.task_owned_by_project(task, root, project_id)
+        && cas_landing::project_ownership::task_owned_by_project(task, root, project_id)
 }
 
 /// A local reminder does not confer merge authority on the worker's host.
@@ -695,7 +680,7 @@ pub fn follow_parked_pushes(root: &Path, session: &str) -> Result<()> {
     for task in tasks.list(Some(TaskStatus::AwaitingMerge))? {
         if !parked_in_project(root, &task, project_id.as_deref()) { continue }
         let Ok((project, target)) = delivery_context(root, tasks.as_ref(), &task) else { continue };
-        let Some((branch, tip)) = Application.pushed_continuation(&project, &task) else { continue };
+        let Some((branch, tip)) = cas_landing::delivery_branch::pushed_continuation(&project, &task) else { continue };
         if !owned_by(root, &task, &supervisor) { continue }
         // The push is the worker's act; the advance is made as the worker so
         // its lifecycle wake reaches the supervisor.
@@ -778,7 +763,7 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
         let Ok((project, target)) = delivery_context(root, tasks.as_ref(), &task) else { continue };
         // The published tip, not the anchor: a push `follow_parked_pushes` refuses
         // to adopt leaves the anchor behind, and its green tip still wants a merge.
-        let Some((branch, tip)) = Application.published_tip(&project, &task) else { continue };
+        let Some((branch, tip)) = cas_landing::delivery_branch::published_tip(&project, &task) else { continue };
         let Some(green_at) = runs.iter().map(CiRunEvidence::delivery_evidence)
             .filter(|run| run.name == "CI" && run.event == "push" && run.head_branch == branch && run.head_sha == tip)
             .max_by_key(|run| (run.id, run.run_attempt))
@@ -806,7 +791,7 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
             }
             _ => "no merge was attempted".into(),
         };
-        let prefix = Application.supervisor_prefix();
+        let prefix = cas_factory_ops::tool_prefix::supervisor_prefix();
         crate::supervisor_notices::enqueue_once(
             root, &crate::supervisor_notices::Recipient::agent(&supervisor), "green_unmerged_delivery",
             &format!(

@@ -947,7 +947,6 @@ pub mod host {
         /// Queue source of the supervisor's startup brief.
         fn startup_source(&self) -> &'static str;
 
-        fn answered_blocker_alert(&self, root: &Path, row: &QueuedPrompt) -> bool;
         fn operator_clock(&self) -> String;
         fn owns_factory_inbox(&self, input: &HookInput) -> bool;
         fn is_peer_copy(&self, prompt: &str) -> bool;
@@ -964,7 +963,7 @@ pub mod host {
             session,
             recipient,
             Application.stall_windows(),
-            |root, row| Application.answered_blocker_alert(root, row),
+            cas_factory_ops::answered_blocker::answered_blocker_alert,
             |root| {
                 crate::provider_quota::read_for_root(Some(root), true)
                     .format_compact_summary(chrono::Utc::now())

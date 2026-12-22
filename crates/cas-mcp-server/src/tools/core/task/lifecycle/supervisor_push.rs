@@ -22,6 +22,13 @@ use std::path::Path;
 use super::TaskLifecycleGateError;
 use crate::server::CasCore;
 use crate::store::{open_prompt_queue_store, open_supervisor_queue_store};
+pub use cas_notices::close_recovery::{
+    ApprovedCloseRecovery, queue_approved_verification_close_recovery, route_held_no_delivery_close,
+};
+pub use cas_notices::provenance::{LIFECYCLE_SOURCE_PREFIX, is_lifecycle_wake_source};
+pub use cas_notices::supervisors::{OwningSupervisor, resolve_notice_recipient, resolve_owning_supervisor};
+use cas_notices::supervisors::{best_supervisor, session_metadata_supervisor_name};
+pub use cas_notices::timing::EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS;
 pub use cas_observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX;
 
 /// Named lifecycle transitions that must push to the owning supervisor.
@@ -80,9 +87,6 @@ impl LifecycleTransition {
     }
 }
 
-/// Non-waking counterpart of [`LIFECYCLE_WAKE_SOURCE_PREFIX`].
-pub const LIFECYCLE_SOURCE_PREFIX: &str = "lifecycle:";
-
 /// `prompt_queue.source` for one lifecycle notification, encoding whether the
 /// transition may wake an idle supervisor (cas-f02b).
 ///
@@ -95,11 +99,6 @@ pub fn lifecycle_prompt_source(kind: LifecycleTransition, notification_id: i64) 
         LIFECYCLE_SOURCE_PREFIX
     };
     format!("{prefix}{notification_id}")
-}
-
-/// Whether a queued prompt's `source` marks it as a supervisor wake signal.
-pub fn is_lifecycle_wake_source(source: &str) -> bool {
-    source.starts_with(LIFECYCLE_WAKE_SOURCE_PREFIX)
 }
 
 /// Result of a lifecycle push attempt.
@@ -312,91 +311,6 @@ pub fn queue_auto_unblock_worker_wake(
         prompt_id,
         dedupe_key,
     })
-}
-
-/// The exact verdict is durable before this is called. Any remaining ordinary
-/// close belongs to its supervisor, never to a worker forbidden to re-close.
-// gate[N-20 notice]: Approved verdict close recovery
-pub fn queue_approved_verification_close_recovery(
-    cas_root: &Path,
-    task: &cas_types::Task,
-    dispatch: &cas_types::VerificationDispatch,
-) -> Result<ApprovedCloseRecovery, String> {
-    let dispatch_id = &dispatch.id;
-    if dispatch.task_id != task.id {
-        return Err("close recovery dispatch belongs to another task".into());
-    }
-    let held = super::merge_close::no_delivery_close_hold(&task.notes, dispatch_id);
-    let eligible = match task.status {
-        TaskStatus::InProgress | TaskStatus::AwaitingMerge => true,
-        TaskStatus::Blocked => {
-            held.is_some()
-                || super::super::block_hold::blocked_only_by_verification_wait(cas_root, &task.id, dispatch_id)
-        }
-        _ => false,
-    };
-    if !eligible {
-        return Ok(ApprovedCloseRecovery::NotQueued(match task.status {
-            TaskStatus::Blocked => format!(
-                "task {} is blocked by a hold other than the verification wait for {dispatch_id}; the supervisor must resolve that hold before ordinary close",
-                task.id
-            ),
-            status => format!("task {} is {status}", task.id),
-        }));
-    }
-    let agents = crate::store::open_agent_store(cas_root).map_err(|error| error.to_string())?;
-    let rows = agents.list(None).map_err(|error| error.to_string())?;
-    let recipient = crate::supervisor_notices::resolve(&rows, Some(&dispatch.owner_agent_id), None);
-    let prefix = rows.iter().find(|agent| agent.id == recipient.id)
-        .and_then(crate::harness_policy::agent_tool_prefix).unwrap_or("");
-    let head = dispatch.repository.as_ref()
-        .map(|proof| format!(" Bound head: {}.", proof.head_commit))
-        .unwrap_or_default();
-    let lead = if held.is_some() { "Approved, close stranded: " } else { "" };
-    let hold = held.map(|gate| format!(" Automatic close held: {gate}")).unwrap_or_default();
-    let detail = format!(
-        "{lead}Verification approved for task {} (exact dispatch {dispatch_id}).{head}{hold} Supervisor recovery: inspect the live task and run {prefix}task action=close id={} through the ordinary gates, without supervisor_override. Resolve any independent hold first. {recovery}",
-        task.id, task.id,
-        recovery = super::close_ops::gate_text::SUPERVISOR_CLOSE_RECOVERY,
-    );
-    crate::supervisor_notices::enqueue(
-        cas_root, &recipient, "verification_close_recovery", &detail, dispatch_id,
-    ).map_err(|error| error.to_string())?;
-    Ok(ApprovedCloseRecovery::Queued)
-}
-
-pub fn route_held_no_delivery_close(
-    root: &Path,
-    task_id: &str,
-) -> anyhow::Result<bool> {
-    use cas_types::{VerificationDispatchState, VerificationStatus, VerificationType};
-
-    let tasks = crate::store::open_task_store_local(root)?;
-    let task = match tasks.get(task_id) {
-        Ok(task) => task,
-        Err(cas_store::StoreError::TaskNotFound(_)) => return Ok(false),
-        Err(error) => return Err(error.into()),
-    };
-    let Some(intent) = task.deliverables.no_delivery_close_intent.as_ref().filter(|intent|
-        task.status == TaskStatus::InProgress && task.assignee == intent.assignee
-        && super::merge_close::no_delivery_close_hold(&task.notes, &intent.dispatch_id).is_some())
-    else { return Ok(false); };
-    let Some(dispatch) = cas_store::get_latest_verification_dispatch(root, task_id)?.filter(|dispatch|
-        dispatch.id == intent.dispatch_id && dispatch.state == VerificationDispatchState::Resolved)
-    else { return Ok(false); };
-    let approved = cas_store::get_verification_for_dispatch(root, &dispatch.id)?
-        .is_some_and(|verdict| verdict.task_id == task_id
-            && verdict.status == VerificationStatus::Approved
-            && verdict.verification_type == VerificationType::Task);
-    if !approved { return Ok(false); }
-    Ok(matches!(queue_approved_verification_close_recovery(root, &task, &dispatch)
-        .map_err(anyhow::Error::msg)?, ApprovedCloseRecovery::Queued))
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum ApprovedCloseRecovery {
-    Queued,
-    NotQueued(String),
 }
 
 /// Completion of a saved no-delivery or no-code close is quiet and dispatch-idempotent.
@@ -872,80 +786,6 @@ pub struct LifecycleOutboxDrainReport {
     pub errors: Vec<String>,
 }
 
-/// Owning supervisor identity for lifecycle push.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OwningSupervisor {
-    /// Agent id used as `supervisor_queue.supervisor_id` (matches worker_died /
-    /// queue_poll conventions — supervisors poll by agent id).
-    pub agent_id: String,
-    /// Display/pane name (for payloads and diagnostics).
-    pub name: String,
-}
-
-/// Resolve the owning supervisor for a factory session.
-///
-/// Session isolation: only agents with `role == Supervisor` and matching
-/// `factory_session` (via [`Agent::visible_to_factory_session`]) are considered.
-/// Requires Active/Idle and a fresh heartbeat, then prefers registration recency.
-pub fn resolve_owning_supervisor(
-    agent_store: &dyn AgentStore,
-    factory_session: Option<&str>,
-) -> Option<OwningSupervisor> {
-    let agents = agent_store.list(None).ok()?;
-    best_supervisor(
-        agents
-            .into_iter()
-            .filter(|a| a.role == AgentRole::Supervisor)
-            .filter(|a| a.visible_to_factory_session(factory_session))
-            .collect(),
-    )
-}
-
-/// The supervisor row a relay should address among `candidates`.
-fn best_supervisor(mut candidates: Vec<cas_types::Agent>) -> Option<OwningSupervisor> {
-    candidates.retain(crate::supervisor_notices::is_live);
-    if candidates.is_empty() {
-        return None;
-    }
-    // Prefer Active/Idle over stale; then the SUCCESSOR identity; then stable
-    // name order.
-    //
-    // cas-7787 (GH #160): the recency tiebreak is load-bearing, not cosmetic.
-    // A supervisor whose Claude session restarts mid-factory-session
-    // re-registers under the same pane name with a NEW agent id (in the
-    // reported session, `smooth-octopus-84` ended up with four rows —
-    // d3556091 from before the restart, then 3f2b69fa and ad32fcde registered
-    // 157ms apart at 18:45:07). The old ordering broke that tie on `name` then
-    // `id`, i.e. lexicographically on a UUID — an arbitrary coin flip that can
-    // hand every subsequent relay to the identity the operator has already
-    // walked away from. Ordering by registration recency makes the successor
-    // session win deterministically, so a relay emitted after a restart is
-    // addressed to the supervisor that actually exists.
-    candidates.sort_by(|a, b| {
-        use cas_types::AgentStatus;
-        let rank = |s: &AgentStatus| match s {
-            AgentStatus::Active => 0,
-            AgentStatus::Idle => 1,
-            _ => 2,
-        };
-        rank(&a.status)
-            .cmp(&rank(&b.status))
-            .then_with(|| b.registered_at.cmp(&a.registered_at))
-            .then_with(|| b.last_heartbeat.cmp(&a.last_heartbeat))
-            .then_with(|| a.name.cmp(&b.name))
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    let sup = &candidates[0];
-    Some(OwningSupervisor {
-        agent_id: sup.id.clone(),
-        name: if sup.name.is_empty() {
-            sup.id.clone()
-        } else {
-            sup.name.clone()
-        },
-    })
-}
-
 /// The supervisor a worker of `factory_session` reports to (GH #1171).
 ///
 /// [`resolve_owning_supervisor`] needs a supervisor row stamped with the same
@@ -1021,21 +861,6 @@ pub(crate) fn resolve_worker_supervisor_from_agents(
     Err("no_session_owner")
 }
 
-/// Owner notices may cross local supervisor sessions; worker operations may not.
-pub fn resolve_notice_recipient(
-    agent_store: &dyn AgentStore,
-    session: Option<&str>,
-) -> crate::supervisor_notices::Recipient {
-    if let Some(owner) = resolve_owning_supervisor(agent_store, session)
-        && let Ok(agent) = agent_store.get(&owner.agent_id)
-    {
-        return crate::supervisor_notices::Recipient::agent(&agent);
-    }
-    let agents = agent_store.list(None).unwrap_or_default();
-    let name = session.and_then(session_metadata_supervisor_name);
-    crate::supervisor_notices::resolve(&agents, name.as_deref(), session)
-}
-
 fn lifecycle_notice_owner(
     agents: &dyn AgentStore,
     session: Option<&str>,
@@ -1066,24 +891,6 @@ fn lifecycle_owner_or_successor(
     })?;
     let recipient = crate::supervisor_notices::Recipient::agent(&agents.get(&owner.agent_id).ok()?);
     Some((owner, recipient))
-}
-
-/// The supervisor name a factory session's metadata file records, if any.
-fn session_metadata_supervisor_name(session: &str) -> Option<String> {
-    // The session id comes from the agent registry; never let it name a path
-    // outside the sessions directory.
-    if session.contains('/') || session.contains('\\') || session.contains("..") {
-        return None;
-    }
-    let text = std::fs::read_to_string(cas_runtime::factory_session::metadata_path(session)).ok()?;
-    let metadata: serde_json::Value = serde_json::from_str(&text).ok()?;
-    metadata
-        .get("supervisor")?
-        .get("name")?
-        .as_str()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
 }
 
 /// Resolve the factory session represented by a lifecycle actor.
@@ -1468,10 +1275,6 @@ fn emit_task_lifecycle_transition_in_project(
         Ok(LifecyclePushResult::Enqueued { notification_id })
     }
 }
-
-/// Recent unresolved dispatches use the daemon's expiry relay. Older active
-/// waits retain the generic deadline alert instead of disappearing as history.
-pub const EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS: i64 = 24;
 
 /// Exact verification waits have their own action path: the dispatch relay
 /// owns expiry (including close-persisted timeouts), and an approved verdict
@@ -2243,16 +2046,6 @@ impl CasCore {
             .map_err(|e| format!("agent registry open: {e}"))?;
         drain_lifecycle_outbox_with_agents(sq.as_ref(), pq.as_ref(), agents.as_ref(), 100)
     }
-}
-
-/// An active agent registered in `session`, for this module's tests and the application's.
-#[cfg(any(test, feature = "test-support"))]
-pub fn agent_in_session(id: &str, name: &str, role: AgentRole, session: &str) -> cas_types::Agent {
-    let mut a = cas_types::Agent::new(id.to_string(), name.to_string());
-    a.role = role;
-    a.status = cas_types::AgentStatus::Active;
-    a.factory_session = Some(session.to_string());
-    a
 }
 
 #[cfg(test)]

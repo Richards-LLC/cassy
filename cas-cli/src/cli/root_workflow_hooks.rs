@@ -8,12 +8,12 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use cas_core::hooks::{ContextScorer, ContextStores, HookInput};
-use cas_types::{Entry, Task};
+use cas_types::Entry;
 
 use crate::hooks;
 use crate::mcp::CasCore;
 use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
-use crate::mcp::tools::core::task::{self, lifecycle::close_ops, repo_context};
+use crate::mcp::tools::core::task;
 use crate::qa_batch::ReleaseInventory;
 use crate::qa_batch::integration::MemberClose;
 use crate::release_reconcile::{ParentOutcome, ReleaseCore, ReleaseHooks};
@@ -49,16 +49,8 @@ impl cas_delivery::retrieval_eval::RetrievalHooks for crate::ops::delivery_host:
 }
 
 impl ReleaseHooks for crate::ops::workflow_host::Host {
-    fn release_repo(&self, root: &Path) -> Result<PathBuf, String> {
-        close_ops::resolve_close_gate_repo_root(root)
-    }
-
     fn release_core(&self, root: &Path) -> ReleaseCore {
         Arc::new(CasCore::for_cli(root.into()))
-    }
-
-    fn owns_proof(&self, owner: &Task, root: &Path, project_id: &str) -> bool {
-        task::task_owned_by_project(owner, root, Some(project_id))
     }
 
     // `CasCore::close_release_inventory_with_checkpoint` without its async
@@ -111,34 +103,7 @@ pub(crate) fn preview_release(
         .collect())
 }
 
-impl cas_delivery::pinned_lane::LaneRepository for crate::ops::delivery_host::Host {
-    fn default_branch(&self, repo: &Path) -> Option<String> {
-        repo_context::resolve_default_branch(repo).ok()
-    }
-}
-
 impl cas_delivery::pending_delivery::DeliveryHooks for crate::ops::delivery_host::Host {
-    fn delivery_target(
-        &self,
-        root: &Path,
-        task: &Task,
-        epic: Option<Task>,
-    ) -> Option<(PathBuf, String)> {
-        if let Some(target) = close_ops::effective_close_work_target(task, epic.as_ref()) {
-            let context = repo_context::resolve_repo_context(root, &target).ok()?;
-            return Some((context.repo_root, context.target_branch));
-        }
-        let repo = close_ops::resolve_close_gate_repo_root(root).ok()?;
-        let target = close_ops::resolve_close_parent_branch(
-            None,
-            epic.and_then(|epic| epic.branch),
-            None,
-            &repo,
-        )
-        .ok()?;
-        Some((repo, target))
-    }
-
     fn has_open_pull(
         &self,
         repo: &Path,
@@ -166,17 +131,6 @@ impl cas_delivery::pending_delivery::DeliveryHooks for crate::ops::delivery_host
 impl cas_delivery::rule_refs::SpawnBrief for crate::ops::delivery_host::Host {
     fn latest_spawn_brief<'a>(&self, notes: &'a str) -> Option<&'a str> {
         queue_and_events::latest_spawn_brief(notes)
-    }
-}
-
-impl crate::rapid_response::VerificationCycle for crate::ops::workflow_host::Host {
-    fn current_cycle(
-        &self,
-        conn: &rusqlite::Connection,
-        task: &Task,
-        anchor: &str,
-    ) -> Result<Option<String>, String> {
-        crate::mcp::tools::core::workflow::premerge_verification::cycle::current(conn, task, anchor)
     }
 }
 
@@ -260,10 +214,6 @@ impl super::init::StyledColors for crate::test_env_guard::TestEnvGuard {
 }
 
 impl cas_workflow::accounts::FinalRootCleanupHooks for crate::ops::workflow_host::Host {
-    fn is_account_profile_name(&self, name: &str) -> bool {
-        super::account_picker::is_account_profile_name(name)
-    }
-
     fn claude_login_state(&self, profile: &str, folder: &Path) -> crate::account_registry::LoginState {
         super::claude::probe_login_state(profile, folder)
     }
@@ -328,7 +278,6 @@ mod snapshot {
     use crate::mcp::tools::service::{agent_search_system::message, factory_ops};
     use crate::supervisor_message_wakes;
     use crate::ui::factory::daemon::runtime::{progress_watchdog, prompt_queue_jobs};
-    use cas_store::QueuedPrompt;
     use std::sync::{Arc, Mutex};
 
     impl crate::state_snapshot::host::SnapshotHooks for crate::ops::workflow_host::Host {
@@ -345,10 +294,6 @@ mod snapshot {
 
         fn startup_source(&self) -> &'static str {
             queue_and_events::SUPERVISOR_STARTUP_SOURCE
-        }
-
-        fn answered_blocker_alert(&self, root: &Path, row: &QueuedPrompt) -> bool {
-            task::block_hold::answered_blocker_alert(root, row)
         }
 
         fn operator_clock(&self) -> String {

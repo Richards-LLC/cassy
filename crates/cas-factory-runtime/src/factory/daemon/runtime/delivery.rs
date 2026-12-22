@@ -16,7 +16,6 @@
 //! only viable channel — was never taken. This module centralises the routing
 //! decision so it can no longer drift per call site.
 
-use crate::factory::daemon::mcp_hooks::mcp;
 use cas_mux::{InjectOutcome, SupervisorCli};
 use cas_store::{PromptQueueStore, WakeAttempt};
 use std::path::Path;
@@ -26,24 +25,11 @@ use super::super::FactoryDaemon;
 
 mod provenance;
 
-pub use provenance::{prepare_pty_machine_delivery, register_pty_machine_payload};
+use cas_notices::director_prompt::DirectorPromptContext;
+pub use cas_notices::director_prompt::parse_director_prompt;
+pub use cas_runtime::factory_session::wake_daemon_after_enqueue;
 
-/// Wake the daemon after a producer appends to `prompt_queue`.
-///
-/// The MCP message path has always sent this best-effort datagram, but daemon
-/// lifecycle producers used to rely on the timer poll. That left a spawn brief
-/// and other internally generated prompts at the mercy of the next unrelated
-/// wake. The queue remains durable when no daemon is listening; this helper is
-/// only the low-latency handoff signal.
-pub fn wake_daemon_after_enqueue(cas_dir: &Path) {
-    if let Err(error) = cas_factory::notify_daemon(cas_dir) {
-        tracing::debug!(
-            target: "cas::coordination",
-            %error,
-            "prompt_queue enqueue wake signal could not reach the daemon"
-        );
-    }
-}
+pub use provenance::{prepare_pty_machine_delivery, register_pty_machine_payload};
 
 /// cas-ac97 (GH #1153): wake detail for a PTY-channel delivery. The typed
 /// payload is the only wake this channel has, and it is not a turn until the
@@ -461,18 +447,6 @@ pub fn enqueue_director_prompt(
     Ok(id)
 }
 
-/// Retraction identity must survive a queued director wake's wait for input.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct DirectorPromptContext {
-    // Preserve the released delivery tip across queue delays and worker reuse.
-    #[serde(default)]
-    merge_alert: Option<crate::factory::director::MergeAlertEvidence>,
-    retract_worker: Option<String>,
-    retract_task: Option<String>,
-    retract_epic: Option<String>,
-    drop_if_worker_assigned: Option<String>,
-}
-
 /// Persist director wakes with daemon provenance. The source is also the
 /// stable channel used by per-turn ledger attribution; it grants no authority
 /// without the daemon stamp. Keep these rows non-urgent so normal pane/tool
@@ -498,22 +472,6 @@ fn enqueue_director_event(
     )?.id();
     wake_daemon_after_enqueue(cas_dir);
     Ok(id)
-}
-
-/// Only a daemon-stamped queue row may use this context for wake authority.
-pub fn parse_director_prompt(
-    target: &str,
-    text: &str,
-) -> Option<crate::factory::director::Prompt> {
-    let (body, json) = text.rsplit_once("\n\n<cas-director-prompt>")?;
-    let context: DirectorPromptContext =
-        serde_json::from_str(json.strip_suffix("</cas-director-prompt>")?).ok()?;
-    Some(crate::factory::director::Prompt {
-        target: target.into(), text: body.into(),
-        retract_worker: context.retract_worker, retract_task: context.retract_task,
-        retract_epic: context.retract_epic, drop_if_worker_assigned: context.drop_if_worker_assigned,
-        merge_ready: false, merge_alert: context.merge_alert, stall_nudge_task: None, durable_retry: true,
-    })
 }
 
 /// Green director readiness uses the same durable episode as park/manual mail.
@@ -622,7 +580,7 @@ pub fn compact_routine_supervisor_body(queued: &cas_store::QueuedPrompt) -> Opti
         format!("  no action · {what}: inbox_poll notification_id={}", queued.id)
     };
     let card = match queued.origin.as_ref()? {
-        cas_store::QueueOrigin::Daemon if queued.source.starts_with(mcp().lifecycle_source_prefix()) => {
+        cas_store::QueueOrigin::Daemon if queued.source.starts_with(cas_notices::provenance::LIFECYCLE_SOURCE_PREFIX) => {
             let (task_id, verb, actor, headline) = routine_lifecycle_parts(&queued.prompt)?;
             format!(
                 "◦ {task_id} {verb} by {actor}\n  {}\n{}",
@@ -632,7 +590,7 @@ pub fn compact_routine_supervisor_body(queued: &cas_store::QueuedPrompt) -> Opti
         }
         cas_store::QueueOrigin::RegisteredAgent { .. } if peer_copy => {
             let (from, to, body) =
-                mcp().parse_peer_copy(
+                cas_notices::provenance::parse_peer_copy(
                     &queued.prompt,
                 )?;
             if from != queued.source {
@@ -738,7 +696,7 @@ pub fn pointer_wake_payload_at(
     notification_id: Option<i64>,
     observed_at: chrono::DateTime<chrono::Utc>,
 ) -> String {
-    let clock = mcp().operator_clock_at(observed_at);
+    let clock = cas_notices::provenance::operator_clock_at(observed_at);
     match notification_id {
         Some(id) => format!(
             "CAS wake: message {id} from {source}. CAS shows its body once, in an \

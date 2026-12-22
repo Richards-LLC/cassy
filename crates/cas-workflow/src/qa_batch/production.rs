@@ -12,11 +12,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub fn branch(root: &Path, repo: &Path) -> Option<String> {
-    branch_with(&*Application, root, repo)
+    branch_with(root, repo)
 }
 
-fn branch_with<E: DeliveryEvidence + ?Sized>(evidence: &E, root: &Path, repo: &Path) -> Option<String> {
-    let default = evidence.default_branch(repo).ok()?;
+fn branch_with(root: &Path, repo: &Path) -> Option<String> {
+    let default = cas_landing::task_target::resolve_default_branch(repo).ok()?;
     Config::configured_epic_base_branch(repo)
         .or_else(|| Config::load(root).ok()?.factory().epic_base_branch)
         .is_none_or(|target| target == default)
@@ -116,7 +116,7 @@ fn recording_candidate<E: DeliveryEvidence + ?Sized>(
     let parents = git_text(repo, &["show", "-s", "--format=%P", head]).ok_or_else(unresolved)?;
     let parents: Vec<_> = parents.split_ascii_whitespace().collect();
     let prepared = git_text(repo, &["show", "-s", "--format=%s", head])
-        .is_some_and(|subject| evidence.is_candidate_subject(&subject));
+        .is_some_and(|subject| subject.starts_with(cas_landing::commit_identity::CANDIDATE_COMMIT_PREFIX));
     let fork = (!prepared).then(|| git_text(repo, &["merge-base", &base, head])).flatten();
     let (walked, source) = match parents.as_slice() {
         // Production moved after this candidate was prepared: its first parent is the base it walked.
@@ -478,17 +478,16 @@ fn release_owes(root: &Path, repo: &Path, project: &str, id: &str, anchor: &str,
 pub fn release_deliveries(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str,
 ) -> Result<Vec<(String, String)>, String> {
-    scoped_deliveries(&*Application, root, repo, target, base, source, release_owns_visual(root))
+    scoped_deliveries(root, repo, target, base, source, release_owns_visual(root))
 }
 
 pub fn affected_deliveries(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str,
 ) -> Result<Vec<(String, String)>, String> {
-    scoped_deliveries(&*Application, root, repo, target, base, source, false)
+    scoped_deliveries(root, repo, target, base, source, false)
 }
 
-fn scoped_deliveries<E: DeliveryEvidence + ?Sized>(
-    evidence: &E,
+fn scoped_deliveries(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str, release: bool,
 ) -> Result<Vec<(String, String)>, String> {
     let deferred = cas_store::production_qa_batch_deferrals(root).map_err(|error| error.to_string())?;
@@ -501,7 +500,7 @@ fn scoped_deliveries<E: DeliveryEvidence + ?Sized>(
     let mut deliveries = Vec::new();
     for id in deferred {
         let task = store.get(&id).map_err(|error| error.to_string())?;
-        if !evidence.owns_task(&task, root, Some(&project)) {
+        if !cas_landing::project_ownership::task_owned_by_project(&task, root, Some(&project)) {
             continue;
         }
         let Some(anchor) = super::resolved_delivery_anchor(repo, &task, target) else { continue };

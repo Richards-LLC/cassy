@@ -662,6 +662,7 @@ dependencies = [
  "cas-mcp",
  "cas-mcp-server",
  "cas-mux",
+ "cas-notices",
  "cas-observe",
  "cas-project",
  "cas-pty",
@@ -853,6 +854,7 @@ dependencies = [
  "cas-factory",
  "cas-factory-ops",
  "cas-factory-protocol",
+ "cas-landing",
  "cas-mcp",
  "cas-mux",
  "cas-project",
@@ -1014,8 +1016,10 @@ dependencies = [
  "cas-factory",
  "cas-factory-ops",
  "cas-factory-protocol",
+ "cas-landing",
  "cas-mcp",
  "cas-mux",
+ "cas-notices",
  "cas-observe",
  "cas-project",
  "cas-pty",
@@ -1079,6 +1083,7 @@ dependencies = [
  "cas-delivery",
  "cas-factory-ops",
  "cas-mux",
+ "cas-notices",
  "cas-observe",
  "cas-project",
  "cas-pty",
@@ -1126,6 +1131,7 @@ dependencies = [
  "cas-factory",
  "cas-factory-ops",
  "cas-mux",
+ "cas-notices",
  "cas-operator-crypto",
  "cas-project",
  "cas-pty",
@@ -1168,6 +1174,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "cas-landing"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cas-factory-ops",
+ "cas-project",
+ "cas-repo-facts",
+ "cas-runtime",
+ "cas-store",
+ "cas-types",
+ "chrono",
+ "rmcp",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "cas-mcp"
 version = "5.21.0"
 dependencies = [
@@ -1195,8 +1221,10 @@ dependencies = [
  "cas-delivery",
  "cas-factory",
  "cas-factory-ops",
+ "cas-landing",
  "cas-mcp",
  "cas-mux",
+ "cas-notices",
  "cas-observe",
  "cas-project",
  "cas-pty",
@@ -1281,6 +1309,29 @@ dependencies = [
  "unicode-width 0.2.0",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "cas-notices"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cas-factory-ops",
+ "cas-mux",
+ "cas-observe",
+ "cas-project",
+ "cas-runtime",
+ "cas-store",
+ "cas-types",
+ "cas-workflow",
+ "chrono",
+ "dirs",
+ "fs2",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -1586,6 +1637,7 @@ dependencies = [
  "cas-core",
  "cas-factory",
  "cas-factory-ops",
+ "cas-landing",
  "cas-mcp",
  "cas-mux",
  "cas-project",
@@ -1603,6 +1655,7 @@ dependencies = [
  "hostname",
  "ignore",
  "libc",
+ "nix 0.29.0",
  "ratatui",
  "regex",
  "rmcp",

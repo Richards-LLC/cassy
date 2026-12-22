@@ -1,18 +1,17 @@
 //! Operations supplied by the application to the daemon and its background jobs.
 //! The daemon owns the records that cross this boundary; the application
 //! converts its own records to them where it installs the host.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use cas_mux::SupervisorCli;
 use cas_observe::harness_observation::HarnessObservations;
 use cas_store::{
-    AgentStore, PromptQueueStore, QueuedPrompt, RequestChangesOutcome, SupervisorQueueStore,
-    TaskStore,
+    AgentStore, PromptQueueStore, RequestChangesOutcome, SupervisorQueueStore,
 };
 use cas_types::{
-    Agent, Task, TaskCloseRefusal, TaskType, Verification, VerificationDispatch, VerificationType,
+    Agent, Task, TaskType, Verification, VerificationDispatch, VerificationType,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -39,18 +38,8 @@ pub struct LifecycleOutboxDrainReport {
     pub errors: Vec<String>,
 }
 
-/// The supervisor that owns a factory session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OwningSupervisor {
-    pub agent_id: String,
-    pub name: String,
-}
-
 pub trait DaemonMcpHooks: Send + Sync {
-    fn expired_dispatch_escalation_window_hours(&self) -> i64;
-    fn lifecycle_source_prefix(&self) -> &'static str;
     fn verifier_factory_store_budget(&self) -> Duration;
-    fn spawn_boot_verification_window_secs(&self) -> i64;
 
     #[cfg(feature = "mcp-proxy")]
     fn load_proxy_config_for_process(
@@ -64,25 +53,6 @@ pub trait DaemonMcpHooks: Send + Sync {
         config: &'a cmcp_core::config::Config,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
 
-    fn supervisor_prefix(&self) -> &'static str;
-
-    fn answered_blocker_alert(&self, root: &Path, row: &QueuedPrompt) -> bool;
-    fn current_hold_reason(&self, store: &dyn TaskStore, id: &str, who: &str) -> Option<String>;
-    fn reason_is_operator_owned(&self, reason: &str) -> bool;
-
-    fn current_close_refusal(
-        &self,
-        store: &dyn TaskStore,
-        task: &Task,
-    ) -> anyhow::Result<Option<TaskCloseRefusal>>;
-    fn close_refusal_key(&self, refusal: &TaskCloseRefusal) -> String;
-
-    fn close_cycle_verdict(
-        &self,
-        root: &Path,
-        dispatch: Option<&VerificationDispatch>,
-        verification: Option<&Verification>,
-    ) -> cas_store::Result<Option<Verification>>;
     fn required_verification_type(&self, task_type: TaskType) -> VerificationType;
 
     fn drain_lifecycle_outbox_with_agents(
@@ -92,7 +62,6 @@ pub trait DaemonMcpHooks: Send + Sync {
         agents: &dyn AgentStore,
         limit: usize,
     ) -> Result<LifecycleOutboxDrainReport, String>;
-    fn is_lifecycle_wake_source(&self, source: &str) -> bool;
     fn reconcile_blocked_task_alert(
         &self,
         root: &Path,
@@ -100,24 +69,9 @@ pub trait DaemonMcpHooks: Send + Sync {
         now: DateTime<Utc>,
     ) -> Result<(), String>;
     fn relaunch_dead_task_owner(&self, root: &Path, task: &Task) -> Result<bool, String>;
-    fn resolve_notice_recipient(
-        &self,
-        agents: &dyn AgentStore,
-        session: Option<&str>,
-    ) -> crate::supervisor_notices::Recipient;
-    fn resolve_owning_supervisor(
-        &self,
-        agents: &dyn AgentStore,
-        session: Option<&str>,
-    ) -> Option<OwningSupervisor>;
-    fn route_held_no_delivery_close(&self, root: &Path, task_id: &str) -> anyhow::Result<bool>;
-
-    fn note_notification_ids(&self, notes: &str) -> Vec<i64>;
 
     fn record_failing_tests(&self, root: &Path, task_id: &str, tests: &[String]);
 
-    fn is_repair_hold(&self, error: &rmcp::ErrorData) -> bool;
-    fn mismatch_brief(&self, detail: &str) -> String;
     fn repair_parked_delivery(
         &self,
         root: &Path,
@@ -143,19 +97,11 @@ pub trait DaemonMcpHooks: Send + Sync {
     ) -> Result<Vec<std::thread::JoinHandle<()>>, String>;
     fn waiting_on_exhausted_accounts(&self, verification: &Verification) -> bool;
 
-    fn commander_reply_framing(&self, root: Option<&Path>, row: &QueuedPrompt) -> Option<String>;
-    fn first_message_provenance(&self, row: &QueuedPrompt) -> String;
-    fn operator_clock_at(&self, at: DateTime<Utc>) -> String;
-    fn parse_peer_copy<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str, &'a str)>;
-
-    fn dedupe_authoritative_agents(&self, agents: Vec<Agent>) -> (Vec<Agent>, usize);
-
     fn worker_auth_failure_evidence(
         &self,
         root: &Path,
         agent: &Agent,
     ) -> crate::factory_auth_health::AuthFailureEvidence;
-    fn worker_cli_from_agent(&self, agent: &Agent) -> SupervisorCli;
     fn worker_shutdown_state(&self, root: &Path, agent: &Agent) -> String;
 
     fn latest_turn_observations(&self, path: &Path, cli: SupervisorCli) -> HarnessObservations;

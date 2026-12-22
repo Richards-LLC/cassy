@@ -1684,7 +1684,7 @@ pub async fn cas_bc4d_directed_batches_preserve_budget_and_legacy_guards() {
         if !budget {
             let row = queue.queued_prompt(ids[held]).unwrap().unwrap();
             let legacy = super::delivery::claude_teams_inbox_text(
-                &format!("{}\n{}", mcp().first_message_provenance(&row), row.prompt),
+                &format!("{}\n{}", cas_notices::provenance::first_message_provenance(&row), row.prompt),
                 &row.prompt, "director", row.id,
             );
             daemon.teams.as_ref().unwrap().write_to_inbox("supervisor", "director", &legacy, None, None).unwrap();

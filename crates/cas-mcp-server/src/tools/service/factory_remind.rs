@@ -1,8 +1,11 @@
 use crate::tools::service::imports::*;
 
-const EXTERNAL_BRANCH_CONTAINED_EVENT: &str = "branch_contained_in";
-const EXTERNAL_TAG_EXISTS_EVENT: &str = "tag_exists";
-const EXTERNAL_CI_COMPLETED_EVENT: &str = "ci_completed";
+use cas_notices::ci_run::parse_ci_completed;
+use cas_notices::reminders::{
+    EXTERNAL_BRANCH_CONTAINED_EVENT, EXTERNAL_CI_COMPLETED_EVENT, EXTERNAL_TAG_EXISTS_EVENT,
+    external_filter_string,
+};
+use cas_runtime::git_evidence::normalize_external_target_branch;
 
 pub enum WorkflowSelection {
     Resolved(u64),
@@ -11,9 +14,6 @@ pub enum WorkflowSelection {
 }
 
 pub struct ReminderHooks {
-    pub filter_string: fn(&serde_json::Value, &[&str]) -> Option<String>,
-    pub normalize_target: fn(&str) -> &str,
-    pub valid_ci_filter: fn(&serde_json::Value) -> bool,
     pub resolve_workflow: fn(&std::path::Path, &str, &str) -> Result<WorkflowSelection, String>,
 }
 
@@ -46,7 +46,6 @@ fn default_reminder_ttl_secs(remind_event: Option<&str>, filter: Option<&str>) -
 fn normalize_external_filter(
     event_type: &str,
     filter: &mut serde_json::Value,
-    normalize_target: fn(&str) -> &str,
 ) {
     if event_type != EXTERNAL_BRANCH_CONTAINED_EVENT {
         return;
@@ -56,7 +55,7 @@ fn normalize_external_filter(
     };
     for key in ["target_branch", "target"] {
         if let Some(serde_json::Value::String(value)) = object.get_mut(key) {
-            *value = normalize_target(value).to_string();
+            *value = normalize_external_target_branch(value).to_string();
         }
     }
 }
@@ -109,7 +108,6 @@ pub fn validate_external_reminder(
     filter: Option<&serde_json::Value>,
     cross_session: bool,
     ttl_secs: i64,
-    hooks: &ReminderHooks,
 ) -> std::result::Result<(), String> {
     let Some(spec) = external_filter_spec(event_type) else {
         return Ok(());
@@ -162,14 +160,14 @@ pub fn validate_external_reminder(
             }
             let filter = filter.expect("object implies a filter");
             for (_, keys) in spec.required {
-                if (hooks.filter_string)(filter, keys).is_none() {
+                if external_filter_string(filter, keys).is_none() {
                     problems.push(format!(
                         "remind_filter requires string field {}",
                         describe(keys)
                     ));
                 }
             }
-            problems.extend(external_filter_value_problems(event_type, filter, hooks));
+            problems.extend(external_filter_value_problems(event_type, filter));
         }
     }
     if problems.is_empty() {
@@ -193,15 +191,13 @@ pub fn validate_external_reminder(
 fn external_filter_value_problems(
     event_type: &str,
     filter: &serde_json::Value,
-    hooks: &ReminderHooks,
 ) -> Vec<String> {
     let mut problems = Vec::new();
-    let external_filter_string = hooks.filter_string;
     match event_type {
         EXTERNAL_BRANCH_CONTAINED_EVENT => {
             let commit = external_filter_string(filter, &["commit", "branch_tip", "branch", "sha"]);
             if let Some(target) = external_filter_string(filter, &["target_branch", "target"]) {
-                let target = (hooks.normalize_target)(&target);
+                let target = normalize_external_target_branch(&target);
                 if target.is_empty() {
                     problems.push(
                         "target_branch must name a branch on origin, e.g. \"main\"".to_string(),
@@ -223,7 +219,7 @@ fn external_filter_value_problems(
         }
         EXTERNAL_CI_COMPLETED_EVENT => {
             if external_filter_string(filter, &["sha"]).is_some()
-                && !(hooks.valid_ci_filter)(filter)
+                && parse_ci_completed(filter).is_err()
             {
                 problems.push("`sha` must be the full 40-character commit SHA".to_string());
             }
@@ -564,7 +560,6 @@ impl CasService {
                 filter.as_ref(),
                 cross_session,
                 ttl_secs,
-                hooks,
             ) {
                 return Err(Self::error(ErrorCode::INVALID_PARAMS, error));
             }
@@ -577,7 +572,7 @@ impl CasService {
                     "epic_split_decided requires remind_filter={\"split_id\":\"<split>\"}"));
             }
             if let Some(filter) = filter.as_mut() {
-                normalize_external_filter(event_type, filter, hooks.normalize_target);
+                normalize_external_filter(event_type, filter);
             }
             if event_type == EXTERNAL_CI_COMPLETED_EVENT
                 && let Some(filter) = filter.as_mut()

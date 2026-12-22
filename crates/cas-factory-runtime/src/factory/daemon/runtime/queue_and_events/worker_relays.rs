@@ -731,7 +731,7 @@ impl FactoryDaemon {
             let supervisor = self.app.supervisor_name().to_string();
             let key = format!("auth-failure:{}", agent.id);
             self.relay_jobs.submit_write(&mut self.queue_jobs, &key, Some(basis), move || {
-                let cli = mcp().worker_cli_from_agent(&agent);
+                let cli = cas_factory_ops::worker_cli::worker_cli_from_agent(&agent);
                 let account_dir =
                     cas_observe::transcripts::worker_account_dir(&agent);
                 let gateway_enabled = worker_gateway_enabled(&cas_dir, &agent);

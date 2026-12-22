@@ -17,8 +17,9 @@ pub mod merge_target;
 
 use branch_ci::*;
 use merge_target::*;
+pub use crate::tools::core::task::lifecycle::close_ops::delivery_branch_resolution::task_delivery_branch_matches;
 pub use branch_ci::delivery_tip_ci_conclusion;
-pub use branch_ci::{delivery_ci_pending, delivery_tip_ci_reading, rerun_workflow_run, retry_ci_status, standing_ci_reads};
+pub use branch_ci::{delivery_ci_pending, retry_ci_status, standing_ci_reads};
 pub use branch_ci::{check_runs_still_running, check_suite_passed};
 pub use landing_candidate::{REVIEW_HOLD_REASONS, candidate_ci_status, stage_parked, withdraw};
 pub(crate) use branch_ci::{delivery_tip_rust_tests};
@@ -850,26 +851,6 @@ fn system_b_merge_source(id: &str, task_id: Option<&str>) -> (String, String) {
         return (worker.to_string(), branch);
     }
     (token.to_string(), branch)
-}
-
-/// Delivery spellings are matched against an already-authorized worker/task;
-/// their suffix is never an authority for the worker identity (cas-4fe8).
-pub fn task_delivery_branch_matches(branch: &str, worker: &str, task_id: &str) -> bool {
-    if branch == format!("factory/{worker}") {
-        return true;
-    }
-    let prefix = format!("factory/{worker}-");
-    let Some(rest) = branch.strip_prefix(&prefix) else { return false; };
-    let base = rest.strip_suffix("-fix")
-        .or_else(|| rest.strip_suffix("-resume"))
-        .or_else(|| rest.rsplit_once("-r").and_then(|(base, round)| {
-            (!round.is_empty() && round.bytes().all(|b| b.is_ascii_digit())).then_some(base)
-        }))
-        .unwrap_or(rest);
-    base == task_id || base.strip_prefix("cas-").is_some_and(|short| {
-        short.len() >= 4 && short.bytes().all(|b| b.is_ascii_hexdigit())
-            && task_id.strip_prefix("cas-").is_some_and(|full| full.starts_with(short))
-    })
 }
 
 /// Read-only Git discovery, bounded just like the subsequent exact-branch fetch.

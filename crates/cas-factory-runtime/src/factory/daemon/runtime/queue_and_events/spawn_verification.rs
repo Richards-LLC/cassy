@@ -1,9 +1,9 @@
-use crate::factory::daemon::mcp_hooks::mcp;
 use cas_observe::orphan_recovery::DeathRelay;
 use super::CLAUDE_FIRST_PROMPT_GRACE;
 use super::event_dispatch::{bounded_tail_text, timeout_pane_tail};
 use crate::store::{open_agent_store, open_prompt_queue_store};
 use crate::factory::daemon::{FactoryDaemon, hooks, PendingSpawn, SpawnVerification};
+pub use cas_notices::spawn_brief::{latest_spawn_brief, spawn_brief_note};
 use crate::factory::session::{daemon_log_path, daemon_trace_log_path};
 use cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore;
 use std::time::{Duration, Instant};
@@ -15,7 +15,7 @@ const SPAWN_REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
 /// after registration so a boot-time model rejection cannot remain a false
 /// `registered` lifecycle result.
 fn spawn_boot_verification_window() -> Duration {
-    Duration::from_secs(mcp().spawn_boot_verification_window_secs() as u64)
+    Duration::from_secs(cas_notices::timing::SPAWN_BOOT_VERIFICATION_WINDOW_SECS as u64)
 }
 
 /// Operator-facing detail for a worker that launched but never registered.
@@ -174,36 +174,6 @@ pub(super) fn ensure_worker_preassignment(
         .map_err(|e| format!("task {task_id} is bound but unreadable: {e}"))
 }
 
-/// Marker of a supervisor spawn brief in task notes (cas-ee68).
-const SPAWN_BRIEF_MARKER: &str = "📌 SPAWN BRIEF ";
-
-/// The task-note form of a supervisor spawn brief (cas-ee68; communication
-/// contract v2, P3.7). It is written before the worker exists, so `task show`,
-/// `task start` and the spawn message all carry it before any work begins.
-pub fn spawn_brief_note(brief: &str, at: chrono::DateTime<chrono::Utc>) -> String {
-    format!("[{}] {SPAWN_BRIEF_MARKER}{}", at.format("%Y-%m-%d %H:%M"), brief.trim())
-}
-
-/// The newest spawn brief in `notes`. A brief runs to the next note header,
-/// which is a blank line followed by `[YYYY-`.
-pub fn latest_spawn_brief(notes: &str) -> Option<&str> {
-    let start = notes.rfind(SPAWN_BRIEF_MARKER)? + SPAWN_BRIEF_MARKER.len();
-    let rest = &notes[start..];
-    let end = rest
-        .match_indices("\n\n[")
-        .map(|(index, _)| index)
-        .find(|&index| {
-            rest[index + 3..]
-                .chars()
-                .take(5)
-                .enumerate()
-                .all(|(i, c)| if i < 4 { c.is_ascii_digit() } else { c == '-' })
-        })
-        .unwrap_or(rest.len());
-    let brief = rest[..end].trim();
-    (!brief.is_empty()).then_some(brief)
-}
-
 /// cas-28a4 (GH #84): tell the newly-registered worker what it was spawned for.
 ///
 /// A pre-assigned worker that boots with no message sits idle burning a seat —
@@ -251,7 +221,7 @@ pub fn worker_spawn_prompt(
         test_policy = crate::task_assignment::WORKER_ASSIGNMENT_TEST_POLICY,
     );
     if let Some(review) = review {
-        message.push_str(&mcp().mismatch_brief(review));
+        message.push_str(&cas_landing::repair_hold::mismatch_brief(review));
     }
     // cas-ee68: the supervisor's spawn brief reaches the worker in this
     // message, before it can start the task.
@@ -907,7 +877,7 @@ pub(super) fn enqueue_preassign_failure_lifecycle_relay(
     let prefix = crate::store::open_agent_store(cas_dir)
         .ok()
         .and_then(|agents| {
-            let supervisor = mcp().resolve_owning_supervisor(agents.as_ref(), Some(factory_session))?;
+            let supervisor = cas_notices::supervisors::resolve_owning_supervisor(agents.as_ref(), Some(factory_session))?;
             if supervisor_name != crate::harness_policy::SUPERVISOR_ALIAS
                 && supervisor_name != supervisor.name
             {

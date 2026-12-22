@@ -34,6 +34,7 @@ test-support = [
     "cas-factory-ops/test-support",
     "cas-workflow/test-support",
     "cas-delivery/test-support",
+    "cas-notices/test-support",
     "cas-sessions/test-support",
 ]
 
@@ -52,9 +53,11 @@ ghostty_vt = { path = "../ghostty_vt" }
 cas-runtime = { path = "../cas-runtime" }
 cas-project = { path = "../cas-project" }
 cas-repo-facts = { path = "../cas-repo-facts" }
+cas-landing = { path = "../cas-landing" }
 cas-factory-ops = { path = "../cas-factory-ops" }
 cas-workflow = { path = "../cas-workflow" }
 cas-delivery = { path = "../cas-delivery" }
+cas-notices = { path = "../cas-notices" }
 cas-observe = { path = "../cas-observe" }
 cas-recovery = { path = "../cas-recovery" }
 cas-sessions = { path = "../cas-sessions" }
@@ -107,6 +110,7 @@ cas-project = { path = "../cas-project", features = ["test-support"] }
 cas-factory-ops = { path = "../cas-factory-ops", features = ["test-support"] }
 cas-workflow = { path = "../cas-workflow", features = ["test-support"] }
 cas-delivery = { path = "../cas-delivery", features = ["test-support"] }
+cas-notices = { path = "../cas-notices", features = ["test-support"] }
 cas-sessions = { path = "../cas-sessions", features = ["test-support"] }
 cas-tui-test = { path = "../cas-tui-test" }
 filetime = "0.2"

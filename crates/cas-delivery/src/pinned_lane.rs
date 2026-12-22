@@ -6,11 +6,6 @@ use cas_runtime::git_evidence::normalize_external_target_branch;
 use cas_store::TaskStore;
 use cas_types::{Task, TaskType};
 
-use crate::host::Application;
-
-pub trait LaneRepository {
-    fn default_branch(&self, repo: &Path) -> Option<String>;
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PinnedTarget {
@@ -191,7 +186,7 @@ pub fn unstaffable<'a>(
         return BTreeMap::new();
     }
     let Some(trunk) = crate::config::Config::configured_epic_base_branch(repo)
-        .or_else(|| Application.default_branch(repo))
+        .or_else(|| cas_landing::task_target::resolve_default_branch(repo).ok())
     else {
         return BTreeMap::new();
     };

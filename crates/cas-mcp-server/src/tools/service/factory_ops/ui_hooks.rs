@@ -4,7 +4,6 @@
 #[cfg(any(test, feature = "test-support"))]
 use cas_delivery::factory_wire::protocol::SessionMetadata;
 use cas_sessions::{orphan_gc::OrphanReport, process_groups::TrackedProcessGroup};
-use chrono::{DateTime, Utc};
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -33,7 +32,6 @@ pub struct CleanupSummary {
 pub type ReapFuture<'a> = Pin<Box<dyn Future<Output = io::Result<ReapOutcome>> + Send + 'a>>;
 
 pub trait FactoryOpsUiHooks: std::any::Any + Send + Sync {
-    fn normalize_external_target_branch<'a>(&self, target: &'a str) -> &'a str;
     fn spawn_worktree_repo_root(
         &self,
         root: &Path,
@@ -47,7 +45,6 @@ pub trait FactoryOpsUiHooks: std::any::Any + Send + Sync {
         task: Option<&str>,
         branch: Option<&str>,
     ) -> Result<Option<String>, String>;
-    fn spawn_brief_note(&self, brief: &str, at: DateTime<Utc>) -> String;
     fn enqueue_context_resume_brief(
         &self,
         root: &Path,
@@ -55,12 +52,6 @@ pub trait FactoryOpsUiHooks: std::any::Any + Send + Sync {
         session: Option<&str>,
         worker: &str,
     ) -> anyhow::Result<Option<i64>>;
-    fn orphaned_reminder_count(
-        &self,
-        root: &Path,
-        now: DateTime<Utc>,
-        alive: &dyn Fn(&cas_types::Agent) -> bool,
-    ) -> usize;
 
     fn kill_process_tree_fingerprinted(&self, pid: u32, starttime: Option<u64>)
     -> io::Result<bool>;
@@ -148,10 +139,6 @@ impl Application {
     pub const REAPED: ReapOutcome = ReapOutcome::Reaped;
     pub(crate) const FINGERPRINT_MISMATCH: ReapOutcome = ReapOutcome::FingerprintMismatch;
 
-    pub(crate) fn normalize_external_target_branch(target: &str) -> &str {
-        host().normalize_external_target_branch(target)
-    }
-
     pub(crate) fn spawn_worktree_repo_root(
         root: &Path,
         repo: &Path,
@@ -169,10 +156,6 @@ impl Application {
         host().preflight_spawn_base(root, repo, task, branch)
     }
 
-    pub(crate) fn spawn_brief_note(brief: &str, at: DateTime<Utc>) -> String {
-        host().spawn_brief_note(brief, at)
-    }
-
     pub fn enqueue_context_resume_brief(
         root: &Path,
         supervisor: &str,
@@ -180,14 +163,6 @@ impl Application {
         worker: &str,
     ) -> anyhow::Result<Option<i64>> {
         host().enqueue_context_resume_brief(root, supervisor, session, worker)
-    }
-
-    pub(crate) fn orphaned_reminder_count(
-        root: &Path,
-        now: DateTime<Utc>,
-        alive: &dyn Fn(&cas_types::Agent) -> bool,
-    ) -> usize {
-        host().orphaned_reminder_count(root, now, alive)
     }
 
     pub(crate) fn kill_process_tree_fingerprinted(

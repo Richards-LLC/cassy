@@ -8,20 +8,6 @@ pub use cas_delivery::factory_wire::model_catalog::{ModelList, ModelOption, Mode
 use chrono::Utc;
 use serde_json::Value;
 
-pub trait ModelSource: Send + Sync {
-    fn agy_models_text(&self) -> Option<String>;
-}
-
-static SOURCE: crate::host_slot::Slot<dyn ModelSource> = OnceLock::new();
-
-pub fn install<H: ModelSource + 'static>(source: &'static H) {
-    crate::host_slot::install(&SOURCE, source as &'static dyn ModelSource, std::any::TypeId::of::<H>());
-}
-
-fn model_source() -> &'static dyn ModelSource {
-    crate::host_slot::get(&SOURCE).expect("Cassy model source is not installed")
-}
-
 const EFFORT_ORDER: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const AGY_REFRESH: Duration = Duration::from_secs(600);
 const AGY_RETRY: Duration = Duration::from_secs(60);
@@ -38,10 +24,6 @@ type Key = (SupervisorCli, PathBuf);
 fn cache() -> &'static Mutex<HashMap<Key, Entry>> {
     static CACHE: OnceLock<Mutex<HashMap<Key, Entry>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
-}
-
-pub fn pick_is_session_only(cli: SupervisorCli) -> bool {
-    cli == SupervisorCli::Codex
 }
 
 /// Both the picker and command admission run on blocking workers. Keep served
@@ -100,7 +82,7 @@ pub fn model_list(cli: SupervisorCli, account_dir: Option<&Path>) -> Option<Mode
         SupervisorCli::Claude => claude_models(&home, &key.1).map(|models| (models, "Cassy lane registry and the account's saved options")),
         SupervisorCli::Codex => read_json(&key.1.join("models_cache.json")).map(|json| (codex_models(&json), "Codex models cache")),
         SupervisorCli::Grok => read_json(&key.1.join("models_cache.json")).map(|json| (grok_models(&json), "Grok models cache")),
-        SupervisorCli::Agy => model_source().agy_models_text().map(|text| (agy_models(&text), "agy models")),
+        SupervisorCli::Agy => cas_workflow::agy_cli::models_text().map(|text| (agy_models(&text), "agy models")),
         SupervisorCli::OpenCode => return None,
     }
     .filter(|(models, _)| !models.is_empty());

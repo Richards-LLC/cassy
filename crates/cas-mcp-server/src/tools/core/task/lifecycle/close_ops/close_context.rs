@@ -1,6 +1,8 @@
 //! Close-call context: verification dispatch, close modes, no-code proof, receipts and authority errors.
 use super::*;
 
+pub use crate::tools::core::workflow::premerge_verification::cycle::close_cycle_verdict;
+
 /// Deadline for one explicit task-scoped verification dispatch.
 pub(super) const VERIFICATION_DISPATCH_TIMEOUT_SECS: i64 = 600;
 
@@ -219,27 +221,6 @@ pub fn required_verification_type(task_type: TaskType) -> VerificationType {
         VerificationType::Task
     }
 
-}
-
-/// Select close's current proof cycle without granting approval or changing state.
-/// A pending/new dispatch prevents an older legacy row from authorizing close.
-/// Daemon merge relays use the same selection before asking a worker to close;
-/// repository, promotion and all other close gates remain authoritative.
-pub fn close_cycle_verdict(
-    root: &std::path::Path,
-    dispatch: Option<&cas_types::VerificationDispatch>,
-    legacy: Option<&cas_types::Verification>,
-) -> cas_store::Result<Option<cas_types::Verification>> {
-    match dispatch {
-        Some(dispatch) if dispatch.state == cas_types::VerificationDispatchState::Resolved => {
-            // An unbound system rejection can veto reuse, but cannot be
-            // attributed to the verifier or authorize a typed close.
-            let (_, verdict) = cas_store::current_verification(root, &dispatch.task_id)?;
-            Ok(verdict.filter(|row| row.dispatch_id.as_deref() == Some(&dispatch.id)))
-        }
-        None => Ok(legacy.filter(|row| row.dispatch_id.is_none()).cloned()),
-        _ => Ok(None),
-    }
 }
 
 pub(super) fn delivery_audit_text_is_portable(value: &str) -> bool {

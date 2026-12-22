@@ -848,7 +848,7 @@ pub fn validate_slack_share_issuer(
     issuer: &str,
 ) -> Result<(), String> {
     let Some(source) = task.external_ref.as_deref()
-        .filter(|source| Application.is_slack_source(source))
+        .filter(|source| cas_factory_ops::coordination::is_slack_source(source))
     else {
         return Ok(());
     };

@@ -364,7 +364,7 @@ impl CasService {
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
                 let target = crate::tools::core::task::repo_context::effective_task_work_target(&task, epic.as_ref());
                 let effective = target.as_ref().map(|target| target.target_branch.as_str());
-                let normalize = Application::normalize_external_target_branch;
+                let normalize = crate::git_evidence::normalize_external_target_branch;
                 if requested.trim().is_empty() || effective.is_none_or(|target| normalize(requested) != normalize(target)) {
                     let mut error = Self::error(ErrorCode::INVALID_PARAMS, format!(
                         "Spawn target mismatch for {task_id}: requested branch {requested:?}, effective task target {}. Nothing was queued. Persist the intended target with task action=update id={task_id} target_branch=<branch>, then retry spawn_workers. A spawn brief does not change delivery authority.",
@@ -1312,7 +1312,7 @@ impl CasService {
         let triage_notice = crate::finding_triage::staffing_notice(&self.inner.cas_root, &source_ids);
         let brief_delivery_note = match (spawn_brief.as_deref(), req.task_id.as_deref()) {
             (Some(brief), Some(task_id)) => {
-                let note = Application::spawn_brief_note(brief, chrono::Utc::now());
+                let note = cas_notices::spawn_brief::spawn_brief_note(brief, chrono::Utc::now());
                 task_store.append_note(task_id, &note).map_err(|e| {
                     Self::error(
                         ErrorCode::INTERNAL_ERROR,

@@ -32,7 +32,7 @@ impl PromptRevalidationHooks for Application {
     }
 
     fn supervisor_prefix(&self) -> &'static str {
-        crate::host::host().supervisor_prefix()
+        crate::tool_prefix::supervisor_prefix()
     }
 }
 

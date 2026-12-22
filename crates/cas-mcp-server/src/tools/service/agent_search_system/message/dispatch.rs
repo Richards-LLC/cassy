@@ -2202,7 +2202,7 @@ impl CasService {
             )
         } else if urgent && let Some(report) = send_report.as_ref().filter(|report| interrupt_held_for_tool_call(report)) {
             let interrupt_at = report.enqueued_at
-                + chrono::Duration::from_std(receipt_policy().urgent_hold)
+                + chrono::Duration::from_std(cas_notices::timing::URGENT_TOOL_CALL_HOLD)
                     .unwrap_or_default();
             format!(
                 "held #{message_id} → {resolved_target}: recipient has a tool call in flight; \

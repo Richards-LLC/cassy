@@ -126,6 +126,10 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         assert_eq!(independent["review"]["head"], next, "{change}");
         assert!(independent["review"]["base"].is_string(), "{change}");
         assert_eq!(independent["review"]["earlier_reviews"][0]["findings"].as_array().unwrap().len(), 1, "{change}");
+        // cas-1182: a repeat review in either mode reads every rejection and its repair.
+        assert_eq!(input["review"]["earlier_reviews"], independent["review"]["earlier_reviews"], "{change}");
+        assert_eq!(input["review"]["earlier_reviews"][0]["reviewed_sha"], head, "{change}");
+        assert!(prompt(&core, &task, &dispatch).unwrap().contains("judge the approach"), "{change}");
         assert_eq!(input["supervisor_decisions"], serde_json::json!([ruling]), "{change}");
         // Only a delivery that reaches guard code is Tier 2 (adversarial evidence owed).
         assert_eq!(input["verification_tier"], if change == "guard" { 2 } else { 1 }, "{change}");
@@ -969,10 +973,15 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
     let whole = serde_json::json!({"criterion 1":"findings", "criterion 2":"clean", "risk concurrency":"findings"});
     let answer = |status: &str, coverage: Option<&serde_json::Value>| serde_json::json!({"status":status,
         "summary":"reviewed", "issues":if status == "rejected" { issues.as_str() } else { "[]" }, "coverage":coverage});
+    let judged = |approach: serde_json::Value| { let mut verdict = answer("rejected", Some(&whole)); verdict["approach"] = approach; verdict };
     use VerificationStatus::{Approved, Rejected, SupervisorCall};
     for (id, answers, expected) in [
         ("cas-2969-absent", vec![answer("rejected", None), answer("rejected", Some(&whole))], Rejected),
         ("cas-2969-partial", vec![answer("rejected", Some(&partial)), answer("rejected", Some(&whole))], Rejected),
+        // cas-1182: a second rejection also judges the approach; an approval owes nothing.
+        ("cas-1182-repeat", vec![judged(serde_json::json!({"stands":false})),
+            judged(serde_json::json!({"stands":false, "why":"Every kept row is old evidence", "simplest":"Name the row in the error"}))], Rejected),
+        ("cas-1182-repeat-approved", vec![answer("approved", None)], Approved),
         ("cas-2969-approved", vec![answer("approved", None)], Approved),
         ("cas-2969-statusless", vec![serde_json::json!({"summary":"reviewed"}), answer("approved", None)], Approved),
         ("cas-2969-call", vec![answer("supervisor_call", None)], SupervisorCall),
@@ -986,6 +995,12 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
             &cas_types::VerificationProofBoundary::task(),
             chrono::Utc::now() + chrono::Duration::minutes(10), false,
         ).unwrap();
+        let repeat = id.starts_with("cas-1182-repeat");
+        if repeat {
+            let mut earlier = Verification::new(format!("ver-{id}"), task.id.clone());
+            earlier.status = Rejected;
+            core.open_verification_store().unwrap().add(&earlier).unwrap();
+        }
         let directory = root.join("verification-runs").join(&dispatch.id);
         std::fs::create_dir_all(&directory).unwrap();
         let rounds = answers.len();
@@ -1003,7 +1018,11 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
         assert_eq!(prompts.len(), rounds, "{id}");
         let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap();
         assert_eq!(verdict.status, expected, "{id}");
-        if expected == Rejected {
+        if repeat && expected == Rejected {
+            let refusal = prompts[1].strip_prefix(prompts[0].as_str()).unwrap();
+            assert!(refusal.contains("Missing: [why, simplest"), "{id}: {refusal}");
+            assert!(verdict.summary.contains("Approach doesn't stand: Every kept row is old evidence\nSimplest safe version: Name the row in the error\n"), "{id}: {}", verdict.summary);
+        } else if expected == Rejected {
             let refusal = prompts[1].strip_prefix(prompts[0].as_str()).unwrap();
             assert!(refusal.contains(VERDICT_COVERAGE_REQUIRED), "{id}: {refusal}");
             let named = ["criterion 2", "risk concurrency"].iter().filter(|area| refusal.contains(**area)).count();

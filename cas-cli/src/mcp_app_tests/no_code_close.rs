@@ -441,7 +441,7 @@ async fn reject_repeat_review_gh2373(f: &Fixture, id: &str, finding: &str) -> se
         chrono::Utc::now() + chrono::Duration::minutes(10), false,
     ).unwrap();
     let request = serde_json::json!({
-        "action":"add", "task_id":id, "dispatch_id":dispatch.id, "coverage":r#"{"task goal":"findings"}"#, "status":"rejected", "summary":finding,
+        "action":"add", "task_id":id, "dispatch_id":dispatch.id, "coverage":r#"{"task goal":"findings"}"#, "approach":r#"{"stands":true,"why":"One slip","simplest":"Delete the queue"}"#, "status":"rejected", "summary":finding,
     });
     let response = f.supervisor.verification(Parameters(serde_json::from_value(request.clone()).unwrap())).await.unwrap();
     assert_ne!(response.is_error, Some(true), "{response:?}");
@@ -486,7 +486,7 @@ async fn repeat_review_admits_repair_without_published_table_cas_09b9() {
     assert_eq!(parked.work_target.as_ref(), Some(&work_target));
     assert_eq!(parked.work_target_pinned, original.work_target_pinned);
     call(&f.supervisor, serde_json::json!({
-        "action":"request_changes", "id":id, "reason":"Correct the mismatches",
+        "action":"request_changes", "id":id, "reason":"approach: keep both mismatches are slips\nCorrect the mismatches",
     })).await;
     let returned = f.task(id);
     assert_eq!(returned.status, TaskStatus::Open);
@@ -612,7 +612,7 @@ async fn same_file_repeat_rejection_requires_flow_md_at_repark_cas_60ea() {
                 "action": "add",
                 "task_id": id,
                 "dispatch_id": dispatch.id,
-                "coverage":r#"{"task goal":"findings"}"#, "status": "rejected",
+                "coverage":r#"{"task goal":"findings"}"#, "approach":r#"{"stands":true,"why":"One slip","simplest":"Delete the queue"}"#, "status": "rejected",
                 "summary": summary,
                 "issues": serde_json::to_string(&issues).unwrap(),
             });
@@ -623,9 +623,20 @@ async fn same_file_repeat_rejection_requires_flow_md_at_repark_cas_60ea() {
             assert_eq!(recorded.blocking_count(), usize::from(case != "warnings_only"), "{case} round {idx}");
         }
 
-        // G-172 stays advisory: request_changes and start remain admitted.
+        // cas-1182: nothing goes back to the worker until the supervisor rules on
+        // the approach, and keeping it needs a reason.
+        for reason in ["Fix the defect class", "approach: keep"] {
+            let held = f.supervisor.task(Parameters(serde_json::from_value(serde_json::json!({
+                "action": "request_changes", "id": id, "reason": reason,
+            })).unwrap())).await.unwrap_err();
+            assert_eq!(crate::gates::codes_in(&held.message), ["G-172"], "{case}: {held}");
+            assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{case}: {reason}");
+        }
+        let notices = crate::store::open_supervisor_queue_store(&f.cas_dir()).unwrap().poll("nocode-supervisor-session", 20).unwrap();
+        assert!(notices.iter().any(|notice| notice.payload.contains("Approach stands: One slip")
+            && notice.payload.contains("Simplest safe version: Delete the queue")), "{case}: {notices:?}");
         let req_changes = call(&f.supervisor, serde_json::json!({
-            "action": "request_changes", "id": id, "reason": "Fix the defect class",
+            "action": "request_changes", "id": id, "reason": "approach: keep the queue is needed offline\nFix the defect class",
         })).await;
         assert_eq!(f.task(id).status, TaskStatus::Open, "{case}: {req_changes}");
         let prompts = crate::store::open_prompt_queue_store(&f.cas_dir()).unwrap().peek_all(50).unwrap();
@@ -685,6 +696,72 @@ async fn same_file_repeat_rejection_requires_flow_md_at_repark_cas_60ea() {
         })).await;
         assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{accepted}");
     }
+}
+
+/// cas-4b3a2: seven outside reviews rejected one idea and each went back as an
+/// uncounted request_changes. The first two reasons here are its own.
+#[tokio::test]
+async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182() {
+    let mut env = TestEnvGuard::temp_home();
+    let target = "epic/outside-review-fixture";
+    let f = fixture(&mut env, target);
+    let id = "cas-1182-outside";
+    env.set("CAS_AGENT_ROLE", "worker");
+    park_for_repeat_review_gh2373(&f, id, target).await;
+    let checkout = f.cas_dir().join("worktrees").join(WORKER);
+    let agents = open_agent_store(&f.cas_dir()).unwrap();
+    let mut registration = agents.get("nocode-worker-session").unwrap();
+    registration.metadata.insert("clone_path".into(), checkout.display().to_string());
+    agents.update(&registration).unwrap();
+    let first = "Independent data review of d2ed0a7ad1 found the held position replays rows that are not safe to replay, and one permanent fault stalls sync. Switch to retaining and retrying only the failed rows, as in the 2026-12-22 decision note.";
+    let second = "Second independent review found losses that mostly need two overlapping pulls. Keep the retry list and make the five changes, A to E, in the latest decision note.";
+    let request = |reason: String| f.supervisor.task(Parameters(serde_json::from_value(
+        serde_json::json!({"action":"request_changes", "id":id, "reason":reason})).unwrap()));
+    let push = |subject: &str| {
+        std::fs::write(checkout.join("feature.rs"), format!("pub fn feature() {{}} // {subject}\n")).unwrap();
+        git(&checkout, &["add", "feature.rs"]);
+        git(&checkout, &["commit", "-qm", &format!("fix({id}): {subject}")]);
+        git(&checkout, &["push", "-q", "origin", "HEAD"]);
+    };
+    let close = || call(&f.worker, serde_json::json!({"action":"close", "id":id, "reason":"Repair delivered"}));
+    // A first rejection goes back as before, and red CI rejects nothing.
+    for (reason, repair) in [(first, "retry only the failed rows"), ("Lane CI red: fix the lint and re-park for review.", "fix the lint")] {
+        env.set("CAS_AGENT_ROLE", "supervisor");
+        request(reason.into()).await.unwrap();
+        env.set("CAS_AGENT_ROLE", "worker");
+        f.worker.coordination(Parameters(serde_json::from_value(serde_json::json!({"action":"inbox_poll"})).unwrap())).await.unwrap();
+        call(&f.worker, serde_json::json!({"action":"start", "id":id})).await;
+        push(repair);
+        let parked = close().await;
+        assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{parked}");
+    }
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let held = request(second.into()).await.unwrap_err();
+    assert_eq!(crate::gates::codes_in(&held.message), ["G-172"], "{held}");
+    assert!(held.message.contains("has 2 rejections"), "{held}");
+    assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge);
+
+    // The second review sees the first rejection, what repaired it, and the two questions.
+    let prompt = crate::mcp::tools::core::workflow::premerge_verification::automatic::independent_prompt(&CasCore::with_daemon(f.cas_dir(), None, None), &f.task(id)).unwrap();
+    let inputs = prompt.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|value| value.get("review").is_some()).unwrap();
+    let earlier = inputs["review"]["earlier_reviews"].as_array().unwrap();
+    assert_eq!(earlier.len(), 1, "{earlier:?}");
+    assert_eq!(earlier[0]["summary"], first);
+    assert!(earlier[0]["repair"].as_str().unwrap().contains("retry only the failed rows"), "{earlier:?}");
+    assert!(prompt.contains("judge the approach"));
+
+    // Once recorded, that rejection holds the worker's next version as well.
+    reject_repeat_review_gh2373(&f, id, "The kept row overwrites a newer one").await;
+    env.set("CAS_AGENT_ROLE", "worker");
+    push("a third version");
+    let parked = f.task(id).deliverables.factory_branch_anchor;
+    let refused = close().await;
+    assert_eq!(crate::gates::codes_in(&refused), ["G-172"], "{refused}");
+    assert_eq!(f.task(id).deliverables.factory_branch_anchor, parked);
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    request(format!("approach: simplify\n{second}")).await.unwrap();
+    assert_eq!(f.task(id).status, TaskStatus::Open);
 }
 
 /// Ordinary parks must make all close-reason proof portable before handing

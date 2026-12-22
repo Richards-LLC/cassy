@@ -735,6 +735,7 @@
       ],
       "fields": [
         "action",
+        "approach",
         "confidence",
         "coverage",
         "dispatch_id",

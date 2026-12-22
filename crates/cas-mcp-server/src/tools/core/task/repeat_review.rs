@@ -245,16 +245,13 @@ fn rules_on_approach(text: &str) -> bool {
 pub(crate) fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>) -> anyhow::Result<Option<McpError>> {
     let rejected = rejected_verdicts(root, task_id)?;
     let returns = supervisor_returns(root, task_id)?;
-    let ruled_now = returning.is_some_and(rules_on_approach);
-    let returning = returning.is_some_and(cites_review);
-    let count = rejected.len() + unrecorded_rejections(root, task_id)?
-        + usize::from(returning && parked_rejection(root, task_id)?.is_none());
-    if count < 2 || ruled_now { return Ok(None); }
+    // A return invalidates its dispatch, so a parked rejection is one nobody has answered.
+    let unanswered = parked_rejection(root, task_id)?;
+    let unrecorded = unanswered.is_none() && returning.is_some_and(cites_review);
+    let count = rejected.len() + unrecorded_rejections(root, task_id)? + usize::from(unrecorded);
+    if count < 2 || returning.is_some_and(rules_on_approach) || unanswered.is_none() && !unrecorded { return Ok(None); }
     let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
-    let returned = returns.iter().map(|(at, _)| *at).max();
-    // Without a review's rejection to pass on, only a verdict nobody has answered holds.
-    if !returning && verdict.is_none_or(|verdict| returned.is_some_and(|at| at >= verdict.created_at)) { return Ok(None); }
-    let since = verdict.map(|verdict| verdict.created_at).max(returned);
+    let since = verdict.map(|verdict| verdict.created_at).max(returns.iter().map(|(at, _)| *at).max());
     let ruled = task_events(root, task_id)?.iter().any(|event| Some(event.created_at) >= since
         && supervisor_decisions(std::slice::from_ref(event)).any(rules_on_approach));
     Ok((!ruled).then(|| repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), Some(count as u64))))

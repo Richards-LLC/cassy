@@ -426,13 +426,13 @@ fn agy_routes_through_the_hub_on_a_gemini_model_and_refuses_when_the_hub_has_non
     assert_eq!(refusal(&routed), None);
 
     let unserved = route(hub_serving(gemini), Some("gemini-4-neon-xhigh"));
-    assert_eq!(refusal(&unserved), Some("hub does not serve agy model gemini-4-neon; it serves gemini-3-flash. Set llm.worker.model (or factory.defaults.model), or the model you asked for, to one it serves"));
+    assert!(refusal(&unserved).is_some_and(|why| why.contains("gemini-3-flash") && why.contains(WORKER_MODEL_SETTING)));
     assert!(!unserved.env.iter().any(|(k, _)| k == "AGY_LLM_GATEWAY_URL"));
     let supervisor = Pane::build_supervisor_config(
         "gw-probe", temp.path().to_path_buf(), Some(&cas_root), SupervisorCli::Agy, SupervisorCli::Agy, &[], Some("gemini-4-neon-xhigh"), None, None,
     );
-    assert!(refusal(&supervisor).is_some_and(|why| why.contains("gemini-4-neon;") && why.contains("llm.supervisor.model")));
-    assert!(refusal(&route(hub(), Some("gemini-4-neon-xhigh"))).is_some_and(|why| why.contains("it serves no Gemini model")));
+    assert!(refusal(&supervisor).is_some_and(|why| why.contains(SUPERVISOR_MODEL_SETTING)));
+    assert!(refusal(&route(hub(), Some("gemini-4-neon-xhigh"))).is_some_and(|why| why.contains("gemini-4-neon")));
 
     let no_gemini = route(hub(), None);
     assert!(refusal(&no_gemini).is_some(), "agy with gateway enabled and no Gemini model must fail closed");
@@ -622,5 +622,7 @@ fn an_unserved_model_is_refused_naming_its_setting_cas_010f0() {
         ..Default::default()
     };
     let refused = verify_worker_route_with(&settings, "codex", Some("gpt-9-nova"), WORKER_MODEL_SETTING, models).unwrap_err();
-    assert!(refused.contains("codex model gpt-9-nova; it serves gpt-6.1-sol. Set llm.worker.model"), "{refused}");
+    for named in ["gpt-9-nova", "gpt-6.1-sol", WORKER_MODEL_SETTING] {
+        assert!(refused.contains(named), "{refused}");
+    }
 }

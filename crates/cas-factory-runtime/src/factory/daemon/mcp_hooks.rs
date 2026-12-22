@@ -12,7 +12,6 @@ use cas_store::{
 };
 use cas_types::{
     Agent, Task, TaskCloseRefusal, TaskType, Verification, VerificationDispatch, VerificationType,
-    WorkTarget,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -206,8 +205,6 @@ pub trait DaemonMcpHooks: Send + Sync {
         reason: &str,
     ) -> Result<(RequestChangesOutcome, String), rmcp::ErrorData>;
     fn settle_repeated_rejections(&self, root: &Path, now: DateTime<Utc>) -> anyhow::Result<()>;
-
-    fn resolve_repo_root(&self, root: &Path, target: &WorkTarget) -> Option<PathBuf>;
 
     fn check_runs_still_running(&self, runs: &[Value]) -> bool;
 

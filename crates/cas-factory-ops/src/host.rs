@@ -14,7 +14,7 @@ use cas_factory::{CapabilityEvidence, RouteIdentity};
 use cas_pty::{Harness, HarnessConformanceReceipt};
 use cas_runtime::bounded_process::Deadline;
 use cas_store::{AgentStore, ProductionCandidate, TaskStore};
-use cas_types::{Agent, Rule, Task, WorkTarget};
+use cas_types::{Agent, Rule, Task};
 
 use crate::factory_preflight::BinaryObservation;
 use crate::qa_registry::Safety;
@@ -114,10 +114,6 @@ pub trait FactoryOpsHost: Send + Sync {
 
     // Artifacts.
 
-    /// Which tasks the current project shows, snapshotted once per lookup.
-    fn visible_tasks(&self, root: &Path) -> Box<dyn Fn(&Task) -> bool>;
-    /// The task's QA evidence directory.
-    fn evidence_dir(&self, root: &Path, task: &Task) -> anyhow::Result<PathBuf>;
     /// Whether no QA sandbox (known or unknown) suppresses host cleanup.
     fn automatic_retention_allowed(&self, root: &Path) -> bool;
     /// The source machine a routed build came from.
@@ -149,13 +145,6 @@ pub trait FactoryOpsHost: Send + Sync {
     fn codex_account_dirs(&self, home: &Path) -> Vec<String>;
     /// The running binary's Git hash and build date, each `unknown` when unset.
     fn build_identity(&self) -> (&'static str, &'static str);
-    /// A repository probe sharing one collection deadline.
-    fn repo_probe(
-        &self,
-        deadline: Deadline,
-        timeout: std::time::Duration,
-        limit: usize,
-    ) -> Box<dyn crate::factory_preflight::RepositoryProbe>;
     /// The CAS tool names this build registers.
     fn compiled_cas_tool_names(&self) -> Vec<String>;
     /// The cached upstream MCP proxy health snapshot.
@@ -192,14 +181,6 @@ pub trait FactoryOpsHost: Send + Sync {
         files: &[String],
         head: &str,
     ) -> Result<(BTreeMap<String, JourneySelection>, Option<Safety>), String>;
-    /// The repository root a work target resolves to.
-    fn repo_root(&self, cas_root: &Path, target: &WorkTarget) -> Result<PathBuf, String>;
-    /// The work target a child inherits from its epic, unless pinned.
-    fn default_child_work_target_from_epic(&self, child: &Task, epic: &Task) -> Option<WorkTarget>;
-    /// The finding-origin note a follow-up task carries.
-    fn origin_note(&self, origin: &str, repro: &str, affected: &str) -> String;
-    /// The label every review or QA finding carries.
-    fn finding_label(&self) -> &'static str;
     /// Replace a task's severity, reach and journey labels from its triage.
     fn finding_labels(&self, labels: &mut Vec<String>, triage: &cas_types::FindingTriage);
     /// Program invocations in a shell command, as (name, arguments).
@@ -312,12 +293,6 @@ impl FactoryOpsHost for UnitTestHost {
     fn file_expired_review_cleanups(&self, _: &Path) -> anyhow::Result<usize> {
         needs_application("file_expired_review_cleanups")
     }
-    fn visible_tasks(&self, _: &Path) -> Box<dyn Fn(&Task) -> bool> {
-        needs_application("visible_tasks")
-    }
-    fn evidence_dir(&self, _: &Path, _: &Task) -> anyhow::Result<PathBuf> {
-        needs_application("evidence_dir")
-    }
     fn automatic_retention_allowed(&self, _: &Path) -> bool {
         needs_application("automatic_retention_allowed")
     }
@@ -354,14 +329,6 @@ impl FactoryOpsHost for UnitTestHost {
     fn build_identity(&self) -> (&'static str, &'static str) {
         ("unknown", "unknown")
     }
-    fn repo_probe(
-        &self,
-        _: Deadline,
-        _: std::time::Duration,
-        _: usize,
-    ) -> Box<dyn crate::factory_preflight::RepositoryProbe> {
-        needs_application("repo_probe")
-    }
     fn compiled_cas_tool_names(&self) -> Vec<String> {
         needs_application("compiled_cas_tool_names")
     }
@@ -389,18 +356,6 @@ impl FactoryOpsHost for UnitTestHost {
         _: &str,
     ) -> Result<(BTreeMap<String, JourneySelection>, Option<Safety>), String> {
         needs_application("impact_selection")
-    }
-    fn repo_root(&self, _: &Path, _: &WorkTarget) -> Result<PathBuf, String> {
-        needs_application("repo_root")
-    }
-    fn default_child_work_target_from_epic(&self, _: &Task, _: &Task) -> Option<WorkTarget> {
-        needs_application("default_child_work_target_from_epic")
-    }
-    fn origin_note(&self, _: &str, _: &str, _: &str) -> String {
-        needs_application("origin_note")
-    }
-    fn finding_label(&self) -> &'static str {
-        needs_application("finding_label")
     }
     fn finding_labels(&self, _: &mut Vec<String>, _: &cas_types::FindingTriage) {
         needs_application("finding_labels")

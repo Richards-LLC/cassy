@@ -2,6 +2,7 @@
 //! resolver; recovery notices may reach another live supervisor or the operator.
 use std::path::Path;
 
+use cas_repo_facts::repo_context::inherited_work_target_from_epic;
 use cas_store::{NotificationPriority, NotifyIdempotentResult, QueueOrigin};
 use cas_types::{Agent, AgentRole, TaskType};
 
@@ -15,7 +16,6 @@ pub trait NoticeHooks {
     fn gate_hold_queued(&self) -> &'static str;
     fn wake_daemon(&self, root: &Path);
     fn operator_blocker(&self, message: &str, summary: &str) -> serde_json::Result<String>;
-    fn inherited_target(&self, epic: &cas_types::Task) -> Option<cas_types::WorkTarget>;
 }
 
 pub fn is_live(agent: &Agent) -> bool {
@@ -504,7 +504,7 @@ pub fn integration_overlap(
     focused: &cas_types::Task,
     session: &str,
 ) -> Result<(), crate::error::CasError> {
-    let Some(lane) = Application.inherited_target(focused) else {
+    let Some(lane) = inherited_work_target_from_epic(focused) else {
         return Ok(());
     };
     let agents = open_agent_store(root)?.list(None)?;
@@ -518,7 +518,7 @@ pub fn integration_overlap(
         .into_iter()
         .filter(|t| t.task_type == TaskType::Epic && !t.is_terminal() && t.id != focused.id)
     {
-        let Some(other_lane) = Application.inherited_target(&other) else {
+        let Some(other_lane) = inherited_work_target_from_epic(&other) else {
             continue;
         };
         let same_repo = lane.repo_selector == other_lane.repo_selector;

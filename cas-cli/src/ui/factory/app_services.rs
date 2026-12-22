@@ -1,10 +1,10 @@
 //! Bind the factory app's callbacks to Cassy's production services.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use cas_mux::SupervisorCli;
 use cas_store::AgentStore;
-use cas_types::{Agent, Task, WorkTarget};
+use cas_types::{Agent, Task};
 use chrono::{DateTime, Utc};
 
 use super::app::services::{self, Host, SpawnAdoption};
@@ -18,7 +18,6 @@ use crate::mcp::tools::{
         task::{
             self,
             lifecycle::{close_ops, merge_close},
-            repo_context,
         },
         workflow,
     },
@@ -169,18 +168,6 @@ impl Host for CliHost {
 
     fn epic_branch_name(&self, title: &str, epic_id: &str) -> String {
         tools::epic_branch_name(title, epic_id)
-    }
-
-    fn repo_answers_to(&self, root: &Path, selector: &str) -> bool {
-        repo_context::repo_answers_to(root, selector)
-    }
-
-    fn resolve_repo_root(&self, root: &Path, target: &WorkTarget) -> Result<PathBuf, String> {
-        repo_context::resolve_repo_context(root, target).map(|context| context.repo_root)
-    }
-
-    fn default_child_target(&self, task: &Task, epic: &Task) -> Option<WorkTarget> {
-        repo_context::default_child_work_target_from_epic(task, epic)
     }
 
     fn adopt_delivery(

@@ -17,27 +17,6 @@ use crate::ops::workflow_host::Host;
 use crate::ui::factory::daemon::runtime::ci_watch;
 
 impl AccountWorkflowHooks for Host {
-    fn validate_new_profile_name(&self, name: &str, main_name: &str) -> Result<(), String> {
-        cas_workflow::login_prompt::validate_new_profile_name(name, main_name)
-    }
-
-    fn take_typeahead_line(&self) -> Option<String> {
-        cas_workflow::login_prompt::take_typeahead_line()
-    }
-
-    fn read_answer(&self, mut input: &mut dyn std::io::BufRead, terminal: bool) -> std::io::Result<Option<String>> {
-        cas_workflow::login_prompt::read_answer(&mut input, terminal)
-    }
-
-    fn quota_on(&self, home: &Path) -> bool {
-        crate::hub::quota_on(home)
-    }
-
-    fn gateway_enabled(&self, home: &Path) -> bool {
-        let project_root = cas_workflow::gateway_settings::current_project_cas_root(home);
-        crate::hub::effective_gateway_settings(home, project_root.as_deref()).enabled
-    }
-
     fn shared_quota(&self, home: &Path) -> Box<dyn QuotaReading + Send> {
         Box::new(crate::hub::shared_quota(home))
     }

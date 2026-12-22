@@ -17,7 +17,6 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::tools::core::{
-    guidance,
     task::{
         self, block_hold, close_refusal,
         lifecycle::{close_ops, supervisor_push},
@@ -139,14 +138,6 @@ impl DaemonMcpHooks for McpHost {
         config: &'a cmcp_core::config::Config,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         Box::pin(super::install_proxy_policy(engine, config))
-    }
-
-    fn supervisor_prefix(&self) -> &'static str {
-        guidance::supervisor_prefix()
-    }
-
-    fn answered_blocker_alert(&self, root: &Path, row: &QueuedPrompt) -> bool {
-        block_hold::answered_blocker_alert(root, row)
     }
 
     fn current_hold_reason(&self, store: &dyn TaskStore, id: &str, who: &str) -> Option<String> {
@@ -398,10 +389,6 @@ impl DaemonMcpHooks for McpHost {
         agent: &Agent,
     ) -> crate::factory_auth_health::AuthFailureEvidence {
         factory_ops::worker_auth_failure_evidence(root, agent)
-    }
-
-    fn worker_cli_from_agent(&self, agent: &Agent) -> SupervisorCli {
-        factory_ops::worker_cli_from_agent(agent)
     }
 
     fn worker_shutdown_state(&self, root: &Path, agent: &Agent) -> String {

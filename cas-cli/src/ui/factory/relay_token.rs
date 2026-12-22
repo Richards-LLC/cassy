@@ -74,10 +74,6 @@ impl HubFactoryHooks for HubFactoryHost {
         model_catalog::session_model_list(cli, dir, gateway_root, std::time::Duration::from_secs(15))
     }
 
-    fn pick_is_session_only(&self, cli: SupervisorCli) -> bool {
-        cas_workflow::account_selection::pick_is_session_only(cli)
-    }
-
     fn valid_session_name(&self, name: &str) -> bool {
         super::valid_session_name(name)
     }

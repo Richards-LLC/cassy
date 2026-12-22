@@ -27,7 +27,7 @@ use cas_factory::SourceChangesInfo;
 
 use super::delivery_evidence::{CiStatusRequest, StallExternalEvidence, ParkedFactsMap, StallEvidenceRequest};
 use super::{
-    CasDbFingerprint, FactoryApp, Observation, PhantomWorkerTarget, services, SessionEpicFocus, SessionProgressRead,
+    CasDbFingerprint, FactoryApp, Observation, PhantomWorkerTarget, SessionEpicFocus, SessionProgressRead,
     merge_director_data_preserving_git, preferred_epic_focus_from_session_metadata_named,
     stall_session_progress_named, unfiltered_snapshot_from,
 };

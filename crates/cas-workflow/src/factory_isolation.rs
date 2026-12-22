@@ -988,10 +988,6 @@ pub fn stage_dead_worker_cleanup(
 
 pub use crate::host::Application;
 
-pub trait IsolationHooks {
-    fn caller_prefix(&self) -> &'static str;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

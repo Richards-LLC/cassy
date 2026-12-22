@@ -938,7 +938,6 @@ pub mod host {
         /// Queue source of the supervisor's startup brief.
         fn startup_source(&self) -> &'static str;
 
-        fn answered_blocker_alert(&self, root: &Path, row: &QueuedPrompt) -> bool;
         fn operator_clock(&self) -> String;
         fn owns_factory_inbox(&self, input: &HookInput) -> bool;
         fn is_peer_copy(&self, prompt: &str) -> bool;

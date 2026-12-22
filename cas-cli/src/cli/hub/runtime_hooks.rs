@@ -21,7 +21,6 @@ pub(super) fn application_hooks() -> HubRuntimeHooks {
                 }
             })
         },
-        validate_profile: cas_workflow::login_prompt::validate_new_profile_name,
         summarize_account: limits::summarize_account_at,
         check_usage: |home, provider, dir| {
             axum::Json(limits::check_account_usage(home, provider, dir)).into_response()

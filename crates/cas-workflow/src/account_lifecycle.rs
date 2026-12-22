@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
 use std::process::Output;
 
-use crate::account_registry::{AccountWorkflowHooks, RootAccountHost};
 use crate::accounts::{self, Provider};
 use anyhow::{Context, Result, bail};
 

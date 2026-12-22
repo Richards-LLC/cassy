@@ -78,7 +78,6 @@ pub trait HubFactoryHooks: Send + Sync {
     fn upstream_request(&self, port: u16, token: Option<&str>) -> anyhow::Result<Request>;
     fn wake_daemon_after_enqueue(&self, root: &Path);
     fn model_list(&self, cli: SupervisorCli, dir: Option<&Path>, gateway_root: Option<&Path>) -> Option<ModelList>;
-    fn pick_is_session_only(&self, cli: SupervisorCli) -> bool;
 
     fn valid_session_name(&self, name: &str) -> bool;
     fn generate_session_name(&self) -> String;

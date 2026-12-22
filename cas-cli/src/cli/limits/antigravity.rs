@@ -4,11 +4,7 @@
 //! It never opens Antigravity's tokens or state databases, and never signs in.
 //! Unlike Claude and Codex there is no account folder: one machine-wide read.
 
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
-use crate::bounded_process::Command;
-use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -143,6 +139,7 @@ pub(super) fn limit(usage: AccountUsage) -> AccountLimit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
     use crate::cli::limits::{LimitsReport, render_human};
 
     const FIXTURE: &str = include_str!("agy-usage.json");

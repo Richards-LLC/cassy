@@ -8,20 +8,6 @@ pub use cas_delivery::factory_wire::model_catalog::{ModelList, ModelOption, Mode
 use chrono::Utc;
 use serde_json::Value;
 
-pub trait ModelSource: Send + Sync {
-    fn agy_models_text(&self) -> Option<String>;
-}
-
-static SOURCE: crate::host_slot::Slot<dyn ModelSource> = OnceLock::new();
-
-pub fn install<H: ModelSource + 'static>(source: &'static H) {
-    crate::host_slot::install(&SOURCE, source as &'static dyn ModelSource, std::any::TypeId::of::<H>());
-}
-
-fn model_source() -> &'static dyn ModelSource {
-    crate::host_slot::get(&SOURCE).expect("Cassy model source is not installed")
-}
-
 const EFFORT_ORDER: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const AGY_REFRESH: Duration = Duration::from_secs(600);
 const AGY_RETRY: Duration = Duration::from_secs(60);

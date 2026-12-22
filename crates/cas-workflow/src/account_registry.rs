@@ -23,11 +23,6 @@ use crate::gateway_settings;
 pub use crate::host::Application as RootAccountHost;
 
 pub trait AccountWorkflowHooks {
-    fn validate_new_profile_name(&self, name: &str, main_name: &str) -> Result<(), String>;
-    fn take_typeahead_line(&self) -> Option<String>;
-    fn read_answer(&self, input: &mut dyn std::io::BufRead, terminal: bool) -> std::io::Result<Option<String>>;
-    fn quota_on(&self, home: &Path) -> bool;
-    fn gateway_enabled(&self, home: &Path) -> bool;
     fn shared_quota(&self, home: &Path) -> Box<dyn QuotaReading + Send>;
     fn provider_quota(
         &self,

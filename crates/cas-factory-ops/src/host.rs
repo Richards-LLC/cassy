@@ -176,8 +176,6 @@ pub trait FactoryOpsHost: Send + Sync {
         branch_tip: &str,
         target_tip: &str,
     ) -> crate::prompt_revalidation::DeliveryContent;
-    /// The prefix supervisor guidance starts with.
-    fn supervisor_prefix(&self) -> &'static str;
 
     // Gates.
 
@@ -379,9 +377,6 @@ impl FactoryOpsHost for UnitTestHost {
     }
     fn delivery_content(&self, _: &Path, _: &str, _: &str) -> crate::prompt_revalidation::DeliveryContent {
         needs_application("delivery_content")
-    }
-    fn supervisor_prefix(&self) -> &'static str {
-        needs_application("supervisor_prefix")
     }
     fn tool_succeeded(&self, _: &Path, _: &str, _: &str, _: &str, _: Option<&str>) {
         needs_application("tool_succeeded")

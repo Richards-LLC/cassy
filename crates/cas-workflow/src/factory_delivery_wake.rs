@@ -20,7 +20,6 @@ pub trait DeliveryWakeHooks {
     fn worker_supervisor_id(&self, agents: &dyn AgentStore, session: Option<&str>) -> Option<String>;
     fn live_session_supervisors(&self, agents: &dyn AgentStore, session: &str) -> Vec<String>;
     fn notice_recipient_id(&self, agents: &dyn AgentStore, session: Option<&str>) -> String;
-    fn supervisor_prefix(&self) -> &'static str;
 
     fn default_branch(&self, project: &Path) -> Result<String, String>;
     fn effective_work_target(&self, task: &Task, epic: Option<&Task>) -> Option<WorkTarget>;

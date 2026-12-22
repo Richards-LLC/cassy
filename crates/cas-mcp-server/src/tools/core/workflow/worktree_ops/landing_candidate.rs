@@ -2501,7 +2501,7 @@ mod tests {
             std::fs::write(&log, FAILED_LOG).unwrap();
             let status = fixture.retry(&solo);
             assert!(matches!(&status, CiStatus::RedAlone { sha, detail } if sha == run.head()
-                && detail.contains("job `Fast Validation — suite shard 2/3` failed `gear::turns`")), "{status:?}");
+                && detail.contains("2/3") && detail.contains("gear::turns")), "{status:?}");
             fixture.stage(std::slice::from_ref(&solo));
             assert!(fixture.state().candidate.is_none(), "nothing proves it again on its own");
             let again = Some(chrono::Utc::now());

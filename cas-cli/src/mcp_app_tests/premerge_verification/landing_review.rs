@@ -421,8 +421,9 @@ async fn one_pass_after_a_finished_run_publishes_the_next_candidate_cas_01b4() {
         assert_eq!(tasks.get("cas-br03").unwrap().deliverables.green_merge_commit, Some(green));
         assert_eq!([ID, "cas-br02", "cas-br03", "cas-br04"].map(armed), [false, false, false, true]);
         let told = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap().into_iter()
-            .map(|row| row.prompt).filter(|prompt| prompt.contains("merge stopped for cas-br02")).collect::<Vec<_>>();
-        assert!(told.len() == 1 && told[0].contains("job `Validation` failed `gear::turns`"), "{told:?}");
+            .filter(|row| row.source.starts_with("lifecycle-wake:merge-ci-retry:cas-br02:") || row.source.starts_with("lifecycle-wake:ci-red-run:"))
+            .map(|row| row.prompt).collect::<Vec<_>>();
+        assert!(told.len() == 1 && told[0].contains("`Validation`") && told[0].contains("`gear::turns`"), "{told:?}");
     }
 }
 

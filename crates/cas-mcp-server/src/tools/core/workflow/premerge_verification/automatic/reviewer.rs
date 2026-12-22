@@ -27,8 +27,17 @@ pub fn codex_verifier_model(
 
 /// `[llm.reviewer]` as it is on disk now, so a change reaches the next review.
 pub(super) fn reviewer_settings(root: &Path) -> Result<LlmRoleConfig, String> {
-    let config = crate::config::Config::load(root).map_err(|error| error.to_string())?;
-    Ok(config.llm().reviewer.unwrap_or_default())
+    let sources = cas_factory::ConfigSources {
+        project_config: Some(root.join("config.toml")),
+        ..Default::default()
+    };
+    let (cli, model, effort) = cas_factory::configured_reviewer(&sources)
+        .map_err(|error| format!("llm.reviewer: {error}"))?;
+    Ok(LlmRoleConfig {
+        harness: cli.map(|cli| cli.backend().name().to_string()),
+        model,
+        reasoning_effort: effort.map(|effort| effort.to_string()),
+    })
 }
 
 /// The harness `[llm.reviewer]` names, directly or through its model.

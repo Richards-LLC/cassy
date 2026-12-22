@@ -1849,9 +1849,9 @@ fn user_llm_inherits_into_project_without_serializing_and_project_overrides_win_
     assert!(inherited.llm.is_none(), "user [llm] must stay out of local serialized fields");
     let llm = inherited.llm();
     assert_eq!(llm.harness_for_role("supervisor"), "codex");
-    assert_eq!(llm.model_for_role("supervisor"), Some("gpt-6.3-astra"));
-    assert_eq!(llm.reasoning_effort_for_role("supervisor"), Some("high"));
-    assert_eq!(llm.model_for_role("worker"), Some("gpt-6.2-sol"));
+    assert_eq!(llm.supervisor.as_ref().unwrap().model.as_deref(), Some("gpt-6.3-astra"));
+    assert_eq!(llm.supervisor.as_ref().unwrap().reasoning_effort.as_deref(), Some("high"));
+    assert_eq!(llm.worker.as_ref().unwrap().model.as_deref(), Some("gpt-6.2-sol"));
     assert_eq!(inherited.get("llm.supervisor.model").as_deref(), Some("gpt-6.3-astra"));
 
     // Saving an unrelated project setting must not serialize user [llm] into project config.
@@ -1868,8 +1868,8 @@ fn user_llm_inherits_into_project_without_serializing_and_project_overrides_win_
     .unwrap();
     let partial = Config::load(&project).unwrap().llm();
     assert_eq!(partial.harness_for_role("supervisor"), "codex");
-    assert_eq!(partial.model_for_role("supervisor"), Some("gpt-6.2-sol"));
-    assert_eq!(partial.reasoning_effort_for_role("supervisor"), Some("high"));
+    assert_eq!(partial.supervisor.as_ref().unwrap().model.as_deref(), Some("gpt-6.2-sol"));
+    assert_eq!(partial.supervisor.as_ref().unwrap().reasoning_effort.as_deref(), Some("high"));
 
     // Project top-level [llm] wins over user [llm.supervisor].
     std::fs::write(
@@ -1879,8 +1879,8 @@ fn user_llm_inherits_into_project_without_serializing_and_project_overrides_win_
     .unwrap();
     let top_override = Config::load(&project).unwrap().llm();
     assert_eq!(top_override.harness_for_role("supervisor"), "claude");
-    assert_eq!(top_override.model_for_role("supervisor"), Some("claude-opus-5-5"));
-    assert_eq!(top_override.reasoning_effort_for_role("supervisor"), Some("high"));
+    assert_eq!(top_override.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(top_override.supervisor.as_ref().unwrap().reasoning_effort.as_deref(), Some("high"));
 }
 
 #[test]

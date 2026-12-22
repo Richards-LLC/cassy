@@ -25,11 +25,12 @@ pub mod journeys;
 #[path = "qa_deployed_origins.rs"]
 pub mod deployed_origins;
 
+mod citation;
+pub use citation::{BUNDLE_CITATION, cited_bundle_path, expand_home};
+
 mod visual_qa;
 pub use visual_qa::*;
 
-/// Note token that cites the implementer's bundle manifest.
-pub const BUNDLE_CITATION: &str = "qa-bundle:";
 /// Independent-review evidence, never a producer close-gate citation.
 pub const REVIEW_BUNDLE_CITATION: &str = "qa-review-bundle:";
 /// Same-line (or preceding-line) escape for a deliberate skip marker.
@@ -460,62 +461,6 @@ pub fn validate_cited_pair_coverage(
 pub fn bundle_citation_note(path: impl std::fmt::Display) -> String {
     format!("[{}] 🧪 PLATFORM_PROOF {BUNDLE_CITATION} {path}",
         chrono::Utc::now().format("%Y-%m-%d %H:%M"))
-}
-
-// Keep historical multiline hints with their timestamped system outcome.
-fn is_system_outcome_note(note: &str) -> bool {
-    let Some((_, body)) = note.lines().next().and_then(|line| line.split_once("] ")) else {
-        return false;
-    };
-    let Some(body) = body.strip_prefix("📝 PROGRESS ") else {
-        return false;
-    };
-    ["BATCH_CLOSE_OUTCOME ", "POST_COMMIT_OUTCOME:", "CLOSE_OUTCOME:"]
-        .iter().any(|marker| body.starts_with(marker))
-}
-
-/// Newest `qa-bundle: <path>` citation in the notes that is the
-/// implementer's own. New independent rounds use `qa-review-bundle:`.
-/// Older rounds used this marker too, with a same-line independent-round
-/// suffix or an `/independent-qa/` path; neither shadows producer evidence,
-/// including when the reviewer kept its bundle under a separate task root.
-pub fn cited_bundle_path(notes: &str) -> Option<String> {
-    cas_store::task_note_markers::note_blocks(notes)
-        .into_iter()
-        .filter(|note| !is_system_outcome_note(note))
-        .flat_map(|notes| notes.match_indices(BUNDLE_CITATION).filter_map(move |(index, token)| {
-            // Proof records carry quoted audit fields, not producer citations.
-            // A review summary mentioning qa-bundle must not shadow the note.
-            let line_start = notes[..index].rfind('\n').map_or(0, |offset| offset + 1);
-            if cas_store::task_note_markers::is_reserved_line(&notes[line_start..]) {
-                return None;
-            }
-            let rest = &notes[index + token.len()..];
-            let line = rest.lines().next()?;
-            if line.contains("(independent QA round ") {
-                return None;
-            }
-            rest.split_whitespace()
-                .next()
-                .map(|raw| {
-                    // Sentence punctuation may sit outside or inside quoting:
-                    // "`/p/bundle.json`." and "(/p/bundle.json)." both cite /p/bundle.json.
-                    raw.trim_start_matches(|ch: char| "(),[]{}<>\"'`;*".contains(ch))
-                        .trim_end_matches(|ch: char| "(),[]{}<>\"'`;*.".contains(ch))
-                        .to_string()
-                })
-                .filter(|path| !path.is_empty() && !path.contains("/independent-qa/"))
-        }))
-        .last()
-}
-
-pub fn expand_home(path: &str) -> PathBuf {
-    match path.strip_prefix("~/") {
-        Some(rest) => dirs::home_dir()
-            .map(|home| home.join(rest))
-            .unwrap_or_else(|| PathBuf::from(path)),
-        None => PathBuf::from(path),
-    }
 }
 
 fn cite_command(ctx: &EvidenceContext<'_>) -> String {

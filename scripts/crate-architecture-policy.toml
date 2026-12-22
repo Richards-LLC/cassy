@@ -55,6 +55,12 @@ cas-factory-runtime = ["cas"]
 cas-hooks = ["cas"]
 cas-mcp-server = ["cas"]
 
+# Functions cas-cli's product code fills in for a lower crate: methods of its
+# trait impls and function fields of its struct literals. Only lower this number.
+# List them: python3 scripts/check-crate-architecture.py --callbacks
+[callbacks]
+cas-cli-functions = 515
+
 [rust-source]
 max-lines = 3000
 version-packages = ["cas", "cas-types"]

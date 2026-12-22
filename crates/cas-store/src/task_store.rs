@@ -818,6 +818,33 @@ impl SqliteTaskStore {
         })
     }
 
+    /// The stored task, read on `conn` so a [`crate::CommitStep`] can act on
+    /// that exact row.
+    pub fn stored_task(conn: &Connection, id: &str) -> Result<Task> {
+        conn.query_row(
+            "SELECT id, title, description, design, acceptance_criteria, notes,
+             status, priority, task_type, assignee, labels, created_at, updated_at,
+             closed_at, close_reason, external_ref, content_hash, branch, worktree_id,
+             pending_verification, pending_worktree_merge, epic_verification_owner, team_id, deliverables, demo_statement, execution_note, share, depth, terminal_outcome, origin_project, delivery_mode, risk, proof_targets, door, review_dispatch_id
+             FROM tasks WHERE id = ?",
+            params![id],
+            Self::task_from_row,
+        )
+        .optional()?
+        .ok_or_else(|| StoreError::TaskNotFound(id.to_string()))
+    }
+
+    /// Every stored link to or from task `id`, read on `conn` like
+    /// [`Self::stored_task`].
+    pub fn stored_links(conn: &Connection, id: &str) -> Result<Vec<Dependency>> {
+        let mut stmt = conn.prepare_cached(
+            "SELECT from_id, to_id, dep_type, created_at, created_by
+             FROM dependencies WHERE from_id = ?1 OR to_id = ?1",
+        )?;
+        let links = stmt.query_map(params![id], Self::dep_from_row)?;
+        Ok(links.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// A step that adds `note` to a pulled task in the transaction that saves
     /// it, as [`TaskStore::append_synced_note`] would.
     pub fn synced_note_step(note: String) -> crate::CommitStep {
@@ -1608,18 +1635,7 @@ impl TaskStore for SqliteTaskStore {
     }
 
     fn get(&self, id: &str) -> Result<Task> {
-        let conn = crate::shared_db::lock_connection(&self.conn)?;
-        conn.query_row(
-            "SELECT id, title, description, design, acceptance_criteria, notes,
-             status, priority, task_type, assignee, labels, created_at, updated_at,
-             closed_at, close_reason, external_ref, content_hash, branch, worktree_id,
-             pending_verification, pending_worktree_merge, epic_verification_owner, team_id, deliverables, demo_statement, execution_note, share, depth, terminal_outcome, origin_project, delivery_mode, risk, proof_targets, door, review_dispatch_id
-             FROM tasks WHERE id = ?",
-            params![id],
-            Self::task_from_row,
-        )
-        .optional()?
-        .ok_or_else(|| StoreError::TaskNotFound(id.to_string()))
+        Self::stored_task(&*crate::shared_db::lock_connection(&self.conn)?, id)
     }
 
     fn get_execution_state(&self, task_id: &str) -> Result<Option<Value>> {
@@ -1808,6 +1824,7 @@ impl TaskStore for SqliteTaskStore {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+            crate::shared_db::before_commit(&self.commit_step, &tx, id)?;
 
             // Get task title before deleting for event summary
             let title: Option<String> = tx
@@ -2065,17 +2082,24 @@ impl TaskStore for SqliteTaskStore {
     fn add_dependency(&self, dep: &Dependency) -> Result<()> {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
-            Self::add_dependency_with_conn(&conn, dep, true)
+            let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+            crate::shared_db::before_commit(&self.commit_step, &tx, &dep.from_id)?;
+            Self::add_dependency_with_conn(&tx, dep, true)?;
+            tx.commit()?;
+            Ok(())
         })
     }
 
     fn remove_dependency(&self, from_id: &str, to_id: &str) -> Result<()> {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
-            conn.execute(
+            let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+            crate::shared_db::before_commit(&self.commit_step, &tx, from_id)?;
+            tx.execute(
                 "DELETE FROM dependencies WHERE from_id = ? AND to_id = ?",
                 params![from_id, to_id],
             )?;
+            tx.commit()?;
             Ok(())
         })
     }
@@ -2089,10 +2113,13 @@ impl TaskStore for SqliteTaskStore {
         let dep_type_str = dep_type.to_string();
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
-            let rows_deleted = conn.execute(
+            let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+            crate::shared_db::before_commit(&self.commit_step, &tx, from_id)?;
+            let rows_deleted = tx.execute(
                 "DELETE FROM dependencies WHERE from_id = ? AND to_id = ? AND dep_type = ?",
                 params![from_id, to_id, dep_type_str],
             )?;
+            tx.commit()?;
             Ok(rows_deleted > 0)
         })
     }

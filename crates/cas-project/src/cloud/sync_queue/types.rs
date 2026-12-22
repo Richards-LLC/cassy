@@ -301,5 +301,7 @@ pub(crate) enum QueuedWrite {
     /// The row stays on this machine: its queued pushes are dropped.
     LocalOnly,
     Upsert { payload: String, personal: bool, team: Option<Arc<str>> },
-    Delete { personal: bool, team: Option<Arc<str>> },
+    /// `team_project` names the project the team's copy is deleted from;
+    /// `None` is the pushing project.
+    Delete { personal: bool, team: Option<Arc<str>>, team_project: Option<String> },
 }

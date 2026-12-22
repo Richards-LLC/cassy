@@ -88,6 +88,7 @@ impl SyncingSkillStore {
         let deletion = QueuedWrite::Delete {
             personal: !(self.team_only && eligible),
             team: self.team_id.clone().filter(|_| !self.team_only || eligible),
+            team_project: None,
         };
         // Deleting a retired skill writes no row, but still queues the delete.
         if before.is_some_and(|skill| skill.status == SkillStatus::Retired) {

@@ -21,18 +21,33 @@ pub(super) fn queue_step(
     kind: EntityType,
     decide: impl Fn(&Connection, &str) -> Result<QueuedWrite> + Send + Sync + 'static,
 ) -> CommitStep {
+    queue_all_step(queue, move |tx, id| {
+        let write = decide(tx, id).map_err(|error| not_queued(kind, id, error))?;
+        Ok(vec![(kind, id.to_string(), write)])
+    })
+}
+
+/// [`queue_step`] for a write with several pushes: each names its own row.
+pub(super) fn queue_all_step(
+    queue: &SyncQueue,
+    decide: impl Fn(&Connection, &str) -> Result<Vec<(EntityType, String, QueuedWrite)>> + Send + Sync + 'static,
+) -> CommitStep {
     let local = crate::cloud::resolve_canonical_id(queue.cas_dir());
     std::sync::Arc::new(move |tx, id| {
-        let queued = decide(tx, id).map_err(|error| error.to_string()).and_then(|write| {
-            SyncQueue::queue_write_on(tx, local.as_deref(), kind, id, &write)
-                .map_err(|error| error.to_string())
-        });
-        queued.map_err(|reason| StoreError::PushNotQueued {
-            entity_type: kind.to_string(),
-            entity_id: id.to_string(),
-            reason,
-        })
+        for (kind, id, write) in decide(tx, id)? {
+            SyncQueue::queue_write_on(tx, local.as_deref(), kind, &id, &write)
+                .map_err(|error| not_queued(kind, &id, error))?;
+        }
+        Ok(())
     })
+}
+
+fn not_queued(kind: EntityType, id: &str, reason: impl ToString) -> StoreError {
+    StoreError::PushNotQueued {
+        entity_type: kind.to_string(),
+        entity_id: id.to_string(),
+        reason: reason.to_string(),
+    }
 }
 
 /// Queue a write whose row is already saved.

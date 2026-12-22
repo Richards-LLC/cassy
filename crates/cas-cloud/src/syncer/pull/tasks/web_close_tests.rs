@@ -248,7 +248,7 @@ fn local_task_conflict_unions_notes_and_journals_the_losing_row() {
     remote.notes = "[2026-08-09 10:30] 📝 PROGRESS remote note".to_string();
     remote.updated_at += chrono::Duration::minutes(1);
     assert!(matches!(
-        syncer.upsert_task(&*store, remote, "sync-test", "personal_pull"),
+        syncer.upsert_task_with_strategy(&*store, remote, crate::syncer::ConflictResolution::KeepRecent, "sync-test", "personal_pull"),
         Ok(UpsertResult::Updated)
     ));
 
@@ -342,7 +342,7 @@ fn stale_active_remote_row_cannot_resurrect_closed_task_and_is_retained_as_confl
     stale_remote.close_reason = None;
     stale_remote.updated_at = chrono::Utc::now();
     assert!(matches!(
-        syncer.upsert_task(&*store, stale_remote, "sync-gh451", "personal_pull"),
+        syncer.upsert_task_with_strategy(&*store, stale_remote, crate::syncer::ConflictResolution::KeepRecent, "sync-gh451", "personal_pull"),
         Ok(UpsertResult::Skipped(_))
     ));
 
@@ -417,7 +417,7 @@ fn explicit_remote_reopen_applies_and_has_machine_provenance() {
         chrono::Utc::now().format("%Y-%m-%d %H:%M")
     );
     assert!(matches!(
-        syncer.upsert_task(&*store, remote, "sync-reopen", "personal_pull"),
+        syncer.upsert_task_with_strategy(&*store, remote, crate::syncer::ConflictResolution::KeepRecent, "sync-reopen", "personal_pull"),
         Ok(UpsertResult::Updated)
     ));
 
@@ -458,7 +458,7 @@ fn terminal_sync_rejects_unattributed_reopen_note() {
     );
 
     assert!(matches!(
-        syncer.upsert_task(&*store, remote, "sync-unattributed", "personal_pull"),
+        syncer.upsert_task_with_strategy(&*store, remote, crate::syncer::ConflictResolution::KeepRecent, "sync-unattributed", "personal_pull"),
         Ok(UpsertResult::Skipped(_))
     ));
     assert_eq!(
@@ -491,7 +491,7 @@ fn all_task_upsert_routes_guard_stale_lifecycle_but_keep_body_strategy() {
         remote.updated_at -= chrono::Duration::seconds(1);
         let outcome = match route {
             0 => syncer.upsert_owner_task(&*store, remote, "stale-owner", "team_pull"),
-            1 => syncer.upsert_task(&*store, remote, "stale-personal", "personal_pull"),
+            1 => syncer.upsert_task_with_strategy(&*store, remote, crate::syncer::ConflictResolution::KeepRecent, "stale-personal", "personal_pull"),
             _ => syncer.upsert_task_with_strategy(
                 &*store,
                 remote,
@@ -515,7 +515,7 @@ fn all_task_upsert_routes_guard_stale_lifecycle_but_keep_body_strategy() {
         remote.updated_at -= chrono::Duration::seconds(1);
         let outcome = match route {
             0 => syncer.upsert_owner_task(&*store, remote, "body-owner", "team_pull"),
-            1 => syncer.upsert_task(&*store, remote, "body-personal", "personal_pull"),
+            1 => syncer.upsert_task_with_strategy(&*store, remote, crate::syncer::ConflictResolution::KeepRecent, "body-personal", "personal_pull"),
             _ => syncer.upsert_task_with_strategy(
                 &*store,
                 remote,
@@ -538,7 +538,7 @@ fn all_task_upsert_routes_guard_stale_lifecycle_but_keep_body_strategy() {
         imported.id = format!("imported-{route}");
         let outcome = match route {
             0 => syncer.upsert_owner_task(&*store, imported.clone(), "import-owner", "team_pull"),
-            1 => syncer.upsert_task(&*store, imported.clone(), "import-personal", "personal_pull"),
+            1 => syncer.upsert_task_with_strategy(&*store, imported.clone(), crate::syncer::ConflictResolution::KeepRecent, "import-personal", "personal_pull"),
             _ => syncer.upsert_task_with_strategy(&*store, imported.clone(), ConflictResolution::RemoteWins, "import-team", "team_pull"),
         }.unwrap();
         assert!(matches!(outcome, UpsertResult::Created));

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crate::cloud::CloudWorkflowHooks;
 use crate::cloud::peer_mailbox::ClaimedPeerMessage;
-use crate::mcp::tools::service::{agent_liveness, factory_ops, mutation_receipt};
+use crate::mcp::tools::service::{factory_ops, mutation_receipt};
 use crate::ops::workflow_host::Host;
 
 pub(super) use cas_mcp_server::cloud_syncer::verify_live_parked_source;
@@ -44,15 +44,6 @@ impl CloudWorkflowHooks for Host {
 
     fn peer_legacy_approval(&self, message: &ClaimedPeerMessage) -> bool {
         crate::mcp::tools::core::workflow::premerge_verification::legacy_peer_approval(message)
-    }
-
-    fn peer_supervisor_is_live(&self, agent: &cas_types::Agent, stale_secs: i64) -> bool {
-        agent_liveness::evaluate_supervision_liveness_with(
-            agent,
-            agent_liveness::agent_process_is_alive(agent),
-            stale_secs,
-        )
-        .is_live()
     }
 
     fn peer_message_committed(&self, reference: &str) {

@@ -379,12 +379,13 @@ impl SyncResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConflictResolution {
-    /// Remote version wins (default for team sync)
-    #[default]
+    /// Remote version wins
     RemoteWins,
     /// Local version wins
     LocalWins,
-    /// Keep more recent version based on timestamps
+    /// Keep the more recent version, and an edit not sent yet (the default);
+    /// the rule is on `CloudSyncer::resolve_conflict_with_revisions`
+    #[default]
     KeepRecent,
 }
 
@@ -397,6 +398,9 @@ impl ConflictResolution {
         }
     }
 }
+
+/// Journal strategy of a newer Cloud copy that lost to an edit not sent yet.
+pub const UNSENT_EDIT_KEPT: &str = "unsent_edit_kept";
 
 /// Action to take after conflict resolution
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -454,7 +458,9 @@ impl SyncConflict {
     pub fn decided_by_revision(&self) -> bool {
         matches!(
             (self.local_revision, self.remote_revision),
-            (Some(local), Some(remote)) if local != remote
+            // Any other outcome is decided on the times.
+            (Some(local), Some(remote))
+                if remote > local && self.action == ConflictAction::UseRemote
         ) && self.resolution == ConflictResolution::KeepRecent
     }
 
@@ -495,7 +501,7 @@ impl Default for CloudSyncerConfig {
             backoff_base_ms: 1000,
             batch_size: 50,
             max_payload_bytes: 4 * 1024 * 1024,
-            team_conflict_resolution: ConflictResolution::RemoteWins,
+            team_conflict_resolution: ConflictResolution::KeepRecent,
         }
     }
 }
@@ -541,6 +547,8 @@ pub struct CloudSyncer {
     /// upsert signatures — and, more importantly, without one of them being
     /// forgotten and silently falling back to clock comparison.
     incoming_revisions: Arc<Mutex<HashMap<(String, String), i64>>>,
+    /// The team whose rows are being applied; `None` in a personal pull.
+    pulled_team: Arc<Mutex<Option<String>>>,
 }
 
 impl CloudSyncer {
@@ -642,6 +650,7 @@ impl CloudSyncer {
             pull_hooks,
             conflict_log: Arc::new(Mutex::new(Vec::new())),
             incoming_revisions: Arc::new(Mutex::new(HashMap::new())),
+            pulled_team: Arc::default(),
         }
     }
 
@@ -696,68 +705,63 @@ impl CloudSyncer {
         &self.queue
     }
 
-    /// Resolve a sync conflict using the given strategy.
+    /// Resolve a pulled row against the local one: the only place that decides
+    /// it, for tasks, rules, skills and entries of either scope. The rule is on
+    /// [`Self::resolve_conflict_with_revisions`]. `remote_differs` says that the
+    /// two rows differ although their times may be equal.
     ///
-    /// Revision-free callers keep the historical timestamp behaviour exactly.
-    fn resolve_conflict(
+    /// A Cloud copy that loses to an unsent edit goes to the conflict journal
+    /// when it is later than the edit, or newer than what this machine last
+    /// saw: the next push replaces it on Cloud.
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_conflict<T: Serialize>(
         &self,
-        entity_type: &str,
+        entity: EntityType,
         entity_id: &str,
-        local_time: chrono::DateTime<chrono::Utc>,
+        mut local_time: chrono::DateTime<chrono::Utc>,
         remote_time: chrono::DateTime<chrono::Utc>,
+        remote: &T,
+        remote_differs: bool,
         strategy: ConflictResolution,
     ) -> Result<ConflictAction, CasError> {
-        let local_revision = match EntityType::parse(entity_type) {
-            None => None,
-            Some(entity) => match self.queue.revision(entity, entity_id) {
-                Ok(revision) => revision,
-                // Reading "unreadable" as "none" would let the clock pick the
-                // winner. The explicit strategies never consult revisions.
-                Err(error) if strategy == ConflictResolution::KeepRecent => return Err(error),
-                Err(_) => None,
-            },
+        let keep_recent = strategy == ConflictResolution::KeepRecent;
+        let local_revision = match self.queue.revision(entity, entity_id) {
+            Ok(revision) => revision,
+            // Reading "unreadable" as "none" would let the clock pick the
+            // winner. The explicit strategies never consult revisions.
+            Err(error) if keep_recent => return Err(error),
+            Err(_) => None,
         };
         let remote_revision = self.incoming_revisions.lock().ok().and_then(|revisions| {
             revisions
-                .get(&(entity_type.to_string(), entity_id.to_string()))
+                .get(&(entity.as_str().to_string(), entity_id.to_string()))
                 .copied()
         });
-        Ok(self.resolve_conflict_with_revisions(
-            entity_type,
-            entity_id,
-            local_time,
-            remote_time,
-            local_revision,
-            remote_revision,
-            strategy,
-        ))
-    }
-
-    /// Whether an incoming row supersedes the local one.
-    ///
-    /// The same rule the conflict resolver applies, for the paths that compare
-    /// timestamps inline rather than going through `resolve_conflict`: server
-    /// revisions decide when both sides have one, and the clock decides only
-    /// when they do not. Those paths are the common case for personal pulls,
-    /// so leaving them on the raw timestamp comparison would have made this
-    /// feature reachable in tests and absent in practice.
-    pub fn remote_supersedes_local(
-        &self,
-        entity_type: EntityType,
-        entity_id: &str,
-        local_time: chrono::DateTime<chrono::Utc>,
-        remote_time: chrono::DateTime<chrono::Utc>,
-    ) -> Result<bool, CasError> {
-        let local_revision = self.queue.revision(entity_type, entity_id)?;
-        let remote_revision = self.incoming_revisions.lock().ok().and_then(|revisions| {
-            revisions
-                .get(&(entity_type.as_str().to_string(), entity_id.to_string()))
-                .copied()
-        });
-        Ok(match (local_revision, remote_revision) {
-            (Some(local), Some(remote)) if local != remote => remote > local,
-            _ => remote_time > local_time,
-        })
+        let team = self.pulled_team.lock().ok().and_then(|team| team.clone());
+        let waiting = if keep_recent {
+            self.queue.waiting_since(entity, entity_id, team.as_deref())?
+        } else {
+            None
+        };
+        // Editing a rule moves no clock of the rule; its place in the queue
+        // says when it was edited.
+        if let Some(edited) = waiting.filter(|_| entity == EntityType::Rule) {
+            local_time = local_time.max(edited);
+        }
+        let action = self.resolve_conflict_with_revisions(
+            entity.as_str(), entity_id, local_time, remote_time, local_revision, remote_revision,
+            waiting.is_some(), remote_differs, strategy,
+        );
+        if waiting.is_some() && action != ConflictAction::UseRemote
+            && (remote_revision > local_revision || remote_time > local_time)
+        {
+            let rejected = serde_json::json!({ "rejected_remote": remote, "reason": UNSENT_EDIT_KEPT });
+            self.queue.record_conflict(
+                entity.as_str(), entity_id, &rejected.to_string(), "local", UNSENT_EDIT_KEPT,
+                local_revision, remote_revision,
+            )?;
+        }
+        Ok(action)
     }
 
     /// Stage the server revision carried by a row about to be applied.
@@ -778,25 +782,34 @@ impl CloudSyncer {
         }
     }
 
-    pub fn clear_incoming_revisions(&self) {
+    /// Forget the previous pull's rows and start one of `team`'s, or a personal one.
+    fn begin_pull(&self, team: Option<&str>) {
+        if let Ok(mut pulled) = self.pulled_team.lock() {
+            *pulled = team.map(str::to_owned);
+        }
         if let Ok(mut revisions) = self.incoming_revisions.lock() {
             revisions.clear();
         }
     }
 
-    /// Resolve a sync conflict, preferring the server's per-row revisions over
-    /// either machine's clock.
+    /// Which copy a pull keeps (cas-54da7697).
     ///
-    /// Revisions are server-owned and monotonic, so when both sides carry one
-    /// they are the truth about which row is newer and the timestamps are not
-    /// consulted at all — that is what stops a machine with a wrong clock from
-    /// silently winning or losing. When the revisions are equal, or when either
-    /// side has none (a row this client has never pulled, or a cloud build that
-    /// does not send them), the original timestamp comparison runs unchanged.
+    /// Within one scope a revision never goes down. A Cloud revision below the
+    /// one last seen here means that one came from the other scope (the ledger
+    /// keeps no scope), so the two are not compared: it counts as no revision.
+    ///
+    /// `KeepRecent`, an edit is `waiting`: the pulled scope has not received it
+    /// (also when its upload failed or was given up). The local copy stays,
+    /// unless Cloud's has a revision this machine has not seen and a later time
+    /// than the edit.
+    ///
+    /// `KeepRecent`, nothing waiting: Cloud's higher revision wins, whatever the
+    /// clocks say. With equal revisions, or without two, the later time wins. At
+    /// equal times the local copy stays, except that without two revisions a
+    /// Cloud copy that differs is taken: a teammate's rule edit moves no clock.
     ///
     /// `RemoteWins`/`LocalWins` are explicit operator choices and stay
-    /// authoritative: revisions only arbitrate the "keep whichever is newer"
-    /// question that `KeepRecent` asks.
+    /// authoritative.
     #[allow(clippy::too_many_arguments)]
     fn resolve_conflict_with_revisions(
         &self,
@@ -806,27 +819,24 @@ impl CloudSyncer {
         remote_time: chrono::DateTime<chrono::Utc>,
         local_revision: Option<i64>,
         remote_revision: Option<i64>,
+        waiting: bool,
+        remote_differs: bool,
         strategy: ConflictResolution,
     ) -> ConflictAction {
         let action = match strategy {
             ConflictResolution::RemoteWins => ConflictAction::UseRemote,
             ConflictResolution::LocalWins => ConflictAction::UseLocal,
             ConflictResolution::KeepRecent => {
-                match (local_revision, remote_revision) {
-                    (Some(local), Some(remote)) if remote > local => ConflictAction::UseRemote,
-                    (Some(local), Some(remote)) if local > remote => ConflictAction::UseLocal,
-                    // Equal revisions mean the same server state; fall through
-                    // so an unpushed local edit can still be recognised.
-                    _ => {
-                        if remote_time > local_time {
-                            ConflictAction::UseRemote
-                        } else if local_time > remote_time {
-                            ConflictAction::UseLocal
-                        } else {
-                            // Same timestamp, skip to avoid unnecessary writes
-                            ConflictAction::Skip
-                        }
-                    }
+                use std::cmp::Ordering::{Equal, Greater, Less};
+                let revisions = local_revision.zip(remote_revision).map(|(local, remote)| remote.cmp(&local));
+                match (revisions, remote_time.cmp(&local_time)) {
+                    (None | Some(Greater | Less), Greater) if waiting => ConflictAction::UseRemote,
+                    _ if waiting => ConflictAction::UseLocal,
+                    (Some(Greater), _) | (_, Greater) => ConflictAction::UseRemote,
+                    (_, Less) => ConflictAction::UseLocal,
+                    (None | Some(Less), Equal) if remote_differs => ConflictAction::UseRemote,
+                    // Same state, skip to avoid unnecessary writes
+                    (_, Equal) => ConflictAction::Skip,
                 }
             }
         };

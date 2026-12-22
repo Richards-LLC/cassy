@@ -257,7 +257,7 @@ pub fn delivery_implementer(cas_root: &Path, task: &Task) -> String {
         .map(|assigned| {
             crate::store::open_agent_store(cas_root)
                 .ok()
-                .and_then(|store| integration::resolve_agent_identity(store.as_ref(), assigned))
+                .and_then(|store| cas_store::resolve_agent_identity(store.as_ref(), assigned))
                 .map(|agent| agent.name)
                 .unwrap_or_else(|| assigned.to_string())
         })

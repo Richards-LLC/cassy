@@ -22,7 +22,7 @@ use cas_hooks::integration::{
 #[cfg(feature = "mcp-proxy")]
 use crate::mcp;
 use crate::mcp::tools::core::task::{lifecycle::close_ops::gate_text, repo_context};
-use crate::mcp::tools::service::{agent_liveness, agent_search_system::message, factory_ops};
+use crate::mcp::tools::service::{agent_search_system::message, factory_ops};
 use crate::mcp::{daemon, socket};
 use crate::ui::factory::{
     self,
@@ -178,18 +178,6 @@ impl HooksHost for Host {
 
     fn repo_answers_to(&self, root: &Path, selector: &str) -> bool {
         repo_context::repo_answers_to(root, selector)
-    }
-
-    fn has_live_agent_named<'a>(
-        &self,
-        agents: &mut dyn Iterator<Item = &'a Agent>,
-        name: &str,
-    ) -> bool {
-        agent_liveness::has_live_agent_named(agents, name)
-    }
-
-    fn verifier_is_running(&self, agent: &Agent) -> bool {
-        agent_liveness::verifier_is_running(agent)
     }
 
     fn commander_reply_framing(&self, root: Option<&Path>, row: &QueuedPrompt) -> Option<String> {

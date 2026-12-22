@@ -5,6 +5,7 @@ use super::task_fixtures as fixtures;
 mod project_scope;
 pub(super) mod pull_rig;
 mod push;
+mod queued_edits;
 mod revisions;
 mod routing;
 mod task_lifecycle;
@@ -266,7 +267,7 @@ fn test_config_backoff_caps_at_max() {
 #[test]
 fn test_conflict_resolution_default() {
     let strategy = ConflictResolution::default();
-    assert_eq!(strategy, ConflictResolution::RemoteWins);
+    assert_eq!(strategy, ConflictResolution::KeepRecent);
 }
 
 #[test]
@@ -274,7 +275,7 @@ fn test_config_default_team_conflict_resolution() {
     let config = CloudSyncerConfig::default();
     assert_eq!(
         config.team_conflict_resolution,
-        ConflictResolution::RemoteWins
+        ConflictResolution::KeepRecent
     );
 }
 
@@ -1547,7 +1548,7 @@ fn team_task_fixture(
 }
 
 /// cas-86eb: real team-pull/SQLite replay of the cas-2c41 park followed
-/// by a stale owner row. Default RemoteWins must not hide a merge request.
+/// by a stale owner row. A pull must not hide a merge request.
 #[tokio::test]
 async fn team_pull_stale_active_row_preserves_local_park_cas_86eb() {
     let project = "park-owner";

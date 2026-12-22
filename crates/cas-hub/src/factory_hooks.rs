@@ -12,8 +12,7 @@ use serde_json::Value;
 use tokio_tungstenite::tungstenite::handshake::client::Request;
 
 use super::factory_wire::{
-    Birth, EndedSession, MessageAttribution, ModelList, SessionInfo, SessionMetadata,
-    SupervisorCommand, SupervisorCommandPhase,
+    EndedSession, MessageAttribution, ModelList, SessionInfo, SessionMetadata,
 };
 
 /// A host future that crosses the `dyn` boundary.
@@ -73,18 +72,11 @@ pub trait HubFactoryHooks: Send + Sync {
     fn list_sessions(&self) -> io::Result<Vec<SessionInfo>>;
     fn sessions_with_ends(&self) -> io::Result<(Vec<SessionInfo>, Vec<EndedSession>)>;
     fn list_sessions_read_only(&self, home: &Path) -> io::Result<Vec<SessionInfo>>;
-    fn project_worker_names(&self, session: &SessionInfo) -> Vec<String>;
     fn recorded_birth(&self, session: &str) -> Option<SessionMetadata>;
-    fn daemon_identity_is_live(&self, birth: &SessionMetadata) -> bool;
-    fn command_matches_birth(&self, saved: &Birth, birth: &SessionMetadata) -> bool;
-    fn needs_confirmation(&self, command: SupervisorCommand) -> bool;
-    fn audit_outcome(&self, phase: &SupervisorCommandPhase) -> &'static str;
 
     fn relay_token(&self, root: &Path, session: &str) -> Option<String>;
     fn upstream_request(&self, port: u16, token: Option<&str>) -> anyhow::Result<Request>;
     fn wake_daemon_after_enqueue(&self, root: &Path);
-    fn secret_turn_kind(&self) -> &'static str;
-    fn valid_secret_name(&self, name: &str) -> bool;
     fn model_list(&self, cli: SupervisorCli, dir: Option<&Path>, gateway_root: Option<&Path>) -> Option<ModelList>;
     fn pick_is_session_only(&self, cli: SupervisorCli) -> bool;
 

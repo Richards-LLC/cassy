@@ -1685,7 +1685,7 @@ fn handle_pre_tool_use_checked(
         && let Ok(Some(dispatch)) = cas_store::get_latest_verification_dispatch(cas_root, &task_id)
         && dispatch.state == cas_types::VerificationDispatchState::Claimed
         && let Some(verifier) = dispatch.verifier_agent_id.as_deref()
-        && stores.agents().is_some_and(|agents| agents.get(verifier).is_ok_and(|agent| integration::verifier_is_running(&agent)))
+        && stores.agents().is_some_and(|agents| agents.get(verifier).is_ok_and(|agent| cas_runtime::agent_liveness::verifier_is_running(&agent)))
         && let Some(denial) = refuse(input, Some(cas_root), crate::gates::tag("H-34", format!(
             "Verifier {verifier} is already running on dispatch {} for task {task_id}; a second verifier's verdict could not be recorded once that dispatch resolves. Next: wait for its verdict or supervisor_call (`{}verification action=latest task_id={task_id}`).",
             dispatch.id,

@@ -11,7 +11,7 @@ use super::factory::{
     process_groups::{self, ProcessGroupStatus},
     server_registry,
 };
-use super::factory::{OperatorReplyPayload, OperatorTurnKind, SessionManager, valid_secret_name};
+use super::factory::SessionManager;
 use crate::mcp::tools::HostValue;
 use crate::mcp::tools::service::agent_search_system::message::delivery::{
     MessageDelivery, ReceiptPolicy,
@@ -102,40 +102,6 @@ static FACTORY_MESSAGES: MessageDelivery = MessageDelivery {
             row.summary.as_deref(),
             None,
         )
-    },
-    operator_kind: |kind| {
-        let kind = match kind {
-            "answer" => OperatorTurnKind::Answer,
-            "status" => OperatorTurnKind::Status,
-            "receipt" => OperatorTurnKind::Receipt,
-            "ask" => OperatorTurnKind::Ask,
-            "blocker" => OperatorTurnKind::Blocker,
-            "secret" => OperatorTurnKind::Secret,
-            _ => return None,
-        };
-        Some(HostValue::new(kind))
-    },
-    valid_secret_name,
-    encode_reply: |reply| {
-        let kind = *reply.kind.get::<OperatorTurnKind>().ok_or_else(|| {
-            <serde_json::Error as serde::ser::Error>::custom(
-                "operator reply kind was not produced by operator_kind",
-            )
-        })?;
-        serde_json::to_string(&OperatorReplyPayload {
-            answered_ids: Vec::new(),
-            schema_version: 2,
-            reply_to: reply.reply_to,
-            message: reply.message,
-            summary: reply.summary,
-            device_id: reply.device_id,
-            operator_label: reply.operator_label,
-            kind,
-            attachments: reply.attachments,
-            options: reply.options,
-            reply_to_session: reply.reply_to_session,
-            task_id: reply.task_id,
-        })
     },
 };
 
@@ -503,15 +469,5 @@ impl FactoryOpsUiHooks for Host {
     #[cfg(all(test, target_os = "linux"))]
     fn parent_alive(&self, pid: u32) -> bool {
         orphan_gc::parent_state(pid) == orphan_gc::ParentState::Alive
-    }
-}
-
-/// cas-e06d: every operator kind the coordination schema publishes maps to a
-/// Commander wire kind.
-#[test]
-fn every_published_operator_kind_has_a_wire_kind() {
-    use crate::mcp::tools::service::agent_search_system::message::OPERATOR_MESSAGE_KINDS;
-    for kind in OPERATOR_MESSAGE_KINDS {
-        assert!((FACTORY_MESSAGES.operator_kind)(kind).is_some(), "{kind}");
     }
 }

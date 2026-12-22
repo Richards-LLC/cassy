@@ -3497,23 +3497,6 @@ mod workflow_bindings {
             let ctx = crate::ops::fleet::FleetContext::operator(session);
             Box::new(AutostaffSpawner { service, ctx })
         }
-
-        fn morning_reply(&self, message: String) -> serde_json::Result<String> {
-            serde_json::to_string(&ui::OperatorReplyPayload {
-                answered_ids: Vec::new(),
-                schema_version: 2,
-                reply_to: None,
-                message,
-                summary: "Autostaff morning report".to_string(),
-                device_id: "*".to_string(),
-                operator_label: None,
-                kind: ui::OperatorTurnKind::Status,
-                options: Vec::new(),
-                attachments: Vec::new(),
-                reply_to_session: None,
-                task_id: None,
-            })
-        }
     }
 
     impl factory_standby::StandbyResumer for crate::ops::delivery_host::Host {

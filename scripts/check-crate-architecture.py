@@ -488,6 +488,50 @@ def callback_violations(root, packages, policy):
     )
 
 
+def constant_paths(source, name):
+    """The strings holding a `/` in one constant's value, or [] without the constant."""
+    rust = tokens(source)
+    for index, token in enumerate(rust[:-1]):
+        if not token.string and token.value == "const" and rust[index + 1].value == name:
+            end = next(end for end in range(index, len(rust)) if rust[end].value == ";")
+            return [part.value.strip('"') for part in rust[index:end] if part.string and "/" in part.value]
+    return []
+
+
+def lost_section_violations(root, policy):
+    """Sections a bad merge or edit dropped, which would switch their rules off.
+
+    A release head whose own checker predates a rule has no section for it.
+    """
+    checker = root / "scripts/check-crate-architecture.py"
+    known = checker.read_text(encoding="utf-8") if checker.is_file() else ""
+    for section, key in (("callbacks", CALLBACK_KEY), ("review-paths", "lists")):
+        if f'"{section}"' in known and policy.get(section, {}).get(key) in (None, []):
+            yield f"{POLICY_PATH}: [{section}] has no {key}, so its rule checks nothing. Restore the section."
+
+
+def review_path_violations(root, policy):
+    """Paths in the review-strictness lists that name nothing any more."""
+    policy = policy.get("review-paths", {})
+    for entry in policy.get("lists", []):
+        listed, constant = root / entry["file"], entry["constant"]
+        paths = constant_paths(listed.read_text(encoding="utf-8"), constant) if listed.is_file() else []
+        if not paths:
+            yield f"{entry['file']}: [review-paths] {constant} is missing. Update its entry in {POLICY_PATH}."
+        for path in paths:
+            if entry["match"] == "module":
+                module = root / path.removesuffix("/").removesuffix(".rs")
+                exists = module.is_dir() or module.with_name(f"{module.name}.rs").is_file()
+            else:
+                exists = any(root.glob(f"{path.removesuffix('/')}*"))
+            if not exists and path not in policy["historical"]:
+                yield (
+                    f"{entry['file']}: [review-paths] {constant} names {path}, which does not exist. "
+                    f"List its new path. If the old one must stay for older diffs, add it to "
+                    f"[review-paths] historical in {POLICY_PATH}."
+                )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1],
@@ -511,6 +555,8 @@ def main():
             *dependency_violations(root, packages, policy["dependency-direction"]),
             *source_violations(root, paths, packages, policy["rust-source"]),
             *callback_violations(root, packages, policy),
+            *lost_section_violations(root, policy),
+            *review_path_violations(root, policy),
         ]
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f"crate architecture: {error}", file=sys.stderr)

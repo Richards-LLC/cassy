@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use cas_mux::SupervisorCli;
 use cas_store::{AgentStore, TaskStore};
-use cas_types::{Agent, Task, TaskBlockedHold, TaskStatus, WorkTarget};
+use cas_types::{Agent, Task, TaskBlockedHold, WorkTarget};
 use chrono::{DateTime, Utc};
 
 use super::app::services::{self, Host, SpawnAdoption};
@@ -249,21 +249,6 @@ impl Host for CliHost {
 
     fn answered_blocker(&self, root: &Path, worker: &str, recipient: &str) -> bool {
         task::block_hold::worker_has_answered_blocker(root, worker, recipient)
-    }
-
-    fn reset_note(
-        &self,
-        at: DateTime<Utc>,
-        status: TaskStatus,
-        assignee: Option<&str>,
-        forced: bool,
-        reason: &str,
-    ) -> String {
-        task::audit::reset_note(at, status, assignee, forced, reason)
-    }
-
-    fn background_active(&self, pid: u32) -> bool {
-        wedged::background_processes_for(pid).is_active()
     }
 
     fn retire_dead_worker(

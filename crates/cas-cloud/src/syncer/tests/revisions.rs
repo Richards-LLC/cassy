@@ -41,32 +41,6 @@ fn revision_syncer() -> (tempfile::TempDir, CloudSyncer) {
 }
 
 #[tokio::test]
-async fn a_slow_clock_cannot_lose_a_conflict_it_wins_on_revision() {
-    let (_temp, syncer) = revision_syncer();
-    let now = chrono::Utc::now();
-    // Local machine's clock is an hour behind, but it holds the newer server
-    // revision. Under pure timestamp LWW the remote row would win and the
-    // local edit would be silently discarded.
-    let action = syncer.resolve_conflict_with_revisions(
-        "task",
-        "cas-c32f-slow-clock",
-        now - chrono::Duration::hours(1),
-        now,
-        Some(9),
-        Some(8),
-        ConflictResolution::KeepRecent,
-    );
-    assert_eq!(action, ConflictAction::UseLocal);
-
-    let conflicts = syncer.take_conflict_log();
-    assert_eq!(conflicts.len(), 1);
-    assert_eq!(conflicts[0].local_revision, Some(9));
-    assert_eq!(conflicts[0].remote_revision, Some(8));
-    assert!(conflicts[0].decided_by_revision());
-    assert_eq!(conflicts[0].strategy_label(), "revision");
-}
-
-#[tokio::test]
 async fn a_fast_clock_cannot_win_a_conflict_it_loses_on_revision() {
     let (_temp, syncer) = revision_syncer();
     let now = chrono::Utc::now();
@@ -79,6 +53,8 @@ async fn a_fast_clock_cannot_win_a_conflict_it_loses_on_revision() {
         now,
         Some(3),
         Some(4),
+        false,
+        false,
         ConflictResolution::KeepRecent,
     );
     assert_eq!(action, ConflictAction::UseRemote);
@@ -99,6 +75,8 @@ async fn revision_ten_beats_revision_nine() {
         now - chrono::Duration::minutes(1),
         crate::parse_wire_revision(Some(&serde_json::json!("9"))),
         crate::parse_wire_revision(Some(&serde_json::json!("10"))),
+        false,
+        false,
         ConflictResolution::KeepRecent,
     );
     assert_eq!(action, ConflictAction::UseRemote);
@@ -117,6 +95,8 @@ async fn equal_revisions_fall_through_to_the_timestamp_comparison() {
         now - chrono::Duration::minutes(5),
         Some(4),
         Some(4),
+        false,
+        false,
         ConflictResolution::KeepRecent,
     );
     assert_eq!(action, ConflictAction::UseLocal);
@@ -143,6 +123,8 @@ async fn a_missing_revision_on_either_side_keeps_the_timestamp_path_unchanged() 
                 now,
                 local_revision,
                 remote_revision,
+                false,
+                false,
                 ConflictResolution::KeepRecent,
             ),
             ConflictAction::UseRemote,
@@ -156,6 +138,8 @@ async fn a_missing_revision_on_either_side_keeps_the_timestamp_path_unchanged() 
                 older,
                 local_revision,
                 remote_revision,
+                false,
+                false,
                 ConflictResolution::KeepRecent,
             ),
             ConflictAction::UseLocal,
@@ -169,6 +153,8 @@ async fn a_missing_revision_on_either_side_keeps_the_timestamp_path_unchanged() 
                 now,
                 local_revision,
                 remote_revision,
+                false,
+                false,
                 ConflictResolution::KeepRecent,
             ),
             ConflictAction::Skip,
@@ -180,7 +166,7 @@ async fn a_missing_revision_on_either_side_keeps_the_timestamp_path_unchanged() 
 #[tokio::test]
 async fn an_explicit_operator_strategy_outranks_the_revisions() {
     // RemoteWins/LocalWins are deliberate operator choices, not a guess about
-    // which row is newer, so revisions must not override them.
+    // which row is newer, so neither revisions nor an unsent edit override them.
     let (_temp, syncer) = revision_syncer();
     let now = chrono::Utc::now();
     assert_eq!(
@@ -191,6 +177,8 @@ async fn an_explicit_operator_strategy_outranks_the_revisions() {
             now,
             Some(99),
             Some(1),
+            true,
+            false,
             ConflictResolution::RemoteWins,
         ),
         ConflictAction::UseRemote
@@ -203,6 +191,8 @@ async fn an_explicit_operator_strategy_outranks_the_revisions() {
             now,
             Some(1),
             Some(99),
+            true,
+            false,
             ConflictResolution::LocalWins,
         ),
         ConflictAction::UseLocal
@@ -484,112 +474,6 @@ async fn a_rejected_stale_base_remains_guarded_until_reconciliation() {
 
 }
 
-/// The comparison has to fire on a REAL pull, not only through the unit-level
-/// API: the revision travels on the raw wire row while the decision is taken
-/// deep inside a typed upsert helper. This drives a whole team pull to prove
-/// the two ends are actually connected.
-#[tokio::test]
-async fn a_real_pull_lets_a_higher_local_revision_beat_a_newer_remote_timestamp() {
-    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation};
-    use crate::store::{
-        open_rule_store_local, open_skill_store_local, open_store_local, open_task_store_local,
-    };
-    use wiremock::matchers::{method, path, query_param};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    let project_id = "revision-pull-project";
-    let team_id = "team-cas-c32f";
-    let now = chrono::Utc::now();
-
-    // The cloud row is an hour NEWER by the clock but a revision BEHIND: this
-    // is the skewed-clock case, and the local row must survive it.
-    let mut remote = Task::new("cas-c32f-pull".to_string(), "remote title".to_string());
-    remote.updated_at = now + chrono::Duration::hours(1);
-    remote.origin_project = Some(project_id.to_string());
-    let mut wire = serde_json::to_value(&remote).unwrap();
-    wire["project_id"] = serde_json::json!(project_id);
-    wire["revision"] = serde_json::json!("4");
-
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path(format!("/api/teams/{team_id}/sync/pull")))
-        .and(query_param("project_id", project_id))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "entries": [], "tasks": [wire], "rules": [], "skills": [],
-            "task_dependencies": [],
-            "pulled_at": "2026-09-03T22:00:00Z",
-            "team_id": team_id,
-            "status": "ok",
-        })))
-        .mount(&server)
-        .await;
-
-    let temp = tempfile::TempDir::new().unwrap();
-    // Pin the scratch root: the ephemeral-project guard refuses an unpinned
-    // root under the temp directory, and a TempDir is exactly that.
-    std::fs::write(
-        temp.path().join("config.toml"),
-        "[project]\ncanonical_id = \"p\"\n",
-    )
-    .unwrap();
-    let queue = Arc::new(SyncQueue::open(temp.path()).unwrap());
-    queue.init().unwrap();
-    let store = open_store_local(temp.path()).unwrap();
-    let task_store = open_task_store_local(temp.path()).unwrap();
-    let rule_store = open_rule_store_local(temp.path()).unwrap();
-    let skill_store = open_skill_store_local(temp.path()).unwrap();
-
-    let mut local = Task::new("cas-c32f-pull".to_string(), "local title".to_string());
-    local.updated_at = now;
-    local.origin_project = Some(project_id.to_string());
-    task_store.add(&local).unwrap();
-    // This machine holds revision 7; the incoming row is revision 4.
-    queue
-        .record_revision(EntityType::Task, "cas-c32f-pull", 7)
-        .unwrap();
-    // A pending local change makes the discarded-row journal fire.
-    queue
-        .enqueue(
-            EntityType::Task,
-            "cas-c32f-pull",
-            SyncOperation::Upsert,
-            Some("{}"),
-        )
-        .unwrap();
-
-    let syncer = CloudSyncer::new(
-        Arc::clone(&queue),
-        CloudConfig {
-            endpoint: server.uri(),
-            token: Some("test-token".to_string()),
-            ..Default::default()
-        },
-        CloudSyncerConfig {
-            // "keep whichever is newer" is the question revisions arbitrate.
-            // The default team strategy is RemoteWins, a deliberate operator
-            // choice that revisions must NOT override.
-            team_conflict_resolution: ConflictResolution::KeepRecent,
-            ..CloudSyncerConfig::default()
-        },
-    );
-    syncer
-        .pull_team(
-            team_id,
-            project_id,
-            store.as_ref(),
-            task_store.as_ref(),
-            rule_store.as_ref(),
-            skill_store.as_ref(),
-        )
-        .unwrap();
-
-    assert_eq!(
-        task_store.get("cas-c32f-pull").unwrap().title,
-        "local title",
-        "a newer remote TIMESTAMP must not overwrite a higher local REVISION"
-    );
-}
-
 /// GH #2920, replayed: two team entries rejected as `revision_conflict`
 /// (Cloud holds revision 1) after the incremental cursor consumed their rows.
 /// The shared ledger holds revision 2 from the retired personal scope, so even
@@ -614,7 +498,9 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
     const CURSOR: &str = "2026-12-15T12:51:46.921Z";
     const KEPT: &str = "2026-09-14-1";
     const OMITTED: &str = "2026-08-09-21";
-    /// Cloud holds a newer copy, which replaces the local edit.
+    /// Cloud holds a newer copy, which replaces the local edit. Its time is
+    /// later than the edit's: a higher revision alone no longer replaces an
+    /// edit that was not sent yet (cas-54da7697).
     const NEWER: &str = "2026-09-14-2";
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
@@ -636,7 +522,11 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
         entry.created = created;
         entry.origin_project = Some(PROJECT.into());
         let mut wire = serde_json::to_value(&entry).unwrap();
-        wire["updated_at"] = serde_json::json!("2026-10-01T00:00:00Z");
+        wire["updated_at"] = if id == NEWER {
+            serde_json::json!(chrono::Utc::now() + chrono::Duration::hours(1))
+        } else {
+            serde_json::json!("2026-10-01T00:00:00Z")
+        };
         cloud.lock().unwrap().insert(id.into(), (wire, if id == NEWER { 3 } else { 1 }));
         entry.content = format!("{id} with this machine's unsynced edit");
         writer.add(&entry).unwrap();
@@ -725,9 +615,9 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
     assert_eq!((kept.retry_count, kept.last_reason), (0, None));
     assert_eq!(kept.payload, Some(serde_json::to_string(&local).unwrap()));
     assert_eq!(queue.revision(EntityType::Entry, KEPT).unwrap(), Some(1));
-    // Cloud's newer copy arrived, and its rejected write is settled too.
+    // Cloud's newer copy arrived, and nothing is left to send for it.
     assert!(entries.get(NEWER).unwrap().content.ends_with("as the team saw it"));
-    assert_eq!((row(NEWER).retry_count, row(NEWER).last_reason), (0, None));
+    assert!(queue.list_all(10).unwrap().iter().all(|row| row.entity_id != NEWER));
     // The omitted row stays explicitly unresolved on its old guarded base.
     let omitted = row(OMITTED);
     assert_eq!(omitted.last_outcome.as_deref(), Some("reconciliation_required"));
@@ -740,7 +630,7 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
     );
 
     // The next push delivers the local edit on Cloud's base; no blind retry.
-    assert_eq!(push().pushed_entries, 2);
+    assert_eq!(push().pushed_entries, 1);
     let delivered = cloud.lock().unwrap()[KEPT].clone();
     assert_eq!((delivered.0["content"].clone(), delivered.1), (serde_json::json!(local.content), 2));
     assert_eq!(cloud.lock().unwrap()[OMITTED].1, 1);

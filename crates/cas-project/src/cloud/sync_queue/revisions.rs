@@ -126,19 +126,22 @@ impl SyncQueue {
             }).collect())
     }
 
-    /// Rebuild pending upserts and advance their base in one write transaction.
+    /// Rebuild queued upserts and advance their base in one write transaction.
+    /// That includes uploads that were given up: a later retry must not send
+    /// text that a pull replaced. Without a `revision` only the text changes.
     /// The reader must only read the local store: the SQLite write lock keeps
     /// a concurrent mutation from enqueueing between that read and this update.
     ///
     /// `rebase` is a fresh scoped read of a row whose queued base Cloud
     /// refuted with `revision_conflict`. That base may be higher than Cloud's
     /// current revision (the ledger is shared with the retired personal
-    /// scope), so the read's revision replaces it even when lower.
+    /// scope), so the read's revision replaces it even when lower. So does the
+    /// revision of a Cloud copy that replaced the local one.
     pub fn reconcile_pulled_revision(
         &self,
         entity_type: EntityType,
         entity_id: &str,
-        revision: i64,
+        revision: Option<i64>,
         max_retries: i32,
         rebase: bool,
         mut read_payload: impl FnMut(Option<&str>) -> Result<String, CasError>,
@@ -150,13 +153,14 @@ impl SyncQueue {
             params![entity_type.as_str(), entity_id], |row| row.get(0),
         ).optional()?;
         // An older replay cannot authorize a payload built on a newer base.
-        if !rebase && previous.is_some_and(|previous| previous > revision) {
+        if !rebase && previous.zip(revision).is_some_and(|(previous, revision)| previous > revision) {
             return Ok(());
         }
         let pending = {
             let mut rows = tx.prepare(
                 "SELECT id,payload FROM sync_queue WHERE entity_type=?1 AND entity_id=?2
-                 AND operation='upsert' AND (retry_count<?3 OR last_reason='revision_conflict')",
+                 AND operation='upsert'
+                   AND (retry_count<?3 OR last_reason='revision_conflict' OR payload IS NOT NULL)",
             )?;
             let captured = rows.query_map(params![entity_type.as_str(), entity_id, max_retries],
                 |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)))?
@@ -165,6 +169,10 @@ impl SyncQueue {
         };
         for (id, previous_payload) in pending {
             let payload = read_payload(previous_payload.as_deref())?;
+            if revision.is_none() {
+                tx.execute("UPDATE sync_queue SET payload=?2 WHERE id=?1", params![id, payload])?;
+                continue;
+            }
             tx.execute(
                 "UPDATE sync_queue SET payload=?2,
                     retry_count=CASE WHEN last_reason='revision_conflict' THEN 0 ELSE retry_count END,
@@ -178,12 +186,14 @@ impl SyncQueue {
                 params![id, payload],
             )?;
         }
-        tx.execute(
-            "INSERT INTO sync_revisions (entity_type,entity_id,revision,updated_at)
-             VALUES (?1,?2,?3,?4) ON CONFLICT(entity_type,entity_id)
-             DO UPDATE SET revision=excluded.revision, updated_at=excluded.updated_at",
-            params![entity_type.as_str(), entity_id, revision, Utc::now().to_rfc3339()],
-        )?;
+        if let Some(revision) = revision {
+            tx.execute(
+                "INSERT INTO sync_revisions (entity_type,entity_id,revision,updated_at)
+                 VALUES (?1,?2,?3,?4) ON CONFLICT(entity_type,entity_id)
+                 DO UPDATE SET revision=excluded.revision, updated_at=excluded.updated_at",
+                params![entity_type.as_str(), entity_id, revision, Utc::now().to_rfc3339()],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -218,47 +228,83 @@ impl SyncQueue {
         entity_id: &str,
         revision: i64,
     ) -> Result<(), CasError> {
-        Self::record_revision_on(&self.conn.lock().unwrap(), entity_type, entity_id, revision)
+        Self::record_revision_on(&self.conn.lock().unwrap(), entity_type, entity_id, revision, false)
     }
 
+    /// `replace` is for the revision of a Cloud copy that replaced the local
+    /// one: it is the base then, also when the ledger held a higher one.
     fn record_revision_on(
         conn: &Connection,
         entity_type: EntityType,
         entity_id: &str,
         revision: i64,
+        replace: bool,
     ) -> Result<(), CasError> {
         conn.execute(
             r#"
             INSERT INTO sync_revisions (entity_type, entity_id, revision, updated_at)
             VALUES (?1, ?2, ?3, ?4)
             ON CONFLICT(entity_type, entity_id) DO UPDATE SET
-                revision = MAX(sync_revisions.revision, excluded.revision),
+                revision = IIF(?5, excluded.revision, MAX(sync_revisions.revision, excluded.revision)),
                 updated_at = excluded.updated_at
             "#,
             params![
                 entity_type.as_str(),
                 entity_id,
                 revision,
-                Utc::now().to_rfc3339()
+                Utc::now().to_rfc3339(),
+                replace
             ],
         )?;
         Ok(())
     }
 
+    /// Settle a row that a pull just replaced: Cloud's `revision` becomes its
+    /// base, and its queued uploads go if they were queued before the row was
+    /// `read`. They hold text that lost, and nothing of this machine is unsent
+    /// any more. An edit made meanwhile stays queued.
+    pub fn settle_replaced_row(
+        &self,
+        entity_type: EntityType,
+        entity_id: &str,
+        revision: Option<i64>,
+        read: chrono::DateTime<Utc>,
+    ) -> Result<(), CasError> {
+        Self::settle_replaced_row_on(&self.conn.lock().unwrap(), entity_type, entity_id, revision, read)
+    }
+
+    fn settle_replaced_row_on(
+        conn: &Connection,
+        entity_type: EntityType,
+        entity_id: &str,
+        revision: Option<i64>,
+        read: chrono::DateTime<Utc>,
+    ) -> Result<(), CasError> {
+        conn.execute(
+            "DELETE FROM sync_queue WHERE entity_type=?1 AND entity_id=?2
+               AND operation='upsert' AND created_at<=?3",
+            params![entity_type.as_str(), entity_id, read.to_rfc3339()],
+        )?;
+        match revision {
+            Some(revision) => Self::record_revision_on(conn, entity_type, entity_id, revision, true),
+            None => Ok(()),
+        }
+    }
+
     /// What saving a pulled entry, rule or skill also settles, in the same
     /// transaction (cas-0b93): its Cloud `revision`, and the marker of a row not
-    /// authored here, which `ours` clears or sets; `None` leaves it. Settled
+    /// authored here, which `ours` clears or sets; `None` leaves it. The
+    /// uploads it replaced go too; see [`Self::settle_replaced_row`]. Settled
     /// after the save, a failure lost it: a repeated pull skips a saved row.
     pub fn pulled_row_step(
         entity_type: EntityType,
         revision: Option<i64>,
         ours: Option<bool>,
+        read: chrono::DateTime<Utc>,
     ) -> CommitStep {
         std::sync::Arc::new(move |tx, id| {
             let settle = || {
-                if let Some(revision) = revision {
-                    Self::record_revision_on(tx, entity_type, id, revision)?;
-                }
+                Self::settle_replaced_row_on(tx, entity_type, id, revision, read)?;
                 match ours {
                     Some(true) => Self::forget_unauthored_pull_on(tx, entity_type.as_str(), id)?,
                     Some(false) => Self::record_unauthored_pull_on(

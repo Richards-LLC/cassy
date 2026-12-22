@@ -443,9 +443,14 @@ pub fn scan(
     // A registry pid is never also a dead-parent candidate: registered servers
     // are *deliberately* reparented (the launcher shell exits by design), so
     // they would all look adopted. They are governed by the registry's own
-    // rules — including the `shared` flag — not by this class.
-    let registry_pids: HashSet<u32> = servers.iter().map(|s| s.record.pid).collect();
-    let processes = scan_worktree_processes(cas_root, protected_pgids, &registry_pids, deregistered_worker_worktrees);
+    // rules — including the `shared` flag — not by this class. A live session's
+    // servers are absent from `servers`, so read every record.
+    let owned_pids: HashSet<u32> = super::server_registry::list(cas_root)
+        .unwrap_or_default()
+        .iter()
+        .map(|record| record.pid)
+        .collect();
+    let processes = scan_worktree_processes(cas_root, protected_pgids, &owned_pids, deregistered_worker_worktrees);
     OrphanReport { processes, servers }
 }
 
@@ -491,7 +496,7 @@ fn scan_registry(cas_root: &Path, live_sessions: &HashSet<String>) -> Vec<Orphan
 fn scan_worktree_processes(
     cas_root: &Path,
     protected_pgids: &HashSet<u32>,
-    registry_pids: &HashSet<u32>,
+    owned_pids: &HashSet<u32>,
     deregistered_worker_worktrees: &HashSet<PathBuf>,
 ) -> Vec<OrphanProcess> {
     let worktrees = cas_root.join("worktrees");
@@ -508,7 +513,7 @@ fn scan_worktree_processes(
         else {
             continue;
         };
-        if pid == self_pid || registry_pids.contains(&pid) {
+        if pid == self_pid || owned_pids.contains(&pid) {
             continue;
         }
         // `read_link` on /proc/<pid>/cwd fails for processes we do not own,
@@ -554,6 +559,16 @@ fn scan_worktree_processes(
             process_group,
         });
     }
+    // A live worker's test run is owned up its whole parent chain: the adopted
+    // process is the `sh` wrapper, or whatever launched it, not the recorded
+    // runner. Read after the scan so a run that started during it is spared.
+    let mut owned_runs = HashSet::new();
+    for mut pid in crate::factory_worker_runs::live_runners(cas_root) {
+        while pid > 1 && owned_runs.insert(pid) {
+            pid = read_proc_stat(pid).map_or(0, |stat| stat.ppid);
+        }
+    }
+    found.retain(|process| !owned_runs.contains(&process.pid));
     found.sort_by_key(|p| p.pid);
     found
 }
@@ -562,7 +577,7 @@ fn scan_worktree_processes(
 fn scan_worktree_processes(
     _cas_root: &Path,
     _protected_pgids: &HashSet<u32>,
-    _registry_pids: &HashSet<u32>,
+    _owned_pids: &HashSet<u32>,
     _deregistered_worker_worktrees: &HashSet<PathBuf>,
 ) -> Vec<OrphanProcess> {
     // No portable `/proc` equivalent; the registry class still works.
@@ -1422,5 +1437,17 @@ pub mod tests {
             report.servers.is_empty(),
             "a live session's servers are not GC candidates at all"
         );
+
+        // Nor is one whose launcher has exited, found by the worktree scan.
+        #[cfg(target_os = "linux")]
+        {
+            let worktree = cas_root.join("worktrees/worker-a");
+            std::fs::create_dir_all(&worktree).unwrap();
+            let server = PlantedProcess(plant_orphan(&worktree));
+            let record = server_record(server.0, false, Some("live-session"));
+            super::super::server_registry::write_record(&cas_root, &record).unwrap();
+            let report = scan(&cas_root, &live, &HashSet::new(), &HashSet::new());
+            assert!(report.processes.iter().all(|p| p.pid != server.0), "{:?}", report.processes);
+        }
     }
 }

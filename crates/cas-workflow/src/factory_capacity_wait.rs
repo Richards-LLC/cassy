@@ -23,6 +23,8 @@ pub trait FactoryCapacityHooks {
 
 const RETRY_SECONDS: i64 = 120;
 const ESCALATE_SECONDS: i64 = 20 * 60;
+/// A disk wait with nothing building cannot end by itself.
+const STALLED_DISK_SECONDS: i64 = 5 * 60;
 const LOWEST_PRIORITY: i32 = 4;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -591,7 +593,17 @@ pub fn reconcile_with_inventory(
     pressure.retain(|key, _| selected_session.as_ref().is_some_and(|selected| selected != key)
         || disk_groups.contains_key(key));
     if pressure.len() != previous_count { write_pressure(root, &pressure)?; }
-    if disk_groups.values().all(|waits| waits.iter().all(|wait| now - wait.since < Duration::seconds(ESCALATE_SECONDS))) {
+    let waited = |seconds: i64| {
+        disk_groups.values().flatten().any(|wait| now - wait.since >= Duration::seconds(seconds))
+    };
+    let deadline = Duration::seconds(
+        if waited(STALLED_DISK_SECONDS) && crate::factory_build_guard::live_cargo_worker_count(root) == 0 {
+            STALLED_DISK_SECONDS
+        } else {
+            ESCALATE_SECONDS
+        },
+    );
+    if !waited(deadline.num_seconds()) {
         return Ok(notified);
     }
     let inventory = inventory()?;
@@ -599,7 +611,7 @@ pub fn reconcile_with_inventory(
         .fold(inventory.review_scratch_bytes, |total, (_, bytes)| total.saturating_add(*bytes)));
     let agents = open_agent_store(root)?.list(None)?;
     for (key, waits) in disk_groups {
-        if waits.iter().all(|wait| now - wait.since < Duration::seconds(ESCALATE_SECONDS)) { continue; }
+        if waits.iter().all(|wait| now - wait.since < deadline) { continue; }
         let workers = waits.iter().map(|wait| (wait.worker_id.clone(), wait.task_id.clone(), wait.lease_epoch)).collect::<Vec<_>>();
         let previous = pressure.entry(key.clone()).or_insert_with(|| PressureNotice {
             episode: uuid::Uuid::new_v4().to_string(), revision: 0, workers: workers.clone(), reclaimable_bytes, notified: false,

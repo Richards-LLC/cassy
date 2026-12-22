@@ -623,7 +623,7 @@ async fn orphan_gc_skips_stale_heartbeat_worker_with_live_registered_process() {
 #[cfg(target_os = "linux")]
 #[test]
 fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
-
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().to_path_buf();
     let worktree = cas_root.join("worktrees/worker-a");
@@ -655,10 +655,28 @@ fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
     Application::track_group(&cas_root, "worker-a", "live-session", live_pgid)
         .unwrap();
 
-    // A genuine orphan in the same worktree: launcher exits, child adopted.
+    // A worker's detached test run in the same worktree, launched as production
+    // does: the launcher exits, so the `sh` wrapper is adopted, not the runner.
+    let mut owner = cas_types::Agent::new_with_role("runner-id".into(), "worker-a".into(), cas_types::AgentRole::Worker);
+    owner.machine_id = Some(cas_types::Agent::get_or_generate_machine_id());
+    owner.metadata.insert("clone_path".into(), worktree.display().to_string());
+    let agents = crate::store::open_agent_store(&cas_root).unwrap();
+    agents.init().unwrap();
+    crate::store::open_task_store(&cas_root).unwrap().init().unwrap();
+    agents.register(&owner).unwrap();
+    let log = cas_root.join("run.log");
+    std::fs::write(&log, "").unwrap();
+    let run = crate::factory_worker_runs::register(&cas_root, &worktree, &log, chrono::Utc::now())
+        .unwrap().unwrap();
+    // `/bin/sh factory worker-check ...` reads this file in place of `cas`.
+    std::fs::write(worktree.join("factory"), "exec sleep 120\n").unwrap();
+    let wrapper = crate::factory_worker_check::detached_runner_command_with_run(
+        std::path::Path::new("/bin/sh"), &cas_root, &["test".into()], None, Some(&run), &[],
+    );
     let planted = crate::bounded_process::Command::new("sh")
-        .arg("-c")
-        .arg("sleep 120 >/dev/null 2>&1 </dev/null & echo $!")
+        .args(["-c", "\"$@\" >/dev/null 2>&1 </dev/null & echo $!", "launcher"])
+        .arg(wrapper.get_program())
+        .args(wrapper.get_args())
         .current_dir(&worktree)
         .output()
         .unwrap();
@@ -690,7 +708,19 @@ fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
 
+    // `monitor` records the inner runner's PID, not the wrapper's.
+    let children = format!("/proc/{orphan_pid}/task/{orphan_pid}/children");
+    let runner = (0..200).find_map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        std::fs::read_to_string(&children).ok()?.split_whitespace().next()?.parse::<u32>().ok()
+    }).expect("wrapper starts its runner");
+    crate::factory_worker_runs::bind(&cas_root, &run, runner).unwrap();
+
     let live_workers = live_factory_workers_from_agents([]);
+    let owned = scan_orphan_processes(&cas_root, &live_workers);
+    assert!(owned.processes.iter().all(|process| process.pid != orphan_pid), "{:?}", owned.processes);
+    owner.status = cas_types::AgentStatus::Shutdown;
+    agents.update(&owner).unwrap();
     let report = scan_orphan_processes(&cas_root, &live_workers);
 
     let orphan = report

@@ -322,10 +322,7 @@ pub(super) fn abandoned_slots(cas_root: &Path) -> Vec<(PathBuf, String, PathBuf)
     target_slot_records(cas_root).filter_map(|(slot, path)| {
         let record = read_record(&path).ok()?;
         let target = root.join(slot);
-        if record.released
-            || !crate::factory_scratch::removed_worker(cas_root, &record.worktree)
-            || !target.is_dir()
-        {
+        if record.released || !target.is_dir() {
             return None;
         }
         Some((record.worktree, record.task_id?, target))

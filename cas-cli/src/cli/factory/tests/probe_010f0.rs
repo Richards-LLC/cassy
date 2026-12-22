@@ -31,4 +31,5 @@ fn probe_unknown_default_cas_010f0() {
             println!("  super cli={:?}: {}", args.supervisor_cli, show(sup(args.supervisor_cli.as_deref())));
         }
     }
+    panic!("probe output above");
 }

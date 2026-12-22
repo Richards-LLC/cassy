@@ -176,7 +176,7 @@ pub enum QaCommand {
     },
     /// Map a diff to journeys and unowned CODEMAP areas
     Impact(super::qa_impact::ImpactArgs),
-    /// List an epic's warning findings from approved verdicts, by file
+    /// List the review remarks of a release or an epic, most serious first
     Polish(super::qa_polish::PolishArgs),
     /// Observe a release before announcing it or closing its epic
     PostRelease(super::qa_post_release::PostReleaseArgs),
@@ -673,7 +673,7 @@ struct CandidateReceipt {
     sha256: String,
 }
 
-fn git_text(repo: &Path, args: &[&str]) -> Result<String> {
+pub(super) fn git_text(repo: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(repo)

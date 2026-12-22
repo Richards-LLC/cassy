@@ -339,8 +339,8 @@ export function filterProjects(projects: readonly LaunchProject[], query: string
 
 type View = "form" | "starting";
 type Step = 1 | 2 | 3;
-/** The chosen project, its explicit route, and its last route read (null: none offered; unset until one succeeds). */
-type Selection = { target: LaunchTarget; name: string; path: string; route?: WorkerRoute; routed?: GatewayRouteOption | null };
+/** The chosen project, its explicit route, its last route read (null: none offered; unset until one succeeds) and the harness that read recommended. */
+type Selection = { target: LaunchTarget; name: string; path: string; route?: WorkerRoute; routed?: GatewayRouteOption | null; recommended?: LaunchProfiles["recommended_cli"] };
 type Load<T> = { status: "idle" } | { status: "loading" } | { status: "ready"; data: T } | { status: "failed" };
 type Refused = LaunchRefusal & { cli: SupervisorCli; profile?: string; detail?: string; code?: string };
 /** Refusals about the chosen project's route or start, which another project never inherits. */
@@ -648,18 +648,20 @@ export class LaunchSheet {
     if (!afterRefusal) this.signedOut.clear();
     this.profiles = { status: "loading" };
     this.renderStep2();
+    // A failed re-read keeps what this project last answered.
+    let recommended = selection?.recommended;
     try {
       const data = await this.host.profiles(machineId, signal, selection?.target);
       if (signal.aborted || this.machineId !== machineId || generation !== this.profilesGeneration) return;
       this.profiles = { status: "ready", data };
-      if (selection) selection.routed = data.gateway ?? null;
-      if (!this.cliChosen && data.recommended_cli && SUPERVISOR_CLIS.some((entry) => entry.id === data.recommended_cli)) {
-        this.cli = data.recommended_cli;
-      }
+      recommended = data.recommended_cli;
+      if (selection) { selection.routed = data.gateway ?? null; selection.recommended = recommended; }
     } catch {
       if (signal.aborted || this.machineId !== machineId || generation !== this.profilesGeneration) return;
       this.profiles = { status: "failed" };
     }
+    // The one place a load sets the harness, so a project never keeps the last one's.
+    if (!this.cliChosen) this.cli = SUPERVISOR_CLIS.find((entry) => entry.id === recommended)?.id ?? defaultSupervisorCli(this.machine());
     this.renderStep2();
   }
 

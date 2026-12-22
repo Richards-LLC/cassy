@@ -7,10 +7,6 @@ use crate::tools::core::imports::*;
 
 use crate::cloud::{CloudConfig, TeamRegistration};
 
-/// Heartbeat staleness window for epic_verification_owner transfer targets
-/// (cas-cc74). Aligned with claim/close assignee liveness (~5 min).
-const EPIC_OWNER_TARGET_STALE_SECS: i64 = 300;
-
 fn update_result(task: &Task, message: String) -> CallToolResult {
     let mut result = CasCore::success(format!("{message}\nPriority: P{}", task.priority.0));
     result.structured_content = Some(serde_json::json!({"id": task.id, "priority": task.priority.0}));
@@ -414,7 +410,6 @@ pub(crate) fn is_valid_epic_owner_role(role: cas_types::AgentRole) -> bool {
 /// Fail closed: wrong role, dead/stale status, or expired heartbeat.
 pub(crate) fn validate_epic_owner_target_agent(
     agent: &cas_types::Agent,
-    stale_secs: i64,
 ) -> Result<(), String> {
     if !is_valid_epic_owner_role(agent.role) {
         return Err(format!(
@@ -430,11 +425,11 @@ pub(crate) fn validate_epic_owner_target_agent(
             agent.name, agent.status
         ));
     }
-    if agent.is_heartbeat_expired(stale_secs) {
+    if !cas_runtime::agent_liveness::holds_its_work(agent) {
         return Err(format!(
             "epic_verification_owner transfer refused: target '{}' heartbeat is \
-             stale (>{stale_secs}s, cas-cc74).",
-            agent.name
+             stale (>{}s, cas-cc74).",
+            agent.name, cas_runtime::agent_liveness::RECLAIM_STALE_SECS
         ));
     }
     Ok(())
@@ -1493,7 +1488,7 @@ impl CasCore {
                     data: None,
                 })?;
                 let canonical_owner = if let Some(target) = find_agent_for_epic_owner(&agents, &new_owner) {
-                    validate_epic_owner_target_agent(target, EPIC_OWNER_TARGET_STALE_SECS)
+                    validate_epic_owner_target_agent(target)
                         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
                     target.id.clone()
                 } else {

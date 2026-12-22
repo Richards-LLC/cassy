@@ -246,7 +246,7 @@ impl SessionInfo {
         // a same-name recycle. A dead metadata PID cannot keep a lane alive.
         names.extend(
             self.metadata.workers.iter()
-                .filter(|worker| worker.pid.is_some_and(is_process_running))
+                .filter(|worker| worker.pid.is_some_and(process_liveness::pid_alive))
                 .map(|worker| worker.name.clone()),
         );
         Some(names.into_iter().collect())
@@ -294,30 +294,12 @@ impl SessionInfo {
 }
 
 pub fn daemon_identity_is_live(metadata: &SessionMetadata) -> bool {
-    is_process_running(metadata.daemon_pid)
+    process_liveness::pid_alive(metadata.daemon_pid)
         && metadata.daemon_pid_starttime.is_none_or(|expected| {
             // An unreadable identity is ambiguous, rather than evidence of death.
             process_liveness::read_pid_starttime(metadata.daemon_pid)
                 .is_none_or(|actual| actual == expected)
         })
-}
-
-/// Check if a process is running by PID
-pub fn is_process_running(pid: u32) -> bool {
-    // Never let an invalid PID turn kill(0) into a process-group query.
-    if pid == 0 || pid > i32::MAX as u32 || !process_liveness::pid_alive(pid) {
-        return false;
-    }
-    #[cfg(target_os = "linux")]
-    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        if stat
-            .rsplit_once(')')
-            .is_some_and(|(_, tail)| matches!(tail.trim_start().chars().next(), Some('Z' | 'X')))
-        {
-            return false;
-        }
-    }
-    true
 }
 
 #[cfg(test)]

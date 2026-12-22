@@ -277,8 +277,9 @@ esac
 # Commander web checks (light lane) and the workspace suite from an archive in
 # a plain checkout (shards). macOS Check no longer runs on merge_group; the
 # standalone gate must prove macos-check itself. cas-4d76: CI deleted the
-# doctests job and made the CI-tier script suites advisory, so a green queue
-# run proves neither; the gate runs doctests and ci-script-tests itself.
+# doctests job, and a script test that already fails on the base holds no
+# landing (cas-5642), so a green queue run proves neither; the gate runs
+# doctests and ci-script-tests itself.
 readonly merge_queue_rows=' hub-web-tests hub-web-dist-drift hub-web-visual-qa fixture-paths nextest archive-mode '
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
@@ -2210,6 +2211,7 @@ check_ci_script_tests_changed() (
         printf 'ci-script-tests-changed: the full gate runs every entry in ci-script-tests\n'
         exit 0
     fi
+    policy=()
     if lane_touches .github scripts/ci_tiers docs/branch-protection \
         scripts/setup-cassy-actions-rust.sh scripts/install-cassy-actions-nextest.sh \
         scripts/check-cassy-actions-runner-isolation.sh \
@@ -2221,9 +2223,10 @@ check_ci_script_tests_changed() (
                 -r scripts/ci_tiers/requirements.txt || exit $?
             export PATH="$tmp_dir/ci-policy-venv/bin:$PATH"
         fi
-        release_test_child python3 scripts/ci_tiers/test-policy.py || exit $?
+        policy=(--policy)
     fi
-    release_test_child python3 scripts/ci-script-tests-for-diff.py --base "${fast_base:-HEAD^}"
+    release_test_child python3 scripts/ci-script-tests-for-diff.py --base "${fast_base:-HEAD^}" --compare \
+        ${policy[@]+"${policy[@]}"}
 )
 
 check_ci_script_tests() (

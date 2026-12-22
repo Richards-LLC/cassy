@@ -111,7 +111,6 @@ pub trait FactoryOpsUiHooks: std::any::Any + Send + Sync {
     fn persist_worker_hold(&self, path: &Path, worker: &str, held: bool) -> io::Result<()>;
     fn running_sessions(&self) -> Vec<SessionInfo>;
     fn actionable_idle_minutes(&self, session: &str, now: DateTime<Utc>) -> Option<u64>;
-    fn effective_stall_threshold_secs(&self, base: u64, effort: Option<cas_mux::Effort>) -> u64;
 
     fn daemon_identity_is_live(&self, metadata: &SessionMetadata) -> bool;
     fn installed_provisioner_build_hash(&self) -> anyhow::Result<String>;
@@ -295,13 +294,6 @@ impl Application {
 
     pub(crate) fn actionable_idle_minutes(session: &str, now: DateTime<Utc>) -> Option<u64> {
         host().actionable_idle_minutes(session, now)
-    }
-
-    pub(crate) fn effective_stall_threshold_secs(
-        base: u64,
-        effort: Option<cas_mux::Effort>,
-    ) -> u64 {
-        host().effective_stall_threshold_secs(base, effort)
     }
 
     pub(crate) fn daemon_identity_is_live(metadata: &SessionMetadata) -> bool {

@@ -644,24 +644,23 @@ fn worker_stock_default_kicks_in_when_nothing_configured() {
     );
     assert_eq!(
         llm.model_for_role("worker"),
-        Some(STOCK_WORKER_MODEL),
+        Some(cas_factory::default_worker_model_for_cli(SupervisorCli::Claude)),
         "empty config must resolve worker model to the stock default"
     );
     assert_eq!(
         llm.reasoning_effort_for_role("worker"),
-        Some(STOCK_WORKER_REASONING_EFFORT),
+        Some(cas_factory::default_worker_effort_for_cli(SupervisorCli::Claude).as_str()),
         "empty config must resolve worker reasoning_effort to the stock default"
     );
-    // Sanity-check the constant values match the shipped routing policy.
-    assert_eq!(STOCK_WORKER_HARNESS, "claude");
-    assert_eq!(STOCK_WORKER_MODEL, "claude-opus-5-6");
-    assert_eq!(STOCK_WORKER_REASONING_EFFORT, "medium");
-
-    for source in ["harness = 'codex'", "[worker]\nharness = 'codex'", "[worker]\nmodel = 'gpt-6.3-astra'"] {
-        let llm: LlmConfig = toml::from_str(source).unwrap();
+    let codex = cas_factory::default_worker_model_for_cli(SupervisorCli::Codex);
+    for source in ["harness = 'codex'".to_string(), "[worker]\nharness = 'codex'".to_string(), format!("[worker]\nmodel = '{codex}'")] {
+        let llm: LlmConfig = toml::from_str(&source).unwrap();
         assert_eq!(llm.harness_for_role("worker"), "codex");
-        assert_eq!(llm.model_for_role("worker"), Some("gpt-6.3-astra"));
-        assert_eq!(llm.reasoning_effort_for_role("worker"), Some("high"));
+        assert_eq!(llm.model_for_role("worker"), Some(codex));
+        assert_eq!(
+            llm.reasoning_effort_for_role("worker"),
+            Some(cas_factory::default_worker_effort_for_cli(SupervisorCli::Codex).as_str())
+        );
         assert_eq!(llm.model_for_role("supervisor"), None);
         assert_eq!(llm.reasoning_effort_for_role("supervisor"), None);
     }
@@ -715,7 +714,7 @@ fn worker_partial_override_model_only_keeps_stock_effort() {
     assert_eq!(llm.model_for_role("worker"), Some("custom-y"));
     assert_eq!(
         llm.reasoning_effort_for_role("worker"),
-        Some(STOCK_WORKER_REASONING_EFFORT),
+        Some(cas_factory::default_worker_effort_for_cli(SupervisorCli::Claude).as_str()),
         "worker override on model must not suppress the stock effort floor"
     );
 }
@@ -732,7 +731,7 @@ fn worker_partial_override_effort_only_keeps_stock_model() {
     };
     assert_eq!(
         llm.model_for_role("worker"),
-        Some(STOCK_WORKER_MODEL),
+        Some(cas_factory::default_worker_model_for_cli(SupervisorCli::Claude)),
         "worker override on effort must not suppress the stock model floor"
     );
     assert_eq!(llm.reasoning_effort_for_role("worker"), Some("low"));

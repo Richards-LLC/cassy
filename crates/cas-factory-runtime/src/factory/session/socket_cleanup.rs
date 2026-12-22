@@ -130,7 +130,7 @@ pub(super) fn reap_metadata_locked(
     };
     if !super::valid_session_name(&metadata.name)
         || path != sessions.join(format!("{}.json", metadata.name))
-        || super::is_process_running(metadata.daemon_pid)
+        || cas_runtime::process_liveness::pid_alive(metadata.daemon_pid)
         || fs::read(path)? != expected
     {
         return Ok(false);
@@ -159,7 +159,7 @@ pub(super) fn reap_metadata_locked(
         || current.uid() != uid
         || current.nlink() != 1
         || fs::read(path)? != expected
-        || super::is_process_running(metadata.daemon_pid)
+        || cas_runtime::process_liveness::pid_alive(metadata.daemon_pid)
     {
         return Ok(false);
     }
@@ -319,7 +319,7 @@ fn owners_are_dead(path: &Path, sessions: &Path, binding: bool) -> bool {
         // Any live PID is spared here, even when its fingerprint was replaced.
         // The actual holder check below supplies a second, independent fence.
         if claims_path
-            && super::is_process_running(owner.daemon_pid)
+            && cas_runtime::process_liveness::pid_alive(owner.daemon_pid)
             && !(binding && owner.daemon_pid == std::process::id())
         {
             return false;

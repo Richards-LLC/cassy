@@ -10,6 +10,7 @@ metadata:
 Start in the project that owns the demo. Follow [DESIGN.md first](../design-spec/references/design-md-first.md).
 Use a disposable local workspace with original or licensed assets, fictional data and a clear opening disclosure.
 The runner calls `cas deliverable brand` with the customer audience. Supply a working `DESIGN.md` with a brand mark.
+The runner stops and names any font file that does not load.
 
 ## Local requirements
 

@@ -158,7 +158,6 @@ pub fn lifecycle_prompt_dedupe_key(notification_id: i64) -> String {
     format!("lifecycle-outbox:{notification_id}")
 }
 
-const AUTO_UNBLOCK_ASSIGNEE_STALE_SECS: i64 = 300;
 const AUTO_UNBLOCK_SPAWN_RECEIPT_LIMIT: usize = 100;
 
 /// Result of trying to wake the worker that owns an automatically unblocked
@@ -224,8 +223,7 @@ fn auto_unblock_worker_target(
             .filter(|agent| {
                 agent.role == AgentRole::Worker
                     && agent.visible_to_factory_session(factory_session.as_deref())
-                    && agent.is_alive()
-                    && !agent.is_heartbeat_expired(AUTO_UNBLOCK_ASSIGNEE_STALE_SECS)
+                    && cas_runtime::agent_liveness::holds_its_work(agent)
             });
         if live_assignee.is_none() && let Some((_, _, label)) = crate::cloud::peer_mailbox::notice_route(cas_root, task, assignee)? {
             return Ok(AutoUnblockWorkerTarget::Worker(label));
@@ -233,7 +231,7 @@ fn auto_unblock_worker_target(
         return Ok(match live_assignee {
             Some(agent) => AutoUnblockWorkerTarget::Worker(agent.name),
             None => AutoUnblockWorkerTarget::Skipped(format!(
-                "assignee '{assignee}' has no registered worker with a fresh heartbeat"
+                "assignee '{assignee}' has no live registered worker"
             )),
         });
     }

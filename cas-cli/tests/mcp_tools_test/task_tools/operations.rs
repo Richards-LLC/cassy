@@ -6470,7 +6470,7 @@ impl ScopedSupervisorRole {
     }
 }
 
-fn make_task_create_req(title: &str) -> TaskCreateRequest {
+pub(super) fn make_task_create_req(title: &str) -> TaskCreateRequest {
     TaskCreateRequest {
         depth: None,
         title: title.to_string(),

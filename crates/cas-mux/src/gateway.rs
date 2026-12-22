@@ -59,6 +59,10 @@ pub(crate) fn apply(config: &mut PtyConfig, cas_root: Option<&PathBuf>, worker: 
 const GATEWAY_CLIENTS: [&str; 4] = ["claude", "codex", "agy", "grok"];
 const SUPERVISOR_CLIENTS: [&str; 4] = GATEWAY_CLIENTS;
 
+/// The settings a refused model may have come from, named in the refusal.
+pub const WORKER_MODEL_SETTING: &str = "llm.worker.model (or factory.defaults.model)";
+pub const SUPERVISOR_MODEL_SETTING: &str = "llm.supervisor.model (or factory.supervisor.model)";
+
 /// Route a Claude, Codex, agy or Grok supervisor through the hub whenever
 /// gateway mode is enabled for this project, machine or pinned session.
 ///
@@ -100,7 +104,7 @@ fn route_supervisor_with_pin(
     if !SUPERVISOR_CLIENTS.contains(&cli.as_str()) {
         return;
     }
-    let (planned, listed) = decide_with_pin(config, cas_root, &cli, pin);
+    let (planned, listed) = decide_with_pin(config, cas_root, &cli, pin, SUPERVISOR_MODEL_SETTING);
     let planned = match planned {
         Plan::Off if require_gateway => {
             Plan::Refused(format!("factory.gateway.clients no longer routes {cli}"))
@@ -123,7 +127,7 @@ fn refusal(config: &PtyConfig) -> Option<&str> {
 
 fn decide(config: &PtyConfig, cas_root: Option<&PathBuf>, cli: &str) -> (Plan, Vec<String>) {
     let pin = pinned_route();
-    decide_with_pin(config, cas_root, cli, pin.as_deref())
+    decide_with_pin(config, cas_root, cli, pin.as_deref(), WORKER_MODEL_SETTING)
 }
 
 fn decide_with_pin(
@@ -131,6 +135,7 @@ fn decide_with_pin(
     cas_root: Option<&PathBuf>,
     cli: &str,
     pin: Option<&str>,
+    setting: &str,
 ) -> (Plan, Vec<String>) {
     let settings = load(cas_root.map(PathBuf::as_path), pin);
     let listed = std::cell::RefCell::new(None);
@@ -145,14 +150,39 @@ fn decide_with_pin(
         Ok(())
     });
     let listed: Option<Vec<String>> = listed.into_inner();
-    let unserved = (cli == "agy")
-        .then(|| listed.as_deref().and_then(|ids| unserved_agy_model(&config.args, ids)))
-        .flatten();
+    let requested = config.args.windows(2).find(|pair| pair[0] == "--model" || pair[0] == "-m").map(|pair| pair[1].as_str());
+    let unserved = requested
+        .zip(listed.as_deref())
+        .and_then(|(model, ids)| unserved_model(cli, model, ids))
+        .map(|reason| format!("{reason}. {}", model_remedy(setting)));
     (unserved.map_or(planned, Plan::Refused), listed.unwrap_or_default())
 }
 
-fn unserved_agy_model(args: &[String], listed: &[String]) -> Option<String> {
-    let raw = args.windows(2).find(|pair| pair[0] == "--model").map(|pair| pair[1].as_str())?;
+fn model_remedy(setting: &str) -> String {
+    format!("Set {setting}, or the model you asked for, to one it serves")
+}
+
+/// Why the hub cannot run `raw` for `cli`, or `None` when it can or its
+/// listing cannot tell: an empty listing, or Claude Code's own `opus` aliases.
+fn unserved_model(cli: &str, raw: &str, listed: &[String]) -> Option<String> {
+    if cli == "agy" {
+        return unserved_agy_model(raw, listed);
+    }
+    let model = raw.strip_suffix("[1m]").unwrap_or(raw);
+    if listed.is_empty() || (cli == "claude" && !model.starts_with("claude-")) {
+        return None;
+    }
+    // An undated id also runs as its dated listing (claude-opus-4-5-20251101).
+    let serves = |id: &String| {
+        id.eq_ignore_ascii_case(raw) || id.eq_ignore_ascii_case(model) || id.strip_prefix(model).is_some_and(|rest| rest.starts_with("-20"))
+    };
+    let family = model.split('-').next().unwrap_or(model);
+    let served: Vec<&str> = listed.iter().map(String::as_str).filter(|id| id.starts_with(family)).collect();
+    let served = if served.is_empty() { format!("no {family} model") } else { served.join(", ") };
+    (!listed.iter().any(serves)).then(|| format!("hub does not serve {cli} model {model}; it serves {served}"))
+}
+
+fn unserved_agy_model(raw: &str, listed: &[String]) -> Option<String> {
     let model = agy_base_model(raw);
     let served = agy_models(listed);
     let served = if served.is_empty() { "no Gemini model".to_string() } else { served.join(", ") };
@@ -475,33 +505,34 @@ pub fn routes_supervisor_client(cas_root: Option<&Path>, cli: &str) -> bool {
 
 /// Verify Home Gateway readiness for a supervisor launch. Fails closed when gateway
 /// mode is enabled for `cli` and the hub is unreachable, misconfigured, or cannot serve
-/// the requested `agy` model.
+/// the requested model.
 pub fn verify_supervisor_route(
     cas_root: Option<&Path>,
     cli: &str,
     model: Option<&str>,
 ) -> Result<Option<Vec<String>>, String> {
     let settings = load_for_oneshot(cas_root, pinned_route().as_deref());
-    verify_worker_route_with(&settings, cli, model, models)
+    verify_worker_route_with(&settings, cli, model, SUPERVISOR_MODEL_SETTING, models)
 }
 
 /// Verify Home Gateway readiness for a worker spawn and return the hub's model
 /// listing. Returns `Ok(None)` when gateway routing is off for `cli`,
 /// `Ok(Some(models))` when ready, and `Err(reason)` (fail closed) when enabled
-/// and unreachable, misconfigured, or unable to serve the requested `agy` model.
+/// and unreachable, misconfigured, or unable to serve the requested model.
 pub fn verify_worker_route(
     cas_root: &Path,
     cli: &str,
     model: Option<&str>,
 ) -> Result<Option<Vec<String>>, String> {
     let settings = load(Some(cas_root), pinned_route().as_deref());
-    verify_worker_route_with(&settings, cli, model, models)
+    verify_worker_route_with(&settings, cli, model, WORKER_MODEL_SETTING, models)
 }
 
 fn verify_worker_route_with(
     settings: &FactoryGatewayConfig,
     cli: &str,
     model: Option<&str>,
+    setting: &str,
     fetch: impl Fn(&str, &str) -> Result<Vec<String>, String>,
 ) -> Result<Option<Vec<String>>, String> {
     if !settings.enabled || !GATEWAY_CLIENTS.contains(&cli) {
@@ -521,12 +552,11 @@ fn verify_worker_route_with(
         Ok(())
     });
     let ids = listed.into_inner();
-    if cli == "agy"
-        && let Some(requested) = model.map(str::trim).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("default"))
+    if let Some(requested) = model.map(str::trim).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("default"))
         && !ids.is_empty()
-        && let Some(reason) = unserved_agy_model(&["--model".into(), requested.into()], &ids)
+        && let Some(reason) = unserved_model(cli, requested, &ids)
     {
-        return Err(reason);
+        return Err(format!("{reason}. {}", model_remedy(setting)));
     }
     match planned {
         Plan::Off => Ok(None),
@@ -629,7 +659,7 @@ pub fn claude_supervisor_models(cas_root: &Path, max_age: Duration) -> Option<Ve
     static READS: LazyLock<Mutex<HashMap<u64, Slot>>> = LazyLock::new(Default::default);
     static HASH: LazyLock<RandomState> = LazyLock::new(RandomState::new);
     let settings = load(Some(cas_root), Some("gateway"));
-    verify_worker_route_with(&settings, "claude", None, |endpoint, key| {
+    verify_worker_route_with(&settings, "claude", None, SUPERVISOR_MODEL_SETTING, |endpoint, key| {
         let route = HASH.hash_one((endpoint, key));
         let slot = READS.lock().unwrap_or_else(|p| p.into_inner()).entry(route).or_default().clone();
         let mut latest = slot.lock().unwrap_or_else(|p| p.into_inner());
@@ -716,10 +746,9 @@ impl VerifierTransport {
         agy_catalogue(&args, &self.listed_models)
     }
 
-    /// Refusal when `model` is not served by this gateway for `agy`.
-    pub fn unserved_agy_model(&self, model: &str) -> Option<String> {
-        let args = ["--model".to_string(), model.to_string()];
-        unserved_agy_model(&args, &self.listed_models)
+    /// Refusal when `model` is not served by this gateway for `cli`.
+    pub fn unserved_model(&self, cli: &str, model: &str) -> Option<String> {
+        unserved_model(cli, model, &self.listed_models)
     }
 }
 

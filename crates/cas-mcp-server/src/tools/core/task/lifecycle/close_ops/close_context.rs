@@ -131,11 +131,6 @@ pub(super) fn request_close_verification_dispatch(
     }
 }
 
-/// Heartbeat staleness threshold (seconds) for deciding whether an assignee
-/// is still considered active for verification-skip purposes. Aligned with
-/// the same 5-minute window used by task-claim reclaim.
-pub(super) const ASSIGNEE_STALE_SECS: i64 = 300;
-
 tokio::task_local! {
     /// cas-eda0: present while Cassy itself closes a delivery it merged.
     pub(super) static CASSY_MERGE_CLOSE: ();

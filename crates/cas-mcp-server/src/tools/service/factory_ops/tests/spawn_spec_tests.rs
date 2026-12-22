@@ -21,8 +21,8 @@ fn spawn_spec_cli_claude_without_model_effort_uses_safe_floor() {
     let spec = decoded_spawn_spec(&json);
 
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
-    assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"));
-    assert_eq!(spec.effort, Some(cas_mux::Effort::Medium));
+    assert_eq!(spec.model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)));
+    assert_eq!(spec.effort, Some(cas_factory::default_worker_effort_for_cli(cas_mux::SupervisorCli::Claude)));
 }
 
 #[test]
@@ -378,6 +378,7 @@ fn taste_lane_spawn_specs_use_fable_5_2_and_explicit_fable_5_1_remains_valid() {
 fn lane_spawn_specs_name_fallback_in_the_spawn_receipt_warning() {
     let registry = cas_factory::embedded_registry().unwrap();
     let now = cas_factory::CapabilitySnapshot::now_ms();
+    let fallback = &registry.lanes["taste"].fallbacks[0];
     let mut snapshot = cas_factory::CapabilitySnapshot::default();
     snapshot.record(
         cas_factory::recipe_route_identity(
@@ -392,7 +393,7 @@ fn lane_spawn_specs_name_fallback_in_the_spawn_receipt_warning() {
     );
     snapshot.record(
         cas_factory::recipe_route_identity(
-            &registry.recipes["claude_opus_5_6_xhigh"],
+            &registry.recipes[fallback],
             "default",
         ),
         cas_factory::CapabilityEvidence::new(
@@ -409,9 +410,9 @@ fn lane_spawn_specs_name_fallback_in_the_spawn_receipt_warning() {
         &snapshot,
     )
     .expect("taste fallback should resolve");
-    assert_eq!(recipe, "claude_opus_5_6_xhigh");
-    assert_eq!(specs[0].model.as_deref(), Some("claude-opus-5-6"));
-    assert_eq!(specs[0].effort, Some(cas_mux::Effort::XHigh));
+    assert_eq!(&recipe, fallback);
+    assert_eq!(specs[0].model.as_ref(), Some(&registry.recipes[fallback].model));
+    assert_eq!(specs[0].effort, Some(registry.recipes[fallback].default_effort));
     assert!(!warnings.is_empty());
 }
 
@@ -486,7 +487,7 @@ fn spawn_spec_rejects_suspended_terra_model() {
 }
 
 #[test]
-fn spawn_spec_accepts_supported_opus_5_6_efforts_and_rejects_minimal() {
+fn spawn_spec_accepts_the_stock_models_efforts_and_rejects_minimal() {
     let _home = TestEnvGuard::temp_home();
     for effort in [
         cas_mux::Effort::Low,
@@ -497,16 +498,16 @@ fn spawn_spec_accepts_supported_opus_5_6_efforts_and_rejects_minimal() {
     ] {
         let json = build_spawn_spec_json(
             Some("claude"),
-            Some("claude-opus-5-6"),
+            Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)),
             Some(&effort.to_string()),
         )
         .unwrap();
         let spec = decoded_spawn_spec(&json);
-        assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(spec.model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)));
         assert_eq!(spec.effort, Some(effort));
     }
     assert!(
-        build_spawn_spec_json(Some("claude"), Some("claude-opus-5-6"), Some("minimal"))
+        build_spawn_spec_json(Some("claude"), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)), Some("minimal"))
             .is_err()
     );
 }
@@ -519,7 +520,7 @@ fn spawn_spec_omitted_cli_follows_an_explicit_claude_model() {
     for (model, effort) in [
         ("claude-opus-5", cas_mux::Effort::High),
         ("claude-opus-5-5", cas_mux::Effort::High),
-        ("claude-opus-5-6", cas_mux::Effort::Medium),
+        (cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude), cas_factory::default_worker_effort_for_cli(cas_mux::SupervisorCli::Claude)),
         ("claude-sonnet-5-6", cas_mux::Effort::High),
     ] {
         let json = build_spawn_spec_json(None, Some(model), None).unwrap();
@@ -904,7 +905,7 @@ fn model_slug_families_are_classified_conservatively() {
 }
 
 #[test]
-fn spawn_spec_omitted_cli_uses_opus_under_every_supervisor() {
+fn spawn_spec_omitted_cli_uses_the_stock_model_under_every_supervisor() {
     let _home = TestEnvGuard::temp_home();
     let project = tempfile::tempdir().unwrap();
     let config = project.path().join("config.toml");
@@ -913,8 +914,8 @@ fn spawn_spec_omitted_cli_uses_opus_under_every_supervisor() {
         let json = build_spawn_spec_json_with_project_config(None, None, None, Some(config.clone())).unwrap();
         let spec = decoded_spawn_spec(&json);
         assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude, "{supervisor}");
-        assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"));
-        assert_eq!(spec.effort, Some(cas_mux::Effort::Medium));
+        assert_eq!(spec.model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)));
+        assert_eq!(spec.effort, Some(cas_factory::default_worker_effort_for_cli(cas_mux::SupervisorCli::Claude)));
     }
 }
 
@@ -956,7 +957,7 @@ fn spawn_defaults_honor_worker_llm_config_and_report_actual_sources() {
     let (specs, sources, _) =
         resolve_spawn_specs_with_project_config(1, None, None, None, None, None, Some(config))
             .unwrap();
-    assert_eq!(specs[0].model.as_deref(), Some(crate::config::STOCK_WORKER_MODEL));
+    assert_eq!(specs[0].model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)));
     assert_eq!(specs[0].effort, Some(cas_mux::Effort::Medium));
     assert!(
         sources.contains("cli=registry, model=registry, effort=registry"),
@@ -1057,8 +1058,8 @@ fn spawn_explicit_harness_repairs_incompatible_worker_role_model() {
     )
     .unwrap();
     assert_eq!(specs[0].cli, cas_mux::SupervisorCli::Claude);
-    assert_eq!(specs[0].model.as_deref(), Some("claude-opus-5-6"));
-    assert_eq!(specs[0].effort, Some(cas_mux::Effort::Medium));
+    assert_eq!(specs[0].model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)));
+    assert_eq!(specs[0].effort, Some(cas_factory::default_worker_effort_for_cli(cas_mux::SupervisorCli::Claude)));
 }
 
 

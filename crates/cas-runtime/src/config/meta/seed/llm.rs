@@ -44,7 +44,7 @@ pub(super) fn register_llm(registry: &mut ConfigRegistry) {
         key: "llm.reasoning_effort",
         section: "llm",
         name: "Reasoning Effort",
-        description: "Reasoning effort level. Supported by some models to control thinking depth. Opus 5.6 supports 'low', 'medium', 'high', 'xhigh' and 'max'.",
+        description: "Reasoning effort level. Supported by some models to control thinking depth. Claude models support 'low', 'medium', 'high', 'xhigh' and 'max'.",
         value_type: ConfigType::String,
         default: "(default)",
         constraint: Constraint::OneOf(vec!["low".to_string(), "medium".to_string(), "high".to_string(), "xhigh".to_string(), "max".to_string()]),
@@ -82,7 +82,7 @@ pub(super) fn register_llm(registry: &mut ConfigRegistry) {
         key: "llm.supervisor.model",
         section: "llm",
         name: "Supervisor Model",
-        description: "Override model for supervisor agents. Inherits llm.model. Claude defaults to claude-opus-5-6.",
+        description: "Override model for supervisor agents. Inherits llm.model, then the built-in supervisor default. Any id your account or gateway serves works; without a harness setting the model picks its own. Cassy refuses a wrong id before launch through the gateway and on direct Codex; on other direct accounts the harness itself reports it.",
         value_type: ConfigType::String,
         default: "(inherit)",
         constraint: Constraint::None,
@@ -99,7 +99,7 @@ pub(super) fn register_llm(registry: &mut ConfigRegistry) {
         key: "llm.supervisor.reasoning_effort",
         section: "llm",
         name: "Supervisor Reasoning Effort",
-        description: "Override reasoning effort for supervisor agents. Inherits llm.reasoning_effort. Claude defaults to xhigh.",
+        description: "Override reasoning effort for supervisor agents. Inherits llm.reasoning_effort, then the built-in supervisor default.",
         value_type: ConfigType::String,
         default: "(inherit)",
         constraint: Constraint::OneOf(vec!["low".to_string(), "medium".to_string(), "high".to_string(), "xhigh".to_string(), "max".to_string()]),
@@ -138,7 +138,7 @@ pub(super) fn register_llm(registry: &mut ConfigRegistry) {
         key: "llm.worker.model",
         section: "llm",
         name: "Worker Model",
-        description: "Override model for worker agents. Fallback chain: [llm.worker.model] → [llm.model] → stock worker default (claude-opus-5-6 at effort=medium). Terra is suspended pending operator re-enable.",
+        description: "Override model for worker agents. Fallback chain: [llm.worker.model] → [llm.model] → built-in worker default. Any id your account or gateway serves works, and the next spawn uses it, except lane spawns, which run the lane registry recipe. Cassy refuses a wrong id before launch through the gateway and on direct Codex; on other direct accounts the harness itself reports it.",
         value_type: ConfigType::String,
         default: "(inherit)",
         constraint: Constraint::None,
@@ -155,7 +155,7 @@ pub(super) fn register_llm(registry: &mut ConfigRegistry) {
         key: "llm.worker.reasoning_effort",
         section: "llm",
         name: "Worker Reasoning Effort",
-        description: "Override reasoning effort for worker agents. Fallback chain: [llm.worker.reasoning_effort] → [llm.reasoning_effort] → selected recipe default (medium for Claude Opus 5.6).",
+        description: "Override reasoning effort for worker agents. Fallback chain: [llm.worker.reasoning_effort] → [llm.reasoning_effort] → the selected model's built-in default.",
         value_type: ConfigType::String,
         default: "(inherit)",
         constraint: Constraint::OneOf(vec!["low".to_string(), "medium".to_string(), "high".to_string(), "xhigh".to_string(), "max".to_string()]),
@@ -166,4 +166,27 @@ pub(super) fn register_llm(registry: &mut ConfigRegistry) {
             "Set lower reasoning for routine worker tasks",
         ],
     });
+
+    for (key, name, description, constraint) in [
+        ("llm.reviewer.harness", "Reviewer Harness", "Harness the automatic pre-merge reviewer tries first. Unset, llm.reviewer.model picks it; with neither, the delivery's own harness reviews.",
+            Constraint::OneOf(["claude", "codex", "agy"].map(String::from).to_vec())),
+        ("llm.reviewer.model", "Reviewer Model", "Model for the automatic pre-merge reviewer on its harness. Any id your account or gateway serves works, and the next review uses it. Cassy refuses a wrong id before launch through the gateway and on direct Codex; on other direct accounts the harness itself reports it. Does not inherit llm.model.",
+            Constraint::None),
+        ("llm.reviewer.reasoning_effort", "Reviewer Reasoning Effort", "Reasoning effort for the automatic pre-merge reviewer. Unset, the harness's built-in reviewer effort applies.",
+            Constraint::OneOf(["low", "medium", "high", "xhigh", "max"].map(String::from).to_vec())),
+    ] {
+        registry.register(ConfigMeta {
+            key,
+            section: "llm",
+            name,
+            description,
+            value_type: ConfigType::String,
+            default: "(inherit)",
+            constraint,
+            advanced: false,
+            requires_feature: None,
+            keywords: &["llm", "reviewer", "verifier", "review", "model", "override"],
+            use_cases: &["Review with a newly released model"],
+        });
+    }
 }

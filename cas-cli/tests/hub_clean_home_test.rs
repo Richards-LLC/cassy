@@ -21,7 +21,7 @@ use std::time::Instant;
 use serde_json::Value;
 
 #[cfg(unix)]
-use hub_clean_home::{install_tailscale_mock, reserve_refused_loopback_port};
+use hub_clean_home::{install_route_mock, install_tailscale_mock, reserve_refused_loopback_port};
 use hub_clean_home::{
     assert_health_status_and_stop, cas_command, cas_process_command, private_home, start_hub,
     system_path,
@@ -1114,26 +1114,7 @@ fn service_publication_failure_keeps_loopback_and_recovers_without_restart() {
 #[test]
 fn foreground_start_carries_legacy_target_across_process_record_write() {
     let home = private_home();
-    let bin = home.path().join("bin");
-    fs::create_dir(&bin).unwrap();
-    let tailscale = bin.join("tailscale");
-    install_tailscale_mock(
-        home.path(),
-        &tailscale,
-        r##"#!/bin/sh
-case "$*" in
-  'status --json') printf '%s' '{"Self":{"DNSName":"legacy.tail.example."}}' ;;
-  'serve status --json')
-    if [ -f "$HOME/mock-serve" ]; then
-      target=$(/bin/cat "$HOME/mock-serve")
-      printf '{"Web":{"legacy.tail.example:443":{"Handlers":{"/":{"Proxy":"%s"}}}}}' "$target"
-    else printf '%s' '{}'; fi ;;
-  'serve --bg --yes --https=443 '*) printf '%s' "$5" > "$HOME/mock-serve" ;;
-  'serve --https=443 off') /bin/rm -f "$HOME/mock-serve"; printf '%s' off >> "$HOME/mock-calls" ;;
-  *) exit 9 ;;
-esac
-"##,
-    );
+    let bin = install_route_mock(home.path(), ":");
 
     let (dead_port, _dead_port_reservation) = reserve_refused_loopback_port();
     let old_target = format!("http://127.0.0.1:{dead_port}");
@@ -1211,7 +1192,7 @@ esac
         nix::sys::signal::Signal::SIGTERM,
     )
     .unwrap();
-    let _ = child.wait().unwrap();
+    let status = child.wait().unwrap();
     let mut stderr = String::new();
     child
         .stderr
@@ -1219,7 +1200,26 @@ esac
         .unwrap()
         .read_to_string(&mut stderr)
         .unwrap();
-    assert!(!home.path().join("mock-serve").exists(), "{stderr}");
+    assert!(!home.path().join("mock-serve").exists(), "{status}: {stderr}");
+}
+
+/// The mock stops the hub from inside the publishing command, the earliest
+/// moment a mapping exists to leave behind.
+#[cfg(unix)]
+#[test]
+fn sigterm_as_the_mapping_is_published_still_removes_it() {
+    let home = private_home();
+    let bin = install_route_mock(home.path(), "kill -TERM $PPID");
+
+    let output = cas_process_command(home.path(), bin.as_os_str())
+        .args(["hub", "serve", "--port", "0", "--tailscale-serve"])
+        .output()
+        .unwrap();
+    let result = format!("{}: {}", output.status, String::from_utf8_lossy(&output.stderr));
+    assert!(home.path().join("mock-published").exists(), "{result}");
+    assert!(!home.path().join("mock-serve").exists(), "{result}");
+    assert!(!home.path().join(".cas/hub/process.json").exists(), "{result}");
+    assert!(output.status.success(), "{result}");
 }
 
 #[cfg(unix)]

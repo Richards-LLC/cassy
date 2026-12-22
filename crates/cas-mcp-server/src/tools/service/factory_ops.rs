@@ -55,7 +55,7 @@ pub use worker_git::*;
 /// Re-exported from [`cas_runtime::agent_liveness`] (cas-e98e single source of
 /// truth). Callers/tests that assert the 30s pin continue to use this
 /// name.
-pub(crate) use cas_runtime::agent_liveness::WORKER_STALE_SECS;
+pub(crate) use cas_runtime::agent_liveness::{WORKER_DEAD_SECS, WORKER_STALE_SECS};
 
 // Process-alive probes live in `agent_liveness` (cas-e98e). Re-export so
 // existing call sites and tests keep compiling.
@@ -1006,15 +1006,13 @@ impl CasService {
             format!("{error}{account_selection_notice}{default_sources_notice}"));
 
         // Fail closed when Home Gateway routing is enabled and the hub is
-        // unreachable, misconfigured, or cannot serve a requested agy model.
+        // unreachable, misconfigured, or cannot serve a requested model.
         let mut verified_gateway = std::collections::BTreeSet::new();
         for spec in &specs {
             if !gateway_routes(spec.cli) {
                 continue;
             }
-            let model_key = (spec.cli == cas_mux::SupervisorCli::Agy)
-                .then(|| spec.model.clone())
-                .flatten();
+            let model_key = spec.model.clone();
             if !verified_gateway.insert((spec.cli, model_key.clone())) {
                 continue;
             }

@@ -534,7 +534,7 @@ fi
 [ -f "$CODEX_HOME/auth.json" ] || { echo '401 Unauthorized: Missing bearer' >&2; exit 1; }
 [ "$CAS_INTERNAL_LLM" = 1 ] && [ -z "$CAS_AGENT_ROLE$CAS_AGENT_ID$CAS_SESSION_ID" ] || exit 2
 while [ "$#" -gt 1 ] && [ "$1" != --model ]; do shift; done
-expected_model=gpt-6.3-astra
+expected_model=STOCK_CODEX
 if [ "$CAS_TEST_VERIFIER_STATUS" = narrow_catalogue ]; then
     printf '%s\n' "$2" >> "$CAS_TEST_VERIFIER_ACCOUNTS"
     expected_model=gpt-6-sol
@@ -544,7 +544,8 @@ fi
     exit 2
 }
 cat "$CAS_TEST_VERIFIER_RESPONSE"
-"#,
+"#
+        .replace("STOCK_CODEX", &cas_factory::reviewer_recipe_for_cli(cas_mux::SupervisorCli::Codex).unwrap().model),
     )
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -555,7 +556,7 @@ cat "$CAS_TEST_VERIFIER_RESPONSE"
 if [ "$1" = -p ] && [ -n "$CAS_TEST_VERIFIER_ACCOUNTS" ]; then
     account=${CLAUDE_CONFIG_DIR##*/}
     printf '%s\n' "$account" >> "$CAS_TEST_VERIFIER_ACCOUNTS"
-    [ "$3" = claude-opus-5-6 ] && [ "$5" = xhigh ] || { printf 'unexpected verifier route: %s\n' "$*" >&2; exit 2; }
+    [ "$3" = STOCK_CLAUDE ] && [ "$5" = xhigh ] || { printf 'unexpected verifier route: %s\n' "$*" >&2; exit 2; }
     # cas-7323: the spare account answers; every other one is refused. A refusal
     # prints CAS_TEST_CLAUDE_STDOUT and may record CAS_TEST_CLAUDE_RECORD in the
     # run's own session transcript, where Claude Code writes it.
@@ -570,7 +571,7 @@ if [ "$1" = -p ] && [ -n "$CAS_TEST_VERIFIER_ACCOUNTS" ]; then
     exit 1
 fi
 echo '{"loggedIn":true}'
-"#)
+"#.replace("STOCK_CLAUDE", &cas_factory::reviewer_recipe_for_cli(cas_mux::SupervisorCli::Claude).unwrap().model))
     .unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     // cas-40040: the read-only sandbox preflight probes `bwrap` on PATH.

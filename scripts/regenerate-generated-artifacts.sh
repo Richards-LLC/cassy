@@ -64,7 +64,7 @@ regenerate_reference_history() {
   local -a outputs=("$ledger" cas-cli/src/builtins/codex/agents/task-verifier.toml .codex/agents/task-verifier.toml)
   # Only builtin content the ledger hashes (skill files in every flavour and the
   # task-verifier body and projections) or the generator itself can change it.
-  # A full run walks all history (~30s), so other builtin changes skip it.
+  # A full run walks all history, so other builtin changes skip it.
   local -a inputs=(':(glob)cas-cli/src/builtins/**/skills/**'
     ':(glob)cas-cli/src/builtins/**/agents/task-verifier.*' scripts/gen-builtin-reference-history.sh)
   if [ ! -x scripts/gen-builtin-reference-history.sh ]; then

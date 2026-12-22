@@ -72,7 +72,7 @@ use crate::tools::core::imports::*;
 use cas_types::TaskRisk;
 pub mod close_context;
 use close_context::{
-    already_closed_message, apply_no_code_close_proof, ASSIGNEE_STALE_SECS,
+    already_closed_message, apply_no_code_close_proof,
     CloseVerificationDispatch, delivery_audit_text_is_portable, ExternalVerificationCloseReceipt,
     in_cassy_merge_close, in_contained_reconcile_close, no_code_close_proof,
     NonIntegrationCloseReceipt, prepare_no_code_close_metadata,

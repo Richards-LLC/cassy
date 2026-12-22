@@ -146,8 +146,8 @@ fn warning_only_symbols_are_scoped_to_the_builds_that_use_them() {
     let daemon = function_scopes(&workspace.join("crates/cas-mcp-server/src/daemon"));
     for (functions, prefix, required) in [
         (&factory, "parse_num_threads_from_proc_stat", 5),
-        (&factory, "is_zombie_state", 3),
         (&signals, "parse_starttime_from_stat", 1),
+        (&signals, "stat_state_is_dead", 1),
         (&daemon, "parse_starttime_from_stat", 2),
     ] {
         let mut found = 0;

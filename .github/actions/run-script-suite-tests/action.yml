@@ -86,4 +86,4 @@ runs:
         comparison=(--all)
         if [[ "${FULL_SET:-false}" == true ]]; then BASE_SHA=''; fi
         if [[ -n "$BASE_SHA" ]]; then comparison=(--base "$BASE_SHA"); fi
-        python3 scripts/ci-script-tests-for-diff.py "${comparison[@]}" --provisioned --jobs 4
+        python3 scripts/ci-script-tests-for-diff.py "${comparison[@]}" --compare --provisioned --jobs 4

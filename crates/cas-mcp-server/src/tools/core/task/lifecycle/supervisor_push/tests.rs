@@ -266,6 +266,9 @@ fn auto_unblock_stale_assignee_does_not_queue_a_message_and_records_note() {
     );
     worker.status = AgentStatus::Idle;
     worker.last_heartbeat = chrono::Utc::now() - chrono::Duration::seconds(301);
+    let mut exited = crate::bounded_process::Command::new("true").spawn().unwrap();
+    exited.wait().unwrap();
+    worker.pid = Some(exited.id());
     agents.register(&worker).unwrap();
 
     let task_store = cas_store::SqliteTaskStore::open(temp.path()).unwrap();
@@ -287,10 +290,20 @@ fn auto_unblock_stale_assignee_does_not_queue_a_message_and_records_note() {
     queue.init().unwrap();
     assert_eq!(queue.pending_count().unwrap(), 0);
     let notes = task_store.get("cas-auto-stale").unwrap().notes;
-    assert!(
-        notes.contains("stale-worker")
-            && notes.contains("no registered worker with a fresh heartbeat")
-    );
+    assert!(notes.contains("stale-worker"), "{notes}");
+
+    // Positive control: the same old heartbeat with a running process is woken.
+    worker.pid = Some(std::process::id());
+    agents.update(&worker).unwrap();
+    let result = queue_auto_unblock_worker_wake(
+        temp.path(),
+        &task,
+        "cas-blocker",
+        "unblock-occurrence-live",
+    )
+    .unwrap();
+    assert!(matches!(result, AutoUnblockWakeResult::Queued { .. }));
+    assert_eq!(queue.pending_count().unwrap(), 1);
 }
 
 #[test]

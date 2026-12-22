@@ -872,39 +872,10 @@ impl Config {
                     .clone()
                     .unwrap_or_else(|| "(default)".to_string()),
             ),
-            (
-                "llm.supervisor.harness".to_string(),
-                self.llm()
-                    .supervisor
-                    .as_ref()
-                    .and_then(|s| s.harness.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            (
-                "llm.supervisor.model".to_string(),
-                self.llm()
-                    .supervisor
-                    .as_ref()
-                    .and_then(|s| s.model.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            (
-                "llm.worker.harness".to_string(),
-                self.llm()
-                    .worker
-                    .as_ref()
-                    .and_then(|s| s.harness.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            (
-                "llm.worker.model".to_string(),
-                self.llm()
-                    .worker
-                    .as_ref()
-                    .and_then(|s| s.model.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
         ]
+        .into_iter()
+        .chain(LlmConfig::ROLE_KEYS.iter().map(|key| ((*key).to_string(), self.get(key).unwrap_or_default())))
+        .collect()
     }
 
     /// Draft rule lifecycle defaults.
@@ -1100,6 +1071,12 @@ impl Config {
                 };
             merged.supervisor = merge_role(merged.supervisor, user.supervisor.as_ref());
             merged.worker = merge_role(merged.worker, user.worker.as_ref());
+            if let Some(user) = &user.reviewer {
+                let role = merged.reviewer.get_or_insert_default();
+                role.harness = role.harness.take().or_else(|| user.harness.clone());
+                role.model = role.model.take().or_else(|| user.model.clone());
+                role.reasoning_effort = role.reasoning_effort.take().or_else(|| user.reasoning_effort.clone());
+            }
             merged.harness = merged.harness.or_else(|| user.harness.clone());
             merged.model = merged.model.or_else(|| user.model.clone());
             merged.reasoning_effort = merged

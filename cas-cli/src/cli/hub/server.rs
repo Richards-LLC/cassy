@@ -153,6 +153,10 @@ pub(super) fn serve_foreground_logged(
             record.pid,
         )?;
         let mut startup_guard = HubStartupGuard::new(paths.clone(), tailscale_manager.clone());
+        // Take over the stop signals before anything is published. By default
+        // they kill the process, which would leave the mapping behind.
+        let publication_cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let shutdown = shutdown_on_signal(publication_cancelled.clone())?;
 
         let (tailscale_listener, tailscale, transport_warning) = if tailscale_serve {
             let proxy_listener =
@@ -160,14 +164,18 @@ pub(super) fn serve_foreground_logged(
             let proxy_port = proxy_listener.local_addr()?.port();
             let ensure_started = Instant::now();
             let service_startup = args.launched_by == "service";
+            let startup_manager = tailscale_manager.clone().with_cancellation(publication_cancelled.clone());
             // Service Auto begins serving immediately, even if a CLI command
             // hangs. Its publication work runs beside both listeners below.
             let ensure_result = if service_startup && transport_mode == HubTransportMode::Auto {
                 Err(anyhow::anyhow!(PUBLICATION_PENDING))
             } else if service_startup {
-                tailscale_manager.ensure_for_service(proxy_port, tailscale_port, prior_serve_target.clone()).await
+                tokio::select! {
+                    result = startup_manager.ensure_for_service(proxy_port, tailscale_port, prior_serve_target.clone()) => result,
+                    _ = shutdown_requested(shutdown.clone()) => Err(anyhow::anyhow!("hub stopped during startup")),
+                }
             } else {
-                tailscale_manager.ensure_with_prior_target(proxy_port, tailscale_port, prior_serve_target.clone())
+                startup_manager.ensure_with_prior_target(proxy_port, tailscale_port, prior_serve_target.clone())
             };
             let _ = writeln!(
                 startup_log,
@@ -181,6 +189,10 @@ pub(super) fn serve_foreground_logged(
                     ensure_started.elapsed().as_millis(),
                 )),
             );
+            if *shutdown.borrow() {
+                // The startup guard removes the mapping and the process record.
+                return Ok(());
+            }
             match ensure_result {
                 Ok(receipt) => (Some(proxy_listener), Some(receipt), None),
                 Err(error) if publication_failure_is_fatal(transport_mode) => {
@@ -265,7 +277,6 @@ pub(super) fn serve_foreground_logged(
         if let Some(public_url) = tailscale.as_ref().map(|receipt| &receipt.public_url) {
             state = state.with_effective_origin(public_url.trim_end_matches('/'));
         }
-        let publication_cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (publication_stop, publication_stopped) = tokio::sync::watch::channel(false);
         let publication_task = if tailscale.is_none() && let Some(proxy) = &tailscale_listener {
             let proxy_port = proxy.local_addr()?.port();
@@ -333,9 +344,9 @@ pub(super) fn serve_foreground_logged(
         crate::hub::launch_env::warm_login_path();
         lock.set_phase("running")?;
         let result = if let Some(proxy_listener) = tailscale_listener {
-            serve_with_trusted_tls_proxy(listener, state, proxy_listener).await
+            serve_with_trusted_tls_proxy(listener, state, proxy_listener, shutdown).await
         } else {
-            serve_with_bounded_connection_drain(listener, router(state)).await
+            serve_with_bounded_connection_drain(listener, router(state), shutdown).await
         };
         // Join the current CLI probe before owned-route cleanup. Cancelling
         // only its async parent would leave spawn_blocking free to republish
@@ -464,6 +475,7 @@ impl Drop for HubStartupGuard {
 async fn serve_with_bounded_connection_drain(
     listener: tokio::net::TcpListener,
     app: axum::Router,
+    stop: tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let server = axum::serve(listener, app)
@@ -473,7 +485,7 @@ async fn serve_with_bounded_connection_drain(
 
     tokio::select! {
         result = &mut server => result.context("Commander hub server failed"),
-        _ = shutdown_signal() => {
+        _ = shutdown_requested(stop) => {
             let _ = shutdown_tx.send(true);
             match tokio::time::timeout(HUB_CONNECTION_DRAIN_TIMEOUT, &mut server).await {
                 Ok(result) => result.context("Commander hub server failed"),
@@ -530,6 +542,7 @@ async fn serve_with_trusted_tls_proxy<R: crate::hub::SessionReadModel>(
     plaintext_listener: tokio::net::TcpListener,
     state: HubState<R>,
     trusted_proxy_listener: tokio::net::TcpListener,
+    stop: tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let plaintext = axum::serve(plaintext_listener, router(state.clone()))
@@ -550,7 +563,7 @@ async fn serve_with_trusted_tls_proxy<R: crate::hub::SessionReadModel>(
         TrustedProxy(std::io::Result<()>),
     }
     let first = tokio::select! {
-        _ = shutdown_signal() => FirstExit::Shutdown,
+        _ = shutdown_requested(stop) => FirstExit::Shutdown,
         result = &mut plaintext => FirstExit::Plaintext(result),
         result = &mut trusted_proxy => FirstExit::TrustedProxy(result),
     };
@@ -596,20 +609,38 @@ async fn shutdown_requested(mut receiver: tokio::sync::watch::Receiver<bool>) {
     let _ = receiver.changed().await;
 }
 
-async fn shutdown_signal() {
+/// Installs the stop-signal handlers before returning. The receiver turns true
+/// on the first signal and stays true, so a stop that arrives during startup is
+/// still seen once the hub serves. `cancelled` then ends any Tailscale command
+/// in flight.
+fn shutdown_on_signal(
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
+) -> Result<tokio::sync::watch::Receiver<bool>> {
+    let (requested, receiver) = tokio::sync::watch::channel(false);
     #[cfg(unix)]
-    {
+    let signalled = {
         use tokio::signal::unix::{SignalKind, signal};
-        let mut terminate = signal(SignalKind::terminate()).expect("install SIGTERM handler");
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {},
-            _ = terminate.recv() => {},
+        let mut interrupt = signal(SignalKind::interrupt()).context("install SIGINT handler")?;
+        let mut terminate = signal(SignalKind::terminate()).context("install SIGTERM handler")?;
+        async move {
+            tokio::select! {
+                _ = interrupt.recv() => {},
+                _ = terminate.recv() => {},
+            }
         }
-    }
+    };
     #[cfg(not(unix))]
-    {
+    let signalled = async {
         let _ = tokio::signal::ctrl_c().await;
-    }
+    };
+    tokio::spawn(async move {
+        signalled.await;
+        // Requested first: a command that fails because it was cancelled must
+        // find the stop already visible.
+        let _ = requested.send(true);
+        cancelled.store(true, std::sync::atomic::Ordering::Release);
+    });
+    Ok(receiver)
 }
 
 fn current_session_id() -> Option<u32> {

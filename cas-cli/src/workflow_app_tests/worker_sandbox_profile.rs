@@ -52,8 +52,8 @@ fn starting_an_ungranted_task_relaunches_the_sandboxed_worker() {
     )
     .unwrap();
     spawned.name = Some(worker.name.clone());
-    assert_eq!(spawned.model.as_deref(), Some("claude-opus-5-6"));
-    assert_eq!(spawned.effort, Some(cas_mux::Effort::Medium));
+    assert_eq!(spawned.model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)));
+    assert_eq!(spawned.effort, Some(cas_factory::default_worker_effort_for_cli(cas_mux::SupervisorCli::Claude)));
     let effort = spawned.effort.map(|effort| effort.to_string());
     let pane = cas_pty::PtyConfig::claude(
         &worker.name,

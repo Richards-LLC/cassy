@@ -1064,6 +1064,45 @@ printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
     assert!(passing_test_receipts(&root, &repo, &fixture_head(&repo))[0].contains("operator live headful credential proof"));
 }
 
+/// cas-f0ce5d07: Dec 22, one live worker's folder reached 135 GB and stopped
+/// every build on the machine. Sparse files stand in for the sizes.
+#[cfg(unix)]
+#[test]
+fn live_worker_build_folder_is_cleared_after_the_build_that_passes_its_limit() {
+    let mut env = crate::test_env_guard::TestEnvGuard::new();
+    env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");
+    env.set("CAS_FACTORY_BUILD_GUARD", "off");
+    const OVER: u64 = crate::factory_target_cache::parked::LIVE_DEBUG_LIMIT_BYTES + 1;
+    // (incremental bytes, dependency bytes, Cargo still running) -> (incremental kept, dependencies kept)
+    for (incremental, deps, running, kept) in [
+        (1, 1, false, (true, true)),
+        (OVER, 1, false, (false, true)),
+        (1, OVER, false, (false, false)),
+        (OVER, OVER, true, (true, true)),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(".cas");
+        let repo = root.join("worktrees/worker");
+        fixture_commit(&repo);
+        let debug = repo.join("target/debug");
+        let files = [("incremental/cas-1/query.bin", incremental), ("deps/libcas-1.rlib", deps)].map(|(name, bytes)| {
+            let path = debug.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::File::create(&path).unwrap().set_len(bytes).unwrap();
+            path
+        });
+        let _cargo = running.then(|| {
+            let lock = std::fs::File::create(debug.join(".cargo-lock")).unwrap();
+            fs2::FileExt::lock_exclusive(&lock).unwrap();
+            lock
+        });
+        let cargo = dir.path().join("cargo");
+        fake_cargo(&cargo, "exit 0");
+        execute_at(&root, &["-p".into(), "cas".into(), "--lib".into()], &repo, &cargo).unwrap();
+        assert_eq!((files[0].exists(), files[1].exists()), kept, "{incremental} {deps} {running}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn worker_memory_scope_runs_cargo_with_limit_and_preserves_context() {

@@ -872,7 +872,7 @@ fn prepare(
         ..
     }) = discover_peers(root, Some(&sender.id))
     else {
-        return required.map_or(Ok(None), |required| Err(platform_refusal(task, required)));
+        return ensure_local_platform(task).map(|()| None);
     };
     let now = Utc::now();
     let recent =
@@ -935,9 +935,8 @@ fn prepare(
             .then_with(|| a.0.agent_id.cmp(&b.0.agent_id))
     });
     let Some((peer, capacity, ratio)) = candidates.into_iter().next() else {
-        if let Some(required) = required {
-            return Err(platform_refusal(task, required));
-        }
+        // This host may still fit: local admission then names its own capacity reason.
+        ensure_local_platform(task)?;
         if unsynced { return Ok(None); }
         // cas-25ad: a peer that is not live (no heartbeat within
         // PEER_LIVE_SECS, the peers card's test) is gone, not late: it is

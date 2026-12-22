@@ -14,6 +14,12 @@ summary. Use `cas factory gc report --full` (MCP `full=true`) for the complete
 inventory and stable `TARGET_CACHE_STATUS_JSON=...` record, or `--json` (MCP
 `json=true`) for one document with typed `machine_status` records.
 
+A live worker's `target/debug` is limited to 50 GiB between builds. When a
+`cas factory worker-check` run ends past that, it clears incremental state and
+test executables; if the folder is still past the limit it clears `debug`, and
+the next run starts from the shared baseline. A folder that Cargo or a test
+binary is still using is left for the next run.
+
 The defaults are:
 
 ```toml

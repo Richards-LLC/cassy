@@ -265,7 +265,7 @@ impl super::init::StyledColors for crate::test_env_guard::TestEnvGuard {
 
 impl cas_workflow::accounts::FinalRootCleanupHooks for crate::ops::workflow_host::Host {
     fn is_account_profile_name(&self, name: &str) -> bool {
-        super::account_picker::is_account_profile_name(name)
+        cas_workflow::login_prompt::is_account_profile_name(name)
     }
 
     fn claude_login_state(&self, profile: &str, folder: &Path) -> crate::account_registry::LoginState {

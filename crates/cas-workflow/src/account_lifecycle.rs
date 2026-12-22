@@ -448,7 +448,7 @@ fn rename_with_platform(target: &Target, home: &Path, name: &str, macos: bool) -
         name == name.trim(),
         "Account name cannot contain whitespace"
     );
-    RootAccountHost.validate_new_profile_name(name, "main")
+    crate::login_prompt::validate_new_profile_name(name, "main")
         .map_err(anyhow::Error::msg)?;
     let to = home.join(format!("{}{name}", target.provider.prefix()));
     anyhow::ensure!(
@@ -594,7 +594,7 @@ impl LoginSignals {
     pub fn answer(&self) -> Result<String> {
         // A line typed right after the picker's email prompt was read by
         // inquire's terminal reader, not stdin. Raw mode did not echo it.
-        if let Some(typed) = RootAccountHost.take_typeahead_line() {
+        if let Some(typed) = crate::login_prompt::take_typeahead_line() {
             eprintln!("{}", typed.trim_end());
             self.check()?;
             return Ok(typed);
@@ -610,7 +610,7 @@ impl LoginSignals {
                 // EOF, including Ctrl-D after an unfinished answer, is empty.
                 let stdin = std::io::stdin();
                 let terminal = stdin.is_terminal();
-                let result = RootAccountHost.read_answer(&mut stdin.lock(), terminal)
+                let result = crate::login_prompt::read_answer(&mut stdin.lock(), terminal)
                     .map(Option::unwrap_or_default);
                 let _ = send.send(result);
             })?;
@@ -770,7 +770,7 @@ impl NewLogin {
             typed == typed.trim(),
             "Account name cannot contain whitespace"
         );
-        RootAccountHost.validate_new_profile_name(typed, "main")
+        crate::login_prompt::validate_new_profile_name(typed, "main")
             .map_err(anyhow::Error::msg)?;
         let signals = LoginSignals::enter()?;
         let stable_path = macos && provider == Provider::Claude;
@@ -829,7 +829,7 @@ impl NewLogin {
         self.signals.check()?;
         let email = self.provider.login_email(&self.home, self.path());
         let name = if self.stable_path { typed } else { email.as_deref().unwrap_or(typed) };
-        RootAccountHost.validate_new_profile_name(name, "main")
+        crate::login_prompt::validate_new_profile_name(name, "main")
             .map_err(anyhow::Error::msg)?;
         let pending =
             crate::account_registry::account(self.provider, &self.home, self.path().to_path_buf());

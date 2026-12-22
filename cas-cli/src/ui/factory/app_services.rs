@@ -52,7 +52,7 @@ mod load_time_install {
 
 impl ModelSource for CliHost {
     fn agy_models_text(&self) -> Option<String> {
-        crate::cli::limits::agy_models_text()
+        cas_workflow::agy_cli::models_text()
     }
 }
 

@@ -2,6 +2,7 @@
 use crate::cloud::peer_claims::github_source_key;
 use crate::cloud::peer_claims::{Acquire, ClaimKind, PeerBudget, PeerClaims};
 use crate::CasCore;
+use cas_factory_ops::coordination::is_slack_source;
 use crate::types::AgentRole;
 use rmcp::{ErrorData as McpError, model::ErrorCode};
 
@@ -20,16 +21,6 @@ impl From<String> for SourceAdmission {
             ..Default::default()
         }
     }
-}
-
-pub fn is_slack_source(source: &str) -> bool {
-    url::Url::parse(source.trim()).is_ok_and(|url| {
-        url.scheme() == "https"
-            && url
-                .host_str()
-                .is_some_and(|host| host.ends_with(".slack.com"))
-            && url.path().starts_with("/archives/")
-    })
 }
 
 impl CasCore {

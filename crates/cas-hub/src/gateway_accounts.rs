@@ -5,8 +5,8 @@
 //! upstream accounts come from the hub's existing dashboard. Neither key nor
 //! address leaves this machine, and Codex Team accounts are never listed.
 use crate::account_registry::{Account, QuotaReading, UsageSource, UsageWindow};
-use super::gateway_settings::dashboard;
-pub use super::gateway_settings::{effective_gateway_settings, quota_on};
+use cas_workflow::gateway_settings::dashboard;
+pub use cas_workflow::gateway_settings::{effective_gateway_settings, quota_on};
 use crate::hub::{HubRuntimeHooks, UsageReading};
 use crate::provider_quota::{
     HubAccountQuotaInput, ProviderQuotaSnapshot, ProviderQuotaSource, QuotaProvider,

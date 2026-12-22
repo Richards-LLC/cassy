@@ -3,8 +3,8 @@
 use cas_store::TaskStore;
 use cas_types::{Task, TaskAnsweredBlocker as AnsweredBlocker, TaskBlockedHold};
 
-pub(crate) use super::answered_blocker::{answered_blocker_wait, recorded_dependency_wait};
-pub use super::answered_blocker::{answered_blocker_alert, read, worker_has_answered_blocker};
+pub(crate) use cas_factory_ops::answered_blocker::{answered_blocker_wait, recorded_dependency_wait};
+pub use cas_factory_ops::answered_blocker::{answered_blocker_alert, read, worker_has_answered_blocker};
 
 /// Bind the active worker question without copying its prose into resume state.
 pub fn record_blocker_ask(

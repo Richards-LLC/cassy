@@ -6,12 +6,12 @@ use crate::bounded_process::Command;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-pub(super) const PROGRAM: &str = "agy";
+pub const PROGRAM: &str = "agy";
 
-pub(super) const TIMEOUT: Duration = Duration::from_secs(3);
+pub const TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, PartialEq)]
-pub(super) enum Failure {
+pub enum Failure {
     Missing,
     TimedOut,
     /// Signed out, or signed in with an API key: `agy usage` reports no subscription.
@@ -20,7 +20,7 @@ pub(super) enum Failure {
 }
 
 impl Failure {
-    pub(super) fn detail(&self) -> &'static str {
+    pub fn detail(&self) -> &'static str {
         match self {
             Self::Missing => "Antigravity CLI (agy) is not installed or cannot be run on this machine.",
             Self::TimedOut => "agy usage did not answer in time; usage unknown until the next read.",
@@ -55,7 +55,7 @@ fn holds_cas(dir: &Path) -> bool {
         .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::X_OK) } == 0)
 }
 
-pub(super) fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, Failure> {
+pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, Failure> {
     use std::io::Read;
     let mut command = Command::new(program);
     if let Some(path) = probe_path(std::env::var_os("PATH"), std::env::current_exe().ok()) {
@@ -87,7 +87,7 @@ pub(super) fn run(program: &str, args: &[&str], timeout: Duration) -> Result<Str
     }
 }
 
-pub(crate) fn models_text() -> Option<String> {
+pub fn models_text() -> Option<String> {
     run(PROGRAM, &["models"], TIMEOUT).ok()
 }
 

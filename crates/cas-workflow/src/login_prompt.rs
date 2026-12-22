@@ -8,7 +8,7 @@
 const NON_ACCOUNT_SUFFIXES: [&str; 5] = [".lock", ".tmp", ".bak", ".old", ".backup"];
 
 /// Whether a `<prefix><name>` directory names a real account profile.
-pub(crate) fn is_account_profile_name(name: &str) -> bool {
+pub fn is_account_profile_name(name: &str) -> bool {
     if name.is_empty() {
         return false;
     }
@@ -29,7 +29,7 @@ pub(crate) fn is_account_profile_name(name: &str) -> bool {
 }
 
 /// Whether an operator-entered account name can become `<prefix><name>`.
-pub(crate) fn validate_new_profile_name(
+pub fn validate_new_profile_name(
     name: &str,
     main_name: &str,
 ) -> std::result::Result<(), String> {
@@ -62,10 +62,10 @@ pub(crate) fn validate_new_profile_name(
 
 /// Keystrokes typed after the email prompt's Enter, for the login flow's
 /// later question (the duplicate-account confirmation).
-pub(crate) static TYPEAHEAD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+pub static TYPEAHEAD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 /// A typed-ahead Ctrl-D: ends the line it follows, as the terminal would.
-pub(crate) const TYPED_EOF: char = '\u{4}';
+pub const TYPED_EOF: char = '\u{4}';
 
 /// Read the duplicate-account answer from input the picker did not buffer.
 ///
@@ -76,7 +76,7 @@ pub(crate) const TYPED_EOF: char = '\u{4}';
 /// canonical line never exceeds the kernel's line limit, far below the
 /// buffer. Pipes and files are streams, not records: a short chunk is not EOF,
 /// so they keep `read_line` semantics and only an empty read is EOF.
-pub(crate) fn read_answer(input: &mut impl std::io::BufRead, terminal: bool) -> std::io::Result<Option<String>> {
+pub fn read_answer(input: &mut impl std::io::BufRead, terminal: bool) -> std::io::Result<Option<String>> {
     if !terminal {
         let mut line = String::new();
         return Ok((input.read_line(&mut line)? > 0).then_some(line));
@@ -100,11 +100,11 @@ pub(crate) fn read_answer(input: &mut impl std::io::BufRead, terminal: bool) -> 
 /// `read_line` returns it: `y\n`, or `""` for Ctrl-D (EOF). An unfinished
 /// fragment is discarded: it was read after the email's Enter and never shown,
 /// and from here the terminal's own line discipline owns all input.
-pub(crate) fn take_typeahead_line() -> Option<String> {
+pub fn take_typeahead_line() -> Option<String> {
     next_typed_line(&mut TYPEAHEAD.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
 }
 
-pub(crate) fn next_typed_line(typed: &mut String) -> Option<String> {
+pub fn next_typed_line(typed: &mut String) -> Option<String> {
     let Some(end) = typed.find(['\n', TYPED_EOF]) else {
         typed.clear();
         return None;

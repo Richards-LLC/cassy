@@ -29,10 +29,9 @@ use crate::account_registry::usage::{
 };
 use crate::cli::Cli;
 
-mod agy_cli;
 mod antigravity;
 mod grok;
-pub(crate) use antigravity::{models_text as agy_models_text, state as antigravity_state, usage as antigravity_usage};
+pub(crate) use antigravity::{state as antigravity_state, usage as antigravity_usage};
 pub(crate) use grok::{record as record_grok_usage, usage as grok_usage};
 
 #[derive(Args, Debug, Clone, Default)]
@@ -61,7 +60,7 @@ pub fn execute(args: &LimitsArgs, cli: &Cli) -> anyhow::Result<()> {
 
 fn collect_limits() -> LimitsReport {
     let home = dirs::home_dir().unwrap_or_default();
-    let project_root = super::accounts::current_project_cas_root(&home);
+    let project_root = cas_workflow::gateway_settings::current_project_cas_root(&home);
     let (settings, gateway) = crate::hub::inventory_for_cli(
         &home,
         project_root.as_deref(),

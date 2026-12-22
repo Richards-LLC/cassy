@@ -451,7 +451,7 @@ pub fn normal_delivery_turn_evidence_io(
     else {
         return unavailable;
     };
-    let cli = mcp().worker_cli_from_agent(&agent);
+    let cli = cas_factory_ops::worker_cli::worker_cli_from_agent(&agent);
     if cli == cas_mux::SupervisorCli::OpenCode {
         return unavailable;
     }
@@ -493,7 +493,7 @@ pub fn recipient_turn_completion_after_io(
     else {
         return None;
     };
-    let cli = mcp().worker_cli_from_agent(&agent);
+    let cli = cas_factory_ops::worker_cli::worker_cli_from_agent(&agent);
     let Some(path) =
         mcp().worker_transcript_path_for_agent(cas_dir, &agent)
     else {

@@ -9,7 +9,7 @@ pub(super) use cas_mcp_server::cloud_syncer::verify_live_parked_source;
 
 impl CloudWorkflowHooks for Host {
     fn is_slack_source(&self, source: &str) -> bool {
-        crate::mcp::tools::core::task::source_claim::is_slack_source(source)
+        cas_factory_ops::coordination::is_slack_source(source)
     }
 
     fn truncate_str(&self, text: &str, max_len: usize) -> String {

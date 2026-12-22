@@ -368,7 +368,7 @@ pub fn discover_aliases(provider: Provider, home: &Path) -> io::Result<Vec<Accou
                 continue;
             };
             if provider.retiring().contains(&label.as_str())
-                || !Application.is_account_profile_name(name)
+                || !crate::login_prompt::is_account_profile_name(name)
                 || !real_dir(&entry.path())
             {
                 continue;

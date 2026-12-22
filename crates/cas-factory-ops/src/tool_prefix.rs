@@ -1,7 +1,7 @@
 //! The tool prefix a Cassy-authored instruction starts with, for the current caller.
 
 tokio::task_local! {
-    pub(crate) static CALLER_PREFIX: (&'static str, Option<&'static str>);
+    pub static CALLER_PREFIX: (&'static str, Option<&'static str>);
 }
 
 /// Free lifecycle gates use the service caller captured inside panic dispatch.

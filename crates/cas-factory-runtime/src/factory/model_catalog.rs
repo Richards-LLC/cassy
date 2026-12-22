@@ -40,10 +40,6 @@ fn cache() -> &'static Mutex<HashMap<Key, Entry>> {
     CACHE.get_or_init(Default::default)
 }
 
-pub fn pick_is_session_only(cli: SupervisorCli) -> bool {
-    cli == SupervisorCli::Codex
-}
-
 /// Both the picker and command admission run on blocking workers. Keep served
 /// IDs out of the account cache so a direct session never inherits them.
 pub fn session_model_list(
@@ -100,7 +96,7 @@ pub fn model_list(cli: SupervisorCli, account_dir: Option<&Path>) -> Option<Mode
         SupervisorCli::Claude => claude_models(&home, &key.1).map(|models| (models, "Cassy lane registry and the account's saved options")),
         SupervisorCli::Codex => read_json(&key.1.join("models_cache.json")).map(|json| (codex_models(&json), "Codex models cache")),
         SupervisorCli::Grok => read_json(&key.1.join("models_cache.json")).map(|json| (grok_models(&json), "Grok models cache")),
-        SupervisorCli::Agy => model_source().agy_models_text().map(|text| (agy_models(&text), "agy models")),
+        SupervisorCli::Agy => cas_workflow::agy_cli::models_text().map(|text| (agy_models(&text), "agy models")),
         SupervisorCli::OpenCode => return None,
     }
     .filter(|(models, _)| !models.is_empty());

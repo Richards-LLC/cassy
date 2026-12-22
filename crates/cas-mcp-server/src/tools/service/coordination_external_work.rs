@@ -85,7 +85,7 @@ impl CasService {
     }
 
     pub(super) async fn refresh_task_source_for(&self, source: Option<&str>, task_id: Option<&str>) -> Result<(), McpError> {
-        let Some(source) = source.filter(|source| crate::tools::core::task::source_claim::is_slack_source(source)) else { return Ok(()); };
+        let Some(source) = source.filter(|source| cas_factory_ops::coordination::is_slack_source(source)) else { return Ok(()); };
         if task_id.is_some_and(|id| self.inner.source_split(id, Some(source)).is_some()) { return Ok(()); }
         let Ok(id) = self.inner.get_registered_agent_id_read_only() else { return Ok(()); };
         let agents = self.inner.open_agent_store()?;

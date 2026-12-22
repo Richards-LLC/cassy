@@ -252,7 +252,7 @@ pub fn reconcile_context(
     task: &Task,
     transcript: Option<&Path>,
 ) -> crate::Result<()> {
-    let cli = Application.worker_cli(worker);
+    let cli = cas_factory_ops::worker_cli::worker_cli_from_agent(worker);
     if !matches!(
         cli,
         cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex

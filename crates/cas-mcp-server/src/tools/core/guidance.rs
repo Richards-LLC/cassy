@@ -2,8 +2,8 @@
 //! This never transforms response text or participates in authorization.
 use crate::server::CasCore;
 
-pub(crate) use super::tool_prefix::CALLER_PREFIX;
-pub use super::tool_prefix::{caller_prefix, supervisor_prefix};
+use cas_factory_ops::tool_prefix::CALLER_PREFIX;
+pub use cas_factory_ops::tool_prefix::{caller_prefix, supervisor_prefix};
 
 pub(crate) async fn with_caller_prefix<T>(
     prefix: &'static str,

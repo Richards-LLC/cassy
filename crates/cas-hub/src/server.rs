@@ -36,8 +36,6 @@ mod composer_upload;
 pub(super) mod secret_request;
 #[path = "account_routes.rs"]
 mod account_routes;
-#[path = "gateway_settings.rs"]
-mod gateway_settings;
 #[path = "gateway_accounts.rs"]
 pub(super) mod gateway_accounts;
 #[path = "artifact_proxy.rs"]

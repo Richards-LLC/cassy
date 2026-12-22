@@ -75,7 +75,7 @@ impl HubFactoryHooks for HubFactoryHost {
     }
 
     fn pick_is_session_only(&self, cli: SupervisorCli) -> bool {
-        model_catalog::pick_is_session_only(cli)
+        cas_workflow::account_selection::pick_is_session_only(cli)
     }
 
     fn valid_session_name(&self, name: &str) -> bool {

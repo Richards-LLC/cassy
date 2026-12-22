@@ -1,7 +1,7 @@
 //! Bind the hub to the same services used by the command line and MCP.
 use axum::response::IntoResponse;
 
-use crate::cli::{account_picker, factory, ledger, limits};
+use crate::cli::{factory, ledger, limits};
 use crate::hub::{EndSessionReceiptOutcome, HubRuntimeHooks};
 use crate::mcp::tools::service::{agent_liveness, factory_ops};
 
@@ -21,7 +21,7 @@ pub(super) fn application_hooks() -> HubRuntimeHooks {
                 }
             })
         },
-        validate_profile: account_picker::validate_new_profile_name,
+        validate_profile: cas_workflow::login_prompt::validate_new_profile_name,
         summarize_account: limits::summarize_account_at,
         check_usage: |home, provider, dir| {
             axum::Json(limits::check_account_usage(home, provider, dir)).into_response()

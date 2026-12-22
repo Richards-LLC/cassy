@@ -14,8 +14,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 use super::{AccountLimit, AccountUsage, LimitWindow};
-pub(crate) use super::agy_cli::models_text;
-use super::agy_cli::{Failure, PROGRAM, TIMEOUT, run};
+use cas_workflow::agy_cli::{Failure, PROGRAM, TIMEOUT, run};
 use crate::account_registry::UsageWindow;
 
 const CACHE_PROVIDER: &str = "antigravity";

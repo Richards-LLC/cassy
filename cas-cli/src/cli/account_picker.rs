@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 pub(crate) use crate::account_registry::LoginState;
-pub(crate) use super::login_prompt::*;
+use cas_workflow::login_prompt::{TYPEAHEAD, TYPED_EOF, is_account_profile_name, validate_new_profile_name};
 
 /// Bound provider status subprocesses and reap a wedged child. Probes capture
 /// both streams so provider diagnostics cannot pollute `accounts list --json`.
@@ -713,6 +713,7 @@ pub(crate) fn report_seeding(report: &SeedingReport, source_label: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cas_workflow::login_prompt::next_typed_line;
     use tempfile::TempDir;
 
     const CLAUDE: ProfileLayout = ProfileLayout {

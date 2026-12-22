@@ -1,6 +1,6 @@
 //! The machine's effective home gateway settings.
 use cas_types::factory_gateway::FactoryGatewayConfig;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(serde::Deserialize, Default)]
 #[serde(default)]
@@ -86,6 +86,19 @@ pub fn quota_on(home: &Path) -> bool {
     dashboard(&cas_mux::gateway::user_settings(home)).is_some()
 }
 
-pub(crate) fn dashboard(settings: &cas_types::factory_gateway::FactoryGatewayConfig) -> Option<&str> {
+pub fn dashboard(settings: &cas_types::factory_gateway::FactoryGatewayConfig) -> Option<&str> {
     settings.dashboard.as_deref().filter(|url| !url.trim().is_empty())
+}
+
+pub fn current_project_cas_root(home: &Path) -> Option<PathBuf> {
+    let cwd = std::env::current_dir().ok()?;
+    let root = crate::store::find_cas_root_ignoring_env(&cwd).ok()?;
+    let user_cas = home.join(".cas");
+    let is_user = root == user_cas
+        || root
+            .canonicalize()
+            .ok()
+            .zip(user_cas.canonicalize().ok())
+            .is_some_and(|(a, b)| a == b);
+    (!is_user).then_some(root)
 }

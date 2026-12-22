@@ -6,7 +6,7 @@ use cas_types::{Task, TaskAnsweredBlocker as AnsweredBlocker, TaskBlockedHold};
 /// A dependency recorded during this hold owns its next wake. Older edges
 /// alone cannot turn a new manual hold into a dependency wait. Unknown targets
 /// retain the ordinary blocker alert rather than claiming completion.
-pub(crate) fn recorded_dependency_wait(
+pub fn recorded_dependency_wait(
     tasks: &dyn TaskStore, task_id: &str, start: chrono::DateTime<chrono::Utc>,
 ) -> Option<Vec<Task>> {
     let edges: Vec<_> = tasks.get_dependencies(task_id).ok()?.into_iter()
@@ -17,7 +17,7 @@ pub(crate) fn recorded_dependency_wait(
 
 /// Positive, durable evidence only. New questions/holds, dependencies, changed
 /// owners and non-blocked task states retain their normal wake policy.
-pub(crate) fn answered_blocker_wait(
+pub fn answered_blocker_wait(
     cas_dir: &std::path::Path, task_id: &str, recipient: &str,
 ) -> Option<()> {
     let tasks = crate::store::open_task_store_local(cas_dir).ok()?;
@@ -49,7 +49,7 @@ pub fn worker_has_answered_blocker(
     cas_dir: &std::path::Path, worker: &str, recipient: &str,
 ) -> bool {
     let Some(agents) = crate::store::open_agent_store(cas_dir).ok() else { return false; };
-    let Some(worker) = super::resolve_agent_identity(agents.as_ref(), worker) else { return false; };
+    let Some(worker) = cas_store::resolve_agent_identity(agents.as_ref(), worker) else { return false; };
     let Some(tasks) = crate::store::open_task_store_local(cas_dir).ok() else { return false; };
     let Some(assigned) = tasks.ids_by_assignees_and_statuses(&[&worker.name, &worker.id], &[
         cas_types::TaskStatus::Open, cas_types::TaskStatus::InProgress, cas_types::TaskStatus::Blocked,

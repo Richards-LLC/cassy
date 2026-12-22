@@ -1523,6 +1523,7 @@ dependencies = [
  "hostname",
  "ignore",
  "libc",
+ "nix 0.29.0",
  "ratatui",
  "regex",
  "rmcp",

@@ -17,6 +17,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{self, Provider};
+use crate::gateway_settings;
 
 /// Application bindings shared by the account workflows.
 pub use crate::host::Application as RootAccountHost;
@@ -382,7 +383,9 @@ pub fn project_gateway_authority(accounts: &mut [Account]) {
 /// behind a single four-second deadline; slow or unavailable accounts remain
 /// visible with unknown data. No environment or account directory is modified.
 pub fn collect(home: &Path) -> std::io::Result<Vec<Account>> {
-    collect_with_authority(home, RootAccountHost.gateway_enabled(home))
+    let project_root = gateway_settings::current_project_cas_root(home);
+    let settings = gateway_settings::effective_gateway_settings(home, project_root.as_deref());
+    collect_with_authority(home, settings.enabled)
 }
 
 /// List every real Claude and Codex folder with explicit gateway-authority mode.
@@ -400,7 +403,7 @@ pub fn collect_with_authority(
     }
     if gateway_authoritative {
         project_gateway_authority(&mut accounts);
-        if RootAccountHost.quota_on(home) {
+        if gateway_settings::quota_on(home) {
             RootAccountHost.shared_quota(home).apply(&mut accounts);
         }
     } else {
@@ -436,7 +439,7 @@ pub fn gateway_reading(home: &Path, provider: Provider, folder: &Path) -> Option
 }
 
 fn refresh(home: &Path, accounts: &mut [Account]) {
-    let gateway = RootAccountHost.quota_on(home);
+    let gateway = gateway_settings::quota_on(home);
     std::thread::scope(|scope| {
         let quota = gateway.then(|| scope.spawn(|| RootAccountHost.shared_quota(home)));
         probe(accounts, !gateway);

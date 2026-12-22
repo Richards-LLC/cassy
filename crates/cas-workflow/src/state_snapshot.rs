@@ -955,7 +955,7 @@ pub mod host {
             session,
             recipient,
             Application.stall_windows(),
-            |root, row| Application.answered_blocker_alert(root, row),
+            cas_factory_ops::answered_blocker::answered_blocker_alert,
             |root| {
                 crate::provider_quota::read_for_root(Some(root), true)
                     .format_compact_summary(chrono::Utc::now())

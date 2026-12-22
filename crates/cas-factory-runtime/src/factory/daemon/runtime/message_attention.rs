@@ -185,7 +185,7 @@ impl AttentionInputs {
                         recipient.metadata.insert("worker_cli".into(), cli);
                     }
                     let cli =
-                        mcp().worker_cli_from_agent(&recipient);
+                        cas_factory_ops::worker_cli::worker_cli_from_agent(&recipient);
                     // cas-c1598: an eagerly registered Codex supervisor has a
                     // synthetic id until its rollout binds. Find that rollout
                     // the way the Commander mirror does, so a natively answered

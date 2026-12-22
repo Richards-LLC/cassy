@@ -12,7 +12,7 @@ pub mod events;
 pub mod factory_radar;
 mod integration;
 pub use cas_workflow::decision_notes::{blocker_note_after_park, hold_decision_after_park, notes_await_decision};
-pub use integration::{DirectorHost, Liveness, Observation, StallEvidence, install};
+pub use integration::{DirectorHost, Liveness, Observation, install};
 pub mod mission_epic;
 pub mod mission_workers;
 pub mod panel;

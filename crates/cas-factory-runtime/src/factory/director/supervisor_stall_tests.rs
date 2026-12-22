@@ -1,7 +1,8 @@
 use super::data::{AgentSummary, DirectorData, TaskSummary};
+use cas_workflow::decision_notes::{blocker_note_after_park, hold_decision_after_park};
 use super::events::{
     SUPERVISOR_IDLE_OPERATOR_PAGE_SECS, DeliveryHold, MergedCloseBlockedTask, SupervisorActionableState, SupervisorStallDetector, SupervisorStallTracker,
-    beside_crown, blocker_note_after_park, hold_decision_after_park, supervisor_actionable_state,
+    beside_crown, supervisor_actionable_state,
     supervisor_actionable_state_with_classifiers,
     supervisor_actionable_state_with_merge_classifier, task_delivery_ref,
 };

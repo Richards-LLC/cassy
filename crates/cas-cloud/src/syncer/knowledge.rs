@@ -246,6 +246,21 @@ pub fn knowledge_share_scope(team_configured: bool) -> ShareScope {
     }
 }
 
+/// The error for a pulled page or deletion the pull skipped. The saved position
+/// still moves past it. Only `cas cloud sync` pulls knowledge pages.
+fn unsaved_page_error(what: &str, error: &dyn std::fmt::Display) -> String {
+    format!(
+        "{what}: {error}\n      `cas cloud sync --full` asks for it again, but can replace local \
+         edits that Cloud does not have, and can replace or delete any knowledge page that is \
+         not locked. Copy those edits first."
+    )
+}
+
+/// The error for a store failure that ends the pull before its position moves.
+fn stopped_pull_error(what: &str, error: &dyn std::fmt::Display) -> String {
+    format!("{what}: {error}\n      The knowledge pull stopped here. The next `cas cloud sync` asks for it again.")
+}
+
 impl CloudSyncer {
     /// Push knowledge pages changed since the last successful push.
     ///
@@ -515,21 +530,21 @@ impl CloudSyncer {
                 );
                 continue;
             }
+            let wire_id = crate::sync_queue::wire::pull_wire_id(&raw).to_string();
             let tombstone: KnowledgePageTombstoneRecord = match serde_json::from_value(raw) {
                 Ok(tombstone) => tombstone,
                 Err(e) => {
-                    report
-                        .errors
-                        .push((String::from("<unparseable tombstone>"), e.to_string()));
+                    report.errors.push((wire_id, unsaved_page_error("deletion not read", &e)));
                     continue;
                 }
             };
-            match store
-                .apply_remote_page_tombstone(&tombstone.id, tombstone.deleted_at)
-                .map_err(|e| CasError::Other(format!("Failed to apply knowledge tombstone: {e}")))?
-            {
-                TombstoneApplyOutcome::Applied => report.tombstones_applied += 1,
-                TombstoneApplyOutcome::LockedPreserved => report.tombstones_locked_preserved += 1,
+            match store.apply_remote_page_tombstone(&tombstone.id, tombstone.deleted_at) {
+                Ok(TombstoneApplyOutcome::Applied) => report.tombstones_applied += 1,
+                Ok(TombstoneApplyOutcome::LockedPreserved) => report.tombstones_locked_preserved += 1,
+                Err(e) => {
+                    report.errors.push((tombstone.id, stopped_pull_error("deletion not applied", &e)));
+                    return Ok(report);
+                }
             }
         }
 
@@ -552,21 +567,24 @@ impl CloudSyncer {
                 continue;
             }
 
+            let wire_id = crate::sync_queue::wire::pull_wire_id(&raw).to_string();
             let record: KnowledgePageRecord = match serde_json::from_value(raw) {
                 Ok(record) => record,
                 Err(e) => {
-                    report
-                        .errors
-                        .push((String::from("<unparseable>"), e.to_string()));
+                    report.errors.push((wire_id, unsaved_page_error("page not read", &e)));
                     continue;
                 }
             };
-            if store
-                .is_page_tombstoned(&record.id)
-                .map_err(|e| CasError::Other(format!("Failed to check knowledge tombstone: {e}")))?
-            {
-                report.tombstoned_pages_refused += 1;
-                continue;
+            match store.is_page_tombstoned(&record.id) {
+                Ok(false) => {}
+                Ok(true) => {
+                    report.tombstoned_pages_refused += 1;
+                    continue;
+                }
+                Err(e) => {
+                    report.errors.push((record.rel_path, stopped_pull_error("could not check for a deletion", &e)));
+                    return Ok(report);
+                }
             }
             let rel_path = record.rel_path.clone();
             let page_id = record.id.clone();
@@ -580,7 +598,7 @@ impl CloudSyncer {
                     self.note_pulled_page_authorship(&page_id, authored_here, &mut report);
                 }
                 Ok(false) => report.locked_preserved += 1,
-                Err(e) => report.errors.push((rel_path, e.to_string())),
+                Err(e) => report.errors.push((rel_path, unsaved_page_error("page not saved", &e))),
             }
         }
 
@@ -1902,5 +1920,61 @@ mod tests {
             "a page locked upstream must arrive locked, or the next local \
              distillation pass would silently overwrite a human-owned page"
         );
+    }
+
+    /// cas-a272: the saved position moves past a page that failed to save, so
+    /// the report must name it and say what brings it back.
+    #[tokio::test]
+    async fn an_unsaved_page_or_deletion_is_named_and_the_position_is_unchanged_cas_a272() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mut unreadable = remote_record("Unreadable", "body", false);
+        unreadable["id"] = serde_json::json!("cas-kn902");
+        unreadable["updated_at"] = serde_json::json!("not a date");
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(super::super::pull::PULL_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "knowledge_tombstones": [remote_tombstone("cas-kn001")],
+                "knowledge_pages": [unreadable, remote_record("Retrieval Pipeline", "body", false)],
+                "pulled_at": "2026-12-21T12:00:00Z",
+            })))
+            .mount(&server)
+            .await;
+        let endpoint = server.uri();
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let store = seeded_store(&root);
+            let syncer = syncer(Some(&endpoint), &root);
+            let position = || syncer.queue().get_metadata(LAST_PULL_KEY).unwrap();
+            let faults = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+            let fail = |table: &str| faults.execute_batch(&format!(
+                "CREATE TRIGGER fault_{table} BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT, 'fault'); END;"
+            )).unwrap();
+
+            // A deletion that fails ends the pull, and the position stays.
+            fail("knowledge_page_tombstones");
+            let errors = syncer.pull_knowledge_pages(&store).unwrap().errors;
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert_eq!(errors[0].0, "cas-kn001");
+            assert!(errors[0].1.contains("The next `cas cloud sync` asks for it again"), "{errors:?}");
+            assert_eq!(position(), None);
+            faults.execute_batch("DROP TRIGGER fault_knowledge_page_tombstones;").unwrap();
+
+            // A page that fails is skipped, and the position moves past it.
+            fail("knowledge_pages");
+            let errors = syncer.pull_knowledge_pages(&store).unwrap().errors;
+            let named: Vec<_> = errors.iter().map(|(page, _)| page.as_str()).collect();
+            assert_eq!(named, ["cas-kn902", "architecture/retrieval-pipeline.md"]);
+            for (_, message) in &errors {
+                assert!(message.contains("`cas cloud sync --full`") && message.contains("not locked"), "{message}");
+            }
+            assert_eq!(position().as_deref(), Some("2026-12-21T12:00:00Z"));
+        })
+        .await
+        .unwrap();
     }
 }

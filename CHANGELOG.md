@@ -7,6 +7,48 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.15.0] - 2026-12-22
+
+### Fixed — Build
+
+- **The normal `cas` binary compiles again** — Was: `cas hub reap-daemon` called a path that exists only in test builds, so `cargo build -p cas` failed. Now: it uses a public export and the binary builds.
+
+### Fixed — Commander
+
+- **The supervisor's model label follows a switch made during startup** — Was: switching models with `/model` while a session was still starting left Commander showing the launch model. Now: the label keeps the model you switched to.
+
+### Changed — Factory
+
+- **Claude Opus 5.6 defaults** — Every supervisor starts ordinary workers on Claude Opus 5.6 at medium effort, even when Codex has more quota. Explicit choices and fallback routes still apply. Claude supervisors and verifiers use xhigh. Commander offers all five Opus efforts and lets you choose Sonnet 5.6 explicitly.
+
+### Fixed — Release
+
+- **Release completion accepts releases published from main** — Was: `scripts/release-completion.py` refused a successful Release run on `main`, and a binary prebuilt from the release PR. Now: it accepts a run GitHub lists for the release workflow at the landed commit, and a build whose tree equals the landed tree; any other workflow, commit or build still fails.
+
+### Fixed — Factory
+
+- **Literal prefixes reach their child shell** — Was: the workspace guard refused `X=src bash -c 'printf x > "$X/new.rs"'` as an unexpanded variable. Now: a plain literal assignment directly before `bash`, `sh` or `dash` resolves inside that command, and a path outside the worktree is still refused.
+- **A passing test run is no longer rejected over an ignored helper test** — Was: a worker check whose filter also matched a changed `#[ignore]` test failed with "Selected test evidence does not match", even though every selected test passed. Now: the run records its pass, says the ignored test was skipped and claims no proof for it. A real mismatch names the condition and the tests with no PASS line.
+
+### Fixed — Supervisor startup
+
+- **Supervisors start without the stale-citation search** — Was: every
+  supervisor start searched git for code cited by open tasks, which took about
+  75 seconds on a large backlog. Now: startup skips that search and `cas doctor`
+  still lists tasks citing removed code.
+
+### Fixed — Factory merges
+
+- **A failed remote check no longer looks like unpushed work** — Was: when Git
+  could not read origin during an approved merge, Cassy could refuse with
+  "contains work absent from its pushed tip" even though every tip matched.
+  Now: the refusal reports the failed remote lookup, and the same merge goes
+  through once origin answers.
+
+### Fixed — Factory preflight
+
+- **Preflight no longer creates Antigravity files in your home folder** — Was: `cas factory preflight` ran `agy usage` in your own home, leaving `.gemini` files behind even if you had never opened Antigravity. Now: the sign-in check runs in a temporary home that is deleted afterwards, and still reports your real sign-in.
+
 ## [5.14.0] - 2026-12-21
 
 ### Added — Deliverables

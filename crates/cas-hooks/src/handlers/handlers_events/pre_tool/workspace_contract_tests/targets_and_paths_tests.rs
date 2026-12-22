@@ -390,6 +390,12 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
         format!("env BASH_ENV={outside}/env.sh bash -c 'D={scratch}; printf y; printf x > \"$D/x\"'"),
         format!("X=1 bash -c 'D={scratch}; printf x > \"$D/x\"'"),
         format!("true & bash -c 'D={scratch}; printf x > \"$D/x\"'"),
+        // cas-6d0f: a prefix binds only the child it reaches, until the child redefines it.
+        "X=.. bash -c 'printf x > \"$X/new.rs\"'".to_string(),
+        "X=src bash -c 'true; X=..; printf x > \"$X/new.rs\"'".to_string(),
+        "X=src bash -c 'true'; printf x > \"$X/new.rs\"".to_string(),
+        "X=src sudo bash -c 'printf x > \"$X/new.rs\"'".to_string(),
+        "BASH_ENV=x X=src bash -c 'printf x > \"$X/new.rs\"'".to_string(),
     ] {
         if decide(&command).is_none() {
             mismatches.push(format!("allowed, expected refused: {command}"));

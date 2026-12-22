@@ -1576,6 +1576,13 @@ fn cas_e460_real_pre_tool_resolves_effective_cwd_and_nested_shell_writes() {
         ("PSQL=/usr/bin/psql; \"$PSQL\" --version", false),
         ("\"${CAS_H29_PSQL}\" --version", false),
         ("CAS_H29_PSQL=touch; \"$CAS_H29_PSQL\" ../../config.toml", true),
+        // cas-6d0f: an assignment that never reaches the later statement leaves
+        // the inherited shell to run; a prefix does reach its own child shell.
+        ("SHELL=/usr/bin/true | cat; \"$SHELL\" -c \"touch ../../x.txt\"", true),
+        ("SHELL=/usr/bin/true env; \"$SHELL\" -c \"touch ../../x.txt\"", true),
+        ("{ SHELL=/usr/bin/true; } | cat; \"$SHELL\" -c \"touch ../../x.txt\"", true),
+        ("X=src bash -c 'printf x > \"$X/new.rs\"'", false),
+        ("A=/usr/bin/true; \"$A\" --help", false),
         // cas-9bae: one leading literal binding serves links, executables and
         // writes; a command-local prefix never rebinds it.
         ("A=/usr/bin/true; \"$A\" --help; while false; do \"$A\" x; done", false),

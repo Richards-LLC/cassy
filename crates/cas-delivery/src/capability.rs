@@ -705,11 +705,24 @@ fn probe_grok_auth_and_pin(
 }
 
 /// Antigravity has no `auth status` command; `agy usage --json` is the
-/// read-only call that refuses a signed-out CLI with "Please sign in".
+/// call that refuses a signed-out CLI with "Please sign in". It writes logs,
+/// databases and settings under HOME, so it runs in a throwaway one: preflight
+/// never creates Antigravity state in the operator's home (cas-fa76).
 fn probe_agy_auth(now_ms: u64, deadline: Deadline) -> CapabilityEvidence {
-    let mut command = Command::new("agy");
-    command.args(["usage", "--json"]);
-    match run_command(&mut command, deadline, AUTH_PROBE_TIMEOUT) {
+    let output = agy_probe_home()
+        .map_err(|_| BoundedCommandError::Io)
+        .and_then(|home| {
+            let mut command = Command::new("agy");
+            command
+                .args(["usage", "--json"])
+                .env("HOME", home.path())
+                .env("XDG_CONFIG_HOME", home.path().join(".config"))
+                // A new home has no last-check stamp, so every probe would
+                // otherwise start the background updater.
+                .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+            run_command(&mut command, deadline, AUTH_PROBE_TIMEOUT)
+        });
+    match output {
         Ok(output) if output.status.success() => {
             available(now_ms, "Antigravity reports account usage, so it is signed in")
         }
@@ -745,6 +758,36 @@ fn probe_agy_auth(now_ms: u64, deadline: Deadline) -> CapabilityEvidence {
             "Retry doctor; a transient provider failure is not an unavailable account.",
         ),
     }
+}
+
+/// A temporary home holding the operator's Antigravity sign-in. The Linux
+/// keyring is reached over D-Bus whatever HOME is. Without a keyring (SSH,
+/// headless) agy reads a token file: copied, not linked, so a token refresh
+/// cannot write through to the original.
+fn agy_probe_home() -> std::io::Result<tempfile::TempDir> {
+    let real = dirs::home_dir().ok_or_else(|| std::io::Error::other("no home directory"))?;
+    let probe = tempfile::tempdir()?;
+    let state = Path::new(".gemini/antigravity-cli");
+    std::fs::create_dir_all(probe.path().join(state))?;
+    for name in [
+        "antigravity-oauth-token",
+        "antigravity-oauth-token-unified-session",
+    ] {
+        let source = real.join(state).join(name);
+        if source.is_file() {
+            std::fs::copy(source, probe.path().join(state).join(name))?;
+        }
+    }
+    // macOS finds the login keychain through HOME.
+    #[cfg(target_os = "macos")]
+    {
+        std::fs::create_dir(probe.path().join("Library"))?;
+        std::os::unix::fs::symlink(
+            real.join("Library/Keychains"),
+            probe.path().join("Library/Keychains"),
+        )?;
+    }
+    Ok(probe)
 }
 
 fn available(now_ms: u64, reason: impl Into<String>) -> CapabilityEvidence {
@@ -851,6 +894,44 @@ mod tests {
                 run_command(command, deadline, cap)
             },
         )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_probe_reads_the_token_file_without_writing_to_home_cas_fa76() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let bin = tempfile::tempdir().unwrap();
+        let agy = bin.path().join("agy");
+        // Like agy 1.6.1 without a keyring: writes state, then needs the token.
+        std::fs::write(
+            &agy,
+            r#"#!/bin/sh
+state="$HOME/.gemini/antigravity-cli"
+/bin/mkdir -p "$state/log" "$XDG_CONFIG_HOME/antigravity"
+if [ "$(/bin/cat "$state/antigravity-oauth-token")" = real ]; then
+  echo refreshed > "$state/antigravity-oauth-token"
+  exit 0
+fi
+echo 'Error: Please sign in to view account usage.' >&2
+exit 1
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        env.set("PATH", bin.path());
+        let probe = || probe_agy_auth(10, Deadline::after(Duration::from_secs(30))).availability;
+
+        let state = env.home().join(".gemini/antigravity-cli");
+        assert_eq!(probe(), CapabilityAvailability::Unavailable);
+        assert!(!state.exists(), "the probe must not create Antigravity state");
+
+        std::fs::create_dir_all(&state).unwrap();
+        let token = state.join("antigravity-oauth-token");
+        std::fs::write(&token, "real").unwrap();
+        assert_eq!(probe(), CapabilityAvailability::Available);
+        assert_eq!(std::fs::read_to_string(&token).unwrap(), "real");
+        assert_eq!(std::fs::read_dir(&state).unwrap().count(), 1);
     }
 
     #[cfg(unix)]

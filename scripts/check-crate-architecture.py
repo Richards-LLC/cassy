@@ -6,11 +6,14 @@ from dataclasses import dataclass
 import glob
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
+import tarfile
+import tempfile
 import tomllib
 
-from rust_test_source import tokens
+from rust_test_source import pairs, tokens
 
 
 POLICY_PATH = Path("scripts/crate-architecture-policy.toml")
@@ -20,6 +23,8 @@ DEPENDENCY_TABLES = (
     "build_dependencies", "dev_dependencies",
 )
 VERSION_KEY = "CARGO_PKG_VERSION"
+CALLBACK_KEY = "cas-cli-functions"
+TEST_FEATURES = ('"test-support"', '"test-tui"')
 
 
 @dataclass(frozen=True)
@@ -189,19 +194,306 @@ def source_violations(root, paths, packages, policy):
                 )
 
 
+def cfg_outcomes(rust):
+    """The values a cfg predicate can take in a product build; platforms and features vary."""
+    name = rust[0].value
+    if name in ("all", "any", "not") and len(rust) > 1:
+        arguments, start, depth = [], 2, 0
+        for index in range(2, len(rust)):
+            value = rust[index].value
+            if depth == 0 and value in (",", ")"):
+                if index > start:
+                    arguments.append(cfg_outcomes(rust[start:index]))
+                start = index + 1
+            depth += (value == "(") - (value == ")")
+        if name == "not":
+            return {not value for value in arguments[0]}
+        decisive = name == "any"
+        outcomes = {decisive} if any(decisive in values for values in arguments) else set()
+        if all((not decisive) in values for values in arguments):
+            outcomes.add(not decisive)
+        return outcomes
+    if name == "test" or name == "feature" and rust[-1].value in TEST_FEATURES:
+        return {False}
+    return {True, False}
+
+
+def product_tokens(source):
+    """Rust tokens without the items that only a test build compiles.
+
+    A field or match arm ends at a comma; an item ends at its body or semicolon.
+    """
+    rust = tokens(source)
+    closes = pairs(rust)
+    kept, index = [], 0
+    while index < len(rust):
+        inner = rust[index].value == "#" and rust[index + 1].value == "!"
+        bracket = index + 1 + inner
+        if rust[index].string or rust[index].value != "#" or rust[bracket].value != "[":
+            kept.append(rust[index])
+            index += 1
+            continue
+        end = closes[bracket]
+        if rust[bracket + 1].value != "cfg" or True in cfg_outcomes(rust[bracket + 3:end - 1]):
+            kept.extend(rust[index:end + 1])
+            index = end + 1
+            continue
+        if inner:
+            return []
+        index = end + 1
+        while rust[index].value == "#":
+            index = closes[index + 1] + 1
+        if rust[index].value == "pub":
+            index += 1
+            if rust[index].value == "(":
+                index = closes[index] + 1
+        stops = (";", ",") if rust[index + 1].value == ":" else (";",)
+        while index < len(rust) and rust[index].value not in (*stops, ")", "]", "}"):
+            value = rust[index].value
+            index = closes.get(index, index) + 1
+            if value == "{":
+                break
+        else:
+            index += index < len(rust) and rust[index].value in stops
+    return kept
+
+
+def product_sources(directory):
+    """Every file the package's library and binary reach through product `mod` items."""
+    pending = [(directory / "src" / name, directory / "src") for name in ("lib.rs", "main.rs")]
+    seen = set()
+    while pending:
+        path, children = pending.pop()
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        rust = product_tokens(path.read_text(encoding="utf-8"))
+        yield path, rust
+        closes = pairs(rust)
+        scopes = [(len(rust), children)]
+        for index, token in enumerate(rust[:-2]):
+            while index > scopes[-1][0]:
+                scopes.pop()
+            if token.string or token.value != "mod":
+                continue
+            name, after = rust[index + 1].value, rust[index + 2].value
+            nested = scopes[-1][1] / name
+            if after == "{":
+                scopes.append((closes[index + 2], nested))
+            elif after == ";":
+                attribute = "".join(part.value for part in rust[max(0, index - 12):index])
+                override = re.search(r'#\[path="([^"]+)"\](?:#\[[^\]]*\])*(?:pub(?:\(\w+\))?)?$', attribute)
+                if override:
+                    target = Path(os.path.normpath(path.parent / override[1]))
+                    pending.append((target, target.parent))
+                else:
+                    pending.append((nested.with_suffix(".rs"), nested))
+                    pending.append((nested / "mod.rs", nested))
+
+
+def top_level(rust, closes, begin):
+    """Indexes directly inside the delimiter at begin, skipping nested groups."""
+    index = begin + 1
+    while index < closes[begin]:
+        yield index
+        index = closes.get(index, index) + 1
+
+
+def body(rust, index):
+    """The next `{`, or None when a `;` ends the item first."""
+    for index in range(index, len(rust)):
+        if not rust[index].string and rust[index].value in ("{", ";"):
+            return index if rust[index].value == "{" else None
+    return None
+
+
+def function_names(rust, closes, begin):
+    return {rust[index + 1].value for index in top_level(rust, closes, begin)
+            if rust[index].value == "fn"}
+
+
+def callback_fields(rust, closes, begin):
+    """Struct fields that hold a function pointer or closure."""
+    fields, name = set(), None
+    for index in top_level(rust, closes, begin):
+        if rust[index + 1].value == ":":
+            name = rust[index].value
+        elif rust[index].value in ("fn", "Fn", "FnMut", "FnOnce"):
+            fields.add(name)
+    return fields
+
+
+def lower_interfaces(directories, names):
+    """The named traits and structs of functions declared below cas-cli: [(path, functions)]."""
+    interfaces = {}
+    declaration = re.compile(r"\b(?:trait|struct)\s+(\w+)")
+    for directory in directories:
+        for path in sorted((directory / "src").rglob("*.rs")):
+            source = path.read_text(encoding="utf-8")
+            if names.isdisjoint(declaration.findall(source)):
+                continue
+            rust = tokens(source)
+            closes = pairs(rust)
+            for index, token in enumerate(rust[:-1]):
+                if token.string or token.value not in ("trait", "struct"):
+                    continue
+                begin = body(rust, index)
+                if begin is None:
+                    continue
+                find = function_names if token.value == "trait" else callback_fields
+                functions = find(rust, closes, begin)
+                key = token.value, rust[index + 1].value
+                if functions:
+                    interfaces.setdefault(key, []).append((path, functions))
+    return interfaces
+
+
+def filled_interfaces(rust):
+    """(kind, name, functions) for each trait impl and struct literal in product tokens."""
+    closes = pairs(rust)
+    for index, token in enumerate(rust[:-1]):
+        if token.string:
+            continue
+        if token.value == "impl":
+            begin = body(rust, index)
+            header = rust[index:begin]
+            depth, name = 0, None
+            for position, part in enumerate(header):
+                if part.value == "<":
+                    depth += 1
+                elif part.value == ">" and header[position - 1].value != "-":
+                    depth -= 1
+                elif depth == 0 and part.value == "for" and name:
+                    yield "trait", name, function_names(rust, closes, begin)
+                    break
+                elif depth == 0 and part.value in ("(", ")", ",", "="):
+                    break  # `impl Trait` in a signature, not an impl block.
+                elif depth == 0 and part.value.isidentifier() and position:
+                    name = part.value
+        elif rust[index + 1].value == "{" and token.value.isidentifier():
+            before = index
+            while before > 1 and rust[before - 1].value == "::":
+                before -= 2
+            previous = rust[before - 1].value if before else ""
+            if previous in ("struct", "enum", "union", "trait", "mod", "impl", "for", "let"):
+                continue
+            if previous == ">" and rust[before - 2].value == "-":
+                continue
+            yield "struct", token.value, {
+                rust[field].value for field in top_level(rust, closes, index + 1)
+                if rust[field + 1].value in (":", ",", "}")
+                and rust[field - 1].value in ("{", ",", "]")
+            }
+
+
+def callbacks(root, packages):
+    """Functions cas-cli's product code fills in for a lower crate: interface -> names."""
+    application = next((path for path, (package, _) in packages.items() if package == "cas"), None)
+    if application is None:
+        return {}
+    filled = []
+    for _, rust in product_sources(application):
+        text = [token.value for token in rust]
+        aliases = {text[index + 1]: text[index - 1]
+                   for index in range(1, len(text) - 1) if text[index] == "as"}
+        declared = {(text[index], text[index + 1]) for index in range(len(text) - 1)
+                    if text[index] in ("trait", "struct")}
+        filled.extend((kind, aliases.get(name, name), functions)
+                      for kind, name, functions in filled_interfaces(rust) if (kind, name) not in declared)
+    lower = lower_interfaces(sorted(path for path in packages if path != application),
+                             {name for _, name, _ in filled})
+    found = {}
+    for kind, name, functions in filled:
+        for path, needed in lower.get((kind, name), []):
+            if functions & needed and (kind == "struct" or functions <= needed):
+                found.setdefault(f"{name} ({path.relative_to(root)})", set()).update(functions & needed)
+                break
+    return found
+
+
+def callback_total(found):
+    return sum(map(len, found.values()))
+
+
+def committed_callbacks(root, limit):
+    """The callbacks at the commit that set the limit, to name what changed since."""
+    commit = subprocess.check_output(
+        ["git", "log", "-1", "--format=%H", f"-S{CALLBACK_KEY} = {limit}", "--", POLICY_PATH],
+        cwd=root, text=True,
+    ).strip()
+    if not commit:
+        return {}
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory).resolve()
+        with subprocess.Popen(["git", "archive", commit], cwd=root, stdout=subprocess.PIPE) as archive:
+            with tarfile.open(fileobj=archive.stdout, mode="r|") as files:
+                files.extractall(base, filter="data")
+        return callbacks(base, workspace_packages(base))
+
+
+def callback_violations(root, packages, policy):
+    """The callback rule. It never stops the other rules from reporting.
+
+    A release head cut before the limit existed, or a workspace without cas-cli, has nothing to check.
+    """
+    if "callbacks" not in policy or "cas" not in {package for package, _ in packages.values()}:
+        return
+    try:
+        limit = policy["callbacks"][CALLBACK_KEY]
+        found = callbacks(root, packages)
+    except (OSError, ValueError, LookupError) as error:
+        yield f"{POLICY_PATH}: [cas-cli-callbacks] could not count the functions: {error!r}"
+        return
+    total = callback_total(found)
+    if total < limit:
+        yield (
+            f"{POLICY_PATH}: [cas-cli-callbacks] cas-cli now fills in {total} functions for the "
+            f"lower crates, down from {limit}. Set {CALLBACK_KEY} = {total} in this delivery."
+        )
+    if total <= limit:
+        return
+    try:
+        before = committed_callbacks(root, limit)
+    except (OSError, ValueError, LookupError, subprocess.CalledProcessError, tarfile.TarError):
+        before = {}
+    gains = []
+    for name, functions in sorted(found.items()):
+        moved = [old for old in before if old not in found and old.split()[0] == name.split()[0]]
+        source = name if name in before or len(moved) != 1 else moved[0]
+        gained = functions - before.get(source, set())
+        if gained:
+            gains.append(f"{name} gained {', '.join(sorted(gained))}")
+    grown = "; ".join(gains) if before else "No earlier count to compare; list them with --callbacks"
+    yield (
+        f"{POLICY_PATH}: [cas-cli-callbacks] cas-cli fills in {total} functions for the lower "
+        f"crates, above the committed {limit}. {grown}. Move the code the callback reaches into "
+        f"a lower crate and call it there. Do not raise {CALLBACK_KEY}."
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1],
                         help="repository root (defaults to the checker's repository)")
-    root = parser.parse_args().root.resolve()
+    parser.add_argument("--callbacks", action="store_true",
+                        help="list the functions cas-cli fills in for the lower crates, then exit")
+    arguments = parser.parse_args()
+    root = arguments.root.resolve()
     try:
         policy = read_toml(root / POLICY_PATH)
         packages = workspace_packages(root)
+        if arguments.callbacks:
+            found = callbacks(root, packages)
+            for name, functions in sorted(found.items(), key=lambda item: (-len(item[1]), item[0])):
+                print(f"{len(functions):4} {name}")
+            print(f"{callback_total(found)} functions in {len(found)} interfaces")
+            return 0
         paths = rust_paths(root)
         violations = [
             *flat_file_violations(root, set(policy["flat-file"]["stems"])),
             *dependency_violations(root, packages, policy["dependency-direction"]),
             *source_violations(root, paths, packages, policy["rust-source"]),
+            *callback_violations(root, packages, policy),
         ]
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f"crate architecture: {error}", file=sys.stderr)

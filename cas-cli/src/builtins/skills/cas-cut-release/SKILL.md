@@ -16,6 +16,9 @@ is a version-bump PR from green `main`, through that same queue.
    `docs/release-notes/RUBRIC.md` and `docs/RELEASE_SLACK_RUBRIC.md`; workers never
    draft release notes. Keep `changelog.d/` and product overview fragments on main.
    Refresh `.claude/CODEMAP.md` during release preparation.
+   Read `cas qa polish --range v<last release>..HEAD` once: it lists every review
+   remark in the release, most serious first. Staff what loses data, money or
+   security, or breaks ordinary use; drop the rest.
 2. Run `scripts/release.sh --notes <draft>` from `main` (`--hotfix` chooses the next
    patch).
 3. Fill draft checksums with `release-published-receipt.sh --write-draft`, post

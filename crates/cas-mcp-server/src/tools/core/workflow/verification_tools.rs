@@ -221,7 +221,7 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification, d
         status
     };
     // cas-a791: beside a real blocker an unrated theoretical finding is a warning too.
-    // On an approved verdict its saved severity stays the follow-up signal.
+    // An approved verdict keeps the severity its reviewer gave it.
     if normalized == VerificationStatus::Rejected {
         for issue in content.issues.iter_mut().filter(|issue| theoretical(issue)) {
             issue.severity = IssueSeverity::Warning;
@@ -456,87 +456,7 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
     Ok(authored_content)
 }
 
-fn is_production_source(file: &str) -> bool {
-    let test_word = |part: &str| part
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|word| matches!(word, "test" | "tests" | "spec" | "fixture" | "fixtures" | "mock" | "mocks" | "fake" | "fakes" | "double" | "doubles"));
-    let path = file.trim().to_ascii_lowercase();
-    let mut parts = path.rsplit('/');
-    let Some((stem, ext)) = parts.next().and_then(|name| name.rsplit_once('.')) else {
-        return false;
-    };
-    matches!(ext, "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "sh" | "go")
-        && !test_word(stem)
-        && !parts.any(|dir| test_word(dir) || matches!(dir, "e2e" | "docs" | "dist" | "node_modules"))
-}
-
-/// The evidence gate's style categories; an improvement under one is a nit.
-const NIT_CATEGORIES: [&str; 8] = ["todo_comment", "naming", "readability", "pattern_inconsistency",
-    "code_duplication", "unnecessary_complexity", "dead_code", "incomplete_close_reason"];
-
-/// `category` may name any failure class, so `impact` decides; without a filing
-/// impact only the fixed defect words file.
-fn files_followup(issue: &VerificationIssue) -> bool {
-    use cas_types::ReviewImpact::{Correctness, Improvement, Safety};
-    let category = issue.category.trim().to_ascii_lowercase().replace('-', "_");
-    is_production_source(&issue.file) && match issue.impact {
-        Some(Correctness | Safety) => true,
-        Some(Improvement) => !NIT_CATEGORIES.contains(&category.as_str()),
-        _ => matches!(category.as_str(), "correctness" | "missing_edge_case" | "missing_validation"),
-    }
-}
-
 impl CasCore {
-    pub fn record_review_improvements(&self, source: &Task) -> Result<(), McpError> {
-        let fail = |error| Self::error(ErrorCode::INTERNAL_ERROR, format!("Review follow-up: {error}"));
-        let mut findings = std::collections::BTreeMap::new();
-        for verdict in self.open_verification_store()?.get_for_task(&source.id).map_err(|e| fail(e.to_string()))? {
-            if !matches!(verdict.status, VerificationStatus::Approved | VerificationStatus::Rejected) { continue; }
-            for issue in &verdict.issues {
-                let non_blocking = issue.impact == Some(cas_types::ReviewImpact::Improvement)
-                    || (verdict.status == VerificationStatus::Approved && !blocks_today(issue)
-                        && (issue.is_blocking() || issue.impact.is_some()));
-                if non_blocking && files_followup(issue) {
-                    let json = serde_json::to_string(issue).map_err(|e| fail(e.to_string()))?;
-                    findings.insert(json, issue.clone());
-                }
-            }
-        }
-        if findings.is_empty() { return Ok(()); }
-        let main = crate::finding_triage::main_journeys_for_task(&self.cas_root, source);
-        let lead = findings.values().min_by_key(|issue| {
-            issue.triage.priority(issue.triage.journey.as_ref().is_some_and(|id| main.contains(id))).0
-        }).expect("findings is non-empty");
-        let store = self.open_task_store()?;
-        let id = format!("{}-improvements", source.id);
-        let description = format!("Non-blocking review improvements for {}.\n\n{}", source.id,
-            findings.keys().cloned().collect::<Vec<_>>().join("\n"));
-        match store.get(&id) {
-            Ok(current) => {
-                if current.description != description {
-                    let mut updated = current.clone();
-                    updated.description = description;
-                    store.update_if_current(&updated, &current).map_err(|e| fail(e.to_string()))?;
-                }
-            }
-            Err(cas_store::StoreError::NotFound(_) | cas_store::StoreError::TaskNotFound(_)) => {
-                let mut followup = Task::new(id.clone(), format!("Review improvements: {}", source.title));
-                followup.description = description;
-                followup.origin_project = source.origin_project.clone();
-                followup.deliverables.work_target = source.deliverables.work_target.clone();
-                followup.priority = cas_types::Priority(4);
-                followup.labels = vec!["from-finding".into()];
-                crate::finding_triage::finding_labels(&mut followup.labels, &lead.triage);
-                crate::finding_triage::apply(&self.cas_root, &mut followup);
-                store.add(&followup).map_err(|e| fail(e.to_string()))?;
-                store.add_dependency(&cas_types::Dependency::new(id, source.id.clone(), cas_types::DependencyType::DiscoveredFrom))
-                    .map_err(|e| fail(e.to_string()))?;
-            }
-            Err(error) => return Err(fail(error.to_string())),
-        }
-        Ok(())
-    }
-
     /// The whole prompt an independent reviewer needs, saved for the caller to run.
     pub fn verification_review_prompt(&self, task_id: Option<&str>) -> Result<CallToolResult, McpError> {
         let refuse = |error: String| Self::error(ErrorCode::INVALID_PARAMS, error);
@@ -656,7 +576,6 @@ impl CasCore {
                     candidate.verification_type = VerificationType::Epic;
                 }
                 if supervisor_verification_retry_matches(&existing, &candidate, req.duration_ms) {
-                    self.record_review_improvements(&task)?;
                     return Ok(Self::success(format!(
                         "Verification {} for task {} (idempotent retry; already closed).\nFull evidence: verification action=show id={}",
                         existing.id, req.task_id, existing.id
@@ -1259,7 +1178,6 @@ impl CasCore {
             {
                 if supervisor_verification_retry_matches(&existing, &verification, req.duration_ms)
                 {
-                    self.record_review_improvements(&task)?;
                     // The verdict may have committed while the best-effort
                     // post-commit wake failed. An identical supervisor retry
                     // repairs that wake without recording a second verdict.
@@ -1687,7 +1605,6 @@ impl CasCore {
             crate::factory_review_scratch::reclaim_task_targets(&self.cas_root, &req.task_id).await;
         }
 
-        self.record_review_improvements(&task)?;
         let status_emoji = verification_status_emoji(verification.status);
 
         // Queue recovery only after the verdict transaction commits, so its
@@ -2190,21 +2107,4 @@ fn supervisor_verification_retry_matches(
         && requested_duration_ms.is_none_or(|duration| existing.duration_ms == Some(duration))
         && serde_json::to_value(&existing.issues).ok()
             == serde_json::to_value(&candidate.issues).ok()
-}
-
-#[cfg(test)]
-mod lifecycle_friction_tests {
-    use super::*;
-
-    #[test]
-    fn only_production_correctness_findings_file_followups_cas_3865() {
-        let files = |file: &str, category: &str| files_followup(&VerificationIssue::new(file.into(), category.into(), "p".into()));
-        assert!(files("cas-cli/src/mcp/latest.rs", "missing_validation"));
-        assert!(files("hub-web/src/view.ts", "Missing-Edge-Case"));
-        for file in ["docs/guide.md", "cas-cli/tests/view.rs", "cas-cli/src/qa_batch/production_tests.rs",
-            "scripts/test-policy.py", "hub-web/e2e/flow.journey.ts", "cas-cli/src/hooks/handlers/handlers_tests/basic.rs", "web/src/__tests__/view.ts", "cas-cli/src/hub/server/hub_double_schema.rs", "cas-cli/src/store/mock/task_store.rs", "[REDACTED_PATH]", ".github/workflows/ci.yml"] {
-            assert!(!files(file, "correctness"), "{file}");
-        }
-        assert!(!files("src/view.rs", "readability"));
-    }
 }

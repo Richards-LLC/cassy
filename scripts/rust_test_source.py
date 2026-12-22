@@ -2,6 +2,11 @@
 from dataclasses import dataclass
 import re
 
+SPACE = re.compile(r'\s+')
+RAW_STRING = re.compile(r'(?:b|c)?r(#{0,255})"')
+QUOTED = re.compile(r'(?:b|c)?"|b?\'(?:\\.|[^\'\\])\'')
+CODE = re.compile(r'[A-Za-z_][A-Za-z_0-9]*|[0-9][A-Za-z_0-9.]*|::|.', re.S)
+
 
 @dataclass
 class Token:
@@ -17,8 +22,9 @@ def tokens(source, comment_spans=None):
     out = []
     i = 0
     while i < len(source):
-        if source[i].isspace():
-            i += 1
+        space = SPACE.match(source, i)
+        if space:
+            i = space.end()
             continue
         if source.startswith('//', i):
             end = source.find('\n', i)
@@ -40,7 +46,7 @@ def tokens(source, comment_spans=None):
                 else:
                     i += 1
             continue
-        raw = re.compile(r'(?:b|c)?r(#{0,255})"').match(source, i)
+        raw = RAW_STRING.match(source, i)
         if raw:
             start = i
             i = raw.end()
@@ -50,7 +56,7 @@ def tokens(source, comment_spans=None):
             out.append(Token(source[i:end], start, end + 1 + len(raw[1]), True))
             i = out[-1].end
             continue
-        quoted = re.compile(r'(?:b|c)?"|b?\'(?:\\.|[^\'\\])\'').match(source, i)
+        quoted = QUOTED.match(source, i)
         if quoted:
             start = i
             if quoted[0].endswith("'"):
@@ -67,7 +73,7 @@ def tokens(source, comment_spans=None):
                         i += 1
             out.append(Token(source[start:i], start, i, True))
             continue
-        match = re.compile(r'[A-Za-z_][A-Za-z_0-9]*|[0-9][A-Za-z_0-9.]*|::|.', re.S).match(source, i)
+        match = CODE.match(source, i)
         out.append(Token(match[0], i, match.end()))
         i = match.end()
     return out

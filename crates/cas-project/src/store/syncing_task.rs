@@ -9,16 +9,21 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::cloud::sync_queue::QueuedWrite;
 use crate::cloud::{
-    CloudConfig, EntityType, SyncOperation, SyncQueue, TaskSyncFulfillMode, TaskSyncFulfillResult,
+    CloudConfig, EntityType, SyncQueue, TaskSyncFulfillMode, TaskSyncFulfillResult,
     TaskSyncIntent, TaskSyncPayload,
 };
 use crate::error::CasError;
 use crate::store::mutation_receipt::task_committed;
-use crate::store::share_policy::{eligible_for_team_task, resolve_team_id};
-use crate::store::{Result, StoreError, TaskStore};
+use crate::store::queued_save::queue_all_step;
+use crate::store::share_policy::{
+    eligible_for_team_task, origin_is_foreign_or_unknown, resolve_team_id,
+};
+use crate::store::{Result, SqliteTaskStore, StoreError, TaskStore};
 use crate::types::{Dependency, DependencyType, Scope, Task, TaskStatus};
 use chrono::{DateTime, Utc};
+use rusqlite::Connection;
 use serde_json::Value;
 
 #[derive(serde::Serialize)]
@@ -115,7 +120,11 @@ pub enum TaskSyncReconcileOutcome {
     Blocked,
 }
 
+/// One row's push, queued in the transaction that writes the row.
+type Push = (EntityType, String, QueuedWrite);
+
 /// A task store wrapper that queues changes for cloud sync
+#[derive(Clone)]
 pub struct SyncingTaskStore {
     inner: Arc<dyn TaskStore>,
     queue: Arc<SyncQueue>,
@@ -339,126 +348,77 @@ impl SyncingTaskStore {
         result.map(|_| ())
     }
 
-    fn persisted_for_queue(&self, task: &Task) -> Result<Task> {
-        let mut persisted = self.inner.get(&task.id)?;
-
-        // The task table is project-scoped storage and therefore does not
-        // persist the wire-level scope field. Keep the caller's scope for the
-        // queue decision: a Global task must remain personal-only after the
-        // round trip through the inner store. Global tasks also have no
-        // project identity, so do not attach the inner store's identity to
-        // their queued payload.
-        persisted.scope = task.scope;
-        if task.scope == Scope::Global {
-            persisted.origin_project = None;
-        }
-
-        Ok(persisted)
+    /// The task table to make one write through: the pushes `decide` reads off
+    /// the write's own transaction are queued in it, or nothing is saved.
+    /// Unlike a task upsert's sync intent, this needs no later retry, and one
+    /// transaction covers a delete's task, links and pushes.
+    fn with_pushes(
+        &self,
+        decide: impl Fn(&Self, &Connection, &str) -> Result<Vec<Push>> + Send + Sync + 'static,
+    ) -> Result<Box<dyn TaskStore>> {
+        let this = self.clone();
+        let step = queue_all_step(&self.queue, move |tx, id| decide(&this, tx, id));
+        self.inner.with_commit_step(&self.queue.db_path(), step).ok_or_else(|| {
+            StoreError::Other("nothing was saved: tasks and their cloud push queue are not in one database".into())
+        })
     }
 
-    fn queue_delete(&self, id: &str, project_id: Option<&str>, scope: Scope) {
-        if !self.team_only || scope == Scope::Global {
-            let _ = self
-                .queue
-                .enqueue(EntityType::Task, id, SyncOperation::Delete, None);
-        }
+    /// A delete fans out to every configured queue, whatever the row's
+    /// eligibility; see the `share_policy` module docs.
+    fn queued_delete(&self, team_project: Option<String>) -> QueuedWrite {
+        QueuedWrite::Delete { personal: !self.team_only, team: self.team_id.clone(), team_project }
+    }
 
-        // See `share_policy` module docs: delete fans out unconditionally
-        // when a team is configured.
-        if let Some(team_id) = self.team_id.as_deref()
-            && (!self.team_only || scope == Scope::Project)
+    fn link_delete(&self, dep: &Dependency) -> Push {
+        (EntityType::TaskDependency, dependency_entity_id(dep), self.queued_delete(None))
+    }
+
+    /// [`Self::with_pushes`] for removing a task's links to `to_id`, of one
+    /// type or of any.
+    fn removing_links(&self, to_id: &str, dep_type: Option<DependencyType>) -> Result<Box<dyn TaskStore>> {
+        let to_id = to_id.to_string();
+        self.with_pushes(move |this, tx, from_id| {
+            Ok(SqliteTaskStore::stored_links(tx, from_id)?
+                .iter()
+                .filter(|dep| dep.from_id == from_id && dep.to_id == to_id)
+                .filter(|dep| dep_type.is_none_or(|kind| kind == dep.dep_type))
+                .map(|dep| this.link_delete(dep))
+                .collect())
+        })
+    }
+
+    /// The push of a link saved from `from_task`, or `None` when either of its
+    /// tasks was authored in another project.
+    fn link_upsert(&self, tx: &Connection, dep: &Dependency, from_task: &Task) -> Result<Option<Push>> {
+        if from_task.scope == Scope::Project
+            && let Some(local) = self.inner.project_id()
         {
-            let _ = self.queue.enqueue_for_team_project(
-                EntityType::Task,
-                id,
-                SyncOperation::Delete,
-                None,
-                team_id,
-                project_id,
-            );
-        }
-    }
-
-    fn queue_dependency_upsert(&self, dep: &Dependency, from_task: &Task) {
-        if from_task.scope == Scope::Project {
-            let local = self.inner.project_id();
-            let to = self.inner.get(&dep.to_id).ok();
-            let authored_here = local.is_none_or(|local| {
-                [Some(from_task), to.as_ref()].into_iter().all(|task| {
-                    task.is_some_and(|task| {
-                        task.origin_project.as_deref().is_none_or(|origin| {
-                            origin != "unknown" && crate::cloud::project_ids_match(origin, local)
-                        })
-                    })
-                })
-            });
-            if !authored_here {
-                return;
+            let to = SqliteTaskStore::stored_task(tx, &dep.to_id)?;
+            if [from_task, &to].iter().any(|task| {
+                origin_is_foreign_or_unknown(task.origin_project.as_deref(), Some(local))
+            }) {
+                return Ok(None);
             }
         }
-        let origin_project = match from_task.scope {
-            Scope::Global => None,
-            Scope::Project => from_task.origin_project.as_deref(),
-        };
-        let payload = TaskDependencyPayload {
+        let payload = serde_json::to_string(&TaskDependencyPayload {
             from_id: &dep.from_id,
             to_id: &dep.to_id,
             dep_type: dep.dep_type.to_string(),
             created_at: dep.created_at,
-            origin_project,
-        };
-        let Ok(payload) = serde_json::to_string(&payload) else {
-            return;
-        };
-        let entity_id = dependency_entity_id(dep);
-        if !self.team_only || from_task.scope == Scope::Global {
-            let _ = self.queue.enqueue(
-                EntityType::TaskDependency,
-                &entity_id,
-                SyncOperation::Upsert,
-                Some(&payload),
-            );
-        }
-
-        if let Some(team_id) = self.team_id.as_deref()
-            && eligible_for_team_task(from_task)
-        {
-            let _ = self.queue.enqueue_for_team(
-                EntityType::TaskDependency,
-                &entity_id,
-                SyncOperation::Upsert,
-                Some(&payload),
-                team_id,
-            );
-        }
-    }
-
-    fn queue_dependency_delete(&self, dep: &Dependency, scope: Scope) {
-        let entity_id = dependency_entity_id(dep);
-        if !self.team_only || scope == Scope::Global {
-            let _ = self.queue.enqueue(
-                EntityType::TaskDependency,
-                &entity_id,
-                SyncOperation::Delete,
-                None,
-            );
-        }
-
-        // A delete must fan out when a team is configured, even when the
-        // source task is no longer available to evaluate the promotion
-        // predicate. This prevents stale cloud edges from surviving local
-        // task/dependency deletion.
-        if let Some(team_id) = self.team_id.as_deref()
-            && (!self.team_only || scope == Scope::Project)
-        {
-            let _ = self.queue.enqueue_for_team(
-                EntityType::TaskDependency,
-                &entity_id,
-                SyncOperation::Delete,
-                None,
-                team_id,
-            );
-        }
+            origin_project: match from_task.scope {
+                Scope::Global => None,
+                Scope::Project => from_task.origin_project.as_deref(),
+            },
+        })?;
+        Ok(Some((
+            EntityType::TaskDependency,
+            dependency_entity_id(dep),
+            QueuedWrite::Upsert {
+                payload,
+                personal: !self.team_only || from_task.scope == Scope::Global,
+                team: self.team_id.clone().filter(|_| eligible_for_team_task(from_task)),
+            },
+        )))
     }
 }
 
@@ -580,25 +540,25 @@ impl TaskStore for SyncingTaskStore {
             .lock_task_sync_mutations(&[&task.id])
             .map_err(queue_error_before_local_commit)?;
         let intent = self.stage_upsert(task, "create_atomic", None, None)?;
-        if let Err(error) = self.inner.create_atomic_with_mutation_receipt(
-            task,
-            blocked_by,
-            epic_id,
-            created_by,
-            &intent.mutation_id,
-        ) {
+        let scope = task.scope;
+        let created = self
+            .with_pushes(move |this, tx, id| {
+                // The table does not store a task's scope.
+                let saved = Task { scope, ..SqliteTaskStore::stored_task(tx, id)? };
+                let links = SqliteTaskStore::stored_links(tx, id)?;
+                links.iter().filter_map(|dep| this.link_upsert(tx, dep, &saved).transpose()).collect()
+            })
+            .and_then(|store| {
+                store.create_atomic_with_mutation_receipt(
+                    task, blocked_by, epic_id, created_by, &intent.mutation_id,
+                )
+            });
+        if let Err(error) = created {
             self.cancel_staged_after_local_failure(&intent);
             return Err(error);
         }
         task_committed(&task.id);
-        let task_sync_result = self.fulfill_upsert(&intent);
-        let persisted = self
-            .persisted_for_queue(task)
-            .map_err(|error| degraded_sync_error(&intent, error.to_string()))?;
-        for dep in self.inner.get_dependencies(&task.id)? {
-            self.queue_dependency_upsert(&dep, &persisted);
-        }
-        task_sync_result?;
+        self.fulfill_upsert(&intent)?;
         Ok(())
     }
 
@@ -661,13 +621,6 @@ impl TaskStore for SyncingTaskStore {
     /// never saw the change. Stage one now and bind it to the committed
     /// revision; a crash before the receipt leaves a provably pre-commit
     /// intent rather than an ambiguous one.
-    fn publish_dependency_move(&self, removed: &Dependency, added: &Dependency) -> Result<()> {
-        let from_task = self.inner.get(&added.from_id)?;
-        self.queue_dependency_delete(removed, from_task.scope);
-        self.queue_dependency_upsert(added, &from_task);
-        Ok(())
-    }
-
     fn publish_current_row(&self, task_id: &str) -> Result<()> {
         let _sync_guard = self
             .queue
@@ -762,41 +715,21 @@ impl TaskStore for SyncingTaskStore {
     }
 
     fn delete(&self, id: &str) -> Result<()> {
-        let task = self.inner.get(id)?;
-        let mut dependencies = self.inner.get_dependencies(id)?;
-        for dep in self.inner.get_dependents(id)? {
-            if !dependencies.iter().any(|existing| {
-                existing.from_id == dep.from_id
-                    && existing.to_id == dep.to_id
-                    && existing.dep_type == dep.dep_type
-            }) {
-                dependencies.push(dep);
-            }
-        }
-        self.inner.delete(id)?;
-        let project_id = task
-            .origin_project
-            .as_deref()
-            .filter(|project_id| !project_id.trim().is_empty());
-        if task.scope == Scope::Project
-            && project_id.is_some_and(|origin| {
-                origin == "unknown"
-                    || self
-                        .inner
-                        .project_id()
-                        .is_some_and(|local| !crate::cloud::project_ids_match(origin, local))
-            })
-        {
+        self.with_pushes(|this, tx, id| {
+            let task = SqliteTaskStore::stored_task(tx, id)?;
+            let project = task.origin_project.filter(|project| !project.trim().is_empty());
             // A move away may have left an old-owner tombstone in the queue.
             // The sync-intent move path removed stale upserts; deleting this
             // foreign row must leave that tombstone available for push.
-            return Ok(());
-        }
-        self.queue_delete(id, project_id, task.scope);
-        for dep in &dependencies {
-            self.queue_dependency_delete(dep, task.scope);
-        }
-        Ok(())
+            if origin_is_foreign_or_unknown(project.as_deref(), this.inner.project_id()) {
+                return Ok(Vec::new());
+            }
+            let links = SqliteTaskStore::stored_links(tx, id)?;
+            Ok(std::iter::once((EntityType::Task, id.to_string(), this.queued_delete(project)))
+                .chain(links.iter().map(|dep| this.link_delete(dep)))
+                .collect())
+        })?
+        .delete(id)
     }
 
     fn list(&self, status: Option<TaskStatus>) -> Result<Vec<Task>> {
@@ -841,41 +774,24 @@ impl TaskStore for SyncingTaskStore {
     }
 
     // Dependency operations are first-class cloud entities. The local
-    // dependency table remains authoritative; queue writes mirror successful
-    // local mutations without routing pulled rows back through this wrapper.
+    // dependency table remains authoritative; pulled rows do not go through
+    // this wrapper, so they queue nothing.
     fn add_dependency(&self, dep: &Dependency) -> Result<()> {
-        let scope = self.inner.get(&dep.from_id)?.scope;
-        let previous = self
-            .inner
-            .get_dependencies(&dep.from_id)?
-            .into_iter()
-            .find(|existing| existing.to_id == dep.to_id);
-        self.inner.add_dependency(dep)?;
-        if let Some(previous) = previous.filter(|previous| previous.dep_type != dep.dep_type) {
-            self.queue_dependency_delete(&previous, scope);
-        }
-        let from_task = self.inner.get(&dep.from_id)?;
-        self.queue_dependency_upsert(dep, &from_task);
-        Ok(())
+        let link = dep.clone();
+        self.with_pushes(move |this, tx, from_id| {
+            let from_task = SqliteTaskStore::stored_task(tx, from_id)?;
+            // One link joins two tasks: another type replaces it.
+            let replaced = SqliteTaskStore::stored_links(tx, from_id)?.into_iter().find(|old| {
+                old.from_id == link.from_id && old.to_id == link.to_id && old.dep_type != link.dep_type
+            });
+            let saved = this.link_upsert(tx, &link, &from_task)?;
+            Ok(replaced.map(|old| this.link_delete(&old)).into_iter().chain(saved).collect())
+        })?
+        .add_dependency(dep)
     }
 
     fn remove_dependency(&self, from_id: &str, to_id: &str) -> Result<()> {
-        let scope = self
-            .inner
-            .get(from_id)
-            .map(|task| task.scope)
-            .unwrap_or(Scope::Project);
-        let dependencies: Vec<Dependency> = self
-            .inner
-            .get_dependencies(from_id)?
-            .into_iter()
-            .filter(|dep| dep.to_id == to_id)
-            .collect();
-        self.inner.remove_dependency(from_id, to_id)?;
-        for dep in &dependencies {
-            self.queue_dependency_delete(dep, scope);
-        }
-        Ok(())
+        self.removing_links(to_id, None)?.remove_dependency(from_id, to_id)
     }
 
     fn remove_dependency_of_type(
@@ -884,27 +800,8 @@ impl TaskStore for SyncingTaskStore {
         to_id: &str,
         dep_type: DependencyType,
     ) -> Result<bool> {
-        let scope = self
-            .inner
-            .get(from_id)
-            .map(|task| task.scope)
-            .unwrap_or(Scope::Project);
-        let removed = self
-            .inner
-            .remove_dependency_of_type(from_id, to_id, dep_type)?;
-        if removed {
-            self.queue_dependency_delete(
-                &Dependency {
-                    from_id: from_id.to_string(),
-                    to_id: to_id.to_string(),
-                    dep_type,
-                    created_at: Utc::now(),
-                    created_by: None,
-                },
-                scope,
-            );
-        }
-        Ok(removed)
+        self.removing_links(to_id, Some(dep_type))?
+            .remove_dependency_of_type(from_id, to_id, dep_type)
     }
 
     fn get_dependencies(&self, task_id: &str) -> Result<Vec<Dependency>> {
@@ -946,6 +843,7 @@ impl TaskStore for SyncingTaskStore {
 
 #[cfg(test)]
 mod tests {
+    use crate::cloud::SyncOperation;
     use crate::store::mock::MockTaskStore;
     use crate::store::syncing_task::*;
     use crate::store::{SqliteTaskStore, StoreError};

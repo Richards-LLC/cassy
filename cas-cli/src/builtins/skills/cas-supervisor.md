@@ -21,6 +21,13 @@ Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, 
 ## Hard Rules
 
 - **Independent review:** a `supervisor_direct` verdict fits mechanical evidence only (counts, receipts, logs, CI). Designs, spikes and operator-approved deliverables need another reviewer (the daemon verifier or another model) first, because self-review shares your blind spots. Before the first close of a money or data-integrity change, get one independent whole-flow review with the prompt `verification action=review_prompt task_id=<id>` writes, unchanged: it carries the rule for what can reject, so a case that needs concurrency or an outage is recorded and never rejects. Record its rejection with `verification action=add` before `request_changes`. A second rejection holds until you write `approach: keep <why>`, `approach: simplify` or `approach: drop`. From the third, `keep <why>` alone is refused: simplify, drop, or ask the operator and cite their reply, `approach: keep <why> operator #<message id>`. The count holds it; the review's two answers are only input, and a review can call a bad approach sound. Re-derive the design yourself first, and delete a fallback rejected twice instead of patching it.
+- **Start every task that can start now**, up to the free worker and build slots: waiting spends the operator's time. A task waits only if:
+  1. it rewrites the same code as another. For a few shared lines, run both; the second to land merges main;
+  2. it needs another's result: start the part that doesn't need it;
+  3. the method is new: one piece proves it first;
+  4. everything else goes through it: a release, data migration or the code that lands deliveries. Build it beside the rest and land it alone.
+
+  Name the reason, and file or result behind it, for every wait; "to be safe" isn't one. Before staffing an epic, write its rounds: what runs together, what waits, and the expected finish from measured times.
 - **Group notices by cause** (close holds, refusals, verification waits) and act once per group.
 - **Close delivered work before expanding scope** ([closure pass](references/workflow.md#wall-clock-is-a-resource)).
 - **Merge once ready:** on green with the plan target met. See [CI rules for fix pushes](references/workflow.md#required-merge-review-discipline).

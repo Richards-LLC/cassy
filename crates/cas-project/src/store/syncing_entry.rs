@@ -200,6 +200,7 @@ impl Store for SyncingEntryStore {
             QueuedWrite::Delete {
                 personal: !self.team_only,
                 team: self.team_id.clone().filter(|_| !self.team_only || team_eligible),
+                team_project: None,
             }
         };
         self.save(id, Some(deletion), |store| store.delete(id).map(Some)).map(drop)

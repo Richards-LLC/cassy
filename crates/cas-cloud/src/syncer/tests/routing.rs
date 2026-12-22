@@ -597,3 +597,101 @@ async fn personal_only_kinds_name_the_row_that_was_not_saved() {
     let event = result.errors.iter().find(|line| line.contains("90210")).unwrap();
     assert!(event.contains("second time") && event.contains("local edits"), "{event}");
 }
+
+/// cas-575b: a pulled task was overwritten before its unpushed text was
+/// journaled, so a failed journal write left that text nowhere once Cloud
+/// refused the queued push.
+#[tokio::test]
+async fn a_pulled_task_is_replaced_only_after_its_old_text_is_journaled() {
+    use crate::store::TaskStore;
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        let mut local = crate::types::Task::new("cas-edit".into(), "base".into());
+        local.origin_project = Some(PullRig::PROJECT.into());
+        rig.tasks.add(&local).unwrap();
+        let writer = crate::store::SyncingTaskStore::new(rig.tasks.clone(), rig.queue.clone())
+            .with_cloud_config(rig.cloud_config());
+        local.title = "UNPUSHED".into();
+        writer.update(&local).unwrap();
+        let mut cloud = team_task_fixture("cas-edit", TaskStatus::Open, PullRig::PROJECT, PullRig::PROJECT,
+            chrono::Utc::now() + chrono::Duration::hours(1));
+        cloud["title"] = serde_json::json!("cloud");
+        rig.answer([serde_json::json!({"tasks": [cloud], "pulled_at": PULLED_AT})]);
+        let title = || rig.tasks.get("cas-edit").unwrap().title;
+        let journaled = || rig.queue.list_conflicts(10).unwrap().iter()
+            .filter(|row| row.discarded_row_json.contains("UNPUSHED")).count();
+
+        rig.fail("INSERT ON sync_conflicts");
+        assert_named(&rig.pull(), "cas-edit");
+        assert_eq!((title().as_str(), journaled()), ("UNPUSHED", 0), "team={team}");
+
+        // The second write fails: the text is still here, and copied once.
+        rig.sql("DROP TRIGGER \"INSERT ON sync_conflicts\";");
+        rig.fail("UPDATE ON tasks");
+        for _ in 0..2 {
+            rig.queue.delete_metadata(&rig.position_key()).unwrap();
+            assert_named(&rig.pull(), "cas-edit");
+        }
+        assert_eq!((title().as_str(), journaled()), ("UNPUSHED", 1), "team={team}");
+
+        rig.sql("DROP TRIGGER \"UPDATE ON tasks\";");
+        rig.queue.delete_metadata(&rig.position_key()).unwrap();
+        assert_eq!(rig.pull().errors, Vec::<String>::new());
+        assert_eq!((title().as_str(), journaled()), ("cloud", 1), "team={team}");
+    }
+}
+
+/// cas-575b: a row without an origin was saved before its not-authored-here
+/// marker, so a failed marker let a later edit be published as this project's.
+#[tokio::test]
+async fn a_row_without_an_origin_is_created_only_with_its_marker() {
+    use crate::types::{Entry, Rule, Skill};
+    const KINDS: [(&str, &str, &str); 3] =
+        [("entry", "mem-901", "entries"), ("rule", "rule-901", "rules"), ("skill", "skill-901", "skills")];
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        let unowned = |row: serde_json::Value| {
+            let mut row = PullRig::owned(row);
+            row.as_object_mut().unwrap().remove("origin_project");
+            row
+        };
+        rig.answer([serde_json::json!({
+            "entries": [unowned(serde_json::to_value(Entry::new("mem-901".into(), "foreign".into())).unwrap())],
+            "rules": [unowned(serde_json::to_value(Rule::new("rule-901".into(), "foreign".into())).unwrap())],
+            "skills": [unowned(serde_json::to_value(Skill::new("skill-901".into(), "foreign".into())).unwrap())],
+            "pulled_at": PULLED_AT,
+        })]);
+        let state = |kind: &str, id: &str, table: &str| {
+            let rows: i64 = rusqlite::Connection::open(rig.root.join("cas.db")).unwrap()
+                .query_row(&format!("SELECT COUNT(*) FROM {table} WHERE id = ?1"), [id], |row| row.get(0)).unwrap();
+            (rows, rig.queue.is_unauthored_pull(kind, id).unwrap())
+        };
+        // A queued delete of the same id must outlive a create that fails.
+        rig.queue.enqueue(crate::EntityType::Rule, "rule-901", crate::SyncOperation::Delete, None).unwrap();
+
+        rig.fail("INSERT ON unauthored_pulled_rows");
+        let result = rig.pull();
+        for (kind, id, table) in KINDS {
+            assert_named(&result, id);
+            assert_eq!(state(kind, id, table), (0, false), "team={team} {id}");
+        }
+        // The second write fails: no marker is left on an id that has no row.
+        rig.sql("DROP TRIGGER \"INSERT ON unauthored_pulled_rows\";");
+        for (_, _, table) in KINDS { rig.fail(&format!("INSERT ON {table}")); }
+        rig.queue.delete_metadata(&rig.position_key()).unwrap();
+        let result = rig.pull();
+        for (kind, id, table) in KINDS {
+            assert_named(&result, id);
+            assert_eq!(state(kind, id, table), (0, false), "team={team} {id}");
+            rig.sql(&format!("DROP TRIGGER \"INSERT ON {table}\";"));
+        }
+        assert_eq!(rig.queue.list_all(10).unwrap().len(), 1, "team={team}");
+
+        rig.queue.delete_metadata(&rig.position_key()).unwrap();
+        assert_eq!(rig.pull().errors, Vec::<String>::new());
+        for (kind, id, table) in KINDS {
+            assert_eq!(state(kind, id, table), (1, true), "team={team} {id}");
+        }
+        assert_eq!(rig.queue.drop_queued_pushes_for_unauthored_pulls().unwrap(), 1);
+    }
+}

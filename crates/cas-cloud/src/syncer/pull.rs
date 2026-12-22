@@ -280,41 +280,56 @@ impl CloudSyncer {
             .ok_or_else(|| CasError::Other(format!("Full snapshot missing {collection} inventory")))
     }
 
-    /// Settle the authorship ledger for one applied entry, rule or skill
-    /// (cas-3a90, GH #909).
+    /// Create a pulled entry, rule or skill, first recording a row with no
+    /// `origin_project` as not authored here (cas-3a90, GH #909).
     ///
-    /// A row carrying this project's `origin_project` is ours: any earlier
-    /// marker is cleared. A row with no origin can only be attributed by the
-    /// project scope field, which echoes the request, so when the pull
-    /// *created* it locally it is recorded as not authored here, and pushes
-    /// never publish it under this project. An update to a row that already
-    /// existed locally changes nothing. A foreign origin never reaches this
-    /// point, because `entity_matches_project` refuses it first.
-    fn note_pulled_authorship(
+    /// Such a row can only be attributed by the project scope field, which
+    /// echoes the request, so pushes must never publish it under this project.
+    /// The marker goes first (cas-575b): without it the row is not created, so
+    /// no row is ever left publishable by a failed marker. If the row fails,
+    /// the marker this call added is taken back, because a rule created here
+    /// later can be given the same id. If that fails too, the error says so.
+    fn create_pulled_row(
         &self,
         entity_type: EntityType,
         entity_id: &str,
         row_origin: Option<&str>,
-        created: bool,
+        add: impl FnOnce() -> cas_store::Result<()>,
+    ) -> Result<(), CasError> {
+        let marked = row_origin.is_none()
+            && self.queue.record_unauthored_pull(
+                entity_type.as_str(),
+                entity_id,
+                "pulled without origin_project; the project scope echoes the request",
+            )?;
+        let Err(error) = add() else { return Ok(()) };
+        if marked
+            && let Err(marker) = self.queue.forget_unauthored_pull(entity_type.as_str(), entity_id)
+        {
+            return Err(CasError::Other(format!(
+                "{error}; it is still marked as not authored here, so edits to it are not \
+                 pushed: {marker}"
+            )));
+        }
+        Err(error.into())
+    }
+
+    /// Clear the not-authored-here marker of an applied entry, rule or skill
+    /// whose `origin_project` is this project. This follows the row: cleared
+    /// first, a failed row write would leave the old unattributed text free to
+    /// be published. A foreign origin never reaches this point, because
+    /// `entity_matches_project` refuses it first.
+    fn confirm_pulled_authorship(
+        &self,
+        entity_type: EntityType,
+        entity_id: &str,
+        row_origin: Option<&str>,
         current_project_id: &str,
         result: &mut SyncResult,
     ) {
-        let outcome = match row_origin {
-            Some(origin) if project_ids_match(origin, current_project_id) => self
-                .queue
-                .forget_unauthored_pull(entity_type.as_str(), entity_id)
-                .map(|_| ()),
-            None if created => self
-                .queue
-                .record_unauthored_pull(
-                    entity_type.as_str(),
-                    entity_id,
-                    "pulled without origin_project; the project scope echoes the request",
-                )
-                .map(|_| ()),
-            _ => Ok(()),
-        };
-        if let Err(error) = outcome {
+        if row_origin.is_some_and(|origin| project_ids_match(origin, current_project_id))
+            && let Err(error) = self.queue.forget_unauthored_pull(entity_type.as_str(), entity_id)
+        {
             result.errors.push(format!(
                 "Could not record the authorship of pulled {} {entity_id}: {error}",
                 entity_type.as_str()
@@ -680,6 +695,7 @@ impl CloudSyncer {
                 store,
                 remote_entry,
                 remote_updated_at,
+                row_origin.as_deref(),
                 &mut result.memory_fold_conflicts,
             );
             if entry_revision_id.as_deref() == Some(remote_entry_id.as_str()) {
@@ -694,13 +710,12 @@ impl CloudSyncer {
                 );
             }
             match entry_outcome {
-                Ok(outcome @ (UpsertResult::Created | UpsertResult::Updated)) => {
+                Ok(UpsertResult::Created | UpsertResult::Updated) => {
                     result.pulled_entries += 1;
-                    self.note_pulled_authorship(
+                    self.confirm_pulled_authorship(
                         EntityType::Entry,
                         &remote_entry_id,
                         row_origin.as_deref(),
-                        matches!(outcome, UpsertResult::Created),
                         current_project_id,
                         &mut result,
                     );
@@ -902,14 +917,13 @@ impl CloudSyncer {
                 }
             };
             let remote_rule_id = remote_rule.id.clone();
-            match self.upsert_rule(rule_store, remote_rule) {
-                Ok(outcome @ (UpsertResult::Created | UpsertResult::Updated)) => {
+            match self.upsert_rule(rule_store, remote_rule, row_origin.as_deref()) {
+                Ok(UpsertResult::Created | UpsertResult::Updated) => {
                     result.pulled_rules += 1;
-                    self.note_pulled_authorship(
+                    self.confirm_pulled_authorship(
                         EntityType::Rule,
                         &remote_rule_id,
                         row_origin.as_deref(),
-                        matches!(outcome, UpsertResult::Created),
                         current_project_id,
                         &mut result,
                     );
@@ -947,14 +961,13 @@ impl CloudSyncer {
                 }
             };
             let remote_skill_id = remote_skill.id.clone();
-            match self.upsert_skill(skill_store, remote_skill) {
-                Ok(outcome @ (UpsertResult::Created | UpsertResult::Updated)) => {
+            match self.upsert_skill(skill_store, remote_skill, row_origin.as_deref()) {
+                Ok(UpsertResult::Created | UpsertResult::Updated) => {
                     result.pulled_skills += 1;
-                    self.note_pulled_authorship(
+                    self.confirm_pulled_authorship(
                         EntityType::Skill,
                         &remote_skill_id,
                         row_origin.as_deref(),
-                        matches!(outcome, UpsertResult::Created),
                         current_project_id,
                         &mut result,
                     );
@@ -1145,7 +1158,12 @@ impl CloudSyncer {
         Ok(result)
     }
 
-    fn upsert_rule(&self, store: &dyn RuleStore, rule: Rule) -> Result<UpsertResult, CasError> {
+    fn upsert_rule(
+        &self,
+        store: &dyn RuleStore,
+        rule: Rule,
+        row_origin: Option<&str>,
+    ) -> Result<UpsertResult, CasError> {
         match store.get(&rule.id) {
             Ok(local) => {
                 // Compare by last_accessed or created
@@ -1167,14 +1185,19 @@ impl CloudSyncer {
                 }
             }
             Err(cas_store::StoreError::RuleNotFound(_)) => {
-                store.add(&rule)?;
+                self.create_pulled_row(EntityType::Rule, &rule.id, row_origin, || store.add(&rule))?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
         }
     }
 
-    fn upsert_skill(&self, store: &dyn SkillStore, skill: Skill) -> Result<UpsertResult, CasError> {
+    fn upsert_skill(
+        &self,
+        store: &dyn SkillStore,
+        skill: Skill,
+        row_origin: Option<&str>,
+    ) -> Result<UpsertResult, CasError> {
         match store.get(&skill.id) {
             Ok(local) => {
                 if self.remote_supersedes_local(
@@ -1201,7 +1224,7 @@ impl CloudSyncer {
             // skill-specific variant. Both mean a team member has not pulled
             // this shared skill yet and must take the insert path.
             Err(cas_store::StoreError::SkillNotFound(_) | cas_store::StoreError::NotFound(_)) => {
-                store.add(&skill)?;
+                self.create_pulled_row(EntityType::Skill, &skill.id, row_origin, || store.add(&skill))?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1240,6 +1263,7 @@ impl CloudSyncer {
         store: &dyn Store,
         entry: Entry,
         remote_updated_at: DateTime<Utc>,
+        row_origin: Option<&str>,
         fold_conflicts: &mut Vec<String>,
     ) -> Result<UpsertResult, CasError> {
         let local = match store.get(&entry.id) {
@@ -1253,12 +1277,15 @@ impl CloudSyncer {
         };
 
         let Some(local) = local else {
-            return match store.add(&entry) {
+            let created = self.create_pulled_row(EntityType::Entry, &entry.id, row_origin, || {
+                store.add(&entry)
+            });
+            return match created {
                 Ok(()) => Ok(UpsertResult::Created),
                 // A concurrent local write can win the get→add race. Resolve
                 // that row through the same LWW path instead of surfacing a
                 // duplicate-key warning for an otherwise healthy pull.
-                Err(cas_store::StoreError::EntryExists(_)) => {
+                Err(CasError::StoreErr(cas_store::StoreError::EntryExists(_))) => {
                     let local = match store.get(&entry.id) {
                         Ok(local) => local,
                         Err(cas_store::StoreError::EntryNotFound(_)) => {
@@ -1370,7 +1397,7 @@ impl CloudSyncer {
                 }
             }
             Err(cas_store::StoreError::RuleNotFound(_)) => {
-                store.add(&rule)?;
+                self.create_pulled_row(EntityType::Rule, &rule.id, row_origin, || store.add(&rule))?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1412,6 +1439,7 @@ impl CloudSyncer {
         &self,
         store: &dyn SkillStore,
         skill: Skill,
+        row_origin: Option<&str>,
         strategy: ConflictResolution,
     ) -> Result<UpsertResult, CasError> {
         match store.get(&skill.id) {
@@ -1444,7 +1472,7 @@ impl CloudSyncer {
             // Keep team and personal pulls aligned: a fresh local store may
             // represent an absent skill with either missing-row variant.
             Err(cas_store::StoreError::SkillNotFound(_) | cas_store::StoreError::NotFound(_)) => {
-                store.add(&skill)?;
+                self.create_pulled_row(EntityType::Skill, &skill.id, row_origin, || store.add(&skill))?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -2005,13 +2033,12 @@ impl CloudSyncer {
                 row_origin.as_deref(),
                 strategy,
             ) {
-                Ok(outcome @ (UpsertResult::Created | UpsertResult::Updated)) => {
+                Ok(UpsertResult::Created | UpsertResult::Updated) => {
                     result.pulled_rules += 1;
-                    self.note_pulled_authorship(
+                    self.confirm_pulled_authorship(
                         EntityType::Rule,
                         &remote_rule_id,
                         row_origin.as_deref(),
-                        matches!(outcome, UpsertResult::Created),
                         current_project_id,
                         &mut result,
                     );
@@ -2050,14 +2077,18 @@ impl CloudSyncer {
                 }
             };
             let remote_skill_id = remote_skill.id.clone();
-            match self.upsert_skill_with_strategy(skill_store, remote_skill, strategy) {
-                Ok(outcome @ (UpsertResult::Created | UpsertResult::Updated)) => {
+            match self.upsert_skill_with_strategy(
+                skill_store,
+                remote_skill,
+                row_origin.as_deref(),
+                strategy,
+            ) {
+                Ok(UpsertResult::Created | UpsertResult::Updated) => {
                     result.pulled_skills += 1;
-                    self.note_pulled_authorship(
+                    self.confirm_pulled_authorship(
                         EntityType::Skill,
                         &remote_skill_id,
                         row_origin.as_deref(),
-                        matches!(outcome, UpsertResult::Created),
                         current_project_id,
                         &mut result,
                     );
@@ -2183,6 +2214,7 @@ impl CloudSyncer {
             store,
             remote_entry,
             remote_updated_at,
+            row_origin.as_deref(),
             &mut result.memory_fold_conflicts,
         );
         if entry_revision_id.as_deref() == Some(remote_entry_id.as_str()) {
@@ -2197,13 +2229,12 @@ impl CloudSyncer {
             );
         }
         match entry_outcome {
-            Ok(outcome @ (UpsertResult::Created | UpsertResult::Updated)) => {
+            Ok(UpsertResult::Created | UpsertResult::Updated) => {
                 result.pulled_entries += 1;
-                self.note_pulled_authorship(
+                self.confirm_pulled_authorship(
                     EntityType::Entry,
                     &remote_entry_id,
                     row_origin.as_deref(),
-                    matches!(outcome, UpsertResult::Created),
                     current_project_id,
                     result,
                 );

@@ -13,7 +13,7 @@
 //! Pushes now stamp `origin_project` on these rows, so new rows arrive with
 //! their owner and a foreign one is refused at pull. A legacy row without an
 //! origin cannot be attributed. When a pull *creates* such a row locally, the
-//! row is recorded here, and every push drops queued writes for it. The row
+//! row is recorded here first, and every push drops queued writes for it. The row
 //! stays readable locally, but it is never re-published under this project.
 //!
 //! The ledger is local, never synced, and only ever written by the pull. A
@@ -31,11 +31,12 @@ use crate::error::CasError;
 pub use crate::migration::migrations::UNAUTHORED_PULL_STATEMENTS;
 
 impl SyncQueue {
-    /// Record that a pull created a row this project cannot prove it authored.
+    /// Record that a pull is creating a row this project cannot prove it
+    /// authored. Returns whether the marker is new.
     ///
-    /// Idempotent: the first reason and timestamp are kept. Any already-queued
-    /// write for the row is dropped at the same time, so nothing enqueued
-    /// before the pull can carry it outward either.
+    /// Idempotent: the first reason and timestamp are kept. Queued writes stay
+    /// until [`Self::drop_queued_pushes_for_unauthored_pulls`] runs ahead of
+    /// the next push, so a row that then fails to save loses none of them.
     pub fn record_unauthored_pull(
         &self,
         entity_type: &str,
@@ -48,10 +49,6 @@ impl SyncQueue {
                  (entity_type, entity_id, reason, recorded_at)
              VALUES (?1, ?2, ?3, ?4)",
             params![entity_type, entity_id, reason, Utc::now().to_rfc3339()],
-        )?;
-        conn.execute(
-            "DELETE FROM sync_queue WHERE entity_type = ?1 AND entity_id = ?2",
-            params![entity_type, entity_id],
         )?;
         Ok(inserted > 0)
     }

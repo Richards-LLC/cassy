@@ -147,10 +147,8 @@ fn reset_stale_preassign_holder(
 ) -> Result<(), String> {
     let agents = open_agent_store(cas_dir)
         .map_err(|e| format!("could not inspect current assignee '{holder}': {e}"))?;
-    // The holder can be stored as a name or an id (cas-7f48). Inspect every
-    // same-name row so an older stale registration cannot mask a fresh live
-    // respawn. Listing failure means ownership is uncertain and must refuse
-    // the destructive reset (cas-2327).
+    // Listing failure means ownership is uncertain and must refuse the
+    // destructive reset (cas-2327).
     let registered_agents = agents
         .list(None)
         .map_err(|e| format!("could not list current assignee '{holder}': {e}"))?;
@@ -206,9 +204,9 @@ fn reset_stale_preassign_holder(
     clear_departed_block(&*store, &task.id);
     // Reset settles only the retired identities captured above. A replacement
     // that wins between persistence and this cloud call must keep its claim.
-    let holder_name = cas_runtime::agent_liveness::assignee_agent_name(&registered_agents, holder);
-    let retired_ids: std::collections::HashSet<_> = registered_agents.iter()
-        .filter(|agent| cas_types::task_assignee_matches(Some(holder_name), "", &agent.name)).map(|agent| agent.id.clone()).collect();
+    let retired_ids: std::collections::HashSet<_> =
+        cas_runtime::agent_liveness::assignee_registrations(&registered_agents, holder)
+            .map(|agent| agent.id.clone()).collect();
     {
         let cas_dir = cas_dir.to_path_buf();
         let task_id = task.id.clone();

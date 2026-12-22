@@ -805,6 +805,7 @@ fn focused_epic_exit_state(
         let Some(assignee) = task.assignee.as_deref() else {
             continue;
         };
+        // not ownership: the display name that builds the branch and the alert
         let worker = data
             .agent_id_to_name
             .get(assignee)
@@ -812,7 +813,7 @@ fn focused_epic_exit_state(
             .unwrap_or(assignee);
         // GH #896: a delivery held for a decision is not "merge now". It
         // stays parked without keeping the stall relay firing.
-        if held_workers.contains(worker) {
+        if held_workers.iter().any(|held| super::task_assigned_to_worker(data, task, held)) {
             continue;
         }
         if classify_delivery_hold(task, worker).is_some() {
@@ -2684,13 +2685,11 @@ impl DirectorEventDetector {
     /// assignment/completion templates are worker-directed lifecycle traffic;
     /// accepting the supervisor here turns a supervisor-owned gate into a
     /// self-assignment followed by a bogus worker-complete notice.
-    fn is_factory_worker(&self, agent_id: &str, data: &DirectorData) -> bool {
-        let name = data
-            .agent_id_to_name
-            .get(agent_id)
-            .map(|name| name.as_str())
-            .unwrap_or(agent_id);
-        self.is_worker_agent_name(name)
+    fn is_factory_worker(&self, assignee: &str, data: &DirectorData) -> bool {
+        self.worker_names.iter().any(|worker| {
+            self.is_worker_agent_name(worker)
+                && super::prompts::assignee_is_worker(data, Some(assignee), worker)
+        })
     }
 
     /// Check if an agent name belongs to this factory session

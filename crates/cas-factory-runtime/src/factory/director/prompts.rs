@@ -98,7 +98,11 @@ fn live_worker_session_id(data: &DirectorData, worker_name: &str) -> Option<Stri
 }
 
 pub fn task_assigned_to_worker(data: &DirectorData, task: &TaskSummary, worker: &str) -> bool {
-    let assignee = task.assignee.as_deref();
+    assignee_is_worker(data, task.assignee.as_deref(), worker)
+}
+
+/// Whether a stored assignee means this session's worker, by name or by id.
+pub(crate) fn assignee_is_worker(data: &DirectorData, assignee: Option<&str>, worker: &str) -> bool {
     cas_types::task_assignee_matches(assignee, "", worker)
         || data
             .agent_id_to_name

@@ -206,25 +206,24 @@ pub fn has_live_agent_named<'a>(agents: impl IntoIterator<Item = &'a Agent>, nam
         .any(|agent| agent.name == name && evaluate_supervision_liveness(agent).is_live())
 }
 
-/// The registered name of the agent `assignee` means, whether it is stored as
-/// an id or a name. An unregistered assignee is returned unchanged.
-pub fn assignee_agent_name<'a>(agents: &'a [Agent], assignee: &'a str) -> &'a str {
-    agents
+/// Every registration of the worker `assignee` means.
+///
+/// A stored id means that agent and any row with its name in the same factory
+/// session, so a respawn that kept the name counts and a same-name worker in
+/// another session does not. A stored name can only mean every row with it.
+pub fn assignee_registrations<'a>(agents: &'a [Agent], assignee: &'a str) -> impl Iterator<Item = &'a Agent> {
+    let holder = agents
         .iter()
-        .find(|agent| cas_types::task_assignee_matches(Some(assignee), &agent.id, ""))
-        .map_or(assignee, |agent| agent.name.as_str())
+        .find(|agent| cas_types::task_assignee_matches(Some(assignee), &agent.id, ""));
+    agents.iter().filter(move |agent| match holder {
+        Some(holder) => agent.name == holder.name && agent.factory_session == holder.factory_session,
+        None => cas_types::task_assignee_matches(Some(assignee), "", &agent.name),
+    })
 }
 
-/// Whether a live agent holds a task assigned to `assignee`, stored as an id or a name.
-///
-/// Every row with the holder's name counts, so an older stale registration
-/// cannot mask a live respawn that kept the name.
+/// Whether a live worker holds a task assigned to `assignee`, stored as an id or a name.
 pub fn has_live_assignee(agents: &[Agent], assignee: &str) -> bool {
-    let name = assignee_agent_name(agents, assignee);
-    agents.iter().any(|agent| {
-        cas_types::task_assignee_matches(Some(name), "", &agent.name)
-            && evaluate_supervision_liveness(agent).is_live()
-    })
+    assignee_registrations(agents, assignee).any(|agent| evaluate_supervision_liveness(agent).is_live())
 }
 
 /// Live factory worker for roster agreement (`worker_status` ↔ `agent_list`).

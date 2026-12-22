@@ -264,12 +264,16 @@ fn execute_worker_checkpoint_push() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Whether `task` is assigned to `worker`, by name or by its agent id.
+/// Whether `task` is assigned to `worker`, by name or by its agent id in this factory session.
 fn assigned_to(root: &Path, task: &cas_types::Task, worker: &str) -> bool {
     let assignee = task.assignee.as_deref();
+    let session = std::env::var("CAS_FACTORY_SESSION").ok().filter(|session| !session.is_empty());
+    let same_session = |agent: &cas_types::Agent| {
+        session.as_deref().zip(agent.factory_session.as_deref()).is_none_or(|(own, theirs)| own == theirs)
+    };
     cas_types::task_assignee_matches(assignee, "", worker)
         || store::open_agent_store(root).ok().and_then(|agents| agents.list(None).ok()).is_some_and(|agents| agents
-            .iter().any(|agent| agent.name == worker && cas_types::task_assignee_matches(assignee, &agent.id, "")))
+            .iter().any(|agent| agent.name == worker && same_session(agent) && cas_types::task_assignee_matches(assignee, &agent.id, "")))
 }
 
 /// cas-c08d: the H-39/H-40 hooks have already matched the branch to the one

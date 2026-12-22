@@ -241,7 +241,7 @@ async fn shared_checkout_handoff_names_the_recorder_only_with_delivery_commits_c
 #[tokio::test]
 async fn recovering_a_branch_is_not_implementing_it_cas_f739() {
     let mut env = TestEnvGuard::temp_home();
-    let fx = fixture(&mut env);
+    let mut fx = fixture(&mut env);
     let root = fx.repo.join(".cas");
     let tasks = open_task_store(&root).unwrap();
     let agents = open_agent_store(&root).unwrap();
@@ -316,6 +316,11 @@ async fn recovering_a_branch_is_not_implementing_it_cas_f739() {
     lease(supervisor, "Task started", "graceful_shutdown");
     fx.reject(serde_json::json!({}), "no self-review").await;
     sql.execute("DELETE FROM task_lease_history WHERE id > (SELECT max(id) - 2 FROM task_lease_history)", []).unwrap();
+
+    // The delivery ships.
+    git(&fx.repo, &["checkout", "-q", "main"]);
+    git(&fx.repo, &["merge", "-q", "--no-ff", "-m", "Merge delivery", parked]);
+    fx.staging = git(&fx.repo, &["rev-parse", "HEAD"]);
 
     // Recovered and nothing added: v5.16.0's record, then the current one.
     let current = format!("{}{head}", cas_store::BRANCH_RECOVERY_COMPLETED);

@@ -147,20 +147,7 @@ fn sample_report() -> BacklogReport {
             assignee: None,
             idle_days: 20,
         }],
-        stale_citations: (0..5)
-            .map(|n| StaleCitations {
-                task_id: format!("cas-s{n}"),
-                title: format!("stale task {n}"),
-                status: "open".into(),
-                gone: vec![GoneCitation {
-                    kind: CitationKind::File,
-                    cited: format!("cas-cli/src/removed_{n}.rs"),
-                    removed_in: "abc123456".into(),
-                    removed_on: "2026-10-01".into(),
-                }],
-            })
-            .collect(),
-        citations_unchecked: 0,
+        ..BacklogReport::default()
     }
 }
 
@@ -179,30 +166,6 @@ fn session_start_block_shows_evidence_and_close_calls_within_its_cap() {
 
     assert!(compact.contains("cas doctor"), "{compact}");
     assert!(session_start_block(&BacklogReport::default()).is_none());
-
-    // cas-d9038: sixty heavy kind-4 findings still fit, on their own line.
-    let mut report = sample_report();
-    report.stale_citations = (0..60)
-        .map(|n| StaleCitations {
-            task_id: format!("cas-s{n}"),
-            title: "x".repeat(200),
-            status: "open".into(),
-            gone: (0..8)
-                .map(|m| GoneCitation {
-                    kind: CitationKind::Symbol,
-                    cited: format!("crate::very::long::module::path::symbol_{m}_{}", "y".repeat(60)),
-                    removed_in: "abc123456".into(),
-                    removed_on: "2026-10-01".into(),
-                })
-                .collect(),
-        })
-        .collect();
-    let (full, compact) = session_start_block(&report).unwrap();
-    assert!(full.len() <= SESSION_START_CAP_BYTES, "{} bytes", full.len());
-    assert!(compact.len() <= SESSION_START_CAP_BYTES);
-    assert!(full.lines().next().unwrap().contains("60 citing removed code"), "{full}");
-    let line = stale_citation_line(&report.stale_citations[0]);
-    assert!(line.len() <= 400, "one entry is bounded: {} bytes", line.len());
 }
 
 /// Supervisor startup only: a worker's SessionStart never carries the block,

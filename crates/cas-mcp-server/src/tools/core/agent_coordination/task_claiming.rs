@@ -94,7 +94,7 @@ impl CasCore {
         if is_supervisor && task.task_type != crate::types::TaskType::Epic {
             let assignee_inactive = if let Some(assignee_id) = task.assignee.as_deref() {
                 super::super::task::resolve_agent_identity(agent_store.as_ref(), assignee_id)
-                    .map(|a| !a.is_alive() || a.is_heartbeat_expired(300))
+                    .map(|a| !cas_runtime::agent_liveness::holds_its_work(&a))
                     .unwrap_or(true) // assignee not found → treat as inactive
             } else {
                 // No assignee at all → treat as orphaned
@@ -161,7 +161,7 @@ impl CasCore {
                         agent_store.as_ref(),
                         &prev_assignee,
                     )
-                        .map(|a| !a.is_alive() || a.is_heartbeat_expired(300))
+                        .map(|a| !cas_runtime::agent_liveness::holds_its_work(&a))
                         .unwrap_or(true);
 
                 if can_reclaim {
@@ -819,49 +819,40 @@ impl CasCore {
 
         // cas-86c5: Alive-worker safety guard.
         //
-        // If the task has an assignee whose heartbeat is within WORKER_STALE_SECS
-        // (30s), the worker is likely active mid-turn — resetting would orphan
-        // their in-flight work (observed incident: cas-2fb6/happy-fox-41 reset
-        // during an xhigh investigation phase). Warn and abort unless the caller
-        // explicitly passes `force=true`.
+        // A live assignee may be mid-turn, so a reset would orphan its in-flight
+        // work (observed incident: cas-2fb6/happy-fox-41 reset during an xhigh
+        // investigation phase). A long turn sends no heartbeat, so a live
+        // process counts as well as a fresh heartbeat (cas-9f8e). Refuse unless
+        // the caller explicitly passes `force=true`.
         //
-        // An orphaned task (no assignee, or assignee with a stale/dead heartbeat)
-        // is unaffected — this is the intended dead-session recovery path.
+        // An orphaned task (no assignee, or a dead one) is unaffected: this is
+        // the intended dead-session recovery path.
         // gate[G-134 reset]: Live worker reset safety guard
-        let reset_override = req.force.unwrap_or(false) && task.assignee.as_deref()
-            .and_then(|assignee| super::super::task::resolve_agent_identity(agent_store.as_ref(), assignee))
-            .is_some_and(|agent| (chrono::Utc::now()-agent.last_heartbeat).num_seconds() <= crate::tools::service::factory_ops::WORKER_STALE_SECS);
-        if !req.force.unwrap_or(false) {
-            if let Some(ref assignee) = task.assignee {
-                // Resolve either the display name or opaque id. The registry
-                // includes all statuses so we can check the raw heartbeat
-                // even for agents marked stale.
-                if let Some(agent) =
-                    super::super::task::resolve_agent_identity(agent_store.as_ref(), assignee)
-                {
-                    use crate::tools::service::factory_ops::WORKER_STALE_SECS;
-                    let elapsed = (chrono::Utc::now() - agent.last_heartbeat).num_seconds();
-                    if elapsed <= WORKER_STALE_SECS {
-                        return Ok(Self::success(crate::gates::refusal_tag("G-134", format!(
-                            "SAFETY GUARD: task {} is assigned to '{}' whose heartbeat is {}s ago \
-                             (threshold: {}s) — the worker appears to be ALIVE and may be actively \
-                             working this task. Resetting now would orphan their in-flight work.\n\n\
-                             • To confirm the worker is safe to reset, check `worker_status` for \
-                               '{}' (look for fresh heartbeat + recent activity events).\n\
-                             • To reset anyway (e.g. the worker is stuck in a loop), pass \
-                               `force=true`:\n\
-                               {tool_prefix}task action=reset id={} force=true",
-                            req.task_id,
-                            assignee,
-                            elapsed,
-                            WORKER_STALE_SECS,
-                            assignee,
-                            req.task_id,
-                            tool_prefix = crate::tools::core::guidance::caller_prefix()
-                        ))));
-                    }
-                }
-            }
+        let live_assignee = task
+            .assignee
+            .as_deref()
+            .and_then(|assignee| {
+                super::super::task::resolve_agent_identity(agent_store.as_ref(), assignee)
+            })
+            .filter(|agent| {
+                cas_runtime::agent_liveness::evaluate_supervision_liveness(agent).is_live()
+            });
+        let reset_override = req.force.unwrap_or(false) && live_assignee.is_some();
+        if !req.force.unwrap_or(false)
+            && let Some(agent) = &live_assignee
+        {
+            return Ok(Self::success(crate::gates::refusal_tag("G-134", format!(
+                "SAFETY GUARD: task {id} is assigned to '{name}', which is ALIVE (last heartbeat \
+                 {elapsed}s ago) and may be working on it. Resetting now would orphan its \
+                 in-flight work.\n\n\
+                 • To confirm the worker is safe to reset, check `worker_status` for '{name}'.\n\
+                 • To reset anyway (e.g. the worker is stuck in a loop), pass `force=true`:\n\
+                 {tool_prefix}task action=reset id={id} force=true",
+                id = req.task_id,
+                name = agent.name,
+                elapsed = cas_runtime::agent_liveness::agent_heartbeat_age_secs(agent),
+                tool_prefix = crate::tools::core::guidance::caller_prefix()
+            ))));
         }
 
         // Force-release any active lease on the task (no ownership check).

@@ -186,7 +186,8 @@ pub fn read(
             && !data.ready_tasks.iter().chain(&data.in_progress_tasks).any(|task|
                 task.assignee.as_deref().is_some_and(|id| id == worker.id || id == worker.name))
             && agents.iter().find(|agent| agent.id == worker.id).is_some_and(|agent| {
-                Application.waiting_for_input(cas_dir, agent, now, config.factory().stall_threshold_secs as i64)
+                Application.waiting_for_input(cas_dir, agent, now,
+                    cas_factory::agent_stall_threshold_secs(agent, config.factory().stall_threshold_secs as i64))
             })
     }));
     // gate[W-11 watchdog]: QA walk critical-path split hint (qa-split)

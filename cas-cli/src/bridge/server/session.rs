@@ -358,6 +358,7 @@ fn session_agents<T>(
                     .ok()
                     .flatten(),
                 liveness: (agent.role == AgentRole::Worker).then(|| {
+                    let stall_secs = cas_factory::agent_stall_threshold_secs(&agent, stall_secs);
                     (services.worker_liveness)(root, &agent, now, stall_secs).to_string()
                 }),
                 current_task: task.map(|task| task.id.clone()),

@@ -849,22 +849,6 @@ fn unverified_death_without_identity(
     state
 }
 
-/// Parse the process `state` (field 3) out of a raw `/proc/<pid>/stat` line,
-/// `true` iff it's `Z` (zombie). Same comm-parsing caveat as
-/// `daemon::parse_starttime_from_stat` (`comm` is parenthesized and may
-/// itself contain spaces/parens) — split on the LAST `)` before reading
-/// fields from the tail. Field 3 is the first field after the parens.
-#[cfg(target_os = "linux")]
-fn is_zombie_state(raw: &str) -> bool {
-    let Some(last_paren) = raw.rfind(')') else {
-        return false;
-    };
-    let Some(tail) = raw.get(last_paren + 1..) else {
-        return false;
-    };
-    tail.trim_start().split_whitespace().next() == Some("Z")
-}
-
 fn format_state_human(state: &WorkerLivenessState, ev: &WorkerEvidence) -> String {
     let mut s = format!("state: {}\n", state.label());
     // cas-4513 maintainability P3: render pid as a bare integer so
@@ -1893,26 +1877,6 @@ mod tests {
             |_: u32| false,
         );
         assert_eq!(state, WorkerLivenessState::Alive);
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn is_zombie_state_parses_z_state_from_stat_line() {
-        // Pure-function coverage independent of a real /proc round-trip.
-        // Synthetic stat line: "pid (comm) state ppid ...".
-        assert!(is_zombie_state("1234 (sh) Z 1 1234 1234 0 -1 ..."));
-        assert!(!is_zombie_state("1234 (sh) R 1 1234 1234 0 -1 ..."));
-        assert!(!is_zombie_state("1234 (sh) S 1 1234 1234 0 -1 ..."));
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn is_zombie_state_handles_comm_with_parens_and_spaces() {
-        // comm can itself contain spaces/parens — must split on the LAST
-        // `)`, same caveat as daemon::parse_starttime_from_stat.
-        assert!(is_zombie_state(
-            "1234 (my (weird) proc) Z 1 1234 1234 0 -1 ..."
-        ));
     }
 
     #[test]

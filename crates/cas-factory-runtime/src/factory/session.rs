@@ -7,7 +7,7 @@
 //! `cas_factory::SessionSummary`.
 
 use crate::factory::protocol::{AgentInfo, SessionMetadata};
-use cas_delivery::factory_wire::session::{is_process_running, same_session_birth};
+use cas_delivery::factory_wire::session::same_session_birth;
 pub use cas_delivery::factory_wire::session::{
     EndedSession, daemon_identity_is_live, supervisor_end_is_current,
 };

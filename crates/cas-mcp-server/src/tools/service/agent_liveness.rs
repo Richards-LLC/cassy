@@ -66,6 +66,18 @@ mod tests {
     }
 
     #[test]
+    fn a_quiet_live_process_holds_its_work_at_every_window_cas_9f8e() {
+        for age in [100, 400] {
+            let mut quiet = worker(AgentStatus::Active, age);
+            quiet.name = "cas-9f8e-no-such-process".into();
+            assert_eq!(cas_runtime::agent_liveness::holds_its_work(&quiet), age < 300);
+            quiet.pid = Some(std::process::id());
+            assert!(cas_runtime::agent_liveness::holds_its_work(&quiet), "{age}s");
+            assert!(evaluate_supervision_liveness(&quiet).is_live(), "{age}s");
+        }
+    }
+
+    #[test]
     fn live_fresh_heartbeat_is_live() {
         let a = worker(AgentStatus::Active, 5);
         assert_eq!(

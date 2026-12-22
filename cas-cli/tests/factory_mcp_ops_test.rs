@@ -5173,6 +5173,9 @@ async fn test_9829_worker_status_marks_stalled_worker_with_in_progress_task() {
     );
 }
 
+#[path = "factory_mcp_ops_test/quiet_worker_status.rs"]
+mod quiet_worker_status;
+
 // =============================================================================
 // cas-2e81: orphan InProgress + death/lease-expiry signal
 // =============================================================================

@@ -38,10 +38,12 @@ pub fn handle_permission_request(
     //     factory agents will bypass it. See FACTORY_AUTO_APPROVE_TOOLS
     //     doc comment in pre_tool.rs for the full consumer list.
     //
-    // Runs BEFORE the cas_root check because CAS_AGENT_ROLE is pure env,
-    // no store access required.
+    // Runs BEFORE the cas_root check because the role needs no store access.
+    // Only a known role is approved: a blank or unrecognised CAS_AGENT_ROLE
+    // must leave the question with the operator (cas-9f8e).
     // ========================================================================
-    let is_factory_agent = std::env::var("CAS_AGENT_ROLE").is_ok();
+    let is_factory_agent =
+        crate::harness_policy::is_worker(input) || crate::harness_policy::is_supervisor(input);
     if is_factory_agent && FACTORY_AUTO_APPROVE_TOOLS.contains(&tool_name) {
         eprintln!(
             "cas: PermissionRequest factory auto-approve for {tool_name}"

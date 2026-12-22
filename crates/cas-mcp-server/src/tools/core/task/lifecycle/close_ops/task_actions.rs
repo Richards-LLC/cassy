@@ -391,9 +391,7 @@ impl CasCore {
         };
 
         let bypass_requested = req.supervisor_override.unwrap_or(false);
-        let alive_result = |agent: &cas_types::Agent| {
-            agent.is_alive() && !agent.is_heartbeat_expired(ASSIGNEE_STALE_SECS)
-        };
+        let alive_result = cas_runtime::agent_liveness::holds_its_work;
         let stale_minutes = |agent: &cas_types::Agent| {
             chrono::Utc::now()
                 .signed_duration_since(agent.last_heartbeat)

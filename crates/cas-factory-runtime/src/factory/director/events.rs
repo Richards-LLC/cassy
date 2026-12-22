@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use super::integration;
 use crate::factory::director::data::{AgentSummary, DirectorData, TaskSummary};
+use cas_factory::effective_stall_threshold_secs;
 use cas_types::TaskStatus;
 use chrono::{DateTime, Utc};
 
@@ -898,30 +899,6 @@ pub const FRESH_HEARTBEAT_SECS: i64 = 60;
 /// 120s gives one comfortable "between tasks" turn window at the 2s refresh
 /// rate without masking a genuinely stalled worker.
 pub const RECENT_ACTIVITY_SECS: i64 = 120;
-
-/// Scale the base stall threshold by a worker's configured reasoning effort
-/// (cas-09d0). A high/xhigh-effort worker's read-and-think phase routinely
-/// runs longer before producing a checkpoint-class event (file edit, commit,
-/// subagent spawn) than a low/minimal-effort worker's — using one flat
-/// threshold for every worker means the workers most likely to have a long,
-/// legitimate silent-reasoning phase are also the ones most likely to trip a
-/// false stall. `None` (effort unknown/unset) scales as 1.0x, the pre-cas-09d0
-/// behavior.
-pub fn effective_stall_threshold_secs(
-    base_secs: u64,
-    effort: Option<cas_mux::Effort>,
-) -> u64 {
-    let multiplier = match effort {
-        None | Some(cas_mux::Effort::Minimal) | Some(cas_mux::Effort::Low) => 1.0,
-        Some(cas_mux::Effort::Medium) => 1.5,
-        Some(cas_mux::Effort::High) => 2.0,
-        Some(cas_mux::Effort::XHigh) => 3.0,
-        // cas-556a: max has no token ceiling, so a quiet pane is even less
-        // evidence of a stall than at xhigh.
-        Some(cas_mux::Effort::Max) => 4.0,
-    };
-    ((base_secs as f64) * multiplier).round() as u64
-}
 
 /// Number of consecutive refresh ticks an agent must appear idle before
 /// WorkerIdle is emitted.

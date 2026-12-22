@@ -9,6 +9,7 @@ mod depth_light_close;
 mod double_close;
 mod gate;
 mod aliases;
+mod mid_turn_reset;
 mod operations;
 mod peer_claims;
 mod qa_evidence_gate;

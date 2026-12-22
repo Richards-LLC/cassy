@@ -503,22 +503,23 @@ fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_ca
             .peek_for_targets(&[&name], Some("lifecycle-factory"), 100).unwrap()
     };
     // A confirmed clear keeps the agent ID and moves the Claude session, whose
-    // statusline reports the window; the limit is 80% of it.
+    // statusline reports the 1M model window. Claude compacts in the 400,000
+    // its launch pins, so the limit is 80% of that (cas-36ded6aa).
     worker.cc_session_id = Some("claude-session-cleared".into());
     crate::store::open_agent_store(&root).unwrap().update(&worker).unwrap();
     crate::supervisor_auto_clear::record_harness_window(&root, "claude-session-cleared", 1_000_000);
-    assert!(measure(&worker, 799_999).is_empty());
-    let rows = measure(&worker, 800_000);
+    assert!(measure(&worker, 319_999).is_empty());
+    let rows = measure(&worker, 320_000);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].origin, Some(cas_store::QueueOrigin::Daemon));
-    assert!(rows[0].prompt.contains("(worker limit 800000; 80% of the 1000000-token model window)"), "{}", rows[0].prompt);
+    assert!(rows[0].prompt.contains("(worker limit 320000; 80% of the 400000-token model window)"), "{}", rows[0].prompt);
     // The worker's MCP notice reads the same decision.
     let notice = |agent: &Agent| crate::mcp::tools::service::factory_ops::worker_context_notice(
         &root, agent, Some(&transcript));
     let told = notice(&worker).unwrap();
-    assert!(told.contains("Checkpoint limit 800000 input tokens"), "{told}");
+    assert!(told.contains("Checkpoint limit 320000 input tokens"), "{told}");
 
-    // The restart on the same task starts with 600,000 tokens of context,
+    // The restart on the same task starts with 200,000 tokens of context,
     // before its harness has reported a window.
     let mut restarted = Agent::new_with_role("claude-session-2".into(), worker.name.clone(), AgentRole::Worker);
     restarted.factory_session = worker.factory_session.clone();
@@ -527,21 +528,21 @@ fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_ca
     let told = |agent: &Agent| notice(agent).is_some_and(|text| text.contains("Checkpoint limit"));
     // Until the daemon measures the restart, its notice never says checkpoint,
     // even over a record that cannot be read.
-    usage(600_000);
+    usage(200_000);
     assert!(!told(&restarted));
     std::fs::write(root.join("worker-checkpoints/lifecycle-factory").join(format!("{}.json", task.id)), "").unwrap();
     assert!(!told(&restarted));
-    assert_eq!(measure(&restarted, 600_000).len(), 1, "the restart's baseline is recorded, not nudged");
-    // The window arrives after the baseline: the threshold is 600,000 plus half
-    // of 80% of 1M, not the 700,000 the 200,000 fallback gave.
+    assert_eq!(measure(&restarted, 200_000).len(), 1, "the restart's baseline is recorded, not nudged");
+    // The window arrives after the baseline: the threshold is 200,000 plus half
+    // of 320,000, not the 300,000 the 200,000 fallback gave.
     crate::supervisor_auto_clear::record_harness_window(&root, &restarted.id, 1_000_000);
-    for input in [800_000, 999_999] {
+    for input in [320_000, 359_999] {
         assert_eq!(measure(&restarted, input).len(), 1, "{input}: within the margin over its restart");
         assert!(!told(&restarted), "{input}");
     }
-    assert_eq!(measure(&restarted, 1_000_000).len(), 2, "grown by half the limit: checkpoint again");
+    assert_eq!(measure(&restarted, 360_000).len(), 2, "grown by half the limit: checkpoint again");
     let told = notice(&restarted).unwrap();
-    assert!(told.contains("Checkpoint limit 1000000 input tokens"), "{told}");
+    assert!(told.contains("Checkpoint limit 360000 input tokens"), "{told}");
 }
 
 #[test]

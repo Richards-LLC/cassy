@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn cas_569f_claude_role_options_and_cas_only_scope() {
     let mut env = TestEnvGuard::temp_home();
-    env.set("CAS_FACTORY_CLAUDE_SUPPORTED_FLAGS", "--name,--remote-control,--fallback-model,--mcp-config,--strict-mcp-config");
+    env.set("CAS_FACTORY_CLAUDE_SUPPORTED_FLAGS", "--name,--remote-control,--fallback-model,--autocompact,--mcp-config,--strict-mcp-config");
     env.set("CAS_FACTORY_NICE_WORKER", "0");
     let project = tempfile::tempdir().unwrap();
     let root = project.path().join(".cas");
@@ -26,6 +26,7 @@ fn cas_569f_claude_role_options_and_cas_only_scope() {
         let value = |flag| pane.args.windows(2).find(|pair| pair[0] == flag).map(|pair| pair[1].as_str());
         assert_eq!(value("--name"), Some(name.as_str()));
         assert_eq!(value("--fallback-model"), Some("sonnet"));
+        assert_eq!(value("--autocompact"), Some("400000"), "a release cannot move the size Cassy's limits derive from");
         if env_value(pane, "CAS_AGENT_ROLE") == Some("worker") {
             assert!(!pane.args.iter().any(|arg| arg == "--remote-control"));
             assert!(pane.args.iter().any(|arg| arg == "--strict-mcp-config"));
@@ -97,7 +98,7 @@ fn cas_569f_defaults_and_native_cas_preserve_environment_denials() {
     });
     for (_, pane) in configs {
         assert!(env_value(&pane, "CAS_FACTORY_WORKER_LAUNCH_ERROR").is_none());
-        for absent in ["--name", "--remote-control", "--fallback-model"] {
+        for absent in ["--name", "--remote-control", "--fallback-model", "--autocompact"] {
             assert!(!pane.args.contains(&absent.to_string()));
         }
         if env_value(&pane, "CAS_AGENT_ROLE") == Some("worker") {

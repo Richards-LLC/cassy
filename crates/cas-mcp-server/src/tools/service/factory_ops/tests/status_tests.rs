@@ -1635,6 +1635,9 @@ fn read_context_usage_from_tail_takes_last_entry() {
     )
     .unwrap();
 
+    // cas-36ded6aa: one large tool result after the usage record hid it from an 8 KB read.
+    writeln!(tmp.as_file(), r#"{{"type":"user","message":{{"content":"{}"}}}}"#, "x".repeat(100_000)).unwrap();
+
     let total = read_context_usage_from_tail(path).expect("should parse usage");
     assert_eq!(total, 9_000, "last entry's total should win");
 }

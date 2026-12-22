@@ -2260,6 +2260,21 @@ mod tests {
     }
 
     #[test]
+    fn a_close_intent_alone_survives_serialization() {
+        let mut task = Task::new("cas-intent".to_string(), "Close intent only".to_string());
+        assert!(serde_json::to_value(&task).unwrap().get("deliverables").is_none());
+        let intent = NoDeliveryCloseIntent {
+            dispatch_id: "close-1".into(),
+            reason: "answered in notes".into(),
+            assignee: None,
+            no_code_proof: None,
+        };
+        task.deliverables.no_delivery_close_intent = Some(intent.clone());
+        let decoded: Task = serde_json::from_value(serde_json::to_value(&task).unwrap()).unwrap();
+        assert_eq!(decoded.deliverables.no_delivery_close_intent, Some(intent));
+    }
+
+    #[test]
     fn historical_factory_anchors_round_trip_without_affecting_legacy_rows() {
         let mut task = Task::new(
             "cas-historical-anchor".to_string(),

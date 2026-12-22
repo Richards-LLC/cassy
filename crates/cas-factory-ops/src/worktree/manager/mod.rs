@@ -521,8 +521,11 @@ impl WorktreeManager {
             // would actually touch. Operator residue elsewhere in a shared
             // checkout (stray `.claude/` edits, unrelated scripts) is none
             // of this merge's business and must not refuse it.
+            //
+            // cas-43d5b: a publishing merge writes nothing here. It keeps the
+            // operator's files when this checkout follows it, so it skips this.
             let target_dirty = self.git.classify_dirty_status(&self.repo_root)?;
-            if target_dirty.is_blocked() {
+            if publication.is_none() && target_dirty.is_blocked() {
                 let merge_paths = self
                     .git
                     .merge_touched_paths(&worktree.parent_branch, incoming);

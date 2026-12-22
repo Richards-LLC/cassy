@@ -229,7 +229,6 @@ mod tests {
             #[cfg(unix)]
             socket_path: |p| p.to_path_buf(),
             authoritative_agents: |agents| agents,
-            supervisor_live: |_| true,
             worker_stale_secs: 30,
             quality_reports: |_, _| Ok(serde_json::Value::Null),
             end_session: |_| Ok(None),

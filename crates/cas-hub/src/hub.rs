@@ -1160,7 +1160,7 @@ pub fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSes
         machine_online: Some(true),
         project_dir: session.metadata.project_dir.clone(),
         supervisor: session.metadata.supervisor.name.clone(),
-        workers: factory_host().project_worker_names(session),
+        workers: session.project_worker_names(),
         epic_id: session.metadata.epic_id.clone(),
         ws_port: session.metadata.ws_port,
         liveness: if !session.is_running {
@@ -1170,7 +1170,7 @@ pub fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSes
         } else {
             DaemonLiveness::Live
         },
-        dormant: !has_live_supervisor(session, hooks),
+        dormant: !has_live_supervisor(session),
         standby: false,
         ended: None,
         dismissed: false,
@@ -1253,7 +1253,7 @@ fn supervisor_account(session: &SessionInfo) -> Option<SupervisorAccount> {
 /// pane's harness is responsive. Require the worker_status fresh-heartbeat
 /// band (a surviving process alone is not a reachable conversation), scoped to the
 /// recorded supervisor name.
-fn has_live_supervisor(session: &SessionInfo, hooks: &HubRuntimeHooks) -> bool {
+fn has_live_supervisor(session: &SessionInfo) -> bool {
     let supervisor_name = session.metadata.supervisor.name.trim();
     if supervisor_name.is_empty() {
         return false;
@@ -1271,7 +1271,7 @@ fn has_live_supervisor(session: &SessionInfo, hooks: &HubRuntimeHooks) -> bool {
         agent.role == cas_types::AgentRole::Supervisor
             && agent.factory_session.as_deref() == Some(session.name.as_str())
             && agent.name == supervisor_name
-            && (hooks.supervisor_live)(agent)
+            && cas_runtime::agent_liveness::supervisor_card_live(agent)
     })
 }
 

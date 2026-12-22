@@ -1656,6 +1656,7 @@ impl CasCore {
         // cas-38e7: epics no longer need a full-suite journey receipt; the
         // merge queue runs the journeys once.
         let mut registry_upkeep_notices = Vec::new();
+        let mut smell_note = None;
         let mut fast_lane_receipt_passed = false;
         let mut visual_park_files = Vec::new();
         if !task.is_terminal()
@@ -1761,9 +1762,21 @@ impl CasCore {
                 close_notes.record(&mut task, &note);
                 registry_upkeep_notices.push(note);
             }
-            if let Some(note) = added_sleeps::at_park(&evidence_repo, &resolved_parent_branch, rule_head.as_deref()) {
-                close_notes.record(&mut task, &note);
-                registry_upkeep_notices.push(note);
+            let (waits, note) = added_test_smells::at_park(&evidence_repo, &resolved_parent_branch, rule_head.as_deref());
+            smell_note = note;
+            if let Some(note) = &smell_note {
+                close_notes.record(&mut task, note);
+            }
+            match waits {
+                Some(message) if supervisor_override => {
+                    accepted_override_codes.push("G-180");
+                    close_notes.record(&mut task, &format!(
+                        "✅ DECISION added fixed waits waived by supervisor override: {}. Waived refusal: {message}",
+                        req.reason.as_deref().unwrap_or("").trim()
+                    ));
+                }
+                Some(message) => gate_refusals.push(message),
+                None => {}
             }
             // cas-4b33: journey registry upkeep (G-49) runs as the lane lint
             // and CODEMAP/PRODUCT_OVERVIEW are regenerated at release prep, so
@@ -2224,6 +2237,11 @@ impl CasCore {
                     let msg = format!("{msg}{impact_warning}{}", evidence_warning.unwrap_or_default());
                     let msg = match allocation_warning {
                         Some(warning) => format!("{msg}\n\n{warning}"),
+                        None => msg,
+                    };
+                    // The code would count this accepted park as a refusal.
+                    let msg = match &smell_note {
+                        Some(note) => format!("{msg}\n\n{}", note.trim_end_matches("\n\n[G-180]")),
                         None => msg,
                     };
                     let artifacts_root = self.load_config().factory().artifacts_root;

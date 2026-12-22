@@ -5,6 +5,7 @@
 //! independently from command parsing.
 
 use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use crate::error::CoreError;
@@ -54,24 +55,45 @@ pub fn transform_agents_md(source: &str) -> String {
 
 /// Synchronize every CLAUDE.md below `project_root` with its adjacent AGENTS.md.
 ///
+/// `repository_files` are the CLAUDE.md paths a repository owns, relative to
+/// `project_root`; each must exist. Without a repository, pass `None` to walk
+/// the directories. A repository is never walked: other processes create and
+/// delete untracked directories in it, and one that vanishes fails the walk.
+///
 /// Build products and VCS metadata are ignored so a project checkout is the
 /// source boundary, rather than every nested dependency checkout it contains.
 pub fn sync_agents_md(
     project_root: &Path,
+    repository_files: Option<Vec<PathBuf>>,
     mode: AgentsMdSyncMode,
 ) -> Result<AgentsMdSyncReport, CoreError> {
     let mut sources = Vec::new();
-    discover_claude_md(project_root, &mut sources)?;
+    if let Some(paths) = repository_files {
+        for path in paths {
+            if path.iter().any(ignored_directory) {
+                continue;
+            }
+            let source = project_root.join(path);
+            // Like the walk, skip a symlink: it may point at AGENTS.md itself.
+            if fs::symlink_metadata(&source).map_err(at(&source))?.is_file() {
+                sources.push(source);
+            }
+        }
+    } else {
+        discover_claude_md(project_root, &mut sources)?;
+    }
     sources.sort();
+    sources.dedup();
 
     let mut files = Vec::with_capacity(sources.len());
     for source in sources {
-        let source_text = fs::read_to_string(&source)?;
+        let source_text = fs::read_to_string(&source).map_err(at(&source))?;
         let output = source.with_file_name("AGENTS.md");
         // A CLAUDE.md that imports `@AGENTS.md` makes AGENTS.md the canonical
         // file (skills audit D3): there is nothing to generate, and writing
         // would overwrite the source of truth.
         if imports_agents_md(&source_text) {
+            fs::metadata(&output).map_err(at(&output))?;
             files.push(AgentsMdFileReport {
                 source,
                 output,
@@ -80,11 +102,15 @@ pub fn sync_agents_md(
             continue;
         }
         let generated = transform_agents_md(&source_text);
-        let current = fs::read_to_string(&output).ok();
+        let current = match fs::read_to_string(&output) {
+            Ok(text) => Some(text),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(at(&output)(error)),
+        };
         let changed = current.as_deref() != Some(generated.as_str());
 
         if changed && mode == AgentsMdSyncMode::Write {
-            fs::write(&output, generated)?;
+            fs::write(&output, generated).map_err(at(&output))?;
         }
 
         files.push(AgentsMdFileReport {
@@ -102,11 +128,16 @@ pub fn imports_agents_md(claude_md: &str) -> bool {
     claude_md.lines().any(|line| line.trim() == "@AGENTS.md")
 }
 
+/// Name the file or directory an IO error came from.
+fn at(path: &Path) -> impl Fn(io::Error) -> CoreError + '_ {
+    move |error| CoreError::Other(format!("{}: {error}", path.display()))
+}
+
 fn discover_claude_md(dir: &Path, sources: &mut Vec<PathBuf>) -> Result<(), CoreError> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
+    for entry in fs::read_dir(dir).map_err(at(dir))? {
+        let entry = entry.map_err(at(dir))?;
         let path = entry.path();
-        let file_type = entry.file_type()?;
+        let file_type = entry.file_type().map_err(at(&path))?;
         if file_type.is_dir() {
             if !ignored_directory(entry.file_name().as_ref()) {
                 discover_claude_md(&path, sources)?;
@@ -183,7 +214,7 @@ mod tests {
         fs::write(&agents, "# Canonical, hand-written\n").unwrap();
 
         for mode in [AgentsMdSyncMode::Check, AgentsMdSyncMode::Write] {
-            let report = sync_agents_md(project.path(), mode).unwrap();
+            let report = sync_agents_md(project.path(), None, mode).unwrap();
             assert_eq!(report.stale_count(), 0);
             assert_eq!(report.files.len(), 1);
         }

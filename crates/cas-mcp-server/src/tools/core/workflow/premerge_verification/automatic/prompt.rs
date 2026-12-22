@@ -175,7 +175,8 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
     let mut parent_input = serde_json::to_value(&parent).map_err(|e| e.to_string())?;
     if review["mode"] == "delta" {
         task_input = serde_json::json!({"id":task.id, "title":task.title, "description":task.description, "acceptance_criteria":task.acceptance_criteria,
-            "close_reason":task.close_reason, "deliverables":task.deliverables});
+            "close_reason":task.close_reason, "deliverables":task.deliverables,
+            "test_smells":crate::tools::core::task::lifecycle::close_ops::added_test_smells::park_note(&task.notes)});
         parent_input = serde_json::Value::Null;
     }
     // The measured tier, so the verifier never guesses which deliveries owe adversarial evidence.

@@ -27,11 +27,11 @@ fn write_is_idempotent_and_check_detects_staleness() {
     let source = project.path().join("CLAUDE.md");
     fs::write(&source, "mcp__cas__task\n").unwrap();
 
-    let first = sync_agents_md(project.path(), AgentsMdSyncMode::Write).unwrap();
+    let first = sync_agents_md(project.path(), None, AgentsMdSyncMode::Write).unwrap();
     assert_eq!(first.stale_count(), 1);
     let first_output = fs::read_to_string(project.path().join("AGENTS.md")).unwrap();
 
-    let second = sync_agents_md(project.path(), AgentsMdSyncMode::Write).unwrap();
+    let second = sync_agents_md(project.path(), None, AgentsMdSyncMode::Write).unwrap();
     assert_eq!(second.stale_count(), 0);
     assert_eq!(
         fs::read_to_string(project.path().join("AGENTS.md")).unwrap(),
@@ -39,6 +39,6 @@ fn write_is_idempotent_and_check_detects_staleness() {
     );
 
     fs::write(&source, "mcp__cas__task updated\n").unwrap();
-    let check = sync_agents_md(project.path(), AgentsMdSyncMode::Check).unwrap();
+    let check = sync_agents_md(project.path(), None, AgentsMdSyncMode::Check).unwrap();
     assert_eq!(check.stale_count(), 1);
 }

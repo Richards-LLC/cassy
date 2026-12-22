@@ -382,7 +382,7 @@ impl Retries {
                 continue;
             }
             let Some(assignee) = task.assignee.as_deref() else { continue; };
-            let Some(agent) = data.agents.iter().find(|agent| agent.id == assignee || agent.name == assignee) else {
+            let Some(agent) = data.agents.iter().find(|agent| cas_types::task_assignee_matches(Some(assignee), &agent.id, &agent.name)) else {
                 continue;
             };
             if !workers.contains(&agent.name) { continue; }
@@ -492,9 +492,7 @@ impl Retries {
             data.in_progress_tasks.iter().chain(&data.ready_tasks).any(|task| {
                 task.id == *task_id
                     && matches!(task.status, cas_types::TaskStatus::InProgress | cas_types::TaskStatus::AwaitingMerge | cas_types::TaskStatus::Blocked)
-                    && task.assignee.as_deref().is_some_and(|assignee| {
-                        assignee == worker || data.agent_id_to_name.get(assignee) == Some(worker)
-                    })
+                    && crate::factory::director::task_assigned_to_worker(data, task, worker)
             })
         });
         self.entries
@@ -651,9 +649,7 @@ pub(super) fn read_worker_wait(
     let active = agent.active_lease.as_ref()?;
     let task = data.in_progress_tasks.iter().find(|task| {
         task.id == active.task_id && task.status == cas_types::TaskStatus::InProgress
-            && task.assignee.as_deref().is_some_and(|assignee| {
-                assignee == worker || data.agent_id_to_name.get(assignee) == Some(worker)
-            })
+            && crate::factory::director::task_assigned_to_worker(data, task, worker)
     })?;
     let build_pending = worker_build_pending(data, cas_dir, worker);
     let completion = crate::factory_worker_runs::snapshot(cas_dir, worker, Some(&task.id), Utc::now())

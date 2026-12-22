@@ -90,7 +90,10 @@ fn visit_processes(
             // A PID can exit after stat is opened: Linux then returns ESRCH,
             // not NotFound. Its vanished directory proves it cannot use output.
             Err(_) if vanished(&process) => {}
-            Err(_) => unavailable = true,
+            Err(error) => {
+                tracing::warn!(pid, %error, "process evidence unavailable");
+                unavailable = true;
+            }
         }
     }
     if unavailable {
@@ -133,6 +136,23 @@ pub(super) fn linux_uses_many_owned(
         Evidence::Idle => false,
         Evidence::Live { .. } => true,
         Evidence::Opaque { pid } => !lease_managed || pid.is_none(),
+    }
+}
+
+/// [`linux_uses_many_owned`] with a held lifetime lease, naming what it saw.
+#[cfg(target_os = "linux")]
+pub(super) fn linux_holder(proc_root: &Path, cache: &Path, target: &Path, own_lock_fds: &[i32]) -> Option<String> {
+    match linux_evidence_many(proc_root, target, cache, own_lock_fds) {
+        Evidence::Live { pid: Some(pid), field } => {
+            let command = fs::read(proc_root.join(pid.to_string()).join("cmdline")).unwrap_or_default();
+            let command = String::from_utf8_lossy(&command).replace('\0', " ");
+            let command: String = command.trim().chars().take(80).collect();
+            let command = if command.is_empty() { "exited since" } else { &command };
+            Some(format!("pid {pid} ({command}) uses {} through its {field}", cache.display()))
+        }
+        Evidence::Live { pid: None, field } => Some(format!("a process uses {} through its {field}", cache.display())),
+        Evidence::Opaque { pid: None } => Some("the process list could not be read completely".into()),
+        Evidence::Opaque { pid: Some(_) } | Evidence::Idle => None,
     }
 }
 

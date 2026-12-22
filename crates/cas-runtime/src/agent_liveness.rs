@@ -68,8 +68,30 @@ pub fn agent_process_is_alive(agent: &Agent) -> bool {
 /// A registered verifier keeps its dispatch until it exits. Native children
 /// without a recorded PID retain status-based protection; a recorded process
 /// must still exist with its original fingerprint, independent of heartbeats.
+/// An automatic verifier whose reviewer process has ended is not running.
 pub fn verifier_is_running(agent: &Agent) -> bool {
-    agent_registration_is_live(agent)
+    agent_registration_is_live(agent) && verifier_harness(agent).is_none_or(|harness| harness.running)
+}
+
+/// The reviewer process an automatic verifier is waiting on, as
+/// `pid:starttime:output path`. The registration's own pid is the server that
+/// waits, and a server that re-executes itself keeps its pid and start time
+/// while losing the wait, so that pair cannot show the review ended.
+pub const VERIFIER_HARNESS_KEY: &str = "automatic_verifier_harness";
+
+pub struct VerifierHarness {
+    pub pid: u32,
+    pub running: bool,
+    /// Where the reviewer writes its output.
+    pub output: std::path::PathBuf,
+}
+
+pub fn verifier_harness(agent: &Agent) -> Option<VerifierHarness> {
+    let mut fields = agent.metadata.get(VERIFIER_HARNESS_KEY)?.splitn(3, ':');
+    let pid = fields.next()?.parse().ok()?;
+    let starttime = fields.next()?.parse().ok()?;
+    let output = fields.next()?.into();
+    Some(VerifierHarness { pid, running: pid_matches_fingerprint(pid, starttime), output })
 }
 
 /// A registered row proves its agent alive only while its recorded process
@@ -204,6 +226,26 @@ pub fn has_live_agent_named<'a>(agents: impl IntoIterator<Item = &'a Agent>, nam
     agents
         .into_iter()
         .any(|agent| agent.name == name && evaluate_supervision_liveness(agent).is_live())
+}
+
+/// Every registration of the worker `assignee` means.
+///
+/// A stored id means that agent and any row with its name in the same factory
+/// session, so a respawn that kept the name counts and a same-name worker in
+/// another session does not. A stored name can only mean every row with it.
+pub fn assignee_registrations<'a>(agents: &'a [Agent], assignee: &'a str) -> impl Iterator<Item = &'a Agent> {
+    let holder = agents
+        .iter()
+        .find(|agent| cas_types::task_assignee_matches(Some(assignee), &agent.id, ""));
+    agents.iter().filter(move |agent| match holder {
+        Some(holder) => agent.name == holder.name && agent.factory_session == holder.factory_session,
+        None => cas_types::task_assignee_matches(Some(assignee), "", &agent.name),
+    })
+}
+
+/// Whether a live worker holds a task assigned to `assignee`, stored as an id or a name.
+pub fn has_live_assignee(agents: &[Agent], assignee: &str) -> bool {
+    assignee_registrations(agents, assignee).any(|agent| evaluate_supervision_liveness(agent).is_live())
 }
 
 /// Live factory worker for roster agreement (`worker_status` ↔ `agent_list`).

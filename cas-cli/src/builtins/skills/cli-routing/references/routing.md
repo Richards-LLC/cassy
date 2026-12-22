@@ -65,3 +65,24 @@ status=$?
 If the probe is ambiguous or the call reports a rate/capacity failure, do not
 try another Claude profile. Return to Codex when it remains usable; otherwise
 report blocked with both captured receipts.
+
+## Gemini Neon one-shot
+
+For a read-only question, run this from the directory it may read:
+
+```bash
+answer=$(/usr/bin/timeout 600 agy --model gemini-4-neon-high --mode plan --sandbox \
+  --add-dir "$PWD" \
+  --settings '{"permissions":{"allow":["command(ls)","command(cat)","command(head)","command(tail)","command(wc)","command(grep)"]}}' \
+  -p "<question> Run only these shell commands: ls, cat, head, tail, wc, grep." \
+  < /dev/null)
+status=$?
+printf '%s\n' "$answer"
+if [ "$status" -ne 0 ] || [ -z "$answer" ] || [[ "$answer" == *"jetski: no output produced"* ]]; then
+  echo "FAILED: Gemini Neon gave no answer (exit $status)" >&2
+fi
+```
+
+Empty output or `no output produced` is a failure even at exit 0: headless mode
+cannot ask for permission, so one command outside the allow list ends the run
+without an answer. Add the read-only command it needed to both lists and rerun.

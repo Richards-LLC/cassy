@@ -162,9 +162,7 @@ fn worker_file_lease_notes(input: &HookInput, cas_root: &Path, codex: bool) -> V
         .unwrap_or_default()
         .into_iter()
         .find(|task| {
-            task.assignee
-                .as_deref()
-                .is_some_and(|assignee| assignee == agent_id || assignee == agent_name)
+            cas_types::task_assignee_matches(task.assignee.as_deref(), &agent_id, &agent_name)
         })
     else {
         return Vec::new();
@@ -985,9 +983,7 @@ fn handle_pre_tool_use_checked(
     // in the shared primary checkout (cas-ba04).
     // ========================================================================
     {
-        let is_factory_worker_guard = std::env::var("CAS_AGENT_ROLE")
-            .map(|r| r.eq_ignore_ascii_case("worker"))
-            .unwrap_or(false)
+        let is_factory_worker_guard = crate::harness_policy::is_worker_from_env()
             && std::env::var("CAS_FACTORY_MODE").is_ok();
         if is_factory_worker_guard && tool_name == "Bash" {
             let command = input
@@ -1349,9 +1345,7 @@ fn handle_pre_tool_use_checked(
 
     // Factory workers manage their own worktrees — skip Cassy worktree enforcement
     // to avoid conflicting redirects (factory uses per-worker worktrees, Cassy uses per-epic)
-    let is_factory_worker_for_wt = std::env::var("CAS_AGENT_ROLE")
-        .map(|role| role.to_lowercase() == "worker")
-        .unwrap_or(false);
+    let is_factory_worker_for_wt = crate::harness_policy::is_worker_from_env();
 
     if worktrees_enabled && !is_factory_worker_for_wt {
         if let Some(task_store) = stores.tasks().cloned() {
@@ -1361,10 +1355,8 @@ fn handle_pre_tool_use_checked(
                     .iter()
                     .filter(|t| {
                         agent_task_ids.contains(&t.id)
-                            || t.assignee
-                                .as_ref()
-                                .map(|a| a == &current_agent_id)
-                                .unwrap_or(false)
+                            // cas-7f48: by id only; a name match would jail more agents.
+                            || cas_types::task_assignee_matches(t.assignee.as_deref(), &current_agent_id, "")
                     })
                     .collect();
 

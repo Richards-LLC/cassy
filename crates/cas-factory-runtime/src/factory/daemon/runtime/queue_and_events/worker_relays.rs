@@ -748,6 +748,7 @@ impl FactoryDaemon {
                 let released = crate::factory::app::render_and_ops::epic_workers::release_worker_task_bindings(
                     &cas_dir,
                     &agent.name,
+                    std::slice::from_ref(&agent.id),
                 );
                 let detail = match released {
                     0 => detail,

@@ -434,9 +434,7 @@ pub(super) fn agent_active_tasks(stores: &mut ToolHookStores<'_>, input: &HookIn
         .unwrap_or_default()
         .into_iter()
         .filter(|task| {
-            task.assignee.as_deref().is_some_and(|assignee| {
-                assignee == agent_id || agent_name.as_deref() == Some(assignee)
-            })
+            cas_types::task_assignee_matches(task.assignee.as_deref(), &agent_id, agent_name.as_deref().unwrap_or_default())
         })
         .collect()
 }

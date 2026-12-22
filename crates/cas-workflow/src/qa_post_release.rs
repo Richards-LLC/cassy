@@ -636,7 +636,7 @@ fn batch_owner(root: &Path, task: &Task, agents: &[cas_types::Agent]) -> Result<
         // Legacy ownerless deliveries may use their lane's supervisor. With
         // no lane association, only a sole local supervisor is unambiguous.
         let worker = task.assignee.as_deref().or_else(|| task.deliverables.factory_branch_start.as_ref().map(|start| start.assignee.as_str()));
-        let session = agents.iter().find(|agent| worker.is_some_and(|worker| agent.id == worker || agent.name == worker))
+        let session = agents.iter().find(|agent| cas_types::task_assignee_matches(worker, &agent.id, &agent.name))
             .and_then(|agent| agent.factory_session.as_deref());
         live().filter(|agent| session.is_none() || agent.factory_session.as_deref() == session).collect()
     };

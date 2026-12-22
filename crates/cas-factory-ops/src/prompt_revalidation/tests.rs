@@ -636,16 +636,16 @@ fn exactly_one_parked_task_is_inferred_but_ambiguity_is_left_unstructured() {
     second.assignee = Some("worker-a".to_string());
 
     assert_eq!(
-        select_unambiguous_merge_task(&[first.clone()], "worker-a", None)
+        select_unambiguous_merge_task(&[first.clone()], "", "worker-a", None)
             .map(|task| task.id.as_str()),
         Some("cas-one")
     );
     assert!(
-        select_unambiguous_merge_task(&[first.clone(), second], "worker-a", None).is_none(),
+        select_unambiguous_merge_task(&[first.clone(), second], "", "worker-a", None).is_none(),
         "ambiguous implicit merge context must preserve free-form delivery"
     );
     assert_eq!(
-        select_unambiguous_merge_task(&[first], "worker-a", Some("cas-one"))
+        select_unambiguous_merge_task(&[first], "", "worker-a", Some("cas-one"))
             .map(|task| task.id.as_str()),
         Some("cas-one")
     );
@@ -669,17 +669,17 @@ fn a_closed_task_with_historical_anchors_never_owns_a_later_merge_request() {
 
     let tasks = [closed_a.clone(), cancelled.clone(), next_b.clone()];
     assert!(
-        select_merge_request_task(&tasks, "worker-a", None).is_none(),
+        select_merge_request_task(&tasks, "", "worker-a", None).is_none(),
         "an implicit request must not fall back to a finished task"
     );
-    assert!(select_merge_request_task(&tasks, "worker-a", Some("cas-aaaa")).is_none());
-    assert!(select_merge_request_task(&tasks, "worker-a", Some("cas-cccc")).is_none());
+    assert!(select_merge_request_task(&tasks, "", "worker-a", Some("cas-aaaa")).is_none());
+    assert!(select_merge_request_task(&tasks, "", "worker-a", Some("cas-cccc")).is_none());
 
     // B parks: the request is B's, whatever A left behind.
     next_b.status = TaskStatus::AwaitingMerge;
     let tasks = [closed_a.clone(), cancelled.clone(), next_b.clone()];
     assert_eq!(
-        select_merge_request_task(&tasks, "worker-a", None).map(|task| task.id.as_str()),
+        select_merge_request_task(&tasks, "", "worker-a", None).map(|task| task.id.as_str()),
         Some("cas-bbbb")
     );
 
@@ -687,7 +687,7 @@ fn a_closed_task_with_historical_anchors_never_owns_a_later_merge_request() {
     let mut reopened = closed_a;
     reopened.status = TaskStatus::Open;
     assert_eq!(
-        select_merge_request_task(&[reopened, cancelled], "worker-a", None)
+        select_merge_request_task(&[reopened, cancelled], "", "worker-a", None)
             .map(|task| task.id.as_str()),
         Some("cas-aaaa")
     );

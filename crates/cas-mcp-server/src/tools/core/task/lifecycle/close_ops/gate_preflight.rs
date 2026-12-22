@@ -251,7 +251,7 @@ impl CasCore {
         }
         lines.push("Dead code: park names every function, method, export, type or CSS class the delivery leaves without a caller; delete it or keep its caller.".to_string());
         if !receipt_scope::workspace_package_dirs(&repo).is_empty() {
-            lines.push("Proof: green lane CI on the exact tip plus named tests; missing local receipts warn.".to_string());
+            lines.push("Proof: named tests run once on the final commit, before hand-in; missing local receipts warn. Park runs nothing, and the landing run is the first full suite.".to_string());
         }
         if qa.evidence_gate {
             lines.push(format!(

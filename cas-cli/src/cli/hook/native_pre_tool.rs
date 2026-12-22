@@ -40,7 +40,7 @@ pub(super) fn process_native_input<'a>(
         }
     };
     if input.agent_role.is_none() {
-        input.agent_role = std::env::var("CAS_AGENT_ROLE").ok();
+        input.agent_role = crate::harness_policy::role_name_from_env();
     }
     let _ = rustls::crypto::ring::default_provider().install_default();
     let cas_root = resolve_root();

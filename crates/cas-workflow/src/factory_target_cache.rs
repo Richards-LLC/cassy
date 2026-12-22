@@ -709,10 +709,15 @@ fn cleanup_selected_with_capacity(
     })?;
     #[cfg(unix)]
     if reclaim_unknown_target.is_none() {
-        let retired = retirement::retire_abandoned_slots(cas_root);
-        for record in report.caches.iter_mut().filter(|record| retired.contains(&record.path)) {
-            record.disposition = CacheDisposition::Retained;
-            record.reason = "abandoned build slot retired: evidence preserved and slot released; ordinary idle and pressure reclaim now apply".into();
+        for (path, outcome) in retirement::retire_abandoned_slots(cas_root) {
+            let Some(record) = report.caches.iter_mut().find(|record| record.path == path) else { continue };
+            match outcome {
+                Ok(()) => {
+                    record.disposition = CacheDisposition::Retained;
+                    record.reason = "abandoned build slot retired: evidence preserved and slot released; ordinary idle and pressure reclaim now apply".into();
+                }
+                Err(reason) => record.reason = format!("build slot is assigned: {reason}"),
+            }
         }
     }
 

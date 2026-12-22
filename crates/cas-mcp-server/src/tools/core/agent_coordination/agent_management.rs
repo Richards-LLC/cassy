@@ -129,9 +129,7 @@ impl CasCore {
 
         // In factory supervisor sessions, prefer the canonical per-session roster over global
         // historical agents to avoid stale cross-session confusion.
-        let is_supervisor = std::env::var("CAS_AGENT_ROLE")
-            .map(|r| r.eq_ignore_ascii_case("supervisor"))
-            .unwrap_or(false);
+        let is_supervisor = crate::harness_policy::is_supervisor_from_env();
         let canonical_workers = std::env::var("CAS_FACTORY_WORKER_NAMES")
             .ok()
             .map(|value| Self::parse_csv_env(&value))

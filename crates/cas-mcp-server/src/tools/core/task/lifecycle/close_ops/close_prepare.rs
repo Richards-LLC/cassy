@@ -1718,7 +1718,7 @@ impl CasCore {
             // boundary owns its own delta, not a creation-time Git window.
             let qa_window = commit_receipt_window.as_ref().filter(|_| has_recorded_qa_boundary);
             let attributed_paths = qa_window.and_then(|window| {
-                task_attribution::qa_paths(
+                task_attribution::delivery_own_paths(
                     &evidence_repo,
                     &resolved_parent_branch,
                     window,
@@ -2322,9 +2322,7 @@ impl CasCore {
         // A trusted fast-lane receipt replaces batch QA, never its own approval.
         let depth_light = depth_light && !fast_lane_receipt_passed && !report_covered;
         // Check verification status if enabled
-        let is_factory_worker = std::env::var("CAS_AGENT_ROLE")
-            .map(|r| r.eq_ignore_ascii_case("worker"))
-            .unwrap_or(false)
+        let is_factory_worker = crate::harness_policy::is_worker_from_env()
             && std::env::var("CAS_FACTORY_MODE").is_ok();
         let verification_enabled = verification_configured
             && (report_covered

@@ -353,10 +353,7 @@ pub(crate) fn cli_caller(cas_root: Option<&std::path::Path>) -> cmcp_core::Proxy
             factory_session: None, active_task_ids: Vec::new(),
         };
     }
-    let role = std::env::var("CAS_AGENT_ROLE")
-        .ok()
-        .and_then(|role| role.parse::<crate::types::AgentRole>().ok())
-        .unwrap_or_default();
+    let role = crate::harness_policy::role_from_env().unwrap_or_default();
     let agent_id = std::env::var("CAS_AGENT_NAME")
         .ok()
         .filter(|name| !name.trim().is_empty())

@@ -104,10 +104,6 @@ impl HooksHost for Host {
         daemon::ensure_factory_process_owner(store, id, incoming_pid, incoming_ppid)
     }
 
-    fn parse_agent_role_hint(&self, role: Option<&str>) -> Option<AgentRole> {
-        daemon::parse_agent_role_hint(role)
-    }
-
     fn register_session_start_agent(
         &self,
         root: &Path,

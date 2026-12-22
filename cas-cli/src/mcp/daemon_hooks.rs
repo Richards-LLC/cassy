@@ -299,6 +299,14 @@ impl DaemonMcpHooks for McpHost {
         premerge_verification::launch_factory_verifier(root, task_id, dispatch_id)
     }
 
+    fn record_ended_reviews(
+        &self,
+        root: &Path,
+        session: &str,
+    ) -> Result<Vec<std::thread::JoinHandle<()>>, String> {
+        premerge_verification::record_ended_reviews(root, session)
+    }
+
     fn waiting_on_exhausted_accounts(&self, verification: &Verification) -> bool {
         premerge_verification::waiting_on_exhausted_accounts(verification)
     }

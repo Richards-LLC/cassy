@@ -114,6 +114,15 @@ pub enum AgentRole {
     Worker,
 }
 
+impl AgentRole {
+    /// The role a `CAS_AGENT_ROLE` value names, ignoring case and surrounding
+    /// space. A blank or unrecognised value names none (cas-c193).
+    pub fn named(value: &str) -> Option<Self> {
+        let value = value.trim();
+        if value.is_empty() { None } else { value.parse().ok() }
+    }
+}
+
 impl fmt::Display for AgentRole {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

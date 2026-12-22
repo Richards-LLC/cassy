@@ -458,9 +458,7 @@ pub(crate) fn flush_worker_findings_to_task(input: &HookInput, cas_root: &Path) 
 
 fn do_flush(input: &HookInput, cas_root: &Path) -> Result<(), MemError> {
     // Guard: run only inside a factory worker process
-    let is_factory_worker = std::env::var("CAS_AGENT_ROLE")
-        .map(|r| r.eq_ignore_ascii_case("worker"))
-        .unwrap_or(false)
+    let is_factory_worker = crate::harness_policy::is_worker_from_env()
         && std::env::var("CAS_FACTORY_MODE").is_ok();
     if !is_factory_worker {
         return Ok(());

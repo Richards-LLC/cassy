@@ -2755,9 +2755,7 @@ impl CasCore {
 
                         if all_closed && !subtasks.is_empty() {
                             // In factory mode, workers shouldn't close epics - supervisor handles that
-                            let is_factory_worker = std::env::var("CAS_AGENT_ROLE")
-                                .map(|r| r.to_lowercase() == "worker")
-                                .unwrap_or(false);
+                            let is_factory_worker = crate::harness_policy::is_worker_from_env();
 
                             if is_factory_worker && !crate::release_reconcile::active() {
                                 // Send real notification to supervisor via daemon event

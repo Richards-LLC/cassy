@@ -165,7 +165,6 @@ pub trait HooksHost: Any + Send + Sync {
         incoming_pid: Option<u32>,
         incoming_ppid: Option<u32>,
     ) -> cas_store::Result<()>;
-    fn parse_agent_role_hint(&self, role: Option<&str>) -> Option<AgentRole>;
     fn register_session_start_agent(
         &self,
         root: &Path,
@@ -263,10 +262,6 @@ pub(super) fn ensure_factory_process_owner(
     incoming_ppid: Option<u32>,
 ) -> cas_store::Result<()> {
     host().ensure_factory_process_owner(store, id, incoming_pid, incoming_ppid)
-}
-
-pub(super) fn parse_agent_role_hint(role: Option<&str>) -> Option<AgentRole> {
-    host().parse_agent_role_hint(role)
 }
 
 pub(super) fn register_session_start_agent(

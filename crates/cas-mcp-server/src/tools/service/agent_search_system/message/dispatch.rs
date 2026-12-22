@@ -77,10 +77,7 @@ fn record_worker_ready_contract(
     let Ok(task) = store.get(task_id) else {
         return;
     };
-    if !task
-        .assignee
-        .as_deref()
-        .is_some_and(|assignee| assignee == sender.name || assignee == sender.id)
+    if !cas_types::task_assignee_matches(task.assignee.as_deref(), &sender.id, &sender.name)
     {
         return;
     }
@@ -277,7 +274,7 @@ impl CasService {
         let role = agent_from_store
             .as_ref()
             .map(|a| a.role.to_string())
-            .or_else(|| std::env::var("CAS_AGENT_ROLE").ok())
+            .or_else(crate::harness_policy::role_name_from_env)
             .unwrap_or_else(|| "primary".to_string());
         if req.kind.as_deref() == Some("respawn") && role != "worker" {
             return Err(Self::error(ErrorCode::INVALID_REQUEST,
@@ -883,7 +880,7 @@ impl CasService {
                     .and_then(|store| {
                         let tasks = store
                             .ids_by_assignees_and_statuses(
-                                &[&display_name],
+                                &[&source, &display_name],
                                 &[
                                     cas_types::TaskStatus::Open,
                                     cas_types::TaskStatus::InProgress,
@@ -900,14 +897,13 @@ impl CasService {
                             .iter()
                             .find(|task| {
                                 task.status == cas_types::TaskStatus::InProgress
-                                    && task.assignee.as_deref().is_some_and(|name| {
-                                        name.eq_ignore_ascii_case(&display_name)
-                                    })
+                                    && cas_types::task_assignee_matches(task.assignee.as_deref(), &source, &display_name)
                             })
                             .map(|task| task.id.clone());
                         Some((
                             select_merge_request_task(
                                 &tasks,
+                                &source,
                                 &display_name,
                                 req.task_id.as_deref(),
                             )
@@ -1349,13 +1345,11 @@ impl CasService {
                 .as_deref()
                 .and_then(|id| tasks.as_ref()?.get(id).ok());
             let owns_task = bound_task.as_ref().is_some_and(|task| {
-                task.assignee.as_deref().is_some_and(|owner| {
-                    owner.eq_ignore_ascii_case(&resolved_target)
-                        || resolved_target_agent.as_ref().is_some_and(|agent| {
-                            owner.eq_ignore_ascii_case(&agent.id)
-                                || owner.eq_ignore_ascii_case(&agent.name)
-                        })
-                })
+                let assignee = task.assignee.as_deref();
+                cas_types::task_assignee_matches(assignee, "", &resolved_target)
+                    || resolved_target_agent.as_ref().is_some_and(|agent| {
+                        cas_types::task_assignee_matches(assignee, &agent.id, &agent.name)
+                    })
             });
             if let Some(task) = bound_task.as_ref()
                 && !owns_task
@@ -1546,10 +1540,9 @@ impl CasService {
                             ),
                         )
                     })?;
-                    let owns_task = task.assignee.as_deref().is_some_and(|owner| {
-                        owner.eq_ignore_ascii_case(&target_agent.name)
-                            || owner.eq_ignore_ascii_case(&target_agent.id)
-                    });
+                    let owns_task = cas_types::task_assignee_matches(
+                        task.assignee.as_deref(), &target_agent.id, &target_agent.name,
+                    );
                     if !owns_task {
                         tracing::warn!(
                             task_id = %task_id,
@@ -1590,10 +1583,11 @@ impl CasService {
                         let target_awaiting_ids: Vec<String> = tasks
                             .into_iter()
                             .filter(|t| {
-                                t.assignee
-                                    .as_deref()
-                                    .map(|a| a.eq_ignore_ascii_case(&resolved_target))
-                                    .unwrap_or(false)
+                                cas_types::task_assignee_matches(
+                                    t.assignee.as_deref(),
+                                    resolved_target_agent.as_ref().map_or("", |agent| &agent.id),
+                                    &resolved_target,
+                                )
                             })
                             .map(|t| t.id)
                             .collect();

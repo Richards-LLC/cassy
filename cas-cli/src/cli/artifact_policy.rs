@@ -9,15 +9,6 @@ use crate::ops::workflow_host::Host;
 use crate::{factory_capacity_wait, factory_review_scratch, factory_worker_check};
 
 impl factory_capacity_wait::FactoryCapacityHooks for Host {
-    fn task_assignee_matches_agent(
-        &self,
-        agents: &dyn AgentStore,
-        assignee: Option<&str>,
-        worker: &Agent,
-    ) -> bool {
-        crate::mcp::tools::core::task::task_assignee_matches_agent(agents, assignee, worker)
-    }
-
     fn supervisor_name(&self, agents: &dyn AgentStore, session: &str) -> Option<String> {
         use crate::mcp::tools::core::task::lifecycle::supervisor_push::resolve_worker_supervisor;
 

@@ -18,14 +18,14 @@
 ## Workspace / packages (29 crates)
 
 - `cas-cli/` — executable `cas`, CLI command dispatch, host adapters (`ops/*_host.rs`), builtin skills/agents, bridge and app-level tests.
-- `crates/cas-types/` — shared task, agent, delivery, event and wire types (`tool_contract.rs`).
-- `crates/cas-store/` — SQLite task, agent, verification, prompt, QA, delivery-cycle and knowledge stores (`agent_store/`, `sqlite/`).
+- `crates/cas-types/` — shared task, agent, delivery, event and wire types (`tool_contract.rs`), and the rule for whether an assignee names an agent (`assignee.rs`).
+- `crates/cas-store/` — SQLite task, agent, verification, prompt, QA, delivery-cycle and knowledge stores (`agent_store/`, `sqlite/`), agent lookup by name or id (`agent_identity.rs`).
 - `crates/cas-search/` — Tantivy BM25 indexes and their writer (`index_writer.rs`), LMDB vector store and grep. Hybrid scoring lives in `crates/cas-project/src/hybrid_search/`.
 - `crates/cas-core/` — core hooks framework, extraction, memory hygiene, temporal search and sync types.
 - `crates/cas-runtime/` — runtime foundation: config (`.cas/config.toml`), bounded processes, Git/GitHub primitives, process liveness (`server_signals.rs`, `process_liveness.rs`), reviewer wording per harness (`builtins/codex_reviewer.rs`), tool result previews (`tool_preview.rs`), logging and telemetry.
-- `crates/cas-project/` — layered/notifying/syncing stores, project discovery (`store/known_repos.rs`, `store/detect.rs`), hybrid search, knowledge distillation, migrations and rule/skill sync.
+- `crates/cas-project/` — layered/notifying/syncing stores, project discovery (`store/known_repos.rs`, `store/detect.rs`), saves committed with their queued push (`store/queued_save.rs`), hybrid search, knowledge distillation, migrations and rule/skill sync.
 - `crates/cas-cloud/` — Cloud client, push/pull sync (`syncer/`), auth, device identity, embeddings drain and project aliases.
-- `crates/cas-factory-ops/` — worktrees, Git operations, artifacts/proofs, binding coordination, maintenance daemon, gates, QA evidence/registry, preflight and scratch hygiene (`host.rs`).
+- `crates/cas-factory-ops/` — worktrees, Git operations, artifacts/proofs, binding coordination, maintenance daemon, gates, QA evidence/registry, preflight, scratch hygiene (`host.rs`) and the scan for fixed waits and long text pins in tests (`test_smells.rs`).
 - `crates/cas-workflow/` — accounts, agent identity, peer coordination (`cloud/presence.rs`, `cloud/peer_claims.rs`, `cloud/crown.rs`, `cloud/epic_split.rs`), worker lifecycle, supervisor continuity/notices, build guard/routing, QA batch/impact/post-release and quality ledger.
 - `crates/cas-delivery/` — deliverable reports, themes, Fixy sync, fast lane, peer-ask/design-review gates, autostaff, candidate queue, standby, permission relay, context reset, QA traffic/upkeep, retrieval parity and Sentry.
 - `crates/cas-hooks/` — harness hook handlers (`handlers/`), tool guards (`pre_tool`, `worker_denied_tools`, workspace contract), session stop, prompt capture, context scorer and inbox surfacing (`integration.rs`).
@@ -70,7 +70,7 @@
 
 - `crates/cas-factory-runtime/src/factory/app/` — TUI state, worker provisioning, task assignment and session metadata.
 - `crates/cas-factory-runtime/src/factory/director/events/reminders.rs` — matches pending reminders to deliveries and epic releases.
-- `crates/cas-factory-runtime/src/factory/daemon/runtime/` — daemon entrypoint (`mod.rs`), `delivery/`, `queue_and_events/` (`delivery_wakes.rs`), `commander_mirror/`, `violet_intake.rs`, `progress_watchdog.rs`, `supervisor_commands/`.
+- `crates/cas-factory-runtime/src/factory/daemon/runtime/` — daemon entrypoint (`mod.rs`), the merge line's staging and closeout passes (`merge_line.rs`, sharing state through `crates/cas-workflow/src/landing_line.rs`), `delivery/`, `queue_and_events/` (`delivery_wakes.rs`), `commander_mirror/`, `violet_intake.rs`, `progress_watchdog.rs`, `supervisor_commands/`.
 - `crates/cas-hub/src/` — `hub.rs`, `server.rs` (router), `server/`, `projects.rs` (bounded discovery), `command_receipts.rs`, `composer_upload.rs`, `gateway_accounts.rs`, `auth/`.
 - `hub-web/src/` — Commander UI (`main.ts`, `connection.ts`, `conversation-store.ts`, `project-navigation.ts`, `project-crown.ts`, `project-lanes.ts`, `markdown-renderer.ts`, `appearance-panel.ts`, `theme.ts`, `launch-session.ts`).
 - `hub-web/e2e/journeys/`, `hub-web/preview/` — Playwright journeys, protocol doubles and real-hub fixtures.
@@ -85,7 +85,7 @@
 - **Tests:** crate unit tests, `cas-cli/src/*_app_tests/`, and `cas-cli/tests/`; process env isolation uses `TestEnvGuard`. Browser tests use Vitest (`hub-web/src/`) and Playwright (`hub-web/e2e/`).
 - **Docs:** `cas-cli/docs/ARCHITECTURE.md`, `cas-cli/docs/CONTRIBUTING.md`, `docs/RELEASE_SLACK_RUBRIC.md`, `docs/release-notes/`, `docs/release-reports/`, `docs/qa/`, `docs/PRODUCT_OVERVIEW.md`.
 - **Generated docs:** `docs/product-overview.d/`, `docs/qa/bug-families/` (transient), `scripts/doc-fragments.py` — fragment lint and release-time compilation.
-- **Lints & CI:** `scripts/check-doc-identifiers.py`, `scripts/check-crate-architecture.py`, `scripts/check-test-shape.py`, `scripts/check-release-pr-admission.sh`, `.github/workflows/{ci,full-validation,release-prebuild,release}.yml`.
+- **Lints & CI:** `scripts/check-doc-identifiers.py`, `scripts/check-crate-architecture.py`, `scripts/check-test-shape.py`, `scripts/check-assignee-matching.py`, `scripts/check-release-pr-admission.sh`, `.github/workflows/{ci,full-validation,release-prebuild,release}.yml`.
 - **Config:** `.mcp.json`, `.claude/settings.json`, `.codex/hooks.json`, `crates/cas-runtime/src/config/`, `hub-web/DESIGN.md`.
 
 ## Entrypoints

@@ -1018,6 +1018,8 @@ fn factory_epic_base_branch_is_registered_and_round_trips_cas_8d54() {
 /// registry or to `set` without `get`/`list` fails here.
 #[test]
 fn every_settable_factory_key_round_trips_through_get_and_list_cas_1a05() {
+    // The host's user config overrides gateway keys on load.
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     assert_eq!(Config::default().factory().spawn_min_free_gib, 25);
     assert_eq!(
         Config::default().get("factory.spawn_min_free_gib"),

@@ -31,7 +31,7 @@ pub fn always_loaded_tools(role: &str) -> &'static [&'static str] {
 #[macro_export]
 macro_rules! worker_test_rule {
     () => {
-        "Workers compile and test Rust only through the capped runner, at a clean commit: `cas factory worker-check --cas-root \"$CAS_ROOT\" -- -p <crate> --lib` (`--tests` when tests changed) compiles one crate; `cas factory worker-check --cas-root \"$CAS_ROOT\" -- nextest run -p <crate> [--lib|--test <harness>] -E 'test(<module::name>)'` runs named tests. Each run waits for the builder cap and host-pressure admission, runs one at a time per checkout and records a receipt (commit, crate, filter, pass count). Raw cargo builds and tests are refused; branch CI runs the full suite before merge."
+        "Workers compile and test Rust only through the capped runner, at a clean commit: `cas factory worker-check --cas-root \"$CAS_ROOT\" -- -p <crate> --lib` (`--tests` when tests changed) compiles one crate; `cas factory worker-check --cas-root \"$CAS_ROOT\" -- nextest run -p <crate> [--lib|--test <harness>] -E 'test(<module::name>)'` runs named tests. Each run waits for the builder cap and host-pressure admission, runs one at a time per checkout and records a receipt (commit, crate, filter, pass count). Raw cargo builds and tests are refused; the landing run is the first full suite."
     };
 }
 

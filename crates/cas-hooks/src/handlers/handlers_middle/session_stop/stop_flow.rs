@@ -628,9 +628,7 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
     }
 
     // Factory role still controls the final git-state event below.
-    let is_factory_worker = std::env::var("CAS_AGENT_ROLE")
-        .map(|role| role.to_lowercase() == "worker")
-        .unwrap_or(false);
+    let is_factory_worker = crate::harness_policy::is_worker_from_env();
 
     if !stop_is_reentrant && std::env::var_os("CAS_MAINTENANCE_JOB").is_none() {
         // One body per job, remapped to the light lane's tool prefix (audit
@@ -779,7 +777,7 @@ fn supervisor_turn_leaves_messaged_workers_uncovered(
     cas_root: &Path,
     input: &HookInput,
 ) -> Option<String> {
-    let is_supervisor = std::env::var("CAS_AGENT_ROLE").ok().as_deref() == Some("supervisor");
+    let is_supervisor = crate::harness_policy::is_supervisor_from_env();
     let session = std::env::var("CAS_FACTORY_SESSION").unwrap_or_default();
     if !is_supervisor || session.is_empty() {
         return None;
@@ -821,13 +819,23 @@ fn supervisor_turn_leaves_messaged_workers_uncovered(
                 && reminder.trigger_type == cas_store::ReminderTriggerType::Event
         })
         .collect();
+    let agents = crate::store::open_agent_store(cas_root)
+        .ok()
+        .and_then(|store| store.list(None).ok())
+        .unwrap_or_default();
     let uncovered: Vec<String> = workers
         .into_iter()
         .filter_map(|worker| {
+            let ids: Vec<&str> = agents
+                .iter()
+                .filter(|agent| agent.name == worker && agent.factory_session.as_deref() == Some(session.as_str()))
+                .map(|agent| agent.id.as_str())
+                .collect();
             let held: Vec<&str> = tasks
                 .iter()
                 .filter(|task| {
-                    task.assignee.as_deref() == Some(worker.as_str())
+                    (cas_types::task_assignee_matches(task.assignee.as_deref(), "", &worker)
+                        || ids.iter().any(|id| cas_types::task_assignee_matches(task.assignee.as_deref(), id, "")))
                         && matches!(
                             task.status,
                             crate::types::TaskStatus::InProgress

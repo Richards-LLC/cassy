@@ -2200,10 +2200,12 @@ check_call_shapes() {
     if lane_touches AGENTS.md CLAUDE.md README.md CONTRIBUTING.md cas-cli/docs docs scripts/check-removed-terms.py; then
         python3 scripts/check-removed-terms.py . || return 1
     fi
-    if ! lane_touches cas-cli/src crates scripts/check-call-shapes.py scripts/mcp-call-surface.json; then
+    if ! lane_touches cas-cli/src crates scripts/check-call-shapes.py scripts/check-assignee-matching.py scripts/check-agent-role-reads.py scripts/mcp-call-surface.json; then
         printf 'call-shapes: no cas-cli/src, crate or call-surface change\n'
         return 0
     fi
+    python3 scripts/check-assignee-matching.py . || return 1
+    python3 scripts/check-agent-role-reads.py . || return 1
     python3 scripts/check-call-shapes.py .
 }
 
@@ -2680,7 +2682,7 @@ gate_row fixture-paths-src 'no runtime CARGO_MANIFEST_DIR reads in cas-cli/src, 
     check_fixture_paths_src
 gate_row builtin-projections-src 'task-verifier root projection equals its embedded body; no .md Codex agents (lane change only in fast mode)' \
     check_builtin_projections_src
-gate_row call-shapes 'python3 scripts/check-call-shapes.py (builtin and runtime MCP calls match scripts/mcp-call-surface.json) and scripts/check-removed-terms.py (agent-facing docs name no retired feature)' \
+gate_row call-shapes 'python3 scripts/check-call-shapes.py (builtin and runtime MCP calls match scripts/mcp-call-surface.json), scripts/check-assignee-matching.py (one rule for task ownership), scripts/check-agent-role-reads.py (one reader for CAS_AGENT_ROLE) and scripts/check-removed-terms.py (agent-facing docs name no retired feature)' \
     check_call_shapes
 gate_row release-notes-draft 'lint changed runtime Slack releases or harness-diary threads with their respective rubrics' \
     check_release_notes_draft

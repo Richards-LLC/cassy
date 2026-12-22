@@ -921,7 +921,7 @@ fn resolve_unsandboxed_root() -> anyhow::Result<std::path::PathBuf> {
 /// A factory worker's harness owns its session across stdio reconnects.
 #[cfg(unix)]
 pub(super) fn live_factory_worker_harness(pid: u32, starttime: Option<u64>) -> bool {
-    std::env::var("CAS_AGENT_ROLE").as_deref() == Ok("worker")
+    crate::harness_policy::is_worker_from_env()
         && std::env::var("CAS_FACTORY_SESSION").is_ok_and(|session| !session.is_empty())
         && pid > 1
         && crate::daemon::pid_alive(pid)
@@ -1276,7 +1276,7 @@ pub fn worker_proxy_policy(cas_root: &std::path::Path) -> anyhow::Result<Option<
     });
     let worker = match role {
         Some(role) => role == crate::types::AgentRole::Worker,
-        None => std::env::var("CAS_AGENT_ROLE").as_deref() == Ok("worker"),
+        None => crate::harness_policy::is_worker_from_env(),
     };
     if !worker { return Ok(None) }
     let policy = cas_mux::worker_resources::load_worker_policy(Some(cas_root))?;

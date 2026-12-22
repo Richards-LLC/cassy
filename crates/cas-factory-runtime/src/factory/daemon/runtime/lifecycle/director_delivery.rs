@@ -283,10 +283,8 @@ impl FactoryDaemon {
         // GH #1165: on the store worker, in event order.
         let blocked_tasks: Vec<_> = self.app.director_data().ready_tasks.iter()
             .filter(|task| task.status == cas_types::TaskStatus::Blocked
-                && task.assignee.as_deref().is_some_and(|assignee| {
-                    let name = self.app.director_data().agent_id_to_name.get(assignee).map(String::as_str).unwrap_or(assignee);
-                    self.app.worker_names().iter().any(|worker| worker == name)
-                }))
+                && self.app.worker_names().iter().any(|worker|
+                    crate::factory::director::task_assigned_to_worker(self.app.director_data(), task, worker)))
             .filter(|_| self.app.auto_prompt_enabled() && self.app.auto_prompt_config().on_task_blocked)
             .map(|task| (task.id.clone(), (task.updated_at, task.assignee.clone()))).collect();
         // cas-1be6: only new, changed or recheck-due blocked tasks; each

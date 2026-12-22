@@ -7,6 +7,16 @@ use cas_store::{RetrievalAggregate, SqliteRetrievalStore};
 use cas_types::RuleApprovalReceipt;
 use std::collections::HashSet;
 
+/// The queued message `id` when it is the operator's own: a verified stamp from
+/// the paired device that sent it, through Commander.
+pub(crate) fn operator_message(root: &std::path::Path, id: i64) -> Result<Option<cas_store::QueuedPrompt>, crate::error::CasError> {
+    Ok(crate::store::open_prompt_queue_store(root)?.queued_prompt(id)?.filter(|row| {
+        row.source.starts_with("commander:")
+            && row.operator.as_ref().is_some_and(|stamp| stamp.verified && !stamp.device_id.is_empty()
+                && row.origin.as_ref().and_then(cas_store::QueueOrigin::verified_device_id) == Some(stamp.device_id.as_str()))
+    }))
+}
+
 fn approval_source(approval: &RuleApprovalReceipt) -> String {
     format!(
         "Commander message {} on {} ({})",
@@ -214,32 +224,17 @@ impl CasCore {
                 "Approval must cite a verified Commander message in this project with the operator's exact words",
             )
         };
-        let queue = crate::store::open_prompt_queue_store(&self.cas_root)
-            .map_err(|err| Self::error(ErrorCode::INTERNAL_ERROR, err.to_string()))?;
-        let row = queue
-            .queued_prompt(notification_id)
+        let row = operator_message(&self.cas_root, notification_id)
             .map_err(|err| Self::error(ErrorCode::INTERNAL_ERROR, err.to_string()))?
             .ok_or_else(invalid)?;
+        let operator = row.operator.as_ref().ok_or_else(invalid)?;
         // A reply to an ask stores its acknowledgement prefix in `prompt`; the
         // operator's words are the structured reply text.
-        let operator_words = queue
-            .operator_message_words(notification_id)
+        let operator_words = crate::store::open_prompt_queue_store(&self.cas_root)
+            .and_then(|queue| Ok(queue.operator_message_words(notification_id)?))
             .map_err(|err| Self::error(ErrorCode::INTERNAL_ERROR, err.to_string()))?
             .ok_or_else(invalid)?;
-        let operator = row
-            .operator
-            .as_ref()
-            .filter(|stamp| stamp.verified)
-            .filter(|stamp| !stamp.device_id.is_empty())
-            .filter(|stamp| {
-                row.origin
-                    .as_ref()
-                    .and_then(cas_store::QueueOrigin::verified_device_id)
-                    == Some(stamp.device_id.as_str())
-            })
-            .ok_or_else(invalid)?;
-        if !row.source.starts_with("commander:")
-            || operator_words != words
+        if operator_words != words
             || stakeholder.is_some_and(|name| name != operator.operator)
         {
             return Err(invalid());

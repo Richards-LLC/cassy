@@ -1,8 +1,9 @@
 use std::str::FromStr;
 
+use cas_core::agent_role::canonical_role_name;
 use cas_core::hooks::types::HookInput;
 use cas_mux::SupervisorCli;
-use cas_types::TaskType;
+use cas_types::{AgentRole, TaskType};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerificationMode {
@@ -60,37 +61,21 @@ pub fn supervisor_harness_from_env() -> SupervisorCli {
         .unwrap_or(SupervisorCli::Claude)
 }
 
+pub use cas_core::agent_role::{role_from_env, role_name_from_env};
+
 pub fn is_supervisor_from_env() -> bool {
-    cas_core::env_overlay::var("CAS_AGENT_ROLE")
-        .map(|r| r.eq_ignore_ascii_case("supervisor"))
-        .unwrap_or(false)
+    role_from_env() == Some(AgentRole::Supervisor)
 }
 
 pub fn is_worker_from_env() -> bool {
-    cas_core::env_overlay::var("CAS_AGENT_ROLE")
-        .map(|r| r.eq_ignore_ascii_case("worker"))
-        .unwrap_or(false)
+    role_from_env() == Some(AgentRole::Worker)
 }
 
-/// Resolve the effective role for a hook invocation. Prefers the explicit
-/// field on `HookInput` (populated by the harness at dispatch time in
-/// `cli/hook.rs`). Falls back to the process env `CAS_AGENT_ROLE` when the
-/// field is absent OR present-but-blank, so a deserialized payload with
-/// `"agent_role": ""` doesn't suppress the env fallback — matches the old
-/// `is_ok()` semantics where empty strings never counted as "role set".
+/// The effective role name for a hook invocation: the field the harness put on
+/// `HookInput`, or `CAS_AGENT_ROLE` when that is absent or blank, so
+/// `"agent_role": ""` in a payload never hides the process's own role.
 fn resolve_role(input: &HookInput) -> Option<String> {
-    let field = input
-        .agent_role
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    field.or_else(|| {
-        cas_core::env_overlay::var("CAS_AGENT_ROLE")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-    })
+    input.agent_role.as_deref().and_then(canonical_role_name).or_else(role_name_from_env)
 }
 
 /// Prefer the role snapshotted into the `HookInput` by the harness
@@ -99,16 +84,12 @@ fn resolve_role(input: &HookInput) -> Option<String> {
 /// been updated yet and because inline constructors (e.g. tests) often
 /// leave it unset.
 pub fn is_supervisor(input: &HookInput) -> bool {
-    resolve_role(input)
-        .map(|r| r.eq_ignore_ascii_case("supervisor"))
-        .unwrap_or(false)
+    resolve_role(input).as_deref().and_then(AgentRole::named) == Some(AgentRole::Supervisor)
 }
 
 /// Worker counterpart of `is_supervisor`. Same env fallback semantics.
 pub fn is_worker(input: &HookInput) -> bool {
-    resolve_role(input)
-        .map(|r| r.eq_ignore_ascii_case("worker"))
-        .unwrap_or(false)
+    resolve_role(input).as_deref().and_then(AgentRole::named) == Some(AgentRole::Worker)
 }
 
 /// True when the input carries *any* factory role (supervisor or worker),
@@ -562,47 +543,34 @@ mod tests {
 
     use crate::test_env_guard::TestEnvGuard;
 
+    /// cas-c193: every reader takes its answer from these functions, so one
+    /// table fixes what each value means, from the environment or the payload.
     #[test]
-    fn is_supervisor_reads_field() {
-        assert!(is_supervisor(&input_with_role(Some("supervisor"))));
-        assert!(is_supervisor(&input_with_role(Some("SUPERVISOR"))));
-        assert!(is_supervisor(&input_with_role(Some("Supervisor"))));
-        assert!(!is_supervisor(&input_with_role(Some("worker"))));
-        assert!(!is_supervisor(&input_with_role(Some("other"))));
-    }
-
-    #[test]
-    fn is_worker_reads_field() {
-        assert!(is_worker(&input_with_role(Some("worker"))));
-        assert!(is_worker(&input_with_role(Some("Worker"))));
-        assert!(!is_worker(&input_with_role(Some("supervisor"))));
-    }
-
-    #[test]
-    fn is_factory_agent_reads_field() {
-        // Field-wins path: with any valid role on the input, no env read happens.
-        assert!(is_factory_agent(&input_with_role(Some("supervisor"))));
-        assert!(is_factory_agent(&input_with_role(Some("worker"))));
-    }
-
-    #[test]
-    fn blank_field_and_blank_env_is_not_factory_agent() {
-        // Empty/whitespace-only values were never valid roles — neither on the
-        // field nor in the env. Needs env_lock because the blank-field path
-        // falls through to env.
-        let _env = TestEnvGuard::with_optional_vars(&[("CAS_AGENT_ROLE", None)]);
-        assert!(!is_factory_agent(&input_with_role(Some(""))));
-        assert!(!is_factory_agent(&input_with_role(Some("   "))));
-        assert!(!is_factory_agent(&input_with_role(Some("\t"))));
-    }
-
-    #[test]
-    fn empty_field_falls_through_to_env() {
-        // Regression guard for the P1 correctness fix in cas-18fe review:
-        // Some("") must not suppress the env fallback.
-        let _env = TestEnvGuard::with_optional_vars(&[("CAS_AGENT_ROLE", Some("supervisor"))]);
-        assert!(is_supervisor(&input_with_role(Some(""))));
-        assert!(is_supervisor(&input_with_role(Some("  "))));
+    fn every_role_value_has_one_meaning() {
+        use AgentRole::{Director, Supervisor, Worker};
+        for (value, role, name) in [
+            (None, None, None),
+            (Some(""), None, None),
+            (Some(" \t"), None, None),
+            (Some("worker"), Some(Worker), Some("worker")),
+            (Some("Worker"), Some(Worker), Some("worker")),
+            (Some(" WORKER "), Some(Worker), Some("worker")),
+            (Some("supervisor"), Some(Supervisor), Some("supervisor")),
+            (Some("Supervisor"), Some(Supervisor), Some("supervisor")),
+            (Some("director"), Some(Director), Some("director")),
+            (Some("wroker"), None, Some("wroker")),
+        ] {
+            let _env = TestEnvGuard::with_optional_vars(&[("CAS_AGENT_ROLE", value)]);
+            assert_eq!(role_from_env(), role, "{value:?}");
+            assert_eq!(role_name_from_env().as_deref(), name, "{value:?}");
+            assert_eq!(is_worker_from_env(), role == Some(Worker), "{value:?}");
+            assert_eq!(is_supervisor_from_env(), role == Some(Supervisor), "{value:?}");
+            for input in [input_with_role(None), input_with_role(Some(" ")), input_with_role(value)] {
+                assert_eq!(is_worker(&input), role == Some(Worker), "{value:?}");
+                assert_eq!(is_supervisor(&input), role == Some(Supervisor), "{value:?}");
+                assert_eq!(is_factory_agent(&input), name.is_some(), "{value:?}");
+            }
+        }
     }
 
     #[test]
@@ -610,30 +578,6 @@ mod tests {
         let _env = TestEnvGuard::with_optional_vars(&[("CAS_AGENT_ROLE", Some("worker"))]);
         assert!(is_supervisor(&input_with_role(Some("supervisor"))));
         assert!(!is_worker(&input_with_role(Some("supervisor"))));
-    }
-
-    #[test]
-    fn env_fallback_when_field_absent() {
-        // agent_role: None → read CAS_AGENT_ROLE from env.
-        let _env = TestEnvGuard::with_optional_vars(&[("CAS_AGENT_ROLE", Some("worker"))]);
-        assert!(is_worker(&input_with_role(None)));
-        assert!(!is_supervisor(&input_with_role(None)));
-        assert!(is_factory_agent(&input_with_role(None)));
-    }
-
-    #[test]
-    fn env_empty_is_not_factory_agent() {
-        let _env = TestEnvGuard::with_optional_vars(&[("CAS_AGENT_ROLE", Some(""))]);
-        assert!(!is_factory_agent(&input_with_role(None)));
-    }
-
-    #[test]
-    fn env_absent_is_solo_user() {
-        let _env = TestEnvGuard::with_optional_vars(&[("CAS_AGENT_ROLE", None)]);
-        let input = input_with_role(None);
-        assert!(!is_supervisor(&input));
-        assert!(!is_worker(&input));
-        assert!(!is_factory_agent(&input));
     }
 
     // ----------------------------------------------------------------------

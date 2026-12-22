@@ -95,7 +95,7 @@ impl CasCore {
         };
         let Some(agent) = agents
             .into_iter()
-            .find(|agent| agent.id == assignee || agent.name == assignee)
+            .find(|agent| cas_types::task_assignee_matches(Some(assignee), &agent.id, &agent.name))
         else {
             return;
         };
@@ -110,10 +110,7 @@ impl CasCore {
         if tasks.iter().any(|other| {
             other.id != task.id
                 && other.status == TaskStatus::InProgress
-                && other
-                    .assignee
-                    .as_deref()
-                    .is_some_and(|owner| owner == agent.id || owner == agent.name)
+                && cas_types::task_assignee_matches(other.assignee.as_deref(), &agent.id, &agent.name)
         }) {
             return;
         }
@@ -168,10 +165,7 @@ impl CasCore {
             }) || tasks.iter().any(|other| {
                 other.id != task_id
                     && other.status == TaskStatus::InProgress
-                    && other
-                        .assignee
-                        .as_deref()
-                        .is_some_and(|owner| owner == agent.id || owner == agent.name)
+                    && cas_types::task_assignee_matches(other.assignee.as_deref(), &agent.id, &agent.name)
             }) {
                 return;
             }
@@ -470,6 +464,7 @@ impl CasCore {
                     && other
                         .assignee
                         .as_deref()
+                        // not ownership: two tasks' stored assignees
                         .is_some_and(|name| name.eq_ignore_ascii_case(assignee))
             })
             .flat_map(|other| claims(&other.id).into_iter().map(move |claimed| (other.id.clone(), claimed)))
@@ -545,6 +540,7 @@ impl CasCore {
                     other.id != task.id
                         && other.status == TaskStatus::InProgress
                         && other.assignee.as_deref()
+                            // not ownership: two tasks' stored assignees
                             .is_some_and(|name| name.eq_ignore_ascii_case(assignee))
                 })
                 && git_commit_is_ancestor(repo_path, recorded, tip)

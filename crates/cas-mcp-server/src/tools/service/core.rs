@@ -275,7 +275,7 @@ impl CasService {
                 priority: req.priority.unwrap_or(2),
                 task_type,
                 reviewer_origin: reviewer_origin.as_deref(),
-                is_worker: std::env::var("CAS_AGENT_ROLE").is_ok_and(|role| role == "worker"),
+                is_worker: crate::harness_policy::is_worker_from_env(),
             },
         )
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
@@ -400,7 +400,7 @@ impl CasService {
             .into_iter()
             .find(|task| {
                 task.labels.iter().any(|label| label == crate::qa_pass::QA_PASS_LABEL)
-                    && task.assignee.as_deref().is_some_and(|assignee| assignee == agent.id || assignee == agent.name)
+                    && cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name)
             })
             .map(|task| format!("qa:{}", task.id))
     }

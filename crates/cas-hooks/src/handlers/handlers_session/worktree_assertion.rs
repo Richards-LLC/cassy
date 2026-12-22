@@ -11,8 +11,7 @@
 /// Non-factory sessions and non-isolated workers are silent pass-through.
 /// Best-effort: git failures and absent env vars are treated as "no mismatch".
 pub(crate) fn build_worker_worktree_assertion(cwd: &str, context: String) -> String {
-    let role = std::env::var("CAS_AGENT_ROLE").unwrap_or_default();
-    if !role.eq_ignore_ascii_case("worker") {
+    if !crate::harness_policy::is_worker_from_env() {
         return context;
     }
     let clone_path = match std::env::var("CAS_CLONE_PATH") {

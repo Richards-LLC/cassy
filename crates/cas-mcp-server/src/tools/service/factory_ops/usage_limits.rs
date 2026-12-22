@@ -76,7 +76,7 @@ pub fn record_usage_limit(
     let task_ids: Vec<_> = crate::store::open_task_store(root)?
         .list(None)?
         .into_iter()
-        .filter(|task| task.assignee.as_deref() == Some(&agent.name) && !task.is_terminal())
+        .filter(|task| cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name) && !task.is_terminal())
         .map(|task| task.id)
         .collect();
     let tasks = if task_ids.is_empty() {

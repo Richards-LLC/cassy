@@ -677,7 +677,7 @@ fn register_policy_supervisor(service: &CasService) {
     .unwrap();
 }
 
-fn policy_operator_message(root: &std::path::Path, words: &str) -> i64 {
+pub(super) fn policy_operator_message(root: &std::path::Path, words: &str) -> i64 {
     let queue = crate::store::open_prompt_queue_store(&root.join(".cas")).unwrap();
     let stamp = cas_store::OperatorStamp {
         operator: "Operator".into(),

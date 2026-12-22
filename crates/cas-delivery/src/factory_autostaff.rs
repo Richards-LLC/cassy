@@ -44,7 +44,7 @@ pub trait WorkerSpawner {
 pub(crate) const SPAWN_BRIEF: &str = "Autostaffed by the factory daemon under the operator's standing policy. \
 Reproduce on main first; if it is already fixed, block the task citing the fixing commit. \
 Make the smallest fix at the source, add one test through the real path, \
-add a changelog.d fragment, and park on green lane CI.";
+add a changelog.d fragment, run the affected tests once on the final commit, then park.";
 
 /// Spawns still booting count against the cap for this long.
 const IN_FLIGHT_WINDOW_MINUTES: i64 = 30;

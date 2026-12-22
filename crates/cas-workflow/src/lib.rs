@@ -74,6 +74,7 @@ pub mod factory_review_scratch;
 pub mod factory_session_scope;
 pub mod factory_target_cache;
 pub mod factory_worker_check;
+pub mod landing_line;
 pub mod factory_worker_runs;
 pub mod finding_triage;
 pub mod footprint_watchdog;

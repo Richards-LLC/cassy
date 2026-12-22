@@ -199,8 +199,7 @@ fn record(
     if let Some(task_id) = &scratch_task {
         let task = crate::store::open_task_store_local(root)?.get(task_id)?;
         owners = workers.iter()
-            .filter(|agent| task.assignee.as_deref()
-                .is_some_and(|assignee| assignee == agent.id || assignee == agent.name))
+            .filter(|agent| cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name))
             .cloned()
             .collect();
     }
@@ -221,9 +220,7 @@ fn record(
             .list(Some(cas_types::TaskStatus::InProgress))?
             .into_iter()
             .filter(|task| {
-                task.assignee
-                    .as_deref()
-                    .is_some_and(|assignee| assignee == owner.id || assignee == owner.name)
+                cas_types::task_assignee_matches(task.assignee.as_deref(), &owner.id, &owner.name)
             })
             .collect::<Vec<_>>();
         if owned.len() == 1 {
@@ -440,6 +437,18 @@ fn worker_current(root: &Path, run: &Run) -> Result<bool> {
 /// receive the completion; otherwise it exits with the refusal.
 pub fn owner_current(root: &Path, id: &str) -> bool {
     load(root, id).and_then(|run| worker_current(root, &run)).unwrap_or(false)
+}
+
+/// Runners whose worker can still receive their result. Each PID is the inner
+/// `cas` process; a detached run's `sh` wrapper is its parent.
+pub fn live_runners(root: &Path) -> Vec<u32> {
+    let now = Utc::now();
+    entries(root)
+        .unwrap_or_default()
+        .iter()
+        .filter(|run| alive(run, now) && worker_current(root, run).unwrap_or(true))
+        .filter_map(|run| run.pid)
+        .collect()
 }
 
 /// cas-fa0f: the PASS receipt lines this run appended to its log, so the one

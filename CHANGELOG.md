@@ -7,6 +7,93 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.18.0] - 2026-12-22
+
+### Fixed — Factory
+
+- **The next landing run starts within a minute** — Was: after a landing run ended, the next one waited for the daemon to finish closing the delivery that had just landed, up to 8 minutes, and a finished run was noticed 15 to 66 seconds late. Now: building the next candidate, closing landed deliveries and polling GitHub run separately, and a finished candidate run is noticed within about 10 seconds. In a test rig the next candidate was published 9 to 20 seconds after the previous run ended.
+- **Returning a delivery stops its landing run** — Was: the run kept going until the next poll. Now: `task action=request_changes` cancels it in the same call, and the other deliveries are proven again without the returned one.
+- **A passed landing run reaches main before other merge work** — Was: every landing check regenerated the same merge again, about 2.4 minutes each, so a run that passed was still not on main ten minutes later. Now: Cassy regenerates each merge once and reuses the result, and a passed candidate's deliveries merge before other deliveries. If the candidate cannot land, other merges continue and the supervisor is told why.
+- **A delivery nobody asked to merge no longer blocks others** — Was: the background poll could put any parked, eligible delivery into a landing candidate, and the others then waited for a merge nobody had requested. Now: the poll takes only deliveries whose merge was requested.
+- **A failed or unbuilt landing run always says what happens next** — Was: when main moved before the merge poll reached a red delivery, that delivery was proven again; when the poll came first, its merge request ended, so the order decided. A failed regeneration or push also ended the request. Now: a delivery that is red alone always ends its request, with one notice naming the failing job and tests. A red batch ends nobody's request; its deliveries are proven alone. A delivery whose candidate could not be generated or pushed keeps its request, is reported once and is tried again.
+- **Reviews judge only the files a delivery changed** — Was: a worker who
+  merged main into a backend-only branch could be asked for screenshots,
+  because a stylesheet that arrived with main counted as the delivery's own.
+  Now: the review uses the same file list as the park step, which leaves out
+  files that came in with main. A file whose merge conflict the worker resolved,
+  and work merged in from the task's own earlier branch, still count at park
+  and in review.
+- **Shutdown releases every task the worker holds** — Was: an open or blocked
+  task assigned by the worker's id, not its name, stayed assigned after the
+  worker stopped, while `worker_status` still showed it as held. Now: shutdown
+  releases both forms and leaves a same-name worker in another session alone.
+- **One rule decides whose task it is** — Was: about 100 places compared a
+  task's assignee with an agent, and many knew only the name or only the id.
+  Now: all of them use one function, and the release gate refuses new direct
+  comparisons it can see.
+- **A task held by worker id is no longer treated as free** — Was: when the
+  assignee was stored as an id, `sync_all_workers` could rebase a stopped
+  worker's checkout over its parked work, `spawn_workers` queued a second
+  worker for a task a live one held, and the director showed no current task.
+  Now: all three recognise the holder by id or name.
+- **The cleanup report keeps every line within 79 characters** — Was: when the short report was cut to size, `...` was added to the last line, so a line that was already full grew to 82 characters. Now: `...` goes on its own line, here and in the other short reports cut the same way.
+
+### Fixed — CI
+
+- **A finished test build on our own machine is no longer thrown away** — Was: the build slot had 6 minutes for everything, so a build that finished late was cancelled while packaging and started again cold on a GitHub runner. Now: the build has its own 8-minute limit, with 3 more minutes for setup, packaging and upload, and the GitHub job waits long enough to use the result.
+- **The fast-rows drift test no longer trips over Python cache files** — Was: the test's fixture repository committed `__pycache__`, so a check that wrote a cache file at the wrong moment made the next checkout fail and stopped a landing. Now: the fixture ignores Python cache files, as the real repository does.
+
+### Changed — Factory
+
+- **A fixed wait added to a test stops the delivery at park** — Was: `waitForTimeout`, `networkidle`, `setTimeout` sleeps and `thread::sleep` in tests were banned in the skills only, and park listed one of them in journey specs. Now: park refuses each one a delivery adds, with its line and what to wait on instead. `// cas-allow-wait: <reason>` on the line, or the line above, keeps a deliberate wait and shows the reviewer the reason. Waits already in the project, moved lines, merged-in lines, polling loops, fake clocks and mocks are left alone.
+- **Assertions on long text are flagged** — Was: a test that pinned a whole sentence was only noticed when a copy change broke it. Now: park and the review list each one a delivery adds, as advice.
+- **`cas ci audit` counts them** — Was: nobody could see how many a project had. Now: the audit reports the count of each kind in the current checkout.
+
+### Fixed — Cloud pull
+
+- **A pulled task no longer replaces text that was not backed up** — Was: Cloud's
+  version was saved first, so when the backup copy failed the local text was gone.
+  Now: the local text is backed up first, and a failed backup leaves the task
+  unchanged and names it.
+- **Another project's row cannot be published as ours** — Was: when a pulled row
+  named no project and marking it as unowned failed, the row stayed unmarked and
+  its next push claimed it for this project. Now: the mark is saved first, and
+  without it the row is not saved and is reported. When the row later proves to
+  be ours, what was queued for it while it was marked is dropped.
+
+### Fixed — Cloud sync
+
+- **A memory, rule or skill is saved together with its push** — Was: when the push
+  could not be queued the save still succeeded, and the next full pull replaced
+  the edit. Now: both are saved or neither is, and the error says nothing was
+  saved and how to repair the queue. Projects that keep memories and rules as
+  Markdown files still save, and log a warning.
+- **A rule file that cannot be updated no longer fails the save** — Was: the
+  command failed although the rule was saved, and its push was not queued. Now:
+  the push is queued and the file problem is logged as a warning.
+
+### Fixed — Reviews
+
+- **One unknown word no longer discards a review** — Was: a finding rated with a
+  word Cassy did not know, such as `minor`, refused the reviewer's whole
+  verdict. Now: Cassy reads the word as a value that cannot weaken a blocker and
+  records the verdict. A finding it cannot read is refused by item, field and
+  value.
+
+### Fixed — CLI
+
+- **`cas sync agents-md` works in a busy repository** — Was: it searched every
+  folder, so one that another process deleted mid-search failed the command
+  with "No such file or directory" and no path. Now: in a git repository it
+  reads the `CLAUDE.md` files git tracks, plus an untracked one in the current
+  folder. A tracked file that is missing still fails, and every error names
+  its file.
+
+### Fixed — Tasks
+
+- **Two machines no longer give the same id to different tasks** — Was: a new task got a four-digit id checked only against the tasks on that machine, so another machine could already be using it. Now: new tasks get eight digits. Existing ids do not change. Every machine needs this version, because an older one still hands out short ids.
+- **Another machine's task no longer replaces yours when both have the same id** — Was: Cassy took the two for one task, so a pull could overwrite an open task or mix the notes, and nothing said so. Now: your task stays as it is, the other one is set aside, and `cas doctor` and `task show` name the clash. Clashes already on record are listed too. An edit on either machine can still replace the shared copy in Cloud.
+
 ## [5.17.0] - 2026-12-22
 
 ### Changed — Factory

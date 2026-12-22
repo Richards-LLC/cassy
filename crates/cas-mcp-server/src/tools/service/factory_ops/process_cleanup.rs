@@ -439,8 +439,7 @@ pub fn retire_dead_worker_for_shutdown(
 /// environment variable. Returns `None` when not running as a supervisor or when the variable is
 /// absent, meaning no scoping should be applied.
 pub(super) fn supervisor_owned_workers() -> Option<std::collections::HashSet<String>> {
-    let role = std::env::var("CAS_AGENT_ROLE").unwrap_or_default();
-    if !role.eq_ignore_ascii_case("supervisor") {
+    if !crate::harness_policy::is_supervisor_from_env() {
         return None;
     }
     let csv = std::env::var("CAS_FACTORY_WORKER_NAMES").ok()?;

@@ -116,7 +116,7 @@ class FastRows(unittest.TestCase):
                        "check-builtin-doc-hygiene.py", "check-design-paths.py", "builtin-doc-hygiene.json",
                        "check-test-env.py", "rust_test_source.py",
                        "journeys-for-diff.py", "check-builtin-skill-limits.py",
-                       "check-migration-registry.py", "check-communication-slos.py", "ci-script-tests-for-diff.py", "check-call-shapes.py", "check-removed-terms.py",
+                       "check-migration-registry.py", "check-communication-slos.py", "ci-script-tests-for-diff.py", "check-call-shapes.py", "check-assignee-matching.py", "check-agent-role-reads.py", "check-removed-terms.py",
                        "mcp-call-surface.json", "fast-rows-pre-push.sh", "worker-run.sh", "release-train-announce.py", "classify-web-inputs.py",
                        "release-diary-thread.py", "doc-fragments.py", "check-workflow-job-graph.py", "check-doc-identifiers.py",
                        "ci-retry.sh", "ci_download.py"):
@@ -864,6 +864,16 @@ esac
                                  '  remind_message="CI finished"\n')
         self.refused_at_park("call-shapes", {"cas-cli/src/builtins/skills/example/SKILL.md": skill},
                              "cas-cli/src/builtins/skills/example/SKILL.md:6: coordination action=remind: missing remind_message")
+
+    def test_a_direct_assignee_comparison_is_refused_with_its_line_cas_7f48(self):
+        self.refused_at_park("call-shapes", {"crates/sample/src/lib.rs":
+                             "fn held(task: &Task, name: &str) -> bool {\n    task.assignee.as_deref() == Some(name)\n}\n"},
+                             "crates/sample/src/lib.rs:2: call cas_types::task_assignee_matches")
+
+    def test_a_raw_agent_role_read_is_refused_with_its_line_cas_c193(self):
+        self.refused_at_park("call-shapes", {"crates/sample/src/lib.rs":
+                             "fn worker() -> bool {\n    std::env::var(\"CAS_AGENT_ROLE\").as_deref() == Ok(\"worker\")\n}\n"},
+                             "crates/sample/src/lib.rs:2: call harness_policy::is_worker_from_env")
 
     def test_a_retired_term_in_an_agent_facing_doc_is_refused_with_its_line_cas_fd6e(self):
         self.refused_at_park("call-shapes", {"CONTRIBUTING.md": "# Contributing\n\nThe release train cuts it.\n"},

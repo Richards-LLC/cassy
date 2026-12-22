@@ -1,7 +1,8 @@
 # Change-scoped Rust CI
 
-Factory pushes and epic-targeted PRs run import/dependency-selected nextest tests
-in the existing Scoped Validation lanes. Default-branch PRs run the required
+Factory pushes run formatting, policy and script checks only: lane CI runs no Rust
+tests. A worker runs the set in "Before hand-in" below, and the landing run is the
+first full suite. Epic-targeted PRs run import/dependency-selected nextest tests. Default-branch PRs run the required
 Fast Validation admission lane and an advisory macOS notice. Release Prebuild
 proves macOS before publication. The fast-admission gate decides
 which factory lane executes; it does not change the test selector. Merge-queue
@@ -32,7 +33,7 @@ follows literal `#[path]`, module and `include!` helpers and conservatively reta
 include tests that spawn other tools; uncertainty must not omit a binary contract.
 The sorted `subprocess_stems` list is printed by lane planning and stored in the
 existing plan/run receipt, including when other changes widen to the workspace.
-This adds no job or stage; lane shards run own-module tests and the selected ring together.
+This adds no job or stage.
 
 Ambiguous module roots retain all affected library tests. Crate consumers run
 unfiltered. Missing/deleted roots, unsupported manifests, unknown changed paths,
@@ -69,6 +70,26 @@ factory/PR sample windows to evaluate the CI-time acceptance criterion; fixture
 runtime or fewer selected modules alone is not evidence of a faster CI median.
 Run `python3 scripts/test-ci-test-impact.py` and `scripts/test-ci-test-tiers.sh`
 for Git/transport/execution fixtures without compiling Rust.
+
+## Before hand-in
+
+`python3 scripts/ci-test-impact.py lane --base-sha origin/main` prints the commands
+a worker runs once, on the final commit, through the capped runner:
+
+- the unit suite of every crate the delivery changed directly, or whose embedded
+  sources it changed;
+- edited integration suites, tests that name a changed script, and the refusal audits;
+- the text and snapshot tests: `integration_contracts`,
+  `builtin_archive_portability_test` and `cli::tests`.
+
+The runner accepts named tests only and refuses a name that matches nothing, so a
+suite is printed as the modules that hold tests. It builds a crate without the
+features `cas` turns on for it. The output lists tests behind such a feature as not
+run, with the command that runs them outside the factory.
+
+For `cas` itself the app tests (`*_app_tests`) and `ui` run only when the delivery
+changes them. They cost more than they save (cas-7834), so the landing run is the
+first to run them for a change elsewhere.
 
 ## Main suite selection
 

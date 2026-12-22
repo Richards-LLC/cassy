@@ -48,6 +48,7 @@ pub mod wait_budget;
 pub mod worker_task_queue_store;
 
 mod accepted_proposal_store;
+mod agent_identity;
 mod agent_store;
 mod artifact_store;
 mod code_index_purge;
@@ -117,6 +118,7 @@ pub use trace_archive::{
 };
 
 // Agent store for multi-agent coordination
+pub use agent_identity::{resolve_agent_identity, task_assignee_matches_agent};
 pub use agent_store::{
     AGENT_SCHEMA, AGENT_SESSION_END_SCHEMA, AgentStore, LeaseHistoryEntry, SqliteAgentStore,
     factory_name_extends,
@@ -1055,11 +1057,8 @@ pub trait TaskStore: Send + Sync {
         }
         for status in statuses {
             for task in self.list(Some(*status))? {
-                if task.assignee.as_deref().is_some_and(|owner| {
-                    assignees
-                        .iter()
-                        .any(|name| owner.eq_ignore_ascii_case(name))
-                }) && !ids.contains(&task.id)
+                if assignees.iter().any(|name| cas_types::task_assignee_matches(task.assignee.as_deref(), "", name))
+                    && !ids.contains(&task.id)
                 {
                     ids.push(task.id);
                 }

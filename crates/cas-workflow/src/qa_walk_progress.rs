@@ -109,9 +109,7 @@ pub fn read(
         .filter(|task| task.status == TaskStatus::InProgress && qa_ids.contains(&task.id))
     {
         let Some(worker) = workers.iter().find(|agent| {
-            task.assignee
-                .as_deref()
-                .is_some_and(|id| id == agent.id || id == agent.name)
+            cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name)
         }) else {
             continue;
         };
@@ -169,9 +167,7 @@ pub fn read(
         .collect();
     let active_worker = match scoped.as_slice() {
         [task] if task.status == TaskStatus::InProgress => workers.iter().find(|worker| {
-            task.assignee
-                .as_deref()
-                .is_some_and(|id| id == worker.id || id == worker.name)
+            cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
         }),
         _ => None,
     };
@@ -184,7 +180,7 @@ pub fn read(
                 queue.peek_for_targets(&[&worker.name, &worker.id], Some(session), 1).is_ok_and(|rows| rows.is_empty()))
             && worker.current_task.is_none() && worker.active_lease.is_none()
             && !data.ready_tasks.iter().chain(&data.in_progress_tasks).any(|task|
-                task.assignee.as_deref().is_some_and(|id| id == worker.id || id == worker.name))
+                cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name))
             && agents.iter().find(|agent| agent.id == worker.id).is_some_and(|agent| {
                 Application.waiting_for_input(cas_dir, agent, now,
                     cas_factory::agent_stall_threshold_secs(agent, config.factory().stall_threshold_secs as i64))

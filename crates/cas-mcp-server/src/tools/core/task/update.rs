@@ -323,8 +323,8 @@ pub(crate) fn normalize_assignee_update_value(raw: &str) -> Option<String> {
 }
 
 fn assignment_agent<'a>(agents: &'a [cas_types::Agent], assignee: &str) -> Option<(&'a cas_types::Agent, bool)> {
-    agents.iter().find(|agent| agent.name.eq_ignore_ascii_case(assignee)).map(|agent| (agent, true))
-        .or_else(|| agents.iter().find(|agent| agent.id.eq_ignore_ascii_case(assignee)).map(|agent| (agent, false)))
+    agents.iter().find(|agent| cas_types::task_assignee_matches(Some(assignee), "", &agent.name)).map(|agent| (agent, true))
+        .or_else(|| agents.iter().find(|agent| cas_types::task_assignee_matches(Some(assignee), &agent.id, "")).map(|agent| (agent, false)))
 }
 
 /// True when any caller identity facet matches the stored owner (after trim).
@@ -1399,13 +1399,7 @@ impl CasCore {
                             .is_some_and(|agents| {
                                 agents.iter().any(|agent| {
                                     agent.role == cas_types::AgentRole::Worker
-                                        && task
-                                            .assignee
-                                            .as_deref()
-                                            .is_some_and(|assignee| {
-                                                agent.name.eq_ignore_ascii_case(assignee)
-                                                    || agent.id.eq_ignore_ascii_case(assignee)
-                                            })
+                                        && cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name)
                                 })
                             })
                     {
@@ -2301,8 +2295,7 @@ impl CasCore {
             let holder_label = holder.as_ref()
                 .map(|agent| format!("{} ({})", agent.name, lease.agent_id))
                 .unwrap_or_else(|| lease.agent_id.clone());
-            let same_holder = task.assignee.as_deref()
-                .is_some_and(|assignee| assignee.eq_ignore_ascii_case(&lease.agent_id))
+            let same_holder = cas_types::task_assignee_matches(task.assignee.as_deref(), &lease.agent_id, "")
                 || holder.as_ref().is_some_and(|holder| {
                     super::task_assignee_matches_agent(agents.as_ref(), task.assignee.as_deref(), holder)
                 });
@@ -2345,7 +2338,7 @@ impl CasCore {
         }
 
         if let Some((worker, lock)) = prior_queue.filter(|(worker, _)| {
-            task.assignee.as_deref().is_none_or(|assignee| assignee != worker.name && assignee != worker.id)
+            !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
         }) {
             match self.drop_from_locked_queue(&req.id, worker, lock, "assignment removed").await {
                 Ok(Some(note)) => warnings.push(note),

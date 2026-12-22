@@ -447,12 +447,16 @@ impl FactoryDaemon {
             super::super::lifecycle::escalate_expired_verification_dispatches(&dispatch_dir, chrono::Utc::now());
             super::super::relay_jobs::RelayOutput::ProbeWritten
         });
-        // cas-5f88: launches whose requesting MCP exited; off the writer.
+        // cas-0e5bcabf: reviews that outlived the daemon image waiting on them,
+        // and cas-5f88: launches whose requesting MCP exited; off the writer.
         let (launch_dir, launch_session) = (self.app.cas_dir().to_path_buf(), self.session_name.clone());
         self.relay_jobs.submit_verifier_launch_retry(&mut self.queue_jobs, move || {
             let _budget = cas_store::wait_budget::bound_waits_for(
                 mcp().verifier_factory_store_budget(),
             );
+            if let Err(error) = mcp().record_ended_reviews(&launch_dir, &launch_session) {
+                tracing::warn!(%error, "ended reviews not recorded; the next sweep retries");
+            }
             super::super::lifecycle::launch_unlaunched_verification_dispatches(&launch_dir, &launch_session, chrono::Utc::now());
             super::super::relay_jobs::RelayOutput::ProbeWritten
         });

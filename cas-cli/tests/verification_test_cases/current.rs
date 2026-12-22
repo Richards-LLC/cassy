@@ -623,7 +623,7 @@ async fn supervisor_call_can_be_answered_on_the_same_dispatch() {
                 .verification(json!({
                     "action":"add", "task_id":task_id, "dispatch_id":dispatch.id,
                     "status":if final_status == "approved" { "rejected" } else { "approved" },
-                    "summary":"conflicting replay",
+                    "summary":"conflicting replay", "coverage":r#"{"task goal":"findings"}"#,
                 }))
                 .await
                 .is_err(),

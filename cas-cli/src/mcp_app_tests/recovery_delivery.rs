@@ -2601,17 +2601,15 @@ async fn held_close_reaches_the_trains_owner(env: &mut TestEnvGuard, verdict_aft
     )).unwrap();
     // An approval lets the close reach its gates; an unreceipted proof claim in
     // the park reason holds it, so no verifier is dispatched and a supervisor owns the gate.
-    let mut task = tasks.get(TASK).unwrap();
-    task.deliverables.parked_close_reason = Some("CI passed".into());
-    tasks.update(&task).unwrap();
     merge_into(repo, "develop", BRANCH, "Merge pull request #44 from factory/recovered-worker");
     if verdict_after_landing {
         crate::factory_delivery_wake::reconcile_contained(&root, "reconcile-fixture").await.unwrap();
         assert!(tasks.get(TASK).unwrap().deliverables.green_merge_commit.is_some());
-        let mut landed = tasks.get(TASK).unwrap();
-        landed.status = status;
-        tasks.update(&landed).unwrap();
     }
+    let mut task = tasks.get(TASK).unwrap();
+    task.status = status;
+    task.deliverables.parked_close_reason = Some("CI passed".into());
+    tasks.update(&task).unwrap();
     let dispatch = cas_store::get_latest_verification_dispatch(&root, TASK).unwrap()
         .filter(|_| verdict_after_landing).map(|dispatch| dispatch.id);
     let review = Parameters(serde_json::from_value(serde_json::json!({

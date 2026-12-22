@@ -886,7 +886,8 @@ fn train_delivery(target: &str, owner_session: Option<&str>, also_delivered: Opt
     train_delivery_with_origin(target, owner_session, also_delivered, TrainOrigin::Local)
 }
 
-enum TrainOrigin { Local, Lane, DocsTip, Receipt }
+/// `HeldClose` is `Local` with a park reason that a close gate refuses.
+enum TrainOrigin { Local, HeldClose, Lane, DocsTip, Receipt }
 
 fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_delivered: Option<&str>, origin: TrainOrigin)
     -> ApprovedTrainDelivery {
@@ -926,7 +927,10 @@ fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_de
     core.open_agent_store().unwrap().register(&owner).unwrap();
     core.set_agent_id_for_testing(owner.id.clone());
     let mut task = Task::new("cas-f638".into(), "Approved delivery".into());
-    if matches!(origin, TrainOrigin::Local) {
+    if matches!(origin, TrainOrigin::HeldClose) {
+        task.deliverables.parked_close_reason = Some("CI passed".into());
+    }
+    if matches!(origin, TrainOrigin::Local | TrainOrigin::HeldClose) {
         task.delivery_mode = cas_types::DeliveryMode::LocalMerge;
     } else {
         let remote = "git@github.com:org/verdict.git";
@@ -1628,20 +1632,14 @@ fn approved_merge_runs_as_the_respawned_supervisor_cas_89f0() {
     for (unregister, reused) in [(true, false), (false, false), (true, true)] {
         let case = format!("unregister={unregister} reused={reused}");
         // The respawned supervisor records the approval of the review its predecessor dispatched.
+        let origin = if unregister { TrainOrigin::Local } else { TrainOrigin::HeldClose };
         let ApprovedTrainDelivery { _env, dir, root, core, source, dispatch, .. } =
-            approved_train_delivery_for("epic/train", Some("train-factory"), |root| {
-                let live = respawn_train_owner(root, "train-factory", unregister);
-                if reused {
-                    reuse_owner_id(root, "other-factory");
-                }
-                if !unregister {
-                    let tasks = crate::store::open_task_store(root).unwrap();
-                    let mut task = tasks.get("cas-f638").unwrap();
-                    task.deliverables.parked_close_reason = Some("CI passed".into());
-                    tasks.update(&task).unwrap();
-                }
-                Some(live.id)
-            });
+            train_delivery_with_origin("epic/train", Some("train-factory"), None, origin);
+        let live = respawn_train_owner(&root, "train-factory", unregister);
+        if reused {
+            reuse_owner_id(&root, "other-factory");
+        }
+        record_approval(&root, &dispatch, &live.id);
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
         assert!(landed(dir.path(), &source, "epic/train"), "{case}: {detail}");

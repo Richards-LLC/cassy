@@ -852,6 +852,7 @@ async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_20
     git(repo, &["add", "feature.rs"]);
     git(repo, &["commit", "-qm", &format!("fix({id}): repair")]);
     git(repo, &["push", "-q", "origin", "main"]);
+    let tip = git(repo, &["rev-parse", "HEAD"]);
 
     let verdicts = CasCore::with_daemon(f.cas_dir(), None, None).open_verification_store().unwrap();
     let reject = |round: &str| {
@@ -860,7 +861,7 @@ async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_20
         verdicts.add(&verdict).unwrap();
     };
     let close = || async {
-        match solo.task(Parameters(serde_json::from_value(serde_json::json!({"action":"close", "id":id, "reason":"Repair delivered"})).unwrap())).await {
+        match solo.task(Parameters(serde_json::from_value(serde_json::json!({"action":"close", "id":id, "commit_receipt":tip, "reason":"Repair delivered"})).unwrap())).await {
             Ok(result) => format!("{:?}", result.content),
             Err(error) => error.message.to_string(),
         }
@@ -874,12 +875,14 @@ async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_20
         let mut worker = ordinary.clone();
         worker.role = role;
         worker.factory_session = session;
-        agents.update(&worker).unwrap();
+        agents.unregister("solo-session").unwrap();
+        agents.register(&worker).unwrap();
         rule("approach: simplify").await;
         let refused = close().await;
         assert!(crate::gates::codes_in(&refused).contains(&"G-172"), "{role}: {refused}");
     }
-    agents.update(&ordinary).unwrap();
+    agents.unregister("solo-session").unwrap();
+    agents.register(&ordinary).unwrap();
 
     let held = |refused: String, choices: &[&str]| {
         assert_eq!(crate::gates::codes_in(&refused), ["G-172"], "{refused}");

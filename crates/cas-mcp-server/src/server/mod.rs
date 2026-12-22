@@ -67,6 +67,9 @@ pub struct CasCore {
     /// OS-derived nearest harness for a CLI core; never request/env authority.
     /// MCP cores retain their private front-harness binding instead.
     pub(crate) cli_harness: Option<u32>,
+    /// Set only on the daemon's own core while it records a reviewer whose
+    /// prompt never asked for `coverage` (cas-416f).
+    pub(crate) coverage_unasked: bool,
     /// One immutable caller per core; clones share its activity rate limit.
     pub(crate) worker_mcp_activity: Arc<Mutex<WorkerMcpActivityState>>,
     /// The registration this core committed or first resolved its ID to.

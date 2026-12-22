@@ -99,15 +99,27 @@ pub(super) fn independent(core: &CasCore, task: &Task) -> Result<serde_json::Val
     let lane = start.and_then(|start| commit(&format!("refs/heads/{}", start.branch)));
     let head = if matches!(task.status, cas_types::TaskStatus::Open | cas_types::TaskStatus::InProgress) { lane.or(parked) } else { parked.or(lane) };
     let Some(head) = head else { return Ok(review); };
-    // Once landed, the merge base is the head itself; the start base still bounds it.
+    // Once landed, the merge base is the head itself; the start still bounds it.
     let base = review_target(&repository, &target.target_branch).ok()
         .and_then(|target| git(&repository, &["merge-base", &target, &head]).ok())
         .filter(|base| *base != head)
-        .or_else(|| start.map(|start| start.base_sha.clone()));
+        .or_else(|| start.map(|start| own_base(&repository, &head, start)));
     review["repository"] = serde_json::json!(repository);
     review["base"] = serde_json::json!(base);
     review["head"] = serde_json::json!(head);
     Ok(review)
+}
+
+/// Where a started delivery's own change begins, without a candidate to bound
+/// it. A lane that merged its target since the start begins after what that
+/// merge brought in (cas-7c9e); otherwise it begins at the start.
+fn own_base(repository: &Path, head: &str, start: &cas_types::FactoryBranchStart) -> String {
+    crate::delivery_identity::DeliveryIdentity::measure(
+        repository, head, &start.work_target.target_branch, Some(&start.base_sha),
+    )
+    .map(|identity| identity.base)
+    .filter(|base| base != head && git(repository, &["merge-base", "--is-ancestor", &start.base_sha, base]).is_ok())
+    .unwrap_or_else(|| start.base_sha.clone())
 }
 
 fn path(root: &Path, dispatch: &str) -> PathBuf {
@@ -119,7 +131,13 @@ fn capture(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Verifi
         let base = git(&candidate.repository, &["merge-base", &candidate.target_sha, &candidate.source_sha])?;
         (candidate.repository, candidate.source_sha, base)
     } else if let (Some(proof), Some(start)) = (&dispatch.repository, &task.deliverables.factory_branch_start) {
-        (PathBuf::from(&proof.repository_root), proof.head_commit.clone(), start.base_sha.clone())
+        let (repository, head) = (PathBuf::from(&proof.repository_root), proof.head_commit.clone());
+        // The target can move while this dispatch is reviewed; its recorded base stands.
+        let base = std::fs::read(path(&core.cas_root, &dispatch.id)).ok()
+            .and_then(|bytes| serde_json::from_slice::<Scope>(&bytes).ok())
+            .filter(|scope| scope.head == head)
+            .map_or_else(|| own_base(&repository, &head, start), |scope| scope.base);
+        (repository, head, base)
     } else {
         return Ok(None);
     };

@@ -1717,7 +1717,7 @@ impl CasCore {
             // boundary owns its own delta, not a creation-time Git window.
             let qa_window = commit_receipt_window.as_ref().filter(|_| has_recorded_qa_boundary);
             let attributed_paths = qa_window.and_then(|window| {
-                task_attribution::qa_paths(
+                task_attribution::delivery_own_paths(
                     &evidence_repo,
                     &resolved_parent_branch,
                     window,

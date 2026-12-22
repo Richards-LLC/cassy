@@ -794,14 +794,14 @@ pub(super) fn has_delivery_commits(
     task_delivery_ranges(repo, target, window, Some(tip)).map(|ranges| !ranges.is_empty())
 }
 
-/// The selected delivery ranges, plus whether a target-sync merge that would
-/// otherwise have been selected was excluded (cas-2664 defect 7), or a merge
+/// The selected delivery ranges, plus the target-sync merges that would
+/// otherwise have been selected (cas-2664 defect 7), and merges
 /// that brought another task's work (cas-f2eb). Empty
-/// ranges with that flag set are a positive finding, "this task only brought
+/// ranges with such a merge are a positive finding, "this task only brought
 /// the target into its lane", not an attribution failure.
 struct DeliverySelection {
     ranges: Vec<DeliveryRange>,
-    excluded_target_sync: bool,
+    excluded_syncs: Vec<String>,
 }
 
 fn task_delivery_selection(
@@ -900,7 +900,7 @@ fn task_delivery_selection(
         .task_floor
         .timestamp()
         .saturating_sub(COMMIT_RECEIPT_CLOCK_SKEW_SECS);
-    let mut excluded_target_sync = false;
+    let mut excluded_syncs = Vec::new();
     let mut selected: Vec<bool> = commits
         .iter()
         .map(|c| {
@@ -930,7 +930,7 @@ fn task_delivery_selection(
                         &window.identity,
                     ))
             {
-                excluded_target_sync = true;
+                excluded_syncs.push(c.sha.clone());
                 return false;
             }
             candidate
@@ -976,7 +976,7 @@ fn task_delivery_selection(
     }
     Some(DeliverySelection {
         ranges,
-        excluded_target_sync,
+        excluded_syncs,
     })
 }
 
@@ -1108,9 +1108,12 @@ pub(super) fn paths_from_ranges<'a>(repo: &Path, ranges: impl IntoIterator<Item 
     Some(paths)
 }
 
-/// Reviewable paths from selected task ranges. An empty result is meaningful
-/// when the task only merged history or changed whitespace/deletions.
-pub fn qa_paths(
+/// The files this delivery itself changed: the one answer park's evidence gate
+/// and the review inputs share. Files that only arrived with a merge are left
+/// out; a file whose merge the worker resolved or edited counts. An empty
+/// result is meaningful when the task only merged history or changed
+/// whitespace/deletions; `None` means Git could not attribute the delivery.
+pub fn delivery_own_paths(
     repo: &Path,
     target: &str,
     window: &TaskCommitReceiptWindow,
@@ -1121,17 +1124,19 @@ pub fn qa_paths(
         .transpose()
         .ok()?;
     let selection = task_delivery_selection(repo, target, window, receipt.as_deref(), true)?;
-    let ranges = selection.ranges;
-    if ranges.is_empty() {
-        // GH #1037 / cas-2664: a task whose only candidate commit was a
-        // target-sync merge delivered no reviewable content of its own. That
-        // is an authoritative empty set; `None` would make the QA gate fall
-        // back to the lane's whole range and charge the incoming files.
-        return selection.excluded_target_sync.then(Vec::new);
+    // GH #1037 / cas-2664: a task whose only candidate commit was a
+    // target-sync merge delivered no reviewable content of its own. That
+    // is an authoritative empty set; `None` would make the QA gate fall
+    // back to the lane's whole range and charge the incoming files.
+    if selection.ranges.is_empty() && selection.excluded_syncs.is_empty() {
+        return None;
     }
     let mut paths = Vec::new();
-    for range in ranges {
+    for range in selection.ranges {
         paths.extend(crate::qa_pass::delivery_content_paths(repo, &range.base, &range.tip).ok()?);
+    }
+    for merge in selection.excluded_syncs {
+        paths.extend(crate::qa_pass::merge_edit_paths(repo, &merge).ok()?);
     }
     paths.sort();
     paths.dedup();

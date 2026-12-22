@@ -8,6 +8,8 @@ use cas_types::{Agent, Task, TaskStatus, WorkTarget};
 use fs2::FileExt;
 use serde_json::{Value, json};
 
+use crate::git_evidence::landed;
+
 pub use crate::host::Application;
 
 // `default_branch`, `parent_branch`, `repo_context` and `repo_answers_to` share
@@ -270,7 +272,7 @@ pub fn plan_task(root: &Path, task: &Task, actor: &str) -> Result<Option<ArmPlan
     let project = delivery_context(root, tasks.as_ref(), task)
         .map(|(project, _)| project)
         .unwrap_or_else(|_| root.parent().unwrap_or(root).to_path_buf());
-    let has_ci_workflow = !published(task) && !contained(&project, sha, &target)
+    let has_ci_workflow = !published(task) && landed(&project, sha, &target).is_none()
         && Application.local_workflow_defined(&project, "CI");
     let ci_state = (has_ci_workflow && task.delivery_mode == cas_types::DeliveryMode::PushBranch)
         .then(|| Application.tip_ci_state(&project, sha));
@@ -328,11 +330,6 @@ pub fn arm_task_with_ci_state(root: &Path, task: &Task, actor: &str) -> Result<O
     }
 }
 
-/// The commit is already on the target, locally or on its fetched remote.
-fn contained(project: &Path, sha: &str, target: &str) -> bool {
-    contained_tip(project, sha, target).is_some()
-}
-
 /// Branch and tip of an Open task's own delivery when only its start was
 /// recorded (no anchor or merge commit), read from the local origin ref so no
 /// network call joins a hot path. `None` unless the branch is the task's,
@@ -388,21 +385,7 @@ pub fn ready_delivery_contained(root: &Path, tasks: &dyn TaskStore, task: &Task)
     [Some(target.as_str()), integration.as_deref(), trunk.as_deref()]
         .into_iter().flatten().map(|target| Application.normalize_target(target))
         .filter(|branch| seen.insert(branch.clone()))
-        .any(|branch| commits.iter().any(|sha| contained(&repo, sha, &branch)))
-}
-
-/// The target tip (fetched remote first, then local) that contains `sha`.
-fn contained_tip(project: &Path, sha: &str, target: &str) -> Option<String> {
-    [format!("refs/remotes/origin/{target}"), format!("refs/heads/{target}")].into_iter().find_map(|reference| {
-        if !Application.git_probe(project, &["merge-base", "--is-ancestor", sha, &reference])
-            .is_some_and(|output| output.success)
-        {
-            return None;
-        }
-        let output = Application.git_probe(project, &["rev-parse", "--verify", &reference])
-            .filter(|output| output.success)?;
-        Some(output.stdout.trim().to_string()).filter(|tip| full_sha(tip))
-    })
+        .any(|branch| commits.iter().any(|sha| landed(&repo, sha, &branch).is_some()))
 }
 
 /// Automatic post-merge verifiers the reconcile pass keeps running at once.
@@ -453,7 +436,7 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
             continue;
         }
         let Ok((project, target)) = delivery_context(root, tasks.as_ref(), &task) else { continue };
-        let landed = contained_tip(&project, anchor, &target);
+        let landed = landed(&project, anchor, &target).map(|(_, tip)| tip);
         if task.status == TaskStatus::AwaitingMerge && holds_crown && crown_merge(root, &task).is_some() {
             let result = (|| -> Result<()> {
                 if !watched(root, &task, &supervisor)? {

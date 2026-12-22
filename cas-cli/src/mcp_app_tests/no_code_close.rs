@@ -704,7 +704,7 @@ async fn same_file_repeat_rejection_requires_flow_md_at_repark_cas_60ea() {
 async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182() {
     let mut env = TestEnvGuard::temp_home();
     let target = "epic/outside-review-fixture";
-    let f = fixture(&mut env, target);
+    let mut f = fixture(&mut env, target);
     let id = "cas-1182-outside";
     env.set("CAS_AGENT_ROLE", "worker");
     park_for_repeat_review_gh2373(&f, id, target).await;
@@ -787,6 +787,44 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert!(crate::mcp::tools::core::task::repeat_review::settle(&f.cas_dir(), id).unwrap().is_none());
     follow();
     assert_eq!(state().0, Some(third));
+
+    // cas-0473: a third rejection ends `keep`, also when only the return's own
+    // reason records it. The ruling on the second does not answer it.
+    f.supervisor = CasService::new(supervisor, None);
+    let owner = "nocode-supervisor-session";
+    cas_store::create_verification_dispatch_bound(&f.cas_dir(), id, owner, owner, &cas_types::VerificationProofBoundary::task(),
+        chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
+    let refused = f.supervisor.task(Parameters(serde_json::from_value(serde_json::json!({
+        "action":"request_changes", "id":id, "reason":"approach: keep the list is needed\nThird review: fix the overwrite",
+    })).unwrap())).await.unwrap_err();
+    assert_eq!(crate::gates::codes_in(&refused.message), ["G-172"], "{refused}");
+    assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge);
+    let rule = |note: &str| call(&f.supervisor, serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":note}));
+    let held = || crate::mcp::tools::core::task::repeat_review::settle(&f.cas_dir(), id).unwrap().is_some();
+    // The operator's own reply allows `keep` for the rejections before it, not for the next one.
+    let reply = || super::memory_lifecycle_regressions::policy_operator_message(f.dir.path(), "yes, one more round");
+    let keep = |message: i64| format!("approach: keep the list is needed operator #{message}");
+    let early = reply();
+    reject_repeat_review_gh2373(&f, id, "The third version still overwrites a newer row").await;
+    rule("approach: keep the list is needed").await;
+    rule(&keep(early)).await;
+    assert!(held(), "keep alone, or on a reply older than the third rejection");
+    let allowed = reply();
+    rule(&keep(allowed)).await;
+    assert!(!held(), "keep on a reply newer than the rejection");
+    reject_repeat_review_gh2373(&f, id, "The fourth version drops a row").await;
+    rule(&keep(allowed)).await;
+    assert!(held(), "the next rejection needs a new reply");
+    rule("approach: drop").await;
+    assert!(!held(), "drop needs no operator");
+    // An approval starts the count again.
+    let mut approved = cas_types::Verification::new("ver-0473-approved".into(), id.into());
+    approved.status = cas_types::VerificationStatus::Approved;
+    CasCore::with_daemon(f.cas_dir(), None, None).open_verification_store().unwrap().add(&approved).unwrap();
+    reject_repeat_review_gh2373(&f, id, "The approved version misses an index").await;
+    assert!(held());
+    rule("approach: keep the index is one line").await;
+    assert!(!held(), "keep on the first rejection after an approval");
 }
 
 /// Ordinary parks must make all close-reason proof portable before handing

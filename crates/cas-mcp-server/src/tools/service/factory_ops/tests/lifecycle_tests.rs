@@ -536,52 +536,6 @@ fn codex_usage_limit_rollout_overrides_a_healthy_heartbeat_claim() {
     ));
 }
 
-#[test]
-fn codex_usage_limit_requires_the_latest_terminal_rollout_outcome() {
-    let rollout = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(
-        rollout.path(),
-        concat!(
-            r#"{"timestamp":"2026-08-20T12:00:00Z","type":"event_msg","payload":{"type":"task_complete","error":"You've hit your usage limit","rate_limits":{"credits":{"has_credits":false}}}}"#,
-            "\n",
-            r#"{"timestamp":"2026-08-20T12:01:00Z","type":"event_msg","payload":{"type":"task_complete"}}"#,
-        ),
-    )
-    .unwrap();
-    assert_eq!(
-        codex_rollout_usage_limit_evidence(Some(rollout.path()), cas_mux::SupervisorCli::Codex),
-        UsageLimitEvidence::Recovered,
-        "a later successful terminal turn clears historical rollout text"
-    );
-
-    std::fs::write(
-        rollout.path(),
-        r#"{"timestamp":"2026-08-20T12:02:00Z","type":"event_msg","payload":{"type":"task_complete","error":"You've hit your usage limit","rate_limits":{"credits":{"has_credits":false}}}}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        codex_rollout_usage_limit_evidence(Some(rollout.path()), cas_mux::SupervisorCli::Codex),
-        UsageLimitEvidence::Limited {
-            first_evidence: "2026-08-20T12:02:00Z".to_string(),
-        }
-    );
-}
-
-#[test]
-fn claude_usage_limit_uses_first_refusal_until_a_real_answer() {
-    let transcript = tempfile::NamedTempFile::new().unwrap();
-    let refusal = r#"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","timestamp":"2026-10-27T12:00:00Z","message":{"content":[{"type":"text","text":"You've hit your limit · resets 5pm"}]}}"#;
-    let repeat = refusal.replace("12:00:00", "12:01:00");
-    std::fs::write(transcript.path(), format!("{refusal}\n{repeat}\n")).unwrap();
-    assert_eq!(codex_rollout_usage_limit_evidence(Some(transcript.path()), cas_mux::SupervisorCli::Claude),
-        UsageLimitEvidence::Limited { first_evidence: "2026-10-27T12:00:00Z".into() });
-    std::fs::write(transcript.path(), format!("{refusal}\n{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"Continuing the task\"}}]}}}}\n")).unwrap();
-    assert_eq!(codex_rollout_usage_limit_evidence(Some(transcript.path()), cas_mux::SupervisorCli::Claude), UsageLimitEvidence::Recovered);
-    // Quoting a limit in user input is not terminal harness evidence.
-    std::fs::write(transcript.path(), r#"{"type":"user","message":{"content":"You've hit your limit"}}"#).unwrap();
-    assert_eq!(codex_rollout_usage_limit_evidence(Some(transcript.path()), cas_mux::SupervisorCli::Claude), UsageLimitEvidence::Recovered);
-}
-
 /// cas-4a5e: a typo'd/missing codex config_dir must fail with a message
 /// naming the exact `auth.json` path that was checked — not a generic
 /// error and not the Claude-shaped wording.
@@ -684,26 +638,4 @@ fn worker_status_transcript_scan_is_guarded_by_registered_harness() {
     assert!(worker_status_uses_scanned_transcript(
         cas_mux::SupervisorCli::Agy
     ));
-}
-
-/// agy mints its own conversation id: the Cassy session names no file until
-/// the hooks record which conversation it runs, and then every consumer of
-/// the shared resolver (worker_status, the wake gate, is-wedged) gets the
-/// real log (cas-d200).
-#[test]
-fn agy_transcript_resolves_through_the_recorded_conversation() {
-    let agy = cas_mux::SupervisorCli::Agy;
-    let state = tempfile::tempdir().unwrap();
-    let resolve =
-        || resolve_worker_transcript_path_in(Some(state.path()), None, "cas-session", agy);
-    assert_eq!(resolve(), None);
-
-    let logs = state.path().join("brain/conv-1/.system_generated/logs");
-    std::fs::create_dir_all(&logs).unwrap();
-    std::fs::write(logs.join("transcript.jsonl"), "{}\n").unwrap();
-    cas_pty::record_agy_conversation_in(state.path(), "cas-session", "conv-1").unwrap();
-    assert_eq!(
-        resolve(),
-        Some(std::fs::canonicalize(logs.join("transcript.jsonl")).unwrap())
-    );
 }

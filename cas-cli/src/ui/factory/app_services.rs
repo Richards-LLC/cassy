@@ -8,7 +8,7 @@ use cas_types::{Agent, Task};
 use chrono::{DateTime, Utc};
 
 use super::app::services::{self, Host, SpawnAdoption};
-use super::director::{self, DirectorHost, Liveness, Observation, StallEvidence, WorkerTranscript};
+use super::director::{self, DirectorHost, Liveness, Observation, StallEvidence};
 use crate::cli::factory::wedged;
 use crate::hooks::{self, handlers::session_budget::SessionContextAssembler};
 use crate::mcp::tools::{
@@ -48,29 +48,12 @@ mod load_time_install {
 }
 
 impl DirectorHost for CliHost {
-    fn resolve_worker_transcript(&self, cas_root: &Path, worker: &str) -> Option<WorkerTranscript> {
-        let resolved = wedged::resolve_worker(cas_root, worker).ok()?;
-        Some(WorkerTranscript { transcript_path: resolved.transcript_path, cli: resolved.cli })
-    }
-
-    fn transcript_fresh_window(&self) -> Duration {
-        wedged::TRANSCRIPT_FRESH_WINDOW
-    }
-
     fn activity_fresh_window(&self, cli: SupervisorCli) -> Duration {
         wedged::activity_fresh_window(cli)
     }
 
-    fn transcript_mtime_age(&self, path: &Path) -> Option<Duration> {
-        wedged::transcript_mtime_age(path)
-    }
-
     fn transcript_has_in_flight_tool_call(&self, path: &Path, cli: SupervisorCli) -> bool {
         wedged::transcript_has_in_flight_tool_call(path, cli)
-    }
-
-    fn child_progress(&self, agent: &Agent, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        service::worker_liveness::child_progress(agent, now)
     }
 
     fn worker_liveness_for_agent(

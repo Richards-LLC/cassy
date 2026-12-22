@@ -11,7 +11,7 @@ mod data;
 pub mod events;
 pub mod factory_radar;
 mod integration;
-pub use integration::{DirectorHost, Liveness, Observation, StallEvidence, WorkerTranscript, install};
+pub use integration::{DirectorHost, Liveness, Observation, StallEvidence, install};
 pub mod mission_epic;
 pub mod mission_workers;
 pub mod panel;

@@ -6,7 +6,6 @@
 //! it signalled the pane. These tests drive the real queue row, the real
 //! pending-spawn consumer and real PTY processes under that condition.
 use super::test_mcp_hooks::test_hooks;
-use super::super::mcp_hooks::mcp;
 use super::super::imports::*;
 use super::delivery::delivery_host;
 use super::provisioning_tests::daemon;
@@ -2684,7 +2683,7 @@ async fn long_transcript_recycle(register_replacement: bool, cli: cas_mux::Super
             let boundary = crate::factory_context_reset::worker_recycle_boundary(&cas_dir, &factory_session, NAME).unwrap();
             let retired_at: std::time::SystemTime = (boundary - chrono::Duration::seconds(10)).into();
             std::fs::File::open(&rollout).unwrap().set_modified(retired_at).unwrap();
-            let path = mcp().worker_transcript_path_for_agent(&cas_dir, &replacement).unwrap();
+            let path = cas_observe::transcripts::worker_transcript_path_for_agent(&cas_dir, &replacement).unwrap();
             assert_eq!(test_hooks().worker_context_usage(&cas_dir, &replacement, &path), None);
             // Valid current-session usage can precede CAS registration.
             write_usage(427372);

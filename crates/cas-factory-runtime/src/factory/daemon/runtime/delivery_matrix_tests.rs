@@ -512,7 +512,6 @@ pub fn unknown_harness_cannot_silently_inherit_channel() {
 /// single-lane selection trips this test.
 #[cfg(any(test, feature = "test-support"))]
 pub mod supervisor_claude_delivery {
-    use super::super::super::mcp_hooks::mcp;
     use std::path::Path;
 
     use cas_mux::SupervisorCli::Claude;
@@ -880,7 +879,7 @@ pub mod supervisor_claude_delivery {
             )
             .unwrap();
             let observations =
-                mcp().observations_after_delivery(
+                cas_observe::harness_observation::observations_after_delivery(
                     &transcript,
                     Claude,
                     start,

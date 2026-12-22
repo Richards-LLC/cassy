@@ -327,7 +327,7 @@ pub(in super::super) fn enqueue_folded_worker_deaths_relay(
     let folded_incidents = group
         .iter()
         .filter_map(|exit| exit.death.as_ref())
-        .map(|death| mcp().death_incident_key(&death.agent))
+        .map(|death| cas_observe::orphan_recovery::death_incident_key(&death.agent))
         .collect::<Vec<_>>();
     let (outcome, prompt_enqueued, recorded, recipient) = enqueue_worker_attention_relay_inner(
         cas_dir,
@@ -386,7 +386,7 @@ pub(in super::super) fn inject_fold_copy_prompt(
     );
     if prompt_queue
         .enqueue_idempotent(
-            &format!("{}worker-attention:{notification_id}", mcp().lifecycle_wake_source_prefix()),
+            &format!("{}worker-attention:{notification_id}", cas_observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX),
             &agent.name,
             &body,
             agent.factory_session.as_deref(),
@@ -812,7 +812,7 @@ fn enqueue_worker_attention_relay_inner(
             Err(_) => return (WorkerAttentionRelayOutcome::Pending, false, true, Some(supervisor.id.clone())),
         };
     }
-    let source = format!("{}worker-attention:{notification_id}", mcp().lifecycle_wake_source_prefix());
+    let source = format!("{}worker-attention:{notification_id}", cas_observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX);
     if let Err(error) = prompt_queue.enqueue_idempotent(
         &source,
         &supervisor.name,

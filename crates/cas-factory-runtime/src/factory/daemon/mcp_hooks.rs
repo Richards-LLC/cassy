@@ -6,6 +6,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use cas_mux::SupervisorCli;
+use cas_observe::harness_observation::HarnessObservations;
+use cas_observe::orphan_recovery::{OrphanRecoverySummary, UnstampedWorkerDeath};
 use cas_store::{
     AgentStore, PromptQueueStore, QueuedPrompt, RequestChangesOutcome, SupervisorQueueStore,
     TaskStore,
@@ -28,49 +30,6 @@ pub fn mcp() -> &'static dyn DaemonMcpHooks {
     crate::host_slot::get(&HOST).expect("Cassy daemon MCP host is not installed")
 }
 
-/// One step of an agy transcript.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgyStep {
-    TurnStart,
-    ToolCalls(usize),
-    ToolResult,
-    TurnEnd,
-    Other,
-}
-
-/// Live prompt occupancy and the harness-reported context window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ContextUsage {
-    pub input_tokens: u64,
-    pub model_context_window: Option<u64>,
-}
-
-/// How a worker death reaches its supervisor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeathRelay {
-    /// An unexpected death: one blocker-class `worker_died` relay.
-    Alarm,
-    /// The supervisor asked for this stop; it hears about it in the shutdown receipt.
-    Requested,
-    /// An unexpected death whose relay waits for the death-correlation window.
-    Deferred,
-}
-
-/// One concrete harness record and when it was written.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArtifactObservation {
-    pub at: DateTime<Utc>,
-    pub evidence: String,
-}
-
-/// The wake, reaction and completion records a harness wrote for a turn.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct HarnessObservations {
-    pub wake: Option<ArtifactObservation>,
-    pub reaction: Option<ArtifactObservation>,
-    pub completion: Option<ArtifactObservation>,
-}
-
 /// Result of one lifecycle outbox drain.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LifecycleOutboxDrainReport {
@@ -81,42 +40,11 @@ pub struct LifecycleOutboxDrainReport {
     pub errors: Vec<String>,
 }
 
-/// One worker's OpenCode session projection.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenCodeObservation {
-    pub state: cas_mux::OpenCodeSessionState,
-    pub verdict: cas_mux::OpenCodeLivenessVerdict,
-}
-
-/// Summary of a single orphan recovery pass.
-#[derive(Debug, Default, Clone)]
-pub struct OrphanRecoverySummary {
-    pub recovered_task_ids: Vec<String>,
-    pub held_task_ids: Vec<String>,
-}
-
 /// The supervisor that owns a factory session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwningSupervisor {
     pub agent_id: String,
     pub name: String,
-}
-
-/// A held `worker_died` row not yet stamped as relayed.
-#[derive(Debug, Clone)]
-pub struct UnstampedWorkerDeath {
-    pub supervisor: String,
-    pub notification_id: i64,
-    pub incident: String,
-    pub payload: Value,
-}
-
-/// Usage-limit evidence read from a worker's transcript.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UsageLimitEvidence {
-    Limited { first_evidence: String },
-    Recovered,
-    Unavailable,
 }
 
 /// Worker-death rows folded by one coalescing pass.
@@ -129,7 +57,6 @@ pub struct WorkerDeathCoalesceReport {
 pub trait DaemonMcpHooks: Send + Sync {
     fn expired_dispatch_escalation_window_hours(&self) -> i64;
     fn lifecycle_source_prefix(&self) -> &'static str;
-    fn lifecycle_wake_source_prefix(&self) -> &'static str;
     fn verifier_factory_store_budget(&self) -> Duration;
     fn spawn_boot_verification_window_secs(&self) -> i64;
     fn worker_death_coalesce_scan_limit(&self) -> usize;
@@ -227,67 +154,16 @@ pub trait DaemonMcpHooks: Send + Sync {
     fn operator_clock_at(&self, at: DateTime<Utc>) -> String;
     fn parse_peer_copy<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str, &'a str)>;
 
-    fn context_usage(&self, value: &Value, cli: SupervisorCli) -> Option<ContextUsage>;
     fn dedupe_authoritative_agents(&self, agents: Vec<Agent>) -> (Vec<Agent>, usize);
-    fn grok_context_window(&self, home: &Path) -> Option<u64>;
-    fn resolve_codex_mirror_transcript(
-        &self,
-        clone_path: Option<&str>,
-        session: Option<&str>,
-        exists: &dyn Fn(&Path) -> bool,
-    ) -> Option<PathBuf>;
-    fn transcript_path_in_roots(
-        &self,
-        roots: &[PathBuf],
-        clone_path: Option<&str>,
-        session: &str,
-        cli: SupervisorCli,
-    ) -> Option<PathBuf>;
-    fn resolve_worker_transcript_path_for_account(
-        &self,
-        clone_path: Option<&str>,
-        session: &str,
-        cli: SupervisorCli,
-        account_dir: Option<&str>,
-    ) -> Option<PathBuf>;
 
-    fn usage_limit_episode_key(&self, worker: &str, cli: &str, evidence: &str) -> String;
-    fn record_usage_limit(&self, root: &Path, worker: &str, evidence: &str)
-    -> anyhow::Result<String>;
-
-    fn worker_account_dir(&self, agent: &Agent) -> Option<String>;
     fn worker_auth_failure_evidence(
         &self,
         root: &Path,
         agent: &Agent,
     ) -> crate::factory_auth_health::AuthFailureEvidence;
     fn worker_shutdown_state(&self, root: &Path, agent: &Agent) -> String;
-    fn worker_transcript_path_for_agent(&self, root: &Path, agent: &Agent) -> Option<PathBuf>;
-    fn worker_usage_limit_evidence(&self, root: &Path, agent: &Agent) -> UsageLimitEvidence;
 
-    fn agy_step(&self, value: &Value) -> AgyStep;
-    fn agy_step_time(&self, value: &Value) -> Option<DateTime<Utc>>;
-    fn claude_is_turn_end(&self, value: &Value) -> bool;
-    fn claude_turn_activity_since(&self, path: &Path, since: DateTime<Utc>) -> bool;
-    fn claude_user_text<'a>(&self, value: &'a Value) -> Option<&'a str>;
-    fn codex_turn_end_kind<'a>(&self, value: &'a Value) -> Option<&'a str>;
-    fn context_limit_exceeded(&self, value: &Value, cli: SupervisorCli) -> bool;
     fn latest_turn_observations(&self, path: &Path, cli: SupervisorCli) -> HarnessObservations;
-    fn observations_after_delivery(
-        &self,
-        path: &Path,
-        cli: SupervisorCli,
-        delivered_at: DateTime<Utc>,
-        prompt: &str,
-    ) -> HarnessObservations;
-    fn observations_for_queued_message(
-        &self,
-        path: &Path,
-        cli: SupervisorCli,
-        delivered_at: DateTime<Utc>,
-        message_id: i64,
-        prompt: &str,
-    ) -> HarnessObservations;
     fn turn_completion_after(
         &self,
         path: &Path,
@@ -295,53 +171,14 @@ pub trait DaemonMcpHooks: Send + Sync {
         after: DateTime<Utc>,
     ) -> Option<DateTime<Utc>>;
 
-    fn opencode_active_tool(&self, observation: &OpenCodeObservation) -> bool;
-    fn observe_opencode(
-        &self,
-        root: &Path,
-        session: &str,
-        now_ms: u64,
-        process_alive: bool,
-    ) -> Option<OpenCodeObservation>;
-
     fn coalesce_pending_worker_deaths(
         &self,
         prompt_queue: &dyn PromptQueueStore,
         supervisor_queue: Option<&dyn SupervisorQueueStore>,
         rows: &[QueuedPrompt],
     ) -> Result<WorkerDeathCoalesceReport, cas_store::StoreError>;
-    fn death_incident_key(&self, agent: &Agent) -> String;
     fn has_coalescible_worker_deaths(&self, rows: &[QueuedPrompt]) -> bool;
     fn inject_unstamped_worker_death(&self, root: &Path, death: &UnstampedWorkerDeath) -> bool;
-    fn list_unstamped_worker_deaths(
-        &self,
-        root: &Path,
-        agents: &dyn AgentStore,
-        session: &str,
-        now: DateTime<Utc>,
-        max_age: chrono::Duration,
-    ) -> Vec<UnstampedWorkerDeath>;
-    fn live_session_supervisors(&self, agents: &dyn AgentStore, session: &str) -> Vec<String>;
-    #[allow(clippy::too_many_arguments)]
-    fn recover_worker(
-        &self,
-        root: &Path,
-        agents: &dyn AgentStore,
-        agent: &Agent,
-        task_ids: &[String],
-        reason: &str,
-        exit: Option<&crate::prompt_revalidation::WorkerExitCause>,
-        relay: DeathRelay,
-    ) -> OrphanRecoverySummary;
-    fn recover_worker_deferring_relay(
-        &self,
-        root: &Path,
-        agents: &dyn AgentStore,
-        agent: &Agent,
-        task_ids: &[String],
-        reason: &str,
-        exit: Option<&crate::prompt_revalidation::WorkerExitCause>,
-    ) -> Option<OrphanRecoverySummary>;
     fn relay_worker_death(
         &self,
         root: &Path,
@@ -354,6 +191,4 @@ pub trait DaemonMcpHooks: Send + Sync {
 
     fn potentially_mutating_call(&self, tool: &str, action: &str) -> bool;
 
-    fn child_progress(&self, agent: &Agent, since: DateTime<Utc>) -> Option<DateTime<Utc>>;
-    fn read_jsonl_tail(&self, path: &Path, max_bytes: u64) -> Option<(u64, String)>;
 }

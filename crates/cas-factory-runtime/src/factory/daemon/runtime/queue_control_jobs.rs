@@ -1,5 +1,6 @@
 //! C2d: owned spawn ingress and prompt evidence preparation off control.
-use crate::factory::daemon::mcp_hooks::{HarnessObservations, Liveness, mcp};
+use crate::factory::daemon::mcp_hooks::{Liveness, mcp};
+use cas_observe::harness_observation::HarnessObservations;
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -856,7 +857,7 @@ fn read_wake_inputs(
     };
     let mut observations = HashMap::new();
     for name in recipients {
-        let Some(agent) = hooks().preferred_worker_registration(&agents, name) else {
+        let Some(agent) = cas_observe::workers::preferred_worker_registration(&agents, name) else {
             observations.insert(
                 name.clone(),
                 RecipientInputs {
@@ -884,7 +885,7 @@ fn read_wake_inputs(
             agent.factory_session.as_deref().and_then(|session|
                 super::supervisor_commands::supervisor_transcript(cas_dir, session, name, cli))
         } else {
-            mcp().worker_transcript_path_for_agent(cas_dir, agent)
+            cas_observe::transcripts::worker_transcript_path_for_agent(cas_dir, agent)
         }
         .filter(|path| path.exists());
         let latest = path

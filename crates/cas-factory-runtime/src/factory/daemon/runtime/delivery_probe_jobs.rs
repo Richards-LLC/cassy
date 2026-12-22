@@ -1,12 +1,12 @@
 //! Message-bound watchdog evidence on the shared relay job lanes (cas-031e).
-use crate::factory::daemon::mcp_hooks::{AgyStep, Liveness, mcp};
+use crate::factory::daemon::mcp_hooks::{Liveness, mcp};
+use cas_observe::harness_observation::AgyStep;
 use super::queue_and_events::message_attention::{AttentionInputs, MessageAttention};
 use super::queue_and_events::{
     IDLE_UNACKED_RELAY_AFTER, NormalDeliveryProbe, NormalDeliveryTurnEvidence, RecipientActivity,
     classify_normal_delivery_turn, normal_delivery_watchdog_flag_detail,
 };
 use crate::store::open_agent_store;
-use crate::factory::daemon::hooks;
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use std::sync::{
@@ -101,14 +101,14 @@ fn agy_input_with_row_envelope_since_delivery_second(
 ) -> Option<DateTime<Utc>> {
     let delivery_second = chrono::SubsecRound::trunc_subsecs(delivered_at, 0);
     let envelope = format!("[cas #{row_id} ");
-    let (_, tail) = mcp().read_jsonl_tail(path, AGY_ROW_INPUT_WINDOW)?;
+    let (_, tail) = cas_observe::worker_liveness::read_jsonl_tail(path, AGY_ROW_INPUT_WINDOW)?;
     tail.lines()
         .rev()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter_map(|step| Some((mcp().agy_step_time(&step)?, step)))
+        .filter_map(|step| Some((cas_observe::harness_observation::agy_step_time(&step)?, step)))
         .take_while(|(at, _)| *at >= delivery_second)
         .find(|(_, step)| {
-            mcp().agy_step(step) == AgyStep::TurnStart
+            cas_observe::harness_observation::agy_step(step) == AgyStep::TurnStart
                 && step.get("content").and_then(serde_json::Value::as_str).is_some_and(|content| {
                     content.split_once("<USER_REQUEST>").map_or(content, |(_, body)| body)
                         .trim_start().starts_with(&envelope)
@@ -447,7 +447,7 @@ pub fn normal_delivery_turn_evidence_io(
     let Some(agent) = open_agent_store(cas_dir)
         .ok()
         .and_then(|store| store.list(None).ok())
-        .and_then(|agents| hooks().preferred_worker_registration(&agents, pane_target).cloned())
+        .and_then(|agents| cas_observe::workers::preferred_worker_registration(&agents, pane_target).cloned())
     else {
         return unavailable;
     };
@@ -456,12 +456,12 @@ pub fn normal_delivery_turn_evidence_io(
         return unavailable;
     }
     let Some(path) =
-        mcp().worker_transcript_path_for_agent(cas_dir, &agent)
+        cas_observe::transcripts::worker_transcript_path_for_agent(cas_dir, &agent)
             .filter(|path| path.is_file())
     else {
         return unavailable;
     };
-    let message = mcp().observations_after_delivery(
+    let message = cas_observe::harness_observation::observations_after_delivery(
         &path,
         cli,
         delivered_at,
@@ -489,13 +489,13 @@ pub fn recipient_turn_completion_after_io(
         return None;
     };
     let Some(agent) =
-        hooks().preferred_worker_registration(&agents, pane_target).cloned()
+        cas_observe::workers::preferred_worker_registration(&agents, pane_target).cloned()
     else {
         return None;
     };
     let cli = cas_factory_ops::worker_cli::worker_cli_from_agent(&agent);
     let Some(path) =
-        mcp().worker_transcript_path_for_agent(cas_dir, &agent)
+        cas_observe::transcripts::worker_transcript_path_for_agent(cas_dir, &agent)
     else {
         return None;
     };

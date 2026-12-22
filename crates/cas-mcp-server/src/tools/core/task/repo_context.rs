@@ -15,6 +15,11 @@ use cas_repo_facts::repo_context::{
     repo_identities, selector_for_repo, validate_binding,
 };
 
+mod task_target;
+pub use task_target::{effective_task_work_target, resolve_default_branch};
+pub(crate) use task_target::effective_epic_ref;
+use task_target::git_checkout_layout;
+
 pub(crate) fn landed_task_warning(context: &RepoContext, task_id: &str) -> Option<String> {
     let branch = cas_runtime::git_evidence::normalize_external_target_branch(&context.target_branch);
     let output = Command::new("git")
@@ -37,28 +42,6 @@ pub(crate) fn landed_task_warning(context: &RepoContext, task_id: &str) -> Optio
     (output.status.success() && !matched.is_empty()).then(|| {
         format!("Warning: {task_id}: {matched} — this task may already be fixed on {branch}; check before staffing")
     })
-}
-
-/// Resolve the actual checkout root and shared Git common directory for a
-/// caller that supplied a local project root.
-///
-/// [`git_layout`] deliberately collapses linked worktrees to the primary
-/// checkout so host-repository discovery and binding identity remain stable.
-/// That is wrong for local config lookup: an ignored `.cas/` directory may
-/// exist only in the linked checkout. Keep the checkout root here so its
-/// project selector is checked before falling back to the host registry.
-fn git_checkout_layout(path: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let checkout_root = canonical(PathBuf::from(git_output(
-        path,
-        &["rev-parse", "--show-toplevel"],
-    )?));
-    let common_raw = PathBuf::from(git_output(path, &["rev-parse", "--git-common-dir"])?);
-    let common_dir = canonical(if common_raw.is_absolute() {
-        common_raw
-    } else {
-        path.join(common_raw)
-    });
-    Ok((checkout_root, common_dir))
 }
 
 /// Resolve a path supplied to the host-local binding CLI. Bindings require a
@@ -107,10 +90,6 @@ pub fn binding_identity_for_path(path: &Path) -> Result<(String, PathBuf, PathBu
 
 pub fn binding_is_live(binding: &KnownRepoBinding) -> bool {
     validate_binding(binding, &binding.selector).is_ok()
-}
-
-pub fn resolve_default_branch(repo_root: &Path) -> Result<String, String> {
-    crate::worktree::GitOperations::new(repo_root.to_path_buf()).default_branch().map_err(|error| error.to_string())
 }
 
 /// Create the portable durable target. An omitted target remains `None` for
@@ -250,25 +229,6 @@ pub(crate) fn resolve_removed_epic_worktree_targets(
     Some(epic)
 }
 
-/// Resolve an explicit sync ref only within this repository's task scope.
-pub(crate) fn effective_epic_ref(cas_root: &Path, branch: &str) -> String {
-    let Ok((repo, _)) = git_checkout_layout(cas_root) else {
-        return branch.into();
-    };
-    let Ok(repo_selector) = selector_for_repo(&repo) else {
-        return branch.into();
-    };
-    current_epic_work_target(
-        cas_root,
-        &repo,
-        &WorkTarget {
-            repo_selector,
-            target_branch: branch.into(),
-        },
-        None,
-    )
-}
-
 /// Read project metadata from the task's assigned checkout, while repository
 /// identity and target selection still come from the durable work target.
 /// A worker from another repository must never supply this task's registry.
@@ -300,15 +260,6 @@ pub fn resolve_task_metadata_repo(
         return Err("task metadata checkout does not belong to its target repository".into());
     }
     Ok(checkout)
-}
-
-pub fn effective_task_work_target(
-    task: &cas_types::Task,
-    epic: Option<&cas_types::Task>,
-) -> Option<WorkTarget> {
-    epic.filter(|_| task.task_type != cas_types::TaskType::Epic)
-        .and_then(|epic| default_child_work_target_from_epic(task, epic))
-        .or_else(|| task.deliverables.work_target.clone())
 }
 
 /// cas-c85e (GH #997): the WorkTarget a task should carry after being moved
@@ -1141,29 +1092,6 @@ exec "$CAS_TEST_REAL_GIT" "$@"
             assert_eq!(declared.repo_selector, "project:pinned-id");
             assert_eq!(declared.target_branch, "main");
         });
-    }
-
-    #[test]
-    fn default_branch_master_survives_detached_head() {
-        let dir = tempfile::TempDir::new().unwrap();
-        git(dir.path(), &["init", "-q", "-b", "master"]);
-        std::fs::write(dir.path().join("a"), "a").unwrap();
-        git(dir.path(), &["add", "a"]);
-        git(
-            dir.path(),
-            &[
-                "-c",
-                "user.name=Cassy",
-                "-c",
-                "user.email=cas@example.com",
-                "commit",
-                "-q",
-                "-m",
-                "base",
-            ],
-        );
-        git(dir.path(), &["checkout", "-q", "--detach"]);
-        assert_eq!(resolve_default_branch(dir.path()).unwrap(), "master");
     }
 
     #[test]

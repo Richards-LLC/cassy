@@ -69,7 +69,7 @@ cas-cli-functions = 416
 # name/; a "prefix" entry starts at least one path.
 [review-paths]
 lists = [
-    { file = "crates/cas-mcp-server/src/tools/core/task/lifecycle/review_tier.rs", constant = "ENFORCEMENT_MODULES", match = "module" },
+    { file = "crates/cas-mcp-server/src/tools/core/task/lifecycle/review_tier/paths.rs", constant = "ENFORCEMENT_MODULES", match = "module" },
     { file = "cas-cli/src/cli/ledger.rs", constant = "GATE_PATHS", match = "module" },
     { file = "cas-cli/gate_audit_refusals.rs", constant = "POLICY_ROOTS", match = "prefix" },
     { file = "cas-cli/gate_audit_refusals.rs", constant = "EXTRACTED", match = "prefix" },

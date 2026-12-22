@@ -11,6 +11,15 @@ const jpeg = { type: 'jpeg', quality: 92 };
 const options = { viewport, deviceScaleFactor: 1.5, serviceWorkers: 'block' };
 const local = url => ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname);
 
+// A fallback font changes the layout, so name it instead of filming it.
+async function fonts(page) {
+  const failed = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return [...document.fonts].filter(f => f.status === 'error').map(f => f.family);
+  });
+  if (failed.length) throw Error('Font did not load: ' + [...new Set(failed)].join(', '));
+}
+
 async function cards(browser) {
   const page = await browser.newPage(options);
   await page.setContent(`<style>
@@ -37,12 +46,12 @@ async function cards(browser) {
       [role, style.getPropertyValue('--' + role).trim()]));
   }, plan);
   for (const card of ['intro', 'outro']) {
-    await page.evaluate(async title => {
-      document.querySelector('h1').textContent = title;
-      await document.fonts.ready;
+    await page.evaluate(title => { document.querySelector('h1').textContent = title; }, plan[card]);
+    await fonts(page);
+    await page.evaluate(() => {
       if (document.body.scrollHeight > innerHeight || document.body.scrollWidth > innerWidth)
         throw Error('Card overflows the viewport. Shorten the title or disclosure.');
-    }, plan[card]);
+    });
     await page.screenshot({ ...jpeg, path: card + '.jpg' });
   }
   await page.close();
@@ -53,7 +62,7 @@ async function overlay(page, beat, theme) {
   await page.waitForLoadState('domcontentloaded');
   if (page.url().startsWith('file:')) await page.addStyleTag({ content: css });
   // Isolate decorations from the page's selectors and event handlers.
-  await page.evaluate(async ({ pill, theme, fallback }) => {
+  await page.evaluate(({ pill, theme, fallback }) => {
     if (!document.querySelector('#cas-walkthrough')) {
       const host = document.createElement('div');
       host.id = 'cas-walkthrough';
@@ -82,10 +91,10 @@ async function overlay(page, beat, theme) {
     root.querySelector('#pill').textContent = pill;
     root.querySelector('#light').hidden = true;
     root.querySelector('#ring').hidden = true;
-    await document.fonts.ready;
     if (/\b(Reconnecting|Service Unavailable|Bad Gateway)\b/i.test(document.body.innerText))
       throw Error('Page is not ready');
   }, { pill: beat.chapter_pill, theme, fallback: beat.cursor });
+  await fonts(page);
 }
 
 // Check the whole semantic container, including corners, clipping ancestors,

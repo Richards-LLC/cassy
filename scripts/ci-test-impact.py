@@ -552,6 +552,7 @@ CRATE_SUITES = {
     "crates/cas-workflow/": "integration_factory",
     "crates/cas-observe/": "integration_factory",
     "crates/cas-recovery/": "integration_factory",
+    "crates/cas-repo-facts/": "integration_factory",
     "crates/cas-sessions/": "integration_factory",
 }
 # cas-7834: these cost 4 to 10 minutes per delivery and more machine time than

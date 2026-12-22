@@ -10,6 +10,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use cas_repo_facts::finding_origin::FINDING_LABEL;
 use cas_types::{Task, TaskType};
 use chrono::{DateTime, Utc};
 
@@ -19,9 +20,6 @@ pub use crate::config::FastLaneConfig;
 use crate::host::Application;
 
 pub trait FastLaneHooks {
-    /// The label a task filed from a review finding carries.
-    fn finding_label(&self) -> &'static str;
-
     fn adversarial_tier_reason(&self, paths: &[String]) -> Option<String>;
 }
 
@@ -64,7 +62,7 @@ pub fn evaluate(lane: &FastLaneConfig, task: &Task, changes: &[Change]) -> Eligi
     let labelled = |label: &str| task.labels.iter().any(|own| own == label);
     if task.task_type == TaskType::Epic
         || !(task.task_type == TaskType::Bug
-            || labelled(Application.finding_label())
+            || labelled(FINDING_LABEL)
             || labelled(HOTFIX_LABEL))
     {
         return Eligibility::Refused(format!(

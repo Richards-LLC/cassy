@@ -1,3 +1,0 @@
-title: A worker's ready after a merge held for missing tests wakes the supervisor
-tasks: [cas-cd3f2570]
-journeys: [FACTORY-MERGE]

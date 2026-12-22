@@ -3,8 +3,8 @@
 //! and standalone spawn helpers that run without a FactoryApp instance use it.
 
 use cas_store::TaskStore;
-use cas_types::{Task, TaskBlockedHold, WorkTarget};
-use std::path::{Path, PathBuf};
+use cas_types::{Task, TaskBlockedHold};
+use std::path::Path;
 use std::sync::OnceLock;
 
 static HOST: crate::host_slot::Slot<dyn Host> = OnceLock::new();
@@ -35,9 +35,6 @@ pub trait Host: Send + Sync {
     fn supervisor_prefix(&self) -> &'static str;
 
     fn epic_branch_name(&self, title: &str, epic_id: &str) -> String;
-    fn repo_answers_to(&self, root: &Path, selector: &str) -> bool;
-    fn resolve_repo_root(&self, root: &Path, target: &WorkTarget) -> Result<PathBuf, String>;
-    fn default_child_target(&self, task: &Task, epic: &Task) -> Option<WorkTarget>;
     fn adopt_delivery(
         &self,
         root: &Path,

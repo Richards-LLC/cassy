@@ -9,7 +9,6 @@ use cas_types::{Task, TaskType};
 use crate::host::Application;
 
 pub trait LaneRepository {
-    fn repo_answers_to(&self, repo: &Path, selector: &str) -> bool;
     fn default_branch(&self, repo: &Path) -> Option<String>;
 }
 
@@ -184,7 +183,7 @@ pub fn unstaffable<'a>(
             let selector = &task.deliverables.work_target.as_ref()?.repo_selector;
             let in_repo = *local
                 .entry(selector.clone())
-                .or_insert_with(|| Application.repo_answers_to(repo, selector));
+                .or_insert_with(|| cas_repo_facts::repo_context::repo_answers_to(repo, selector));
             in_repo.then_some((task, lane, retired))
         })
         .collect();

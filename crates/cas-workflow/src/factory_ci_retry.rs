@@ -895,25 +895,6 @@ fn normalize_target_branch(target: &str) -> &str {
         .unwrap_or(trimmed)
 }
 
-fn local_repo_matches_selector(root: &Path, repo: &Path, selector: &str) -> bool {
-    let selector = selector.trim();
-    if selector.is_empty() {
-        return false;
-    }
-    if let Some(expected_project) = selector.strip_prefix("project:") {
-        return crate::config::Config::load(root)
-            .ok()
-            .and_then(|cfg| cfg.project)
-            .and_then(|project| project.canonical_id)
-            .is_some_and(|id| id.trim().eq_ignore_ascii_case(expected_project.trim()));
-    }
-    let expected_path = selector.strip_prefix("local:").unwrap_or(selector);
-    crate::worktree::GitOperations::new(repo.to_path_buf())
-        .canonical_repo_key()
-        .ok()
-        .is_some_and(|key| key == Path::new(expected_path))
-}
-
 fn find_dead_receipt_worktree(
     root: &Path,
     task: &cas_types::Task,
@@ -957,16 +938,8 @@ fn resolve_dead_receipt_repo_and_target(
     let (repo, target) = if let Some(wt) = work_target {
         // Declared work_target must resolve with identity verification; never
         // silently fall back to default_repo or an unvalidated binding.
-        if let Some(host) = crate::host::try_host() {
-            let (repo, target) =
-                crate::factory_delivery_wake::DeliveryWakeHooks::repo_context(host, root, wt)
-                    .ok()?;
-            (repo, normalize_target_branch(&target).to_string())
-        } else if local_repo_matches_selector(root, &default_repo, &wt.repo_selector) {
-            (default_repo, normalize_target_branch(&wt.target_branch).to_string())
-        } else {
-            return None;
-        }
+        let context = cas_repo_facts::repo_context::resolve_repo_context(root, wt).ok()?;
+        (context.repo_root, normalize_target_branch(&context.target_branch).to_string())
     } else if let Some((receipt, _)) = latest_delivery
         && !receipt.target_branch.trim().is_empty()
     {
@@ -2397,14 +2370,10 @@ async fn dead_pid_preparing_merge_receipt_sweep_recovers_and_preserves_live_cas_
     let recycled_sha = run_git(&["rev-parse", "HEAD"]);
     run_git(&["checkout", "main"]);
 
+    std::fs::create_dir(repo.join(".cas")).unwrap();
+    std::fs::write(repo.join(".cas/config.toml"), "[project]\ncanonical_id = \"fixture\"\n").unwrap();
     let root = crate::store::init_cas_dir(repo).unwrap();
-    let repo_selector = format!(
-        "local:{}",
-        crate::worktree::GitOperations::new(repo.to_path_buf())
-            .canonical_repo_key()
-            .unwrap()
-            .display()
-    );
+    let repo_selector = "project:fixture".to_string();
     let tasks = crate::store::open_task_store_local(&root).unwrap();
     let add_parked = |id: &str, assignee: &str, sha: &str, selector: &str| {
         let mut task = cas_types::Task::new(id.into(), format!("delivery {id}"));

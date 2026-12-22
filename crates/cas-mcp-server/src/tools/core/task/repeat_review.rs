@@ -27,7 +27,7 @@ pub(crate) fn open_agent_store_with_review(
     Ok(Arc::new(store))
 }
 
-pub(crate) const FLOW_FILE_NAME: &str = "FLOW.md";
+pub(crate) use super::lifecycle::qa_evidence_gate::FLOW_FILE_NAME;
 const FLOW_MAX_BYTES: u64 = 256 * 1024;
 const REVIEW_NOTE: &str = "whole-flow review:";
 

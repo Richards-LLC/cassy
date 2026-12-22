@@ -3,7 +3,7 @@
 //! scratch roots and orchestration names.
 //!
 //! Services (layer 2). Workspace dependencies are limited to layer 1, `cas-cloud`,
-//! `cas-project` and `cas-runtime`.
+//! `cas-project`, `cas-repo-facts` and `cas-runtime`.
 //!
 //! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-factory-ops --lib -E 'test(=qa_evidence::tests::valid_bundle_passes)'`.
 //!

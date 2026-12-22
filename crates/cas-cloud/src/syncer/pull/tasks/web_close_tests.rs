@@ -72,13 +72,17 @@ fn reconcile_forces_close_on_open_task_even_if_local_is_newer() {
 /// write neither stops the web close nor keeps its assignee.
 #[test]
 fn reconcile_closes_a_task_that_changed_since_it_was_read_cas_d209() {
+    static OTHER: std::sync::Mutex<Option<rusqlite::Connection>> = std::sync::Mutex::new(None);
+    fn commit_other(_: i32) -> bool {
+        OTHER.lock().unwrap().take().is_some_and(|other| other.execute_batch("COMMIT").is_ok())
+    }
     for status in ["open", "in_progress"] {
         let temp = TempDir::new().unwrap();
         let cas_dir = init_cas_dir(temp.path()).unwrap();
         let store = open_task_store(&cas_dir).unwrap();
         store.add(&Task::new("t-race".to_string(), "title".to_string())).unwrap();
 
-        // Uncommitted, so the web close reads the old row and then waits to write.
+        // Committed once the web close has read the old row and finds the database busy.
         let other = rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap();
         other.execute_batch("BEGIN IMMEDIATE").unwrap();
         other.execute(
@@ -86,16 +90,14 @@ fn reconcile_closes_a_task_that_changed_since_it_was_read_cas_d209() {
              WHERE id = 't-race'",
             [status, &chrono::Utc::now().to_rfc3339()],
         ).unwrap();
-        let web = {
-            let store = store.clone();
-            std::thread::spawn(move || {
-                reconcile_web_close(&*store, closed_tombstone("t-race"), "sync-web", "personal_pull")
-            })
-        };
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        other.execute_batch("COMMIT").unwrap();
+        *OTHER.lock().unwrap() = Some(other);
+        let shared = cas_store::shared_db::shared_connection(&cas_dir.join("cas.db")).unwrap();
+        shared.lock().unwrap().busy_handler(Some(commit_other)).unwrap();
 
-        assert!(matches!(web.join().unwrap().unwrap(), UpsertResult::Updated));
+        let outcome =
+            reconcile_web_close(&*store, closed_tombstone("t-race"), "sync-web", "personal_pull");
+        assert!(matches!(outcome.unwrap(), UpsertResult::Updated));
+        assert!(OTHER.lock().unwrap().is_none(), "{status}");
         let got = store.get("t-race").unwrap();
         assert_eq!((got.status, got.assignee.as_deref()), (TaskStatus::Closed, None), "{status}");
         assert_eq!(got.title, "edited");

@@ -30,19 +30,13 @@ pub(crate) fn cas_cmd(dir: &TempDir) -> Command {
     }
     cmd.env("HOME", home).env("XDG_CONFIG_HOME", xdg).env_remove("CODEX_HOME");
     cmd.current_dir(dir.path());
-    // Clear CAS_ROOT to prevent env pollution from parent shell
-    cmd.env_remove("CAS_ROOT");
     // Hook integration fixtures exercise end-user Stop semantics. Keep ambient
     // factory identity out of every subprocess so maintenance queueing and
     // attribution use the payload's session ID deterministically.
-    for variable in [
-        "CAS_AGENT_ROLE",
-        "CAS_FACTORY_MODE",
-        "CAS_SESSION_ID",
-        "CAS_AGENT_NAME",
-        "CAS_FACTORY_SESSION",
-    ] {
-        cmd.env_remove(variable);
+    for (variable, _) in std::env::vars_os() {
+        if variable.to_str().is_some_and(crate::test_env_guard::is_scrubbed_ambient_env_key) {
+            cmd.env_remove(variable);
+        }
     }
     cmd.env("CAS_SKIP_FACTORY_TOOLING", "1");
     let test_bin = dir.path().join(".test-bin");

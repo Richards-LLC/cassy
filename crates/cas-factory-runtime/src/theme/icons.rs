@@ -78,7 +78,6 @@ impl Icons {
     // List markers
     pub const BULLET: &'static str = "\u{2022}"; // •
     pub const MIDDLE_DOT: &'static str = "\u{00B7}"; // ·
-    pub const DASH: &'static str = "\u{2013}"; // –
     pub const LIST_POINTER: &'static str = "\u{203A} "; // ›
     pub const LIST_POINTER_ACTIVE: &'static str = "\u{25B6} "; // ▶
 
@@ -93,7 +92,6 @@ impl Icons {
     // Separators
     pub const SEPARATOR: &'static str = "\u{2500}"; // ─
     pub const SEPARATOR_DOUBLE: &'static str = "\u{2550}"; // ═
-    pub const SEPARATOR_DOTTED: &'static str = "\u{2504}"; // ┄
     pub const VERTICAL_LINE: &'static str = "\u{2502}"; // │
     pub const PIPE: &'static str = " \u{2502} "; // │ with spacing
 

@@ -70,33 +70,6 @@ impl SyntaxHighlighter {
         syntect_regions_to_spans(&regions)
     }
 
-    /// Highlight multiple lines with persistent parse state across lines.
-    ///
-    /// This produces more accurate results than calling [`highlight_line`]
-    /// individually because the parser carries state (e.g. multi-line strings,
-    /// block comments) across lines.
-    ///
-    /// [`highlight_line`]: Self::highlight_line
-    pub fn highlight_lines(&self, lines: &[&str], filename: &str) -> Vec<Vec<Span<'static>>> {
-        let syntax = self.find_syntax(filename);
-
-        let mut h = HighlightLines::new(syntax, &self.theme);
-        let mut result = Vec::with_capacity(lines.len());
-
-        for line in lines {
-            let regions = match h.highlight_line(line, &self.syntax_set) {
-                Ok(r) => r,
-                Err(_) => {
-                    result.push(vec![Span::raw((*line).to_owned())]);
-                    continue;
-                }
-            };
-            result.push(syntect_regions_to_spans(&regions));
-        }
-
-        result
-    }
-
     /// Access the underlying syntax set (useful for language detection checks).
     pub fn syntax_set(&self) -> &SyntaxSet {
         &self.syntax_set
@@ -192,94 +165,6 @@ fn syntect_regions_to_spans(
         .collect()
 }
 
-/// An inline diff range within a line, marking a changed region.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InlineDiffSpan {
-    /// Byte offset where the changed region starts.
-    pub start: usize,
-    /// Byte offset where the changed region ends (exclusive).
-    pub end: usize,
-}
-
-/// Split syntax-highlighted spans at inline diff boundaries, applying an
-/// overlay style to changed regions.
-///
-/// This composites syntax highlighting (foreground colors from the language
-/// grammar) with diff highlighting (background color for changed portions).
-/// Spans that overlap a diff region are split so the overlay applies only to
-/// the changed bytes.
-///
-/// # Arguments
-///
-/// * `spans` - Syntax-highlighted spans from [`SyntaxHighlighter::highlight_line`].
-/// * `diff_ranges` - Byte ranges within the line that were changed.
-/// * `overlay` - Style to merge onto spans within diff ranges (typically a
-///   background color).
-pub fn split_at_diff_boundaries(
-    spans: &[Span<'static>],
-    diff_ranges: &[InlineDiffSpan],
-    overlay: Style,
-) -> Vec<Span<'static>> {
-    if diff_ranges.is_empty() {
-        return spans.to_vec();
-    }
-
-    let mut result = Vec::new();
-    let mut byte_offset: usize = 0;
-
-    for span in spans {
-        let span_start = byte_offset;
-        let span_end = byte_offset + span.content.len();
-        let content = span.content.as_ref();
-
-        // Collect all split points within this span from diff ranges
-        let mut cuts: Vec<usize> = Vec::new();
-        for dr in diff_ranges {
-            if dr.start > span_start && dr.start < span_end {
-                cuts.push(dr.start - span_start);
-            }
-            if dr.end > span_start && dr.end < span_end {
-                cuts.push(dr.end - span_start);
-            }
-        }
-        cuts.sort_unstable();
-        cuts.dedup();
-
-        // Split the span at cut points
-        let mut segments: Vec<(usize, usize)> = Vec::new();
-        let mut prev = 0;
-        for cut in &cuts {
-            if *cut > prev && *cut <= content.len() {
-                segments.push((prev, *cut));
-                prev = *cut;
-            }
-        }
-        if prev < content.len() {
-            segments.push((prev, content.len()));
-        }
-
-        for (seg_start, seg_end) in segments {
-            let abs_start = span_start + seg_start;
-            let abs_end = span_start + seg_end;
-            let in_diff = diff_ranges
-                .iter()
-                .any(|dr| abs_start < dr.end && abs_end > dr.start);
-
-            let seg_text = &content[seg_start..seg_end];
-            let style = if in_diff {
-                span.style.patch(overlay)
-            } else {
-                span.style
-            };
-            result.push(Span::styled(seg_text.to_owned(), style));
-        }
-
-        byte_offset = span_end;
-    }
-
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,18 +177,6 @@ mod tests {
         // Should still produce spans (plain text syntax)
         let full: String = spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(full.contains("some random text"));
-    }
-
-    #[test]
-    fn highlight_lines_carries_state() {
-        let hl = SyntaxHighlighter::new();
-        let lines = vec!["/*", " * inside comment", " */", "fn main() {}"];
-        let result = hl.highlight_lines(&lines, "test.rs");
-        assert_eq!(result.len(), 4);
-        // Each line should produce at least one span
-        for (i, spans) in result.iter().enumerate() {
-            assert!(!spans.is_empty(), "line {i} should have spans");
-        }
     }
 
     #[test]
@@ -329,90 +202,6 @@ mod tests {
                 ".{missing_ext} should map to {fallback_ext} syntax"
             );
         }
-    }
-
-    #[test]
-    fn split_at_diff_boundaries_no_ranges() {
-        let spans = vec![Span::raw("hello world")];
-        let result = split_at_diff_boundaries(&spans, &[], Style::default());
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].content.as_ref(), "hello world");
-    }
-
-    #[test]
-    fn split_at_diff_boundaries_single_range() {
-        let spans = vec![Span::raw("hello world")];
-        let overlay = Style::default().bg(Color::Red);
-        let ranges = vec![InlineDiffSpan { start: 6, end: 11 }];
-        let result = split_at_diff_boundaries(&spans, &ranges, overlay);
-
-        assert_eq!(result.len(), 2);
-        assert_eq!(result[0].content.as_ref(), "hello ");
-        assert!(result[0].style.bg.is_none());
-        assert_eq!(result[1].content.as_ref(), "world");
-        assert_eq!(result[1].style.bg, Some(Color::Red));
-    }
-
-    #[test]
-    fn split_at_diff_boundaries_middle_range() {
-        let spans = vec![Span::raw("abcdefgh")];
-        let overlay = Style::default().bg(Color::Yellow);
-        let ranges = vec![InlineDiffSpan { start: 2, end: 5 }];
-        let result = split_at_diff_boundaries(&spans, &ranges, overlay);
-
-        assert_eq!(result.len(), 3);
-        assert_eq!(result[0].content.as_ref(), "ab");
-        assert!(result[0].style.bg.is_none());
-        assert_eq!(result[1].content.as_ref(), "cde");
-        assert_eq!(result[1].style.bg, Some(Color::Yellow));
-        assert_eq!(result[2].content.as_ref(), "fgh");
-        assert!(result[2].style.bg.is_none());
-    }
-
-    #[test]
-    fn split_preserves_syntax_foreground() {
-        let styled_span = Span::styled(
-            "keyword".to_owned(),
-            Style::default()
-                .fg(Color::Blue)
-                .add_modifier(Modifier::BOLD),
-        );
-        let overlay = Style::default().bg(Color::Red);
-        let ranges = vec![InlineDiffSpan { start: 0, end: 7 }];
-        let result = split_at_diff_boundaries(&[styled_span], &ranges, overlay);
-
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].style.fg, Some(Color::Blue));
-        assert_eq!(result[0].style.bg, Some(Color::Red));
-        assert!(result[0].style.add_modifier.contains(Modifier::BOLD));
-    }
-
-    #[test]
-    fn split_across_multiple_spans() {
-        let spans = vec![
-            Span::styled("fn ".to_owned(), Style::default().fg(Color::Blue)),
-            Span::styled("main".to_owned(), Style::default().fg(Color::Green)),
-            Span::styled("()".to_owned(), Style::default().fg(Color::White)),
-        ];
-        // Diff range covers "n ma" (bytes 1..5, spanning two spans)
-        let overlay = Style::default().bg(Color::Red);
-        let ranges = vec![InlineDiffSpan { start: 1, end: 5 }];
-        let result = split_at_diff_boundaries(&spans, &ranges, overlay);
-
-        // "f" | "n " (diff) | "ma" (diff) | "in" | "()"
-        assert_eq!(result.len(), 5);
-        assert_eq!(result[0].content.as_ref(), "f");
-        assert!(result[0].style.bg.is_none());
-        assert_eq!(result[1].content.as_ref(), "n ");
-        assert_eq!(result[1].style.bg, Some(Color::Red));
-        assert_eq!(result[1].style.fg, Some(Color::Blue)); // preserves syntax color
-        assert_eq!(result[2].content.as_ref(), "ma");
-        assert_eq!(result[2].style.bg, Some(Color::Red));
-        assert_eq!(result[2].style.fg, Some(Color::Green));
-        assert_eq!(result[3].content.as_ref(), "in");
-        assert!(result[3].style.bg.is_none());
-        assert_eq!(result[4].content.as_ref(), "()");
-        assert!(result[4].style.bg.is_none());
     }
 
     #[test]

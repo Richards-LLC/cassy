@@ -3,7 +3,7 @@
 //!
 //! Foundation (layer 1). No workspace dependencies are allowed.
 //!
-//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-tui-test --lib -E 'test(=assert::tests::test_assert_region)'`.
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-tui-test --lib -E 'test(=assert::tests::test_screen_from_output)'`.
 //!
 //! A PTY-based testing framework for terminal applications.
 //! Provides deterministic terminal execution with fixed size, environment,
@@ -12,23 +12,19 @@
 //! # Core Components
 //!
 //! - [`PtyRunner`] - Spawns and controls terminal processes in a PTY (sync)
-//! - [`AsyncPtyRunner`] - Async/tokio-compatible PTY runner
 //! - [`ScreenBuffer`] - Represents terminal display state (grid, cursor, attributes)
 //! - [`VtParser`] - Parses VT escape sequences and updates the screen buffer
-//! - [`Snapshot`] - Serializable screen state for snapshot testing
-//! - [`SnapshotStore`] - Manages snapshot files with stable directory layout
-//! - [`ArtifactCollector`] - Captures debugging artifacts on test failure
 //!
 //! # DSL Modules
 //!
 //! - [`input`] - Input DSL for composing key/text sequences
 //! - [`wait`] - Wait methods with configurable timeouts
-//! - [`assert`] - Assertions for terminal output
+//! - [`assert`] - Rendered text of terminal output
 //!
-//! # Sync Example
+//! # Example
 //!
 //! ```no_run
-//! use cas_tui_test::{PtyRunner, input, WaitExt, screen};
+//! use cas_tui_test::{PtyRunner, input, WaitExt, screen_with_size};
 //! use std::time::Duration;
 //!
 //! let mut runner = PtyRunner::new();
@@ -40,82 +36,25 @@
 //! // Wait for output
 //! runner.wait_for_text_timeout("welcome", Duration::from_secs(2)).unwrap();
 //!
-//! // Assert on screen content
+//! // Check rendered screen content
 //! let output = runner.get_output();
-//! let scr = screen(&output.as_str());
-//! scr.assert_contains("welcome").unwrap();
+//! assert!(screen_with_size(&output.as_str(), 80, 24).text().contains("welcome"));
 //! ```
-//!
-//! # Async Example
-//!
-//! ```rust,no_run
-//! use cas_tui_test::{AsyncPtyRunner, Key, WaitExt};
-//! use std::time::Duration;
-//!
-//! #[tokio::test]
-//! async fn test_tui_app() {
-//!     let mut runner = AsyncPtyRunner::new();
-//!     runner.spawn("my-app", &["--test-mode"]).await.unwrap();
-//!
-//!     // Wait for startup
-//!     runner.wait_for_text("Ready", Duration::from_secs(5)).await.unwrap();
-//!
-//!     // Send input
-//!     runner.send_key(Key::Enter).await.unwrap();
-//!
-//!     // Wait for response
-//!     runner.wait_for_text("Done", Duration::from_secs(5)).await.unwrap();
-//! }
-//! ```
-//!
-//! # Snapshot Testing Example
-//!
-//! ```ignore
-//! use cas_tui_test::{PtyRunner, VtParser, SnapshotStore};
-//!
-//! let mut runner = PtyRunner::new();
-//! runner.spawn("my-tui-app", &[])?;
-//!
-//! // Parse output into screen buffer
-//! let output = runner.read_available()?;
-//! let mut parser = VtParser::new(80, 24);
-//! parser.process(output.as_bytes());
-//!
-//! // Assert against stored snapshot
-//! let store = SnapshotStore::new("my_test");
-//! store.assert_snapshot("initial", parser.buffer())?;
-//! ```
-//!
-//! # Environment Variables
-//!
-//! - `TUI_TEST_SNAPSHOT_DIR` - Override default snapshot directory (default: "tests/snapshots")
-//! - `TUI_TEST_UPDATE_SNAPSHOTS` - Set to "1" to update snapshots instead of comparing
-//! - `TUI_TEST_ARTIFACT_DIR` - Override default artifact directory (default: "test-artifacts")
 
-pub mod artifact;
 pub mod assert;
-pub mod async_runner;
 pub mod input;
 pub mod pty_runner;
 pub mod screen;
 pub mod wait;
 
-// Re-export PTY runner types (sync and async)
-pub use async_runner::{AsyncPtyError, AsyncPtyRunner};
+// Re-export PTY runner types
 pub use pty_runner::{
     HeadfulConfig, Key, OutputBuffer, PtyRunner, PtyRunnerConfig, PtyRunnerError,
 };
 
 // Re-export screen types
 pub use screen::{
-    Attr, Cell, CellAttrs, Color, CursorPos, DiffItem, Frame, FrameHistory, FrameMetadata, Pen,
-    ScreenBuffer, Snapshot, SnapshotDiff, SnapshotMetadata, TermSize, VtParser,
-};
-
-// Re-export artifact types
-pub use artifact::{
-    ArtifactCollector, ArtifactConfig, ArtifactPaths, SnapshotError, SnapshotResult, SnapshotStore,
-    SnapshotStoreConfig, render_buffer_ascii,
+    Attr, Cell, CellAttrs, Color, CursorPos, FrameMetadata, Pen, ScreenBuffer, TermSize, VtParser,
 };
 
 // Re-export input DSL
@@ -127,5 +66,5 @@ pub use wait::{
     WaitExt, wait_for_regex, wait_for_text, wait_stable,
 };
 
-// Re-export assertion DSL
-pub use assert::{AssertError, AssertResult, Screen, screen, screen_with_size};
+// Re-export rendered screen helpers
+pub use assert::{Screen, screen_with_size};

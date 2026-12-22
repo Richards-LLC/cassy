@@ -244,54 +244,6 @@ pub fn worker_needs_supervisor_verification_from_env() -> bool {
         )
 }
 
-/// Returns the MCP coordination tool name appropriate for the current factory
-/// worker's harness. Claude workers use `mcp__cas__coordination`, Codex workers
-/// use `mcp__cs__coordination`.
-///
-/// Use this when building jail/guidance messages that include a suggested tool
-/// call the worker can actually execute — the alias depends on which harness
-/// is running the MCP server (Claude vs Codex).
-///
-/// cas-8aaf: Codex MCP servers register under the `cs` alias; Claude MCP
-/// servers register under the `cas` alias. Hardcoding `mcp__cas__coordination`
-/// in guidance given to Codex workers produces an instruction they cannot follow.
-///
-/// EPIC cas-8888 (cas-9a31, Phase 1) SILENT SITE — audited: this was a
-/// boolean `== Codex` check, so Grok would have silently fallen into the
-/// Claude branch (`mcp__cas__coordination`) — wrong, since Grok namespaces
-/// MCP tools as `cas__<tool>` (neither Claude's `mcp__cas__` nor Codex's
-/// `mcp__cs__`). Switched to an exhaustive match so a future harness
-/// addition trips a compile error here too, instead of silently defaulting.
-pub fn worker_coordination_tool() -> &'static str {
-    match worker_harness_from_env() {
-        SupervisorCli::Codex => "mcp__cs__coordination",
-        SupervisorCli::Grok => "cas__coordination",
-        SupervisorCli::OpenCode => "cas_coordination",
-        SupervisorCli::Agy => "mcp_cas_coordination",
-        SupervisorCli::Claude => "mcp__cas__coordination",
-    }
-}
-
-/// Returns the MCP verification tool name appropriate for the current
-/// supervisor's harness (for embedding in guidance that tells the worker what
-/// to ask the supervisor to run).
-///
-/// Claude supervisors use `mcp__cas__verification`, Codex supervisors use
-/// `mcp__cs__verification`, Grok supervisors use `cas__verification`.
-///
-/// EPIC cas-8888 (cas-9a31, Phase 1) SILENT SITE — audited, same fix as
-/// `worker_coordination_tool` above: was a boolean `== Codex` check that
-/// would have silently defaulted Grok to Claude's prefix.
-pub fn supervisor_verification_tool() -> &'static str {
-    match supervisor_harness_from_env() {
-        SupervisorCli::Codex => "mcp__cs__verification",
-        SupervisorCli::Grok => "cas__verification",
-        SupervisorCli::OpenCode => "cas_verification",
-        SupervisorCli::Agy => "mcp_cas_verification",
-        SupervisorCli::Claude => "mcp__cas__verification",
-    }
-}
-
 /// Returns *this process's own* harness — as opposed to `worker_harness_from_env`
 /// (which, for a supervisor process, describes its *workers'* harness, a
 /// different value entirely — see `CAS_FACTORY_WORKER_CLI`'s dual semantics
@@ -318,9 +270,7 @@ pub fn own_harness_from_env() -> SupervisorCli {
 }
 
 /// The MCP tool-call prefix (`mcp__cas__`, `mcp__cs__`, `cas__`, or `cas_`) for
-/// *this process's own* harness. See `own_harness_from_env` for why this is
-/// distinct from `worker_coordination_tool`/`supervisor_verification_tool`
-/// (which describe *another* role's namespace, not the reader's own).
+/// *this process's own* harness. See `own_harness_from_env`.
 ///
 /// EPIC cas-8888 (cas-fd9f): introduced to replace the ad-hoc, 2-way
 /// `HookInput.source == "codex"` guess used by the hook reminder/context
@@ -627,118 +577,6 @@ mod tests {
     // ----------------------------------------------------------------------
     // cas-8aaf: MCP alias helpers
     // ----------------------------------------------------------------------
-
-    #[test]
-    fn worker_coordination_tool_defaults_to_cas_when_unset() {
-        let _env = TestEnvGuard::with_optional_vars(&[("CAS_FACTORY_WORKER_CLI", None)]);
-        assert_eq!(
-            super::worker_coordination_tool(),
-            "mcp__cas__coordination",
-            "no CAS_FACTORY_WORKER_CLI set → default Claude → mcp__cas__coordination"
-        );
-    }
-
-    #[test]
-    fn worker_coordination_tool_returns_cas_for_claude_harness() {
-        let _env = TestEnvGuard::with_optional_vars(&[("CAS_FACTORY_WORKER_CLI", Some("claude"))]);
-        assert_eq!(
-            super::worker_coordination_tool(),
-            "mcp__cas__coordination",
-            "CAS_FACTORY_WORKER_CLI=claude → mcp__cas__coordination"
-        );
-    }
-
-    #[test]
-    fn worker_coordination_tool_returns_cs_for_codex_harness() {
-        let _env = TestEnvGuard::with_optional_vars(&[("CAS_FACTORY_WORKER_CLI", Some("codex"))]);
-        assert_eq!(
-            super::worker_coordination_tool(),
-            "mcp__cs__coordination",
-            "CAS_FACTORY_WORKER_CLI=codex → mcp__cs__coordination"
-        );
-    }
-
-    /// EPIC cas-8888 (cas-9a31, Phase 1): the silent `== Codex` boolean check
-    /// this function used to be would have silently returned Claude's
-    /// `mcp__cas__coordination` for a Grok worker — wrong, since Grok
-    /// namespaces tools as `cas__<tool>`.
-    #[test]
-    fn worker_coordination_tool_returns_cas_double_underscore_for_grok_harness() {
-        let _env = TestEnvGuard::with_optional_vars(&[("CAS_FACTORY_WORKER_CLI", Some("grok"))]);
-        assert_eq!(
-            super::worker_coordination_tool(),
-            "cas__coordination",
-            "CAS_FACTORY_WORKER_CLI=grok → cas__coordination"
-        );
-    }
-
-    #[test]
-    fn worker_coordination_tool_returns_cas_underscore_for_opencode_harness() {
-        let _env = TestEnvGuard::with_optional_vars(&[(
-            "CAS_FACTORY_WORKER_CLI",
-            Some("opencode"),
-        )]);
-        assert_eq!(
-            super::worker_coordination_tool(),
-            "cas_coordination",
-            "CAS_FACTORY_WORKER_CLI=opencode → cas_coordination"
-        );
-    }
-
-    #[test]
-    fn supervisor_verification_tool_returns_cas_when_supervisor_unset() {
-        let _env = TestEnvGuard::with_optional_vars(&[("CAS_FACTORY_SUPERVISOR_CLI", None)]);
-        assert_eq!(
-            super::supervisor_verification_tool(),
-            "mcp__cas__verification",
-            "no CAS_FACTORY_SUPERVISOR_CLI set → default Claude → mcp__cas__verification"
-        );
-    }
-
-    #[test]
-    fn supervisor_verification_tool_returns_cs_for_codex_supervisor() {
-        let _env = TestEnvGuard::with_optional_vars(&[("CAS_FACTORY_SUPERVISOR_CLI", Some("codex"))]);
-        assert_eq!(
-            super::supervisor_verification_tool(),
-            "mcp__cs__verification",
-            "CAS_FACTORY_SUPERVISOR_CLI=codex → mcp__cs__verification"
-        );
-    }
-
-    /// EPIC cas-8888 (cas-9a31, Phase 1): same rationale as
-    /// worker_coordination_tool_returns_cas_double_underscore_for_grok_harness.
-    #[test]
-    fn supervisor_verification_tool_returns_cas_double_underscore_for_grok_supervisor() {
-        let _env = TestEnvGuard::with_optional_vars(&[("CAS_FACTORY_SUPERVISOR_CLI", Some("grok"))]);
-        assert_eq!(
-            super::supervisor_verification_tool(),
-            "cas__verification",
-            "CAS_FACTORY_SUPERVISOR_CLI=grok → cas__verification"
-        );
-    }
-
-    #[test]
-    fn supervisor_verification_tool_returns_cas_underscore_for_opencode_supervisor() {
-        let _env = TestEnvGuard::with_optional_vars(&[(
-            "CAS_FACTORY_SUPERVISOR_CLI",
-            Some("opencode"),
-        )]);
-        assert_eq!(
-            super::supervisor_verification_tool(),
-            "cas_verification",
-            "CAS_FACTORY_SUPERVISOR_CLI=opencode → cas_verification"
-        );
-    }
-
-    #[test]
-    fn supervisor_verification_tool_returns_cas_for_claude_supervisor() {
-        let _env = TestEnvGuard::with_optional_vars(&[("CAS_FACTORY_SUPERVISOR_CLI", Some("claude"))]);
-        assert_eq!(
-            super::supervisor_verification_tool(),
-            "mcp__cas__verification",
-            "CAS_FACTORY_SUPERVISOR_CLI=claude → mcp__cas__verification"
-        );
-    }
 
     // ----------------------------------------------------------------------
     // EPIC cas-8888 (cas-fd9f): own_harness_from_env / own_tool_prefix

@@ -270,27 +270,6 @@ fn test_sync_skill_with_all_frontmatter_fields() {
 }
 
 #[test]
-fn test_create_cas_skill() {
-    let temp = TempDir::new().unwrap();
-    create_cas_skill(temp.path()).unwrap();
-
-    let skill_file = temp.path().join(".claude/skills/cas/SKILL.md");
-    assert!(skill_file.exists());
-
-    let content = fs::read_to_string(skill_file).unwrap();
-    assert!(content.contains("name: cas"));
-    // Check for MCP mode content (always MCP-only now)
-    assert!(
-        content.contains("mcp__cas__memory"),
-        "Should contain MCP memory tool reference"
-    );
-    assert!(
-        content.contains("mcp__cas__task"),
-        "Should contain MCP task tool reference"
-    );
-}
-
-#[test]
 fn test_sync_skill_with_disable_model_invocation() {
     let temp = TempDir::new().unwrap();
     let target = temp.path().join(".claude/skills");

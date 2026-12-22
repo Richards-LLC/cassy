@@ -31,12 +31,6 @@
 //! // Write terminal output
 //! writer.write_output(b"Hello, World!\n").await?;
 //!
-//! // Check if keyframe needed (every 30s by default)
-//! if writer.should_generate_keyframe() {
-//!     let snapshot = get_terminal_snapshot(); // Your snapshot logic
-//!     writer.write_keyframe(snapshot).await?;
-//! }
-//!
 //! // Close and get stats
 //! let stats = writer.close().await?;
 //! println!("Recorded {} events", stats.total_events);
@@ -53,11 +47,7 @@
 //! // Get metadata
 //! println!("Duration: {}ms, Events: {}", reader.duration_ms(), reader.total_events());
 //!
-//! // Seek to 45 seconds (finds nearest keyframe)
-//! let position = reader.seek_to(45_000)?;
-//!
-//! // Read events from that position
-//! for event in reader.read_events_from(position) {
+//! for event in reader.read_all_events() {
 //!     let event = event?;
 //!     // Process event...
 //! }
@@ -69,8 +59,8 @@ pub mod reader;
 pub mod writer;
 
 pub use format::{
-    DEFAULT_KEYFRAME_INTERVAL_MS, FORMAT_VERSION, FormatError, KeyframeEntry, KeyframeIndex, MAGIC,
-    RecordingEvent, RecordingHeader,
+    FORMAT_VERSION, FormatError, KeyframeEntry, KeyframeIndex, MAGIC, RecordingEvent,
+    RecordingHeader,
 };
 
 pub use reader::{EventIterator, ReadPosition, RecordingReader};

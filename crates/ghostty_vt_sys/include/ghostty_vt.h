@@ -208,21 +208,6 @@ ghostty_vt_style_run_t* ghostty_vt_terminal_dump_viewport_row_style_runs(
     uint32_t row,
     size_t* out_count);
 
-/**
- * Get rows that have changed since last call.
- *
- * This function returns the indices of rows that have been modified and
- * clears the dirty flags.
- *
- * @param terminal Terminal handle.
- * @param out_count Output: number of dirty row indices.
- * @return Pointer to array of row indices (must be freed with ghostty_vt_bytes_free),
- *         or NULL if no dirty rows.
- */
-uint32_t* ghostty_vt_terminal_take_dirty_viewport_rows(
-    ghostty_vt_terminal_t terminal,
-    size_t* out_count);
-
 /* ============================================================================
  * Scrolling
  * ========================================================================= */

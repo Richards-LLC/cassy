@@ -62,9 +62,6 @@ pub use cas_store::{
     // Known-repo registry (host-scoped cross-repo discovery, EPIC cas-7c88)
     KnownRepo,
     KnownRepoStore,
-    LayeredEntryStore,
-    LayeredRuleStore,
-    LayeredSkillStore,
     LeaseHistoryEntry,
     LoopStore,
     MarkdownRuleStore,
@@ -130,7 +127,6 @@ pub use cas_store::{
     add_prompt_with_conn,
     get_current_prompt_for_session,
     list_archived_traces,
-    layered,
     // Modules
     markdown,
     sample_archived_traces,

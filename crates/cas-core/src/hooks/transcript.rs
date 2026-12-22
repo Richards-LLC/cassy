@@ -140,66 +140,6 @@ pub fn check_promise_in_transcript(
     }
 }
 
-/// Get the last N assistant messages from a transcript
-///
-/// Useful for getting context about recent work in the loop.
-pub fn get_recent_assistant_messages(
-    transcript_path: &Path,
-    count: usize,
-) -> Result<Vec<String>, CoreError> {
-    if !transcript_path.exists() {
-        return Ok(Vec::new());
-    }
-
-    let file = File::open(transcript_path).map_err(|e| {
-        CoreError::Io(std::io::Error::new(
-            e.kind(),
-            format!("Failed to open transcript: {e}"),
-        ))
-    })?;
-
-    let reader = BufReader::new(file);
-    let mut messages: Vec<String> = Vec::new();
-
-    for line in reader.lines() {
-        let line = match line {
-            Ok(l) => l,
-            Err(_) => continue,
-        };
-
-        if line.trim().is_empty() {
-            continue;
-        }
-
-        let entry: TranscriptEntry = match serde_json::from_str(&line) {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-
-        if entry.entry_type != "assistant" {
-            continue;
-        }
-
-        if let Some(ref message) = entry.message {
-            let mut text_parts: Vec<String> = Vec::new();
-
-            for block in &message.content {
-                if let ContentBlock::Text { text } = block {
-                    text_parts.push(text.clone());
-                }
-            }
-
-            if !text_parts.is_empty() {
-                messages.push(text_parts.join("\n"));
-            }
-        }
-    }
-
-    // Return the last N messages
-    let start = messages.len().saturating_sub(count);
-    Ok(messages[start..].to_vec())
-}
-
 /// Extract session metadata from a transcript (model, tool version)
 ///
 /// Scans the transcript for model info (from assistant messages) and
@@ -397,22 +337,6 @@ mod tests {
 
         assert!(check_promise_in_transcript(file.path(), "DONE").unwrap());
         assert!(!check_promise_in_transcript(file.path(), "COMPLETE").unwrap());
-    }
-
-    #[test]
-    fn test_get_recent_assistant_messages() {
-        let entries = vec![
-            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Message 1"}]}}"#,
-            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Message 2"}]}}"#,
-            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Message 3"}]}}"#,
-        ];
-
-        let file = create_test_transcript(&entries);
-        let messages = get_recent_assistant_messages(file.path(), 2).unwrap();
-
-        assert_eq!(messages.len(), 2);
-        assert_eq!(messages[0], "Message 2");
-        assert_eq!(messages[1], "Message 3");
     }
 
     #[test]

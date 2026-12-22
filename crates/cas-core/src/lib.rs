@@ -60,31 +60,16 @@ pub use extraction::{
     // Core extraction
     AIExtractor,
     AIExtractorConfig,
-    DeferredExtractor,
     // Entity extraction
     EntityExtractionResult,
-    EntityExtractor,
-    EntityExtractorConfig,
-    ExtractedDecision,
     ExtractedEntity,
     // Summary generation
     ExtractedFact,
     ExtractedItem,
-    ExtractedLearning,
-    ExtractedRelationship,
     ExtractionResult,
-    Extractor,
     PatternEntityExtractor,
-    SuggestedRule,
     SummaryConfig,
     SummaryGenerator,
-    TaskExtractionResult,
-    ai_extractor,
-    // Task extraction
-    build_task_extraction_prompt,
-    default_extractor,
-    extract_from_task,
-    learnings_to_entries,
     update_entity_summaries,
 };
 
@@ -93,8 +78,7 @@ pub use hooks::{
     ContextItem, ContextItemType, ContextStats, ContextStores, DefaultHooksConfig, HookInput,
     HookOutput, HookSpecificOutput, HooksConfig, PlanModeConfig, SurfacedItemCallback,
     build_context_with_stores, build_plan_context_with_stores, check_promise_in_transcript,
-    estimate_tokens, get_last_assistant_text, get_recent_assistant_messages, rule_matches_path,
-    token_display, truncate,
+    estimate_tokens, get_last_assistant_text, rule_matches_path, token_display, truncate,
 };
 
 // Re-export types from dependency crates for convenience

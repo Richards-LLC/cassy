@@ -194,17 +194,6 @@ impl Loop {
         ));
     }
 
-    /// Check if output contains the completion promise
-    pub fn check_completion(&self, output: &str) -> bool {
-        if let Some(ref promise) = self.completion_promise {
-            // Look for <promise>TEXT</promise> pattern
-            let pattern = format!("<promise>{promise}</promise>");
-            output.contains(&pattern)
-        } else {
-            false
-        }
-    }
-
     /// Get duration in seconds (if ended)
     pub fn duration_secs(&self) -> Option<i64> {
         self.ended_at
@@ -265,23 +254,6 @@ mod tests {
         assert_eq!(loop_state.max_iterations, 10);
         assert_eq!(loop_state.completion_promise, Some("DONE".to_string()));
         assert_eq!(loop_state.task_id, Some("cas-1234".to_string()));
-    }
-
-    #[test]
-    fn test_check_completion() {
-        let loop_state = Loop::with_options(
-            "loop-a1b2".to_string(),
-            "session-123".to_string(),
-            "Build a todo app".to_string(),
-            "/project".to_string(),
-            Some("DONE".to_string()),
-            0,
-            None,
-        );
-
-        assert!(loop_state.check_completion("The task is <promise>DONE</promise>"));
-        assert!(!loop_state.check_completion("The task is done"));
-        assert!(!loop_state.check_completion("<promise>NOT_DONE</promise>"));
     }
 
     #[test]

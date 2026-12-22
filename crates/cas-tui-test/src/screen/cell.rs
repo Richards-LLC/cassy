@@ -2,10 +2,8 @@
 //!
 //! Each cell in the terminal grid contains a grapheme, color, and style attributes.
 
-use serde::{Deserialize, Serialize};
-
 /// Color representation for terminal cells
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Color {
     /// Default terminal color
     #[default]
@@ -29,7 +27,7 @@ impl Color {
 }
 
 /// Text style attributes for a cell
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct CellAttrs {
     pub bold: bool,
     pub italic: bool,
@@ -78,7 +76,7 @@ impl CellAttrs {
 }
 
 /// A single cell in the terminal grid
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cell {
     /// The grapheme displayed in this cell (may be empty for continuation of wide chars)
     pub grapheme: String,

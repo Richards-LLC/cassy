@@ -124,31 +124,6 @@ impl TaskSortField {
     }
 }
 
-/// Sort field for search results
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SearchSortField {
-    /// Sort by relevance score (default for search)
-    #[default]
-    Relevance,
-    /// Sort by creation date
-    Created,
-    /// Sort by last update date
-    Updated,
-}
-
-impl FromStr for SearchSortField {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "relevance" | "score" => Ok(SearchSortField::Relevance),
-            "created" | "created_at" => Ok(SearchSortField::Created),
-            "updated" | "updated_at" => Ok(SearchSortField::Updated),
-            _ => Err(()),
-        }
-    }
-}
-
 /// Sort options for entry queries
 #[derive(Debug, Clone, Default)]
 pub struct EntrySortOptions {
@@ -214,33 +189,6 @@ impl TaskSortOptions {
     }
 }
 
-/// Sort options for search queries
-#[derive(Debug, Clone, Default)]
-pub struct SearchSortOptions {
-    pub field: SearchSortField,
-    pub order: SortOrder,
-}
-
-impl SearchSortOptions {
-    pub fn new(field: SearchSortField, order: SortOrder) -> Self {
-        Self { field, order }
-    }
-
-    /// Create from optional string parameters
-    pub fn from_params(sort: Option<&str>, order: Option<&str>) -> Self {
-        let field = sort.and_then(|s| s.parse().ok()).unwrap_or_default();
-        let order = order
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(SortOrder::Desc);
-        Self { field, order }
-    }
-
-    /// Check if this is a relevance sort (affects search behavior)
-    pub fn is_relevance_sort(&self) -> bool {
-        matches!(self.field, SearchSortField::Relevance)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use crate::sort::*;
@@ -293,14 +241,5 @@ mod tests {
         let opts = TaskSortOptions::from_params(Some("created"), Some("asc"));
         assert_eq!(opts.field, TaskSortField::Created);
         assert_eq!(opts.effective_order(), SortOrder::Asc);
-    }
-
-    #[test]
-    fn test_search_sort_options() {
-        let opts = SearchSortOptions::from_params(None, None);
-        assert!(opts.is_relevance_sort());
-
-        let opts = SearchSortOptions::from_params(Some("created"), Some("asc"));
-        assert!(!opts.is_relevance_sort());
     }
 }

@@ -90,7 +90,7 @@ pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>
 
     let is_worker = agent.role == AgentRole::Worker
         || (agent.role == AgentRole::Standard
-            && std::env::var("CAS_AGENT_ROLE").is_ok_and(|role| role.eq_ignore_ascii_case("worker")));
+            && crate::harness_policy::is_worker_from_env());
     if is_worker && agent.role == AgentRole::Standard {
         for suffix in ["MODEL", "EFFORT"] {
             if let Ok(value) = std::env::var(format!("CAS_FACTORY_WORKER_{suffix}"))
@@ -147,15 +147,6 @@ pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>
     }
     // cas-f157: which tasks this launch's sandbox profile grants.
     crate::worker_sandbox_profile::record_launched_tasks(agent);
-}
-
-/// Parse the harness-provided durable role hint used by every registration
-/// entrypoint. Verification authority is still bound independently to the
-/// in-process [`AgentIdentitySource`](crate::server::AgentIdentitySource);
-/// this helper only keeps the registered row aligned with the factory launch
-/// contract so routing and session ownership can resolve it.
-pub fn parse_agent_role_hint(role: Option<&str>) -> Option<AgentRole> {
-    role.and_then(|value| value.trim().parse().ok())
 }
 
 fn apply_agent_role(agent: &mut Agent, role: AgentRole) {
@@ -462,7 +453,7 @@ pub(super) fn register_session_start_identity(
     caller_env: bool,
     notified: bool,
 ) -> crate::store::Result<(Agent, bool)> {
-    let configured_role = parse_agent_role_hint(agent_role);
+    let configured_role = agent_role.and_then(AgentRole::named);
     let requested_worker = configured_role == Some(AgentRole::Worker);
     // cas-ec5f (GH #1215): a supervisor's `/clear` keeps its row (see
     // `cleanup_agent_leases_for_end`), so its post-clear SessionStart must

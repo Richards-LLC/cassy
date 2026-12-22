@@ -447,7 +447,7 @@ fn observe_promotion_merge_with(
     owner: &str,
     launch: &dyn Fn(u64) -> Result<()>,
 ) -> Option<String> {
-    if !command.contains("pr merge") || std::env::var("CAS_AGENT_ROLE").as_deref() != Ok("supervisor") {
+    if !command.contains("pr merge") || !crate::harness_policy::is_supervisor_from_env() {
         return None;
     }
     let (repo, _) = crate::mcp::tools::core::task::repo_context::integration_branch(cas_root)?;

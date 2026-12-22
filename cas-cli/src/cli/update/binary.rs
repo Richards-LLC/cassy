@@ -233,7 +233,7 @@ fn stabilize_macos_identity(_installed: &Path) {}
 #[cfg(target_os = "macos")]
 pub fn sign_installed_macos() -> anyhow::Result<()> {
     anyhow::ensure!(
-        std::env::var("CAS_AGENT_ROLE").as_deref() != Ok("worker"),
+        !crate::harness_policy::is_worker_from_env(),
         "only the supervisor can install a signing identity"
     );
     stabilize_macos_identity(&std::env::current_exe()?);

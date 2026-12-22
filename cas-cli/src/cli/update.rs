@@ -325,11 +325,10 @@ pub(crate) enum WorkerUpdatePlan {
 /// never the main checkout that `cas_root.parent()` names, and the modes that
 /// walk the host's local project registry or install a binary are refused.
 pub(crate) fn worker_update_plan(
-    role: Option<&str>,
+    is_worker: bool,
     clone_path: Option<&Path>,
     mode: UpdateMode,
 ) -> WorkerUpdatePlan {
-    let is_worker = role.is_some_and(|role| role.trim().eq_ignore_ascii_case("worker"));
     if !is_worker {
         return WorkerUpdatePlan::Unrestricted;
     }
@@ -387,9 +386,8 @@ pub fn execute(args: &UpdateArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     // `--sync` used to rewrite the supervisor's main checkout, and the
     // host-wide modes walk every registered project.
     let worker_scope = {
-        let role = std::env::var("CAS_AGENT_ROLE").ok();
         let clone_path = std::env::var_os("CAS_CLONE_PATH").map(PathBuf::from);
-        worker_update_plan(role.as_deref(), clone_path.as_deref(), UpdateMode::of(args))
+        worker_update_plan(crate::harness_policy::is_worker_from_env(), clone_path.as_deref(), UpdateMode::of(args))
     };
     match worker_scope {
         WorkerUpdatePlan::Unrestricted => {}

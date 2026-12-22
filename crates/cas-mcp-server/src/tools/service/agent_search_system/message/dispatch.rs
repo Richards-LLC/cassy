@@ -274,7 +274,7 @@ impl CasService {
         let role = agent_from_store
             .as_ref()
             .map(|a| a.role.to_string())
-            .or_else(|| std::env::var("CAS_AGENT_ROLE").ok())
+            .or_else(crate::harness_policy::role_name_from_env)
             .unwrap_or_else(|| "primary".to_string());
         if req.kind.as_deref() == Some("respawn") && role != "worker" {
             return Err(Self::error(ErrorCode::INVALID_REQUEST,

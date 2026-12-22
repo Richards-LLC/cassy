@@ -6,6 +6,7 @@
 //! - Resize support
 
 use crate::error::{Error, Result};
+use cas_types::AgentRole;
 use portable_pty::{PtySize, native_pty_system};
 #[cfg(test)]
 use portable_pty::CommandBuilder;
@@ -462,6 +463,11 @@ const WORKER_CREDENTIAL_GRANT_ENV: &str = "CAS_FACTORY_WORKER_CREDENTIAL_GRANT";
 /// Names-only warning consumed in the spawn receipt, never passed to the child.
 pub const WORKER_CREDENTIAL_WARNING_ENV: &str = "CAS_FACTORY_WORKER_CREDENTIAL_WARNING";
 
+/// The role a launch gives its child, by the same rule every reader applies.
+pub(crate) fn launch_role(env: &[(String, String)]) -> Option<AgentRole> {
+    env.iter().rev().find(|(key, _)| key == "CAS_AGENT_ROLE").and_then(|(_, role)| AgentRole::named(role))
+}
+
 fn worker_credential_grant_nonce() -> &'static str {
     static NONCE: OnceLock<String> = OnceLock::new();
     NONCE
@@ -823,8 +829,7 @@ impl PtyConfig {
     /// GitHub anonymously. Only names are added to `cs.env_vars`; the value
     /// never enters argv. Workers are excluded: their tokens are policy-removed.
     fn forward_codex_supervisor_github_environment(&mut self) {
-        let role = self.env.iter().rev().find(|(key, _)| key == "CAS_AGENT_ROLE");
-        if role.is_none_or(|(_, role)| role != "supervisor") {
+        if launch_role(&self.env) != Some(AgentRole::Supervisor) {
             return;
         }
         let held = |name: &&str| {
@@ -955,11 +960,7 @@ impl PtyConfig {
         if harness != "claude" && harness != "codex" {
             return;
         }
-        let role = self
-            .env
-            .iter()
-            .rev()
-            .find_map(|(k, v)| (k == "CAS_AGENT_ROLE").then_some(v.as_str()));
+        let role = launch_role(&self.env);
         let factory = self
             .env
             .iter()
@@ -967,7 +968,7 @@ impl PtyConfig {
             .find_map(|(k, v)| (k == "CAS_FACTORY_MODE").then_some(v.as_str()))
             == Some("1");
         let mut allowed = std::collections::BTreeSet::new();
-        if role == Some("worker") || (factory && role != Some("supervisor")) {
+        if role == Some(AgentRole::Worker) || (factory && role != Some(AgentRole::Supervisor)) {
             let grants: std::collections::BTreeSet<String> = self
                 .env
                 .iter()
@@ -1014,19 +1015,15 @@ impl PtyConfig {
     /// provider/proxy credentials requested by the task; no parent-process
     /// value is treated as a grant.
     pub fn apply_worker_credential_policy(&mut self) {
-        let role = self
-            .env
-            .iter()
-            .rev()
-            .find_map(|(key, value)| (key == "CAS_AGENT_ROLE").then_some(value.as_str()));
+        let role = launch_role(&self.env);
         let is_factory_without_supervisor = self
             .env
             .iter()
             .rev()
             .find_map(|(key, value)| (key == "CAS_FACTORY_MODE").then_some(value.as_str()))
             == Some("1")
-            && role != Some("supervisor");
-        if role != Some("worker") && !is_factory_without_supervisor {
+            && role != Some(AgentRole::Supervisor);
+        if role != Some(AgentRole::Worker) && !is_factory_without_supervisor {
             return;
         }
         let grants = self
@@ -2588,7 +2585,7 @@ fn maybe_wrap_with_nice(command: &str, args: Vec<String>, role: &str) -> (String
 /// it. Other roles and platforms launch unchanged.
 #[cfg(target_os = "macos")]
 fn worker_process_budget(program: String, args: Vec<String>, env: &[(String, String)]) -> (String, Vec<String>) {
-    let worker = env.iter().rev().find(|(key, _)| key == "CAS_AGENT_ROLE").is_some_and(|(_, role)| role == "worker");
+    let worker = launch_role(env) == Some(AgentRole::Worker);
     let Some(limit) = worker.then(worker_process_limit).flatten() else {
         return (program, args);
     };
@@ -2699,7 +2696,7 @@ fn worker_spawn_audit(
             .rev()
             .find_map(|(key, value)| (key == name).then_some(value.as_str()))
     };
-    if env("CAS_AGENT_ROLE") != Some("worker") {
+    if launch_role(&config.env) != Some(AgentRole::Worker) {
         return None;
     }
     let cli = config.effective_command();

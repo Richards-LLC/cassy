@@ -523,7 +523,7 @@ impl CasCore {
                 .iter()
                 .any(|tag| tag.trim().eq_ignore_ascii_case(handoff::HANDOFF_TAG)))
         .then(|| {
-            let session_role = std::env::var("CAS_AGENT_ROLE").ok();
+            let session_role = crate::harness_policy::role_name_from_env();
             handoff::tag_new_handoff(&mut tags, session_role.as_deref())
         });
 

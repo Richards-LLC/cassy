@@ -569,9 +569,7 @@ impl CasService {
         req: SystemRequest,
     ) -> Result<CallToolResult, McpError> {
         // A factory agent has a role; the operator's own session has none.
-        let actor = std::env::var("CAS_AGENT_ROLE")
-            .ok()
-            .filter(|role| !role.trim().is_empty())
+        let actor = crate::harness_policy::role_name_from_env()
             .map(|role| std::env::var("CAS_AGENT_NAME").unwrap_or(role));
         self.report_cas_bug_with_transport(req, &GhBugFilingTransport, actor.as_deref())
             .await

@@ -983,9 +983,7 @@ fn handle_pre_tool_use_checked(
     // in the shared primary checkout (cas-ba04).
     // ========================================================================
     {
-        let is_factory_worker_guard = std::env::var("CAS_AGENT_ROLE")
-            .map(|r| r.eq_ignore_ascii_case("worker"))
-            .unwrap_or(false)
+        let is_factory_worker_guard = crate::harness_policy::is_worker_from_env()
             && std::env::var("CAS_FACTORY_MODE").is_ok();
         if is_factory_worker_guard && tool_name == "Bash" {
             let command = input
@@ -1347,9 +1345,7 @@ fn handle_pre_tool_use_checked(
 
     // Factory workers manage their own worktrees — skip Cassy worktree enforcement
     // to avoid conflicting redirects (factory uses per-worker worktrees, Cassy uses per-epic)
-    let is_factory_worker_for_wt = std::env::var("CAS_AGENT_ROLE")
-        .map(|role| role.to_lowercase() == "worker")
-        .unwrap_or(false);
+    let is_factory_worker_for_wt = crate::harness_policy::is_worker_from_env();
 
     if worktrees_enabled && !is_factory_worker_for_wt {
         if let Some(task_store) = stores.tasks().cloned() {

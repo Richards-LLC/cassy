@@ -246,7 +246,7 @@ pub fn append_factory_session_event(
         .ok()
         .filter(|value| !value.trim().is_empty())?;
     let agent_name = std::env::var("CAS_AGENT_NAME").ok();
-    let agent_role = std::env::var("CAS_AGENT_ROLE").ok();
+    let agent_role = crate::harness_policy::role_name_from_env();
     append_factory_session_event_with_context(
         cas_root,
         event,

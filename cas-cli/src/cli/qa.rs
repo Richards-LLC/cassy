@@ -785,7 +785,7 @@ fn candidate(args: &CandidateArgs, cli: &Cli, cas_root: Option<&Path>) -> Result
         return Ok(());
     }
     ensure!(
-        std::env::var("CAS_AGENT_ROLE").ok().as_deref() != Some("worker"),
+        !crate::harness_policy::is_worker_from_env(),
         "a worker never builds a candidate in its own process; request it with \
          `factory action=candidate_request task_id={task} revision=<sha>`"
     );

@@ -204,7 +204,7 @@ fn launch_mark_at(path: &Path, session: &str, name: &str) {
 /// A launch mark from a process that runs as a factory supervisor (the MCP
 /// server, a hook); any other process adds nothing.
 pub fn supervisor_launch_mark(name: &str) {
-    if std::env::var("CAS_AGENT_ROLE").as_deref() == Ok("supervisor")
+    if crate::harness_policy::is_supervisor_from_env()
         && let Ok(session) = std::env::var("CAS_FACTORY_SESSION")
     {
         launch_mark(&session, name);

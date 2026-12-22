@@ -218,7 +218,8 @@ pub fn execute(args: &StatusLineArgs, cli: &Cli, cas_root: &Path) -> anyhow::Res
     // cas-27e3: supervisor auto-clear needs the real window to clear at 80%,
     // before Claude compacts; only this input reports it. cas-f030: a worker's
     // context checkpoint is a percent of the same window.
-    if matches!(std::env::var("CAS_AGENT_ROLE").ok().as_deref(), Some("supervisor" | "worker"))
+    let role = crate::harness_policy::role_from_env();
+    if matches!(role, Some(AgentRole::Supervisor | AgentRole::Worker))
         && let Some(info) = &session_info
         && let (Some(session), Some(window)) = (&info.session_id, info.context_window_size)
     {
@@ -228,15 +229,8 @@ pub fn execute(args: &StatusLineArgs, cli: &Cli, cas_root: &Path) -> anyhow::Res
     // In factory mode, skip the statusline entirely - the TUI handles status display
     // Check env var directly since agent may not be registered yet (MCP registration
     // happens on first tool call, but statusline hook runs earlier)
-    if let Ok(role_str) = std::env::var("CAS_AGENT_ROLE") {
-        if let Ok(role) = role_str.parse::<AgentRole>() {
-            if matches!(
-                role,
-                AgentRole::Worker | AgentRole::Supervisor | AgentRole::Director
-            ) {
-                return Ok(());
-            }
-        }
+    if matches!(role, Some(AgentRole::Worker | AgentRole::Supervisor | AgentRole::Director)) {
+        return Ok(());
     }
 
     // Collect status data

@@ -15,7 +15,6 @@ pub struct RoutingSession {
 pub trait BuildRoutingHooks {
     fn sessions(&self) -> Result<Vec<RoutingSession>, String>;
     fn worker_spec(&self, root: &Path, recipe: &Recipe) -> Result<String, String>;
-    fn worker_tool_prefix(&self, worker: &cas_types::Agent) -> &'static str;
 }
 
 pub const CAPACITY_META: &str = "build_capacity_v1";

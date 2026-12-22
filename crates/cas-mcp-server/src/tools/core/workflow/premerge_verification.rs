@@ -422,8 +422,7 @@ pub const VERIFIER_FACTORY_STORE_BUDGET: std::time::Duration = std::time::Durati
 pub mod cycle;
 pub use peer::legacy_peer_approval;
 pub(crate) use carryover::merges_target_only;
-
-pub const CANDIDATE_COMMIT_PREFIX: &str = "CAS_PREMERGE_CANDIDATE_V1 ";
+pub use crate::tools::core::task::lifecycle::close_ops::commit_identity::CANDIDATE_COMMIT_PREFIX;
 
 fn proof_candidate_key(proof: &RepositoryProofBoundary) -> Result<Option<String>, String> {
     commit_candidate_key(Path::new(&proof.repository_root), &proof.head_commit)

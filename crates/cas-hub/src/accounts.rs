@@ -241,7 +241,7 @@ pub(super) struct Operation {
     pub new_name: Option<String>,
 }
 impl Operation {
-    pub fn validate(&self, hooks: &HubRuntimeHooks) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         ensure!(
             OPERATIONS.contains(&self.operation.as_str()),
             "Unsupported account operation"
@@ -277,7 +277,7 @@ impl Operation {
                 name == name.trim(),
                 "Account name cannot contain surrounding whitespace"
             );
-            (hooks.validate_profile)(name, "main")
+            cas_workflow::login_prompt::validate_new_profile_name(name, "main")
                 .map_err(anyhow::Error::msg)?;
         }
         Ok(())
@@ -286,8 +286,8 @@ impl Operation {
 
 /// Re-resolve under the hub's operation lock. Reuse the CLI's lifecycle guards
 /// and shared-base handling; a browser can never supply a filesystem path.
-pub(super) fn apply(home: &Path, op: &Operation, hooks: &HubRuntimeHooks) -> Result<()> {
-    op.validate(hooks)?;
+pub(super) fn apply(home: &Path, op: &Operation) -> Result<()> {
+    op.validate()?;
     let target = crate::account_lifecycle::resolve(home, &op.account)?;
     // Load before touching the profile, so malformed configuration fails closed.
     let root = home.join(".cas");

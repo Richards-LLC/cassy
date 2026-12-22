@@ -9,7 +9,6 @@
 //! evidence bound to the pair survives a target move that leaves both alone.
 //! [`effect_stands`] judges a delivery's change to one path against a later target.
 use crate::git_evidence::measurement::CommandExt as _;
-use crate::account_registry::RootAccountHost;
 use crate::backlog_hygiene::TaskWorkflowHooks;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -45,7 +44,7 @@ impl DeliveryIdentity {
     /// `recorded_base` bounds only a delivery that landed without a merge
     /// commit. `None` when Git cannot bound the delivery.
     pub fn measure(repo: &Path, source: &str, target: &str, recorded_base: Option<&str>) -> Option<Self> {
-        let target = RootAccountHost.freshest_target_ref(repo, target);
+        let target = cas_landing::close_target::freshest_target_ref(repo, target);
         let (before, _) = crate::qa_evidence::delivery_range(repo, source, &target, recorded_base)?;
         let base = git(repo, &["merge-base", &before, source])?;
         Self::from_base(repo, source, &target, base)

@@ -44,7 +44,6 @@ use std::path::Path;
 use cas_core::hooks::types::HookInput;
 use cas_store::{PromptQueueStore, QueuedPrompt};
 
-use crate::integration;
 
 fn assignment_is_stale_for_recipient(
     queue: &dyn PromptQueueStore,
@@ -82,13 +81,14 @@ fn assignment_is_stale_for_recipient(
 /// is the same decision for the hook, which would otherwise render the queued
 /// text under its original heading. Anything it cannot read stays surfaced.
 fn director_merge_alert_is_withdrawn(task_store: &dyn crate::store::TaskStore, row: &QueuedPrompt) -> bool {
-    use crate::integration::director_merge_alert_task_id;
     if row.origin != Some(cas_store::QueueOrigin::Daemon)
-        || row.source != integration::host().director_agent_name()
+        || row.source != cas_notices::teams_inbox::DIRECTOR_AGENT_NAME
     {
         return false;
     }
-    let Some(task_id) = director_merge_alert_task_id(&row.target, &row.prompt) else {
+    let Some(task_id) = cas_notices::director_prompt::parse_director_prompt(&row.target, &row.prompt)
+        .and_then(|prompt| Some(prompt.merge_alert?.task_id))
+    else {
         return false;
     };
     task_store.get(&task_id).is_ok_and(|task| {
@@ -128,7 +128,7 @@ fn preserve_body(row: &QueuedPrompt) -> bool {
         || row.operator.is_some()
         || matches!(row.origin, Some(cas_store::QueueOrigin::PairedDevice { .. }))
         || row.prompt.contains("<cas-assignment ")
-        || row.source == integration::host().supervisor_startup_source()
+        || row.source == cas_notices::provenance::SUPERVISOR_STARTUP_SOURCE
         || row.source == crate::supervisor_auto_clear::SOURCE
         || crate::state_snapshot::fired_reminder(row)
 }
@@ -1307,7 +1307,7 @@ fn render_rows(
                 tracing::warn!(%error, id = row.id, "could not record Commander hook render");
             }).ok().map(|()| path)
         });
-        let mut reply_hint = integration::commander_reply_framing(route, row).unwrap_or_default();
+        let mut reply_hint = cas_notices::provenance::commander_reply_framing(route, row).unwrap_or_default();
         if !reply_hint.is_empty() && let Some(lookup) = super::prompt_capture::meeting_lookup(&row.prompt) {
             reply_hint.push_str(lookup);
             reply_hint.push('\n');
@@ -1317,7 +1317,7 @@ fn render_rows(
             row.source,
             row.id,
             if row.urgent { ", urgent" } else { "" },
-            integration::first_message_provenance(row),
+            cas_notices::provenance::first_message_provenance(row),
             reply_hint,
         );
         if !preserve && frame.chars().count() >= cas_store::HOOK_SURFACE_ROW_OVERHEAD_CHARS {

@@ -28,9 +28,7 @@ pub use cas_cloud::*;
 pub use crate::host::Application;
 
 pub trait CloudWorkflowHooks {
-    fn is_slack_source(&self, source: &str) -> bool;
     fn truncate_str(&self, text: &str, max_len: usize) -> String;
-    fn caller_prefix(&self) -> &'static str;
     fn supervisor_name(
         &self,
         agents: &dyn cas_store::AgentStore,

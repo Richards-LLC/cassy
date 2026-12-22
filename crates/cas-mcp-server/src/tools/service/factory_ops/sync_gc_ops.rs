@@ -486,7 +486,7 @@ impl CasService {
         // live agent would otherwise see them held or expiring.
         out.push_str(&format!(
             "Orphaned reminders (issuer and recipient gone): {}\n",
-            Application::orphaned_reminder_count(
+            cas_notices::reminders::orphaned_reminder_count(
                 &self.inner.cas_root,
                 chrono::Utc::now(),
                 &cas_runtime::agent_liveness::agent_process_is_alive,

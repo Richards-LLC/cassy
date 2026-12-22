@@ -2,8 +2,7 @@
 //! The application installs its host when the library loads, so off-loop reads
 //! and standalone spawn helpers that run without a FactoryApp instance use it.
 
-use cas_store::TaskStore;
-use cas_types::{Task, TaskBlockedHold};
+use cas_types::Task;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -32,7 +31,6 @@ pub trait Host: Send + Sync {
         root: &Path,
     ) -> Option<String>;
     fn queued_context(&self, prompt: &str, context: String) -> String;
-    fn supervisor_prefix(&self) -> &'static str;
 
     fn epic_branch_name(&self, title: &str, epic_id: &str) -> String;
     fn adopt_delivery(
@@ -44,15 +42,10 @@ pub trait Host: Send + Sync {
         supervisor: &str,
     ) -> Option<SpawnAdoption>;
     fn require_review(&self, root: &Path, id: &str) -> Result<Option<String>, String>;
-    fn block_hold(&self, store: &dyn TaskStore, id: &str)
-    -> Result<Option<TaskBlockedHold>, String>;
-    fn answered_blocker(&self, root: &Path, worker: &str, recipient: &str) -> bool;
 
     fn assembly_proof_line(&self, notes: &str) -> Option<String>;
-    fn delivery_belongs(&self, repo: &Path, task: &Task, branch: &str, tip: &str) -> bool;
     fn pushed_delivery(&self, repo: &Path, task: &Task, branch: &str, tip: &str)
     -> Result<(), String>;
-    fn tip_ci(&self, tip: &str, repo: &Path) -> (&'static str, String);
     fn ci_pending(&self, root: &Path, branch: &str, target: &str, repo: &Path) -> bool;
     fn tag_ships_delivery(&self, repo: &Path, task: &Task, tag_sha: &str) -> bool;
     fn delivery_merged(&self, record: &Task, target: &str, repo: &Path) -> Option<bool>;

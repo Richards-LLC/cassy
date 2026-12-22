@@ -9,7 +9,6 @@
 use super::*;
 use std::io::Write;
 use std::path::{Path as FsPath, PathBuf};
-use crate::hub::factory_hooks::factory_host;
 use crate::hub::factory_wire::{OperatorTurnKind, valid_secret_name};
 use crate::hub::secret_auto_delete::{self, AutoDelete};
 
@@ -301,7 +300,7 @@ fn save(
         tracing::warn!(%error, %session, notification_id, "cas-2f55: after-use secret could not bind its reply");
     }
     if matches!(reply, cas_store::EnqueueOutcome::Created(_)) {
-        factory_host().wake_daemon_after_enqueue(&cas_dir);
+        cas_runtime::factory_session::wake_daemon_after_enqueue(&cas_dir);
     }
     Ok((name, outcome))
 }

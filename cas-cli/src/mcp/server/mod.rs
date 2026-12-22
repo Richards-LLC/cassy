@@ -135,7 +135,7 @@ impl SubdirTestMcpHooks for SubdirHost {
         &self,
         session: &crate::ui::factory::SessionInfo,
     ) -> Vec<crate::agent_model::AgentModel> {
-        crate::hub::session_agent_models(session, &Default::default())
+        crate::hub::session_agent_models(session)
     }
 
     fn queued_message_provenance(&self, message: &QueuedPrompt) -> String {

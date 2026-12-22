@@ -38,16 +38,8 @@ mod hub_host_load_time_install {
 }
 
 impl HubFactoryHooks for HubFactoryHost {
-    fn wake_daemon_after_enqueue(&self, root: &Path) {
-        super::daemon::runtime::delivery::wake_daemon_after_enqueue(root);
-    }
-
     fn model_list(&self, cli: SupervisorCli, dir: Option<&Path>, gateway_root: Option<&Path>) -> Option<ModelList> {
         model_catalog::session_model_list(cli, dir, gateway_root, std::time::Duration::from_secs(15))
-    }
-
-    fn pick_is_session_only(&self, cli: SupervisorCli) -> bool {
-        model_catalog::pick_is_session_only(cli)
     }
 
     #[cfg(target_os = "linux")]

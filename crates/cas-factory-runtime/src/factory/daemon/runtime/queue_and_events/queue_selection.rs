@@ -1,4 +1,3 @@
-use crate::factory::daemon::mcp_hooks::mcp;
 use super::commander::read_operator_replies;
 use super::delivery_attention::{
     prompt_poison_sweep_targets,
@@ -59,7 +58,7 @@ fn stall_nudge_resumed(
         cas_observe::transcripts::resolve_worker_transcript_path_for_account(
             agent.metadata.get("clone_path").map(String::as_str),
             agent.cc_session_id.as_deref().unwrap_or(&agent.id),
-            mcp().worker_cli_from_agent(agent),
+            cas_factory_ops::worker_cli::worker_cli_from_agent(agent),
             agent.metadata.get("worker_account_dir").map(String::as_str))
     }).and_then(|path| std::fs::metadata(path).ok())
         .and_then(|metadata| metadata.modified().ok())
@@ -170,7 +169,7 @@ pub fn read_row_facts(
     row: &cas_store::QueuedPrompt,
 ) -> RowFacts {
     let mut facts = RowFacts {
-        answered_blocker: mcp().answered_blocker_alert(cas_dir, row),
+        answered_blocker: cas_factory_ops::answered_blocker::answered_blocker_alert(cas_dir, row),
         wake_gate: queue.wake_gate_state(row.id).ok(),
         deferred_inbox: queue.deferred_inbox_state(row.id).ok().flatten(),
         assignment_stale: if match queue.is_abandonment_recovery(row.id) {
@@ -610,6 +609,6 @@ fn coalesce_worker_deaths(
 /// Shared by the inline budget preview and the admitted transport payload.
 pub(super) fn batch_member_body(member: &cas_store::QueuedPrompt) -> String {
     format!("\n\n{}\nFrom: {}\n{}",
-        mcp().first_message_provenance(member),
+        cas_notices::provenance::first_message_provenance(member),
         member.source, member.prompt)
 }

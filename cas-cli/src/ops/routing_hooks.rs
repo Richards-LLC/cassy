@@ -76,13 +76,6 @@ impl BuildRoutingHooks for Host {
             Some(root.join("config.toml")),
         )
     }
-
-    fn worker_tool_prefix(&self, worker: &cas_types::Agent) -> &'static str {
-        factory_ops::worker_cli_from_agent(worker)
-            .backend()
-            .capabilities()
-            .tool_prefix
-    }
 }
 
 impl CiRetryHooks for Host {
@@ -109,10 +102,6 @@ impl CiRetryHooks for Host {
             &request.repo,
             &request.ci_sha,
         )
-    }
-
-    fn rerun(&self, cwd: &Path, repo: &str, run: &str, failed_only: bool) -> bool {
-        workflow::rerun_workflow_run(cwd, repo, run, failed_only)
     }
 
     fn merge_checked(

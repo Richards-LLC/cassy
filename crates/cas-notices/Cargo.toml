@@ -1,0 +1,40 @@
+[package]
+name = "cas-notices"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Cassy's messages, wakes and holds: recipients, provenance, reminders and the teams inbox"
+license = "MIT"
+
+[lints]
+workspace = true
+
+[features]
+# Fixtures (`cfg(any(test, feature = "test-support"))`) for dependent crates'
+# tests; enabled only through their dev-dependencies, never in a release build.
+test-support = []
+
+[dependencies]
+cas-types = { path = "../cas-types" }
+cas-store = { path = "../cas-store" }
+cas-runtime = { path = "../cas-runtime" }
+cas-project = { path = "../cas-project" }
+cas-factory-ops = { path = "../cas-factory-ops" }
+cas-workflow = { path = "../cas-workflow" }
+cas-observe = { path = "../cas-observe" }
+
+anyhow.workspace = true
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6.0"
+fs2 = "0.4"
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tempfile = "3.14"
+tracing = "0.1.44"
+
+[dev-dependencies]
+cas-mux = { path = "../cas-mux" }
+cas-observe = { path = "../cas-observe", features = ["test-support"] }
+cas-runtime = { path = "../cas-runtime", features = ["test-support"] }

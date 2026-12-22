@@ -2,39 +2,11 @@
 //! work item, and waiving or cancelling rounds. A park no longer opens a
 //! round; nothing here gates a merge or a close.
 
-use std::path::Path;
-
 use crate::tools::core::imports::*;
 use crate::qa_pass::QA_PASS_LABEL;
 use cas_types::QaPass;
 
-fn is_ancestor(repo: &Path, commit: &str, target: &str) -> bool {
-    crate::bounded_process::Command::new("git")
-        .args(["merge-base", "--is-ancestor", commit, target])
-        .current_dir(repo)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
-/// The target ref to classify a delivery against (cas-3760, GH #1066): the
-/// fresher of the local branch and `origin/<target>`. A stale local target
-/// puts the merge-base before commits the delivery already absorbed, so an
-/// unrelated `.scss` change on the target counted as this task's and marked a
-/// CI-only delivery user-facing. The close gate reads origin the same way
-/// (`live_target_ref`); a local target ahead of origin (merged here, not yet
-/// pushed) is kept, so neither side's newer history is lost.
-pub fn freshest_target_ref(repo: &Path, target_branch: &str) -> String {
-    let origin = format!("origin/{target_branch}");
-    let Some(origin_sha) = super::close_ops::resolve_branch_sha(repo, &origin) else {
-        return target_branch.to_string();
-    };
-    match super::close_ops::resolve_branch_sha(repo, target_branch) {
-        Some(local_sha) if is_ancestor(repo, &origin_sha, &local_sha) => target_branch.to_string(),
-        _ => origin,
-    }
-}
+pub use super::close_ops::close_merge_target::freshest_target_ref;
 
 impl CasCore {
     /// The caller's QA identity: its registered name (what `task.assignee`

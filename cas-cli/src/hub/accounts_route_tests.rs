@@ -40,12 +40,9 @@ async fn operation(kind: &str) {
         request["confirmation"] = json!("claude:disposable");
     }
     if kind == "rename" {
-        let hooks = HubRuntimeHooks {
-            validate_profile: |_, _| Err("Reserved by host".into()),
-            ..Default::default()
-        };
-        let restricted = ops_fixture_with_hooks([Scope::MachineRead, Scope::FactoryManage].into(), hooks);
-        let (status, body) = restricted.call("POST", "/v1/accounts/operations", Some(request.clone())).await;
+        let mut reserved = request.clone();
+        reserved["new_name"] = json!("renamed.lock");
+        let (status, body) = fixture.call("POST", "/v1/accounts/operations", Some(reserved)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         assert!(folder.is_dir());
     }

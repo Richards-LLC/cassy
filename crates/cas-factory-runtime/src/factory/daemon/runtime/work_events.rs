@@ -9,7 +9,6 @@
 //! result or a thinking block's full text are read on demand, and both are
 //! redacted before they leave the daemon. Schema: `docs/guides/commander-work-events.md`.
 
-use crate::factory::daemon::mcp_hooks::mcp;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -1429,7 +1428,7 @@ fn supervisor_phase_for_session_at(
     static INDEXES: std::sync::LazyLock<Mutex<Cache>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
     let agents = crate::store::open_agent_store(cas_dir).ok()?.list(None).ok()?.into_iter()
         .filter(|agent| agent.factory_session.as_deref() == Some(session)).collect();
-    let (agents, _) = mcp().dedupe_authoritative_agents(agents);
+    let (agents, _) = cas_notices::supervisors::dedupe_authoritative_agents(agents);
     let mut scope = WorkEventScope::from_agents(session, &agents);
     scope.supervisors.retain(|source| source.agent_name == supervisor);
     let hooks = phase_hooks(cas_dir, session, supervisor, now);

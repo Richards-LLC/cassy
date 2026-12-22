@@ -12,6 +12,8 @@ use rmcp::model::ErrorCode;
 use crate::error::CasError;
 use crate::store::{AgentStore, detect::open_sqlite_agent_store};
 
+pub use cas_landing::repair_hold::{is_repair_hold, mismatch_brief};
+
 /// Supply optional whole-flow review evidence to MCP lease previews.
 pub(crate) fn open_agent_store_with_review(
     cas_dir: &Path,
@@ -391,10 +393,6 @@ fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Optio
     }
 }
 
-pub fn is_repair_hold(error: &McpError) -> bool {
-    error.data.as_ref().and_then(|data| data.get("rule_id")).and_then(|rule| rule.as_str()) == Some(REPEAT_REVIEW_RULE_ID)
-}
-
 pub fn lease_claim_error(error: StoreError, fallback: impl FnOnce(StoreError) -> McpError) -> McpError {
     match error {
         StoreError::RepeatReviewRequired { task_id, rejection_id, count, .. } =>
@@ -438,10 +436,6 @@ pub(crate) fn admit_repair(root: &Path, task_id: &str) -> Result<RepairAdmission
     }
     tracing::warn!(%task_id, %rejection, count, "repair after repeated rejections has no whole-flow review");
     Ok(RepairAdmission::default())
-}
-
-pub fn mismatch_brief(artifact_id: &str) -> String {
-    format!("\nWhole-flow mismatch list: {artifact_id}. Use the review's full list for this repair.")
 }
 
 #[cfg(any(test, feature = "test-support"))]

@@ -9,18 +9,28 @@ use crate::host::Application;
 use crate::git_evidence::{git_commit_is_ancestor, git_merge_base, is_safe_git_refname};
 
 pub trait DeliveryHooks {
-    fn delivery_target(
-        &self,
-        root: &Path,
-        task: &Task,
-        epic: Option<Task>,
-    ) -> Option<(PathBuf, String)>;
     fn has_open_pull(
         &self,
         repo: &Path,
         branch: &str,
         matches: &dyn Fn(&str, &str) -> bool,
     ) -> bool;
+}
+
+fn delivery_target(root: &Path, task: &Task, epic: Option<Task>) -> Option<(PathBuf, String)> {
+    if let Some(target) = cas_landing::close_target::effective_close_work_target(task, epic.as_ref()) {
+        let context = cas_repo_facts::repo_context::resolve_repo_context(root, &target).ok()?;
+        return Some((context.repo_root, context.target_branch));
+    }
+    let repo = cas_landing::close_target::resolve_close_gate_repo_root(root).ok()?;
+    let target = cas_landing::close_target::resolve_close_parent_branch(
+        None,
+        epic.and_then(|epic| epic.branch),
+        None,
+        &repo,
+    )
+    .ok()?;
+    Some((repo, target))
 }
 
 pub fn pending_branch<'task>(
@@ -59,7 +69,7 @@ pub fn pending_branch<'task>(
         return None;
     }
     let epic = tasks.get_parent_epic(&task.id).ok()?;
-    let (repo, target) = Application.delivery_target(cas_root, task, epic)?;
+    let (repo, target) = delivery_target(cas_root, task, epic)?;
     if branch == target {
         return None;
     }

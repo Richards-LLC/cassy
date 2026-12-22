@@ -17,7 +17,6 @@ use crate::factory_build_routing::Application;
 pub trait CiRetryHooks {
     fn gate_released(&self, root: &Path, request: &Retry) -> bool;
     fn ci_status(&self, root: &Path, request: &Retry) -> CiStatus;
-    fn rerun(&self, cwd: &Path, repo: &str, run: &str, failed_only: bool) -> bool;
     /// Re-enter the merge handler as `supervisor`. The future owns its inputs.
     fn merge_checked(
         &self,
@@ -1759,7 +1758,7 @@ fn infrastructure_failure(
         at: now, requested: false, outage: false,
     });
     persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
-    let stopped = delivery.attempt != 1 || !Application.rerun(&request.repo, repo, &run.to_string(), true);
+    let stopped = delivery.attempt != 1 || !cas_landing::branch_ci::rerun_workflow_run(&request.repo, repo, &run.to_string(), true);
     if !stopped {
         incidents.last_mut().unwrap().requested = true;
         persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
@@ -2008,7 +2007,7 @@ async fn attempt(
                 if !mark_rerun(root, request, &checks)? {
                     return Ok(false);
                 }
-                if runs.iter().all(|run| Application.rerun(&request.repo, &repo, run, false)) {
+                if runs.iter().all(|run| cas_landing::branch_ci::rerun_workflow_run(&request.repo, &repo, run, false)) {
                     return Ok(false);
                 }
             } else if checks.iter().all(|check| request.ci_rerun.contains(check)) {

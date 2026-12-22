@@ -230,7 +230,7 @@ fn make_hook_input(
 }
 
 #[test]
-fn test_should_buffer_bash_error() {
+fn test_should_buffer_grok_bash_error() {
     let input = make_hook_input(
         "Bash",
         serde_json::json!({"command": "cargo build"}),

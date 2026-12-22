@@ -302,14 +302,18 @@ pub(crate) fn commit_outcome(input: &HookInput) -> CommitOutcome {
     // Git goes first: `gitOperation` names only the first commit of a call, so
     // commit-then-amend would name a replaced one, and `git commit -q` gets no
     // `gitOperation` at all. Older Claude never sends it; Git's own status line
-    // names the commit there.
+    // names the commit there. A bare SHA does not: `git commit -q ...;
+    // git rev-parse HEAD` prints the old HEAD when the commit failed.
     commit_made_during_call(input)
         .or_else(|| {
             let sha = response
                 .pointer("/gitOperation/commit/sha")
                 .and_then(|v| v.as_str())
                 .map(str::to_string)
-                .or_else(|| extract_commit_hash(response.get("stdout")?.as_str()?))?;
+                .or_else(|| {
+                    let stdout = response.get("stdout")?.as_str()?;
+                    stdout.lines().rev().filter(|line| line.starts_with('[')).find_map(extract_commit_hash)
+                })?;
             resolve_git_revision(input, &sha)
         })
         .map_or(CommitOutcome::NotCreated, CommitOutcome::Created)

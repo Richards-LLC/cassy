@@ -195,12 +195,9 @@ pub(crate) fn edit_tool_input(
     })
 }
 
-/// Create PostToolUse input for Bash with exit code
-pub(crate) fn bash_tool_input(
-    session_id: &str,
-    command: &str,
-    exit_code: i32,
-) -> serde_json::Value {
+/// Claude's PostToolUse for a Bash call that succeeded, in the shape captured in
+/// `claude-2.1.355-git-commit.jsonl`. It carries no exit code.
+pub(crate) fn bash_tool_input(session_id: &str, command: &str) -> serde_json::Value {
     serde_json::json!({
         "session_id": session_id,
         "cwd": "/test",
@@ -208,9 +205,28 @@ pub(crate) fn bash_tool_input(
         "tool_name": "Bash",
         "tool_input": {"command": command},
         "tool_response": {
-            "exitCode": exit_code,
-            "stderr": if exit_code != 0 { "error: command failed" } else { "" }
-        }
+            "stdout": "",
+            "stderr": "",
+            "interrupted": false,
+            "isImage": false,
+            "noOutputExpected": false
+        },
+        "duration_ms": 56
+    })
+}
+
+/// Grok's post_tool_use for a command that failed. Claude sends
+/// PostToolUseFailure instead, so only Grok reports a failure here.
+pub(crate) fn grok_failed_bash_input(session_id: &str, command: &str) -> serde_json::Value {
+    serde_json::json!({
+        "sessionId": session_id,
+        "cwd": "/test",
+        "workspaceRoot": "/test",
+        "hookEventName": "post_tool_use",
+        "toolName": "run_terminal_command",
+        "toolInput": {"command": command},
+        "toolResult": {"exitCode": 1, "stderr": "error: command failed"},
+        "toolInputTruncated": false
     })
 }
 

@@ -232,6 +232,28 @@ fn captured_claude_commit_that_made_nothing_records_nothing() {
     }
 }
 
+/// The captured quiet call with the command and output of a real one: nothing was
+/// committed, and `git rev-parse HEAD` printed the commit that was already there.
+#[test]
+fn claude_failed_quiet_commit_that_prints_head_records_nothing() {
+    let (_env, _temp, cas_root, ..) = worker_task_fixture(CLAUDE_SESSION);
+    let repo = cas_root.parent().expect("repo");
+    let head = git_output(repo, &["rev-parse", "HEAD"]).trim().to_string();
+    edit_file(&cas_root, repo, "src/work.rs");
+    let mut call: serde_json::Value =
+        serde_json::from_str(CLAUDE_COMMITS.lines().nth(3).unwrap()).unwrap();
+    call["tool_input"]["command"] =
+        "git commit -q -m \"qa: cas-5131 local walk spec (not pushed)\"; git rev-parse HEAD".into();
+    call["tool_response"]["stdout"] =
+        format!("nothing added to commit but untracked files present\n{head}").into();
+
+    replay_claude(&call.to_string(), repo, &cas_root, &head);
+
+    let changes = open_file_change_store(&cas_root).unwrap();
+    assert_eq!(changes.list_uncommitted(CLAUDE_SESSION).unwrap().len(), 1);
+    assert!(open_commit_link_store(&cas_root).unwrap().get(&head).unwrap().is_none());
+}
+
 /// Commit now, unlike `git`, so the reflog dates the commit inside the call.
 fn commit_now(repo: &std::path::Path, args: &[&str]) -> String {
     git_output(repo, &[&["commit", "-q", "--allow-empty"], args].concat());

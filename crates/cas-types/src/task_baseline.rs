@@ -110,8 +110,8 @@ impl Task {
     /// store, so nothing tells its changes from old values. `current` means the
     /// caller already proved that `stored` is the row it read.
     pub fn rebased_on(&self, stored: &Task, current: bool) -> Result<Option<Task>, String> {
-        // The store owns the clock and merges notes and earlier targets itself.
-        let mut skip = vec!["id", "scope", "created_at", "updated_at", "notes", "deliverables"];
+        // The store owns the clock and merges earlier targets itself.
+        let mut skip = vec!["id", "scope", "created_at", "updated_at", "deliverables"];
         let Some(read) = self.baseline.get().filter(|read| read.held.task.id == self.id) else {
             if current {
                 return Ok(None);
@@ -130,6 +130,8 @@ impl Task {
                 Err(format!("this copy was not read from the store and differs in {}", differ.join(", ")))
             };
         };
+        // The store merges the notes of a copy it handed out.
+        skip.push("notes");
         let (mut mine, held, known, stored) =
             (fields(self), read.held(), read.known(), fields(stored));
         let mut conflicts = Vec::new();

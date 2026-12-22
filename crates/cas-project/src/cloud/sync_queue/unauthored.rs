@@ -13,7 +13,7 @@
 //! Pushes now stamp `origin_project` on these rows, so new rows arrive with
 //! their owner and a foreign one is refused at pull. A legacy row without an
 //! origin cannot be attributed. When a pull *creates* such a row locally, the
-//! row is recorded here, and every push drops queued writes for it. The row
+//! row is recorded here first, and every push drops queued writes for it. The row
 //! stays readable locally, but it is never re-published under this project.
 //!
 //! The ledger is local, never synced, and only ever written by the pull. A
@@ -25,17 +25,19 @@ use std::collections::BTreeMap;
 use chrono::Utc;
 use rusqlite::params;
 
-use crate::cloud::sync_queue::SyncQueue;
+use crate::cloud::sync_queue::queue_ops::drop_queued_rows;
+use crate::cloud::sync_queue::{EntityType, SyncQueue};
 use crate::error::CasError;
 
 pub use crate::migration::migrations::UNAUTHORED_PULL_STATEMENTS;
 
 impl SyncQueue {
-    /// Record that a pull created a row this project cannot prove it authored.
+    /// Record that a pull is creating a row this project cannot prove it
+    /// authored. Returns whether the marker is new.
     ///
-    /// Idempotent: the first reason and timestamp are kept. Any already-queued
-    /// write for the row is dropped at the same time, so nothing enqueued
-    /// before the pull can carry it outward either.
+    /// Idempotent: the first reason and timestamp are kept. Queued writes stay
+    /// until [`Self::drop_queued_pushes_for_unauthored_pulls`] runs ahead of
+    /// the next push, so a row that then fails to save loses none of them.
     pub fn record_unauthored_pull(
         &self,
         entity_type: &str,
@@ -49,26 +51,54 @@ impl SyncQueue {
              VALUES (?1, ?2, ?3, ?4)",
             params![entity_type, entity_id, reason, Utc::now().to_rfc3339()],
         )?;
-        conn.execute(
-            "DELETE FROM sync_queue WHERE entity_type = ?1 AND entity_id = ?2",
-            params![entity_type, entity_id],
-        )?;
         Ok(inserted > 0)
     }
 
     /// Clear the marker when the row is later pulled with this project's own
-    /// `origin_project`: its owner is now established as this project.
+    /// `origin_project`: its owner is now established as this project. Its
+    /// queued writes go in the same transaction, because nothing queued under a
+    /// marker may be pushed, and without one the push would no longer drop them.
     pub fn forget_unauthored_pull(
         &self,
         entity_type: &str,
         entity_id: &str,
     ) -> Result<bool, CasError> {
-        let conn = self.conn.lock().unwrap();
-        let removed = conn.execute(
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let removed = tx.execute(
             "DELETE FROM unauthored_pulled_rows WHERE entity_type = ?1 AND entity_id = ?2",
             params![entity_type, entity_id],
         )?;
+        if removed > 0 {
+            drop_queued_rows(&tx, entity_type, entity_id)?;
+        }
+        tx.commit()?;
         Ok(removed > 0)
+    }
+
+    /// Take back the marker of an entry, rule or skill that could not be
+    /// created, keeping its queued writes. A row that exists by now was created
+    /// by another pull, which relies on the marker, so then it stays.
+    pub fn take_back_unauthored_pull(
+        &self,
+        entity_type: EntityType,
+        entity_id: &str,
+    ) -> Result<(), CasError> {
+        let table = match entity_type {
+            EntityType::Entry => "entries",
+            EntityType::Rule => "rules",
+            EntityType::Skill => "skills",
+            _ => return Ok(()),
+        };
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            &format!(
+                "DELETE FROM unauthored_pulled_rows WHERE entity_type = ?1 AND entity_id = ?2
+                 AND NOT EXISTS (SELECT 1 FROM {table} WHERE id = ?2)"
+            ),
+            params![entity_type.as_str(), entity_id],
+        )?;
+        Ok(())
     }
 
     /// Whether one row is recorded as pulled but not authored here.

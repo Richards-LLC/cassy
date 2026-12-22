@@ -7,7 +7,7 @@ use cas_types::{FindingReach, FindingSeverity, IssueSeverity, VerificationDispat
 pub const VERIFICATION_REJECTED_REOPEN_LABEL: &str = "verification-rejected-reopen";
 
 const MAX_VERIFICATION_ISSUES_BYTES: usize = 512 * 1024;
-const VERIFICATION_ISSUE_FIELDS: &str = "each issue requires string fields `category` and `problem` (`description` or `message` may replace `problem`); optional fields are `file` (omit it for a finding about the whole delivery), `line`, `severity`, `impact` (correctness, safety, signal, user_experience, improvement), `triage` (severity, reach, journey, repro, likelihood: common_path, needs_concurrency or needs_outage, regression), `code`, and `suggestion` (`fix` may replace `suggestion`)";
+const VERIFICATION_ISSUE_FIELDS: &str = "each issue requires string fields `category` and `problem` (`description` or `message` may replace `problem`); optional fields are `file` (omit it for a finding about the whole delivery), `line`, `severity`, `impact` (correctness, safety, signal, user_experience, improvement), `triage` (severity: money, data_loss, broken, awkward or cosmetic; reach: main, secondary or theoretical; likelihood: common_path, needs_concurrency or needs_outage; journey, repro, regression), `code`, and `suggestion` (`fix` may replace `suggestion`)";
 
 /// Opens every refusal of malformed issues, so a caller can tell it from other errors.
 pub const INVALID_VERIFICATION_ISSUES: &str = "Invalid verification issues";
@@ -30,6 +30,11 @@ fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>
     };
 
     for (index, item) in items.iter_mut().enumerate() {
+        let refuse = |field: &str, value: &serde_json::Value, want: &str| {
+            let shown: String = crate::tools::service::agent_search_system::system::redact_known_credentials(&value.to_string())
+                .chars().take(80).collect();
+            Err(invalid_verification_issues(format!("item {index} field `{field}` must be {want}, got {shown}")))
+        };
         let Some(object) = item.as_object_mut() else {
             return Err(invalid_verification_issues(format!(
                 "item {index} must be an object"
@@ -40,9 +45,7 @@ fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>
             for alias in ["description", "message"] {
                 if let Some(value) = object.get(alias).cloned() {
                     if !value.is_string() {
-                        return Err(invalid_verification_issues(format!(
-                            "item {index} field `{alias}` must be a string"
-                        )));
+                        return refuse(alias, &value, "a string");
                     }
                     object.insert("problem".to_string(), value);
                     break;
@@ -52,9 +55,7 @@ fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>
         if !object.contains_key("suggestion") {
             if let Some(value) = object.get("fix").cloned() {
                 if !value.is_string() && !value.is_null() {
-                    return Err(invalid_verification_issues(format!(
-                        "item {index} field `fix` must be a string or null"
-                    )));
+                    return refuse("fix", &value, "a string or null");
                 }
                 object.insert("suggestion".to_string(), value);
             }
@@ -66,26 +67,22 @@ fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>
             );
         }
 
-        if object.get("file").is_some_and(serde_json::Value::is_null) {
-            object.remove("file");
+        for field in ["file", "triage"] {
+            if object.get(field).is_some_and(serde_json::Value::is_null) {
+                object.remove(field);
+            }
         }
         if let Some(file) = object.get("file")
             && !file.is_string()
         {
-            return Err(invalid_verification_issues(format!(
-                "item {index} field `file` must be a string"
-            )));
+            return refuse("file", file, "a string");
         }
 
         let mut missing = Vec::new();
         for field in ["category", "problem"] {
             match object.get(field) {
                 Some(serde_json::Value::String(_)) => {}
-                Some(_) => {
-                    return Err(invalid_verification_issues(format!(
-                        "item {index} field `{field}` must be a string"
-                    )));
-                }
+                Some(value) => return refuse(field, value, "a string"),
                 None => missing.push(field),
             }
         }
@@ -102,20 +99,13 @@ fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>
 
         if let Some(impact) = object.get("impact") {
             if !impact.is_null() && !matches!(impact.as_str(), Some("correctness" | "safety" | "signal" | "user_experience" | "improvement")) {
-                return Err(invalid_verification_issues(format!("item {index} has an unknown impact")));
+                return refuse("impact", impact, "a known impact");
             }
         }
-        for field in ["code", "suggestion"] {
+        for (field, want) in [("code", "a string"), ("suggestion", "a string or null")] {
             if let Some(value) = object.get(field) {
                 if !value.is_string() && !(field == "suggestion" && value.is_null()) {
-                    return Err(invalid_verification_issues(format!(
-                        "item {index} field `{field}` must be a string{}",
-                        if field == "suggestion" {
-                            " or null"
-                        } else {
-                            ""
-                        }
-                    )));
+                    return refuse(field, value, want);
                 }
             }
         }
@@ -125,22 +115,27 @@ fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>
                     .as_u64()
                     .is_some_and(|line| line <= u64::from(u32::MAX))
             {
-                return Err(invalid_verification_issues(format!(
-                    "item {index} field `line` must be a non-negative 32-bit integer or null"
-                )));
+                return refuse("line", value, "a non-negative 32-bit integer or null");
             }
         }
         if let Some(value) = object.get("severity") {
             if !matches!(value.as_str(), Some("blocking" | "warning")) {
-                return Err(invalid_verification_issues(format!(
-                    "item {index} field `severity` must be `blocking`, `warning`, or `high`"
-                )));
+                return refuse("severity", value, "`blocking`, `warning`, or `high`");
+            }
+        }
+        let blocking = object.get("severity").and_then(serde_json::Value::as_str) != Some("warning");
+        if let Some(triage) = object.get_mut("triage") {
+            for replaced in cas_types::FindingTriage::replace_unknown_words(triage, blocking) {
+                tracing::warn!(item = index, %replaced, "Unknown triage word in a review finding");
+            }
+            if serde_json::from_value::<cas_types::FindingTriage>(triage.clone()).is_err() {
+                return refuse("triage", triage, "an object with string `journey`, `repro` and `regression`");
             }
         }
     }
 
     serde_json::from_value(value)
-        .map_err(|_| invalid_verification_issues("could not decode issue objects"))
+        .map_err(|error| invalid_verification_issues(format!("could not decode issue objects: {error}")))
 }
 
 /// Balanced single-line `code` and "quoted" spans are mentions, not verdicts.

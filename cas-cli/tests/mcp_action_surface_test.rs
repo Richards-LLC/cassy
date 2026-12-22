@@ -863,7 +863,7 @@ fn tools_list_carries_no_schema_boilerplate() {
 #[test]
 fn agent_visible_tool_text_has_no_ticket_ids_or_stale_values() {
     let payload = serde_json::to_string(&published_tools()).expect("tools serialize");
-    let ticket = regex::Regex::new(r"\(cas-[0-9a-f]{4}\)|cassy#[0-9]+|GH #[0-9]+").unwrap();
+    let ticket = regex::Regex::new(r"\(cas-[0-9a-f]{4,16}\)|cassy#[0-9]+|GH #[0-9]+").unwrap();
     assert!(
         !ticket.is_match(&payload),
         "ticket ids in agent-visible tool text: {:?}",

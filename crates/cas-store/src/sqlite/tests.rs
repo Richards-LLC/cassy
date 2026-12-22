@@ -142,6 +142,7 @@ fn cas_0b24_memory_revision_replay_serializes_and_isolates_scope() {
         conn: crate::shared_db::dedicated_connection(&dir.path().join("cas.db")).unwrap(),
         cas_dir: dir.path().into(),
         origin_project: None,
+        commit_step: None,
     };
     std::thread::scope(|threads| {
         let racing = threads.spawn(|| {

@@ -970,6 +970,28 @@ fn is_common_path(likelihood: &FindingLikelihood) -> bool {
 }
 
 impl FindingTriage {
+    /// Replace unknown severity, reach and likelihood words, so one odd word
+    /// cannot refuse a whole verdict (cas-6443). The replacements keep a
+    /// reproduced blocker blocking, and a blocker of unknown severity keeps the
+    /// money/data-loss exception. Returns each replacement for the caller's log.
+    pub fn replace_unknown_words(triage: &mut serde_json::Value, blocking: bool) -> Vec<String> {
+        fn known<T: serde::de::DeserializeOwned>(word: &serde_json::Value) -> bool {
+            T::deserialize(word).is_ok()
+        }
+        let mut replaced = Vec::new();
+        for (field, is_known, fallback) in [
+            ("severity", known::<FindingSeverity> as fn(&serde_json::Value) -> bool, if blocking { "data_loss" } else { "broken" }),
+            ("reach", known::<FindingReach>, "secondary"),
+            ("likelihood", known::<FindingLikelihood>, "common_path"),
+        ] {
+            if let Some(word) = triage.get_mut(field).filter(|word| !is_known(word)) {
+                replaced.push(format!("{field} {word} read as {fallback}"));
+                *word = fallback.into();
+            }
+        }
+        replaced
+    }
+
     /// A repair-round finding outside the repaired code needs this evidence.
     pub fn is_regression(&self) -> bool {
         self.regression.as_deref().is_some_and(|text| !text.trim().is_empty())

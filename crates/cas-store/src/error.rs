@@ -103,6 +103,12 @@ pub enum StoreError {
     #[error("{0}")]
     WriteGuardRefused(String),
 
+    /// The cloud push of this row could not be queued, so the row's own write
+    /// was rolled back with it. Opening the queue rebuilds a missing table or
+    /// column, which is what the command does.
+    #[error("Nothing was saved: {entity_type} {entity_id} could not be added to the cloud push queue ({reason}). Run `cas cloud queue` to repair the queue, then save again.")]
+    PushNotQueued { entity_type: String, entity_id: String, reason: String },
+
     #[error("{0}")]
     Other(String),
 }

@@ -11,11 +11,13 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::cloud::{CloudConfig, EntityType, SyncOperation, SyncQueue};
+use crate::cloud::sync_queue::QueuedWrite;
+use crate::cloud::{CloudConfig, EntityType, SyncQueue};
+use crate::store::queued_save::{queue_after, queue_step};
 use crate::store::share_policy::{
     eligible_for_team_entry, origin_is_foreign_or_unknown, resolve_team_id,
 };
-use crate::store::{Result, Store};
+use crate::store::{Result, SqliteStore, Store};
 use crate::types::{Entry, Scope};
 
 fn is_user_prompt(entry: &Entry) -> bool {
@@ -23,6 +25,7 @@ fn is_user_prompt(entry: &Entry) -> bool {
 }
 
 /// An entry store wrapper that queues changes for cloud sync
+#[derive(Clone)]
 pub struct SyncingEntryStore {
     inner: Arc<dyn Store>,
     queue: Arc<SyncQueue>,
@@ -62,89 +65,50 @@ impl SyncingEntryStore {
         self
     }
 
-    /// Queue the row as committed, whether or not it is archived by now.
-    fn queue_persisted(&self, id: &str) -> Result<()> {
-        let persisted = self
-            .inner
-            .get(id)
-            .or_else(|_| self.inner.get_archived(id))?;
-        self.queue_upsert(&persisted);
-        Ok(())
-    }
-
-    /// The queues an entry's upsert goes to ("" is personal), or `None` when
-    /// it stays local and its queued pushes are dropped. A team-only project
-    /// never runs the personal push, so a personal row there would wait
-    /// forever (GH #2920): entries the team may not see stay local.
-    fn queue_route(&self, entry: &Entry) -> Option<Vec<&str>> {
+    /// What saving `entry` queues. A team-only project never runs the personal
+    /// push, so a personal row there would wait forever (GH #2920): entries the
+    /// team may not see stay local.
+    fn queued_upsert(&self, entry: &Entry) -> Result<QueuedWrite> {
         if is_user_prompt(entry) {
-            return None;
+            return Ok(QueuedWrite::LocalOnly);
         }
-        let personal = (!self.team_only).then_some("");
-        let team = self
-            .team_id
-            .as_deref()
-            .filter(|_| eligible_for_team_entry(entry));
-        Some(personal.into_iter().chain(team).collect())
+        Ok(QueuedWrite::Upsert {
+            payload: serde_json::to_string(entry)?,
+            personal: !self.team_only,
+            team: self.team_id.clone().filter(|_| eligible_for_team_entry(entry)),
+        })
     }
 
-    /// Every enqueue is best-effort (historical behaviour).
-    fn queue_upsert(&self, entry: &Entry) {
-        let Some(queues) = self.queue_route(entry) else {
-            let _ = self
-                .queue
-                .drop_queued_pushes_for(EntityType::Entry.as_str(), &entry.id);
-            return;
-        };
-        let Ok(payload) = serde_json::to_string(entry) else {
-            return;
-        };
-        for team_id in queues {
-            let _ = self.queue.enqueue_for_team(
-                EntityType::Entry,
-                &entry.id,
-                SyncOperation::Upsert,
-                Some(&payload),
-                team_id,
-            );
+    /// Run `write` on entry `id` with its push: `deletion`, or an upsert of
+    /// the row as committed. `None` from `write` means nothing was written.
+    fn save<T>(
+        &self,
+        id: &str,
+        deletion: Option<QueuedWrite>,
+        write: impl Fn(&dyn Store) -> Result<Option<T>>,
+    ) -> Result<Option<T>> {
+        let (this, removed) = (self.clone(), deletion.clone());
+        let step = queue_step(&self.queue, EntityType::Entry, move |tx, id| match &removed {
+            Some(deletion) => Ok(deletion.clone()),
+            None => match SqliteStore::stored_entry(tx, id)? {
+                Some((_, entry)) => this.queued_upsert(&entry),
+                None => Err(cas_store::StoreError::EntryNotFound(id.into())),
+            },
+        });
+        if let Some(store) = self.inner.with_commit_step(&self.queue.db_path(), step) {
+            return write(&*store);
         }
-    }
-
-    /// On SQLite the merge queues the stored row only while it is still the
-    /// revision the merge wrote, so a later write keeps what it queued.
-    fn queue_merge(&self, revision: chrono::DateTime<chrono::Utc>, persisted: &Entry) {
-        if !self.inner.entries_in_cas_db() || self.queue.cas_dir() != self.inner.cas_dir() {
-            self.queue_upsert(persisted);
-            return;
+        let written = write(&*self.inner)?;
+        if written.is_some() {
+            queue_after(&self.queue, EntityType::Entry, id, || match deletion {
+                Some(deletion) => Ok(deletion),
+                None => {
+                    let saved = self.inner.get(id).or_else(|_| self.inner.get_archived(id))?;
+                    self.queued_upsert(&saved)
+                }
+            });
         }
-        let _ = self.queue.enqueue_entry_if_current(
-            &persisted.id,
-            revision,
-            persisted.archived,
-            |current| self.queue_route(current),
-        );
-    }
-
-    fn queue_delete(&self, id: &str, team_eligible: bool) {
-        if !self.team_only {
-            let _ = self
-                .queue
-                .enqueue(EntityType::Entry, id, SyncOperation::Delete, None);
-        }
-
-        // See `share_policy` module docs: delete fans out unconditionally
-        // when a team is configured (predicate can't run without entity).
-        if let Some(team_id) = self.team_id.as_deref()
-            && (!self.team_only || team_eligible)
-        {
-            let _ = self.queue.enqueue_for_team(
-                EntityType::Entry,
-                id,
-                SyncOperation::Delete,
-                None,
-                team_id,
-            );
-        }
+        Ok(written)
     }
 }
 
@@ -179,9 +143,7 @@ impl Store for SyncingEntryStore {
     }
 
     fn add(&self, entry: &Entry) -> Result<()> {
-        self.inner.add(entry)?;
-        self.queue_upsert(&self.inner.get(&entry.id)?);
-        Ok(())
+        self.save(&entry.id, None, |store| store.add(entry).map(Some)).map(drop)
     }
 
     fn get(&self, id: &str) -> Result<Entry> {
@@ -202,11 +164,10 @@ impl Store for SyncingEntryStore {
             .get(&entry.id)
             .or_else(|_| self.inner.get_archived(&entry.id))
             .is_ok_and(|before| is_access_metadata_only_update(&before, entry));
-        self.inner.update(entry)?;
-        if !access_metadata_only {
-            self.queue_persisted(&entry.id)?;
+        if access_metadata_only {
+            return self.inner.update(entry);
         }
-        Ok(())
+        self.save(&entry.id, None, |store| store.update(entry).map(Some)).map(drop)
     }
 
     fn update_if_unmodified(
@@ -214,13 +175,7 @@ impl Store for SyncingEntryStore {
         entry: &Entry,
         expected_updated_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<Option<(chrono::DateTime<chrono::Utc>, Entry)>> {
-        let written = self
-            .inner
-            .update_if_unmodified(entry, expected_updated_at)?;
-        if let Some((revision, persisted)) = &written {
-            self.queue_merge(*revision, persisted);
-        }
-        Ok(written)
+        self.save(&entry.id, None, |store| store.update_if_unmodified(entry, expected_updated_at))
     }
 
     fn delete(&self, id: &str) -> Result<()> {
@@ -230,7 +185,6 @@ impl Store for SyncingEntryStore {
             .or_else(|_| self.inner.get_archived(id))
             .ok();
         let team_eligible = before.as_ref().is_some_and(eligible_for_team_entry);
-        self.inner.delete(id)?;
         let foreign = before.as_ref().is_some_and(|entry| {
             entry.scope == Scope::Project
                 && origin_is_foreign_or_unknown(
@@ -238,14 +192,17 @@ impl Store for SyncingEntryStore {
                     crate::cloud::resolve_canonical_id(self.inner.cas_dir()).as_deref(),
                 )
         });
-        if before.as_ref().is_some_and(is_user_prompt) || foreign {
-            let _ = self
-                .queue
-                .drop_queued_pushes_for(EntityType::Entry.as_str(), id);
-            return Ok(());
-        }
-        self.queue_delete(id, team_eligible);
-        Ok(())
+        // See `share_policy` module docs: a delete fans out to the team queue
+        // whatever the row's eligibility, except in a team-only project.
+        let deletion = if before.as_ref().is_some_and(is_user_prompt) || foreign {
+            QueuedWrite::LocalOnly
+        } else {
+            QueuedWrite::Delete {
+                personal: !self.team_only,
+                team: self.team_id.clone().filter(|_| !self.team_only || team_eligible),
+            }
+        };
+        self.save(id, Some(deletion), |store| store.delete(id).map(Some)).map(drop)
     }
 
     fn list(&self) -> Result<Vec<Entry>> {
@@ -269,21 +226,11 @@ impl Store for SyncingEntryStore {
     }
 
     fn archive(&self, id: &str) -> Result<()> {
-        self.inner.archive(id)?;
-        // Queue the archived entry state
-        if let Ok(entry) = self.inner.get_archived(id) {
-            self.queue_upsert(&entry);
-        }
-        Ok(())
+        self.save(id, None, |store| store.archive(id).map(Some)).map(drop)
     }
 
     fn unarchive(&self, id: &str) -> Result<()> {
-        self.inner.unarchive(id)?;
-        // Queue the unarchived entry state
-        if let Ok(entry) = self.inner.get(id) {
-            self.queue_upsert(&entry);
-        }
-        Ok(())
+        self.save(id, None, |store| store.unarchive(id).map(Some)).map(drop)
     }
 
     fn list_archived(&self) -> Result<Vec<Entry>> {
@@ -299,12 +246,7 @@ impl Store for SyncingEntryStore {
     }
 
     fn mark_extracted(&self, id: &str) -> Result<()> {
-        self.inner.mark_extracted(id)?;
-        // Queue the updated entry
-        if let Ok(entry) = self.inner.get(id) {
-            self.queue_upsert(&entry);
-        }
-        Ok(())
+        self.save(id, None, |store| store.mark_extracted(id).map(Some)).map(drop)
     }
 
     fn list_pinned(&self) -> Result<Vec<Entry>> {
@@ -324,12 +266,7 @@ impl Store for SyncingEntryStore {
     }
 
     fn mark_reviewed(&self, id: &str) -> Result<()> {
-        self.inner.mark_reviewed(id)?;
-        // Queue the updated entry for sync
-        if let Ok(entry) = self.inner.get(id) {
-            self.queue_upsert(&entry);
-        }
-        Ok(())
+        self.save(id, None, |store| store.mark_reviewed(id).map(Some)).map(drop)
     }
 
     fn list_pending_index(&self, limit: usize) -> Result<Vec<Entry>> {
@@ -359,10 +296,6 @@ impl Store for SyncingEntryStore {
         self.inner.cas_dir()
     }
 
-    fn entries_in_cas_db(&self) -> bool {
-        self.inner.entries_in_cas_db()
-    }
-
     fn close(&self) -> Result<()> {
         self.inner.close()
     }
@@ -370,7 +303,7 @@ impl Store for SyncingEntryStore {
 
 #[cfg(test)]
 mod tests {
-    use crate::store::SqliteStore;
+    use crate::cloud::SyncOperation;
     use crate::store::syncing_entry::*;
     use cas_types::MemoryTier;
     use tempfile::TempDir;
@@ -585,69 +518,6 @@ mod tests {
     }
 
     #[test]
-    fn delayed_merge_enqueue_keeps_what_a_later_write_queued() {
-        type Later = fn(&SyncingEntryStore, &str) -> Result<()>;
-        type Queued = Option<fn(&Entry) -> bool>;
-        let (temp, store) = create_test_store();
-        let queue = SyncQueue::open(temp.path()).unwrap();
-        let later: [(&str, &[&str], Later, Queued); 4] = [
-            (
-                "merge-then-archive",
-                &[],
-                |s, id| s.archive(id),
-                Some(|e| e.archived),
-            ),
-            ("merge-then-delete", &[], |s, id| s.delete(id), None),
-            (
-                "merge-then-helpful",
-                &[],
-                |s, id| {
-                    let mut entry = s.get(id)?;
-                    entry.helpful_count += 1;
-                    s.update(&entry)
-                },
-                Some(|e| e.helpful_count == 1 && e.content == "Merged"),
-            ),
-            (
-                "prompt-merge-then-untag",
-                &["user-prompt"],
-                |s, id| {
-                    let mut entry = s.get(id)?;
-                    entry.tags.clear();
-                    s.update(&entry)
-                },
-                Some(|e| e.tags.is_empty() && e.content == "Merged"),
-            ),
-        ];
-        for (id, tags, commit_later, queued) in later {
-            let mut entry = Entry::new(id.into(), "Original".into());
-            entry.tags = tags.iter().map(|tag| tag.to_string()).collect();
-            store.add(&entry).unwrap();
-            queue.clear().unwrap();
-
-            entry.content = "Merged".into();
-            let read_at = store.recent_timestamp(&entry).unwrap();
-            let (merged_at, merged) = store
-                .inner
-                .update_if_unmodified(&entry, read_at)
-                .unwrap()
-                .unwrap();
-            commit_later(&store, id).unwrap();
-            store.queue_merge(merged_at, &merged);
-
-            let pending = queue.pending(10, 5).unwrap();
-            assert_eq!(pending.len(), 1, "{id}");
-            match queued {
-                None => assert_eq!(pending[0].operation, SyncOperation::Delete, "{id}"),
-                Some(expected) => {
-                    let payload = pending[0].payload.as_deref().unwrap();
-                    assert!(expected(&serde_json::from_str(payload).unwrap()), "{id}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn conditional_merge_on_markdown_store_is_queued() {
         let temp = TempDir::new().unwrap();
         let inner = crate::store::MarkdownStore::open(temp.path()).unwrap();
@@ -672,6 +542,16 @@ mod tests {
         let pending = queue.pending(10, 5).unwrap();
         assert_eq!(pending.len(), 1);
         assert!(pending[0].payload.as_deref().unwrap().contains("Merged"));
+
+        // cas-575b: the file is written before the push is queued, so a push
+        // that cannot be queued does not fail the save.
+        rusqlite::Connection::open(temp.path().join("cas.db"))
+            .unwrap()
+            .execute_batch("DROP TABLE sync_queue")
+            .unwrap();
+        entry.content = "Edited".into();
+        store.update(&entry).unwrap();
+        assert_eq!(store.get(&entry.id).unwrap().content, "Edited");
     }
 
     #[test]

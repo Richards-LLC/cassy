@@ -223,8 +223,11 @@ pub(super) fn memory_fold_conflict_check(cas_root: &Path) -> Option<Check> {
 /// clean project's report is unchanged.
 pub(super) fn pull_id_collision_check(cas_root: &Path) -> Option<Check> {
     let ids = crate::cloud::SyncQueue::open(cas_root)
-        .and_then(|queue| queue.pull_id_collision_ids())
-        .ok()?;
+        .and_then(|queue| queue.pull_id_collisions(None))
+        .ok()?
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect::<Vec<_>>();
     pull_id_collision_check_for(&ids)
 }
 
@@ -764,49 +767,51 @@ mod tests {
         assert!(!check.message.contains("0001-01-01"));
     }
 
-    /// cas-7a63: a parked id collision is reported once per id, and a clean
-    /// queue adds no row to the report.
+    /// cas-7a63, cas-b885: each id used by two tasks is reported once, from a
+    /// parked row or from a guard recorded before clashes were parked, and
+    /// only while the two still differ.
     #[test]
-    fn doctor_reports_pulled_id_collisions_once_per_id() {
+    fn doctor_reports_pulled_id_collisions_while_the_pair_differs() {
         let temp = TempDir::new().unwrap();
+        let tasks = crate::store::open_task_store_local(temp.path()).unwrap();
         let queue = crate::cloud::SyncQueue::open(temp.path()).unwrap();
         queue.init().unwrap();
         assert!(pull_id_collision_check(temp.path()).is_none());
 
-        let collision_ids = ["cas-f539", "cas-d852"];
-        for id in [collision_ids[0], collision_ids[1], collision_ids[0]] {
-            queue
-                .record_conflict(
-                    "task",
-                    id,
-                    "{}",
-                    "local",
-                    crate::cloud::PULL_ID_COLLISION,
-                    None,
-                    None,
-                )
-                .unwrap();
+        let peer = |created: &str| serde_json::json!({"title": "Peer task", "created_at": created});
+        let long_ago = "2026-09-08T13:25:06Z";
+        for id in ["cas-f539", "cas-83ff", "cas-0e01"] {
+            let mut task = crate::types::Task::new(id.into(), "Local task".into());
+            task.created_at = "2026-12-16T19:51:52Z".parse().unwrap();
+            tasks.add(&task).unwrap();
         }
-        queue
-            .record_conflict(
-                "task",
-                "cas-other",
-                "{}",
-                "parked",
-                "pull_deserialize",
-                None,
-                None,
-            )
-            .unwrap();
+        let record = |id: &str, body: serde_json::Value, strategy: &str| {
+            queue.record_conflict("task", id, &body.to_string(), "local", strategy, None, None).unwrap();
+        };
+        let parked = |id: &str, note: &str| {
+            record(id, serde_json::json!({"row": peer(long_ago), "reason": note}), crate::cloud::PULL_ID_COLLISION);
+        };
+        let guard = |id: &str, created: &str| {
+            record(id, serde_json::json!({"rejected_remote": peer(created)}), "terminal_status_guard");
+        };
+        parked("cas-f539", "first");
+        parked("cas-f539", "again");
+        guard("cas-83ff", long_ago);
+        // The same task, retitled on the other machine.
+        guard("cas-0e01", "2026-12-16T19:51:52Z");
 
         let check = pull_id_collision_check(temp.path()).expect("collisions are reported");
-        assert_eq!(check.name, "pulled id collisions");
         assert!(matches!(check.status, CheckStatus::Warning));
-
-        for id in collision_ids {
-            assert!(check.message.contains(id), "{}", check.message);
+        for (id, times) in [("cas-f539", 1), ("cas-83ff", 1), ("cas-0e01", 0)] {
+            assert_eq!(check.message.matches(id).count(), times, "{id}: {}", check.message);
         }
-        assert!(!check.message.contains("cas-other"), "{}", check.message);
+
+        for id in ["cas-f539", "cas-83ff"] {
+            let mut task = tasks.get(id).unwrap();
+            task.title = "Peer task".into();
+            tasks.update(&task).unwrap();
+        }
+        assert!(pull_id_collision_check(temp.path()).is_none());
     }
 
     #[test]

@@ -1050,8 +1050,9 @@ jobs:
     # limit one second into upload. A comparable cold upload took 6s (run
     # 49454600305). The cold shipped-binary check adds 5 min (cas-62bb, run
     # 50940904947). Allow 32 min for setup, check, build, packaging and upload.
-    # Reserve extra time for the sequential fallback on a heavy route.
-    timeout-minutes: ${{ github.run_attempt == '1' && needs.ci-diff.outputs.archive-mode == 'self-hosted' && 36 || 32 }}
+    # On a heavy route add the 13 min adopt wait, so a fallback build keeps the
+    # same 32 min.
+    timeout-minutes: ${{ github.run_attempt == '1' && needs.ci-diff.outputs.archive-mode == 'self-hosted' && 45 || 32 }}
     # Profile inputs must be visible when rust-cache computes its key, not
     # only at compile time. suite-archive-heavy repeats this mapping.
     env:
@@ -1109,8 +1110,9 @@ jobs:
       # Reruns own the hosted build and never adopt a previous upload.
       - name: Adopt the heavy-slot archive
         id: heavy
-        # Bound an unreadable jobs API without racing a running build.
-        timeout-minutes: 8
+        # Bound an unreadable jobs API without racing a running build: 90s
+        # pickup, the heavy job's 11 min and one 10s poll.
+        timeout-minutes: 13
         if: >-
           ${{ github.run_attempt == '1' && steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true'
           && needs.ci-diff.outputs.archive-mode == 'self-hosted') }}
@@ -1336,7 +1338,11 @@ jobs:
     concurrency:
       group: ${{ needs.ci-diff.outputs.heavy-slots != '' && format('soundwave-suite-archive-run-{0}', github.run_id) || startsWith(github.ref, 'refs/heads/factory/') && 'soundwave-suite-archive-branch' || 'soundwave-suite-archive' }}
       cancel-in-progress: false
-    timeout-minutes: 6
+    # cas-1159: a 6 min limit cancelled 3 of the last 100 archives after their
+    # build had finished (299-342s; run 51025785364). The build step has its own
+    # 8 min limit; the other 3 min cover setup, packaging and upload (at most
+    # 95s measured), so a finished archive is not lost to the build's limit.
+    timeout-minutes: 11
     continue-on-error: true
     # Same archive inputs as fast-validation-suite-build's profile, plus the
     # slot's incremental compile. CARGO_BUILD_JOBS comes from the heavy runner
@@ -1415,6 +1421,7 @@ jobs:
       - name: Build full suite archive
         id: build
         if: steps.late.outputs.skip != 'true'
+        timeout-minutes: 8
         env:
           GH_TOKEN: ${{ github.token }}
           SELF_HOSTED_ENABLED: ${{ vars.CI_RUNNER_ROUTE }}

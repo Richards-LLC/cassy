@@ -1425,5 +1425,17 @@ pub mod tests {
             report.servers.is_empty(),
             "a live session's servers are not GC candidates at all"
         );
+
+        // Nor is one whose launcher has exited, found by the worktree scan.
+        #[cfg(target_os = "linux")]
+        {
+            let worktree = cas_root.join("worktrees/worker-a");
+            std::fs::create_dir_all(&worktree).unwrap();
+            let server = PlantedProcess(plant_orphan(&worktree));
+            let record = server_record(server.0, false, Some("live-session"));
+            super::super::server_registry::write_record(&cas_root, &record).unwrap();
+            let report = scan(&cas_root, &live, &HashSet::new(), &HashSet::new());
+            assert!(report.processes.iter().all(|p| p.pid != server.0), "{:?}", report.processes);
+        }
     }
 }

@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
-use crate::integration;
 
 pub struct Measurement {
     pub root: PathBuf,
@@ -372,6 +371,6 @@ fn task_target(root: &Path, store: &Path) -> Option<String> {
     }
     let deliverables: cas_types::TaskDeliverables = serde_json::from_str(&rows[0]).ok()?;
     let target = deliverables.work_target?;
-    let matches = |repo| integration::repo_answers_to(repo, &target.repo_selector);
+    let matches = |repo| cas_repo_facts::repo_context::repo_answers_to(repo, &target.repo_selector);
     (matches(root) || store.parent().is_some_and(matches)).then_some(target.target_branch)
 }

@@ -4,6 +4,8 @@ use crate::landing_line::ProvenCandidate;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use cas_repo_facts::release_train::is_release_train;
+use cas_repo_facts::repo_context::{repo_answers_to, resolve_repo_context};
 use cas_store::{AgentStore, ReminderStatus, ReminderTriggerType, TaskStore};
 use cas_types::{Agent, Task, TaskStatus, WorkTarget};
 use fs2::FileExt;
@@ -13,9 +15,9 @@ use crate::git_evidence::landed;
 
 pub use crate::host::Application;
 
-// `default_branch`, `parent_branch`, `repo_context` and `repo_answers_to` share
-// their names with `DeliveryEvidence`'s, which `Application` also reaches, so
-// calls to them name this trait.
+// `default_branch` and `parent_branch` share their names with
+// `DeliveryEvidence`'s, which `Application` also reaches, so calls to them
+// name this trait.
 pub trait DeliveryWakeHooks {
     fn worker_supervisor_id(&self, agents: &dyn AgentStore, session: Option<&str>) -> Option<String>;
     fn live_session_supervisors(&self, agents: &dyn AgentStore, session: &str) -> Vec<String>;
@@ -28,15 +30,11 @@ pub trait DeliveryWakeHooks {
         &self, worktree: Option<String>, epic_branch: Option<String>, epic_target: Option<String>,
         project: &Path,
     ) -> Result<String, String>;
-    fn repo_context(&self, root: &Path, target: &WorkTarget) -> Result<(PathBuf, String), String>;
-    fn repo_answers_to(&self, project: &Path, selector: &str) -> bool;
     /// The default branch `task` merges into when its merge is lead-only (G-177), as `worktree_merge` resolves it.
     fn lead_only_merge_target(&self, root: &Path, task: &Task) -> Option<String>;
     fn branch_matches(&self, branch: &str, assignee: &str, task_id: &str) -> bool;
     fn commit_claims_another_task(&self, project: &Path, sha: &str, task: &Task) -> bool;
     fn task_owned_by_project(&self, task: &Task, root: &Path, project_id: Option<&str>) -> bool;
-    fn is_release_train(&self, epic: &Task) -> bool;
-
     fn normalize_target(&self, target: &str) -> String;
     fn local_workflow_defined(&self, project: &Path, selector: &str) -> bool;
     /// Current CI conclusion for a delivery tip (`"success"`, `"failure"`, `"pending"`, `"unknown"`).
@@ -301,7 +299,10 @@ fn delivery_target(root: &Path, tasks: &dyn TaskStore, task: &Task) -> Result<(S
 fn delivery_context(root: &Path, tasks: &dyn TaskStore, task: &Task) -> Result<(PathBuf, String)> {
     let (target, declared) = delivery_target(root, tasks, task)?;
     let (project, target) = match declared {
-        Some(declared) => DeliveryWakeHooks::repo_context(&*Application, root, &declared).map_err(anyhow::Error::msg)?,
+        Some(declared) => {
+            let context = resolve_repo_context(root, &declared).map_err(anyhow::Error::msg)?;
+            (context.repo_root, context.target_branch)
+        }
         None => (root.parent().unwrap_or(root).to_path_buf(), target),
     };
     Ok((project, Application.normalize_target(&target)))
@@ -358,7 +359,7 @@ pub fn start_only_tip<'a>(root: &Path, task: &'a Task) -> Option<(&'a str, Strin
     let branch = start.branch.as_str();
     if !full_sha(&start.base_sha)
         || !Application.branch_matches(branch, &start.assignee, &task.id)
-        || !DeliveryWakeHooks::repo_answers_to(&*Application, project, &start.work_target.repo_selector)
+        || !repo_answers_to(project, &start.work_target.repo_selector)
     {
         return None;
     }
@@ -646,7 +647,7 @@ fn retired_target(
     }
     let epic = epic?;
     (target != trunk
-        && Application.is_release_train(&epic)
+        && is_release_train(&epic)
         && epic_matches_target(&epic)
         && git(&["merge-base", "--is-ancestor", &origin(target), &origin(&trunk)])?.success)
         .then_some(TargetRecovery::Retired {

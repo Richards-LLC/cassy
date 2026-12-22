@@ -3926,6 +3926,10 @@ bug_families:
     title: The new-session form never keeps a supervisor the chosen machine doesn't have
     tasks: [cas-289bf]
     journeys: [HUB-J13]
+  held-merge-ready-duplicate:
+    title: A worker's ready after a merge held for missing tests wakes the supervisor
+    tasks: [cas-cd3f2570]
+    journeys: [FACTORY-MERGE]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts
@@ -4960,6 +4964,8 @@ journeys:
   - crates/cas-mcp-server/src/tools/core/task/rebind.rs
   - crates/cas-factory-ops/src/qa_evidence.rs
   - crates/cas-factory-ops/src/qa_evidence/**
+  - crates/cas-repo-facts/src/citation.rs
+  - crates/cas-repo-facts/src/evidence_dir.rs
   - crates/cas-delivery/src/deliverable/capture.rs
   - crates/cas-delivery/src/deliverable/capture/**
   - crates/cas-delivery/src/deliverable/pairs.rs
@@ -5005,6 +5011,7 @@ journeys:
   - cas-cli/src/cli/update.rs
   - cas-cli/src/cli/update/**
   - crates/cas-mcp-server/src/tools/core/task/retired_trains.rs
+  - crates/cas-repo-facts/src/release_train.rs
   - cas-cli/src/cli/release_notice_failure.rs
   - cas-cli/src/cli/release_adapters.rs
   - scripts/release.sh
@@ -5027,6 +5034,8 @@ journeys:
   - crates/cas-factory-ops/src/fs_space.rs
   - crates/cas-factory-ops/src/orchestration/**
   - crates/cas-mcp-server/src/preflight_hooks.rs
+  - crates/cas-repo-facts/src/preflight.rs
+  - crates/cas-repo-facts/src/preflight/**
   - crates/cas-mcp-server/src/preflight_hooks/factory_preflight_tests.rs
   - crates/cas-workflow/src/factory_build_routing.rs
   - crates/cas-workflow/src/factory_build_guard.rs

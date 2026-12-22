@@ -7,7 +7,8 @@
 - **Another project's row cannot be published as ours** — Was: when a pulled row
   named no project and marking it as unowned failed, the row stayed unmarked and
   its next push claimed it for this project. Now: the mark is saved first, and
-  without it the row is not saved and is reported.
+  without it the row is not saved and is reported. When the row later proves to
+  be ours, what was queued for it while it was marked is dropped.
 
 ### Fixed — Cloud sync
 

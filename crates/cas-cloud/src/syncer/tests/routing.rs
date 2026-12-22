@@ -693,6 +693,48 @@ async fn a_row_without_an_origin_is_created_only_with_its_marker() {
             assert_eq!(state(kind, id, table), (1, true), "team={team} {id}");
         }
         assert_eq!(rig.queue.drop_queued_pushes_for_unauthored_pulls().unwrap(), 1);
+
+        // Another pull creates the rows just after this one marks them, or takes
+        // its marker back just before this one creates them. Either way they
+        // end up marked.
+        for (_, _, table) in KINDS { rig.sql(&format!("CREATE TABLE other_{table} AS SELECT * FROM {table};")); }
+        let created_by_other = "CREATE TRIGGER other_pull AFTER INSERT ON unauthored_pulled_rows BEGIN
+             INSERT INTO entries SELECT * FROM other_entries WHERE id = NEW.entity_id;
+             INSERT INTO rules SELECT * FROM other_rules WHERE id = NEW.entity_id;
+             INSERT INTO skills SELECT * FROM other_skills WHERE id = NEW.entity_id; END;".to_string();
+        let taken_back_by_other = KINDS.map(|(_, _, table)| format!(
+            "CREATE TRIGGER other_pull_{table} BEFORE INSERT ON {table} BEGIN
+             DELETE FROM unauthored_pulled_rows WHERE entity_id = NEW.id; END;")).concat();
+        for (order, other_pull) in [created_by_other, taken_back_by_other].into_iter().enumerate() {
+            rig.sql("DELETE FROM entries; DELETE FROM rules; DELETE FROM skills;
+                 DELETE FROM rule_versions; DELETE FROM skill_versions; DELETE FROM unauthored_pulled_rows;");
+            rig.sql(&other_pull);
+            rig.queue.delete_metadata(&rig.position_key()).unwrap();
+            rig.pull();
+            for (kind, id, table) in KINDS {
+                assert_eq!(state(kind, id, table), (1, true), "team={team} order={order} {id}");
+            }
+            if order == 0 { rig.sql("DROP TRIGGER other_pull;"); }
+        }
+
+        // A pull that proves the rows are ours comes before the next push:
+        // clearing a marker drops what was queued under it.
+        for (kind, id) in [(crate::EntityType::Entry, "mem-901"), (crate::EntityType::Rule, "rule-901"),
+            (crate::EntityType::Skill, "skill-901")] {
+            rig.queue.enqueue(kind, id, crate::SyncOperation::Delete, None).unwrap();
+        }
+        rig.answer([serde_json::json!({
+            "entries": [PullRig::owned(Entry::new("mem-901".into(), "ours".into()))],
+            "rules": [PullRig::owned(Rule::new("rule-901".into(), "ours".into()))],
+            "skills": [PullRig::owned(Skill::new("skill-901".into(), "ours".into()))],
+            "pulled_at": PULLED_AT,
+        })]);
+        rig.queue.delete_metadata(&rig.position_key()).unwrap();
+        assert_eq!(rig.pull().errors, Vec::<String>::new());
+        for (kind, id, table) in KINDS {
+            assert_eq!(state(kind, id, table), (1, false), "team={team} {id}");
+        }
+        assert_eq!(rig.queue.list_all(10).unwrap().len(), 0, "team={team}");
     }
 }
 
@@ -776,6 +818,18 @@ async fn a_save_and_its_queued_push_commit_together() {
             let queued = rig.queue.list_all(20).unwrap();
             assert_eq!(queued.iter().map(|row| row.entity_id.as_str()).collect::<Vec<_>>(), [id], "team={team} step={step}");
         }
+
+        // A rule file that cannot be written is logged; the save and push stand.
+        std::fs::write(rig.root.join("rules-out"), "not a folder").unwrap();
+        let log = rig.root.join("warnings.log");
+        let writer = std::sync::Mutex::new(std::fs::File::create(&log).unwrap());
+        let mut proven = Rule::new("rule-proven".into(), "new".into());
+        proven.status = crate::types::RuleStatus::Proven;
+        proven.helpful_count = 1;
+        tracing::subscriber::with_default(tracing_subscriber::fmt().with_writer(writer).finish(),
+            || rules.add(&proven)).unwrap();
+        assert!(std::fs::read_to_string(&log).unwrap().contains("rule-proven"), "team={team}");
+        assert!(rig.queue.list_all(20).unwrap().iter().any(|row| row.entity_id == "rule-proven"));
 
         // An entry that stays local drops its queued push, or is not saved.
         merged.content = "EDITED AGAIN".into();

@@ -235,7 +235,8 @@ impl SyncingRuleStore {
             Ok(true) => self.record_projection(&rule.id, "projected")?,
             Ok(false) if Self::live(rule) => self.record_projection(&rule.id, "unprojected")?,
             Ok(false) => self.forget_projection(&rule.id),
-            Err(_) => {} // No new projection was successfully written.
+            // No new projection was successfully written.
+            Err(error) => tracing::warn!("rule {}: its rule file was not updated: {error}", rule.id),
         }
         Ok(())
     }

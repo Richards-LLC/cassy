@@ -289,6 +289,10 @@ impl CloudSyncer {
     /// no row is ever left publishable by a failed marker. If the row fails,
     /// the marker this call added is taken back, because a rule created here
     /// later can be given the same id. If that fails too, the error says so.
+    ///
+    /// Another pull may create the same row at the same time. A marker is not
+    /// taken back from a row that exists, and is recorded again after the row,
+    /// in case the other pull took it back before this one saved the row.
     fn create_pulled_row(
         &self,
         entity_type: EntityType,
@@ -296,16 +300,26 @@ impl CloudSyncer {
         row_origin: Option<&str>,
         add: impl FnOnce() -> cas_store::Result<()>,
     ) -> Result<(), CasError> {
-        let marked = row_origin.is_none()
-            && self.queue.record_unauthored_pull(
+        if row_origin.is_some() {
+            return Ok(add()?);
+        }
+        let mark = || {
+            self.queue.record_unauthored_pull(
                 entity_type.as_str(),
                 entity_id,
                 "pulled without origin_project; the project scope echoes the request",
-            )?;
-        let Err(error) = add() else { return Ok(()) };
-        if marked
-            && let Err(marker) = self.queue.forget_unauthored_pull(entity_type.as_str(), entity_id)
-        {
+            )
+        };
+        let marked = mark()?;
+        let Err(error) = add() else {
+            return mark().map(drop).map_err(|marker| {
+                CasError::Other(format!(
+                    "could not confirm that it is marked as not authored here, so an edit to it \
+                     may be pushed as this project's: {marker}"
+                ))
+            });
+        };
+        if marked && let Err(marker) = self.queue.take_back_unauthored_pull(entity_type, entity_id) {
             return Err(CasError::Other(format!(
                 "{error}; it is still marked as not authored here, so edits to it are not \
                  pushed: {marker}"

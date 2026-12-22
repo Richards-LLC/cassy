@@ -25,7 +25,8 @@ use std::collections::BTreeMap;
 use chrono::Utc;
 use rusqlite::params;
 
-use crate::cloud::sync_queue::SyncQueue;
+use crate::cloud::sync_queue::queue_ops::drop_queued_rows;
+use crate::cloud::sync_queue::{EntityType, SyncQueue};
 use crate::error::CasError;
 
 pub use crate::migration::migrations::UNAUTHORED_PULL_STATEMENTS;
@@ -54,18 +55,50 @@ impl SyncQueue {
     }
 
     /// Clear the marker when the row is later pulled with this project's own
-    /// `origin_project`: its owner is now established as this project.
+    /// `origin_project`: its owner is now established as this project. Its
+    /// queued writes go in the same transaction, because nothing queued under a
+    /// marker may be pushed, and without one the push would no longer drop them.
     pub fn forget_unauthored_pull(
         &self,
         entity_type: &str,
         entity_id: &str,
     ) -> Result<bool, CasError> {
-        let conn = self.conn.lock().unwrap();
-        let removed = conn.execute(
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let removed = tx.execute(
             "DELETE FROM unauthored_pulled_rows WHERE entity_type = ?1 AND entity_id = ?2",
             params![entity_type, entity_id],
         )?;
+        if removed > 0 {
+            drop_queued_rows(&tx, entity_type, entity_id)?;
+        }
+        tx.commit()?;
         Ok(removed > 0)
+    }
+
+    /// Take back the marker of an entry, rule or skill that could not be
+    /// created, keeping its queued writes. A row that exists by now was created
+    /// by another pull, which relies on the marker, so then it stays.
+    pub fn take_back_unauthored_pull(
+        &self,
+        entity_type: EntityType,
+        entity_id: &str,
+    ) -> Result<(), CasError> {
+        let table = match entity_type {
+            EntityType::Entry => "entries",
+            EntityType::Rule => "rules",
+            EntityType::Skill => "skills",
+            _ => return Ok(()),
+        };
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            &format!(
+                "DELETE FROM unauthored_pulled_rows WHERE entity_type = ?1 AND entity_id = ?2
+                 AND NOT EXISTS (SELECT 1 FROM {table} WHERE id = ?2)"
+            ),
+            params![entity_type.as_str(), entity_id],
+        )?;
+        Ok(())
     }
 
     /// Whether one row is recorded as pulled but not authored here.

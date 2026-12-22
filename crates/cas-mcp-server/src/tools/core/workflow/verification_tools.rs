@@ -449,14 +449,20 @@ fn is_production_source(file: &str) -> bool {
         && !parts.any(|dir| test_word(dir) || matches!(dir, "e2e" | "docs" | "dist" | "node_modules"))
 }
 
-/// A defect files whatever failure class its `category` names; the fixed words
-/// keep an undeclared one and tell a real improvement from a nit.
+/// The evidence gate's style categories; an improvement under one is a nit.
+const NIT_CATEGORIES: [&str; 8] = ["todo_comment", "naming", "readability", "pattern_inconsistency",
+    "code_duplication", "unnecessary_complexity", "dead_code", "incomplete_close_reason"];
+
+/// `category` may name any failure class, so `impact` decides; without a filing
+/// impact only the fixed defect words file.
 fn files_followup(issue: &VerificationIssue) -> bool {
-    use cas_types::ReviewImpact::{Correctness, Safety};
+    use cas_types::ReviewImpact::{Correctness, Improvement, Safety};
     let category = issue.category.trim().to_ascii_lowercase().replace('-', "_");
-    (matches!(issue.impact, Some(Correctness | Safety))
-        || matches!(category.as_str(), "correctness" | "missing_edge_case" | "missing_validation"))
-        && is_production_source(&issue.file)
+    is_production_source(&issue.file) && match issue.impact {
+        Some(Correctness | Safety) => true,
+        Some(Improvement) => !NIT_CATEGORIES.contains(&category.as_str()),
+        _ => matches!(category.as_str(), "correctness" | "missing_edge_case" | "missing_validation"),
+    }
 }
 
 impl CasCore {

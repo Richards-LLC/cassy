@@ -365,6 +365,81 @@ async fn files_merged_in_from_main_are_not_the_deliverys_own_cas_7c9e() {
     }
 }
 
+/// cas-311ba680: 17 of 21 landing runs broke a Rust test that no one had run
+/// before the review. The review waits for the lane script's own set, a clean
+/// merge of main keeps the run, and only a supervisor can rule a crate out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
+    for case in ["carried", "ruled", "no_rust"] {
+        let mut env = TestEnvGuard::temp_home();
+        let (f, core) = landing_fixture(&mut env);
+        let (repo, root, lane) = (f.dir.path(), f.cas_dir(), &f.worker_path);
+        for (name, script) in [
+            ("ci-test-impact.py", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci-test-impact.py"))),
+            ("ci_download.py", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci_download.py"))),
+            ("ci_rust_inputs.py", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci_rust_inputs.py"))),
+            ("rust_test_source.py", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/rust_test_source.py"))),
+        ] {
+            commit_file(repo, &format!("scripts/{name}"), script, "lane script");
+        }
+        commit_file(repo, "Cargo.toml", "[workspace]\nmembers = [\"crates/widget\"]\n", "members");
+        run(repo, &["push", "-q", "origin", "main"]);
+        run(lane, &["merge", "-q", "--no-edit", "main"]);
+        let tested = if case == "no_rust" {
+            run(lane, &["checkout", "-q", "main", "--", "crates"]);
+            commit_file(lane, "tools/turn.py", "print('turn')\n", "feat(cas-br01): turn tool")
+        } else {
+            commit_file(lane, "crates/widget/src/gear.rs", "pub fn turn() {}\n#[test] fn turns() {}\n", "fix(cas-br01): turn gear")
+        };
+        // Main gives the changed crate a test module the worker never saw.
+        commit_file(repo, "crates/widget/src/cog.rs", "#[test] fn meshes() {}\n", "cog");
+        let library = fs::read_to_string(repo.join("crates/widget/src/lib.rs")).unwrap();
+        commit_file(repo, "crates/widget/src/lib.rs", &format!("{library}mod cog;\n"), "cog module");
+        run(repo, &["push", "-q", "origin", "main"]);
+        run(lane, &["merge", "-q", "--no-edit", "main"]);
+        run(lane, &["push", "-q", "origin", LANE]);
+        env.set("CAS_AGENT_ROLE", "worker");
+        let parked = call(&f.worker, serde_json::json!({"action":"close","id":ID,"reason":"gear turns"})).await;
+        assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{case}: {parked}");
+        let passed = |package: &str, filter: &str|
+            crate::factory_worker_check::record_passing_test_for_tests(&root, lane, &tested, package, filter);
+        let waits = |suites: &[&str]| {
+            let held = core.prepare_premerge_verification(&f.task(), repo, LANE, "main").unwrap_err();
+            let data = held.data.as_ref().unwrap();
+            assert_eq!((&data["reason"], &data["suites"]), (&"tests_not_run".into(), &serde_json::json!(suites)), "{case}: {held}");
+            assert!(cas_store::get_latest_verification_dispatch(&root, ID).unwrap().is_none(), "{case}");
+        };
+        let note = serde_json::json!({"action":"notes","id":ID,"note_type":"decision","notes":"tests not run: widget: needs a GPU"});
+        if case == "ruled" {
+            call(&f.worker, note.clone()).await;
+        }
+        env.set("CAS_AGENT_ROLE", "supervisor");
+        if case != "no_rust" {
+            waits(&["cas --lib", "widget --lib"]);
+            // One named test in the crate is not the crate's suite.
+            passed("widget", "test(gear::other)");
+            passed("cas", "test(gates::registry_tests::)");
+            waits(&["widget --lib"]);
+        }
+        match case {
+            "carried" => passed("widget", "test(gear::)"),
+            "ruled" => drop(call(&f.supervisor, note).await),
+            _ => {}
+        }
+        let held = core.prepare_premerge_verification(&f.task(), repo, LANE, "main").unwrap_err();
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, ID).unwrap()
+            .unwrap_or_else(|| panic!("{case}: {held}"));
+        let tests = automatic::prompt(&core, &f.task(), &dispatch).unwrap().lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find_map(|value| value.get("tests").cloned()).unwrap();
+        match case {
+            "carried" => assert!(tests["passed"].to_string().contains(&format!("{tested} widget --lib test(gear::) 1")), "{tests}"),
+            "ruled" => assert!(tests["not_run"].to_string().contains("widget --lib: needs a GPU"), "{tests}"),
+            _ => assert!(tests.is_null(), "{tests}"),
+        }
+    }
+}
+
 /// A pushed peer delivery `id`, parked on `factory/{name}`.
 fn park_peer(f: &Fixture, core: &CasCore, id: &str, name: &str) {
     let (repo, root) = (f.dir.path(), f.cas_dir());

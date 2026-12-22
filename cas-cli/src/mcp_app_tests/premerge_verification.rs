@@ -1524,7 +1524,7 @@ fn approved_default_branch_delivery_asks_the_crown_holder_cas_fc18() {
 #[test]
 fn merge_gates_protect_master_when_init_default_branch_names_an_absent_main_cas_7412() {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    for gate in ["lead-only", "G-111"] {
+    for gate in ["G-111", "lead-only"] {
         let ApprovedTrainDelivery { _env: mut env, dir, root, core, task, source, dispatch, .. } =
             train_delivery_with_origin("master", None, None, TrainOrigin::Lane);
         let repo = dir.path();

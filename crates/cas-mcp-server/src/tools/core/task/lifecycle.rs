@@ -768,8 +768,9 @@ impl CasCore {
                     // delivery branch. Resolve the fetched tracking ref before
                     // cutting the epic so its stale local copy cannot backdate
                     // every worker that later inherits this branch.
-                    let resolved = match trunk.and_then(|trunk| git_ops.resolve_fresh_base(&trunk)) {
-                        Ok(resolved) => resolved,
+                    let base = trunk.and_then(|trunk| Ok((git_ops.resolve_fresh_base(&trunk)?, trunk)));
+                    let (resolved, trunk) = match base {
+                        Ok(base) => base,
                         Err(error) => {
                             serve_stderr!(
                                 "Warning: Failed to resolve a fresh epic base: {error}"

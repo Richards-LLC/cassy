@@ -1,9 +1,9 @@
 //! The factory supplies the same callbacks to daemon startup, the event loop
 //! and detached jobs that run without a FactoryDaemon instance.
 
-use cas_store::{QueuedPrompt, Reminder};
+use cas_store::Reminder;
 use chrono::{DateTime, Local};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -48,19 +48,4 @@ pub trait Host: Send + Sync {
         deadline: crate::bounded_process::Deadline,
         call: &mut dyn FnMut(&str, serde_json::Value) -> Result<serde_json::Value, VioletFailure>,
     ) -> anyhow::Result<()>;
-
-    fn inbox_label(
-        &self,
-        row: &QueuedPrompt,
-        senders: &HashMap<String, String>,
-        aliases: &[String],
-    ) -> &'static str;
-    fn register_provenance(
-        &self,
-        root: &Path,
-        recipient: &str,
-        payload: &str,
-        source: &str,
-        id: Option<i64>,
-    ) -> std::io::Result<()>;
 }

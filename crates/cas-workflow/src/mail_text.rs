@@ -117,3 +117,7 @@ fn is_harness_whole_message(message: &str) -> bool {
                     || sender.starts_with("lifecycle:"))
         })
 }
+
+/// cas-cd3f: the source CAS stamps on the startup brief it queues for a
+/// freshly launched supervisor. Read only on a Daemon-stamped row.
+pub const SUPERVISOR_STARTUP_SOURCE: &str = "cas-startup";

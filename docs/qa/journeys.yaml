@@ -4868,7 +4868,7 @@ journeys:
   - crates/cas-notices/src/**
   - crates/cas-observe/src/**
   - crates/cas-recovery/src/**
-  - cas-cli/src/ops/delivery_provenance.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/delivery/provenance.rs
   - crates/cas-hooks/src/delivery_provenance.rs
   - cas-cli/src/ops/factory_ops_host.rs
   - crates/cas-factory-runtime/src/factory/daemon/mcp_hooks.rs

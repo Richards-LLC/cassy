@@ -931,6 +931,7 @@ pub mod host {
         surface_result, unavailable,
     };
     use crate::factory_build_routing::Application;
+    use crate::job_thread_store;
     use crate::supervisor_auto_clear;
     use crate::supervisor_message_wakes::{self, RowBatchFacts, SelectionServices};
     use cas_core::hooks::HookInput;
@@ -944,13 +945,8 @@ pub mod host {
     pub trait SnapshotHooks {
         /// Stall notices and the seconds after which each restates itself.
         fn stall_windows(&self) -> &'static [(&'static str, i64)];
-        /// Queue source of the supervisor's startup brief.
-        fn startup_source(&self) -> &'static str;
-
         fn operator_clock(&self) -> String;
         fn owns_factory_inbox(&self, input: &HookInput) -> bool;
-        fn wake_ledger(&self, root: &Path) -> anyhow::Result<Arc<Mutex<Connection>>>;
-        fn prompt_queue(&self, root: &Path) -> anyhow::Result<Arc<dyn cas_store::PromptQueueStore>>;
         /// The worker transcript a wake report reads token usage from.
         fn wake_transcript_path(&self, root: &Path, agent: &Agent) -> Option<std::path::PathBuf>;
     }
@@ -1006,12 +1002,16 @@ pub mod host {
     pub fn shown_whole(row: &QueuedPrompt) -> bool {
         is_shown_whole(
             row,
-            &[Application.startup_source(), supervisor_auto_clear::SOURCE],
+            &[crate::mail_text::SUPERVISOR_STARTUP_SOURCE, supervisor_auto_clear::SOURCE],
         )
     }
 
     pub fn wake_db(cas: &Path) -> anyhow::Result<Arc<Mutex<Connection>>> {
-        Application.wake_ledger(cas)
+        job_thread_store::job_thread_store(
+            "supervisor_message_wakes",
+            cas,
+            supervisor_message_wakes::open_ledger,
+        )
     }
 
     pub fn record_wake(
@@ -1059,7 +1059,7 @@ pub mod host {
             facts,
             now,
             &SelectionServices {
-                open_queue: |root| Application.prompt_queue(root),
+                open_queue: job_thread_store::job_thread_prompt_queue,
                 open_ledger: wake_db,
                 is_peer_copy: |prompt| crate::mail_text::parse_peer_copy(prompt).is_some(),
             },

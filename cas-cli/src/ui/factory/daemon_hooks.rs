@@ -1,8 +1,8 @@
 //! Bind the daemon's host callbacks at the factory boundary.
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use cas_store::{QueuedPrompt, Reminder};
+use cas_store::Reminder;
 use chrono::{DateTime, Local};
 
 use super::daemon::runtime::{
@@ -10,13 +10,6 @@ use super::daemon::runtime::{
 };
 use super::daemon::services::{self, Host};
 use crate::cli::{self, factory::wedged};
-use crate::hooks::{
-    delivery_provenance,
-    handlers::{
-        handlers_events::message_display,
-        handlers_middle::{self, factory_inbox},
-    },
-};
 use crate::hub;
 use crate::ops::fleet;
 
@@ -103,32 +96,6 @@ impl Host for CliHost {
                     error
                 })
             },
-        )
-    }
-
-    fn inbox_label(
-        &self,
-        row: &QueuedPrompt,
-        senders: &HashMap<String, String>,
-        aliases: &[String],
-    ) -> &'static str {
-        factory_inbox::inbox_lane(row, senders, aliases).label()
-    }
-
-    fn register_provenance(
-        &self,
-        root: &Path,
-        recipient: &str,
-        payload: &str,
-        source: &str,
-        id: Option<i64>,
-    ) -> std::io::Result<()> {
-        delivery_provenance::register(
-            root,
-            recipient,
-            payload,
-            delivery_provenance::origin_for_source(source),
-            id,
         )
     }
 }

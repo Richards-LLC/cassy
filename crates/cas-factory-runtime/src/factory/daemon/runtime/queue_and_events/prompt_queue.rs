@@ -894,7 +894,9 @@ impl FactoryDaemon {
             // was queued at spawn but reaches the worker after a supervisor
             // reply must read as old spawn boilerplate, not a fresh reassignment.
             let supervisor_label = (target == "supervisor" || target == self.app.supervisor_name())
-                .then(|| hooks().inbox_label(&queued, &supervisor_senders, &supervisor_aliases));
+                .then(|| {
+                    cas_notices::provenance::inbox_lane(&queued, &supervisor_senders, &supervisor_aliases).label()
+                });
             prompt_with_instructions = format!(
                 "{}\n{}{}\n{}",
                 cas_notices::provenance::first_message_provenance(

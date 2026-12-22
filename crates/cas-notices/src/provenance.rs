@@ -1,14 +1,8 @@
 //! Who a queued message is from, how old it is, and how its reader answers it.
 
-pub use cas_workflow::mail_text::{parse_peer_copy, peer_copy_text};
+pub use cas_workflow::mail_text::{SUPERVISOR_STARTUP_SOURCE, parse_peer_copy, peer_copy_text};
 use cas_observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX;
 
-#[cfg(test)]
-mod tests;
-
-/// cas-cd3f: the source CAS stamps on the startup brief it queues for a
-/// freshly launched supervisor. Read only on a Daemon-stamped row.
-pub const SUPERVISOR_STARTUP_SOURCE: &str = "cas-startup";
 
 /// Fixed sender namespace the Commander daemon path writes (cas-7f81). The
 /// label after it is what the client sent; identity comes from the stamp.
@@ -213,3 +207,53 @@ pub fn first_message_provenance(message: &cas_store::QueuedPrompt) -> String {
     claimed.processed_at = None;
     queued_message_provenance(&claimed)
 }
+
+/// cas-bf890: the lane a surfaced row renders in. Peer-supervisor and
+/// operator traffic leads the block with its own label and is never folded;
+/// everything else keeps its delivery order behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum InboxLane {
+    Operator,
+    PeerSupervisor,
+    Ordinary,
+}
+
+impl InboxLane {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Operator => "[operator] ",
+            Self::PeerSupervisor => "[peer supervisor] ",
+            Self::Ordinary => "",
+        }
+    }
+}
+
+/// cas-bf890: classify `row` by its server-stamped origin, never by its
+/// caller-settable `source`: a paired Commander device is the operator; a
+/// Cloud peer-mailbox envelope CAS itself wrote, or a registered agent whose
+/// registry role is supervisor (another one: `own_names` excludes an echo),
+/// is a peer supervisor. The same stamps the daemon's wake gate reads
+/// (`FactoryDaemon::supervisor_wake_class`), so the label cannot be forged by
+/// spelling a name.
+pub fn inbox_lane(
+    row: &cas_store::QueuedPrompt,
+    supervisor_ids: &std::collections::HashMap<String, String>,
+    own_names: &[String],
+) -> InboxLane {
+    match row.origin.as_ref() {
+        Some(cas_store::QueueOrigin::PairedDevice { .. }) => InboxLane::Operator,
+        Some(cas_store::QueueOrigin::Daemon)
+            if cas_workflow::cloud::peer_mailbox::parse_envelope(&row.prompt).is_some() =>
+        {
+            InboxLane::PeerSupervisor
+        }
+        Some(cas_store::QueueOrigin::RegisteredAgent { agent_id }) => supervisor_ids
+            .get(agent_id)
+            .filter(|name| !own_names.iter().any(|own| own.eq_ignore_ascii_case(name)))
+            .map_or(InboxLane::Ordinary, |_| InboxLane::PeerSupervisor),
+        _ => InboxLane::Ordinary,
+    }
+}
+
+#[cfg(test)]
+mod tests;

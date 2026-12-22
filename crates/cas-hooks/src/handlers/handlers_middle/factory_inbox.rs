@@ -43,6 +43,7 @@ pub use cas_workflow::mail_text::{envelope_ids, wake_line_id, wake_named_ids};
 use std::path::Path;
 
 use cas_core::hooks::types::HookInput;
+use cas_notices::provenance::{InboxLane, inbox_lane};
 use cas_store::{PromptQueueStore, QueuedPrompt};
 
 
@@ -210,53 +211,6 @@ const DIGEST_DAEMON_NAMED: usize = 6;
 /// What one digest entry spends beyond its summary: `#`, a ten-digit id, a
 /// space and the `; ` joint.
 const DIGEST_ENTRY_FRAME_CHARS: usize = 14;
-
-/// cas-bf890: the lane a surfaced row renders in. Peer-supervisor and
-/// operator traffic leads the block with its own label and is never folded;
-/// everything else keeps its delivery order behind it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum InboxLane {
-    Operator,
-    PeerSupervisor,
-    Ordinary,
-}
-
-impl InboxLane {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Operator => "[operator] ",
-            Self::PeerSupervisor => "[peer supervisor] ",
-            Self::Ordinary => "",
-        }
-    }
-}
-
-/// cas-bf890: classify `row` by its server-stamped origin, never by its
-/// caller-settable `source`: a paired Commander device is the operator; a
-/// Cloud peer-mailbox envelope CAS itself wrote, or a registered agent whose
-/// registry role is supervisor (another one: `own_names` excludes an echo),
-/// is a peer supervisor. The same stamps the daemon's wake gate reads
-/// (`FactoryDaemon::supervisor_wake_class`), so the label cannot be forged by
-/// spelling a name.
-pub fn inbox_lane(
-    row: &QueuedPrompt,
-    supervisor_ids: &std::collections::HashMap<String, String>,
-    own_names: &[String],
-) -> InboxLane {
-    match row.origin.as_ref() {
-        Some(cas_store::QueueOrigin::PairedDevice { .. }) => InboxLane::Operator,
-        Some(cas_store::QueueOrigin::Daemon)
-            if crate::cloud::peer_mailbox::parse_envelope(&row.prompt).is_some() =>
-        {
-            InboxLane::PeerSupervisor
-        }
-        Some(cas_store::QueueOrigin::RegisteredAgent { agent_id }) => supervisor_ids
-            .get(agent_id)
-            .filter(|name| !own_names.iter().any(|own| own.eq_ignore_ascii_case(name)))
-            .map_or(InboxLane::Ordinary, |_| InboxLane::PeerSupervisor),
-        _ => InboxLane::Ordinary,
-    }
-}
 
 /// cas-bf890: registry id to name for every supervisor among the senders of
 /// `rows`; empty when no row came from a registered agent.

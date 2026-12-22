@@ -83,6 +83,7 @@ pub mod footprint_watchdog;
 pub mod gateway_settings;
 pub mod issue_reconcile;
 pub mod login_prompt;
+pub mod job_thread_store;
 pub mod mail_text;
 pub mod provider_quota;
 pub mod qa_batch;

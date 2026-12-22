@@ -29,7 +29,7 @@ use cas_notices::director_prompt::DirectorPromptContext;
 pub use cas_notices::director_prompt::parse_director_prompt;
 pub use cas_runtime::factory_session::wake_daemon_after_enqueue;
 
-pub use provenance::{prepare_pty_machine_delivery, register_pty_machine_payload};
+pub use provenance::{origin_for_source, prepare_pty_machine_delivery, register_pty_machine_payload};
 
 /// cas-ac97 (GH #1153): wake detail for a PTY-channel delivery. The typed
 /// payload is the only wake this channel has, and it is not a turn until the

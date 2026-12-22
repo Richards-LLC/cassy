@@ -90,7 +90,9 @@ fn git(repo: &Path, args: &[&str]) {
     assert!(status.success(), "git {args:?}");
 }
 
-/// The scan reads the project's default branch and task store together.
+/// The scan reads the project's default branch and task store together. A
+/// supervisor's startup reports the same work without the slow search for
+/// tasks whose cited code is gone.
 #[test]
 fn scan_reads_the_default_branch_and_the_task_store() {
     let temp = tempfile::TempDir::new().unwrap();
@@ -98,6 +100,8 @@ fn scan_reads_the_default_branch_and_the_task_store() {
     git(repo, &["init", "-q", "-b", "main"]);
     std::fs::write(repo.join("feature.txt"), "base\n").unwrap();
     std::fs::write(repo.join("old.txt"), "rename me\n").unwrap();
+    std::fs::create_dir(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src/gone.rs"), "gone\n").unwrap();
     git(repo, &["add", "."]);
     git(repo, &["commit", "-q", "-m", "initial tree"]);
     std::fs::write(repo.join("feature.txt"), "task delivery\n").unwrap();
@@ -114,6 +118,7 @@ fn scan_reads_the_default_branch_and_the_task_store() {
     // Unrelated work keeps the whole target tree distinct from the old base.
     std::fs::write(repo.join("other.txt"), "normal delivery\n").unwrap();
     git(repo, &["add", "other.txt"]);
+    git(repo, &["rm", "-q", "src/gone.rs"]);
     git(repo, &["commit", "-q", "-m", "fix(cas-d1): delivered long ago"]);
     git(repo, &["switch", "-q", "-c", "side"]);
     git(repo, &["commit", "-q", "--allow-empty", "-m", "fix(cas-s1): only on a side branch"]);
@@ -129,6 +134,9 @@ fn scan_reads_the_default_branch_and_the_task_store() {
     ] {
         let mut task = Task::new(id.into(), format!("title of {id}"));
         task.task_type = task_type;
+        if id == "cas-s1" {
+            task.description = "Fix src/gone.rs".into();
+        }
         if id == "cas-c1" {
             task.status = TaskStatus::Closed;
             task.closed_at = Some(Utc::now());
@@ -145,7 +153,12 @@ fn scan_reads_the_default_branch_and_the_task_store() {
     assert_eq!(report.finished_epics.len(), 1);
     assert_eq!(report.finished_epics[0].epic_id, "cas-e1");
     assert!(report.idle.is_empty());
-    let (text, _) = session_start_block(&report).unwrap();
+    assert_eq!(report.stale_citations.len(), 1);
+    assert_eq!(report.stale_citations[0].task_id, "cas-s1");
+    let (text, _) =
+        session_start_block_for_role(Some("supervisor"), &cas_root, Utc::now()).unwrap();
+    assert!(text.contains("task action=close id=cas-d1") && text.contains("id=cas-e1"), "{text}");
+    assert!(!text.contains("cas-s1") && !text.contains("citing"), "{text}");
     assert!(text.contains("delivered then reverted") && text.contains("cas-r1"), "{text}");
     assert!(!text.contains("task action=close id=cas-r1"), "{text}");
 
@@ -163,7 +176,7 @@ fn scan_reads_the_default_branch_and_the_task_store() {
         ..report.delivered[1].clone()
     }], ..BacklogReport::default() };
     let missing = vec![unknown.delivered[0].commit.clone()];
-    assert!(verify_delivery_trees(repo, "main", &missing, &mut unknown, CitationBudget::DOCTOR).is_err());
+    assert!(verify_delivery_trees(repo, "main", &missing, &mut unknown, DeliveryBudget::DOCTOR).is_err());
     assert!(unknown.delivered.is_empty());
 }
 

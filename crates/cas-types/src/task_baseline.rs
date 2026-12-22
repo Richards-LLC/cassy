@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Map, Value};
 
-use crate::{Task, TaskStatus};
+use crate::{Task, TaskDeliverables, TaskStatus};
 
 /// Filled in by the store when it reads or saves the row, and absent on a task
 /// built by hand or decoded from Cloud. A clone keeps its own, so saving one
@@ -19,22 +19,42 @@ pub struct TaskBaseline(Mutex<Option<Baseline>>);
 /// example when leaving a park retires the delivery anchor.
 #[derive(Clone)]
 struct Baseline {
-    held: Arc<Task>,
+    held: Arc<Held>,
     /// `None` when it equals `held`, as after a read.
     known: Option<Arc<Map<String, Value>>>,
 }
 
+struct Held {
+    /// Without notes, and after a read without deliverables.
+    task: Task,
+    /// The deliverables column as read. A list of every task keeps this text
+    /// instead of copying the decoded value, which costs far more.
+    deliverables: Option<String>,
+}
+
 impl Baseline {
+    fn held(&self) -> Map<String, Value> {
+        let mut held = fields(&self.held.task);
+        if let Some(text) = &self.held.deliverables {
+            let deliverables: TaskDeliverables = serde_json::from_str(text).unwrap_or_default();
+            held.insert("deliverables".into(), serde_json::to_value(deliverables).expect("deliverables serialize to JSON"));
+        }
+        held
+    }
+
     fn known(&self) -> Map<String, Value> {
-        self.known.as_ref().map_or_else(|| fields(&self.held), |known| known.as_ref().clone())
+        self.known.as_ref().map_or_else(|| self.held(), |known| known.as_ref().clone())
     }
 }
 
 impl TaskBaseline {
-    /// Record that the holder read `row`. Notes are left out: the store merges
-    /// those by block.
-    pub fn read(&self, row: &Task) {
-        self.set(Baseline { held: without_notes(row), known: None });
+    /// Record that the holder read `row`, passed before its notes, which the
+    /// store merges by block, and its deliverables, still the stored text.
+    pub fn read(&self, row: &Task, deliverables: String) {
+        self.set(Baseline {
+            held: Arc::new(Held { task: row.clone(), deliverables: Some(deliverables) }),
+            known: None,
+        });
     }
 
     /// Record that the holder saved its copy `held` over the row `before`, and
@@ -43,7 +63,7 @@ impl TaskBaseline {
     pub fn saved(&self, held: &Task, before: Option<&Task>, after: &Task) {
         let mut known = fields(after);
         known.remove("notes");
-        if let (Some(last), Some(before)) = (self.get().filter(|last| last.held.id == held.id), before) {
+        if let (Some(last), Some(before)) = (self.get().filter(|last| last.held.task.id == held.id), before) {
             let (last, mine, before) = (last.known(), fields(held), fields(before));
             keep_unseen(&mut known, &last, &mine, &before);
             if let (Value::Object(known), Value::Object(last), Value::Object(mine), Value::Object(before)) = (
@@ -53,7 +73,13 @@ impl TaskBaseline {
                 keep_unseen(known, last, mine, before);
             }
         }
-        self.set(Baseline { held: without_notes(held), known: Some(Arc::new(known)) });
+        let mut task = held.clone();
+        task.notes = String::new();
+        task.baseline = Self::default();
+        self.set(Baseline {
+            held: Arc::new(Held { task, deliverables: None }),
+            known: Some(Arc::new(known)),
+        });
     }
 
     fn set(&self, baseline: Baseline) {
@@ -63,13 +89,6 @@ impl TaskBaseline {
     fn get(&self) -> Option<Baseline> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
-}
-
-fn without_notes(row: &Task) -> Arc<Task> {
-    let mut row = row.clone();
-    row.notes = String::new();
-    row.baseline = TaskBaseline::default();
-    Arc::new(row)
 }
 
 impl Clone for TaskBaseline {
@@ -93,7 +112,7 @@ impl Task {
     pub fn rebased_on(&self, stored: &Task, current: bool) -> Result<Option<Task>, String> {
         // The store owns the clock and merges notes and earlier targets itself.
         let mut skip = vec!["id", "scope", "created_at", "updated_at", "notes", "deliverables"];
-        let Some(read) = self.baseline.get().filter(|read| read.held.id == self.id) else {
+        let Some(read) = self.baseline.get().filter(|read| read.held.task.id == self.id) else {
             if current {
                 return Ok(None);
             }
@@ -112,7 +131,7 @@ impl Task {
             };
         };
         let (mut mine, held, known, stored) =
-            (fields(self), fields(&read.held), read.known(), fields(stored));
+            (fields(self), read.held(), read.known(), fields(stored));
         let mut conflicts = Vec::new();
         // Work starts for the assignee the caller saw. After a reassignment the
         // two changes would otherwise merge into one worker's lease on

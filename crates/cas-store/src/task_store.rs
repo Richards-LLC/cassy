@@ -980,7 +980,7 @@ impl SqliteTaskStore {
             pending_worktree_merge: row.get::<_, i32>(20).unwrap_or(0) == 1,
             epic_verification_owner: row.get(21)?,
             team_id: row.get(22)?,
-            deliverables: Self::parse_deliverables(&row.get::<_, String>(23)?),
+            deliverables: Default::default(),
             demo_statement: row.get::<_, String>(24)?,
             execution_note: row.get::<_, Option<String>>(25)?,
             share: row
@@ -1001,8 +1001,11 @@ impl SqliteTaskStore {
                 .unwrap_or_default(),
             baseline: Default::default(),
         };
-        // Before the notes, so a long timeline is not copied.
-        task.baseline.read(&task);
+        // Before the notes and deliverables, so neither is copied.
+        let deliverables: String = row.get(23)?;
+        let parsed = Self::parse_deliverables(&deliverables);
+        task.baseline.read(&task, deliverables);
+        task.deliverables = parsed;
         task.notes = row.get(5)?;
         Ok(task)
     }

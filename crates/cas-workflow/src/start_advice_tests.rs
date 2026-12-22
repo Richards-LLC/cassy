@@ -31,6 +31,12 @@ fn git(repo: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
+/// Where a file the cut map names lives. The map leaves out `crates/`, where
+/// every crate but cas-cli is.
+fn real(short: &str) -> String {
+    if short.starts_with("cas-cli/") { short.to_owned() } else { format!("crates/{short}") }
+}
+
 /// What delivery 3's branch really changed: its 20 listed files and 89 more.
 fn branch_3() -> Vec<String> {
     include_str!("start_advice_branch_3.txt").lines().skip(3).map(str::to_owned).collect()
@@ -47,9 +53,9 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
     assert_eq!(deliveries.keys().copied().collect::<Vec<_>>(), (3..=10).collect::<Vec<_>>());
     let branch_3 = branch_3();
     assert_eq!(branch_3.len(), 109);
-    for file in deliveries.values().flatten().chain(&branch_3) {
-        std::fs::create_dir_all(repo.join(file).parent().unwrap()).unwrap();
-        std::fs::write(repo.join(file), "before\n").unwrap();
+    for file in deliveries.values().flatten().map(|short| real(short)).chain(branch_3.iter().cloned()) {
+        std::fs::create_dir_all(repo.join(&file).parent().unwrap()).unwrap();
+        std::fs::write(repo.join(&file), "before\n").unwrap();
     }
     git(repo, &["init", "-q", "-b", "main"]);
     git(repo, &["add", "-A"]);
@@ -104,6 +110,12 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
     // Names a directory and no file, so its start link is never passed over.
     store.add(&Task::new("cas-audit".into(), "Audit the tests in cas-cli.".into())).unwrap();
     link("cas-audit", "cas-delivery-3", DependencyType::RequiresStart);
+    // Both name a file that is nowhere in the repository: compared as written.
+    for (id, title) in [("cas-store-a", "Fix the query in verification_store.rs"), ("cas-store-b", "Index `verification_store.rs`")] {
+        let mut task = Task::new(id.into(), title.into());
+        task.priority = Priority(0);
+        store.add(&task).unwrap();
+    }
 
     let tasks = store.list(None).unwrap();
     let read = |focus, slots, whole| {
@@ -112,33 +124,45 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
     let advise = |focus, slots| read(focus, slots, true);
     let advice = advise(Some("cas-epic"), 6);
 
-    assert_eq!(advice.names(), "cas-delivery-4, cas-delivery-5, cas-delivery-8");
-    let waits = |task: &str| {
+    // Each is offered past a start link, which `task start` still refuses.
+    let linked = |delivery: u8| format!("cas-delivery-{delivery} (start link to cas-delivery-{} still set)", delivery - 1);
+    assert_eq!(advice.names(), [linked(4), linked(5), linked(8)].join(", "));
+    let waits = |advice: &Advice, task: &str| {
         let (_, on, why) = advice.waits.iter().find(|(waiting, _, _)| waiting == task).unwrap();
         format!("{on}: {why}")
     };
-    // 9 and 8 name the same file, so they are never both offered.
-    assert_eq!(waits("cas-delivery-9"), "cas-delivery-8: both name cas-mcp-server/src/tools/core/task.rs");
-    assert_eq!(waits("cas-delivery-7"), "cas-delivery-3: both name cas-cli/src/ui/message_delivery.rs");
-    assert_eq!(waits("cas-audit"), "cas-delivery-3: files unknown, so the start link stands");
+    // 9 and 8 name the same file, so they are never both offered. The map
+    // writes it without `crates/`; it is the one tracked file ending so.
+    assert_eq!(
+        waits(&advice, "cas-delivery-9"),
+        "cas-delivery-8: both name crates/cas-mcp-server/src/tools/core/task.rs"
+    );
+    assert_eq!(waits(&advice, "cas-delivery-7"), "cas-delivery-3: both name cas-cli/src/ui/message_delivery.rs");
+    assert_eq!(waits(&advice, "cas-audit"), "cas-delivery-3: files unknown, so the start link stands");
     assert!(
-        advice.sentence().starts_with(
-            "Can start now, side by side (no common file in their task text): \
-             cas-delivery-4, cas-delivery-5, cas-delivery-8. \
-             cas-delivery-9 waits for cas-delivery-8: both name"
-        ),
+        advice.sentence().starts_with(&format!(
+            "Can start now, side by side (no common file in their task text): {}, {}, {}. \
+             cas-delivery-9 waits for cas-delivery-8: both name",
+            linked(4),
+            linked(5),
+            linked(8)
+        )),
         "{}",
         advice.sentence()
     );
 
     // The lists are not the real overlap. A file only the running branch
     // shows is named beside the task, which is still offered.
+    // A name with no file to place it on is counted beside the task, and
+    // the second task that writes the same name waits for the first.
+    let unfocused = advise(None, 6);
     assert_eq!(
-        advise(None, 6).names(),
-        "cas-other (cas-delivery-3's branch also changed cas-cli/src/cli/hub.rs and 1 more), \
-         cas-delivery-4, cas-delivery-5"
+        unfocused.names(),
+        "cas-other (cas-delivery-3's branch also changed hub.rs and 1 more), \
+         cas-store-a (1 file name not placed), cas-delivery-4 (start link to cas-delivery-3 still set)"
     );
-    assert_eq!(advise(Some("cas-epic"), 2).names(), "cas-delivery-4, cas-delivery-5");
+    assert_eq!(waits(&unfocused, "cas-store-b"), "cas-store-a: both name verification_store.rs");
+    assert_eq!(advise(Some("cas-epic"), 2).names(), [linked(4), linked(5)].join(", "));
     // The turn state's read stops at its last offer: the same offer, and no
     // wait past it.
     let turn = read(Some("cas-epic"), 6, false);

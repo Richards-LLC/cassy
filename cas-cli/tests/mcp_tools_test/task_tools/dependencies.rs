@@ -489,8 +489,16 @@ async fn requires_start_dependency_remains_a_hard_start_gate_cas_0487() {
 async fn start_link_between_tasks_that_share_no_file_says_so_and_is_still_added() {
     let mut test_env = TestEnvGuard::temp_home();
     let (temp, core) = setup_cas(&mut test_env);
-    for file in ["landing.rs", "review.rs"] {
+    // Files are placed by the repository's tracked list.
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git").args(args).current_dir(temp.path()).output().unwrap();
+        assert!(done.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&done.stderr));
+    };
+    git(&["init", "-q", "-b", "main"]);
+    for file in ["src/landing.rs", "src/review.rs"] {
+        std::fs::create_dir_all(temp.path().join("src")).unwrap();
         std::fs::write(temp.path().join(file), "").unwrap();
+        git(&["add", file]);
     }
     let service = cas::mcp::CasService::new(core, None);
     let landing = create_task_via_service(&service, "Move `landing.rs` into the landing crate").await;

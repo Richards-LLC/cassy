@@ -276,6 +276,69 @@ class Selection(unittest.TestCase):
             self.assertNotIn('broken line 20', excerpt)
             self.assertNotIn('later ok', excerpt)
 
+    def test_only_a_failure_the_base_does_not_have_holds_the_change_cas_5642(self):
+        # cas-5f03 broke test-release-breakup-contracts.py and landed: the
+        # step was advisory because main was often red for older failures.
+        with tempfile.TemporaryDirectory(prefix='script-compare-') as directory:
+            repo = Path(directory).resolve() / 'repo'
+            (repo / 'cas-cli').mkdir(parents=True)
+            (repo / 'scripts').mkdir()
+
+            def git(*args):
+                return subprocess.run(
+                    ['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                     '-c', 'commit.gpgsign=false', '-C', str(repo), *args],
+                    check=True, capture_output=True, text=True).stdout.strip()
+
+            def commit(suite, shell):
+                # The suite reads a file of its own checkout, as real ones do.
+                (repo / 'scripts/broken.txt').write_text(' '.join(suite['broken']))
+                (repo / 'scripts/test-suite.py').write_text(
+                    'import pathlib, unittest\n'
+                    'broken = pathlib.Path(__file__).with_name("broken.txt").read_text().split()\n'
+                    'class Suite(unittest.TestCase):\n' + ''.join(
+                        f'    def test_{name}(self): self.assertNotIn("{name}", broken)\n' for name in suite['cases'])
+                    + 'if __name__ == "__main__":\n    unittest.main()\n')
+                (repo / 'scripts/test-shell.sh').write_text(shell)
+                git('add', '-A')
+                git('commit', '-qm', 'change')
+                return git('rev-parse', 'HEAD')
+
+            def run(base):
+                result = subprocess.run(
+                    [sys.executable, SPEC.origin, '--repo', str(repo), '--all', '--compare', '--scope-base', base],
+                    env={**os.environ, 'GITHUB_ACTIONS': 'true'}, capture_output=True, text=True)
+                self.assertEqual(git('worktree', 'list').count('\n'), 0, 'the base checkout is removed')
+                return result.returncode, result.stdout
+
+            git('init', '-q')
+            (repo / 'cas-cli/Makefile').write_text(
+                'test-ci-tiers:\n\tcd .. && python3 scripts/test-suite.py\n\tcd .. && bash scripts/test-shell.sh\n')
+            base = commit({'cases': ['old', 'fine'], 'broken': ['old']}, 'exit 1\n')
+            label = base[:10]
+            old = [f'scripts/test-suite.py Suite.test_old already fails on the base {label}, so it doesn\'t hold this change',
+                   f'scripts/test-shell.sh (whole suite) already fails on the base {label}, so it doesn\'t hold this change']
+
+            commit({'cases': ['old', 'fine', 'extra'], 'broken': ['old']}, 'exit 1\n')
+            code, output = run(base)
+            self.assertEqual(code, 0, output)
+            for line in old:
+                self.assertIn(f'::warning title=Script test::{line}\n', output)
+
+            commit({'cases': ['old', 'fine', 'added'], 'broken': ['old', 'fine', 'added']}, 'exit 1\n')
+            code, output = run(base)
+            self.assertEqual(code, 1, output)
+            for case in ('fine', 'added'):  # `added` doesn't exist on the base.
+                self.assertIn('::error title=Script test::scripts/test-suite.py '
+                              f'Suite.test_{case} fails here and not on the base {label}\n', output)
+            self.assertIn(old[0], output)
+
+            for missing in ('0' * 40, 'HEAD'):
+                code, output = run(missing)
+                self.assertEqual(code, 1, output)
+                self.assertIn('did not run', output)
+                self.assertNotIn('already fails', output)
+
 
 if __name__ == "__main__":
     unittest.main()

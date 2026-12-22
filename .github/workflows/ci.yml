@@ -804,12 +804,11 @@ jobs:
             "runner_mode": "${{ runner.environment }}"}
 
       # ── CI tiers ────────────────────────────────────────────────────────
-      # cas-4d76: advisory. A red step stays visible in the run but never
-      # fails this job, so it holds neither the fan-in nor a fail-fast.
+      # cas-5642: a script test this change breaks fails the job, and so the
+      # landing. One that already fails on the base commit is named in a warning.
       - name: CI tiers — script suites
         id: ci-tiers-scripts
         if: "${{ steps.job-receipt.outputs.reused != 'true' && env.CI_TIERS_NEEDED == 'true' }}"
-        continue-on-error: true
         uses: ./.github/actions/run-script-suite-tests
         with:
           full-tier: 'true'
@@ -818,7 +817,6 @@ jobs:
 
       - name: Test release publication guards
         if: "${{ steps.job-receipt.outputs.reused != 'true' && env.CI_TIERS_NEEDED == 'true' && !cancelled() && steps.ci-tiers-scripts.outcome == 'success' }}"
-        continue-on-error: true
         env:
           BASE_SHA: ${{ needs.ci-diff.outputs.comparison-base }}
           FULL_SET: ${{ inputs.full-set }}
@@ -831,7 +829,7 @@ jobs:
           # The pinned markdownlint-cli2 (root package-lock.json) for the
           # markdown-lint row tests; scripts/markdownlint.py runs it.
           npm ci --no-audit --no-fund
-          comparison=(--all)
+          comparison=(--all --compare)
           if [[ "${FULL_SET:-false}" != true && -n "$BASE_SHA" ]]; then comparison+=(--scope-base "$BASE_SHA"); fi
           python3 scripts/ci-script-tests-for-diff.py "${comparison[@]}"
 

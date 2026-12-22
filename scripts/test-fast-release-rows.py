@@ -376,7 +376,8 @@ esac
         )
         for name, mutation, expected_head, expected_base in cases:
             with self.subTest(drift=name):
-                self.assertEqual(command(self.repo, "git", "checkout", "--detach", stable_head).returncode, 0)
+                restored = command(self.repo, "git", "checkout", "--detach", stable_head)
+                self.assertEqual(restored.returncode, 0, restored.stderr)
                 self.assertEqual(command(self.repo, "git", "branch", "-f", "fixture-base", self.base).returncode, 0)
                 self.write("cas-cli/Makefile", "test-ci-tiers:\n\tcd .. && python3 scripts/test-example.py\n")
                 self.write("scripts/example.py", "pass\n")

@@ -452,6 +452,8 @@ class PolicyTests(unittest.TestCase):
                'BRIDGE_NEEDED':'needs.ci-diff.outputs.bridge-check-needed'}
         gated={lane:[s for s in job['steps'] if f'env.{lane}' in s.get('if','')] for lane in lanes}
         self.assertTrue(all(gated.values()),gated)
+        self.assertEqual([s['name'] for steps in gated.values() for s in steps if s.get('continue-on-error')],[],
+                         'cas-5642: a red check here stops the landing')
         for rust_unaffected,web,bridge in itertools.product(('true','false'),repeat=3):
             outputs={'needs.ci-diff.outputs.class':'rust-touched','needs.ci-diff.outputs.run-fast-validation':'true',
                      'needs.ci-diff.outputs.rust-unaffected':rust_unaffected,
@@ -557,7 +559,7 @@ elif [[ "$1 $2" == '-m venv' ]]; then
   cp "$FIXTURE/pip" "$3/bin/pip"
   cp "$FIXTURE/venv-python" "$3/bin/python3"
 elif [[ "$1" == scripts/ci-script-tests-for-diff.py ]]; then
-  [[ "$*" == 'scripts/ci-script-tests-for-diff.py --all --scope-base verified-base' ]]
+  [[ "$*" == 'scripts/ci-script-tests-for-diff.py --all --compare --scope-base verified-base' ]]
   echo tier >> "$CALLS"
   command -v python3 >> "$CALLS"
   {interpreter} {parser} job .github/workflows/ci.yml fast-validation >/dev/null

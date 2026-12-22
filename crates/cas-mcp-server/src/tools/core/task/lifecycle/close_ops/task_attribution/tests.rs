@@ -1053,7 +1053,7 @@ fn the_delivery_base_survives_a_merge_into_the_target_before_close() {
 fn qa_attribution_ignores_incoming_merge_and_whitespace_only_vue_gh_1037() {
     let dir = fixture();
     let repo = dir.path();
-    assert_eq!(qa_paths(repo, "main", &window(), None), None);
+    assert_eq!(delivery_own_paths(repo, "main", &window(), None), None);
     git(repo, &["checkout", "-q", "main"]);
     commit(
         repo,
@@ -1081,7 +1081,7 @@ fn qa_attribution_ignores_incoming_merge_and_whitespace_only_vue_gh_1037() {
     // The empty QA set stays authoritative (`Some`), not "unattributable"
     // (`None`), so the QA gate cannot fall back to the merge's whole diff.
     assert_eq!(
-        qa_paths(repo, "main", &window(), Some(&merge_tip)),
+        delivery_own_paths(repo, "main", &window(), Some(&merge_tip)),
         Some(vec![])
     );
 

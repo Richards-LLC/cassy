@@ -43,6 +43,7 @@ case "$*" in
             missing) steps='' ;;
             null) steps=',"steps":null' ;;
             empty) steps=',"steps":[]' ;;
+            unsettled) steps=",\"steps\":[${step/\"success\"/null}]" ;;
             duplicate) steps=",\"steps\":[$step,$step]" ;;
             *) steps=",\"steps\":[${step/success/${upload:-success}}]" ;;
         esac
@@ -203,9 +204,20 @@ if [[ "$(uname -s)" == Linux ]]; then
     : >"$tmp/unproven"
     expect 'a missing sibling gets a bounded pickup grace' 'adopted=false' \
         "$(FAKE_CALLS="$tmp/unproven" HEAVY_PICKUP_SECONDS=0 run adopt 1 hosted-only)"
-    for upload in skipped failure missing null empty duplicate; do
-        expect "rejects an unproven upload ($upload)" 'adopted=false' \
+    # Run 51078570717 rebuilt an uploaded archive: it read the job list as the heavy job ended.
+    expect 'waits for the upload conclusion of a job that just completed' 'adopted=true' \
+        "$(run adopt 1 'completed success 100 3 unsettled' 'completed - 100' 'completed success 100')"
+    expect 'a cancelled heavy job is taken over without waiting' 'adopted=false' \
+        "$(run adopt 1 'completed cancelled 100 3 unsettled')"
+    expect 'the takeover warning shows the state it was decided on' 1 \
+        "$(grep -c '::warning .*completed|cancelled|.*Z|.*Z|' "$tmp/log")"
+    for upload in skipped failure; do
+        expect "rejects a failed upload at once ($upload)" 'adopted=false' \
             "$(FAKE_CALLS="$tmp/unproven" run adopt 1 "completed success 100 3 $upload")"
+    done
+    for upload in unsettled missing null empty duplicate; do
+        expect "rejects an upload that stays unproven ($upload)" 'adopted=false' \
+            "$(HEAVY_SETTLE_SECONDS=1 FAKE_CALLS="$tmp/unproven" run adopt 1 "completed success 100 3 $upload")"
     done
     expect 'two matching jobs on different pages cannot establish ownership' 'adopted=false' \
         "$(FAKE_CALLS="$tmp/unproven" FAKE_PAGE=ambiguous run adopt 1 'completed success 100')"

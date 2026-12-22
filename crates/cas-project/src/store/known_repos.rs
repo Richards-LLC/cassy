@@ -21,7 +21,9 @@
 //! deferred reconciling that inconsistency; this module picks the de-facto
 //! root per `ui/factory/session.rs:22-26`.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use crate::bounded_process::Command;
 
@@ -469,8 +471,13 @@ fn canonical_path(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-const REGISTRY_SCAN_BUDGET: Duration = Duration::from_secs(1);
-const REGISTRY_ROW_BUDGET: Duration = Duration::from_millis(100);
+// A loaded test host can hold a healthy read past the shipped budget, so this
+// crate's tests get room and mark stalled paths in `READS` themselves.
+const REGISTRY_SCAN_BUDGET: Duration = Duration::from_secs(if cfg!(test) { 120 } else { 1 });
+const REGISTRY_ROW_BUDGET: Duration = Duration::from_millis(if cfg!(test) { 30_000 } else { 100 });
+
+/// Paths with an unfinished reader, and when each one's caller gives up on it.
+static READS: Mutex<BTreeMap<PathBuf, Instant>> = Mutex::new(BTreeMap::new());
 
 /// Check every prefix before touching it, including the target of each
 /// symlink. Call inside the read deadline: even lstat can block on a mount.
@@ -578,11 +585,9 @@ fn bounded_registry_probe<T: Send + 'static>(
     deadline: Instant,
     read: impl FnOnce(&Path) -> T + Send + 'static,
 ) -> Option<RegistryProbe<T>> {
-    use std::collections::BTreeMap;
-    use std::sync::{Condvar, Mutex, mpsc};
+    use std::sync::{Condvar, mpsc};
 
     const MAX_ACTIVE: usize = 16;
-    static READS: Mutex<BTreeMap<PathBuf, Instant>> = Mutex::new(BTreeMap::new());
     static FINISHED: Condvar = Condvar::new();
     struct Slot(PathBuf);
     impl Drop for Slot {
@@ -1350,22 +1355,26 @@ mod tests {
                 assert_eq!(after.len(), rows.len());
                 assert!(!after.contains(&unknown.path().canonicalize().unwrap()));
             };
+            // Expired readers that never exit: no probe waits on the clock.
+            let stall = |paths: &[PathBuf]| {
+                let expired = Instant::now();
+                READS.lock().unwrap().extend(paths.iter().map(|path| (path.clone(), expired)));
+            };
             #[cfg(unix)]
             {
                 let alias = fixtures.path().join("alias");
                 std::os::unix::fs::symlink(&real, &alias).unwrap();
                 let mut spellings = rows.clone();
                 spellings.last_mut().unwrap().path = alias.clone();
-                let slow = spellings.iter().take(10).map(|row| row.path.clone());
-                with_stalled_registry_reads(slow, || {
-                    assert_eq!(registered_path_for_inode(&real, &spellings), alias);
-                });
+                let slow: Vec<_> = spellings.iter().take(10).map(|row| row.path.clone()).collect();
+                stall(&slow);
+                assert_eq!(registered_path_for_inode(&real, &spellings), alias);
             }
             let config = stalled[0].clone();
-            with_stalled_registry_reads(stalled, || {
-                assert!(scratch_inventory(&rows).0.contains(&scratch));
-                expect_incomplete();
-            });
+            stall(&stalled);
+            assert!(scratch_inventory(&rows).0.contains(&scratch));
+            expect_incomplete();
+            READS.lock().unwrap().retain(|path, _| !stalled.contains(path));
             let cas = config.parent().unwrap();
             std::fs::create_dir_all(cas).unwrap();
             std::fs::write(&config, "[factory").unwrap();

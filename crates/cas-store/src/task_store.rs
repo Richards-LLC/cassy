@@ -400,6 +400,28 @@ impl SqliteTaskStore {
                 guard(&*tx).map_err(StoreError::WriteGuardRefused)?;
             }
 
+            // cas-d209: the caller read this row some time ago. Keep whatever
+            // others changed since, and refuse a field both sides changed.
+            let caller = task;
+            let stored = (!from_sync).then(|| tx.query_row(
+                &format!("SELECT {TASK_LIST_COLUMNS}, review_dispatch_id FROM tasks WHERE id = ?"),
+                params![caller.id],
+                Self::task_from_row,
+            ).optional()).transpose()?.flatten();
+            let rebased = match stored.map(|stored| caller.rebased_on(&stored)) {
+                Some(Err(fields)) => {
+                    let fields = fields.join(", ");
+                    tracing::warn!(task_id = %caller.id, %fields, "task update refused: changed since it was read");
+                    return Err(StoreError::Other(format!(
+                        "task {} was not saved: {fields} changed since it was read. Reload the task and retry",
+                        caller.id
+                    )));
+                }
+                Some(Ok(rebased)) => rebased,
+                None => None,
+            };
+            let task = rebased.as_ref().unwrap_or(caller);
+
             // Local writes own their clock (cas-ec74). A sync apply is not a
             // new edit: minting an apply-time clock lets a stale lifecycle echo
             // outrank a later park on its origin (cas-3122). Keep the incoming
@@ -684,6 +706,7 @@ impl SqliteTaskStore {
             {
                 retire_merge_ci_retry(root, &task.id);
             }
+            caller.baseline.remember(caller);
             Ok(Some(now))
         }) // with_write_retry
     }
@@ -918,14 +941,14 @@ impl SqliteTaskStore {
     }
 
     fn task_from_row(row: &rusqlite::Row) -> rusqlite::Result<Task> {
-        Ok(Task {
+        let mut task = Task {
             id: row.get(0)?,
             scope: Scope::Project, // Tasks in project database are project-scoped
             title: row.get(1)?,
             description: row.get::<_, String>(2)?,
             design: row.get::<_, String>(3)?,
             acceptance_criteria: row.get::<_, String>(4)?,
-            notes: row.get::<_, String>(5)?,
+            notes: String::new(),
             status: row.get::<_, String>(6)?.parse().unwrap_or(TaskStatus::Open),
             priority: Priority(row.get::<_, i32>(7)?),
             task_type: row.get::<_, String>(8)?.parse().unwrap_or(TaskType::Task),
@@ -970,7 +993,12 @@ impl SqliteTaskStore {
                 .as_deref()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or_default(),
-        })
+            baseline: Default::default(),
+        };
+        // Before the notes, so a long timeline is not copied.
+        task.baseline.remember(&task);
+        task.notes = row.get(5)?;
+        Ok(task)
     }
 
     fn dep_from_row(row: &rusqlite::Row) -> rusqlite::Result<Dependency> {
@@ -1030,6 +1058,7 @@ impl SqliteTaskStore {
         created_by: Option<&str>,
         receipt_id: Option<&str>,
     ) -> Result<()> {
+        let caller = task;
         let task = self.task_with_default_origin(task);
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
@@ -1091,6 +1120,7 @@ impl SqliteTaskStore {
                 Self::record_mutation_receipt_with_conn(&tx, receipt_id, &task.id)?;
             }
             tx.commit()?;
+            caller.baseline.remember(&task);
             Ok(())
         })
     }
@@ -1507,26 +1537,11 @@ impl TaskStore for SqliteTaskStore {
     }
 
     fn add(&self, task: &Task) -> Result<()> {
-        let task = self.task_with_default_origin(task);
-        crate::shared_db::with_write_retry(|| {
-            let conn = crate::shared_db::lock_connection(&self.conn)?;
-            let tx = crate::shared_db::ImmediateTx::new(&conn)?;
-            Self::add_with_conn(&tx, &task, None)?;
-            tx.commit()?;
-            Ok(())
-        })
+        self.create_atomic_with_optional_receipt(task, &[], None, None, None)
     }
 
     fn add_with_mutation_receipt(&self, task: &Task, receipt_id: &str) -> Result<()> {
-        let task = self.task_with_default_origin(task);
-        crate::shared_db::with_write_retry(|| {
-            let conn = crate::shared_db::lock_connection(&self.conn)?;
-            let tx = crate::shared_db::ImmediateTx::new(&conn)?;
-            Self::add_with_conn(&tx, &task, None)?;
-            Self::record_mutation_receipt_with_conn(&tx, receipt_id, &task.id)?;
-            tx.commit()?;
-            Ok(())
-        })
+        self.create_atomic_with_optional_receipt(task, &[], None, None, Some(receipt_id))
     }
 
     fn create_atomic(
@@ -1942,11 +1957,10 @@ impl TaskStore for SqliteTaskStore {
         let task_ids: Vec<&str> = blocked_tasks.iter().map(|t| t.id.as_str()).collect();
         let placeholders: String = task_ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
         let sql = format!(
-            "SELECT d.from_id,
-             t.id, t.title, t.description, t.design, t.acceptance_criteria, t.notes,
+            "SELECT t.id, t.title, t.description, t.design, t.acceptance_criteria, t.notes,
              t.status, t.priority, t.task_type, t.assignee, t.labels, t.created_at, t.updated_at,
              t.closed_at, t.close_reason, t.external_ref, t.content_hash, t.branch, t.worktree_id,
-             t.pending_verification, t.pending_worktree_merge, t.epic_verification_owner, t.team_id, t.deliverables, t.demo_statement, t.execution_note, t.share, t.depth, t.terminal_outcome, t.origin_project, t.delivery_mode, t.risk, t.proof_targets, t.door, t.review_dispatch_id
+             t.pending_verification, t.pending_worktree_merge, t.epic_verification_owner, t.team_id, t.deliverables, t.demo_statement, t.execution_note, t.share, t.depth, t.terminal_outcome, t.origin_project, t.delivery_mode, t.risk, t.proof_targets, t.door, t.review_dispatch_id, d.from_id
              FROM dependencies d
              JOIN tasks t ON d.to_id = t.id
              WHERE d.from_id IN ({placeholders})
@@ -1960,64 +1974,7 @@ impl TaskStore for SqliteTaskStore {
             .map(|id| id as &dyn rusqlite::types::ToSql)
             .collect();
         let rows = blocker_stmt.query_map(params.as_slice(), |row| {
-            let from_id: String = row.get(0)?;
-            // task_from_row expects columns starting at index 0, but here they start at 1
-            let task = Task {
-                id: row.get(1)?,
-                scope: Scope::Project,
-                title: row.get(2)?,
-                description: row.get::<_, String>(3)?,
-                design: row.get::<_, String>(4)?,
-                acceptance_criteria: row.get::<_, String>(5)?,
-                notes: row.get::<_, String>(6)?,
-                status: row.get::<_, String>(7)?.parse().unwrap_or(TaskStatus::Open),
-                priority: Priority(row.get::<_, i32>(8)?),
-                task_type: row.get::<_, String>(9)?.parse().unwrap_or(TaskType::Task),
-                risk: Self::parse_risks(row.get(32)?),
-                door: row
-                    .get::<_, Option<String>>(34)?
-                    .and_then(|value| value.parse().ok()),
-                proof_targets: Self::parse_proof_targets(row.get(33)?),
-                review_dispatch_id: row.get(35)?,
-                assignee: row.get(10)?,
-                labels: Self::parse_labels(&row.get::<_, String>(11)?),
-                created_at: Self::parse_datetime(&row.get::<_, String>(12)?)
-                    .unwrap_or_else(Utc::now),
-                updated_at: Self::parse_datetime(&row.get::<_, String>(13)?)
-                    .unwrap_or_else(Utc::now),
-                closed_at: row
-                    .get::<_, Option<String>>(14)?
-                    .and_then(|s| Self::parse_datetime(&s)),
-                close_reason: row.get(15)?,
-                external_ref: row.get(16)?,
-                content_hash: row.get(17)?,
-                branch: row.get(18)?,
-                worktree_id: row.get(19)?,
-                pending_verification: row.get::<_, i32>(20).unwrap_or(0) == 1,
-                pending_worktree_merge: row.get::<_, i32>(21).unwrap_or(0) == 1,
-                epic_verification_owner: row.get(22)?,
-                team_id: row.get(23)?,
-                deliverables: Self::parse_deliverables(&row.get::<_, String>(24)?),
-                demo_statement: row.get::<_, String>(25)?,
-                execution_note: row.get::<_, Option<String>>(26)?,
-                share: row
-                    .get::<_, Option<String>>(27)?
-                    .as_deref()
-                    .and_then(|s| s.parse().ok()),
-                depth: row
-                    .get::<_, Option<String>>(28)?
-                    .as_deref()
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or_default(),
-                terminal_outcome: Self::parse_terminal_outcome(row.get(29)?),
-                origin_project: row.get(30)?,
-                delivery_mode: row
-                    .get::<_, Option<String>>(31)?
-                    .as_deref()
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or_default(),
-            };
-            Ok((from_id, task))
+            Ok((row.get::<_, String>(35)?, Self::task_from_row(row)?))
         })?;
 
         // Group blockers by blocked task id

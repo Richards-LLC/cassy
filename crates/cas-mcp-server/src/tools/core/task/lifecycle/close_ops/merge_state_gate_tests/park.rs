@@ -354,6 +354,8 @@ fn park_note_refresh_preserves_concurrent_task_corrections_cas_62e0f() {
         ("timeline rewrite", |task| task.notes = "Original timeline corrected".into()),
     ];
     for (field, edit) in edits {
+        // Without a baseline the save replaces the whole row.
+        original.baseline = Default::default();
         tasks.update(&original).unwrap();
         let snapshot = tasks.get(&original.id).unwrap();
         let mut corrected = snapshot.clone();

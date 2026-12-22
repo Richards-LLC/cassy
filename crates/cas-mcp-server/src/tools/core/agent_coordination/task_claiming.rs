@@ -40,6 +40,16 @@ impl CasCore {
             message: Cow::from(format!("Failed to claim task: {error}")),
             data: None,
         });
+        // A refused save fails the claim. One that committed and only missed
+        // its Cloud push does not.
+        let save = |task: &crate::types::Task| match task_store.update(task) {
+            Ok(_) | Err(crate::store::StoreError::SyncDegradedAfterCommit { .. }) => Ok(()),
+            Err(error) => Err(McpError {
+                code: ErrorCode::INTERNAL_ERROR,
+                message: Cow::from(format!("Failed to claim task: {error}")),
+                data: None,
+            }),
+        };
         agent_store.preview_task_claim(&task.id, &agent_id).map_err(claim_error)?;
 
         // cas-a0d2: adopt an unattributed row into this project. Unlike
@@ -124,7 +134,7 @@ impl CasCore {
         if task.assignee.is_none() && is_supervisor {
             super::super::task::repeat_review::require_review(&self.cas_root, &task.id)?;
             task.assignee = Some(agent_name.clone());
-            let _ = task_store.update(&task);
+            save(&task)?;
         }
 
         let assignee_matches_caller = |assignee: &str| {
@@ -178,7 +188,7 @@ impl CasCore {
                     } else {
                         task.notes = format!("{}\n\n{}", task.notes, reclaim_note);
                     }
-                    let _ = task_store.update(&task);
+                    save(&task)?;
 
                     // Release stale lease held by dead worker
                     let lease_owner = super::super::task::resolve_agent_identity(
@@ -347,7 +357,11 @@ impl CasCore {
                 if task.status == TaskStatus::Open {
                     let mut updated = task.clone();
                     updated.status = TaskStatus::InProgress;
-                    let _ = task_store.update(&updated);
+                    save(&updated).inspect_err(|_| {
+                        let _ = agent_store.release_lease_if_owner_epoch(
+                            &req.task_id, &agent_id, lease.epoch, "Task claim status write failed",
+                        );
+                    })?;
                 }
 
                 // Record working epic if this task belongs to one

@@ -196,7 +196,8 @@ async fn review_before_integration_cas_1cd6() {
             tasks.update(&stale).unwrap();
             stage(peer);
             assert_eq!(publications(), built, "the approved verdict no longer covers the review context");
-            tasks.update(&task).unwrap();
+            stale.title = task.title.clone();
+            tasks.update(&stale).unwrap();
             stage(peer);
             let repaired = publications();
             assert_eq!(repaired.len(), 2);

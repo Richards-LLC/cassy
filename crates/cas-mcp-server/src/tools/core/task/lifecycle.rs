@@ -562,6 +562,7 @@ impl CasCore {
             share: None,
             depth,
             delivery_mode,
+            baseline: Default::default(),
         };
 
         // Validate before the atomic create or assignment enqueue: refusing

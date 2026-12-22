@@ -867,6 +867,12 @@ pub trait TaskStore: Send + Sync {
     /// intentionally replacing notes; guarded and replicated writes use their
     /// existing compare-and-swap contract.
     ///
+    /// Every other field is saved only if it differs from the row `task` was
+    /// read from (cas-d209), so an edit made meanwhile stays. A field both
+    /// sides changed to different values refuses the save and is named. Saving
+    /// an unmodified older copy therefore does not restore it. Replicated
+    /// writes, and a task with no `baseline`, still replace the row.
+    ///
     /// cas-ec74: deriving a lifecycle-notification occurrence from
     /// `task.updated_at` after calling `update()` compares two different clock
     /// reads and can never match the stored row. Derive it from this return

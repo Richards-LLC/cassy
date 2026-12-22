@@ -424,7 +424,8 @@ async fn train_owner_answers_peer_dispatch_without_publisher_takeover_cas_9e52()
     tasks.update(&changed_train).unwrap();
     assert!(matches!(crate::cloud::peer_mailbox::verification_answers::ingest(&builder.cas_root, &delegate, &mail).unwrap(),
         Some(crate::cloud::peer_mailbox::PeerAckOutcome::Rejected)));
-    tasks.update(&train).unwrap();
+    changed_train.epic_verification_owner = train.epic_verification_owner.clone();
+    tasks.update(&changed_train).unwrap();
     let builder_conn = rusqlite::Connection::open(builder.cas_root.join("cas.db")).unwrap();
     builder_conn.execute("UPDATE verification_dispatches SET state='invalidated' WHERE id=?1", [&dispatch.id]).unwrap();
     assert!(matches!(crate::cloud::peer_mailbox::verification_answers::ingest(&builder.cas_root, &delegate, &mail).unwrap(),

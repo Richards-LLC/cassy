@@ -254,6 +254,135 @@ fn task_note_append_preserves_concurrent_appends() {
     }
 }
 
+/// cas-d209: a start, close or park holds the row it read while someone else
+/// edits the task, then writes. Every column the holder left alone keeps the
+/// edit, and the holder's own change lands too.
+#[test]
+fn an_edit_between_anothers_read_and_write_survives_cas_d209() {
+    let (temp, store) = create_test_store();
+    let task = Task::new("cas-d209-race".into(), "Old title".into());
+    store.add(&task).unwrap();
+    let mut starting = store.get(&task.id).unwrap();
+
+    let editor = SqliteTaskStore::open(temp.path()).unwrap();
+    let mut edit = editor.get(&task.id).unwrap();
+    edit.title = "New title".into();
+    edit.description = "New description".into();
+    edit.design = "New design".into();
+    edit.acceptance_criteria = "New criteria".into();
+    edit.demo_statement = "New demo".into();
+    edit.priority = Priority::HIGH;
+    edit.task_type = TaskType::Bug;
+    edit.risk = vec![TaskRisk::Concurrency];
+    edit.door = Some(cas_types::TaskDoor::OneWay);
+    edit.proof_targets = vec!["new_target".into()];
+    edit.labels = vec!["new".into()];
+    edit.external_ref = Some("new-ref".into());
+    edit.execution_note = Some("test-first".into());
+    edit.branch = Some("epic/new".into());
+    edit.depth = cas_types::TaskDepth::Light;
+    edit.delivery_mode = cas_types::DeliveryMode::LocalMerge;
+    edit.deliverables.qa_walk_cadence = Some(cas_types::QaWalkCadence::default());
+    editor.update(&edit).unwrap();
+
+    starting.status = TaskStatus::InProgress;
+    starting.assignee = Some("worker".into());
+    // Both sides setting the same value is not a conflict.
+    starting.priority = Priority::HIGH;
+    starting.deliverables.parked_branch = Some("factory/worker".into());
+    starting.updated_at = Utc::now();
+    store.update(&starting).unwrap();
+
+    let stored = store.get(&task.id).unwrap();
+    assert_eq!(stored.status, TaskStatus::InProgress);
+    assert_eq!(stored.assignee.as_deref(), Some("worker"));
+    assert_eq!(stored.deliverables.parked_branch.as_deref(), Some("factory/worker"));
+    let (stored, edit) = (json!(stored), json!(edit));
+    let lost: Vec<_> = edit.as_object().unwrap().keys()
+        .filter(|field| !["status", "assignee", "updated_at", "deliverables"].contains(&field.as_str()))
+        .filter(|field| stored[field.as_str()] != edit[field.as_str()])
+        .collect();
+    assert!(lost.is_empty(), "lost: {lost:?}");
+    assert_eq!(stored["deliverables"]["qa_walk_cadence"], edit["deliverables"]["qa_walk_cadence"]);
+}
+
+/// cas-d209: two different values for one field are a real conflict. The later
+/// save is refused by field name and changes nothing, notes included.
+#[test]
+fn a_field_both_sides_changed_refuses_the_later_save_by_name_cas_d209() {
+    let (_temp, store) = create_test_store();
+    let task = Task::new("cas-d209-conflict".into(), "Old title".into());
+    store.add(&task).unwrap();
+    let mut late = store.get(&task.id).unwrap();
+    let mut edit = store.get(&task.id).unwrap();
+    edit.title = "Their title".into();
+    edit.deliverables.parked_branch = Some("factory/theirs".into());
+    store.update(&edit).unwrap();
+    let saved = json!(store.get(&task.id).unwrap());
+
+    late.title = "My title".into();
+    late.deliverables.parked_branch = Some("factory/mine".into());
+    late.status = TaskStatus::InProgress;
+    late.notes = "My note".into();
+    let refused = store.update(&late).unwrap_err().to_string();
+    assert!(refused.contains("title, deliverables.parked_branch"), "{refused}");
+    assert_eq!(json!(store.get(&task.id).unwrap()), saved);
+}
+
+/// cas-d209: a holder that saves the same copy again, here from its creation
+/// through close and reopen, is not in conflict with its own earlier saves,
+/// and still keeps what others wrote in between.
+#[test]
+fn a_holder_can_save_the_same_copy_again_cas_d209() {
+    let (_temp, store) = create_test_store();
+    let mut mine = Task::new("cas-d209-again".into(), "Old title".into());
+    store.add(&mine).unwrap();
+    let mut edit = store.get(&mine.id).unwrap();
+    edit.title = "New title".into();
+    store.update(&edit).unwrap();
+
+    // The only deliverable set, and one `TaskDeliverables::is_empty` ignores.
+    mine.deliverables.no_delivery_close_intent = Some(cas_types::NoDeliveryCloseIntent {
+        dispatch_id: "vdispatch-1".into(), reason: "No source change".into(),
+        assignee: None, no_code_proof: None,
+    });
+    for status in [TaskStatus::InProgress, TaskStatus::Closed, TaskStatus::Open] {
+        mine.status = status;
+        store.update(&mine).unwrap();
+        let stored = store.get(&mine.id).unwrap();
+        assert_eq!((stored.status, stored.title.as_str()), (status, "New title"));
+        assert_eq!(stored.closed_at.is_some(), status == TaskStatus::Closed);
+        assert_eq!(stored.deliverables.no_delivery_close_intent, mine.deliverables.no_delivery_close_intent);
+    }
+    mine.title = "My title".into();
+    assert!(store.update(&mine).is_err(), "it never saw the new title");
+}
+
+/// cas-d209: a task decoded from JSON, or built by hand, was not read from the
+/// store, so there is nothing to compare: it replaces the row. Once saved it is
+/// protected like any other copy.
+#[test]
+fn a_task_without_a_remembered_row_replaces_it_once_cas_d209() {
+    let (_temp, store) = create_test_store();
+    let task = Task::new("cas-d209-decoded".into(), "Old title".into());
+    store.add(&task).unwrap();
+    let mut decoded: Task = serde_json::from_value(json!(store.get(&task.id).unwrap())).unwrap();
+    let mut edit = store.get(&task.id).unwrap();
+    edit.title = "New title".into();
+    store.update(&edit).unwrap();
+
+    store.update(&decoded).unwrap();
+    assert_eq!(store.get(&task.id).unwrap().title, "Old title");
+
+    let mut edit = store.get(&task.id).unwrap();
+    edit.title = "Newer title".into();
+    store.update(&edit).unwrap();
+    decoded.priority = Priority::HIGH;
+    store.update(&decoded).unwrap();
+    let stored = store.get(&task.id).unwrap();
+    assert_eq!((stored.title.as_str(), stored.priority), ("Newer title", Priority::HIGH));
+}
+
 #[test]
 fn untrusted_task_note_writes_neutralize_reserved_markers_cas_77f0() {
     let (_temp, store) = create_test_store();
@@ -1334,6 +1463,7 @@ fn sync_update_preserves_live_execution_lease_cas_c4a52() {
             .is_some()
     );
     // Local release/reset is still authorized and is not a replicated write.
+    let mut task = store.get(&task.id).unwrap();
     task.status = TaskStatus::Open;
     task.assignee = None;
     store.update(&task).unwrap();

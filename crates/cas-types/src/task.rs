@@ -1753,6 +1753,10 @@ pub struct Task {
     /// `push_branch`; factory epics may opt into supervisor-local merging.
     #[serde(default)]
     pub delivery_mode: DeliveryMode,
+
+    /// The row this copy was read from; the store saves only what differs.
+    #[serde(skip)]
+    pub baseline: crate::TaskBaseline,
 }
 
 impl Task {
@@ -1824,6 +1828,7 @@ impl Task {
             execution_note: None,
             depth: TaskDepth::Deep,
             delivery_mode: DeliveryMode::PushBranch,
+            baseline: crate::TaskBaseline::default(),
         }
     }
 
@@ -1986,6 +1991,7 @@ impl Default for Task {
             execution_note: None,
             depth: TaskDepth::Deep,
             delivery_mode: DeliveryMode::PushBranch,
+            baseline: crate::TaskBaseline::default(),
         }
     }
 }

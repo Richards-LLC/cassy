@@ -589,6 +589,11 @@ fn worker_unresolved_credential_cwd_is_refused_cas_707a2() {
             "cd ~; (cd {p}; cd \"$UNSET_DIR\"; :); cat .config/neonctl/credentials.json",
             "cd ~; if false; then cd {p}; cd \"$UNSET_DIR\"; fi; cat .config/neonctl/credentials.json",
             "cd \"$UNSET_DIR\"; cat .config/neonctl/credentials.json",
+            // cas-7639: a piped group keeps its own directory change unsure,
+            // and a loop directory is judged at each value.
+            "cd {p}; { cd ~; cd {p}; } | cat; cd ~; for f in a; do echo $f | cat; done; cat .config/neonctl/credentials.json",
+            "cd {p}; { cd ~; :; } && for f in a; do echo $f | cat; done; cat .config/neonctl/credentials.json",
+            "for d in {p} ~; do cd $d; cat .config/neonctl/credentials.json; done",
             "cd ~; cd {p}; if false; then cd ..; fi; cd -; cat .config/neonctl/credentials.json",
             "cd ~; true || { :; cd {p}; }; cat .config/neonctl/credentials.json",
             "cd ~; for x in a; do D={p}; done; cd \"$D\"; cat .config/neonctl/credentials.json",
@@ -602,6 +607,7 @@ fn worker_unresolved_credential_cwd_is_refused_cas_707a2() {
         ],
         &[
             "cd \"$UNSET_DIR\" && git status",
+            "cd ~; cd {p}; cd ~; for f in a; do grep x $f | head; done; cd - >/dev/null; rg -n needle .",
             // GH #2473, #2497: a known return directory and a payload
             // argument are not unresolved credential directories.
             "cd {p}; cd ~; cd \"$OLDPWD\" && rg -n needle .",
@@ -669,14 +675,12 @@ fn worker_dependency_logging_after_a_literal_cd_is_allowed_gh_2171() {
     let (project_dir, artifacts) = (project.path().display(), config_home.path().join("artifacts"));
     let audit = format!("A='{}'; cd '{project_dir}'; {logging}", artifacts.display());
     assert_eq!(denial(run(&audit)), None, "{audit}");
-    // cas-9bae: only a leading literal assignment binds for writes, and
-    // `export` or a PATH definition may rebind any name.
-    for unbound in [
-        format!("cd '{project_dir}'; A='{}'; {logging}", artifacts.display()),
-        format!("A='{}'; export PATH=\"/opt/node@26/bin:$PATH\"; cd '{project_dir}'; {logging}", artifacts.display()),
-    ] {
-        assert!(denial(run(&unbound)).is_some(), "{unbound}");
-    }
+    // cas-7639: the assignment also binds after another statement.
+    let after_cd = format!("cd '{project_dir}'; A='{}'; {logging}", artifacts.display());
+    assert_eq!(denial(run(&after_cd)), None, "{after_cd}");
+    // cas-9bae: a PATH definition leaves no name bound.
+    let unbound = format!("A='{}'; export PATH=\"/opt/node@26/bin:$PATH\"; cd '{project_dir}'; {logging}", artifacts.display());
+    assert!(denial(run(&unbound)).is_some(), "{unbound}");
     for read in [
         "cd \"$WORKSPACE_DIR\"; S=~/.config/neonctl; cat \"$S/credentials.json\"",
         "cd ~; S=.config/neonctl; cat \"$S/credentials.json\"",

@@ -270,6 +270,7 @@ impl SyncSummary {
         self.knowledge_embedded = knowledge.embedded;
         self.knowledge_deferred = knowledge.knowledge_deferred;
         self.quality_deferred = knowledge.quality_deferred;
+        self.errors.extend(knowledge.errors);
         self
     }
 

@@ -560,6 +560,14 @@ pub fn record_demoted(input: Option<&HookInput>, cas_root: &Path, reason: &str) 
     }
 }
 
+/// The Bash write targets H-33 judges: as the command spells them, and as the
+/// workspace guard resolved them.
+fn secret_write_targets(command: &str, cwd: &str) -> Vec<String> {
+    let mut targets = bash_write_targets(command);
+    targets.extend(shell_effects::resolved_writes(command, Path::new(cwd)).writes.into_iter().map(|(path, _)| path));
+    targets
+}
+
 /// The native entry's fail-open answer when the hook cannot run with its stores: the guards
 /// that need none, then the default secret-file patterns (R5).
 pub fn pre_tool_without_stores(input: &HookInput) -> HookOutput {
@@ -573,7 +581,7 @@ pub fn pre_tool_without_stores(input: &HookInput) -> HookOutput {
         .as_ref()
         .and_then(|tool_input| tool_input.get("command").and_then(|command| command.as_str()))
         .filter(|_| input.tool_name.as_deref() == Some("Bash"))
-        .map(bash_write_targets)
+        .map(|command| secret_write_targets(command, &input.cwd))
         .unwrap_or_default()
         .into_iter()
         .map(|target| Path::new(&input.cwd).join(target).to_string_lossy().into_owned())
@@ -1623,7 +1631,7 @@ fn handle_pre_tool_use_checked(
                 .tool_input
                 .as_ref()
                 .and_then(|ti| ti.get("command").and_then(|v| v.as_str()))
-                .map(bash_write_targets)
+                .map(|command| secret_write_targets(command, &input.cwd))
                 .unwrap_or_default()
                 .into_iter()
                 .map(|target| {

@@ -345,7 +345,7 @@ fn passing_summary_count(log: &str) -> Result<u64> {
     let ansi = regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]")?;
     let log = ansi.replace_all(log, "");
     let summary = regex::Regex::new(
-        r"(?m)^ *Summary +\[[^\r\n]*\] +([0-9]+) tests? run: ([0-9]+) passed(?:, [^\r\n]*)?$",
+        r"(?m)^ *Summary +\[[^\r\n]*\] +(([0-9/]+) tests? run: ([0-9]+) passed([^\r\n]*))$",
     )?;
     let summaries = summary.captures_iter(&log).collect::<Vec<_>>();
     if summaries.len() != 1 {
@@ -353,23 +353,28 @@ fn passing_summary_count(log: &str) -> Result<u64> {
         // summary; only its "Selected test log" isolates the requested run.
         bail!("log must contain exactly one selected nextest summary; pass the \"Selected test log\" path worker-check prints, not its full output");
     }
-    let run: u64 = summaries[0][1].parse()?;
-    let count: u64 = summaries[0][2].parse()?;
-    if count == 0 || count != run {
-        bail!("log must show a nonzero selection with every executed test passed");
+    // Slow and leaky tests passed; a retried or timed-out one did not pass cleanly.
+    let clean = regex::Regex::new(r"^(?: \([0-9]+ (?:slow|leaky)(?:, [0-9]+ (?:slow|leaky))*\))?(?:, [0-9]+ skipped)?$")?;
+    let count: u64 = summaries[0][3].parse()?;
+    if count == 0 || summaries[0][2] != summaries[0][3] || !clean.is_match(&summaries[0][4]) {
+        bail!("log must show a nonzero selection with every executed test passed, but nextest reported \"{}\"", &summaries[0][1]);
     }
     Ok(count)
 }
 
-/// cas-289b: a selected-test log's nextest PASS and Summary lines.
+/// Whether nextest reported a pass on this line. It labels a passing test
+/// that left a process holding its output `LEAK`.
+fn is_pass_line(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("PASS [") || line.starts_with("LEAK [")
+}
+
+/// cas-289b: a selected-test log's nextest pass and Summary lines.
 fn passing_run_lines(log: &str) -> String {
     let ansi = regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("ANSI pattern");
     let log = ansi.replace_all(log, "");
     log.lines()
-        .filter(|line| {
-            let line = line.trim_start();
-            line.starts_with("PASS [") || line.starts_with("Summary [")
-        })
+        .filter(|line| is_pass_line(line) || line.trim_start().starts_with("Summary ["))
         .map(str::trim_end)
         .collect::<Vec<_>>()
         .join("\n")
@@ -395,7 +400,7 @@ fn passing_run_proves(tree: (&Path, &str), run: &str, package: &str, harness: Op
         Some(harness) => format!("{name}::{harness}"),
         None => name.to_string(),
     };
-    let line = regex::Regex::new(r"^ *PASS +\[[^\]]*\] +(?:\( *[0-9]+/ *[0-9]+\) +)?(\S+) +(\S+)$").expect("PASS line");
+    let line = regex::Regex::new(r"^ *(?:PASS|LEAK) +\[[^\]]*\] +(?:\( *[0-9]+/ *[0-9]+\) +)?(\S+) +(\S+)$").expect("PASS line");
     let passes = run.lines().filter_map(|text| line.captures(text)).collect::<Vec<_>>();
     let summary = passing_summary_count(run)?;
     if summary != count || passes.len() as u64 != count {
@@ -415,7 +420,7 @@ fn unmatched_filter_terms<'a>(filter: &'a str, log: &str) -> Vec<&'a str> {
     if terms.len() < 2 {
         return Vec::new();
     }
-    let line = regex::Regex::new(r"^ *PASS +\[[^\]]*\] +(?:\( *[0-9]+/ *[0-9]+\) +)?\S+ +(\S+)$").expect("PASS line");
+    let line = regex::Regex::new(r"^ *(?:PASS|LEAK) +\[[^\]]*\] +(?:\( *[0-9]+/ *[0-9]+\) +)?\S+ +(\S+)$").expect("PASS line");
     let run = passing_run_lines(log);
     let names = run.lines().filter_map(|text| line.captures(text)).map(|pass| pass[1].to_string()).collect::<Vec<_>>();
     terms.into_iter().filter(|term| !names.iter().any(|name| stability::rust::filter_matches(term, name))).collect()
@@ -777,7 +782,7 @@ pub fn record_supervisor_test(
             let suffix = format!(" {binary} {}", test.identity.name);
             log.lines().any(|line| {
                 let line = line.trim_end();
-                line.trim_start().starts_with("PASS [") && line.ends_with(&suffix)
+                is_pass_line(line) && line.ends_with(&suffix)
             })
         });
         if !names_passed(&log) {

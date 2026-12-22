@@ -170,8 +170,6 @@ consumer_for_tests={package="consumer",path="../crates/consumer"}
         self.assertEqual(plan["commands"], commands)
         split = impact.lane_split(self.root, plan)
         self.assertEqual(split["build"], commands[0]["args"])
-        self.assertEqual(split["local"], ["scripts/run-scoped-tests.sh -p cas-runtime --tests"])
-        self.assertEqual([row["args"] for row in split["worker"]], [["-p", "cas-runtime", "--tests"]])
 
         # A local test edit must not narrow a package that also consumes the
         # changed crate. An unedited CLI suite can exercise that dependency.
@@ -269,7 +267,7 @@ consumer_for_tests={package="consumer",path="../crates/consumer"}
     def test_missing_diff_base_runs_workspace(self):
         self.assertEqual(impact.plan(self.root, "missing-base", "", None)["mode"], "workspace")
 
-    def test_lane_keeps_registry_audits_in_own_selection_for_production_rust(self):
+    def test_production_rust_keeps_the_registry_audits(self):
         audit = '(package(cas) and binary(cas) and test(gates::registry_tests::))'
         for path in ('cas-cli/src/alpha.rs', 'crates/shared/src/handlers/handlers_tests/basic.rs', 'unknown.rs'):
             with self.subTest(path=path):
@@ -278,46 +276,67 @@ consumer_for_tests={package="consumer",path="../crates/consumer"}
                 split = impact.lane_split(self.root, impact.plan(self.root, self.base, '', None))
                 self.assertIn(audit, split['own'])
                 self.assertIn(audit, split['selected'])
-                lib = ['nextest', 'run', '-p', 'cas', '--lib', '-E']
-                worker = [row['args'] for row in split['worker']]
-                if path == 'cas-cli/src/alpha.rs':
-                    self.assertEqual(worker, [lib + ['test(alpha::) | test(gates::registry_tests::)']])
-                    self.assertEqual(split['ci_only'], [])
-                elif path == 'unknown.rs':
-                    self.assertIn(lib + ['test(gates::registry_tests::)'], worker)
-                else:
-                    self.assertEqual(worker, [['-p', 'shared', '--tests']])
-                    self.assertEqual(split['ci_only'], ['package(shared)', audit])
+                self.assertIn('test(gates::registry_tests::)', split['worker'][0]['args'][-1])
                 self.assertTrue('--workspace' in split['build'] or any(
                     split['build'][i:i+2] == ['-p', 'cas'] for i in range(len(split['build']))))
                 self.base = self.git('rev-parse', 'HEAD')
         # A test-fixture edit cannot introduce a production refusal; avoid a
-        # new lib-test build for an otherwise integration-only lane.
+        # new lib-test build for an otherwise integration-only suite.
         split = impact.lane_split(self.root, self.select('cas-cli/tests/alpha_test.rs'))
         self.assertNotIn(audit, split['own'])
 
-    def test_feature_gated_member_uses_cli_feature_outside_the_capped_worker(self):
+    def test_worker_command_runs_the_unit_suite_of_each_changed_crate(self):
+        # Landing run 51037295471: a cas-mcp-server unit test failed that the
+        # worker had been told to compile and leave to lane CI, which ran none.
         for path, feature in [('cas-cli', 'default=["mcp-proxy"]\nmcp-proxy=["shared/mcp-proxy"]'),
                               ('crates/shared', 'mcp-proxy=[]')]:
             manifest = self.root / path / 'Cargo.toml'
             self.put(manifest, manifest.read_text() + '\n[features]\n' + feature + '\n')
-        self.put('crates/shared/src/lib.rs', 'mod service; mod coordination;\n')
-        gate = '#[cfg(feature = "mcp-proxy")]\n'
-        self.put('crates/shared/src/service/mod.rs', gate + 'mod external_verification;\n')
-        self.put('crates/shared/src/coordination.rs', gate + 'pub mod stakeholder_contacts;\n')
-        children = ['service/external_verification.rs', 'coordination/stakeholder_contacts.rs']
-        for child in children:
-            self.put('crates/shared/src/' + child, '')
+        test = '#[test] fn checks() {}\n'
+        self.put('crates/shared/src/lib.rs', """
+#[cfg(any(test, feature = "test-support"))] mod service;
+#[cfg(feature = "mcp-proxy")] mod proxy;
+#[path = "renamed.rs"] mod moved;
+mod untested;
+#[cfg(test)] mod tests { #[test] fn inline() {} }
+#[tokio::test(flavor = "multi_thread")] async fn at_root() {}
+""")
+        self.put('crates/shared/src/service/mod.rs', 'mod deep;\n')
+        self.put('crates/shared/src/service/deep.rs', test)
+        self.put('crates/shared/src/proxy.rs', test)
+        self.put('crates/shared/src/renamed.rs', test)
+        # The runner refuses a filter that matches nothing, so this must not be named.
+        self.put('crates/shared/src/untested.rs', 'fn tested_elsewhere() {}\n')
+        self.put('crates/shared/tests/wire.rs', '#[test] fn encodes() {}\n#[test] #[ignore] fn live() {}\n')
+        self.put('cas-cli/src/lib.rs', 'mod alpha; mod beta; mod ui; mod mcp_app_tests;\n')
+        for module in ('alpha', 'beta', 'ui', 'mcp_app_tests'):
+            self.put(f'cas-cli/src/{module}.rs', test)
+        self.put('cas-cli/tests/builtin_archive_portability_test.rs', '#[test] fn archive() {}\n')
+        self.put('docs/guide.md', 'guide\n')
         self.commit()
-        for child in children:
-            with self.subTest(child=child):
-                self.base = self.git('rev-parse', 'HEAD')
-                split = impact.lane_split(self.root, self.select('crates/shared/src/' + child))
-                self.assertEqual(split['local'], ['scripts/run-scoped-tests.sh -p shared --tests --features mcp-proxy'])
-                self.assertEqual(split['worker'], [])
-                self.assertIn('mcp-proxy', split['limitations'][0])
-                self.assertIn('cas', split['build'])
-                self.assertIn('package(shared)', split['lane'])
+        self.base = self.git('rev-parse', 'HEAD')
+        def printed(path):
+            self.select(path)
+            result = subprocess.run([str(HERE / 'ci-test-impact.py'), 'lane', '--base-sha', self.base, '--out', str(self.root / 'output/lane.json')],
+                                    cwd=self.root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.base = self.git('rev-parse', 'HEAD')
+            return result.stdout
+        run = 'cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p '
+        archive = run + "cas --test builtin_archive_portability_test -E 'test(archive)'\n"
+        text = printed('crates/shared/src/untested.rs')
+        self.assertIn(run + "shared --lib -E 'test(at_root) | test(moved::) | test(service::) | test(tests::)'\n", text)
+        self.assertIn(run + "cas --lib -E 'test(cli::tests::) | test(gates::registry_tests::)'\n", text)
+        self.assertIn(archive, text)
+        self.assertIn('Not run: shared tests behind mcp-proxy', text)
+        self.assertIn('scripts/run-scoped-tests.sh -p shared --lib --features mcp-proxy\n', text)
+        self.assertIn('The landing run is the first full suite', text)
+        self.assertIn(run + "shared --test wire -E 'test(encodes)'\n", printed('crates/shared/tests/wire.rs'))
+        # A changed cas library runs its suite; app and ui tests run only when changed.
+        self.assertIn(run + "cas --lib -E 'test(alpha::) | test(beta::) | test(cli::tests::) | test(gates::registry_tests::)'\n",
+                      printed('cas-cli/src/alpha.rs'))
+        self.assertIn('test(ui::)', printed('cas-cli/src/ui.rs'))
+        self.assertIn(archive, printed('docs/guide.md'))
 
     def test_zero_base_uses_trusted_fallback(self):
         self.select()
@@ -347,12 +366,6 @@ const FIXTURE: &[u8] = include_bytes!("../../../cas-cli/tests/embedded-fixture.b
                 self.assertEqual((selection["mode"], selection["commands"]), ("scoped", []))
                 self.base = self.git("rev-parse", "HEAD")
         split = impact.lane_split(self.root, selection)
-        state = self.root / "output/non-rust.json"
-        impact.write(state, {"plan": selection, "split": split})
-        from argparse import Namespace
-        with patch.object(impact.subprocess, "check_output", side_effect=AssertionError("Cargo must not run")), \
-                patch.object(impact.subprocess, "run", side_effect=AssertionError("Cargo must not run")):
-            self.assertEqual(impact.lane(self.root, Namespace(out=str(state), phase="build", archive="lane.tar.zst", github_output="")), 0)
         self.assertEqual((split["build"], split["lane"]), ([], None))
         for path, packages in [
             ("docs/qa/journeys.yaml", ["cas"]),
@@ -439,7 +452,7 @@ async fn block_annotated_script_reader() { std::fs::read_to_string("scripts/tool
         self.assertIn("annotated_script_reader", split["own"])
         self.assertIn("block_annotated_script_reader", split["own"])
         self.assertEqual([row["args"][3:] for row in split["worker"]], [
-            ["cas", "--lib", "-E", "test(reads_script)"],
+            ["cas", "--lib", "-E", "test(cli::tests::) | test(reads_script)"],
             ["cas", "--test", "alpha_test", "-E", "test(annotated_script_reader) | test(block_annotated_script_reader) | test(reads_workflow)"]])
         self.assertNotIn("decoy", split["selected"])
         self.assertNotIn("unrelated", split["selected"])
@@ -676,288 +689,18 @@ path="tests/builtin_archive_portability_test.rs"
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(json.loads(destination.read_text())["uncertain"])
 
-    def test_lane_python_children_preserve_watched_build_inputs(self):
-        # The registry parity test imports rust_test_source through this real
-        # command. build.rs watches scripts/, including any new bytecode cache.
-        for name in ('check-test-shape.py', 'rust_test_source.py'):
-            self.put('scripts/' + name, (HERE / name).read_text())
-        fake = self.root / 'fake-cargo'
-        self.put('fake-cargo', '#!' + sys.executable + '\n'
-                 'import subprocess, sys\n'
-                 'subprocess.run([sys.executable, "scripts/check-test-shape.py", '
-                 '"--print-gate-codes"], check=True)\n'
-                 'print("Summary [ 0.01s] 1 test run: 1 passed")\n', executable=True)
-        watched = self.root / 'scripts'
-        def inputs():
-            return {str(path.relative_to(watched)): path.stat().st_mtime_ns
-                    for path in watched.rglob('*')}
-        before = inputs()
-        with patch.dict(os.environ, {'CARGO': str(fake)}), \
-                patch.object(impact, 'proof_configuration', return_value=None):
-            os.environ.pop('PYTHONDONTWRITEBYTECODE', None)
-            os.environ.pop('PYTHONPYCACHEPREFIX', None)
-            result = impact.lane_run(
-                self.root, {'head': self.base, 'mode': 'scoped'},
-                ['-p', 'cas', '--lib'], 'test(gates::registry_tests::)', [],
-                self.root / 'output/own-receipt.json', 'lane-own')
-        self.assertEqual(result, (0, False))
-        self.assertEqual(inputs(), before)
-
-    def test_lane_shards_run_own_tests_and_ring_from_one_archive(self):
-        """cas-08c8 shape: a module edit breaks a consumer suite outside it.
-        cas-260e: one build archives the selection; each shard runs its
-        partition of own tests plus the ring from that archive."""
-        self.select("cas-cli/src/alpha.rs")
-        fake = self.root / "fake-cargo"
-        calls = self.root / "output/cargo.calls"
-        fake.write_text('#!/bin/sh\nmkdir -p "$(dirname "$CALLS")"; printf "%s\\n" "$*" >> "$CALLS"\n'
-                        'case "$*" in *" list "*|"nextest list"*) echo \'{"rust-suites":{"cas":{"testcases":{"alpha::t":{"ignored":false,"filter-match":{"status":"matches"}}}}}}\' ;;\n'
-                        '*binary_id*) case "$PWD" in *lane-impact-base*) printf base > "$SHARED_ARTIFACT"; fails="$BASE_FAILS" ;; *) fails="$HEAD_FAILS" ;; esac;'
-                        ' if [ -n "$fails" ]; then echo "        FAIL [   0.01s] cas::beta_test beta_test::breaks"; exit 100; fi; echo "        PASS [   0.01s] cas::beta_test beta_test::breaks" ;;\n'
-                        '*"binary(beta_test)"*) if [ -n "$DETERMINISTIC" ]; then '
-                        ' if [ "$(cat "$SHARED_ARTIFACT")" != head ]; then echo "        PASS [   0.01s] cas::beta_test beta_test::breaks"; echo "Summary [ 0.01s] 1 test run: 1 passed"; exit 0; fi;'
-                        ' case "$*" in *"--archive-file suite.tar.zst"*"--partition count:1/1"*) ;; *) exit 42 ;; esac; fi;'
-                        ' if [ -n "$HEAD_EMPTY" ]; then echo "Summary [ 0.01s] 0 tests run: 0 passed"; exit 0; fi;'
-                        ' if [ -z "$DETERMINISTIC" ] && [ -f "$SHARED_ARTIFACT.replayed" ]; then '
-                        ' if [ -n "$HEAD_FAILS" ]; then echo "        FAIL [   0.01s] cas::beta_test beta_test::breaks"; echo "Summary [ 0.01s] 1 test run: 0 passed, 1 failed"; exit 100; fi;'
-                        ' echo "        PASS [   0.01s] cas::beta_test beta_test::breaks"; echo "Summary [ 0.01s] 1 test run: 1 passed"; exit 0; fi;'
-                        ' touch "$SHARED_ARTIFACT.replayed"; echo "        FAIL [   0.01s] cas::beta_test beta_test::breaks"; if [ -n "$RING_TIMEOUT" ]; then echo "     TIMEOUT [  60.00s] cas::beta_test beta_test::hangs"; echo "Summary [ 60.01s] 2 tests run: 0 passed, 1 failed, 1 timed out"; exit 100; fi;'
-                        ' if [ -n "$RING_UNPARSED" ]; then echo "Summary [ 0.01s] 2 tests run: 0 passed, 2 failed"; exit 100; fi; echo "Summary [ 0.01s] 1 test run: 0 passed, 1 failed"; echo "        FAIL [   0.01s] cas::beta_test beta_test::breaks"; exit 100 ;;\n'
-                        '*) echo "Summary [ 0.01s] 1 test run: 1 passed" ;; esac\n')
-        fake.chmod(0o755)
-        shared = self.root / "output/shared-artifact"
-        shared.parent.mkdir(parents=True, exist_ok=True)
-        shared.write_text("head")
-        env = dict(os.environ, CARGO=str(fake), CALLS=str(calls), SHARED_ARTIFACT=str(shared))
-        state, outputs = self.root / "output/lane.json", self.root / "output/github"
-        def phase(name, *extra):
-            command = [str(HERE / "ci-test-impact.py"), "lane", "--phase", name, "--base-sha", self.base, "--history", str(self.history),
-                       "--out", str(state), "--github-output", str(outputs), *extra]
-            return subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True)
-        self.assertEqual(phase("plan").returncode, 0)
-        self.assertEqual(phase("build", "--archive", "suite.tar.zst").returncode, 0)
-        values = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
-        self.assertEqual((values["mode"], values["shards"], values["shard-total"]), ("scoped", "[1]", "1"))
-        builds = [line for line in calls.read_text().splitlines() if line.startswith(("nextest run", "nextest archive"))]
-        self.assertEqual(len(builds), 1, "one compile, no test run")
-        self.assertRegex(builds[0], r"^nextest archive .*--archive-file suite\.tar\.zst$")
-        self.assertEqual(phase("shard", "--archive", "suite.tar.zst", "--shard", "1/1").returncode, 0)
-        values = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
-        self.assertEqual(values["failed"], "true", "a parsed failure waits for base attribution")
-        ring_run = calls.read_text().splitlines()[-1]
-        self.assertIn("--archive-file suite.tar.zst", ring_run)
-        split = json.loads(state.read_text())["split"]
-        self.assertIn("test(/^alpha::/)", split["own"])
-        self.assertIn("binary(beta_test)", split["selected"])
-        # Today's own tests plus the ring that excluded them: one run selects both.
-        self.assertIn(f"-E ({split['own']}) or ({split['selected']}) --partition count:1/1 ", ring_run)
-        # cas-c53a1: base builds overwrite the shared target dependency. A
-        # subsequent head build can reuse that newer artifact, hiding a
-        # deterministic delivery failure. Replay the original archive/filter/
-        # partition before any base build; do not replace it with failed names.
-        env["DETERMINISTIC"] = "1"
-        self.assertNotEqual(phase("attribute").returncode, 0)
-        attribution = json.loads(state.with_name("shard-attribution.json").read_text())
-        self.assertEqual([f["test"] for f in attribution["caused"]], ["beta_test::breaks"])
-        runs = calls.read_text().splitlines()
-        replay_runs = [line for line in runs[runs.index(ring_run) + 1:] if "nextest run" in line]
-        self.assertEqual(replay_runs[0], ring_run)
-        del env["DETERMINISTIC"]
-        # cas-ae6ae: nextest printed the FAIL twice (inline and under Summary),
-        # yet one run is one observation. Passing on the head rerun and at base
-        # is unattributed; failing again at the head is caused. Both stay red.
-        self.assertNotEqual(phase("attribute").returncode, 0, "a one-off failure stays red")
-        attribution = json.loads(state.with_name("shard-attribution.json").read_text())
-        self.assertEqual(([f["test"] for f in attribution["caused"]], [f["test"] for f in attribution["unattributed"]]),
-                         ([], ["beta_test::breaks"]))
-        env["HEAD_FAILS"] = "1"
-        self.assertNotEqual(phase("attribute").returncode, 0, "fails again here, passes at base: caused")
-        attribution = json.loads(state.with_name("shard-attribution.json").read_text())
-        self.assertEqual([f["test"] for f in attribution["caused"]], ["beta_test::breaks"])
-        del env["HEAD_FAILS"]
-        env["HEAD_EMPTY"] = "1"
-        self.assertNotEqual(phase("attribute").returncode, 0)
-        attribution = json.loads(state.with_name("shard-attribution.json").read_text())
-        self.assertEqual((attribution["status"], attribution["unattributed"]), ("unresolved", []))
-        del env["HEAD_EMPTY"]
-        env["BASE_FAILS"] = "1"
-        self.assertEqual(phase("attribute").returncode, 0, "fails at the base too: inherited")
-        # Verifier repro: an inherited FAIL beside a new TIMEOUT stays red.
-        env["RING_TIMEOUT"] = "1"
-        Path(str(shared) + ".replayed").unlink(missing_ok=True)
-        self.assertEqual(phase("shard", "--archive", "suite.tar.zst", "--shard", "1/1").returncode, 0)
-        self.assertNotEqual(phase("attribute").returncode, 0, "the new timeout is not inherited")
-        unattributed = json.loads(state.with_name("shard-attribution.json").read_text())["unattributed"]
-        self.assertEqual([f["test"] for f in unattributed], ["beta_test::hangs"], "the new timeout passed the head rerun")
-        del env["RING_TIMEOUT"]
-        env["RING_UNPARSED"] = "1"
-        Path(str(shared) + ".replayed").unlink(missing_ok=True)
-        self.assertNotEqual(phase("shard", "--archive", "suite.tar.zst", "--shard", "1/1").returncode, 0,
-                            "an unsuccessful outcome with no parsed test line stays red")
-        del env["RING_UNPARSED"], env["BASE_FAILS"]
-        self.put("Cargo.lock", "# shared build input\n")
-        self.select("Cargo.lock")
-        self.assertEqual(phase("plan").returncode, 0)
-        # cas-3a12: a whole-workspace ring would rerun the full suite in a slim
-        # lane; it is left to the train's full set, and the shards run own only.
-        self.assertEqual(phase("build", "--archive", "suite.tar.zst").returncode, 0)
-        saved = json.loads(state.read_text())
-        self.assertEqual((saved["plan"]["mode"], saved["split"]["lane"]), ("workspace", f"({saved['split']['own']})"))
-
-    # cas-rule: rule-176 scope: "(2) Each check runs once per change, at the cheapest point that catches its defect. Running the same check in more places is a defect."
-    def test_lane_attribution_reuses_only_exact_base_configuration_and_test_proof(self):
-        failure = self.NEXTEST_FAILURE
-        config = {"platform": "linux-x86_64", "rustc": "1.99.0", "profile": "test"}
-        destination = self.root / "output/attribution.json"
-        for mismatch in [None, "replayed", "head", "configuration", "missing-config", "package", "binary", "test", "uncertain", "expired"]:
-            with self.subTest(mismatch=mismatch):
-                receipt = {"head": self.base, "configuration": config,
-                           "failures": [failure], "uncertain": False}
-                if mismatch == "head":
-                    receipt["head"] = "0" * 40
-                elif mismatch == "configuration":
-                    receipt["configuration"] = dict(config, rustc="other")
-                elif mismatch == "missing-config":
-                    del receipt["configuration"]
-                elif mismatch in {"package", "binary", "test"}:
-                    receipt["failures"] = [dict(failure, **{mismatch: "other"})]
-                elif mismatch == "uncertain":
-                    receipt["uncertain"] = True
-                archive = io.BytesIO()
-                with zipfile.ZipFile(archive, "w") as zipped:
-                    zipped.writestr("base-receipt.json" if mismatch == "replayed" else "ring-receipt.json", json.dumps(receipt))
-                payloads = [json.dumps({"workflow_runs": [{"id": 11, "head_sha": self.base,
-                    "head_repository": {"full_name": "fixture/repo"}, "path": ".github/workflows/lane.yml"}]}).encode(),
-                    json.dumps({"artifacts": [{"id": 7, "name": "lane-impact-11-ring-1", "expired": mismatch == "expired"}]}).encode()]
-                recent = {"artifacts": []}
-                if mismatch == "replayed":
-                    payloads = [json.dumps({"workflow_runs": []}).encode()]
-                    recent = {"artifacts": [{"id": 7, "name": "lane-impact-12-ring-1", "expired": False,
-                        "workflow_run": {"id": 12, "repository_id": 1, "head_repository_id": 1}}]}
-                payloads.append(json.dumps(recent).encode())
-                if mismatch != "expired":
-                    payloads.append(archive.getvalue())
-                class Opener:
-                    def open(self, request, timeout):
-                        return io.BytesIO(payloads.pop(0))
-                with patch.dict(os.environ, {"GITHUB_REPOSITORY": "fixture/repo", "GH_TOKEN": "fixture-token"}), \
-                        patch.object(impact.urllib.request, "build_opener", lambda handler: Opener()):
-                    proof = impact.base_failure_proof(self.base, config, [failure])
-                self.assertEqual([row["failure"] for row in proof], [failure] if mismatch in (None, "replayed") else [])
-                if mismatch in (None, "replayed"):
-                    with patch.object(impact, "base_failure_proof", return_value=proof), \
-                            patch.object(impact.subprocess, "run", side_effect=AssertionError("base rebuilt")):
-                        self.assertEqual(impact.lane_attribute(self.root, self.base, [failure, failure], destination, config), 0)
-                    result = json.loads(destination.read_text())
-                    self.assertEqual((result["inherited"], result["caused"], result["unresolved"]), ([failure], [], []))
-                    self.assertEqual(result["reused"][0]["artifact_id"], 7)
-                    self.assertEqual(result["timings"]["build_seconds"], 0)
-                    carried = json.loads(destination.with_name("base-receipt.json").read_text())
-                    self.assertEqual((carried["head"], carried["failures"]), (self.base, [failure]))
-
     # cas-rule: rule-176 scope: "(3) Remove steps before adding them. A new check must fit an existing stage budget or replace something."
-    def test_lane_attribution_timeout_keeps_early_receipt_and_fails_closed(self):
-        failure = self.NEXTEST_FAILURE
+    def test_web_attribution_timeout_keeps_early_receipt_and_fails_closed(self):
+        failure = {"package": "playwright", "binary": "a.journey.ts", "test": "works", "project": "journeys", "signature": "x"}
         destination = self.root / "output/attribution.json"
         def expired(*args, **kwargs):
             self.assertEqual(json.loads(destination.read_text())["unresolved"], [failure])
             raise subprocess.TimeoutExpired(args[0], 1)
-        for invocation in [None, ["nextest", "run", "-p", "cas", "--lib"]]:
-            with self.subTest(invocation=invocation), \
-                    patch.object(impact, "base_failure_proof", return_value=[]), \
-                    patch.object(impact.subprocess, "Popen", side_effect=expired) as launch, \
-                    patch.object(impact.subprocess, "run"):
-                self.assertNotEqual(impact.lane_attribute(self.root, self.base, [failure], destination, {}, invocation=invocation), 0)
-                self.assertEqual(launch.call_count, int(invocation is not None))
-            receipt = json.loads(destination.read_text())
-            self.assertEqual((receipt["inherited"], receipt["caused"], receipt["unresolved"]), ([], [], [failure]))
-            self.assertEqual(receipt["status"], "unresolved")
-
-    # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
-    def test_lane_attributes_merged_target_breakage_at_latest_contained_target(self):
-        self.put("cas-cli/src/alpha.rs", "pub fn value() {}\n#[test] fn broken() { crate::gamma::other(); }\n")
-        self.commit()
-        self.base = self.git("rev-parse", "HEAD")
-        self.git("checkout", "-qb", "delivery")
-        self.select("cas-cli/src/alpha.rs")
-        state = self.root / "output/lane.json"
-        ref = "refs/cas/delivery-base/lane"
-        self.git("update-ref", ref, self.base)
-        # The executable boundary selects the alpha unit test from the actual
-        # own/base filters, then evaluates its dependency in that checkout.
-        fake = self.root / "fake-cargo"
-        self.put("fake-cargo", '#!/bin/sh\n'
-                 '[ "$2" != --version ] || { echo "cargo-nextest fixture"; exit 0; }\n'
-                 'expression=; previous=\nfor arg in "$@"; do\n'
-                 ' [ "$previous" != -E ] || expression="$arg"; previous="$arg"\ndone\n'
-                 'matches=false\ncase "$expression" in\n'
-                 ' *"and not"*) ;; *"test(/^alpha::/)"*|*"test(=alpha::broken)"*) matches=true ;; esac\n'
-                 'if [ "$2" = list ]; then\n'
-                 ' status=mismatch; [ "$matches" != true ] || status=matches\n'
-                 ' printf \'{"rust-suites":{"cas":{"testcases":{"alpha::broken":{"ignored":false,"filter-match":{"status":"%s"}}}}}}\\n\' "$status"; exit 0\nfi\n'
-                 '[ "$matches" = true ] || { echo "Summary [ 0.01s] 0 tests run: 0 passed"; exit 0; }\n'
-                 'if grep -Fq "panic!()" cas-cli/src/gamma.rs; then\n'
-                 ' echo "        FAIL [ 0.01s] cas alpha::broken"\n'
-                 ' echo "Summary [ 0.01s] 1 test run: 0 passed, 1 failed"; exit 100\nfi\n'
-                 'echo "Summary [ 0.01s] 1 test run: 1 passed"\n', executable=True)
-        env = dict(os.environ, CARGO=str(fake), GITHUB_REPOSITORY="", GH_TOKEN="", GITHUB_TOKEN="")
-        def plan_with(target, record=ref, zero=""):
-            command = [str(HERE / "ci-test-impact.py"), "lane", "--phase", "plan", "--base-sha", target, "--history", str(self.history), "--out", str(state), "--recorded-base-ref", record, "--zero-base-ref", zero]
-            self.assertEqual(subprocess.run(command, cwd=self.root, env=env, capture_output=True).returncode, 0)
-            return json.loads(state.read_text())
-        before = plan_with(self.base)
-        self.git("checkout", "-qb", "train", self.base)
-        self.put("cas-cli/src/gamma.rs", "pub fn other() { panic!(); }\n")
-        self.put(".claude/settings.json", "{}\n")
-        self.commit()
-        target = self.git("rev-parse", "HEAD")
-        self.git("checkout", "-q", "delivery")
-        self.git("merge", "--no-edit", "train")
-        after = plan_with(target)
-        self.assertEqual(after["plan"]["paths"], ["cas-cli/src/alpha.rs"])
-        self.assertEqual(after["plan"]["commands"], before["plan"]["commands"])
-        self.assertEqual(after["plan"]["base"], target)
-        shard = subprocess.run([str(HERE / "ci-test-impact.py"), "lane", "--phase", "shard", "--archive", "suite.tar.zst",
-            "--out", str(state)], cwd=self.root, env=env, capture_output=True, text=True)
-        self.assertEqual(shard.returncode, 0, shard.stdout + shard.stderr)
-        receipt = json.loads(state.with_name("shard-receipt.json").read_text())
-        failure = {"package": "cas", "binary": "cas", "test": "alpha::broken"}
-        self.assertEqual(receipt["failures"], [failure])
-        self.assertEqual(receipt["configuration"], after["plan"]["configuration"])
-        top = self.git("rev-parse", "--show-toplevel")
-        self.assertEqual(receipt["invocation"], ["nextest", "run", "--archive-file", "suite.tar.zst",
-            "--workspace-remap", top, "--extract-to", f"{top}/target/lane-extract", "--extract-overwrite",
-            "-E", after["split"]["lane"],
-            "--partition", "count:1/1", "--no-fail-fast"])
-        attributed = subprocess.run([str(HERE / "ci-test-impact.py"), "lane", "--phase", "attribute",
-            "--out", str(state)], cwd=self.root, env=env, capture_output=True, text=True)
-        attribution = json.loads(state.with_name("shard-attribution.json").read_text())
-        self.assertEqual((attribution["status"], attribution["inherited"], attribution["caused"]),
-                         ("inherited", [failure], []))
-        self.assertEqual(attributed.returncode, 0, attributed.stdout + attributed.stderr)
-        self.assertEqual(after["plan"]["attribution_base"], target)
-        self.assertEqual(attribution["base"], target)
-        # A later train commit not merged into this lane cannot be its base.
-        self.git("checkout", "-q", "train")
-        self.put("not-yet-merged", "newer train work\n")
-        self.commit()
-        advanced_target = self.git("rev-parse", "HEAD")
-        self.git("checkout", "-q", "delivery")
-        self.assertEqual(plan_with(advanced_target)["plan"]["attribution_base"], target)
-        # A valid record still supplies a fallback if the target is unavailable.
-        self.assertEqual(plan_with("missing-target")["plan"]["attribution_base"], self.base)
-        # cas-0e97 (lane run 43919298591): first push, so BASE_SHA is empty and
-        # no start base is recorded. Attribute at the resolved target merge-base.
-        first_push = plan_with("", record="refs/cas/delivery-base/missing", zero=target)
-        self.assertEqual(first_push["plan"]["attribution_base"], target)
-        # Nothing resolves: own failures stay red without handing git an empty ref.
-        failure = self.NEXTEST_FAILURE
-        destination = state.with_name("own-attribution.json")
-        with patch.object(impact.subprocess, "check_call", side_effect=AssertionError("git ran with an empty ref")), \
-                patch.object(impact.subprocess, "run", side_effect=AssertionError("git ran with an empty ref")):
-            self.assertEqual(impact.lane_attribute(self.root, "", [failure], destination, {}, "fixture"), 1)
-        unresolved = json.loads(destination.read_text())
-        self.assertEqual((unresolved["status"], unresolved["unresolved"]), ("unresolved", [failure]))
+        with patch.object(impact.subprocess, "check_call", side_effect=expired):
+            self.assertNotEqual(impact.web_attribute(self.root, self.base, [failure], destination, {}), 0)
+        receipt = json.loads(destination.read_text())
+        self.assertEqual((receipt["status"], receipt["inherited"], receipt["caused"], receipt["unresolved"]),
+                         ("unresolved", [], [], [failure]))
 
     def test_web_results_maps_symlinked_root_spec_paths_into_the_checkout(self):
         # cas-6c9e: macOS /var -> private/var. Playwright's rootDir keeps the

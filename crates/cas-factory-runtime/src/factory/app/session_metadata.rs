@@ -155,7 +155,7 @@ pub fn persist_session_metadata_worker_hold_at(
 /// MCP servers share the same environment shape, so identity is corroborated
 /// against the metadata supervisor name before the timestamp is changed.
 pub fn record_supervisor_mcp_call() {
-    if std::env::var("CAS_AGENT_ROLE").ok().as_deref() != Some("supervisor") {
+    if !crate::harness_policy::is_supervisor_from_env() {
         return;
     }
     let Some(session) = std::env::var("CAS_FACTORY_SESSION")

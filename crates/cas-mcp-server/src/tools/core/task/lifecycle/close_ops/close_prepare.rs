@@ -2322,9 +2322,7 @@ impl CasCore {
         // A trusted fast-lane receipt replaces batch QA, never its own approval.
         let depth_light = depth_light && !fast_lane_receipt_passed && !report_covered;
         // Check verification status if enabled
-        let is_factory_worker = std::env::var("CAS_AGENT_ROLE")
-            .map(|r| r.eq_ignore_ascii_case("worker"))
-            .unwrap_or(false)
+        let is_factory_worker = crate::harness_policy::is_worker_from_env()
             && std::env::var("CAS_FACTORY_MODE").is_ok();
         let verification_enabled = verification_configured
             && (report_covered

@@ -4,7 +4,7 @@
 use super::*;
 
 pub(super) fn waiting_for_admission(reason: &str) -> String {
-    format!("Waiting for build admission: {reason}.\nCapacity wait: keep the task in_progress and retain its lease. Do not set blocked, page the supervisor or arm retry reminders for capacity: a backgrounded run queues for a builder slot, starts when one frees and wakes you once with its result. Priority queues stay quiet, while disk waits share a supervisor notice after 20 minutes that updates only when waiting workers or reclaimable bytes change. Report an actual need for assistance immediately.")
+    format!("Waiting for build admission: {reason}.\nCapacity wait: keep the task in_progress and retain its lease. Do not set blocked, page the supervisor or arm retry reminders for capacity: a backgrounded run queues for a builder slot, starts when one frees and wakes you once with its result. Priority queues stay quiet, while disk waits share a supervisor notice after 20 minutes, or 5 when nothing is building, that updates only when waiting workers or reclaimable bytes change. Report an actual need for assistance immediately.")
 }
 
 /// A typed capacity refusal: retryable without rerunning anything before it.
@@ -170,7 +170,7 @@ pub fn acquire_slot(root: &Path, cap: usize) -> Result<BuilderSlot> {
 /// A worker's build never takes CAS_FACTORY_BUILD_GUARD=off. The worker role
 /// it runs under, or a live worker owning the checkout, makes it a worker's.
 pub(super) fn inspect_build(root: &Path, config: &crate::config::FactoryConfig, repo: &Path) -> crate::factory_build_guard::BuildGuardSnapshot {
-    let worker = std::env::var("CAS_AGENT_ROLE").is_ok_and(|role| role.trim().eq_ignore_ascii_case("worker"))
+    let worker = crate::harness_policy::is_worker_from_env()
         || crate::factory_worker_runs::worker_owned(root, repo);
     crate::factory_build_guard::inspect_build(root, config, worker)
 }

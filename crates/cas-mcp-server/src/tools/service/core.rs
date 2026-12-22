@@ -275,7 +275,7 @@ impl CasService {
                 priority: req.priority.unwrap_or(2),
                 task_type,
                 reviewer_origin: reviewer_origin.as_deref(),
-                is_worker: std::env::var("CAS_AGENT_ROLE").is_ok_and(|role| role == "worker"),
+                is_worker: crate::harness_policy::is_worker_from_env(),
             },
         )
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;

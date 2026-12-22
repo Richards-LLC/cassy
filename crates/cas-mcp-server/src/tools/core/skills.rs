@@ -840,8 +840,7 @@ impl CasCore {
             .map(|v| v.trim().to_ascii_lowercase())
             .filter(|v| !v.is_empty());
         if harness.is_none() {
-            let is_supervisor = std::env::var("CAS_AGENT_ROLE")
-                .is_ok_and(|r| r.eq_ignore_ascii_case("supervisor"));
+            let is_supervisor = crate::harness_policy::is_supervisor_from_env();
             let env_key = if is_supervisor {
                 "CAS_FACTORY_SUPERVISOR_CLI"
             } else {

@@ -80,7 +80,7 @@ pub(crate) fn worker_launch(
             .rev()
             .find_map(|(key, value)| (key == name).then(|| OsString::from(value)))
     };
-    if worker_value("CAS_AGENT_ROLE").as_deref() != Some("worker".as_ref()) {
+    if crate::pty::launch_role(worker_env) != Some(cas_types::AgentRole::Worker) {
         return Ok(None);
     }
     // Both the daemon's and the worker's view of HOME/XDG name stores.

@@ -455,7 +455,7 @@ fn handle_event_input<'a>(
     let mut input: HookInput = serde_json::from_str(&text)
         .map_err(|error| anyhow::anyhow!("Failed to parse hook input: {error}"))?;
     if input.agent_role.is_none() {
-        input.agent_role = std::env::var("CAS_AGENT_ROLE").ok();
+        input.agent_role = crate::harness_policy::role_name_from_env();
     }
     Ok(handle_hook_with_root(event, input, resolve_root)?)
 }

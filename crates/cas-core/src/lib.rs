@@ -17,6 +17,7 @@
 //! }
 //! ```
 
+pub mod agent_role;
 pub mod dedup;
 pub mod env_overlay;
 pub mod error;

@@ -251,9 +251,7 @@ impl CasCore {
             matches!(
                 agent.role,
                 crate::types::AgentRole::Supervisor | crate::types::AgentRole::Director
-            ) && crate::daemon::parse_agent_role_hint(
-                std::env::var("CAS_AGENT_ROLE").ok().as_deref(),
-            ) != Some(agent.role)
+            ) && crate::harness_policy::role_from_env() != Some(agent.role)
         }) && !self.has_server_internal_identity(agent_id)
         {
             return Err(McpError {
@@ -964,9 +962,7 @@ impl CasCore {
                 }
                 agent.machine_id = Some(crate::types::Agent::get_or_generate_machine_id());
 
-                let configured_role = crate::daemon::parse_agent_role_hint(
-                    std::env::var("CAS_AGENT_ROLE").ok().as_deref(),
-                );
+                let configured_role = crate::harness_policy::role_from_env();
                 if let Some(role) = configured_role {
                     agent.role = role;
                     agent.agent_type = match role {
@@ -1035,9 +1031,7 @@ impl CasCore {
             self.ensure_public_child_identity(&session_id, parent_id.as_deref(), agent_type_hint)?;
         }
 
-        let environment_role = crate::daemon::parse_agent_role_hint(
-            std::env::var("CAS_AGENT_ROLE").ok().as_deref(),
-        );
+        let environment_role = crate::harness_policy::role_from_env();
         let configured_role = match source {
             AgentIdentitySource::ServerInternal => role_hint.or(environment_role),
             // A typed registration request is explicit caller input. Ambient

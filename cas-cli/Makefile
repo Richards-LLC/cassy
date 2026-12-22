@@ -267,6 +267,7 @@ test-ci-tiers:
 	cd .. && python3 scripts/test-doc-fragments.py
 	cd .. && python3 scripts/test-check-call-shapes.py
 	cd .. && python3 scripts/test-check-assignee-matching.py
+	cd .. && python3 scripts/test-check-agent-role-reads.py
 	cd .. && python3 scripts/test-check-removed-terms.py
 	cd .. && python3 scripts/test-live-check-peer-collab.py
 	cd .. && python3 scripts/test-text-ablation.py

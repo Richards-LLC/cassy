@@ -5,7 +5,7 @@
 Run the tests that cover the code you touched; name each file or filter you ran.
 Compile and run your new tests before you park; CI is not the first compiler.
 
-Workers compile and test Rust only through the capped runner, at a clean commit: `cas factory worker-check --cas-root "$CAS_ROOT" -- -p <crate> --lib` (`--tests` when tests changed) compiles one crate; `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p <crate> [--lib|--test <harness>] -E 'test(<module::name>)'` runs named tests. Each run waits for the builder cap and host-pressure admission, runs one at a time per checkout and records a receipt (commit, crate, filter, pass count). Raw cargo builds and tests are refused; branch CI runs the full suite before merge.
+Workers compile and test Rust only through the capped runner, at a clean commit: `cas factory worker-check --cas-root "$CAS_ROOT" -- -p <crate> --lib` (`--tests` when tests changed) compiles one crate; `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p <crate> [--lib|--test <harness>] -E 'test(<module::name>)'` runs named tests. Each run waits for the builder cap and host-pressure admission, runs one at a time per checkout and records a receipt (commit, crate, filter, pass count). Raw cargo builds and tests are refused; the landing run is the first full suite.
 
 <!-- cas-src:begin -->
 `CONTRIBUTING` names the scoped commands.

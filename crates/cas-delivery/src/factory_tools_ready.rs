@@ -147,7 +147,7 @@ pub fn note_tools_listed(cas_root: &Path, request_id: &str) {
 /// The factory worker identity this process runs as, if it is one.
 pub(crate) fn record_from_environment(cas_root: &Path) {
     let (Ok(session), Ok(worker)) = (std::env::var("CAS_FACTORY_SESSION"), std::env::var("CAS_AGENT_NAME")) else { return };
-    if std::env::var("CAS_AGENT_ROLE").as_deref() != Ok("worker") {
+    if !crate::harness_policy::is_worker_from_env() {
         return;
     }
     record_from_environment_as(cas_root, &session, &worker, std::process::id());

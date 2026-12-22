@@ -54,7 +54,7 @@ pub mod registration;
 
 pub use registration::register_session_start_agent;
 pub use registration::{
-    apply_factory_worker_metadata, ensure_factory_process_owner, parse_agent_role_hint,
+    apply_factory_worker_metadata, ensure_factory_process_owner,
     register_with_role_reconciliation, stamp_harness_parent_fingerprint,
     supervisor_session_ended,
 };

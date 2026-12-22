@@ -6,7 +6,7 @@ pub use cas_delivery::factory_wire::protocol::{
 };
 pub use cas_delivery::factory_wire::session::{EndedSession, SessionEndOutcome, SessionInfo, daemon_identity_is_live};
 pub use cas_delivery::factory_wire::supervisor_commands::{
-    Birth, SavedRecord, SupervisorCommand, SupervisorCommandPhase, SupervisorCommandReceipt,
+    Birth, SavedRecord, SupervisorCommandPhase, SupervisorCommandReceipt,
 };
 
 #[cfg(test)]
@@ -19,3 +19,5 @@ pub use cas_delivery::factory_wire::protocol::{
 pub use cas_delivery::factory_wire::protocol::{
     OperatorReplyPayload, PROTOCOL_VERSION, WORK_EVENT_SCHEMA_VERSION, WorkEvent,
 };
+#[cfg(feature = "test-support")]
+pub use cas_delivery::factory_wire::supervisor_commands::SupervisorCommand;

@@ -1,5 +1,4 @@
 use crate::handlers::*;
-use crate::integration;
 
 pub(crate) fn detect_significant_activity(
     tool_name: &str,

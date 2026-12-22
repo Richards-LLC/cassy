@@ -452,7 +452,7 @@ pub fn test_728b_worker_stalled_suppressed_within_grace_window_then_fires_once_e
 /// cas-728b / cas-de95: `transcript_confirms_stall_for_path` — the pure
 /// decision behind the transcript-mtime confirmation gate. Missing telemetry
 /// must **not** confirm a stall (false auto-nudge root cause).
-// app-test #[test]
+#[test]
 pub fn test_728b_transcript_confirms_stall_for_path_freshness_decision() {
     use cas_mux::SupervisorCli;
     let tmp = tempfile::tempdir().unwrap();
@@ -571,7 +571,7 @@ pub fn test_9829_worker_stalled_threshold_is_configurable() {
 /// subagent events). Uses `set_transcript_age_override` so the suppression
 /// path is exercised end-to-end through `detect_changes_at` without a real
 /// SqliteAgentStore + filesystem round-trip.
-// app-test #[test]
+#[test]
 pub fn test_09d0_fresh_transcript_suppresses_stall_alert() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -606,7 +606,7 @@ pub fn test_09d0_fresh_transcript_suppresses_stall_alert() {
 
 /// Inverse of the above: a stale transcript (>= TRANSCRIPT_FRESH_WINDOW) does
 /// NOT suppress — the checkpoint-age verdict stands.
-// app-test #[test]
+#[test]
 pub fn test_09d0_stale_transcript_does_not_suppress_stall_alert() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -649,7 +649,7 @@ pub fn test_09d0_stale_transcript_does_not_suppress_stall_alert() {
 /// backgrounded `cargo test --no-fail-fast` gate, transcript cold for
 /// minutes because there is nothing to write while the shell blocks on
 /// `sleep`).
-// app-test #[test]
+#[test]
 pub fn test_7e85_in_flight_tool_call_suppresses_stall_alert() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -688,7 +688,7 @@ pub fn test_7e85_in_flight_tool_call_suppresses_stall_alert() {
 /// not stalled — the director's quiet notice fired all night for exactly
 /// these workers. Neither is a worker whose clone just took a commit (a
 /// Codex worker records no commit checkpoint).
-// app-test #[test]
+#[test]
 pub fn test_9bf6_worker_status_evidence_suppresses_false_stall() {
     for (evidence, why) in [
         ((true, None), "worker_status reports executing"),
@@ -725,7 +725,7 @@ pub fn test_9bf6_worker_status_evidence_suppresses_false_stall() {
 /// cas-9bf6 safety property: a worker with a cold transcript, no in-flight
 /// call, an idle harness (worker_status not `executing`) and only an old
 /// commit is genuinely wedged and is still flagged.
-// app-test #[test]
+#[test]
 pub fn test_9bf6_genuinely_wedged_worker_still_flagged() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -765,7 +765,7 @@ pub fn test_9bf6_genuinely_wedged_worker_still_flagged() {
 /// about the in-flight override being `false`, so this test fails loudly if
 /// a future change makes "no override present" accidentally default to
 /// "suppress".
-// app-test #[test]
+#[test]
 pub fn test_7e85_no_in_flight_call_does_not_suppress_genuine_stall() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -805,7 +805,7 @@ pub fn test_7e85_no_in_flight_call_does_not_suppress_genuine_stall() {
 
 /// Pure-function coverage for the transcript age → confirm decision,
 /// independent of the DirectorEventDetector plumbing above.
-// app-test #[test]
+#[test]
 pub fn test_09d0_transcript_confirms_stall_for_age_pure_cases() {
     let transcript_fresh_window = cas_observe::transcript_evidence::TRANSCRIPT_FRESH_WINDOW;
     assert!(
@@ -845,7 +845,7 @@ pub fn test_09d0_transcript_confirms_stall_for_age_pure_cases() {
 
 /// cas-058e: a live descendant is the same positive-work signal even when
 /// transcript parsing has already recorded `in-flight tool call: false`.
-// app-test #[test]
+#[test]
 pub fn test_058e_background_process_suppresses_director_stall_alarm() {
     let transcript_fresh_window = cas_observe::transcript_evidence::TRANSCRIPT_FRESH_WINDOW;
     assert!(
@@ -863,32 +863,31 @@ pub fn test_058e_background_process_suppresses_director_stall_alarm() {
 /// `is-wedged` (`activity_fresh_window`). A Codex transcript at 120s is still
 /// "fresh" under the 5m Codex window and must not confirm stall; under the
 /// Claude 60s window the same age confirms.
-// app-test #[test]
+#[test]
 pub fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
     use cas_mux::SupervisorCli;
-    let host = integration::host();
 
     // Pin the shared helper the production path uses.
     assert_eq!(
-        host.activity_fresh_window(SupervisorCli::Codex),
-        host.codex_transcript_fresh_window()
+        cas_observe::transcript_evidence::activity_fresh_window(SupervisorCli::Codex),
+        cas_observe::transcript_evidence::CODEX_TRANSCRIPT_FRESH_WINDOW
     );
     assert_eq!(
-        host.activity_fresh_window(SupervisorCli::Claude),
+        cas_observe::transcript_evidence::activity_fresh_window(SupervisorCli::Claude),
         cas_observe::transcript_evidence::TRANSCRIPT_FRESH_WINDOW
     );
     // cas-7e85: Grok kept at its own (unwidened) constant — deliberately NOT
     // the same value as Claude's TRANSCRIPT_FRESH_WINDOW anymore.
     assert_eq!(
-        host.activity_fresh_window(SupervisorCli::Grok),
-        host.grok_transcript_fresh_window()
+        cas_observe::transcript_evidence::activity_fresh_window(SupervisorCli::Grok),
+        cas_observe::transcript_evidence::GROK_TRANSCRIPT_FRESH_WINDOW
     );
 
     let mid_codex_window = std::time::Duration::from_secs(120); // past 60s, under 5m
     assert!(
         !transcript_confirms_stall_for_age(
             Some(mid_codex_window),
-            host.activity_fresh_window(SupervisorCli::Codex),
+            cas_observe::transcript_evidence::activity_fresh_window(SupervisorCli::Codex),
             false,
         ),
         "Codex transcript active within 5m window must NOT confirm stall"
@@ -899,7 +898,7 @@ pub fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
     assert!(
         transcript_confirms_stall_for_age(
             Some(past_claude_window),
-            host.activity_fresh_window(SupervisorCli::Claude),
+            cas_observe::transcript_evidence::activity_fresh_window(SupervisorCli::Claude),
             false,
         ),
         "Claude transcript at 200s (past the widened 3min window) must confirm stall"
@@ -907,7 +906,7 @@ pub fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
     assert!(
         transcript_confirms_stall_for_age(
             Some(std::time::Duration::from_secs(6 * 60)),
-            host.activity_fresh_window(SupervisorCli::Codex),
+            cas_observe::transcript_evidence::activity_fresh_window(SupervisorCli::Codex),
             false,
         ),
         "Codex transcript past 5m window must confirm stall"
@@ -916,9 +915,9 @@ pub fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
 
 /// cas-ab80 end-to-end: a Codex-window transcript age of 120s suppresses the
 /// director stall nudge even when checkpoint activity is long past threshold.
-// app-test #[test]
+#[test]
 pub fn test_ab80_codex_mid_window_transcript_suppresses_stall_alert() {
-    let codex_transcript_fresh_window = integration::host().codex_transcript_fresh_window();
+    let codex_transcript_fresh_window = cas_observe::transcript_evidence::CODEX_TRANSCRIPT_FRESH_WINDOW;
 
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -956,7 +955,7 @@ pub fn test_ab80_codex_mid_window_transcript_suppresses_stall_alert() {
 
 /// cas-de95: unresolved transcript must not auto-nudge a worker that only
 /// looks stalled on checkpoint-age (live Codex/Claude false-positive class).
-// app-test #[test]
+#[test]
 pub fn test_de95_missing_transcript_does_not_auto_nudge() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -1232,7 +1231,7 @@ pub fn ct2_p2_stall_episode_baseline_tracks_activity() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn ct2_p2_sleep_poll_one_nudge_per_window() {
     let base = chrono::Utc::now();
     let tick = std::time::Instant::now();
@@ -1346,12 +1345,12 @@ pub fn stall_cooldown_survives_checkpoint_streak_resets() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn ct2_p2_no_stall_while_tool_open() {
     test_7e85_in_flight_tool_call_suppresses_stall_alert();
 }
 
-// app-test #[test]
+#[test]
 pub fn ct2_p2_transcript_activity_within_threshold() {
     let base = chrono::Utc::now();
     let mut detector = DirectorEventDetector::new(vec!["poller".into()], "supervisor".into());
@@ -1378,7 +1377,7 @@ pub fn stall_confirmation_does_not_open_stores_below_threshold() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn stall_confirmation_real_resolution_failure_keeps_checkpoint_fallback() {
     let root = tempfile::tempdir().unwrap();
     let now = chrono::Utc::now();
@@ -1390,7 +1389,7 @@ pub fn stall_confirmation_real_resolution_failure_keeps_checkpoint_fallback() {
     assert!(detector.detect_changes_at(&data, None, std::time::Instant::now(), now).iter().any(|e| matches!(e, DirectorEvent::WorkerStalled { escalate: false, .. })));
 }
 
-// app-test #[test]
+#[test]
 pub fn stall_confirmation_real_codex_open_call_suppresses_then_cold_closed_call_recovers() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = tempfile::tempdir().unwrap();
@@ -1458,7 +1457,7 @@ pub fn stall_confirmation_real_codex_open_call_suppresses_then_cold_closed_call_
     assert_eq!(detector.stall_probe_count, 4, "a transcript write invalidates the cached cold verdict immediately");
 }
 
-// app-test #[test]
+#[test]
 pub fn cold_stall_confirmation_backs_off_real_probes_between_ticks() {
     let root = tempfile::tempdir().unwrap();
     let now = chrono::Utc::now();

@@ -30,7 +30,6 @@ pub trait Host: Send + Sync {
     fn hub_root(&self) -> anyhow::Result<PathBuf>;
     fn released_requests(&self, root: &Path, session: &str) -> HashSet<i64>;
 
-    fn transcript_has_in_flight_tool_call(&self, path: &Path, cli: cas_mux::SupervisorCli) -> bool;
     fn promotion_from_reminder(&self, root: &Path, reminder: &Reminder) -> anyhow::Result<()>;
     fn record_grok_usage(&self, home: &Path, screen: &str, now: DateTime<Local>) -> Option<String>;
     #[cfg(feature = "mcp-proxy")]
@@ -49,10 +48,6 @@ pub trait Host: Send + Sync {
         call: &mut dyn FnMut(&str, serde_json::Value) -> Result<serde_json::Value, VioletFailure>,
     ) -> anyhow::Result<()>;
 
-    fn redact_secrets(&self, text: String) -> String;
-    fn is_harness_prompt(&self, prompt: &str) -> bool;
-    fn envelope_ids(&self, prompt: &str) -> Vec<i64>;
-    fn wake_named_ids(&self, prompt: &str) -> Vec<i64>;
     fn inbox_label(
         &self,
         row: &QueuedPrompt,

@@ -71,7 +71,7 @@ impl Advice {
 /// leave a blocker or a hold unresolved, or its epic is parked (blocked or
 /// labelled backlog). Structured fields only: a title never decides.
 pub fn awaits_decision(task: &Task, container: Option<&Task>) -> bool {
-    RootAccountHost.notes_await_decision(&task.notes)
+    crate::decision_notes::notes_await_decision(&task.notes)
         || container.is_some_and(|epic| {
             epic.status == TaskStatus::Blocked || epic.labels.iter().any(|label| label == "backlog")
         })

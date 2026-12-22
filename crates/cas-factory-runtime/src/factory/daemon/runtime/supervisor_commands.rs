@@ -823,7 +823,7 @@ pub(super) fn command_turn_idle(root: &std::path::Path, session: &str, superviso
 
 fn native_turn_idle(path: &std::path::Path, cli: cas_mux::SupervisorCli) -> Option<bool> {
     if cli == cas_mux::SupervisorCli::Codex { return codex_turn_open(path).map(|open| !open); }
-    let turns = mcp().latest_turn_observations(path, cli);
+    let turns = cas_observe::harness_observation::latest_turn_observations(path, cli);
     if turns.completion.is_some() { Some(true) }
     else if turns.wake.is_some() { Some(false) }
     else { None }

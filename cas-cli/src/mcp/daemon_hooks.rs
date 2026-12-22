@@ -132,33 +132,8 @@ impl DaemonMcpHooks for McpHost {
         premerge_verification::record_ended_reviews(root, session)
     }
 
-    fn worker_auth_failure_evidence(
-        &self,
-        root: &Path,
-        agent: &Agent,
-    ) -> crate::factory_auth_health::AuthFailureEvidence {
-        factory_ops::worker_auth_failure_evidence(root, agent)
-    }
-
     fn worker_shutdown_state(&self, root: &Path, agent: &Agent) -> String {
         factory_ops::worker_shutdown_state(root, agent)
-    }
-
-    fn latest_turn_observations(
-        &self,
-        path: &Path,
-        cli: SupervisorCli,
-    ) -> HarnessObservations {
-        harness_observation::latest_turn_observations(path, cli)
-    }
-
-    fn turn_completion_after(
-        &self,
-        path: &Path,
-        cli: SupervisorCli,
-        after: DateTime<Utc>,
-    ) -> Option<DateTime<Utc>> {
-        harness_observation::turn_completion_after(path, cli, after)
     }
 
     fn potentially_mutating_call(&self, tool: &str, action: &str) -> bool {
@@ -324,27 +299,6 @@ mod test_bindings {
                 bound_head,
                 approved_verdict_id,
             )
-        }
-
-        fn peer_copy_text(&self, sender: &str, recipient: &str, text: &str) -> String {
-            message::peer_copy_text(sender, recipient, text)
-        }
-
-        fn worker_context_usage(
-            &self,
-            root: &Path,
-            agent: &Agent,
-            transcript: &Path,
-        ) -> Option<ContextUsage> {
-            factory_ops::worker_context_usage(root, agent, transcript)
-        }
-
-        fn transcript_has_in_flight_tool_call(
-            &self,
-            path: &Path,
-            cli: cas_mux::SupervisorCli,
-        ) -> bool {
-            factory_ops::transcript_evidence::transcript_has_in_flight_tool_call(path, cli)
         }
 
         fn surface_factory_inbox(&self, root: Option<&Path>, input: &HookInput) -> Option<String> {

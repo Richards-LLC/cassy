@@ -675,7 +675,7 @@ pub mod tests {
         assert_eq!(std::fs::read_dir(pin.parent().unwrap()).unwrap().count(), 1);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn provisioner_build_mismatch_precedes_context_decode() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("input.json");

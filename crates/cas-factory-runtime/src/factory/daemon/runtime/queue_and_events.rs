@@ -297,7 +297,6 @@ pub mod subdir_test_hooks {
             session: &crate::factory::SessionInfo,
         ) -> Vec<crate::agent_model::AgentModel>;
         fn queued_message_provenance(&self, message: &QueuedPrompt) -> String;
-        fn peer_copy_text(&self, from: &str, to: &str, message: &str) -> String;
         fn wake_attempt_narrative(&self, attempt: WakeAttempt, wake: ObservationStatus) -> String;
         fn consume_provenance(
             &self,

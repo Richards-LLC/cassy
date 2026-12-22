@@ -6,7 +6,7 @@ use super::transcript::TRANSCRIPT_TAIL_BYTES;
 /// was re-keyed by its next visible input (a queued_command) and mirrored
 /// a second time. A cut turn is either dropped (later turns follow it, so
 /// it was mirrored whole) or read back to its first input (it is newest).
-// app-test #[test]
+#[test]
 pub fn cut_tail_window_never_rekeys_a_claude_turn() {
     let at = |second: u32| format!("2026-11-03T22:0{second}:00Z");
     let prompt = |id: &str, text: &str, second| serde_json::json!({
@@ -46,7 +46,7 @@ pub fn cut_tail_window_never_rekeys_a_claude_turn() {
 use cas_store::{AgentStore, OperatorStamp, SqliteAgentStore, SqlitePromptQueueStore};
 use cas_types::{Agent, AgentRole};
 
-// app-test #[test]
+#[test]
 pub fn completed_factory_turns_write_quality_events_without_commander_mirroring() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex] {
@@ -250,7 +250,7 @@ pub fn completed_factory_turns_write_quality_events_without_commander_mirroring(
 /// predecessor's landed under its id. Whichever incarnation a daemon scans
 /// first, each records only the turns of the rollout it launched: live, and
 /// again after a daemon restart.
-// app-test #[test]
+#[test]
 pub fn a_respawned_codex_worker_records_only_its_own_rollout_cas_6a7a() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for retired_id in ["codex-turn-worker-a", "codex-turn-worker-c"] {
@@ -390,7 +390,7 @@ impl TurnFixture {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn a_codex_terminal_model_switch_reaches_the_recorded_identity_cas_b6bb() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut f = TurnFixture::new(cas_mux::SupervisorCli::Codex);
@@ -448,7 +448,7 @@ pub fn a_codex_terminal_model_switch_reaches_the_recorded_identity_cas_b6bb() {
 }
 
 /// cas-d511: 29 turns in one release had no role. Every wake now names one.
-// app-test #[test]
+#[test]
 pub fn turns_without_a_session_queue_row_still_name_who_woke_them_cas_d511() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex] {
@@ -513,7 +513,7 @@ pub fn turns_without_a_session_queue_row_still_name_who_woke_them_cas_d511() {
 /// cas-95f6: a checkpoint wake recorded before cas-08a5 has no notice kind, and the
 /// worker that took it was unregistered before the replay. Its retirement event
 /// still names the harness session, so the replay supersedes the row all the same.
-// app-test #[test]
+#[test]
 pub fn a_replay_names_the_checkpoint_wake_of_an_unregistered_worker_cas_95f6() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let f = TurnFixture::new(cas_mux::SupervisorCli::Claude);
@@ -548,7 +548,7 @@ pub fn a_replay_names_the_checkpoint_wake_of_an_unregistered_worker_cas_95f6() {
     assert_eq!(rows[1].actor.as_deref(), Some(worker.id.as_str()));
 }
 
-// app-test #[test]
+#[test]
 pub fn codex_replay_recovers_a_predecessors_notice_only_for_the_same_route_cas_0be6() {
     use cas_store::{NewQualityEvent, QualityPayload, QueueOrigin, SupervisorQueueStore, WakeChannel};
 
@@ -640,7 +640,7 @@ fn replay_since() -> DateTime<Utc> {
 /// cas-418f: a 30-day replay refused "historical turn writes are pending" on a
 /// worker turn of 400 tool calls: its tool timeline outgrew the 4 KB row cap,
 /// the store refused it on every retry, and the replay never completed.
-// app-test #[test]
+#[test]
 pub fn a_turn_whose_tool_timeline_outgrows_a_row_still_replays_cas_418f() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let f = replay_fixture(400);
@@ -654,7 +654,7 @@ pub fn a_turn_whose_tool_timeline_outgrows_a_row_still_replays_cas_418f() {
 
 /// cas-418f negative control: a store that refuses every write is the
 /// genuinely stuck outbox, and the replay still fails until the store recovers.
-// app-test #[test]
+#[test]
 pub fn a_store_that_refuses_writes_still_fails_the_replay_cas_418f() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let f = replay_fixture(1);
@@ -669,7 +669,7 @@ pub fn a_store_that_refuses_writes_still_fails_the_replay_cas_418f() {
 
 /// cas-d511: 15 of 27 daemon "no-op" turns in one release merged, spawned, ran a
 /// verifier or launched a check through Codex code mode.
-// app-test #[test]
+#[test]
 pub fn merges_subagents_and_code_mode_checks_are_turn_actions_cas_d511() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex] {
@@ -706,7 +706,7 @@ pub fn merges_subagents_and_code_mode_checks_are_turn_actions_cas_d511() {
 }
 
 /// cas-ba2c: agy wraps every input in `<USER_REQUEST>`; its wakes classify as Claude's and Codex's do.
-// app-test #[test]
+#[test]
 pub fn turn_prose_only_counts_for_operator_or_verified_question() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Agy] {
@@ -773,7 +773,7 @@ pub fn turn_prose_only_counts_for_operator_or_verified_question() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn turn_scan_does_not_replay_append_read_after_an_older_metadata_snapshot() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut f = TurnFixture::new(cas_mux::SupervisorCli::Claude);
@@ -793,7 +793,7 @@ pub fn turn_scan_does_not_replay_append_read_after_an_older_metadata_snapshot() 
     assert_eq!(f.state.turns.bytes_read(), bytes, "an append read in the first pass must not trigger a full replay");
 }
 
-// app-test #[test]
+#[test]
 pub fn native_turn_reregistration_does_not_duplicate_usage() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex] {
@@ -830,7 +830,7 @@ pub fn native_turn_reregistration_does_not_duplicate_usage() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn native_turn_scanner_records_wake_start_before_completion() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex] {
@@ -856,7 +856,7 @@ pub fn native_turn_scanner_records_wake_start_before_completion() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn a_new_native_turn_discards_an_unfinished_pending_turn() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex] {
@@ -870,7 +870,7 @@ pub fn a_new_native_turn_discards_an_unfinished_pending_turn() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn grok_completed_factory_turn_uses_native_usage_and_queue_provenance() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
@@ -953,7 +953,7 @@ pub fn codex_final_excludes_tool_output_and_keeps_markdown_and_reply_id() {
     assert_eq!(turns[0].commander_id, Some(42));
 }
 
-// app-test #[test]
+#[test]
 pub fn claude_only_mirrors_completed_final_text() {
     let values = vec![
         serde_json::json!({"timestamp":"2026-09-23T12:00:00Z","type":"user","uuid":"prompt-1","message":{"content":"status"}}),
@@ -996,7 +996,7 @@ pub fn commander_envelopes_ignore_inline_and_quoted_markers() {
 }
 
 /// cas-44f0: native captures through discovery, the daemon and history.
-// app-test #[test]
+#[test]
 pub fn grok_native_reply_reaches_commander_cas_44f0() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let edge: Vec<Value> = include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
@@ -1097,7 +1097,7 @@ pub fn grok_native_reply_reaches_commander_cas_44f0() {
     assert!(failures.is_empty(), "native Grok fixture failures:\n{}", failures.join("\n"));
 }
 
-// app-test #[test]
+#[test]
 pub fn claude_api_error_reaches_commander_in_one_scan_cas_d8e0() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, root, queue) = terminal_session(vec![]);
@@ -1143,7 +1143,7 @@ pub fn claude_api_error_reaches_commander_in_one_scan_cas_d8e0() {
 /// and Commander showed both the draft and the accepted rewrite. Record
 /// shapes follow the incident transcript, including a daemon poll that
 /// lands between the draft and the Stop hook's verdict.
-// app-test #[test]
+#[test]
 pub fn stop_blocked_draft_never_reaches_commander_cas_2a95() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, root, queue) = terminal_session(vec![]);
@@ -1220,7 +1220,7 @@ pub fn stop_blocked_draft_never_reaches_commander_cas_2a95() {
 /// cas-2a95: an answer whose Stop verdict was never written (the harness
 /// died mid-hook) still settles when the next input, even a machine
 /// wake, proves its turn ended.
-// app-test #[test]
+#[test]
 pub fn verdictless_answer_settles_at_the_next_input_cas_2a95() {
     let values = vec![
         serde_json::json!({"timestamp":"2026-11-14T03:00:00Z","type":"system","subtype":"turn_duration"}),
@@ -1249,7 +1249,7 @@ pub fn claude_thinking_only_end_turn_preserves_the_later_pane_answer() {
     assert_eq!(turns[0].text, "Replied ALPHA");
 }
 
-// app-test #[test]
+#[test]
 pub fn claude_consumed_queued_input_binds_the_replacement_answer() {
     let mut env = crate::test_env_guard::TestEnvGuard::new();
     for (shape, target, factory, bound) in [
@@ -1364,7 +1364,7 @@ pub fn claude_consumed_queued_input_binds_the_replacement_answer() {
 /// cas-bfe3: a /mcp reconnect re-registers the supervisor from its launch
 /// session id. An answer written after a /clear rebind must still reach
 /// Commander once, threaded under the verified question it answers.
-// app-test #[test]
+#[test]
 pub fn mcp_reconnect_after_clear_keeps_answers_mirrored_cas_bfe3() {
     // GH #1829: the old MCP's end can delete the row before the new one registers.
     for old_mcp_ended in [false, true] {
@@ -1591,7 +1591,7 @@ pub fn no_registered_supervisor_does_not_create_a_mirror_marker_or_reply() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn daemon_scan_mirrors_supervisor_only_into_commander_history() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join(".cas");
@@ -1701,7 +1701,7 @@ pub fn daemon_scan_mirrors_supervisor_only_into_commander_history() {
 
 /// cas-ce9d: a supervisor whose transcript cannot be found is named in a
 /// warning once per source, never skipped in silence every second.
-// app-test #[test]
+#[test]
 pub fn unresolvable_supervisor_transcript_warns_once_cas_ce9d() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join(".cas");
@@ -1844,7 +1844,7 @@ fn operator_replies(
 /// once, bound to that prompt, also after `/clear` starts a new
 /// conversation under the same Cassy session. The fixture is a trimmed
 /// real conversation.
-// app-test #[test]
+#[test]
 pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
     let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, root, queue) = terminal_session(vec![]);
@@ -2038,7 +2038,7 @@ pub fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
     assert_eq!(state.operator_messages[0].state, "replied");
 }
 
-// app-test #[test]
+#[test]
 pub fn codex_boot_mirror_waits_for_its_own_rollout_in_a_reused_project() {
     let (temp, root, queue) = terminal_session(vec![]);
     let store = SqliteAgentStore::open(&root).unwrap();
@@ -2117,7 +2117,7 @@ pub fn codex_boot_mirror_waits_for_its_own_rollout_in_a_reused_project() {
     assert_eq!(state.transcript_reads, reads, "owned unchanged rollout remains cached");
 }
 
-// app-test #[test]
+#[test]
 pub fn unresolved_codex_resolution_does_not_poll_every_tick() {
     let (temp, root, queue) = terminal_session(vec![]);
     let store = SqliteAgentStore::open(&root).unwrap();
@@ -2192,7 +2192,7 @@ include!("tests/operator_mirror.rs");
 /// The violet_ps shape: the operator never paired a device and only typed
 /// in the terminal. Their question and the supervisor's answer must both
 /// reach the conversation, the answer threaded under the question, once.
-// app-test #[test]
+#[test]
 pub fn enrolled_terminal_conversation_reaches_history_and_cloud_once_cas_5c89() {
     let question = "What changed in Violet today?";
     let (temp, root, queue) = terminal_session(codex_turn_at(
@@ -2259,7 +2259,7 @@ pub fn enrolled_terminal_conversation_reaches_history_and_cloud_once_cas_5c89() 
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn a_terminal_only_operator_gets_the_supervisors_answers_cas_5c89() {
     let question = "What changed in Violet today?";
     let now = Utc::now();
@@ -2354,7 +2354,7 @@ pub fn a_terminal_only_operator_gets_the_supervisors_answers_cas_5c89() {
 /// Answers to the operator's own terminal questions are backfilled even
 /// when they completed before mirroring started; other old turns are not,
 /// so first activation never floods the phone with an old transcript.
-// app-test #[test]
+#[test]
 pub fn answers_to_terminal_questions_backfill_but_other_old_turns_do_not_cas_5c89() {
     let question = "Is the release branch green?";
     let now = Utc::now();
@@ -2389,7 +2389,7 @@ pub fn answers_to_terminal_questions_backfill_but_other_old_turns_do_not_cas_5c8
 
 /// cas-8737 and cas-5c89: a harness-started turn never threads under a
 /// terminal row, even one with identical text, and is not backfilled.
-// app-test #[test]
+#[test]
 pub fn harness_prompts_never_become_operator_questions_cas_5c89() {
     let envelope = "[cas #77 agent-authored 0s first] worker update";
     let now = Utc::now();
@@ -2454,7 +2454,7 @@ fn backfill_first(f: &TurnFixture, now: DateTime<Utc>) -> usize {
 /// it holds (working, blocked or preassigned) and the error. That holds when a
 /// backfill recorded the turn first, which alone alerts nobody, and when a
 /// later turn completes before the scan.
-// app-test #[test]
+#[test]
 pub fn a_refused_codex_worker_turn_is_failed_and_wakes_the_supervisor_cas_2589() {
     use cas_types::TaskStatus;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -2509,7 +2509,7 @@ pub fn a_refused_codex_worker_turn_is_failed_and_wakes_the_supervisor_cas_2589()
 /// queue, so a refusal on that first turn arrives before any queued envelope.
 /// Its rollout is still its own: one failed row and one supervisor blocker.
 /// The worktree's previous launch, newer on disk, is not mistaken for it.
-// app-test #[test]
+#[test]
 pub fn a_codex_worker_refused_on_its_startup_turn_wakes_the_supervisor_cas_59c2() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "factory-1");
@@ -2570,7 +2570,7 @@ pub fn a_codex_worker_refused_on_its_startup_turn_wakes_the_supervisor_cas_59c2(
 /// recorded them first, which alone retries and pages nothing. The pane
 /// re-registered under a new agent id, read by a new scanner, is not
 /// retried or paged again.
-// app-test #[test]
+#[test]
 pub fn a_refused_codex_supervisor_turn_is_retried_once_then_escalated_cas_2589() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for backfill in [false, true] {
@@ -2621,7 +2621,7 @@ pub fn a_refused_codex_supervisor_turn_is_retried_once_then_escalated_cas_2589()
 /// realistic id-less Agy `PLANNER_RESPONSE.tool_calls` must deduplicate against
 /// Seam B `shell_read` (preserving repeat calls without double-counting), recover
 /// missed shell reads via `transcript_shell`, and reject non-reads and failures.
-// app-test #[test]
+#[test]
 pub fn agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_reads_cas_6d70a() {
     use cas_store::{
         NewSkillInvocation, SkillSourceKind, SkillTriggerChannel, SqliteSurfacedArtifactStore,
@@ -2807,7 +2807,7 @@ pub fn agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_read
 /// plain-text outputs lacking a legacy `Final output:` marker, keep successful
 /// reads whose stdout body mentions exit codes, and capture all skill reads
 /// across multiple `tools.exec_command` calls inside one Codex code-mode `exec`.
-// app-test #[test]
+#[test]
 pub fn codex_transcript_shell_rejects_process_exited_nonzero_and_captures_code_mode_reads_cas_6d70a()
 {
     use cas_store::SqliteSurfacedArtifactStore;

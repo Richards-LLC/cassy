@@ -1,5 +1,6 @@
 //! Who a queued message is from, how old it is, and how its reader answers it.
 
+pub use cas_workflow::mail_text::{parse_peer_copy, peer_copy_text};
 use cas_observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX;
 
 #[cfg(test)]
@@ -211,19 +212,4 @@ pub fn first_message_provenance(message: &cas_store::QueuedPrompt) -> String {
     let mut claimed = message.clone();
     claimed.processed_at = None;
     queued_message_provenance(&claimed)
-}
-
-/// cas-8cbe: the lead of the supervisor's copy of a worker-to-worker message.
-const PEER_COPY_LEAD: &str = "Peer worker message copy — from ";
-
-/// The text of the supervisor's copy of a worker peer message.
-pub fn peer_copy_text(from: &str, to: &str, message: &str) -> String {
-    format!("{PEER_COPY_LEAD}{from} to {to}.\n\n{message}")
-}
-
-/// `(from, to, body)` of a supervisor peer copy built by [`peer_copy_text`].
-pub fn parse_peer_copy(prompt: &str) -> Option<(&str, &str, &str)> {
-    let (header, body) = prompt.strip_prefix(PEER_COPY_LEAD)?.split_once(".\n\n")?;
-    let (from, to) = header.split_once(" to ")?;
-    Some((from, to, body))
 }

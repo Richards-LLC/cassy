@@ -21,7 +21,7 @@ const PASS_LATENCY_LIMIT: Duration = Duration::from_millis(100);
 /// The injected store delay.
 const SLOW_READ: Duration = Duration::from_millis(500);
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn resumed_blocker_replay_does_not_claim_its_delivered_notice_was_lost_cas_25e1() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     for case in ["same", "unseen", "claimed", "handoff", "occurrence", "actor", "status", "recipient", "session", "deadline"] {
@@ -145,12 +145,12 @@ async fn resumed_blocker_replay(env: &mut crate::test_env_guard::TestEnvGuard, c
     assert_eq!(queue.peek_all(10).unwrap().len(), 1);
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn r1_approved_verdict_leaves_close_recovery_with_supervisor() {
     r1_verification_wait_wakes("verdict").await;
 }
 
-// app-test #[test]
+#[test]
 pub fn recorded_dependency_owns_blocker_deadline_until_closed_cas_f8c7() {
     use cas_types::{Agent, AgentRole, Dependency, DependencyType, Task, TaskStatus};
     // One state-transition table: only a recorded wait from this hold owns the
@@ -225,7 +225,7 @@ pub fn recorded_dependency_owns_blocker_deadline_until_closed_cas_f8c7() {
     }
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn r1_expired_dispatch_wakes_supervisor_once() {
     for release in ["deadline", "close-timeout", "sweep-before-close-timeout"] {
         r1_verification_wait_wakes(release).await;
@@ -408,7 +408,7 @@ async fn r1_verification_wait_wakes(release: &str) {
     }
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn b8916_owned_verification_block_is_a_non_waking_receipt() {
     use cas_types::{Agent, AgentRole, TaskStatus};
     for cause in ["owned", "foreign", "expired", "timed-out", "independent", "successor", "reminded"] {
@@ -537,7 +537,7 @@ pub async fn b8916_owned_verification_block_is_a_non_waking_receipt() {
     }
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn answered_blocker_episode_retires_legacy_reply_or_decision_cas_9e1e() {
     use cas_types::{Agent, AgentRole, Task, TaskStatus};
     use rmcp::handler::server::wrapper::Parameters;
@@ -626,7 +626,7 @@ pub async fn answered_blocker_episode_retires_legacy_reply_or_decision_cas_9e1e(
     }
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas_4e8e() {
     use cas_types::{Agent, AgentRole, TaskStatus, Verification, VerificationStatus};
     use rmcp::handler::server::wrapper::Parameters;
@@ -828,10 +828,10 @@ pub async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas
 // a6be40dba / 1ecb22e52 deliberately replace direct green Teams/PTY
 // fallbacks with one durable readiness episode. Reproduce the original race
 // after the real batch check, then drive that queue through its final live read.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_91bab_merge_after_batch_check_never_reaches_teammate_inbox() {
     use super::super::supervisor_single_turn_tests::{attach_supervisor_pty, fixture_child, teams_messages};
-    if !fixture_child("ui::factory::daemon::runtime::director_refresh::tests::cas_91bab_merge_after_batch_check_never_reaches_teammate_inbox") {
+    if !fixture_child("factory::daemon::runtime::director_refresh::tests::cas_91bab_merge_after_batch_check_never_reaches_teammate_inbox") {
         return;
     }
     for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex] {
@@ -924,11 +924,11 @@ pub async fn cas_91bab_merge_after_batch_check_never_reaches_teammate_inbox() {
 // cas-1586: non-green batch handoffs, including refused/unfinished external
 // reads and shutdown, must survive as attributed queue rows and reach the real
 // supervisor PTY. Native transport is exercised separately below.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_91bab_non_green_direct_delivery_fallbacks() {
     use super::super::supervisor_single_turn_tests::{attach_supervisor_pty, fixture_child};
     if !fixture_child(
-        "ui::factory::daemon::runtime::director_refresh::tests::cas_91bab_non_green_direct_delivery_fallbacks",
+        "factory::daemon::runtime::director_refresh::tests::cas_91bab_non_green_direct_delivery_fallbacks",
     ) {
         return;
     }
@@ -1141,11 +1141,11 @@ pub async fn cas_91bab_non_green_direct_delivery_fallbacks() {
 
 // Keep the native transport contract at its own seam. Supervisor director
 // wakes now use the durable queue, so batch injection does not submit this job.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_91bab_non_green_native_transport_fallbacks() {
     use super::super::supervisor_single_turn_tests::fixture_child;
     if !fixture_child(
-        "ui::factory::daemon::runtime::director_refresh::tests::cas_91bab_non_green_native_transport_fallbacks",
+        "factory::daemon::runtime::director_refresh::tests::cas_91bab_non_green_native_transport_fallbacks",
     ) {
         return;
     }
@@ -1340,7 +1340,7 @@ pub async fn cas_91bab_non_green_native_transport_fallbacks() {
     );
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_9efb_merge_ci_probe_runs_on_external_lane_without_blocking_control() {
     use std::sync::mpsc;
 
@@ -1392,7 +1392,7 @@ pub async fn cas_9efb_merge_ci_probe_runs_on_external_lane_without_blocking_cont
         "control must reuse the external evidence without calling GitHub again");
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn a_slow_director_read_never_extends_a_loop_pass_cas_ee9ab() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1449,7 +1449,7 @@ pub async fn a_slow_director_read_never_extends_a_loop_pass_cas_ee9ab() {
 /// every control pass under 100 ms. The snapshot runs as a job on the jobs
 /// runtime's read lane, where the watchdog sees it, and the panels pick it up
 /// on a later pass.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn flv2_director_snapshot_off_lane() {
     const SNAPSHOT: Duration = Duration::from_secs(2);
     let dir = tempfile::tempdir().unwrap();
@@ -1520,7 +1520,7 @@ pub async fn flv2_director_snapshot_off_lane() {
 /// snapshot and never on the loop. The cached snapshot here is stale both
 /// ways: it still shows `worker-a` assigned (which would retract a
 /// legitimate idle alert) and does not yet show `worker-b` assigned.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn flv2_retraction_reads_fresh() {
     use cas_store::wait_budget;
     let dir = tempfile::tempdir().unwrap();
@@ -1757,7 +1757,7 @@ pub fn c2_dropped_then_done_applies_only_the_current_generation() {
 /// Review round 2, M2: events re-queued after a failed delivery read start
 /// their next read on the next pass, even when nothing else happens (no
 /// refresh due, no other read finished).
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c2_requeued_events_start_on_a_quiet_pass() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1932,7 +1932,7 @@ pub async fn c2_expired_recheck_delivers_and_ignores_the_late_result() {
 /// Review round 2, L3: a real lane drop. With the blocking lane busy and
 /// full, the oldest queued health probe is dropped and handed back to the
 /// detector to ask again, once.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c2_lane_drop_hands_the_probe_back_once() {
     use std::sync::{Arc, Barrier};
     let dir = tempfile::tempdir().unwrap();
@@ -2029,7 +2029,7 @@ pub async fn c2_coalesced_snapshot_after_timeout_still_applies() {
 /// retry. A batch whose delivery reads keep coming back without fresh data
 /// gets one read plus three retries, each started by a refresh pass, and is
 /// then delivered as detected; no fifth read is started.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c3b16_lifecycle_retries_a_stale_delivery_read_three_times_then_delivers() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let dir = tempfile::tempdir().unwrap();
@@ -2119,7 +2119,7 @@ pub async fn c3b16_idle_liveness_runs_on_the_blocking_lane() {
 /// cas-3b16 (C2 review round 1, L7): a prompt batch with nothing to re-check
 /// waits behind an earlier batch whose re-check is still running, so prompts
 /// are injected in the order they were generated.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c3b16_later_prompt_batch_waits_behind_a_pending_recheck() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -2315,7 +2315,7 @@ pub fn c4491f_expired_liveness_job_still_delivers_the_prompt() {
 /// cas-4491f (C2b review L4): a refresh due while a delivery read's liveness
 /// job runs is not dropped. It starts once the job reports, without waiting
 /// for the next due tick.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c4491f_refresh_requested_during_liveness_runs_after_it() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();

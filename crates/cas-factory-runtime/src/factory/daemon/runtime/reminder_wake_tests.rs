@@ -57,10 +57,10 @@ fn fire_supervisor_reminder(daemon: &FactoryDaemon, message: &str) -> i64 {
 
 /// AC1 and AC2: the reminder row is stamped by the daemon, names its owner by
 /// agent name, and the real queue pass wakes the idle supervisor pane.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn a_fired_reminder_wakes_an_idle_supervisor_pane_cas_835e() {
     if !super::supervisor_single_turn_tests::fixture_child(
-        "ui::factory::daemon::runtime::reminder_wake_tests::a_fired_reminder_wakes_an_idle_supervisor_pane_cas_835e",
+        "factory::daemon::runtime::reminder_wake_tests::a_fired_reminder_wakes_an_idle_supervisor_pane_cas_835e",
     ) { return; }
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_root, mut daemon) = super::peer_mailbox_wake_tests::peer_fixture().await;
@@ -79,7 +79,7 @@ pub async fn a_fired_reminder_wakes_an_idle_supervisor_pane_cas_835e() {
 /// Only a daemon-stamped row that IS a reminder delivery has the class. The
 /// same words from a worker can be a directed message, but never acquire the
 /// Reminder class; quoted daemon text is not a reminder delivery.
-// app-test #[test]
+#[test]
 pub fn reminder_wake_authority_cannot_be_borrowed_cas_835e() {
     let prompt = "Reminder #42: check CI 38834844173\nProvenance: issued 5 min ago under no task context.";
     let class = |sender: &WakeSender, prompt: &str| {
@@ -170,7 +170,7 @@ pub fn a_fired_reminders_queue_record_is_consumed_once_its_prompt_is_queued_cas_
 /// cas-3a1c: an idle worker is woken by its own `ci_completed` reminder when
 /// CI goes green. On Nov 30 fair-shark-94's reminder #6154 fired for 1bff036e,
 /// but its prompt row was filed as state, so no wake was ever attempted.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn an_idle_worker_is_woken_by_its_own_green_ci_reminder_cas_3a1c() {
     const WORKER: &str = "fair-shark-94";
     const SHA: &str = "1bff036e069fe2f4a56c503e7c6e425b9da30a66";

@@ -330,7 +330,7 @@ pub async fn restart_replays_deferred_cleanup_intent_cas_af63<W: EpicWorkerTestH
 /// Shutdown must give control back while Git inside target retirement is held.
 /// The same name cannot be relaunched underneath that outstanding cleanup.
 #[cfg(unix)]
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn held_worktree_cleanup_leaves_control_and_reserves_name_cas_f9f7() {
     use std::io::{Read, Write};
     use std::os::unix::fs::PermissionsExt;
@@ -796,7 +796,7 @@ pub fn qa_claim_tracks_shutdown_and_aborted_preassignment_cas_3172() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn qa_claim_survives_live_holder_and_mismatched_cleanup_cas_3172() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let before = claimed_qa_fixture(&cas_dir);
@@ -828,7 +828,7 @@ fn spawn_result_for_test(name: &str, cwd: &std::path::Path) -> crate::factory::a
 
 /// A failed launch must not leave the task held by a worker that never
 /// existed, nor arm its prompt for a later launch of the same name.
-// app-test #[test]
+#[test]
 pub fn failed_launch_releases_its_task_and_startup_prompt() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, cas_dir) = seeded_cas_dir();
@@ -856,7 +856,7 @@ pub fn failed_launch_releases_its_task_and_startup_prompt() {
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn provisioning_reuses_deleted_predecessor_slot_and_failed_launch_releases_it() {
     use crate::factory_scratch::worker_target_dir;
     use crate::factory::app::{WorkerSpawnPrep, WorktreePrep};
@@ -932,7 +932,7 @@ pub fn provisioning_reuses_deleted_predecessor_slot_and_failed_launch_releases_i
 /// manual transfer adopt_branch): spawn pre-assignment starts the worker
 /// on the declined, pushed delivery and rebinds the task's start to it. No
 /// delivery, or one whose branch is gone, keeps the fresh lane.
-// app-test #[test]
+#[test]
 pub fn spawn_onto_declined_delivery_starts_on_its_tip_cas_0299() {
     use super::spawn_base_tests::{commit_file, without_spawn_disk_floor};
 
@@ -944,7 +944,7 @@ pub fn spawn_onto_declined_delivery_starts_on_its_tip_cas_0299() {
         let codex = cas.bin().join("codex");
         std::fs::write(&codex, "#!/bin/sh\nprintf 'codex-cli 0.0.0-test\\n'\n").unwrap();
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let test = format!("ui::{}::spawn_onto_declined_delivery_starts_on_its_tip_cas_0299", module_path!().split_once("::").unwrap().1);
+        let test = format!("{}::spawn_onto_declined_delivery_starts_on_its_tip_cas_0299", module_path!().split_once("::").unwrap().1);
         let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", &test, "--nocapture"])
             .env("PATH", cas.path())
@@ -1189,7 +1189,7 @@ pub fn spawn_onto_declined_delivery_starts_on_its_tip_cas_0299() {
 
 /// The row a same-name predecessor received must not swallow the
 /// replacement's assignment; one launch still gets exactly one row.
-// app-test #[test]
+#[test]
 pub fn same_name_relaunch_gets_its_own_assignment_row() {
     // Launch preflight reads ambient PATH: re-exec with a private harness.
     const CHILD: &str = "CAS_SAME_NAME_RELAUNCH_CHILD";
@@ -1199,7 +1199,7 @@ pub fn same_name_relaunch_gets_its_own_assignment_row() {
         let codex = cas.bin().join("codex");
         std::fs::write(&codex, "#!/bin/sh\nprintf 'codex-cli 0.0.0-test\\n'\n").unwrap();
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let test = format!("ui::{}::same_name_relaunch_gets_its_own_assignment_row", module_path!().split_once("::").unwrap().1);
+        let test = format!("{}::same_name_relaunch_gets_its_own_assignment_row", module_path!().split_once("::").unwrap().1);
         let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", &test, "--nocapture"])
             .env("PATH", cas.path())
@@ -1244,7 +1244,7 @@ pub fn same_name_relaunch_gets_its_own_assignment_row() {
 
 // --- cas-6913 / cas-7a94: spawn-time task pre-assignment ------------
 
-// app-test #[test]
+#[test]
 pub fn failed_qa_release_keeps_binding_for_retry_cas_3172() {
     for recovery in ["spawn", "shutdown", "abort"] {
         let (_temp, cas_dir) = seeded_cas_dir();
@@ -1299,7 +1299,7 @@ pub fn failed_qa_release_keeps_binding_for_retry_cas_3172() {
 /// being the newly spawned worker's display name — the same field
 /// `task action=mine` filters on (cas-dbbb convention) — so the
 /// worker's very first `task mine` shows it.
-// app-test #[test]
+#[test]
 pub fn assign_task_to_new_worker_sets_assignee() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -1323,7 +1323,7 @@ pub fn assign_task_to_new_worker_sets_assignee() {
 /// Never overwrite an existing assignee — e.g. a concurrent supervisor
 /// action (or a stale/replayed spawn) must not silently reassign work
 /// away from whoever already has it.
-// app-test #[test]
+#[test]
 pub fn assign_task_to_new_worker_does_not_overwrite_existing_assignee() {
     let (_temp, cas_dir) = seeded_cas_dir();
     // cas-2327 permits a replacement to reclaim a missing/dead holder.
@@ -1367,7 +1367,7 @@ pub fn assign_task_to_new_worker_missing_task_does_not_panic() {
 
 /// cas-7a94: finish-path confirm after early-assign must treat
 /// already-ours as success (no warn-and-skip that would look like failure).
-// app-test #[test]
+#[test]
 pub fn assign_task_to_new_worker_idempotent_for_same_worker() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -1499,7 +1499,7 @@ pub fn recycle_retirement_preserves_reassigned_snapshot_cas_35af<W: EpicWorkerTe
 
 /// The contrast that keeps the shutdown contract honest: a real shutdown
 /// still frees the worker's Open/InProgress/Blocked bindings.
-// app-test #[test]
+#[test]
 pub fn shutdown_retirement_still_releases_bindings_cas_a622() {
     let (_temp, cas_dir) = seeded_cas_dir();
     seed_wise_raven_tasks(&cas_dir);
@@ -1974,7 +1974,7 @@ pub fn release_preassign_if_bound_only_clears_matching_worker() {
 /// A task persists a display-name assignee, not the registry's opaque ID.
 /// A fresh row under that name must prevent the reset path from stealing
 /// its task (GH #170).
-// app-test #[test]
+#[test]
 pub fn preassign_refuses_live_display_name_holder() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let holder = "fresh-heartbeat-worker";
@@ -2026,7 +2026,7 @@ pub fn preassign_refuses_live_display_name_holder() {
 /// A worker's block belongs to that worker. Retiring it and pre-assigning a
 /// replacement must leave an Open task with no hold, or the replacement
 /// inherits a block (and its old timestamp) it never made.
-// app-test #[test]
+#[test]
 pub fn shutdown_then_preassign_drops_departed_workers_block() {
     let (_temp, cas_dir) = seeded_cas_dir();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();

@@ -121,7 +121,7 @@ fn merge_lock(root: &Path) -> crate::worktree::target_lock::DeliveryTargetLock {
     crate::worktree::target_lock::lock_delivery_target(root, Path::new("/repo/.git"), "main").unwrap()
 }
 
-// app-test #[test]
+#[test]
 pub fn codex_window_pressure_hands_off_silently_at_first_idle_boundary() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (window, cap, threshold, hard_limit) in [
@@ -159,7 +159,7 @@ pub fn codex_window_pressure_hands_off_silently_at_first_idle_boundary() {
 
 /// cas-36ded6aa: Claude compacts by itself, so size never restarts its
 /// supervisor. Only the error that compaction could not prevent does.
-// app-test #[test]
+#[test]
 pub fn claude_supervisor_restarts_on_a_hard_context_limit_not_on_size() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();
@@ -187,7 +187,7 @@ pub fn claude_supervisor_restarts_on_a_hard_context_limit_not_on_size() {
 /// declared 512K window at the default 80% is a 409,600 budget, so with no
 /// explicit cap 368,639 does not clear. A switch to an undeclared model drops
 /// that window and clears at the unknown-window 300,000 budget's floor.
-// app-test #[test]
+#[test]
 pub fn agy_declared_model_context_window_sets_the_budget_until_the_model_changes() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();
@@ -213,7 +213,7 @@ pub fn agy_declared_model_context_window_sets_the_budget_until_the_model_changes
     assert!(!lane.restart_path().exists());
 }
 
-// app-test #[test]
+#[test]
 pub fn grok_prompt_size_over_the_clear_floor_hands_off_and_clears_once() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();
@@ -248,7 +248,7 @@ pub fn grok_prompt_size_over_the_clear_floor_hands_off_and_clears_once() {
     assert!(!lane.restart_path().exists());
 }
 
-// app-test #[test]
+#[test]
 pub fn over_budget_wake_waits_for_idle_and_never_clears_mid_turn() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();
@@ -271,7 +271,7 @@ pub fn over_budget_wake_waits_for_idle_and_never_clears_mid_turn() {
 
 /// GH #1665: repeated cache reads measure billing, not live context pressure.
 /// State saved from a cumulative total never clears a 116,844-token session.
-// app-test #[test]
+#[test]
 pub fn legacy_cumulative_trigger_does_not_clear_a_small_context() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();
@@ -287,7 +287,7 @@ pub fn legacy_cumulative_trigger_does_not_clear_a_small_context() {
     assert!(!lane.restart_path().exists());
 }
 
-// app-test #[test]
+#[test]
 pub fn handoff_receipt_and_injection_keep_only_live_work_and_readable_pending_rows() {
     use cas_store::{SqliteSupervisorQueueStore, SupervisorQueueStore};
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -348,7 +348,7 @@ pub fn handoff_receipt_and_injection_keep_only_live_work_and_readable_pending_ro
 /// reminder). A `receipt` does not close an ask; an `answer` unblocks
 /// immediately; once the deferral bound expires auto-clear fires while
 /// preserving open asks, though a live release lock still holds it off.
-// app-test #[test]
+#[test]
 pub fn over_budget_wake_defers_for_unanswered_operator_ask_within_bounded_limit() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
 
@@ -533,7 +533,7 @@ pub fn over_budget_wake_defers_for_unanswered_operator_ask_within_bounded_limit(
 /// cas-a865: an auto-clear on a bloated 250+ KB lane enforces the hard handoff
 /// receipt size cap while preserving open operator asks, active tasks, and live
 /// workers.
-// app-test #[test]
+#[test]
 pub fn auto_clear_handoff_receipt_enforces_hard_size_cap_preserving_live_state() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();

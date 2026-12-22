@@ -11,6 +11,8 @@ pub use crown::beside_crown;
 pub use event::DirectorEvent;
 pub use reminders::{supervisor_reminder_watches_delivery, supervisor_reminder_watches_epic_release};
 
+use cas_observe::transcript_evidence::{activity_fresh_window, transcript_has_in_flight_tool_call};
+use cas_workflow::decision_notes::{DECISION_NOTE_MARKER, opens_note_entry, words_lowercase};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -392,44 +394,6 @@ pub fn worker_has_pending_wake(data: &DirectorData, agent: &AgentSummary) -> boo
         })
 }
 
-/// Marker the close gate writes each time a delivery parks for merge.
-const PARKED_FOR_MERGE_MARKER: &str = "Task parked as awaiting_merge";
-/// Prefix the notes tool writes for a blocker note.
-const BLOCKER_NOTE_MARKER: &str = "🚫 BLOCKER";
-
-/// Whether the task's notes carry a blocker raised after its latest park.
-///
-/// A blocker from an earlier cycle does not hold a delivery that has since
-/// been re-parked: a newer park line means the delivery came back for merge.
-/// Notes with a blocker and no park line at all count as held (the blocker is
-/// the latest word on the delivery).
-pub fn blocker_note_after_park(notes: &str) -> bool {
-    let mut held = false;
-    for line in notes.lines() {
-        if line.contains(PARKED_FOR_MERGE_MARKER) {
-            held = false;
-        } else if line.contains(BLOCKER_NOTE_MARKER) {
-            held = true;
-        }
-    }
-    held
-}
-
-/// Prefix the notes tool writes for a decision note.
-const DECISION_NOTE_MARKER: &str = "✅ DECISION";
-
-/// Whether a note line opens a new entry: the notes tool and the close gate
-/// both start each entry with a `[YYYY-MM-DD HH:MM]` timestamp. A note body
-/// may span lines; continuation lines belong to the entry above them.
-fn opens_note_entry(line: &str) -> bool {
-    let bytes = line.as_bytes();
-    bytes.len() >= 18
-        && bytes[0] == b'['
-        && bytes[17] == b']'
-        && bytes[1..5].iter().all(u8::is_ascii_digit)
-        && bytes[5] == b'-'
-}
-
 /// Lane CI proves its selected checks, not that a delivery is complete.
 /// Only an explicit worker delivery-ready return contract binds
 /// completion to this tip; check/test PASS receipts do not. Parking is already
@@ -484,106 +448,6 @@ pub fn delivery_marked_ready(task: &cas_types::Task, tip: &str) -> bool {
     }
     settle(&entry, &mut ready);
     ready
-}
-
-fn words_lowercase(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-        .collect()
-}
-
-/// Whether a decision entry holds the delivery's merge: it says the merge is
-/// held, on hold, or holding. "Changes requested" decisions reopen the task
-/// and never reach this check, since only parked deliveries are classified.
-fn decision_holds_merge(entry: &str) -> bool {
-    words_lowercase(entry)
-        .iter()
-        .any(|word| matches!(word.as_str(), "hold" | "holds" | "held" | "holding"))
-}
-
-/// Whether a decision entry lifts an earlier hold ("hold lifted", "unhold",
-/// "no longer held"). Checked before [`decision_holds_merge`], so a lift
-/// that mentions the hold it lifts still counts as a lift.
-fn decision_lifts_hold(entry: &str) -> bool {
-    let words = words_lowercase(entry);
-    words.iter().any(|word| {
-        matches!(word.as_str(), "lift" | "lifts" | "lifted" | "lifting" | "unhold" | "unheld")
-    }) || words
-        .windows(3)
-        .any(|w| w[0] == "no" && w[1] == "longer" && matches!(w[2].as_str(), "held" | "hold"))
-}
-
-/// cas-58d3: whether the task's notes carry a decision, recorded after the
-/// latest park, that holds the merge. A newer park line means the delivery
-/// came back for merge, and a later decision that lifts the hold clears it.
-/// As with [`blocker_note_after_park`], a hold with no park line at all is
-/// the latest word on the delivery.
-pub fn hold_decision_after_park(notes: &str) -> bool {
-    let mut held = false;
-    let mut entry = String::new();
-    let settle = |entry: &str, held: &mut bool| {
-        if entry.contains(PARKED_FOR_MERGE_MARKER) {
-            *held = false;
-        } else if entry.contains(DECISION_NOTE_MARKER) {
-            if decision_lifts_hold(entry) {
-                *held = false;
-            } else if decision_holds_merge(entry) {
-                *held = true;
-            }
-        }
-    };
-    for line in notes.lines() {
-        if opens_note_entry(line) && !entry.is_empty() {
-            settle(&entry, &mut held);
-            entry.clear();
-        }
-        entry.push_str(line);
-        entry.push('\n');
-    }
-    if !entry.is_empty() {
-        settle(&entry, &mut held);
-    }
-    held
-}
-
-/// cas-979c: whether a task's notes leave it waiting on someone's decision.
-/// A blocker note starts the wait, and so does a decision that holds the work
-/// ([`decision_holds_merge`], the hold test parked deliveries use). Only a
-/// decision that lifts the hold ends it ([`decision_lifts_hold`]). Every other
-/// entry (progress, discovery, question and proof notes, gate snapshots, a
-/// ruling-style decision) neither starts nor ends it: bookkeeping around an
-/// unanswered question does not answer it.
-pub fn notes_await_decision(notes: &str) -> bool {
-    let mut awaiting = false;
-    let mut settle = |entry: &str| {
-        if !entry.lines().next().is_some_and(opens_note_entry) {
-            return;
-        }
-        let Some(body) = entry.get(18..).map(str::trim_start) else { return };
-        if body.starts_with(BLOCKER_NOTE_MARKER) {
-            awaiting = true;
-        } else if body.starts_with(DECISION_NOTE_MARKER) {
-            if decision_lifts_hold(entry) {
-                awaiting = false;
-            } else if decision_holds_merge(entry) {
-                awaiting = true;
-            }
-        }
-    };
-    let mut entry = String::new();
-    for line in notes.lines() {
-        if opens_note_entry(line) && !entry.is_empty() {
-            settle(&entry);
-            entry.clear();
-        }
-        entry.push_str(line);
-        entry.push('\n');
-    }
-    if !entry.is_empty() {
-        settle(&entry);
-    }
-    awaiting
 }
 
 /// cas-58d3: the branch and commit a merge-now alert names for a parked task.
@@ -1077,7 +941,6 @@ pub fn run_worker_health_probe(
     {
         return WorkerHealthReport::verdict(request, false);
     }
-    let host = integration::host();
     let Ok(resolved) = cas_observe::workers::resolve_worker(cas_root, &request.worker) else {
         return WorkerHealthReport::verdict(request, true);
     };
@@ -1093,9 +956,9 @@ pub fn run_worker_health_probe(
         .and_then(|agent| cas_observe::worker_liveness::child_progress(&agent, request.requested_at))
         .is_some_and(|at| (request.requested_at - at).num_seconds() < request.threshold_secs as i64);
     let age = cas_observe::transcript_evidence::transcript_mtime_age(path);
-    let window = host.activity_fresh_window(resolved.cli)
+    let window = activity_fresh_window(resolved.cli)
         .max(Duration::from_secs(request.threshold_secs));
-    let in_flight = host.transcript_has_in_flight_tool_call(path, resolved.cli);
+    let in_flight = transcript_has_in_flight_tool_call(path, resolved.cli);
     let transcript_confirms =
         transcript_confirms_stall_for_age_with_background(age, window, in_flight, background_active);
     let now = request.requested_at;
@@ -1103,7 +966,7 @@ pub fn run_worker_health_probe(
     // execution evidence `worker_status` reports and the clone's HEAD commit
     // age are consulted first (on this job's thread, never the loop).
     let evidence = if transcript_confirms {
-        host.worker_stall_evidence(
+        cas_observe::worker_liveness::worker_stall_evidence(
             cas_root,
             &request.worker,
             now,
@@ -1295,7 +1158,7 @@ pub struct DirectorEventDetector {
     /// against transcript mtime — the same liveness signal
     /// `cas factory is-wedged` reads (cas-4513) — before firing/escalating:
     /// a transcript written within the harness-specific
-    /// [`activity_fresh_window`](integration::DirectorHost::activity_fresh_window)
+    /// [`activity_fresh_window`]
     /// (Codex 5m; Claude/Grok 60s; cas-ab80) means the worker is actively
     /// producing output even though no *checkpoint-class* event has landed
     /// yet, so the checkpoint-age-only signal alone is unreliable. `None`
@@ -1325,7 +1188,7 @@ pub struct DirectorEventDetector {
     /// `transcript_age_override` so tests can exercise the suppression path
     /// without a real transcript file. `None` per-worker (missing from the
     /// map) means "no in-flight call" — production resolves this via
-    /// `DirectorHost::transcript_has_in_flight_tool_call`.
+    /// `transcript_has_in_flight_tool_call`.
     transcript_in_flight_override: Option<HashMap<String, bool>>,
     /// (cas-9bf6) Test-only override for the `worker_status` execution
     /// evidence the stall probe consults after the transcript: per worker,
@@ -2732,11 +2595,11 @@ impl DirectorEventDetector {
 /// Codex/Claude workers with unresolved rollouts/transcripts.
 ///
 /// cas-ab80: freshness window is harness-specific via
-/// [`activity_fresh_window`](integration::DirectorHost::activity_fresh_window),
+/// [`activity_fresh_window`],
 /// matching `is-wedged`.
 ///
 /// cas-7e85: also consults
-/// [`transcript_has_in_flight_tool_call`](integration::DirectorHost::transcript_has_in_flight_tool_call)
+/// [`transcript_has_in_flight_tool_call`]
 /// — the SAME function `cas factory is-wedged` uses — so an outstanding
 /// tool call (e.g. a worker sleeping on a backgrounded `cargo test`) never
 /// confirms a stall here while is-wedged would call the worker Alive.
@@ -2759,9 +2622,8 @@ fn transcript_confirms_stall_for_path_with_background(
     let Some(path) = transcript_path else {
         return false;
     };
-    let host = integration::host();
-    let window = host.activity_fresh_window(cli);
-    let in_flight = host.transcript_has_in_flight_tool_call(path, cli);
+    let window = activity_fresh_window(cli);
+    let in_flight = transcript_has_in_flight_tool_call(path, cli);
     transcript_confirms_stall_for_age_with_background(
         cas_observe::transcript_evidence::transcript_mtime_age(path),
         window,
@@ -2781,7 +2643,7 @@ fn transcript_confirms_stall_for_path_with_background(
 /// - `None` → **do not confirm** (unresolved/missing telemetry is not starvation)
 ///
 /// `fresh_window` must come from
-/// [`activity_fresh_window`](integration::DirectorHost::activity_fresh_window)
+/// [`activity_fresh_window`]
 /// (or the same constants) so director and is-wedged agree.
 #[cfg(any(test, feature = "test-support"))]
 fn transcript_confirms_stall_for_age(

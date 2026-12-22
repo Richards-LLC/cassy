@@ -82,20 +82,8 @@ pub trait DaemonMcpHooks: Send + Sync {
         session: &str,
     ) -> Result<Vec<std::thread::JoinHandle<()>>, String>;
 
-    fn worker_auth_failure_evidence(
-        &self,
-        root: &Path,
-        agent: &Agent,
-    ) -> crate::factory_auth_health::AuthFailureEvidence;
     fn worker_shutdown_state(&self, root: &Path, agent: &Agent) -> String;
 
-    fn latest_turn_observations(&self, path: &Path, cli: SupervisorCli) -> HarnessObservations;
-    fn turn_completion_after(
-        &self,
-        path: &Path,
-        cli: SupervisorCli,
-        after: DateTime<Utc>,
-    ) -> Option<DateTime<Utc>>;
 
     fn potentially_mutating_call(&self, tool: &str, action: &str) -> bool;
 

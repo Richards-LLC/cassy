@@ -2105,7 +2105,7 @@ fn log_director_delivery_metrics(
 pub mod tests;
 
 #[cfg(any(test, feature = "test-support"))]
-// app-test #[test]
+#[test]
 pub fn commander_reply_queued_before_ask_confirmation_failure_is_not_retried() {
     let project = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(project.path()).unwrap();

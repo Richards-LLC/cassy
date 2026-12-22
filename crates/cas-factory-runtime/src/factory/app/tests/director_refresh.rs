@@ -814,7 +814,7 @@ pub fn set_factory_session_handles_missing_malformed_and_valid_created_at() {
 /// cas-60dd: exercise the production bridge between the supervisor's
 /// persisted control state and the detector's live hold gate. Direct
 /// detector tests alone cannot prove the MCP-written state is consumed.
-// app-test #[test]
+#[test]
 pub fn session_worker_holds_reconcile_into_detector_and_clear_on_removal() {
     let home = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
@@ -881,7 +881,7 @@ pub fn session_worker_holds_reconcile_into_detector_and_clear_on_removal() {
 /// A normal worker shutdown deletes the agent row before its final
 /// director refresh and reminder cleanup. The pre-shutdown ID must survive
 /// that order so its held reminder is cancelled.
-// app-test #[test]
+#[test]
 pub fn normal_worker_shutdown_cancels_held_reminder_after_agent_deletion() {
     use crate::store::{ReminderStore, ReminderTriggerType};
     use crate::types::{Agent, AgentRole};
@@ -1096,7 +1096,7 @@ pub fn session_shutdown_cancels_held_workers_reminders_cas_5f4b() {
 /// A hold update touches session metadata, not cas.db. The ordinary
 /// unchanged-DB refresh must still synchronize it before the detector can
 /// produce its next idle event.
-// app-test #[test]
+#[test]
 pub fn unchanged_db_refresh_reconciles_worker_holds_before_idle_detection() {
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
@@ -1140,7 +1140,7 @@ pub fn unchanged_db_refresh_reconciles_worker_holds_before_idle_detection() {
 /// cas-3b16 (C2 review round 2, L1): the session metadata the hold gate
 /// and the supervisor-stall check use is read by the snapshot job. The
 /// loop applies that read; it never reads the file itself.
-// app-test #[test]
+#[test]
 pub fn c3b16_snapshot_applies_the_session_metadata_its_job_read() {
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
@@ -1192,12 +1192,12 @@ pub fn c3b16_snapshot_applies_the_session_metadata_its_job_read() {
 /// The next snapshot read re-resolves it off the loop, the loop adopts it
 /// as the project scope, and the pinned epic of the corrected project
 /// replaces the old project's in-progress epic, without a restart.
-// app-test #[test]
+#[test]
 pub fn df315_corrected_identity_rescopes_the_live_factory_to_its_pinned_epic() {
     assert_corrected_identity_rescopes_the_live_factory(true);
 }
 
-// app-test #[test]
+#[test]
 pub fn df315_corrected_identity_rescopes_the_unattended_factory_to_its_pinned_epic() {
     assert_corrected_identity_rescopes_the_live_factory(false);
 }
@@ -1263,7 +1263,7 @@ fn assert_corrected_identity_rescopes_the_live_factory(viewers_attached: bool) {
 /// registered agents (session mappings, phantom panes) and the session's
 /// epic focus arrive with the snapshot job, and a phantom pane's teardown
 /// request waits to be queued off the loop.
-// app-test #[test]
+#[test]
 pub fn c4491f_applying_a_snapshot_reads_no_store_on_the_loop() {
     use cas_store::{lane_guard, wait_budget};
     let home = tempfile::tempdir().unwrap();
@@ -1458,7 +1458,7 @@ pub fn render_status_bar_surfaces_focused_worker_pane_branch_label() {
 /// the operator's call, not a stall; only the focused epic's exit steps
 /// (merge, then assembly) wake a silent supervisor, and a covering
 /// reminder or open operator ask still quiets them.
-// app-test #[test]
+#[test]
 pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     use cas_store::{AgentStore, ReminderStore, TaskStore};
     use cas_types::{Agent, AgentRole, Dependency, DependencyType};
@@ -1936,7 +1936,7 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
 /// waited on the operator's answer and stop. Ready work still wakes a
 /// supervisor alone in its factory (cas-47d4), but not while the operator
 /// holds the next move.
-// app-test #[test]
+#[test]
 pub fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     use cas_store::TaskStore;
     use crate::factory::director::{DirectorStores, SupervisorActionableState, SupervisorStallTracker};

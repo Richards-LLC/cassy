@@ -713,7 +713,7 @@ pub fn long_backoff_supervisor_message_does_not_permanently_suppress_worker_idle
     )));
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_521d_failed_qa_reviewer_is_not_paged_between_rounds() {
     use crate::test_env_guard::TestEnvGuard;
     use cas_store::{NewQaPass, open_qa_pass, claim_qa_pass, resolve_qa_pass};

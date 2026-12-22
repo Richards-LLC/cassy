@@ -259,7 +259,7 @@ pub fn detect_epic_preferred_id_takes_priority_over_open_branch_subtask_heuristi
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn persist_session_metadata_epic_id_roundtrips_existing_metadata() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.json");
@@ -286,7 +286,7 @@ pub fn persist_session_metadata_epic_id_roundtrips_existing_metadata() {
     assert_eq!(updated.project_dir, Some("/tmp/project".to_string()));
 }
 
-// app-test #[test]
+#[test]
 pub fn preferred_epic_id_from_metadata_uses_pin_before_session_default() {
     let mut metadata = crate::factory::session::create_metadata(
         "test-session",
@@ -310,7 +310,7 @@ pub fn preferred_epic_id_from_metadata_uses_pin_before_session_default() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn preferred_epic_focus_from_metadata_tags_sources() {
     let mut metadata = crate::factory::session::create_metadata(
         "test-session",
@@ -342,7 +342,7 @@ pub fn preferred_epic_focus_from_metadata_tags_sources() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn preferred_epic_id_from_session_metadata_named_filters_empty_missing_and_malformed() {
     let home = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
@@ -497,7 +497,7 @@ pub fn inferred_epic_displayability_requires_session_agent_subtask() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn epic_completed_clears_current_and_session_default_without_clearing_pin() {
     let home = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[
@@ -549,7 +549,7 @@ pub fn epic_completed_clears_current_and_session_default_without_clearing_pin() 
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn reset_epic_state_clears_current_and_session_default_without_clearing_pin() {
     let home = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[
@@ -595,7 +595,7 @@ pub fn reset_epic_state_clears_current_and_session_default_without_clearing_pin(
     assert_eq!(updated.pinned_epic_id, Some("cas-pin".to_string()));
 }
 
-// app-test #[test]
+#[test]
 pub fn persist_session_metadata_pinned_epic_id_roundtrips_and_clears() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.json");
@@ -627,7 +627,7 @@ pub fn persist_session_metadata_pinned_epic_id_roundtrips_and_clears() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn locked_session_metadata_updates_preserve_concurrent_epic_and_pin_writes() {
     use std::sync::{Arc, Barrier};
     use std::thread;
@@ -742,7 +742,7 @@ pub fn session_metadata_atomic_write_supports_concurrent_writers() {
     assert!(stragglers.is_empty(), "leftover tempfiles: {stragglers:?}");
 }
 
-// app-test #[test]
+#[test]
 pub fn apply_session_metadata_focus_updates_current_id_and_epic_state() {
     let home = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[
@@ -806,7 +806,7 @@ pub fn apply_session_metadata_focus_updates_current_id_and_epic_state() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn apply_session_metadata_focus_short_circuits_when_metadata_matches_current() {
     let home = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[

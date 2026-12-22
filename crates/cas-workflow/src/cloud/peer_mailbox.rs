@@ -66,14 +66,22 @@ pub struct MailboxHooks {
 impl MailboxHooks {
     /// The installed application's mailbox services.
     pub const APPLICATION: Self = Self {
-        legacy_approval: |message| Application.peer_legacy_approval(message),
+        legacy_approval: legacy_peer_approval,
         is_live: |agent, stale_secs| {
             evaluate_supervision_liveness_with(agent, agent_process_is_alive(agent), stale_secs).is_live()
         },
         message_committed: |reference| Application.peer_message_committed(reference),
         transcript: |agent, session| Application.peer_transcript(agent, session),
-        redact_secrets: |text| Application.peer_redact_secrets(text),
+        redact_secrets: |text| cas_project::ai_enrichment::redact_secrets(text).0,
     };
+}
+
+/// Marks a peer approval message from a release that let one decide a merge.
+pub const LEGACY_APPROVAL_TAG: &str = "CAS_PEER_PREMERGE_V1 ";
+
+/// Legacy peer approval messages are readable but carry no decision authority.
+pub fn legacy_peer_approval(message: &ClaimedPeerMessage) -> bool {
+    split_message_intent(&message.body).1.starts_with(LEGACY_APPROVAL_TAG)
 }
 
 /// How often the factory daemon claims peer messages.

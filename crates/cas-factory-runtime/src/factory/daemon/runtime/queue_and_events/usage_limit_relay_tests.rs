@@ -1,4 +1,4 @@
-// app-test #[test]
+#[test]
 pub fn limit_notice_reports_reset_once_without_switch_even_after_daemon_restart() {
     use cas_observe::transcripts::UsageLimitEvidence;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -104,7 +104,7 @@ pub fn limit_notice_reports_reset_once_without_switch_even_after_daemon_restart(
 /// and auth-failure relays switch remedies between Home Gateway / hub
 /// diagnostics (`factory.gateway.enabled = true`) and local login commands
 /// (`factory.gateway.enabled = false`, negative control).
-// app-test #[test]
+#[test]
 pub fn gateway_auth_failure_remedies_and_agy_usage_limit_relay_cas_e8ac() {
     use cas_observe::transcripts::UsageLimitEvidence;
     use crate::factory_auth_health::AuthFailureEvidence;

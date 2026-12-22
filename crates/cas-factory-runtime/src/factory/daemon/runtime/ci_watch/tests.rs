@@ -136,7 +136,7 @@ pub fn ci_completed_is_pending_until_every_run_completes() {
     assert!(runs.iter().any(|run| run.event == "merge_group"));
 }
 
-// app-test #[test]
+#[test]
 pub fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
     use super::super::queue_and_events::{self, ReminderTriggerContext};
     let env = TestEnvGuard::temp_home();
@@ -223,7 +223,7 @@ pub fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
     assert!(delivery_ci_rearms(&root, "rerun-session", &transport).unwrap().is_empty());
 }
 
-// app-test #[test]
+#[test]
 pub fn replaced_delivery_ci_watch_ends_but_explicit_reminder_stays_cas_33fb() {
     use super::super::queue_and_events;
     let env = TestEnvGuard::temp_home();
@@ -272,7 +272,7 @@ pub fn replaced_delivery_ci_watch_ends_but_explicit_reminder_stays_cas_33fb() {
 /// cas-be96: domdms has no workflow named CI and its parked deliveries
 /// were already on staging; each armed a CI watch that polled GitHub every
 /// 30 s forever, re-armed by the watchdog after a manual cancel.
-// app-test #[test]
+#[test]
 pub fn delivery_wake_arms_no_ci_watch_that_cannot_fire_cas_be96() {
     use super::super::queue_and_events;
     let env = TestEnvGuard::temp_home();
@@ -348,7 +348,7 @@ pub fn delivery_wake_arms_no_ci_watch_that_cannot_fire_cas_be96() {
 /// poll, and exhausted the shared quota (4,319 core calls an hour). Forty
 /// commits over ten polls cost one run list a poll. When the page no
 /// longer covers them, the same watches share the background allowance.
-// app-test #[test]
+#[test]
 pub fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
     use super::super::queue_and_events;
     let mut env = TestEnvGuard::temp_home();
@@ -818,7 +818,7 @@ esac
 /// selected runs is still running. A check cancelled with no rerun at the
 /// SHA, or any failed check, settles the wake. Driven through the real
 /// gh transport (runs + check-runs) with check_suite ids in the fixtures.
-// app-test #[test]
+#[test]
 pub fn ci_completed_settles_on_check_runs_through_gh_cas_ae6a() {
     let sha = "39612776866aaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let check = |id: u64, name: &str, suite: u64, status: &str, conclusion: Option<&str>| {
@@ -1346,7 +1346,7 @@ pub fn two_daemons_share_one_merge_queue_listing_per_repo_per_minute_cas_c24e() 
 /// read by every daemon on every poll its top spender. Two daemons with a
 /// subscriber each on one commit read GitHub once between them, and the
 /// next poll of unchanged runs is a 304, which GitHub does not count.
-// app-test #[test]
+#[test]
 pub fn two_subscribers_on_one_sha_cost_one_fetch_and_a_304_costs_no_quota_cas_2c0b8() {
     use super::super::queue_and_events::{self, ReminderTriggerContext};
     let mut env = TestEnvGuard::temp_home();

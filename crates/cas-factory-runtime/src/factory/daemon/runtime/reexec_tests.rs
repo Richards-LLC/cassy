@@ -271,9 +271,9 @@ pub async fn reexec_refuses_while_spawn_ingress_holds_a_dequeued_batch_cas_c7bf(
     assert_eq!(io.kind(), std::io::ErrorKind::AlreadyExists, "{error:#}");
 }
 
-const EXEC_TEST: &str = "ui::factory::daemon::runtime::reexec_tests::reexec_adopts_two_panes_and_rolls_back_failed_candidate";
+const EXEC_TEST: &str = "factory::daemon::runtime::reexec_tests::reexec_adopts_two_panes_and_rolls_back_failed_candidate";
 
-// app-test #[test]
+#[test]
 pub fn reexec_adopts_two_panes_and_rolls_back_failed_candidate() {
     if let Some(root) = std::env::var_os("CAS_REEXEC_TEST_ROOT") {
         // TestEnvGuard deliberately scrubs CAS_*; retain only this isolated

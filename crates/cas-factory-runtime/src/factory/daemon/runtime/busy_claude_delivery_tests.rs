@@ -52,17 +52,17 @@ async fn busy_claude_worker_pane(daemon: &mut FactoryDaemon) {
 /// declined because the pane is not silent, and the message is still written
 /// to the worker's Teams inbox in the same pass. It's held for the tool
 /// boundary, not dropped, and the worker's next tool call can surface it.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn a_declined_wake_still_writes_the_teams_copy_and_leaves_the_row_for_the_tool_boundary() {
     exercise_held_copy(false, false).await;
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_1ba0_failed_deferral_stamp_warns_supervisor_and_keeps_the_teams_copy() {
     exercise_held_copy(true, false).await;
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_1ba0_busy_worker_missing_team_folder_keeps_pty_delivery_out_of_hook_drains() {
     exercise_held_copy(false, true).await;
 }
@@ -340,7 +340,7 @@ impl BusyWorkerFactory {
 /// subtle-gopher-35 while the gate was declining 4185905 for that very
 /// worker. The decline now records worker activity through cas-7156's
 /// per-worker recorder, so the stall detector does not fire.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn ct2_p2_gate_decline_counts_as_activity() {
     let mut factory = BusyWorkerFactory::new(&[]).await;
     factory.tool_call_in_flight();
@@ -363,7 +363,7 @@ pub async fn ct2_p2_gate_decline_counts_as_activity() {
 /// cas-d5ab review H1: a pane that is merely not silent is not activity. A
 /// spinner keeps a hung worker's pane noisy, and counting it would hide the
 /// stall cas-9bf6 exists to report.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn a_noisy_pane_decline_is_not_activity_and_the_stall_still_reports() {
     let mut factory = BusyWorkerFactory::new(&[]).await;
     let queue = factory.queue();
@@ -380,7 +380,7 @@ pub async fn a_noisy_pane_decline_is_not_activity_and_the_stall_still_reports() 
 /// cas-d5ab review H1: the stall nudge's own gate decline is never activity,
 /// or `withdraw_resumed_stall_nudge` would supersede the nudge as "activity
 /// resumed" and the stall would never reach the supervisor.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn a_stall_nudges_own_decline_never_withdraws_it() {
     let mut factory = BusyWorkerFactory::new(&[]).await;
     factory.tool_call_in_flight();
@@ -404,7 +404,7 @@ pub async fn a_stall_nudges_own_decline_never_withdraws_it() {
 /// In session cassy-swift-gazelle-77, 102 of 183 supervisor→worker messages
 /// were deferred within 0.05 s of the send, yet every send result read
 /// "queued … (enqueued)".
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn ct2_p1_send_returns_named_outcome() {
     use rmcp::handler::server::wrapper::Parameters;
     let mut factory = BusyWorkerFactory::new(&[
@@ -490,7 +490,7 @@ pub fn only_a_tool_call_in_flight_counts_as_activity() {
 /// worker mid tool call is held by design for that call (cas-73f7), reported
 /// as stage=gated, nudge_not_attempted. The send must say it is held and
 /// when Cassy interrupts, not fail as an unconfirmed interrupt.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn urgent_send_to_a_worker_mid_tool_call_reports_the_hold_gh2275() {
     use rmcp::handler::server::wrapper::Parameters;
     let mut factory = BusyWorkerFactory::new(&[

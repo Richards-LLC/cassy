@@ -80,7 +80,7 @@ fn boot_output_tail(text: Option<&str>) -> Option<String> {
     let text = text?.trim();
     if text.is_empty() { return None; }
     let text = ASSIGNMENT.replace_all(text, "[REDACTED SECRET]");
-    let text = hooks().redact_secrets(text.into_owned());
+    let text = crate::ai_enrichment::redact_secrets(text.into_owned()).0;
     Some(bounded_tail_text(&crate::ai_enrichment::redact_string(&text)))
 }
 

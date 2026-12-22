@@ -129,7 +129,7 @@ fn seed_child(cas_dir: &std::path::Path, task_id: &str, epic_id: &str) {
 /// GH #670: a task's durable WorkTarget selector may resolve to a sibling
 /// checkout. The worker worktree must be cut from that checkout, where its
 /// target-only branch exists, rather than from the session repository.
-// app-test #[test]
+#[test]
 pub fn cross_repo_spawn_resolves_target_only_branch_and_worktree_repo_cas_052a() {
     TestEnvGuard::run_with_temp_home(|_| {
         crate::store::known_repos::ensure_host_schema().unwrap();
@@ -235,7 +235,7 @@ pub fn cross_repo_spawn_resolves_target_only_branch_and_worktree_repo_cas_052a()
 /// GH #670: a target selector that resolves to a real sibling repository
 /// must still fail with an explicit cross-repo message when its branch is
 /// absent there (and the session repo does not have it either).
-// app-test #[test]
+#[test]
 pub fn cross_repo_spawn_missing_target_branch_has_explicit_failure_cas_052a() {
     TestEnvGuard::run_with_temp_home(|_| {
         crate::store::known_repos::ensure_host_schema().unwrap();
@@ -327,7 +327,7 @@ pub fn target_seed_receipt_names_provenance_age_and_skipped_crates() {
 /// a task belonging to epic B. Pre-fix the worktree was cut from epic A's
 /// branch; it must now be cut from epic B's, and the resulting worktree
 /// must actually contain epic B's commit.
-// app-test #[test]
+#[test]
 pub fn spawn_with_task_id_cuts_from_the_tasks_epic_not_the_pinned_focus_cas_7587() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -456,7 +456,7 @@ pub fn task_epic_base_exposes_declared_target_branch_cas_3afc() {
 /// WorkTarget even though that value merely repeated the parent epic's
 /// default. Spawn must treat it as implicit epic scope and cut from the
 /// live integration branch; a distinct task lane remains authoritative.
-// app-test #[test]
+#[test]
 pub fn child_default_work_target_uses_live_epic_branch_cas_d22d() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -506,7 +506,7 @@ pub fn child_default_work_target_uses_live_epic_branch_cas_d22d() {
     assert!(receipt.contains("cas-d22d-epic"), "{receipt}");
 }
 
-// app-test #[test]
+#[test]
 pub fn child_explicit_work_target_still_wins_over_live_epic_branch_cas_d22d() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -593,7 +593,7 @@ pub fn epic_work_target_bases_spawn_on_declared_branch_when_epic_branch_is_missi
 /// GH #433: an older title-derived branch may still exist even though the
 /// epic was subsequently given the authoritative WorkTarget that MCP can
 /// maintain. An unrecorded slug is not a spawn authority.
-// app-test #[test]
+#[test]
 pub fn epic_work_target_ignores_an_unrecorded_legacy_title_slug_cas_0f97() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -715,7 +715,7 @@ pub fn focused_staging_epic_taskless_spawn_uses_epic_tip_cas_ad05() {
     assert!(matches!(source, SpawnBaseSource::PinnedFocus));
 }
 
-// app-test #[test]
+#[test]
 pub fn task_epic_without_a_resolvable_branch_keeps_focus_for_pure_resolution_cas_7587() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -768,7 +768,7 @@ pub fn spawning_for_an_epic_task_uses_that_epics_own_branch_cas_7587() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn legacy_epic_without_persisted_branch_does_not_reconstruct_title_slug_cas_7587() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -1249,7 +1249,7 @@ pub fn base_ahead_of_origin_is_left_alone_cas_d897() {
 
 /// cas-02ae: a diverged integration branch must refuse the real spawn
 /// before a worker can test obsolete code, preserving both histories.
-// app-test #[test]
+#[test]
 pub fn diverged_base_refuses_spawn_with_both_shas_cas_02ae() {
     let tmp = TempDir::new().unwrap();
     let origin = tmp.path().join("origin");
@@ -1320,7 +1320,7 @@ pub fn diverged_base_refuses_spawn_with_both_shas_cas_02ae() {
         .err().expect("mixed divergence still refuses").to_string();
 }
 
-// app-test #[test]
+#[test]
 pub fn configured_origin_fetch_failure_refuses_unmanaged_spawn_cas_02ae() {
     super::spawn_readiness_tests::with_fixture(|f| {
         let mut task = cas_types::Task::new("cas-offline".into(), "Offline integration".into());
@@ -1775,7 +1775,7 @@ pub fn spawn_base_behind_trunk_is_reported_at_provisioning_time() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_83f6_epic_base_refresh_uses_fresher_remote_parent_before_cutting_worker() {
     let tmp = TempDir::new().unwrap();
     let origin = tmp.path().join("origin");
@@ -1877,7 +1877,7 @@ pub fn cas_83f6_epic_base_refresh_uses_fresher_remote_parent_before_cutting_work
 /// cas-93e8: spawn-time epic refresh must not promote a worker or operator
 /// commit that exists only on the local parent branch. Origin is the
 /// shared parent authority whenever that remote-tracking ref exists.
-// app-test #[test]
+#[test]
 pub fn epic_base_refresh_refuses_local_parent_ahead_of_origin_cas_93e8() {
     let tmp = TempDir::new().unwrap();
     let origin = tmp.path().join("origin");
@@ -1928,7 +1928,7 @@ pub fn epic_base_refresh_refuses_local_parent_ahead_of_origin_cas_93e8() {
     assert_eq!(head_sha(&origin, "epic/behind"), epic_tip);
 }
 
-// app-test #[test]
+#[test]
 pub fn epic_base_refresh_without_origin_keeps_local_tip_and_cuts_worker_from_it() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -1976,7 +1976,7 @@ pub fn epic_base_refresh_without_origin_keeps_local_tip_and_cuts_worker_from_it(
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn epic_base_refresh_realigns_a_linked_checkout_before_spawn() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -2020,7 +2020,7 @@ pub fn epic_base_refresh_realigns_a_linked_checkout_before_spawn() {
     assert!(status.stdout.is_empty(), "linked checkout was left dirty");
 }
 
-// app-test #[test]
+#[test]
 pub fn work_target_spawn_uses_unpublished_refreshed_epic_tip_after_push_rejection_cas_5504() {
 
     let tmp = TempDir::new().unwrap();
@@ -2126,7 +2126,7 @@ pub fn work_target_spawn_uses_unpublished_refreshed_epic_tip_after_push_rejectio
 /// outer epic branch directly. The resolved source is WorkTarget rather
 /// than TaskEpic, so the outer epic must be found by its branch and
 /// refreshed before cutting the worker.
-// app-test #[test]
+#[test]
 pub fn cas_b6f5_work_target_base_refreshes_outer_epic_and_pushes_before_cut() {
     let tmp = TempDir::new().unwrap();
     let origin = tmp.path().join("origin");
@@ -2241,7 +2241,7 @@ fn assert_conflicting_spawn_refs(refusal: &str, epic: &str) {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn diverged_epic_base_refuses_refresh_without_moving_the_epic_ref() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -2310,7 +2310,7 @@ pub fn diverged_epic_base_refuses_refresh_without_moving_the_epic_ref() {
 
 /// GH #584 / cas-a075: the production spawn-preparation seam must stop
 /// before `WorkerSpawnPrep` can cut a no-code worker from a diverged epic.
-// app-test #[test]
+#[test]
 pub fn no_code_spawn_refuses_diverged_epic_before_worktree_cut_cas_a075() {
     for offline in [false, true] {
         super::spawn_readiness_tests::with_fixture(|fixture| {

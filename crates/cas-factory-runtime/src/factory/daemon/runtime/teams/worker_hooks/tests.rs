@@ -976,7 +976,7 @@ pub fn worker_pre_push_hook_refuses_foreign_head_graft_cas_0efb() {
         .output();
 }
 
-// app-test #[test]
+#[test]
 pub fn worker_pre_push_hook_routes_registered_supervisor_to_worker_publication() {
     use cas_store::{EventStore, SqliteEventStore};
     use cas_types::{Agent, AgentRole, EventType};
@@ -1004,7 +1004,7 @@ pub fn worker_pre_push_hook_routes_registered_supervisor_to_worker_publication()
     std::fs::create_dir(&bin).unwrap();
     let exe = std::env::current_exe().unwrap().to_string_lossy().replace('\'', "'\"'\"'");
     crate::test_paths::warm_stub(&bin.join("cas"), &format!(
-        "#!/bin/sh\nif [ \"$1 $2\" = \"hook WorkerPushRejected\" ]; then\nCAS_TEST_PUSH_REFUSAL_HOOK_CHILD=1 exec '{exe}' --exact ui::factory::daemon::runtime::teams::worker_hooks::tests::worker_pre_push_hook_routes_registered_supervisor_to_worker_publication --nocapture\nfi\nexit 0\n"
+        "#!/bin/sh\nif [ \"$1 $2\" = \"hook WorkerPushRejected\" ]; then\nCAS_TEST_PUSH_REFUSAL_HOOK_CHILD=1 exec '{exe}' --exact factory::daemon::runtime::teams::worker_hooks::tests::worker_pre_push_hook_routes_registered_supervisor_to_worker_publication --nocapture\nfi\nexit 0\n"
     ));
     let path = std::env::join_paths(
         std::iter::once(bin)
@@ -1058,7 +1058,7 @@ pub fn worker_pre_push_hook_routes_registered_supervisor_to_worker_publication()
 /// cas-ddde / GH #1894: ef33's checkpoint existed on origin before the
 /// supervisor requested a rebase. Exercise Git, the installed hook and
 /// the compiled CLI handler; a pushed commit-time anchor alone is not a park.
-// app-test #[test]
+#[test]
 pub fn worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde() {
     if std::env::var_os("CAS_TEST_CHECKPOINT_HOOK_CHILD").is_some() {
         let result = subdir_hooks().execute_worker_hook("WorkerCheckpointPush");
@@ -1153,7 +1153,7 @@ pub fn worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde() {
         std::fs::create_dir(&bin).unwrap();
         let exe = std::env::current_exe().unwrap().to_string_lossy().replace('\'', "'\"'\"'");
         crate::test_paths::warm_stub(&bin.join("cas"), &format!(
-            "#!/bin/sh\nif [ \"$1 $2\" = \"hook WorkerCheckpointPush\" ]; then\nCAS_TEST_CHECKPOINT_HOOK_CHILD=1 exec '{exe}' --exact ui::factory::daemon::runtime::teams::worker_hooks::tests::worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde --nocapture\nfi\nexit 0\n"
+            "#!/bin/sh\nif [ \"$1 $2\" = \"hook WorkerCheckpointPush\" ]; then\nCAS_TEST_CHECKPOINT_HOOK_CHILD=1 exec '{exe}' --exact factory::daemon::runtime::teams::worker_hooks::tests::worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde --nocapture\nfi\nexit 0\n"
         ));
         let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()))).unwrap();
         let push = |args: &[&str]| crate::bounded_process::Command::new("git").args(args)
@@ -1187,7 +1187,7 @@ pub fn worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde() {
 /// pushing its release/v<version> branch. Through Git, the installed H-39/H-40 hooks and
 /// the compiled CLI handler: only the worker assigned the release cut may
 /// use the one release branch release.sh recorded.
-// app-test #[test]
+#[test]
 pub fn worker_hooks_admit_only_the_release_cut_workers_recorded_branch_cas_c08d() {
     if std::env::var_os("CAS_TEST_RELEASE_CUT_HOOK_CHILD").is_some() {
         let result = subdir_hooks().execute_worker_hook("WorkerReleaseCut");
@@ -1210,7 +1210,7 @@ pub fn worker_hooks_admit_only_the_release_cut_workers_recorded_branch_cas_c08d(
     std::fs::create_dir(&bin).unwrap();
     let exe = std::env::current_exe().unwrap().to_string_lossy().replace('\'', "'\"'\"'");
     crate::test_paths::warm_stub(&bin.join("cas"), &format!(
-        "#!/bin/sh\nif [ \"$1 $2\" = \"hook WorkerReleaseCut\" ]; then\nCAS_TEST_RELEASE_CUT_HOOK_CHILD=1 exec '{exe}' --exact ui::factory::daemon::runtime::teams::worker_hooks::tests::worker_hooks_admit_only_the_release_cut_workers_recorded_branch_cas_c08d --nocapture\nfi\nexit 0\n"
+        "#!/bin/sh\nif [ \"$1 $2\" = \"hook WorkerReleaseCut\" ]; then\nCAS_TEST_RELEASE_CUT_HOOK_CHILD=1 exec '{exe}' --exact factory::daemon::runtime::teams::worker_hooks::tests::worker_hooks_admit_only_the_release_cut_workers_recorded_branch_cas_c08d --nocapture\nfi\nexit 0\n"
     ));
     let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()))).unwrap();
     let git = |worker: &str, args: &[&str]| crate::bounded_process::Command::new("git").args(args)

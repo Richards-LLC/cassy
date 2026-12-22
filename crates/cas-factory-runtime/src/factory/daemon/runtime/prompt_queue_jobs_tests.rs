@@ -107,7 +107,7 @@ fn enqueue(cas_dir: &Path, target: &str, text: &str) -> i64 {
         .unwrap()
 }
 
-// app-test #[test]
+#[test]
 pub fn stale_blocked_relay_escalates_once_cas_f66d() {
     use crate::prompt_revalidation::{LifecyclePromptDecision, LifecycleStaleOutcome};
     let (_root, cas_dir) = project();
@@ -173,7 +173,7 @@ fn request(cas_dir: &Path) -> QueueSelectRequest {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn codex_snapshot_renders_only_for_rows_that_become_wakes_cas_7a05() {
     let (_root, cas_dir) = project();
     let codex = QueueSelectRequest { supervisor_cli: cas_mux::SupervisorCli::Codex, ..request(&cas_dir) };
@@ -189,7 +189,7 @@ pub fn codex_snapshot_renders_only_for_rows_that_become_wakes_cas_7a05() {
     assert!(wake.supervisor_state.is_some());
 }
 
-// app-test #[test]
+#[test]
 pub fn recycle_queued_after_selection_snapshot_preserves_mail_until_failure_cas_c71e() {
     let (_root, cas_dir) = project();
     let agents = crate::store::open_agent_store(&cas_dir).unwrap();
@@ -245,7 +245,7 @@ fn receipts(cas_dir: &Path) -> i64 {
         .unwrap()
 }
 
-// app-test #[test]
+#[test]
 pub fn flv2_queue_stamps_on_writer() {
     let (_root, cas_dir) = project();
     let delivered = enqueue(&cas_dir, "worker-a", "first");
@@ -413,7 +413,7 @@ pub fn flv2_no_double_inject() {
 /// Review round 1, H1: a selection that is never delivered (the daemon
 /// stopped with it queued or unread, or crashed) leaves no claim, so the row
 /// is still delivered, once, after restart.
-// app-test #[test]
+#[test]
 pub fn an_undelivered_selection_leaves_its_rows_deliverable() {
     let (_root, cas_dir) = project();
     let row_id = enqueue(&cas_dir, "worker-a", "survive a restart");
@@ -714,7 +714,7 @@ pub fn flv2_retraction_reads_fresh_through_the_daemon() {
 /// cas-3b16 (C2 review round 1, L8): the refresh's delivery step is what
 /// starts the retraction. One delivered batch, with no prompts at all, runs
 /// it as a job against a fresh read; the stale cache never retracts.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn c3b16_refresh_delivery_runs_the_inbox_retraction() {
     let (_root, cas_dir) = project();
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
@@ -1127,7 +1127,7 @@ pub fn a_drop_after_a_finished_uncollected_job_is_attributed_by_generation() {
 /// to 4.1 s while it read its rows' facts. With a 500-row queue and a facts
 /// read stuck (git, held at its trace FIFO), the writer stays free and no
 /// QueueSelect write holds it for 1 s.
-// app-test #[test]
+#[test]
 pub fn queue_select_reads_row_facts_off_the_store_writer_cas_b355() {
     let (root, cas_dir) = project();
     assert!(crate::bounded_process::Command::new("git").args(["init", "--quiet"]).current_dir(root.path())
@@ -1178,7 +1178,7 @@ pub fn queue_select_reads_row_facts_off_the_store_writer_cas_b355() {
 /// selection took a second QueueSelect writer hop to read operator replies and
 /// adopt notices (two uncached store opens), whether or not any existed. An
 /// idle selection takes one hop; a pending notice brings the second back.
-// app-test #[test]
+#[test]
 pub fn an_idle_selection_with_commander_connected_skips_the_operator_writer_hop_cas_1d2a() {
     let (_root, cas_dir) = project();
     let writer = TestWriter::start(false);
@@ -1218,7 +1218,7 @@ pub fn an_idle_selection_with_commander_connected_skips_the_operator_writer_hop_
 /// cas-4272 review L3, cas-9594c: a queued Retry stamp holds its row out of
 /// delivery without holding QueueSelect; a selection submitted before the
 /// stamp landed skips the row.
-// app-test #[test]
+#[test]
 pub fn a_retry_stamp_holds_its_row_without_holding_selection() {
     let (_root, cas_dir) = project();
     let row_id = enqueue(&cas_dir, "worker-a", "retry later");
@@ -1297,7 +1297,7 @@ pub fn an_untaken_claim_is_released_after_its_ttl() {
 /// of queued claims, re-reads that passenger as an unclaimed lone row. The
 /// fresh copy must not take the passenger's claim and submit it as its own
 /// turn; the carried leader delivers the whole batch once.
-// app-test #[test]
+#[test]
 pub fn a_carried_batch_keeps_its_passenger_out_of_a_fresh_selection() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_root, cas_dir) = project();
@@ -1410,7 +1410,7 @@ pub fn cas_062b_a_turn_parked_behind_the_pane_draft_publishes_its_hold() {
 /// GH #2227: stamps the store writer has not reached at the flush deadline
 /// refuse reexec, and the refusal names every one of them, past any short
 /// list. Once the writer drains, the same runtime flushes.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn reexec_flush_refusal_names_writes_stuck_behind_the_store_writer_gh2227() {
     let (_root, cas_dir) = project();
     let rows: Vec<i64> = (0..10).map(|n| enqueue(&cas_dir, "kind-spider-76", &format!("row {n}"))).collect();

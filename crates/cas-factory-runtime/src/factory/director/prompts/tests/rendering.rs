@@ -199,7 +199,7 @@ pub fn idle_notice_is_suppressed_by_an_assignment_only_the_fresh_snapshot_sees()
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn gh1124_terminal_notice_uses_real_actor_without_assignee_echo() {
     use crate::factory::director::integration::host;
 

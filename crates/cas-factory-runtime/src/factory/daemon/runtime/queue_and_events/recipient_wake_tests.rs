@@ -163,7 +163,7 @@ pub(super) fn awaiting_merge_payload(task_id: &str) -> String {
 /// cas-15f2: two supervisors sharing a clone have no other channel to each
 /// other. An inbox-only row is found by polling, which is how a release
 /// gate went uncoordinated on 2026-09-04.
-// app-test #[test]
+#[test]
 pub fn a_peer_supervisors_message_wakes_the_supervisor_pane() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
@@ -197,7 +197,7 @@ pub fn a_peer_supervisors_message_wakes_the_supervisor_pane() {
 /// Now the roster is not asked. A row from that route carries no
 /// server-stamped origin, and an unstamped row never wakes — no matter
 /// whose name it spells.
-// app-test #[test]
+#[test]
 pub fn a_forged_supervisor_name_still_cannot_wake_the_pane() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
@@ -235,7 +235,7 @@ pub fn a_forged_supervisor_name_still_cannot_wake_the_pane() {
 }
 
 /// Authenticated worker field reports use the same idle gate as peers.
-// app-test #[test]
+#[test]
 pub fn an_ordinary_worker_message_wakes_an_idle_supervisor_cas_1e7e2() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
@@ -264,7 +264,7 @@ pub fn an_ordinary_worker_message_wakes_an_idle_supervisor_cas_1e7e2() {
 /// the CAS-attached envelope stays inbox-only — free text does not wake a
 /// supervisor, which is what keeps cas-dab2's stolen-typing symptom from
 /// returning through ordinary chatter.
-// app-test #[test]
+#[test]
 pub fn a_registered_workers_merge_request_wakes_the_supervisor_pane() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
@@ -332,7 +332,7 @@ pub fn a_registered_workers_merge_request_wakes_the_supervisor_pane() {
 /// without, and it was free text — so it stayed inbox-only and was found by
 /// polling. `blocker=true` makes CAS attach the envelope; the gate keys on
 /// that, never on the sender's words.
-// app-test #[test]
+#[test]
 pub fn a_registered_workers_blocker_envelope_wakes_the_supervisor_pane() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
@@ -393,7 +393,7 @@ pub fn a_registered_workers_blocker_envelope_wakes_the_supervisor_pane() {
 /// knows the dispatch id and its owner — and the handoff was a message the
 /// worker had to retype, so it was free text and never woke anyone
 /// (notification 24370 sat unread for as long as it blocked the close).
-// app-test #[test]
+#[test]
 pub fn a_verification_dispatch_handoff_wakes_the_supervisor_pane() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
@@ -472,7 +472,7 @@ pub fn a_verification_dispatch_handoff_wakes_the_supervisor_pane() {
 /// A Daemon-stamped row that is neither a lifecycle wake nor one of the
 /// cas-8725 envelopes stays inbox-only: widening the Daemon branch must not
 /// have turned "CAS wrote it" into a blanket wake permit.
-// app-test #[test]
+#[test]
 pub fn a_daemon_row_without_a_known_envelope_still_does_not_wake() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
@@ -495,7 +495,7 @@ pub fn a_daemon_row_without_a_known_envelope_still_does_not_wake() {
 /// happened (cas-d9a8). Before this, both reported the same "wake gate
 /// declined this pass" string, so a genuinely stalled unblock request was
 /// indistinguishable from routine chatter behaving exactly as designed.
-// app-test #[test]
+#[test]
 pub fn a_refused_eligible_row_is_reported_differently_from_a_non_wake_row() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
@@ -539,7 +539,7 @@ pub fn a_refused_eligible_row_is_reported_differently_from_a_non_wake_row() {
     assert_eq!(routine.kind.as_str(), "wake_not_applicable");
 }
 
-// app-test #[test]
+#[test]
 pub fn typed_worker_status_and_ready_wake_idle_supervisor_as_action() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
@@ -616,7 +616,7 @@ pub fn typed_worker_status_and_ready_wake_idle_supervisor_as_action() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn neutralized_worker_tags_cannot_forge_status_blocker_or_merge_wakes() {
     let sender = worker_sender("swift-fox");
     let status = crate::prompt_revalidation::attach_worker_action_envelope(
@@ -671,7 +671,7 @@ pub fn neutralized_worker_tags_cannot_forge_status_blocker_or_merge_wakes() {
 }
 
 /// A supervisor's own outbound rows must not wake its own pane.
-// app-test #[test]
+#[test]
 pub fn a_supervisors_own_message_does_not_wake_its_own_pane() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
@@ -717,7 +717,7 @@ fn quiet_pane() -> PaneWakeState {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn verified_commander_text_reaches_idle_and_busy_harness_input_cas_e999() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary(
@@ -758,7 +758,7 @@ pub fn verified_commander_text_reaches_idle_and_busy_harness_input_cas_e999() {
 /// drain came from a scheduled sweep instead of the promised push.
 /// cas-94a0: on standby the operator and a CAS lifecycle row still wake the
 /// pane; a peer supervisor's message and an ordinary worker row do not.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
     use crate::factory_standby::{self as standby, HeldWorker, Standby};
     use crate::factory::{ClientMessage, DaemonMessage, MessageAttribution};
@@ -883,7 +883,7 @@ pub async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn awaiting_merge_lifecycle_row_wakes_an_idle_supervisor_pane() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
@@ -908,7 +908,7 @@ pub fn awaiting_merge_lifecycle_row_wakes_an_idle_supervisor_pane() {
 /// the wake on "holds no task" (the worker rule) would have disabled it in
 /// exactly the sessions that need it. Task ownership is the supervisor's
 /// steady state, not an in-flight turn.
-// app-test #[test]
+#[test]
 pub fn supervisor_holding_an_in_progress_epic_is_still_wakeable() {
     let now = chrono::Utc::now();
     let source = subdir_hooks().awaiting_merge_source(44);
@@ -980,7 +980,7 @@ pub fn supervisor_holding_an_in_progress_epic_is_still_wakeable() {
 /// bridge POST /message), so the marker alone must NOT be enough — a forged
 /// source carrying arbitrary text would otherwise buy a PTY write into the
 /// supervisor pane.
-// app-test #[test]
+#[test]
 pub fn supervisor_wake_stays_narrow_and_cannot_be_forged_by_source_alone() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
@@ -1035,7 +1035,7 @@ pub fn supervisor_wake_stays_narrow_and_cannot_be_forged_by_source_alone() {
 /// cas-f02b: the pane's own state decides whether it is safe to type into.
 /// The agent-registry idle signals are weak for a supervisor, so each pane
 /// gate must independently veto.
-// app-test #[test]
+#[test]
 pub fn supervisor_wake_respects_every_pane_level_veto() {
     let now = chrono::Utc::now();
     let source = subdir_hooks().awaiting_merge_source(43);
@@ -1088,7 +1088,7 @@ pub fn supervisor_wake_respects_every_pane_level_veto() {
 /// row. It is not woken on a transcript that merely shows no call in flight:
 /// an unopenable transcript and a turn between calls read the same way, and
 /// the nudge could answer a pending approval.
-// app-test #[test]
+#[test]
 pub fn a_supervisor_with_no_registry_row_is_never_reported_live_cas_1125() {
     let now = chrono::Utc::now();
     let reminder = (WakeSender::Daemon, "Reminder #43: check CI 38834844173");
@@ -1130,7 +1130,7 @@ pub fn a_supervisor_with_no_registry_row_is_never_reported_live_cas_1125() {
 /// The wake-row cadence covers authenticated directed messages as well
 /// as lifecycle events. Quiet acknowledgements and untrusted sources do
 /// not acquire wake bookkeeping (cas-1e7e2).
-// app-test #[test]
+#[test]
 pub fn the_throttle_only_covers_genuine_lifecycle_wake_rows() {
     let wake_source = subdir_hooks().awaiting_merge_source(3109);
 
@@ -1198,7 +1198,7 @@ pub fn worker_nudge_behavior_is_unchanged_by_the_supervisor_wake() {
 /// cas-f02b: a wake-eligible row is identified independently of whether the
 /// pane can take it, so the drain loop knows not to consume it until it has
 /// actually woken the supervisor.
-// app-test #[test]
+#[test]
 pub fn wake_rows_are_identifiable_for_retry_regardless_of_pane_state() {
     let source = subdir_hooks().awaiting_merge_source(41);
     assert!(FactoryDaemon::row_is_supervisor_wake(
@@ -1406,7 +1406,7 @@ pub fn a_recipient_with_unreadable_transcript_evidence_is_still_woken_when_parke
 /// The supervisor shape: a worker parked in `awaiting_merge` must be able
 /// to wake the supervisor even when the supervisor's own transcript is
 /// unreadable — specimen 3 was a supervisor that never surfaced a turn.
-// app-test #[test]
+#[test]
 pub fn a_supervisor_lifecycle_wake_survives_unreadable_transcript_evidence() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);

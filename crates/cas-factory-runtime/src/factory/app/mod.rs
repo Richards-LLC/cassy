@@ -1318,7 +1318,7 @@ pub mod tests {
     /// path and proves the queued prompt carries the full canonical role
     /// contract — the Claude supervisor previously got nothing here, the worker
     /// only a skill pointer.
-    // app-test #[test]
+    #[test]
     pub fn test_claude_intro_prompts_carry_full_role_contract() {
         use crate::store::detect::open_prompt_queue_store;
 
@@ -1387,7 +1387,7 @@ pub mod tests {
     /// live factory supervisor even though its custom config dir and per-team
     /// `--settings` file both contained the hook. The guaranteed launch-time
     /// intro prompt must therefore carry the context bundle as a fallback.
-    // app-test #[test]
+    #[test]
     pub fn claude_custom_config_supervisor_intro_carries_context_fallback() {
         use crate::store::{detect::open_prompt_queue_store, init_cas_dir, open_store};
 
@@ -1536,7 +1536,7 @@ pub mod tests {
     /// Grok discards SessionStart hook stdout. Its queued startup intro is the
     /// harness-specific delivery path, so it must carry both the explicit
     /// supervisor skills and the saved session handoff.
-    // app-test #[test]
+    #[test]
     pub fn grok_supervisor_intro_carries_handoff_and_supervisor_skills() {
         use crate::store::{
             detect::open_prompt_queue_store, init_cas_dir, open_store, open_task_store_local,
@@ -1591,7 +1591,7 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn agy_supervisor_queued_context_names_the_agy_tool_prefix() {
         use crate::store::{detect::open_prompt_queue_store, init_cas_dir};
 

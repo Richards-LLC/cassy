@@ -143,7 +143,7 @@ pub mod tests {
     use crate::coordination::binding_intake::IntakeScope;
     use crate::factory::{ClientMessage, DaemonMessage};
     use futures_util::{SinkExt, StreamExt};
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn cas_9021_ws_and_trusted_relay_refuse_local_intake_control() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();

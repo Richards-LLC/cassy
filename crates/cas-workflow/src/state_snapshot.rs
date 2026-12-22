@@ -949,12 +949,10 @@ pub mod host {
 
         fn operator_clock(&self) -> String;
         fn owns_factory_inbox(&self, input: &HookInput) -> bool;
-        fn is_peer_copy(&self, prompt: &str) -> bool;
         fn wake_ledger(&self, root: &Path) -> anyhow::Result<Arc<Mutex<Connection>>>;
         fn prompt_queue(&self, root: &Path) -> anyhow::Result<Arc<dyn cas_store::PromptQueueStore>>;
         /// The worker transcript a wake report reads token usage from.
         fn wake_transcript_path(&self, root: &Path, agent: &Agent) -> Option<std::path::PathBuf>;
-        fn wake_named_ids(&self, prompt: &str) -> Vec<i64>;
     }
 
     pub fn render(root: &Path, session: &str, recipient: &str) -> anyhow::Result<Snapshot> {
@@ -1063,7 +1061,7 @@ pub mod host {
             &SelectionServices {
                 open_queue: |root| Application.prompt_queue(root),
                 open_ledger: wake_db,
-                is_peer_copy: |prompt| Application.is_peer_copy(prompt),
+                is_peer_copy: |prompt| crate::mail_text::parse_peer_copy(prompt).is_some(),
             },
         )
     }
@@ -1081,7 +1079,7 @@ pub mod host {
             passengers,
             supervisor,
             agents,
-            |prompt| Application.is_peer_copy(prompt),
+            |prompt| crate::mail_text::parse_peer_copy(prompt).is_some(),
         );
     }
 
@@ -1091,7 +1089,7 @@ pub mod host {
             recipient,
             wake_db(cas)?,
             |root, agent| Application.wake_transcript_path(root, agent),
-            |prompt| Application.wake_named_ids(prompt),
+            crate::mail_text::wake_named_ids,
         )
     }
 }

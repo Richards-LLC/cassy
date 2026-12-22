@@ -46,60 +46,6 @@ mod load_time_install {
 }
 
 impl DirectorHost for CliHost {
-    fn activity_fresh_window(&self, cli: SupervisorCli) -> Duration {
-        wedged::activity_fresh_window(cli)
-    }
-
-    fn transcript_has_in_flight_tool_call(&self, path: &Path, cli: SupervisorCli) -> bool {
-        wedged::transcript_has_in_flight_tool_call(path, cli)
-    }
-
-    fn worker_liveness_for_agent(
-        &self,
-        cas_root: &Path,
-        agent: &Agent,
-        now: DateTime<Utc>,
-        stall_secs: i64,
-    ) -> Observation {
-        use crate::mcp::tools::service::worker_liveness::Liveness as Measured;
-        let observation =
-            service::factory_ops::worker_liveness_for_agent(cas_root, agent, now, stall_secs);
-        let state = match observation.state {
-            Measured::AwaitingFirstPrompt => Liveness::AwaitingFirstPrompt,
-            Measured::Executing => Liveness::Executing,
-            Measured::WaitingForInput => Liveness::WaitingForInput,
-            Measured::BudgetAborted => Liveness::BudgetAborted,
-            Measured::Stalled => Liveness::Stalled,
-            Measured::Dead => Liveness::Dead,
-        };
-        Observation { state, evidence: observation.evidence }
-    }
-
-    fn worker_stall_evidence(
-        &self,
-        cas_root: &Path,
-        worker: &str,
-        now: DateTime<Utc>,
-        stall_secs: i64,
-    ) -> Option<StallEvidence> {
-        service::factory_ops::worker_stall_evidence(cas_root, worker, now, stall_secs).map(
-            |evidence| StallEvidence {
-                executing: evidence.executing,
-                worktree_activity_age: evidence.worktree_activity_age,
-            },
-        )
-    }
-
-    #[cfg(test)]
-    fn codex_transcript_fresh_window(&self) -> Duration {
-        wedged::CODEX_TRANSCRIPT_FRESH_WINDOW
-    }
-
-    #[cfg(test)]
-    fn grok_transcript_fresh_window(&self) -> Duration {
-        wedged::GROK_TRANSCRIPT_FRESH_WINDOW
-    }
-
     #[cfg(test)]
     fn assert_codex_rollout(&self, root: &tempfile::TempDir, worker: &Agent, rollout: &Path) {
         crate::cli::director_integration_tests::assert_codex_rollout(root, worker, rollout);

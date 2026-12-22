@@ -39,6 +39,7 @@
 //! exactly as cas-ef14 left it. Only an actual injection into a turn marks a
 //! row seen.
 
+pub use cas_workflow::mail_text::{envelope_ids, wake_line_id, wake_named_ids};
 use std::path::Path;
 
 use cas_core::hooks::types::HookInput;
@@ -1170,26 +1171,6 @@ fn turn_prompt_carries_row(
     })
 }
 
-/// cas-7ce4: the `[cas #N …]` message ids in a submitted prompt. The daemon
-/// stamps every queued message's body with this envelope, so a teams copy
-/// Claude Code renders as a teammate message names its row.
-pub fn envelope_ids(prompt: &str) -> Vec<i64> {
-    const MARKER: &str = "[cas #";
-    let mut ids = Vec::new();
-    let mut rest = prompt;
-    while let Some(start) = rest.find(MARKER) {
-        rest = &rest[start + MARKER.len()..];
-        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        if let Ok(id) = digits.parse::<i64>()
-            && rest[digits.len()..].starts_with(' ')
-            && !ids.contains(&id)
-        {
-            ids.push(id);
-        }
-    }
-    ids
-}
-
 /// cas-7ce4: messages this turn's prompt names that were already put in front
 /// of this agent before this turn: by a hook (turn start or tool boundary) or
 /// by its own `inbox_poll`. The prompt names a message by its `[cas #N …]`
@@ -1235,37 +1216,6 @@ fn already_shown_note(ids: &[i64]) -> Option<String> {
         "[already shown] Message {} was shown before this turn. Act only if still pending.",
         id_list(ids)
     ))
-}
-
-/// cas-ad92: the message ids named by daemon pointer wakes in a submitted
-/// prompt (`CAS wake: message {id} from …`, see `pointer_wake_payload`).
-/// cas-7aca: also a typed supervisor wake line (`wake: … (msg {id}) · state
-/// below`, see [`crate::state_snapshot::wake_line`]).
-/// A named id only selects among rows already addressed to this recipient.
-pub fn wake_named_ids(prompt: &str) -> Vec<i64> {
-    let mut ids = Vec::new();
-    for id in prompt.lines().filter_map(wake_line_id) {
-        if !ids.contains(&id) {
-            ids.push(id);
-        }
-    }
-    ids
-}
-
-/// cas-7a05: the one anchored wake-line parse. A wake starts its line, after
-/// any paste wrapper; a handle quoted mid-sentence names no wake.
-pub fn wake_line_id(line: &str) -> Option<i64> {
-    let line = line.trim_start().trim_start_matches("\x1b[200~");
-    let line = line
-        .strip_prefix("<pasted_content")
-        .and_then(|rest| rest.split_once('>'))
-        .map_or(line, |(_, body)| body.trim_start());
-    let rest = line.strip_prefix("CAS wake: message ").or_else(|| {
-        let (wake, _) = line.strip_prefix("wake: ")?.split_once(") · state below")?;
-        wake.rsplit_once(" (msg ").map(|(_, id)| id)
-    })?;
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse().ok()
 }
 
 /// Render surfaced rows for injection into the turn.

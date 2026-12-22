@@ -304,10 +304,6 @@ mod snapshot {
             factory_inbox::owns_factory_inbox(input)
         }
 
-        fn is_peer_copy(&self, prompt: &str) -> bool {
-            message::parse_peer_copy(prompt).is_some()
-        }
-
         fn wake_ledger(&self, root: &Path) -> anyhow::Result<Arc<Mutex<rusqlite::Connection>>> {
             prompt_queue_jobs::job_thread_store(
                 "supervisor_message_wakes",
@@ -324,8 +320,5 @@ mod snapshot {
             factory_ops::worker_transcript_path_for_agent(root, agent)
         }
 
-        fn wake_named_ids(&self, prompt: &str) -> Vec<i64> {
-            factory_inbox::wake_named_ids(prompt)
-        }
     }
 }

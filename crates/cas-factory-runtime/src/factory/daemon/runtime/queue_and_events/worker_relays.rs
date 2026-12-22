@@ -685,7 +685,7 @@ impl FactoryDaemon {
                     })
                     .map(|agent| {
                         let evidence =
-                            mcp().worker_auth_failure_evidence(
+                            cas_observe::usage_limits::worker_auth_failure_evidence(
                                 &cas_dir, &agent,
                             );
                         (agent, evidence)

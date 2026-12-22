@@ -879,7 +879,7 @@ impl FactoryDaemon {
 pub mod verifier_tests {
     use super::*;
 
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn verifier_store_lookup_runs_outside_client_input_cas_d0f6() {
         use super::super::lifecycle::lifecycle_test_hooks;
         assert!(cas_review_facts::verdict::VERIFIER_FACTORY_STORE_BUDGET < lifecycle_test_hooks().verifier_factory_request_timeout());

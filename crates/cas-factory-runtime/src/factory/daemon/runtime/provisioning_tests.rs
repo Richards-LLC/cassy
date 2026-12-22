@@ -419,7 +419,7 @@ pub async fn daemon_provisioning_deadline_retires_only_stalled_generation() {
 /// `failed` with the reason, so worker_status's "Recent spawn requests" says
 /// FAILED and why, rather than "queued — UNCONFIRMED" with the cause only in
 /// the session log. The supervisor is still told.
-// app-test #[test]
+#[test]
 pub fn provisioning_failure_marks_the_spawn_request_failed_with_its_reason_cas_d741() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
@@ -510,7 +510,7 @@ pub fn provisioning_failure_marks_the_spawn_request_failed_with_its_reason_cas_d
 /// used to be dropped by the consumer with no terminal state and no notice
 /// (request 3368 vanished among five concurrent requests). It must end FAILED,
 /// tell the supervisor which request failed, and not stop the next request.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn accepted_request_whose_binding_fails_ends_failed_and_notifies_cas_3766() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, mut daemon) = setup();

@@ -12,7 +12,7 @@ use crate::factory::daemon::FactoryDaemon;
 /// This pins the pairing at the daemon's own helper, so a future refactor
 /// that drops the receipt write from a success arm fails here rather than
 /// in production three releases later.
-// app-test #[test]
+#[test]
 pub fn cas_27ad_stale_transport_snapshot_loses_to_hook_or_poll() {
     use cas_store::PromptQueueStore;
     let temp = tempfile::TempDir::new().unwrap();
@@ -150,7 +150,7 @@ pub fn a_legacy_transport_receipt_stays_pollable_until_the_recipient_claims_it()
 /// principal, or that was never verified, lands as an Unattributed row with
 /// `verified: false` and renders `unverified:` — client labels never
 /// define identity.
-// app-test #[test]
+#[test]
 pub fn unverified_commander_messages_are_unattributed_and_render_unverified() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -212,7 +212,7 @@ pub fn unverified_commander_messages_are_unattributed_and_render_unverified() {
 /// the same explicit reply reference a worker reply carries — and the ask
 /// itself is confirmed, so the supervisor's inbox shows the answer bound
 /// to its question instead of a fresh unrelated message.
-// app-test #[test]
+#[test]
 pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -342,7 +342,7 @@ pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
 /// coordination message must differ only in authenticated sender metadata.
 /// Once the daemon's real delivery receipt helper runs, both rows must have
 /// the same provisional receipt and both remain recoverable by inbox_poll.
-// app-test #[test]
+#[test]
 pub fn commander_and_mcp_messages_have_queue_and_recipient_receipt_parity() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();

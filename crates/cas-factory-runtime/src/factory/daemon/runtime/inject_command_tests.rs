@@ -86,7 +86,7 @@ impl InjectWritePort {
 
 /// Exercise the real completion handler, claims, tally and authenticated outbox.
 /// Clock/write/persistence ports control ordering; no timeout is simulated as a receipt.
-// app-test #[tokio::test(start_paused = true)]
+#[tokio::test(start_paused = true)]
 pub async fn cas_bdbc_blocked_write_escalates_once_without_retyping() {
     use super::inject_commands::{BroadcastTally, UrgentInject};
     let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[(
@@ -429,7 +429,7 @@ pub(super) fn enqueue_urgent_to(cas_dir: &std::path::Path, target: &str, text: &
 /// cas-a8dc: the passes run on the daemon's job lanes, as `run` drives them.
 /// cas-ae6ae: the property is observed from the mux, not timed. A 100 ms
 /// wall-clock budget measured the shared runner (260 ms on CI) instead.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn flv2_inject_is_a_command() {
     let (_root, cas_dir) = project_with_worker();
     let mut daemon = super::provisioning_tests::daemon(&cas_dir);
@@ -504,7 +504,7 @@ pub async fn flv2_inject_is_a_command() {
 /// pass), the row's decision reads come with its `QueueSelect` snapshot, and
 /// no pass from selection to inject outcome makes a blocking call on the
 /// control lane.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn flv2_inject_path_claims_in_two_phases_with_no_lane_violation() {
     use cas_store::lane_guard::{self, Lane};
 
@@ -607,7 +607,7 @@ async fn passes_until(
     echoed
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn a_context_reset_the_daemon_took_refuses_withdrawal_and_is_typed() {
     let (_root, cas_dir) = project_with_worker();
     let mut daemon = super::provisioning_tests::daemon(&cas_dir);
@@ -638,7 +638,7 @@ pub async fn a_context_reset_the_daemon_took_refuses_withdrawal_and_is_typed() {
 /// cas-786a6 review L4: an urgent all-workers broadcast is a command per
 /// member; both members get the redirect after the settle and the outcome
 /// counts both.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn urgent_broadcast_members_settle_as_commands_and_count_once() {
     let (root, cas_dir) = project_with_workers(&[WORKER, "worker-b"]);
     // A broadcast is delivered per member; without Agent Teams the daemon
@@ -680,7 +680,7 @@ pub async fn urgent_broadcast_members_settle_as_commands_and_count_once() {
 /// cas-786a6 review M2/L4: a daemon that died between the claim and the
 /// inject leaves a bare claim. The next daemon releases it at start and
 /// delivers the row.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn a_restart_between_claim_and_inject_releases_the_claim() {
     let (_root, cas_dir) = project_with_worker();
     let id = enqueue_urgent(&cas_dir, "claimed then crashed C4A-RESTART");
@@ -731,7 +731,7 @@ pub async fn an_operator_urgent_inject_queues_behind_a_settling_one() {
 /// cas-786a6 review M5 / round 2 L1: on a daemon lane the provenance envelope
 /// is written off the lane, and the pane's next submit CR is held until it
 /// is, so the hook that reads it at submit always finds it.
-// app-test #[test]
+#[test]
 pub fn provenance_is_written_off_the_lane_before_the_submit() {
     use cas_store::lane_guard::{self, Lane};
     let root = tempfile::tempdir().unwrap();
@@ -783,7 +783,7 @@ async fn passes_per_pane(
 /// past the hold it interrupts and says Cassy did it, not the operator.
 /// cas-922d / cas-99b5: the same for the busy member of an urgent all-workers
 /// broadcast, while an idle member gets it at once and only once.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn urgent_row_holds_for_an_in_flight_tool_call_then_names_cassy_cas_73f7() {
     const IDLE: &str = "worker-b";
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -833,7 +833,7 @@ pub async fn urgent_row_holds_for_an_in_flight_tool_call_then_names_cassy_cas_73
 /// died before the pane's reaction was observed holds a bare claim. The next
 /// daemon releases it and interrupts again: at-least-once delivery (spec §4.5
 /// rule 5), documented in delivery.md.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn a_restart_after_an_urgent_inject_reinterrupts_once() {
     // A pane that never reacts: no echo, so the wake probe stays open and
     // the row stays pending under its bare claim.
@@ -874,7 +874,7 @@ pub async fn a_restart_after_an_urgent_inject_reinterrupts_once() {
 /// cas-786a6 review M2 / round 2 L3: a broadcast member whose row is held by
 /// a bare transport claim (never handed off) counts as failed, not
 /// succeeded.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn a_bare_claimed_broadcast_member_counts_as_failed() {
     let (root, cas_dir) = project_with_workers(&[WORKER, "worker-b"]);
     let claude_config = root.path().join("claude-config");

@@ -144,7 +144,7 @@ pub(super) fn worker_exit_cause(
         .map(str::trim)
         .filter(|tail| !tail.is_empty())
         .map(|tail| {
-            let redacted = hooks().redact_secrets(tail.to_string());
+            let redacted = crate::ai_enrichment::redact_secrets(tail.to_string()).0;
             clean_death_tail(crate::ai_enrichment::redact_string(&redacted).trim())
         })
         .filter(|tail| !tail.is_empty());

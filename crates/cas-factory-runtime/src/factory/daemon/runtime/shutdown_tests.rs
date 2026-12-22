@@ -19,13 +19,13 @@ const REPLACEMENT_STARTUP: &str = "REPLACEMENT CODEX: startup reached";
 /// Exercise the real daemon loop out of process: no LLM or operator launch
 /// gate, and no signals installed in the test runner itself.
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn factory_daemon_lifetime_cleans_owned_groups_and_preserves_detach_cas_8fac1() {
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
     use std::process::{Child, Stdio};
 
-    const NAME: &str = "ui::factory::daemon::runtime::shutdown_tests::factory_daemon_lifetime_cleans_owned_groups_and_preserves_detach_cas_8fac1";
+    const NAME: &str = "factory::daemon::runtime::shutdown_tests::factory_daemon_lifetime_cleans_owned_groups_and_preserves_detach_cas_8fac1";
     if let Some(root) = std::env::var_os("CAS_8FAC1_CHILD") {
         let root = std::path::PathBuf::from(root);
         let cas_dir = crate::store::init_cas_dir(&root.join("project")).unwrap();
@@ -151,14 +151,14 @@ pub fn factory_daemon_lifetime_cleans_owned_groups_and_preserves_detach_cas_8fac
 /// attaches from a larger terminal. The new owner must drive both the TUI and
 /// the kernel PTY sizes; a later resize must also win over that old client.
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn detached_factory_attach_and_later_resize_use_the_owner_terminal_cas_9631() {
     use crate::factory::protocol::{DaemonMessage, FRAME_HEADER_SIZE, decode_length};
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
     use std::process::Child;
 
-    const NAME: &str = "ui::factory::daemon::runtime::shutdown_tests::detached_factory_attach_and_later_resize_use_the_owner_terminal_cas_9631";
+    const NAME: &str = "factory::daemon::runtime::shutdown_tests::detached_factory_attach_and_later_resize_use_the_owner_terminal_cas_9631";
     if let Some(root) = std::env::var_os("CAS_9631_CHILD") {
         let root = std::path::PathBuf::from(root);
         let cas_dir = crate::store::init_cas_dir(&root.join("project")).unwrap();
@@ -649,7 +649,7 @@ fn shutdown_row_state(cas_dir: &std::path::Path, id: i64) -> (Option<String>, Op
     .unwrap()
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_bb34() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (fail, bound, before_launch) in [(false, true, true), (true, false, false)] {
@@ -827,7 +827,7 @@ fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
 
 /// The incident: idle, clean Claude and Codex workers, a processed shutdown
 /// row, a pass whose store budget is spent, and brief write contention.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn processed_shutdown_stops_idle_claude_and_codex_workers_under_a_spent_budget_cas_00d5() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let Fixture {
@@ -873,7 +873,7 @@ pub async fn processed_shutdown_stops_idle_claude_and_codex_workers_under_a_spen
     );
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn forced_shutdown_releases_its_cloud_claim_but_not_a_successors_cas_936a() {
     use std::sync::Mutex;
     use wiremock::matchers::{method, path_regex};
@@ -950,7 +950,7 @@ pub async fn forced_shutdown_releases_its_cloud_claim_but_not_a_successors_cas_9
 /// the consumer must not release what the worker held: its in-progress task keeps
 /// its status and assignee so Resume can restore it. A worker that is not on
 /// standby is released exactly as before.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn a_standby_shutdown_keeps_the_held_task_and_an_ordinary_one_releases_it_cas_94a0() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let Fixture {
@@ -994,7 +994,7 @@ pub async fn a_standby_shutdown_keeps_the_held_task_and_an_ordinary_one_releases
 /// Contention that outlasts even the shutdown's own budget must not leave
 /// the worker running: the process stops now, its retirement lands once the
 /// store frees up, and the row still reaches a terminal state.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn shutdown_stops_the_worker_even_when_retirement_must_wait_cas_00d5() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let Fixture {
@@ -1046,7 +1046,7 @@ pub async fn shutdown_stops_the_worker_even_when_retirement_must_wait_cas_00d5()
 /// A background writer owns the pooled connection, as in the October 28
 /// mixed dead/live batch. Reads needed to authorize a stop must still work;
 /// retiring a dead identity must not prevent the held live pane from stopping.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn mixed_shutdown_survives_a_busy_shared_connection_cas_bc52() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let Fixture { _dir, mut daemon, request_id: request, pids } = processed_but_unexecuted_shutdown_with_dead_worker(true);
@@ -1185,7 +1185,7 @@ pub async fn recycle_under_a_spent_budget_keeps_an_unlaunchable_worker_running_c
 
 /// A director snapshot holding the shared connection must defer a recycle,
 /// preserving its request and running pane until the next daemon pass.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn recycle_retries_shared_connection_contention_cas_aea9() {
     if run_hermetic_recycle_child("recycle_retries_shared_connection_contention_cas_aea9") {
         return;
@@ -1298,7 +1298,7 @@ pub async fn recycle_retries_shared_connection_contention_cas_aea9() {
 /// refusal woke the supervisor: 12 wakes in 25 seconds. The request now waits
 /// for the close and recycles once, telling nobody; a close that outlives the
 /// hold is reported once.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn recycle_waits_silently_for_a_pending_close_cas_8a12() {
     if run_hermetic_recycle_child("recycle_waits_silently_for_a_pending_close_cas_8a12") {
         return;
@@ -1570,7 +1570,7 @@ fn register_supervisor(cas_dir: &std::path::Path) -> String {
 /// not N deaths. Two workers stopped on request yield one recorded outcome
 /// naming each worker and the task it released, and no Critical `worker_died`
 /// relay. The held task is still released, as GH #197 requires.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn ct2_p2_requested_shutdown_one_receipt_cas_b06f() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let Fixture {
@@ -1712,7 +1712,7 @@ pub async fn recycle_refusal_preserves_the_running_sessions_pane_buffer_cas_08e6
 /// Exercise a real same-name relaunch with more old output than the replay
 /// buffer can hold. The fake Codex emits one short startup line and stays
 /// alive without registering, so the real timeout path has to diagnose it.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn long_transcript_recycle_timeout_quotes_only_replacement_cas_c1a2() {
     if !run_hermetic_recycle_child(
         "long_transcript_recycle_timeout_quotes_only_replacement_cas_c1a2",
@@ -1723,14 +1723,14 @@ pub async fn long_transcript_recycle_timeout_quotes_only_replacement_cas_c1a2() 
 
 /// The old output must also be gone when the replacement registers normally.
 /// This is the successful control for the deliberately unregistered child.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn long_transcript_recycle_registers_fresh_session_cas_c1a2() {
     if !run_hermetic_recycle_child("long_transcript_recycle_registers_fresh_session_cas_c1a2") {
         long_transcript_recycle(true, cas_mux::SupervisorCli::Codex).await;
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn claude_no_worktree_recycle_preserves_two_lanes_and_recipe_cas_08e6() {
     if !run_hermetic_recycle_child("claude_no_worktree_recycle_preserves_two_lanes_and_recipe_cas_08e6") {
         long_transcript_recycle(true, cas_mux::SupervisorCli::Claude).await;
@@ -1739,7 +1739,7 @@ pub async fn claude_no_worktree_recycle_preserves_two_lanes_and_recipe_cas_08e6(
 
 /// Block the store worker until the real recycle has queued the replacement's
 /// brief, reproducing cleanup that loses a race with an unregistered successor.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn dead_pane_recycle_preserves_resume_after_store_worker_catches_up_cas_b0ac() {
     if run_hermetic_recycle_child(
         "dead_pane_recycle_preserves_resume_after_store_worker_catches_up_cas_b0ac",
@@ -1814,7 +1814,7 @@ pub async fn dead_pane_recycle_preserves_resume_after_store_worker_catches_up_ca
 
 /// A dead-worker recovery request must not stop a same-name successor that
 /// has a live pane but has not registered its new identity yet.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn dead_recycle_refuses_unregistered_live_replacement_cas_35f6() {
     const TEST: &str = "dead_recycle_refuses_unregistered_live_replacement_cas_35f6";
     if run_hermetic_recycle_child(TEST) { return; }
@@ -1863,14 +1863,14 @@ pub async fn dead_recycle_refuses_unregistered_live_replacement_cas_35f6() {
 }
 
 /// cas-35f6: both supervisor recovery routes keep the dead worker's checkout.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn same_name_spawn_recovers_dead_pane_cas_35f6() {
     if !run_hermetic_recycle_child("same_name_spawn_recovers_dead_pane_cas_35f6") {
         recover_worker(false, Some(cas_types::AgentStatus::Stale), "own").await;
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn recycle_recovers_dead_worker_with_unpushed_commits_cas_35f6() {
     if let Some(root) = std::env::var_os("CAS_63ED_BUILD") {
         use std::io::Read;
@@ -1902,7 +1902,7 @@ pub async fn recycle_recovers_dead_worker_with_unpushed_commits_cas_35f6() {
 
 /// GH #2185: a live, idle worker whose clean worktree holds only local commits is
 /// recycled, and the replacement runs on the same branch and HEAD.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn recycle_keeps_a_live_workers_local_commits_gh_2185() {
     if !run_hermetic_recycle_child("recycle_keeps_a_live_workers_local_commits_gh_2185") {
         recover_worker(true, None, "lost-package-run").await;
@@ -2004,7 +2004,7 @@ async fn recover_worker(recycle: bool, death: Option<cas_types::AgentStatus>, ow
         std::fs::write(&log, "").unwrap();
         let run = crate::factory_worker_runs::register(&cas, &package, &log, chrono::Utc::now()).unwrap().unwrap();
         let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "ui::factory::daemon::runtime::shutdown_tests::recycle_recovers_dead_worker_with_unpushed_commits_cas_35f6", "--test-threads=1"])
+            .args(["--exact", "factory::daemon::runtime::shutdown_tests::recycle_recovers_dead_worker_with_unpushed_commits_cas_35f6", "--test-threads=1"])
             .env("CAS_63ED_BUILD", &cas).env("CAS_63ED_WORKTREE", &worker).env("CAS_63ED_RUN", &run)
             .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null())
             .spawn().unwrap();
@@ -2186,7 +2186,7 @@ fn run_hermetic_recycle_child(test_name: &str) -> bool {
         .env("PATH", path)
         .env("CAS_C1A2_RECYCLE_CHILD", "1")
         .arg(format!(
-            "ui::factory::daemon::runtime::shutdown_tests::{test_name}"
+            "factory::daemon::runtime::shutdown_tests::{test_name}"
         ))
         .arg("--exact")
         .arg("--test-threads=1")
@@ -2198,14 +2198,14 @@ fn run_hermetic_recycle_child(test_name: &str) -> bool {
         output.status.success(),
         "hermetic {test_name}:\n{stdout}\n{stderr}"
     );
-    crate::test_child::assert_passed(&stdout, &format!("ui::factory::daemon::runtime::shutdown_tests::{test_name}"));
+    crate::test_child::assert_passed(&stdout, &format!("factory::daemon::runtime::shutdown_tests::{test_name}"));
     true
 }
 
 /// cas-b492: `factory action=restart_supervisor` replaces only the supervisor
 /// pane, through the real request file, exit event and PTYs. The worker keeps its
 /// process, row and lease across either requested restart or native exit (cas-382b).
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn supervisor_exit_and_restart_keep_live_worker_ownership_cas_382b() {
     const TEST: &str = "supervisor_exit_and_restart_keep_live_worker_ownership_cas_382b";
     if run_hermetic_recycle_child(TEST) {
@@ -2386,14 +2386,14 @@ pub async fn supervisor_exit_and_restart_keep_live_worker_ownership_cas_382b() {
 
 /// Reproduce the lane environment inside the capped test runner: no login
 /// profile, local bin directory, inherited CAS identity, or installed harness.
-// app-test #[test]
+#[test]
 pub fn shutdown_module_and_env_policy_pass_without_local_harnesses_cas_c1a2() {
     if std::env::var_os("CAS_C1A2_CLEAN_SUITE").is_some() {
         return; // The child runs this same module; do not recursively spawn it.
     }
     let home = tempfile::tempdir().unwrap();
     for filter in [
-        "ui::factory::daemon::runtime::shutdown_tests::",
+        "factory::daemon::runtime::shutdown_tests::",
         "test_support::lib_test_process_env_mutation_is_isolated",
     ] {
         let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
@@ -2684,14 +2684,14 @@ async fn long_transcript_recycle(register_replacement: bool, cli: cas_mux::Super
             let retired_at: std::time::SystemTime = (boundary - chrono::Duration::seconds(10)).into();
             std::fs::File::open(&rollout).unwrap().set_modified(retired_at).unwrap();
             let path = cas_observe::transcripts::worker_transcript_path_for_agent(&cas_dir, &replacement).unwrap();
-            assert_eq!(test_hooks().worker_context_usage(&cas_dir, &replacement, &path), None);
+            assert_eq!(cas_observe::context_usage::worker_context_usage(&cas_dir, &replacement, &path), None);
             // Valid current-session usage can precede CAS registration.
             write_usage(427372);
             let current_at: std::time::SystemTime = (boundary + (replacement.registered_at - boundary) / 2).into();
             std::fs::File::open(&rollout).unwrap().set_modified(current_at).unwrap();
-            assert_eq!(test_hooks().worker_context_usage(&cas_dir, &replacement, &path).unwrap().input_tokens, 427372);
+            assert_eq!(cas_observe::context_usage::worker_context_usage(&cas_dir, &replacement, &path).unwrap().input_tokens, 427372);
             write_usage(28000);
-            assert_eq!(test_hooks().worker_context_usage(&cas_dir, &replacement, &path).unwrap().input_tokens, 28000);
+            assert_eq!(cas_observe::context_usage::worker_context_usage(&cas_dir, &replacement, &path).unwrap().input_tokens, 28000);
         }
         open_agent_store(&cas_dir)
             .unwrap()
@@ -2832,7 +2832,7 @@ async fn long_transcript_recycle(register_replacement: bool, cli: cas_mux::Super
 
 /// The same stop operation backs shutdown and same-name replacement. Both must
 /// drop regenerable scratch output while preserving the checkout and its proof.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn shutdown_and_replacement_reclaim_scratch_target_cas_2e6e() {
     let env = crate::test_env_guard::TestEnvGuard::temp_home();
     use cas_types::TaskStatus::{AwaitingMerge, Closed, InProgress};

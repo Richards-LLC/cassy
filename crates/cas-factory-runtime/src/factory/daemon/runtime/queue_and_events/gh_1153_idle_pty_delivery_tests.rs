@@ -195,7 +195,7 @@ async fn deliver_to_idle_worker_from(source: &str, origin: Option<&cas_store::Qu
     }
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_47cb_completion_watchdog_keeps_sender_and_delivery_facts() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (source, origin) in [
@@ -228,7 +228,7 @@ pub async fn cas_47cb_completion_watchdog_keeps_sender_and_delivery_facts() {
     }
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn gh_1163_executing_long_turn_waits_without_a_nudge_or_relay() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let Fixture {
@@ -312,7 +312,7 @@ pub async fn gh_1163_executing_long_turn_waits_without_a_nudge_or_relay() {
 /// GH #1687: the original message has already left the recipient's
 /// unread inbox, but no authored reply or new harness turn exists. The
 /// pending watchdog must retire instead of typing another empty-inbox wake.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn empty_inbox_stops_delivery_watchdog_but_new_mail_wakes_cas_40ed() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for target in [WORKER, "supervisor"] {
@@ -442,7 +442,7 @@ pub async fn gh_1163_recipient_note_after_delivery_retires_the_watchdog() {
     );
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_delivered() {
     let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
         "CAS_FACTORY_SESSION",
@@ -541,7 +541,7 @@ pub async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_deliv
 /// cas-1568: Mac row 597289 logged five draft-held watchdog nudges as
 /// "sent". A held nudge types nothing over the draft, is logged as the row
 /// records it, stays owed, and the give-up flag says no nudge was typed.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn draft_held_watchdog_nudges_are_never_reported_sent_cas_1568() {
     use std::sync::{Arc, Mutex};
     use tracing::instrument::WithSubscriber;
@@ -584,7 +584,7 @@ pub async fn draft_held_watchdog_nudges_are_never_reported_sent_cas_1568() {
     assert!(!daemon.normal_delivery_probes.contains_key(&row), "the supervisor was told instead");
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn idle_pty_recipient_that_takes_the_turn_retires_the_watchdog_silently() {
     let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
         "CAS_FACTORY_SESSION",
@@ -622,7 +622,7 @@ pub async fn idle_pty_recipient_that_takes_the_turn_retires_the_watchdog_silentl
 /// agy conversation, its Commander prompt moved into the delivery's second.
 /// A lifecycle wake delivered later in that same second, which the turn did
 /// not carry but quotes in its body, still gets its nudge.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn agy_supervisor_turn_in_the_delivery_second_retires_the_watchdog_cas_1568() {
     use chrono::SubsecRound;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

@@ -657,7 +657,7 @@ pub mod tests {
     /// (cli, model, effort, account dir) is not silently lost on re-exec. The
     /// arguments parse as `cas factory daemon`, and resolving them again
     /// yields the specs the parent resolved.
-    // app-test #[test]
+    #[test]
     pub fn subprocess_relaunch_carries_resolved_specs_cas_a5c0() {
         use super::super::runtime::lifecycle::lifecycle_test_hooks;
         let config = relaunch_config();

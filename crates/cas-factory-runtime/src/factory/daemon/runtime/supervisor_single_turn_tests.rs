@@ -13,7 +13,7 @@ pub(super) fn known_build_hash() -> Option<&'static str> {
 
 /// GH #2264: successor mail can be polled after a transport job took its
 /// claim but before the control loop uses the returned selection.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19() {
     use rmcp::handler::server::wrapper::Parameters;
     if !fixture_child("commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19") { return; }
@@ -90,7 +90,7 @@ pub async fn commander_polled_after_relay_claim_does_not_start_another_turn_cas_
 }
 
 /// The real hub must reach the live composer while its local viewer reads history.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_reply() {
     use crate::factory::{ClientMessage, DaemonMessage, MessageAttribution};
     use crate::factory::supervisor_commands::{SupervisorCommand, SupervisorCommandPhase};
@@ -228,10 +228,10 @@ pub(super) fn fixture_child(test: &str) -> bool {
         return true;
     }
     let cas = fake_cas_on_path();
-    let name = if test.starts_with("ui::") {
+    let name = if test.starts_with("factory::") {
         test.to_string()
     } else {
-        format!("ui::{}::{test}", module_path!().split_once("::").unwrap().1)
+        format!("{}::{test}", module_path!().split_once("::").unwrap().1)
     };
     let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &name, "--nocapture"])
@@ -252,7 +252,7 @@ pub(super) async fn fixture() -> (tempfile::TempDir, FactoryDaemon) {
     fixture_for(cas_mux::SupervisorCli::Claude).await
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn automatic_context_reset_preserves_drafts_and_newer_turns() {
     if !fixture_child("automatic_context_reset_preserves_drafts_and_newer_turns") { return; }
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -441,7 +441,7 @@ fn enqueue(daemon: &FactoryDaemon, source: &str, body: &str, origin: cas_store::
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn candidate_completion_reaches_idle_supervisor_without_another_event_cas_2ba4() {
     if !fixture_child("candidate_completion_reaches_idle_supervisor_without_another_event_cas_2ba4") { return; }
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -450,14 +450,14 @@ pub async fn candidate_completion_reaches_idle_supervisor_without_another_event_
 
 /// cas-5a84: a merge_outcome was stored as state, so the idle supervisor read
 /// it 47-64 min later, only when an unrelated event woke it.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn merge_outcome_reaches_idle_supervisor_without_another_event_cas_5a84() {
     if !fixture_child("merge_outcome_reaches_idle_supervisor_without_another_event_cas_5a84") { return; }
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     notice_reaches_idle_supervisor("merge_outcome", 0).await;
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn named_supervisor_notice_without_a_turn_requests_one_guarded_restart_cas_00c6() {
     if !fixture_child("named_supervisor_notice_without_a_turn_requests_one_guarded_restart_cas_00c6") { return; }
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -584,7 +584,7 @@ async fn notice_reaches_idle_supervisor(kind: &str, age_secs: i64) -> (tempfile:
 /// verification_dispatch_expired relay was parked as a quiet event for 10.6 h
 /// because the wake gate did not know its kind. The production producer and an
 /// idle pane: the row is typed within the test's 5 s bound.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn expired_verification_dispatch_reaches_idle_supervisor_cas_b51b7() {
     if !fixture_child("expired_verification_dispatch_reaches_idle_supervisor_cas_b51b7") { return; }
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -614,7 +614,7 @@ fn event(daemon: &FactoryDaemon, body: &str) -> i64 {
     enqueue(daemon, "lifecycle-wake:ci-red-run:factory/test:abc", body, cas_store::QueueOrigin::Daemon)
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn codex_dirty_composer_keeps_relay_and_escalates_without_touching_draft() {
     use crate::factory::{DaemonMessage, OperatorTurnKind};
 
@@ -778,7 +778,7 @@ pub(super) async fn typed_once(root: &tempfile::TempDir, daemon: &mut FactoryDae
 /// A completed write to the PTY is not a completed read by the fixture's cat.
 /// Hold that consumer until the queue receipts submit, then let it run on the
 /// next Tokio turn, as a loaded host can naturally do (cas-470e1 / cas_f265).
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn typed_once_waits_for_the_submitted_turn_to_reach_the_consumer() {
     if !fixture_child("typed_once_waits_for_the_submitted_turn_to_reach_the_consumer") {
         return;
@@ -829,7 +829,7 @@ pub(super) fn teams_messages(daemon: &FactoryDaemon) -> Vec<serde_json::Value> {
 /// cas-979e: on the daemon's job lanes a fresh claim comes back a pass after
 /// it is submitted. A fresh Codex supervisor's startup brief must be typed on
 /// that pass, not held by the re-nudge cadence its claim-only pass reserved.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_979e_codex_startup_brief_is_typed_once_on_job_lanes() {
     if !fixture_child("cas_979e_codex_startup_brief_is_typed_once_on_job_lanes") {
         return;
@@ -863,7 +863,7 @@ pub async fn cas_979e_codex_startup_brief_is_typed_once_on_job_lanes() {
 /// cas-dd2e: sturdy-lion-37 wrote its startup brief while Claude was still
 /// starting. Its transport reservation then hid the pending wake forever.
 /// The private PTY only captures input: it never reads Teams or replies for us.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn claude_startup_retries_the_deferred_wake_when_the_pane_becomes_ready() {
     if !fixture_child("claude_startup_retries_the_deferred_wake_when_the_pane_becomes_ready") {
         return;
@@ -946,7 +946,7 @@ pub async fn claude_startup_retries_the_deferred_wake_when_the_pane_becomes_read
 /// cas-aa10: replay first boot with a swallowed submit. The real queue and
 /// PTY capture run normally; native transcript records are supplied only after
 /// the fixture observes the recovery CR, never from PTY echo or dispatch.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn claude_first_boot_requires_native_turn_and_retries_only_submit_cas_aa10() {
     if !fixture_child("claude_first_boot_requires_native_turn_and_retries_only_submit_cas_aa10") {
         return;
@@ -1064,7 +1064,7 @@ pub async fn claude_first_boot_requires_native_turn_and_retries_only_submit_cas_
 
 /// GH #1269: the asynchronous claim is not a submitted reminder/reply, and a
 /// physical submit is not evidence that the real Codex harness accepted a turn.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn codex_reminder_and_peer_reply_confirm_submit_after_async_claim_cas_353b() {
     if !fixture_child("codex_reminder_and_peer_reply_confirm_submit_after_async_claim_cas_353b") {
         return;
@@ -1155,7 +1155,7 @@ pub async fn codex_reminder_and_peer_reply_confirm_submit_after_async_claim_cas_
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_7aca_bounded_event_has_one_wake_turn_and_no_relay_copy() {
     if !fixture_child("cas_7aca_bounded_event_has_one_wake_turn_and_no_relay_copy") {
         return;
@@ -1210,7 +1210,7 @@ pub async fn cas_7aca_bounded_event_has_one_wake_turn_and_no_relay_copy() {
     assert_eq!(receipt(), Some(SurfacingSource::HookSurfaced));
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3f90_rendered_receipt_retires_pending_redelivery() {
     if !fixture_child("cas_3f90_rendered_receipt_retires_pending_redelivery") {
         return;
@@ -1231,7 +1231,7 @@ pub async fn cas_3f90_rendered_receipt_retires_pending_redelivery() {
     nothing_typed_or_relayed(&root, &daemon);
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3f90_busy_event_waits_without_a_held_relay_then_wakes_once() {
     if !fixture_child("cas_3f90_busy_event_waits_without_a_held_relay_then_wakes_once") {
         return;
@@ -1269,7 +1269,7 @@ pub async fn cas_3f90_busy_event_waits_without_a_held_relay_then_wakes_once() {
     assert!(typed.ends_with("\x1b[201~\r"));
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3f90_fyi_and_forged_wake_stay_quiet_and_readable() {
     if !fixture_child("cas_3f90_fyi_and_forged_wake_stay_quiet_and_readable") {
         return;
@@ -1298,7 +1298,7 @@ pub async fn cas_3f90_fyi_and_forged_wake_stay_quiet_and_readable() {
     assert_eq!(explicit[0].prompt, body);
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_4760_replayed_close_reaches_idle_and_busy_supervisors() {
     use cas_types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};
 
@@ -1329,7 +1329,7 @@ pub async fn cas_4760_replayed_close_reaches_idle_and_busy_supervisors() {
                 serde_json::json!({"timestamp":now,"type":"event_msg","payload":{"type":"task_started","turn_id":"busy"}}),
                 serde_json::json!({"timestamp":now,"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"still-running","arguments":"{}"}}),
             )).unwrap();
-            assert!(test_hooks().transcript_has_in_flight_tool_call(&transcript, cas_mux::SupervisorCli::Codex));
+            assert!(cas_observe::transcript_evidence::transcript_has_in_flight_tool_call(&transcript, cas_mux::SupervisorCli::Codex));
             assert_eq!(super::supervisor_commands::supervisor_transcript(&cas, &daemon.session_name, &name, cas_mux::SupervisorCli::Codex), Some(transcript));
             daemon.app.refresh_data().unwrap();
         }
@@ -1388,14 +1388,14 @@ async fn over_budget_event_relays_the_whole_body(padding: impl Fn(usize) -> Stri
     assert!(queue.queued_prompt(id).unwrap().unwrap().processed_at.is_some());
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3f90_over_hook_budget_event_relays_the_whole_body() {
     if fixture_child("cas_3f90_over_hook_budget_event_relays_the_whole_body") {
         over_budget_event_relays_the_whole_body(|_| "detail".repeat(cas_store::HOOK_SURFACE_BUDGET_CHARS), false).await;
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3f90_framing_over_cap_event_relays_the_whole_body() {
     if fixture_child("cas_3f90_framing_over_cap_event_relays_the_whole_body") {
         let framed = |base: usize| "x".repeat(cas_store::HOOK_SURFACE_BUDGET_CHARS - cas_store::HOOK_SURFACE_ROW_OVERHEAD_CHARS - base);
@@ -1403,7 +1403,7 @@ pub async fn cas_3f90_framing_over_cap_event_relays_the_whole_body() {
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3f90_lifecycle_action_has_one_submit_and_no_duplicate_relay() {
     if !fixture_child("cas_3f90_lifecycle_action_has_one_submit_and_no_duplicate_relay") {
         return;
@@ -1418,7 +1418,7 @@ pub async fn cas_3f90_lifecycle_action_has_one_submit_and_no_duplicate_relay() {
     assert_eq!(queue.message_delivery_report(id).unwrap().unwrap().wake_attempt, cas_store::WakeAttempt::Fired);
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3f90_quiet_batch_does_not_starve_a_later_action() {
     if !fixture_child("cas_3f90_quiet_batch_does_not_starve_a_later_action") {
         return;
@@ -1447,7 +1447,7 @@ pub async fn cas_3f90_quiet_batch_does_not_starve_a_later_action() {
 /// supervisor was parked as a "quiet supervisor event" and never typed; the
 /// supervisor ended 67 minutes later without seeing it. The operator's own
 /// message must start the idle supervisor's turn.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_bf20_verified_commander_send_wakes_an_idle_supervisor() {
     if !fixture_child("cas_bf20_verified_commander_send_wakes_an_idle_supervisor") {
         return;
@@ -1503,7 +1503,7 @@ pub async fn cas_bf20_verified_commander_send_wakes_an_idle_supervisor() {
 }
 
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn non_claude_commander_send_waits_through_dialogs() {
     if !fixture_child("non_claude_commander_send_waits_through_dialogs") { return; }
     for cli in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok] {
@@ -1532,7 +1532,7 @@ pub async fn non_claude_commander_send_waits_through_dialogs() {
 
 /// cas-aa152: exercise queue dispatch and physical PTY admission, rather than
 /// only the wake classifier. A running Codex tool is not a message boundary.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_aa152_codex_dispatch_enforces_sender_policy_during_tools_and_idle() {
     if !fixture_child("cas_aa152_codex_dispatch_enforces_sender_policy_during_tools_and_idle") { return; }
     use cas_store::QueueOrigin;
@@ -1575,7 +1575,7 @@ pub async fn cas_aa152_codex_dispatch_enforces_sender_policy_during_tools_and_id
                         serde_json::json!({"timestamp":at,"type":"event_msg","payload":{"type":"task_complete","turn_id":"aa152"}})));
                 }
                 std::fs::write(&path, transcript).unwrap();
-                assert_eq!(test_hooks().transcript_has_in_flight_tool_call(
+                assert_eq!(cas_observe::transcript_evidence::transcript_has_in_flight_tool_call(
                     &path, cas_mux::SupervisorCli::Codex), busy);
                 assert_eq!(super::supervisor_commands::supervisor_transcript(&cas, &daemon.session_name, &name, cas_mux::SupervisorCli::Codex), Some(path));
                 daemon.app.refresh_data().unwrap();
@@ -1656,7 +1656,7 @@ pub async fn cas_aa152_codex_dispatch_enforces_sender_policy_during_tools_and_id
 }
 
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_bc4d_directed_batches_preserve_budget_and_legacy_guards() {
     if !fixture_child("cas_bc4d_directed_batches_preserve_budget_and_legacy_guards") { return; }
     for guard in ["budget", "codex-budget", "held-leader", "held-passenger", "memory-leader", "memory-passenger"] {
@@ -1737,7 +1737,7 @@ pub async fn cas_bc4d_directed_batches_preserve_budget_and_legacy_guards() {
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_bc4d_staggered_arrivals_share_one_deadline_and_turn() {
     if !fixture_child("cas_bc4d_staggered_arrivals_share_one_deadline_and_turn") { return; }
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1793,7 +1793,7 @@ pub async fn cas_bc4d_staggered_arrivals_share_one_deadline_and_turn() {
         "no separate turn for staggered passengers");
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_1e7e2_directed_burst_debounces_into_one_body_turn() {
     if !fixture_child("cas_1e7e2_directed_burst_debounces_into_one_body_turn") {
         return;
@@ -1907,7 +1907,7 @@ pub async fn cas_1e7e2_directed_burst_debounces_into_one_body_turn() {
 /// idle supervisor behind a pane draft he had already erased. A live draft
 /// still holds the message, now with a notice outside the composer; once the
 /// draft is erased the next pass types the message once.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     use std::io::Write;
     if !fixture_child("cas_062b_commander_send_waits_only_for_a_live_pane_draft") {
@@ -2141,7 +2141,7 @@ impl super::jobs::WriteExecutor for StalledWriter {
 /// dropped as nobody's, then re-selected and re-claimed behind the same
 /// writer. Replay that: every claim is held past the timeout. The operator's
 /// message must be typed into the idle pane once its claim lands.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_9594c_operator_message_reaches_idle_supervisor_when_claims_outlast_the_inject_timeout() {
     if !fixture_child("cas_9594c_operator_message_reaches_idle_supervisor_when_claims_outlast_the_inject_timeout") {
         return;

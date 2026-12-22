@@ -4,7 +4,7 @@ use super::worker_attention_tests::{record_bound_rejection, record_bound_verdict
 use super::*;
 use cas_types::{Agent, AgentRole};
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn late_listed_merge_queue_run_still_returns_task_for_repair_cas_738f() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "late-queue-run");
@@ -53,7 +53,7 @@ pub async fn late_listed_merge_queue_run_still_returns_task_for_repair_cas_738f(
 /// The approval that let the delivery into the queue settles its two
 /// rejections, so an ejection returns it. A rejection recorded after that
 /// approval owes the supervisor's ruling: only the supervisor hears of it.
-// app-test #[test]
+#[test]
 pub fn merge_queue_ejection_after_repeat_rejection_returns_worker_cas_09b9() {
     use cas_types::{TaskStatus, VerificationStatus::{Approved, Rejected}};
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

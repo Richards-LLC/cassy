@@ -29,7 +29,6 @@ use crate::types::{Dependency, DependencyType, Task, TaskType};
 pub trait TaskWorkflowHooks {
     fn integration_branch(&self, root: &Path) -> Option<String>;
     fn supervisor_decisions(&self, root: &Path, task_id: &str) -> Vec<String>;
-    fn notes_await_decision(&self, notes: &str) -> bool;
     fn recorded_branches(&self, text: &str) -> Option<(String, Vec<(String, String)>)>;
 }
 

@@ -60,10 +60,6 @@ impl Host for CliHost {
         hub::secret_auto_delete::released_requests(root, session)
     }
 
-    fn transcript_has_in_flight_tool_call(&self, path: &Path, cli: cas_mux::SupervisorCli) -> bool {
-        wedged::transcript_has_in_flight_tool_call(path, cli)
-    }
-
     fn promotion_from_reminder(&self, root: &Path, reminder: &Reminder) -> anyhow::Result<()> {
         cli::release_adapters::promotion_from_reminder(root, reminder)
     }
@@ -108,22 +104,6 @@ impl Host for CliHost {
                 })
             },
         )
-    }
-
-    fn redact_secrets(&self, text: String) -> String {
-        message_display::redact_secrets(text).0
-    }
-
-    fn is_harness_prompt(&self, prompt: &str) -> bool {
-        handlers_middle::is_harness_prompt(prompt)
-    }
-
-    fn envelope_ids(&self, prompt: &str) -> Vec<i64> {
-        factory_inbox::envelope_ids(prompt)
-    }
-
-    fn wake_named_ids(&self, prompt: &str) -> Vec<i64> {
-        factory_inbox::wake_named_ids(prompt)
     }
 
     fn inbox_label(

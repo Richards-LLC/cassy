@@ -1,9 +1,45 @@
 //! Wake, reaction and completion records a harness wrote for a queued message.
+//!
+//! Artifact-backed harness turn observations for supervisor-facing status.
+//!
+//! The evidence matrix is intentionally asymmetric:
+//!
+//! - **Claude:** Agent Teams inbox persistence proves transport delivery, not
+//!   worker wake. The session transcript does: a top-level `user` record with
+//!   textual content is a concrete turn start, while `system/turn_duration`
+//!   (or an assistant `end_turn`) is a concrete turn end. Tool-result `user`
+//!   records are deliberately excluded from the start watermark.
+//! - **Codex:** a per-message observation requires an exact queued-prompt match
+//!   in a user `response_item`, whose harness `turn_id` ties it to a concrete
+//!   turn. `task_started` records the wake of a new turn; when a message is
+//!   steered into an already-active turn, the matched user record itself is
+//!   concrete consumption evidence. A later assistant `response_item` with the
+//!   same `turn_id` is reaction evidence.
+//! - **Grok:** `updates.jsonl` exposes turn starts for worker-level status, and
+//!   sibling `events.jsonl` exposes `turn_ended` completion. Neither artifact
+//!   currently exposes a stable message/turn correlation Cassy can support, so
+//!   per-message wake and reaction remain unobserved rather than being inferred
+//!   from an unrelated later turn.
+//!
+//! - **agy:** `transcript.jsonl` steps (see [`agy_step`]) give turn starts
+//!   (`USER_INPUT`, `SYSTEM_MESSAGE`), model output (`PLANNER_RESPONSE`) and
+//!   turn ends (a `PLANNER_RESPONSE` with no tool calls). Steps carry no
+//!   message correlation, so per-message wake and reaction stay unobserved.
+//!
+//! Codex urgent and non-urgent injections travel through different delivery
+//! paths (interrupt-then-inject versus direct injection) and have different
+//! failure modes. Observations are therefore correlated per queued prompt and
+//! harness turn, never aggregated from the harness type or delivery path.
+//!
+//! No observation is inferred from queue age, heartbeat age, file mtime, or a
+//! successful inbox/PTY write. Missing, unreadable, or unfamiliar artifacts
+//! fail closed to `None`.
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::BufRead;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +109,7 @@ pub fn observations_for_queued_message(
 /// Assistant output from this launch proves its first prompt ran (GH #2338).
 pub fn claude_turn_activity_since(artifact_path: &Path, since: DateTime<Utc>) -> bool {
     let mut seen = false;
-    super::worker_liveness::tail_records(artifact_path, |value| {
+    crate::worker_liveness::tail_records(artifact_path, |value| {
         seen = seen
             || json_timestamp(value).is_some_and(|at| at >= since)
                 && (claude_user_text(value).is_some() || claude_is_assistant(value) || claude_is_turn_end(value));
@@ -222,7 +258,7 @@ pub fn codex_turn_end_kind(value: &Value) -> Option<&str> {
         .and_then(Value::as_str)
         .filter(|kind| match *kind {
             "turn_completed" | "turn_complete" | "task_complete" | "turn_aborted" => true,
-            "error" => super::worker_liveness::codex_error_is_terminal(value),
+            "error" => crate::worker_liveness::codex_error_is_terminal(value),
             _ => false,
         })
 }
@@ -494,6 +530,350 @@ pub fn codex_response_turn_id(payload: &Value) -> Option<&str> {
 
 pub fn grok_events_path(updates_path: &Path) -> PathBuf {
     updates_path.with_file_name("events.jsonl")
+}
+
+/// Observe the latest concrete turn records for `worker_status`.
+pub fn latest_turn_observations(
+    artifact_path: &Path,
+    cli: cas_mux::SupervisorCli,
+) -> HarnessObservations {
+    match cli {
+        cas_mux::SupervisorCli::Claude => scan_claude_turns(artifact_path, None, true),
+        cas_mux::SupervisorCli::Codex => scan_codex_turns(artifact_path),
+        cas_mux::SupervisorCli::Grok => scan_grok(artifact_path, None, true),
+        // OpenCode has no artifact transcript. Its mapped session observation
+        // is resolved by factory_ops/message.rs with the CAS projection.
+        cas_mux::SupervisorCli::OpenCode => HarnessObservations::default(),
+        cas_mux::SupervisorCli::Agy => scan_agy_turns(artifact_path),
+    }
+}
+
+/// Return whether the harness recorded a turn completion after `after`.
+///
+/// A wake-gate decline is a snapshot of a busy recipient, not a delivery
+/// failure. Once that recipient completes the turn, the daemon may retry the
+/// pending wake immediately instead of waiting for the next cadence interval.
+/// Keep this evidence separate from message-specific reaction: a completed
+/// turn may have been unrelated to the queued row, but it still establishes
+/// the turn boundary the gate was waiting for.
+#[cfg(test)]
+pub fn turn_completed_after(
+    artifact_path: &Path,
+    cli: cas_mux::SupervisorCli,
+    after: DateTime<Utc>,
+) -> bool {
+    turn_completion_after(artifact_path, cli, after).is_some()
+}
+
+/// Return the latest authoritative turn-completion timestamp after `after`.
+pub fn turn_completion_after(
+    artifact_path: &Path,
+    cli: cas_mux::SupervisorCli,
+    after: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    let observations = latest_turn_observations(artifact_path, cli);
+    observations
+        .completion
+        .filter(|completion| completion.at > after)
+        .map(|completion| completion.at)
+}
+
+fn scan_claude_turns(
+    path: &Path,
+    after: Option<DateTime<Utc>>,
+    latest: bool,
+) -> HarnessObservations {
+    let mut observations = HarnessObservations::default();
+    for_each_turn_jsonl(path, latest, |value| {
+        let Some(at) = json_timestamp(value) else {
+            return;
+        };
+        if after.is_some_and(|floor| at < floor) {
+            return;
+        }
+
+        if claude_user_text(value).is_some() {
+            record(
+                &mut observations.wake,
+                ArtifactObservation {
+                    at,
+                    evidence: format!(
+                        "Claude transcript {} contains a top-level textual user turn-start record",
+                        path.display()
+                    ),
+                },
+                latest,
+            );
+            return;
+        }
+
+        let wake_at = observations.wake.as_ref().map(|observation| observation.at);
+        if wake_at.is_some_and(|wake_at| at >= wake_at) && claude_is_assistant(value) {
+            record(
+                &mut observations.reaction,
+                ArtifactObservation {
+                    at,
+                    evidence: format!(
+                        "Claude transcript {} contains an assistant record after the observed turn start",
+                        path.display()
+                    ),
+                },
+                latest,
+            );
+        }
+        if claude_is_turn_end(value) {
+            record(
+                &mut observations.completion,
+                ArtifactObservation {
+                    at,
+                    evidence: format!(
+                        "Claude transcript {} contains an end_turn/turn_duration record",
+                        path.display()
+                    ),
+                },
+                latest,
+            );
+        }
+    });
+    discard_reaction_before_wake(&mut observations);
+    discard_completion_before_wake(&mut observations);
+    observations
+}
+
+const CODEX_TURN_RECORD_MARKERS: &[&str] = &[
+    "task_started",
+    "turn_started",
+    "task_complete",
+    "turn_complete",
+    "turn_aborted",
+    "\"error\"",
+    "agent_message",
+    "\"assistant\"",
+];
+
+fn scan_codex_turns(path: &Path) -> HarnessObservations {
+    type Candidate = (Option<String>, ArtifactObservation);
+    let mut observations = HarnessObservations::default();
+    let mut reactions: Vec<Candidate> = Vec::new();
+    let mut completions: Vec<Candidate> = Vec::new();
+    let mut start_turn = None;
+    crate::worker_liveness::rev_rollout_records(path, CODEX_TURN_RECORD_MARKERS, |value| {
+        let Some(at) = json_timestamp(value) else {
+            return ControlFlow::Continue(());
+        };
+        if let Some(turn) = codex_turn_start_id(value) {
+            start_turn = Some(turn.to_owned());
+            observations.wake = Some(ArtifactObservation {
+                at,
+                evidence: format!(
+                    "Codex rollout {} contains event_msg.payload.type=task_started/turn_started",
+                    path.display()
+                ),
+            });
+            return ControlFlow::Break(());
+        }
+        let turn = explicit_codex_turn_id(value);
+        let new_turn = |seen: &[Candidate]| seen.iter().all(|(id, _)| id.as_deref() != turn);
+        if codex_is_assistant_reaction(value) && new_turn(&reactions) {
+            reactions.push((
+                turn.map(str::to_owned),
+                ArtifactObservation {
+                    at,
+                    evidence: format!(
+                        "Codex rollout {} contains an assistant response after the observed turn start",
+                        path.display()
+                    ),
+                },
+            ));
+        }
+        if let Some(kind) = codex_turn_end_kind(value)
+            && new_turn(&completions)
+        {
+            completions.push((
+                turn.map(str::to_owned),
+                ArtifactObservation {
+                    at,
+                    evidence: format!("Codex rollout {} contains {kind}", path.display()),
+                },
+            ));
+        }
+        ControlFlow::Continue(())
+    });
+    let pick = |candidates: Vec<Candidate>| {
+        candidates
+            .into_iter()
+            .find(|(turn, _)| {
+                start_turn.is_none() || turn.is_none() || turn.as_deref() == start_turn.as_deref()
+            })
+            .map(|(_, observation)| observation)
+    };
+    observations.reaction = pick(reactions);
+    observations.completion = pick(completions);
+    if observations.wake.is_none() {
+        observations.reaction = None;
+    }
+    discard_reaction_before_wake(&mut observations);
+    discard_completion_before_wake(&mut observations);
+    observations
+}
+
+fn scan_grok(path: &Path, after: Option<DateTime<Utc>>, latest: bool) -> HarnessObservations {
+    let mut observations = HarnessObservations::default();
+    for_each_turn_jsonl(path, latest, |value| {
+        let Some(at) = json_timestamp(value) else {
+            return;
+        };
+        if after.is_some_and(|floor| at < floor) {
+            return;
+        }
+        let kind = value.get("type").and_then(Value::as_str);
+        if matches!(kind, Some("turn_started" | "task_started")) {
+            record(
+                &mut observations.wake,
+                ArtifactObservation {
+                    at,
+                    evidence: format!("Grok updates artifact {} contains {kind:?}", path.display()),
+                },
+                latest,
+            );
+            return;
+        }
+        let wake_at = observations.wake.as_ref().map(|observation| observation.at);
+        if wake_at.is_some_and(|wake_at| at >= wake_at)
+            && matches!(kind, Some("assistant_message" | "agent_message"))
+        {
+            record(
+                &mut observations.reaction,
+                ArtifactObservation {
+                    at,
+                    evidence: format!(
+                        "Grok updates artifact {} contains an assistant/agent message after the observed turn start",
+                        path.display()
+                    ),
+                },
+                latest,
+            );
+        }
+    });
+
+    let events_path = grok_events_path(path);
+    for_each_jsonl(&events_path, |value| {
+        if value.get("type").and_then(Value::as_str) != Some("turn_ended") {
+            return;
+        }
+        let Some(at) = json_timestamp(value) else {
+            return;
+        };
+        if after.is_some_and(|floor| at < floor) {
+            return;
+        }
+        record(
+            &mut observations.completion,
+            ArtifactObservation {
+                at,
+                evidence: format!(
+                    "Grok events artifact {} contains turn_ended",
+                    events_path.display()
+                ),
+            },
+            latest,
+        );
+    });
+    discard_reaction_before_wake(&mut observations);
+    discard_completion_before_wake(&mut observations);
+    observations
+}
+
+/// The latest turn of an agy transcript. Steps are read in file order, so a
+/// new turn start drops the previous turn's reaction and completion even when
+/// both fall in the same second.
+fn scan_agy_turns(path: &Path) -> HarnessObservations {
+    let mut observations = HarnessObservations::default();
+    crate::worker_liveness::tail_records(path, |value| {
+        let Some(at) = agy_step_time(value) else {
+            return;
+        };
+        let step = agy_step(value);
+        let observed = |what: &str| ArtifactObservation {
+            at,
+            evidence: format!("agy transcript {} contains {what}", path.display()),
+        };
+        match step {
+            AgyStep::TurnStart => {
+                observations = HarnessObservations {
+                    wake: Some(observed("a turn start")),
+                    ..HarnessObservations::default()
+                };
+            }
+            AgyStep::ToolCalls(_) | AgyStep::TurnEnd => {
+                if observations.wake.is_some() {
+                    observations.reaction = Some(observed("model output after the turn start"));
+                }
+                if step == AgyStep::TurnEnd {
+                    observations.completion = Some(observed("a turn end"));
+                }
+            }
+            AgyStep::ToolResult | AgyStep::Other => {}
+        }
+    });
+    observations
+}
+
+fn discard_reaction_before_wake(observations: &mut HarnessObservations) {
+    if observations
+        .wake
+        .as_ref()
+        .zip(observations.reaction.as_ref())
+        .is_some_and(|(wake, reaction)| reaction.at < wake.at)
+    {
+        observations.reaction = None;
+    }
+}
+
+fn discard_completion_before_wake(observations: &mut HarnessObservations) {
+    if observations
+        .wake
+        .as_ref()
+        .zip(observations.completion.as_ref())
+        .is_some_and(|(wake, completion)| completion.at < wake.at)
+    {
+        observations.completion = None;
+    }
+}
+
+fn for_each_turn_jsonl(path: &Path, latest: bool, visit: impl FnMut(&Value)) {
+    if latest {
+        crate::worker_liveness::tail_records(path, visit);
+    } else {
+        for_each_jsonl(path, visit);
+    }
+}
+
+fn explicit_codex_turn_id(value: &Value) -> Option<&str> {
+    let payload = value.get("payload")?;
+    payload
+        .get("turn_id")
+        .and_then(Value::as_str)
+        .or_else(|| codex_response_turn_id(payload))
+}
+
+fn codex_is_assistant_reaction(value: &Value) -> bool {
+    let outer = value.get("type").and_then(Value::as_str);
+    let payload = value.get("payload");
+    (outer == Some("response_item")
+        && payload
+            .and_then(|payload| payload.get("type"))
+            .and_then(Value::as_str)
+            == Some("message")
+        && payload
+            .and_then(|payload| payload.get("role"))
+            .and_then(Value::as_str)
+            == Some("assistant"))
+        || (outer == Some("event_msg")
+            && payload
+                .and_then(|payload| payload.get("type"))
+                .and_then(Value::as_str)
+                == Some("agent_message"))
 }
 
 #[cfg(test)]

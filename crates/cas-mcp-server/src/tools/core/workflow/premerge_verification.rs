@@ -393,7 +393,6 @@ pub struct TargetAdvance {
     pub rebuilt_candidate_sha: String,
 }
 
-pub mod peer;
 pub mod carryover;
 pub mod automatic;
 pub use automatic::{DispatchTiming, run_harness_with_timing};
@@ -419,7 +418,6 @@ pub use automatic::launch as launch_automatic_verifier;
 
 pub const VERIFIER_FACTORY_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 pub mod cycle;
-pub use peer::legacy_peer_approval;
 pub(crate) use carryover::merges_target_only;
 pub use crate::tools::core::task::lifecycle::close_ops::commit_identity::CANDIDATE_COMMIT_PREFIX;
 

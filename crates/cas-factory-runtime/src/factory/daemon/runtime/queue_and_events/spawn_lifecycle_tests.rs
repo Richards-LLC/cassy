@@ -116,7 +116,7 @@ pub async fn spawn_assignment_brief_wakes_daemon_within_transport_budget() {
 /// Communication contract v2, P3.7 (cas-ee68): the worker's spawn message
 /// quotes the newest supervisor spawn brief stored on its task, and only
 /// that brief, so the worker has it before it can start the task.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     use super::super::lifecycle::worker_attention_tests::record_bound_rejection;
 
@@ -582,7 +582,7 @@ pub fn preassign_failure_does_not_fail_a_registered_spawn() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn child_exits_immediately_before_registration_notifies_supervisor() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -881,7 +881,7 @@ pub fn preassign_that_did_not_stick_is_reported_with_a_reason() {
 
 /// Registration-time pre-assignment binds a free task and reports the
 /// title, so the worker can be briefed with real context.
-// app-test #[test]
+#[test]
 pub fn registration_preassignment_binds_a_free_task() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -906,7 +906,7 @@ pub fn registration_preassignment_binds_a_free_task() {
 
 /// The spawn path attempts the bind twice (once optimistically at prepare
 /// time, once at registration). The second attempt must confirm, not fail.
-// app-test #[test]
+#[test]
 pub fn registration_preassignment_is_idempotent() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -923,7 +923,7 @@ pub fn registration_preassignment_is_idempotent() {
 
 /// Never steal another agent's work — but never stay silent about it
 /// either: the reason is what reaches the supervisor.
-// app-test #[test]
+#[test]
 pub fn registration_preassignment_reports_a_conflicting_holder() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -980,7 +980,7 @@ pub fn registration_preassignment_refuses_terminal_task_without_briefing_worker(
 /// GH #170: a dead display-name assignee is not live ownership. Reset it
 /// in-place so its pushed-work provenance and notes survive, then bind the
 /// newly registered worker exactly as the spawn receipt promised.
-// app-test #[test]
+#[test]
 pub fn registration_preassignment_resets_stale_holder_and_preserves_audit_history() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1006,7 +1006,7 @@ pub fn registration_preassignment_resets_stale_holder_and_preserves_audit_histor
     assert!(updated.notes.contains("dead-session-worker"));
 }
 
-// app-test #[test]
+#[test]
 pub fn lifecycle_recovery_preassign_failure_uses_registered_recipient_harness() {
     let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
         ("CAS_FACTORY_SUPERVISOR_CLI", "opencode"),
@@ -1071,7 +1071,7 @@ pub fn lifecycle_recovery_preassign_failure_uses_registered_recipient_harness() 
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn residual_preassign_failure_uses_wake_eligible_lifecycle_relay() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1409,7 +1409,7 @@ pub fn spawn_verification_carries_the_task_id_to_registration() {
 }
 
 /// GH #1420: canary refusal preserves boot evidence even without an Agent.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
     if let Ok(root) = std::env::var("CAS_4CDD_DIAG_ROOT") {
         subdir_hooks().execute_is_wedged(
@@ -1419,7 +1419,7 @@ pub async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
         unreachable!();
     }
     if !super::super::supervisor_single_turn_tests::fixture_child(
-        "ui::factory::daemon::runtime::queue_and_events::tests::canary_failure_retains_boot_diagnostics_cas_4cdd",
+        "factory::daemon::runtime::queue_and_events::tests::canary_failure_retains_boot_diagnostics_cas_4cdd",
     ) { return; }
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1476,7 +1476,7 @@ pub async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
         assert!(subdir_hooks().execute_debug(Some(&cas_dir), &request.to_string(), 20).is_ok());
         for selector in [worker.to_string(), request.to_string()] {
             let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "ui::factory::daemon::runtime::queue_and_events::tests::canary_failure_retains_boot_diagnostics_cas_4cdd", "--nocapture"])
+                .args(["--exact", "factory::daemon::runtime::queue_and_events::tests::canary_failure_retains_boot_diagnostics_cas_4cdd", "--nocapture"])
                 .env("CAS_4CDD_DIAG_ROOT", &cas_dir)
                 .env("CAS_4CDD_DIAG_SELECTOR", selector)
                 .output().unwrap();
@@ -1497,7 +1497,7 @@ pub async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
 }
 
 /// GH #2234: registration is not proof that the launch took its first prompt.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn first_prompt_timeout_is_task_bound_and_preserves_live_progress_cas_3b23() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     // The last case is GH #2338: a long first turn still running, whose
@@ -1600,7 +1600,7 @@ pub async fn first_prompt_timeout_is_task_bound_and_preserves_live_progress_cas_
 }
 
 /// GH #1173: a registered worker may still be waiting for its CAS server.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn post_registration_verification_tolerates_cas_server_wait_gh_1173() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();

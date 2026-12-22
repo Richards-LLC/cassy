@@ -37,8 +37,6 @@ pub trait CloudWorkflowHooks {
     fn preferred_epic_id(&self, session: &str) -> Option<String>;
     fn supervisor_auth_failure_message(&self, root: &Path, agent: &cas_types::Agent) -> String;
 
-    /// Peer mailbox: whether `message` carries a legacy premerge approval.
-    fn peer_legacy_approval(&self, message: &peer_mailbox::ClaimedPeerMessage) -> bool;
     /// Peer mailbox: a queued peer send was committed under `reference`.
     fn peer_message_committed(&self, reference: &str);
     /// Peer mailbox: the transcript `agent` wrote in `session`, and its harness.
@@ -47,8 +45,6 @@ pub trait CloudWorkflowHooks {
         agent: &cas_types::Agent,
         session: &str,
     ) -> Option<(std::path::PathBuf, cas_mux::SupervisorCli)>;
-    /// Peer mailbox: `text` with secrets redacted.
-    fn peer_redact_secrets(&self, text: String) -> String;
 }
 
 pub mod shutdown;

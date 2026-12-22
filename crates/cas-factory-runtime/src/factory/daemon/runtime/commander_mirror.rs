@@ -568,7 +568,7 @@ fn scan_transcripts(
             // completed before mirroring started; other turns are not
             // backfilled, so first activation never floods an old transcript.
             let terminal_question = match turn.prompt.as_deref()
-                .filter(|prompt| !hooks().is_harness_prompt(prompt))
+                .filter(|prompt| !cas_workflow::mail_text::is_harness_prompt(prompt))
                 .map(|prompt| queue.terminal_operator_turn_near(
                     session, prompt, turn.started_at, TERMINAL_TURN_MATCH_SECS,
                 )).transpose()
@@ -622,7 +622,7 @@ fn scan_transcripts(
                         .and_then(cas_store::QueueOrigin::verified_device_id)
                 })
                 .unwrap_or("*");
-            let text = bounded_reply(&hooks().redact_secrets(turn.text));
+            let text = bounded_reply(&crate::ai_enrichment::redact_secrets(turn.text).0);
             if text.is_empty()
                 || (prior.is_none() && terminal_question.is_none() && no_action_reply(&text)) {
                 continue;
@@ -726,7 +726,7 @@ fn mirror_note(
     if published.contains(&key) {
         return true;
     }
-    let text = bounded_reply(&hooks().redact_secrets(note.text));
+    let text = bounded_reply(&crate::ai_enrichment::redact_secrets(note.text).0);
     if !text.is_empty() && !no_action_reply(&text) {
         let kind = crate::factory::OperatorTurnKind::Progress;
         let summary: String = text.lines().next().unwrap_or("").chars().take(120).collect();

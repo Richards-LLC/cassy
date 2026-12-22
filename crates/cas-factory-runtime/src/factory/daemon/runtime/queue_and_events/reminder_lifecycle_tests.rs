@@ -131,7 +131,7 @@ pub fn external_wake_delivery_is_durable_and_not_repeated_after_restart() {
     assert_eq!(prompt_store.peek_all(10).unwrap().len(), 1);
 }
 
-// app-test #[test]
+#[test]
 pub fn accepted_split_last_remote_child_wakes_epic_owner_once_cas_d8a1() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = tempfile::tempdir().unwrap();
@@ -196,7 +196,7 @@ pub fn accepted_split_last_remote_child_wakes_epic_owner_once_cas_d8a1() {
     assert!(queue.peek_all(10).unwrap().is_empty());
 }
 
-// app-test #[test]
+#[test]
 pub fn ended_reminder_owner_cannot_stall_later_task_waits_cas_d8a1() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     // Pin the history window before and after midnight. SQL-formatted
@@ -254,7 +254,7 @@ pub fn ended_reminder_owner_cannot_stall_later_task_waits_cas_d8a1() {
     }
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn bound_task_reminder_survives_phase_and_observes_remote_close_cas_d8a1() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = tempfile::tempdir().unwrap();
@@ -630,7 +630,7 @@ pub fn reminder_delivery_preserves_owner_and_target_across_retirement_cas_923c()
 
 /// cas-207e: a Commander ask's deadline reminder fires as a
 /// Daemon-stamped blocker wake carrying the default to proceed with.
-// app-test #[test]
+#[test]
 pub fn operator_ask_deadline_fires_as_a_blocker_wake_cas_207e() {
     let temp = tempfile::TempDir::new().unwrap();
     let reminder_store: Arc<dyn cas_store::ReminderStore> =

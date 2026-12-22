@@ -891,14 +891,14 @@ fn read_wake_inputs(
         let latest = path
             .as_ref()
             .map(|path| {
-                mcp().latest_turn_observations(path, cli)
+                cas_observe::harness_observation::latest_turn_observations(path, cli)
             })
             .unwrap_or_default();
         let tool_call = path
             .as_ref()
             .map(|path| {
                 ToolCallEvidence::from_transcript(
-                    hooks().transcript_has_in_flight_tool_call(path, cli),
+                    cas_observe::transcript_evidence::transcript_has_in_flight_tool_call(path, cli),
                 )
             })
             .unwrap_or(ToolCallEvidence::Unknown);

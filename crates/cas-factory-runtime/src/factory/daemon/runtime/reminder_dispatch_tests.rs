@@ -5,12 +5,12 @@ use super::*;
 
 fn child(test: &str) -> bool {
     fixture_child(&format!(
-        "ui::{}::{test}",
+        "{}::{test}",
         module_path!().split_once("::").unwrap().1
     ))
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn epic_split_decided_reminder_survives_late_registration_cas_ae81() {
     if !child("epic_split_decided_reminder_survives_late_registration_cas_ae81") { return }
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -208,14 +208,14 @@ async fn idle_supervisor_reminder_wakes_once(ci: bool) {
     assert_eq!(shown(1, quoted_id, &quoted), 1, "ci={ci} reminder quoting an ask marker");
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_6e355_ci_reminder_wakes_once_when_supervisor_becomes_idle() {
     if child("cas_6e355_ci_reminder_wakes_once_when_supervisor_becomes_idle") {
         idle_supervisor_reminder_wakes_once(true).await;
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_f265_idle_supervisor_time_reminder_wakes_once_even_with_recent_checkpoint() {
     if child("cas_f265_idle_supervisor_time_reminder_wakes_once_even_with_recent_checkpoint") {
         idle_supervisor_reminder_wakes_once(false).await;
@@ -336,14 +336,14 @@ async fn idle_supervisor_with_replayed_call_wakes(stalled: bool) {
     typed_once(&root, &mut daemon, &needle).await;
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3866_idle_claude_supervisor_wakes_for_ci_reminder_past_replayed_tool_call() {
     if child("cas_3866_idle_claude_supervisor_wakes_for_ci_reminder_past_replayed_tool_call") {
         idle_supervisor_with_replayed_call_wakes(false).await;
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3866_idle_claude_supervisor_wakes_for_stalled_relay_past_replayed_tool_call() {
     if child("cas_3866_idle_claude_supervisor_wakes_for_stalled_relay_past_replayed_tool_call") {
         idle_supervisor_with_replayed_call_wakes(true).await;
@@ -354,7 +354,7 @@ pub async fn cas_3866_idle_claude_supervisor_wakes_for_stalled_relay_past_replay
 /// task keeps repainting, so its pane is never 2 s silent. In the live cas-ca26 probe its
 /// own fired reminder sat gated 98.5 s until an unrelated turn started. With
 /// the transcript showing the turn ended, the first pass must type it once.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_c0d0_repainting_idle_supervisor_wakes_once_for_its_own_reminder() {
     if !child("cas_c0d0_repainting_idle_supervisor_wakes_once_for_its_own_reminder") {
         return;
@@ -400,14 +400,14 @@ fn finished_call_lines() -> Vec<String> {
     ]
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_e6d7_tail_without_turn_record_keeps_self_reminder_held() {
     if child("cas_e6d7_tail_without_turn_record_keeps_self_reminder_held") {
         reminder_held_without_turn_end(&finished_call_lines()).await;
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_e6d7_mid_turn_busy_supervisor_keeps_self_reminder_held() {
     if child("cas_e6d7_mid_turn_busy_supervisor_keeps_self_reminder_held") {
         let mut lines = vec![r#"{"type":"user","timestamp":"2026-10-19T22:39:30Z","message":{"role":"user","content":"Merge cas-675a."}}"#.to_string()];
@@ -447,21 +447,21 @@ async fn busy_self_reminder_is_never_abandoned(takeover: bool) {
     typed_once(&root, &mut daemon, &format!("(msg {id})")).await;
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_f265_busy_self_reminder_never_becomes_an_abandoned_relay() {
     if child("cas_f265_busy_self_reminder_never_becomes_an_abandoned_relay") {
         busy_self_reminder_is_never_abandoned(false).await;
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_f265_replaced_owner_self_reminder_never_becomes_an_abandoned_relay() {
     if child("cas_f265_replaced_owner_self_reminder_never_becomes_an_abandoned_relay") {
         busy_self_reminder_is_never_abandoned(true).await;
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_f265_delegated_reminder_retains_sender_and_failure_accounting() {
     if !child("cas_f265_delegated_reminder_retains_sender_and_failure_accounting") {
         return;
@@ -516,7 +516,7 @@ pub async fn cas_f265_delegated_reminder_retains_sender_and_failure_accounting()
         .unwrap().iter().any(|row| row.id == rows[0].id));
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_f265_cross_session_self_reminder_has_no_unread_or_stall_alarm() {
     if !child("cas_f265_cross_session_self_reminder_has_no_unread_or_stall_alarm") {
         return;
@@ -582,7 +582,7 @@ pub async fn cas_f265_cross_session_self_reminder_has_no_unread_or_stall_alarm()
     );
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_f265_busy_supervisor_reads_reminder_once_at_next_turn() {
     if !child("cas_f265_busy_supervisor_reads_reminder_once_at_next_turn") {
         return;
@@ -641,7 +641,7 @@ pub async fn cas_f265_busy_supervisor_reads_reminder_once_at_next_turn() {
     assert!(std::fs::read(root.path().join("input")).unwrap().is_empty());
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_f265_reminder_keeps_every_pane_veto_and_requires_known_recipient() {
     if !child("cas_f265_reminder_keeps_every_pane_veto_and_requires_known_recipient") {
         return;

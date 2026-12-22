@@ -242,7 +242,7 @@ pub fn cas_901f_fired_self_reminder_wakes_a_worker_whose_turn_has_ended() {
 /// cas-cd3f: the startup brief a `cas claude` launch queues wakes the new
 /// supervisor, whose harness has not taken a turn, a fresh heartbeat and
 /// a repainting pane notwithstanding. Drives the real enqueue.
-// app-test #[test]
+#[test]
 pub fn cas_cd3f_startup_brief_wakes_a_freshly_launched_supervisor() {
     use crate::store::detect::open_prompt_queue_store;
     let tmp = tempfile::tempdir().unwrap();

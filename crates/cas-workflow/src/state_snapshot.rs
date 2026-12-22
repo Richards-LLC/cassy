@@ -671,7 +671,8 @@ fn render_snapshot(
     }
     // cas-244b8b12: what can start beside the running work. One line, three
     // ids at most; none when nothing can start or no worker slot is free.
-    let start = crate::start_advice::current(root, Some(session), Some((tasks.as_ref(), &all_tasks))).names();
+    // Reused for up to a minute while no task starts or ends.
+    let start = crate::start_advice::for_turn(root, session, tasks.as_ref(), &all_tasks);
     let start = if start.is_empty() {
         String::new()
     } else {

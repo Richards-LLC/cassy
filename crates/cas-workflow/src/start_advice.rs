@@ -318,54 +318,94 @@ pub fn link_answer(cas_root: &Path, from: &Task, to: &Task) -> String {
 }
 
 /// The advice for this project now, as the supervisor of `session` would act
-/// on it. `turn` is the turn state's open task store and every task it has
-/// read; it gets the offer alone. Without it the waits are read too. Nothing
-/// is offered on a held project, with no free worker slot, or when the stores
-/// or the worker census cannot be read.
-pub fn current(
-    cas_root: &Path,
-    session: Option<&str>,
-    turn: Option<(&dyn cas_store::TaskStore, &[Task])>,
-) -> Advice {
-    let read = || -> anyhow::Result<Advice> {
-        if cas_store::project_hold::is_held(cas_root) {
-            return Ok(Advice::default());
-        }
-        let (opened, loaded);
-        let (store, tasks) = match turn {
-            Some(turn) => turn,
-            None => {
-                opened = crate::store::open_task_store_local(cas_root)?;
-                let mut all = Vec::new();
-                for status in [TaskStatus::Open, TaskStatus::InProgress, TaskStatus::Blocked, TaskStatus::AwaitingMerge] {
-                    all.extend(opened.list(Some(status))?);
-                }
-                loaded = all;
-                (opened.as_ref(), loaded.as_slice())
-            }
-        };
-        if !tasks.iter().any(|task| task.status == TaskStatus::Open && task.assignee.is_none()) {
-            return Ok(Advice::default());
-        }
-        let config = crate::config::Config::load(cas_root).unwrap_or_default();
-        let slots = crate::factory_build_routing::live_workers(cas_root)
-            .map_err(anyhow::Error::msg)?
-            .remaining(&config);
-        let focus = session.and_then(|session| crate::cloud::Application.preferred_epic_id(session));
-        advise(
-            cas_root.parent().unwrap_or(cas_root),
-            store,
-            tasks,
-            focus.as_deref(),
-            slots,
-            &awaits_decision,
-            turn.is_none(),
-        )
-    };
-    read().unwrap_or_else(|error| {
+/// on it; the idle wake's read, with the waits. Nothing is offered when the
+/// stores or the worker census cannot be read.
+pub fn current(cas_root: &Path, session: Option<&str>) -> Advice {
+    let focus = session.and_then(|session| crate::cloud::Application.preferred_epic_id(session));
+    read(cas_root, focus.as_deref(), None).unwrap_or_else(|error| {
         tracing::debug!(%error, "start advice unavailable");
         Advice::default()
     })
+}
+
+/// `turn` is the turn state's open task store and every task it has read; it
+/// gets the offer alone. Without it the waits are read too. Nothing is
+/// offered on a held project or with no free worker slot.
+fn read(
+    cas_root: &Path,
+    focus: Option<&str>,
+    turn: Option<(&dyn cas_store::TaskStore, &[Task])>,
+) -> anyhow::Result<Advice> {
+    if cas_store::project_hold::is_held(cas_root) {
+        return Ok(Advice::default());
+    }
+    let (opened, loaded);
+    let (store, tasks) = match turn {
+        Some(turn) => turn,
+        None => {
+            opened = crate::store::open_task_store_local(cas_root)?;
+            let mut all = Vec::new();
+            for status in [TaskStatus::Open, TaskStatus::InProgress, TaskStatus::Blocked, TaskStatus::AwaitingMerge] {
+                all.extend(opened.list(Some(status))?);
+            }
+            loaded = all;
+            (opened.as_ref(), loaded.as_slice())
+        }
+    };
+    if !tasks.iter().any(|task| task.status == TaskStatus::Open && task.assignee.is_none()) {
+        return Ok(Advice::default());
+    }
+    let config = crate::config::Config::load(cas_root).unwrap_or_default();
+    let slots =
+        crate::factory_build_routing::live_workers(cas_root).map_err(anyhow::Error::msg)?.remaining(&config);
+    let repo = cas_root.parent().unwrap_or(cas_root);
+    advise(repo, store, tasks, focus, slots, &awaits_decision, turn.is_none())
+}
+
+/// How long the turn state reuses its answer while no task starts or ends.
+const REUSE_SECS: i64 = 60;
+
+/// The offer the turn state shows, as [`Advice::names`]; empty for none.
+///
+/// The read costs as much as the rest of the turn state together (the worker
+/// census most of it), so the answer is kept in one file per session and
+/// reused until the focus or an unfinished task's id, status or assignee
+/// changes, or [`REUSE_SECS`] pass. An edited task text or a worker that
+/// starts or stops without a task shows up within that time. A file that is
+/// missing, unreadable or unwritable means a fresh read.
+pub fn for_turn(cas_root: &Path, session: &str, store: &dyn cas_store::TaskStore, tasks: &[Task]) -> String {
+    use sha2::{Digest, Sha256};
+    let focus = crate::cloud::Application.preferred_epic_id(session);
+    let mut unfinished: Vec<_> = tasks
+        .iter()
+        .filter(|task| !task.is_terminal())
+        .map(|task| (task.id.as_str(), task.status.to_string(), task.assignee.as_deref()))
+        .collect();
+    unfinished.sort();
+    let state = format!("{:x}", Sha256::digest(format!("{focus:?}{unfinished:?}").as_bytes()));
+    let file = cas_root.join("state-snapshot").join(format!("start-advice-{:x}", Sha256::digest(session.as_bytes())));
+    let now = chrono::Utc::now().timestamp();
+    // `<read at> <state>\n<names>\n`; the last newline shows a whole write.
+    let reused = std::fs::read_to_string(&file).ok().and_then(|saved| {
+        let (head, names) = saved.strip_suffix('\n')?.split_once('\n')?;
+        let (at, saved_state) = head.split_once(' ')?;
+        (saved_state == state && (0..REUSE_SECS).contains(&(now - at.parse::<i64>().ok()?))).then(|| names.to_owned())
+    });
+    if let Some(names) = reused {
+        return names;
+    }
+    match read(cas_root, focus.as_deref(), Some((store, tasks))) {
+        Ok(advice) => {
+            let names = advice.names();
+            let _ = std::fs::create_dir_all(cas_root.join("state-snapshot"));
+            let _ = std::fs::write(&file, format!("{now} {state}\n{names}\n"));
+            names
+        }
+        Err(error) => {
+            tracing::debug!(%error, "start advice unavailable");
+            String::new()
+        }
+    }
 }
 
 #[cfg(test)]

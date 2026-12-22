@@ -26,7 +26,7 @@ fn startable_now(
         _ => return None,
     };
     let session = std::env::var("CAS_FACTORY_SESSION").ok();
-    let advice = cas_workflow::start_advice::current(cas_dir, session.as_deref(), None);
+    let advice = cas_workflow::start_advice::current(cas_dir, session.as_deref());
     (!advice.start.is_empty()).then(|| format!("Drive to the exit: {idle}{}", advice.sentence()))
 }
 

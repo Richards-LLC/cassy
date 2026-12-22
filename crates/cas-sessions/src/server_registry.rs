@@ -247,45 +247,20 @@ pub fn liveness(record: &RegisteredServer) -> ServerLiveness {
             ServerLiveness::Gone
         };
     };
-    match process_liveness::read_pid_starttime(record.pid) {
-        // A zombie still has a `/proc` entry and the original start time, but
-        // it is not a running server — the launcher shell is gone, so nothing
-        // will reap it promptly.
-        Some(actual) if actual == expected => {
-            if is_zombie(record.pid) {
-                ServerLiveness::Gone
-            } else {
-                ServerLiveness::Live
-            }
-        }
-        Some(_) => ServerLiveness::Replaced,
-        None => ServerLiveness::Gone,
+    // Read state and start time together so reaping cannot race a second read.
+    #[cfg(target_os = "linux")]
+    let observed = process_liveness::read_pid_stat(record.pid).and_then(|stat| {
+        let starttime = process_liveness::parse_starttime_from_stat(&stat)?;
+        Some((starttime, process_liveness::stat_state_is_dead(&stat)))
+    });
+    #[cfg(not(target_os = "linux"))]
+    let observed = process_liveness::read_pid_starttime(record.pid).map(|time| (time, false));
+
+    match observed {
+        Some((actual, _)) if actual != expected => ServerLiveness::Replaced,
+        Some((_, false)) => ServerLiveness::Live,
+        _ => ServerLiveness::Gone,
     }
-}
-
-#[cfg(target_os = "linux")]
-fn is_zombie(pid: u32) -> bool {
-    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return false;
-    };
-    parse_zombie_state(&stat)
-}
-
-/// State field of `/proc/<pid>/stat` == `Z`.
-///
-/// The `comm` field is parenthesized and may itself contain spaces and
-/// parens, so the state is read as the first token after the *last* `)` —
-/// splitting on whitespace from the left mis-parses `(my (weird) server)`.
-#[cfg(target_os = "linux")]
-fn parse_zombie_state(stat: &str) -> bool {
-    stat.rsplit_once(')')
-        .and_then(|(_, rest)| rest.split_whitespace().next())
-        .is_some_and(|state| state == "Z")
-}
-
-#[cfg(not(target_os = "linux"))]
-fn is_zombie(_pid: u32) -> bool {
-    false
 }
 
 /// TCP ports this server is listening on right now, as observed through
@@ -499,19 +474,5 @@ pub fn forget(cas_root: &Path, id: &str) -> io::Result<()> {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn zombie_state_is_parsed_from_the_last_paren_not_the_first() {
-        // comm can contain spaces and parens; a naive split mis-reads the state.
-        assert!(parse_zombie_state("123 (my (weird) server) Z 1 1 1"));
-        assert!(!parse_zombie_state("123 (my (weird) server) S 1 1 1"));
-        assert!(parse_zombie_state("456 (node) Z 0 0"));
     }
 }

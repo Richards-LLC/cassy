@@ -249,8 +249,9 @@ pub fn pid_is_zombie(pid: u32) -> bool {
     }
 }
 
+/// Whether a Linux `/proc/<pid>/stat` record reports an exited process.
 #[cfg(target_os = "linux")]
-fn stat_state_is_dead(raw: &str) -> bool {
+pub fn stat_state_is_dead(raw: &str) -> bool {
     raw.rsplit_once(')')
         .and_then(|(_, rest)| rest.split_whitespace().next())
         .is_some_and(|state| matches!(state, "Z" | "X"))
@@ -358,8 +359,8 @@ mod tests {
             ("harness", "X", true),
             ("harness", "S", false),
             ("harness", "R", false),
-            ("my (weird) proc", "Z", true),
-            ("my (weird) proc", "S", false),
+            ("my (weird) server", "Z", true),
+            ("my (weird) server", "S", false),
             ("Z) Z", "S", false),
         ];
         for (comm, state, dead) in cases {
@@ -367,6 +368,7 @@ mod tests {
             assert_eq!(stat_state_is_dead(&raw), dead, "{raw}");
             assert_eq!(parse_starttime_from_stat(&raw), Some(4242), "{raw}");
         }
+        assert!(stat_state_is_dead("456 (node) Z 0 0"));
     }
 
     #[cfg(target_os = "linux")]

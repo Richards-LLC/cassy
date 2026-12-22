@@ -134,6 +134,21 @@ fn unsaved_row_error(kind: &str, id: &str, error: &dyn std::fmt::Display) -> Str
     )
 }
 
+/// Name a pulled row that failed and let the pull go on to the next one. A
+/// busy database ends the pull instead, before its position moves.
+fn name_unsaved_row(
+    result: &mut SyncResult,
+    kind: &str,
+    id: &str,
+    error: CasError,
+) -> Result<(), CasError> {
+    if error.is_busy() {
+        return Err(error);
+    }
+    result.errors.push(unsaved_row_error(kind, id, &error));
+    Ok(())
+}
+
 /// The error for a pulled event that was not stored. Events have no identity
 /// the local store could match, so asking again also repeats the stored ones.
 fn unsaved_event_error(id: i64, error: &dyn std::fmt::Display) -> String {
@@ -667,14 +682,21 @@ impl CloudSyncer {
             };
             let remote_updated_at = remote_updated_at
                 .unwrap_or_else(|| remote_entry.last_accessed.unwrap_or(remote_entry.created));
-            let remote_entry = self.prepare_pulled_entry(
+            let wire_id = remote_entry.id.clone();
+            let remote_entry = match self.prepare_pulled_entry(
                 store,
                 remote_entry,
                 remote_updated_at,
                 current_project_id,
                 None,
                 row_origin.as_deref(),
-            )?;
+            ) {
+                Ok(entry) => entry,
+                Err(e) => {
+                    name_unsaved_row(&mut result, "Entry", &wire_id, e)?;
+                    continue;
+                }
+            };
             let remote_entry_id = remote_entry.id.clone();
             let entry_outcome = self.upsert_entry_lww(
                 store,
@@ -831,11 +853,14 @@ impl CloudSyncer {
                 }
                 Ok(())
             })?;
-            if task_outcome.is_ok() && task_proofs_restored
-                && let Some(applied) = self.settle_task_revision(task_store, &remote_task, task_revision,
-                    &task_outcome, incoming_is_owner, &task_sync_id, "personal_pull", &mut result)?
-            {
-                task_outcome = Ok(applied);
+            if task_outcome.is_ok() && task_proofs_restored {
+                match self.settle_task_revision(task_store, &remote_task, task_revision,
+                    &task_outcome, incoming_is_owner, &task_sync_id, "personal_pull", &mut result)
+                {
+                    Ok(Some(applied)) => task_outcome = Ok(applied),
+                    Ok(None) => {}
+                    Err(e) => name_unsaved_row(&mut result, "Task", &remote_task.id, e)?,
+                }
             }
             match task_outcome {
                 Ok(UpsertResult::Created) | Ok(UpsertResult::Updated) => {
@@ -1931,11 +1956,14 @@ impl CloudSyncer {
                 }
                 Ok(())
             })?;
-            if task_outcome.is_ok() && task_proofs_restored
-                && let Some(applied) = self.settle_task_revision(task_store, &remote_task, team_task_revision,
-                    &task_outcome, incoming_is_owner, &task_sync_id, "team_pull", &mut result)?
-            {
-                task_outcome = Ok(applied);
+            if task_outcome.is_ok() && task_proofs_restored {
+                match self.settle_task_revision(task_store, &remote_task, team_task_revision,
+                    &task_outcome, incoming_is_owner, &task_sync_id, "team_pull", &mut result)
+                {
+                    Ok(Some(applied)) => task_outcome = Ok(applied),
+                    Ok(None) => {}
+                    Err(e) => name_unsaved_row(&mut result, "Task", &remote_task.id, e)?,
+                }
             }
             match task_outcome {
                 Ok(UpsertResult::Created) | Ok(UpsertResult::Updated) => {
@@ -2169,14 +2197,18 @@ impl CloudSyncer {
         };
         let remote_updated_at = remote_updated_at
             .unwrap_or_else(|| remote_entry.last_accessed.unwrap_or(remote_entry.created));
-        let remote_entry = self.prepare_pulled_entry(
+        let wire_id = remote_entry.id.clone();
+        let remote_entry = match self.prepare_pulled_entry(
             store,
             remote_entry,
             remote_updated_at,
             current_project_id,
             Some(team_id),
             row_origin.as_deref(),
-        )?;
+        ) {
+            Ok(entry) => entry,
+            Err(e) => return name_unsaved_row(result, "Entry", &wire_id, e),
+        };
         let remote_entry_id = remote_entry.id.clone();
         let entry_outcome = self.upsert_entry_lww(
             store,

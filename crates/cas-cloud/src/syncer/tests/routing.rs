@@ -639,3 +639,47 @@ async fn a_running_pull_does_not_restore_a_cleared_position() {
         );
     }
 }
+
+/// cas-0b93: a task whose revision could not be settled, or a memory whose
+/// recovery could not be prepared, stopped the pull without naming the row.
+#[tokio::test]
+async fn a_row_that_cannot_be_settled_does_not_stop_the_pull() {
+    use crate::types::{Entry, Task};
+    let old = chrono::Utc::now() - chrono::Duration::hours(2);
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        let mut task = Task::new("cas-stuck".into(), "same".into());
+        task.origin_project = Some(PullRig::PROJECT.into());
+        task.updated_at = old;
+        task.notes = "local note".into();
+        rig.tasks.add(&task).unwrap();
+        task.notes = "cloud note".into();
+        let mut task = PullRig::owned(task);
+        task["revision"] = serde_json::json!("8");
+
+        // Two births under one legacy counter ID: the second needs a recovery ID.
+        let entries = crate::store::open_store_local(&rig.root).unwrap();
+        let mut held = Entry::new("2026-12-01-1".into(), "local".into());
+        held.created = old;
+        entries.add(&held).unwrap();
+        let memory = PullRig::owned(Entry::new("2026-12-01-1".into(), "cloud".into()));
+        let next = PullRig::owned(Entry::new("mem-next".into(), "cloud".into()));
+        let mut later = Task::new("cas-later".into(), "cloud".into());
+        later.origin_project = Some(PullRig::PROJECT.into());
+
+        rig.answer([serde_json::json!({
+            "entries": [memory, next],
+            "tasks": [task, PullRig::owned(later)],
+            "pulled_at": PULLED_AT,
+        })]);
+        rig.fail("UPDATE ON tasks WHEN NEW.id = 'cas-stuck'");
+        rig.fail("INSERT ON sync_conflicts WHEN NEW.entity_id = '2026-12-01-1'");
+        let result = rig.pull();
+        for id in ["cas-stuck", "2026-12-01-1"] {
+            assert_named(&result, id);
+        }
+        assert_eq!(entries.get("mem-next").unwrap().content, "cloud", "team={team}");
+        assert_eq!(rig.tasks.get("cas-later").unwrap().title, "cloud", "team={team}");
+        assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
+    }
+}

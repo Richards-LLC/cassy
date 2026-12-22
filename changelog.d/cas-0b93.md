@@ -8,3 +8,7 @@
   whose recovery id was already taken failed every pull, and nothing after it
   arrived. Now: both copies are kept in `cas cloud conflicts` with a warning, and
   the pull continues.
+- **A task or memory that fails partway no longer stops the pull** — Was: a
+  failure while recording a pulled task's Cloud revision, or while giving a memory
+  its recovery id, stopped the pull without naming the row. Now: the error names
+  the row and the command that fetches it again, and the pull continues.

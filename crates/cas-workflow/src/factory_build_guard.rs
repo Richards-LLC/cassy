@@ -1422,6 +1422,8 @@ mod tests {
 
     #[test]
     fn throttle_notice_records_jobs_and_nice() {
+        // A factory worker's shell sets both for its own builds.
+        let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[("CAS_FACTORY_CARGO_BUILD_JOBS", None), ("CAS_FACTORY_NICE_WORKER", None)]);
         let config = FactoryConfig::default();
         let snapshot = evaluate(32, Some(1.0), 0, 4, 4);
         let notice = throttle_notice(&config, 4, &snapshot);

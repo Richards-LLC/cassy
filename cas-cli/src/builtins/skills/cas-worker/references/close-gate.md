@@ -60,8 +60,16 @@ Record evidence for each changed surface:
 
 When start lists a Ledger or `Adversarial probe` close check, scaffold with
 `cas qa ledger init --task <id>` and validate with `cas qa ledger check <path> --task <id>`.
-Green lane CI on the exact tip plus named tests is the proof. Missing local
-receipts and upkeep warn at park.
+Named tests run once on the final commit, before hand-in, are the proof. Park
+runs nothing; missing local receipts and upkeep warn. The landing run is the
+first full suite.
+
+<!-- cas-src:begin -->
+On the final commit, `python3 scripts/ci-test-impact.py lane --base-sha origin/main`
+prints the set: the unit suites of the crates you changed, the suites you edited,
+and the text and snapshot tests. Run each printed command once. Lane CI runs no
+Rust tests, so nobody else runs them before the landing run.
+<!-- cas-src:end -->
 
 Use `task action=close` with `reason="PASS <sha>: <proof>"` or `ISSUES <sha>`.
 Name criterion evidence, known non-blocking defects and safety facts; mark any

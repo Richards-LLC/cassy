@@ -52,7 +52,7 @@ A measurable claim (faster, smaller, fewer, fixed) needs a before and an after f
 
 | Claim | Proof |
 |---|---|
-| Tests pass (factory worker) | The capped runner's `check: PASS <sha>` and `test: PASS <sha>` receipts at the committed tip ([discipline.md](../cas-worker/references/discipline.md)); lane CI on the exact tip per [close-gate.md](../cas-worker/references/close-gate.md); the full suite follows the landing-tree owner |
+| Tests pass (factory worker) | The capped runner's `check: PASS <sha>` and `test: PASS <sha>` receipts at the committed tip ([discipline.md](../cas-worker/references/discipline.md)), run once on the final commit per [close-gate.md](../cas-worker/references/close-gate.md); the landing run is the first full suite |
 | Tests pass (supervisor / non-factory, Rust) | `cargo test [--lib --test --workspace]` for the relevant scope |
 <!-- cas-src:begin -->
 | Build is clean (supervisor / non-factory) | `cargo build` for the touched crate(s); `cargo build --workspace` for `pub` type changes |

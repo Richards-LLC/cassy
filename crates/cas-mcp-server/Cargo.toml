@@ -38,6 +38,7 @@ cas-landing = { path = "../cas-landing" }
 cas-review-facts = { path = "../cas-review-facts" }
 cas-workflow = { path = "../cas-workflow" }
 cas-delivery = { path = "../cas-delivery" }
+cas-notices = { path = "../cas-notices" }
 cas-observe = { path = "../cas-observe" }
 cas-recovery = { path = "../cas-recovery" }
 cas-sessions = { path = "../cas-sessions" }
@@ -85,6 +86,7 @@ cas-cloud = { path = "../cas-cloud", features = ["test-support"] }
 cas-factory-ops = { path = "../cas-factory-ops", features = ["test-support"] }
 cas-workflow = { path = "../cas-workflow", features = ["test-support"] }
 cas-delivery = { path = "../cas-delivery", features = ["test-support"] }
+cas-notices = { path = "../cas-notices", features = ["test-support"] }
 cas-observe = { path = "../cas-observe", features = ["test-support"] }
 cas-sessions = { path = "../cas-sessions", features = ["test-support"] }
 axum = { version = "0.8", features = ["ws"] }

@@ -118,7 +118,6 @@ pub async fn spawn_assignment_brief_wakes_daemon_within_transport_budget() {
 /// that brief, so the worker has it before it can start the task.
 // app-test #[tokio::test]
 pub async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
-    use crate::factory::daemon::mcp_hooks::mcp;
     use super::super::lifecycle::worker_attention_tests::record_bound_rejection;
 
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -215,7 +214,7 @@ pub async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     let worker_rows = rows.iter().filter(|row| row.target == worker.name).collect::<Vec<_>>();
     assert_eq!(worker_rows.len(), 1, "worker assignment must be reused: {rows:?}");
     // cas-3e412 row 1: a queued start no longer relays task_started.
-    assert!(!rows.iter().any(|row| row.target == "supervisor" && row.source.starts_with(mcp().lifecycle_source_prefix())), "{rows:?}");
+    assert!(!rows.iter().any(|row| row.target == "supervisor" && row.source.starts_with(cas_notices::provenance::LIFECYCLE_SOURCE_PREFIX)), "{rows:?}");
     let row = worker_rows[0];
     assert_eq!(row.id, assignment_id);
     assert!(row.prompt.contains(&review), "{}", row.prompt);

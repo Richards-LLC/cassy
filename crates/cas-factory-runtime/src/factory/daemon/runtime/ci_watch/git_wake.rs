@@ -6,15 +6,16 @@ use std::time::Duration;
 
 use crate::bounded_process::{Command, Deadline, run_command};
 
-use super::CiWatchError;
+use super::{
+    CiWatchError, EXTERNAL_BRANCH_CONTAINED_EVENT, EXTERNAL_TAG_EXISTS_EVENT,
+    external_filter_string, normalize_external_target_branch,
+};
 
 /// External reminder conditions use the same low-frequency cadence as the
 /// GitHub watcher. Their state is the pending reminder row, so a daemon
 /// restart simply evaluates the row again rather than losing an in-memory
 /// edge detector.
 pub const EXTERNAL_WAKE_INTERVAL: Duration = Duration::from_secs(60);
-pub const EXTERNAL_BRANCH_CONTAINED_EVENT: &str = "branch_contained_in";
-pub const EXTERNAL_TAG_EXISTS_EVENT: &str = "tag_exists";
 const EXTERNAL_GIT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// A durable condition encoded in an event reminder's JSON filter. The
@@ -89,37 +90,6 @@ impl ExternalWakeCondition {
             ),
         }
     }
-}
-
-/// GH #1208: `target_branch` names a branch on origin. A remote-tracking
-/// spelling (`origin/staging`, `refs/remotes/origin/staging`) or a full branch
-/// ref (`refs/heads/staging`) becomes the bare branch name. Unnormalised, it
-/// fetched `+refs/heads/origin/staging`, which fails on every probe, so the
-/// reminder could never fire. One prefix is stripped; an empty result is the
-/// caller's to reject.
-pub fn normalize_external_target_branch(target: &str) -> &str {
-    let target = target.trim();
-    ["refs/remotes/origin/", "refs/heads/", "origin/"]
-        .iter()
-        .find_map(|prefix| target.strip_prefix(prefix))
-        .unwrap_or(target)
-}
-
-/// Select the first usable alias, shared by reminder creation and execution.
-/// A present but empty or malformed preferred key must not hide a valid alias.
-pub fn external_filter_string(
-    filter: &serde_json::Value,
-    names: &[&str],
-) -> Option<String> {
-    let object = filter.as_object()?;
-    names.iter().find_map(|name| {
-        object
-            .get(*name)
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty() && !value.chars().any(char::is_whitespace))
-            .map(str::to_string)
-    })
 }
 
 /// Parse the stable JSON contract accepted by `coordination.remind` for an

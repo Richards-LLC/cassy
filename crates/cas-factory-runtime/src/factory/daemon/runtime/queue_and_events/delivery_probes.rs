@@ -1,4 +1,3 @@
-use crate::factory::daemon::mcp_hooks::mcp;
 use super::{
     BUSY_RECIPIENT_RECHECK_INTERVAL,
     CLAUDE_ACTIVE_TRANSCRIPT_WINDOW,

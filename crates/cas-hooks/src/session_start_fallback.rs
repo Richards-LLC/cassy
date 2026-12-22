@@ -11,7 +11,6 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use crate::integration;
 
 const CLAIM_DIR: &str = "session-start-fallback-claims";
 
@@ -27,7 +26,7 @@ pub(crate) fn is_custom_claude_supervisor() -> bool {
         return false;
     };
     let configured = std::env::var("CLAUDE_CONFIG_DIR").ok();
-    let config_dir = integration::claude_config_dir_from(
+    let config_dir = cas_notices::teams_inbox::claude_config_dir_from(
         &home,
         configured.as_deref(),
     );

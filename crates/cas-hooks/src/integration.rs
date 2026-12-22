@@ -12,8 +12,8 @@
 //! panics; test it from `cas-cli/src/hooks_app_tests` instead.
 
 use crate::config::operator_policy::InvocationClass;
-use cas_store::{AgentStore, QueuedPrompt};
-use cas_types::{Agent, AgentRole};
+use cas_store::AgentStore;
+use cas_types::Agent;
 use chrono::{DateTime, Utc};
 #[cfg(feature = "mcp-proxy")]
 use cmcp_core::{ProxyCaller, ProxyEngine, config::Config as ProxyConfig};
@@ -21,7 +21,7 @@ use cmcp_core::{ProxyCaller, ProxyEngine, config::Config as ProxyConfig};
 use serde_json::Value;
 use std::any::Any;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 #[cfg(feature = "mcp-proxy")]
 use std::{future::Future, pin::Pin};
 
@@ -116,9 +116,6 @@ pub struct WorkerGitStatus {
 }
 
 pub trait HooksHost: Any + Send + Sync {
-    fn director_agent_name(&self) -> &'static str;
-    fn supervisor_startup_source(&self) -> &'static str;
-
     fn recorded_branches(&self, existing: &str) -> Option<(String, Vec<(String, String)>)>;
     fn recorded_production_branches(&self, existing: &str) -> Option<(String, Vec<String>)>;
     fn classify_invocation(&self, args: &[String]) -> InvocationClass;
@@ -157,14 +154,8 @@ pub trait HooksHost: Any + Send + Sync {
         task_id: Option<&str>,
         prefix: &str,
     ) -> String;
-    fn commander_reply_framing(&self, root: Option<&Path>, row: &QueuedPrompt) -> Option<String>;
-    fn first_message_provenance(&self, row: &QueuedPrompt) -> String;
     fn collect_worker_git_status(&self, worktree: &Path) -> WorkerGitStatus;
 
-    fn director_merge_alert_task_id(&self, target: &str, text: &str) -> Option<String>;
-    fn claude_config_dir_from(&self, home: &Path, env_config_dir: Option<&str>) -> PathBuf;
-    fn reap_stranded_native_inbox_copies(&self, session: &str, own_inbox_names: &[String])
-    -> usize;
 
     #[cfg(feature = "mcp-proxy")]
     fn cli_caller(&self, root: Option<&Path>) -> ProxyCaller;
@@ -252,31 +243,8 @@ pub(super) fn verifier_spawn_denial(
     host().verifier_spawn_denial(denial, task_id, prefix)
 }
 
-pub(super) fn commander_reply_framing(root: Option<&Path>, row: &QueuedPrompt) -> Option<String> {
-    host().commander_reply_framing(root, row)
-}
-
-pub(super) fn first_message_provenance(row: &QueuedPrompt) -> String {
-    host().first_message_provenance(row)
-}
-
 pub(super) fn collect_worker_git_status(worktree: &Path) -> WorkerGitStatus {
     host().collect_worker_git_status(worktree)
-}
-
-pub(super) fn director_merge_alert_task_id(target: &str, text: &str) -> Option<String> {
-    host().director_merge_alert_task_id(target, text)
-}
-
-pub(super) fn claude_config_dir_from(home: &Path, env_config_dir: Option<&str>) -> PathBuf {
-    host().claude_config_dir_from(home, env_config_dir)
-}
-
-pub(super) fn reap_stranded_native_inbox_copies(
-    session: &str,
-    own_inbox_names: &[String],
-) -> usize {
-    host().reap_stranded_native_inbox_copies(session, own_inbox_names)
 }
 
 #[cfg(feature = "mcp-proxy")]

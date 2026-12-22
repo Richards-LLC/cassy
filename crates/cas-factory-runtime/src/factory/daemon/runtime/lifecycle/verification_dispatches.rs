@@ -1,19 +1,7 @@
 use crate::factory::daemon::mcp_hooks::mcp;
 use super::{
-    WorkerAttentionRelayOutcome, enqueue_worker_attention_relay_detail, worker_attention_relay_key,
+    DISPATCH_CEILING, DISPATCH_EXTENSION, DISPATCH_EXTENSION_LEAD, WorkerAttentionRelayOutcome, enqueue_worker_attention_relay_detail, worker_attention_relay_key,
 };
-
-/// A due-soon deadline of a progressing verifier is extended this close to it.
-/// The sweep runs every 60 s; extend before the deadline can lapse.
-pub const DISPATCH_EXTENSION_LEAD: chrono::Duration = chrono::Duration::minutes(2);
-/// How far one extension moves the deadline from now.
-pub const DISPATCH_EXTENSION: chrono::Duration = chrono::Duration::minutes(10);
-/// The one hard ceiling after the request, shared with the daemon-owned
-/// harness wait (cas-aeda). It is the verifier credential's lifetime: the
-/// credential is issued at or after the request and refuses a verdict once it
-/// expires, so a deadline extended past it only wastes the review.
-pub const DISPATCH_CEILING: chrono::Duration =
-    chrono::Duration::minutes(cas_store::VERIFIER_CAPABILITY_TTL_MINUTES);
 
 /// cas-d4b7: a dispatch whose verifier is still alive and progressing keeps
 /// its deadline instead of expiring at ten minutes behind build admission.
@@ -127,7 +115,7 @@ pub(in super::super) fn escalate_expired_verification_dispatches(
     }
     extend_progressing_verification_dispatches(cas_dir, now);
     let since = now - chrono::Duration::hours(
-        mcp().expired_dispatch_escalation_window_hours(),
+        cas_notices::timing::EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS,
     );
     let mut expired = match cas_store::expired_verification_dispatches(cas_dir, since, now, 1000) {
         Ok(expired) => expired,

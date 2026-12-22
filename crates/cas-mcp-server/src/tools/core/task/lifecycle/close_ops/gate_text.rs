@@ -11,6 +11,7 @@
 //! - every suggested call is one the recipient can make;
 //! - free text from the caller (a close reason) is never re-fenced.
 
+use cas_notices::close_recovery::SUPERVISOR_CLOSE_RECOVERY;
 use sha2::Digest as _;
 
 /// Persist a full routine receipt under its content hash and return a compact
@@ -224,8 +225,6 @@ pub(crate) fn merge_gate_exits_paragraph(task_id: &str, supervisor_prefix: &str)
 /// worker-facing refusal; the parity test pins it against the skill, launch
 /// contract and assignment text.
 pub(crate) const WORKER_CLOSE_OWNERSHIP: &str = "Your close parks the delivery; the merge verdict closes it. Never re-close or ask anyone to close for you.";
-
-pub(crate) const SUPERVISOR_CLOSE_RECOVERY: &str = "Cassy closes eligible merged deliveries on the verdict; the supervisor owns any remaining close recovery, including no-code deliveries, and the worker never re-closes.";
 
 /// G-70 for a merged factory delivery whose exact pre-merge review was
 /// rejected. The rejection keeps its authority, so no supervisor override is

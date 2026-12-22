@@ -30,7 +30,6 @@ pub(super) fn shell_read_contexts(command: &str, cwd: &std::path::Path) -> Optio
 }
 
 use crate::handlers::*;
-use crate::integration;
 use build_commands::*;
 use git_scope::*;
 use operator_guards::*;
@@ -2056,7 +2055,7 @@ pub fn with_test_verifier_handoff_secret<T>(secret: &[u8], f: impl FnOnce() -> T
 /// inert.
 ///
 /// Thin env-reading wrapper over
-/// [`integration::reap_stranded_native_inbox_copies`]
+/// [`cas_notices::teams_inbox::reap_stranded_native_inbox_copies`]
 /// — see that function for the full mechanism. Resolves the inboxes this agent
 /// may legitimately be the reader of so the sweep never touches them: its pane
 /// name, plus the `supervisor` alias, which is the inbox file name the
@@ -2085,7 +2084,7 @@ fn reap_stranded_native_send_message_copies() {
         own_inbox_names.push("supervisor".to_string());
     }
 
-    let reaped = integration::reap_stranded_native_inbox_copies(
+    let reaped = cas_notices::teams_inbox::reap_stranded_native_inbox_copies(
         session,
         &own_inbox_names,
     );

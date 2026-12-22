@@ -21,7 +21,6 @@ use crate::error::MemError;
 use crate::fleet::OperationError;
 #[cfg(unix)]
 use crate::tools::core::workflow::premerge_verification::LaunchError;
-use crate::tools::core::workflow::premerge_verification::DispatchTiming;
 use crate::tools::service::factory_remind::ReminderHooks;
 use crate::worktree::git::PorcelainEntry;
 
@@ -84,9 +83,6 @@ pub trait McpAppHost: Any + Send + Sync {
 
     /// The factory daemon's reminder filters and CI workflow resolution.
     fn reminder_hooks(&self) -> &'static ReminderHooks;
-
-    /// The factory daemon's verifier dispatch deadlines.
-    fn dispatch_timing(&self) -> DispatchTiming;
 
     /// Ask the session's factory daemon to launch the dispatch's verifier.
     #[cfg(unix)]

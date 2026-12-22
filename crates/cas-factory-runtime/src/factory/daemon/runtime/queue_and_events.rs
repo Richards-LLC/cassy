@@ -16,6 +16,10 @@ mod spawn_queue;
 mod spawn_verification;
 mod worker_relays;
 
+pub use cas_notices::provenance::SUPERVISOR_STARTUP_SOURCE;
+pub use cas_notices::timing::{
+    URGENT_TOOL_CALL_DETAIL, URGENT_TOOL_CALL_HOLD, delivery_stalled_threshold_before_abandonment,
+};
 pub use commander::{OperatorReplyRead, OperatorReplyRetry};
 pub(super) use commander::commander_history_send;
 pub use delivery_attention::{
@@ -23,7 +27,6 @@ pub use delivery_attention::{
     TEAMS_POINTER_FALLBACK_AFTER_SECS,
     TEAMS_POINTER_FALLBACK_WINDOW_SECS,
     delivery_stalled_notice,
-    delivery_stalled_threshold_before_abandonment,
     teams_body_fallback_text,
 };
 pub(super) use delivery_attention::{
@@ -80,9 +83,6 @@ pub use delivery_wakes::{
 pub use delivery_wakes::{
     COMMANDER_PANE_HOLD,
     COMPOSER_HOLD_DETAIL,
-    SUPERVISOR_STARTUP_SOURCE,
-    URGENT_TOOL_CALL_DETAIL,
-    URGENT_TOOL_CALL_HOLD,
 };
 pub(super) use delivery_wakes::{
     BUSY_RECIPIENT_RECHECK_INTERVAL,
@@ -163,7 +163,6 @@ use commander::commander_history_turns;
 #[cfg(any(test, feature = "test-support"))]
 use delivery_attention::{
     PROMPT_POISON_SWEEP_INTERVAL,
-    delivery_stalled_threshold_i64,
     prompt_poison_sweep_due,
     prompt_poison_sweep_targets,
     registered_prompt_sweep_agents,

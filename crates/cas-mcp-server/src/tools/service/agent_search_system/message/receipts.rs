@@ -293,7 +293,7 @@ fn interrupt_delivery_is_observed(report: &cas_store::MessageDeliveryReport) -> 
 pub(super) fn interrupt_held_for_tool_call(report: &cas_store::MessageDeliveryReport) -> bool {
     report.urgent
         && report.pending_reason == Some(cas_store::PendingReason::AwaitingBusyRecipient)
-        && report.pending_detail.as_deref() == Some(receipt_policy().urgent_detail)
+        && report.pending_detail.as_deref() == Some(cas_notices::timing::URGENT_TOOL_CALL_DETAIL)
 }
 
 fn interrupt_delivery_failure(report: &cas_store::MessageDeliveryReport) -> Option<String> {

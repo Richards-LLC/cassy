@@ -68,7 +68,6 @@ pub fn factory_test_host() -> &'static dyn HubFactoryTestHooks {
 }
 
 pub trait HubFactoryHooks: Send + Sync {
-    fn wake_daemon_after_enqueue(&self, root: &Path);
     fn model_list(&self, cli: SupervisorCli, dir: Option<&Path>, gateway_root: Option<&Path>) -> Option<ModelList>;
 
     #[cfg(target_os = "linux")]

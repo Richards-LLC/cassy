@@ -25,7 +25,7 @@ use rmcp::model::ContentBlock;
 use rmcp::model::{CallToolResult, ErrorCode};
 use rmcp::{ErrorData as McpError, tool, tool_router};
 
-use self::agent_search_system::message::delivery::{MessageDelivery, ReceiptPolicy};
+use self::agent_search_system::message::delivery::MessageDelivery;
 use crate::async_runtime::heap_future;
 use crate::server::CasCore;
 use crate::tools::FixyRequest;
@@ -37,7 +37,6 @@ pub struct Application;
 /// The application owns the operator wire format.
 pub trait ServiceUiHooks: std::any::Any + Send + Sync {
     fn messages(&self) -> &'static MessageDelivery;
-    fn receipt_policy(&self) -> &'static ReceiptPolicy;
 }
 
 static SERVICE_UI_HOST: std::sync::OnceLock<&'static dyn ServiceUiHooks> =
@@ -52,11 +51,6 @@ fn service_ui_host() -> &'static dyn ServiceUiHooks {
     *SERVICE_UI_HOST
         .get()
         .expect("Cassy MCP service UI host is not installed")
-}
-
-/// The daemon's delivery deadlines and marker, shared by the receipt formatters.
-pub(crate) fn receipt_policy() -> &'static ReceiptPolicy {
-    service_ui_host().receipt_policy()
 }
 
 // Re-export types from cas-mcp for MCP tool parameters

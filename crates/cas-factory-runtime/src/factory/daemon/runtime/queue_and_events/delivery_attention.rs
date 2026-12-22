@@ -34,8 +34,8 @@ pub fn teams_body_fallback_text(root: Option<&std::path::Path>, queued: &cas_sto
     }
     format!(
         "{}\n{}\n{}",
-        mcp().first_message_provenance(queued),
-        mcp().commander_reply_framing(root, queued).unwrap_or_default().trim_end(),
+        cas_notices::provenance::first_message_provenance(queued),
+        cas_notices::provenance::commander_reply_framing(root, queued).unwrap_or_default().trim_end(),
         queued.prompt,
     )
 }
@@ -411,24 +411,6 @@ pub(in super::super) fn record_undelivered_relay_alerts(
     alerts
 }
 
-pub(super) fn delivery_stalled_threshold_i64(configured_secs: u64) -> i64 {
-    i64::try_from(configured_secs).unwrap_or(i64::MAX)
-}
-
-/// cas-b5ad: how long before the delivery deadline a stalled message's
-/// sender is told at the latest.
-const DELIVERY_STALLED_DEADLINE_MARGIN_SECS: i64 = 3 * 60;
-
-/// cas-b5ad: a configured stall threshold, capped so the sender hears of an
-/// unread message before the queue abandons it. The default normal threshold
-/// (30 minutes) outlasted the 15-minute abandonment deadline, so a
-/// supervisor's decision to a busy worker could be dropped without its
-/// sender ever being told.
-pub fn delivery_stalled_threshold_before_abandonment(configured_secs: u64) -> i64 {
-    delivery_stalled_threshold_i64(configured_secs)
-        .min(cas_store::PROMPT_RETRY_MAX_AGE_SECS - DELIVERY_STALLED_DEADLINE_MARGIN_SECS)
-}
-
 impl FactoryDaemon {
     /// The complete poison-sweep step; cadence is owned by queue delivery.
     pub(super) async fn run_prompt_poison_sweep(
@@ -678,7 +660,7 @@ impl FactoryDaemon {
         self.queue_jobs.poison_jobs.prune_epochs(&names);
         let supervisor = self.app.supervisor_name().to_string();
         let unread: Vec<_> = rows.iter().filter(|candidate| !candidate.consumed && candidate.row.target.eq_ignore_ascii_case(&supervisor)
-            && !mcp().is_lifecycle_wake_source(&candidate.row.source))
+            && !cas_notices::provenance::is_lifecycle_wake_source(&candidate.row.source))
             .map(|candidate| candidate.row.clone()).collect();
         // gate[W-32 watchdog]: Supervisor unread backlog (supervisor_unread)
         if !unread.is_empty() {

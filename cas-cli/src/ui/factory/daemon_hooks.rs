@@ -7,7 +7,6 @@ use chrono::{DateTime, Local};
 
 use super::daemon::runtime::{
     delivery::{self, DeliveryHost},
-    lifecycle::{self, DaemonLifecycleHooks},
 };
 use super::daemon::services::{self, Host};
 use crate::cli::{self, factory::wedged};
@@ -28,9 +27,8 @@ static HOST: CliHost = CliHost;
 pub(crate) fn ensure_daemon_host_installed() {
     services::install(&HOST);
     delivery::install(&HOST);
-    lifecycle::install(&HOST);
     #[cfg(test)]
-    lifecycle::install_test_hooks(&HOST);
+    super::daemon::runtime::lifecycle::install_test_hooks(&HOST);
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -185,15 +183,6 @@ impl DeliveryHost for CliHost {
         let status =
             crate::bridge::server::session::build_status_json(session, cas_dir, activity_limit)?;
         Ok(serde_json::to_value(status)?)
-    }
-}
-
-impl DaemonLifecycleHooks for CliHost {
-    fn idle_supervisor_name(&self, root: &Path, session: Option<&str>) -> String {
-        use crate::mcp::tools::core::task::lifecycle::supervisor_push;
-        cas_project::store::open_agent_store(root)
-            .map(|agents| supervisor_push::resolve_notice_recipient(agents.as_ref(), session).name)
-            .unwrap_or_else(|_| "the supervisor".to_string())
     }
 }
 

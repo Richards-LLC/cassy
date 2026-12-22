@@ -27,6 +27,7 @@ members = [
     "crates/cas-workflow",
     "crates/cas-review-facts",
     "crates/cas-delivery",
+    "crates/cas-notices",
     "crates/cas-observe",
     "crates/cas-recovery",
     "crates/cas-sessions",

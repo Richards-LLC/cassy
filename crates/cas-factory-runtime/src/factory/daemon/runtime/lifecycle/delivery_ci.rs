@@ -40,7 +40,7 @@ pub(in super::super) fn enqueue_merge_queue_ejection_relay(
         occurrence: occurrence.into(), failing_job: failing_job.map(str::to_string),
     }, chrono::Utc::now());
 
-    let supervisor = mcp().resolve_notice_recipient(agent_store.as_ref(), factory_session.as_deref());
+    let supervisor = cas_notices::supervisors::resolve_notice_recipient(agent_store.as_ref(), factory_session.as_deref());
     let kind = if worker.is_empty() {
         "Epic PR"
     } else {
@@ -455,7 +455,7 @@ fn return_pr_lane_failure_to_worker(
         if task.status != TaskStatus::AwaitingMerge || !current_tip || head_returned {
             return PrLaneReturn::Left;
         }
-        let actor = mcp().resolve_notice_recipient(agents.as_ref(), Some(&session)).id;
+        let actor = cas_notices::supervisors::resolve_notice_recipient(agents.as_ref(), Some(&session)).id;
         match mcp().repair_parked_delivery(cas_dir, &task.id, &actor, &reason) {
             Ok((_, brief)) => {
                 let _ = crate::store::publish_direct_task_write(cas_dir, &task.id);

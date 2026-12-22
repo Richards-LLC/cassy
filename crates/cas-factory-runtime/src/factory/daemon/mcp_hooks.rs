@@ -1,14 +1,13 @@
 //! Operations supplied by the application to the daemon and its background jobs.
 //! The daemon owns the records that cross this boundary; the application
 //! converts its own records to them where it installs the host.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 use cas_mux::SupervisorCli;
 use cas_observe::harness_observation::HarnessObservations;
 use cas_store::{
-    AgentStore, PromptQueueStore, QueuedPrompt, RequestChangesOutcome, SupervisorQueueStore,
-    TaskStore,
+    AgentStore, PromptQueueStore, RequestChangesOutcome, SupervisorQueueStore,
 };
 use cas_types::{Agent, Task};
 use chrono::{DateTime, Utc};
@@ -35,18 +34,7 @@ pub struct LifecycleOutboxDrainReport {
     pub errors: Vec<String>,
 }
 
-/// The supervisor that owns a factory session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OwningSupervisor {
-    pub agent_id: String,
-    pub name: String,
-}
-
 pub trait DaemonMcpHooks: Send + Sync {
-    fn expired_dispatch_escalation_window_hours(&self) -> i64;
-    fn lifecycle_source_prefix(&self) -> &'static str;
-    fn spawn_boot_verification_window_secs(&self) -> i64;
-
     #[cfg(feature = "mcp-proxy")]
     fn load_proxy_config_for_process(
         &self,
@@ -59,9 +47,6 @@ pub trait DaemonMcpHooks: Send + Sync {
         config: &'a cmcp_core::config::Config,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
 
-    fn current_hold_reason(&self, store: &dyn TaskStore, id: &str, who: &str) -> Option<String>;
-    fn reason_is_operator_owned(&self, reason: &str) -> bool;
-
     fn drain_lifecycle_outbox_with_agents(
         &self,
         supervisor_queue: &dyn SupervisorQueueStore,
@@ -69,7 +54,6 @@ pub trait DaemonMcpHooks: Send + Sync {
         agents: &dyn AgentStore,
         limit: usize,
     ) -> Result<LifecycleOutboxDrainReport, String>;
-    fn is_lifecycle_wake_source(&self, source: &str) -> bool;
     fn reconcile_blocked_task_alert(
         &self,
         root: &Path,
@@ -77,19 +61,6 @@ pub trait DaemonMcpHooks: Send + Sync {
         now: DateTime<Utc>,
     ) -> Result<(), String>;
     fn relaunch_dead_task_owner(&self, root: &Path, task: &Task) -> Result<bool, String>;
-    fn resolve_notice_recipient(
-        &self,
-        agents: &dyn AgentStore,
-        session: Option<&str>,
-    ) -> crate::supervisor_notices::Recipient;
-    fn resolve_owning_supervisor(
-        &self,
-        agents: &dyn AgentStore,
-        session: Option<&str>,
-    ) -> Option<OwningSupervisor>;
-    fn route_held_no_delivery_close(&self, root: &Path, task_id: &str) -> anyhow::Result<bool>;
-
-    fn note_notification_ids(&self, notes: &str) -> Vec<i64>;
 
     fn repair_parked_delivery(
         &self,
@@ -110,13 +81,6 @@ pub trait DaemonMcpHooks: Send + Sync {
         root: &Path,
         session: &str,
     ) -> Result<Vec<std::thread::JoinHandle<()>>, String>;
-
-    fn commander_reply_framing(&self, root: Option<&Path>, row: &QueuedPrompt) -> Option<String>;
-    fn first_message_provenance(&self, row: &QueuedPrompt) -> String;
-    fn operator_clock_at(&self, at: DateTime<Utc>) -> String;
-    fn parse_peer_copy<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str, &'a str)>;
-
-    fn dedupe_authoritative_agents(&self, agents: Vec<Agent>) -> (Vec<Agent>, usize);
 
     fn worker_auth_failure_evidence(
         &self,

@@ -1,14 +1,14 @@
 //! Bind hooks to the CLI, MCP and factory services.
 
-use cas_store::{AgentStore, QueuedPrompt};
-use cas_types::{Agent, AgentRole};
+use cas_store::AgentStore;
+use cas_types::Agent;
 use chrono::{DateTime, Utc};
 #[cfg(feature = "mcp-proxy")]
 use cmcp_core::{ProxyCaller, ProxyEngine, config::Config as ProxyConfig};
 #[cfg(feature = "mcp-proxy")]
 use serde_json::Value;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 #[cfg(feature = "mcp-proxy")]
 use std::{future::Future, pin::Pin};
 
@@ -20,11 +20,8 @@ use cas_hooks::integration::{
 #[cfg(feature = "mcp-proxy")]
 use crate::mcp;
 use crate::mcp::tools::core::task::lifecycle::close_ops::gate_text;
-use crate::mcp::tools::service::{agent_search_system::message, factory_ops};
+use crate::mcp::tools::service::factory_ops;
 use crate::mcp::{daemon, socket};
-use crate::ui::factory::{
-    daemon::runtime::{delivery, queue_and_events, teams},
-};
 
 struct Host;
 
@@ -47,14 +44,6 @@ mod load_time_install {
 }
 
 impl HooksHost for Host {
-    fn director_agent_name(&self) -> &'static str {
-        teams::DIRECTOR_AGENT_NAME
-    }
-
-    fn supervisor_startup_source(&self) -> &'static str {
-        queue_and_events::SUPERVISOR_STARTUP_SOURCE
-    }
-
     fn recorded_branches(&self, existing: &str) -> Option<(String, Vec<(String, String)>)> {
         cli::integrate::neon::recorded_branches(existing)
     }
@@ -172,14 +161,6 @@ impl HooksHost for Host {
         gate_text::verifier_spawn_denial(denial, task_id, prefix)
     }
 
-    fn commander_reply_framing(&self, root: Option<&Path>, row: &QueuedPrompt) -> Option<String> {
-        message::commander_reply_framing(root, row)
-    }
-
-    fn first_message_provenance(&self, row: &QueuedPrompt) -> String {
-        message::first_message_provenance(row)
-    }
-
     fn collect_worker_git_status(&self, worktree: &Path) -> WorkerGitStatus {
         let status = factory_ops::collect_worker_git_status(worktree);
         let push_state_label = status.push_state_label();
@@ -196,26 +177,6 @@ impl HooksHost for Host {
             push_state_label,
             pr_url: status.pr_url.to_string(),
         }
-    }
-
-    fn director_merge_alert_task_id(&self, target: &str, text: &str) -> Option<String> {
-        Some(
-            delivery::parse_director_prompt(target, text)?
-                .merge_alert?
-                .task_id,
-        )
-    }
-
-    fn claude_config_dir_from(&self, home: &Path, env_config_dir: Option<&str>) -> PathBuf {
-        teams::claude_config_dir_from(home, env_config_dir)
-    }
-
-    fn reap_stranded_native_inbox_copies(
-        &self,
-        session: &str,
-        own_inbox_names: &[String],
-    ) -> usize {
-        teams::reap_stranded_native_inbox_copies(session, own_inbox_names)
     }
 
     #[cfg(feature = "mcp-proxy")]

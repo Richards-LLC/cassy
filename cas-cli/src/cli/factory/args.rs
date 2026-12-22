@@ -106,8 +106,8 @@ pub struct FactoryArgs {
     #[arg(skip)]
     pub supervisor_config_dir: Option<std::path::PathBuf>,
 
-    /// Disable cloud phone-home (push factory state to Cassy Cloud)
-    #[arg(long, global = true)]
+    /// Accepted for old scripts; the cloud stream it turned off is gone.
+    #[arg(long, global = true, hide = true)]
     pub no_phone_home: bool,
 
     /// Per-worker spec override as a JSON object (repeatable).
@@ -205,7 +205,7 @@ pub struct AttachArgs {
     /// Session name to attach to (default: most recent)
     pub name: Option<String>,
 
-    /// Remote target: `device:factory-id` (SSH) or `factory-id` (cloud relay)
+    /// Remote target over SSH: `device:factory-id`
     #[arg(long)]
     pub remote: Option<String>,
 
@@ -454,8 +454,8 @@ pub enum FactoryCommands {
         #[arg(long)]
         foreground: bool,
 
-        /// Disable cloud phone-home
-        #[arg(long)]
+        /// Accepted for old scripts; the cloud stream it turned off is gone.
+        #[arg(long, hide = true)]
         no_phone_home: bool,
 
         /// Stream boot initialization progress via socket before attach (internal use)

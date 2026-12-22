@@ -33,7 +33,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use tempfile::TempDir;
 
 // The grouped integration harness owns the process-wide env/cwd lock.
-use crate::test_env_guard::TestEnvGuard;
+use crate::test_env_guard::{TestEnvGuard, scrub_child_environment};
 #[path = "factory_mcp_ops_test/requests.rs"]
 mod requests;
 use requests::{coord_req, factory_req};
@@ -408,12 +408,6 @@ const ACCOUNT_SELECTOR_ENV: &[&str] = &[
     "GROK_HOME",
 ];
 
-fn clear_account_selectors(command: &mut std::process::Command) {
-    for name in ACCOUNT_SELECTOR_ENV {
-        command.env_remove(name);
-    }
-}
-
 fn assert_no_account_selectors() {
     let codex_child = std::env::var_os("CAS_FACTORY_CODEX_ISOLATED_CHILD").is_some();
     for name in ACCOUNT_SELECTOR_ENV {
@@ -478,6 +472,7 @@ fn run_isolated_codex_test(child_test: &str, state: IsolatedCodexState) {
     let mut command = std::process::Command::new(
         std::env::current_exe().expect("current integration-test executable"),
     );
+    scrub_child_environment(&mut command);
     command
         .args(["--exact", &child_filter, "--include-ignored", "--nocapture"])
         .env("CAS_FACTORY_CODEX_ISOLATED_CHILD", child_test)
@@ -486,13 +481,9 @@ fn run_isolated_codex_test(child_test: &str, state: IsolatedCodexState) {
         // factory build probe deterministic in this process too.
         .env("CAS_FACTORY_BUILD_GUARD", "off")
         .env("HOME", home.path())
-        // Account overrides otherwise escape the temporary HOME and make model
-        // preflight read the operator's real auth/catalogue (cas-cba9, cas-0ad2).
         .env("XDG_CONFIG_HOME", home.path().join(".config"))
-        .env("PATH", &bin_dir);
-    clear_account_selectors(&mut command);
-    // Only these synthetic homes may override the default in a Codex child.
-    command
+        .env("PATH", &bin_dir)
+        // Only these synthetic homes may override the default in a Codex child.
         .env("CODEX_HOME", &account)
         .env("CLAUDE_CONFIG_DIR", home.path().join(".claude"));
     let output = command
@@ -7983,6 +7974,7 @@ exec "$REVIEW_GC_REAL_GIT_75AE" "$@"
         let filter =
             "factory_mcp_ops_test::test_gc_retains_file_written_after_dirty_probe_cas_75ae";
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        scrub_child_environment(&mut command);
         command
             .args(["--exact", filter, "--nocapture"])
             .env(CHILD, "1")
@@ -7991,7 +7983,6 @@ exec "$REVIEW_GC_REAL_GIT_75AE" "$@"
             .env("REVIEW_GC_REAL_GIT_75AE", real_git)
             .env("REVIEW_GC_RACE_CONTROL_75AE", home.join("armed"))
             .env("PATH", path);
-        clear_account_selectors(&mut command);
         let output = command.output().unwrap();
         assert!(
             output.status.success(),

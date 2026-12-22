@@ -120,13 +120,6 @@ impl FactoryDaemon {
 
         let session_manager = SessionManager::new();
 
-        // Optionally start cloud phone-home client
-        let cloud_handle = if config.phone_home {
-            Self::try_start_cloud_client(&config.session_name)
-        } else {
-            None
-        };
-
         // Remove orphaned team directories from previous crashed sessions
         runtime::teams::TeamsManager::cleanup_orphans();
 
@@ -205,10 +198,6 @@ impl FactoryDaemon {
             binding_intake: Default::default(),
             spawn_task: None,
             spawn_verifications: HashMap::new(),
-            cloud_handle,
-            phone_home: false,
-            relay_clients: HashMap::new(),
-            pane_watchers: HashMap::new(),
             pane_buffers: HashMap::new(),
             session_summarizer,
             gui_listener,
@@ -219,7 +208,6 @@ impl FactoryDaemon {
             terminal_exchange: Default::default(),
             next_ws_client_id: 0,
             relay_token: None,
-            web_pane_sizes: HashMap::new(),
             teams,
             notify_rx,
             dead_workers: std::collections::HashSet::new(),
@@ -329,12 +317,6 @@ impl FactoryDaemon {
                     tracing::warn!("Failed to bind WS listener: {}", e);
                 }
             }
-        }
-
-        // Start deferred cloud phone-home client (fork-first path defers this
-        // because run_with_progress() runs before the Tokio runtime exists).
-        if self.phone_home && self.cloud_handle.is_none() {
-            self.cloud_handle = Self::try_start_cloud_client(&self.session_name);
         }
 
         let session_started_at = Instant::now();
@@ -488,8 +470,6 @@ impl FactoryDaemon {
             Arc::clone(&self.shutdown),
         );
 
-        let mut pending_relay = None;
-        let mut relay_open = self.cloud_handle.is_some();
         while !self.shutdown.load(Ordering::Relaxed) {
             // GH #1165: every store wait left on this thread (SQLite busy
             // handler and retries, the connection mutex, the task-sync flock)
@@ -559,10 +539,6 @@ impl FactoryDaemon {
                     &crate::factory::protocol::DaemonMessage::SessionSummary { summary },
                 );
             }
-
-            // Process relay events from cloud (remote terminal attach/input/detach)
-            loop_progress.enter(runtime::loop_watchdog::LoopPhase::Relay);
-            self.process_relay_events(pending_relay.take()).await;
 
             // cas-1a4d: retry non-urgent PTY injects only after every attached
             // client surface had a chance to submit or clear its composer.
@@ -1006,13 +982,12 @@ impl FactoryDaemon {
             // GH #1165: drawing must not touch the store.
             let store_free_draw = cas_store::wait_budget::forbid_store_access();
             if frame.is_some() {
-                // Render full TUI for full-mode clients (and relay clients)
+                // Render full TUI for full-mode clients
                 let has_full_clients = self
                     .clients
                     .values()
                     .any(|c| c.view_mode == ClientViewMode::Full);
-                let has_relay = self.has_relay_clients();
-                if has_full_clients || has_relay {
+                if has_full_clients {
                     terminal.draw(|f| self.app.render(f))?;
                     if let Some(state) = self.app.full_host_cursor_state() {
                         terminal.backend_mut().set_cursor_style(state)?;
@@ -1020,12 +995,7 @@ impl FactoryDaemon {
                     let output = terminal.backend_mut().take_buffer();
                     frame_bytes += output.len();
                     if !output.is_empty() {
-                        if has_full_clients {
-                            self.broadcast_output_to(&output, ClientViewMode::Full);
-                        }
-                        if has_relay {
-                            self.broadcast_relay_output(&output);
-                        }
+                        self.broadcast_output_to(&output, ClientViewMode::Full);
                     }
                 }
 
@@ -1090,7 +1060,7 @@ impl FactoryDaemon {
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::Idle);
             drop(pass_store_budget);
 
-            let has_render_client = !self.clients.is_empty() || self.has_relay_clients();
+            let has_render_client = !self.clients.is_empty();
             let has_any_client = has_render_client
                 || !self.gui_clients.is_empty()
                 || !self.ws_clients.is_empty();
@@ -1122,7 +1092,6 @@ impl FactoryDaemon {
             let sleep_dur = Duration::from_millis(sleep_ms);
             let wait_for_io = has_any_client && sleep_ms > 8;
             let notify = &mut self.notify_rx;
-            let cloud = self.cloud_handle.as_ref();
             let local = self.clients.values().map(|client| &client.stream)
                 .chain(self.gui_clients.values().map(|client| &client.stream));
             let ws_clients = &mut self.ws_clients;
@@ -1135,12 +1104,6 @@ impl FactoryDaemon {
                     if result.is_ok() {
                         prompt_notified = true;
                     }
-                }
-                event = async { cloud.expect("relay enabled").recv_relay().await },
-                    if relay_open && wait_for_io =>
-                {
-                    relay_open = event.is_some();
-                    pending_relay = event;
                 }
                 // Peek only while backed off. Live traffic retains its short
                 // coalescing sleeps, and the regular input/PTY pass owns drains.
@@ -1205,9 +1168,6 @@ impl FactoryDaemon {
             if let Err(e) = self.app.stop_recording().await {
                 tracing::error!("Failed to stop recording: {}", e);
             }
-
-            // Upload recordings to cloud (best-effort, before disconnect)
-            self.upload_recordings();
         }
 
         // Cleanup
@@ -1303,9 +1263,6 @@ impl FactoryDaemon {
         if let Some(ref teams) = self.teams {
             teams.cleanup();
         }
-
-        // Disconnect cloud phone-home client
-        self.disconnect_cloud();
 
         // Retain the lane before worker registrations/panes are destroyed.
         if let Ok(agents) = open_agent_store(self.app.cas_dir())

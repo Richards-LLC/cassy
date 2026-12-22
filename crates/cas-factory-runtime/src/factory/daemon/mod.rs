@@ -42,8 +42,6 @@ pub struct DaemonConfig {
     pub foreground: bool,
     /// Enable boot progress socket handshake before entering daemon loop.
     pub boot_progress: bool,
-    /// Enable cloud phone-home (push state/events to Cassy Cloud)
-    pub phone_home: bool,
 }
 
 /// Client view mode determines rendering layout
@@ -244,14 +242,6 @@ pub struct FactoryDaemon {
     )>,
     /// Workers whose CLI was launched but whose Cassy registration is not confirmed yet.
     spawn_verifications: HashMap<String, SpawnVerification>,
-    /// Cloud phone-home WebSocket client handle
-    cloud_handle: Option<cloud_client::CloudClientHandle>,
-    /// Whether cloud phone-home should be started (deferred from init for fork-first path)
-    phone_home: bool,
-    /// Remote relay clients connected via cloud WebSocket
-    relay_clients: HashMap<String, runtime::relay::RelayClient>,
-    /// Per-pane web watchers: pane_name -> set of watcher IDs
-    pane_watchers: HashMap<String, std::collections::HashSet<String>>,
     /// Per-pane ring buffer of raw PTY bytes for replay on attach
     pane_buffers: HashMap<String, runtime::relay::PaneBuffer>,
     /// One opt-in summarizer per factory session; requests run once here and
@@ -274,8 +264,6 @@ pub struct FactoryDaemon {
     /// cas-ca22: this daemon's Commander relay token; only a WebSocket client
     /// presenting it (the hub relay) may carry `operator_verified`.
     relay_token: Option<String>,
-    /// Per-pane sizes reported by web viewers (pane_id -> (cols, rows))
-    web_pane_sizes: HashMap<String, (u16, u16)>,
     /// Native Agent Teams manager for inter-agent messaging.
     /// When present, messages are delivered via Teams inbox files instead of PTY injection.
     teams: Option<runtime::teams::TeamsManager>,
@@ -466,7 +454,6 @@ enum ControlEvent {
     SetSelectMode(bool),
 }
 
-pub mod cloud_client;
 mod fork_first;
 mod imports;
 pub mod mcp_hooks;

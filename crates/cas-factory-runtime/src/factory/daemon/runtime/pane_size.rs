@@ -1,8 +1,8 @@
 //! Who owns the PTY geometry of a factory pane (cas-37f8).
 //!
 //! A factory pane has exactly one PTY but many viewers: the operator's local
-//! dashboard (the factory TUI), desktop GUI clients, WebSocket clients — which
-//! is how the Commander hub arrives — and cloud relay web viewers.
+//! dashboard (the factory TUI), desktop GUI clients, and WebSocket clients, which
+//! is how the Commander hub arrives.
 //!
 //! Historically the daemon took the *minimum* size across every viewer so that
 //! nobody saw clipped content. That makes any viewer a geometry writer: a phone

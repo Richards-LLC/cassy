@@ -327,16 +327,6 @@ impl DaemonMcpHooks for McpHost {
         message::parse_peer_copy(text)
     }
 
-    fn build_spawn_spec_json_with_project_config(
-        &self,
-        model: Option<&str>,
-        effort: Option<&str>,
-        harness: Option<&str>,
-        project_dir: Option<PathBuf>,
-    ) -> Result<String, String> {
-        factory_ops::build_spawn_spec_json_with_project_config(model, effort, harness, project_dir)
-    }
-
     fn context_usage(&self, value: &Value, cli: SupervisorCli) -> Option<hooks::ContextUsage> {
         factory_ops::context_usage(value, cli).map(context_usage_dto)
     }

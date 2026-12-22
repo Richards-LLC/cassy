@@ -42,21 +42,7 @@ enqueue-to-recipient-surfacing separately. A `hook_surfaced` receipt proves
 injection into recipient context, not that the model read or acted on the event.
 Do not drain another recipient's queue to measure delivery.
 
-## Factory cloud client (disabled by default)
-
-The factory daemon ships with a live-stream WebSocket client
-(`crates/cas-factory-runtime/src/factory/daemon/cloud_client.rs`) that pushes factory state,
-events, and pane output to a Phoenix-framework endpoint
-(`/socket/websocket`). That endpoint is **not** implemented on the current
-cloud backend (petra-stella-cloud is Next.js on Vercel, which can't host
-long-lived Phoenix channels) and the feature it fronts — the Hetzner Slack
-bridge / web terminal — is paused (see `project_claude_code_account_banned`).
-
-Re-enable only when a Phoenix-capable backend is reachable. The REST-based
-cloud syncer (`crates/cas-cloud/src/syncer/`) is independent of this flag and
-always runs when logged in.
-
-### Retained dependency failures
+## Retained dependency failures
 
 Use `cas cloud queue --verbose` (or `--json --verbose`) to inspect the item ID,
 team, route, endpoint payload and `last_reason`. A

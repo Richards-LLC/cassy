@@ -2,13 +2,15 @@
 //!
 //! Reads runs, jobs, steps, annotations and selected logs through `gh api`,
 //! changes nothing, and reports nine language-agnostic CI pitfalls with the
-//! three costliest fixes first.
+//! three costliest fixes first. For this checkout it also counts the fixed
+//! waits and long literal assertions in its tests.
 
 mod collect;
 mod detect;
 mod needs;
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
 
 use anyhow::Context;
@@ -17,6 +19,7 @@ use clap::{Args, Subcommand};
 use serde::Serialize;
 
 use super::Cli;
+use cas_factory_ops::test_smells::{self, Kind};
 use collect::Snapshot;
 use detect::Findings;
 
@@ -65,6 +68,9 @@ struct Report {
     api_calls: usize,
     top_fixes: Vec<TopFix>,
     findings: Findings,
+    /// Fixed waits and long literal assertions in this checkout's tests.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    test_smells: Option<BTreeMap<Kind, usize>>,
 }
 
 pub fn execute(cmd: &CiCommands, cli: &Cli) -> anyhow::Result<()> {
@@ -88,7 +94,10 @@ pub fn execute(cmd: &CiCommands, cli: &Cli) -> anyhow::Result<()> {
     if let Some(path) = &args.save {
         std::fs::write(path, serde_json::to_string(&snap)?).with_context(|| format!("write {}", path.display()))?;
     }
-    let report = report(&snap, calls);
+    let mut report = report(&snap, calls);
+    if args.repo.as_deref().is_none_or(|repo| is_checkout_of(Path::new("."), repo)) {
+        report.test_smells = checkout_smells(Path::new("."));
+    }
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -110,6 +119,18 @@ fn read_shared(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
         eprintln!("Reused this machine's read from the last hour: no GitHub API calls.");
     }
     Ok((serde_json::from_slice(&bytes).context("parse snapshot")?, calls))
+}
+
+fn is_checkout_of(dir: &Path, repo: &str) -> bool {
+    crate::github_repo::origin_slug(dir, std::time::Duration::from_secs(10))
+        .ok()
+        .flatten()
+        .is_some_and(|slug| slug.eq_ignore_ascii_case(repo))
+}
+
+fn checkout_smells(dir: &Path) -> Option<BTreeMap<Kind, usize>> {
+    let out = Command::new("git").args(["rev-parse", "--show-toplevel"]).current_dir(dir).output().ok()?;
+    out.status.success().then(|| test_smells::inventory(Path::new(String::from_utf8_lossy(&out.stdout).trim())))?
 }
 
 fn current_repo() -> anyhow::Result<String> {
@@ -135,6 +156,7 @@ fn report(snap: &Snapshot, api_calls: usize) -> Report {
         api_calls,
         top_fixes: top_fixes(&findings),
         findings,
+        test_smells: None,
     }
 }
 
@@ -318,6 +340,14 @@ fn render(r: &Report) -> String {
     let c = &f.cache;
     let worst = c.jobs.first().map(|j| format!("; {} median {}% hits", j.job, j.median)).unwrap_or_default();
     lines.push(format!("i cache     {}% full{worst}", percent(c.used_bytes, c.limit_bytes)));
+    if let Some(smells) = &r.test_smells {
+        let count = |kind: &Kind| format!("{} {}", smells.get(kind).copied().unwrap_or(0), kind.name());
+        let (waits, pins): (Vec<Kind>, Vec<Kind>) = Kind::ALL.into_iter().partition(|kind| kind.is_wait());
+        lines.push(format!("j waits     {}", waits.iter().map(count).collect::<Vec<_>>().join(", ")));
+        lines.push(format!("k pins      {}", pins.iter().map(count).collect::<Vec<_>>().join(", ")));
+    } else {
+        lines.push(format!("j waits     not counted: run this in a checkout of {}", r.repo));
+    }
     lines.push(String::new());
     lines.push(format!("{} runs, {} jobs, {} API calls, read-only. Details: --json", r.runs, r.jobs, r.api_calls));
     let mut out: String = lines.into_iter().map(fit).collect::<Vec<_>>().join("\n");
@@ -336,6 +366,27 @@ mod tests {
         assert_eq!(order[..2], ["vacuous_gates", "false_greens"]);
         assert_eq!(order.len(), 3);
         assert!(render(&r).lines().all(|l| l.chars().count() <= 80));
+    }
+
+    #[test]
+    fn the_audit_counts_each_kind_of_test_smell_in_this_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| assert!(Command::new("git").args(args).current_dir(dir.path()).output().unwrap().status.success());
+        git(&["init", "-q"]);
+        std::fs::write(
+            dir.path().join("a.spec.ts"),
+            "test('x', async () => {\n  await page.waitForTimeout(5);\n  await page.waitForTimeout(5);\n  await page.waitForLoadState('networkidle');\n});\n",
+        ).unwrap();
+        git(&["add", "."]);
+        let mut r = report(&detect::tests::cassy(), 0);
+        assert!(render(&r).contains("j waits     not counted"));
+        git(&["remote", "add", "origin", "https://github.com/Owner/name.git"]);
+        assert!(is_checkout_of(dir.path(), "owner/name") && !is_checkout_of(dir.path(), "owner/other"));
+        r.test_smells = checkout_smells(dir.path());
+        let text = render(&r);
+        assert!(text.contains("j waits     2 waitForTimeout, 1 networkidle, 0 JS sleep, 0 Rust sleep\n"), "{text}");
+        assert!(text.contains("k pins      0 long literal assertion\n"), "{text}");
+        assert_eq!(serde_json::to_value(&r).unwrap()["test_smells"]["wait_for_timeout"], 2);
     }
 
     /// cas-852b replay: five audits in 35 minutes spent the shared quota and

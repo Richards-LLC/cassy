@@ -310,9 +310,10 @@ pub fn build_context_with_recall(
 
         // Check if this is factory mode - via database agents OR env var
         // Env var check handles cases where agent isn't registered yet
-        let is_factory_via_env = crate::env_overlay::var("CAS_AGENT_ROLE")
-            .map(|r| matches!(r.to_lowercase().as_str(), "worker" | "supervisor"))
-            .unwrap_or(false);
+        let is_factory_via_env = matches!(
+            crate::agent_role::role_from_env(),
+            Some(AgentRole::Worker | AgentRole::Supervisor)
+        );
         let is_factory_via_db = all_agents
             .iter()
             .any(|a| matches!(a.role, AgentRole::Worker | AgentRole::Supervisor));
@@ -418,9 +419,9 @@ pub fn build_context_with_recall(
     // one note a fresh session most needs.
     let role_hint = input
         .agent_role
-        .clone()
-        .filter(|role| !role.trim().is_empty())
-        .or_else(|| crate::env_overlay::var("CAS_AGENT_ROLE").ok());
+        .as_deref()
+        .and_then(crate::agent_role::canonical_role_name)
+        .or_else(crate::agent_role::role_name_from_env);
     let session_role = handoff::normalize_role(role_hint.as_deref());
     let handoff_agent = stores.agent_store.and_then(|store| {
         stores.agent_id.as_deref()

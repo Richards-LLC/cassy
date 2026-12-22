@@ -137,7 +137,7 @@ impl CasCore {
                         agent_id: None,
                         agent_type: None,
                         subagent_prompt: None,
-                        agent_role: std::env::var("CAS_AGENT_ROLE").ok(),
+                        agent_role: crate::harness_policy::role_name_from_env(),
                         message: None,
                         message_is_final: None,
                         index: None,

@@ -104,12 +104,12 @@ pub fn handle_session_start(
         // Pass agent_name and agent_role from this process's env (set by factory mode)
         let cc_pid = crate::hook_harness_pid();
         let agent_name = std::env::var("CAS_AGENT_NAME").ok();
-        let agent_role = std::env::var("CAS_AGENT_ROLE").ok();
+        let agent_role = crate::harness_policy::role_name_from_env();
         let clone_path = std::env::var("CAS_CLONE_PATH").ok();
 
         // Capture disagreement before re-registration repairs it so a
         // supervisor does not begin factory work with a silently broken row.
-        let configured_role = integration::parse_agent_role_hint(agent_role.as_deref());
+        let configured_role = crate::harness_policy::role_from_env();
         let registered_role = stores
             .agents()
             .and_then(|store| store.get(&input.session_id).ok())
@@ -161,7 +161,7 @@ pub fn handle_session_start(
                 Ok(_) => eprintln!(
                     "cas: Notified daemon of session start (pid: {}, role: {:?})",
                     cc_pid,
-                    std::env::var("CAS_AGENT_ROLE").ok()
+                    agent_role
                 ),
                 Err(e) => {
                     eprintln!("cas: Daemon not available ({e}); agent registered directly");
@@ -183,8 +183,7 @@ pub fn handle_session_start(
         let active_task_id = active_tasks.first().map(|t| t.id.clone());
 
         // Compute factory session title now while active_tasks is in scope (cas-ae09).
-        let role = std::env::var("CAS_AGENT_ROLE").unwrap_or_default();
-        factory_session_title = compute_session_title(&role, &active_tasks);
+        factory_session_title = compute_session_title(agent_role.as_deref().unwrap_or_default(), &active_tasks);
 
         let otel_ctx = OtelContext::new(input.session_id.clone())
             .with_project_id(project_id)
@@ -273,8 +272,8 @@ pub fn handle_session_start(
     // Codemap runs first and wins the top slot when both would prepend;
     // project-overview always appends to preserve codemap's ordering dominance
     // when both are high-severity.
-    let agent_role = std::env::var("CAS_AGENT_ROLE").ok();
-    let is_supervisor = agent_role.as_deref() == Some("supervisor");
+    let agent_role = crate::harness_policy::role_name_from_env();
+    let is_supervisor = crate::harness_policy::is_supervisor_from_env();
 
     // cas-b114: everything from here on is assembled through the aggregate
     // size budget (see `session_budget`). Variable-length warning sections
@@ -711,7 +710,7 @@ fn resume_context_delta(cas_root: &Path, input: &HookInput, sections: Vec<String
     if input.session_id.trim().is_empty() {
         return sections.join("\n");
     }
-    let role = std::env::var("CAS_AGENT_ROLE").unwrap_or_default();
+    let role = crate::harness_policy::role_name_from_env().unwrap_or_default();
     let prefix = crate::harness_policy::own_tool_prefix();
     let mut scope = Sha256::new();
     for part in [
@@ -1069,7 +1068,7 @@ pub fn handle_session_end(
 
     let session_count = session_observations.len();
     let supervisor_actionable_idle_minutes =
-        if std::env::var("CAS_AGENT_ROLE").ok().as_deref() == Some("supervisor") {
+        if crate::harness_policy::is_supervisor_from_env() {
             std::env::var("CAS_FACTORY_SESSION")
                 .ok()
                 .and_then(|session| integration::supervisor_actionable_idle_minutes(&session))
@@ -1100,7 +1099,7 @@ pub fn handle_session_end(
     // never let hygiene logging break session-end.
     {
         let agent_name = std::env::var("CAS_AGENT_NAME").ok();
-        let agent_role = std::env::var("CAS_AGENT_ROLE").ok();
+        let agent_role = crate::harness_policy::role_name_from_env();
         let worker_worktree = crate::handlers::session_hygiene::worker_worktree_from_env();
         if let Some(path) = crate::handlers::session_hygiene::write_session_end_manifest(
             cas_root,

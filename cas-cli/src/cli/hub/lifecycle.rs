@@ -64,7 +64,7 @@ impl HubLaunchOrigin {
 }
 
 fn cli_launch_origin() -> HubLaunchOrigin {
-    if std::env::var("CAS_AGENT_ROLE").ok().as_deref() == Some("worker") {
+    if crate::harness_policy::is_worker_from_env() {
         HubLaunchOrigin::Worker
     } else {
         HubLaunchOrigin::Cli
@@ -75,7 +75,7 @@ fn cli_launch_origin() -> HubLaunchOrigin {
 /// tiers. The process-group tier is handled by `setsid`; the cgroup tier needs
 /// the shared-server sibling scope and a pre-exec barrier.
 fn factory_worker_session() -> Option<String> {
-    if std::env::var("CAS_AGENT_ROLE").ok().as_deref() != Some("worker") {
+    if !crate::harness_policy::is_worker_from_env() {
         return None;
     }
     std::env::var("CAS_FACTORY_SESSION")

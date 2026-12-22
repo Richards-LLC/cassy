@@ -20,7 +20,7 @@ const CLAIM_DIR: &str = "session-start-fallback-claims";
 /// profiles have no competing startup envelope and must keep their normal
 /// SessionStart context behavior.
 pub(crate) fn is_custom_claude_supervisor() -> bool {
-    if std::env::var("CAS_AGENT_ROLE").ok().as_deref() != Some("supervisor") {
+    if !crate::harness_policy::is_supervisor_from_env() {
         return false;
     }
     let Some(home) = dirs::home_dir() else {

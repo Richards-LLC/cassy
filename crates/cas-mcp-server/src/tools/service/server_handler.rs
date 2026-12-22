@@ -233,7 +233,7 @@ impl ServerHandler for CasService {
         async move {
             let start = std::time::Instant::now();
             info!(method = "tools/list", "MCP tools/list START");
-            let role = std::env::var("CAS_AGENT_ROLE").unwrap_or_default();
+            let role = crate::harness_policy::role_name_from_env().unwrap_or_default();
             let tools = super::tool_schema::mark_always_loaded(self.tool_definitions(), &role);
             info!(
                 method = "tools/list",

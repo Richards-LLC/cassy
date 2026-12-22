@@ -47,13 +47,8 @@ pub(crate) fn render_factory_coordination(
             )
         } else {
             // Fallback to env vars when PID-based lookup fails
-            let role = crate::env_overlay::var("CAS_AGENT_ROLE").ok().and_then(|r| {
-                match r.to_lowercase().as_str() {
-                    "supervisor" => Some(AgentRole::Supervisor),
-                    "worker" => Some(AgentRole::Worker),
-                    _ => None,
-                }
-            });
+            let role = crate::agent_role::role_from_env()
+                .filter(|role| matches!(role, AgentRole::Supervisor | AgentRole::Worker));
             let name = crate::env_overlay::var("CAS_AGENT_NAME").ok();
             let id = crate::env_overlay::var("CAS_AGENT_ID").ok();
             (role, name, id)
@@ -198,8 +193,7 @@ pub(crate) fn is_factory_participant(self_role: Option<AgentRole>) -> bool {
 /// Returns the set of worker names this supervisor owns, derived from `CAS_FACTORY_WORKER_NAMES`.
 /// Returns `None` when not running as a supervisor or when the variable is absent.
 fn supervisor_owned_workers() -> Option<std::collections::HashSet<String>> {
-    let role = crate::env_overlay::var("CAS_AGENT_ROLE").unwrap_or_default();
-    if !role.eq_ignore_ascii_case("supervisor") {
+    if crate::agent_role::role_from_env() != Some(AgentRole::Supervisor) {
         return None;
     }
     let csv = crate::env_overlay::var("CAS_FACTORY_WORKER_NAMES").ok()?;

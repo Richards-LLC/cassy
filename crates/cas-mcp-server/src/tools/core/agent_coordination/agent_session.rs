@@ -10,8 +10,7 @@ fn public_registration_hints(
     McpError,
 > {
     let requested_role = agent_type.and_then(|value| value.parse().ok());
-    let environment_role =
-        crate::daemon::parse_agent_role_hint(std::env::var("CAS_AGENT_ROLE").ok().as_deref());
+    let environment_role = crate::harness_policy::role_from_env();
     if matches!(
         requested_role,
         Some(crate::types::AgentRole::Supervisor | crate::types::AgentRole::Director)
@@ -382,7 +381,7 @@ impl CasCore {
             agent_id: None,
             agent_type: None,
             subagent_prompt: None,
-            agent_role: std::env::var("CAS_AGENT_ROLE").ok(),
+            agent_role: crate::harness_policy::role_name_from_env(),
             message: None,
             message_is_final: None,
             index: None,

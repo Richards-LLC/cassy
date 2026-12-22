@@ -170,7 +170,7 @@ pub fn acquire_slot(root: &Path, cap: usize) -> Result<BuilderSlot> {
 /// A worker's build never takes CAS_FACTORY_BUILD_GUARD=off. The worker role
 /// it runs under, or a live worker owning the checkout, makes it a worker's.
 pub(super) fn inspect_build(root: &Path, config: &crate::config::FactoryConfig, repo: &Path) -> crate::factory_build_guard::BuildGuardSnapshot {
-    let worker = std::env::var("CAS_AGENT_ROLE").is_ok_and(|role| role.trim().eq_ignore_ascii_case("worker"))
+    let worker = crate::harness_policy::is_worker_from_env()
         || crate::factory_worker_runs::worker_owned(root, repo);
     crate::factory_build_guard::inspect_build(root, config, worker)
 }

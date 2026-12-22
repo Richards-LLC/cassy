@@ -59,7 +59,7 @@ impl Application {
     /// Only a factory supervisor's calls are recorded, so no other caller
     /// reaches the application.
     pub(crate) fn record_supervisor_mcp_call() {
-        if std::env::var("CAS_AGENT_ROLE").ok().as_deref() == Some("supervisor") {
+        if crate::harness_policy::is_supervisor_from_env() {
             service_ui_host().record_supervisor_mcp_call();
         }
     }

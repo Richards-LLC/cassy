@@ -185,6 +185,7 @@ case "$mode" in
         # An API outage is no evidence that the slot stopped. The workflow
         # bounds this poll separately from the runner timeout.
         deadline=$((SECONDS + pickup_seconds))
+        settle_deadline=''
         while :; do
             state="$(heavy_state)" || state=unreadable
             IFS='|' read -r status conclusion created started upload_conclusion <<<"$state"
@@ -193,8 +194,13 @@ case "$mode" in
                 ambiguous) reason="multiple heavy jobs in this attempt" ;;
                 '') (( SECONDS < deadline )) || reason="no heavy job in this run attempt" ;;
                 completed)
-                    if [[ "$conclusion" != success || "$upload_conclusion" != success ]]; then
+                    # A job that just completed can still lack a conclusion:
+                    # give an empty one time to settle.
+                    if [[ "${conclusion:-success}" != success || "${upload_conclusion:-success}" != success ]]; then
                         reason="heavy job or archive upload did not succeed"
+                    elif [[ -z "$conclusion" || -z "$upload_conclusion" ]]; then
+                        : "${settle_deadline:=$((SECONDS + ${HEAVY_SETTLE_SECONDS:-60}))}"
+                        (( SECONDS < settle_deadline )) || reason="heavy job or archive upload has no conclusion"
                     else
                         present="$(archive_present)" || present=unreadable
                         case "$present" in
@@ -222,7 +228,7 @@ case "$mode" in
                     ;;
             esac
             if [[ -n "$reason" ]]; then
-                echo "::warning title=heavy archive takeover::$reason; building on the hosted runner"
+                echo "::warning title=heavy archive takeover::$reason (state: $state); building on the hosted runner"
                 echo 'adopted=false' >>"$GITHUB_OUTPUT"
                 exit 0
             fi

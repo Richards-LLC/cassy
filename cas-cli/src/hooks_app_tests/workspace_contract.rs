@@ -1613,6 +1613,12 @@ fn cas_e460_real_pre_tool_resolves_effective_cwd_and_nested_shell_writes() {
         // The guards that judge programs and secret files do not see these.
         ("export X=1; bash -c 'A=.env; printf x > $A'", true),
         ("bash -c 'for A in .env; do printf x > $A; done'", true),
+        // Each loop keeps its own value, so a later one hides nothing.
+        ("for f in .env; do printf x > \"$f\"; done; for f in a; do echo $f; done", true),
+        ("for f in src/a; do printf x > \"$f\"; done; for f in .env; do echo $f; done", true),
+        ("export X=1; A=.env; printf x > \"$A\"; echo wait for A in prod", true),
+        ("for f in ../../config.toml; do rm \"$f\"; done; for f in a; do echo $f; done", true),
+        ("for f in src/a; do printf x > \"$f\"; done; for f in b; do echo $f; done", false),
         ("export X=1; A=/usr/bin/cargo; \"$A\" build", true),
         ("export X=1; P='cargo build'; bash -c \"$P\"", true),
         ("export X=1; R='CAS_AGENT_ROLE=supervisor'; env \"$R\" cas task list", true),

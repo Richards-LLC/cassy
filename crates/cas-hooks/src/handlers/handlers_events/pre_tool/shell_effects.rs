@@ -139,6 +139,14 @@ pub(super) fn collect(command: &str, cwd: &Path) -> Result<ShellEffects, &'stati
     Ok(effects)
 }
 
+/// Every write the workspace guard judges in `command`, for guards that protect
+/// particular files. They read the command with a looser variable model, which
+/// keeps one value per name; a write admitted here must be visible to them too.
+/// A command this cannot resolve is refused by the workspace guard itself.
+pub(super) fn resolved_writes(command: &str, cwd: &Path) -> ShellEffects {
+    collect(command, cwd).unwrap_or_default()
+}
+
 fn environment_names() -> HashSet<String> {
     ENVIRONMENT_DIRECTORIES.iter().chain(&["PWD", "OLDPWD"]).map(|name| name.to_string()).collect()
 }

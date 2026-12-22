@@ -264,7 +264,7 @@ esac
                 self.assertIn("FAIL gate-audit", self.fast_from(self.base, **env).stdout)
         checker.write_text(skewed)
         self.write(".git/gap", gaps)
-        # Lane CI does not audit a change without Rust outside tests/.
+        # The merge queue does not select the audit without Rust outside tests/.
         self.write("scripts/example.sh", "true\n")
         self.write("cas-cli/src/cli/tests/example.rs", "// test only\n")
         self.commit()

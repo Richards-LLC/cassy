@@ -2084,8 +2084,9 @@ check_release_notes_draft() {
 # installed `cas gates audit`, so an uncoded refusal or unclassified bypass is
 # refused at push with the same file:line gaps CI prints, not by a CI shard.
 # cas-47b6: gaps from a checker whose own sources differ from this tree are a
-# notice when lane CI runs this tree's audit, which ci-test-impact.py selects
-# for changed Rust outside tests/.
+# notice when Rust changed outside tests/. The push itself runs only these rows;
+# landing CI runs this tree's gates::registry_tests: candidate.yml in its full
+# suite, the merge queue when ci-test-impact.py selects it for such Rust.
 check_gate_audit() {
     if [[ "$fast_rows" != true ]]; then
         printf 'gate-audit: lane check; the full gate runs gates::registry_tests\n'
@@ -2120,7 +2121,7 @@ check_gate_audit() {
     elif [[ -n "$changed" ]]; then
         if grep -q 'mechanical gate audit gaps:$' "$errors" &&
             [[ -n "$(git diff --name-only --no-renames "$base" HEAD -- '*.rs' ':(exclude)*/tests/*')" ]]; then
-            printf 'NOTICE: gate-audit: %s uses different checker sources in %s, so its gaps do not refuse this push. Lane CI runs this tree'"'"'s audit\n' \
+            printf 'NOTICE: gate-audit: %s uses different checker sources in %s, so its gaps do not refuse this push. The landing candidate runs this tree'"'"'s audit (gates::registry_tests); lane CI does not\n' \
                 "$build" "${changed//$'\n'/, }"
             sed 's/^/NOTICE:   /' "$errors"
             return 0

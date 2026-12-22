@@ -70,28 +70,6 @@ impl TaskDependencyRecord {
     }
 }
 
-/// Whether local state is already past a kept edge upsert: a newer edge joins
-/// the same tasks, or the edge was deleted since. Deletes check their own date.
-pub(super) fn dependency_overtaken(
-    raw: &serde_json::Value,
-    task_store: &dyn TaskStore,
-    queue: &SyncQueue,
-) -> Result<bool, CasError> {
-    let Ok(record) = serde_json::from_value::<TaskDependencyRecord>(raw.clone()) else {
-        return Ok(false);
-    };
-    if record.is_delete() {
-        return Ok(false);
-    }
-    let edge = record.dependency();
-    let deleted_since = queue
-        .dependency_tombstone(&dependency_entity_id(&edge))?
-        .is_some_and(|deleted_at| deleted_at >= edge.created_at);
-    Ok(deleted_since
-        || task_store.get_dependencies(&edge.from_id)?.iter()
-            .any(|local| local.to_id == edge.to_id && local.created_at > edge.created_at))
-}
-
 fn dependency_entity_id(dependency: &Dependency) -> String {
     format!(
         "{}:{}:{}",
@@ -190,20 +168,14 @@ fn apply_task_dependencies(
         let dependency = record.dependency();
         let dependency_id = dependency_entity_id(&dependency);
         if is_delete {
-            if let Err(error) = apply_dependency_tombstone(
+            apply_dependency_tombstone(
                 &dependency,
                 &dependency_id,
                 deleted_at,
                 task_store,
                 queue,
                 result,
-            ) {
-                // An undated delete means "now"; a retry must keep this "now".
-                let mut dated = raw.clone();
-                dated["deleted_at"] = serde_json::json!(deleted_at);
-                result.retry_row("task_dependency", &dated, false,
-                    format!("Task dependency delete error ({dependency_id}): {error}"));
-            }
+            );
             continue;
         }
 
@@ -214,34 +186,9 @@ fn apply_task_dependencies(
             continue;
         }
 
-        let mut missing = false;
-        let mut waiting = None;
-        for id in [&dependency.from_id, &dependency.to_id] {
-            match task_store.get(id) {
-                Ok(_) => {}
-                Err(cas_store::StoreError::TaskNotFound(_)) => {
-                    missing = true;
-                    if result.failed_rows.iter().any(|failed| failed.entity == "task" && pull_wire_id(&failed.row) == id.as_str()) {
-                        waiting = Some(format!("task {id} is not applied yet"));
-                    }
-                }
-                Err(error) => waiting = Some(error.to_string()),
-            }
-        }
-        // An undated edge was created "now"; a retry must keep this "now".
-        let dated = || {
-            let mut dated = raw.clone();
-            if raw.get("created_at").is_none() {
-                dated["created_at"] = serde_json::json!(dependency.created_at);
-            }
-            dated
-        };
-        if let Some(reason) = waiting {
-            result.retry_row("task_dependency", &dated(), false,
-                format!("Task dependency upsert error ({dependency_id}): {reason}"));
-            continue;
-        }
-        if missing {
+        let from_exists = task_store.get(&dependency.from_id).is_ok();
+        let to_exists = task_store.get(&dependency.to_id).is_ok();
+        if !from_exists || !to_exists {
             tracing::warn!(
                 from_id = %dependency.from_id,
                 to_id = %dependency.to_id,
@@ -252,7 +199,7 @@ fn apply_task_dependencies(
         }
 
         if let Err(error) = task_store.add_dependency(&dependency) {
-            result.retry_row("task_dependency", &dated(), false, format!(
+            result.errors.push(format!(
                 "Task dependency upsert error ({}:{}): {error}",
                 dependency.from_id, dependency.to_id
             ));
@@ -276,34 +223,43 @@ fn apply_dependency_tombstone(
     task_store: &dyn TaskStore,
     queue: &SyncQueue,
     result: &mut SyncResult,
-) -> Result<(), CasError> {
-    let existing = task_store
-        .get_dependencies(&dependency.from_id)?
-        .into_iter()
-        .find(|existing| existing.to_id == dependency.to_id && existing.dep_type == dependency.dep_type);
-    // The user recreated the edge after this delete; the newer edge wins.
-    if existing.as_ref().is_some_and(|existing| existing.created_at > deleted_at) {
-        return Ok(());
-    }
-    task_store.remove_dependency_of_type(
+) {
+    let existed = task_store
+        .get_dependencies(&dependency.from_id)
+        .map(|dependencies| {
+            dependencies.iter().any(|existing| {
+                existing.to_id == dependency.to_id && existing.dep_type == dependency.dep_type
+            })
+        })
+        .unwrap_or(false);
+    if let Err(error) = task_store.remove_dependency_of_type(
         &dependency.from_id,
         &dependency.to_id,
         dependency.dep_type,
-    )?;
-    if existing.is_some() {
+    ) {
+        result.errors.push(format!(
+            "Task dependency delete error ({}:{}): {error}",
+            dependency.from_id, dependency.to_id
+        ));
+        return;
+    }
+    if existed {
         result.deleted_task_dependencies += 1;
     }
-    queue.record_dependency_tombstone(
+    if let Err(error) = queue.record_dependency_tombstone(
         dependency_id,
         &dependency.from_id,
         &dependency.to_id,
         &dependency.dep_type.to_string(),
         deleted_at,
-    )?;
+    ) {
+        result.errors.push(format!(
+            "Task dependency tombstone error ({dependency_id}): {error}"
+        ));
+    }
     // The server refuses a stale resurrection anyway; dropping the queued row
     // stops every future push from retrying a request that cannot succeed.
     let _ = queue.drop_queued_dependency_upsert(dependency_id);
-    Ok(())
 }
 
 #[derive(Debug, Default)]

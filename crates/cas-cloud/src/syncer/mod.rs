@@ -21,7 +21,7 @@ pub use knowledge::{
 };
 pub mod pull;
 pub use pull::{
-    FailedPullRow, SyncWarningSummary, collect_sync_warnings, entity_matches_project,
+    SyncWarningSummary, collect_sync_warnings, entity_matches_project,
     contains_proposal_provenance_marker, record_pulled_accepted_proposal,
     render_task_proposal_provenance, take_rendered_provenance,
 };
@@ -141,9 +141,6 @@ pub struct SyncResult {
     pub memory_fold_conflicts: Vec<String>,
     /// Errors encountered during sync
     pub errors: Vec<String>,
-    /// Pulled rows whose local write failed, until the pull saves them.
-    #[serde(skip)]
-    pub failed_rows: Vec<FailedPullRow>,
     /// Number of personal queue batches fetched and attempted.
     pub batches_run: usize,
     /// Personal queue rows that remain after this push invocation.

@@ -264,47 +264,6 @@ async fn team_pull_survives_a_write_lock_held_past_the_busy_wait_cas_581f() {
         "foreign row was not parked after the retry");
 }
 
-/// Takes a `QA-RECEIPT` note as the production hook does, and fails the first
-/// import for each task, after its row was written.
-#[derive(Default)]
-struct ProofsFailOnce {
-    failed: std::sync::Mutex<Vec<String>>,
-    restored: std::sync::Mutex<Vec<String>>,
-}
-
-impl crate::syncer::pull::PullHooks for ProofsFailOnce {
-    fn take_task_proofs(&self, task: &mut crate::types::Task) -> crate::syncer::pull::TaskProofs {
-        let taken = task.notes == "QA-RECEIPT";
-        if taken {
-            task.notes.clear();
-        }
-        crate::syncer::pull::TaskProofs {
-            qa_receipts: taken.then(|| "QA-RECEIPT".to_string()).into_iter().collect(),
-            ..Default::default()
-        }
-    }
-
-    fn restore_task_qa(
-        &self,
-        _root: Option<&std::path::Path>,
-        _store: &dyn crate::store::TaskStore,
-        _local: &crate::types::Task,
-        remote: &crate::types::Task,
-        receipts: &[String],
-    ) -> Result<(), crate::error::CasError> {
-        if receipts.is_empty() {
-            return Ok(());
-        }
-        let mut failed = self.failed.lock().unwrap();
-        if !failed.contains(&remote.id) {
-            failed.push(remote.id.clone());
-            return Err(crate::error::CasError::Other("QA snapshot import failed".into()));
-        }
-        self.restored.lock().unwrap().push(remote.id.clone());
-        Ok(())
-    }
-}
-
 /// cas-4b3a2: a local write that failed during a pull was counted as an error
 /// while the saved position moved past its row, so an ordinary incremental
 /// pull never saw it again. The mock Cloud honors `since`, and each pull
@@ -316,8 +275,8 @@ async fn retry_after_failed_local_write(team: bool) {
         open_rule_store_local, open_skill_store_local, open_spec_store, open_store_local,
         open_task_store_local,
     };
-    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig};
-    use crate::types::{Dependency, DependencyType, Event, EventEntityType, EventType};
+    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation};
+    use crate::types::{Event, EventEntityType, EventType};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -336,31 +295,16 @@ async fn retry_after_failed_local_write(team: bool) {
         EventType::TaskCreated, EventEntityType::Task, "cas-good", "created",
     )).unwrap();
     event["project_id"] = serde_json::json!(PROJECT);
-    let with_receipt = |mut row: serde_json::Value| {
-        row["notes"] = serde_json::json!("QA-RECEIPT");
-        row
-    };
     let mut newer = row("cas-newer", "second version");
     newer["updated_at"] = serde_json::json!(at(10));
     let rows = vec![
-        with_receipt(row("cas-good", "applies")),
-        with_receipt(row("cas-newer", "first version")),
-        row("cas-from", "edge source"),
+        row("cas-good", "applies"),
+        row("cas-newer", "first version"),
         row("cas-fault", "storage fails once"),
         row("cas-reject", "always refused"),
         row("cas-kept", "stale reopen"),
         row("cas-hidden", "quarantined"),
     ];
-    let edge = |to: &str, deleted: bool| serde_json::json!({
-        "id": format!("cas-from:{to}:blocks"), "from_id": "cas-from", "to_id": to,
-        "dep_type": "blocks", "created_at": at(1), "deleted": deleted,
-        "deleted_at": deleted.then(|| at(4)), "origin_project": PROJECT, "project_id": PROJECT,
-    });
-    let changed_edges = vec![edge("cas-good", true), edge("cas-kept", false), edge("cas-newer", false), edge("cas-fault", false)];
-    let mut newer_edge = edge("cas-fault", false);
-    newer_edge["id"] = serde_json::json!("cas-from:cas-fault:related");
-    newer_edge["dep_type"] = serde_json::json!("related");
-    newer_edge["created_at"] = serde_json::json!(at(10));
     let pulls = Arc::new(AtomicUsize::new(0));
     let server = MockServer::start().await;
     let served = Arc::clone(&pulls);
@@ -370,17 +314,16 @@ async fn retry_after_failed_local_write(team: bool) {
         }
         let query: std::collections::HashMap<_, _> = request.url.query_pairs().into_owned().collect();
         let changed = query.get("since").is_none_or(|since| since.as_str() < "2026-12-01T12:05:00Z");
-        let (tasks, events, edges) = if changed {
-            (rows.clone(), vec![event.clone()], changed_edges.clone())
+        let (tasks, events) = if changed {
+            (rows.clone(), vec![event.clone()])
         } else if query.get("since").is_some_and(|since| since == "2026-12-01T12:10:00Z") {
-            (vec![newer.clone()], vec![], vec![newer_edge.clone()])
+            (vec![newer.clone()], vec![])
         } else {
-            (vec![], vec![], vec![])
+            (vec![], vec![])
         };
-        // A `types=` read is the dependency snapshot, not a pull.
-        let minute = 10 + if query.contains_key("types") { 0 } else { served.fetch_add(1, Ordering::SeqCst) };
+        let minute = 10 + served.fetch_add(1, Ordering::SeqCst);
         ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "tasks": tasks, "events": events, "task_dependencies": edges,
+            "tasks": tasks, "events": events,
             "team_id": TEAM, "status": "ok",
             "pulled_at": format!("2026-12-01T12:{minute:02}:00Z"),
         }))
@@ -390,13 +333,12 @@ async fn retry_after_failed_local_write(team: bool) {
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     std::fs::write(root.join("config.toml"), format!("[project]\ncanonical_id = \"{PROJECT}\"\n")).unwrap();
     let key = if team { format!("last_team_pull_at_{TEAM}_{PROJECT}") } else { "last_pull_at".into() };
-    let hooks: &'static ProofsFailOnce = Box::leak(Box::default());
     let try_pull = || {
         let queue = Arc::new(SyncQueue::open(&root).unwrap());
         queue.init().unwrap();
-        let syncer = CloudSyncer::new_with_pull_hooks(Arc::clone(&queue), CloudConfig {
+        let syncer = CloudSyncer::new_for_project(Arc::clone(&queue), CloudConfig {
             endpoint: server.uri(), token: Some("test-token".into()), ..Default::default()
-        }, CloudSyncerConfig::default(), Some((PROJECT.into(), &root)), hooks);
+        }, CloudSyncerConfig::default(), PROJECT.into(), &root);
         let (entries, tasks) = (open_store_local(&root).unwrap(), open_task_store_local(&root).unwrap());
         let (rules, skills) = (open_rule_store_local(&root).unwrap(), open_skill_store_local(&root).unwrap());
         let result = if team {
@@ -419,32 +361,24 @@ async fn retry_after_failed_local_write(team: bool) {
     queue.quarantine_row("task", "cas-hidden", "test").unwrap();
     // Already reconsidered, so the team pull is an ordinary incremental one.
     queue.set_metadata(&format!("team_pull_quarantine_reconsidered_v1_{TEAM}_{PROJECT}"), "1").unwrap();
-    let reconciled = if team { TEAM } else { "personal" };
-    queue.set_metadata(&format!("last_dependency_reconcile_at_{reconciled}_{PROJECT}"), &chrono::Utc::now().to_rfc3339()).unwrap();
     let mut kept = crate::types::Task::new("cas-kept".into(), "closed here".into());
     kept.status = TaskStatus::Closed;
     kept.closed_at = Some(at(1).parse().unwrap());
     kept.updated_at = at(1).parse().unwrap();
     kept.origin_project = Some(PROJECT.into());
     tasks.add(&kept).unwrap();
-    let mut source = crate::types::Task::new("cas-from".into(), "edge source".into());
-    source.origin_project = Some(PROJECT.into());
-    tasks.add(&source).unwrap();
     let mut good = crate::types::Task::new("cas-good".into(), "older".into());
     good.updated_at = at(1).parse().unwrap();
     good.origin_project = Some(PROJECT.into());
     tasks.add(&good).unwrap();
-    let mut dependency = Dependency::new("cas-from".into(), "cas-good".into(), DependencyType::Blocks);
-    dependency.created_at = at(1).parse().unwrap();
-    tasks.add_dependency(&dependency).unwrap();
+    // Replacing a row with an unpushed change journals the discarded copy.
+    queue.enqueue(EntityType::Task, "cas-good", SyncOperation::Upsert, Some("{}")).unwrap();
     let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
     db.execute_batch(
-        "CREATE TRIGGER fault BEFORE INSERT ON tasks WHEN NEW.id = 'cas-fault'
+        "CREATE TRIGGER fault BEFORE INSERT ON tasks WHEN NEW.id IN ('cas-fault', 'cas-newer')
            BEGIN SELECT json(NEW.id); END;
-         CREATE TRIGGER edge_fault BEFORE DELETE ON dependencies
-           BEGIN SELECT json(OLD.from_id); END;
-         CREATE TRIGGER new_edge_fault BEFORE INSERT ON dependencies WHEN NEW.to_id != 'cas-good'
-           BEGIN SELECT json(NEW.from_id); END;
+         CREATE TRIGGER journal_fault BEFORE INSERT ON sync_conflicts WHEN NEW.entity_id = 'cas-good'
+           BEGIN SELECT RAISE(ABORT, 'journal unavailable'); END;
          CREATE TRIGGER reject BEFORE INSERT ON tasks WHEN NEW.id = 'cas-reject'
            BEGIN SELECT json(NEW.id); END;",
     ).unwrap();
@@ -452,37 +386,20 @@ async fn retry_after_failed_local_write(team: bool) {
     let (partial, position) = pull();
     assert_eq!(tasks.get("cas-good").unwrap().title, "applies", "team={team}: {partial:?}");
     assert!(tasks.get("cas-fault").is_err());
-    assert_eq!(tasks.get_dependencies("cas-from").unwrap().len(), 1, "team={team}: the delete failed");
     assert_eq!(position.as_deref(), Some(at(10).as_str()), "team={team}: failed rows do not hold the position");
 
-    // Before the retry the user recreates the deleted edge, links another pair
-    // differently, and a third edge is deleted. Cloud relinks a fourth.
-    db.execute_batch("DROP TRIGGER fault; DROP TRIGGER edge_fault; DROP TRIGGER new_edge_fault").unwrap();
-    let mut relinked = Dependency::new("cas-from".into(), "cas-kept".into(), DependencyType::Related);
-    relinked.created_at = at(6).parse().unwrap();
-    tasks.add_dependency(&relinked).unwrap();
-    queue.record_dependency_tombstone("cas-from:cas-newer:blocks", "cas-from", "cas-newer", "blocks", at(6).parse().unwrap()).unwrap();
-    tasks.remove_dependency("cas-from", "cas-good").unwrap();
+    // cas-good was written and only its journal row failed, so a retry must not
+    // put it back over what the user types next.
+    db.execute_batch("DROP TRIGGER fault; DROP TRIGGER journal_fault").unwrap();
     let mut edited = tasks.get("cas-good").unwrap();
     edited.title = "edited here".into();
     tasks.update(&edited).unwrap();
-    dependency.created_at = at(6).parse().unwrap();
-    tasks.add_dependency(&dependency).unwrap();
     let (retried, _) = pull();
     assert_eq!(tasks.get("cas-fault").map(|task| task.title).ok().as_deref(),
         Some("storage fails once"), "team={team}: the failed row was skipped");
     assert_eq!(retried.pulled_tasks, 2, "team={team}: only the failed and the newer row are written");
     assert_eq!(tasks.get("cas-newer").unwrap().title, "second version", "team={team}");
-    let mut restored = hooks.restored.lock().unwrap().clone();
-    restored.sort();
-    assert_eq!(restored, ["cas-good", "cas-newer"], "team={team}: a newer version does not drop the proofs");
-    assert_eq!(tasks.get("cas-good").unwrap().title, "edited here", "team={team}: the retry kept the local edit");
-    let mut edges = tasks.get_dependencies("cas-from").unwrap().into_iter()
-        .map(|edge| (edge.to_id, edge.dep_type)).collect::<Vec<_>>();
-    edges.sort_by(|left, right| left.0.cmp(&right.0));
-    assert_eq!(edges, [("cas-fault".into(), DependencyType::Related), ("cas-good".into(), DependencyType::Blocks),
-        ("cas-kept".into(), DependencyType::Related)],
-        "team={team}: retried edges do not undo newer ones");
+    assert_eq!(tasks.get("cas-good").unwrap().title, "edited here", "team={team}: a written row was replayed");
     let events: i64 = db.query_row(
         "SELECT COUNT(*) FROM events WHERE entity_id = 'cas-good' AND summary = 'created'", [], |row| row.get(0),
     ).unwrap();

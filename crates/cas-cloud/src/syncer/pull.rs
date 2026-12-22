@@ -19,7 +19,6 @@ mod retry;
 mod scope;
 mod tasks;
 
-pub use retry::FailedPullRow;
 pub use scope::{
     SyncWarningSummary, collect_sync_warnings, contains_proposal_provenance_marker,
     deserialize_pulled_entity, entity_matches_project, record_pulled_accepted_proposal,
@@ -30,6 +29,7 @@ pub use tasks::{
     peer_park_projection,
 };
 
+use retry::RetryRows;
 use scope::{
     project_ids_match, pull_scope_rejection, pull_wire_id, record_project_warning, row_origin_project,
 };
@@ -615,7 +615,6 @@ impl CloudSyncer {
         retries.offer("prompt", &mut body.prompts);
         retries.offer("file_change", &mut body.file_changes);
         retries.offer("commit_link", &mut body.commit_links);
-        retries.offer_dependencies(&mut body.task_dependencies, task_store, &self.queue);
 
         // Use the already-resolved project ID for client-side entity validation
         let current_project_id = &project_id;
@@ -638,26 +637,20 @@ impl CloudSyncer {
             let remote_entry: Entry = match deserialize_pulled_entity(raw_entry.clone(), "entry") {
                 Ok(e) => e,
                 Err(e) => {
-                    result.retry_row("entry", &raw_entry, false, e);
+                    result.errors.push(e);
                     continue;
                 }
             };
             let remote_updated_at = remote_updated_at
                 .unwrap_or_else(|| remote_entry.last_accessed.unwrap_or(remote_entry.created));
-            let remote_entry = match self.prepare_pulled_entry(
+            let remote_entry = self.prepare_pulled_entry(
                 store,
                 remote_entry,
                 remote_updated_at,
                 current_project_id,
                 None,
                 row_origin.as_deref(),
-            ) {
-                Ok(entry) => entry,
-                Err(error) => {
-                    result.retry_row("entry", &raw_entry, false, format!("Entry error: {error}"));
-                    continue;
-                }
-            };
+            )?;
             let remote_entry_id = remote_entry.id.clone();
             let entry_outcome = self.upsert_entry_lww(
                 store,
@@ -692,7 +685,8 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.retry_row("entry", &raw_entry, false, format!("Entry error: {e}"));
+                    retries.keep_unwritten("entry", &raw_entry, &e);
+                    result.errors.push(format!("Entry error: {e}"));
                 }
             }
         }
@@ -800,8 +794,9 @@ impl CloudSyncer {
                         task_proofs_restored = false;
                         // A rejected proof stays rejected without discarding other
                         // task rows in this authenticated incremental batch.
-                        result.retry_row("task", &wire_task, true,
-                            format!("task {} proof restore: {error}", remote_task.id));
+                        result
+                            .errors
+                            .push(format!("task {} proof restore: {error}", remote_task.id));
                     }
                 }
                 if matches!(task_outcome, Ok(UpsertResult::Created | UpsertResult::Updated))
@@ -836,13 +831,10 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.retry_row("task", &wire_task, false, format!("Task error: {e}"));
+                    retries.keep_unwritten("task", &wire_task, &e);
+                    result.errors.push(format!("Task error: {e}"));
                 }
             }
-        }
-
-        for wire in retries.applied_tasks() {
-            self.retry_task_proofs(task_store, wire, &mut result);
         }
 
         // Dependencies are applied after tasks so a fresh pull can materialize
@@ -881,7 +873,7 @@ impl CloudSyncer {
             let remote_rule: Rule = match deserialize_pulled_entity(raw_rule.clone(), "rule") {
                 Ok(r) => r,
                 Err(e) => {
-                    result.retry_row("rule", &raw_rule, false, e);
+                    result.errors.push(e);
                     continue;
                 }
             };
@@ -907,7 +899,8 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.retry_row("rule", &raw_rule, false, format!("Rule error: {e}"));
+                    retries.keep_unwritten("rule", &raw_rule, &e);
+                    result.errors.push(format!("Rule error: {e}"));
                 }
             }
         }
@@ -925,7 +918,7 @@ impl CloudSyncer {
             let remote_skill: Skill = match deserialize_pulled_entity(raw_skill.clone(), "skill") {
                 Ok(s) => s,
                 Err(e) => {
-                    result.retry_row("skill", &raw_skill, false, e);
+                    result.errors.push(e);
                     continue;
                 }
             };
@@ -953,7 +946,8 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.retry_row("skill", &raw_skill, false, format!("Skill error: {e}"));
+                    retries.keep_unwritten("skill", &raw_skill, &e);
+                    result.errors.push(format!("Skill error: {e}"));
                 }
             }
         }
@@ -974,7 +968,7 @@ impl CloudSyncer {
             let remote_spec: Spec = match deserialize_pulled_entity(raw_spec.clone(), "spec") {
                 Ok(s) => s,
                 Err(e) => {
-                    result.retry_row("spec", &raw_spec, false, e);
+                    result.errors.push(e);
                     continue;
                 }
             };
@@ -986,7 +980,8 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.retry_row("spec", &raw_spec, false, format!("Spec error: {e}"));
+                    retries.keep_unwritten("spec", &raw_spec, &e);
+                    result.errors.push(format!("Spec error: {e}"));
                 }
             }
         }
@@ -1003,13 +998,16 @@ impl CloudSyncer {
             let remote_event: Event = match deserialize_pulled_entity(raw_event.clone(), "event") {
                 Ok(e) => e,
                 Err(e) => {
-                    result.retry_row("event", &raw_event, false, e);
+                    result.errors.push(e);
                     continue;
                 }
             };
             match event_store.record(&remote_event) {
                 Ok(_) => result.pulled_events += 1,
-                Err(e) => result.retry_row("event", &raw_event, false, format!("Event error: {e}")),
+                Err(e) => {
+                    result.errors.push(format!("Event error: {e}"));
+                    retries.keep_unwritten("event", &raw_event, &CasError::row_write(e));
+                }
             }
         }
 
@@ -1024,7 +1022,7 @@ impl CloudSyncer {
             let remote_prompt: Prompt = match deserialize_pulled_entity(raw_prompt.clone(), "prompt") {
                 Ok(p) => p,
                 Err(e) => {
-                    result.retry_row("prompt", &raw_prompt, false, e);
+                    result.errors.push(e);
                     continue;
                 }
             };
@@ -1034,9 +1032,12 @@ impl CloudSyncer {
                 }
                 Ok(None) => match prompt_store.add(&remote_prompt) {
                     Ok(_) => result.pulled_prompts += 1,
-                    Err(e) => result.retry_row("prompt", &raw_prompt, false, format!("Prompt error: {e}")),
+                    Err(e) => {
+                        result.errors.push(format!("Prompt error: {e}"));
+                        retries.keep_unwritten("prompt", &raw_prompt, &CasError::row_write(e));
+                    }
                 },
-                Err(e) => result.retry_row("prompt", &raw_prompt, false, format!("Prompt lookup error: {e}")),
+                Err(e) => result.errors.push(format!("Prompt lookup error: {e}")),
             }
         }
 
@@ -1048,7 +1049,7 @@ impl CloudSyncer {
             let remote_fc: FileChange = match deserialize_pulled_entity(raw_fc.clone(), "file_change") {
                 Ok(f) => f,
                 Err(e) => {
-                    result.retry_row("file_change", &raw_fc, false, e);
+                    result.errors.push(e);
                     continue;
                 }
             };
@@ -1058,9 +1059,12 @@ impl CloudSyncer {
                 }
                 Ok(None) => match file_change_store.add(&remote_fc) {
                     Ok(_) => result.pulled_file_changes += 1,
-                    Err(e) => result.retry_row("file_change", &raw_fc, false, format!("FileChange error: {e}")),
+                    Err(e) => {
+                        result.errors.push(format!("FileChange error: {e}"));
+                        retries.keep_unwritten("file_change", &raw_fc, &CasError::row_write(e));
+                    }
                 },
-                Err(e) => result.retry_row("file_change", &raw_fc, false, format!("FileChange lookup error: {e}")),
+                Err(e) => result.errors.push(format!("FileChange lookup error: {e}")),
             }
         }
 
@@ -1072,7 +1076,7 @@ impl CloudSyncer {
             let remote_cl: CommitLink = match deserialize_pulled_entity(raw_cl.clone(), "commit_link") {
                 Ok(c) => c,
                 Err(e) => {
-                    result.retry_row("commit_link", &raw_cl, false, e);
+                    result.errors.push(e);
                     continue;
                 }
             };
@@ -1082,9 +1086,12 @@ impl CloudSyncer {
                 }
                 Ok(None) => match commit_link_store.add(&remote_cl) {
                     Ok(_) => result.pulled_commit_links += 1,
-                    Err(e) => result.retry_row("commit_link", &raw_cl, false, format!("CommitLink error: {e}")),
+                    Err(e) => {
+                        result.errors.push(format!("CommitLink error: {e}"));
+                        retries.keep_unwritten("commit_link", &raw_cl, &CasError::row_write(e));
+                    }
                 },
-                Err(e) => result.retry_row("commit_link", &raw_cl, false, format!("CommitLink lookup error: {e}")),
+                Err(e) => result.errors.push(format!("CommitLink lookup error: {e}")),
             }
         }
 
@@ -1104,7 +1111,7 @@ impl CloudSyncer {
         // fetched and rejected forever. Foreign/malformed rows never reach
         // `conflicts_resolved`, so the GH #192 empty/wrong-bucket safeguard
         // remains intact.
-        self.save_retry_rows(&retries, &mut result)?;
+        self.save_retry_rows(&retries, &mut result);
         if (had_prior_watermark
             || result.total_pulled() > 0
             || result.conflicts_resolved > 0
@@ -1140,14 +1147,14 @@ impl CloudSyncer {
                         "remote",
                         "timestamp_lww",
                     )?;
-                    store.update(&rule)?;
+                    store.update(&rule).map_err(CasError::row_write)?;
                     Ok(UpsertResult::Updated)
                 } else {
                     Ok(UpsertResult::Skipped("local_conflict"))
                 }
             }
             Err(cas_store::StoreError::RuleNotFound(_)) => {
-                store.add(&rule)?;
+                store.add(&rule).map_err(CasError::row_write)?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1170,7 +1177,7 @@ impl CloudSyncer {
                         "remote",
                         "timestamp_lww",
                     )?;
-                    store.update(&skill)?;
+                    store.update(&skill).map_err(CasError::row_write)?;
                     Ok(UpsertResult::Updated)
                 } else {
                     Ok(UpsertResult::Skipped("local_conflict"))
@@ -1181,7 +1188,7 @@ impl CloudSyncer {
             // skill-specific variant. Both mean a team member has not pulled
             // this shared skill yet and must take the insert path.
             Err(cas_store::StoreError::SkillNotFound(_) | cas_store::StoreError::NotFound(_)) => {
-                store.add(&skill)?;
+                store.add(&skill).map_err(CasError::row_write)?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1194,14 +1201,14 @@ impl CloudSyncer {
         match store.get(&spec.id) {
             Ok(local) => {
                 if spec.updated_at > local.updated_at {
-                    store.update(&spec)?;
+                    store.update(&spec).map_err(CasError::row_write)?;
                     Ok(UpsertResult::Updated)
                 } else {
                     Ok(UpsertResult::Skipped("local_conflict"))
                 }
             }
             Err(cas_store::StoreError::NotFound(_)) => {
-                store.add(&spec)?;
+                store.add(&spec).map_err(CasError::row_write)?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1251,7 +1258,7 @@ impl CloudSyncer {
                     };
                     self.merge_entry_lww(store, local, entry, remote_updated_at, fold_conflicts)
                 }
-                Err(error) => Err(error.into()),
+                Err(error) => Err(CasError::row_write(error)),
             };
         };
 
@@ -1290,7 +1297,7 @@ impl CloudSyncer {
                     "remote",
                     ConflictResolution::KeepRecent.as_str(),
                 )?;
-                store.update(&remote)?;
+                store.update(&remote).map_err(CasError::row_write)?;
                 Ok(UpsertResult::Updated)
             }
             ConflictAction::UseLocal | ConflictAction::Skip => {
@@ -1341,7 +1348,7 @@ impl CloudSyncer {
                             "remote",
                             strategy.as_str(),
                         )?;
-                        store.update(&rule)?;
+                        store.update(&rule).map_err(CasError::row_write)?;
                         Ok(UpsertResult::Updated)
                     }
                     ConflictAction::UseLocal | ConflictAction::Skip => {
@@ -1350,7 +1357,7 @@ impl CloudSyncer {
                 }
             }
             Err(cas_store::StoreError::RuleNotFound(_)) => {
-                store.add(&rule)?;
+                store.add(&rule).map_err(CasError::row_write)?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1413,7 +1420,7 @@ impl CloudSyncer {
                             "remote",
                             strategy.as_str(),
                         )?;
-                        store.update(&skill)?;
+                        store.update(&skill).map_err(CasError::row_write)?;
                         Ok(UpsertResult::Updated)
                     }
                     ConflictAction::UseLocal | ConflictAction::Skip => {
@@ -1424,7 +1431,7 @@ impl CloudSyncer {
             // Keep team and personal pulls aligned: a fresh local store may
             // represent an absent skill with either missing-row variant.
             Err(cas_store::StoreError::SkillNotFound(_) | cas_store::StoreError::NotFound(_)) => {
-                store.add(&skill)?;
+                store.add(&skill).map_err(CasError::row_write)?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1603,7 +1610,6 @@ impl CloudSyncer {
             conflicts_resolved_local: pull_result.conflicts_resolved_local,
             conflicts_resolved_remote: pull_result.conflicts_resolved_remote,
             conflicts: pull_result.conflicts,
-            failed_rows: pull_result.failed_rows,
             memory_fold_conflicts: pull_result.memory_fold_conflicts,
             errors: [
                 push_result.errors,
@@ -1785,7 +1791,6 @@ impl CloudSyncer {
         retries.offer("task", &mut body.tasks);
         retries.offer("rule", &mut body.rules);
         retries.offer("skill", &mut body.skills);
-        retries.offer_dependencies(&mut body.task_dependencies, task_store, &self.queue);
 
         // Use configured conflict resolution strategy for team sync
         let strategy = self.config.team_conflict_resolution;
@@ -1800,7 +1805,7 @@ impl CloudSyncer {
 
         // Process entries
         for raw_entry in body.entries.unwrap_or_default() {
-            self.apply_team_entry(raw_entry, store, team_id, current_project_id, false, &mut result)?;
+            self.apply_team_entry(raw_entry, store, team_id, current_project_id, false, Some(&mut retries), &mut result)?;
         }
 
         // Preserve the inventory before consuming/merging task rows.
@@ -1907,8 +1912,9 @@ impl CloudSyncer {
                         task_proofs_restored = false;
                         // A rejected proof stays rejected without discarding other
                         // task rows in this authenticated incremental batch.
-                        result.retry_row("task", &wire_task, true,
-                            format!("task {} proof restore: {error}", remote_task.id));
+                        result
+                            .errors
+                            .push(format!("task {} proof restore: {error}", remote_task.id));
                     }
                 }
                 if matches!(task_outcome, Ok(UpsertResult::Created | UpsertResult::Updated))
@@ -1942,14 +1948,13 @@ impl CloudSyncer {
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
                 }
+                // A row lost to a lock must not be consumed by the watermark.
+                Err(e) if e.is_busy() => return Err(e),
                 Err(e) => {
-                    result.retry_row("task", &wire_task, false, format!("Task error: {e}"));
+                    retries.keep_unwritten("task", &wire_task, &e);
+                    result.errors.push(format!("Task error: {e}"));
                 }
             }
-        }
-
-        for wire in retries.applied_tasks() {
-            self.retry_task_proofs(task_store, wire, &mut result);
         }
 
         // Dependencies are applied after tasks; missing endpoints are parked
@@ -1982,7 +1987,7 @@ impl CloudSyncer {
             let remote_rule: Rule = match deserialize_pulled_entity(raw_rule.clone(), "rule") {
                 Ok(r) => r,
                 Err(e) => {
-                    result.retry_row("rule", &raw_rule, false, e);
+                    result.errors.push(e);
                     continue;
                 }
             };
@@ -2012,8 +2017,10 @@ impl CloudSyncer {
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
                 }
+                Err(e) if e.is_busy() => return Err(e),
                 Err(e) => {
-                    result.retry_row("rule", &raw_rule, false, format!("Rule error: {e}"));
+                    retries.keep_unwritten("rule", &raw_rule, &e);
+                    result.errors.push(format!("Rule error: {e}"));
                 }
             }
         }
@@ -2031,7 +2038,7 @@ impl CloudSyncer {
             let remote_skill: Skill = match deserialize_pulled_entity(raw_skill.clone(), "skill") {
                 Ok(s) => s,
                 Err(e) => {
-                    result.retry_row("skill", &raw_skill, false, e);
+                    result.errors.push(e);
                     continue;
                 }
             };
@@ -2058,16 +2065,15 @@ impl CloudSyncer {
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
                 }
+                Err(e) if e.is_busy() => return Err(e),
                 Err(e) => {
-                    result.retry_row("skill", &raw_skill, false, format!("Skill error: {e}"));
+                    retries.keep_unwritten("skill", &raw_skill, &e);
+                    result.errors.push(format!("Skill error: {e}"));
                 }
             }
         }
 
-        // Saved before its error propagates: a recovery failure must neither
-        // hold the position nor drop the rows that failed above.
-        let recovered = self.recover_team_entry_conflicts(team_id, project_id, store, &mut result);
-        self.save_retry_rows(&retries, &mut result)?;
+        self.save_retry_rows(&retries, &mut result);
 
         // Update team pull timestamp under the new per-(team, project)
         // key. On successful write, best-effort retire the legacy
@@ -2085,7 +2091,7 @@ impl CloudSyncer {
             let _ = self.queue.delete_metadata(&legacy_key);
         }
 
-        recovered?;
+        self.recover_team_entry_conflicts(team_id, project_id, store, &mut result)?;
         for conflict in self.take_conflict_log() {
             result.record_conflict_detail(conflict);
         }
@@ -2110,6 +2116,7 @@ impl CloudSyncer {
         team_id: &str,
         current_project_id: &str,
         rebase: bool,
+        retries: Option<&mut RetryRows>,
         result: &mut SyncResult,
     ) -> Result<(), CasError> {
         if !entity_matches_project(&raw_entry, current_project_id, "entry") {
@@ -2134,26 +2141,20 @@ impl CloudSyncer {
         let remote_entry: Entry = match deserialize_pulled_entity(raw_entry.clone(), "entry") {
             Ok(e) => e,
             Err(e) => {
-                result.retry_row("entry", &raw_entry, false, e);
+                result.errors.push(e);
                 return Ok(());
             }
         };
         let remote_updated_at = remote_updated_at
             .unwrap_or_else(|| remote_entry.last_accessed.unwrap_or(remote_entry.created));
-        let remote_entry = match self.prepare_pulled_entry(
+        let remote_entry = self.prepare_pulled_entry(
             store,
             remote_entry,
             remote_updated_at,
             current_project_id,
             Some(team_id),
             row_origin.as_deref(),
-        ) {
-            Ok(entry) => entry,
-            Err(error) => {
-                result.retry_row("entry", &raw_entry, false, format!("Entry error: {error}"));
-                return Ok(());
-            }
-        };
+        )?;
         let remote_entry_id = remote_entry.id.clone();
         let entry_outcome = self.upsert_entry_lww(
             store,
@@ -2187,8 +2188,12 @@ impl CloudSyncer {
             Ok(UpsertResult::Skipped(_)) => {
                 result.record_local_conflict();
             }
+            Err(e) if e.is_busy() => return Err(e),
             Err(e) => {
-                result.retry_row("entry", &raw_entry, false, format!("Entry error: {e}"));
+                if let Some(retries) = retries {
+                    retries.keep_unwritten("entry", &raw_entry, &e);
+                }
+                result.errors.push(format!("Entry error: {e}"));
             }
         }
         Ok(())
@@ -2232,7 +2237,7 @@ impl CloudSyncer {
                             .queue
                             .revision(EntityType::Entry, id)?
                             .is_some_and(|base| base > revision);
-                        self.apply_team_entry(raw, store, team_id, project_id, rebase, result)?;
+                        self.apply_team_entry(raw, store, team_id, project_id, rebase, None, result)?;
                     }
                 }
                 Err(error) => result

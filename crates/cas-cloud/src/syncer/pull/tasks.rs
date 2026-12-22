@@ -133,7 +133,7 @@ pub(super) fn reconcile_web_close(
             merged.updated_at = task.updated_at;
             merged.assignee = None;
             append_sync_status_provenance(&mut merged, &local, sync_id, source);
-            store.update(&merged)?;
+            store.update(&merged).map_err(CasError::row_write)?;
             tracing::info!(
                 task_id = %task.id,
                 "cas-fc52: reconciled web-initiated close from cloud pull"
@@ -145,7 +145,7 @@ pub(super) fn reconcile_web_close(
             // (no local content to preserve).
             let mut tombstone = task;
             tombstone.assignee = None;
-            store.add(&tombstone)?;
+            store.add(&tombstone).map_err(CasError::row_write)?;
             Ok(UpsertResult::Created)
         }
         Err(e) => Err(e.into()),
@@ -653,29 +653,6 @@ impl CloudSyncer {
             .restore_task_qa(root, store, &local, remote, &proofs.qa_receipts)
     }
 
-    /// Restore only the proofs of a task an earlier pull settled, even when
-    /// Cloud now sends a newer version without them. Only an owner's proofs
-    /// can fail, so a kept row is always the owner's.
-    pub(super) fn retry_task_proofs(
-        &self,
-        store: &dyn TaskStore,
-        wire: &serde_json::Value,
-        result: &mut SyncResult,
-    ) {
-        let restored = deserialize_pulled_entity::<Task>(wire.clone(), "task")
-            .map_err(CasError::Other)
-            .and_then(|mut remote| {
-                let proofs = self.pull_hooks.take_task_proofs(&mut remote);
-                without_apply_clock(store, &remote.id, || {
-                    self.restore_task_proofs(self.push_cas_root.as_deref(), store, &remote, true, &proofs)
-                })
-            });
-        if let Err(error) = restored {
-            result.retry_row("task", wire, true,
-                format!("task {} proof restore: {error}", pull_wire_id(wire)));
-        }
-    }
-
     pub fn pull_task_park(
         &self,
         store: &dyn TaskStore,
@@ -900,7 +877,7 @@ impl CloudSyncer {
             Err(cas_store::StoreError::TaskNotFound(_)) => {
                 let mut task = task;
                 append_imported_park_provenance(&mut task, sync_id, source);
-                store.add(&task)?;
+                store.add(&task).map_err(CasError::row_write)?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1172,7 +1149,7 @@ impl CloudSyncer {
         winner_side: &str,
         strategy: &str,
     ) -> Result<UpsertResult, CasError> {
-        if store.update_from_sync(remote, expected)?.is_some() {
+        if store.update_from_sync(remote, expected).map_err(CasError::row_write)?.is_some() {
             self.journal_local_overwrite(
                 EntityType::Task,
                 &remote.id,
@@ -1443,7 +1420,7 @@ impl CloudSyncer {
             Err(cas_store::StoreError::TaskNotFound(_)) => {
                 let mut task = task;
                 append_imported_park_provenance(&mut task, sync_id, source);
-                store.add(&task)?;
+                store.add(&task).map_err(CasError::row_write)?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1505,7 +1482,7 @@ impl CloudSyncer {
             Err(cas_store::StoreError::TaskNotFound(_)) => {
                 let mut task = task;
                 append_imported_park_provenance(&mut task, sync_id, source);
-                store.add(&task)?;
+                store.add(&task).map_err(CasError::row_write)?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),

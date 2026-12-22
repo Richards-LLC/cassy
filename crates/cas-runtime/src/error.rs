@@ -83,6 +83,11 @@ pub enum CasError {
     #[error("store error: {0}")]
     StoreErr(#[from] cas_store::StoreError),
 
+    /// A pulled row's own store write failed and left nothing behind, so the
+    /// row can be written again. See [`CasError::row_write`].
+    #[error("store error: {0}")]
+    RowWrite(cas_store::StoreError),
+
     #[error("parse error: {0}")]
     Parse(String),
 
@@ -227,12 +232,22 @@ impl CasError {
         }
     }
 
+    /// Tag the error of one store write, at the write itself. A row that was
+    /// committed before its sync step failed was written, so it is not tagged.
+    pub fn row_write(error: cas_store::StoreError) -> Self {
+        match error {
+            cas_store::StoreError::SyncDegradedAfterCommit { .. } => Self::StoreErr(error),
+            error => Self::RowWrite(error),
+        }
+    }
+
     /// Whether another connection held the write lock past the busy wait
     /// (`database is locked`). The same write can succeed a moment later.
     pub fn is_busy(&self) -> bool {
         match self {
             CasError::Database(error)
-            | CasError::StoreErr(cas_store::StoreError::Database(error)) => {
+            | CasError::StoreErr(cas_store::StoreError::Database(error))
+            | CasError::RowWrite(cas_store::StoreError::Database(error)) => {
                 cas_store::shared_db::is_busy_error(error)
             }
             _ => false,

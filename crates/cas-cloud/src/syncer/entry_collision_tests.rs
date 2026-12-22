@@ -421,8 +421,7 @@ async fn cas_25eb1_archived_incumbent_and_occupied_recovery_are_preserved() {
         );
         blocker.created = a.created;
         f.entries.add(&blocker).unwrap();
-        let result = f.pull().unwrap();
-        assert_eq!(result.failed_rows.len(), 1, "{:?}", result.errors);
+        let error = f.pull().unwrap_err().to_string();
 
         assert_eq!(f.entries.get(&a.id).unwrap().content, a.content);
         assert_eq!(f.entries.get(&blocker.id).unwrap().content, blocker.content);

@@ -3906,6 +3906,18 @@ bug_families:
     tasks: [cas-1e65]
     journeys: [HUB-J5]
     invariants: [HUB-J5-UNREAD-SUCCESSION]
+  default-branch-guess:
+    title: A merge into the trunk applies the lead-only and pull request gates when origin/HEAD is unset and init.defaultBranch names a branch that does not exist
+    tasks: [cas-7412]
+    journeys: [FACTORY-MERGE]
+  deferred-commander-surfaces:
+    title: Commander surfaces built only when opened still work on their first open and keep what was typed
+    tasks: [cas-2435, cas-a103]
+    journeys: [HUB-J1, HUB-J3, HUB-J17]
+  merge-over-operator-files:
+    title: An approved merge lands on origin and keeps files the operator edited, staged or left untracked on the same paths in the main checkout
+    tasks: [cas-43d5b]
+    journeys: [FACTORY-MERGE]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

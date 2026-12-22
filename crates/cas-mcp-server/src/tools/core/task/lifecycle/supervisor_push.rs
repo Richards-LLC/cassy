@@ -22,7 +22,7 @@ use std::path::Path;
 use super::TaskLifecycleGateError;
 use crate::server::CasCore;
 use crate::store::{open_prompt_queue_store, open_supervisor_queue_store};
-pub use crate::tools::service::observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX;
+pub use cas_observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX;
 
 /// Named lifecycle transitions that must push to the owning supervisor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

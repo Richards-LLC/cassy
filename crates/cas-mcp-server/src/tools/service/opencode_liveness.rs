@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
 use std::time::Duration;
 
-pub use crate::tools::service::observe::opencode_liveness::*;
+pub use cas_observe::opencode_liveness::*;
 
 const MAX_EXPORT_BYTES: usize = 64 * 1024;
 const EXPORT_DEADLINE: Duration = Duration::from_secs(2);

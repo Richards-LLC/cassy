@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 
-use crate::mcp::tools::service::factory_ops::{
-    resolve_worker_transcript_path_for_account, worker_cli_from_agent,
-};
+use cas_factory_ops::worker_cli::worker_cli_from_agent;
+use cas_runtime::process_liveness::PPID_STARTTIME_KEY;
+use cas_runtime::server_signals::PID_STARTTIME_KEY;
+
+use crate::transcripts::resolve_worker_transcript_path_for_account;
 
 /// GH #160: pane names survive harness restarts. Prefer an Active identity
 /// over Stale, then the newest registration within that status. Wake input
@@ -79,13 +81,13 @@ pub fn resolve_worker(cas_root: &Path, worker_name: &str) -> Result<ResolvedWork
         pid_starttime: agent.pid_starttime.or_else(|| {
             agent
                 .metadata
-                .get(crate::mcp::daemon::PID_STARTTIME_KEY)
+                .get(PID_STARTTIME_KEY)
                 .and_then(|s| s.parse::<u64>().ok())
         }),
         ppid: agent.ppid,
         ppid_starttime: agent
             .metadata
-            .get(crate::mcp::daemon::PPID_STARTTIME_KEY)
+            .get(PPID_STARTTIME_KEY)
             .and_then(|s| s.parse::<u64>().ok()),
         clone_path,
         session_id,

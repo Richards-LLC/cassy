@@ -1,0 +1,42 @@
+[package]
+name = "cas-observe"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "What each Cassy worker is doing: transcripts, turns, usage limits, processes and deaths"
+license = "MIT"
+
+[lints]
+workspace = true
+
+[features]
+# Fixtures and test seams (`cfg(any(test, feature = "test-support"))`) for
+# dependent crates' tests; enabled only through their dev-dependencies, never
+# in a release build.
+test-support = ["cas-runtime/test-support", "dep:tempfile"]
+
+[dependencies]
+cas-types = { path = "../cas-types" }
+cas-store = { path = "../cas-store" }
+cas-mux = { path = "../cas-mux" }
+cas-pty = { path = "../cas-pty" }
+cas-runtime = { path = "../cas-runtime" }
+cas-project = { path = "../cas-project" }
+cas-factory-ops = { path = "../cas-factory-ops" }
+cas-workflow = { path = "../cas-workflow" }
+cas-delivery = { path = "../cas-delivery" }
+
+anyhow.workspace = true
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6.0"
+glob = "0.3"
+serde_json = "1.0"
+tracing = "0.1.44"
+urlencoding = "2.1"
+# Used only by the fixtures under `test-support`.
+tempfile = { version = "3.14", optional = true }
+
+[dev-dependencies]
+cas-runtime = { path = "../cas-runtime", features = ["test-support"] }
+tempfile = "3.14"

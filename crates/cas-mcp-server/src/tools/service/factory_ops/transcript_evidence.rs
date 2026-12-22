@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::time::Duration;
 
-pub use crate::tools::service::observe::transcript_evidence::*;
+pub use cas_observe::transcript_evidence::*;
 
 /// Grok's freshness window, held at the original 60s (cas-7e85: Grok is out
 /// of scope for this task — no repro evidence involved a Grok worker, and

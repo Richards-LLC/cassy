@@ -1,4 +1,4 @@
-pub use crate::tools::service::observe::usage_limits;
+pub use cas_observe::usage_limits;
 mod spawn_names;
 pub mod ui_hooks;
 use ui_hooks::{Application, OrphanReport, SessionMetadata, TrackedProcessGroup};
@@ -2274,7 +2274,7 @@ pub mod test_fixtures {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::service::observe::test_support::{fake_codex_sessions_dir, fake_codex_sessions_dir_with_metadata};
+    use cas_observe::test_support::{fake_codex_sessions_dir, fake_codex_sessions_dir_with_metadata};
     mod lifecycle_tests;
     mod spawn_spec_tests;
     mod status_tests;

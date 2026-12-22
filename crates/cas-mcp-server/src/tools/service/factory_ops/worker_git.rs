@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use super::transcript_evidence::transcript_mtime_age;
-pub use crate::tools::service::observe::worker_git::*;
+pub use cas_observe::worker_git::*;
 use super::*;
 
 /// Age since the most recently modified path in the worker's scope — the "is

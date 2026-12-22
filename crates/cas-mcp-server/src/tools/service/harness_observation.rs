@@ -38,7 +38,7 @@ use serde_json::Value;
 use std::ops::ControlFlow;
 use std::path::Path;
 
-pub use crate::tools::service::observe::harness_observation::*;
+pub use cas_observe::harness_observation::*;
 
 /// Observe the latest concrete turn records for `worker_status`.
 pub fn latest_turn_observations(
@@ -387,7 +387,7 @@ fn codex_is_assistant_reaction(value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::service::observe::test_support::{ts, write_lines};
+    use cas_observe::test_support::{ts, write_lines};
     use std::io::Write;
 
     #[test]

@@ -24,7 +24,7 @@ use crate::store::{
     open_supervisor_queue_store, open_task_store,
 };
 use cas_store::{PromptQueueStore, SupervisorQueueStore};
-pub use crate::tools::service::observe::orphan_recovery::*;
+pub use cas_observe::orphan_recovery::*;
 
 /// Maximum pending worker-death relays examined in one daemon pass.
 ///
@@ -486,7 +486,7 @@ pub fn format_recently_died_while_leased(
 mod cas_3dcb_death_relay_tests {
     use super::*;
     use crate::store::{open_prompt_queue_store, open_task_store};
-    use crate::tools::service::observe::test_support::Fixture;
+    use cas_observe::test_support::Fixture;
     use cas_store::NotificationPriority;
     use cas_types::{AgentRole, Event, EventEntityType, Task};
 

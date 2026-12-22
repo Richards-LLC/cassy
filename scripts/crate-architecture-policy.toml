@@ -23,7 +23,7 @@ layers = [
         "cas-types", "code-mode-mcp", "ghostty_vt", "ghostty_vt_sys",
     ],
     ["cas-runtime", "cas-project", "cas-factory-ops", "cas-cloud"],
-    ["cas-workflow", "cas-delivery", "cas-hooks"],
+    ["cas-workflow", "cas-delivery", "cas-observe", "cas-hooks"],
     ["cas-mcp-server", "cas-factory-runtime", "cas-hub"],
     ["cas"],
 ]
@@ -45,7 +45,8 @@ cas-cloud = ["cas-project", "cas-runtime"]
 cas-factory-ops = ["cas-cloud", "cas-project", "cas-runtime"]
 cas-project = ["cas-runtime"]
 cas-delivery = ["cas-workflow"]
-cas-hooks = ["cas-delivery", "cas-workflow"]
+cas-observe = ["cas-delivery", "cas-workflow"]
+cas-hooks = ["cas-delivery", "cas-observe", "cas-workflow"]
 
 # A crate whose installed host makes the application's authority decisions
 # (operator classification, process ownership, agent registration) may be a

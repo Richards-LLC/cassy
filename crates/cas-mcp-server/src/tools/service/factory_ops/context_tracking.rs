@@ -1,7 +1,7 @@
 //! Worker context-window usage, notices and checkpoint status.
 
 use super::*;
-pub use crate::tools::service::observe::context_usage::*;
+pub use cas_observe::context_usage::*;
 
 // ============================================================================
 // cas-573c: Context-usage indicator for worker_status

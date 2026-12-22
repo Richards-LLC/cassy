@@ -50,7 +50,7 @@ use crate::mcp::tools::service::opencode_liveness;
 
 mod recovery;
 
-pub(crate) use super::workers::*;
+pub(crate) use cas_observe::workers::*;
 
 pub(crate) use cas_runtime::agent_liveness::{ProcessTable, RealProcessTable, find_worker_pid};
 pub(crate) use cas_runtime::worker_process::*;

@@ -663,6 +663,7 @@ dependencies = [
  "cas-mcp",
  "cas-mcp-server",
  "cas-mux",
+ "cas-observe",
  "cas-project",
  "cas-pty",
  "cas-recording",
@@ -1024,6 +1025,7 @@ dependencies = [
  "cas-factory-protocol",
  "cas-mcp",
  "cas-mux",
+ "cas-observe",
  "cas-project",
  "cas-pty",
  "cas-recording",
@@ -1083,6 +1085,7 @@ dependencies = [
  "cas-delivery",
  "cas-factory-ops",
  "cas-mux",
+ "cas-observe",
  "cas-project",
  "cas-pty",
  "cas-runtime",
@@ -1197,6 +1200,7 @@ dependencies = [
  "cas-factory-ops",
  "cas-mcp",
  "cas-mux",
+ "cas-observe",
  "cas-project",
  "cas-pty",
  "cas-runtime",
@@ -1277,6 +1281,29 @@ dependencies = [
  "unicode-width 0.2.0",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "cas-observe"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cas-delivery",
+ "cas-factory-ops",
+ "cas-mux",
+ "cas-project",
+ "cas-pty",
+ "cas-runtime",
+ "cas-store",
+ "cas-types",
+ "cas-workflow",
+ "chrono",
+ "dirs",
+ "glob",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "urlencoding",
 ]
 
 [[package]]

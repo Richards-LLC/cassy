@@ -1,7 +1,7 @@
 //! Worker transcript resolution (Claude, Codex, Grok) and usage/auth evidence.
 
 use super::*;
-pub use crate::tools::service::observe::transcripts::*;
+pub use cas_observe::transcripts::*;
 
 /// `~/.claude/projects` — Claude Code's per-user transcript root.
 /// Returns `None` if the user's home dir isn't resolvable.

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::factory_auth_health::MODEL_REFUSAL_NEEDLES;
-pub use crate::tools::service::observe::worker_liveness::*;
+pub use cas_observe::worker_liveness::*;
 
 const LONG_RECORD_PREFIX: u64 = 4096;
 

@@ -32,6 +32,8 @@ pub const WAIVES: &[(&str, &str)] = &[
     ("G-70", "the missing pre-merge approval"),
     // cas-bb45: any delivery of the epic, contained or not.
     ("G-95", "merging or adopting a delivery whose agent belongs to another team member"),
+    // cas-0473: any delivery of the epic; a later rejection needs a new decision.
+    ("G-172", "the bar on `approach: keep` after a third rejection, for rejections recorded before this decision"),
 ];
 
 /// One operator decision covering the deliveries of one epic.
@@ -94,9 +96,17 @@ pub fn authorize(
 
 /// Whether an operator decision on `task_id`'s epic waives gate `code`.
 pub fn waived(cas_root: &Path, store: &dyn cas_store::TaskStore, task_id: &str, code: &str) -> bool {
+    waived_since(cas_root, store, task_id, code, None)
+}
+
+/// [`waived`], by a decision recorded after `since`.
+pub fn waived_since(
+    cas_root: &Path, store: &dyn cas_store::TaskStore, task_id: &str, code: &str, since: Option<DateTime<Utc>>,
+) -> bool {
     let Some(epic) = store.get_parent_epic(task_id).ok().flatten() else { return false };
     load(cas_root).is_ok_and(|state| {
-        state.decisions.iter().any(|decision| decision.scope == epic.id && decision.waives(code))
+        state.decisions.iter().any(|decision| decision.scope == epic.id && decision.waives(code)
+            && Some(decision.recorded_at) > since)
     })
 }
 

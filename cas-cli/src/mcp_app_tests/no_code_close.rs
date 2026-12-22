@@ -787,6 +787,44 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert!(crate::mcp::tools::core::task::repeat_review::settle(&f.cas_dir(), id).unwrap().is_none());
     follow();
     assert_eq!(state().0, Some(third));
+
+    // cas-0473: a third rejection ends `keep`, also when only the return's own reason records it.
+    let refused = request("approach: keep the list is needed\nThird review: fix the overwrite".into()).await.unwrap_err();
+    assert_eq!(crate::gates::codes_in(&refused.message), ["G-172"], "{refused}");
+    for choice in ["`approach: keep` no longer releases it", "`approach: simplify`", "`approach: drop`", "cas task recovery-decision"] {
+        assert!(refused.message.contains(choice), "{choice}: {refused}");
+    }
+    assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge);
+    let tasks = open_task_store(&f.cas_dir()).unwrap();
+    let mut epic = Task::new("cas-0473-epic".into(), "Epic".into());
+    epic.task_type = TaskType::Epic;
+    tasks.add(&epic).unwrap();
+    tasks.add_dependency(&cas_types::Dependency::new(id.into(), epic.id.clone(), cas_types::DependencyType::ParentChild)).unwrap();
+    let operator_allows = || crate::recovery_decision::record(&f.cas_dir(), tasks.as_ref(), &epic.id, "one more round", chrono::Utc::now()).unwrap();
+    let rule = |note: &str| supervisor.cas_task_notes(Parameters(crate::mcp::tools::TaskNotesRequest {
+        id: id.into(), note_type: "decision".into(), note: note.into(), reason: None, supervisor_override: None,
+    }));
+    let held = || crate::mcp::tools::core::task::repeat_review::settle(&f.cas_dir(), id).unwrap().is_some();
+    // The operator's decision allows `keep` for the rejections before it, not for the next one.
+    operator_allows();
+    reject_repeat_review_gh2373(&f, id, "The third version still overwrites a newer row").await;
+    rule("approach: keep the list is needed").await.unwrap();
+    assert!(held(), "keep after a third rejection, on an older decision");
+    operator_allows();
+    assert!(!held(), "keep on a decision newer than the rejection");
+    reject_repeat_review_gh2373(&f, id, "The fourth version drops a row").await;
+    rule("approach: keep the list is needed").await.unwrap();
+    assert!(held(), "the next rejection needs a new decision");
+    rule("approach: drop").await.unwrap();
+    assert!(!held(), "drop needs no operator");
+    // An approval starts the count again.
+    let mut approved = cas_types::Verification::new("ver-0473-approved".into(), id.into());
+    approved.status = cas_types::VerificationStatus::Approved;
+    supervisor.open_verification_store().unwrap().add(&approved).unwrap();
+    reject_repeat_review_gh2373(&f, id, "The approved version misses an index").await;
+    assert!(held());
+    rule("approach: keep the index is one line").await.unwrap();
+    assert!(!held(), "keep on the first rejection after an approval");
 }
 
 /// Ordinary parks must make all close-reason proof portable before handing

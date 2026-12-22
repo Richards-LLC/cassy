@@ -195,7 +195,7 @@ fn unrecorded_rejections(root: &Path, task_id: &str) -> anyhow::Result<usize> {
 /// for review" cites none.
 fn cites_review(reason: &str) -> bool {
     let reason = reason.to_ascii_lowercase().replace("for review", "").replace("and review", "");
-    !reason.contains("merge_source=") && (reason.contains("review") || rules_on_approach(&reason)
+    !reason.contains("merge_source=") && (reason.contains("review") || rules_on_approach(&reason, true)
         || reason.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|word| word.starts_with("ver-")))
 }
 
@@ -230,14 +230,15 @@ pub(crate) fn approach_answers(stands: bool, why: &str, simplest: &str) -> Strin
 }
 
 /// A supervisor's ruling on the approach: a line `approach: keep <why>`,
-/// `approach: simplify` or `approach: drop`. Keeping it needs the reason.
-fn rules_on_approach(text: &str) -> bool {
+/// `approach: simplify` or `approach: drop`. Keeping it needs the reason, and
+/// counts only while `keep` is still open.
+fn rules_on_approach(text: &str, keep: bool) -> bool {
     text.lines().any(|line| {
         let line = line.trim().to_ascii_lowercase();
         let Some(ruling) = line.strip_prefix("approach:") else { return false };
         let ruling = ruling.trim_start();
         let (word, rest) = ruling.split_at(ruling.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(ruling.len()));
-        matches!(word, "simplify" | "drop") || word == "keep" && rest.chars().any(char::is_alphanumeric)
+        matches!(word, "simplify" | "drop") || keep && word == "keep" && rest.chars().any(char::is_alphanumeric)
     })
 }
 
@@ -245,9 +246,9 @@ fn rules_on_approach(text: &str) -> bool {
 /// builds a third version. The debt comes from the task's history: a pushed
 /// version replaces the latest dispatch, never the rejections. `returning` is the
 /// reason of the supervisor's own request_changes, itself a rejection when it
-/// cites a review nobody recorded.
+/// cites a review nobody recorded. From the third rejection since an approval,
+/// keeping the approach takes an operator decision newer than that rejection.
 pub(crate) fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>) -> anyhow::Result<Option<McpError>> {
-    if returning.is_some_and(rules_on_approach) { return Ok(None); }
     let verdicts = SqliteVerificationStore::open(root)?.get_for_task(task_id)?;
     let rejected: Vec<_> = verdicts.iter().filter(|verdict| verdict.is_rejected()).collect();
     let returns = supervisor_returns(root, task_id)?;
@@ -255,7 +256,7 @@ pub(crate) fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option
     let newest = rejected.iter().map(|verdict| verdict.created_at).chain(unrecorded.clone()).max();
     let returned = returns.iter().map(|(at, _)| *at).max();
     let another = returning.is_some_and(cites_review) && parked_rejection(root, task_id)?.is_none();
-    let count = rejected.len() + unrecorded.count() + usize::from(another);
+    let count = rejected.len() + unrecorded.clone().count() + usize::from(another);
     if count < 2 { return Ok(None); }
     // A return goes through only when nothing is owed, so one settles every
     // rejection up to it. So does an approval. Neither answers `another`.
@@ -263,10 +264,15 @@ pub(crate) fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option
         .map(|verdict| verdict.created_at).max();
     let settled = !another && returned.max(approved) >= newest;
     let since = if another { newest.max(returned) } else { newest };
-    let ruled = settled || task_events(root, task_id)?.iter().any(|event| Some(event.created_at) > since
-        && supervisor_decisions(std::slice::from_ref(event)).any(rules_on_approach));
+    let rounds = usize::from(another) + rejected.iter().map(|verdict| verdict.created_at).chain(unrecorded)
+        .filter(|at| Some(*at) > approved).count();
+    let keep = rounds < 3 || crate::recovery_decision::waived_since(
+        root, crate::store::open_task_store(root)?.as_ref(), task_id, "G-172", since);
+    let ruled = settled || returning.is_some_and(|reason| rules_on_approach(reason, keep))
+        || task_events(root, task_id)?.iter().any(|event| Some(event.created_at) > since
+            && supervisor_decisions(std::slice::from_ref(event)).any(|note| rules_on_approach(note, keep)));
     let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
-    Ok((!ruled).then(|| repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), Some(count as u64))))
+    Ok((!ruled).then(|| repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), Some(count as u64), keep)))
 }
 
 /// Whether a version pushed to a parked delivery stays on its branch until the
@@ -305,17 +311,23 @@ pub(crate) fn supervisor_returns(root: &Path, task_id: &str) -> anyhow::Result<V
 }
 
 // gate[G-172 repair]: Repeated rejections hold for the supervisor's ruling on the approach
-fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Option<u64>) -> McpError {
+fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Option<u64>, keep: bool) -> McpError {
     let rejections = count.map_or_else(|| "at least 2".into(), |count| count.to_string());
-    McpError {
-        code: ErrorCode::INVALID_PARAMS,
-        message: crate::gates::tag("G-172", format!(
-            "SUPERVISOR DECISION: {task_id} has {rejections} rejections. No repair goes out and no new version parks until you rule on the approach. \
+    let choices = if keep {
+        format!("No repair goes out and no new version parks until you rule on the approach. \
              Before writing repair directions, re-derive the design from the source yourself; do not only forward the findings. \
              Then put one line in the request_changes reason or in a decision note: `approach: keep <why the simplest safe version is not enough>`, \
              `approach: simplify` (build the simplest safe version) or `approach: drop`. If you keep it, fix every finding in one repair. \
-             No review named a simplest version? Run verification action=review_prompt task_id={task_id}."
-        )).into(),
+             No review named a simplest version? Run verification action=review_prompt task_id={task_id}.")
+    } else {
+        format!("`approach: keep` no longer releases it. \
+             Put `approach: simplify` (build the simplest safe version) or `approach: drop` in the request_changes reason or in a decision note. \
+             Only the operator can allow another round of the same approach: ask them to run \
+             `cas task recovery-decision --scope <epic of {task_id}> --note \"...\"`, then write `approach: keep <why>`.")
+    };
+    McpError {
+        code: ErrorCode::INVALID_PARAMS,
+        message: crate::gates::tag("G-172", format!("SUPERVISOR DECISION: {task_id} has {rejections} rejections. {choices}")).into(),
         data: Some(serde_json::json!({"rule_id":REPEAT_REVIEW_RULE_ID, "task_id":task_id, "rejection_id":rejection_id, "count":count})),
     }
 }
@@ -327,7 +339,7 @@ pub fn is_repair_hold(error: &McpError) -> bool {
 pub fn lease_claim_error(error: StoreError, fallback: impl FnOnce(StoreError) -> McpError) -> McpError {
     match error {
         StoreError::RepeatReviewRequired { task_id, rejection_id, count, .. } =>
-            repeat_review_refusal(&task_id, Some(&rejection_id), Some(count)),
+            repeat_review_refusal(&task_id, Some(&rejection_id), Some(count), true),
         other => fallback(other),
     }
 }
@@ -442,7 +454,7 @@ fn admitted_transition<T>(
 pub(crate) fn transition_error(root: &Path, task_id: &str, error: StoreError) -> McpError {
     if matches!(&error, StoreError::Parse(reason) if reason == REPEAT_REVIEW_REQUIRED) {
         let latest = latest_repeated_rejection(root, task_id).ok().flatten();
-        return repeat_review_refusal(task_id, latest.as_ref().map(|(id, _, _)| id.as_str()), latest.as_ref().map(|(_, _, count)| *count));
+        return repeat_review_refusal(task_id, latest.as_ref().map(|(id, _, _)| id.as_str()), latest.as_ref().map(|(_, _, count)| *count), true);
     }
     McpError::new(ErrorCode::INVALID_PARAMS, format!("request_changes rejected: {error}"), None)
 }
@@ -465,8 +477,8 @@ fn transition_key(task_id: &str, rejection: &str) -> String {
 }
 
 pub fn settle(root: &Path, task_id: &str) -> anyhow::Result<Option<RepeatHold>> {
-    if approach_ruling_owed(root, task_id, None)?.is_none() { return Ok(None); }
-    let Some((rejection, _, count)) = latest_repeated_rejection(root, task_id)? else {
+    let Some(owed) = approach_ruling_owed(root, task_id, None)? else { return Ok(None) };
+    let Some((rejection, _, _)) = latest_repeated_rejection(root, task_id)? else {
         return Ok(None);
     };
     let store = crate::store::open_task_store(root)?;
@@ -477,7 +489,7 @@ pub fn settle(root: &Path, task_id: &str) -> anyhow::Result<Option<RepeatHold>> 
     let owner = verdict.dispatch_id.as_deref()
         .map(|dispatch| cas_store::get_verification_dispatch(root, dispatch)).transpose()?
         .map(|dispatch| dispatch.owner_agent_id);
-    let detail = enqueue_hold(root, task_id, &rejection, count, owner.as_deref())?;
+    let detail = enqueue_hold(root, task_id, &rejection, &owed.message, owner.as_deref())?;
     Ok(Some(RepeatHold { detail: format!("\n{detail}") }))
 }
 
@@ -499,7 +511,7 @@ pub fn settle_repeated_rejections(root: &Path, now: chrono::DateTime<chrono::Utc
 }
 
 fn enqueue_hold(
-    root: &Path, task_id: &str, verdict: &str, count: u64, owner: Option<&str>,
+    root: &Path, task_id: &str, verdict: &str, owed: &str, owner: Option<&str>,
 ) -> anyhow::Result<String> {
     let agents = crate::store::open_agent_store(root)?.list(None)?;
     let recipient = crate::supervisor_notices::resolve(
@@ -511,9 +523,8 @@ fn enqueue_hold(
         .filter(|line| APPROACH_ANSWERS.iter().any(|answer| line.starts_with(answer)))
         .map(|line| format!("\n{line}")).collect();
     let detail = format!(
-        "{task_id} held after repeated verifier rejections.{}{answers}\n{}",
+        "{task_id} held after repeated verifier rejections.{}{answers}\n{owed}",
         common_failure(root, task_id)?,
-        repeat_review_refusal(task_id, Some(verdict), Some(count)).message
     );
     crate::supervisor_notices::enqueue_keyed(
         root,

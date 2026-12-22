@@ -2,6 +2,8 @@
 
 use super::*;
 
+/// `stall_secs` is the worker's own window: callers scale the base setting with
+/// [`cas_factory::agent_stall_threshold_secs`] first.
 pub fn worker_liveness_for_agent(
     cas_root: &std::path::Path,
     agent: &cas_types::Agent,
@@ -99,11 +101,13 @@ pub fn worker_liveness_for_agent(
     }
     // A provider error ended the turn, so its CI result does not explain the
     // silence. Any other quiet worker waiting for its own push is healthy.
+    // Its turn may still be open, and `WaitingForInput` lets the wake gate type
+    // into the pane, so report it as busy.
     if observation.state == super::super::worker_liveness::Liveness::Stalled
         && !observation.evidence.contains("fatal provider error")
         && let Some(wait) = own_tip_wait(cas_root, agent, &clone_path)
     {
-        observation.state = super::super::worker_liveness::Liveness::WaitingForInput;
+        observation.state = super::super::worker_liveness::Liveness::Executing;
         observation.evidence = format!("{wait}; {}", observation.evidence);
     }
     observation

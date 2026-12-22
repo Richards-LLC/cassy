@@ -1,4 +1,5 @@
 use super::*;
+use cas::ui::factory::director::{Liveness, idle_worker_liveness};
 
 /// cas-9f8e: `worker_status` applies the director's effort-scaled stall window,
 /// and a worker waiting for CI on the tip it pushed is not stalled. All four
@@ -112,7 +113,7 @@ async fn worker_status_does_not_call_a_quiet_xhigh_or_ci_waiting_worker_stalled(
     for (name, state, stalled) in [
         ("quiet-xhigh", "executing", false),
         ("quiet-low", "stalled", true),
-        ("ci-own", "waiting_for_input", false),
+        ("ci-own", "executing", false),
         ("ci-other", "stalled", true),
     ] {
         let block = worker_status_block(&text, name).expect(name);
@@ -120,6 +121,14 @@ async fn worker_status_does_not_call_a_quiet_xhigh_or_ci_waiting_worker_stalled(
             text.contains(&format!("liveness: {state} | {name} ")),
             "{name}:\n{text}"
         );
+        // The director's reader gives the same answer, and never calls an open
+        // turn ended: that would let a wake type into a working pane.
+        let director = idle_worker_liveness(&env.cas_root, name).expect("director observation");
+        let expected = match stalled {
+            true => Liveness::Stalled,
+            false => Liveness::Executing,
+        };
+        assert_eq!(director.state, expected, "{name}: {}", director.evidence);
         assert_eq!(block.contains("⚠ STALLED"), stalled, "{name}:\n{block}");
         assert_eq!(
             block.contains("waiting on reminder"),

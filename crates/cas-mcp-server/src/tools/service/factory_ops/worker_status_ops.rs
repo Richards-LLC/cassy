@@ -1356,9 +1356,10 @@ impl CasService {
                         has_active_work,
                     );
                 // The liveness row owns the verdict: a provider error stays stalled.
-                let waiting = liveness_rows.iter().any(|(name, row)| name == &agent.name
-                    && row.state == super::super::worker_liveness::Liveness::WaitingForInput);
-                let own_tip_wait = (stalled && waiting)
+                let healthy = liveness_rows.iter().any(|(name, row)| name == &agent.name
+                    && matches!(row.state, super::super::worker_liveness::Liveness::Executing
+                        | super::super::worker_liveness::Liveness::WaitingForInput));
+                let own_tip_wait = (stalled && healthy)
                     .then(|| own_tip_wait(&self.inner.cas_root, agent, clone_path.as_deref()?.as_ref()))
                     .flatten();
                 stalled &= own_tip_wait.is_none();

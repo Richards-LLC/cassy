@@ -753,6 +753,7 @@ pub fn idle_worker_liveness(
         .unwrap_or_default()
         .factory()
         .stall_threshold_secs as i64;
+    let threshold = cas_factory::agent_stall_threshold_secs(agent, threshold);
     Some(integration::host().worker_liveness_for_agent(cas_root, agent, chrono::Utc::now(), threshold))
 }
 

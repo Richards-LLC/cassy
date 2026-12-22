@@ -37,32 +37,54 @@ When a new Claude Code version ships:
 | ✅ no action | Reviewed; Cassy unaffected or already insulated |
 | 🟢 already covered | Cassy already does the equivalent on its own surface |
 | 👀 opportunity | Not required, but a cleaner path Cassy could adopt — tracked, not urgent |
+| 🔧 change needed | Cassy is wrong or will break; not fixed yet (the entry cites the code) |
 | 🔧 fix shipped | Required a Cassy change; landed (link commit/version) |
 | 🏗 EPIC | Large enough to warrant a factory EPIC (link epic note) |
 | ⏭ n/a | Internal / no user-facing surface |
 
 ## Version status
 
-- **Cassy validated against:** Claude Code **2.1.280**, with the complete isolated
-  factory matrix recorded in
-  `crates/cas-pty/conformance/claude-code-2.1.280-2026-09-23.json`.
-- **Locally installed:** **2.1.332** (`2.1.332 (Claude Code)`, checked 2026-12-07); npm
-  `@anthropic-ai/claude-code` reports **2.1.337** as latest, five patches newer.
-- **Latest reviewed:** **2.1.332**. Changelog sections for **2.1.286–2.1.332** were triaged on
-  2026-12-07 (task cas-2aec). The official changelog has no section for **2.1.297, 2.1.298, 2.1.313,
-  2.1.315, 2.1.320 and 2.1.324**; they are recorded as source gaps, not invented. Items from the five
-  newer releases that touch Cassy are noted in one block above the 2.1.332 entry.
-- **Gap:** the installed version is 52 patches beyond the validated **2.1.280** pin. The sweep recorded in the entries below
-  is source review against Cassy's code; it does not establish a new live conformance receipt. Follow-ups
-  from it: cas-d506 (PreToolUse `onFailure`), cas-6582 (`peer_transcript` and new transcript records),
-  cas-7323 (verifier quota wording), cas-2c0f (MCP `alwaysLoad`).
+- **Cassy validated against:** Claude Code **2.1.337**, receipt
+  `crates/cas-pty/conformance/claude-code-2.1.337-2026-12-07.json`.
+- **Locally installed (soundwave):** **2.1.355** (`2.1.355 (Claude Code)`, checked 2026-12-22); npm
+  `@anthropic-ai/claude-code` also reports **2.1.355** as latest.
+- **Latest reviewed:** **2.1.355**. Sections for **2.1.333–2.1.355** were triaged on 2026-12-22
+  (task cas-4bc68db3). The official changelog has no section for **2.1.338, 2.1.342, 2.1.343 and
+  2.1.344**, and npm published none of them; they are recorded as source gaps, not invented.
+- **Receipt: renew it.** The installed version is 18 patches past the 2.1.337 receipt, and those releases
+  changed the auto-compact window, folder trust under `IS_DEMO` and the hook payload. `cas factory doctor`
+  accepts any version at or above the receipt (`cas-cli/src/cli/factory/doctor.rs:1097`), so nothing warns.
+  The receipt has no row for when Claude compacts; add one. This sweep is source review plus the live
+  checks named below, not a conformance run.
 
 ## Index
 
 | CC version | Headline | Cassy verdict | Pointer |
 | ------------ | ---------- | ------------- | --------- |
-| 2.1.333–2.1.337 | Newer than installed (npm latest 2.1.337); partial read, nothing needing action | ✅ / 🟢 | this doc |
-| 2.1.332 (installed) | MCP-served skills (beta) · `PreSkillShellCommand` hook · hook/MCP flood hardening · usage-limit text fixes | 🟢 / ✅ | this doc |
+| 2.1.355 (installed) | Bug-fix rollup | ⏭ n/a | this doc |
+| 2.1.354 | Opus 5.6 and Sonnet 5.6 defaults · effort starts at medium · `claude -p` exit fixes | 🟢 / ✅ | this doc |
+| 2.1.353 | MCP skills GA · `x-api-key` change behind a proxy · HTTP MCP reconnect fixes | 🟢 / ✅ | this doc |
+| 2.1.352 | Commands moved to the background look empty to `PostToolUse` · transcript growth fix | 🔧 needed / 🟢 | this doc |
+| 2.1.351 | Bug-fix rollup | ⏭ n/a | this doc |
+| 2.1.350 | Bug-fix rollup | ⏭ n/a | this doc |
+| 2.1.349 | Long `sleep` runs, then moves to the background · 64 subagents at once · file-watch fix | 🔧 needed / 🟢 | this doc |
+| 2.1.348 | `UserPromptSubmit` attachments · process-ID reuse fix · config restore switch | 🟢 / ✅ | this doc |
+| 2.1.347 | `~/.claude` instructions stop loading under `CLAUDE_CONFIG_DIR` · `rm` guard on `PATH` | 👀 / 🟢 | this doc |
+| 2.1.346 | Long timeouts honored in `claude -p` · `mcp get` hides secrets · "Prompt is too long" fix | 🟢 / ✅ | this doc |
+| 2.1.345 | Hooks receive `model` and window size · failed background hooks are visible | 👀 / 🟢 | this doc |
+| 2.1.344 | No section in Anthropic's official changelog | ⏭ source gap | this doc |
+| 2.1.343 | No section in Anthropic's official changelog | ⏭ source gap | this doc |
+| 2.1.342 | No section in Anthropic's official changelog | ⏭ source gap | this doc |
+| 2.1.341 | `IS_DEMO` asks for folder trust · `claude -p` stops on another account's session | 🟢 / ✅ | this doc |
+| 2.1.340 | Resume and transcript-save fixes · 64 KB frontmatter limit | 🟢 / ✅ | this doc |
+| 2.1.339 | Prompt before continuing on another account · Stop hook reply fix · precompiled binaries | 👀 / 🟢 | this doc |
+| 2.1.338 | No section in Anthropic's official changelog | ⏭ source gap | this doc |
+| 2.1.337 | `built_in` MCP detail for hooks · unchecked auto-mode actions fail `claude -p` | ✅ / 🟢 | this doc |
+| 2.1.336 | Status line percentage counts against the auto-compact window | 🔧 needed / ✅ | this doc |
+| 2.1.335 | `Interrupt` hook event · transcript result kept on SIGTERM | ✅ / 🟢 | this doc |
+| 2.1.334 | **Auto-compact near 400K on 1M models** | 🔧 needed / ✅ | this doc |
+| 2.1.333 | Agent-team inbox fixes · `asyncRewake` loop cap · tool-list flag parsing | 🟢 / ✅ | this doc |
+| 2.1.332 | MCP-served skills (beta) · `PreSkillShellCommand` hook · hook/MCP flood hardening · usage-limit text fixes | 🟢 / ✅ | this doc |
 | 2.1.331 | `PermissionDenied` retry wording · Stop/SubagentStop transcript timing · MCP hang fixes | 🟢 / ✅ | this doc |
 | 2.1.330 | Enterprise Admin Console sign-in · subagent MCP lifetime · `--continue` timestamp fix | 🟢 / ✅ | this doc |
 | 2.1.329 | Hook-failure semantics (`onFailure`) · `--help` pipe truncation fix · Code Mode starts with flags off | 👀 cas-d506 / 🟢 / ✅ | this doc |
@@ -227,19 +249,229 @@ When a new Claude Code version ships:
 
 ## Entries
 
-### 2.1.333–2.1.337 — newer than the installed version (partial read, no verdict row per release)
+### 2026-12-22 — installed 2.1.355 live check (not a release entry)
 
-Reviewed 2026-12-07. npm `@anthropic-ai/claude-code` latest is 2.1.337; the host runs 2.1.332. Only the items below were read, so the other items in those releases stay unreviewed until the host upgrades.
+Measured on soundwave while reviewing 2.1.333–2.1.355. Actions are ranked by what a user would notice.
 
-- **2.1.337: launches stopped when `--allowedTools`/`--tools` held an old tool name or a bare `*` (a 2.1.333 regression).** → ✅ **no action.** Cassy's production launches pass neither flag (`--allowed-tools` exists only in the `cas-claude` builder, `crates/cas-claude/src/lib.rs:154`; extraction callers set only model, max-turns and effort, `cas-cli/src/extraction/mod.rs:54,101`). The worker flag is `--disallowedTools` (`pty.rs:1493-1500`), which the note does not name; after an upgrade, still confirm every name it lists (`Workflow`, `ScheduleWakeup`, `ReportFindings`, `ListAgents`, `AskUserQuestion`, `SendMessage`) exists in the new build (unverified).
-- **2.1.337: with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set, each terminal title costs a model request; `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` stops it.** → 🟢 **already covered.** Cassy sets both for workers (`pty.rs:1337`, `2373`).
-- **2.1.337: `claude -p`/SDK runs end `is_error:true`, exit 1 when auto mode could not check an action (`CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` opts out).** → ✅ **no action.** Cassy's one-shot `--print` runs pass no permission mode (`crates/cas-claude/src/lib.rs:129-165`); watch only if a user's default mode becomes auto.
-- **2.1.336: status line `used_percentage`/`remaining_percentage` now count against the auto-compact window.** → ✅ **no action.** Cassy's snapshot reads only `rate_limits.*.used_percentage` (`cas-cli/src/cli/limits.rs:67,95`) and derives context bands from transcript usage (`factory_ops.rs:13524-13566`).
-- **2.1.335: new `Interrupt` hook event (person, other session or system).** → ✅ **no action.** No Cassy gap, and Cassy registers no hook it would replace.
+1. **Broken today: Claude compacts before Cassy's checkpoint or clear can run.** All 60 automatic
+   compactions found in Cassy project transcripts from 2.1.339 to 2.1.355 fired at 361K–377K input tokens; one on
+   2.1.330 fired at 966K. Cassy records the raw window from the status line
+   (`cas-cli/src/cli/statusline.rs:224-226`; all 201 stored windows say 1,000,000) and takes a percentage
+   of it (`crates/cas-workflow/src/worker_lifecycle.rs:426`,
+   `crates/cas-workflow/src/supervisor_auto_clear.rs:165`): 800K by default, 600K with this project's
+   settings. Neither is reachable. Fix: launch with a known window (`--autocompact <tokens>` is in the
+   installed `--help`; the launch args are built at `crates/cas-pty/src/pty.rs:1382-1475`) and measure
+   against that number.
+2. **Broken today: every successful Claude commit is read as a failed one.** The hook needs
+   `tool_response.exitCode` and treats a missing one as 1
+   (`crates/cas-hooks/src/handlers/handlers_events/attribution.rs:198-204`; same test at `codemap.rs:62` and
+   `handlers_middle/post_tool.rs:1362`). A payload captured on 2.1.355 from a real `git commit` has no
+   `exitCode`. So the task's commit anchor, file-to-commit links and stale-doc marks are never recorded from a
+   Claude commit: this project's store has 14,767 file changes, none linked to a commit, and all 4,739
+   commit links came from the history indexer. The gap predates this range (the captured fixture at
+   `crates/cas-core/src/hooks/types.rs:1472` lacks it too). The same payload now carries
+   `gitOperation.commit.sha`, a better source than parsing stdout.
+3. **Broken today: a worker's context size often reads as unknown.** Cassy looks for the last usage record in
+   the final 8 KB of the transcript
+   (`crates/cas-mcp-server/src/tools/service/factory_ops/context_tracking.rs:290`). Claude now writes other
+   large records after it (`call-started`, `api-request-blob`, hook attachments): in 13 of the 40 newest
+   worker transcripts the last usage record sat further back. Those checks return nothing, so action 1
+   needs this too. Fix: read a larger tail, as the neighbouring readers do (256 KB, `transcripts.rs:690`).
+4. **Broken today, small: a command Claude moves to the background by itself is not counted as running.**
+   Cassy only tracks calls launched with `run_in_background: true`, and matches "Command running in background
+   with ID:" (`crates/cas-mcp-server/src/tools/service/worker_liveness.rs:104,119`). An automatic move says
+   "was moved to the background (ID: …)". 9 of 227 background commands in those 40 transcripts were moves, so
+   that worker can look idle while its command runs.
+5. **Missing something useful: switching accounts adds a question.** See 2.1.339.
+
+### 2.1.355 — bug-fix rollup
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21355).
+
+The whole entry is "Bug fixes and reliability improvements". → ⏭ **n/a.** Nothing specific to check.
+
+### 2.1.354 — Opus 5.6 and Sonnet 5.6 defaults · `claude -p` exit fixes
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21354).
+
+- **Opus 5.6 and Sonnet 5.6 become the defaults, and saved 5.5 picks move to them.** → 🟢 **already covered.** Cassy's stock recipes already name `claude-opus-5-6` and `claude-sonnet-5-6` (`cas-cli/src/builtins/skills/cas-supervisor/references/model-selection.md:9,18`), and launches pass the full ID (`crates/cas-pty/src/pty.rs:1406-1409`).
+- **Effort starts at medium on the 5.6 models; levels saved for 5.5 do not carry over.** → ✅ **no action.** Cassy passes `--effort` whenever its routing resolved one (`pty.rs:1416-1420`). A plain `cas claude` session does start at medium: this host's saved per-model levels cover only Fable 5.1 and Opus 5.5.
+- **`mcp_tool` hooks retry and may run twice; `SubagentStop` can no longer block structured output.** → ✅ **no action.** Every Cassy hook is a `command` hook (`cas-cli/src/cli/hook/config_gen.rs`).
+- **`claude -p` fixes: exit 1 after a late usage-limit update, no reply on SIGTERM, staying open after background work, `--json-schema` success on a filtered reply (2.1.353 regression).** → 🟢 **host reliability win** for the one-shot runs in `crates/cas-claude/src/lib.rs` and the automatic verifier.
+- **Sign-in fixes: a leftover `.oauth_refresh.lock` no longer causes 401 on every prompt; idle sessions no longer log out on a brief laptop wake.** → 🟢 **host reliability win.** Cassy never touches that lock.
+- **Worktree fixes: deleting one background session no longer removes another's uncommitted work; a resumed subagent no longer edits the main checkout.** → ✅ **no action.** Cassy creates and removes worker worktrees itself.
+- **`/usage` Stats counted a response two to three times.** → 🟢 **already covered.** Cassy keys Claude usage by message ID (`crates/cas-workflow/src/supervisor_message_wakes.rs:694`).
+
+### 2.1.353 — MCP skills GA · proxy key header · MCP reconnect fixes
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21353).
+
+- **With `ANTHROPIC_AUTH_TOKEN` and a custom `ANTHROPIC_BASE_URL`, `x-api-key` is no longer sent unless an API key sets it.** → ✅ **no action.** Cassy's gateway launches set exactly that pair (`crates/cas-pty/src/pty.rs:2936`, `crates/cas-mux/src/gateway.rs:307`), and the gateway accepts the bearer token: this review ran on 2.1.355 through it.
+- **HTTP MCP fixes: calls no longer fail when only the notification stream drops, servers that forget a session reconnect, a call no longer runs twice after another request's credentials are rejected.** → 🟢 **host reliability win** for proxied HTTP servers; the `cas` server itself is stdio.
+- **Skills from MCP servers are generally available.** → ✅ **no action.** Cassy delivers skills as files and through its own `skill` tool.
+- **`disableAllHooks` in user settings now beats a project's `.claude/settings.json`.** → ✅ **no action.** Cassy never writes that key; a user who sets it means it.
+- **`find` with both `-prune` and `-delete` is refused.** → ✅ **no action.** Protective, and the refusal names the reason.
+- **Idle compaction no longer repeats after every pause while freeing almost nothing.** → 🟢 **host reliability win** for idle supervisors with many tools.
+
+### 2.1.352 — commands moved to the background · transcript growth
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21352).
+
+- **With telemetry off, a command over a minute old moves to the background when a subagent has a message, and `PostToolUse` sees an empty success for it.** → 🔧 **change needed (actions 2 and 4).** Workers run with telemetry off (`crates/cas-pty/src/pty.rs:2525`), so they are in this group. A commit moved this way has no output to read; when fixing the commit hook, treat `backgroundTaskId` as unfinished, not as success.
+- **Very long transcripts no longer grow by gigabytes from a tool-call list saved at every compaction.** → 🟢 **host reliability win.** Workers compact more often now (action 1), so this matters more.
+- **Headless sessions no longer lose the earlier conversation on resume; a message sent after `/clear` while Claude works is no longer lost.** → 🟢 **host reliability win** for Cassy's supervisor auto-clear.
+- **`claude -p` results no longer hold only the last part of the answer.** → 🟢 **host reliability win** for one-shot runs.
+- **Subscription sessions will send some requests under `/v1/messages/`.** → ✅ **no action.** Cassy sets only the base URL and filters no paths.
+
+### 2.1.351 — bug-fix rollup
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21351).
+
+The whole entry is "Bug fixes and reliability improvements". → ⏭ **n/a.** Nothing specific to check.
+
+### 2.1.350 — bug-fix rollup
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21350).
+
+The whole entry is "Bug fixes and reliability improvements". → ⏭ **n/a.** Nothing specific to check.
+
+### 2.1.349 — long sleeps run · more subagents at once
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21349).
+
+- **A long `sleep` now runs instead of being blocked, moves to the background at its timeout, and gives `PostToolUse` little or no output.** → 🔧 **change needed (action 4).** More worker waits now end in an automatic move, which `worker_liveness.rs:104,119` does not recognize.
+- **Up to 64 subagents can run at once, up from 20 (32 on hosts with 4 GB or less).** → ✅ **no action — watch.** Cassy sets no limit; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` is the switch if one worker ever loads the host.
+- **Linux: Claude no longer uses up the system's file watches ("No space left on device").** → 🟢 **host reliability win** on a host with many worktrees.
+- **After a crash, a resumed session is told a command may already have run.** → 🟢 **host reliability win.**
+- **`git status`, `diff` and `log` ask first where only an inner folder is trusted.** → ✅ **no action.** Workers bypass prompts (`pty.rs:1400-1403`) and Cassy trusts each worktree's own top folder.
+
+### 2.1.348 — hook attachments · process safety
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21348).
+
+- **`UserPromptSubmit` hooks receive `attachments` with a file path per image.** → ✅ **no action.** An extra field; Cassy's prompt hook uses the text.
+- **Stopping a hook, status line or command could end an unrelated process that reused its ID; `pkill -f` no longer ends its own shell.** → 🟢 **host reliability win** on a busy factory host.
+- **A slow commit or push is no longer moved to the background when a subagent reports back.** → 🟢 **host reliability win.** Narrowed again by 2.1.352 for sessions with telemetry off.
+- **The usage-limit message no longer repeats each time a notice wakes Claude.** → ✅ **no action.** Cassy matches the record's `rate_limit` error as well as its wording (`crates/cas-mcp-server/src/tools/service/factory_ops/transcripts.rs:737-738`). No limit record on 2.1.354 or later was available to test.
+- **`CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP` lets `claude -p` restore a damaged `~/.claude.json`.** → ✅ **no action.** Cassy writes that file through a lock, a temp file and a rename (`crates/cas-pty/src/claude_trust.rs:12-22`).
+
+### 2.1.347 — `CLAUDE_CONFIG_DIR` instructions · `rm` guard
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21347).
+
+- **Breaking: with `CLAUDE_CONFIG_DIR` set, instructions in `~/.claude` stop loading.** → 👀 **opportunity.** Named accounts already get `CLAUDE.md`, but the shared list has no `rules` (`cas-cli/src/cli/claude.rs:367-376`), so someone who keeps `~/.claude/rules` loses them under a named account. This host has no such folder and every account here links `CLAUDE.md`.
+- **A guard refuses `rm` on the home folder, the disk or a system folder, even inside a script.** → 🟢 **already covered, and compatible.** Claude puts a folder holding only an `rm` wrapper first on `PATH` (seen live, ahead of `~/.cas/bin`), so it hides no Cassy command. Cassy's own delete guard still runs first.
+- **`SessionStart` hooks no longer re-add the same `CLAUDE_ENV_FILE` lines at each resume and compaction; after `/compact` Claude is no longer told to carry on with its last task and ask nothing.** → 🟢 **host reliability win.**
+- **`$N` in skills is one digit, and prices such as `$20` survive.** → ✅ **no action.** No built-in Cassy skill uses positional arguments.
+
+### 2.1.346 — timeouts · MCP output
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21346).
+
+- **Commands with a `timeout` over 10 minutes are no longer stopped early in `claude -p`.** → 🟢 **host reliability win.**
+- **`claude mcp get` hides secrets; background MCP results over 50,000 characters go to a file.** → ✅ **no action.** Cassy never reads `claude mcp get`, and its own replies are far smaller.
+- **Conversations no longer fail with "Prompt is too long" after a large `CLAUDE.md` change; summaries are no longer cut off.** → 🟢 **host reliability win.**
+- **Auto mode checks edits to scripts that hooks run; a failed skill prompt exits 1 in `claude -p`.** → ✅ **no action.** Cassy hooks call the `cas` binary, not a script, and its one-shot runs invoke no skill.
+
+### 2.1.345 — window size in hooks · visible hook failures
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21345).
+
+- **Tool, permission and Stop hooks receive `model` and `context_window.context_window_size`.** → 👀 **opportunity, with a limit.** It would replace the status line as Cassy's source of the window, but a live 2.1.355 payload says 1,000,000, the raw size, so it does not fix action 1.
+- **Background hooks no longer fail silently.** → 🟢 **diagnostic win.** Cassy's `PostToolUse`, `SubagentStop` and `SessionEnd` hooks are asynchronous in user settings.
+- **Claude no longer ends an unrelated program when it stops a local MCP server; long local MCP calls survive a sleep.** → 🟢 **host reliability win** for the stdio `cas` server.
+- **Worktree sessions no longer refuse ordinary loops and `source`; parallel subagents no longer wait on a slow `git status`.** → 🟢 **host reliability win.**
+- **Auto mode ignores approvals from skill hooks and no longer auto-approves sandboxed Bash.** → ✅ **no action.** Workers run in bypass mode.
+
+### 2.1.344 — official changelog source gap
+
+No section in the official changelog and no npm release under this number, checked 2026-12-22. ⏭ Nothing to review.
+
+### 2.1.343 — official changelog source gap
+
+No section in the official changelog and no npm release under this number, checked 2026-12-22. ⏭ Nothing to review.
+
+### 2.1.342 — official changelog source gap
+
+No section in the official changelog and no npm release under this number, checked 2026-12-22. ⏭ Nothing to review.
+
+### 2.1.341 — folder trust in demo mode · account check in `claude -p`
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21341).
+
+- **`IS_DEMO` sessions now ask for folder trust unless `hasTrustDialogAccepted` is set.** → 🟢 **already covered.** Factory launches set `IS_DEMO` (`crates/cas-pty/src/pty.rs:1321`), and Cassy records that exact field first or refuses to launch (`crates/cas-mux/src/backend/claude.rs:91-113`). This worker started on 2.1.355 with no dialog. The comments at `pty.rs:1313` and `claude_trust.rs:5` still say demo mode skips the dialog.
+- **`claude -p` stops before continuing another account's session (`--allow-account-switch` opts out).** → ✅ **no action.** Cassy's one-shot runs never resume.
+- **Key hints in dialogs are lower case.** → 🟢 **already covered.** Cassy lowercases a screen row before matching it (`crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/delivery_probes.rs:122-124`).
+- **Compaction writes the summary directly and no longer fails with many large images.** → 🟢 **host reliability win.**
+- **Claude no longer undoes another program's edit to `settings.json`.** → 🟢 **host reliability win.** Cassy writes that file too.
+
+### 2.1.340 — resume and transcript fixes
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21340).
+
+- **Messages are no longer missing after Claude is killed mid-reply; `claude -p` warns when it cannot save its transcript; Claude no longer hangs when git does not respond.** → 🟢 **host reliability win.** Cassy reads those transcripts and recycles workers by ending the process.
+- **Project skills, commands and agents with over 64 KB of frontmatter no longer load.** → ✅ **no action.** Cassy's hold a short name and description.
+- **Auto mode may block MCP browser actions; accept-edits mode asks before `mv`.** → ✅ **no action.** Workers use neither mode.
+
+### 2.1.339 — account prompt · Stop hook fix · new binaries
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21339).
+
+- **The terminal asks before a conversation continues on a different account; `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` turns that off.** → 👀 **opportunity (action 5).** Cassy tells a user at a limit to run `cas claude --bare <profile> --continue` (`cas-cli/src/cli/claude.rs:192`), and accounts share one `projects` folder, so that path meets the question. The user already chose the account; Cassy could set the variable in `configure_profile_command` (`claude.rs:214`). Factory workers start new sessions and never see it. From the changelog; not run live.
+- **Stop hooks no longer receive an earlier turn's reply in `last_assistant_message`.** → 🟢 **host reliability win** for Cassy's Stop hook.
+- **Binaries are compiled ahead of time and need a stack limit of at least 540 KB; they may not start with `vm.overcommit_memory=2`.** → ✅ **no action.** This host has 8 MB and 0, and Cassy lowers only the process-count limit (`crates/cas-pty/src/pty.rs:2594`).
+- **Numeric variables accept units (`64k`).** → ✅ **no action.** Cassy passes plain numbers.
+
+### 2.1.338 — official changelog source gap
+
+No section in the official changelog and no npm release under this number, checked 2026-12-22. ⏭ Nothing to review.
+
+### 2.1.337 — auto-mode exit code · old tool names
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21337).
+
+- **Launches no longer stop on an old tool name or bare `*` in `--allowedTools`/`--tools` (2.1.333 regression).** → ✅ **no action.** Cassy's factory launches pass `--disallowedTools` (`crates/cas-pty/src/pty.rs:1470`); this worker started on 2.1.355 with the full list.
+- **Each terminal title costs a model request when nonessential traffic is off, unless `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` is set.** → 🟢 **already covered** (`pty.rs:1310`).
+- **`claude -p` exits 1 when auto mode could not check an action.** → ✅ **no action.** Cassy's one-shot runs do not use auto mode.
+- **Most notices start with a ∷ mark.** → ✅ **no action.** Cassy finds the prompt by `❯` and its ruled lines (`crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/delivery_wakes.rs:1724-1729`).
+
+### 2.1.336 — status line percentage
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21336).
+
+- **`used_percentage` now counts against the auto-compact window; `context_window_size` stays the full window.** → 🔧 **change needed (action 1).** Cassy reads only the full size (`cas-cli/src/cli/statusline.rs:295-296`). The percentage is the one status line field that reflects the smaller window.
+- **A line now says when automatic compaction gives up; the usage-limit message no longer repeats per finished agent.** → ✅ **no action.** Display only.
+- **Resumed conversations no longer miss their last messages after a kill with telemetry off.** → 🟢 **host reliability win.** Workers run that way.
+
+### 2.1.335 — `Interrupt` hook event
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21335).
+
+- **A new `Interrupt` hook event says whether a person, another session or the system stopped the turn.** → ✅ **no action.** Cassy registers no hook it would replace.
+- **A running command's result is kept in the transcript when `claude -p` gets SIGTERM; `~/.claude.json` is no longer reset after a disk error.** → 🟢 **host reliability win.** The second file holds the trust Cassy records.
+- **Starting several worktree agents at once no longer fails on `commondir`.** → ✅ **no action.** Cassy creates its own worktrees.
+
+### 2.1.334 — auto-compact near 400K
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21334).
+
+- **Auto-compact's automatic setting moves to about 400K on most 1M models. It was rolling out, and already on with telemetry off.** → 🔧 **change needed (action 1).** Workers run with telemetry off, so they got it at once; sessions in the main checkout show it too, from 2.1.339. Cassy's thresholds assume the full window (`crates/cas-workflow/src/worker_lifecycle.rs:426`, `supervisor_auto_clear.rs:165`).
+- **`/config` gains an auto-compact window row.** → ✅ **no action.** Cassy can use the flag instead.
+- **Settings replaced just as Claude starts watching them are noticed; false "Prompt is too long" errors after an output limit are fixed.** → 🟢 **host reliability win.**
+
+### 2.1.333 — agent-team inboxes · hook wake cap
+
+Reviewed 2026-12-22. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21333).
+
+- **Agent-team inboxes no longer lose messages during a write, and a teammate no longer repeats turns over an unreadable inbox.** → 🟢 **host reliability win.** Cassy writes the same inbox files (`crates/cas-factory-runtime/src/factory/daemon/runtime/teams.rs:5`).
+- **An `asyncRewake` hook that keeps exiting 2 stops after 8 wakes.** → ✅ **no action.** Cassy registers none.
+- **`--allowedTools` and `--tools` reject some lists split over several values.** → ✅ **no action.** Cassy passes its one tool list as a single value (`crates/cas-pty/src/pty.rs:1470-1476`).
+- **The first prompt continues after 30 seconds when `git status` stalls; a build creating many files no longer drives memory and CPU up on Linux.** → 🟢 **host reliability win** on a loaded build host.
+- **Compaction no longer re-attaches uploaded files and saved tool results.** → ✅ **no action.** Claude reads them again when needed; Cassy's handoffs name paths.
 
 ### 2.1.332 — MCP-served skills (beta) · `PreSkillShellCommand` hook · hook/MCP flood hardening · usage-limit text fixes
 
-Reviewed 2026-12-07 (locally installed version). Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21332).
+Reviewed 2026-12-07 (installed version at the time). Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21332).
 
 - **A hook that prints output without end no longer freezes or balloons memory; a blocked/failed hook's log over about 50,000 characters is shortened; a permission rule or hook condition with several wildcards no longer freezes on a long command; a local MCP server flooding stdout no longer freezes the terminal or ignores Ctrl+C; large-tool-list MCP servers use less startup memory.** → 🟢 **host reliability win.** Every Cassy hook is a `cas hook <Event>` command (`cas-cli/src/cli/hook/config_gen.rs`) and the `cas` MCP server is a local stdio server (`.mcp.json`, `config_gen.rs:675-714`), so both sit in the repaired paths. Source review; not run live.
 - **A new `PreSkillShellCommand` hook event can refuse a skill's inline shell commands; on 2.1.331 and older a settings file naming it opens a dialog at start.** → ✅ **no action.** Cassy registers no such event (`config_gen.rs` lists the exact set it writes). Reason to remember: if Cassy ever registers it, gate the write on the installed version, because older Claude opens a dialog.

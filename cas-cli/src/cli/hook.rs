@@ -20,6 +20,8 @@ use crate::cli::hook::config_gen::{
 pub(crate) mod config_gen;
 mod agy_adapter;
 mod native_pre_tool;
+mod returned_delivery;
+pub(crate) use returned_delivery::returned_delivery_tips;
 pub use native_pre_tool::{execute_native_pre_tool_use, is_native_codex_pre_tool};
 pub use crate::cli::hook::config_gen::{
     configure_mcp_server, global_has_cas_hooks, provision_codex_project,
@@ -287,20 +289,6 @@ fn execute_worker_release_cut() -> anyhow::Result<()> {
         .any(|task| task.labels.iter().any(|label| label == "release-cut") && assigned_to(&root, task, &worker));
     anyhow::ensure!(assigned, "release cut: worker '{worker}' has no InProgress task labelled release-cut");
     Ok(())
-}
-
-/// cas-c730 / GH #1912: reviewed delivery tips a request_changes or merge-conflict
-/// return declined, among those `tip` carries. H-40 keeps each reachable from a
-/// rewritten branch; the returned task's start names them before proof work.
-pub(crate) fn returned_delivery_tips(
-    git: &crate::worktree::GitOperations,
-    task: &cas_types::Task,
-    tip: &str,
-) -> Vec<String> {
-    task.deliverables.declined_factory_anchors().iter()
-        .filter(|anchor| git.is_ancestor(anchor, tip))
-        .cloned()
-        .collect()
 }
 
 /// Persist a pre-push guard refusal without making the guard depend on the

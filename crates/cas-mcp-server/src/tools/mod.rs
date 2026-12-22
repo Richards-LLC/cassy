@@ -18,6 +18,9 @@ use crate::types::{
     VerificationStatus, VerificationType, WorktreeStatus,
 };
 
+mod epic_branch;
+pub use epic_branch::epic_branch_name;
+
 // Include all request types
 pub mod types;
 pub use types::*;
@@ -213,34 +216,6 @@ pub(super) fn sort_blocked_tasks(
 // ============================================================================
 // Branch Name Helper
 // ============================================================================
-
-/// Convert a title to a branch-safe slug for epic branches
-///
-/// Creates branch names like `epic/add-user-authentication` from titles.
-fn slugify_for_branch(title: &str) -> String {
-    title
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { '-' })
-        .collect::<String>()
-        .split('-')
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
-        .chars()
-        .take(50)
-        .collect()
-}
-
-/// Return the canonical branch name for a newly-created epic.
-///
-/// Keep the task id outside the truncated title slug so two long titles cannot
-/// silently collide, and so every creator/consumer agrees on the same ref.
-pub fn epic_branch_name(title: &str, epic_id: &str) -> String {
-    let slugified = slugify_for_branch(title);
-    let slug = slugified.trim_end_matches('-');
-    format!("epic/{slug}-{}", epic_id.trim())
-}
 
 // ============================================================================
 // Epic Merge Check Helper

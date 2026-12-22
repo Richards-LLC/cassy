@@ -13,6 +13,8 @@ use crate::tools::core::workflow_bindings::run_harness;
 
 use super::super::verification_tools::{INVALID_VERIFICATION_ISSUES, VERDICT_APPROACH_REQUIRED, VERDICT_COVERAGE_REQUIRED};
 
+use super::verdict::{ACCOUNTS_EXHAUSTED_CODE, refusal_code};
+
 mod prompt;
 mod rejection;
 mod reviewer;
@@ -679,10 +681,6 @@ pub fn retry_for_code(message: &str) -> Retry {
     }
 }
 
-fn refusal_code(message: &str) -> &str {
-    message.split_once(':').map_or(message, |(code, _)| code).trim()
-}
-
 /// A store refusal with its code, by the typed error: contention is named
 /// `verifier_factory_store_busy`, everything else keeps its own text.
 pub(super) fn store_refusal(error: &cas_store::StoreError) -> String {
@@ -1197,17 +1195,6 @@ pub(crate) fn retry_call(root: &Path, dispatch: &VerificationDispatch) -> String
         ),
         None => format!("{prefix}task action=close id={}", dispatch.task_id),
     }
-}
-
-/// The other supported route. A native Task/Agent child on the supervisor's
-/// MCP connection shares its caller and cannot record this verdict.
-pub fn direct_verdict(dispatch: &VerificationDispatch) -> String {
-    format!(
-        "For mechanical evidence only, the registered supervisor may record it directly: {}verification action=add task_id={} dispatch_id={} status=approved|rejected summary=\"<review and verdict>\" (a rejection also needs coverage). Do not spawn a native Task/Agent verifier; it shares your MCP caller and cannot record.",
-        crate::tools::core::guidance::supervisor_prefix(),
-        dispatch.task_id,
-        dispatch.id,
-    )
 }
 
 /// A dispatch that already holds a verdict, or whose task is terminal, needs no
@@ -1871,13 +1858,6 @@ fn review(
 /// becomes a code verdict. Supervisor and worker turns share the matcher.
 pub use cas_delivery::provider_refusal::PROVIDER_POLICY_REFUSAL;
 pub const PROVIDER_POLICY_CODE: &str = "verifier_provider_policy";
-const ACCOUNTS_EXHAUSTED_CODE: &str = "verifier_accounts_exhausted";
-
-pub fn waiting_on_exhausted_accounts(verdict: &Verification) -> bool {
-    verdict.status == VerificationStatus::SupervisorCall
-        && refusal_code(&verdict.summary) == ACCOUNTS_EXHAUSTED_CODE
-}
-
 fn provider_policy_refusal(output: &[u8]) -> bool {
     String::from_utf8_lossy(output).lines()
         .any(|line| line.trim_start().starts_with("ERROR:")

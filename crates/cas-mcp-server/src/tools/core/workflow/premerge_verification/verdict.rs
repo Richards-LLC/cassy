@@ -1,0 +1,36 @@
+//! What a verifier dispatch and its recorded verdict say to the daemon.
+
+use cas_types::{TaskType, Verification, VerificationDispatch, VerificationStatus, VerificationType};
+
+pub const VERIFIER_FACTORY_STORE_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
+
+pub fn required_verification_type(task_type: TaskType) -> VerificationType {
+    if task_type == TaskType::Epic {
+        VerificationType::Epic
+    } else {
+        VerificationType::Task
+    }
+
+}
+
+pub fn refusal_code(message: &str) -> &str {
+    message.split_once(':').map_or(message, |(code, _)| code).trim()
+}
+
+/// The other supported route. A native Task/Agent child on the supervisor's
+/// MCP connection shares its caller and cannot record this verdict.
+pub fn direct_verdict(dispatch: &VerificationDispatch) -> String {
+    format!(
+        "For mechanical evidence only, the registered supervisor may record it directly: {}verification action=add task_id={} dispatch_id={} status=approved|rejected summary=\"<review and verdict>\" (a rejection also needs coverage). Do not spawn a native Task/Agent verifier; it shares your MCP caller and cannot record.",
+        crate::tools::core::guidance::supervisor_prefix(),
+        dispatch.task_id,
+        dispatch.id,
+    )
+}
+
+pub const ACCOUNTS_EXHAUSTED_CODE: &str = "verifier_accounts_exhausted";
+
+pub fn waiting_on_exhausted_accounts(verdict: &Verification) -> bool {
+    verdict.status == VerificationStatus::SupervisorCall
+        && refusal_code(&verdict.summary) == ACCOUNTS_EXHAUSTED_CODE
+}

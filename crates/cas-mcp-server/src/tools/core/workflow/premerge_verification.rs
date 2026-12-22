@@ -399,7 +399,8 @@ pub mod automatic;
 pub use automatic::{DispatchTiming, run_harness_with_timing};
 #[cfg(unix)]
 pub use automatic::{LaunchError, Retry, retry_for_code};
-pub use automatic::{direct_verdict, waiting_on_exhausted_accounts};
+mod verdict;
+pub use verdict::{VERIFIER_FACTORY_STORE_BUDGET, direct_verdict, required_verification_type, waiting_on_exhausted_accounts};
 pub mod review_scope;
 mod test_receipts;
 pub(crate) use test_receipts::lane_command;
@@ -418,7 +419,6 @@ pub(crate) use factory_launch::launch_with as launch_factory_verifier_with;
 pub use automatic::launch as launch_automatic_verifier;
 
 pub const VERIFIER_FACTORY_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-pub const VERIFIER_FACTORY_STORE_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
 pub mod cycle;
 pub use peer::legacy_peer_approval;
 pub(crate) use carryover::merges_target_only;
@@ -2285,7 +2285,7 @@ impl CasCore {
                     return Err(premerge_verification_refusal(format!(
                         "exact dispatch {} timed out. A registered supervisor must recover it. {} Then the supervisor retries {}factory action=worktree_merge id={} task_id={}. Do not ask the worker to finish an expired review.",
                         dispatch.id,
-                        automatic::direct_verdict(dispatch),
+                        direct_verdict(dispatch),
                         crate::tools::core::guidance::supervisor_prefix(),
                         source,
                         task.id,
@@ -2297,7 +2297,7 @@ impl CasCore {
                 let route = if live {
                     String::new()
                 } else {
-                    format!(" {}", automatic::direct_verdict(dispatch))
+                    format!(" {}", direct_verdict(dispatch))
                 };
                 if matches!(
                     dispatch.state,
@@ -2447,7 +2447,7 @@ impl CasCore {
         }
         let mut error = fail(format!(
             "task {}: merge held on verification dispatch {}.{batch_note} Approval continues the merge automatically; a rejection drops it and wakes you. {}",
-            task.id, dispatch.id, automatic::direct_verdict(&dispatch)
+            task.id, dispatch.id, direct_verdict(&dispatch)
         ));
         error.data = Some(serde_json::json!({
             "reason": "manual_verifier_pending", "dispatch_id": dispatch.id,

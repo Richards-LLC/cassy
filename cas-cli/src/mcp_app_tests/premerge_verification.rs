@@ -19,6 +19,7 @@ use crate::mcp::tools::core::workflow::premerge_verification::{
     inherited_supervisor_call_for_candidate, notify_if_retired, original_candidate_for_dispatch,
     premerge_verification_refusal, premerge_verification_refusal as fail, queued_merge_marker,
     record_queued_merge, refresh_review_target, review_scope, review_target,
+    waiting_on_exhausted_accounts,
 };
 use crate::test_env_guard::TestEnvGuard;
 
@@ -2534,7 +2535,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCC
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().collect::<Vec<_>>(), ["agy"]);
     let spent_verdict = cas_store::get_verification_for_dispatch(&root, &dispatch_all_spent.id).unwrap().unwrap();
     assert_eq!(spent_verdict.status, VerificationStatus::SupervisorCall);
-    assert!(automatic::waiting_on_exhausted_accounts(&spent_verdict));
+    assert!(waiting_on_exhausted_accounts(&spent_verdict));
 
     let _ = std::fs::remove_file(env.home().join(".gemini/antigravity-cli").join(crate::account_selection::EXHAUSTION_MARKER));
     let _ = std::fs::remove_file(claude_home.join(crate::account_selection::EXHAUSTION_MARKER));
@@ -2556,7 +2557,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCC
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
     let missing_verdict = cas_store::get_verification_for_dispatch(&root, &dispatch_missing_agy.id).unwrap().unwrap();
     assert_eq!(missing_verdict.status, VerificationStatus::SupervisorCall);
-    assert!(automatic::waiting_on_exhausted_accounts(&missing_verdict));
+    assert!(waiting_on_exhausted_accounts(&missing_verdict));
 }
 
 #[cfg(unix)]
@@ -2767,7 +2768,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"gw1","status":"SUC
         assert_eq!(verdict.status, VerificationStatus::Approved, "{id}");
         assert_eq!(verdict.provenance, VerificationProvenance::TaskVerifier, "{id}");
         assert_eq!(verdict.summary, expected_summary, "{id}");
-        assert!(!automatic::waiting_on_exhausted_accounts(&verdict), "{id}");
+        assert!(!waiting_on_exhausted_accounts(&verdict), "{id}");
     }
 
     std::fs::write(

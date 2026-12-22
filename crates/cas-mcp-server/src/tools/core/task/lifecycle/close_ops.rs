@@ -80,12 +80,14 @@ use close_context::{
     terminal_close_lock, validate_completion_artifact_path, verdict_close_owner,
 };
 pub use close_context::{close_cycle_verdict};
-pub use close_context::{required_verification_type};
+pub use crate::tools::core::workflow::premerge_verification::required_verification_type;
 pub(crate) use close_context::{ALREADY_CLOSED_PREFIX, as_cassy_merge_close, as_contained_reconcile_close, as_verdict_owner_close, delivery_audit_text_rejection, escape_close_reason_for_quoted_command, light_skip_decision_note, SupervisorAuthorityError};
 pub(super) use close_context::gate_supervisor_authority_error;
 pub use close_context::ParkSource;
 pub mod close_proofs;
-pub use close_proofs::{assembly_proof_line};
+mod assembly_proof;
+pub use assembly_proof::assembly_proof_line;
+use assembly_proof::scoped_proof_receipt_field;
 pub(crate) use close_proofs::{platform_risk_implausibility, retire_no_code_delivery_scope, shared_checkout_has_reviewable_changes, SharedCheckoutReviewScope, validate_supervisor_override};
 pub use close_proofs::VerificationSkipReason;
 use close_proofs::{

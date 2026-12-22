@@ -413,19 +413,19 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
     let review_status = apply_review_policy(submitted, &mut authored_content, &declared_main, &may_block);
     let known_limits = authored_content.issues.iter().filter(|issue| review_issue_is_known_limit(issue)).count();
     authored_content.sanitize_verifier_authored_content();
-    if review_status != submitted {
-        authored_content.summary = format!("{review_status} (finding impact policy).\n{}", authored_content.summary);
-    }
-    if known_limits > 0 {
-        authored_content.summary = format!("Known limits: {known_limits} finding(s) recorded without blocking \
-            (a narrow tail, or outside the lines a repair changed).\n{}", authored_content.summary);
-    }
     // The dispatch-less call only validates shape; the rejection is judged here.
     if review_status == VerificationStatus::Rejected && dispatch.is_some() {
         let task = core.open_task_store().map_err(|e| e.message.to_string())?
             .get(&req.task_id).map_err(|e| e.to_string())?;
         let checked = review_coverage(&task, req.coverage.as_deref())?;
         authored_content.summary = format!("Checked: {checked}\n{}", authored_content.summary);
+    }
+    if review_status != submitted {
+        authored_content.summary = format!("{review_status} (finding impact policy).\n{}", authored_content.summary);
+    }
+    if known_limits > 0 {
+        authored_content.summary = format!("Known limits: {known_limits} finding(s) recorded without blocking \
+            (a narrow tail, or outside the lines a repair changed).\n{}", authored_content.summary);
     }
     if review_status != submitted || known_limits > 0 || review_status == VerificationStatus::Rejected {
         authored_content.sanitize_verifier_authored_content();

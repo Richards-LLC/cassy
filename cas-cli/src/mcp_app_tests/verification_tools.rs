@@ -109,7 +109,7 @@ async fn verification_receipts_budget_approvals_and_keep_rejections_complete() {
         let (_dir, core, task, dispatch) = fixture(&mut env);
         let summary = format!("Review starts. {}Next action: inspect the recorded evidence.", "Evidence. ".repeat(180));
         let mut request = serde_json::json!({
-            "task_id": task.id, "dispatch_id": dispatch.id, "status": status, "summary": summary,
+            "task_id": task.id, "dispatch_id": dispatch.id, "status": status, "summary": summary, "coverage": r#"{"task goal":"findings"}"#,
             "issues": if status == "approved" {
                 r#"[{"category":"maintenance","problem":"Optional improvement","severity":"warning"}]"#
             } else { "[]" },

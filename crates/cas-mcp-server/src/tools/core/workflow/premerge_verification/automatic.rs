@@ -44,7 +44,10 @@ pub fn independent_prompt(core: &CasCore, task: &Task) -> Result<String, String>
 fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, independent: bool) -> Result<String, String> {
     let store = core.open_task_store().map_err(|e| e.to_string())?;
     let parent = store.get_parent_epic(&task.id).map_err(|e| e.to_string())?;
-    let recorded = crate::tools::core::task::lifecycle::report_proof::ReportProof::recorded(&core.cas_root, &dispatch.id)?;
+    // An independent review binds no dispatch, so no proof is recorded for it.
+    let recorded = if independent { None } else {
+        crate::tools::core::task::lifecycle::report_proof::ReportProof::recorded(&core.cas_root, &dispatch.id)?
+    };
     if recorded.is_none() && !independent && crate::tools::core::task::lifecycle::report_proof::is_report(task) {
         return Err(format!("{REPORT_PROOF_MISSING_CODE}: dispatch {} has no recorded report proof", dispatch.id));
     }

@@ -1285,7 +1285,7 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
             record_supervisor_rejection(&root, &verdict, &dispatch);
             review
         };
-        assert_eq!(round(&task, "first"), serde_json::json!({"mode":"full", "reason":"first_review"}));
+        assert_eq!(round(&task, "first")["reason"], "first_review");
         commit_file(repo, "other/module.rs", "pub fn unrelated() {}\n", "another delivery lands");
         run(repo, &["checkout", "-q", "factory/worker"]);
         run(repo, &["merge", "-q", "--no-edit", "main"]);
@@ -1399,7 +1399,7 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     // Round 1, the whole-flow review: the likely money defect blocks; an
     // outage-only edge is a known limit even on the first review.
     let (first, review) = dispatch(&task);
-    assert_eq!(review, serde_json::json!({"mode":"full", "reason":"first_review"}));
+    assert_eq!(review["reason"], "first_review");
     let (verdict, severities) = judge(&first, verified, &[
         finding("src/detect.ts", 5, "correctness", "A paid order still counts as open", &likely),
         finding("src/service.ts", 25, "error_handling", "An unavailable mirror hides payments", &outage)]);

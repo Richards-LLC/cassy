@@ -50,6 +50,10 @@ mod session_account;
 pub use session_account::SessionUsage;
 pub mod state;
 mod tailscale;
+#[cfg(any(test, feature = "test-support"))]
+mod test_fixtures;
+#[cfg(test)]
+mod tests;
 mod visual_pages;
 pub mod usage;
 mod worker_gate;
@@ -71,7 +75,7 @@ pub use auth::{
     WsTicket, required_scope,
 };
 pub use auth::PairingInvitationTarget;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub use death::diagnose_disconnect;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 pub use accounts::catalog;
@@ -106,6 +110,8 @@ pub use runtime::process_command;
 pub use state::ensure_private_dir;
 pub use tailscale::{TailscaleServeManager, TailscaleServeReceipt};
 pub use worker_gate::WorkerGate;
+#[cfg(any(test, feature = "test-support"))]
+pub use test_fixtures::{private_tempdir, public_jwk, sign_dpop};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MachineTransport {

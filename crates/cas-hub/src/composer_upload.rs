@@ -312,7 +312,7 @@ pub fn open_preview(
     if key.as_ref().is_some_and(VerifiedUpload::is_cached) {
         return Ok(file);
     }
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     PREVIEW_HASHES.with(|count| count.set(count.get() + 1));
     let mut digest = Sha256::new();
     let mut remaining = record.size_bytes;
@@ -383,12 +383,12 @@ pub(super) fn open_beneath(base: &FsPath, relative: &FsPath) -> anyhow::Result<F
     }
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub fn preview_hashes() -> usize {
     PREVIEW_HASHES.with(std::cell::Cell::get)
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static PREVIEW_HASHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -533,3 +533,7 @@ pub fn save(
         mime: mime.into(),
     }))
 }
+
+#[cfg(test)]
+#[path = "composer_upload/tests.rs"]
+mod tests;

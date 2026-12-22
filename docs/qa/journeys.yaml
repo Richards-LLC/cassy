@@ -3918,6 +3918,14 @@ bug_families:
     title: An approved merge lands on origin and keeps files the operator edited, staged or left untracked on the same paths in the main checkout
     tasks: [cas-43d5b]
     journeys: [FACTORY-MERGE]
+  image-viewer-out-of-reach:
+    title: An image in the viewer fits whole and every edge can be dragged into view once zoomed
+    tasks: [cas-289bf]
+    journeys: [HUB-J4, HUB-J22]
+  supervisor-missing-on-machine:
+    title: The new-session form never keeps a supervisor the chosen machine doesn't have
+    tasks: [cas-289bf]
+    journeys: [HUB-J13]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

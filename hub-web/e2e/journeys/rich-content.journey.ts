@@ -355,20 +355,43 @@ for (const [index, variant] of variants.entries()) {
         const mime = "image/svg+xml";
         await page.route(content("art-svg-chart"), route => route.fulfill({
           contentType: mime,
-          body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><path fill="steelblue" d="M80 300v-80h120v80zm160 0V160h120v140zm160 0V60h120v240z"/></svg>',
+          // No pixel size, as charting tools write it: the browser reports a size it doesn't draw.
+          body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640"><path fill="steelblue" d="M80 580V360h120v220zm160 0V260h120v320zm160 0V60h120v520z"/><path fill="crimson" d="M0 0h40v40H0zM600 0h40v40h-40zM0 600h40v40H0zM600 600h40v40h-40z"/></svg>',
         }));
         hub.supervisorSays(PELICAN, "The release chart is attached.", { attachments: [file("art-svg-chart", name, mime)] });
         const link = attachmentLink(log, name);
         await link.focus();
         await link.scrollIntoViewIfNeeded();
         const image = link.getByRole("img", { name, exact: true });
-        await expect(image).toHaveJSProperty("naturalWidth", 640);
+        await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
         await expect(image).toBeInViewport();
         await page.screenshot({ path: testInfo.outputPath("svg-inline.png") });
         await link.click();
         const viewer = page.getByRole("dialog", { name: "Image viewer" });
-        await expect(viewer.getByRole("img", { name, exact: true })).toBeVisible();
+        const chart = viewer.getByRole("img", { name, exact: true });
+        await expect(chart).toBeVisible();
         await page.screenshot({ path: testInfo.outputPath("svg-viewer.png") });
+        // How far each edge of the chart lies outside the canvas; the whole chart fits before zooming.
+        const outside = () => chart.evaluate(node => {
+          const drawn = node.getBoundingClientRect(), canvas = node.parentElement!.getBoundingClientRect();
+          return { near: Math.max(canvas.left - drawn.left, canvas.top - drawn.top), far: Math.max(drawn.right - canvas.right, drawn.bottom - canvas.bottom) };
+        });
+        const fitted = await outside();
+        expect(Math.max(fitted.near, fitted.far)).toBeLessThanOrEqual(1);
+        for (let step = 0; step < 4; step++) await viewer.getByRole("button", { name: "Zoom in" }).click();
+        const canvas = (await chart.locator("..").boundingBox())!;
+        const drag = async (from: number, to: number) => {
+          for (let pull = 0; pull < 3; pull++) {
+            await page.mouse.move(canvas.x + canvas.width * from, canvas.y + canvas.height * from);
+            await page.mouse.down();
+            await page.mouse.move(canvas.x + canvas.width * to, canvas.y + canvas.height * to);
+            await page.mouse.up();
+          }
+        };
+        await drag(0.95, 0.05);
+        expect((await outside()).far, "the far corner comes into view").toBeLessThanOrEqual(1);
+        await drag(0.05, 0.95);
+        expect((await outside()).near, "the near corner comes into view").toBeLessThanOrEqual(1);
         await viewer.getByRole("button", { name: "Close image viewer" }).click();
         await expect(viewer).toBeHidden();
       });

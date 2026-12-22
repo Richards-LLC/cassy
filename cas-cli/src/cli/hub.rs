@@ -196,6 +196,9 @@ pub struct HubServeArgs {
     /// Stable listener port
     #[arg(long, default_value_t = DEFAULT_HUB_PORT)]
     pub port: u16,
+    /// With `--port 0`, the port to reuse if it is still free.
+    #[arg(long, hide = true)]
+    pub preferred_port: Option<u16>,
     /// Internal provenance for the durable process record.
     #[arg(long, hide = true, default_value = "cli")]
     pub launched_by: String,
@@ -230,6 +233,7 @@ impl Default for HubServeArgs {
         Self {
             bind: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             port: DEFAULT_HUB_PORT,
+            preferred_port: None,
             launched_by: "cli".to_owned(),
             launched_at: None,
             startup_error_file: None,
@@ -849,6 +853,10 @@ fn serve_foreground(args: &HubServeArgs, tailscale_serve: bool, tailscale_port: 
         startup_log.try_clone()?,
         nofile_limit,
     );
+    // Give the launcher this launch's own failure, apart from shared hub.log.
+    if let (Err(error), Some(path)) = (&result, &args.startup_error_file) {
+        let _ = std::fs::write(path, format!("{error:#}"));
+    }
     let exit_line = match &result {
         Ok(()) => format!("cas hub serve exited cleanly (pid={})", std::process::id()),
         Err(error) => format!(

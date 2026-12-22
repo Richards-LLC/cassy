@@ -70,7 +70,6 @@ pub fn factory_test_host() -> &'static dyn HubFactoryTestHooks {
 pub trait HubFactoryHooks: Send + Sync {
     fn wake_daemon_after_enqueue(&self, root: &Path);
     fn model_list(&self, cli: SupervisorCli, dir: Option<&Path>, gateway_root: Option<&Path>) -> Option<ModelList>;
-    fn pick_is_session_only(&self, cli: SupervisorCli) -> bool;
 
     #[cfg(target_os = "linux")]
     fn create_daemon_scope(&self, name: &str) -> anyhow::Result<PathBuf>;

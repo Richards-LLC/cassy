@@ -59,7 +59,7 @@ fn stall_nudge_resumed(
         cas_observe::transcripts::resolve_worker_transcript_path_for_account(
             agent.metadata.get("clone_path").map(String::as_str),
             agent.cc_session_id.as_deref().unwrap_or(&agent.id),
-            mcp().worker_cli_from_agent(agent),
+            cas_factory_ops::worker_cli::worker_cli_from_agent(agent),
             agent.metadata.get("worker_account_dir").map(String::as_str))
     }).and_then(|path| std::fs::metadata(path).ok())
         .and_then(|metadata| metadata.modified().ok())
@@ -170,7 +170,7 @@ pub fn read_row_facts(
     row: &cas_store::QueuedPrompt,
 ) -> RowFacts {
     let mut facts = RowFacts {
-        answered_blocker: mcp().answered_blocker_alert(cas_dir, row),
+        answered_blocker: cas_factory_ops::answered_blocker::answered_blocker_alert(cas_dir, row),
         wake_gate: queue.wake_gate_state(row.id).ok(),
         deferred_inbox: queue.deferred_inbox_state(row.id).ok().flatten(),
         assignment_stale: if match queue.is_abandonment_recovery(row.id) {

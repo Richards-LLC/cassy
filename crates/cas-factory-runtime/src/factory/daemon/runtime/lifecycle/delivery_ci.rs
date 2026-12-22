@@ -584,7 +584,7 @@ pub(super) fn enqueue_delivery_pr_merged_wake(
             let branch = task.deliverables.parked_branch.as_deref()
                 .or_else(|| task.deliverables.factory_branch_start.as_ref().map(|start| start.branch.as_str()))
                 .unwrap_or(worker);
-            let prefix = mcp().supervisor_prefix();
+            let prefix = cas_factory_ops::tool_prefix::supervisor_prefix();
             let detail = format!(
                 "PR #{pr_number} for {task_id} merged at {merge_commit}, but no reusable pre-merge verdict is recorded. Supervisor recovery: {prefix}factory action=worktree_merge id={branch} task_id={task_id} to reconcile its existing candidate and promotion. If no pre-merge dispatch exists, use {prefix}task action=request_changes id={task_id} reason=\"Prepare a reviewable correction before publication\" and review that fresh delivery before merging it. Do not ask the worker to repeat close; close cannot create approval."
             );

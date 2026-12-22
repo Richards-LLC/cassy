@@ -777,7 +777,7 @@ pub fn settle_pinned_target(
         .map_or_else(|| crate::worktree::GitOperations::new(repo.clone()).default_branch(), Ok)
         .map_err(|error| error.to_string())?;
     let refusal = |lane: &str, reason: &str| {
-        let prefix = services().supervisor_prefix();
+        let prefix = cas_factory_ops::tool_prefix::supervisor_prefix();
         format!("SPAWN_TARGET_STALE: task {id} targets '{lane}', which {reason}; retarget before retrying: {prefix}task action=update id={id} target_branch={trunk}")
     };
     match crate::pinned_lane::classify(store.as_ref(), &repo, &task, &trunk) {

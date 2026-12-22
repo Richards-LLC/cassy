@@ -5068,6 +5068,8 @@ journeys:
   - crates/cas-store/src/spawn_queue_store.rs
   - crates/cas-workflow/src/cloud/epic_split.rs
   - crates/cas-mcp-server/src/tools/core/task/source_claim.rs
+  - crates/cas-factory-ops/src/coordination.rs
+  - crates/cas-factory-ops/src/worker_cli.rs
   - crates/cas-mcp-server/src/tools/service/core.rs
   - crates/cas-mcp-server/src/tools/service/coordination_external_work.rs
   - crates/cas-mcp-server/src/tools/service/factory_ops.rs
@@ -5508,6 +5510,7 @@ journeys:
   - crates/cas-workflow/src/supervisor_notices.rs
   - crates/cas-hooks/src/handlers/handlers_events/message_display.rs
   - crates/cas-mcp-server/src/tools/core/task/block_hold.rs
+  - crates/cas-factory-ops/src/answered_blocker.rs
   - crates/cas-mcp-server/src/tools/core/task/lifecycle/supervisor_push.rs
   - crates/cas-mcp-server/src/tools/core/task/lifecycle/supervisor_push/**
   - hub-web/src/composer-markup.ts

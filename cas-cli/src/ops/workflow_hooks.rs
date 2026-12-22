@@ -31,10 +31,6 @@ impl WorkerHooks for Host {
         factory_ops::worker_transcript_path_for_agent(root, worker)
     }
 
-    fn worker_cli(&self, worker: &Agent) -> cas_mux::SupervisorCli {
-        factory_ops::worker_cli_from_agent(worker)
-    }
-
     fn context_usage(
         &self,
         root: &Path,

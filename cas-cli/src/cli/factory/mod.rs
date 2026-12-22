@@ -3275,10 +3275,6 @@ mod workflow_bindings {
             supervisor_push::resolve_notice_recipient(agents, session).id
         }
 
-        fn supervisor_prefix(&self) -> &'static str {
-            crate::mcp::tools::core::guidance::supervisor_prefix()
-        }
-
         fn normalize_target(&self, target: &str) -> String {
             ci_watch::normalize_external_target_branch(target).to_string()
         }
@@ -3440,12 +3436,6 @@ mod workflow_bindings {
 
         fn replace_inbox(&self, path: &Path, contents: &[u8]) -> std::io::Result<()> {
             teams::replace_inbox_file(path, contents)
-        }
-    }
-
-    impl crate::factory_isolation::IsolationHooks for Host {
-        fn caller_prefix(&self) -> &'static str {
-            crate::mcp::tools::core::guidance::caller_prefix()
         }
     }
 

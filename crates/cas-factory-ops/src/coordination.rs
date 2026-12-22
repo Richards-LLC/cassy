@@ -7,6 +7,16 @@ pub mod external_work;
 #[cfg(feature = "mcp-proxy")]
 pub mod stakeholder_contacts;
 
+pub fn is_slack_source(source: &str) -> bool {
+    url::Url::parse(source.trim()).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url
+                .host_str()
+                .is_some_and(|host| host.ends_with(".slack.com"))
+            && url.path().starts_with("/archives/")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

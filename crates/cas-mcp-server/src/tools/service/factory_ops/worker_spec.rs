@@ -1,6 +1,7 @@
 //! Worker launch specs recovered from agent metadata, spawn flag parsing and OpenCode effort policy.
 
 use super::*;
+pub use cas_factory_ops::worker_cli::worker_cli_from_agent;
 
 /// Shared event-store freshness window for the supervisor's worker views.
 ///
@@ -77,8 +78,6 @@ pub(super) fn is_worker_activity_event(event: &cas_types::Event) -> bool {
             | EventType::TaskNoteAdded
     )
 }
-
-pub use cas_factory_ops::worker_cli::worker_cli_from_agent;
 
 /// The harness a supervisor registered under, read from
 /// `Agent.metadata["supervisor_cli"]` (written by `apply_factory_worker_metadata`).

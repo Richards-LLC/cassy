@@ -73,9 +73,6 @@ pub trait DaemonMcpHooks: Send + Sync {
         config: &'a cmcp_core::config::Config,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
 
-    fn supervisor_prefix(&self) -> &'static str;
-
-    fn answered_blocker_alert(&self, root: &Path, row: &QueuedPrompt) -> bool;
     fn current_hold_reason(&self, store: &dyn TaskStore, id: &str, who: &str) -> Option<String>;
     fn reason_is_operator_owned(&self, reason: &str) -> bool;
 
@@ -149,7 +146,6 @@ pub trait DaemonMcpHooks: Send + Sync {
         root: &Path,
         agent: &Agent,
     ) -> crate::factory_auth_health::AuthFailureEvidence;
-    fn worker_cli_from_agent(&self, agent: &Agent) -> SupervisorCli;
     fn worker_shutdown_state(&self, root: &Path, agent: &Agent) -> String;
 
     fn latest_turn_observations(&self, path: &Path, cli: SupervisorCli) -> HarnessObservations;

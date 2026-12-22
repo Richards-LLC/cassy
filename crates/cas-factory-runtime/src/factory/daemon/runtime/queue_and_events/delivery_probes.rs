@@ -1000,7 +1000,7 @@ impl FactoryDaemon {
         let Some(agent) = agents.into_iter().find(|agent| agent.name == pane_target) else {
             return false;
         };
-        let cli = mcp().worker_cli_from_agent(&agent);
+        let cli = cas_factory_ops::worker_cli::worker_cli_from_agent(&agent);
         if cli != cas_mux::SupervisorCli::Claude {
             return false;
         }

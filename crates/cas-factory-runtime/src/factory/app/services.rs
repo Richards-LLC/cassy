@@ -32,7 +32,6 @@ pub trait Host: Send + Sync {
     ) -> Option<String>;
     fn queued_context(&self, prompt: &str, context: String) -> String;
 
-    fn epic_branch_name(&self, title: &str, epic_id: &str) -> String;
     fn adopt_delivery(
         &self,
         root: &Path,
@@ -41,11 +40,7 @@ pub trait Host: Send + Sync {
         cwd: &Path,
         supervisor: &str,
     ) -> Option<SpawnAdoption>;
-    fn require_review(&self, root: &Path, id: &str) -> Result<Option<String>, String>;
 
-    fn assembly_proof_line(&self, notes: &str) -> Option<String>;
-    fn pushed_delivery(&self, repo: &Path, task: &Task, branch: &str, tip: &str)
-    -> Result<(), String>;
     fn ci_pending(&self, root: &Path, branch: &str, target: &str, repo: &Path) -> bool;
     fn tag_ships_delivery(&self, repo: &Path, task: &Task, tag_sha: &str) -> bool;
     fn delivery_merged(&self, record: &Task, target: &str, repo: &Path) -> Option<bool>;

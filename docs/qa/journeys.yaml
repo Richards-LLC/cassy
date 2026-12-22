@@ -4940,6 +4940,8 @@ journeys:
   - crates/cas-landing/src/verification_cycle.rs
   - crates/cas-landing/src/delivery_branch.rs
   - crates/cas-landing/src/delivery_branch/**
+  - crates/cas-review-facts/src/check_runs.rs
+  - crates/cas-review-facts/src/verdict.rs
   - crates/cas-types/src/verification.rs
   - crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs
   - crates/cas-mcp-server/src/tools/service/mutation_receipt.rs
@@ -4993,6 +4995,8 @@ journeys:
   - crates/cas-landing/src/generated_output.rs
   - crates/cas-landing/src/landed_commit.rs
   - crates/cas-landing/src/landed_commit/**
+  - crates/cas-review-facts/src/assembly_proof.rs
+  - crates/cas-review-facts/src/verdict.rs
   - crates/cas-landing/src/other_task.rs
   - crates/cas-landing/src/verification_cycle.rs
   - crates/cas-mcp-server/src/tools/core/task/recover_delivery.rs

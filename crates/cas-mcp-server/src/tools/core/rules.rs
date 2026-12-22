@@ -1,3 +1,4 @@
+use cas_review_facts::operator_message::operator_message;
 use super::rule_drift::describe_deletions;
 use crate::config::{Config, parse_promotion_evidence};
 use crate::tools::core::imports::*;
@@ -6,16 +7,6 @@ use crate::sync::{Syncer, rule_projection::lock_decision};
 use cas_store::{RetrievalAggregate, SqliteRetrievalStore};
 use cas_types::RuleApprovalReceipt;
 use std::collections::HashSet;
-
-/// The queued message `id` when it is the operator's own: a verified stamp from
-/// the paired device that sent it, through Commander.
-pub(crate) fn operator_message(root: &std::path::Path, id: i64) -> Result<Option<cas_store::QueuedPrompt>, crate::error::CasError> {
-    Ok(crate::store::open_prompt_queue_store(root)?.queued_prompt(id)?.filter(|row| {
-        row.source.starts_with("commander:")
-            && row.operator.as_ref().is_some_and(|stamp| stamp.verified && !stamp.device_id.is_empty()
-                && row.origin.as_ref().and_then(cas_store::QueueOrigin::verified_device_id) == Some(stamp.device_id.as_str()))
-    }))
-}
 
 fn approval_source(approval: &RuleApprovalReceipt) -> String {
     format!(

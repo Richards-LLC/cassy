@@ -21,6 +21,7 @@ use crate::mcp::tools::core::workflow::premerge_verification::{
     record_queued_merge, refresh_review_target, review_scope, review_target,
 };
 use crate::test_env_guard::TestEnvGuard;
+use cas_review_facts::verdict::waiting_on_exhausted_accounts;
 
 fn inheritance_candidate(task_id: &str, source: &str, target: &str) -> Candidate {
     let repository = PathBuf::from("/repo");
@@ -348,7 +349,7 @@ async fn replay_premerge_rejection(transactional: bool) {
         // A ruling the reviewer already had does not amend anything afterwards.
         if name == "documentation" { decide("AC3 reads by its outcome").await.unwrap(); }
         if name == "failing_tests" {
-            crate::mcp::tools::core::task::repair_class::record_failing_tests(&root, &task.id, &["ui::list::sorts".into()]);
+            cas_review_facts::failing_tests::record_failing_tests(&root, &task.id, &["ui::list::sorts".into()]);
         }
         let candidate = core.build_verification_candidate_sync(&task, repo, "factory/w", "main",
             context_digest(&root, &task).unwrap(), None).unwrap();
@@ -2534,7 +2535,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCC
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().collect::<Vec<_>>(), ["agy"]);
     let spent_verdict = cas_store::get_verification_for_dispatch(&root, &dispatch_all_spent.id).unwrap().unwrap();
     assert_eq!(spent_verdict.status, VerificationStatus::SupervisorCall);
-    assert!(automatic::waiting_on_exhausted_accounts(&spent_verdict));
+    assert!(waiting_on_exhausted_accounts(&spent_verdict));
 
     let _ = std::fs::remove_file(env.home().join(".gemini/antigravity-cli").join(crate::account_selection::EXHAUSTION_MARKER));
     let _ = std::fs::remove_file(claude_home.join(crate::account_selection::EXHAUSTION_MARKER));
@@ -2556,7 +2557,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCC
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
     let missing_verdict = cas_store::get_verification_for_dispatch(&root, &dispatch_missing_agy.id).unwrap().unwrap();
     assert_eq!(missing_verdict.status, VerificationStatus::SupervisorCall);
-    assert!(automatic::waiting_on_exhausted_accounts(&missing_verdict));
+    assert!(waiting_on_exhausted_accounts(&missing_verdict));
 }
 
 #[cfg(unix)]
@@ -2767,7 +2768,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"gw1","status":"SUC
         assert_eq!(verdict.status, VerificationStatus::Approved, "{id}");
         assert_eq!(verdict.provenance, VerificationProvenance::TaskVerifier, "{id}");
         assert_eq!(verdict.summary, expected_summary, "{id}");
-        assert!(!automatic::waiting_on_exhausted_accounts(&verdict), "{id}");
+        assert!(!waiting_on_exhausted_accounts(&verdict), "{id}");
     }
 
     std::fs::write(

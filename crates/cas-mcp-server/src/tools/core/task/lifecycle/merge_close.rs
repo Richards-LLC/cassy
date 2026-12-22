@@ -13,6 +13,7 @@ pub use cas_notices::holds::no_delivery_close_hold;
 
 use super::close_ops::{ALREADY_CLOSED_PREFIX, as_cassy_merge_close};
 pub use super::close_ops::commit_identity::delivery_tip_belongs_to_task;
+pub use cas_review_facts::pushed_delivery::pushed_delivery_tip;
 
 fn claim_in_close_lineage(
     agents: &dyn cas_store::AgentStore, holder: &str, requester: &str, assignee: Option<&str>,
@@ -66,52 +67,6 @@ pub(super) fn published_lane_tip(repo: &std::path::Path, branch: &str) -> Option
     PUBLISHED_LANE.try_with(|(source_repo, source_branch, tip)| {
         (source_repo == repo && source_branch == branch).then(|| tip.clone())
     }).ok().flatten()
-}
-
-/// cas-46ea: the one definition of a pushed delivery tip, shared with
-/// merge-on-green (cas-20d3). `tip` qualifies when it is on the assignee's own
-/// delivery branch for this task and origin already holds it, so the merge
-/// carries the worker's pushed work rather than a supervisor-authored commit.
-///
-/// cas-e9d6: factory agents share one Git author identity, so authorship
-/// cannot tell a worker's commit from a supervisor's. The worker's own local
-/// branch can: only the worker commits to `refs/heads/<branch>`, while a
-/// commit pushed straight to origin by anyone else exists only on the
-/// remote-tracking ref. The tip must be on both.
-// gate[G-91 close-after-merge integrity]: Pushed delivery tip ownership (merge-on-green close)
-pub fn pushed_delivery_tip(
-    repo: &std::path::Path,
-    task: &Task,
-    branch: &str,
-    tip: &str,
-) -> Result<(), String> {
-    if task.task_type == TaskType::Epic {
-        return Err(crate::gates::tag("G-91", "an epic closes through epic verification"));
-    }
-    let Some(worker) = task.assignee.as_deref() else {
-        return Err(crate::gates::tag("G-91", "the task has no assignee"));
-    };
-    let branch = branch.strip_prefix("origin/").unwrap_or(branch);
-    if !crate::tools::core::workflow::task_delivery_branch_matches(
-        branch, worker, &task.id,
-    ) {
-        return Err(crate::gates::tag("G-91", format!("{branch} is not {worker}'s delivery branch for {}", task.id)));
-    }
-    let Some(pushed) = super::close_ops::resolve_branch_sha(repo, &format!("refs/remotes/origin/{branch}")) else {
-        return Err(crate::gates::tag("G-91", format!("cached origin/{branch} does not resolve; live publication is unknown")));
-    };
-    if pushed != tip && !super::close_ops::git_commit_is_ancestor(repo, tip, &pushed) {
-        return Err(crate::gates::tag("G-91", format!("{tip} is absent from cached origin/{branch}; live publication is unknown")));
-    }
-    let local = super::close_ops::resolve_branch_sha(repo, &format!("refs/heads/{branch}"));
-    let remote = crate::store::find_cas_root_ignoring_env(repo).ok().is_some_and(|root|
-        crate::cloud::peer_mailbox::train_parks::admitted(&root, task, branch, tip));
-    if !local.is_some_and(|local| local == tip || super::close_ops::git_commit_is_ancestor(repo, tip, &local)) && !remote {
-        return Err(crate::gates::tag("G-91", format!(
-            "{tip} is on cached origin/{branch} but not on {worker}'s local {branch}; this does not establish the worker's own delivery"
-        )));
-    }
-    Ok(())
 }
 
 /// What a verdict close lifted before closing, to record after the close
@@ -1236,36 +1191,6 @@ pub mod tests {
         assert!(detail.contains(command));
         assert_eq!(note.lines().count(), 1);
         assert!(note.chars().count() <= 800, "{note}");
-    }
-
-    /// cas-e9d6: agents share one Git identity, so a tip someone else pushed
-    /// to the worker's origin branch is told apart by the worker's own local
-    /// branch, which never received it.
-    #[test]
-    fn a_tip_pushed_by_someone_else_is_not_the_workers_delivery_cas_e9d6() {
-        let origin = tempfile::tempdir().unwrap();
-        git(origin.path(), &["init", "-q", "--bare"]);
-        let repo = tempfile::tempdir().unwrap();
-        let repo = repo.path();
-        git(repo, &["init", "-q", "-b", "main"]);
-        git(repo, &["commit", "-q", "--allow-empty", "-m", "seed"]);
-        git(repo, &["remote", "add", "origin", origin.path().to_str().unwrap()]);
-        git(repo, &["checkout", "-q", "-b", "factory/w"]);
-        git(repo, &["commit", "-q", "--allow-empty", "-m", "worker delivery"]);
-        git(repo, &["push", "-q", "origin", "factory/w"]);
-        let mut task = Task::new("cas-e9d6".into(), "lane".into());
-        task.assignee = Some("w".into());
-        let worker_tip = git(repo, &["rev-parse", "HEAD"]);
-        assert_eq!(pushed_delivery_tip(repo, &task, "factory/w", &worker_tip), Ok(()));
-
-        let other = tempfile::tempdir().unwrap();
-        git(other.path(), &["clone", "-q", "-b", "factory/w", origin.path().to_str().unwrap(), "."]);
-        git(other.path(), &["commit", "-q", "--allow-empty", "-m", "supervisor fixup"]);
-        git(other.path(), &["push", "-q", "origin", "factory/w"]);
-        let foreign_tip = git(other.path(), &["rev-parse", "HEAD"]);
-        git(repo, &["fetch", "-q", "origin"]);
-        let refused = pushed_delivery_tip(repo, &task, "factory/w", &foreign_tip).unwrap_err();
-        assert!(refused.contains("not on w's local factory/w"), "{refused}");
     }
 
     /// cas-43d2: what the one-hop verdict close could not restore or record

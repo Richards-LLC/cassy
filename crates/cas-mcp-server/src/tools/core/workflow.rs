@@ -6,7 +6,7 @@ pub(super) use worktree_ops::FactoryWorktreeCleanup;
 mod protected_pr;
 pub mod gate_hold;
 pub mod premerge_verification;
-pub use worktree_ops::{check_runs_still_running, check_suite_passed};
+pub use worktree_ops::check_suite_passed;
 pub use worktree_ops::retry_ci_status;
 pub use worktree_ops::{REVIEW_HOLD_REASONS, candidate_ci_status, stage_parked, withdraw};
 pub use worktree_ops::delivery_ci_pending;

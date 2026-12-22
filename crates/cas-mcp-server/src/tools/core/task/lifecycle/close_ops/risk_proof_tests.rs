@@ -1400,20 +1400,6 @@ fn worker_close_needs_no_scoped_or_loaded_proof_when_deferred_to_assembly() {
     );
 }
 
-#[test]
-fn assembly_proof_line_takes_the_latest_passing_epic_proof() {
-    let notes = "[2026-09-24 10:00] PROGRESS ASSEMBLY_PROOF: head=aaa result=FAIL\n\
-                     [2026-09-24 11:00] PROGRESS ASSEMBLY_PROOF: head=bbb result=PASS command=cargo nextest run -p cas\n\
-                     [2026-09-24 12:00] PROGRESS unrelated note";
-    assert_eq!(
-        assembly_proof_line(notes).as_deref(),
-        Some("ASSEMBLY_PROOF: head=bbb result=PASS command=cargo nextest run -p cas")
-    );
-    assert_eq!(assembly_proof_line("no proof here"), None);
-    assert_eq!(assembly_proof_line("ASSEMBLY_PROOF: head=aaa result=PASS\nASSEMBLY_PROOF: head=aaa result=FAIL"), None);
-    assert_eq!(assembly_proof_line("ASSEMBLY_PROOF: head=aaa result=PASSING"), None);
-}
-
 /// cas-a9a1: a worker's proof run without SCOPED_PROOF_BASE records the
 /// base it measured, which need not be the one the gate derives from the
 /// task's delivery window. A receipt that names the delivered tip and

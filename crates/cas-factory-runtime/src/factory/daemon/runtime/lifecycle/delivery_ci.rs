@@ -576,7 +576,7 @@ pub(super) fn enqueue_delivery_pr_merged_wake(
         let verdict = cas_landing::verification_cycle::close_cycle_verdict(cas_dir, dispatch.as_ref(), legacy.as_ref())
             .map_err(|error| format!("could not resolve merged delivery verdict: {error}"))?;
         let approved = verdict.is_some_and(|verdict| {
-            verdict.verification_type == mcp().required_verification_type(task.task_type)
+            verdict.verification_type == cas_review_facts::verdict::required_verification_type(task.task_type)
                 && matches!(verdict.status,
                     cas_types::VerificationStatus::Approved | cas_types::VerificationStatus::Skipped)
         });

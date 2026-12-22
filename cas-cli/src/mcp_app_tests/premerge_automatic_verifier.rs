@@ -10,12 +10,13 @@ use crate::mcp::CasCore;
 use crate::mcp::tools::core::workflow::premerge_verification::automatic::request_with_retry;
 use crate::mcp::tools::core::workflow::premerge_verification::automatic::{
     DispatchTiming, HarnessRun, OWNER_KEY, delivery_harness, launch_local, launch_with_preparation,
-    launch_with_runner, owns, run_harness_with_timing, verifier_order, waiting_on_exhausted_accounts,
+    launch_with_runner, owns, run_harness_with_timing, verifier_order,
 };
 use crate::mcp::tools::core::workflow::premerge_verification::{
     candidate_for_dispatch, context_digest, factory_launch, git, queued_dispatch,
 };
 use crate::test_env_guard::TestEnvGuard;
+use cas_review_facts::verdict::waiting_on_exhausted_accounts;
 
 fn run(repo: &Path, args: &[&str]) -> String {
     git(repo, &["-c", "user.name=t", "-c", "user.email=t@example.invalid"].iter().chain(args).copied().collect::<Vec<_>>()).unwrap()

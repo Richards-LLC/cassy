@@ -68,7 +68,8 @@ pub fn assign_task_to_new_worker_with_review(
         return Err(error.to_string());
     }
 
-    let review = services().require_review(cas_dir, &task.id)?;
+    let review = cas_review_facts::rejections::require_review(cas_dir, &task.id)
+        .map_err(|error| error.message.into_owned())?;
     if cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker_name) {
         return Ok(review);
     }

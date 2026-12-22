@@ -24,6 +24,7 @@
 //! the confirmation before the merge both measure all of it again; anything
 //! that changed spends the proof, and anything unmeasured holds the landing.
 
+use cas_workflow::landing_line::ProvenCandidate;
 use super::*;
 use crate::factory_ci_retry::CiStatus;
 use crate::worktree::GitOperations;
@@ -555,6 +556,9 @@ pub(super) struct Engine<'a> {
     /// The GitHub repository whose check runs are the receipts.
     pub(super) slug: Option<&'a str>,
     pub(super) standing: &'a dyn Fn(&Member) -> Option<bool>,
+    /// Whether anyone asked to merge this delivery. The deliveries of a
+    /// candidate land together, so one nobody will merge holds back the rest.
+    pub(super) requested: &'a dyn Fn(&Member) -> bool,
 }
 
 impl Engine<'_> {
@@ -585,7 +589,7 @@ impl Engine<'_> {
     /// that peer's landing moves the target. The group of a P0 goes first,
     /// with the P0 at its front, where no peer's conflict can leave it out.
     fn next_group(&self, state: &mut State, tip: &str) -> Vec<Member> {
-        let ready = |member: &Member| self.review_stands(member, tip, None);
+        let ready = |member: &Member| (self.requested)(member) && self.review_stands(member, tip, None);
         let tasks = crate::store::open_task_store(self.root).ok();
         let urgent = |member: &Member| tasks.as_ref().and_then(|tasks| tasks.get(&member.task).ok())
             .is_some_and(|task| task.priority == cas_types::Priority::CRITICAL);
@@ -748,7 +752,7 @@ impl Engine<'_> {
         }
         // Fresh work re-enters through review. Displaced deliveries keep
         // their group while they stand, but still need review at selection.
-        state.waiting.retain(|member| standing(member) && self.review_stands(member, tip, None));
+        state.waiting.retain(|member| standing(member) && (self.requested)(member) && self.review_stands(member, tip, None));
         state.singles.retain(&standing);
         state.retain_pending(&standing);
         // A red run that was rerun is red no longer: the delivery is forgiven
@@ -916,8 +920,10 @@ impl Engine<'_> {
         member
     }
 
-    /// Returns the head of a candidate whose proof is complete.
-    pub(super) fn stage(&self, tip: &str, members: &[Member], passive: bool) -> Result<Option<String>, String> {
+    /// Returns a candidate whose proof is complete. Until its head is among
+    /// `tried` it only waits to land: no other delivery is measured or built, which
+    /// could take minutes under the queue's lock.
+    pub(super) fn stage(&self, tip: &str, members: &[Member], passive: bool, tried: &[String]) -> Result<Option<ProvenCandidate>, String> {
         let Some(mut queue) = Queue::open(self.root, self.repo, self.target)? else {
             return Ok(None);
         };
@@ -925,11 +931,26 @@ impl Engine<'_> {
             let observed = if passive { queue.state.passive_member(member) } else { member.clone() };
             self.enqueue(&mut queue.state, &observed);
         }
+        let ready = self.proven(&queue.state).filter(|proven| !tried.contains(&proven.head)
+            && queue.state.candidate.as_ref().is_some_and(|candidate| candidate.base == tip
+                && candidate.members.iter().all(|member| (self.standing)(member) == Some(true)
+                    && self.review_stands(member, tip, None))));
+        if ready.is_some() {
+            queue.save()?;
+            return Ok(ready);
+        }
         self.advance(&mut queue.state, tip);
         queue.save()?;
-        Ok(queue.state.candidate.as_ref().filter(|candidate| self.runs(candidate.head())
-            .is_some_and(|runs| matches!(proof(self.policy, &runs, candidate.published_at), Proof::Complete)))
-            .map(|candidate| candidate.head().to_string()))
+        Ok(self.proven(&queue.state))
+    }
+
+    fn proven(&self, state: &State) -> Option<ProvenCandidate> {
+        let candidate = state.candidate.as_ref()?;
+        let runs = self.runs(candidate.head())?;
+        matches!(proof(self.policy, &runs, candidate.published_at), Proof::Complete).then(|| ProvenCandidate {
+            head: candidate.head().to_string(), repo: self.repo.to_path_buf(), target: self.target.to_string(),
+            tasks: candidate.members.iter().map(|member| member.task.clone()).collect(),
+        })
     }
 
     fn open(&self, member: &Member) -> Result<Queue, Hold> {
@@ -1190,8 +1211,9 @@ pub(super) fn stage_delivery(root: &Path, repo: &Path, target: &str, member: &Me
         return;
     }
     let standing = standing_in(root, repo, target);
-    let engine = Engine { root, repo, target, policy: &policy, slug: slug.as_deref(), standing: &standing };
-    if let Err(error) = engine.stage(&tip, std::slice::from_ref(member), false) {
+    let requested = |own: &Member| own == member || merge_is_armed(root, own);
+    let engine = Engine { root, repo, target, policy: &policy, slug: slug.as_deref(), standing: &standing, requested: &requested };
+    if let Err(error) = engine.stage(&tip, std::slice::from_ref(member), false, &[]) {
         tracing::warn!(task = %member.task, %error, "landing candidate not staged");
     }
 }
@@ -1216,7 +1238,7 @@ pub(super) fn admit(
         return Ok(None);
     }
     let standing = standing_in(root, repo, target);
-    let proven = Engine { root, repo, target, policy: &policy, slug, standing: &standing }.admit(tip, &member)?;
+    let proven = Engine { root, repo, target, policy: &policy, slug, standing: &standing, requested: &|_| true }.admit(tip, &member)?;
     Ok(Some(Landing { policy, slug: slug.map(str::to_string), member, proven }))
 }
 
@@ -1226,7 +1248,7 @@ impl Landing {
         &self, root: &Path, repo: &Path, target: &str, review: Option<(String, String)>, covers: Result<(), String>,
     ) -> Result<(), Hold> {
         let standing = standing_in(root, repo, target);
-        Engine { root, repo, target, policy: &self.policy, slug: self.slug.as_deref(), standing: &standing }
+        Engine { root, repo, target, policy: &self.policy, slug: self.slug.as_deref(), standing: &standing, requested: &|_| true }
             .confirm(&self.proven, &self.member, review, covers)
     }
 
@@ -1289,9 +1311,17 @@ pub fn withdraw(root: &Path, repo: &Path, target: &str, task: &str) -> Result<()
     Ok(())
 }
 
+fn merge_is_armed(root: &Path, member: &Member) -> bool {
+    crate::factory_ci_retry::is_armed_for(root, &member.task, &member.sha)
+}
+
 /// The daemon batches eligible parked deliveries without starting reviews.
-/// Returns the head of a candidate that is proven and waits to land.
-pub fn stage_parked(root: &Path, repo: &Path, target: &str, parked: &[crate::factory_delivery_wake::Parked]) -> Result<Option<String>, String> {
+/// It takes only those whose merge is armed: a poll grants no merge authority.
+/// Returns a candidate that is proven and waits to land; one whose landing was
+/// already `tried` no longer holds back other work.
+pub fn stage_parked(
+    root: &Path, repo: &Path, target: &str, parked: &[crate::factory_delivery_wake::Parked], tried: &[String],
+) -> Result<Option<ProvenCandidate>, String> {
     let Some(measured) = receipt_target(repo, target) else {
         return Ok(None);
     };
@@ -1301,9 +1331,10 @@ pub fn stage_parked(root: &Path, repo: &Path, target: &str, parked: &[crate::fac
         allow_trunk: false,
     }).collect();
     let standing = standing_in(root, repo, target);
-    let engine = Engine { root, repo, target, policy: &policy, slug: slug.as_deref(), standing: &standing };
+    let requested = |own: &Member| merge_is_armed(root, own);
+    let engine = Engine { root, repo, target, policy: &policy, slug: slug.as_deref(), standing: &standing, requested: &requested };
     // A background poll: its GitHub reads are shared, not fresh per pass.
-    branch_ci::standing_ci_reads_within(CANDIDATE_CI_TTL, || engine.stage(&tip, &members, true))
+    branch_ci::standing_ci_reads_within(CANDIDATE_CI_TTL, || engine.stage(&tip, &members, true, tried))
 }
 
 /// What an armed merge retry of `task` waits on when `target` takes landing
@@ -1496,14 +1527,14 @@ mod tests {
             let standing = standing_in(self.root(), &self.repo, "main");
             run(&Engine {
                 root: self.root(), repo: &self.repo, target: "main", policy: &self.policy,
-                slug: Some("acme/cas"), standing: &standing,
+                slug: Some("acme/cas"), standing: &standing, requested: &|_| true,
             })
         }
 
         /// The daemon's pass over the parked `members`.
         fn stage(&self, members: &[Member]) {
             let tip = self.tip();
-            self.engine(|engine| engine.stage(&tip, members, true)).unwrap();
+            self.engine(|engine| engine.stage(&tip, members, true, &[])).unwrap();
         }
 
         fn state(&self) -> State {
@@ -2344,6 +2375,27 @@ mod tests {
         assert_eq!(fixture.retry(&broken), CiStatus::Green { sha: broken.sha.clone() }, "an armed retry re-enters the merge; it never waits on nothing");
     }
 
+    /// A proven candidate only waits to land; once its landing was tried,
+    /// staging measures the queue again.
+    #[test]
+    fn staging_leaves_a_proven_candidate_alone_until_it_was_tried_cas_01b4() {
+        let fixture = Fixture::new();
+        let (a, moved) = (fixture.delivery("a"), fixture.delivery("moved"));
+        fixture.stage(std::slice::from_ref(&a));
+        let head = fixture.candidate().head().to_string();
+        fixture.checks(&head, &complete());
+        fixture.stage(std::slice::from_ref(&moved));
+        let mut task = fixture.task(&moved);
+        task.status = cas_types::TaskStatus::Open;
+        crate::store::open_task_store(fixture.root()).unwrap().update(&task).unwrap();
+        let tip = fixture.tip();
+        let stage = |tried: &[String]| fixture.engine(|engine| engine.stage(&tip, &[], true, tried)).unwrap().expect("proven");
+        assert_eq!(stage(&[]).tasks, [a.task.clone()]);
+        assert_eq!(fixture.state().waiting, [moved], "nothing else was measured");
+        assert_eq!(stage(std::slice::from_ref(&head)).head, head);
+        assert!(fixture.state().waiting.is_empty());
+    }
+
     /// A poll never grants trunk authority. An explicit merge can grant it
     /// for its own delivery, and a new tip cannot inherit it.
     #[test]
@@ -2355,7 +2407,7 @@ mod tests {
         let mut parked = crate::factory_delivery_wake::Parked {
             task: b.task.clone(), branch: b.branch.clone(), sha: b.sha.clone(),
         };
-        stage_parked(fixture.root(), &fixture.repo, "main", std::slice::from_ref(&parked)).unwrap();
+        stage_parked(fixture.root(), &fixture.repo, "main", std::slice::from_ref(&parked), &[]).unwrap();
         assert_eq!(fixture.candidate(), own);
         assert_eq!(own.members, [b.clone()]);
         fixture.git(&["switch", "-q", &b.branch]);
@@ -2364,8 +2416,16 @@ mod tests {
         task.deliverables.factory_branch_anchor = Some(sha.clone());
         crate::store::open_task_store(fixture.root()).unwrap().update(&task).unwrap();
         parked.sha = sha.clone();
-        stage_parked(fixture.root(), &fixture.repo, "main", &[parked]).unwrap();
+        stage_parked(fixture.root(), &fixture.repo, "main", std::slice::from_ref(&parked), &[]).unwrap();
         assert!(!fixture.on_origin(&own.reference));
+        assert!(fixture.state().candidate.is_none(), "nobody asked to merge the new tip");
+        crate::factory_ci_retry::arm(fixture.root(), &crate::factory_ci_retry::Retry {
+            task: b.task.clone(), worktree: b.branch.clone(), branch: b.branch.clone(), sha: sha.clone(), ci_sha: sha.clone(),
+            target: "main".into(), repo: fixture.repo.clone(), supervisor: "supervisor".into(), session: "landing".into(),
+            force: false, allow_trunk: false, cleanup: None, armed_at: Some(chrono::Utc::now()), delivery: None,
+            ci_rerun: Vec::new(), fast_lane: false, gate_hold: None, unparked: None,
+        }).unwrap();
+        stage_parked(fixture.root(), &fixture.repo, "main", &[parked], &[]).unwrap();
         assert_eq!(fixture.candidate().members, [Member { sha, allow_trunk: false, ..b }]);
     }
 }

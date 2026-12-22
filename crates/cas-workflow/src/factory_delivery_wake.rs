@@ -1,5 +1,6 @@
 //! Supervisor-owned completion edges for parked deliveries. The existing
 //! reminder observers own probing/firing; this module only persists watches.
+use crate::landing_line::ProvenCandidate;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -46,8 +47,8 @@ pub trait DeliveryWakeHooks {
     /// Offer parked deliveries to the target's landing queue for review checks.
     /// A no-op unless the target lands on receipts.
     fn stage_landing_candidates(
-        &self, root: &Path, project: &Path, target: &str, parked: &[Parked],
-    ) -> Result<Option<String>, String>;
+        &self, root: &Path, project: &Path, target: &str, parked: &[Parked], tried: &[String],
+    ) -> Result<Option<ProvenCandidate>, String>;
 
     fn close_approved(
         &self, root: &Path, dispatch: Option<&cas_types::VerificationDispatch>,
@@ -723,8 +724,9 @@ pub struct Parked {
 
 /// Group parked pushes by target. The landing queue checks each delivery's
 /// required approval before it publishes a candidate for full CI. Returns the
-/// heads of the candidates that are proven and wait to land.
-pub fn stage_landing_candidates(root: &Path, session: &str) -> Result<Vec<String>> {
+/// candidates that are proven and wait to land. One whose head is not yet in
+/// `tried` lands before anything else of its target is staged.
+pub fn stage_landing_candidates(root: &Path, session: &str, tried: &[String]) -> Result<Vec<ProvenCandidate>> {
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(Vec::new()) };
     let project_id = crate::cloud::resolve_canonical_id(root);
     let tasks = crate::store::open_task_store_local(root)?;
@@ -745,8 +747,8 @@ pub fn stage_landing_candidates(root: &Path, session: &str) -> Result<Vec<String
     }
     let mut proven = Vec::new();
     for ((project, target), parked) in targets {
-        match Application.stage_landing_candidates(root, &project, &target, &parked) {
-            Ok(head) => proven.extend(head),
+        match Application.stage_landing_candidates(root, &project, &target, &parked, tried) {
+            Ok(candidate) => proven.extend(candidate),
             Err(error) => tracing::warn!(%target, %error, "landing candidate pass deferred"),
         }
     }

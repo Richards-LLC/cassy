@@ -2,6 +2,7 @@
 //! held behind a target's in-flight gate run (GH #2833).
 //! The daemon runs these off its control loop. A retry re-enters worktree_merge
 //! with the original options, and never grants an override or relaxes its gates.
+use crate::landing_line::{LandingLine, ProvenCandidate};
 use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
 use std::time::Duration;
@@ -105,6 +106,13 @@ fn directory(root: &Path) -> PathBuf {
 
 pub fn is_armed(root: &Path, task: &str) -> bool {
     directory(root).join(format!("{task}.json")).exists()
+}
+
+/// A merge of `task` at exactly `sha` was requested and still waits to run.
+pub fn is_armed_for(root: &Path, task: &str, sha: &str) -> bool {
+    std::fs::read(directory(root).join(format!("{task}.json"))).ok()
+        .and_then(|bytes| serde_json::from_slice::<Retry>(&bytes).ok())
+        .is_some_and(|request| request.sha == sha)
 }
 
 /// Retire an armed CI merge retry only while its recorded delivery SHA still
@@ -1466,11 +1474,21 @@ fn sweep_dead_merge_receipts(root: &Path, session: &str) -> Result<()> {
 /// Public only for the integration harness; this is not a stable library API.
 #[doc(hidden)]
 pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
+    retry_pending_after(root, session, &LandingLine::default(), &[]).await
+}
+
+/// [`retry_pending`], with the deliveries of the `proven` candidates first.
+/// Ends early when `line` learns of another proven candidate, whose
+/// deliveries then lead the next pass.
+pub async fn retry_pending_after(
+    root: &Path, session: &str, line: &LandingLine, proven: &[ProvenCandidate],
+) -> Result<()> {
     if let Err(error) = sweep_dead_merge_receipts(root, session) {
         tracing::warn!(%error, "dead merge receipt sweep failed");
     }
     let dir = directory(root);
     if !dir.exists() {
+        line.tried(root, session, proven, &[]);
         return Ok(());
     }
     let lock = std::fs::OpenOptions::new()
@@ -1538,12 +1556,34 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
             });
         }
     }
+    let leads = |task: &str| proven.iter().any(|candidate| candidate.tasks.iter().any(|own| own == task));
+    requests.sort_by_key(|(_, request, _)| !leads(&request.task));
+    let mut outcomes = Vec::new();
+    let mut landing = true;
     for (path, request, successor) in requests {
+        let leading = leads(&request.task);
+        if !leading {
+            if std::mem::take(&mut landing) {
+                line.tried(root, session, proven, &outcomes);
+            }
+            if line.has_newer(proven) {
+                return Ok(());
+            }
+        }
         let gate_released = released.get(&(request.repo.clone(), request.target.clone())) == Some(&true);
         if request.gate_hold.is_some() && !gate_released && !expired(&request) {
+            outcomes.push((request.task, "held behind a gate run".to_string()));
             continue;
         }
-        match attempt(root, &request, session, successor, gate_released).await {
+        let outcome = attempt(root, &request, session, successor, gate_released).await;
+        if leading {
+            outcomes.push((request.task.clone(), match &outcome {
+                Ok(false) => "its merge is still pending".to_string(),
+                Ok(true) => "its automatic merge ended; see its own notice".to_string(),
+                Err(error) => format!("its merge failed: {error}"),
+            }));
+        }
+        match outcome {
             Ok(false) => {}
             Ok(true) => retire_unless_replaced(&path, &request),
             Err(error) => {
@@ -1552,6 +1592,9 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
                 tracing::warn!(task=%request.task, %error, "CI merge retry deferred");
             }
         }
+    }
+    if landing {
+        line.tried(root, session, proven, &outcomes);
     }
     Ok(())
 }

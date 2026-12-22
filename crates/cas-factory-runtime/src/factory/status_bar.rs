@@ -569,16 +569,16 @@ impl StatusBar {
         // that list in the same order. Mode and error indicators stay on the
         // untrimmed left and therefore win when a terminal is too narrow to
         // render every meaningful status.
-        if let Some(account) = claude_account {
-            right_spans.push(Span::raw(" │ "));
-            right_spans.push(account);
-        }
         if let Some(update_label) = update_badge {
             right_spans.push(Span::raw(" │ "));
             right_spans.push(Span::styled(
                 update_label,
                 styles.text_warning.add_modifier(Modifier::BOLD),
             ));
+        }
+        if let Some(account) = claude_account {
+            right_spans.push(Span::raw(" │ "));
+            right_spans.push(account);
         }
         // cas-8c4f: the supervisor's own MCP build, durable until a reload.
         if let Some(badge) = &app.supervisor_cassy_badge {
@@ -1345,8 +1345,11 @@ pub mod tests {
         }
     }
 
+    /// cas-dba6: a newer release once pushed the account off a 68-column bar,
+    /// so the badge is supplied here and never read from the update cache.
     // app-test #[test]
     pub fn render_status_bar_shows_and_emphasizes_focused_worker_alt_profile() {
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let Some(worker_pane) = spawn_claude_worker("alt-worker") else {
             eprintln!("skipping: `cat`/PTY-backed pane unavailable in this environment");
             return;
@@ -1374,7 +1377,14 @@ pub mod tests {
 
         let mut terminal = Terminal::new(TestBackend::new(68, 1)).unwrap();
         terminal
-            .draw(|frame| StatusBar::render(frame, frame.area(), &app))
+            .draw(|frame| {
+                StatusBar::render_with_update_badge(
+                    frame,
+                    frame.area(),
+                    &app,
+                    Some("⬆ v99.0.0 available".to_string()),
+                )
+            })
             .unwrap();
 
         let rendered: String = terminal
@@ -1386,7 +1396,7 @@ pub mod tests {
             .collect();
         let account_offset = rendered
             .find("CLAUDE alt")
-            .expect("focused Claude worker's alt account must be visible: {rendered}");
+            .unwrap_or_else(|| panic!("focused worker's alt account must be visible: {rendered}"));
         let account_cell = &terminal.backend().buffer()[(account_offset as u16, 0)];
         assert!(
             account_cell.modifier.contains(Modifier::BOLD),

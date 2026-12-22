@@ -467,7 +467,7 @@ pub async fn ct2_p1_send_returns_named_outcome() {
 }
 
 /// cas-d5ab: only an observed tool call in flight counts as activity.
-// app-test #[test]
+#[test]
 pub fn only_a_tool_call_in_flight_counts_as_activity() {
     use super::queue_and_events::{ToolCallEvidence, WakeDecision, gate_decline_activity};
     let deny = WakeDecision::deny_for_test;

@@ -18,7 +18,7 @@ use super::super::events::{self, DirectorEvent};
 /// `check_merge_alert_freshness` shells out to the same
 /// `count_unmerged_factory_commits` helper the close-time gate and
 /// `epic_status` use.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod merge_alert_freshness_tests;
 
 /// True when a WorkerIdle active-task payload is the merge-gate park path

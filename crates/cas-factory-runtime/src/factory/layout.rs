@@ -586,7 +586,7 @@ impl MissionControlLayout {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use crate::factory::layout::*;
 
@@ -604,7 +604,7 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_no_workers_grid() {
         let layout = mock_layout(false);
         let grid = PaneGrid::from_layout(&layout, &[], "supervisor");
@@ -633,7 +633,7 @@ pub mod tests {
         assert_eq!(grid.neighbor(PANE_SIDECAR, Direction::Right), None);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_tabbed_mode_grid() {
         let layout = mock_layout(true);
         let workers = vec!["w1".to_string(), "w2".to_string()];
@@ -657,7 +657,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_side_by_side_single_row() {
         let layout = mock_layout(false);
         let workers = vec!["w1".to_string(), "w2".to_string(), "w3".to_string()];
@@ -695,7 +695,7 @@ pub mod tests {
         assert_eq!(grid.neighbor("w1", Direction::Down), None);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_side_by_side_multiple_rows() {
         let layout = mock_layout(false);
         let workers = vec![
@@ -747,7 +747,7 @@ pub mod tests {
         assert_eq!(grid.neighbor("w5", Direction::Right), Some("supervisor"));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_pane_ids_iteration() {
         let layout = mock_layout(false);
         let workers = vec!["w1".to_string(), "w2".to_string()];
@@ -759,7 +759,7 @@ pub mod tests {
         assert_eq!(ids, vec![PANE_SIDECAR, "supervisor", "w1", "w2"]);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_unknown_pane() {
         let layout = mock_layout(false);
         let grid = PaneGrid::from_layout(&layout, &[], "supervisor");
@@ -768,7 +768,7 @@ pub mod tests {
         assert_eq!(grid.neighbor("unknown", Direction::Right), None);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_mission_control_layout_areas() {
         let area = Rect::new(0, 0, 120, 40);
         let mc = MissionControlLayout::calculate(area, 3);
@@ -803,7 +803,7 @@ pub mod tests {
         assert!(mc.activity_area.width >= 40 && mc.activity_area.width <= 44);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_mission_control_layout_many_workers_clamped() {
         let area = Rect::new(0, 0, 100, 30);
         let mc = MissionControlLayout::calculate(area, 50);
@@ -820,7 +820,7 @@ pub mod tests {
         assert_eq!(mc.status_bar.height, 1);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_mission_control_layout_zero_workers() {
         let area = Rect::new(0, 0, 80, 24);
         let mc = MissionControlLayout::calculate(area, 0);

@@ -57,7 +57,7 @@ const fn by_test(file: &'static str, name: &'static str) -> Cell {
 }
 
 const HOOK_TESTS: &str = "cas-cli/src/cli/hook_tests/tests.rs";
-const FACTORY_OPS: &str = "crates/cas-mcp-server/src/tools/service/factory_ops.rs";
+const OBSERVE_TRANSCRIPTS: &str = "crates/cas-observe/src/transcripts/tests.rs";
 const LIMITS: &str = "cas-cli/src/cli/limits.rs";
 const AGY_LIMITS: &str = "cas-cli/src/cli/limits/antigravity.rs";
 const PRE_TOOL: &str = "crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs";
@@ -301,12 +301,12 @@ pub const FEATURES: &[Feature] = &[
             (Claude, Cell::Gap("cas-6582")),
             (
                 Codex,
-                by_test(FACTORY_OPS, "resolve_codex_transcript_matches_by_cwd"),
+                by_test(OBSERVE_TRANSCRIPTS, "resolve_codex_transcript_matches_by_cwd"),
             ),
             (
                 Grok,
                 by_test(
-                    FACTORY_OPS,
+                    OBSERVE_TRANSCRIPTS,
                     "resolve_grok_transcript_returns_resolved_on_unique_match",
                 ),
             ),
@@ -379,7 +379,7 @@ mod tests {
         "cas-cli/src/cli/limits.rs",
         "cas-cli/src/cli/limits/antigravity.rs",
         "cas-cli/src/hooks_app_tests/lib_internal_llm.rs",
-        "crates/cas-mcp-server/src/tools/service/factory_ops.rs",
+        "crates/cas-observe/src/transcripts/tests.rs",
         "crates/cas-mcp-server/src/tools/service/harness_observation.rs",
         "crates/cas-mcp-server/src/tools/service/tool_schema.rs",
         "cas-cli/src/workflow_app_tests/cloud/peer_transcript.rs",

@@ -1062,13 +1062,13 @@ impl DirectorRefresh {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod slot_tests {
     use super::*;
 
     /// Review round 1, M2: a job given up after its timeout frees the slot,
     /// and its late result is ignored rather than applied over a newer one.
-    // app-test #[test]
+    #[test]
     pub fn c2_timed_out_job_frees_its_slot_and_its_late_result_is_ignored() {
         let mut slot: Slot<&'static str> = Slot::default();
         slot.start(1);

@@ -1,6 +1,6 @@
 use super::*;
 
-// app-test #[test]
+#[test]
 pub fn test_epic_completed_no_prompt() {
     let event = DirectorEvent::EpicCompleted {
         epic_id: "epic-456".to_string(),
@@ -26,7 +26,7 @@ pub fn test_epic_completed_no_prompt() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn test_epic_all_subtasks_closed_has_no_branch_or_main_instructions() {
     let event = DirectorEvent::EpicAllSubtasksClosed {
         epic_id: "epic-456".to_string(),
@@ -58,7 +58,7 @@ pub fn test_epic_all_subtasks_closed_has_no_branch_or_main_instructions() {
 
 // --- cas-9fff: epic-completion ownership routing ---
 
-// app-test #[test]
+#[test]
 pub fn test_9fff_route_prefers_epic_verification_owner() {
     let owner_route = route_epic_completion(
         "owner-sup",
@@ -93,7 +93,7 @@ pub fn test_9fff_route_prefers_epic_verification_owner() {
     assert!(matches!(foreign, EpicCompletionRoute::Suppress { .. }));
 }
 
-// app-test #[test]
+#[test]
 pub fn test_9fff_route_session_affinity_without_owner() {
     let route = route_epic_completion(
         "owner-sup",
@@ -128,7 +128,7 @@ pub fn test_9fff_route_session_affinity_without_owner() {
     assert!(matches!(foreign, EpicCompletionRoute::Suppress { .. }));
 }
 
-// app-test #[test]
+#[test]
 pub fn test_9fff_unreachable_owner_fallback_is_explicit() {
     let route = route_epic_completion(
         "fallback-sup",
@@ -165,7 +165,7 @@ pub fn test_9fff_unreachable_owner_fallback_is_explicit() {
     assert!(matches!(suppressed, EpicCompletionRoute::Suppress { .. }));
 }
 
-// app-test #[test]
+#[test]
 pub fn test_9fff_two_supervisors_only_owner_gets_epic_complete_prompt() {
     let event = DirectorEvent::EpicAllSubtasksClosed {
         epic_id: "cas-f4ef".to_string(),
@@ -284,7 +284,7 @@ fn cas06ca_reopened_subtask() -> TaskSummary {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn cas06ca_epic_completion_revalidation_uses_authoritative_current_state() {
     let event = DirectorEvent::EpicAllSubtasksClosed {
         epic_id: "cas-epic".to_string(),
@@ -325,7 +325,7 @@ pub fn cas06ca_epic_completion_revalidation_uses_authoritative_current_state() {
 /// An awaiting-merge child remains non-terminal until its factory commits
 /// land. Direct prompt generation must not bypass the delivery wrapper and
 /// claim the epic is ready to close (GH #307).
-// app-test #[test]
+#[test]
 pub fn cas_9d40_epic_completion_template_is_suppressed_for_awaiting_merge_child() {
     let event = DirectorEvent::EpicAllSubtasksClosed {
         epic_id: "cas-epic".to_string(),
@@ -355,7 +355,7 @@ pub fn cas_9d40_epic_completion_template_is_suppressed_for_awaiting_merge_child(
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn cas06ca_last_mile_recheck_uses_the_same_epic_identity() {
     let event = DirectorEvent::EpicAllSubtasksClosed {
         epic_id: "cas-epic".to_string(),
@@ -410,7 +410,7 @@ pub fn cas06ca_last_mile_recheck_uses_the_same_epic_identity() {
 /// `in_progress_tasks`, so the last-mile check has to see all five — a
 /// status landing in neither bucket would read as "no children left" and
 /// let the prompt through.
-// app-test #[test]
+#[test]
 pub fn epic_complete_is_dropped_when_a_new_subtask_appears_in_any_open_status() {
     let event = DirectorEvent::EpicAllSubtasksClosed {
         epic_id: "cas-epic".to_string(),

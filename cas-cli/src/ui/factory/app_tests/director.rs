@@ -3,29 +3,11 @@
 
 pub use cas_factory_runtime::factory::director::*;
 
-#[path = "director/agent_helpers.rs"]
-pub mod agent_helpers;
-
 #[path = "director/events.rs"]
 pub mod events;
-
-#[path = "director/factory_radar.rs"]
-pub mod factory_radar;
-
-#[path = "director/mission_epic.rs"]
-pub mod mission_epic;
 
 #[path = "director/prompts.rs"]
 pub mod prompts;
 
-#[path = "director/reminders.rs"]
-pub mod reminders;
-
 #[path = "director/supervisor_stall_tests.rs"]
 pub mod supervisor_stall_tests;
-
-#[path = "director/tasks.rs"]
-pub mod tasks;
-
-#[path = "director/tests.rs"]
-pub mod tests;

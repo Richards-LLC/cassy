@@ -5,6 +5,3 @@ pub use cas_factory_runtime::factory::app::render_and_ops::*;
 
 #[path = "render_and_ops/epic_workers.rs"]
 pub mod epic_workers;
-
-#[path = "render_and_ops/rendering.rs"]
-pub mod rendering;

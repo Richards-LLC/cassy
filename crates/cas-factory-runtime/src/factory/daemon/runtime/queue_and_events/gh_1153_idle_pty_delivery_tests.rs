@@ -358,7 +358,7 @@ pub async fn empty_inbox_stops_delivery_watchdog_but_new_mail_wakes_cas_40ed() {
     }
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn gh_1163_outbound_reply_after_delivery_retires_the_watchdog() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let Fixture {
@@ -411,7 +411,7 @@ fn record_note(cas_dir: &Path, author: &str, at: chrono::DateTime<chrono::Utc>) 
         .unwrap();
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn gh_1163_recipient_note_after_delivery_retires_the_watchdog() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let Fixture {

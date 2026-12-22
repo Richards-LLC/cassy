@@ -151,13 +151,13 @@ pub(super) fn next(cli: SupervisorCli, stage: Stage, screen: &str, output: &str,
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
     macro_rules! capture { ($file:literal) => { include_str!(concat!("../fixtures/native-models/", $file, ".txt")) }; }
     const NOW: Duration = Duration::ZERO;
 
-    // app-test #[test]
+    #[test]
     pub fn grok_refreshes_from_its_panel_and_agy_restarts_the_cas_row_from_its_own() {
         let grok = capture!("grok-085139-mcps-open");
         assert_eq!(next(Grok, Stage::Opening, grok, "", NOW, NOW), Move::Press(b"r", Stage::Working));
@@ -200,7 +200,7 @@ pub mod tests {
         Seen { cli: Grok, pane, seq, inject_pending, restarting, screen }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn a_walk_that_lost_the_pane_names_why_and_a_walk_that_did_not_does_not() {
         let grok = capture!("grok-085139-mcps-open");
         let (menu, spawned) = walk(Stage::Working, true);

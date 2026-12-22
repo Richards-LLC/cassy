@@ -644,7 +644,7 @@ pub async fn notice_receipt_frames_drain_only_the_attention_lane_after_reconnect
 /// cas-e829: a relay-watchdog alert reaches Commander as a notice that
 /// names the relay it is about and whether that relay has since been
 /// seen; a supervisor turn carries no notice.
-// app-test #[test]
+#[test]
 pub fn operator_notices_mark_daemon_alerts_and_follow_their_relay() {
     let temp = tempfile::TempDir::new().unwrap();
     let store = cas_store::SqlitePromptQueueStore::open(temp.path()).unwrap();
@@ -741,7 +741,7 @@ pub fn cas_948d7_a_repeat_of_a_settled_secret_request_is_not_forwarded_live() {
 
 /// cas-55a4: an earlier-session row keeps the session it was written in,
 /// and a row with no session never borrows the session asking for history.
-// app-test #[test]
+#[test]
 pub fn commander_history_turns_keep_each_rows_own_session() {
     let temp = tempfile::TempDir::new().unwrap();
     let store = cas_store::SqlitePromptQueueStore::open(temp.path()).unwrap();

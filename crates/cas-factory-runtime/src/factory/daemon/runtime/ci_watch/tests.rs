@@ -73,7 +73,7 @@ impl CiTransport for FakeTransport {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_cd42_reuses_actual_poll_records_without_inventing_missing_pr_urls() {
     let mut unknown_url = pull(42, "epic/release", true, "2026-10-16T12:00:00Z");
     unknown_url.url = None;
@@ -119,7 +119,7 @@ fn ci_completed(workflow: Option<&str>) -> CiCompleted {
     parse_ci_completed(&serde_json::json!({"sha": FIXTURE_SHA, "workflow": workflow})).unwrap()
 }
 
-// app-test #[test]
+#[test]
 pub fn ci_completed_is_pending_until_every_run_completes() {
     let running = recorded_runs("in_progress", None);
     assert!(ci_completed_runs(&running, &ci_completed(None)).unwrap().is_none());
@@ -921,14 +921,14 @@ pub fn ci_completed_settles_on_check_runs_through_gh_cas_ae6a() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn ci_completed_carries_a_failure_conclusion() {
     let failed = recorded_runs("completed", Some("failure"));
     let runs = ci_completed_runs(&failed, &ci_completed(Some("CI"))).unwrap().unwrap();
     assert!(runs.iter().any(|run| run.conclusion.as_deref() == Some("failure")));
 }
 
-// app-test #[test]
+#[test]
 pub fn ci_completed_filter_needs_the_full_sha() {
     assert!(parse_ci_completed(&serde_json::json!({"sha": "fba7a3365"})).is_err());
     assert!(parse_ci_completed(&serde_json::json!({"workflow": "CI"})).is_err());
@@ -937,7 +937,7 @@ pub fn ci_completed_filter_needs_the_full_sha() {
 /// One watcher interval plus one daemon refresh tick plus the bounded
 /// origin, run-list and (cas-e845) check-runs `gh` calls stay inside the
 /// 60 s contract.
-// app-test #[test]
+#[test]
 pub fn ci_completed_wakes_within_a_minute() {
     let tick = super::super::lifecycle::DAEMON_REFRESH_INTERVAL;
     let worst = CI_WAKE_INTERVAL + tick + 3 * GH_CALL_TIMEOUT;
@@ -1025,7 +1025,7 @@ fn delivery_pull(
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn merged_delivery_pr_observation_carries_pr_and_merge_commit() {
     let delivery = AwaitingMergeDelivery {
         task_id: "cas-7ea6".to_string(),
@@ -1057,7 +1057,7 @@ pub fn merged_delivery_pr_observation_carries_pr_and_merge_commit() {
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn ci_watch_moved_origin_ignores_upstream_cas_28c8() {
     let mut env = TestEnvGuard::new();
     let temp = tempfile::TempDir::new().unwrap();
@@ -1095,7 +1095,7 @@ pub fn ci_watch_moved_origin_ignores_upstream_cas_28c8() {
 /// acted on 55 min later. A status-filtered listing that still shows only
 /// the green run before it must not hide the red one.
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn main_red_is_seen_on_the_first_poll_cas_5a84() {
     let temp = tempfile::TempDir::new().unwrap();
     let run = |id: u64, sha: &str, conclusion: &str| serde_json::json!({"id": id, "name": "CI",
@@ -1122,7 +1122,7 @@ pub fn main_red_is_seen_on_the_first_poll_cas_5a84() {
     assert_eq!(failures.iter().map(|failure| failure.run_id).collect::<Vec<_>>(), [46933146451]);
 }
 
-// app-test #[test]
+#[test]
 pub fn gh_delivery_pull_request_query_parses_stubbed_gh_output() {
     let temp = tempfile::TempDir::new().unwrap();
     let gh = temp.path().join("gh");
@@ -1150,7 +1150,7 @@ pub fn gh_delivery_pull_request_query_parses_stubbed_gh_output() {
 /// `timeout-minutes` stopped; only the timeout's annotation is an infra
 /// cause. A red test is a known flake when its open `flaky` issue saw it
 /// fail in a run other than this PR's own queue runs.
-// app-test #[test]
+#[test]
 pub fn gh_reads_job_timeouts_and_known_flakes_cas_e722() {
     let temp = tempfile::TempDir::new().unwrap();
     let gh = temp.path().join("gh");
@@ -1194,7 +1194,7 @@ pub fn gh_reads_job_timeouts_and_known_flakes_cas_e722() {
 /// cas-503b: a test that failed, then passed on its one queue retry gets
 /// one P0 deletion task, whichever runs saw it. Each run is read once;
 /// a closed task is refiled only by a run newer than it.
-// app-test #[test]
+#[test]
 pub fn retry_passed_test_files_one_deletion_task_cas_503b() {
     use std::io::Write;
     const TEST: &str = "cas::integration_cli hub_clean_home_test::healthy_current_hub_with_unresolvable_public_url_keeps_its_pid";
@@ -1254,7 +1254,7 @@ pub fn retry_passed_test_files_one_deletion_task_cas_503b() {
 /// limit. A poll now asks GitHub once for all of them, however many there
 /// are and whatever a cache holds; a PR opening between polls is seen on the
 /// next poll, and its merge on the one after.
-// app-test #[test]
+#[test]
 pub fn parked_deliveries_cost_one_pr_read_a_poll_however_many_cas_a9eb() {
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_TEST_GH_BUDGET", "1");
@@ -1314,7 +1314,7 @@ esac
     assert_eq!(calls(), 3, "one refresh each for opening and merging PR 9");
 }
 
-// app-test #[test]
+#[test]
 pub fn two_daemons_share_one_merge_queue_listing_per_repo_per_minute_cas_c24e() {
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_TEST_GH_BUDGET", "1");
@@ -1469,7 +1469,7 @@ Etag: %s
     assert_eq!(calls().lines().skip(10).collect::<Vec<_>>(), ["repos/org/repo/actions/runs"]);
 }
 
-// app-test #[test]
+#[test]
 pub fn a_held_exit_confirms_against_github_not_the_shared_snapshot_cas_c24e() {
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_TEST_GH_BUDGET", "1");
@@ -1516,7 +1516,7 @@ pub fn a_held_exit_confirms_against_github_not_the_shared_snapshot_cas_c24e() {
     assert!(confirmed.ejections.is_empty(), "a merged PR is never ejected: {:?}", confirmed.ejections);
 }
 
-// app-test #[test]
+#[test]
 pub fn delivery_pr_observation_ignores_stale_head_from_a_reused_branch() {
     let delivery = AwaitingMergeDelivery {
         task_id: "cas-7ea6".to_string(),
@@ -1546,7 +1546,7 @@ pub fn delivery_pr_observation_ignores_stale_head_from_a_reused_branch() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn failed_completed_live_lane_emits_a_relay_with_job_and_test() {
     let transport = FakeTransport {
         runs: vec![run("factory/bright-otter", Some("failure"))],
@@ -1601,7 +1601,7 @@ impl CiTransport for TipTransport {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_233e_watchdog_failure_is_not_main_ci_and_enqueues_no_relay() {
     let mut watchdog = run("main", Some("failure"));
     watchdog.name = "Stale queued-run watchdog".to_string();
@@ -1619,7 +1619,7 @@ pub fn cas_233e_watchdog_failure_is_not_main_ci_and_enqueues_no_relay() {
     assert_eq!(transport.job_lookups.get(), 0);
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_233e_housekeeping_cannot_hide_ci_failure_or_pollute_suppressed_history() {
     let mut old_watchdog = run_with("main", "deadbeef", 40, Some("failure"));
     old_watchdog.name = "Stale queued-run watchdog".to_string();
@@ -1638,7 +1638,7 @@ pub fn cas_233e_housekeeping_cannot_hide_ci_failure_or_pollute_suppressed_histor
     assert_eq!(transport.job_lookups.get(), 1);
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_233e_only_ci_push_and_merge_group_define_branch_verdict() {
     for (name, event, eligible) in [
         ("CI", "push", true), ("CI", "merge_group", true),
@@ -1661,7 +1661,7 @@ pub fn cas_233e_only_ci_push_and_merge_group_define_branch_verdict() {
 /// cas-c188: main's latest completed run was seven weeks old, for commit
 /// 5cf566c4, while main stood at fb1fb4da. A red run for a commit that is
 /// not the branch tip is history and must not wake the supervisor.
-// app-test #[test]
+#[test]
 pub fn a_red_run_for_a_commit_that_is_not_the_branch_tip_is_silent_cas_c188() {
     let transport = TipTransport {
         runs: vec![run_with(
@@ -1686,7 +1686,7 @@ pub fn a_red_run_for_a_commit_that_is_not_the_branch_tip_is_silent_cas_c188() {
 
 /// cas-c188: a run whose jobs were cancelled (and the rest passed) failed
 /// nothing; it is not a red run and there is no failing job to name.
-// app-test #[test]
+#[test]
 pub fn a_run_with_only_cancelled_jobs_is_not_red_cas_c188() {
     let transport = TipTransport {
         runs: vec![run_with("main", "fb1fb4da", 43, Some("failure"))],
@@ -1706,7 +1706,7 @@ pub fn a_run_with_only_cancelled_jobs_is_not_red_cas_c188() {
 
 /// cas-c188: a red run at the branch tip with a failed job still wakes the
 /// supervisor, naming that job.
-// app-test #[test]
+#[test]
 pub fn a_red_run_at_the_tip_names_its_failed_job_cas_c188() {
     let transport = TipTransport {
         runs: vec![run_with("main", "fb1fb4da", 44, Some("failure"))],
@@ -1721,7 +1721,7 @@ pub fn a_red_run_at_the_tip_names_its_failed_job_cas_c188() {
     assert!(relay_body(&failures[0]).contains("Failing job: Fast Validation"));
 }
 
-// app-test #[test]
+#[test]
 pub fn red_run_followed_by_green_is_silent_without_failed_run_lookups() {
     let transport = FakeTransport {
         runs: vec![
@@ -1742,7 +1742,7 @@ pub fn red_run_followed_by_green_is_silent_without_failed_run_lookups() {
     assert_eq!(transport.calls.get(), 0);
 }
 
-// app-test #[test]
+#[test]
 pub fn newest_red_run_is_the_only_alert_and_names_suppressed_range() {
     let transport = FakeTransport {
         runs: vec![
@@ -1768,7 +1768,7 @@ pub fn newest_red_run_is_the_only_alert_and_names_suppressed_range() {
     assert!(body.contains("oldest-red through middle-red"));
 }
 
-// app-test #[test]
+#[test]
 pub fn repeat_failure_has_one_stable_branch_sha_dedupe_key() {
     let failure = CiFailure {
         branch: "main".to_string(),
@@ -1788,7 +1788,7 @@ pub fn repeat_failure_has_one_stable_branch_sha_dedupe_key() {
 
 /// cas-6c13: a red run on a lane already merged into an integration
 /// branch is a critical blocker wake that names that branch.
-// app-test #[test]
+#[test]
 pub fn red_run_on_a_merged_lane_is_a_blocker_naming_the_integration_branch() {
     let temp = tempfile::TempDir::new().unwrap();
     let queue = SqlitePromptQueueStore::open(temp.path()).unwrap();
@@ -1822,7 +1822,7 @@ pub fn red_run_on_a_merged_lane_is_a_blocker_naming_the_integration_branch() {
     ));
 }
 
-// app-test #[test]
+#[test]
 pub fn mark_merged_failures_names_the_branch_that_contains_the_red_commit() {
     let temp = tempfile::TempDir::new().unwrap();
     let repo = temp.path();
@@ -1885,7 +1885,7 @@ pub fn mark_merged_failures_names_the_branch_that_contains_the_red_commit() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn red_run_receipt_survives_delivery_cleanup_and_reopened_watch_cycle() {
     let temp = tempfile::TempDir::new().unwrap();
     let queue = SqlitePromptQueueStore::open(temp.path()).unwrap();
@@ -1912,7 +1912,7 @@ pub fn red_run_receipt_survives_delivery_cleanup_and_reopened_watch_cycle() {
     assert!(!emit_failure(&reopened, "factory-session", &failure).unwrap());
 }
 
-// app-test #[test]
+#[test]
 pub fn green_runs_are_silent_without_expensive_job_lookup() {
     let transport = FakeTransport {
         runs: vec![run("main", Some("success"))],
@@ -1927,7 +1927,7 @@ pub fn green_runs_are_silent_without_expensive_job_lookup() {
     assert_eq!(transport.calls.get(), 0);
 }
 
-// app-test #[test]
+#[test]
 pub fn failed_merge_group_ejection_is_once_per_episode_and_rearms_on_requeue() {
     let delivery = AwaitingMergeDelivery {
         task_id: "cas-fc35".to_string(),
@@ -2074,7 +2074,7 @@ pub fn failed_merge_group_ejection_is_once_per_episode_and_rearms_on_requeue() {
 /// cas-73fa: one queue exit is one notice. A dequeue seen before its
 /// failed run is listed waits one poll and then reports once, with the
 /// run. A PR that merges between the two polls is never reported.
-// app-test #[test]
+#[test]
 pub fn a_queue_exit_without_a_failed_run_waits_one_confirming_poll_cas_73fa() {
     let delivery = AwaitingMergeDelivery {
         task_id: "cas-db9d".to_string(), worker: "happy-shark-29".to_string(),
@@ -2120,7 +2120,7 @@ pub fn a_queue_exit_without_a_failed_run_waits_one_confirming_poll_cas_73fa() {
     assert_eq!(judged.ejections[0].failed_run_id, Some(41904635270));
 }
 
-// app-test #[test]
+#[test]
 pub fn failed_required_pr_lane_run_matches_current_head_and_delivery() {
     let delivery = AwaitingMergeDelivery {
         task_id: "cas-pr-lane".to_string(),
@@ -2167,7 +2167,7 @@ pub fn failed_required_pr_lane_run_matches_current_head_and_delivery() {
     assert_eq!(failure.check_name, REQUIRED_PR_LANE_CHECK);
 }
 
-// app-test #[test]
+#[test]
 pub fn stale_head_and_other_checks_do_not_create_pr_lane_failure() {
     let delivery = AwaitingMergeDelivery {
         task_id: "cas-pr-lane".to_string(),
@@ -2214,7 +2214,7 @@ pub fn stale_head_and_other_checks_do_not_create_pr_lane_failure() {
     assert_eq!(transport.calls.get(), 1);
 }
 
-// app-test #[test]
+#[test]
 pub fn auto_merge_arm_loss_after_green_checks_is_one_episode() {
     let delivery = AwaitingMergeDelivery {
         task_id: "cas-pr-arm".to_string(),
@@ -2283,7 +2283,7 @@ pub fn auto_merge_arm_loss_after_green_checks_is_one_episode() {
     assert!(replay.ejections.is_empty());
 }
 
-// app-test #[test]
+#[test]
 pub fn pr_lane_failure_dedupe_is_pr_head_scoped() {
     let failure = PrLaneFailure {
         branch: "factory/bright-otter".into(), delivery: None,
@@ -2305,7 +2305,7 @@ pub fn pr_lane_failure_dedupe_is_pr_head_scoped() {
     assert_ne!(rerun.dedupe_key(), corrective.dedupe_key());
 }
 
-// app-test #[test]
+#[test]
 pub fn unavailable_auth_or_transport_is_a_nonfatal_result() {
     struct NoAuth;
     impl CiTransport for NoAuth {
@@ -2338,7 +2338,7 @@ pub fn unavailable_auth_or_transport_is_a_nonfatal_result() {
     ));
 }
 
-// app-test #[test]
+#[test]
 pub fn external_wake_filters_have_durable_branch_and_tag_shapes() {
     let branch = parse_external_wake_condition(
         EXTERNAL_BRANCH_CONTAINED_EVENT,
@@ -2372,7 +2372,7 @@ pub fn external_wake_filters_have_durable_branch_and_tag_shapes() {
 
 /// GH #1208: `origin/staging` used to fetch `refs/heads/origin/staging`,
 /// which never exists, so the reminder could never fire.
-// app-test #[test]
+#[test]
 pub fn external_target_branch_drops_remote_tracking_prefix() {
     for (raw, bare) in [
         ("staging", "staging"),
@@ -2403,7 +2403,7 @@ pub fn external_target_branch_drops_remote_tracking_prefix() {
     .is_err());
 }
 
-// app-test #[test]
+#[test]
 pub fn external_wake_git_probe_uses_fresh_origin_and_reports_observation() {
     let temp = tempfile::TempDir::new().unwrap();
     git(temp.path(), &["init", "--bare", "-q", "origin.git"]);

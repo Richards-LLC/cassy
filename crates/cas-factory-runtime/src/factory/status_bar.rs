@@ -1060,7 +1060,7 @@ impl StatusBar {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::StatusBar;
     use cas_mux::{Pane, PaneKind, Pty, PtyConfig, SupervisorCli, WorkerSpec};
@@ -1113,7 +1113,7 @@ pub mod tests {
     }
 
     /// cas-6931: the watchdog badge is on the status line.
-    // app-test #[test]
+    #[test]
     pub fn flv2_status_line_shows_the_watchdog_badge() {
         for badge in [
             "slow: control/prompt queue: transport 245 ms",
@@ -1145,7 +1145,7 @@ pub mod tests {
         format!("Cassy v{}", cas_types::CAS_VERSION)
     }
 
-    // app-test #[test]
+    #[test]
     pub fn cas_e1f4_codex_pane_badge_names_its_account_home() {
         assert_eq!(StatusBar::codex_profile_from_home(None), "main");
         assert_eq!(StatusBar::codex_profile_from_home(Some("~/.codex")), "main");
@@ -1156,27 +1156,27 @@ pub mod tests {
         assert!(StatusBar::codex_profile_from_home(Some("/srv/codex")).starts_with("custom:"));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn wide_status_bar_always_shows_running_version() {
         let text = render_status_bar(120, None, None);
         assert!(text.contains(&running_version_label()), "{text}");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn narrow_status_bar_keeps_running_version_after_critical_mode() {
         let text = render_status_bar(30, None, None);
         assert!(text.contains("NORMAL"), "{text}");
         assert!(text.contains(&running_version_label()), "{text}");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn update_available_keeps_current_and_latest_versions_unambiguous() {
         let text = render_status_bar(120, Some("⬆ v99.0.0 available"), None);
         assert!(text.contains(&running_version_label()), "{text}");
         assert!(text.contains("⬆ v99.0.0 available"), "{text}");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn narrow_update_available_keeps_both_versions_when_space_allows() {
         let text = render_status_bar(50, Some("⬆ v99.0.0 available"), None);
         assert!(text.contains(&running_version_label()), "{text}");
@@ -1185,7 +1185,7 @@ pub mod tests {
 
     /// cas-d786: a daemon older than the installed binary says so and names
     /// the restart; a release is offered only beyond what is installed.
-    // app-test #[test]
+    #[test]
     pub fn version_badge_names_an_installed_binary_the_daemon_has_not_loaded() {
         const STALE: &str = "installed v9.99.2 · cas factory reexec to load";
         const NEXT: &str = "⬆ v9.99.3 available";
@@ -1205,14 +1205,14 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn disabled_or_unavailable_update_check_does_not_hide_running_version() {
         let text = render_status_bar(80, None, None);
         assert!(text.contains(&running_version_label()), "{text}");
         assert!(!text.contains("available"), "{text}");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn failed_update_check_preserves_critical_error_and_running_version() {
         let text = render_status_bar(50, None, Some("update check failed"));
         assert!(text.contains("NORMAL"), "{text}");
@@ -1220,7 +1220,7 @@ pub mod tests {
         assert!(text.contains(&running_version_label()), "{text}");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn branch_label_drops_before_shortcut_hints_on_narrow_width() {
         assert_eq!(
             StatusBar::branch_label_for_width(Some("factory/fast-octopus-98"), 49),
@@ -1232,13 +1232,13 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn branch_label_degrades_on_cache_miss() {
         assert_eq!(StatusBar::branch_label_for_width(None, 120), None);
         assert_eq!(StatusBar::branch_label_for_width(Some(""), 120), None);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn claude_profile_uses_main_for_default_and_alt_suffix_for_profile_dir() {
         assert_eq!(StatusBar::claude_profile_from_config_dir(None), "main");
         assert_eq!(
@@ -1251,7 +1251,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn claude_profile_badge_keeps_custom_paths_and_secure_store_truthful() {
         let cases = [
             (Some("/tmp/.claude"), None, "custom:.claude"),
@@ -1273,7 +1273,7 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn render_status_bar_tracks_requester_supervisor_and_non_claude_focus_cas_fa64() {
         let _env = crate::test_env_guard::TestEnvGuard::new();
         let mut app = crate::factory::app::FactoryApp::for_test();
@@ -1347,7 +1347,7 @@ pub mod tests {
 
     /// cas-dba6: a newer release once pushed the account off a 68-column bar,
     /// so the badge is supplied here and never read from the update cache.
-    // app-test #[test]
+    #[test]
     pub fn render_status_bar_shows_and_emphasizes_focused_worker_alt_profile() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let Some(worker_pane) = spawn_claude_worker("alt-worker") else {

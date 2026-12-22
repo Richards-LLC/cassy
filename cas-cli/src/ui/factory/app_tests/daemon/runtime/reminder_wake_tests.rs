@@ -10,11 +10,6 @@ async fn a_fired_reminder_wakes_an_idle_supervisor_pane_cas_835e() {
     real::a_fired_reminder_wakes_an_idle_supervisor_pane_cas_835e().await;
 }
 
-#[test]
-fn a_fired_reminders_queue_record_is_consumed_once_its_prompt_is_queued_cas_5871() {
-    real::a_fired_reminders_queue_record_is_consumed_once_its_prompt_is_queued_cas_5871();
-}
-
 #[tokio::test]
 async fn an_idle_worker_is_woken_by_its_own_green_ci_reminder_cas_3a1c() {
     real::an_idle_worker_is_woken_by_its_own_green_ci_reminder_cas_3a1c().await;

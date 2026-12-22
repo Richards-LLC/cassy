@@ -163,7 +163,7 @@ pub fn render_status_strip(
     frame.render_widget(paragraph, area);
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use std::collections::HashMap;
 
@@ -219,7 +219,7 @@ pub mod tests {
             .join("")
     }
 
-    // app-test #[test]
+    #[test]
     pub fn status_strip_renders_no_active_epic_without_resolved_focus() {
         let data = data_with_unassigned_subtask();
         let backend = TestBackend::new(90, 1);
@@ -237,7 +237,7 @@ pub mod tests {
         assert!(!text.contains("cas-focused"));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn status_strip_renders_resolved_focus_with_unassigned_subtasks() {
         let data = data_with_unassigned_subtask();
         let backend = TestBackend::new(90, 1);

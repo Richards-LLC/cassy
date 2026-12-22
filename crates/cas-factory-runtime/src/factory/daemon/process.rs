@@ -702,7 +702,7 @@ pub mod tests {
     }
 
     /// A factory with no resolved specs relaunches exactly as before.
-    // app-test #[test]
+    #[test]
     pub fn subprocess_relaunch_without_specs_adds_no_spec_flags_cas_a5c0() {
         let mut config = relaunch_config();
         config.factory_config.resolved_worker_specs.clear();
@@ -715,7 +715,7 @@ pub mod tests {
 
     /// cas-65cce: both daemon fork paths close idle shared_db connections
     /// immediately before fork(), so no child inherits a pooled SQLite handle.
-    // app-test #[test]
+    #[test]
     pub fn daemon_fork_paths_close_idle_db_connections_before_fork_cas_65cce() {
         // pin: fork() cannot be exercised safely inside the test process, so the close-before-fork ordering is pinned at source level.
         for (name, source) in [
@@ -745,7 +745,7 @@ pub mod tests {
     /// This function is the first statement of every daemon-entry path, so when
     /// it fails the daemon dies before serving its socket and the client hangs
     /// on the splash screen forever (cas-7fd9).
-    // app-test #[test]
+    #[test]
     pub fn open_log_file_truncate_succeeds_and_truncates_existing_content() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("trace.log");
@@ -767,7 +767,7 @@ pub mod tests {
     /// The returned descriptor must carry O_APPEND: the spawn lifecycle audit
     /// holds an independent append descriptor to the same file, and a plain
     /// write descriptor would seek to 0 and overwrite those records.
-    // app-test #[test]
+    #[test]
     pub fn open_log_file_truncate_returns_an_appending_descriptor() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("trace.log");
@@ -790,7 +790,7 @@ pub mod tests {
 
     /// The truncate happens once, at open. It must create a missing parent dir
     /// rather than failing, since daemon log dirs are session-scoped.
-    // app-test #[test]
+    #[test]
     pub fn open_log_file_truncate_creates_missing_parent_directories() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a").join("b").join("trace.log");

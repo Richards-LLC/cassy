@@ -590,7 +590,7 @@ pub fn evidence_merged_close_blocked(
 pub mod tests {
     use super::*;
 
-    // app-test #[test]
+    #[test]
     pub fn cas_f439_containment_cache_retries_unknown_and_invalidates_changed_tips() {
         let cache = DeliveryContainmentCache::default();
         let computations = std::cell::Cell::new(0);
@@ -640,7 +640,7 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn cas_7809_stall_only_names_this_factorys_deliveries() {
         use crate::factory::director::{
             SupervisorActionableState, supervisor_actionable_state_with_classifiers,
@@ -812,7 +812,7 @@ pub mod tests {
     /// Review round 1, M1: the stall check joins store facts (read lane) with
     /// git evidence (external lane) in memory. Missing or mismatched git
     /// evidence is pending, never "merge now"; a store hold decides alone.
-    // app-test #[test]
+    #[test]
     pub fn c2_evidence_joins_store_facts_with_git_evidence() {
         let mut facts = ParkedFactsMap::new();
         facts.insert("cas-a".into(), parked("cas-a", "wa", None));

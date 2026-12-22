@@ -6,16 +6,6 @@ pub use cas_factory_runtime::factory::daemon::runtime::shutdown_tests::*;
 use cas_factory_runtime::factory::daemon::runtime::shutdown_tests as real;
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_duplicate_recycle_leaves_the_replacement_and_its_task_binding_alone_cas_83b8() {
-    real::a_duplicate_recycle_leaves_the_replacement_and_its_task_binding_alone_cas_83b8().await;
-}
-
-#[tokio::test]
-async fn a_headless_daemon_leaves_the_supervisor_room_for_its_prompt() {
-    real::a_headless_daemon_leaves_the_supervisor_room_for_its_prompt().await;
-}
-
-#[tokio::test(flavor = "current_thread")]
 async fn a_standby_shutdown_keeps_the_held_task_and_an_ordinary_one_releases_it_cas_94a0() {
     real::a_standby_shutdown_keeps_the_held_task_and_an_ordinary_one_releases_it_cas_94a0().await;
 }
@@ -57,11 +47,6 @@ async fn forced_shutdown_releases_its_cloud_claim_but_not_a_successors_cas_936a(
     real::forced_shutdown_releases_its_cloud_claim_but_not_a_successors_cas_936a().await;
 }
 
-#[tokio::test]
-async fn full_viewer_resize_does_not_debounce_the_owner_cas_4fde() {
-    real::full_viewer_resize_does_not_debounce_the_owner_cas_4fde().await;
-}
-
 #[tokio::test(flavor = "current_thread")]
 async fn long_transcript_recycle_registers_fresh_session_cas_c1a2() {
     real::long_transcript_recycle_registers_fresh_session_cas_c1a2().await;
@@ -93,28 +78,13 @@ async fn recycle_recovers_dead_worker_with_unpushed_commits_cas_35f6() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn recycle_refusal_preserves_the_running_sessions_pane_buffer_cas_08e6() {
-    real::recycle_refusal_preserves_the_running_sessions_pane_buffer_cas_08e6().await;
-}
-
-#[tokio::test(flavor = "current_thread")]
 async fn recycle_retries_shared_connection_contention_cas_aea9() {
     real::recycle_retries_shared_connection_contention_cas_aea9().await;
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn recycle_under_a_spent_budget_keeps_an_unlaunchable_worker_running_cas_08e6() {
-    real::recycle_under_a_spent_budget_keeps_an_unlaunchable_worker_running_cas_08e6().await;
-}
-
-#[tokio::test(flavor = "current_thread")]
 async fn recycle_waits_silently_for_a_pending_close_cas_8a12() {
     real::recycle_waits_silently_for_a_pending_close_cas_8a12().await;
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn recycle_with_a_refused_recipe_keeps_the_worker_running_cas_033a() {
-    real::recycle_with_a_refused_recipe_keeps_the_worker_running_cas_033a().await;
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -125,11 +95,6 @@ async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_bb34(
 #[tokio::test(flavor = "current_thread")]
 async fn same_name_spawn_recovers_dead_pane_cas_35f6() {
     real::same_name_spawn_recovers_dead_pane_cas_35f6().await;
-}
-
-#[tokio::test]
-async fn same_size_keyboard_takeover_does_not_debounce_cas_4fde() {
-    real::same_size_keyboard_takeover_does_not_debounce_cas_4fde().await;
 }
 
 #[tokio::test]

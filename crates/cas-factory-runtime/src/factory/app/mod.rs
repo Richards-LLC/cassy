@@ -1245,7 +1245,7 @@ pub mod tests {
         queue_supervisor_restart_prompt, stamp_trusted_factory_supervisor,
     };
 
-    // app-test #[test]
+    #[test]
     pub fn trusted_factory_spawn_stamps_existing_standard_session_as_supervisor() {
         use crate::store::open_agent_store;
         use crate::types::{Agent, AgentRole};
@@ -1361,7 +1361,7 @@ pub mod tests {
         assert_eq!(wrk[0].prompt, cas_mux::claude_worker_contract("worker-a"));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn supervisor_intro_is_idempotent_for_a_factory_session() {
         use crate::store::{detect::open_prompt_queue_store, init_cas_dir};
 
@@ -1456,7 +1456,7 @@ pub mod tests {
     }
 
     /// Native Codex hooks own context; the queued intro is a readable trigger.
-    // app-test #[test]
+    #[test]
     pub fn codex_supervisor_intro_uses_native_context_and_compact_trigger() {
         use crate::store::{
             detect::open_prompt_queue_store, init_cas_dir, open_store, open_task_store_local,
@@ -1635,14 +1635,14 @@ pub mod tests {
 ///   - `reuse_branch_rejects_stale_non_worktree_directory`
 ///   - `post_spawn_assertion_fails_for_main_checkout`
 /// Both failed until the corresponding implementation was added.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod pane_geometry_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod spawn_isolation_tests {
     include!("spawn_isolation_tests.rs");
 
-    // app-test #[test]
+    #[test]
     pub fn target_seed_staleness_warning_names_refresh_command() {
         let stats = TargetSeedStats {
             snapshot: "target-old".to_string(),

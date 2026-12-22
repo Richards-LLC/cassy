@@ -50,7 +50,7 @@ fn director_data_with(agents: Vec<AgentSummary>) -> DirectorData {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn worker_looks_idle_true_for_taskless_worker_with_no_signals() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("swift-fox", None, None, None)]);
@@ -62,7 +62,7 @@ pub fn worker_looks_idle_true_for_taskless_worker_with_no_signals() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn worker_looks_idle_false_when_current_task_set() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary(
@@ -77,7 +77,7 @@ pub fn worker_looks_idle_false_when_current_task_set() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn worker_looks_idle_false_when_heartbeat_and_activity_both_fresh() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary(
@@ -93,7 +93,7 @@ pub fn worker_looks_idle_false_when_heartbeat_and_activity_both_fresh() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn worker_looks_idle_true_when_heartbeat_or_activity_is_stale() {
     let now = chrono::Utc::now();
     // Heartbeat long past FRESH_HEARTBEAT_SECS (60s).
@@ -110,7 +110,7 @@ pub fn worker_looks_idle_true_when_heartbeat_or_activity_is_stale() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn worker_looks_idle_false_for_unknown_agent() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![]);
@@ -121,7 +121,7 @@ pub fn worker_looks_idle_false_for_unknown_agent() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn idle_nudge_excludes_supervisor_display_name_but_keeps_idle_worker() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![
@@ -1173,7 +1173,7 @@ pub fn the_throttle_only_covers_genuine_lifecycle_wake_rows() {
 }
 
 /// cas-f02b: worker delivery is untouched by the supervisor wake seam.
-// app-test #[test]
+#[test]
 pub fn worker_nudge_behavior_is_unchanged_by_the_supervisor_wake() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![
@@ -1235,7 +1235,7 @@ pub fn wake_rows_are_identifiable_for_retry_regardless_of_pane_state() {
 /// counted as "recent activity" (window 120s), and `last_heartbeat` is
 /// stamped by the daemon from process liveness. Two signals that track
 /// neither turns nor work agreed the worker was busy.
-// app-test #[test]
+#[test]
 pub fn a_worker_the_registry_wrongly_calls_busy_is_still_reachable() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![
@@ -1271,7 +1271,7 @@ pub fn a_worker_the_registry_wrongly_calls_busy_is_still_reachable() {
 /// an approval dialog is silent indefinitely and would otherwise look
 /// maximally wakeable, and the injected payload ends in a submit CR that
 /// would answer whatever the dialog has highlighted.
-// app-test #[test]
+#[test]
 pub fn a_worker_mid_turn_or_awaiting_approval_is_never_typed_into() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![
@@ -1351,7 +1351,7 @@ pub fn a_worker_mid_turn_or_awaiting_approval_is_never_typed_into() {
 /// (written under another `CLAUDE_CONFIG_DIR`, or not yet flushed), so the
 /// evidence is `Unknown` — which must DEMOTE it to the conservative
 /// silence bar, not veto it forever.
-// app-test #[test]
+#[test]
 pub fn a_recipient_with_unreadable_transcript_evidence_is_still_woken_when_parked() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![
@@ -1437,7 +1437,7 @@ pub fn a_supervisor_lifecycle_wake_survives_unreadable_transcript_evidence() {
 /// "this recipient is genuinely busy" still vetoes — including a
 /// transcript that positively shows an outstanding tool call, which is
 /// the approval-dialog case cas-45c4 added the check for.
-// app-test #[test]
+#[test]
 pub fn busy_recipient_protection_survives_the_tri_state_change() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![
@@ -1508,7 +1508,7 @@ pub fn busy_recipient_protection_survives_the_tri_state_change() {
 /// cas-9e81: the reason is the deliverable. Every decline records which
 /// signal decided, so a fleet-wide veto can never again look identical to
 /// ordinary busy-recipient protection in `message_status`.
-// app-test #[test]
+#[test]
 pub fn each_veto_reports_a_distinct_reason() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![
@@ -1559,7 +1559,7 @@ pub fn each_veto_reports_a_distinct_reason() {
 
 /// cas-45c4: an agent Cassy has no registry row for (mid-spawn) is not a wake
 /// candidate — absence of a row is not evidence the pane is parked.
-// app-test #[test]
+#[test]
 pub fn an_unknown_agent_is_not_woken_on_pane_evidence_alone() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
@@ -1577,7 +1577,7 @@ pub fn an_unknown_agent_is_not_woken_on_pane_evidence_alone() {
 
 /// cas-45c4: the taskless path keeps its original, lower bar (cas-893c) —
 /// one quiet tick — so existing idle-worker delivery is not slowed down.
-// app-test #[test]
+#[test]
 pub fn the_taskless_worker_path_keeps_its_original_bar() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![
@@ -1615,7 +1615,7 @@ pub fn the_taskless_worker_path_keeps_its_original_bar() {
     ));
 }
 
-// app-test #[test]
+#[test]
 pub fn test_agent_match_is_exact_not_substring() {
     let worker_10 = AgentSummary {
         id: "agent-10".to_string(),

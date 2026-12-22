@@ -451,7 +451,7 @@ impl ExternalWakeScanner {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
     use std::cell::RefCell;
@@ -551,7 +551,7 @@ pub mod tests {
 
     /// GH #1208: seven reminders over two branches and one tag cost two
     /// fetches and one `ls-remote`, not seven network round trips.
-    // app-test #[test]
+    #[test]
     pub fn a_scan_reads_each_origin_ref_once() {
         let git = FakeGit::default();
         let mut probe = ExternalWakeProbe::new(git.runner());
@@ -584,7 +584,7 @@ pub mod tests {
     /// GH #1208: a fetch that keeps failing is retried after a doubling wait,
     /// not every minute forever; healthy refs are unaffected and a success
     /// clears the backoff.
-    // app-test #[test]
+    #[test]
     pub fn a_failing_fetch_backs_off_and_recovers() {
         let git = FakeGit::default();
         git.failing.borrow_mut().push("gone".into());
@@ -638,7 +638,7 @@ pub mod tests {
     /// process-backed session keeps it, as does any non-external reminder. A
     /// missing agent row counts as gone only for a reminder older than the
     /// grace, so a factory restart does not expire its owner's wakes.
-    // app-test #[test]
+    #[test]
     pub fn dead_session_external_reminders_expire() {
         let dir = tempfile::tempdir().unwrap();
         let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -740,7 +740,7 @@ pub mod tests {
         }
     }
 
-    // app-test #[test]
+    #[test]
     pub fn ttl_orphan_notice_is_logged_only_when_the_scan_count_changes() {
         #[derive(Clone)]
         struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);

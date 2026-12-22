@@ -64,7 +64,7 @@ fn init_repo(dir: &std::path::Path) {
 /// Only the worktree toplevel can distinguish the two, so provisioning
 /// must prove the path is its own worktree root and fail closed
 /// otherwise.
-// app-test #[test]
+#[test]
 pub fn stale_directory_resolving_to_shared_checkout_is_rejected() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -178,7 +178,7 @@ fn head_of(path: &std::path::Path) -> (String, String) {
 /// cas-d741 AC1: a same-name respawn onto a clean kept worktree on the
 /// worker's own task lane reuses it in place; the lane and its commits
 /// are kept, so the pre-assigned task resumes there.
-// app-test #[test]
+#[test]
 pub fn clean_kept_worktree_on_its_task_lane_is_reused_cas_d741() {
     let (_tmp, repo, worktree_path) = kept_task_lane_worktree();
     let before = head_of(&worktree_path);
@@ -196,7 +196,7 @@ pub fn clean_kept_worktree_on_its_task_lane_is_reused_cas_d741() {
 
 /// cas-d741 AC2: tracked changes on the kept lane refuse the reuse, and
 /// the refusal names the lane, the path and the remedy.
-// app-test #[test]
+#[test]
 pub fn dirty_kept_task_lane_refuses_with_a_remedy_cas_d741() {
     let (_tmp, repo, worktree_path) = kept_task_lane_worktree();
     std::fs::write(worktree_path.join("lane.txt"), "unsaved\n").unwrap();
@@ -220,7 +220,7 @@ pub fn dirty_kept_task_lane_refuses_with_a_remedy_cas_d741() {
 
 /// cas-d741 AC2: a kept lane that diverged from its pushed copy refuses,
 /// naming both reconciliations.
-// app-test #[test]
+#[test]
 pub fn diverged_kept_task_lane_refuses_with_a_remedy_cas_d741() {
     let (_tmp, repo, worktree_path) = kept_task_lane_worktree();
     let other = |args: &[&str]| {
@@ -257,7 +257,7 @@ pub fn diverged_kept_task_lane_refuses_with_a_remedy_cas_d741() {
 /// Respawn 1034 class: the path exists as a real worktree but belongs to
 /// a SIBLING worker. Provisioning must refuse rather than hand a worker
 /// another worker's branch.
-// app-test #[test]
+#[test]
 pub fn sibling_owned_worktree_is_rejected_for_a_different_worker() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -312,7 +312,7 @@ pub fn sibling_owned_worktree_is_rejected_for_a_different_worker() {
 
 /// The ordinary reuse path is unchanged: a real worktree on the worker's
 /// own branch still provisions.
-// app-test #[test]
+#[test]
 pub fn own_worktree_is_still_reused() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -360,7 +360,7 @@ pub fn own_worktree_is_still_reused() {
 // -----------------------------------------------------------------
 
 /// Happy path: cwd is a proper worktree on the expected branch → Ok.
-// app-test #[test]
+#[test]
 pub fn post_spawn_assertion_passes_for_correct_worktree() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -392,7 +392,7 @@ pub fn post_spawn_assertion_passes_for_correct_worktree() {
 /// worktree.  The assertion must detect the branch mismatch and return Err.
 ///
 /// This test was written BEFORE the implementation (test-first, cas-5232).
-// app-test #[test]
+#[test]
 pub fn post_spawn_assertion_fails_for_main_checkout() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -408,7 +408,7 @@ pub fn post_spawn_assertion_fails_for_main_checkout() {
 // WorkerSpawnPrep::run() tests
 // -----------------------------------------------------------------
 
-// app-test #[test]
+#[test]
 pub fn new_worker_worktree_with_package_json_gets_branch_local_node_setup_guidance() {
     use cas_mux::SupervisorCli::{Claude, Codex};
 
@@ -474,7 +474,7 @@ pub fn new_worker_worktree_with_package_json_gets_branch_local_node_setup_guidan
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn new_worker_worktree_leaves_gitignored_zig_in_main_checkout() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -511,7 +511,7 @@ pub fn new_worker_worktree_leaves_gitignored_zig_in_main_checkout() {
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn new_worker_target_is_hardlinked_from_published_baseline() {
     use std::os::unix::fs::MetadataExt;
 
@@ -647,7 +647,7 @@ pub fn new_worker_target_is_hardlinked_from_published_baseline() {
 /// scratch namespace, seeding still hard-links, ownership provenance is
 /// published and the checkout gets no in-tree target.
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn scratch_root_new_worker_target_is_hardlinked_on_scratch() {
     use std::os::unix::fs::MetadataExt;
 
@@ -718,7 +718,7 @@ pub fn scratch_root_new_worker_target_is_hardlinked_on_scratch() {
 /// cas-3f93: the disk floor measures the relocated target's filesystem
 /// before the checkout's own.
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn scratch_root_spawn_disk_floor_measures_scratch_filesystem() {
     let tmp = TempDir::new().unwrap();
     let cas_dir = tmp.path().join("repo/.cas");
@@ -745,7 +745,7 @@ pub fn scratch_root_spawn_disk_floor_measures_scratch_filesystem() {
 
 /// cas-3f93: unset keeps the in-tree admission path exactly.
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn scratch_root_unset_spawn_disk_floor_names_worktree() {
     let tmp = TempDir::new().unwrap();
     let cas_dir = tmp.path().join("repo/.cas");
@@ -759,7 +759,7 @@ pub fn scratch_root_unset_spawn_disk_floor_names_worktree() {
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn target_seed_skips_artifacts_for_crates_changed_since_snapshot() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -854,7 +854,7 @@ pub fn target_seed_skips_artifacts_for_crates_changed_since_snapshot() {
     assert_eq!(stats.skipped_crates, vec!["cas-pty"]);
 }
 
-// app-test #[test]
+#[test]
 pub fn target_seed_refuses_snapshot_from_unrelated_history() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -893,7 +893,7 @@ pub fn target_seed_refuses_snapshot_from_unrelated_history() {
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn target_seed_keeps_fingerprints_private_cas_a7cf() {
     use std::os::unix::fs::MetadataExt;
 
@@ -979,7 +979,7 @@ pub fn target_seed_keeps_fingerprints_private_cas_a7cf() {
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn target_seed_skips_cargo_lock_so_workers_hold_private_locks() {
     use std::fs::OpenOptions;
     use std::os::fd::AsRawFd;
@@ -1053,7 +1053,7 @@ pub fn target_seed_skips_cargo_lock_so_workers_hold_private_locks() {
 /// isolated workers — never the process's current directory.
 ///
 /// This exercises the multi-worker stress-spawn path (AC3 of cas-5232).
-// app-test #[test]
+#[test]
 pub fn spawn_prep_cwd_is_worktree_for_four_workers() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -1114,7 +1114,7 @@ pub fn spawn_prep_cwd_is_worktree_for_four_workers() {
 /// the main branch.
 ///
 /// After the check, `run()` returns Err with a clear message.
-// app-test #[test]
+#[test]
 pub fn reuse_branch_rejects_stale_non_worktree_directory() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");

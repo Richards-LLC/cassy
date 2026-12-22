@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 /// Trust is a possible diagnosis only with a missing project entry in the
 /// launched profile. Existing entries and malformed config never imply it.
-// app-test #[test]
+#[test]
 pub fn registration_timeout_names_the_codex_trust_cause() {
     let fixture = tempfile::tempdir().unwrap();
     let config = fixture.path().join("config.toml");
@@ -44,7 +44,7 @@ pub fn registration_timeout_names_the_codex_trust_cause() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn registration_timeout_includes_bounded_pane_tail() {
     let detail = registration_timeout_detail(
         Duration::from_secs(60),
@@ -56,7 +56,7 @@ pub fn registration_timeout_includes_bounded_pane_tail() {
     assert!(detail.contains("failed to load settings.json"), "{detail}");
 }
 
-// app-test #[test]
+#[test]
 pub fn registration_timeout_extracts_a_plain_bounded_pane_tail() {
     let mut pane = super::super::relay::PaneBuffer::default();
     let output = format!("\x1b[31m{}tail from Claude\x1b[0m", "x".repeat(2_100));
@@ -86,7 +86,7 @@ fn deliver_new_task_brief(
 /// in the same enqueue transaction boundary as an MCP message. A queued
 /// row without this signal is only picked up by the fallback timer and,
 /// once written to a Teams inbox, may wait for an unrelated turn boundary.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn spawn_assignment_brief_wakes_daemon_within_transport_budget() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -253,7 +253,7 @@ pub async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
 /// cas-ea9c (GH #1005): the spawn brief points the worker at the issues
 /// its task cites, after the assignment header so the header still
 /// names the assigned task.
-// app-test #[test]
+#[test]
 pub fn spawn_brief_points_at_cited_issue_attachments_cas_ea9c() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set(crate::github_issue_attach::GH_BIN_ENV, "/nonexistent/gh");
@@ -319,7 +319,7 @@ pub fn spawn_brief_points_at_cited_issue_attachments_cas_ea9c() {
     assert!(stated.is_file(), "a failed fetch leaves a stated boundary");
 }
 
-// app-test #[test]
+#[test]
 pub fn shutdown_bypasses_an_in_flight_spawn_without_reordering_other_actions() {
     let mut pending = VecDeque::from([
         PendingSpawn::Shell {
@@ -360,7 +360,7 @@ pub fn shutdown_bypasses_an_in_flight_spawn_without_reordering_other_actions() {
 /// cas-421c live repro: once worker N's first generation has completed,
 /// shutdown-all must not leave a cancellation token that kills a later
 /// independent spawn reusing N.
-// app-test #[test]
+#[test]
 pub fn spawn_shutdown_all_then_same_name_spawn_is_not_cancelled() {
     let worker = "clock-fixer";
     let mut cancelled = HashSet::new();
@@ -378,7 +378,7 @@ pub fn spawn_shutdown_all_then_same_name_spawn_is_not_cancelled() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn spawn_after_shutdown_all_remains_dequeueable() {
     let mut pending = VecDeque::from([PendingSpawn::Shutdown {
         request_id: Some(407),
@@ -421,7 +421,7 @@ pub fn spawn_after_shutdown_all_remains_dequeueable() {
 /// Preserve cas-7a94: shutdown that lands during worker N's current build
 /// cancels exactly that generation, and consuming the token makes it
 /// impossible for the cancellation to bleed into a later spawn.
-// app-test #[test]
+#[test]
 pub fn shutdown_during_build_cancels_only_that_spawn_generation() {
     let worker = "booting-worker";
     let task_id = "cas-preassigned";
@@ -452,7 +452,7 @@ pub fn shutdown_during_build_cancels_only_that_spawn_generation() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn cancelled_spawn_enqueues_supervisor_visible_notice() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -480,7 +480,7 @@ pub fn cancelled_spawn_enqueues_supervisor_visible_notice() {
 /// queue row, so `worker_status` can answer "what became of request N?".
 /// Hooked inside `append_spawn_audit` precisely so no call site can report
 /// a stage to the log and forget the store — this test pins that coupling.
-// app-test #[test]
+#[test]
 pub fn spawn_audit_persists_queryable_lifecycle_state() {
     use cas_store::SpawnLifecycleState;
 
@@ -535,7 +535,7 @@ pub fn spawn_audit_persists_queryable_lifecycle_state() {
 
 /// A `preassign` failure reports a task-binding problem, not a spawn
 /// failure — it must not mark a live, registered worker as FAILED.
-// app-test #[test]
+#[test]
 pub fn preassign_failure_does_not_fail_a_registered_spawn() {
     use cas_store::SpawnLifecycleState;
 
@@ -640,7 +640,7 @@ pub fn child_exits_immediately_before_registration_notifies_supervisor() {
 /// informational spawn base stay in the spawn audit; failures and
 /// unpublished, unverified, local-only or diverged bases still reach the
 /// supervisor.
-// app-test #[test]
+#[test]
 pub fn notices_that_ask_nothing_are_not_sent_cas_73fa() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -689,7 +689,7 @@ pub fn notices_that_ask_nothing_are_not_sent_cas_73fa() {
 /// refuses to pop while a spawn is in flight, every later spawn request
 /// silently accumulates for the rest of the session. Provisioning must
 /// therefore be bounded.
-// app-test #[test]
+#[test]
 pub fn provisioning_that_never_returns_is_declared_timed_out() {
     let started = Instant::now();
     let timeout = Duration::from_secs(300);
@@ -707,7 +707,7 @@ pub fn provisioning_that_never_returns_is_declared_timed_out() {
 /// GH #59: once the wedged generation is cleared, the queued requests that
 /// piled up behind it must drain — including one enqueued after a
 /// `shutdown_workers count=0`.
-// app-test #[test]
+#[test]
 pub fn queue_drains_again_once_a_wedged_spawn_is_cleared() {
     let mut pending = VecDeque::from([PendingSpawn::Named {
         request_id: Some(368),
@@ -736,7 +736,7 @@ pub fn queue_drains_again_once_a_wedged_spawn_is_cleared() {
 /// cas-73b5 (GH #970): a spawn-queue restart names every dequeued action
 /// it drops, with its originating request, and releases exactly the
 /// spawn slots those actions held.
-// app-test #[test]
+#[test]
 pub fn spawn_queue_restart_names_what_it_drops() {
     use crate::factory::daemon::PendingSpawn;
     let dropped = [
@@ -802,7 +802,7 @@ pub fn spawn_queue_restart_names_what_it_drops() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn only_rows_past_the_stall_budget_are_stalled() {
     let now = chrono::Utc::now();
     let row = |id: i64, session: Option<&str>, age_secs: i64| cas_store::SpawnRequest {
@@ -840,7 +840,7 @@ pub fn only_rows_past_the_stall_budget_are_stalled() {
 /// Adjacent defect observed alongside GH #59: `task_id` pre-assignment can
 /// silently fail to land (task already assigned), leaving a worker booted
 /// with no task and the supervisor none the wiser.
-// app-test #[test]
+#[test]
 pub fn preassign_that_did_not_stick_is_reported_with_a_reason() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -955,7 +955,7 @@ pub fn registration_preassignment_reports_a_conflicting_holder() {
 /// cas-8aee (GH #336): registration can race a completed/cancelled task.
 /// Do not treat a terminal same-assignee row as a successful preassignment
 /// and queue the worker a stale spawn intro with `task action=start`.
-// app-test #[test]
+#[test]
 pub fn registration_preassignment_refuses_terminal_task_without_briefing_worker() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1107,7 +1107,7 @@ pub fn residual_preassign_failure_uses_wake_eligible_lifecycle_relay() {
 
 /// GH #84's other half: workers "booted with zero context". A confirmed
 /// pre-assignment must also deliver the task brief to that worker.
-// app-test #[test]
+#[test]
 pub fn registration_preassignment_delivers_the_task_brief() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1174,7 +1174,7 @@ pub fn registration_preassignment_delivers_the_task_brief() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn spawn_assignment_brief_authorizes_targeted_tests_for_every_harness() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1209,7 +1209,7 @@ pub fn spawn_assignment_brief_authorizes_targeted_tests_for_every_harness() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn registration_preassignment_brief_includes_demo_statement() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1243,7 +1243,7 @@ pub fn registration_preassignment_brief_includes_demo_statement() {
 /// GH #682: a Codex worker reads the `cs` MCP server namespace. Spawn-time
 /// assignment boilerplate must follow the registered worker harness rather
 /// than the supervisor's default Claude namespace.
-// app-test #[test]
+#[test]
 pub fn registration_preassignment_brief_uses_codex_worker_namespace() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1264,7 +1264,7 @@ pub fn registration_preassignment_brief_uses_codex_worker_namespace() {
 
 /// cas-4a4f: task prose is checked before a worker acts on a stale output
 /// location, while an in-worktree location remains quiet.
-// app-test #[test]
+#[test]
 pub fn registration_brief_warns_only_for_out_of_contract_artifact_paths() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1341,7 +1341,7 @@ pub fn registration_brief_warns_only_for_out_of_contract_artifact_paths() {
 /// GH #286: an isolated Node worktree has no gitignored `node_modules`.
 /// The worker must see the branch-local install command in its spawn-time
 /// task brief, before it starts its task and attempts its first JS command.
-// app-test #[test]
+#[test]
 pub fn registration_preassignment_brief_names_node_modules_setup_command() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1386,7 +1386,7 @@ pub fn registration_preassignment_brief_names_node_modules_setup_command() {
 
 /// The verification record is what carries `task_id` from launch to
 /// registration — without it the daemon has nothing to re-confirm.
-// app-test #[test]
+#[test]
 pub fn spawn_verification_carries_the_task_id_to_registration() {
     let mut verifications = HashMap::from([(
         "cosmic-crow-41".to_string(),
@@ -1678,7 +1678,7 @@ pub async fn post_registration_verification_tolerates_cas_server_wait_gh_1173() 
 /// GH #1592/#1666 and cas-c74f8: a worker shut down on purpose, after
 /// registering and working or while still booting, is never a failed boot
 /// and gets no death record or relay.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn intentional_shutdown_retires_the_boot_watch_gh_1592() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1740,7 +1740,7 @@ pub async fn intentional_shutdown_retires_the_boot_watch_gh_1592() {
     assert!(daemon.relay_jobs.crash_cleanups.is_empty(), "no death record or relay");
 }
 
-// app-test #[test]
+#[test]
 pub fn spawn_stage_audit_writes_both_daemon_logs() {
     let temp = tempfile::TempDir::new().unwrap();
     let daemon = temp.path().join("daemon.log");
@@ -1753,7 +1753,7 @@ pub fn spawn_stage_audit_writes_both_daemon_logs() {
     assert_eq!(std::fs::read_to_string(trace).unwrap(), line);
 }
 
-// app-test #[test]
+#[test]
 pub fn claude_boot_model_error_detail_preserves_stub_output() {
     let tail = "There's an issue with the selected model: opus-5 is not a model this version of Claude Code recognizes.";
     let detail = boot_model_error_detail(cas_mux::SupervisorCli::Claude, Some(tail))
@@ -1763,7 +1763,7 @@ pub fn claude_boot_model_error_detail_preserves_stub_output() {
     assert!(boot_model_error_detail(cas_mux::SupervisorCli::Codex, Some(tail)).is_none());
 }
 
-// app-test #[test]
+#[test]
 pub fn codex_hook_review_prompt_fails_boot_with_named_reason() {
     // Pane text as captured: Codex moves the cursor over blank cells.
     let tail = "Hooksneed review: 2 hooks are new or changed\n1. Review hooks\n2. Trust all";

@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 // app-include: cas-cli/tests/factory_app/spawn_base.rs
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_spawn_batch_advances_local_base_once() {
     let temp = TempDir::new().unwrap();
     let origin = temp.path().join("origin");
@@ -274,7 +274,7 @@ pub fn cross_repo_spawn_missing_target_branch_has_explicit_failure_cas_052a() {
     });
 }
 
-// app-test #[test]
+#[test]
 pub fn cross_repo_spawn_receipt_names_target_repository_cas_052a() {
     let target_repo = std::path::Path::new("/workspace/target-repo");
     let prep = WorkerSpawnPrep {
@@ -296,7 +296,7 @@ pub fn cross_repo_spawn_receipt_names_target_repository_cas_052a() {
     assert!(receipt.contains("merge-back parent 'main'"), "{receipt}");
 }
 
-// app-test #[test]
+#[test]
 pub fn target_seed_receipt_names_provenance_age_and_skipped_crates() {
     use crate::factory::app::TargetSeedStats;
 
@@ -423,7 +423,7 @@ pub fn spawn_with_task_id_cuts_from_the_tasks_epic_not_the_pinned_focus_cas_7587
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn task_epic_base_exposes_declared_target_branch_cas_3afc() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -558,7 +558,7 @@ pub fn child_explicit_work_target_still_wins_over_live_epic_branch_cas_d22d() {
     ));
 }
 
-// app-test #[test]
+#[test]
 pub fn epic_work_target_bases_spawn_on_declared_branch_when_epic_branch_is_missing_cas_7a87() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -636,7 +636,7 @@ pub fn epic_work_target_ignores_an_unrecorded_legacy_title_slug_cas_0f97() {
     assert!(stale_legacy_slug_notice(task_base.epic(), &base, &source).is_none());
 }
 
-// app-test #[test]
+#[test]
 pub fn taskless_spawn_keeps_pinned_focus_then_trunk_cas_7587() {
     assert_eq!(
         resolve_spawn_base(&TaskBase::Unresolved, Some("epic/alpha"), "main"),
@@ -658,7 +658,7 @@ pub fn taskless_spawn_keeps_pinned_focus_then_trunk_cas_7587() {
 /// coordination branch cut from staging. A taskless spawn under the
 /// focused epic must use that live epic tip, not the WorkTarget's parent
 /// branch (and never the project's default main branch).
-// app-test #[test]
+#[test]
 pub fn focused_staging_epic_taskless_spawn_uses_epic_tip_cas_ad05() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -746,7 +746,7 @@ pub fn task_epic_without_a_resolvable_branch_keeps_focus_for_pure_resolution_cas
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn spawning_for_an_epic_task_uses_that_epics_own_branch_cas_7587() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -791,7 +791,7 @@ pub fn legacy_epic_without_persisted_branch_does_not_reconstruct_title_slug_cas_
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn unknown_task_id_never_breaks_the_spawn_cas_7587() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -816,7 +816,7 @@ pub fn unknown_task_id_never_breaks_the_spawn_cas_7587() {
 /// for a task that belongs to NO epic. Pre-fix the worktree was cut from the
 /// pinned focus (71 commits behind trunk in the reported incident); it must
 /// now be cut from trunk, and the override must be stated out loud.
-// app-test #[test]
+#[test]
 pub fn epic_less_task_bases_on_trunk_not_the_pinned_focus_cas_d897() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -899,7 +899,7 @@ pub fn epic_less_task_bases_on_trunk_not_the_pinned_focus_cas_d897() {
 /// Cassy #413: an explicit task WorkTarget is the same delivery authority
 /// that `worktree_merge` uses. A worker must therefore start on that
 /// branch, not on ambient trunk or the supervisor's focused epic.
-// app-test #[test]
+#[test]
 pub fn standalone_task_work_target_bases_spawn_on_declared_branch_cas_7a87() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -927,7 +927,7 @@ pub fn standalone_task_work_target_bases_spawn_on_declared_branch_cas_7a87() {
     assert!(receipt.contains("staging"), "{receipt}");
 }
 
-// app-test #[test]
+#[test]
 pub fn origin_only_spawn_base_is_fetched_and_materialized_gh_1034() {
     let tmp = TempDir::new().unwrap();
     let origin = tmp.path().join("origin");
@@ -964,7 +964,7 @@ pub fn origin_only_spawn_base_is_fetched_and_materialized_gh_1034() {
     assert_eq!(head_sha(&worker_path, "HEAD"), head_sha(&origin, branch));
 }
 
-// app-test #[test]
+#[test]
 pub fn spawn_parent_creation_failure_escapes_synced_branch_labels_cas_b010() {
     let tmp = TempDir::new().unwrap();
     let origin = tmp.path().join("origin");
@@ -988,7 +988,7 @@ pub fn spawn_parent_creation_failure_escapes_synced_branch_labels_cas_b010() {
     assert!(full_sha(&repo, &format!("refs/heads/{branch}")).is_none());
 }
 
-// app-test #[test]
+#[test]
 pub fn absent_spawn_base_still_refuses_without_writing_local_branch_gh_1034() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -1031,7 +1031,7 @@ pub fn absent_spawn_base_still_refuses_without_writing_local_branch_gh_1034() {
 /// cas-d897 (GH #146) part (b): the chosen base's local ref was stale while
 /// `origin/`'s copy of the same branch was ahead. The spawn must cut from
 /// the fresher commit and name both SHAs.
-// app-test #[test]
+#[test]
 pub fn stale_local_base_ref_loses_to_a_fresher_origin_ref_cas_d897() {
     let tmp = TempDir::new().unwrap();
     let origin = tmp.path().join("origin");
@@ -1116,7 +1116,7 @@ pub fn stale_local_base_ref_loses_to_a_fresher_origin_ref_cas_d897() {
 /// Cassy #413: WorkTarget spawns must use the freshly fetched remote tip
 /// even when both local and cached tracking refs are stale. cas-307e:
 /// narrowing origin's fetch mapping to main must not strand staging at A.
-// app-test #[test]
+#[test]
 pub fn work_target_checkout_uses_fetched_origin_tip_when_local_branch_is_stale_cas_7a87() {
     let tmp = TempDir::new().unwrap();
     let origin = tmp.path().join("origin");
@@ -1205,7 +1205,7 @@ pub fn work_target_checkout_uses_fetched_origin_tip_when_local_branch_is_stale_c
 
 /// A local ref that is *ahead* of (or level with) origin is not stale:
 /// no override, no noise.
-// app-test #[test]
+#[test]
 pub fn base_ahead_of_origin_is_left_alone_cas_d897() {
     let tmp = TempDir::new().unwrap();
     let origin = tmp.path().join("origin");
@@ -1358,7 +1358,7 @@ pub fn configured_origin_fetch_failure_refuses_unmanaged_spawn_cas_02ae() {
 
 /// No `origin/<base>` at all (fresh local-only repo): nothing to compare,
 /// so nothing to change and nothing to warn about.
-// app-test #[test]
+#[test]
 pub fn missing_origin_counterpart_is_not_staleness_cas_d897() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -1384,7 +1384,7 @@ pub fn missing_origin_counterpart_is_not_staleness_cas_d897() {
     assert_eq!(full_sha(&repo, "main").as_deref(), Some(local.as_str()));
 }
 
-// app-test #[test]
+#[test]
 pub fn dynamic_worker_spawn_base_uses_epic_or_trunk_not_current_head() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -1432,7 +1432,7 @@ pub fn dynamic_worker_spawn_base_uses_epic_or_trunk_not_current_head() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn daemon_started_before_nested_git_init_rechecks_repo_context_per_spawn() {
     let tmp = TempDir::new().unwrap();
     let parent = tmp.path().canonicalize().unwrap().join("parent");
@@ -1478,7 +1478,7 @@ pub fn daemon_started_before_nested_git_init_rechecks_repo_context_per_spawn() {
     crate::factory_isolation::verify_worker_worktree_binding("late-isolation", &result.cwd, None).unwrap();
 }
 
-// app-test #[test]
+#[test]
 pub fn isolated_worker_spawn_contains_non_trunk_epic_tip() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -1556,7 +1556,7 @@ pub fn isolated_worker_spawn_contains_non_trunk_epic_tip() {
     assert!(worker_path.join("stacked.txt").is_file());
 }
 
-// app-test #[test]
+#[test]
 pub fn worker_base_mismatch_is_loud_when_trunk_misses_epic_tip() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -1597,7 +1597,7 @@ pub fn worker_base_mismatch_is_loud_when_trunk_misses_epic_tip() {
 }
 
 
-// app-test #[test]
+#[test]
 pub fn cancelled_spawn_preserves_a_reused_worktree() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -1651,7 +1651,7 @@ pub fn cancelled_spawn_preserves_a_reused_worktree() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn cancelled_spawn_without_a_worktree_receipt_is_a_no_op() {
     let mut result = WorkerSpawnResult {
         worker_name: "receiptless-worker".to_string(),
@@ -1669,7 +1669,7 @@ pub fn cancelled_spawn_without_a_worktree_receipt_is_a_no_op() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn cancelled_created_worktree_without_manager_returns_an_error() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -1744,7 +1744,7 @@ pub fn head_sha(repo: &std::path::Path, reference: &str) -> String {
 /// a focused epic branch cut from trunk before a release merge, trunk then
 /// advanced, and three spawns produced worktrees 25 commits in the past
 /// with nothing said about it.
-// app-test #[test]
+#[test]
 pub fn spawn_base_behind_trunk_is_reported_at_provisioning_time() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -2369,7 +2369,7 @@ pub fn no_code_spawn_refuses_diverged_epic_before_worktree_cut_cas_a075() {
 /// The base can also be stale against its OWN remote — the live checkout is
 /// current, but the local branch the worktree is cut from was never
 /// fast-forwarded after a fetch.
-// app-test #[test]
+#[test]
 pub fn spawn_base_behind_its_remote_tracking_branch_is_reported() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -2398,7 +2398,7 @@ pub fn spawn_base_behind_its_remote_tracking_branch_is_reported() {
 
 /// No warning when the base is current — the notice has to stay rare enough
 /// to be worth reading.
-// app-test #[test]
+#[test]
 pub fn current_spawn_base_produces_no_notice() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -2436,7 +2436,7 @@ pub fn current_spawn_base_produces_no_notice() {
 /// older main after promotions. The declared target is already contained
 /// in the epic, so main's unrelated history must not manufacture a stale
 /// worker-base warning.
-// app-test #[test]
+#[test]
 pub fn staging_epic_superset_does_not_warn_against_unrelated_main_cas_3afc() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -2468,7 +2468,7 @@ pub fn staging_epic_superset_does_not_warn_against_unrelated_main_cas_3afc() {
 
 /// Missing comparison refs (no remote configured, trunk absent) are not
 /// evidence of staleness — a fresh local-only repo must spawn silently.
-// app-test #[test]
+#[test]
 pub fn absent_comparison_refs_do_not_manufacture_a_warning() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -2490,7 +2490,7 @@ pub fn absent_comparison_refs_do_not_manufacture_a_warning() {
 /// A worker branched from a stale base really does end up missing the newer
 /// commits — this is what the warning is protecting against, asserted on
 /// the real `git worktree add` path rather than on the message text.
-// app-test #[test]
+#[test]
 pub fn worktree_cut_from_stale_base_lacks_trunk_commits() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");

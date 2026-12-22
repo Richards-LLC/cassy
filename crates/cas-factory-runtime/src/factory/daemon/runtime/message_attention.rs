@@ -201,7 +201,7 @@ impl AttentionInputs {
                         return Some((path, cli));
                     }
                     let path =
-                        mcp().worker_transcript_path_for_agent(
+                        cas_observe::transcripts::worker_transcript_path_for_agent(
                             &self.cas_dir,
                             &recipient,
                         )?;
@@ -213,14 +213,14 @@ impl AttentionInputs {
                     cli,
                     cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex
                 ) {
-                    let consumed = mcp().observations_for_queued_message(
+                    let consumed = cas_observe::harness_observation::observations_for_queued_message(
                         path, *cli, row.created_at, row.id, &row.prompt,
                     );
                     if consumed.wake.is_some() {
                         decisions.insert(row.id, MessageAttention::Consumed);
                         continue;
                     }
-                    let observed = mcp().observations_after_delivery(
+                    let observed = cas_observe::harness_observation::observations_after_delivery(
                         path, *cli, row.created_at, &row.prompt,
                     );
                     if observed.wake.is_some() || observed.reaction.is_some() {

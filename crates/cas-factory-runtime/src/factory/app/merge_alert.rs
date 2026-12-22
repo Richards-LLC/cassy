@@ -783,13 +783,13 @@ fn read_active(worker: &str, task_id: &str, data: &DirectorData, repo: &Path, kn
     Some(Ready { evidence, tip, ci, ci_source: String::new(), worker: Some(worker.to_string()) })
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
 
     /// cas-43d2: a staged delivery is cached as "merged" until its read
     /// fingerprint changes, so unstaging it must change the fingerprint.
-    // app-test #[test]
+    #[test]
     pub fn batch_staging_changes_the_delivery_read_fingerprint_cas_43d2() {
         let f = super::super::merge_alert_tests::Fixture::new();
         let cas_dir = f.app.cas_dir.clone();

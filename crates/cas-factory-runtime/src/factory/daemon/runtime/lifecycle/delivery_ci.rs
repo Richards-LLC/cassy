@@ -178,7 +178,7 @@ pub(in super::super) fn enqueue_merge_queue_ejection_relay(
             return WorkerAttentionRelayOutcome::Pending;
         }
     } else {
-        let source = format!("{}worker-attention:{notification_id}", mcp().lifecycle_wake_source_prefix());
+        let source = format!("{}worker-attention:{notification_id}", cas_observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX);
         if prompt_queue.enqueue_idempotent(
             &source,
             &supervisor.name,
@@ -603,7 +603,7 @@ pub(super) fn enqueue_delivery_pr_merged_wake(
     let queue = crate::store::open_prompt_queue_store(cas_dir)
         .map_err(|error| format!("could not open prompt queue: {error}"))?;
     let key = format!("delivery-pr-merged:{task_id}:{pr_number}:{merge_commit}");
-    let source = format!("{}{key}", mcp().lifecycle_wake_source_prefix());
+    let source = format!("{}{key}", cas_observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX);
     let prompt = crate::prompt_revalidation::delivery_pr_merged_envelope(
         task_id,
         worker,

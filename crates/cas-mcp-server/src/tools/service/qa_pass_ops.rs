@@ -575,7 +575,9 @@ impl CasService {
                 if store.get(&existing).is_ok() {
                     let related =
                         Dependency::new(existing.clone(), delivery.id.clone(), DependencyType::Related);
-                    let _ = store.add_dependency(&related);
+                    if let Err(error) = store.add_dependency(&related) {
+                        tracing::warn!(follow_up = %existing, delivery = %delivery.id, error = %error, "cas-e371: related link not recorded");
+                    }
                 }
                 let label = if issue.id.is_empty() { issue.problem.as_str() } else { issue.id.as_str() };
                 tracked.push(format!("{label} by {existing}"));

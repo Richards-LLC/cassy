@@ -427,8 +427,8 @@ use cas_types::{
 };
 use serde_json::Value;
 
-/// Runs on the transaction that writes entry, rule, skill or task `id`, just before
-/// it commits. `Err` rolls the row back, so both are written or neither is.
+/// Runs on the transaction that writes entry, rule, skill or task `id`. `Err`
+/// rolls the row back, so both are written or neither is.
 pub type CommitStep = std::sync::Arc<dyn Fn(&rusqlite::Connection, &str) -> Result<()> + Send + Sync>;
 
 /// Trait for entry storage operations
@@ -776,13 +776,6 @@ pub trait TaskStore: Send + Sync {
         Ok(())
     }
 
-    /// Queue a ParentChild move that a direct transaction already committed
-    /// (cas-cc3a): `removed` left this store, `added` arrived. Stores without
-    /// cloud sync have nothing to publish.
-    fn publish_dependency_move(&self, _removed: &Dependency, _added: &Dependency) -> Result<()> {
-        Ok(())
-    }
-
     /// Canonical project identity attached to this store, when available.
     /// Used by shared context builders that cannot depend on the CLI's cloud
     /// configuration module.
@@ -994,8 +987,10 @@ pub trait TaskStore: Send + Sync {
         self.append_trusted_note(task_id, formatted_note).map(drop)
     }
 
-    /// See [`Store::with_commit_step`]. Runs on `add`, and on the updates that
-    /// replace a row.
+    /// See [`Store::with_commit_step`]. Runs on `add` and `create_atomic`, and
+    /// on the updates that replace a row. A delete and a link write run it
+    /// before they change anything, so it can read what they replace; a link
+    /// write passes the task the link starts from.
     fn with_commit_step(&self, _db: &std::path::Path, _step: CommitStep) -> Option<Box<dyn TaskStore>> {
         None
     }

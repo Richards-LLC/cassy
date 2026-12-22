@@ -418,22 +418,23 @@ impl SyncQueue {
         entity_id: &str,
         write: &QueuedWrite,
     ) -> Result<(), CasError> {
-        let (operation, payload, personal, team) = match write {
+        let (operation, payload, personal, team, team_project) = match write {
             QueuedWrite::Unchanged => return Ok(()),
             QueuedWrite::LocalOnly => {
                 drop_queued_rows(conn, entity_type.as_str(), entity_id)?;
                 return Ok(());
             }
             QueuedWrite::Upsert { payload, personal, team } => {
-                (SyncOperation::Upsert, Some(payload.as_str()), *personal, team)
+                (SyncOperation::Upsert, Some(payload.as_str()), *personal, team, None)
             }
-            QueuedWrite::Delete { personal, team } => {
-                (SyncOperation::Delete, None, *personal, team)
+            QueuedWrite::Delete { personal, team, team_project } => {
+                (SyncOperation::Delete, None, *personal, team, team_project.as_deref())
             }
         };
-        for team_id in personal.then_some("").into_iter().chain(team.as_deref()) {
+        let personal = personal.then_some(("", None));
+        for (team_id, project_id) in personal.into_iter().chain(team.as_deref().map(|team| (team, team_project))) {
             Self::enqueue_authored(
-                conn, local, entity_type, entity_id, operation, payload, team_id, None,
+                conn, local, entity_type, entity_id, operation, payload, team_id, project_id,
             )?;
         }
         Ok(())

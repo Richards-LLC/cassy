@@ -358,6 +358,7 @@ impl SyncingRuleStore {
             QueuedWrite::Delete {
                 personal: !(self.team_only && eligible),
                 team: self.team_id.clone().filter(|_| !self.team_only || eligible),
+                team_project: None,
             }
         };
         // Deleting a retired rule writes no row, but still queues the delete.

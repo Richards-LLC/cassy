@@ -3,7 +3,7 @@ import { commandTokensMarkup } from "./command-tokens";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   LaunchSheet, accountLoginCommand, accountStep, defaultAccount, defaultSupervisorCli,
-  filterProjects, launchReachable, launchRefusal, launchSheetMarkup, routeStep, sortProjects,
+  filterProjects, launchReachable, launchRefusal, launchSheetMarkup, routeStep, sortProjects, supervisorCliLabel,
   type BrowseListing, type GatewayRouteOption, type LaunchHost, type LaunchMachine, type LaunchProfiles, type LaunchProject, type LaunchRefusal,
   type LaunchRequest, type LaunchResult, type LaunchTarget, type LaunchTiming, type ProjectCatalog,
 } from "./launch-session";
@@ -144,7 +144,7 @@ function sheet(options: {
   listing?: (root: string, path: string) => BrowseListing;
   result?: LaunchResult | Promise<LaunchResult>;
   listedAfter?: number;
-  profiles?: LaunchProfiles | ((target?: LaunchTarget) => Promise<LaunchProfiles>);
+  profiles?: LaunchProfiles | ((target?: LaunchTarget, machineId?: string) => Promise<LaunchProfiles>);
   grantError?: SessionLaunchGrantError;
   grantWait?: Promise<void>;
   /** The machine's reason the launched session ended before it was listed. */
@@ -156,7 +156,7 @@ function sheet(options: {
     machines: () => options.machines,
     currentMachineId: () => options.current ?? options.machines[0]?.id,
     projects: async (machineId) => { calls.projects.push(machineId); return options.catalog ?? { projects: [], browse_roots: [] }; },
-    profiles: async (_machine, _signal, target?: LaunchTarget) => typeof options.profiles === "function" ? options.profiles(target) : options.profiles ?? {},
+    profiles: async (machineId, _signal, target?: LaunchTarget) => typeof options.profiles === "function" ? options.profiles(target, machineId) : options.profiles ?? {},
     browse: async (_machine, root, path) => { calls.browsed.push([root, path]); return options.listing!(root, path); },
     launch: async (machineId, request) => { calls.launches.push({ machineId, request }); return options.result ?? { ok: true, session: "new-otter-1", attached: false }; },
     reportLaunchTiming: (machineId, timing) => { calls.timings.push({ machineId, timing }); },
@@ -608,6 +608,39 @@ describe("accounts (cas-9666)", () => {
     expect(q(dialog(), "[data-launch-accounts]").dataset.state).toBe("hidden");
     submit(dialog());
     await vi.waitFor(() => expect(calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "agy" }));
+  });
+
+  it("moves a supervisor the next machine doesn't have to one it does, says so, and gives the choice back where it can run", async () => {
+    let answer!: (profiles: LaunchProfiles) => void;
+    const { sheet: s, calls, dialog } = sheet({
+      machines: [ATLAS, { ...ATLAS, id: "borealis", label: "Borealis" }],
+      catalog: CATALOG,
+      profiles: (_target, machineId) => machineId === "atlas" ? Promise.resolve(ACCOUNTS) : new Promise((resolve) => { answer = resolve; }),
+    });
+    const change = (id: string) => { q(dialog(), '[data-launch-action="change"]').click(); q(dialog(), `[data-launch-machine="${id}"]`).click(); };
+    const checked = () => q<HTMLInputElement>(dialog(), 'input[name="launch-cli"]:checked').value;
+    const offered = () => [...dialog().querySelectorAll<HTMLInputElement>('input[name="launch-cli"]')].filter((input) => !input.parentElement!.hidden).map((input) => input.value);
+    const told = () => dialog().querySelector('[data-testid="launch-moved"]')?.textContent;
+    s.open();
+    await flush();
+    for (const cli of ["agy", "grok"] as const) {
+      pick(dialog(), `input[name="launch-cli"][value="${cli}"]`);
+      change("borealis");
+      await flush();
+      // Start beats the machine's answer: nothing changes until it comes, and the replacement never starts unseen.
+      pick(dialog(), 'input[name="launch-project"]');
+      submit(dialog());
+      expect([checked(), told()]).toEqual([cli, undefined]);
+      answer({ ...ACCOUNTS, [cli]: { installed: false, profiles: [] } });
+      await flush();
+      expect(checked()).toBe("claude");
+      expect(offered()).not.toContain(cli);
+      expect(told()).toMatch(new RegExp(`Borealis.*${supervisorCliLabel(cli)}.*Claude`));
+      expect(calls.launches).toEqual([]);
+      change("atlas");
+      await flush();
+      expect([checked(), told()]).toEqual([cli, undefined]);
+    }
   });
 
   it("refreshes the chosen project's recommendation and ignores an older project's late answer", async () => {

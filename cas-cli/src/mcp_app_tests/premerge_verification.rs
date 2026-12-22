@@ -1380,7 +1380,7 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     // handler judges it against the dispatch it resolves.
     let judge = |dispatch: &VerificationDispatch, summary: &str, issues: &[serde_json::Value]| {
         let request = serde_json::json!({"task_id":"cas-aa157", "coverage":r#"{"task goal":"findings"}"#, "status":"rejected",
-            "summary":summary, "issues":serde_json::to_string(issues).unwrap()});
+            "approach":r#"{"stands":true, "why":"only slips remain", "simplest":"sum each pair once"}"#, "summary":summary, "issues":serde_json::to_string(issues).unwrap()});
         let verdict = review_content(&core, &serde_json::from_value(request).unwrap(), Some(dispatch)).unwrap();
         let severities: Vec<_> = verdict.issues.iter().map(|issue| issue.severity).collect();
         (verdict, severities)

@@ -128,7 +128,9 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         assert_eq!(independent["review"]["earlier_reviews"][0]["findings"].as_array().unwrap().len(), 1, "{change}");
         // cas-1182: a repeat review in either mode reads every rejection and its repair.
         assert_eq!(input["review"]["earlier_reviews"], independent["review"]["earlier_reviews"], "{change}");
-        assert_eq!(input["review"]["earlier_reviews"][0]["reviewed_sha"], head, "{change}");
+        // A round from before scopes were recorded has no known head.
+        let reviewed = if change == "legacy" { serde_json::Value::Null } else { serde_json::json!(head) };
+        assert_eq!(input["review"]["earlier_reviews"][0]["reviewed_sha"], reviewed, "{change}");
         assert!(prompt(&core, &task, &dispatch).unwrap().contains(APPROACH_REVIEW), "{change}");
         assert_eq!(input["supervisor_decisions"], serde_json::json!([ruling]), "{change}");
         // Only a delivery that reaches guard code is Tier 2 (adversarial evidence owed).

@@ -171,7 +171,7 @@ pub fn ensure_owned_queue_checkout(root: &Path, worker: &Agent, task_id: Option<
         || tasks.list(None).map_err(|_| refused())?.iter().any(|task|
             !matches!(task.task_type, TaskType::Epic | TaskType::Gate)
             && matches!(task.status, TaskStatus::InProgress | TaskStatus::Blocked)
-            && ![Some(worker.name.as_str()), Some(worker.id.as_str())].contains(&task.assignee.as_deref()))
+            && !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name))
     { return Err(refused()); }
     let exists = git(&["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")])?.status.success();
     let switched = if exists { git(&["switch", &branch])? } else { git(&["switch", "-c", &branch])? };
@@ -315,7 +315,7 @@ pub fn admit_assignment(root: &Path, task: &cas_types::Task, live: Option<&Agent
     let head = if queue.revision == 0 {
         let active = if live.is_some() && worker.metadata.contains_key("clone_path") {
             tasks.list(Some(TaskStatus::InProgress))?.into_iter().find(|t|
-                t.assignee.as_deref().is_some_and(|a| a == worker.name || a == worker.id))
+                cas_types::task_assignee_matches(t.assignee.as_deref(), &worker.id, &worker.name))
         } else { None };
         let head = active.or_else(|| receipt.as_ref()
             .filter(|r| !matches!(r.state, cas_store::SpawnLifecycleState::Failed | cas_store::SpawnLifecycleState::Stopped))
@@ -423,7 +423,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
             .list(None)
             .map_err(error)?
             .into_iter()
-            .filter(|a| a.role == AgentRole::Worker && (a.name == worker || a.id == worker))
+            .filter(|a| a.role == AgentRole::Worker && cas_types::task_assignee_matches(Some(worker), &a.id, &a.name))
             .max_by_key(|a| a.registered_at)
         else {
             return Ok(None);
@@ -514,10 +514,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
             && queue.current_task.as_deref().is_some_and(|id| {
                 tasks.get(id).is_ok_and(|task| {
                     task.status == TaskStatus::Blocked
-                        && task
-                            .assignee
-                            .as_deref()
-                            .is_some_and(|a| a == worker.name || a == worker.id)
+                        && cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
                 })
             })
         {
@@ -563,10 +560,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
             .iter()
             .any(|task| {
                 Some(task.id.as_str()) != queue.current_task.as_deref()
-                    && task
-                        .assignee
-                        .as_deref()
-                        .is_some_and(|a| a == worker.name || a == worker.id)
+                    && cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
             })
             || unfinished_worker_leases(tasks.as_ref(), agents.as_ref(), &worker)
                 .map_err(error)?
@@ -597,10 +591,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
                         Some(format!("status {}", task.status))
                     }
                     Ok(task)
-                        if task
-                            .assignee
-                            .as_deref()
-                            .is_some_and(|a| a != worker.name && a != worker.id) =>
+                        if task.assignee.is_some() && !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name) =>
                     {
                         Some("assigned elsewhere".into())
                     }
@@ -679,10 +670,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
         if foreign_lease
             || selected_task.as_ref().is_none_or(|task| {
                 !matches!(task.status, TaskStatus::Open | TaskStatus::InProgress)
-                    || task
-                        .assignee
-                        .as_deref()
-                        .is_some_and(|a| a != worker.name && a != worker.id)
+                    || task.assignee.is_some() && !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
             })
         {
             let note = format!("Task queue skipped {id}: changed ownership or status before start");
@@ -733,10 +721,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
         let mut reserved_epoch = None;
         let result = async {
             let mut task = tasks.get(&id).map_err(error)?;
-            if task
-                .assignee
-                .as_deref()
-                .is_some_and(|a| a != worker.name && a != worker.id)
+            if task.assignee.is_some() && !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
                 || !matches!(task.status, TaskStatus::Open | TaskStatus::InProgress)
             {
                 return Err(error(
@@ -759,6 +744,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
                 other => return Err(error(format!("Queue reservation refused: {other:?}"))),
             }
             if task.status == TaskStatus::Open
+                // not ownership: rewrites a stored id to the name that branches use
                 && task.assignee.as_deref() != Some(worker.name.as_str())
             {
                 let expected = task.clone();
@@ -768,7 +754,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
                 tasks.update_if_current(&task, &expected).map_err(error)?;
             }
             let started = task.status == TaskStatus::InProgress
-                && task.assignee.as_deref() == Some(worker.name.as_str())
+                && cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
                 && agents.get_lease(&id).map_err(error)?.is_some_and(|lease| {
                     lease.agent_id == worker.id && lease.status == cas_types::LeaseStatus::Active
                 });
@@ -790,7 +776,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
             let committed = tasks.get(&id).map_err(error)?;
             if !started
                 || committed.status != TaskStatus::InProgress
-                || committed.assignee.as_deref() != Some(worker.name.as_str())
+                || !cas_types::task_assignee_matches(committed.assignee.as_deref(), &worker.id, &worker.name)
             {
                 return Err(error(
                     "Queued start did not commit; inspect the task before retrying",
@@ -871,8 +857,7 @@ pub fn render(
 ) -> cas_store::Result<String> {
     // The cursor retains held work for dispatch recovery; execution and holds
     // come from current task state, without rewriting that durable position.
-    let owns = |task: &cas_types::Task| task.assignee.as_deref()
-        .is_some_and(|assignee| assignee == worker.name || assignee == worker.id);
+    let owns = |task: &cas_types::Task| cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name);
     let current = tasks.list(Some(TaskStatus::InProgress))?.into_iter()
         .find(|task| owns(task)).map(|task| task.id);
     let mut held = tasks.list(Some(TaskStatus::Blocked))?.into_iter()
@@ -966,9 +951,7 @@ pub async fn reconcile_worker_task_queues(
         if queue.current_started
             && queue.current_task.as_deref().is_some_and(|id| {
                 tasks.get(id).is_ok_and(|task| {
-                    task.assignee
-                        .as_deref()
-                        .is_some_and(|a| a == worker.name || a == worker.id)
+                    cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
                         && !task.is_terminal()
                         && !(matches!(task.status, TaskStatus::Closed | TaskStatus::AwaitingMerge)
                             && !task.deliverables.merge_conflicted)
@@ -984,10 +967,7 @@ pub async fn reconcile_worker_task_queues(
             let task = tasks.get(&id).ok();
             if task.as_ref().is_some_and(|task| {
                 task.status == TaskStatus::InProgress
-                    && task
-                        .assignee
-                        .as_deref()
-                        .is_some_and(|a| a == worker.name || a == worker.id)
+                    && cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
             }) {
                 if !queue.current_started {
                     queue.current_started = true;

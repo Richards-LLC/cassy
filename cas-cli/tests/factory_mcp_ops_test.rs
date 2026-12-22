@@ -2206,21 +2206,24 @@ async fn test_spawn_workers_task_id_refuses_fresh_heartbeat_holder() {
     let env = FactoryTestEnv::new();
     let holder = "fresh-heartbeat-worker";
     env.register_worker(holder);
-    let task_id = env.task_store().generate_id().expect("generate_id");
-    let mut task = Task::new(task_id.clone(), "Live holder".to_string());
-    task.assignee = Some(holder.to_string());
-    env.task_store().add(&task).expect("add held task");
+    let holder_id = env.agent_store().list(None).unwrap().into_iter().find(|agent| agent.name == holder).unwrap().id;
+    for stored in [holder, holder_id.as_str()] {
+        let task_id = env.task_store().generate_id().expect("generate_id");
+        let mut task = Task::new(task_id.clone(), "Live holder".to_string());
+        task.assignee = Some(stored.to_string());
+        env.task_store().add(&task).expect("add held task");
 
-    let mut req = factory_req("spawn_workers");
-    req.task_id = Some(task_id);
-    let error = env
-        .service
-        .factory_request(Parameters(req))
-        .await
-        .expect_err("fresh holder must reject replacement spawn");
+        let mut req = factory_req("spawn_workers");
+        req.task_id = Some(task_id);
+        let error = env
+            .service
+            .factory_request(Parameters(req))
+            .await
+            .expect_err("fresh holder must reject replacement spawn");
 
-    assert!(error.message.contains(holder), "{}", error.message);
-    assert!(env.spawn_queue().peek(10).unwrap().is_empty());
+        assert!(error.message.contains(stored), "{}", error.message);
+        assert!(env.spawn_queue().peek(10).unwrap().is_empty());
+    }
 }
 
 /// cas-6913 AC3: task_id with a single explicit worker_names entry is also
@@ -12003,18 +12006,23 @@ async fn test_sync_all_workers_skips_worker_holding_an_in_progress_task_cas_0a6f
     task.assignee = Some("sync-busy-worker".to_string());
     store.add(&task).expect("add in-progress task");
 
-    let mut req = factory_req("sync_all_workers");
-    req.id = Some("cas-3b7c".to_string());
-    let text = get_text(&env.service.factory_request(Parameters(req)).await.expect("sync"));
+    let worker_id = env.agent_store().list(None).unwrap().into_iter().find(|agent| agent.name == "sync-busy-worker").unwrap().id;
+    for stored in ["sync-busy-worker", worker_id.as_str()] {
+        task.assignee = Some(stored.to_string());
+        store.update(&task).unwrap();
+        let mut req = factory_req("sync_all_workers");
+        req.id = Some("cas-3b7c".to_string());
+        let text = get_text(&env.service.factory_request(Parameters(req)).await.expect("sync"));
 
-    assert!(
-        text.contains("Skipped:") && text.contains(&task_id),
-        "the skip must name the task holding the worktree: {text}"
-    );
-    assert!(
-        !worker_path.join("requested.txt").exists(),
-        "a mid-task worktree must not be rebased under the worker: {text}"
-    );
+        assert!(
+            text.contains("Skipped:") && text.contains(&task_id),
+            "the skip must name the task holding the worktree: {text}"
+        );
+        assert!(
+            !worker_path.join("requested.txt").exists(),
+            "a mid-task worktree must not be rebased under the worker: {text}"
+        );
+    }
 }
 
 #[tokio::test]

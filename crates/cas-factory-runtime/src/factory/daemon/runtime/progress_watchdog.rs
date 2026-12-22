@@ -65,15 +65,15 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
     for status in [TaskStatus::Open, TaskStatus::InProgress, TaskStatus::Blocked, TaskStatus::AwaitingMerge] {
         tasks.extend(store.list(Some(status)).ok()?);
     }
-    tasks.retain(|task| task.assignee.as_ref()
-        .is_some_and(|who| agents.iter().any(|agent| &agent.name == who || &agent.id == who)));
+    tasks.retain(|task| agents.iter()
+        .any(|agent| cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name)));
     let held_workers = if crate::factory::session::metadata_path(session).exists() {
         crate::factory::worker_holds_from_session_metadata_named(session)?
     } else {
         HashSet::new()
     };
-    let held_assignees: HashSet<_> = agents.iter().filter(|agent| agent.role == AgentRole::Worker
-        && held_workers.contains(&agent.name)).flat_map(|agent| [&agent.name, &agent.id]).collect();
+    let held_agents: Vec<_> = agents.iter().filter(|agent| agent.role == AgentRole::Worker
+        && held_workers.contains(&agent.name)).collect();
     let mut dependency_held = HashSet::new();
     let mut refusals = CloseHeld::new();
     for task in &tasks {
@@ -103,7 +103,7 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
             .is_some_and(crate::factory_delivery_wake::full_sha)).cloned().collect();
     tasks.retain(|task| {
         if dependency_held.contains(&task.id)
-            || task.assignee.as_ref().is_some_and(|who| held_assignees.contains(who))
+            || held_agents.iter().any(|agent| cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name))
         {
             return false;
         }
@@ -181,7 +181,7 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
     // worker/session/PID fences; unchanged counters never reset the episode.
     for agent in agents.iter().filter(|agent| agent.role == AgentRole::Worker
         && tasks.iter().any(|task| task.status == TaskStatus::InProgress
-            && task.assignee.as_ref().is_some_and(|who| who == &agent.id || who == &agent.name)))
+            && cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name)))
     {
         if let Some(at) = mcp().child_progress(agent, now) {
             fingerprint.push(format!("child {} {}", agent.id, at.to_rfc3339()));
@@ -205,7 +205,7 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
             let assignee = tasks[0].assignee.as_deref()?;
             let worker = agents.iter().find(|agent| {
                 agent.role == AgentRole::Worker
-                    && (agent.name == assignee || agent.id == assignee)
+                    && cas_types::task_assignee_matches(Some(assignee), &agent.id, &agent.name)
             })?;
             Some((worker.name.clone(), tasks[0].id.clone()))
         })

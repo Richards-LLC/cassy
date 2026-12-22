@@ -416,8 +416,8 @@ pub(super) fn inventory(
             let Some(assignee) = task.assignee.as_deref() else {
                 continue;
             };
-            let member = agents.iter().find(|a| a.id == assignee).or_else(|| {
-                let mut matches = agents.iter().filter(|a| a.name == assignee);
+            let member = agents.iter().find(|a| cas_types::task_assignee_matches(Some(assignee), &a.id, "")).or_else(|| {
+                let mut matches = agents.iter().filter(|a| cas_types::task_assignee_matches(Some(assignee), "", &a.name));
                 let first = matches.next()?;
                 matches.next().is_none().then_some(first)
             });

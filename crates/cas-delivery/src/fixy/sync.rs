@@ -180,6 +180,7 @@ pub fn sync(client: &FixyClient, store: &dyn TaskStore, cas_dir: &Path, mapping:
         }
         match client.item(&mapping.workspace, id) {
             Err(FixyError::NotFound) => report.deleted.push(task.id.clone()),
+            // not ownership: a Fixy item names a Fixy user
             Ok(item) if item.assignee.as_deref() != Some(me.uid.as_str()) || item.project_id != mapping.project => {
                 report.unassigned.push(task.id.clone())
             }

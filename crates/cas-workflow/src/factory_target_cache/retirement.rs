@@ -254,7 +254,7 @@ pub fn deep_reclaim(cas_root: &Path, worker: &str) -> io::Result<bool> {
 }
 
 fn task_owned_by(task: &cas_types::Task, agents: &[cas_types::Agent]) -> bool {
-    task.assignee.as_deref().is_some_and(|owner| agents.iter().any(|agent| owner == agent.id || owner == agent.name))
+    agents.iter().any(|agent| cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name))
 }
 
 fn delivery_safe(agents: &[cas_types::Agent], tasks: &[cas_types::Task]) -> bool {

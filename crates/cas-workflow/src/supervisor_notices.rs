@@ -102,7 +102,7 @@ pub fn delivery_recovery_recipient(
         .filter(|owner| !owner.trim().is_empty());
     let worker = task.assignee.as_deref()
         .or_else(|| task.deliverables.factory_branch_start.as_ref().map(|start| start.assignee.as_str()));
-    let registered = worker.and_then(|name| agents.iter().find(|a| a.id == name || a.name == name));
+    let registered = agents.iter().find(|a| cas_types::task_assignee_matches(worker, &a.id, &a.name));
     let elsewhere = match owner.as_deref() {
         Some(owner) => !agents.iter().any(|a| {
             a.role == AgentRole::Supervisor

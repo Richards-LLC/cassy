@@ -497,7 +497,7 @@ pub(super) fn delivery_relay_factory_session(
         .into_iter()
         .filter(|agent| {
             agent.role == cas_types::AgentRole::Worker
-                && (agent.id == worker || agent.name == worker)
+                && cas_types::task_assignee_matches(Some(worker), &agent.id, &agent.name)
         })
         .max_by_key(|agent| (agent.id == worker, agent.registered_at))
         .and_then(|agent| agent.factory_session)

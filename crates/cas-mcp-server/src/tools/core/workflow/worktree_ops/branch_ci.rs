@@ -778,7 +778,7 @@ pub(super) fn fast_lane_ci(lane: &crate::fast_lane::FastLaneConfig, sha: &str, c
 }
 
 thread_local! {
-    static STANDING_CI_READS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static STANDING_CI_READS: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
 /// cas-0bc1: run `read` as a standing poll, one whose answer only informs a
@@ -791,26 +791,32 @@ thread_local! {
 /// The scope is the current thread; a read on a thread it did not start stays
 /// fresh.
 pub fn standing_ci_reads<T>(read: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
+    standing_ci_reads_within(crate::gh_budget::UNFINISHED_CHECK_RUNS_TTL, read)
+}
+
+/// [`standing_ci_reads`] whose answer for a commit with an unfinished check is
+/// at most `unfinished` old.
+pub(super) fn standing_ci_reads_within<T>(unfinished: Duration, read: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Duration>);
     impl Drop for Restore {
         fn drop(&mut self) {
             STANDING_CI_READS.with(|standing| standing.set(self.0));
         }
     }
-    let _restore = Restore(STANDING_CI_READS.with(|standing| standing.replace(true)));
+    let _restore = Restore(STANDING_CI_READS.with(|standing| standing.replace(Some(unfinished))));
     // A standing poll is background for the GitHub budget too (cas-bd8f).
     let _background = crate::gh_budget::background();
     read()
 }
 
-const BRANCH_CI_HOST: &str = "github.com";
+pub(super) const BRANCH_CI_HOST: &str = "github.com";
 
 /// API endpoints bind the canonical repository explicitly; gh api has no -R.
 /// Fresh unless the caller is inside [`standing_ci_reads`].
 #[track_caller]
 pub(super) fn fetch_branch_ci(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> GhApiOutput {
     let mut output = fetch_branch_check_runs(sha, cwd, repo, binary);
-    let standing = STANDING_CI_READS.with(std::cell::Cell::get);
+    let standing = STANDING_CI_READS.with(std::cell::Cell::get).is_some();
     let read = |endpoint: String| {
         let fetch = || {
             let response = gh_api_get(&endpoint, cwd, binary);
@@ -919,9 +925,9 @@ fn reconcile_cancelled_workflow_checks(
 #[track_caller]
 fn fetch_branch_check_runs(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> GhApiOutput {
     let endpoint = format!("repos/{repo}/commits/{sha}/check-runs");
-    if !STANDING_CI_READS.with(std::cell::Cell::get) {
+    let Some(unfinished) = STANDING_CI_READS.with(std::cell::Cell::get) else {
         return gh_api_get(&endpoint, cwd, binary);
-    }
+    };
     // Every parked delivery's tip was read again by each merge alert and
     // idle-relay lookup, 988 core calls an hour. A failure is not shared,
     // except the 422 for a commit GitHub does not have (cas-cf7d): a parked
@@ -930,7 +936,7 @@ fn fetch_branch_check_runs(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> 
     let missing_key = format!("{key} missing");
     let shared = crate::gh_budget::shared_read_by(
         &key,
-        |bytes| crate::gh_budget::check_runs_ttl(bytes, crate::gh_budget::UNFINISHED_CHECK_RUNS_TTL),
+        |bytes| crate::gh_budget::check_runs_ttl(bytes, unfinished),
         || {
             let remembered = crate::gh_budget::remembered(&missing_key, crate::gh_budget::UNFINISHED_CHECK_RUNS_TTL)
                 .and_then(|bytes| serde_json::from_slice::<GhApiOutput>(&bytes).ok());

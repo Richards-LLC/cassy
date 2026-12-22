@@ -2,6 +2,7 @@
 //! held behind a target's in-flight gate run (GH #2833).
 //! The daemon runs these off its control loop. A retry re-enters worktree_merge
 //! with the original options, and never grants an override or relaxes its gates.
+use crate::landing_line::{LandingLine, ProvenCandidate};
 use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
 use std::time::Duration;
@@ -105,6 +106,13 @@ fn directory(root: &Path) -> PathBuf {
 
 pub fn is_armed(root: &Path, task: &str) -> bool {
     directory(root).join(format!("{task}.json")).exists()
+}
+
+/// A merge of `task` at exactly `sha` was requested and still waits to run.
+pub fn is_armed_for(root: &Path, task: &str, sha: &str) -> bool {
+    std::fs::read(directory(root).join(format!("{task}.json"))).ok()
+        .and_then(|bytes| serde_json::from_slice::<Retry>(&bytes).ok())
+        .is_some_and(|request| request.sha == sha)
 }
 
 /// Retire an armed CI merge retry only while its recorded delivery SHA still
@@ -452,6 +460,10 @@ pub fn arm(root: &Path, request: &Retry) -> Result<()> {
 pub enum CiStatus {
     Green { sha: String },
     Red { sha: String, detail: Option<String> },
+    /// A landing candidate with this delivery alone is red: the request ends.
+    RedAlone { sha: String, detail: String },
+    /// No landing candidate could be built yet: the request stays, told once.
+    Held(String),
     Infrastructure { sha: String, delivery: DeliveryRun, detail: String },
     Pending,
     /// Cancelled with no replacement run: the cancelled workflow `runs` in
@@ -538,12 +550,9 @@ pub fn sweep_candidate_ci(repo: &Path, worker: &str, delete: impl Fn(&str) -> bo
 }
 
 /// The landing queue retires a spent proof under its lock. Only the caller
-/// that deleted the pinned ref can cancel its run, outside the queue lock.
-pub fn retire_candidate_ci(repo: &Path, reference: &str, sha: &str) {
-    drop(retire_candidate(repo, reference, sha));
-}
-
-fn retire_candidate(repo: &Path, reference: &str, sha: &str) -> Option<std::thread::JoinHandle<()>> {
+/// that deleted the pinned ref can cancel its run, on the returned thread and
+/// outside the queue lock.
+pub fn retire_candidate_ci(repo: &Path, reference: &str, sha: &str) -> Option<std::thread::JoinHandle<()>> {
     let (prefix, suffix) = reference.rsplit_once('/')?;
     let worker = prefix.strip_prefix("factory/candidate/")?;
     if suffix != sha || !crate::factory_delivery_wake::full_sha(sha)
@@ -668,8 +677,18 @@ fn notice(root: &Path, request: &Retry, session: &str, detail: &str, red: Option
         // must not produce a second red-CI supervisor turn for the same lane SHA.
         format!("ci-red-run:{}:{}", request.branch, request.sha)
     } else {
-        format!("merge-ci-retry:{}:{}", request.task, request.sha)
+        ended_key(request)
     };
+    notice_keyed(root, request, session, detail, &key)
+}
+
+/// One request ends once. Another request for the same commit has its own notice.
+fn ended_key(request: &Retry) -> String {
+    let armed = request.armed_at.map_or(0, |at| at.timestamp_micros());
+    format!("merge-ci-retry:{}:{}:{armed}", request.task, request.sha)
+}
+
+fn notice_keyed(root: &Path, request: &Retry, session: &str, detail: &str, key: &str) -> Result<()> {
     // cas-dc08: name the branch's registered owner; the raw branch remainder
     // (`<worker>-<task>`) is not a worker.
     let registered = crate::factory_isolation::registered_factory_names(root);
@@ -693,7 +712,7 @@ fn notice(root: &Path, request: &Retry, session: &str, detail: &str, red: Option
         Some(session),
         Some("Parked merge requires attention"),
         Some(cas_store::NotificationPriority::High),
-        &key,
+        key,
         Some(&cas_store::QueueOrigin::Daemon),
     )?;
     Ok(())
@@ -1221,7 +1240,7 @@ fn belongs_to_other_live_session(
     };
     let Some(other_session) = agents
         .iter()
-        .find(|agent| agent.id == worker_name || agent.name == worker_name)
+        .find(|agent| cas_types::task_assignee_matches(Some(worker_name), &agent.id, &agent.name))
         .and_then(|agent| agent.factory_session.as_deref())
         .filter(|owner_session| !owner_session.trim().is_empty() && *owner_session != session)
     else {
@@ -1463,11 +1482,21 @@ fn sweep_dead_merge_receipts(root: &Path, session: &str) -> Result<()> {
 /// Public only for the integration harness; this is not a stable library API.
 #[doc(hidden)]
 pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
+    retry_pending_after(root, session, &LandingLine::default(), &[]).await
+}
+
+/// [`retry_pending`], with the deliveries of the `proven` candidates first.
+/// Ends early when `line` learns of another proven candidate, whose
+/// deliveries then lead the next pass.
+pub async fn retry_pending_after(
+    root: &Path, session: &str, line: &LandingLine, proven: &[ProvenCandidate],
+) -> Result<()> {
     if let Err(error) = sweep_dead_merge_receipts(root, session) {
         tracing::warn!(%error, "dead merge receipt sweep failed");
     }
     let dir = directory(root);
     if !dir.exists() {
+        line.tried(root, session, proven, &[]);
         return Ok(());
     }
     let lock = std::fs::OpenOptions::new()
@@ -1535,12 +1564,34 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
             });
         }
     }
+    let leads = |task: &str| proven.iter().any(|candidate| candidate.tasks.iter().any(|own| own == task));
+    requests.sort_by_key(|(_, request, _)| !leads(&request.task));
+    let mut outcomes = Vec::new();
+    let mut landing = true;
     for (path, request, successor) in requests {
+        let leading = leads(&request.task);
+        if !leading {
+            if std::mem::take(&mut landing) {
+                line.tried(root, session, proven, &outcomes);
+            }
+            if line.has_newer(proven) {
+                return Ok(());
+            }
+        }
         let gate_released = released.get(&(request.repo.clone(), request.target.clone())) == Some(&true);
         if request.gate_hold.is_some() && !gate_released && !expired(&request) {
+            outcomes.push((request.task, "held behind a gate run".to_string()));
             continue;
         }
-        match attempt(root, &request, session, successor, gate_released).await {
+        let outcome = attempt(root, &request, session, successor, gate_released).await;
+        if leading {
+            outcomes.push((request.task.clone(), match &outcome {
+                Ok(false) => "its merge is still pending".to_string(),
+                Ok(true) => "its automatic merge ended; see its own notice".to_string(),
+                Err(error) => format!("its merge failed: {error}"),
+            }));
+        }
+        match outcome {
             Ok(false) => {}
             Ok(true) => retire_unless_replaced(&path, &request),
             Err(error) => {
@@ -1549,6 +1600,9 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
                 tracing::warn!(task=%request.task, %error, "CI merge retry deferred");
             }
         }
+    }
+    if landing {
+        line.tried(root, session, proven, &outcomes);
     }
     Ok(())
 }
@@ -1833,13 +1887,12 @@ fn expired(request: &Retry) -> bool {
     request.armed_at.is_none_or(|start| chrono::Utc::now() - start >= chrono::Duration::hours(2))
 }
 
-/// GH #2833: one notice when a CI-green retry joins its target's gate-run queue.
-fn hold_notice(root: &Path, request: &Retry, session: &str, detail: &str) -> Result<()> {
-    let key = format!("merge-gate-hold:{}:{}", request.task, request.sha);
+/// One notice for a request that stays and has to wait.
+fn hold_notice(root: &Path, session: &str, key: &str, summary: &str, detail: &str) -> Result<()> {
     crate::store::open_prompt_queue_store(root)?.enqueue_idempotent(
-        &key, "supervisor", detail, Some(session),
-        Some("Merge queued behind a gate run"), Some(cas_store::NotificationPriority::Normal),
-        &key, Some(&cas_store::QueueOrigin::Daemon),
+        key, "supervisor", detail, Some(session),
+        Some(summary), Some(cas_store::NotificationPriority::Normal),
+        key, Some(&cas_store::QueueOrigin::Daemon),
     )?;
     Ok(())
 }
@@ -1991,6 +2044,18 @@ async fn attempt(
             notice(detail.as_deref().unwrap_or("CI completed red"), Some(sha.as_str()))?;
             return Ok(true);
         }
+        CiStatus::RedAlone { sha, detail } => {
+            if let Some(task) = request.task_id() {
+                cas_store::note_delivery_reason(root, task, &cas_store::DeliveryReason::CiRed, Some(&sha), &request.supervisor);
+            }
+            notice_keyed(root, request, session, &detail, &ended_key(request))?;
+            return Ok(true);
+        }
+        CiStatus::Held(detail) => {
+            hold_notice(root, session, &format!("landing-not-built:{}", ended_key(request)),
+                "Landing candidate not built", &detail)?;
+            return Ok(false);
+        }
         CiStatus::Green { sha } => {
             if let Some(task) = request.task_id() {
                 cas_store::note_delivery_reason(
@@ -2010,7 +2075,9 @@ async fn attempt(
         MergeOutcome::Pending => Ok(false),
         MergeOutcome::Reviewing => Ok(true),
         MergeOutcome::Held(message) => {
-            hold_notice(root, request, session, &message)?;
+            // GH #2833: a CI-green retry joins its target's gate-run queue.
+            hold_notice(root, session, &format!("merge-gate-hold:{}:{}", request.task, request.sha),
+                "Merge queued behind a gate run", &message)?;
             Ok(false)
         }
         MergeOutcome::Refused(message) => {
@@ -2131,17 +2198,17 @@ esac
     let respond = |rows: &[serde_json::Value]| fs::write(repo.join("runs.json"),
         json!({"total_count": rows.len(), "workflow_runs": rows}).to_string()).unwrap();
     respond(&runs);
-    let retire = || retire_candidate(repo, &reference, &sha).unwrap().join().unwrap();
+    let retire = || retire_candidate_ci(repo, &reference, &sha).unwrap().join().unwrap();
     let calls = || fs::read_to_string(repo.join("requests")).unwrap();
     publish(&sha);
     // The lookup cannot complete until retirement gives the queue control back.
     assert!(Command::new("mkfifo").current_dir(repo).arg("release").status().unwrap().success());
     let mut release = fs::OpenOptions::new().read(true).write(true).open(repo.join("release")).unwrap();
-    let lookup = retire_candidate(repo, &reference, &sha).unwrap();
+    let lookup = retire_candidate_ci(repo, &reference, &sha).unwrap();
     writeln!(release, "continue").unwrap();
     lookup.join().unwrap();
     fs::remove_file(repo.join("release")).unwrap();
-    assert!(retire_candidate(repo, &reference, &sha).is_none(), "lease already spent");
+    assert!(retire_candidate_ci(repo, &reference, &sha).is_none(), "lease already spent");
     assert!(git_origin_lacks_branch(repo, &reference));
     let first = calls();
     let requests: Vec<_> = first.lines().map(|line| line.split_once(' ').unwrap()).collect();
@@ -2182,7 +2249,7 @@ esac
     runs.pop();
     respond(&runs);
     publish(&next);
-    assert!(retire_candidate(repo, &reference, &sha).is_none(), "changed lease");
+    assert!(retire_candidate_ci(repo, &reference, &sha).is_none(), "changed lease");
     assert!(run(&["ls-remote", "origin", &reference]).starts_with(&next));
     run(&["push", "origin", &format!("+{sha}:refs/heads/{reference}")]);
     run(&["update-ref", "refs/heads/main", &sha]);

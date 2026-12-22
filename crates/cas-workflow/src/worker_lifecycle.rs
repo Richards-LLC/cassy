@@ -105,9 +105,7 @@ fn owns(worker: &Agent, task: &Task) -> bool {
     }
     let ended_before_registration =
         task.is_terminal() && task.closed_at.unwrap_or(task.created_at) < worker.registered_at;
-    task.assignee
-        .as_deref()
-        .is_some_and(|a| a == worker.name || a == worker.id)
+    cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
         && !ended_before_registration
 }
 

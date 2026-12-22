@@ -954,8 +954,7 @@ impl CasService {
                     ""
                 };
                 let held_task = in_progress_tasks.iter().chain(parked_tasks.iter()).find(|task| {
-                    task.assignee.as_deref() == Some(agent.name.as_str())
-                        || task.assignee.as_deref() == Some(agent.id.as_str())
+                    cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name)
                 });
                 let worktree_status = collect_worker_worktree_status_with_timeout(
                     &self.inner.cas_root,
@@ -1234,8 +1233,7 @@ impl CasService {
                             .any(|lease| unfinished_task_ids.contains(&lease.task_id))
                     })
                     .unwrap_or(false)
-                    || in_progress_assignees.contains(agent.name.as_str())
-                    || in_progress_assignees.contains(agent.id.as_str());
+                    || in_progress_assignees.iter().any(|assignee| cas_types::task_assignee_matches(Some(assignee), &agent.id, &agent.name));
                 // cas-a653: hook-less harnesses (Codex) only emit Cassy events
                 // on their own MCP calls — fold in the transcript's own mtime
                 // so this doesn't freeze at the age of the last Cassy call
@@ -1324,8 +1322,7 @@ impl CasService {
                         crate::tools::service::opencode_liveness::has_active_work(observation);
                 }
                 let assigned_open_task = assigned_open_tasks.iter().find(|task| {
-                    task.assignee.as_deref() == Some(agent.name.as_str())
-                        || task.assignee.as_deref() == Some(agent.id.as_str())
+                    cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name)
                 });
                 let recycle_info = context_recycle_recommendation(
                     &agent.name,
@@ -1476,7 +1473,7 @@ impl CasService {
                     activity_info
                 };
                 let matches_agent = |assignee: Option<&str>| {
-                    assignee == Some(agent.name.as_str()) || assignee == Some(agent.id.as_str())
+                    cas_types::task_assignee_matches(assignee, &agent.id, &agent.name)
                 };
                 let parked_task = parked_tasks
                     .iter()

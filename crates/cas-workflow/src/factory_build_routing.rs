@@ -1037,7 +1037,7 @@ pub fn route(
                     let agents = crate::store::open_agent_store(root).map_err(|error| error.to_string())?;
                     agents.get_lease(task_id).map_err(|error| error.to_string())?.is_none_or(|lease| !lease.is_valid())
                         && task.assignee.as_deref().map_or(Ok(true), |assignee| agents.list(None).map(|rows|
-                            !cas_runtime::agent_liveness::has_live_agent_named(&rows, assignee)))
+                            !cas_runtime::agent_liveness::has_live_assignee(&rows, assignee)))
                             .map_err(|error| error.to_string())?
                 } else {
                     false

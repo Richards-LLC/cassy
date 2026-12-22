@@ -175,7 +175,7 @@ fn enqueue_with_queue_occurrence(cas_dir: &Path, task: &Task, occurrence: Option
     let worker = agents
         .iter()
         .filter(|agent| {
-            agent.name.eq_ignore_ascii_case(assignee) || agent.id.eq_ignore_ascii_case(assignee)
+            cas_types::task_assignee_matches(Some(assignee), &agent.id, &agent.name)
         })
         .max_by_key(|agent| agent.registered_at)
         .filter(|agent| {

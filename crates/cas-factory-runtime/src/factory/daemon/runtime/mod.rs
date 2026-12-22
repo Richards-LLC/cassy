@@ -1,6 +1,7 @@
 pub mod ci_watch;
 mod violet_reactions;
 pub mod external_wake;
+pub mod merge_line;
 pub mod merge_queue_ejection;
 #[cfg(any(test, feature = "test-support"))]
 pub mod busy_claude_delivery_tests;

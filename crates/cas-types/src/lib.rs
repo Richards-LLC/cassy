@@ -43,6 +43,7 @@ pub mod fs_stamp;
 pub mod violet_compatibility;
 
 mod agent;
+mod assignee;
 mod artifact;
 mod commit_link;
 mod delivery;
@@ -78,6 +79,7 @@ mod theme_config;
 mod verification;
 mod worktree;
 
+pub use assignee::task_assignee_matches;
 pub use agent::{
     Agent, AgentCapability, AgentRole, AgentStatus, AgentType, DEFAULT_HEARTBEAT_INTERVAL_SECS,
     DEFAULT_HEARTBEAT_TIMEOUT_SECS, DEFAULT_LEASE_DURATION_SECS, DEFAULT_MAX_CONCURRENT_TASKS,

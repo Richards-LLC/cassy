@@ -1268,6 +1268,10 @@ async fn cas_8ea7_two_accounts_refuse_start_claim_spawn_and_show_team_claims() {
             "{refused}"
         );
     }
+    // Unassigned, so the peer's claim refuses the spawn, not beta's live worker.
+    let mut task = tasks.get("cas-a1").unwrap();
+    task.assignee = None;
+    tasks.update(&task).unwrap();
     let refused = beta
         .factory(json!({"action":"spawn_workers", "count":1, "task_id":"cas-a1", "isolate":true}))
         .await

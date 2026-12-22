@@ -158,7 +158,7 @@ impl CasService {
                     status.dead_or_stale_assignee =
                         status.assignee.as_ref().is_some_and(|assignee| {
                             agents.iter().any(|agent| {
-                                (agent.name == *assignee || agent.id == *assignee)
+                                cas_types::task_assignee_matches(Some(assignee), &agent.id, &agent.name)
                                     && matches!(
                                         agent.status,
                                         cas_types::AgentStatus::Stale

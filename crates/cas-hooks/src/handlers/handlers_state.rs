@@ -375,9 +375,7 @@ pub fn cleanup_orphaned_tasks(cas_root: &std::path::Path) -> usize {
         };
         // A past local lease cannot authorize resetting a later peer binding.
         // Legacy local registrations may lack machine_id; foreign ones may not.
-        if task.assignee.as_deref().is_none_or(|assignee| {
-            assignee != holder.id && assignee != holder.name
-        }) || holder.machine_id.as_deref().is_some_and(|machine| machine != local_machine)
+        if !cas_types::task_assignee_matches(task.assignee.as_deref(), &holder.id, &holder.name) || holder.machine_id.as_deref().is_some_and(|machine| machine != local_machine)
         {
             continue;
         }

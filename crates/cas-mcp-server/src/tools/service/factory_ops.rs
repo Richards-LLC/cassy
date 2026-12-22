@@ -422,12 +422,8 @@ impl CasService {
                             ),
                         )
                     })?;
-                    // `Task.assignee` is a worker display name, whereas
-                    // `AgentStore::get` is keyed by opaque agent ID. Resolve
-                    // every same-name row: a live respawn must not be hidden
-                    // by an older stale registration. A registry read failure
-                    // is uncertain ownership, so fail closed rather than
-                    // stealing the task.
+                    // A registry read failure is uncertain ownership, so fail
+                    // closed rather than stealing the task.
                     let registered_agents = agents.list(None).map_err(|e| {
                         Self::error(
                             ErrorCode::INTERNAL_ERROR,
@@ -437,7 +433,7 @@ impl CasService {
                             ),
                         )
                     })?;
-                    let alive = cas_runtime::agent_liveness::has_live_agent_named(
+                    let alive = cas_runtime::agent_liveness::has_live_assignee(
                         &registered_agents,
                         assignee,
                     );

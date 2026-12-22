@@ -493,14 +493,67 @@ pub fn regenerated_merge_tree(repo: &Path, target: &str, source: &str) -> Result
     )?.is_empty() {
         return Ok(tree.to_string());
     }
+    // Regeneration takes minutes and the landing gates each ask for the same
+    // merge: rebuild an exact (target, source) pair once.
+    let commit = |rev: &str| git(repo, &["rev-parse", "--verify", &format!("{rev}^{{commit}}")]);
+    let (target, source) = (&commit(target)?, &commit(source)?);
+    let reference = format!("{REBUILT_MERGES}/{target}-{source}");
+    let _building = rebuilding(&reference);
+    if let Some(tree) = rebuilt_merge_tree(repo, &reference, target, source) {
+        return Ok(tree);
+    }
     let merged_head = git(
         repo,
         &["commit-tree", tree, "-p", target, "-p", source,
           "-m", "Prepare generated artifacts for merge candidate"],
     )?;
-    crate::worktree::GitOperations::new(repo.to_path_buf())
+    let tree = crate::worktree::GitOperations::new(repo.to_path_buf())
         .regenerated_candidate_tree(&merged_head, target)
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    // Recorded only now, so a failed or interrupted rebuild is never reused.
+    if let Err(error) = record_rebuilt_merge(repo, &reference, &tree, target, source) {
+        tracing::warn!(%error, "rebuilt merge tree not kept for reuse");
+    }
+    Ok(tree)
+}
+
+/// Successful rebuilds, one ref per (target, source) pair.
+const REBUILT_MERGES: &str = "refs/cas/rebuilt-merges";
+const MAX_REBUILT_MERGES: usize = 64;
+
+/// Hold one pair, so a second caller in this process waits for the first
+/// rebuild instead of repeating it.
+fn rebuilding(reference: &str) -> impl Drop + use<> {
+    use std::sync::{Condvar, Mutex, PoisonError};
+    static BUSY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static FREED: Condvar = Condvar::new();
+    struct Building(String);
+    impl Drop for Building {
+        fn drop(&mut self) {
+            BUSY.lock().unwrap_or_else(PoisonError::into_inner).retain(|own| *own != self.0);
+            FREED.notify_all();
+        }
+    }
+    let busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
+    FREED.wait_while(busy, |busy| busy.iter().any(|own| own == reference))
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(reference.to_string());
+    Building(reference.to_string())
+}
+
+fn rebuilt_merge_tree(repo: &Path, reference: &str, target: &str, source: &str) -> Option<String> {
+    let kept = git(repo, &["show", "-s", "--no-show-signature", "--format=%T %P", reference, "--"]).ok()?;
+    kept.strip_suffix(&format!(" {target} {source}")).map(str::to_owned)
+}
+
+fn record_rebuilt_merge(repo: &Path, reference: &str, tree: &str, target: &str, source: &str) -> Result<(), String> {
+    let rebuilt = git(repo, &["commit-tree", tree, "-p", target, "-p", source, "-m", "Rebuilt merge tree"])?;
+    git(repo, &["update-ref", reference, &rebuilt])?;
+    let kept = git(repo, &["for-each-ref", "--sort=-creatordate", "--format=%(refname)", REBUILT_MERGES])?;
+    for old in kept.lines().filter(|own| *own != reference).skip(MAX_REBUILT_MERGES - 1) {
+        git(repo, &["update-ref", "-d", old])?;
+    }
+    Ok(())
 }
 
 pub fn prepared_merge_tree(repo: &Path, target: &str, source: &str) -> Option<String> {

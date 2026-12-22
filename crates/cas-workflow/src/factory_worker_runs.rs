@@ -199,8 +199,7 @@ fn record(
     if let Some(task_id) = &scratch_task {
         let task = crate::store::open_task_store_local(root)?.get(task_id)?;
         owners = workers.iter()
-            .filter(|agent| task.assignee.as_deref()
-                .is_some_and(|assignee| assignee == agent.id || assignee == agent.name))
+            .filter(|agent| cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name))
             .cloned()
             .collect();
     }
@@ -221,9 +220,7 @@ fn record(
             .list(Some(cas_types::TaskStatus::InProgress))?
             .into_iter()
             .filter(|task| {
-                task.assignee
-                    .as_deref()
-                    .is_some_and(|assignee| assignee == owner.id || assignee == owner.name)
+                cas_types::task_assignee_matches(task.assignee.as_deref(), &owner.id, &owner.name)
             })
             .collect::<Vec<_>>();
         if owned.len() == 1 {

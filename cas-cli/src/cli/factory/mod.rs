@@ -3403,8 +3403,9 @@ mod workflow_bindings {
             project: &Path,
             target: &str,
             parked: &[crate::factory_delivery_wake::Parked],
-        ) -> Result<(), String> {
-            crate::mcp::tools::core::workflow::stage_parked(root, project, target, parked)
+            tried: &[String],
+        ) -> Result<Option<cas_workflow::landing_line::ProvenCandidate>, String> {
+            crate::mcp::tools::core::workflow::stage_parked(root, project, target, parked, tried)
         }
 
         fn close_approved(

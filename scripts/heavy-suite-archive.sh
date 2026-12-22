@@ -212,7 +212,7 @@ case "$mode" in
                     if [[ -n "$started" ]] && (( $(epoch "$started") - $(epoch "$created") >= pickup_seconds )); then
                         reason="heavy job picked up late"
                     fi
-                    # The runner enforces the six-minute job timeout from
+                    # The runner enforces the heavy job's own timeout from
                     # pickup. An age measured from queueing can race it.
                     ;;
                 queued|waiting|pending|requested)

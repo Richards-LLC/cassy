@@ -1,10 +1,12 @@
 //! What a pull does to local rows edited here (cas-54da7697).
 
+use std::sync::Arc;
+
 use super::pull_rig::PullRig;
 use crate::EntityType;
 use crate::store::*;
 use crate::syncer::UNSENT_EDIT_KEPT;
-use crate::types::{Entry, Rule, Scope, Skill, Task};
+use crate::types::{Entry, Rule, Scope, Skill, Task, TaskStatus};
 
 /// The local edit, relative to the upload queue.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -12,6 +14,9 @@ enum Edit {
     Waiting,
     /// Its upload failed until it was given up.
     GivenUp,
+    /// The push of this scope delivered it. In a team scope the project only
+    /// inherits, the personal upload of the same edit stays queued.
+    Delivered,
     /// Nothing waits.
     Sent,
 }
@@ -43,11 +48,15 @@ async fn a_pull_never_replaces_an_unsent_edit_with_an_older_copy() {
         (Waiting, Some(7), Some(8), Older, false),
         (Waiting, Some(7), Some(8), Later, true),
         (Waiting, None, None, Later, true),
+        // The last seen revision comes from the other scope: time decides.
+        (Waiting, Some(10), Some(1), Later, true),
+        (Sent, Some(10), Some(1), Later, true),
+        (Sent, Some(10), Some(1), Older, false),
+        (Delivered, Some(7), Some(9), Older, true),
         (GivenUp, Some(7), Some(8), Older, false),
         (GivenUp, Some(7), Some(8), Later, true),
         (GivenUp, None, None, Later, true),
         (Sent, Some(7), Some(8), Older, true),
-        (Sent, Some(8), Some(7), Later, false),
         (Sent, Some(8), Some(8), Older, false),
         (Sent, Some(8), Some(8), Later, true),
         (Sent, None, None, Older, false),
@@ -79,8 +88,10 @@ async fn pull_then_push(
     let now = chrono::Utc::now();
     let old = now - chrono::Duration::days(9);
     let rig = PullRig::new(team, &()).await;
-    let again = cloud_wins && edit != Sent;
-    let pushed = rig.accept_pushes(revision.map(|revision| revision + i64::from(again))).await;
+    let again = cloud_wins && matches!(edit, Waiting | GivenUp);
+    let pushed = rig.accept_pushes(
+        if edit == Delivered { base } else { revision.map(|revision| revision + i64::from(again)) },
+    ).await;
     let (entries, rules) = (open_store_local(&rig.root).unwrap(), open_rule_store_local(&rig.root).unwrap());
     let skills = open_skill_store_local(&rig.root).unwrap();
 
@@ -104,12 +115,15 @@ async fn pull_then_push(
         serde_json::to_value(&task).unwrap(), serde_json::to_value(&rule).unwrap(),
         serde_json::to_value(&skill).unwrap(), serde_json::to_value(&entry).unwrap(),
     ];
+    let other_scope = revision.is_some() && base > revision;
     let answer = |change: i64| {
         let wire = |row: &serde_json::Value, text: &str, clock: &str| {
             let mut row = PullRig::owned(row);
             // The teammate's second edit of a rule moves no clock either.
             let at = if clock == "last_accessed" { at } else { at + chrono::Duration::hours(change) };
             if time != Same { row[clock] = serde_json::json!(at); }
+            // As recorded: a teammate cancels a task this machine saw at 10.
+            if text == "title" && other_scope { row["status"] = serde_json::json!("cancelled"); }
             if change > 0 { row[text] = serde_json::json!("NEWEST"); }
             if let Some(revision) = revision { row["revision"] = serde_json::json!((revision + change).to_string()); }
             row
@@ -141,7 +155,8 @@ async fn pull_then_push(
         skills.update(&skill).unwrap();
         entries.update(&entry).unwrap();
     } else {
-        let config = rig.cloud_config();
+        let mut config = rig.cloud_config();
+        if edit == Delivered { Arc::make_mut(&mut config).team_only = false; }
         SyncingTaskStore::new(rig.tasks.clone(), rig.queue.clone())
             .with_cloud_config(config.clone()).update(&task).unwrap();
         SyncingRuleStore::with_cloud_queue(open_rule_store_local(&rig.root).unwrap(), rig.root.join("rules-out"), 1, rig.queue.clone())
@@ -155,12 +170,15 @@ async fn pull_then_push(
         rig.sql("UPDATE sync_queue SET retry_count = 99, last_error = 'given up'");
     }
 
-    let mut wrong = rig.pull().errors;
+    let mut wrong = if edit == Delivered { rig.push().errors } else { Vec::new() };
+    wrong.extend(rig.pull().errors);
     if again { wrong.extend(rig.pull().errors); }
     let kept = [
         rig.tasks.get("task").unwrap().title, rules.get("rule").unwrap().content,
         skills.get("skill").unwrap().description, entries.get("entry").unwrap().content,
     ];
+    let cancelled = rig.tasks.get("task").unwrap().status == TaskStatus::Cancelled;
+    if cancelled != (cloud_wins && other_scope) { wrong.push(format!("cancelled: {cancelled}")); }
     let journal = rig.queue.list_conflicts(20).unwrap();
     rig.queue.retry_failed(5).unwrap();
     wrong.extend(rig.push().errors);
@@ -169,7 +187,10 @@ async fn pull_then_push(
         let cloud_wins = cloud_wins && (time != Same || kind == EntityType::Rule);
         let (winner, loser) = if again { ("NEWEST", "MINE") } else if cloud_wins { ("CLOUD", "MINE") } else { ("MINE", "CLOUD") };
         if kept != winner { wrong.push(format!("{id} is {kept}")); }
-        if edit == Sent { continue }
+        // The revision of the copy that won is the base of the next edit.
+        let seen = rig.queue.revision(kind, id).unwrap();
+        if cloud_wins && !again && seen != revision.or(base) { wrong.push(format!("{id} is at revision {seen:?}")); }
+        if matches!(edit, Sent | Delivered) { continue }
         let sent: Vec<_> = pushed.iter().filter(|row| row["id"] == id).map(|row| row.to_string()).collect();
         // After Cloud wins only a task is sent, for the notes it may still hold.
         let expected = usize::from(!cloud_wins || kind == EntityType::Task);
@@ -179,9 +200,9 @@ async fn pull_then_push(
         // Every replaced edit is kept, and so is a newer Cloud copy that the push replaces.
         let journaled = journal.iter().any(|row| row.entity_id == id && row.discarded_row_json.contains(loser)
             && (row.strategy == UNSENT_EDIT_KEPT) != cloud_wins);
-        if journaled != (cloud_wins || revision > base) { wrong.push(format!("{id} journal: {journaled}")); }
+        if journaled != (cloud_wins || revision > base || time == Later) { wrong.push(format!("{id} journal: {journaled}")); }
     }
     let left = rig.queue.list_all(20).unwrap();
-    if !left.is_empty() { wrong.push(format!("still queued: {left:?}")); }
+    if edit != Delivered && !left.is_empty() { wrong.push(format!("still queued: {left:?}")); }
     wrong
 }

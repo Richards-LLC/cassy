@@ -3044,6 +3044,7 @@ mod tests {
         assert_eq!(worker_cli_cascade_flag(Codex, true), Some(Codex));
     }
 
+    mod probe_010f0;
     mod worker_defaults;
     mod worker_names;
 

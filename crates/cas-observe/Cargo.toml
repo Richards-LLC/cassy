@@ -39,4 +39,5 @@ tempfile = { version = "3.14", optional = true }
 
 [dev-dependencies]
 cas-runtime = { path = "../cas-runtime", features = ["test-support"] }
+filetime = "0.2"
 tempfile = "3.14"

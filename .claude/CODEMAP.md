@@ -20,9 +20,9 @@
 - `cas-cli/` — executable `cas`, CLI command dispatch, host adapters (`ops/*_host.rs`), builtin skills/agents, bridge and app-level tests.
 - `crates/cas-types/` — shared task, agent, delivery, event and wire types (`tool_contract.rs`).
 - `crates/cas-store/` — SQLite task, agent, verification, prompt, QA, delivery-cycle and knowledge stores (`agent_store/`, `sqlite/`).
-- `crates/cas-search/` — Tantivy BM25 indexes, LMDB vector store and grep. Hybrid scoring lives in `crates/cas-project/src/hybrid_search/`.
+- `crates/cas-search/` — Tantivy BM25 indexes and their writer (`index_writer.rs`), LMDB vector store and grep. Hybrid scoring lives in `crates/cas-project/src/hybrid_search/`.
 - `crates/cas-core/` — core hooks framework, extraction, memory hygiene, temporal search and sync types.
-- `crates/cas-runtime/` — runtime foundation: config (`.cas/config.toml`), bounded processes, Git/GitHub primitives, process liveness (`server_signals.rs`, `process_liveness.rs`), logging and telemetry.
+- `crates/cas-runtime/` — runtime foundation: config (`.cas/config.toml`), bounded processes, Git/GitHub primitives, process liveness (`server_signals.rs`, `process_liveness.rs`), reviewer wording per harness (`builtins/codex_reviewer.rs`), tool result previews (`tool_preview.rs`), logging and telemetry.
 - `crates/cas-project/` — layered/notifying/syncing stores, project discovery (`store/known_repos.rs`, `store/detect.rs`), hybrid search, knowledge distillation, migrations and rule/skill sync.
 - `crates/cas-cloud/` — Cloud client, push/pull sync (`syncer/`), auth, device identity, embeddings drain and project aliases.
 - `crates/cas-factory-ops/` — worktrees, Git operations, artifacts/proofs, binding coordination, maintenance daemon, gates, QA evidence/registry, preflight and scratch hygiene (`host.rs`).
@@ -54,7 +54,7 @@
 - `crates/cas-mcp-server/src/tools/core/task/repeat_review.rs` — repeated rejection checks, `FLOW.md` validation and review evidence.
 - `crates/cas-mcp-server/src/tools/core/workflow/` — `premerge_verification.rs`, `worktree_ops.rs`, `protected_pr.rs`, `gate_hold.rs`.
 - `crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/` — `branch_ci.rs` classifies preview and test checks. `landing_receipt.rs` verifies required landing jobs.
-- `crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/` — `automatic.rs` handles review notices and `automatic/rejection.rs` selects the outcome for a rejected delivery.
+- `crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/` — `automatic.rs` handles review notices, `automatic/prompt.rs` builds the review request, `automatic/reviewer.rs` picks the model that does it, and `automatic/rejection.rs` selects the outcome for a rejected delivery.
 - `crates/cas-factory/src/director.rs` tracks merge activity. `crates/cas-workflow/src/factory_delivery_wake.rs` selects the live supervisor and reports stalled merges.
 - `crates/cas-mcp-server/src/tools/service/` — bounded tool dispatch (`server_handler.rs`, `mutation_receipt.rs`, `merge_response.rs`, `close_continuation.rs`, `factory_ops/`, `agent_search_system/`).
 - `crates/cas-store/src/agent_store/` — `ops_agent.rs` (transactional registration, claim-metadata preservation, `patch_metadata`), `continuity.rs` (`SessionEnd` snapshots, Commander handoff receipts, claims and lineage checks).

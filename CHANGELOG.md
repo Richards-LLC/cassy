@@ -7,6 +7,107 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.17.0] - 2026-12-22
+
+### Changed — Factory
+
+- **A delivery rejected twice waits for the supervisor** — One change was rejected seven times for variants of the same idea, and no review questioned the idea. From the second rejection, Cassy sends no repair to the worker and parks no new version until the supervisor writes `approach: keep <why>`, `approach: simplify` or `approach: drop`. A `request_changes` that passes on an outside review now counts as a rejection; one for red CI, a merge conflict or a source grant doesn't. The second review reads every earlier rejection and what each repair changed. To reject again, it must say whether the approach stands and name the simplest safe version.
+
+### Fixed — Commander
+
+- **A zoomed image can be dragged to every edge** — Was: an SVG chart without a
+  pixel size stopped short of its edges, and any image taller than the viewer was
+  cut off at the bottom, even at Fit. Now: Fit shows the whole image, and after
+  zooming every edge can be dragged into view.
+- **New session moves off a supervisor the machine doesn't have** — Was: picking
+  Antigravity, Claude, Codex or Grok and switching to a machine without it kept
+  the choice, and Start was refused. Now: the form selects a supervisor that
+  machine has, says so under the machine's name, and stops offering the missing
+  one. Switching back restores your choice.
+
+### Fixed — CI
+
+- **A script test a change breaks stops its landing** — Was: the script tests ran on every landing, but a failure only showed in the log. Now: each failed test is rerun on the commit the change was built on. If it doesn't fail there, the run goes red and names it. If it already fails there, the run stays green and names it in a warning.
+
+### Fixed — Factory
+
+- **Landing runs start sooner after built-in skill changes** — Rebuilding the shipped-skill history file took 150 seconds for every delivery that touched a built-in, before the next landing run could start. It now takes about 6 seconds and writes the same file.
+- **One order for model settings** — Was: a user `llm.worker.model` beat a
+  project `llm.model` for workers added later but not for the first ones, and a
+  user `factory.defaults` beat project `llm` settings for workers only. Now: the
+  project file beats the user file for every worker, the supervisor and the
+  reviewer. The order is in `docs/guides/model-settings.md`.
+- **A model its harness cannot run is refused** — Was: the stock model ran
+  instead, without a word. Now: the launch is refused and names both settings.
+- **A refused `cas factory --new` keeps the running session** — Was: the model
+  checks ran after the old session was ended. Now: they run first.
+- **`cas default` keeps your other settings** — Was: it rewrote the user config
+  and dropped `factory.defaults.model`, unknown keys and comments. Now: it
+  changes the harness only, and removes a saved supervisor model the new harness
+  cannot run.
+- **A worker in a long turn keeps its task** — Was: a task reset or a supervisor
+  claim looked only at the last heartbeat, so a worker busy in one long turn
+  could lose its task mid-work. Now: a running process counts as alive for
+  reset, claim, close, unblock notices and epic handover.
+- **Status and the director agree on "stalled"** — Was: `worker_status` and the
+  hub called a quiet high-effort worker STALLED while the director, which allows
+  it more time, did not; a worker waiting for CI on its own push was called
+  stalled too. Now: all of them use the same effort-scaled window, and the CI
+  wait is shown with its reminder.
+- **An exited process is dead everywhere** — Was: four checks disagreed about an
+  exited process that was not yet cleaned up and about process id 0. Now: one
+  check answers for all of them.
+- **Tool approval needs a known role** — Was: any `CAS_AGENT_ROLE` value, even an
+  empty one, auto-approved a permission request. Now: only a worker or
+  supervisor role does.
+- **The account stays visible on a narrow status bar** — Was: when a newer Cassy release was available, its notice pushed the focused worker's account off a narrow status bar. Now: the release notice drops first and the account stays.
+- **Recovering a branch is not writing it** — Was: a supervisor who moved a
+  finished branch after its worker's session ended counted as its author, so
+  nobody in the session could record the batch QA receipt. Now: that supervisor
+  can record it while the delivery holds nothing beyond the recovered commit
+  except clean merges of the target branch. An added commit, a resolved
+  conflict, an edited merge or a missing recovery record still refuses, and the
+  worker who wrote the commits still cannot author the QA ledger.
+
+### Fixed — Cloud pull
+
+- **An older delete no longer removes a newer dependency** — Was: a dependency
+  recreated on this machine was removed, along with its queued push, when a
+  teammate's earlier delete arrived. Now: the newer dependency and its push stay.
+- **Sync fails when a pulled row was not saved** — Was: `cas cloud sync` exited 0,
+  `cas update` said "up to date" and the startup sync recorded no error. Now:
+  both commands exit nonzero and name the row, and the startup sync records the
+  error. The hub's idle sync shows it too, and keeps its normal schedule.
+- **Failed rows are named** — Was: spec, event, prompt, file change and commit
+  link errors did not say which row failed, and a late team failure dropped the
+  errors already collected. Now: each error names its row and how to ask for it
+  again.
+- **An unreadable revision no longer picks a winner** — Was: an older Cloud row
+  could replace a newer local one when the local revision could not be read. Now:
+  the row is reported and nothing is written.
+- **Failed position and revision saves are reported** — Was: both were silent.
+  Now: each appears as a pull error.
+- **Proofs survive an alternate project spelling** — Was: a task's published proof
+  was dropped when Cloud used the full repository name and the local task the
+  short one. Now: both count as the same project.
+
+### Fixed — Task start
+
+- **A docs-refresh task is recognised however it is worded** — Was: only "refresh CODEMAP" counted, so an agent given "CODEMAP and PRODUCT_OVERVIEW refresh" was told never to edit those files, and one told "do not regenerate CODEMAP" was told to edit them. Now: either word order counts, a negated instruction does not, and task start and the lane check give the same answer.
+
+### Fixed — Skills
+
+- **Walkthrough skill describes font failures correctly** — Was: the skill said the runner names the font file that did not load, but a damaged file is reported by font name. Now: it says the runner names the font, whether its file is missing or damaged.
+
+### Fixed — Hub
+
+- **A crashed hub comes back after an update even if its port was taken** — Was: a hub started with `--port 0` had to return on the exact port the system had picked. If another program took that port after a crash, `cas update` couldn't bring the hub back. Now: it reuses the old port if it's free and otherwise takes a new one. A port you chose yourself is still never swapped.
+- **A hub that fails to start says why** — Was: `cas hub start` and `cas update` mostly gave only the exit status and pointed to `hub.log`. Now: the message includes the startup error, such as the address that was already in use.
+
+### Fixed — Reviews
+
+- **Codex reviewers can't silently lose their own wording** — Was: rewording a shared reviewer line could leave Codex with Claude's wording and no error. Now: a replacement that no longer matches a text it is meant for fails a test and stops the generator. Both name the line and the text.
+
 ## [5.16.0] - 2026-12-22
 
 ### Changed — Factory

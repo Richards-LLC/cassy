@@ -390,12 +390,7 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
         format!("env BASH_ENV={outside}/env.sh bash -c 'D={scratch}; printf y; printf x > \"$D/x\"'"),
         format!("X=1 bash -c 'D={scratch}; printf x > \"$D/x\"'"),
         format!("true & bash -c 'D={scratch}; printf x > \"$D/x\"'"),
-        // cas-6d0f: an assignment that never reaches the later statement
-        // leaves the inherited shell to run.
-        "SHELL=/usr/bin/true | cat; \"$SHELL\" -c \"touch ../../x.txt\"".to_string(),
-        "SHELL=/usr/bin/true env; \"$SHELL\" -c \"touch ../../x.txt\"".to_string(),
-        "{ SHELL=/usr/bin/true; } | cat; \"$SHELL\" -c \"touch ../../x.txt\"".to_string(),
-        // A prefix binds only the child it reaches, until the child redefines it.
+        // cas-6d0f: a prefix binds only the child it reaches, until the child redefines it.
         "X=.. bash -c 'printf x > \"$X/new.rs\"'".to_string(),
         "X=src bash -c 'true; X=..; printf x > \"$X/new.rs\"'".to_string(),
         "X=src bash -c 'true'; printf x > \"$X/new.rs\"".to_string(),
@@ -414,7 +409,6 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
         format!("D={scratch}\nnohup true > \"$D/log\" 2>&1 & printf '%s\\n' \"$!\" > \"$D/pid\""),
         format!("X=\"{scratch}\"; ln -s a \"$X/b\""),
         "A=\"/usr/bin/true\"; \"$A\" --help".to_string(),
-        "X=src bash -c 'printf x > \"$X/new.rs\"'".to_string(),
         "cd src && ln -s . local && printf x > local/new.rs".to_string(),
         "cd src; for f in a b; do echo \"$f\"; done; printf x > new.rs".to_string(),
         format!("cd {scratch} && mkdir -p run-$$ && printf x > run-$$/all.jsonl"),

@@ -7,7 +7,7 @@ use cas_types::{Agent, Task};
 use chrono::{DateTime, Utc};
 
 use super::app::services::{self, Host, SpawnAdoption};
-use super::director::{self, DirectorHost, Liveness, Observation, StallEvidence};
+use super::director::{self, DirectorHost};
 use crate::cli::factory::wedged;
 use crate::hooks::{self, handlers::session_budget::SessionContextAssembler};
 use crate::mcp::tools::{

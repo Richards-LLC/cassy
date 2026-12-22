@@ -370,7 +370,7 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
         format!("R={root}; B=worktree/x; ln -s a \"$R\"'/$B'"),
         "X=; : \"${X:=../}\"; printf x > \"${X}x\"".to_string(),
         format!("D={scratch}; eval true; printf x > \"$D/out\""),
-        format!("D={scratch}; for f in a; do printf x > \"$D/$f\"; done"),
+        format!("D={scratch}; for f in $(ls); do printf x > \"$D/$f\"; done"),
         "D=-x; printf y > \"$D\"".to_string(),
         format!("D={scratch}; printf x > '$D/out'"),
         format!("HOME={root}; printf x > \"$HOME/x\""),
@@ -723,6 +723,7 @@ fn factory_guard_allows_variable_rm_and_heredoc_inside_registered_worktree() {
     for command in [
         "B=cas-cli/src/builtins; rm -rf $B/codex/skills/cas-dataviz $B/grok/skills/cas-dataviz",
         "python3 - <<'PY'\np='cas-cli/src/builtins/skills/example.html'; open(p,'w').write('ok')\nPY",
+        "B=cas-cli/src/builtins; for h in codex grok; do rm -rf $B/$h/skills/cas-dataviz; done",
     ] {
         let input = bash_input(command, cwd.path());
         assert_eq!(
@@ -731,10 +732,11 @@ fn factory_guard_allows_variable_rm_and_heredoc_inside_registered_worktree() {
             "registered worktree write should be sanctioned: {command}"
         );
     }
-    // cas-9bae: a `for` loop rebinds names, so the script binds nothing and
-    // the variable deletion stays unresolved.
-    let looped = "B=cas-cli/src/builtins; for h in codex grok; do rm -rf $B/$h/skills/cas-dataviz; done";
-    assert!(factory_unsanctioned_write_path(&bash_input(looped, cwd.path()), &None, None, false).is_some(), "{looped}");
+    // Each loop value is judged, and one from a command stays unresolved.
+    for words in ["codex ../../../../outside", "$(ls)"] {
+        let looped = format!("B=cas-cli/src/builtins; for h in {words}; do rm -rf $B/$h/skills; done");
+        assert!(factory_unsanctioned_write_path(&bash_input(&looped, cwd.path()), &None, None, false).is_some(), "{looped}");
+    }
 }
 
 #[test]

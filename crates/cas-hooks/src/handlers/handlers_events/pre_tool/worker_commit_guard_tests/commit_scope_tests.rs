@@ -1047,6 +1047,20 @@ fn outside_worktree_history_write_is_logged_by_pre_tool_cas_93e8() {
     );
 }
 
+/// cas-7639: text the guard cannot read counts only when it names `git` itself.
+#[test]
+fn unreadable_text_needs_the_git_program_to_count() {
+    for (command, counts) in [
+        ("grep -r gitignore . | tail -n $((n+1))", false),
+        ("find .git .github -type f | tail -n $((n+1))", false),
+        ("tail -n $((n+1)) f; git commit -m x", true),
+        ("tail -n $((n+1)) f; /usr/bin/git commit -m x", true),
+        ("echo $((n+1)); printf 'x\\ngit commit' | bash", true),
+    ] {
+        assert_eq!(looks_like_git_write_op(command), counts, "{command}");
+    }
+}
+
 #[test]
 fn nested_shell_commit_scope_cas_4923e() {
     let mut env = TestEnvGuard::temp_home();

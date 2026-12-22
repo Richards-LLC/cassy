@@ -1,0 +1,125 @@
+use super::*;
+use crate::bounded_process::Command;
+use crate::types::{Dependency, FactoryBranchStart, Priority, WorkTarget};
+use cas_store::{SqliteTaskStore, TaskStore};
+
+/// The accepted cut map's file lists, delivery number to files.
+fn cut_map() -> BTreeMap<u8, Vec<String>> {
+    let mut deliveries: BTreeMap<u8, Vec<String>> = BTreeMap::new();
+    let mut current = 0;
+    for line in include_str!("start_advice_cut_map.txt").lines() {
+        if let Some(heading) = line.strip_prefix("## ") {
+            current = heading.split('.').next().unwrap().parse().unwrap();
+        } else if let Some(row) = line.strip_prefix("| `") {
+            deliveries.entry(current).or_default().push(row.split('`').next().unwrap().to_owned());
+        }
+    }
+    deliveries
+}
+
+fn git(repo: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(repo)
+        .env("GIT_AUTHOR_NAME", "replay fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.test")
+        .env("GIT_COMMITTER_NAME", "replay fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.test")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// 2026-12-22, 2 PM: the supervisor had put the breakup deliveries in a row,
+/// "one moving delivery at a time". Delivery 3 was running on its branch and
+/// two workers of eight were busy, with the file lists known.
+#[test]
+fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_waits() {
+    let project = tempfile::tempdir().unwrap();
+    let repo = project.path();
+    let deliveries = cut_map();
+    assert_eq!(deliveries.keys().copied().collect::<Vec<_>>(), (3..=10).collect::<Vec<_>>());
+    for file in deliveries.values().flatten().chain([&"docs/scorecard.md".to_owned()]) {
+        std::fs::create_dir_all(repo.join(file).parent().unwrap()).unwrap();
+        std::fs::write(repo.join(file), "before\n").unwrap();
+    }
+    git(repo, &["init", "-q", "-b", "main"]);
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-q", "-m", "main"]);
+    let base = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-q", "-b", "factory/subtle-jay-42"]);
+    for file in &deliveries[&3] {
+        std::fs::write(repo.join(file), "split\n").unwrap();
+    }
+    git(repo, &["commit", "-q", "-am", "split the session files"]);
+    git(repo, &["checkout", "-q", "main"]);
+
+    let cas = repo.join(".cas");
+    std::fs::create_dir_all(&cas).unwrap();
+    let store = SqliteTaskStore::open(&cas).unwrap();
+    store.init().unwrap();
+    let link = |from: &str, to: &str, kind| {
+        store.add_dependency(&Dependency::new(from.into(), to.into(), kind)).unwrap();
+    };
+    let mut epic = Task::new("cas-epic".into(), "Finish the crate split".into());
+    epic.task_type = TaskType::Epic;
+    store.add(&epic).unwrap();
+    for (delivery, files) in &deliveries {
+        let id = format!("cas-delivery-{delivery}");
+        let mut task = Task::new(id.clone(), format!("Cut map delivery {delivery}"));
+        task.priority = Priority(if matches!(delivery, 6 | 7) { 2 } else { 1 });
+        if *delivery == 3 {
+            // Running: its files are what its branch changed.
+            task.status = TaskStatus::InProgress;
+            task.assignee = Some("subtle-jay-42".into());
+            let work_target = WorkTarget { repo_selector: "project:cas-src".into(), target_branch: "main".into() };
+            task.deliverables.factory_branch_start = Some(FactoryBranchStart {
+                work_target,
+                assignee: "subtle-jay-42".into(),
+                branch: "factory/subtle-jay-42".into(),
+                base_sha: base.clone(),
+            });
+        } else {
+            task.description = format!("**Files:** `{}`", files.join("`, `"));
+        }
+        store.add(&task).unwrap();
+        link(&id, "cas-epic", DependencyType::ParentChild);
+        if *delivery > 3 {
+            link(&id, &format!("cas-delivery-{}", delivery - 1), DependencyType::RequiresStart);
+        }
+    }
+    // Outside the focused epic and more urgent: still offered after it.
+    let mut other = Task::new("cas-other".into(), "Update `docs/scorecard.md`".into());
+    other.priority = Priority(0);
+    store.add(&other).unwrap();
+    // Names no file, so its start link is never passed over.
+    store.add(&Task::new("cas-audit".into(), "Audit the tests".into())).unwrap();
+    link("cas-audit", "cas-delivery-3", DependencyType::RequiresStart);
+
+    let tasks = store.list(None).unwrap();
+    let advise = |slots| advise(repo, &store, &tasks, Some("cas-epic"), slots, &|_: &Task, _: Option<&Task>| false).unwrap();
+    let advice = advise(6);
+
+    assert_eq!(advice.names(), "cas-delivery-4, cas-delivery-5, cas-delivery-8");
+    let waits = |task: &str| {
+        let (_, on, why) = advice.waits.iter().find(|(waiting, _, _)| waiting == task).unwrap();
+        format!("{on}: {why}")
+    };
+    // 9 and 8 both name a file, so they are never both offered.
+    assert_eq!(waits("cas-delivery-9"), "cas-delivery-8: both touch cas-mcp-server/src/tools/core/task.rs");
+    // 7 shares a file with the running branch, which its text never named.
+    assert_eq!(waits("cas-delivery-7"), "cas-delivery-3: both touch cas-cli/src/ui/message_delivery.rs");
+    assert_eq!(waits("cas-audit"), "cas-delivery-3: files unknown, so the start link stands");
+    assert!(
+        advice.sentence().starts_with(
+            "Can start now, side by side: cas-delivery-4, cas-delivery-5, cas-delivery-8. \
+             cas-delivery-9 waits for cas-delivery-8: both touch"
+        ),
+        "{}",
+        advice.sentence()
+    );
+
+    assert_eq!(advise(2).names(), "cas-delivery-4, cas-delivery-5");
+    assert_eq!(advise(0), Advice::default());
+}

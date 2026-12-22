@@ -546,46 +546,6 @@ export fn ghostty_vt_terminal_dump_viewport_row_style_runs(
     return .{ .ptr = slice.ptr, .len = slice.len };
 }
 
-export fn ghostty_vt_terminal_take_dirty_viewport_rows(
-    terminal_ptr: ?*anyopaque,
-    rows: u16,
-) callconv(.c) ghostty_vt_bytes_t {
-    if (terminal_ptr == null or rows == 0) return .{ .ptr = null, .len = 0 };
-    const handle: *TerminalHandle = @ptrCast(@alignCast(terminal_ptr.?));
-
-    const alloc = std.heap.c_allocator;
-
-    var out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(alloc);
-
-    const dirty = handle.terminal.flags.dirty;
-    const force_full_redraw = dirty.clear or dirty.palette or dirty.reverse_colors or dirty.preedit;
-    if (force_full_redraw) {
-        handle.terminal.flags.dirty.clear = false;
-        handle.terminal.flags.dirty.palette = false;
-        handle.terminal.flags.dirty.reverse_colors = false;
-        handle.terminal.flags.dirty.preedit = false;
-    }
-
-    var y: u32 = 0;
-    while (y < rows) : (y += 1) {
-        const pt: terminal.point.Point = .{ .viewport = .{ .x = 0, .y = y } };
-        const pin = handle.terminal.screens.active.pages.pin(pt) orelse continue;
-        if (!force_full_redraw and !pin.isDirty()) continue;
-
-        const v: u16 = @intCast(y);
-        out.append(alloc, @intCast(v & 0xFF)) catch return .{ .ptr = null, .len = 0 };
-        out.append(alloc, @intCast((v >> 8) & 0xFF)) catch return .{ .ptr = null, .len = 0 };
-
-        // Mark the row as not dirty
-        const rac = pin.rowAndCell();
-        rac.row.dirty = false;
-    }
-
-    const slice = out.toOwnedSlice(alloc) catch return .{ .ptr = null, .len = 0 };
-    return .{ .ptr = slice.ptr, .len = slice.len };
-}
-
 fn pinScreenRow(pin: terminal.Pin) u32 {
     var y: u32 = @intCast(pin.y);
     var node_ = pin.node;

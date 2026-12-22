@@ -4866,6 +4866,7 @@ journeys:
   - cas-cli/src/ops/factory_ops_host.rs
   - crates/cas-factory-runtime/src/factory/daemon/mcp_hooks.rs
   - cas-cli/src/ui/server_ops_adapter.rs
+  - crates/cas-sessions/src/**
   - crates/cas-mcp-server/src/daemon.rs
   - crates/cas-mcp-server/src/daemon/**
   - crates/cas-mcp-server/src/daemon_tests/**
@@ -7053,6 +7054,7 @@ journeys:
   - cas-cli/src/ops/hooks_adapter.rs
   - crates/cas-hooks/src/integration.rs
   - crates/cas-mcp-server/src/tools/service/factory_ops/ui_hooks.rs
+  - crates/cas-sessions/src/session_metadata.rs
   - crates/cas-hub/src/factory_hooks.rs
   - crates/cas-hub/src/factory_wire.rs
   - hub-web/src/epic-progress.ts
@@ -7115,6 +7117,7 @@ journeys:
   owners:
   - cas-cli/src/ui/factory/relay_token.rs
   - crates/cas-factory-runtime/src/factory/relay_token.rs
+  - crates/cas-sessions/src/relay_token.rs
   - crates/cas-hub/src/factory_hooks.rs
   - crates/cas-hub/src/factory_wire.rs
   - crates/cas-hub/src/server.rs

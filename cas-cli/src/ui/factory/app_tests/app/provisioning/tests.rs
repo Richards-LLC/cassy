@@ -7,12 +7,6 @@ use cas_factory_runtime::factory::app::provisioning::tests as real;
 
 #[cfg(unix)]
 #[test]
-fn build_id_probe_reads_the_internal_factory_build_flag() {
-    real::build_id_probe_reads_the_internal_factory_build_flag();
-}
-
-#[cfg(unix)]
-#[test]
 fn cancellation_before_launch_prevents_provisioner_writes() {
     real::cancellation_before_launch_prevents_provisioner_writes();
 }

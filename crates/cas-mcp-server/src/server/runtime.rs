@@ -20,7 +20,10 @@ pub(crate) async fn run_server(hooks: ServerHooks) -> anyhow::Result<()> {
 
 async fn run_transport(hooks: ServerHooks) -> anyhow::Result<()> {
     #[cfg(unix)]
-    { super::front::run(hooks.classify_parent).await }
+    {
+        let _ = hooks;
+        super::front::run().await
+    }
     #[cfg(not(unix))]
     { run_server_impl(hooks).await }
 }
@@ -529,7 +532,7 @@ async fn run_server_impl(hooks: ServerHooks) -> anyhow::Result<()> {
     // hold the database mid-migration indefinitely. See `parent_watchdog` for
     // why stdin EOF is not sufficient and why the server reaps itself rather
     // than being reaped.
-    let parent_watchdog = crate::server::parent_watchdog::spawn(hooks.classify_parent);
+    let parent_watchdog = crate::server::parent_watchdog::spawn();
 
     // cas-2a49 (GH #1143): start reading stdin now, ahead of the multi-second
     // store, daemon and proxy boot. A client's pre-initialize version probe
@@ -544,6 +547,8 @@ async fn run_server_impl(hooks: ServerHooks) -> anyhow::Result<()> {
         hooks.load_proxy_credentials,
     )
     .await?;
+    #[cfg(not(feature = "mcp-proxy"))]
+    let _ = hooks;
     let server = service.serve((guarded_stdin, tokio::io::stdout())).await?;
     // Two ways out: the transport ends (stdin EOF / client disconnect), or the
     // watchdog proves the harness that spawned us is gone. The second exists

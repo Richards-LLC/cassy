@@ -1,6 +1,6 @@
 use super::*;
 use crate::hub::{MachineEventBus, SessionMultiplexer};
-use crate::hub::factory_hooks::{factory_host, factory_test_host};
+use crate::hub::factory_hooks::factory_test_host;
 use crate::hub::factory_wire::{ClientMessage, DaemonMessage, PaneInfo, PaneKind, SessionState};
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
@@ -35,7 +35,7 @@ async fn relay_rotation_during_connect_retries_without_losing_operator_trust_cas
     let client = async {
         let mut socket = connect_upstream("rotation", port, Some(&root)).await.unwrap();
         socket.send(Message::Binary(serde_json::to_vec(&ClientMessage::Ping).unwrap())).await.unwrap();
-        let request = factory_host().upstream_request(port, None).unwrap();
+        let request = cas_sessions::relay_token::upstream_request(port, None).unwrap();
         tokio_tungstenite::connect_async(request).await.unwrap();
     };
     tokio::time::timeout(std::time::Duration::from_secs(5), async { tokio::join!(server, client); }).await.unwrap();

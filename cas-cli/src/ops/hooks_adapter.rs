@@ -7,7 +7,6 @@ use chrono::{DateTime, Utc};
 use cmcp_core::{ProxyCaller, ProxyEngine, config::Config as ProxyConfig};
 #[cfg(feature = "mcp-proxy")]
 use serde_json::Value;
-use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "mcp-proxy")]
@@ -16,8 +15,7 @@ use std::{future::Future, pin::Pin};
 use crate::cli;
 use crate::config::operator_policy::{InvocationClass, InvocationClassifier};
 use cas_hooks::integration::{
-    self, DaemonEvent, HooksHost, OrphanProcess, OrphanReport, OrphanServer, VerifierSpawnDenial,
-    WorkerGitStatus,
+    self, DaemonEvent, HooksHost, VerifierSpawnDenial, WorkerGitStatus,
 };
 #[cfg(feature = "mcp-proxy")]
 use crate::mcp;
@@ -27,7 +25,6 @@ use crate::mcp::{daemon, socket};
 use crate::ui::factory::{
     self,
     daemon::runtime::{delivery, queue_and_events, teams},
-    orphan_gc, process_groups,
 };
 
 struct Host;
@@ -230,62 +227,10 @@ impl HooksHost for Host {
         teams::reap_stranded_native_inbox_copies(session, own_inbox_names)
     }
 
-    fn scan_factory_orphans(&self, root: &Path) -> OrphanReport {
-        let live_sessions = factory::SessionManager::new()
-            .list_sessions()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|session| session.is_running)
-            .map(|session| session.name)
-            .collect();
-        let live_worker_pgids = process_groups::list(root)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(process_groups::is_live)
-            .map(|group| group.pgid)
-            .collect();
-        let report = orphan_gc::scan(root, &live_sessions, &live_worker_pgids, &HashSet::new());
-        OrphanReport {
-            squatted_ports: report.squatted_ports(),
-            processes: report
-                .processes
-                .into_iter()
-                .map(|process| OrphanProcess {
-                    pid: process.pid,
-                    command: process.comm,
-                    disposition: process.disposition.label(),
-                })
-                .collect(),
-            servers: report
-                .servers
-                .into_iter()
-                .map(|server| OrphanServer {
-                    name: server.record.name,
-                    pid: server.record.pid,
-                    session: server.record.factory_session,
-                    disposition: server.disposition.label(),
-                })
-                .collect(),
-        }
-    }
-
     fn session_delivery_mode(&self, session: &str) -> Option<cas_types::DeliveryMode> {
         read_session_metadata(session)
             .ok()
             .map(|metadata| metadata.delivery_mode)
-    }
-
-    fn preferred_epic_id_from_session_metadata(&self) -> Option<String> {
-        factory::preferred_epic_id_from_session_metadata()
-    }
-
-    fn record_supervisor_mcp_call(&self) {
-        factory::record_supervisor_mcp_call()
-    }
-
-    fn supervisor_actionable_idle_minutes(&self, session: &str) -> Option<u64> {
-        let (_, tracker) = factory::supervisor_progress_from_session_metadata_named(session)?;
-        Some(tracker.actionable_idle_minutes_at(Utc::now()))
     }
 
     #[cfg(feature = "mcp-proxy")]

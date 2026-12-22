@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::BufReader;
 use tokio::net::{UnixListener, UnixStream};
 
+pub use cas_sessions::daemon_socket::socket_path;
 pub use crate::server_signals::ExeIdentity;
 
 /// Events sent from hooks to the daemon
@@ -76,24 +77,6 @@ pub enum DaemonResponse {
     NoSession,
     /// Error
     Error { message: String },
-}
-
-/// Get the socket path for a Cassy root
-pub fn socket_path(cas_root: &Path) -> PathBuf {
-    use sha2::Digest as _;
-
-    let root = cas_root.canonicalize().unwrap_or_else(|_| cas_root.to_path_buf());
-    let path = root.join("daemon.sock");
-    // Leave room for the terminating NUL on both Darwin and Linux.
-    if path.as_os_str().len() <= 100 {
-        return path;
-    }
-    let hash = format!("{:x}", sha2::Sha256::digest(root.as_os_str().as_encoded_bytes()));
-    // A fixed short root is intentional: HOME, TMPDIR and store roots can all
-    // exceed the Unix socket ABI. The directory is validated before binding.
-    let uid = unsafe { libc::geteuid() };
-    PathBuf::from(format!("/tmp/cas-mcp-{uid}"))
-        .join(format!("daemon-{}.sock", &hash[..32]))
 }
 
 fn ensure_private_runtime_dir(path: &Path) -> std::io::Result<()> {

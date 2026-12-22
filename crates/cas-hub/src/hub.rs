@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::store::open_agent_store;
-use self::factory_hooks::factory_host;
 use self::factory_wire::{DaemonMessage, EndedSession, SessionEndOutcome, SessionInfo};
 
 mod accounts;
@@ -1277,7 +1276,8 @@ fn has_live_supervisor(session: &SessionInfo) -> bool {
 
 impl SessionReadModel for LocalSessionReadModel {
     fn list_sessions(&self) -> Result<Vec<HubSession>> {
-        let (sessions, ended) = factory_host().sessions_with_ends()?;
+        let manager = cas_sessions::session::SessionManager::new();
+        let (sessions, ended) = (manager.list_sessions()?, manager.ended_sessions()?);
         Ok(self.project_with_ends(&sessions, ended))
     }
 

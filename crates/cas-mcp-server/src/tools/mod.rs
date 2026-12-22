@@ -29,52 +29,6 @@ pub use service::CasService;
 /// Application bindings supplied by the factory host.
 pub struct Application;
 
-/// A host value the MCP layer carries back to the host without reading it.
-#[derive(Clone)]
-pub struct HostValue(std::sync::Arc<dyn std::any::Any + Send + Sync>);
-
-impl HostValue {
-    pub fn new<T: std::any::Any + Send + Sync>(value: T) -> Self {
-        Self(std::sync::Arc::new(value))
-    }
-
-    pub fn get<T: std::any::Any>(&self) -> Option<&T> {
-        self.0.downcast_ref()
-    }
-}
-
-impl std::fmt::Debug for HostValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("HostValue(..)")
-    }
-}
-
-pub trait SupervisorBuildHooks: std::any::Any + Send + Sync {
-    fn supervisor_build(&self, root: &std::path::Path, session: &str, name: &str)
-    -> Option<String>;
-}
-
-static SUPERVISOR_BUILD_HOST: std::sync::OnceLock<&'static dyn SupervisorBuildHooks> =
-    std::sync::OnceLock::new();
-
-pub fn install_supervisor_build_hooks(host: &'static dyn SupervisorBuildHooks) {
-    let installed = *SUPERVISOR_BUILD_HOST.get_or_init(|| host);
-    crate::host::refuse_a_different_host(installed, host, "Cassy supervisor build");
-}
-
-impl Application {
-    pub(crate) fn supervisor_build(
-        root: &std::path::Path,
-        session: &str,
-        name: &str,
-    ) -> Option<String> {
-        SUPERVISOR_BUILD_HOST
-            .get()
-            .expect("Cassy supervisor build host is not installed")
-            .supervisor_build(root, session, name)
-    }
-}
-
 #[cfg(any(test, feature = "test-support"))]
 pub trait FactoryTestHooks: std::any::Any + Send + Sync {
     fn worker_pre_push_hook(&self) -> &'static str;

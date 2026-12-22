@@ -14,11 +14,23 @@ if [ -x @CAS@ ]; then exec @CAS@ --internal-gh-shim "$@"; fi
 exec gh "$@"
 "#;
 
-/// `~/.cas/bin`, holding the shim for the running `cas`.
+/// `~/.cas/bin`, holding the shim for the running `cas`. Any other program
+/// (a test binary) leaves it alone: it has no `--internal-gh-shim` to answer.
 pub fn install() -> Option<PathBuf> {
+    let cas = cas_program(std::env::current_exe().ok()?)?;
     let dir = dirs::home_dir()?.join(".cas/bin");
-    install_in(&dir, &std::env::current_exe().ok()?).ok()?;
+    install_in(&dir, &cas).ok()?;
     Some(dir)
+}
+
+/// `exe` when it is `cas`. An update under a running `cas` makes Linux name
+/// the old image `cas (deleted)`; the new `cas` is at the same path.
+fn cas_program(exe: PathBuf) -> Option<PathBuf> {
+    match exe.file_name()?.to_str()? {
+        "cas" => Some(exe),
+        "cas (deleted)" => Some(exe.with_file_name("cas")),
+        _ => None,
+    }
 }
 
 pub fn install_in(dir: &Path, cas: &Path) -> io::Result<()> {
@@ -61,5 +73,9 @@ mod tests {
         let installed = std::fs::read(&gh).unwrap();
         drop(launch());
         assert_eq!(std::fs::read(&gh).unwrap(), installed);
+
+        for exe in ["/usr/local/bin/cas", "/usr/local/bin/cas (deleted)"] {
+            assert_eq!(super::cas_program(exe.into()), Some("/usr/local/bin/cas".into()));
+        }
     }
 }

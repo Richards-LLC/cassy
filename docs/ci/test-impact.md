@@ -78,6 +78,9 @@ a worker runs once, on the final commit, through the capped runner:
 
 - the unit suite of every crate the delivery changed directly, or whose embedded
   sources it changed;
+- the whole `cas` integration suite that tests a changed crate: `integration_cloud`
+  for `cas-cloud` and `cas-project/src/cloud`, `integration_factory` for
+  `cas-mcp-server` and `cas-workflow` (`CRATE_SUITES` in the script);
 - edited integration suites, tests that name a changed script, and the refusal audits;
 - the text and snapshot tests: `integration_contracts`,
   `builtin_archive_portability_test` and `cli::tests`.

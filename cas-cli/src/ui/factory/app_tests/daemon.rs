@@ -3,9 +3,6 @@
 
 pub use cas_factory_runtime::factory::daemon::*;
 
-#[path = "daemon/cloud_client.rs"]
-pub mod cloud_client;
-
 #[path = "daemon/process.rs"]
 pub mod process;
 

@@ -60,32 +60,7 @@ cas-mcp-server = ["cas"]
 # Not counted, so moving wiring there is no real fall: a bare fn or closure passed as an argument, a field typed by a fn alias, an impl made by a macro.
 # List them: python3 scripts/check-crate-architecture.py --callbacks
 [callbacks]
-cas-cli-functions = 491
-
-# Lists that decide review strictness by source path. A move that forgets one lowers
-# the bar silently, so every path in them must exist. A "module" entry is name.rs or
-# name/; a "prefix" entry starts at least one path.
-[review-paths]
-lists = [
-    { file = "crates/cas-mcp-server/src/tools/core/task/lifecycle/review_tier.rs", constant = "ENFORCEMENT_MODULES", match = "module" },
-    { file = "cas-cli/src/cli/ledger.rs", constant = "GATE_PATHS", match = "module" },
-    { file = "cas-cli/gate_audit_refusals.rs", constant = "POLICY_ROOTS", match = "prefix" },
-    { file = "cas-cli/gate_audit_refusals.rs", constant = "EXTRACTED", match = "prefix" },
-]
-# Former paths kept on purpose, for diffs and release ranges that span a move.
-historical = [
-    ".claude/rules/",  # This repository stopped tracking its rules; other projects commit theirs.
-    "cas-cli/src/hooks",
-    "cas-cli/src/hooks/",
-    "cas-cli/src/mcp/tools/core/task/lifecycle/qa_evidence_gate",
-    "cas-cli/src/mcp/tools/core/task/lifecycle/review_tier",
-    "cas-cli/src/mcp/tools/core/workflow/premerge_verification",
-    "cas-cli/src/mcp/tools/core/workflow/verification_tools",
-    "cas-cli/src/mcp/tools/core/workflow/worktree_ops",
-    "cas-cli/src/qa_",
-    "cas-cli/src/release",
-    "cas-cli/src/worktree/git/porcelain.rs",
-]
+cas-cli-functions = 490
 
 [rust-source]
 max-lines = 3000

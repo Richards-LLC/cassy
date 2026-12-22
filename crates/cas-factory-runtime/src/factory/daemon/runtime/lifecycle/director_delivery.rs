@@ -342,8 +342,6 @@ impl FactoryDaemon {
 
         // Push state and events to cloud (best-effort, no-op if not connected)
         crate::factory::app::timed_refresh_step("cloud push", || {
-            self.push_cloud_events(&delivery_events);
-            self.push_cloud_state();
         });
 
         // cas-ed6c: retract stale WorkerIdle-class alerts already

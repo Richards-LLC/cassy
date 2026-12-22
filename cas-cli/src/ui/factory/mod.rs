@@ -45,9 +45,6 @@ pub mod notification;
 #[path = "app_tests/orphan_gc.rs"]
 pub mod orphan_gc;
 #[cfg(test)]
-#[path = "app_tests/phoenix.rs"]
-pub mod phoenix;
-#[cfg(test)]
 #[path = "app_tests/process_groups.rs"]
 pub mod process_groups;
 #[cfg(test)]

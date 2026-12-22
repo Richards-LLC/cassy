@@ -110,10 +110,6 @@ impl CiRetryHooks for Host {
         )
     }
 
-    fn rerun(&self, cwd: &Path, repo: &str, run: &str, failed_only: bool) -> bool {
-        workflow::rerun_workflow_run(cwd, repo, run, failed_only)
-    }
-
     fn merge_checked(
         &self,
         root: &Path,

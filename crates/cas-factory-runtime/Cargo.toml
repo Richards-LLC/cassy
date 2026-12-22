@@ -52,6 +52,7 @@ ghostty_vt = { path = "../ghostty_vt" }
 cas-runtime = { path = "../cas-runtime" }
 cas-project = { path = "../cas-project" }
 cas-repo-facts = { path = "../cas-repo-facts" }
+cas-landing = { path = "../cas-landing" }
 cas-factory-ops = { path = "../cas-factory-ops" }
 cas-workflow = { path = "../cas-workflow" }
 cas-delivery = { path = "../cas-delivery" }

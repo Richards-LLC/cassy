@@ -19,11 +19,6 @@ use chrono::{DateTime, Duration, Utc};
 use crate::qa_ledger::Application;
 
 pub trait QualityHooks {
-    fn receipt_cycle(
-        &self,
-        connection: &rusqlite::Connection,
-        dispatch: &cas_types::VerificationDispatch,
-    ) -> Result<Option<String>, String>;
     fn backfill_quality_turns(&self, root: &Path, since: DateTime<Utc>) -> anyhow::Result<usize>;
 }
 
@@ -366,7 +361,7 @@ fn review_cycle(root: &Path, verification: &cas_types::Verification) -> Option<S
             }
             _ => {
                 let connection = crate::qa_batch::release_close::read_connection(root).ok()?;
-                return Application.receipt_cycle(&connection, dispatch)
+                return cas_landing::verification_cycle::receipt_cycle(&connection, dispatch)
                     .ok()?.filter(|id| cycles.iter().any(|cycle| cycle.cycle_id==*id));
             }
         }

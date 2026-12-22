@@ -10,38 +10,11 @@ use crate::hooks::handlers::handlers_events::{codemap, docs_freshness::Measureme
 use crate::mcp::tools::core::task::{close_refusal, lifecycle};
 use crate::mcp::tools::service::{factory_ops, worker_liveness};
 use crate::qa_impact::io::ImpactHooks;
-use crate::qa_post_release::PostReleaseHooks;
 use crate::qa_walk_progress::WalkHooks;
 use crate::quality_ledger::QualityHooks;
 use crate::ui::factory;
 
-impl PostReleaseHooks for Host {
-    fn batch_close_rule(&self) -> &'static str {
-        lifecycle::close_ops::gate_text::BATCH_CLOSE_RULE
-    }
-
-    fn refusal_key(
-        &self,
-        tasks: &dyn cas_store::TaskStore,
-        task: &Task,
-    ) -> anyhow::Result<Option<String>> {
-        Ok(close_refusal::current(tasks, task)?
-            .as_ref()
-            .map(close_refusal::key))
-    }
-}
-
 impl QualityHooks for Host {
-    fn receipt_cycle(
-        &self,
-        connection: &rusqlite::Connection,
-        dispatch: &VerificationDispatch,
-    ) -> Result<Option<String>, String> {
-        crate::mcp::tools::core::workflow::premerge_verification::cycle::receipt_cycle(
-            connection, dispatch,
-        )
-    }
-
     fn backfill_quality_turns(&self, root: &Path, since: DateTime<Utc>) -> anyhow::Result<usize> {
         factory::daemon::runtime::backfill_quality_turns(root, since)
     }

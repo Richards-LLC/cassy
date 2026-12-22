@@ -250,15 +250,6 @@ mod workflow_hooks {
     use crate::ops::workflow_host::Host;
     use crate::{finding_triage, github_issue_attach};
 
-    impl cas_delivery::fast_lane::FastLaneHooks for crate::ops::delivery_host::Host {
-        fn adversarial_tier_reason(&self, paths: &[String]) -> Option<String> {
-            match review_tier::tier_for_paths(paths) {
-                Some((review_tier::VerificationTier::Adversarial, reason)) => Some(reason),
-                _ => None,
-            }
-        }
-    }
-
     impl cas_delivery::fast_lane_walk::FastLaneWalkHooks for crate::ops::delivery_host::Host {
         fn return_delivery_for_source_fix(
             &self,

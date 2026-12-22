@@ -29,8 +29,6 @@ pub trait QueueHooks {
     fn queue_context(&self, root: &Path) -> Box<dyn WorkflowContext>;
     fn supervisor_id(&self, agents: &dyn cas_store::AgentStore, session: &str) -> Option<String>;
     fn lease_claim_error(&self, cause: cas_store::StoreError) -> McpError;
-    fn mismatch_brief(&self, artifact: &str) -> String;
-    fn is_repair_hold(&self, cause: &McpError) -> bool;
 }
 
 pub fn conversation_generation(worker: &Agent) -> String {
@@ -803,7 +801,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
                     .save(session, &worker.name, &mut queue)
                     .map_err(error)?;
                 let repair_brief = queue.dispatch_review_artifact.as_deref()
-                    .map(|artifact| Application.mismatch_brief(artifact))
+                    .map(cas_landing::repair_hold::mismatch_brief)
                     .unwrap_or_default();
                 let notification = crate::task_assignment::enqueue_queued(
                     self.0.root(),
@@ -831,7 +829,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
                     .map_err(error)?;
                 Ok(Some(format!("Task queue started {id} for {}", worker.name)))
             }
-            Err(cause) if Application.is_repair_hold(&cause) => Err(cause),
+            Err(cause) if cas_landing::repair_hold::is_repair_hold(&cause) => Err(cause),
             Err(cause) => {
                 let note = format!("Task queue deferred {id}: {}", cause.message);
                 if queue.notes.last() != Some(&note) {

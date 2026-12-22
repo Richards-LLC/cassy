@@ -45,7 +45,7 @@ impl DeliveryIdentity {
     /// `recorded_base` bounds only a delivery that landed without a merge
     /// commit. `None` when Git cannot bound the delivery.
     pub fn measure(repo: &Path, source: &str, target: &str, recorded_base: Option<&str>) -> Option<Self> {
-        let target = RootAccountHost.freshest_target_ref(repo, target);
+        let target = cas_landing::close_target::freshest_target_ref(repo, target);
         let (before, _) = crate::qa_evidence::delivery_range(repo, source, &target, recorded_base)?;
         let base = git(repo, &["merge-base", &before, source])?;
         Self::from_base(repo, source, &target, base)

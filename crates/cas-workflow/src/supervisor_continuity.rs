@@ -11,7 +11,6 @@ use serde_json::Value;
 use crate::worker_lifecycle::Application;
 
 pub trait ContinuityHooks {
-    fn owned_by_project(&self, task: &cas_types::Task, root: &Path, project: &str) -> bool;
     fn merge_guard(&self, root: &Path) -> Box<dyn Fn(&dyn cas_store::TaskStore, &cas_types::Task) -> bool>;
     fn review_path(&self, task: &cas_types::Task, repo: &Path) -> &'static str;
 }
@@ -52,7 +51,7 @@ fn integrated_recovery(root: &Path, agent_id: &str, deadline: std::time::Instant
     let mut skipped = Vec::new();
     let mut unchecked = Vec::new();
     for task in parked {
-        if !Application.owned_by_project(&task, root, &project)
+        if !cas_landing::project_ownership::task_owned_by_project(&task, root, Some(&project))
             || task.deliverables.merge_conflicted
         {
             continue;

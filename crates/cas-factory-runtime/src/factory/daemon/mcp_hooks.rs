@@ -152,19 +152,6 @@ pub trait DaemonMcpHooks: Send + Sync {
     fn current_hold_reason(&self, store: &dyn TaskStore, id: &str, who: &str) -> Option<String>;
     fn reason_is_operator_owned(&self, reason: &str) -> bool;
 
-    fn current_close_refusal(
-        &self,
-        store: &dyn TaskStore,
-        task: &Task,
-    ) -> anyhow::Result<Option<TaskCloseRefusal>>;
-    fn close_refusal_key(&self, refusal: &TaskCloseRefusal) -> String;
-
-    fn close_cycle_verdict(
-        &self,
-        root: &Path,
-        dispatch: Option<&VerificationDispatch>,
-        verification: Option<&Verification>,
-    ) -> cas_store::Result<Option<Verification>>;
     fn required_verification_type(&self, task_type: TaskType) -> VerificationType;
 
     fn drain_lifecycle_outbox_with_agents(
@@ -198,8 +185,6 @@ pub trait DaemonMcpHooks: Send + Sync {
 
     fn record_failing_tests(&self, root: &Path, task_id: &str, tests: &[String]);
 
-    fn is_repair_hold(&self, error: &rmcp::ErrorData) -> bool;
-    fn mismatch_brief(&self, detail: &str) -> String;
     fn repair_parked_delivery(
         &self,
         root: &Path,

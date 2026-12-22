@@ -252,7 +252,7 @@ pub fn worker_spawn_prompt(
         test_policy = crate::task_assignment::WORKER_ASSIGNMENT_TEST_POLICY,
     );
     if let Some(review) = review {
-        message.push_str(&mcp().mismatch_brief(review));
+        message.push_str(&cas_landing::repair_hold::mismatch_brief(review));
     }
     // cas-ee68: the supervisor's spawn brief reaches the worker in this
     // message, before it can start the task.

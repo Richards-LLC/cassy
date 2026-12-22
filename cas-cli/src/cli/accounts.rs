@@ -75,20 +75,8 @@ impl AccountWorkflowHooks for Host {
 }
 
 impl TaskWorkflowHooks for Host {
-    fn message_references_task(&self, message: &str, task_id: &str) -> bool {
-        close_ops::message_references_task(message, task_id)
-    }
-
-    fn resolve_default_branch(&self, repo: &Path) -> Result<String, String> {
-        repo_context::resolve_default_branch(repo)
-    }
-
     fn integration_branch(&self, root: &Path) -> Option<String> {
         repo_context::integration_branch(root).map(|(_, branch)| branch)
-    }
-
-    fn freshest_target_ref(&self, repo: &Path, target: &str) -> String {
-        close_ops::freshest_target_ref(repo, target)
     }
 
     fn supervisor_decisions(&self, root: &Path, task_id: &str) -> Vec<String> {

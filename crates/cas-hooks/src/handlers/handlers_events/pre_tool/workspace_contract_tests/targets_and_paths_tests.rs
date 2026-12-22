@@ -245,6 +245,8 @@ fn env_operands_with_non_shell_names_are_not_the_program() {
         "env -i fixture.key=x MODE=y",
         "sudo env -- fixture-key=x",
         "env -S 'fixture-key=x PROGRAM'",
+        "env -S 'env -S \"PROGRAM\"'",
+        "env -S 'MODE=x nice env -S \"fixture-key=x PROGRAM\"'",
     ] {
         let run = |program: &str| if prefix.contains("PROGRAM") {
             prefix.replace("PROGRAM", program)

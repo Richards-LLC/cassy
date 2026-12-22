@@ -688,7 +688,9 @@ pub(super) fn env_split_string_payload(words: &[String]) -> Option<String> {
             return Some(format!("env {value}"));
         }
         if word == "--" || !(word.starts_with('-') || word.contains('=')) {
-            return None;
+            // The program may be another `env`, directly or behind a wrapper.
+            let program = words[index..].iter().position(|word| word != "--" && !word.contains('='))?;
+            return env_split_string_payload(&words[index + program..]);
         }
         index += if ENV_VALUE_OPTIONS.contains(&word) { 2 } else { 1 };
     }

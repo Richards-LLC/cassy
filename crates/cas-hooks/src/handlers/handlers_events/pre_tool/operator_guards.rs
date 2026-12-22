@@ -1027,7 +1027,10 @@ pub(super) fn role_env_tampering_denial(command: &str) -> Option<String> {
                         position += 1;
                     } else if let Some(name) = assigned_role(arg) {
                         return Some(role_env_denial(&format!("this command assigns {name}")));
-                    } else if !arg.starts_with('-') && !arg.contains('=') {
+                    } else if !arg.starts_with('-') && !arg.contains('=')
+                        // `env env NAME=`: the inner `env` has operands too.
+                        && shell_word_basename(arg) != "env"
+                    {
                         if clears_all && shell_word_basename(arg) == "cas" {
                             return Some(role_env_denial(
                                 "`env -i` runs cas without this agent's role environment",

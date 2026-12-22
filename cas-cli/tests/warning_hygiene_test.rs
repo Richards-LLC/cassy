@@ -1,6 +1,7 @@
 //! Regression checks for platform, process and test-crate build boundaries.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use syn::{Attribute, Block, Expr, Item, Meta, Stmt, UseTree, visit::Visit};
 
 const DAEMON: &str = "crates/cas-factory-runtime/src/factory/daemon";
@@ -9,6 +10,11 @@ const DAEMON: &str = "crates/cas-factory-runtime/src/factory/daemon";
 fn runtime_safeguards_stay_enabled_with_test_support() {
     // Cargo enables cas-runtime's test-support feature through cas's dev-dependencies.
     assert!(!cas::in_unit_test_process());
+    // The registry scan keeps the shipped 100 ms per row.
+    let read = |_: &Path| std::thread::sleep(Duration::from_millis(400));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let rows = cas::store::known_repos::scan_registry_paths(&[PathBuf::from("/slow")], deadline, read);
+    assert_eq!(rows, [None]);
 }
 
 fn module_root(root: &Path) -> PathBuf {

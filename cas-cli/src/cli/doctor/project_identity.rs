@@ -540,6 +540,15 @@ mod tests {
     }
 
     #[test]
+    fn a_slow_registry_read_gets_the_unit_test_budget() {
+        use std::time::{Duration, Instant};
+        let read = |_: &Path| std::thread::sleep(Duration::from_millis(400));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let rows = crate::store::known_repos::scan_registry_paths(&["/slow".into()], deadline, read);
+        assert_eq!(rows, [Some(())]);
+    }
+
+    #[test]
     fn doctor_ignores_current_disposable_root_but_warns_for_other_registered_root() {
         crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             crate::store::known_repos::ensure_host_schema().unwrap();

@@ -209,7 +209,10 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification, d
     let issues = &content.issues;
     // A NOT VERIFIED criterion, or the P2 money/data-loss exception
     // (docs/qa/triage.md), keeps the verifier's rejection.
-    let rejection_stands = marks_criterion_not_verified(&content.summary)
+    // A rejection whose every blocker the second pass argued away takes its
+    // unmet criteria with it, as measured (cas-0a24).
+    let argued_away = issues.iter().any(|issue| issue.triage.argued_away().is_some());
+    let rejection_stands = (!argued_away && marks_criterion_not_verified(&content.summary))
         || issues.iter().zip(declared_main).any(|(issue, &main)| {
             main && theoretical(issue) && matches!(issue.triage.severity, FindingSeverity::Money | FindingSeverity::DataLoss)
         });
@@ -229,6 +232,27 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification, d
     }
     normalized
 }
+
+/// The verdict's first lines when a second pass answered: what it dropped, what
+/// it left without an answer, and the criteria its approval overrode.
+fn second_pass_summary(issues: &[VerificationIssue], status: VerificationStatus, reviewed: &str) -> Option<String> {
+    let checked: Vec<_> = issues.iter().filter_map(|issue| issue.triage.second_pass.as_ref()).collect();
+    let first = checked.first()?;
+    let dropped = issues.iter().filter(|issue| issue.triage.argued_away().is_some()).count();
+    let mut report = format!("Second pass ({} s{}): {dropped} of {} blockers dropped.", first.seconds,
+        first.harness.as_ref().map(|harness| format!(", {harness}")).unwrap_or_default(), checked.len());
+    let failed: std::collections::BTreeSet<_> = checked.iter().map(|pass| pass.why.as_str())
+        .filter(|why| why.starts_with(NO_CLEAR_ANSWER)).collect();
+    for why in failed { report += &format!("\nA blocker stands without being checked. {why}"); }
+    if status == VerificationStatus::Approved {
+        let unmet: Vec<_> = reviewed.lines().filter(|line| marks_criterion_not_verified(line)).collect();
+        if !unmet.is_empty() { report += &format!("\nCriteria the reviewer marked unmet:\n{}", unmet.join("\n")); }
+    }
+    Some(report)
+}
+
+/// Opens the reason of a blocker that stands because its second pass failed.
+pub(crate) const NO_CLEAR_ANSWER: &str = "No clear answer";
 
 const OWED_EPIC_EVIDENCE: &str = "Review incomplete: epic QA evidence is owed";
 const DECLARED_STOP: &str = "QA evidence required";
@@ -424,7 +448,7 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
     let submitted = VerificationStatus::from_storage(&req.status, None);
     let may_block = repair_may_block(core, req, dispatch, &authored_content.issues);
     let review_status = apply_review_policy(submitted, &mut authored_content, &declared_main, &may_block);
-    let known_limits = authored_content.issues.iter().filter(|issue| review_issue_is_known_limit(issue)).count();
+    let known_limits = authored_content.issues.iter().filter(|issue| review_issue_is_known_limit(issue) && issue.triage.second_pass.is_none()).count();
     authored_content.sanitize_verifier_authored_content();
     // The dispatch-less call only validates shape; the rejection is judged here.
     if review_status == VerificationStatus::Rejected && let Some(dispatch) = dispatch {
@@ -448,7 +472,11 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
         authored_content.summary = format!("Known limits: {known_limits} finding(s) recorded without blocking \
             (a narrow tail, or outside the lines a repair changed).\n{}", authored_content.summary);
     }
-    if review_status != submitted || known_limits > 0 || review_status == VerificationStatus::Rejected {
+    let second_pass = second_pass_summary(&authored_content.issues, review_status, &req.summary);
+    if let Some(report) = &second_pass {
+        authored_content.summary = format!("{report}\n{}", authored_content.summary);
+    }
+    if second_pass.is_some() || review_status != submitted || known_limits > 0 || review_status == VerificationStatus::Rejected {
         authored_content.sanitize_verifier_authored_content();
     }
 
@@ -493,9 +521,12 @@ impl CasCore {
         for verdict in self.open_verification_store()?.get_for_task(&source.id).map_err(|e| fail(e.to_string()))? {
             if !matches!(verdict.status, VerificationStatus::Approved | VerificationStatus::Rejected) { continue; }
             for issue in &verdict.issues {
-                let non_blocking = issue.impact == Some(cas_types::ReviewImpact::Improvement)
-                    || (verdict.status == VerificationStatus::Approved && !blocks_today(issue)
-                        && (issue.is_blocking() || issue.impact.is_some()));
+                let non_blocking = match issue.triage.argued_away() {
+                    Some(pass) => pass.outcome != cas_types::SecondPassOutcome::False,
+                    None => issue.impact == Some(cas_types::ReviewImpact::Improvement)
+                        || (verdict.status == VerificationStatus::Approved && !blocks_today(issue)
+                            && (issue.is_blocking() || issue.impact.is_some())),
+                };
                 if non_blocking && files_followup(issue) {
                     let json = serde_json::to_string(issue).map_err(|e| fail(e.to_string()))?;
                     findings.insert(json, issue.clone());

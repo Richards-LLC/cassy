@@ -232,6 +232,7 @@ pub(crate) fn commit_file(repo: &Path, path: &str, body: &str, message: &str) ->
 
 mod candidate_reuse;
 mod landing_review;
+mod second_pass;
 
 #[tokio::test]
 async fn premerge_rejection_round_policy_replays_cas_ed08() {

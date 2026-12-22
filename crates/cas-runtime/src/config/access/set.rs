@@ -1575,6 +1575,14 @@ impl Config {
                     .parse()
                     .map_err(|_| MemError::Parse(format!("Invalid boolean value: {value}")))?;
             }
+            "verification.second_pass" => {
+                let verification = self
+                    .verification
+                    .get_or_insert_with(VerificationConfig::default);
+                verification.second_pass = value
+                    .parse()
+                    .map_err(|_| MemError::Parse(format!("Invalid boolean value: {value}")))?;
+            }
             "verification.timeout_secs" => {
                 let verification = self
                     .verification

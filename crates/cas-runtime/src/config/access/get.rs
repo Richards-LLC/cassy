@@ -463,6 +463,7 @@ impl Config {
                     .criteria_only
                     .to_string(),
             ),
+            "verification.second_pass" => Some(self.verification().second_pass.to_string()),
             "verification.timeout_secs" => Some(
                 self.verification
                     .clone()

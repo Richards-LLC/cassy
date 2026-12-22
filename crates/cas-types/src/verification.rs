@@ -963,6 +963,30 @@ pub struct FindingTriage {
     /// Evidence that a repair round's own change caused this finding.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub regression: Option<String>,
+    /// What a second reviewer made of this blocker (cas-0628aca5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub second_pass: Option<SecondPass>,
+}
+
+/// A fresh reviewer's answer to whether a merge should stop for one blocker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecondPass {
+    pub outcome: SecondPassOutcome,
+    pub why: String,
+    /// The harness that answered, when the server that launched it still knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    /// How long the pass held the verdict.
+    pub seconds: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecondPassOutcome {
+    Stands,
+    NotWorthStopping,
+    AlreadyThere,
+    False,
 }
 
 fn is_common_path(likelihood: &FindingLikelihood) -> bool {
@@ -990,6 +1014,11 @@ impl FindingTriage {
             }
         }
         replaced
+    }
+
+    /// The second pass's answer, when it argued this blocker away.
+    pub fn argued_away(&self) -> Option<&SecondPass> {
+        self.second_pass.as_ref().filter(|pass| pass.outcome != SecondPassOutcome::Stands)
     }
 
     /// A repair-round finding outside the repaired code needs this evidence.
@@ -1161,6 +1190,7 @@ pub fn review_issue_blocks_today(issue: &VerificationIssue) -> bool {
         && issue.impact.is_some_and(ReviewImpact::blocks)
         && issue.triage.reach != FindingReach::Theoretical
         && issue.triage.likelihood == FindingLikelihood::CommonPath
+        && issue.triage.argued_away().is_none()
 }
 
 /// cas-aa157: a reproduced correctness or safety finding recorded without
@@ -1431,6 +1461,9 @@ impl Verification {
                 .map(|value| sanitize_verifier_text(value, VERIFIER_ISSUE_CATEGORY_MAX_BYTES));
             issue.triage.regression = issue.triage.regression.as_deref()
                 .map(|value| sanitize_verifier_text(value, VERIFIER_ISSUE_TEXT_MAX_BYTES));
+            if let Some(pass) = &mut issue.triage.second_pass {
+                pass.why = sanitize_verifier_text(&pass.why, VERIFIER_ISSUE_TEXT_MAX_BYTES);
+            }
             issue.file = sanitize_verifier_text(&issue.file, VERIFIER_ISSUE_FILE_MAX_BYTES);
             issue.category =
                 sanitize_verifier_text(&issue.category, VERIFIER_ISSUE_CATEGORY_MAX_BYTES);

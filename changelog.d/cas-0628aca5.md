@@ -1,0 +1,3 @@
+### Added — Reviews
+
+- **A second agent argues against a reviewer's blockers** — Was: one reviewer's blocker always stopped the merge, even for something nobody would hold a merge for. Now: with `verification.second_pass = true`, a fresh reviewer gets the blockers of a rejected pre-merge review and tries to argue each one away. Only the ones that hold up still stop the merge. Dropped ones stay in the verdict with the reason, reach the supervisor, and become a follow-up unless they were false. If the second agent fails or takes longer than 8 minutes, every blocker stands. The setting is off by default.

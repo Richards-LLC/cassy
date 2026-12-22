@@ -715,6 +715,10 @@ impl Config {
                     .to_string(),
             ),
             (
+                "verification.second_pass".to_string(),
+                self.verification().second_pass.to_string(),
+            ),
+            (
                 "verification.timeout_secs".to_string(),
                 self.verification
                     .clone()

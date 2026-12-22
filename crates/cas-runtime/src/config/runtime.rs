@@ -141,6 +141,11 @@ pub struct VerificationConfig {
     #[serde(default = "default_true")]
     pub criteria_only: bool,
 
+    /// A fresh reviewer argues against the blockers of a pre-merge rejection;
+    /// only those it cannot argue away still stop the merge (cas-0628aca5).
+    #[serde(default)]
+    pub second_pass: bool,
+
     /// Pattern detection configuration
     #[serde(default)]
     pub patterns: VerificationPatterns,
@@ -199,6 +204,7 @@ impl Default for VerificationConfig {
             force_bypass_allowed: false,
             timeout_secs: default_verification_timeout(),
             criteria_only: true,
+            second_pass: false,
             patterns: VerificationPatterns::default(),
         }
     }

@@ -31,26 +31,41 @@ pub struct ReviewPrompt {
     dispatch: VerificationDispatch,
     standard: String,
     correction: String,
-    asks_coverage: bool,
+    /// The harness this prompt was last written for.
+    harness: Option<cas_mux::SupervisorCli>,
+    /// Set for a second pass, whose text is the same for every model.
+    limit: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl ReviewPrompt {
     pub(super) fn new(core: &CasCore, task: &Task, dispatch: &VerificationDispatch) -> Result<Self, String> {
         Ok(Self { core: core.clone(), task: task.clone(), dispatch: dispatch.clone(),
-            standard: prompt(core, task, dispatch)?, correction: String::new(), asks_coverage: true })
+            standard: prompt(core, task, dispatch)?, correction: String::new(), harness: None, limit: None })
     }
+
+    pub(super) fn second_pass(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, text: String,
+        limit: chrono::DateTime<chrono::Utc>) -> Self
+    {
+        Self { core: core.clone(), task: task.clone(), dispatch: dispatch.clone(), standard: text,
+            correction: String::new(), harness: None, limit: Some(limit) }
+    }
+
+    pub(super) fn harness(&self) -> Option<cas_mux::SupervisorCli> { self.harness }
+
+    /// When a second pass must stop, whatever its dispatch still allows.
+    pub(super) fn limit(&self) -> Option<chrono::DateTime<chrono::Utc>> { self.limit }
 
     /// Write what a `cli` reviewer reads beside its `output`.
     pub fn write_for(&mut self, cli: cas_mux::SupervisorCli, output: &Path) -> Result<PathBuf, String> {
-        self.asks_coverage = cli != cas_mux::SupervisorCli::Codex;
-        let text = if self.asks_coverage { self.standard.clone() } else { compose(&self.core, &self.task, &self.dispatch, false, true)? };
+        self.harness = Some(cli);
+        let text = if self.asks_coverage() || self.limit.is_some() { self.standard.clone() } else { compose(&self.core, &self.task, &self.dispatch, false, true)? };
         let input = output.with_file_name("prompt.txt");
         std::fs::write(&input, text + &self.correction).map_err(|e| e.to_string())?;
         Ok(input)
     }
 
     /// Whether the prompt written last asks a rejection for `coverage`.
-    pub(super) fn asks_coverage(&self) -> bool { self.asks_coverage }
+    pub(super) fn asks_coverage(&self) -> bool { self.harness != Some(cas_mux::SupervisorCli::Codex) }
 
     pub(super) fn correct(&mut self, correction: String) { self.correction = correction; }
 }

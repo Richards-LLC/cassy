@@ -16,6 +16,7 @@ use super::super::verification_tools::{INVALID_VERIFICATION_ISSUES, VERDICT_APPR
 mod prompt;
 mod rejection;
 mod reviewer;
+mod second_pass;
 pub use reviewer::codex_verifier_model;
 use reviewer::{reviewer_cli, reviewer_first, reviewer_settings, verifier_recipe};
 pub use prompt::{independent_prompt, prompt};
@@ -906,25 +907,31 @@ pub fn launch_local(
         .map_err(|e| store_refusal(&e))?.state != cas_types::VerificationDispatchState::Pending {
         return Ok(None);
     }
+    // A replacement must not read an earlier attempt's verdict or overwrite
+    // its stderr. The exact dispatch and candidate remain unchanged.
+    let output = attempt_output(&core.cas_root.join("verification-runs").join(&dispatch.id))?;
+    launch_with_runner(core, task, dispatch, output, reviewer_runner(core, task, dispatch))
+}
+
+/// Runs a prompt on the reviewer harnesses, in the checkout under review.
+fn reviewer_runner(core: &CasCore, task: &Task, dispatch: &VerificationDispatch)
+    -> impl FnMut(&VerificationDispatch, &mut ReviewPrompt, &mut PathBuf) -> Result<(HarnessRun, Option<String>), String> + Send + use<>
+{
     // A candidate review reads its disposable candidate; a no-code close
     // dispatch has no repository proof and reviews from the project checkout.
     let worktree = match dispatch.repository.as_ref() {
         Some(proof) => PathBuf::from(&proof.worktree_root),
         None => core.cas_root.parent().unwrap_or(&core.cas_root).to_path_buf(),
     };
-    // A replacement must not read an earlier attempt's verdict or overwrite
-    // its stderr. The exact dispatch and candidate remain unchanged.
-    let output = attempt_output(&core.cas_root, dispatch)?;
     let root = core.cas_root.clone();
     let delivery = delivery_harness(core, task);
-    launch_with_runner(core, task, dispatch, output, move |dispatch, prompt, output| {
-        run_with_failover(&root, &worktree, delivery, dispatch, prompt, output)
-    })
+    move |dispatch, prompt, output| run_with_failover(&root, &worktree, delivery, dispatch, prompt, output)
 }
 
-fn attempt_output(root: &Path, dispatch: &VerificationDispatch) -> Result<PathBuf, String> {
-    let directory = root.join("verification-runs").join(&dispatch.id)
-        .join(format!("attempt-{:032x}", rand::random::<u128>()));
+type Runner<'a> = dyn FnMut(&VerificationDispatch, &mut ReviewPrompt, &mut PathBuf) -> Result<(HarnessRun, Option<String>), String> + 'a;
+
+fn attempt_output(directory: &Path) -> Result<PathBuf, String> {
+    let directory = directory.join(format!("attempt-{:032x}", rand::random::<u128>()));
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     Ok(directory.join("verdict.json"))
 }
@@ -942,7 +949,7 @@ pub fn launch_with_preparation(
     launch_with_runner(core, task, dispatch, output, move |dispatch, _, output| {
         let prepare = prepare.take().ok_or("a prepared verifier runs once")?;
         let (mut command, notice) = prepare(output)?;
-        let result = run_harness(&root, dispatch, &mut command, &output.with_file_name("prompt.txt"), output, None)?;
+        let result = run_harness(&root, dispatch, &mut command, &output.with_file_name("prompt.txt"), output, None, None)?;
         Ok((HarnessRun::Exited(result), notice))
     })
 }
@@ -1009,7 +1016,7 @@ pub fn launch_with_runner(
             {
                 tracing::warn!(dispatch_id = %live.id, %error, "Verifier startup notice failed");
             }
-            match review(&worker, &task, &live, &child.id, result, &output, prompt.asks_coverage()) {
+            match review(&worker, &task, &live, &child.id, result, &output, prompt.asks_coverage(), None, &mut run) {
                 // One correction round on this dispatch; nothing was recorded.
                 Err(refusal) if [INVALID_VERIFICATION_ISSUES, VERDICT_COVERAGE_REQUIRED, VERDICT_APPROACH_REQUIRED, INVALID_VERDICT_FIELDS].iter().any(|code| refusal.contains(code)) => {
                     let previous = std::fs::read(&output).unwrap_or_default();
@@ -1021,7 +1028,7 @@ pub fn launch_with_runner(
                     let _ = std::fs::remove_file(&output);
                     let (result, _) = run(&live, &mut prompt, &mut output)
                         .map_err(|e| format!("{refusal}; the correction run failed: {e}"))?;
-                    review(&worker, &task, &live, &child.id, result, &output, prompt.asks_coverage())
+                    review(&worker, &task, &live, &child.id, result, &output, prompt.asks_coverage(), None, &mut run)
                 }
                 settled => settled,
             }
@@ -1245,6 +1252,8 @@ fn run_with_failover(
     prompt: &mut ReviewPrompt,
     output: &mut PathBuf,
 ) -> Result<(HarnessRun, Option<String>), String> {
+    // The second pass was measured on Claude, whoever wrote or reviewed the delivery.
+    let delivery = if prompt.limit().is_some() { cas_mux::SupervisorCli::Claude } else { delivery };
     let reviewer = reviewer_settings(root)?;
     if let Some(cli) = reviewer_cli(&reviewer)? {
         verifier_recipe(&reviewer, cli)?;
@@ -1281,7 +1290,7 @@ fn run_with_failover(
             )), None));
         }
         if attempted.len() > 1 {
-            *output = attempt_output(root, dispatch)?;
+            *output = attempt_output(output.parent().and_then(Path::parent).ok_or("attempt folder missing")?)?;
         }
         let input = &prompt.write_for(cli, output)?;
         let mut command = command(
@@ -1312,7 +1321,7 @@ fn run_with_failover(
                 .join(crate::factory_context_reset::claude_project_slug(&cwd.to_string_lossy()))
                 .join(format!("{session}.jsonl"))
         });
-        let result = run_harness(root, dispatch, &mut command, input, output, transcript.as_deref())?;
+        let result = run_harness(root, dispatch, &mut command, input, output, transcript.as_deref(), prompt.limit())?;
         match target {
             LaunchTarget::Account(account) => {
                 if !result.status.success()
@@ -1525,6 +1534,7 @@ pub fn run_harness_with_timing(
     output: &Path,
     transcript: Option<&Path>,
     timing: DispatchTiming,
+    limit: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<std::process::Output, String> {
     // cas-2b80b: keep what the harness printed, so a refused response can be
     // diagnosed from the dispatch audit instead of rerunning the review. The
@@ -1583,19 +1593,20 @@ pub fn run_harness_with_timing(
             }
             deadline = extended.deadline_at;
         }
-        if now >= deadline {
+        let stop = limit.map_or(deadline, |limit| limit.min(deadline));
+        if now >= stop {
             crate::bounded_process::terminate_process_group(&mut child);
-            return Err(format!("harness stopped at its deadline {}", deadline.to_rfc3339()));
+            return Err(format!("harness stopped at its deadline {}", stop.to_rfc3339()));
         }
         std::thread::sleep(HARNESS_POLL);
     };
-    record_harness(root, dispatch, None);
     let read = |path: &Path| std::fs::read(path).map_err(|e| e.to_string());
     Ok(std::process::Output { status, stdout: read(&stdout)?, stderr: read(&stderr)? })
 }
 
-/// Name the reviewer process this server waits on, or clear it once the wait
-/// has its result, on the verifier's own registration.
+/// Name the reviewer process this server waits on, on the verifier's own
+/// registration. It stays named after it ends, until the verdict is recorded,
+/// so a restart in between still finds the output.
 fn record_harness(root: &Path, dispatch: &VerificationDispatch, harness: Option<&str>) {
     let Some(verifier) = dispatch.verifier_agent_id.as_deref() else { return };
     let recorded = crate::store::open_agent_store(root).map_err(|e| e.to_string()).and_then(|agents| {
@@ -1637,15 +1648,20 @@ pub fn record_ended_reviews(root: &Path, session: &str) -> Result<Vec<std::threa
         let Some(child) = dispatch.verifier_agent_id.as_deref().and_then(|id| agents.get(id).ok())
             .filter(|child| child.status != cas_types::AgentStatus::Shutdown) else { continue };
         let Some(harness) = verifier_harness(&child) else { continue };
+        let reviewed = second_pass::reviewed(&harness.output);
         if harness.running {
-            if dispatch.deadline_at <= now {
-                // The reviewer leads its own process group; its wait would have stopped it here.
-                unsafe { libc::kill(-(harness.pid as i32), libc::SIGKILL); }
-            }
-            continue;
+            let stop = if reviewed.is_some() { second_pass::stops_at(&harness.output, &dispatch) } else { dispatch.deadline_at };
+            if stop > now { continue; }
+            // The reviewer leads its own process group; its wait would have stopped it here.
+            unsafe { libc::kill(-(harness.pid as i32), libc::SIGKILL); }
+            // A stopped second pass still leaves the review it was checking.
+            if reviewed.is_none() { continue; }
         }
         let Ok(waiting) = own_result(root, &child.id) else { continue };
-        let output = harness.output;
+        let (output, pass) = match reviewed {
+            Some(review) => (review, Some(harness.output)),
+            None => (harness.output, None),
+        };
         let core = super::factory_launch::owner_core(root, &dispatch.owner_agent_id)?;
         let agents = agents.clone();
         // An approval continues its merge here; keep that off the sweep.
@@ -1663,7 +1679,7 @@ pub fn record_ended_reviews(root: &Path, session: &str) -> Result<Vec<std::threa
                     stdout: read("harness.stdout")?, stderr: read("harness.log")?,
                 };
                 review(&core, &task, &dispatch, &child.id, HarnessRun::Exited(result), &output,
-                    prompt::asked_coverage(&output))
+                    prompt::asked_coverage(&output), pass.as_deref(), &mut reviewer_runner(&core, &task, &dispatch))
             })();
             notify_retired(&core, &dispatch);
             match recorded {
@@ -1686,6 +1702,8 @@ fn holds_claim(live: &VerificationDispatch, attempt: &VerificationDispatch) -> b
         && live.verifier_agent_id == attempt.verifier_agent_id
 }
 
+/// `pass` is the output of a second pass a lost server had already started.
+#[allow(clippy::too_many_arguments)]
 fn review(
     core: &CasCore,
     task: &Task,
@@ -1694,6 +1712,8 @@ fn review(
     run: HarnessRun,
     output: &Path,
     asks_coverage: bool,
+    pass: Option<&Path>,
+    second_run: &mut Runner,
 ) -> Result<(), String> {
     let stderr_log = output.with_file_name("harness.log");
     let stdout_log = output.with_file_name("harness.stdout");
@@ -1769,7 +1789,7 @@ fn review(
         "verification_type".into(),
         serde_json::json!(verification_type.to_string()),
     );
-    let request: crate::tools::VerificationAddRequest =
+    let mut request: crate::tools::VerificationAddRequest =
         serde_json::from_value(arguments.into())
             .map_err(|e| format!("{INVALID_VERDICT_FIELDS}: {e}"))?;
     if !matches!(
@@ -1786,6 +1806,9 @@ fn review(
             crate::AgentIdentitySource::ServerInternal,
         )
         .map_err(|e| e.to_string())?;
+    if let Err(error) = second_pass::judge(&verifier, task, dispatch, &mut request, output, pass, second_run) {
+        tracing::warn!(dispatch_id = %dispatch.id, %error, "Second pass not run; every blocker stands");
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1818,6 +1841,10 @@ fn review(
         && (refused || candidate_for_dispatch(&core.cas_root, dispatch)?.is_none())
     {
         attention(core, dispatch, &held)?;
+    }
+    // Every other notice of an approval only says that it merged or was held.
+    if recorded.status == VerificationStatus::Approved && let Some(dropped) = second_pass::dropped(&recorded) {
+        notice(core, dispatch, &dropped, &format!("{}:second-pass", dispatch.id), "approved", None)?;
     }
     Ok(())
 }

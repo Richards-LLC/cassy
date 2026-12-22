@@ -15,6 +15,7 @@ pub(super) fn run_harness(
     input: &Path,
     output: &Path,
     transcript: Option<&Path>,
+    limit: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<std::process::Output, String> {
     run_harness_with_timing(
         root,
@@ -24,6 +25,7 @@ pub(super) fn run_harness(
         output,
         transcript,
         crate::host::host().dispatch_timing(),
+        limit,
     )
 }
 

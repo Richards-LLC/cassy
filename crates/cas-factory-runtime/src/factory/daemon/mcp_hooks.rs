@@ -233,13 +233,6 @@ pub trait DaemonMcpHooks: Send + Sync {
     fn operator_clock_at(&self, at: DateTime<Utc>) -> String;
     fn parse_peer_copy<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str, &'a str)>;
 
-    fn build_spawn_spec_json_with_project_config(
-        &self,
-        model: Option<&str>,
-        effort: Option<&str>,
-        harness: Option<&str>,
-        project_dir: Option<PathBuf>,
-    ) -> Result<String, String>;
     fn context_usage(&self, value: &Value, cli: SupervisorCli) -> Option<ContextUsage>;
     fn dedupe_authoritative_agents(&self, agents: Vec<Agent>) -> (Vec<Agent>, usize);
     fn grok_context_window(&self, home: &Path) -> Option<u64>;

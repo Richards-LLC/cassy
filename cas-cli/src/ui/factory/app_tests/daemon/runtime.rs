@@ -9,9 +9,6 @@ pub mod busy_claude_delivery_tests;
 #[path = "runtime/ci_watch.rs"]
 pub mod ci_watch;
 
-#[path = "runtime/cloud.rs"]
-pub mod cloud;
-
 #[path = "runtime/commander_mirror.rs"]
 pub mod commander_mirror;
 

@@ -770,9 +770,8 @@ impl FactoryDaemon {
         for client in self.ws_clients.values() {
             pane_ids.extend(client.pane_sizes.keys().cloned());
         }
-        // Also include panes with a dashboard slot or web sizes
+        // Also include panes with a dashboard slot
         pane_ids.extend(self.dashboard_pane_ids());
-        pane_ids.extend(self.web_pane_sizes.keys().cloned());
 
         for pane_id in pane_ids {
             self.apply_effective_pane_size(&pane_id);
@@ -809,7 +808,7 @@ impl FactoryDaemon {
     }
 
     /// Calculate and apply the effective size for a pane across all client types
-    /// (TUI, GUI, WebSocket/hub, relay web).
+    /// (TUI, GUI, WebSocket/hub).
     ///
     /// While the operator's local dashboard is attached it owns the geometry:
     /// remote viewers render the authoritative size on their side and can never
@@ -826,9 +825,6 @@ impl FactoryDaemon {
             if let Some(&size) = client.pane_sizes.get(pane_id) {
                 viewers.push(size);
             }
-        }
-        if let Some(&size) = self.web_pane_sizes.get(pane_id) {
-            viewers.push(size);
         }
 
         let decision = decide_pane_size(self.local_dashboard_pane_size(pane_id), viewers)?;
@@ -859,10 +855,10 @@ impl FactoryDaemon {
     }
 
     /// After a TUI layout resize, re-apply effective sizes for panes that also
-    /// have GUI, WebSocket or web viewers, so their PTY matches the decision
+    /// have GUI or WebSocket viewers, so their PTY matches the decision
     /// across every viewer.
     pub(super) fn reconcile_viewer_constrained_panes(&mut self) {
-        // Re-apply effective sizes for any panes that have GUI or web constraints
+        // Re-apply effective sizes for any panes that have GUI or WebSocket constraints
         for pane_id in self.dashboard_pane_ids() {
             let has_gui = self
                 .gui_clients
@@ -872,8 +868,7 @@ impl FactoryDaemon {
                 .ws_clients
                 .values()
                 .any(|c| c.pane_sizes.contains_key(&pane_id));
-            let has_web = self.web_pane_sizes.contains_key(&pane_id);
-            if has_gui || has_ws || has_web {
+            if has_gui || has_ws {
                 self.apply_effective_pane_size(&pane_id);
             }
         }

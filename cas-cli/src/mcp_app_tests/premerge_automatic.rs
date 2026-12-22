@@ -928,8 +928,8 @@ fn refused_issues_return_to_the_verifier_and_its_correction_records_cas_b1f1() {
         .into_iter();
     let prompts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = prompts.clone();
-    launch_with_runner(&core, &task, &dispatch, directory.join("verdict.json"), move |_, input, _| {
-        seen.lock().unwrap().push(std::fs::read_to_string(input).map_err(|e| e.to_string())?);
+    launch_with_runner(&core, &task, &dispatch, directory.join("verdict.json"), move |_, _, output| {
+        seen.lock().unwrap().push(std::fs::read_to_string(output.with_file_name("prompt.txt")).map_err(|e| e.to_string())?);
         let mut run = Command::new("true").output().map_err(|e| e.to_string())?;
         run.stdout = answers.next().ok_or("the verifier was asked a third time")?.to_string().into_bytes();
         Ok((HarnessRun::Exited(run), None))
@@ -976,7 +976,12 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
         ("cas-2969-approved", vec![answer("approved", None)], Approved),
         ("cas-2969-statusless", vec![serde_json::json!({"summary":"reviewed"}), answer("approved", None)], Approved),
         ("cas-2969-call", vec![answer("supervisor_call", None)], SupervisorCall),
+        // cas-416f: Codex keeps the wording that never asks for coverage, in both prompt modes.
+        ("cas-416f-codex", vec![answer("rejected", None)], Rejected),
+        ("cas-416f-codex-full", vec![answer("rejected", None)], Rejected),
     ] {
+        let codex = id.starts_with("cas-416f");
+        if id == "cas-416f-codex-full" { std::fs::write(root.join("config.toml"), "[verification]\ncriteria_only = false\n").unwrap(); }
         let mut task = Task::new(id.into(), "Send the current quote".into());
         task.acceptance_criteria = "1. The sent quote is current. 2. A cancelled quote is never sent.".into();
         task.risk = vec![cas_types::TaskRisk::Concurrency];
@@ -992,7 +997,9 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
         let mut answers = answers.into_iter();
         let prompts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = prompts.clone();
-        launch_with_runner(&core, &task, &dispatch, directory.join("verdict.json"), move |_, input, _| {
+        launch_with_runner(&core, &task, &dispatch, directory.join("verdict.json"), move |_, prompt, output| {
+            let cli = if codex { cas_mux::SupervisorCli::Codex } else { cas_mux::SupervisorCli::Claude };
+            let input = prompt.write_for(cli, output)?;
             seen.lock().unwrap().push(std::fs::read_to_string(input).map_err(|e| e.to_string())?);
             let mut run = Command::new("true").output().map_err(|e| e.to_string())?;
             run.stdout = answers.next().ok_or("the verifier was asked again")?.to_string().into_bytes();
@@ -1001,6 +1008,22 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
 
         let prompts = prompts.lock().unwrap();
         assert_eq!(prompts.len(), rounds, "{id}");
+        let shared = if id == "cas-416f-codex-full" {
+            include_str!("../../../crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/full_prompt/task-verifier.body.md")
+        } else {
+            include_str!("../builtins/agents/task-verifier.body.md")
+        };
+        let own = if codex { crate::builtins::codex_reviewer_text(shared) } else { shared.to_owned() };
+        assert_ne!(own == shared, codex, "{id}: only Codex has its own wording");
+        assert!(prompts[0].starts_with(&own), "{id}");
+        let inputs = prompts[0].lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|value| value.get("review").is_some()).unwrap();
+        assert_eq!(inputs.get("review_areas").is_none(), codex, "{id}");
+        if codex {
+            let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap();
+            assert_eq!((verdict.status, verdict.blocking_count()), (Rejected, 3), "{id}");
+            continue;
+        }
         let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap();
         assert_eq!(verdict.status, expected, "{id}");
         if expected == Rejected {

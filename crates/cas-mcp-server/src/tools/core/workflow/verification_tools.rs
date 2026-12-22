@@ -414,7 +414,7 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
     let known_limits = authored_content.issues.iter().filter(|issue| review_issue_is_known_limit(issue)).count();
     authored_content.sanitize_verifier_authored_content();
     // The dispatch-less call only validates shape; the rejection is judged here.
-    if review_status == VerificationStatus::Rejected && dispatch.is_some() {
+    if review_status == VerificationStatus::Rejected && dispatch.is_some() && !core.coverage_unasked {
         let task = core.open_task_store().map_err(|e| e.message.to_string())?
             .get(&req.task_id).map_err(|e| e.to_string())?;
         let checked = review_coverage(&task, req.coverage.as_deref())?;
@@ -527,7 +527,7 @@ impl CasCore {
             .and_then(|()| std::fs::write(&path, &prompt))
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
         Ok(Self::success(format!(
-            "Independent review prompt for {id}: {}\nGive the reviewer this file unchanged, e.g. `codex exec - < {}`. It returns the verdict as JSON; record it with verification action=add, coverage included.",
+            "Independent review prompt for {id}: {}\nIt is the wording for a Claude reviewer; give it unchanged, e.g. `claude -p --allowedTools Read,Grep,Glob,Bash < {}`. It returns the verdict as JSON; record it with verification action=add, coverage included.",
             path.display(), path.display()
         )))
     }

@@ -23,6 +23,8 @@ const REPORT_PROOF_MISSING_CODE: &str = "verifier_dispatch_report_proof_missing"
 const INVALID_VERDICT_FIELDS: &str = "invalid verifier verdict fields";
 const CORRECTION_ECHO_CHARS: usize = 32 * 1024;
 
+pub use prompt::ReviewPrompt;
+
 pub fn owns(root: &Path, dispatch: &VerificationDispatch) -> bool {
     dispatch.verifier_agent_id.as_deref().is_some_and(|id| {
         crate::store::open_agent_store(root)
@@ -910,8 +912,8 @@ pub fn launch_local(
     let output = attempt_output(&core.cas_root, dispatch)?;
     let root = core.cas_root.clone();
     let delivery = delivery_harness(core, task);
-    launch_with_runner(core, task, dispatch, output, move |dispatch, input, output| {
-        run_with_failover(&root, &worktree, delivery, dispatch, input, output)
+    launch_with_runner(core, task, dispatch, output, move |dispatch, prompt, output| {
+        run_with_failover(&root, &worktree, delivery, dispatch, prompt, output)
     })
 }
 
@@ -932,10 +934,10 @@ pub fn launch_with_preparation(
 ) -> Result<Option<std::thread::JoinHandle<()>>, String> {
     let root = core.cas_root.clone();
     let mut prepare = Some(prepare);
-    launch_with_runner(core, task, dispatch, output, move |dispatch, input, output| {
+    launch_with_runner(core, task, dispatch, output, move |dispatch, _, output| {
         let prepare = prepare.take().ok_or("a prepared verifier runs once")?;
         let (mut command, notice) = prepare(output)?;
-        let result = run_harness(&root, dispatch, &mut command, input, output, None)?;
+        let result = run_harness(&root, dispatch, &mut command, &output.with_file_name("prompt.txt"), output, None)?;
         Ok((HarnessRun::Exited(result), notice))
     })
 }
@@ -945,7 +947,7 @@ pub fn launch_with_runner(
     task: &Task,
     dispatch: &VerificationDispatch,
     mut output: PathBuf,
-    mut run: impl FnMut(&VerificationDispatch, &Path, &mut PathBuf) -> Result<(HarnessRun, Option<String>), String> + Send + 'static,
+    mut run: impl FnMut(&VerificationDispatch, &mut ReviewPrompt, &mut PathBuf) -> Result<(HarnessRun, Option<String>), String> + Send + 'static,
 ) -> Result<Option<std::thread::JoinHandle<()>>, String> {
     let live = cas_store::get_verification_dispatch(&core.cas_root, &dispatch.id)
         .map_err(|e| store_refusal(&e))?;
@@ -990,27 +992,28 @@ pub fn launch_with_runner(
         // exact dispatch is already claimed, so the merge can return its hold
         // while startup continues; retries cannot launch another verifier.
         let result = (|| {
-            let body = prompt(&worker, &task, &live)?;
-            let input = output.with_file_name("prompt.txt");
-            std::fs::write(&input, &body).map_err(|e| e.to_string())?;
-            let (result, notice) = run(&live, &input, &mut output)?;
+            let mut prompt = ReviewPrompt::new(&worker, &task, &live)?;
+            // Kept even when no reviewer starts; each launch rewrites its own.
+            prompt.write_for(cas_mux::SupervisorCli::Claude, &output)?;
+            let (result, notice) = run(&live, &mut prompt, &mut output)?;
             if let Some(notice) = notice
                 && let Err(error) = attention(&worker, &live, &notice)
             {
                 tracing::warn!(dispatch_id = %live.id, %error, "Verifier startup notice failed");
             }
-            match review(&worker, &task, &live, &child.id, result, &output) {
+            match review(&worker, &task, &live, &child.id, result, &output, prompt.asks_coverage()) {
                 // One correction round on this dispatch; nothing was recorded.
                 Err(refusal) if [INVALID_VERIFICATION_ISSUES, VERDICT_COVERAGE_REQUIRED, INVALID_VERDICT_FIELDS].iter().any(|code| refusal.contains(code)) => {
                     let previous = std::fs::read(&output).unwrap_or_default();
                     let previous: String = String::from_utf8_lossy(&previous).chars().take(CORRECTION_ECHO_CHARS).collect();
-                    std::fs::write(&input, format!(
-                        "{body}\n\nYour verdict was refused and nothing was recorded: {refusal}\nYour refused output:\n{previous}\nReturn the complete corrected verdict as one JSON object.\n"
-                    )).map_err(|e| e.to_string())?;
+                    prompt.correct(format!(
+                        "\n\nYour verdict was refused and nothing was recorded: {refusal}\nYour refused output:\n{previous}\nReturn the complete corrected verdict as one JSON object.\n"
+                    ));
+                    prompt.write_for(cas_mux::SupervisorCli::Claude, &output)?;
                     let _ = std::fs::remove_file(&output);
-                    let (result, _) = run(&live, &input, &mut output)
+                    let (result, _) = run(&live, &mut prompt, &mut output)
                         .map_err(|e| format!("{refusal}; the correction run failed: {e}"))?;
-                    review(&worker, &task, &live, &child.id, result, &output)
+                    review(&worker, &task, &live, &child.id, result, &output, prompt.asks_coverage())
                 }
                 settled => settled,
             }
@@ -1231,7 +1234,7 @@ fn run_with_failover(
     worktree: &Path,
     delivery: cas_mux::SupervisorCli,
     dispatch: &VerificationDispatch,
-    input: &Path,
+    prompt: &mut ReviewPrompt,
     output: &mut PathBuf,
 ) -> Result<(HarnessRun, Option<String>), String> {
     let reviewer = reviewer_settings(root)?;
@@ -1271,8 +1274,8 @@ fn run_with_failover(
         }
         if attempted.len() > 1 {
             *output = attempt_output(root, dispatch)?;
-            std::fs::copy(input, output.with_file_name("prompt.txt")).map_err(|e| e.to_string())?;
         }
+        let input = &prompt.write_for(cli, output)?;
         let mut command = command(
             &reviewer,
             root,
@@ -1595,6 +1598,7 @@ fn review(
     child: &str,
     run: HarnessRun,
     output: &Path,
+    asks_coverage: bool,
 ) -> Result<(), String> {
     let stderr_log = output.with_file_name("harness.log");
     let stdout_log = output.with_file_name("harness.stdout");
@@ -1677,7 +1681,8 @@ fn review(
     ) {
         return Err(format!("{INVALID_VERDICT_FIELDS}: status must be approved, rejected, supervisor_call or error"));
     }
-    let verifier = CasCore::with_daemon(core.cas_root.clone(), None, core.daemon.clone());
+    let mut verifier = CasCore::with_daemon(core.cas_root.clone(), None, core.daemon.clone());
+    verifier.coverage_unasked = !asks_coverage;
     verifier
         .bind_agent_identity(
             child.into(),

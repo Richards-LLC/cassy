@@ -51,13 +51,22 @@ if [ -n "$rev" ]; then
 fi
 
 # Keep the native Codex projection generated from the same verifier body as
-# Claude/Grok. Role metadata never overrides the parent's security or account.
+# Claude/Grok, in the wording Codex reviewers keep (cas-416f; mirrors
+# `codex_reviewer_text` in builtins.rs). Role metadata never overrides the parent's security or account.
 [ -n "$rev" ] || python3 - <<'PY'
 from pathlib import Path
+import json
 import tomllib
 
 root = Path("cas-cli/src/builtins")
 body = (root / "agents/task-verifier.body.md").read_text()
+rules = json.loads((root / "agents/task-verifier.codex-wording.json").read_text())
+body = "".join(
+    next((codex for anchor, codex in rules["lines"].items() if line.startswith(anchor)), line)
+    for line in body.splitlines(keepends=True)
+)
+for shared, codex in rules["text"].items():
+    body = body.replace(shared, codex)
 if "'''" in body:
     raise SystemExit("verifier body contains a TOML literal delimiter")
 content = (

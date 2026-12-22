@@ -1,0 +1,12 @@
+{
+  "lines": {
+    "- First review, before opening the diff:": "- First review: trace the changed behavior together with its related failure paths (callers, sibling branches and error paths of the same flow) and record every concrete blocker in this one verdict. Never hold one back for a later round.\n",
+    "- First review: check every entry of `review_areas`": "",
+    "- A rejection carries `coverage`": ""
+  },
+  "text": {
+    "- Test coverage is advice": "- Coverage is advice",
+    "- Put one line per acceptance criterion in the summary": "- For each rejection, cite the condition, affected user, evidence and failed outcome. A follow-up cannot waive a real defect.\n- Put one line per acceptance criterion in the summary",
+    "a named failure class, or `correctness`": "`correctness`"
+  }
+}

@@ -85,54 +85,53 @@ fn command(project: &TempDir, home: &TempDir) -> Command {
     command
 }
 
-fn command_at(cwd: &std::path::Path, home: &TempDir) -> Command {
+/// The built `cas`, without the configuration of the factory worker running the
+/// suite: an inherited gateway route blocks preflight in a HOME that has no
+/// gateway (cas-ca385c0e).
+fn cas_command() -> Command {
     let mut command = Command::new(cas::test_paths::binary(
         "cas",
         option_env!("CARGO_BIN_EXE_cas").map(Into::into),
     ));
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(crate::test_env_guard::is_scrubbed_ambient_env_key) {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+fn command_at(cwd: &std::path::Path, home: &TempDir) -> Command {
+    let mut command = cas_command();
     command
         .current_dir(cwd)
         .env("HOME", home.path())
         .env("CLAUDE_CONFIG_DIR", home.path().join(".claude"))
         .env("GROK_HOME", cwd.join(".test-grok-home"))
-        .env_remove("CAS_ROOT")
         .env_remove("COLUMNS")
-        .env_remove("CAS_SOURCE_DIR")
-        .env_remove("CAS_EXPECTED_DEPLOYMENT_SHA")
         .args(["--json", "factory", "preflight"]);
     command
 }
 
 fn human_command_at(cwd: &std::path::Path, home: &TempDir) -> Command {
-    let mut command = Command::new(cas::test_paths::binary(
-        "cas",
-        option_env!("CARGO_BIN_EXE_cas").map(Into::into),
-    ));
+    let mut command = cas_command();
     command
         .current_dir(cwd)
         .env("HOME", home.path())
         .env("GROK_HOME", cwd.join(".test-grok-home"))
-        .env_remove("CAS_ROOT")
-        .env_remove("CAS_SOURCE_DIR")
-        .env_remove("CAS_EXPECTED_DEPLOYMENT_SHA")
         .args(["factory", "preflight"]);
     command
 }
 
 fn gc_command_at(cwd: &std::path::Path, home: &TempDir) -> Command {
-    let mut command = Command::new(cas::test_paths::binary(
-        "cas",
-        option_env!("CARGO_BIN_EXE_cas").map(Into::into),
-    ));
+    let mut command = cas_command();
     command
         .current_dir(cwd)
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join(".config"))
         .env("CLAUDE_CONFIG_DIR", home.path().join(".claude"))
         .env("GROK_HOME", cwd.join(".test-grok-home"))
-        .env("CAS_ROOT", cwd.join(".cas"))
-        .env_remove("CAS_SOURCE_DIR")
-        .env_remove("CAS_EXPECTED_DEPLOYMENT_SHA");
+        .env("CAS_ROOT", cwd.join(".cas"));
     command
 }
 

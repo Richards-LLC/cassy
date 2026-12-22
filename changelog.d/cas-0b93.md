@@ -16,4 +16,5 @@
   tried again. A personal row, or a dependency in either scope, was reported and
   skipped, and stayed missing until `cas cloud pull --full`. Now: the pull is
   repeated up to three times before its position moves, and if the database is
-  still busy the next pull asks for the same rows.
+  still busy the next pull asks for the same rows. `cas update` says on its
+  progress line that the local database is busy.

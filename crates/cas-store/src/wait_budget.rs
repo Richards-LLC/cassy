@@ -40,6 +40,29 @@ thread_local! {
     static FORBID_DEPTH: Cell<u32> = const { Cell::new(0) };
     static VIOLATIONS: Cell<u64> = const { Cell::new(0) };
     static LAST_VIOLATION: Cell<Option<&'static str>> = const { Cell::new(None) };
+    static LONG_WAIT: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+}
+
+/// Drops the notice [`on_long_wait`] set, if it never ran.
+#[must_use = "the notice can run only while the guard is alive"]
+pub struct LongWaitGuard {
+    _not_send: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for LongWaitGuard {
+    fn drop(&mut self) {
+        LONG_WAIT.with(|cell| cell.set(None));
+    }
+}
+
+/// Run `notice` once, when a write on this thread has waited
+/// [`crate::SQLITE_BUSY_TIMEOUT`] for another process. The store retries past
+/// that, so without a notice a foreground command looks stuck (cas-0b93).
+pub fn on_long_wait(notice: impl FnOnce() + 'static) -> LongWaitGuard {
+    LONG_WAIT.with(|cell| cell.set(Some(Box::new(notice))));
+    LongWaitGuard {
+        _not_send: std::marker::PhantomData,
+    }
 }
 
 /// Restores the previous deadline when dropped.
@@ -292,6 +315,9 @@ pub(crate) fn busy_handler(count: i32) -> bool {
     };
     let timeout_ms = crate::SQLITE_BUSY_TIMEOUT.as_millis() as u64;
     if waited >= timeout_ms {
+        if let Some(notice) = LONG_WAIT.with(Cell::take) {
+            notice();
+        }
         return false;
     }
     let planned = Duration::from_millis(delay.min(timeout_ms - waited));

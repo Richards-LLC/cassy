@@ -165,6 +165,7 @@ impl CasCore {
             message_is_final: None,
             index: None,
             stop_hook_active: None,
+            duration_ms: None,
         };
 
         let context = crate::host::hooks::build_context_with_scope(
@@ -241,6 +242,7 @@ impl CasCore {
             message_is_final: None,
             index: None,
             stop_hook_active: None,
+            duration_ms: None,
         };
 
         let context = crate::host::hooks::build_context_with_scope(

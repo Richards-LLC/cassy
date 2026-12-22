@@ -32,7 +32,7 @@ fn test_post_tool_use_without_session_does_not_create_orphan_observation() {
     let temp = TempDir::new().unwrap();
     init_cas_dev_mode(&temp);
 
-    send_hook(&temp, "PostToolUse", &bash_tool_input("", "cargo test", 1));
+    send_hook(&temp, "PostToolUse", &grok_failed_bash_input("", "cargo test"));
 
     assert_eq!(
         count_buffered_observations(&temp),
@@ -50,17 +50,17 @@ fn test_post_tool_use_filters_simple_commands() {
     send_hook(
         &temp,
         "PostToolUse",
-        &bash_tool_input("test-session", "ls -la", 0),
+        &bash_tool_input("test-session", "ls -la"),
     );
     send_hook(
         &temp,
         "PostToolUse",
-        &bash_tool_input("test-session", "cd /tmp", 0),
+        &bash_tool_input("test-session", "cd /tmp"),
     );
     send_hook(
         &temp,
         "PostToolUse",
-        &bash_tool_input("test-session", "pwd", 0),
+        &bash_tool_input("test-session", "pwd"),
     );
 
     // These should be filtered out
@@ -78,7 +78,7 @@ fn test_post_tool_use_captures_errors() {
     init_cas_dev_mode(&temp);
 
     // Send failed Bash command
-    let input = bash_tool_input("test-session-err", "cargo test", 1);
+    let input = grok_failed_bash_input("test-session-err", "cargo test");
     send_hook(&temp, "PostToolUse", &input);
 
     // Raw observations are buffered by the enabled dev tracer. The error
@@ -162,17 +162,17 @@ fn test_post_tool_use_captures_significant_bash() {
     send_hook(
         &temp,
         "PostToolUse",
-        &bash_tool_input("test-session", "cargo build", 0),
+        &bash_tool_input("test-session", "cargo build"),
     );
     send_hook(
         &temp,
         "PostToolUse",
-        &bash_tool_input("test-session", "cargo test", 0),
+        &bash_tool_input("test-session", "cargo test"),
     );
     send_hook(
         &temp,
         "PostToolUse",
-        &bash_tool_input("test-session", "git commit -m 'test'", 0),
+        &bash_tool_input("test-session", "git commit -m 'test'"),
     );
 
     let observations = buffered_observations(&temp);
@@ -196,7 +196,7 @@ fn test_post_tool_use_captures_significant_bash() {
             !is_error,
             "successful Bash should not be marked as an error"
         );
-        assert_eq!(*exit_code, Some(0));
+        assert_eq!(*exit_code, None, "Claude reports no exit code");
     }
 }
 
@@ -441,17 +441,17 @@ fn test_e2e_tool_use_to_entry() {
     send_hook(
         &temp,
         "PostToolUse",
-        &bash_tool_input(session_id, "cargo build", 0),
+        &bash_tool_input(session_id, "cargo build"),
     );
     send_hook(
         &temp,
         "PostToolUse",
-        &bash_tool_input(session_id, "cargo test", 1),
+        &grok_failed_bash_input(session_id, "cargo test"),
     ); // error
     send_hook(
         &temp,
         "PostToolUse",
-        &bash_tool_input(other_session_id, "cargo check", 1),
+        &grok_failed_bash_input(other_session_id, "cargo check"),
     ); // must survive the first session's Stop
 
     // End session
@@ -526,19 +526,12 @@ fn test_gh_875_issue_repro_binds_post_tool_rows_to_stop_session() {
     send_hook(
         &temp,
         "PostToolUse",
-        &serde_json::json!({
-            "session_id": session_id,
-            "cwd": cwd,
-            "hook_event_name": "PostToolUse",
-            "tool_name": "Bash",
-            "tool_input": {"command": "cargo test"},
-            "tool_response": {"exitCode": 1, "stderr": "error: command failed"}
-        }),
+        &grok_failed_bash_input(session_id, "cargo test"),
     );
     send_hook(
         &temp,
         "PostToolUse",
-        &bash_tool_input(other_session_id, "cargo check", 1),
+        &grok_failed_bash_input(other_session_id, "cargo check"),
     );
 
     let before_stop = buffered_observations_with_sessions(&temp);

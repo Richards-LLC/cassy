@@ -102,11 +102,11 @@ mod tests {
             .join("\n");
         let stderr = format!("warning {} last diagnostic", "猫".repeat(4000));
         let input = bash_result(serde_json::json!({
-            "stdout": stdout, "stderr": stderr, "interrupted": false, "exitCode": 0
+            "stdout": stdout, "stderr": stderr, "interrupted": false, "isImage": false
         }));
         let wire = serde_json::to_value(cap_bash_result(HookOutput::empty(), &input)).unwrap();
         let result = &wire["hookSpecificOutput"]["updatedToolOutput"];
-        assert_eq!(result["exitCode"], 0);
+        assert_eq!(result["isImage"], false);
         assert_eq!(result["interrupted"], false);
         for (key, original) in [("stdout", stdout), ("stderr", stderr)] {
             let kept = result[key].as_str().unwrap();

@@ -113,12 +113,6 @@ writer.write_output(b"Hello, World!\n").await?;
 // Write resize event
 writer.write_resize(120, 40).await?;
 
-// Generate keyframes periodically
-if writer.should_generate_keyframe() {
-    let snapshot = serialize_terminal_state();
-    writer.write_keyframe(snapshot).await?;
-}
-
 // Close and finalize
 let stats = writer.close().await?;
 println!("Recorded {} events, {} bytes", stats.total_events, stats.file_size);
@@ -129,7 +123,6 @@ println!("Recorded {} events, {} bytes", stats.total_events, stats.file_size);
 | Field | Default | Description |
 |-------|---------|-------------|
 | `recordings_dir` | `~/.cas/recordings` | Base directory |
-| `keyframe_interval_ms` | `30000` | Keyframe interval (30s) |
 | `compression_level` | `3` | zstd level (1-22) |
 | `buffer_size` | `1024` | Channel buffer size |
 
@@ -141,12 +134,11 @@ Recordings are written to: `{recordings_dir}/{session_id}/{agent_name}.rec`
 
 - **Async I/O**: Background task handles writes, never blocks terminal
 - **zstd compression**: Streaming compression for compact files
-- **Auto keyframes**: `should_generate_keyframe()` checks interval
 - **Statistics**: Returns event count, duration, file size on close
 
 ## RecordingReader
 
-Fast reader for playback with keyframe-based seeking.
+Reader for playback.
 
 ### Usage
 
@@ -161,11 +153,8 @@ println!("Duration: {}ms", reader.duration_ms());
 println!("Events: {}", reader.total_events());
 println!("Keyframes: {}", reader.keyframe_count());
 
-// Seek to 45 seconds (finds nearest keyframe via binary search)
-let position = reader.seek_to(45_000)?;
-
-// Read events from that position
-for event in reader.read_events_from(position) {
+// Read events
+for event in reader.read_all_events() {
     match event? {
         RecordingEvent::Output { timestamp_ms, data } => { /* ... */ }
         RecordingEvent::Resize { timestamp_ms, cols, rows } => { /* ... */ }
@@ -180,27 +169,11 @@ if let Some(keyframe) = reader.keyframe_index().entries.first() {
 }
 ```
 
-### Memory-Mapped I/O
-
-For large recordings (>100MB decompressed), use mmap:
-
-```rust
-let reader = RecordingReader::open_mmap("large_recording.rec")?;
-```
-
-### Seeking Performance
-
-- Binary search on keyframe index: O(log k)
-- 2-hour recording with 30s keyframes (240 keyframes): ~8 comparisons
-- Target: <100ms to any point
-
 ### Methods
 
 | Method | Description |
 |--------|-------------|
 | `open(path)` | Open and decompress to memory |
-| `open_mmap(path)` | Open with mmap (for large files) |
-| `seek_to(ms)` | Seek to timestamp, returns position |
 | `read_events_from(pos)` | Iterator from position |
 | `read_all_events()` | Iterator from start |
 | `read_snapshot(keyframe)` | Get snapshot bytes |

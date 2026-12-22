@@ -37,22 +37,6 @@ pub enum ChangeType {
     Deleted,
 }
 
-/// Line types parsed from a patch file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HunkLineType {
-    /// Unchanged context line (prefixed with space).
-    Context,
-    /// Expanded context line (loaded on demand).
-    Expanded,
-    /// Added line (prefixed with `+`).
-    Addition,
-    /// Removed line (prefixed with `-`).
-    Deletion,
-    /// Metadata line (e.g. `\ No newline at end of file`).
-    Metadata,
-}
-
 /// Intra-line diff algorithm to use for highlighting changes within a line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -224,18 +208,6 @@ mod tests {
     }
 
     #[test]
-    fn hunk_line_type_serde() {
-        assert_eq!(
-            serde_json::to_string(&HunkLineType::Context).unwrap(),
-            "\"context\""
-        );
-        assert_eq!(
-            serde_json::to_string(&HunkLineType::Addition).unwrap(),
-            "\"addition\""
-        );
-    }
-
-    #[test]
     fn line_diff_type_serde() {
         assert_eq!(
             serde_json::to_string(&LineDiffType::WordAlt).unwrap(),
@@ -266,6 +238,5 @@ mod tests {
         let json = serde_json::to_string(&change).unwrap();
         assert!(json.contains("\"type\":\"change\""));
     }
-
 
 }

@@ -2,21 +2,6 @@ use crate::extraction::*;
 use cas_types::EntryType;
 
 #[test]
-fn test_deferred_extractor() {
-    let extractor = DeferredExtractor;
-    let observation = Entry {
-        id: "test".to_string(),
-        entry_type: EntryType::Observation,
-        content: "Test observation".to_string(),
-        ..Default::default()
-    };
-
-    let result = extractor.extract(&observation).unwrap();
-    assert!(result.deferred);
-    assert!(result.learnings.is_empty());
-}
-
-#[test]
 fn test_ai_extractor_config_default() {
     let config = AIExtractorConfig::default();
     assert!(config.extract_learnings);
@@ -68,7 +53,6 @@ fn test_parse_response_with_quality() {
     assert_eq!(result.learnings[0].quality_score, Some(8));
     assert_eq!(result.learnings[0].confidence, 0.9);
     assert_eq!(result.rules.len(), 1);
-    assert!(!result.deferred);
 }
 
 #[test]
@@ -235,98 +219,6 @@ fn test_parse_response_only_rules() {
     assert!(result.preferences.is_empty());
     assert_eq!(result.rules.len(), 1);
     assert!(result.rules[0].content.contains("Ecto"));
-}
-
-#[test]
-fn test_ai_extractor_sync_defers() {
-    let extractor = AIExtractor::new(AIExtractorConfig::default());
-    let observation = Entry {
-        id: "test".to_string(),
-        entry_type: EntryType::Observation,
-        content: "Test observation".to_string(),
-        ..Default::default()
-    };
-
-    // Sync extraction should defer (async needed for AI)
-    let result = extractor.extract(&observation).unwrap();
-    assert!(result.deferred);
-}
-
-#[test]
-fn test_default_extractor() {
-    let extractor = default_extractor();
-    let observation = Entry {
-        id: "test".to_string(),
-        entry_type: EntryType::Observation,
-        content: "Test".to_string(),
-        ..Default::default()
-    };
-
-    let result = extractor.extract(&observation).unwrap();
-    assert!(result.deferred);
-}
-
-#[test]
-fn test_ai_extractor_constructor() {
-    let extractor = ai_extractor();
-    // Should have default config
-    let observation = Entry {
-        id: "test".to_string(),
-        entry_type: EntryType::Observation,
-        content: "Test observation for extraction".to_string(),
-        ..Default::default()
-    };
-
-    // Should work without panicking
-    let result = extractor.extract(&observation).unwrap();
-    assert!(result.deferred);
-}
-
-#[test]
-fn test_extractor_trait_batch() {
-    let extractor = DeferredExtractor;
-    let observations = vec![
-        Entry {
-            id: "obs1".to_string(),
-            entry_type: EntryType::Observation,
-            content: "First observation".to_string(),
-            ..Default::default()
-        },
-        Entry {
-            id: "obs2".to_string(),
-            entry_type: EntryType::Observation,
-            content: "Second observation".to_string(),
-            ..Default::default()
-        },
-    ];
-
-    let results = extractor.extract_batch(&observations).unwrap();
-    assert_eq!(results.len(), 2);
-    assert!(results[0].deferred);
-    assert!(results[1].deferred);
-}
-
-#[test]
-fn test_extractor_trait_batched() {
-    let extractor = DeferredExtractor;
-    let observations = vec![
-        Entry {
-            id: "obs1".to_string(),
-            entry_type: EntryType::Observation,
-            content: "First observation".to_string(),
-            ..Default::default()
-        },
-        Entry {
-            id: "obs2".to_string(),
-            entry_type: EntryType::Observation,
-            content: "Second observation".to_string(),
-            ..Default::default()
-        },
-    ];
-
-    let result = extractor.extract_batched(&observations).unwrap();
-    // Combined result should be empty since DeferredExtractor returns empty
-    assert!(result.learnings.is_empty());
 }
 
 #[test]

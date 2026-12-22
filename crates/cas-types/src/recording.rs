@@ -269,53 +269,6 @@ impl RecordingEvent {
     }
 }
 
-/// Query filter for recordings
-#[derive(Debug, Clone, Default)]
-pub struct RecordingQuery {
-    /// Filter by session ID
-    pub session_id: Option<String>,
-    /// Filter by date range start
-    pub from_date: Option<DateTime<Utc>>,
-    /// Filter by date range end
-    pub to_date: Option<DateTime<Utc>>,
-    /// Filter by agent name
-    pub agent_name: Option<String>,
-    /// Maximum results to return
-    pub limit: Option<usize>,
-}
-
-impl RecordingQuery {
-    /// Create a new empty query
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Filter by session
-    pub fn for_session(mut self, session_id: String) -> Self {
-        self.session_id = Some(session_id);
-        self
-    }
-
-    /// Filter by date range
-    pub fn in_range(mut self, from: DateTime<Utc>, to: DateTime<Utc>) -> Self {
-        self.from_date = Some(from);
-        self.to_date = Some(to);
-        self
-    }
-
-    /// Filter by agent
-    pub fn by_agent(mut self, agent_name: String) -> Self {
-        self.agent_name = Some(agent_name);
-        self
-    }
-
-    /// Limit results
-    pub fn with_limit(mut self, limit: usize) -> Self {
-        self.limit = Some(limit);
-        self
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use crate::recording::*;
@@ -369,17 +322,5 @@ mod tests {
             "memory_created".parse::<RecordingEventType>().unwrap(),
             RecordingEventType::MemoryCreated
         );
-    }
-
-    #[test]
-    fn test_recording_query_builder() {
-        let query = RecordingQuery::new()
-            .for_session("session-1".to_string())
-            .by_agent("swift-fox".to_string())
-            .with_limit(10);
-
-        assert_eq!(query.session_id, Some("session-1".to_string()));
-        assert_eq!(query.agent_name, Some("swift-fox".to_string()));
-        assert_eq!(query.limit, Some(10));
     }
 }

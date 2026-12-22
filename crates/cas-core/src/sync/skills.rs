@@ -446,20 +446,6 @@ Use `mcp__cas__search` with action: context to get full session context
     .to_string()
 }
 
-/// Create the built-in CAS skill directory
-pub fn create_cas_skill(project_root: &Path) -> Result<(), CoreError> {
-    let skill_dir = project_root.join(".claude/skills/cas");
-    fs::create_dir_all(&skill_dir)?;
-
-    let filepath = skill_dir.join("SKILL.md");
-    fs::write(filepath, generate_cas_skill())?;
-
-    // Also create the planning skill
-    create_planning_skill(project_root)?;
-
-    Ok(())
-}
-
 /// Generate the implementation planning skill content
 pub fn generate_planning_skill() -> String {
     r#"---

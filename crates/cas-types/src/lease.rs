@@ -163,13 +163,6 @@ impl TaskLease {
     pub fn remaining_secs(&self) -> i64 {
         (self.expires_at - Utc::now()).num_seconds().max(0)
     }
-
-    /// Check if the lease needs renewal (less than 20% time remaining)
-    pub fn needs_renewal(&self) -> bool {
-        let total_duration = (self.expires_at - self.renewed_at).num_seconds();
-        let remaining = self.remaining_secs();
-        remaining < (total_duration / 5)
-    }
 }
 
 impl Default for TaskLease {
@@ -430,19 +423,6 @@ mod tests {
         let lease = TaskLease::new("task-1".to_string(), "agent-1".to_string(), 600);
         let remaining = lease.remaining_secs();
         assert!(remaining > 590 && remaining <= 600);
-    }
-
-    #[test]
-    fn test_needs_renewal() {
-        let mut lease = TaskLease::new("task-1".to_string(), "agent-1".to_string(), 100);
-        assert!(!lease.needs_renewal()); // Fresh lease doesn't need renewal
-
-        // Simulate time passing - set renewed_at to 100 seconds ago, expires in 15 seconds
-        // This means we have 15% of the original 100 second duration remaining
-        lease.renewed_at = Utc::now() - Duration::seconds(85);
-        lease.expires_at = Utc::now() + Duration::seconds(15);
-        // Total duration: 100s, remaining: 15s, threshold: 20s -> needs renewal
-        assert!(lease.needs_renewal());
     }
 
     #[test]

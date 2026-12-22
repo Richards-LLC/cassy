@@ -72,7 +72,6 @@ mod hash_id;
 mod history_provenance;
 mod history_store;
 mod knowledge_store;
-pub mod layered;
 mod loop_store;
 pub mod markdown;
 mod prompt_queue_store;
@@ -400,7 +399,6 @@ pub use commit_link_store::{
 };
 
 // Core stores
-pub use layered::{LayeredEntryStore, LayeredRuleStore, LayeredSkillStore};
 pub use markdown::{MarkdownRuleStore, MarkdownStore};
 pub use skill_store::{SKILL_SCHEMA, SqliteSkillStore};
 pub use spec_store::{SpecStore, SqliteSpecStore};

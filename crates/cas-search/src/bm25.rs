@@ -300,26 +300,6 @@ impl Bm25Index {
         Ok((count, removed))
     }
 
-    /// Replace all documents in one Tantivy commit. The writer keeps the old
-    /// segments live until it atomically publishes the new manifest inside the
-    /// index. Never rename the directory or assume ownership of its siblings.
-    pub fn rebuild_atomic<'a>(
-        &self,
-        docs: impl IntoIterator<Item = &'a dyn SearchDocument>,
-    ) -> Result<usize> {
-        let writer = self.writer()?;
-        writer
-            .delete_all_documents()
-            .map_err(|e| SearchError::Index(e.to_string()))?;
-        let mut count = 0;
-        for doc in docs {
-            self.add_document(&writer, doc)?;
-            count += 1;
-        }
-        self.commit_writer(writer)?;
-        Ok(count)
-    }
-
     fn add_document(&self, writer: &SettledWriter, doc: &dyn SearchDocument) -> Result<()> {
         let mut document = TantivyDocument::new();
         document.add_text(self.id_field, doc.doc_id());

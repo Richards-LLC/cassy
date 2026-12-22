@@ -101,53 +101,6 @@ impl Pane {
         })
     }
 
-    pub fn create_snapshot_with_cache(
-        &self,
-        cache_window: u32,
-    ) -> Result<(TerminalSnapshot, Vec<CacheRow>, Option<u32>)> {
-        let snapshot = self.get_full_snapshot()?;
-
-        if cache_window == 0 {
-            return Ok((snapshot, Vec::new(), None));
-        }
-
-        let info = self.terminal.scrollback_info();
-        let viewport_rows = info.viewport_rows as u32;
-        let total = info.total_scrollback;
-
-        let viewport_bottom = total.saturating_sub(info.viewport_offset);
-        let viewport_top = viewport_bottom.saturating_sub(viewport_rows);
-
-        let buffer = cache_window.min(viewport_rows * 2);
-        let cache_start = viewport_top.saturating_sub(buffer);
-        let cache_end = (viewport_bottom + buffer).min(total);
-
-        let mut cache_rows = Vec::new();
-        for screen_row in cache_start..cache_end {
-            if screen_row >= viewport_top && screen_row < viewport_bottom {
-                continue;
-            }
-
-            let text = self
-                .terminal
-                .dump_screen_row(screen_row)
-                .unwrap_or_default();
-            let style_runs = self
-                .terminal
-                .screen_row_style_runs(screen_row)
-                .unwrap_or_default();
-
-            let proto_runs = convert_style_runs_to_proto(&text, &style_runs, self.cols as usize);
-            cache_rows.push(CacheRow {
-                screen_row,
-                text,
-                style_runs: proto_runs,
-            });
-        }
-
-        Ok((snapshot, cache_rows, Some(cache_start)))
-    }
-
     pub fn create_snapshot_rows_with_cache(
         &self,
         cache_window: u32,

@@ -40,7 +40,7 @@ pub use tool_trace::ToolTrace;
 pub use types::{
     BufferedObservation, ClaudeApiTrace, CommandExecutionTrace, ContextInjectionTrace,
     ExtractionTrace, HookEventTrace, RuleApplicationTrace, SkillInvocationTrace,
-    StoreOperationTrace, SurfacedItem, TraceEvent, TraceEventType, TraceStats,
+    StoreOperationTrace, SurfacedItem, TraceEvent, TraceEventType,
 };
 
 #[cfg(test)]

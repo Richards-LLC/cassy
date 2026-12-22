@@ -2316,44 +2316,6 @@ impl Mux {
         pane.scroll(delta)
     }
 
-    /// Scroll a specific pane and return snapshot with cache rows for smooth scrolling.
-    ///
-    /// This is the main entry point for handling Scroll messages with cache_window.
-    /// Returns (snapshot, cache_rows, cache_start_row, scroll_offset, scrollback_lines).
-    #[allow(clippy::type_complexity)]
-    pub fn scroll_pane_with_cache(
-        &mut self,
-        pane_id: &str,
-        delta: i32,
-        cache_window: u32,
-    ) -> Result<(
-        cas_factory_protocol::TerminalSnapshot,
-        Vec<cas_factory_protocol::CacheRow>,
-        Option<u32>,
-        u32,
-        u32,
-    )> {
-        let pane = self
-            .get_mut(pane_id)
-            .ok_or_else(|| Error::pane_not_found(pane_id))?;
-
-        // Apply scroll
-        pane.scroll(delta)?;
-
-        // Get snapshot with cache rows
-        let (snapshot, cache_rows, cache_start) = pane.create_snapshot_with_cache(cache_window)?;
-        let scroll_offset = pane.scroll_offset();
-        let scrollback_lines = pane.scrollback_lines();
-
-        Ok((
-            snapshot,
-            cache_rows,
-            cache_start,
-            scroll_offset,
-            scrollback_lines,
-        ))
-    }
-
     /// Scroll a specific pane and return RowData snapshot with cache rows.
     ///
     /// Returns (snapshot_rows, cache_rows, cache_start_row, scroll_offset, scrollback_lines).

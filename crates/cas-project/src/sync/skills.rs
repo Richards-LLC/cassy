@@ -796,20 +796,6 @@ Cassy provides persistent memory and task management across sessions. Built-in t
     .to_string()
 }
 
-/// Create the built-in Cassy skill directory
-pub fn create_cas_skill(project_root: &Path) -> Result<(), CasError> {
-    let skill_dir = project_root.join(".claude/skills/cas");
-    fs::create_dir_all(&skill_dir)?;
-
-    let filepath = skill_dir.join("SKILL.md");
-    fs::write(filepath, generate_cas_skill())?;
-
-    // Also create the planning skill
-    create_planning_skill(project_root)?;
-
-    Ok(())
-}
-
 /// Generate the implementation planning skill content (MCP-only)
 pub fn generate_planning_skill() -> String {
     r#"---

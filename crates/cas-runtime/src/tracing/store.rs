@@ -3,9 +3,7 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 
 use crate::error::MemError;
-use crate::tracing::{
-    BufferedObservation, SurfacedItem, ToolTrace, TraceEvent, TraceEventType, TraceStats,
-};
+use crate::tracing::{BufferedObservation, SurfacedItem, ToolTrace, TraceEvent, TraceEventType};
 
 /// Trace store for persisting trace events
 pub struct TraceStore {
@@ -182,121 +180,6 @@ impl TraceStore {
                 metadata: row.get(7)?,
                 success: row.get::<_, i32>(8)? != 0,
                 error: row.get(9)?,
-            })
-        })?;
-
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(MemError::Database)
-    }
-
-    /// Get trace events by type
-    pub fn get_by_type(
-        &self,
-        event_type: TraceEventType,
-        limit: usize,
-    ) -> Result<Vec<TraceEvent>, MemError> {
-        let mut stmt = self.db.prepare(
-            r#"
-            SELECT id, event_type, timestamp, session_id, duration_ms,
-                   input, output, metadata, success, error
-            FROM trace_events
-            WHERE event_type = ?
-            ORDER BY timestamp DESC
-            LIMIT ?
-            "#,
-        )?;
-
-        let rows = stmt.query_map(
-            rusqlite::params![event_type.to_string(), limit as i64],
-            |row| {
-                let event_type_str: String = row.get(1)?;
-                let event_type = TraceEventType::parse(&event_type_str)
-                    .unwrap_or(TraceEventType::ContextInjection);
-
-                Ok(TraceEvent {
-                    id: row.get(0)?,
-                    event_type,
-                    timestamp: DateTime::parse_from_rfc3339(&row.get::<_, String>(2)?)
-                        .map(|dt| dt.with_timezone(&Utc))
-                        .unwrap_or_else(|_| Utc::now()),
-                    session_id: row.get(3)?,
-                    duration_ms: row.get::<_, i64>(4)? as u64,
-                    input: row.get(5)?,
-                    output: row.get(6)?,
-                    metadata: row.get(7)?,
-                    success: row.get::<_, i32>(8)? != 0,
-                    error: row.get(9)?,
-                })
-            },
-        )?;
-
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(MemError::Database)
-    }
-
-    /// Get trace events by session
-    pub fn get_by_session(&self, session_id: &str) -> Result<Vec<TraceEvent>, MemError> {
-        let mut stmt = self.db.prepare(
-            r#"
-            SELECT id, event_type, timestamp, session_id, duration_ms,
-                   input, output, metadata, success, error
-            FROM trace_events
-            WHERE session_id = ?
-            ORDER BY timestamp ASC
-            "#,
-        )?;
-
-        let rows = stmt.query_map([session_id], |row| {
-            let event_type_str: String = row.get(1)?;
-            let event_type =
-                TraceEventType::parse(&event_type_str).unwrap_or(TraceEventType::ContextInjection);
-
-            Ok(TraceEvent {
-                id: row.get(0)?,
-                event_type,
-                timestamp: DateTime::parse_from_rfc3339(&row.get::<_, String>(2)?)
-                    .map(|dt| dt.with_timezone(&Utc))
-                    .unwrap_or_else(|_| Utc::now()),
-                session_id: row.get(3)?,
-                duration_ms: row.get::<_, i64>(4)? as u64,
-                input: row.get(5)?,
-                output: row.get(6)?,
-                metadata: row.get(7)?,
-                success: row.get::<_, i32>(8)? != 0,
-                error: row.get(9)?,
-            })
-        })?;
-
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(MemError::Database)
-    }
-
-    /// Get aggregated stats by event type
-    pub fn get_stats(&self) -> Result<Vec<TraceStats>, MemError> {
-        let mut stmt = self.db.prepare(
-            r#"
-            SELECT event_type,
-                   COUNT(*) as count,
-                   AVG(duration_ms) as avg_duration,
-                   SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) as success_count,
-                   SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) as failure_count
-            FROM trace_events
-            GROUP BY event_type
-            ORDER BY count DESC
-            "#,
-        )?;
-
-        let rows = stmt.query_map([], |row| {
-            let event_type_str: String = row.get(0)?;
-            let event_type =
-                TraceEventType::parse(&event_type_str).unwrap_or(TraceEventType::ContextInjection);
-
-            Ok(TraceStats {
-                event_type,
-                count: row.get::<_, i64>(1)? as u64,
-                avg_duration_ms: row.get(2)?,
-                success_count: row.get::<_, i64>(3)? as u64,
-                failure_count: row.get::<_, i64>(4)? as u64,
             })
         })?;
 

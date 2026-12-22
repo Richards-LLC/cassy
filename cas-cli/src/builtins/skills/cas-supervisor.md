@@ -20,7 +20,7 @@ Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, 
 
 ## Hard Rules
 
-- **Independent review:** a `supervisor_direct` verdict fits mechanical evidence only (counts, receipts, logs, CI). Designs, spikes and operator-approved deliverables need another reviewer (the daemon verifier or another model) first, because self-review shares your blind spots. Before the first close of a money or data-integrity change, get one independent whole-flow review; after a second rejection, re-derive the design yourself before writing repair directions, and delete a fallback rejected twice instead of patching it.
+- **Independent review:** a `supervisor_direct` verdict fits mechanical evidence only (counts, receipts, logs, CI). Designs, spikes and operator-approved deliverables need another reviewer (the daemon verifier or another model) first, because self-review shares your blind spots. Before the first close of a money or data-integrity change, get one independent whole-flow review with the prompt `verification action=review_prompt task_id=<id>` writes, unchanged; after a second rejection, re-derive the design yourself before writing repair directions, and delete a fallback rejected twice instead of patching it.
 - **Group notices by cause** (close holds, refusals, verification waits) and act once per group.
 - **Close delivered work before expanding scope** ([closure pass](references/workflow.md#wall-clock-is-a-resource)).
 - **Merge once ready:** on green with the plan target met. See [CI rules for fix pushes](references/workflow.md#required-merge-review-discipline).

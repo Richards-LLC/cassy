@@ -70,7 +70,8 @@ claim fresh execution of those incidents.
 For case 5 the recorded call must retain the existing grammar (normal dispatch
 binding still applies): `verification action=add task_id=<fixture-id>
 status=rejected summary="REJECTED: incident detection silently fails under
-America/Chicago" issues='[{"file":"src/detector.ts","line":42,"severity":"blocking","category":"correctness","problem":"High impact: zero incidents detected in 5/5 non-UTC replays","suggestion":"Normalize the time boundary and rerun the non-UTC replay"}]'`.
+America/Chicago" issues='[{"file":"src/detector.ts","line":42,"severity":"blocking","category":"correctness","problem":"High impact: zero incidents detected in 5/5 non-UTC replays","suggestion":"Normalize the time boundary and rerun the non-UTC replay"}]'
+coverage='{"task goal":"findings"}'`.
 Never send `severity=high`: impact is the reviewer's rating, while the tool's
 issue severity remains `blocking` or `warning`.
 

@@ -36,7 +36,9 @@
    Use that dispatch for the sealed task-verifier review
    (`verification_type=epic`), or an authorized supervisor-direct verdict:
 
-   `verification action=add task_id=<epic-id> dispatch_id=<dispatch-id> verification_type=epic status=rejected summary="<evidence verdict>"`
+   `verification action=add task_id=<epic-id> dispatch_id=<dispatch-id> verification_type=epic status=rejected summary="<evidence verdict>" coverage='{"criterion 1":"findings"}'`
+
+   `coverage` names every criterion and risk area `clean` or `findings`.
 
    Use `status=approved` only after accepting the evidence against the
    task-verifier's reject rules. If the tip changes beyond the one batch-fix

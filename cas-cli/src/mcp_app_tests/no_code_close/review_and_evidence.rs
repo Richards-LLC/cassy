@@ -1044,7 +1044,7 @@ async fn approved_no_code_dispatch_closes_and_releases_claim_gh1930() {
             "action":"add", "task_id":if case == "foreign" { "cas-other" } else { id },
             "dispatch_id":dispatch.id,
             "status":if case == "rejected" { "rejected" } else { "approved" },
-            "summary":"Portable report reviewed",
+            "summary":"Portable report reviewed", "coverage": r#"{"task goal":"findings"}"#,
         });
         let result = f.supervisor.verification(Parameters(serde_json::from_value(approval.clone()).unwrap())).await;
         let closed = f.task(id);

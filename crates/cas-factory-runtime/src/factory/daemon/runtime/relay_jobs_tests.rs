@@ -1889,7 +1889,7 @@ case "$1" in
         cat > "$CAS_5F88_PROMPT"
         printf '%s\n' "$$" >> "$CAS_5F88_STARTS"
         read -r finish < "$CAS_5F88_FINISH"
-        echo '{"status":"rejected","summary":"Controlled review completed","confidence":0.95,"files_reviewed":"README.md","issues":"[]"}'
+        echo '{"status":"rejected","summary":"Controlled review completed","confidence":0.95,"files_reviewed":"README.md","issues":"[]","coverage":{"task goal":"findings"}}'
         ;;
     *) exit 64 ;;
 esac

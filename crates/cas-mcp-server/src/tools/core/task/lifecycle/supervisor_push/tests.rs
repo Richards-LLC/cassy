@@ -1521,6 +1521,14 @@ fn repair_and_request_changes_prompts_carry_class_fix_instruction_cas_60ea() {
     let mut task = Task::new("cas-60ea-prompt".into(), "Repair class prompt".into());
     task.assignee = Some("repair-worker".into());
 
+    // GH #2969: the first repair names the class of what was found, not only its lines.
+    let mut first = Verification::new("ver-first".into(), task.id.clone());
+    first.status = VerificationStatus::Rejected;
+    for (file, class) in [("src/send.rs", "queue-time state trusted at delivery"), ("src/pay.rs", "unserialized concurrent write")] {
+        first.issues.push(VerificationIssue::new(file.into(), class.into(), "Wrong result".into()));
+    }
+    verifications.add(&first).unwrap();
+
     let premerge_id = queue_premerge_repair_notice(temp.path(), &task, "vd-1", "src/flow.rs:10")
         .unwrap()
         .unwrap();
@@ -1545,6 +1553,7 @@ fn repair_and_request_changes_prompts_carry_class_fix_instruction_cas_60ea() {
     for row in &rows {
         assert!(row.prompt.contains("FIX_THE_CLASS:"), "{}", row.prompt);
         assert!(row.prompt.contains("recovery.md"), "{}", row.prompt);
+        assert!(row.prompt.contains("queue-time state trusted at delivery; unserialized concurrent write"), "{}", row.prompt);
         assert!(!row.prompt.contains("FLOW.md"), "{}", row.prompt);
     }
 
@@ -1568,4 +1577,10 @@ fn repair_and_request_changes_prompts_carry_class_fix_instruction_cas_60ea() {
     assert_eq!(repeat_rows.len(), 1);
     assert!(repeat_rows[0].prompt.contains("FIX_THE_CLASS:"), "{}", repeat_rows[0].prompt);
     assert!(repeat_rows[0].prompt.contains("FLOW.md"), "{}", repeat_rows[0].prompt);
+
+    // Once a later review approves the repair, its class is no longer the worker's problem.
+    let mut approved = Verification::new("ver-approved".into(), task.id.clone());
+    approved.status = VerificationStatus::Approved;
+    verifications.add(&approved).unwrap();
+    assert_eq!(failure_classes(temp.path(), &task.id), None);
 }

@@ -145,7 +145,7 @@ fn restarted_supervisor_takes_over_errored_questioned_and_running_dispatches_cas
     let submit = || runtime.block_on(crate::async_runtime::heap_future(|| {
         verifier.cas_verification_add(rmcp::handler::server::wrapper::Parameters(
             serde_json::from_value(serde_json::json!({"task_id": judged.task_id,
-                "dispatch_id": judged.id, "status": "rejected", "summary": "Restart path untested"}))
+                "dispatch_id": judged.id, "coverage":r#"{"task goal":"findings"}"#, "status": "rejected", "summary": "Restart path untested"}))
             .unwrap(),
         ))
     }));

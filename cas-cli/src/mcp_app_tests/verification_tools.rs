@@ -91,7 +91,7 @@ async fn cas_ce3e_dead_active_verifier_allows_supervisor_verdict() {
     let result = core.cas_verification_add(Parameters(
         serde_json::from_value(serde_json::json!({
             "task_id":task.id,"dispatch_id":dispatch.id,
-            "status":"rejected","summary":"Recover after verifier exit",
+            "coverage":r#"{"task goal":"findings"}"#, "status":"rejected","summary":"Recover after verifier exit",
             "issues":"[{\"file\":\"src/lib.rs\",\"category\":\"correctness\",\"impact\":\"correctness\",\"problem\":\"incomplete\",\"triage\":{\"reach\":\"secondary\",\"repro\":\"cargo test lib fails\"}}]"
         })).unwrap(),
     )).await.expect("an exited verifier cannot block a supervisor verdict");
@@ -109,7 +109,7 @@ async fn verification_receipts_budget_approvals_and_keep_rejections_complete() {
         let (_dir, core, task, dispatch) = fixture(&mut env);
         let summary = format!("Review starts. {}Next action: inspect the recorded evidence.", "Evidence. ".repeat(180));
         let mut request = serde_json::json!({
-            "task_id": task.id, "dispatch_id": dispatch.id, "status": status, "summary": summary,
+            "task_id": task.id, "dispatch_id": dispatch.id, "status": status, "summary": summary, "coverage": r#"{"task goal":"findings"}"#,
             "issues": if status == "approved" {
                 r#"[{"category":"maintenance","problem":"Optional improvement","severity":"warning"}]"#
             } else { "[]" },
@@ -165,7 +165,7 @@ async fn review_impact_controls_verdict_and_one_followup_cas_8e19() {
         findings.push(serde_json::json!({"file":"src/view.rs", "category":"fixture_fidelity",
             "problem":"The observed result differs", "severity":"warning", "impact":impact, "triage":triage}));
         let request = serde_json::json!({"task_id":task.id, "dispatch_id":dispatch.id,
-            "status":submitted, "summary":"Review finding", "issues":serde_json::to_string(&findings).unwrap()});
+            "coverage":r#"{"task goal":"findings"}"#, "status":submitted, "summary":"Review finding", "issues":serde_json::to_string(&findings).unwrap()});
         for _ in 0..2 {
             core.cas_verification_add(Parameters(serde_json::from_value(request.clone()).unwrap())).await.unwrap();
         }
@@ -181,8 +181,10 @@ async fn review_impact_controls_verdict_and_one_followup_cas_8e19() {
         assert!(followups[0].assignee.is_none());
         let saved: Vec<serde_json::Value> = followups[0].description.lines()
             .filter_map(|line| serde_json::from_str(line).ok()).collect();
-        assert_eq!(saved.len(), 1, "{impact}");
-        assert!(saved.iter().all(|issue| issue["impact"] == "improvement"));
+        // GH #2969: a non-blocking defect or improvement files under any class name; the rest never do.
+        let files = expected == VerificationStatus::Approved && matches!(impact, "improvement" | "correctness");
+        assert_eq!(saved.len(), 1 + usize::from(files), "{impact}");
+        assert!(saved.iter().all(|issue| issue["impact"] == "improvement" || issue["impact"] == impact));
         assert!(tasks.iter().all(|row| !row.id.contains("-finding-")), "{impact}");
     }
 }
@@ -254,7 +256,7 @@ async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
         std::fs::create_dir_all(dir.path().join("docs/qa")).unwrap();
         std::fs::write(dir.path().join("docs/qa/journeys.yaml"),
             "main_journeys: [checkout]\njourneys:\n- id: checkout\n  status: live\n").unwrap();
-        let request = serde_json::json!({"task_id":task.id, "dispatch_id":dispatch.id, "status":"rejected",
+        let request = serde_json::json!({"task_id":task.id, "dispatch_id":dispatch.id, "coverage":r#"{"task goal":"findings"}"#, "status":"rejected",
             "summary":summary, "issues":serde_json::to_string(&issues).unwrap()});
         core.cas_verification_add(Parameters(serde_json::from_value(request).unwrap())).await.unwrap();
         let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
@@ -269,24 +271,29 @@ async fn nit_doc_and_production_defect_file_one_task_cas_3865() {
     let (_dir, core, task, dispatch) = fixture(&mut env);
     let findings = serde_json::json!([
         {"file":"src/view.rs", "category":"todo_comment", "problem":"Comment narrates the code", "severity":"warning", "impact":"improvement"},
+        {"file":"src/send.rs", "category":"queue-time state trusted at delivery", "problem":"Sends a cancelled quote", "severity":"warning", "impact":"correctness"},
+        {"file":"src/spawn.rs", "category":"narrower scope than its caller", "problem":"Skips a non-default parent", "severity":"warning", "impact":"improvement"},
         {"file":"docs/guide.md", "category":"correctness", "problem":"Doc names a stale flag", "severity":"blocking", "impact":"correctness"},
         {"file":"src/view.rs", "category":"missing_edge_case", "problem":"Empty input panics", "severity":"blocking", "impact":"correctness"},
         {"file":"src/hooks/handlers_tests/basic.rs", "category":"correctness", "problem":"Test helper skips a case", "severity":"blocking", "impact":"correctness"},
     ]);
     let request = serde_json::json!({"task_id":task.id, "dispatch_id":dispatch.id,
-        "status":"rejected", "summary":"Review finding", "issues":serde_json::to_string(&findings).unwrap()});
+        "coverage":r#"{"task goal":"findings"}"#, "status":"rejected", "summary":"Review finding", "issues":serde_json::to_string(&findings).unwrap()});
     core.cas_verification_add(Parameters(serde_json::from_value(request).unwrap())).await.unwrap();
     let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
     assert_eq!(verdict.status, VerificationStatus::Approved);
-    assert_eq!(verdict.issues.len(), 4);
+    assert_eq!(verdict.issues.len(), 6);
     let store = core.open_task_store().unwrap();
     let followups: Vec<_> = store.list(None).unwrap().into_iter().filter(|row| row.id != task.id).collect();
     assert_eq!(followups.len(), 1);
     assert_eq!(followups[0].id, format!("{}-improvements", task.id));
     let saved: Vec<serde_json::Value> = followups[0].description.lines()
         .filter_map(|line| serde_json::from_str(line).ok()).collect();
-    assert_eq!(saved.len(), 1);
-    assert_eq!((saved[0]["file"].as_str(), saved[0]["category"].as_str()), (Some("src/view.rs"), Some("missing_edge_case")));
+    // A defect named by its failure class files too, not only the fixed categories (GH #2969).
+    let mut filed: Vec<_> = saved.iter().map(|issue| (issue["file"].as_str().unwrap(), issue["category"].as_str().unwrap())).collect();
+    filed.sort();
+    assert_eq!(filed, [("src/send.rs", "queue-time state trusted at delivery"),
+        ("src/spawn.rs", "narrower scope than its caller"), ("src/view.rs", "missing_edge_case")]);
     assert!(followups[0].labels.iter().any(|label| label == "reach:theoretical"));
     let deps = store.get_dependencies(&followups[0].id).unwrap();
     assert!(deps.iter().any(|dep| dep.to_id == task.id && dep.dep_type == cas_types::DependencyType::DiscoveredFrom));
@@ -556,7 +563,7 @@ async fn cas_5dc0_request_changes_recovers_a_blocked_parked_verifier_failure() {
     let (_dir, core, task, dispatch) = fixture(&mut env);
     let findings = "Correction required with detailed findings. ".repeat(75);
     let failure = core.cas_verification_add(Parameters(serde_json::from_value(serde_json::json!({
-        "task_id":task.id,"dispatch_id":dispatch.id,"status":"rejected","summary":findings
+        "task_id":task.id,"dispatch_id":dispatch.id,"coverage":r#"{"task goal":"findings"}"#, "status":"rejected","summary":findings
     })).unwrap())).await.unwrap();
     assert!(
         format!("{failure:?}").contains(&findings),

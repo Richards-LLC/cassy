@@ -1179,14 +1179,12 @@ impl CasCore {
         task_id: &str,
         verification: &Verification,
     ) -> String {
-        let mut findings = verification.summary.trim().to_string();
-        for issue in verification.issues.iter().filter(|issue| issue.is_blocking()) {
-            findings.push_str(&format!("; {}: {}", issue.location(), issue.problem.trim()));
-        }
-        let findings: String = findings.chars().take(900).collect();
+        // Warnings travel too: a finding left out here is a later round.
         let reason = format!(
-            "Verifier rejected the merged delivery ({}): {findings}",
-            verification.id
+            "Verifier rejected the merged delivery ({}): {}\nFindings: {}",
+            verification.id,
+            verification.summary.trim(),
+            serde_json::to_string(&verification.issues).unwrap_or_default()
         );
         let actor = self.get_agent_id().unwrap_or_else(|_| "cassy".to_string());
         let (_, brief) = match super::super::repeat_review::repair_parked(&self.cas_root, task_id, &actor, &reason) {

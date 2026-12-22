@@ -337,7 +337,53 @@ impl CloudSyncer {
                 })
         };
         if let Err(error) = settled {
+            result.position_held |= error.is_storage_fault();
             result.errors.push(format!("revision reconciliation {} {id}: {error}", entity.as_str()));
+        }
+    }
+
+    /// Account for a pulled row whose local write failed (cas-4b3a2).
+    ///
+    /// A storage fault says nothing about the row, so it holds the saved
+    /// position and the next pull asks Cloud for the row again. A row refused
+    /// for its own content would hold the position forever, so its body goes
+    /// to the conflict journal instead and the position may pass it.
+    fn note_failed_apply(
+        &self,
+        entity: &str,
+        raw: &serde_json::Value,
+        label: &str,
+        error: CasError,
+        result: &mut SyncResult,
+    ) {
+        let reason = format!("{label}: {error}");
+        if error.is_storage_fault() {
+            result.position_held = true;
+            result.errors.push(reason);
+        } else {
+            self.retain_refused_row(entity, raw, "pull_apply", reason, result);
+        }
+    }
+
+    /// Journal a row this version cannot apply. The quarantine ledger is left
+    /// alone: a later upstream edit of the row must still be admitted.
+    fn retain_refused_row(
+        &self,
+        entity: &str,
+        raw: &serde_json::Value,
+        strategy: &str,
+        reason: String,
+        result: &mut SyncResult,
+    ) {
+        let body = serde_json::json!({ "row": raw, "reason": reason }).to_string();
+        if let Err(error) = self.queue.record_conflict(
+            entity, pull_wire_id(raw), &body, "parked", strategy, None,
+            crate::wire_revision(raw),
+        ) {
+            result.position_held = true;
+            result.errors.push(format!("{reason}; could not retain the row: {error}"));
+        } else {
+            result.errors.push(reason);
         }
     }
 
@@ -620,10 +666,10 @@ impl CloudSyncer {
             if let Some(id) = &entry_revision_id {
                 self.note_incoming_revision(EntityType::Entry, id, &raw_entry);
             }
-            let remote_entry: Entry = match deserialize_pulled_entity(raw_entry, "entry") {
+            let remote_entry: Entry = match deserialize_pulled_entity(raw_entry.clone(), "entry") {
                 Ok(e) => e,
                 Err(e) => {
-                    result.errors.push(e);
+                    self.retain_refused_row("entry", &raw_entry, "pull_deserialize", e, &mut result);
                     continue;
                 }
             };
@@ -671,7 +717,7 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.errors.push(format!("Entry error: {e}"));
+                    self.note_failed_apply("entry", &raw_entry, "Entry error", e, &mut result);
                 }
             }
         }
@@ -776,6 +822,7 @@ impl CloudSyncer {
                         &proofs,
                     ) {
                         task_proofs_restored = false;
+                        result.position_held |= error.is_storage_fault();
                         // A rejected proof stays rejected without discarding other
                         // task rows in this authenticated incremental batch.
                         result
@@ -815,7 +862,7 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.errors.push(format!("Task error: {e}"));
+                    self.note_failed_apply("task", &raw_task_for_parking, "Task error", e, &mut result);
                 }
             }
         }
@@ -853,10 +900,10 @@ impl CloudSyncer {
             if let Some(id) = raw_rule.get("id").and_then(serde_json::Value::as_str) {
                 self.note_incoming_revision(EntityType::Rule, id, &raw_rule);
             }
-            let remote_rule: Rule = match deserialize_pulled_entity(raw_rule, "rule") {
+            let remote_rule: Rule = match deserialize_pulled_entity(raw_rule.clone(), "rule") {
                 Ok(r) => r,
                 Err(e) => {
-                    result.errors.push(e);
+                    self.retain_refused_row("rule", &raw_rule, "pull_deserialize", e, &mut result);
                     continue;
                 }
             };
@@ -882,7 +929,7 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.errors.push(format!("Rule error: {e}"));
+                    self.note_failed_apply("rule", &raw_rule, "Rule error", e, &mut result);
                 }
             }
         }
@@ -897,10 +944,10 @@ impl CloudSyncer {
             if let Some(id) = raw_skill.get("id").and_then(serde_json::Value::as_str) {
                 self.note_incoming_revision(EntityType::Skill, id, &raw_skill);
             }
-            let remote_skill: Skill = match deserialize_pulled_entity(raw_skill, "skill") {
+            let remote_skill: Skill = match deserialize_pulled_entity(raw_skill.clone(), "skill") {
                 Ok(s) => s,
                 Err(e) => {
-                    result.errors.push(e);
+                    self.retain_refused_row("skill", &raw_skill, "pull_deserialize", e, &mut result);
                     continue;
                 }
             };
@@ -928,7 +975,7 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.errors.push(format!("Skill error: {e}"));
+                    self.note_failed_apply("skill", &raw_skill, "Skill error", e, &mut result);
                 }
             }
         }
@@ -946,10 +993,10 @@ impl CloudSyncer {
             if !entity_matches_project(&raw_spec, &current_project_id, "spec") {
                 continue;
             }
-            let remote_spec: Spec = match deserialize_pulled_entity(raw_spec, "spec") {
+            let remote_spec: Spec = match deserialize_pulled_entity(raw_spec.clone(), "spec") {
                 Ok(s) => s,
                 Err(e) => {
-                    result.errors.push(e);
+                    self.retain_refused_row("spec", &raw_spec, "pull_deserialize", e, &mut result);
                     continue;
                 }
             };
@@ -961,30 +1008,49 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.errors.push(format!("Spec error: {e}"));
+                    self.note_failed_apply("spec", &raw_spec, "Spec error", e, &mut result);
                 }
             }
         }
 
-        // Process events. EventStore is append-only (`record()` is straight
-        // INSERT, no dedup); matches the pre-cas-ed15 inline path behavior.
-        // The `since=` watermark on the request limits volume on incremental
-        // pulls. `--full` re-imports duplicates — same as the prior path,
-        // not a regression.
-        for raw_event in body.events.unwrap_or_default() {
+        // Process events. `record()` is a plain INSERT and a pulled event has
+        // no shared id, so a replayed window (a held position, `--full`) is
+        // matched against the stored events by content.
+        let raw_events = body.events.unwrap_or_default();
+        let event_key = |event: &Event| {
+            serde_json::to_string(&Event { id: 0, ..event.clone() }).unwrap_or_default()
+        };
+        let stored_events: std::collections::HashSet<String> = match raw_events
+            .iter()
+            .filter_map(|raw| serde_json::from_value::<Event>(raw.clone()).ok())
+            .map(|event| event.created_at)
+            .min()
+        {
+            Some(oldest) => event_store
+                .list_since(oldest, i64::MAX as usize)?
+                .iter()
+                .map(event_key)
+                .collect(),
+            None => Default::default(),
+        };
+        for raw_event in raw_events {
             if !entity_matches_project(&raw_event, &current_project_id, "event") {
                 continue;
             }
-            let remote_event: Event = match deserialize_pulled_entity(raw_event, "event") {
+            let remote_event: Event = match deserialize_pulled_entity(raw_event.clone(), "event") {
                 Ok(e) => e,
                 Err(e) => {
-                    result.errors.push(e);
+                    self.retain_refused_row("event", &raw_event, "pull_deserialize", e, &mut result);
                     continue;
                 }
             };
+            if stored_events.contains(&event_key(&remote_event)) {
+                result.record_local_conflict();
+                continue;
+            }
             match event_store.record(&remote_event) {
                 Ok(_) => result.pulled_events += 1,
-                Err(e) => result.errors.push(format!("Event error: {e}")),
+                Err(e) => self.note_failed_apply("event", &raw_event, "Event error", e.into(), &mut result),
             }
         }
 
@@ -996,10 +1062,10 @@ impl CloudSyncer {
             if !entity_matches_project(&raw_prompt, &current_project_id, "prompt") {
                 continue;
             }
-            let remote_prompt: Prompt = match deserialize_pulled_entity(raw_prompt, "prompt") {
+            let remote_prompt: Prompt = match deserialize_pulled_entity(raw_prompt.clone(), "prompt") {
                 Ok(p) => p,
                 Err(e) => {
-                    result.errors.push(e);
+                    self.retain_refused_row("prompt", &raw_prompt, "pull_deserialize", e, &mut result);
                     continue;
                 }
             };
@@ -1009,9 +1075,9 @@ impl CloudSyncer {
                 }
                 Ok(None) => match prompt_store.add(&remote_prompt) {
                     Ok(_) => result.pulled_prompts += 1,
-                    Err(e) => result.errors.push(format!("Prompt error: {e}")),
+                    Err(e) => self.note_failed_apply("prompt", &raw_prompt, "Prompt error", e.into(), &mut result),
                 },
-                Err(e) => result.errors.push(format!("Prompt lookup error: {e}")),
+                Err(e) => self.note_failed_apply("prompt", &raw_prompt, "Prompt lookup error", e.into(), &mut result),
             }
         }
 
@@ -1020,10 +1086,10 @@ impl CloudSyncer {
             if !entity_matches_project(&raw_fc, &current_project_id, "file_change") {
                 continue;
             }
-            let remote_fc: FileChange = match deserialize_pulled_entity(raw_fc, "file_change") {
+            let remote_fc: FileChange = match deserialize_pulled_entity(raw_fc.clone(), "file_change") {
                 Ok(f) => f,
                 Err(e) => {
-                    result.errors.push(e);
+                    self.retain_refused_row("file_change", &raw_fc, "pull_deserialize", e, &mut result);
                     continue;
                 }
             };
@@ -1033,9 +1099,9 @@ impl CloudSyncer {
                 }
                 Ok(None) => match file_change_store.add(&remote_fc) {
                     Ok(_) => result.pulled_file_changes += 1,
-                    Err(e) => result.errors.push(format!("FileChange error: {e}")),
+                    Err(e) => self.note_failed_apply("file_change", &raw_fc, "FileChange error", e.into(), &mut result),
                 },
-                Err(e) => result.errors.push(format!("FileChange lookup error: {e}")),
+                Err(e) => self.note_failed_apply("file_change", &raw_fc, "FileChange lookup error", e.into(), &mut result),
             }
         }
 
@@ -1044,10 +1110,10 @@ impl CloudSyncer {
             if !entity_matches_project(&raw_cl, &current_project_id, "commit_link") {
                 continue;
             }
-            let remote_cl: CommitLink = match deserialize_pulled_entity(raw_cl, "commit_link") {
+            let remote_cl: CommitLink = match deserialize_pulled_entity(raw_cl.clone(), "commit_link") {
                 Ok(c) => c,
                 Err(e) => {
-                    result.errors.push(e);
+                    self.retain_refused_row("commit_link", &raw_cl, "pull_deserialize", e, &mut result);
                     continue;
                 }
             };
@@ -1057,9 +1123,9 @@ impl CloudSyncer {
                 }
                 Ok(None) => match commit_link_store.add(&remote_cl) {
                     Ok(_) => result.pulled_commit_links += 1,
-                    Err(e) => result.errors.push(format!("CommitLink error: {e}")),
+                    Err(e) => self.note_failed_apply("commit_link", &raw_cl, "CommitLink error", e.into(), &mut result),
                 },
-                Err(e) => result.errors.push(format!("CommitLink lookup error: {e}")),
+                Err(e) => self.note_failed_apply("commit_link", &raw_cl, "CommitLink lookup error", e.into(), &mut result),
             }
         }
 
@@ -1079,7 +1145,9 @@ impl CloudSyncer {
         // fetched and rejected forever. Foreign/malformed rows never reach
         // `conflicts_resolved`, so the GH #192 empty/wrong-bucket safeguard
         // remains intact.
-        if (had_prior_watermark
+        // A row lost to a storage fault holds the position (cas-4b3a2).
+        if !result.position_held
+            && (had_prior_watermark
             || result.total_pulled() > 0
             || result.conflicts_resolved > 0
             || result.healed_task_dependencies_to_cloud > 0)
@@ -1577,6 +1645,7 @@ impl CloudSyncer {
             conflicts_resolved_local: pull_result.conflicts_resolved_local,
             conflicts_resolved_remote: pull_result.conflicts_resolved_remote,
             conflicts: pull_result.conflicts,
+            position_held: pull_result.position_held,
             memory_fold_conflicts: pull_result.memory_fold_conflicts,
             errors: [
                 push_result.errors,
@@ -1869,6 +1938,7 @@ impl CloudSyncer {
                         &proofs,
                     ) {
                         task_proofs_restored = false;
+                        result.position_held |= error.is_storage_fault();
                         // A rejected proof stays rejected without discarding other
                         // task rows in this authenticated incremental batch.
                         result
@@ -1910,7 +1980,7 @@ impl CloudSyncer {
                 // A row lost to a lock must not be consumed by the watermark.
                 Err(e) if e.is_busy() => return Err(e),
                 Err(e) => {
-                    result.errors.push(format!("Task error: {e}"));
+                    self.note_failed_apply("task", &raw_task_for_parking, "Task error", e, &mut result);
                 }
             }
         }
@@ -1942,10 +2012,10 @@ impl CloudSyncer {
             if let Some(id) = raw_rule.get("id").and_then(serde_json::Value::as_str) {
                 self.note_incoming_revision(EntityType::Rule, id, &raw_rule);
             }
-            let remote_rule: Rule = match deserialize_pulled_entity(raw_rule, "rule") {
+            let remote_rule: Rule = match deserialize_pulled_entity(raw_rule.clone(), "rule") {
                 Ok(r) => r,
                 Err(e) => {
-                    result.errors.push(e);
+                    self.retain_refused_row("rule", &raw_rule, "pull_deserialize", e, &mut result);
                     continue;
                 }
             };
@@ -1977,7 +2047,7 @@ impl CloudSyncer {
                 }
                 Err(e) if e.is_busy() => return Err(e),
                 Err(e) => {
-                    result.errors.push(format!("Rule error: {e}"));
+                    self.note_failed_apply("rule", &raw_rule, "Rule error", e, &mut result);
                 }
             }
         }
@@ -1992,10 +2062,10 @@ impl CloudSyncer {
             if let Some(id) = raw_skill.get("id").and_then(serde_json::Value::as_str) {
                 self.note_incoming_revision(EntityType::Skill, id, &raw_skill);
             }
-            let remote_skill: Skill = match deserialize_pulled_entity(raw_skill, "skill") {
+            let remote_skill: Skill = match deserialize_pulled_entity(raw_skill.clone(), "skill") {
                 Ok(s) => s,
                 Err(e) => {
-                    result.errors.push(e);
+                    self.retain_refused_row("skill", &raw_skill, "pull_deserialize", e, &mut result);
                     continue;
                 }
             };
@@ -2024,7 +2094,7 @@ impl CloudSyncer {
                 }
                 Err(e) if e.is_busy() => return Err(e),
                 Err(e) => {
-                    result.errors.push(format!("Skill error: {e}"));
+                    self.note_failed_apply("skill", &raw_skill, "Skill error", e, &mut result);
                 }
             }
         }
@@ -2036,7 +2106,8 @@ impl CloudSyncer {
         // legacy key is dead metadata that would otherwise sit forever.
         // Best-effort: a delete failure here cannot regress the pull
         // result, so we swallow the error.
-        if let Some(pulled_at) = body.pulled_at {
+        // A row lost to a storage fault holds the position (cas-4b3a2).
+        if !result.position_held && let Some(pulled_at) = body.pulled_at {
             let _ = self.queue.set_metadata(&since_key, &pulled_at);
             if reconsider {
                 let _ = self.queue.set_metadata(&reconsidered_key, "1");
@@ -2091,10 +2162,10 @@ impl CloudSyncer {
                 self.note_incoming_revision(EntityType::Entry, id, &raw_entry);
             }
         }
-        let remote_entry: Entry = match deserialize_pulled_entity(raw_entry, "entry") {
+        let remote_entry: Entry = match deserialize_pulled_entity(raw_entry.clone(), "entry") {
             Ok(e) => e,
             Err(e) => {
-                result.errors.push(e);
+                self.retain_refused_row("entry", &raw_entry, "pull_deserialize", e, result);
                 return Ok(());
             }
         };
@@ -2143,7 +2214,7 @@ impl CloudSyncer {
             }
             Err(e) if e.is_busy() => return Err(e),
             Err(e) => {
-                result.errors.push(format!("Entry error: {e}"));
+                self.note_failed_apply("entry", &raw_entry, "Entry error", e, result);
             }
         }
         Ok(())

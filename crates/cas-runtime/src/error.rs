@@ -239,6 +239,28 @@ impl CasError {
         }
     }
 
+    /// Whether a local write failed because of the database, disk or lock
+    /// rather than the row being written, so the same row can apply later.
+    pub fn is_storage_fault(&self) -> bool {
+        use rusqlite::{Error, ErrorCode};
+        match self {
+            CasError::Io(_) | CasError::StoreErr(cas_store::StoreError::Io(_)) => true,
+            CasError::Database(error)
+            | CasError::StoreErr(cas_store::StoreError::Database(error)) => match error {
+                Error::SqliteFailure(failure, _) => !matches!(
+                    failure.code,
+                    ErrorCode::ConstraintViolation
+                        | ErrorCode::TypeMismatch
+                        | ErrorCode::TooBig
+                        | ErrorCode::ParameterOutOfRange
+                ),
+                Error::SqlInputError { .. } => true,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// Format the error with suggestion for display
     pub fn with_suggestion(&self) -> String {
         let mut msg = format!("Error: {self}");

@@ -141,6 +141,10 @@ pub struct SyncResult {
     pub memory_fold_conflicts: Vec<String>,
     /// Errors encountered during sync
     pub errors: Vec<String>,
+    /// A storage fault kept a pulled row from being applied, so the saved pull
+    /// position did not move and the next pull asks for the row again.
+    #[serde(skip)]
+    pub position_held: bool,
     /// Number of personal queue batches fetched and attempted.
     pub batches_run: usize,
     /// Personal queue rows that remain after this push invocation.

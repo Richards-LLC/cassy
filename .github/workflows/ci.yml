@@ -1050,9 +1050,10 @@ jobs:
     runs-on: ubuntu-latest
     # cas-4c40: run 49451201119 spent 23m44s building cold and hit the 25 min
     # limit one second into upload. A comparable cold upload took 6s (run
-    # 49454600305). Allow 26 min for setup, build, packaging and upload.
+    # 49454600305). The cold shipped-binary check adds 5 min (cas-62bb, run
+    # 50940904947). Allow 32 min for setup, check, build, packaging and upload.
     # Reserve extra time for the sequential fallback on a heavy route.
-    timeout-minutes: ${{ github.run_attempt == '1' && needs.ci-diff.outputs.archive-mode == 'self-hosted' && 30 || 26 }}
+    timeout-minutes: ${{ github.run_attempt == '1' && needs.ci-diff.outputs.archive-mode == 'self-hosted' && 36 || 32 }}
     # Profile inputs must be visible when rust-cache computes its key, not
     # only at compile time. suite-archive-heavy repeats this mapping.
     env:

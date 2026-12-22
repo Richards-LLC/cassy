@@ -886,23 +886,6 @@ pub struct CloudConfig {
     /// Last sync timestamp for skills
     pub last_skill_sync: Option<String>,
 
-    /// Whether the factory daemon should spawn its live-stream WebSocket
-    /// client (phone-home / relay / pane-watch).
-    ///
-    /// Default: `false`. The client targets a Phoenix-framework WebSocket
-    /// endpoint (`/socket/websocket`) that the current Next.js cloud backend
-    /// does not implement and cannot host on Vercel. Leaving the client off
-    /// by default avoids the 10-retry 404 storm (~4 min of log noise per
-    /// factory session) that cas-4244 documented.
-    ///
-    /// Re-enable by setting this field to `true` in `.cas/cloud.json` once a
-    /// Phoenix-capable backend is reachable (e.g. when the Hetzner Slack
-    /// bridge is re-deployed — see `project_claude_code_account_banned`).
-    /// The REST-based cloud syncer (`crates/cas-cloud/src/syncer/`) is
-    /// independent of this flag and always runs when logged in.
-    #[serde(default)]
-    pub factory_cloud_client_enabled: bool,
-
     /// Per-project team auto-promotion control.
     ///
     /// Three states, each with distinct meaning (cas-f8e3):
@@ -1231,7 +1214,6 @@ impl Default for CloudConfig {
             last_task_sync: None,
             last_rule_sync: None,
             last_skill_sync: None,
-            factory_cloud_client_enabled: false,
             team_auto_promote: None,
             team_only: false,
             teams: Vec::new(),
@@ -1903,6 +1885,22 @@ mod tests {
         assert_eq!(loaded.token, Some("test_token".to_string()));
         assert_eq!(loaded.email, Some("test@example.com".to_string()));
         assert!(loaded.is_logged_in());
+    }
+
+    /// The daemon's cloud stream is gone; a cloud.json that still has its
+    /// setting, on or off, loads and saves with the login intact.
+    #[test]
+    fn a_cloud_json_with_the_removed_stream_setting_still_loads_and_saves() {
+        let guard = TestEnvGuard::temp_home();
+        let path = guard.home().join("cloud.json");
+        for value in [true, false] {
+            let old = serde_json::json!({"token": "t", "factory_cloud_client_enabled": value});
+            std::fs::write(&path, old.to_string()).unwrap();
+
+            CloudConfig::load_from(&path).unwrap().save_to(&path).unwrap();
+            let saved = CloudConfig::load_from(&path).unwrap();
+            assert_eq!(saved.token.as_deref(), Some("t"));
+        }
     }
 
     /// cas-c738: the host-wide update refreshes several projects at once and

@@ -338,6 +338,30 @@ mod untested;
         self.assertIn('test(ui::)', printed('cas-cli/src/ui.rs'))
         self.assertIn(archive, printed('docs/guide.md'))
 
+    def test_worker_command_runs_the_cas_suite_that_tests_another_crate_cas_ca385c0e(self):
+        # Landing runs 51078570717 and 51088157812: a cas-cloud and a cas-mcp-server
+        # delivery each broke a cas integration test the printed set left out.
+        crates = ('cas-cloud', 'cas-project', 'cas-mcp-server', 'cas-workflow')
+        self.put('Cargo.toml', '[workspace]\nmembers=["cas-cli", ' + ', '.join(f'"crates/{name}"' for name in crates) + ']\n')
+        self.put('cas-cli/Cargo.toml', '[package]\nname="cas"\nversion="0.1.0"\n')
+        for name in crates:
+            self.put(f'crates/{name}/Cargo.toml', f'[package]\nname="{name}"\nversion="0.1.0"\n')
+            self.put(f'crates/{name}/src/lib.rs', '// crate\n')
+        for suite in ('integration_cloud', 'integration_factory'):
+            self.put(f'cas-cli/tests/{suite}.rs', '#[test] fn first() {}\n#[test] fn second() {}\n')
+        self.put('crates/cas-project/src/cloud/config.rs', '// cloud\n')
+        self.commit()
+        for path, expected in [('crates/cas-cloud/src/lib.rs', ['integration_cloud']),
+                               ('crates/cas-project/src/cloud/config.rs', ['integration_cloud']),
+                               ('crates/cas-project/src/lib.rs', []),
+                               ('crates/cas-mcp-server/src/lib.rs', ['integration_factory']),
+                               ('crates/cas-workflow/src/lib.rs', ['integration_factory'])]:
+            with self.subTest(path=path):
+                self.base = self.git('rev-parse', 'HEAD')
+                worker = impact.lane_split(self.root, self.select(path))['worker']
+                self.assertEqual([row['args'][4:] for row in worker if row['args'][4] == '--test' and 'integration_' in row['args'][5]],
+                                 [['--test', suite, '-E', 'test(first) | test(second)'] for suite in expected])
+
     def test_zero_base_uses_trusted_fallback(self):
         self.select()
         self.assertEqual(impact.plan(self.root, "0" * 40, self.base, None)["mode"], "scoped")

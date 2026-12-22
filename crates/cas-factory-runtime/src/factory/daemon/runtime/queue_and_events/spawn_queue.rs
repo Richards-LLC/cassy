@@ -903,12 +903,6 @@ impl FactoryDaemon {
                                     );
                                 }
                             }
-                            // Notify web viewers of updated pane list
-                            if let Some(ref handle) = self.cloud_handle {
-                                let mut panes = self.app.worker_names().to_vec();
-                                panes.insert(0, self.app.supervisor_name().to_string());
-                                handle.send_pane_list(panes);
-                            }
                             // Notify GUI and WS clients of new worker pane
                             self.gui_notify_pane_added(&name, cas_mux::PaneKind::Worker);
                         }

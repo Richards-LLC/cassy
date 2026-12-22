@@ -471,10 +471,15 @@ fn canonical_path(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-// A loaded test host can hold a healthy read past the shipped budget, so this
-// crate's tests get room and mark stalled paths in `READS` themselves.
-const REGISTRY_SCAN_BUDGET: Duration = Duration::from_secs(if cfg!(test) { 120 } else { 1 });
-const REGISTRY_ROW_BUDGET: Duration = Duration::from_millis(if cfg!(test) { 30_000 } else { 100 });
+// A loaded test host can hold a healthy read past the shipped budget, so unit
+// tests in any crate get room and mark stalled paths in `READS` themselves.
+fn registry_scan_budget() -> Duration {
+    Duration::from_secs(if crate::in_unit_test_process() { 120 } else { 1 })
+}
+
+fn registry_row_budget() -> Duration {
+    Duration::from_millis(if crate::in_unit_test_process() { 30_000 } else { 100 })
+}
 
 /// Paths with an unfinished reader, and when each one's caller gives up on it.
 static READS: Mutex<BTreeMap<PathBuf, Instant>> = Mutex::new(BTreeMap::new());
@@ -662,7 +667,7 @@ fn scan_registry_probes<T: Send + 'static>(
         return Vec::new();
     }
     let batches = paths.len().div_ceil(READERS) as u32;
-    let budget = REGISTRY_ROW_BUDGET.min(
+    let budget = registry_row_budget().min(
         deadline.saturating_duration_since(Instant::now()) / (batches + 1),
     );
     let probe = |path: &PathBuf| {
@@ -680,28 +685,15 @@ fn scan_registry_probes<T: Send + 'static>(
     }
 }
 
-/// Hold real read slots until the test has exercised the competing scan.
+/// Run `test` while each path's reader has expired without exiting, so every
+/// competing read gives the path up at once and no test waits on the clock.
 #[cfg(any(test, feature = "test-support"))]
 pub fn with_stalled_registry_reads(paths: impl IntoIterator<Item = PathBuf>, test: impl FnOnce()) {
-    std::thread::scope(|scope| {
-        let mut releases = Vec::new();
-        for path in paths {
-            let (started, ready) = std::sync::mpsc::channel();
-            let (release, blocked) = std::sync::mpsc::channel::<()>();
-            releases.push(release);
-            scope.spawn(move || {
-                let deadline = Instant::now() + Duration::from_secs(10);
-                bounded_registry_read(&path, deadline, move |_| {
-                    started.send(()).unwrap();
-                    let _ = blocked.recv();
-                })
-                .unwrap();
-            });
-            ready.recv().unwrap();
-        }
-        test();
-        drop(releases);
-    });
+    let paths: Vec<_> = paths.into_iter().collect();
+    let expired = Instant::now();
+    READS.lock().unwrap().extend(paths.iter().map(|path| (path.clone(), expired)));
+    test();
+    READS.lock().unwrap().retain(|path, _| !paths.contains(path));
 }
 
 /// Register `repo_path` in the host registry.
@@ -754,9 +746,9 @@ pub fn register_repo_strict(repo_path: &Path) -> anyhow::Result<Registration> {
     let store = open_host_known_repo_store()?;
     let rows = store.list()?;
     let scratch = host_scratch_roots(&rows)?;
-    let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
+    let deadline = Instant::now() + registry_scan_budget();
     let (stale, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| {
-        let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
+        let until = deadline.min(Instant::now() + registry_row_budget());
         scratch.iter().any(|base| row.path.starts_with(base))
             && (!cfg!(target_os = "macos")
                 || bounded_registry_read(&row.path, until, |_| ()).is_some())
@@ -784,7 +776,7 @@ pub fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> anyhow::Result
 }
 
 fn scratch_inventory(registered: &[cas_store::KnownRepo]) -> (Vec<PathBuf>, bool) {
-    let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
+    let deadline = Instant::now() + registry_scan_budget();
     let home = dirs::home_dir();
     let mut roots = vec![scratch_root_base()];
     let mut complete = true;
@@ -861,7 +853,7 @@ pub fn registered_path_for_inode(path: &Path, registered: &[cas_store::KnownRepo
         return canonical;
     };
     let paths: Vec<_> = registered.iter().map(|repo| repo.path.clone()).collect();
-    let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
+    let deadline = Instant::now() + registry_scan_budget();
     let matches = scan_registry_paths(&paths, deadline, move |path| {
         project_inode_key(path) == Some(inode)
             && !privacy_protected(&path.join(".cas/config.toml"))

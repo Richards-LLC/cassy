@@ -24,6 +24,9 @@ pub trait WorkerHooks {
 /// cas-f030: the checkpoint limit when the harness reports no model window.
 /// With a window, the limit is `factory.context_recycle_threshold_percent` of it.
 pub const UNKNOWN_WINDOW_LIMIT: u64 = 200_000;
+/// cas-36ded6aa: Claude reports a 1M window but compacts inside the one its
+/// launch pins, so a percent of the reported window was never reached.
+const CLAUDE_CHECKPOINT_CEILING: u64 = cas_pty::CLAUDE_AUTOCOMPACT_WINDOW * 80 / 100;
 const TASK_BINDING: &str = "worker_task_id";
 pub const CHECKPOINT_REQUEST: &str = "worker_checkpoint_requested_at";
 /// The turn ledger names the checkpoint's wake by this fixed text in the
@@ -350,6 +353,9 @@ pub fn reconcile_context(
     };
     let prefix = cli.backend().capabilities().tool_prefix;
     let basis = match window {
+        Some(window) if threshold < checkpoint_limit(percent, Some(window)) => format!(
+            "; 80% of the {}-token window Claude compacts in", cas_pty::CLAUDE_AUTOCOMPACT_WINDOW
+        ),
         Some(window) => format!("; {percent}% of the {window}-token model window"),
         None => "; model window unknown".to_string(),
     };
@@ -415,7 +421,9 @@ pub enum CheckpointDecision {
 }
 
 /// The checkpoint decision for `worker` on `task_id` (its bound or active task
-/// when `None`) at `percent` of the measured model window.
+/// when `None`) at `percent` of the measured model window, for Claude no later
+/// than [`CLAUDE_CHECKPOINT_CEILING`]. A restart whose re-arm threshold lies past
+/// Claude's compaction is not asked again; the PreCompact hook records it.
 pub fn checkpoint_decision(
     root: &Path,
     worker: &Agent,
@@ -423,7 +431,10 @@ pub fn checkpoint_decision(
     usage: &crate::supervisor_auto_clear::ContextOccupancy,
     percent: u8,
 ) -> CheckpointDecision {
-    let limit = checkpoint_limit(percent, usage.model_context_window);
+    let mut limit = checkpoint_limit(percent, usage.model_context_window);
+    if worker.metadata.get("worker_cli").is_none_or(|cli| cli == "claude") {
+        limit = limit.min(CLAUDE_CHECKPOINT_CEILING);
+    }
     let task = task_id.map(str::to_owned).or_else(|| active_task(root, worker));
     let record = worker
         .factory_session

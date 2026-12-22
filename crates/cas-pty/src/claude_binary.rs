@@ -5,6 +5,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// The window every factory Claude launch pins with `--autocompact`, equal to
+/// the CLI's own automatic size on 1M models. Claude compacts about 33,000
+/// tokens below it and caps it at a smaller model's window.
+pub const CLAUDE_AUTOCOMPACT_WINDOW: u64 = 400_000;
+
 // The factory's Claude conformance baseline also meets the current model's
 // minimum. Reject older clients before opening a pane that cannot take a turn.
 const MIN_VERSION: [u64; 3] = [2, 1, 280];

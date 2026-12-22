@@ -38,6 +38,9 @@
 /// The single synchronized product-version anchor for internal workspace crates.
 pub const CAS_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+mod unit_test_process;
+pub use unit_test_process::{in_unit_test_process, mark_unit_test_process};
+
 pub mod error;
 pub mod fs_stamp;
 pub mod violet_compatibility;

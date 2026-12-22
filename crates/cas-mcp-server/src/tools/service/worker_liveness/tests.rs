@@ -718,6 +718,30 @@ fn claude_background_job_keeps_a_completed_turn_busy_until_its_notification() {
     }
 }
 
+/// Claude 2.1.355 moves a foreground command that outlives its timeout to the
+/// background: the call never asked for it, and only `toolUseResult` says so.
+/// Output that merely quotes the sentence carries no `backgroundTaskId`.
+#[test]
+fn claude_command_moved_to_the_background_keeps_the_worker_busy() {
+    let turn = |result: serde_json::Value| {
+        let text = "0\nCommand did not complete within its 120s timeout and was moved to the background (ID: b2za6xk29). Output is being written to: /tmp/tasks/b2za6xk29.output.";
+        [
+            serde_json::json!({"timestamp":"2026-09-10T19:00:00Z","type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"shell","name":"Bash","input":{"command":"affected tests"}}]}}),
+            serde_json::json!({"timestamp":"2026-09-10T19:00:01Z","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"shell","content":text}]},"toolUseResult":result}),
+            serde_json::json!({"timestamp":"2026-09-10T19:00:02Z","type":"assistant","message":{"stop_reason":"end_turn"}}),
+        ].map(|record| format!("{record}\n")).concat()
+    };
+    let moved = turn(serde_json::json!({"stdout":"0","stderr":"","interrupted":false,"backgroundTaskId":"b2za6xk29","timedOutAfterMs":120000}));
+    let quoted = turn(serde_json::json!({"stdout":"0","stderr":"","interrupted":false}));
+    assert_eq!(run(SupervisorCli::Claude, &moved, true).state, Liveness::Executing);
+    assert_eq!(run(SupervisorCli::Claude, &quoted, true).state, Liveness::WaitingForInput);
+    let done = concat!(
+        r#"{"type":"user","message":{"role":"user","content":"<task-notification><task-id>b2za6xk29</task-id><status>completed</status></task-notification>"}}"#, "\n",
+        r#"{"timestamp":"2026-09-10T19:00:51Z","type":"assistant","message":{"stop_reason":"end_turn"}}"#, "\n",
+    );
+    assert_eq!(run(SupervisorCli::Claude, &format!("{moved}{done}"), true).state, Liveness::WaitingForInput);
+}
+
 // Drive real /proc evidence with acknowledged CPU work, not sleeps or a
 // fabricated cpu_busy. Every process stays alive and quiescent between commands.
 #[cfg(target_os = "linux")]

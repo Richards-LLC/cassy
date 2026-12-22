@@ -102,6 +102,17 @@ pub fn is_scrubbed_ambient_env_key(key: &str) -> bool {
         )
 }
 
+/// Start a child process without the configuration of the factory worker that
+/// runs the suite: an inherited gateway route, say, refuses every spawn in a
+/// HOME that has no gateway (cas-ca385c0e). Call before setting the child's own values.
+pub fn scrub_child_environment(command: &mut std::process::Command) {
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(is_scrubbed_ambient_env_key) {
+            command.env_remove(name);
+        }
+    }
+}
+
 pub fn test_env_lock() -> MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))

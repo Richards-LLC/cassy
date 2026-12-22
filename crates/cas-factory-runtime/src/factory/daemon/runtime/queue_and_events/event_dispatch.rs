@@ -558,8 +558,6 @@ impl FactoryDaemon {
                 // Always buffer raw PTY bytes (warm buffer for future viewers)
                 self.buffer_pane_output(&pane_id, &data);
                 self.session_summarizer.note_output(data.len());
-                // Forward to any active web viewers
-                self.forward_pane_output(&pane_id, &data);
                 // The terminal exchange enqueues WS output after these observers.
                 self.forward_pane_output_to_gui(&pane_id, &data);
             }

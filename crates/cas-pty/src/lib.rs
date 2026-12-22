@@ -47,6 +47,8 @@
 //! }
 //! ```
 
+cas_types::mark_unit_test_process!();
+
 #[cfg(unix)]
 mod adopt;
 mod agy_config;
@@ -97,6 +99,7 @@ pub use conformance::{
     grok_02114_conformance_receipt, harness_conformance_receipts,
     opencode_11823_token_plan_conformance_receipt,
 };
+pub use claude_binary::CLAUDE_AUTOCOMPACT_WINDOW;
 pub use display::is_unsafe_terminal_character;
 pub use error::{Error, Result};
 pub use input_queue::{PTY_INPUT_BUFFER_CAP, PtyInput};

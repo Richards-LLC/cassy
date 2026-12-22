@@ -343,14 +343,13 @@ pub fn run_internal_ownership_probe(phase: &str, db: &Path, output: &Path) -> Re
 
 /// The ignored libtest entry a unit-test process re-executes in place of the
 /// `cas` probe flag: this crate's own, or the `cas` application's twin.
+#[cfg(test)]
+const PROBE_TEST: &str = "task_ownership::tests::ownership_probe_child";
+#[cfg(not(test))]
+const PROBE_TEST: &str = "workflow_app_tests::task_ownership::ownership_probe_child";
+
 fn probe_test() -> Option<&'static str> {
-    if cfg!(test) {
-        Some("task_ownership::tests::ownership_probe_child")
-    } else if cas_runtime::in_unit_test_process() {
-        Some("workflow_app_tests::task_ownership::ownership_probe_child")
-    } else {
-        None
-    }
+    cas_runtime::in_unit_test_process().then_some(PROBE_TEST)
 }
 
 /// The probe child ran exactly `name` and it passed (libtest summary).

@@ -379,14 +379,14 @@ fn parse_diff_tree_output(output: &str) -> Vec<ProjectOverviewChange> {
 // Public API
 // ---------------------------------------------------------------------------
 
-/// Detect project-overview-relevant changes in HEAD and append them to the
-/// pending JSONL file.
+/// Detect project-overview-relevant changes in `commit`, or in HEAD when the
+/// harness named none, and append them to the pending JSONL file.
 ///
 /// Intended to be called from PostToolUse after a successful git commit.
 /// Errors (missing git, parse failures) surface as `Err`; callers in hook
 /// contexts should ignore them silently.
-pub fn detect_structural_changes(repo_root: &Path) -> Result<()> {
-    let Some(commit) = head_commit(repo_root) else {
+pub fn detect_structural_changes(repo_root: &Path, commit: Option<String>) -> Result<()> {
+    let Some(commit) = commit.or_else(|| head_commit(repo_root)) else {
         return Ok(()); // no HEAD yet (fresh repo) — nothing to do
     };
 
@@ -1286,7 +1286,7 @@ watch_dirs = ["watched"]
         assert!(run_git(&tmp, &["commit", "-q", "-m", "add watched"]));
 
         // Act.
-        detect_structural_changes(&tmp).expect("detect must succeed");
+        detect_structural_changes(&tmp, None).expect("detect must succeed");
 
         // Assert: pending JSONL contains one entry with the watched path.
         let entries = read_pending(&tmp).expect("read_pending");
@@ -1339,7 +1339,7 @@ watch_dirs = []
         assert!(run_git(&tmp, &["add", "-A"]));
         assert!(run_git(&tmp, &["commit", "-q", "-m", "noise"]));
 
-        detect_structural_changes(&tmp).unwrap();
+        detect_structural_changes(&tmp, None).unwrap();
 
         let entries = read_pending(&tmp).unwrap();
         assert!(

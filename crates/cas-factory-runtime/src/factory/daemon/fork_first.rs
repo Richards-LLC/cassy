@@ -31,8 +31,6 @@ pub struct DaemonInitPhase {
     pub supervisor_name: String,
     /// Worker names
     pub worker_names: Vec<String>,
-    /// Whether to enable cloud phone-home
-    pub phone_home: bool,
     /// Socket listener
     listener: UnixListener,
     /// First client connection (parent's boot screen)
@@ -49,7 +47,6 @@ pub fn init_phase_without_fork(
     factory_config: FactoryConfig,
     supervisor_name: String,
     worker_names: Vec<String>,
-    phone_home: bool,
 ) -> anyhow::Result<(DaemonInitPhase, PathBuf)> {
     crate::factory::session::validate_daemon_start(&session_name, &factory_config.cwd)?;
     let sock_path = socket_path(&session_name);
@@ -68,7 +65,6 @@ pub fn init_phase_without_fork(
             factory_config,
             supervisor_name,
             worker_names,
-            phone_home,
             listener,
             init_client: None,
         },
@@ -90,7 +86,6 @@ pub fn fork_first_daemon(
     factory_config: FactoryConfig,
     supervisor_name: String,
     worker_names: Vec<String>,
-    phone_home: bool,
 ) -> anyhow::Result<ForkFirstResult> {
     crate::factory::session::validate_daemon_start(&session_name, &factory_config.cwd)?;
     use nix::unistd::{ForkResult as NixForkResult, fork};
@@ -163,7 +158,6 @@ pub fn fork_first_daemon(
                     factory_config,
                     supervisor_name,
                     worker_names,
-                    phone_home,
                     listener,
                     init_client: None,
                 }),
@@ -181,7 +175,6 @@ pub fn fork_first_daemon(
     _factory_config: FactoryConfig,
     _supervisor_name: String,
     _worker_names: Vec<String>,
-    _phone_home: bool,
 ) -> anyhow::Result<ForkFirstResult> {
     anyhow::bail!("Fork-first daemon is only supported on Unix systems")
 }
@@ -451,12 +444,6 @@ impl DaemonInitPhase {
         app.queue_initial_supervisor_intro();
         app.set_factory_session(self.session_name.clone());
 
-        // Defer cloud phone-home client start to daemon.run() where a Tokio
-        // runtime is available.  In the fork-first path, run_with_progress()
-        // executes *before* the Tokio runtime is created, so calling
-        // tokio::spawn() here would panic.
-        let cloud_handle = None;
-
         // Create GUI socket for desktop clients
         let gui_sock_path = gui_socket_path(&self.session_name);
         let gui_listener = bind_factory_socket(&gui_sock_path)?;
@@ -570,10 +557,6 @@ impl DaemonInitPhase {
             binding_intake: Default::default(),
             spawn_task: None,
             spawn_verifications: HashMap::new(),
-            cloud_handle,
-            phone_home: self.phone_home,
-            relay_clients: HashMap::new(),
-            pane_watchers: HashMap::new(),
             pane_buffers: HashMap::new(),
             session_summarizer: super::runtime::session_summarizer::SessionSummarizer::new(
                 ai_enrichment,
@@ -586,7 +569,6 @@ impl DaemonInitPhase {
             terminal_exchange: Default::default(),
             next_ws_client_id: 0,
             relay_token: None,
-            web_pane_sizes: HashMap::new(),
             teams,
             notify_rx,
             dead_workers: std::collections::HashSet::new(),

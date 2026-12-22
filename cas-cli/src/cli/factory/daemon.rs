@@ -17,7 +17,6 @@ pub(super) fn execute_daemon(
     notify: bool,
     tabbed: bool,
     record: bool,
-    phone_home: bool,
     supervisor_cli: Option<cas_mux::SupervisorCli>,
     worker_cli: Option<cas_mux::SupervisorCli>,
     foreground: bool,
@@ -185,7 +184,6 @@ pub(super) fn execute_daemon(
         factory_config: config,
         foreground,
         boot_progress,
-        phone_home,
     };
 
     if daemon_config.boot_progress {
@@ -224,14 +222,12 @@ fn run_on_daemon_runtime<F: std::future::Future>(future: F) -> Result<F::Output>
 pub(super) fn execute_legacy_daemon(
     session_name: String,
     config: FactoryConfig,
-    phone_home: bool,
 ) -> Result<()> {
     let daemon_config = DaemonConfig {
         session_name,
         factory_config: config,
         foreground: true,
         boot_progress: false,
-        phone_home,
     };
     daemonize(daemon_config)
 }
@@ -240,7 +236,6 @@ pub(super) fn execute_legacy_daemon(
 pub(super) fn run_factory_with_daemon(
     session_name: String,
     config: FactoryConfig,
-    phone_home: bool,
 ) -> Result<()> {
     crate::ui::factory::validate_daemon_start(&session_name, &config.cwd)?;
     // macOS can crash when forking a multi-threaded process before exec.
@@ -261,7 +256,6 @@ pub(super) fn run_factory_with_daemon(
             factory_config: config,
             foreground: true,
             boot_progress: true,
-            phone_home,
         };
         daemonize(daemon_config)?;
 
@@ -313,7 +307,6 @@ pub(super) fn run_factory_with_daemon(
         config,
         supervisor_name.clone(),
         worker_names.clone(),
-        phone_home,
     )? {
         ForkFirstResult::Parent {
             session_name,
@@ -466,7 +459,6 @@ fn build_boot_profile(config: &FactoryConfig, worker_count: usize) -> String {
 pub(super) fn run_factory_with_daemon(
     _session_name: String,
     _config: FactoryConfig,
-    _phone_home: bool,
 ) -> Result<()> {
     bail!("Factory daemon mode is only supported on Unix systems")
 }

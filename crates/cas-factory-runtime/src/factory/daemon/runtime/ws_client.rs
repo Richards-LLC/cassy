@@ -769,7 +769,6 @@ impl FactoryDaemon {
             pane_ids.extend(client.pane_sizes.keys().cloned());
         }
         pane_ids.extend(self.dashboard_pane_ids());
-        pane_ids.extend(self.web_pane_sizes.keys().cloned());
 
         for pane_id in pane_ids {
             self.apply_effective_pane_size(&pane_id);

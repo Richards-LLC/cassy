@@ -8,6 +8,8 @@ use cas_types::{Agent, Task, TaskStatus, WorkTarget};
 use fs2::FileExt;
 use serde_json::{Value, json};
 
+use crate::git_evidence::landed;
+
 pub use crate::host::Application;
 
 // `default_branch`, `parent_branch`, `repo_context` and `repo_answers_to` share

@@ -1110,6 +1110,7 @@ async fn premerge_record_then_merge(rows: &[(&str, &str, Option<&str>, bool)]) {
         let request = verification_req(serde_json::json!({
             "action": "add", "task_id": task.id, "status": verdict,
             "summary": format!("{verdict} {row}"), "confidence": 1.0,
+            "coverage": r#"{"task goal":"findings"}"#,
             "dispatch_id": dispatch.id,
         }));
         let result = if let Some(child_id) = late_child {

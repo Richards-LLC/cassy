@@ -1035,7 +1035,7 @@ fn approve(task_id: &str, dispatch_id: String) -> VerificationAddRequest {
         status: "approved".to_string(),
         summary: "reviewed the delivered receipt".to_string(),
         confidence: Some(0.99),
-        coverage: None, coverage: None, issues: None,
+        coverage: None, issues: None,
         files_reviewed: Some("receipt-delivery.txt".to_string()),
         duration_ms: Some(5),
         verification_type: None,

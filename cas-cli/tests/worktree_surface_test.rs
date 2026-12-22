@@ -2811,6 +2811,7 @@ async fn cas_e051_required_verification_precedes_publication_without_blocking_ex
             .verification(Parameters(verification_req(serde_json::json!({
                 "action": "add", "task_id": task.id, "dispatch_id": dispatch.id,
                 "status": verdict, "summary": "Candidate publication ordering control",
+                "coverage": r#"{"criterion 1":"findings"}"#,
             }))))
             .await
             .unwrap();

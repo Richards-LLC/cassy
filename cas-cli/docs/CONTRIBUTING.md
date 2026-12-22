@@ -101,7 +101,7 @@ Before claiming a change done, workers must add one pre-close task-note line for
 
 ### Verification tiers and the spawn threshold
 
-Verifier improvements stay in the verdict; verifiers never file or request tasks. A supervisor staffs a follow-up for a reproduced defect affecting someone today, carrying `repro` and `affected` plus severity, reach and journey. Code-read findings remain theoretical P4 backlog, except theoretical money/data loss on a declared main journey is P2. Visible main-journey failures rank ahead of those hypotheses. `cas qa polish --epic <id>` lists an epic's warning findings by file at release prep, for one polish task per release or none. After a release's scope freeze, findings go to the next board unless they lose data, hide state or hurt someone today.
+Verifier improvements stay in the verdict; verifiers never file or request tasks. A supervisor staffs a follow-up for a reproduced defect affecting someone today, carrying `repro` and `affected` plus severity, reach and journey. Code-read findings remain theoretical P4 backlog, except theoretical money/data loss on a declared main journey is P2. Visible main-journey failures rank ahead of those hypotheses. `cas qa polish --range <last release>..HEAD` lists a release's review remarks, most serious first, at release prep, for one polish task per release or none; `--epic <id>` lists one epic's. After a release's scope freeze, findings go to the next board unless they lose data, hide state or hurt someone today.
 
 ### Factory worker MCP and credential access
 

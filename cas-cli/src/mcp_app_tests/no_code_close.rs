@@ -827,6 +827,94 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert!(!held(), "keep on the first rejection after an approval");
 }
 
+/// cas-200efa20: without a factory no supervisor can rule, so the session that
+/// owns the task does. A factory worker's own note still settles nothing.
+#[tokio::test]
+async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_200efa20() {
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture(&mut env, "main");
+    let repo = f.dir.path();
+    let config = f.cas_dir().join("config.toml");
+    std::fs::write(&config, std::fs::read_to_string(&config).unwrap().replace("enabled=false", "enabled=true")).unwrap();
+    env.remove("CAS_FACTORY_MODE");
+    env.remove("CAS_FACTORY_SESSION");
+    env.remove("CAS_AGENT_ROLE");
+    let agents = open_agent_store(&f.cas_dir()).unwrap();
+    for id in ["nocode-worker-session", "nocode-supervisor-session"] { agents.unregister(id).unwrap(); }
+    let session = |name: &str| {
+        agents.register(&Agent::new(format!("{name}-session"), name.into())).unwrap();
+        let core = CasCore::with_daemon(f.cas_dir(), None, None);
+        core.set_agent_id_for_testing(format!("{name}-session"));
+        CasService::new(core, None)
+    };
+    let solo = session("solo");
+    call(&solo, serde_json::json!({"action":"create", "title":"Repair the list", "task_type":"bug", "risk":"none"})).await;
+    let id = &open_task_store(&f.cas_dir()).unwrap().list(None).unwrap()[0].id;
+    call(&solo, serde_json::json!({"action":"start", "id":id})).await;
+    std::fs::write(repo.join("feature.rs"), "pub fn feature() {}\n").unwrap();
+    git(repo, &["add", "feature.rs"]);
+    git(repo, &["commit", "-qm", &format!("fix({id}): repair")]);
+    git(repo, &["push", "-q", "origin", "main"]);
+    let tip = git(repo, &["rev-parse", "HEAD"]);
+
+    let verdicts = CasCore::with_daemon(f.cas_dir(), None, None).open_verification_store().unwrap();
+    let reject = |round: &str| {
+        let mut verdict = cas_types::Verification::new(format!("ver-200e-{round}"), id.clone());
+        verdict.status = cas_types::VerificationStatus::Rejected;
+        verdicts.add(&verdict).unwrap();
+    };
+    let close = async |by: &CasService| {
+        match by.task(Parameters(serde_json::from_value(serde_json::json!({"action":"close", "id":id, "commit_receipt":tip, "reason":"Repair delivered"})).unwrap())).await {
+            Ok(result) => format!("{:?}", result.content),
+            Err(error) => error.message.to_string(),
+        }
+    };
+    let rule = async |by: &CasService, note: &str| call(by, serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":note})).await;
+    reject("1");
+    reject("2");
+    // A worker that lost its environment is still a worker on its own record.
+    let ordinary = agents.get("solo-session").unwrap();
+    for (role, session) in [(AgentRole::Worker, None), (AgentRole::Standard, Some("factory-a".to_string()))] {
+        let mut worker = ordinary.clone();
+        worker.role = role;
+        worker.factory_session = session;
+        agents.unregister("solo-session").unwrap();
+        agents.register(&worker).unwrap();
+        rule(&solo, "approach: simplify").await;
+        let refused = close(&solo).await;
+        assert!(crate::gates::codes_in(&refused).contains(&"G-172"), "{role}: {refused}");
+    }
+    agents.unregister("solo-session").unwrap();
+    agents.register(&ordinary).unwrap();
+
+    let held = |refused: String, choices: &[&str]| {
+        assert_eq!(crate::gates::codes_in(&refused), ["G-172"], "{refused}");
+        assert!(!refused.to_lowercase().contains("supervisor"), "{refused}");
+        for choice in choices { assert!(refused.contains(&format!("approach: {choice}")), "{refused}"); }
+    };
+    held(close(&solo).await, &["keep <why", "simplify", "drop"]);
+    rule(&solo, "approach: keep the list is needed").await;
+    let reviewed = close(&solo).await;
+    assert_eq!(crate::gates::codes_in(&reviewed), ["G-68"], "a normal review: {reviewed}");
+    reject("3");
+    rule(&solo, "approach: keep the list is needed").await;
+    held(close(&solo).await, &["simplify", "drop"]);
+    // A later session rules only once the first has ended and no supervisor is live.
+    let next = session("next");
+    rule(&next, "approach: simplify").await;
+    held(close(&next).await, &["simplify", "drop"]);
+    agents.unregister("solo-session").unwrap();
+    agents.register(&Agent::new_with_role("live-supervisor".into(), "supervisor".into(), AgentRole::Supervisor)).unwrap();
+    rule(&next, "approach: simplify").await;
+    let refused = close(&next).await;
+    assert!(refused.contains("SUPERVISOR DECISION"), "{refused}");
+    agents.unregister("live-supervisor").unwrap();
+    held(close(&next).await, &["simplify", "drop"]);
+    rule(&next, "approach: simplify").await;
+    let reviewed = close(&next).await;
+    assert_eq!(crate::gates::codes_in(&reviewed), ["G-68"], "a normal review: {reviewed}");
+}
+
 /// Ordinary parks must make all close-reason proof portable before handing
 /// the delivery to a verifier on another machine (cas-dae1).
 #[tokio::test(flavor = "multi_thread")]

@@ -194,6 +194,12 @@ async fn sync_names_an_unsaved_knowledge_page_and_full_brings_it_back_cas_a272()
         })))
         .mount(&server)
         .await;
+    // `--full` confirms the team registration again.
+    Mock::given(method("GET")).and(path(format!("/api/teams/{team}/projects")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"projects": [{
+            "id": "project-uuid-1", "canonical_id": "cli-unsaved", "name": "Unsaved",
+            "contributor_count": 1, "memory_count": 0,
+        }]}))).mount(&server).await;
     // Cloud sends the page to a pull without `since`, and nothing after that.
     let page = cas_store::KnowledgePage::new("cas-kn900", "architecture", "Lost Page");
     let record = crate::cloud::KnowledgePageRecord::from_page_for_project(

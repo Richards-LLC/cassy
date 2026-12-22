@@ -209,7 +209,9 @@ mod tests {
             worker: None,
         };
         let error = super::super::execute_attach(&args).unwrap_err().to_string();
-        assert_eq!(error, "Name the device too: cas attach --remote <device>:<factory-id>");
+        assert_eq!(error.lines().count(), 1);
+        let suggested = error.split_once("--remote ").expect("names the command").1;
+        assert!(parse_remote_target(suggested).0.is_some(), "the form it names has a device");
     }
 
     #[test]

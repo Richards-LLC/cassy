@@ -83,7 +83,7 @@ pub const BUILTIN_AGENTS: &[BuiltinFile] = &[
 ];
 
 mod codex_reviewer;
-pub use codex_reviewer::codex_reviewer_text;
+pub use codex_reviewer::{ReviewerText, codex_reviewer_text};
 
 /// Native Codex roles. The TOML projection is generated from the shared
 /// verifier body and its Codex wording by `scripts/gen-builtin-reference-history.sh`; Markdown
@@ -8777,8 +8777,8 @@ This is the body content."#;
         let role: toml::Value = toml::from_str(&shipped).unwrap();
         assert_eq!(role["name"].as_str(), Some("task-verifier"));
         assert!(role["developer_instructions"].as_str().unwrap().contains(&codex_reviewer_text(
-            include_str!("../../../cas-cli/src/builtins/agents/task-verifier.body.md")
-        )));
+            ReviewerText::CriteriaVerifier, include_str!("../../../cas-cli/src/builtins/agents/task-verifier.body.md")
+        ).unwrap()));
         assert_eq!(sync_all_codex_builtins(&codex_dir).unwrap().agents_updated, 0);
         assert!(result.skills_updated > 0);
         assert_eq!(

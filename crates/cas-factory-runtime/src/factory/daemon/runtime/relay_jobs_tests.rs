@@ -2070,7 +2070,7 @@ pub async fn verifier_launch_survives_its_requester_exiting_cas_5f88() {
     assert_eq!(std::fs::read_to_string(starts).unwrap(), pids);
 }
 
-/// cas-0e5bcabf: at 7:24 AM on Dec 22 the daemon re-executed itself for 5.18.0
+/// cas-0e5bcabf: at 7:24 AM on Dec 22 the daemon re-executed itself for a new release
 /// while a reviewer ran. The reviewer finished two minutes later and nothing
 /// read its verdict, because the daemon's pid and start time never changed.
 /// The new image waits for a reviewer still running, until its deadline.

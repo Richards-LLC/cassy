@@ -34,3 +34,32 @@ pub fn install_in(dir: &Path, cas: &Path) -> io::Result<()> {
     std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o755))?;
     std::fs::rename(staging, path)
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::test_env_guard::TestEnvGuard;
+    use crate::{Pty, PtyConfig};
+
+    /// cas-3b4e: a test run pointed the machine's `gh` at its libtest binary.
+    #[tokio::test]
+    async fn an_agent_launched_by_another_program_leaves_gh_alone_cas_3b4e() {
+        let env = TestEnvGuard::temp_home();
+        let gh = env.home().join(".cas/bin/gh");
+        let launch = || {
+            Pty::spawn("w", PtyConfig {
+                command: "true".into(),
+                env: vec![("CAS_AGENT_NAME".into(), "w".into())],
+                ..PtyConfig::default()
+            })
+            .unwrap()
+        };
+
+        drop(launch());
+        assert!(!gh.exists(), "{}", std::fs::read_to_string(&gh).unwrap());
+
+        super::install_in(gh.parent().unwrap(), "/usr/local/bin/cas".as_ref()).unwrap();
+        let installed = std::fs::read(&gh).unwrap();
+        drop(launch());
+        assert_eq!(std::fs::read(&gh).unwrap(), installed);
+    }
+}

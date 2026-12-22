@@ -1,10 +1,9 @@
 //! Unmerged-commit counts, delivery branch resolution and no-delivery measurement.
 use super::*;
 
-mod lane;
-pub use lane::{published_tip, pushed_continuation, task_delivery_branch, task_delivery_branch_matches};
-pub(crate) use lane::remote_branch_name;
-pub(super) use lane::{handoff_prior_holders, task_delivery_branch_candidates};
+pub use cas_landing::delivery_branch::{published_tip, pushed_continuation, task_delivery_branch, task_delivery_branch_matches};
+pub(crate) use cas_landing::delivery_branch::remote_branch_name;
+pub(super) use cas_landing::delivery_branch::{handoff_prior_holders, task_delivery_branch_candidates};
 
 /// cas-e74c: count commits on `commit_ish` that are not on `parent_branch`
 /// AND either fall inside this task's work cycle (committer date at or after

@@ -1,8 +1,7 @@
 //! Commit receipt windows and validation, close notes and the zero-commit close gate.
 use super::*;
 
-mod landed;
-pub use landed::{commit_is_merged_into_parent, find_squash_tree_match};
+pub use cas_landing::landed_commit::{commit_is_merged_into_parent, find_squash_tree_match};
 
 // ---------------------------------------------------------------------------
 // cas-8f8f: epic-close per-child merge-state gate + diagnostic

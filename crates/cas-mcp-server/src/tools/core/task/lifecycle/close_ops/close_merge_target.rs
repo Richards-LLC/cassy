@@ -1,12 +1,11 @@
 //! Merge reality, close repo root, epic shipping, work target and System B worktree resolution.
 use super::*;
 
-mod close_target;
-pub use close_target::{
+pub use cas_landing::close_target::{
     effective_close_work_target, freshest_target_ref, resolve_close_gate_repo_root,
     resolve_close_parent_branch,
 };
-pub(super) use close_target::{resolve_close_gate_default_branch, resolve_standalone_merge_target};
+pub(super) use cas_landing::close_target::{resolve_close_gate_default_branch, resolve_standalone_merge_target};
 
 // ---------------------------------------------------------------------------
 // cas-762e (B2): factory branch merge-reality gate

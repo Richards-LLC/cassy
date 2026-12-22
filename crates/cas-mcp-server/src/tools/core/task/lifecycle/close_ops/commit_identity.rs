@@ -1,12 +1,11 @@
 //! Task commit identity, attribution and clean-tree and branch-violation receipts.
 use super::*;
 
-mod task_commits;
-pub use task_commits::{
+pub use cas_landing::commit_identity::{
     CANDIDATE_COMMIT_PREFIX, TaskCommitIdentity, commit_is_task_attributable,
     delivery_tip_belongs_to_task, message_references_task, task_commit_identity,
 };
-pub(super) use task_commits::commit_ids_match;
+pub(super) use cas_landing::commit_identity::commit_ids_match;
 
 /// A single additive-only violation: a file whose git status indicates it
 /// was modified, deleted, or renamed relative to HEAD.

@@ -5,8 +5,7 @@ use cas_types::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
-mod receipt;
-pub use receipt::{close_cycle_verdict, current, receipt_cycle};
+pub use cas_landing::verification_cycle::{close_cycle_verdict, current, receipt_cycle};
 
 fn connection(root: &Path) -> Result<Connection, String> {
     crate::qa_batch::release_close::read_connection(root)

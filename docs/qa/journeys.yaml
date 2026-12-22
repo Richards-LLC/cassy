@@ -4930,6 +4930,11 @@ journeys:
   - cas-cli/src/cli/factory/worktree_ops.rs
   - crates/cas-mcp-server/src/tools/core/workflow/premerge_verification.rs
   - crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/**
+  - crates/cas-landing/src/branch_ci.rs
+  - crates/cas-landing/src/branch_ci/**
+  - crates/cas-landing/src/merge_target.rs
+  - crates/cas-landing/src/merge_target/**
+  - crates/cas-landing/src/verification_cycle.rs
   - crates/cas-types/src/verification.rs
   - crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs
   - crates/cas-mcp-server/src/tools/service/mutation_receipt.rs
@@ -4957,6 +4962,7 @@ journeys:
   - cas-cli/src/ops/workflow_host.rs
   - crates/cas-workflow/src/host.rs
   - crates/cas-mcp-server/src/tools/core/task/lifecycle/review_tier.rs
+  - crates/cas-landing/src/review_tier.rs
   - crates/cas-workflow/src/factory_worker_check.rs
   - crates/cas-workflow/src/factory_worker_check/**
   - scripts/worker-proof-guards.py
@@ -4971,6 +4977,18 @@ journeys:
   - crates/cas-delivery/src/deliverable/pairs.rs
   - crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops.rs
   - crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/**
+  - crates/cas-landing/src/close_refusal.rs
+  - crates/cas-landing/src/close_target.rs
+  - crates/cas-landing/src/close_target/**
+  - crates/cas-landing/src/commit_identity.rs
+  - crates/cas-landing/src/commit_identity/**
+  - crates/cas-landing/src/delivery_branch.rs
+  - crates/cas-landing/src/delivery_branch/**
+  - crates/cas-landing/src/delivery_git.rs
+  - crates/cas-landing/src/generated_output.rs
+  - crates/cas-landing/src/landed_commit.rs
+  - crates/cas-landing/src/landed_commit/**
+  - crates/cas-landing/src/other_task.rs
   - crates/cas-mcp-server/src/tools/core/task/recover_delivery.rs
   - crates/cas-mcp-server/src/tools/core/task/update.rs
   - crates/cas-mcp-server/src/tools/core/task/update/proof_scope.rs
@@ -5058,6 +5076,7 @@ journeys:
   - crates/cas-mcp-server/src/tools/core/task/lifecycle/epic_lane.rs
   - crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/task_attribution.rs
   - crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/task_attribution/**
+  - crates/cas-landing/src/other_task.rs
   - crates/cas-factory-ops/src/worktree/git/branch_ops.rs
   - crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_workers.rs
   - crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_workers/**

@@ -11,8 +11,7 @@
 //! approvals; a batch QA ledger never supplies code-review authority.
 use cas_types::{Task, TaskType};
 
-mod paths;
-pub use paths::{FORCE_VERIFIER_LABEL, VerificationTier, tier_for_paths};
+pub use cas_landing::review_tier::{FORCE_VERIFIER_LABEL, VerificationTier, tier_for_paths};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TierDecision {

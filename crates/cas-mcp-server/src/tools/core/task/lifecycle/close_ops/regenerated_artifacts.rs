@@ -1,9 +1,8 @@
 //! Regenerated build artifacts, promoted fragments and target-identical delivered paths.
 use super::*;
 
-mod generated;
-pub use generated::{REFERENCE_HISTORY_LEDGER, release_generated_output};
-pub(super) use generated::regenerable_build_artifact;
+pub use cas_landing::generated_output::{REFERENCE_HISTORY_LEDGER, release_generated_output};
+pub(super) use cas_landing::generated_output::regenerable_build_artifact;
 
 /// Per-task close-time guard: reject `task.close` when the worker's
 /// `factory/<assignee>` branch carries commits not present on the

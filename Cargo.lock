@@ -1163,6 +1163,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "cas-landing"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cas-factory-ops",
+ "cas-project",
+ "cas-repo-facts",
+ "cas-runtime",
+ "cas-store",
+ "cas-types",
+ "chrono",
+ "rmcp",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "cas-mcp"
 version = "5.20.0"
 dependencies = [
@@ -1190,6 +1210,7 @@ dependencies = [
  "cas-delivery",
  "cas-factory",
  "cas-factory-ops",
+ "cas-landing",
  "cas-mcp",
  "cas-mux",
  "cas-project",

@@ -2,7 +2,7 @@
 
 use cas_types::{Task, TaskStatus};
 
-use super::super::commit_identity::commit_ids_match;
+use crate::commit_identity::commit_ids_match;
 use crate::git_evidence::{git_commit_is_ancestor, git_ref_exists, is_safe_git_refname};
 
 /// cas-e33f (GH #1004): agents that held this task before a transfer,

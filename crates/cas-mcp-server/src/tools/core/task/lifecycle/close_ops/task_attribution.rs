@@ -5,10 +5,9 @@ use std::collections::HashSet;
 use std::path::Path;
 use crate::bounded_process::Command;
 
-mod other_task;
-pub use other_task::commit_claims_another_task;
-pub(super) use other_task::authorized_merge_parents;
-use other_task::{claims_another_task, references_foreign_task, subject_claims_another_task};
+pub use cas_landing::other_task::commit_claims_another_task;
+pub(super) use cas_landing::other_task::authorized_merge_parents;
+use cas_landing::other_task::{claims_another_task, references_foreign_task, subject_claims_another_task};
 
 #[derive(Debug)]
 struct DeliveryRange {

@@ -7,10 +7,9 @@ use cas_types::TaskStatus;
 use rmcp::model::CallToolResult;
 use serde_json::Value;
 
-mod recorded;
-pub use recorded::{BATCH_CLOSE_RULE, current, key};
-pub(super) use recorded::from_state;
-use recorded::input_digest;
+pub use cas_landing::close_refusal::{BATCH_CLOSE_RULE, current, key};
+pub(super) use cas_landing::close_refusal::from_state;
+use cas_landing::close_refusal::input_digest;
 
 /// Give an actual gate a machine identity at its rejecting branch. Ordinary
 /// parameter errors and park handoffs never acquire a gate identity here.

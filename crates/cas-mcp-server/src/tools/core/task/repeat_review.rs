@@ -12,8 +12,7 @@ use rmcp::model::ErrorCode;
 use crate::error::CasError;
 use crate::store::{AgentStore, detect::open_sqlite_agent_store};
 
-mod hold;
-pub use hold::{is_repair_hold, mismatch_brief};
+pub use cas_landing::repair_hold::{is_repair_hold, mismatch_brief};
 
 /// Supply optional whole-flow review evidence to MCP lease previews.
 pub(crate) fn open_agent_store_with_review(

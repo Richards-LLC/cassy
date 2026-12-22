@@ -5,8 +5,8 @@ use std::path::Path;
 
 use cas_types::Task;
 
-use super::super::commit_identity::{TaskCommitIdentity, message_references_task};
-use super::super::delivery_git::text as git_text;
+use crate::commit_identity::{TaskCommitIdentity, message_references_task};
+use crate::delivery_git::text as git_text;
 use crate::git_evidence::{git_commit_is_ancestor, is_safe_git_refname};
 
 pub fn references_foreign_task(message: &str, identity: &TaskCommitIdentity) -> bool {

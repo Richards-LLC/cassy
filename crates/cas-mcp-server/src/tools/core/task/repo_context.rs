@@ -15,10 +15,9 @@ use cas_repo_facts::repo_context::{
     repo_identities, selector_for_repo, validate_binding,
 };
 
-mod task_target;
-pub use task_target::{effective_task_work_target, resolve_default_branch};
-pub(crate) use task_target::effective_epic_ref;
-use task_target::git_checkout_layout;
+pub use cas_landing::task_target::{effective_task_work_target, resolve_default_branch};
+pub(crate) use cas_landing::task_target::effective_epic_ref;
+use cas_landing::task_target::git_checkout_layout;
 
 pub(crate) fn landed_task_warning(context: &RepoContext, task_id: &str) -> Option<String> {
     let branch = cas_runtime::git_evidence::normalize_external_target_branch(&context.target_branch);

@@ -3,9 +3,8 @@
 
 use super::*;
 
-mod declared;
-pub use declared::{ResolvedSystemBMergeTarget, lead_only_branch, lead_only_merge_target};
-pub(super) use declared::declared_system_b_merge_target;
+pub use cas_landing::merge_target::{ResolvedSystemBMergeTarget, lead_only_branch, lead_only_merge_target};
+pub(super) use cas_landing::merge_target::declared_system_b_merge_target;
 
 pub(super) fn run_git(dir: &Path, args: &[&str]) -> Result<(), String> {
     let output = crate::bounded_process::Command::new("git").args(args).current_dir(dir).output()

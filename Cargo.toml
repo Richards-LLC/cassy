@@ -23,6 +23,7 @@ members = [
     "crates/cas-cloud",
     "crates/cas-repo-facts",
     "crates/cas-factory-ops",
+    "crates/cas-landing",
     "crates/cas-workflow",
     "crates/cas-delivery",
     "crates/cas-sessions",

@@ -15,7 +15,7 @@ pub mod task_attribution;
 pub use task_attribution::squash_receipt_qa_anchor;
 mod evidence_only;
 pub mod delivery_evolution;
-mod delivery_git;
+use cas_landing::delivery_git;
 mod gate_allocations;
 mod snapshot_approval;
 mod rule_references;

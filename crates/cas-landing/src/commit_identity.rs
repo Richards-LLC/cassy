@@ -3,7 +3,7 @@
 
 use cas_types::Task;
 
-use super::super::task_attribution::authorized_merge_parents;
+use crate::other_task::authorized_merge_parents;
 use crate::git_evidence::git_commit_is_ancestor;
 
 /// cas-9596 (GH #82): evidence that a commit belongs to one task, regardless

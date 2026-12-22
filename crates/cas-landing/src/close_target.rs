@@ -61,7 +61,7 @@ pub fn resolve_close_gate_repo_root(
 
 /// The default branch for close-time merge enforcement, refusing under G-38.
 pub fn resolve_close_gate_default_branch(repo_path: &std::path::Path) -> Result<String, String> {
-    crate::tools::core::task::repo_context::resolve_default_branch(repo_path).map_err(|reason| {
+    crate::task_target::resolve_default_branch(repo_path).map_err(|reason| {
         crate::gates::tag("G-38", format!("⚠️ CLOSE GATE DEFAULT BRANCH ERROR\n\n{reason}"))
     })
 }
@@ -117,7 +117,7 @@ pub fn effective_close_work_target(
     {
         return Some(target.clone());
     }
-    crate::tools::core::task::repo_context::effective_task_work_target(task, parent_epic)
+    crate::task_target::effective_task_work_target(task, parent_epic)
 }
 
 /// cas-7efe: the single, authoritative parent-branch resolution policy for

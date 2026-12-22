@@ -64,7 +64,7 @@ pub fn declared_system_b_merge_target(
     // epic scope rather than a deliberate task lane. The live epic branch
     // must therefore win for merge just as it does for task creation/spawn.
     let target_is_epic_default = epic.is_some_and(|epic| {
-        crate::tools::core::task::repo_context::default_child_work_target_from_epic(task, epic)
+        cas_repo_facts::repo_context::default_child_work_target_from_epic(task, epic)
             .is_some()
     });
     if let Some(target) = target.filter(|_| !target_is_epic_default) {
@@ -80,7 +80,7 @@ pub fn declared_system_b_merge_target(
     }
 
     let epic = epic?;
-    if let Some(branch) = crate::tools::core::task::repo_context::effective_epic_branch(epic)
+    if let Some(branch) = cas_repo_facts::repo_context::effective_epic_branch(epic)
         .filter(|_| epic.branch.as_deref().is_some_and(|branch| !branch.trim().is_empty()))
     {
         return Some(ResolvedSystemBMergeTarget {
@@ -123,7 +123,7 @@ pub fn lead_only_merge_target(
     task_store: &dyn cas_store::TaskStore,
     task: &cas_types::Task,
 ) -> Option<String> {
-    use crate::tools::core::task::repo_context;
+    use cas_repo_facts::repo_context;
     let session = cas_root.parent().unwrap_or(cas_root).to_path_buf();
     let repo = match task.deliverables.work_target.as_ref() {
         Some(target) if !repo_context::repo_answers_to(&session, &target.repo_selector) => {
@@ -140,7 +140,7 @@ pub fn lead_only_merge_target(
         .map(|target| target.branch)
         .or_else(|| crate::config::Config::configured_epic_base_branch(&repo))
         .or_else(|| git.default_branch().ok())?;
-    let branch = repo_context::effective_epic_ref(cas_root, &branch);
+    let branch = crate::task_target::effective_epic_ref(cas_root, &branch);
     lead_only_branch(&git, &branch).ok()?.then_some(branch)
 }
 

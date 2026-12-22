@@ -5,7 +5,7 @@
 //! before any test thread, so no caller sees the operations without it.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 use cas_factory::{CapabilityEvidence, RouteIdentity};

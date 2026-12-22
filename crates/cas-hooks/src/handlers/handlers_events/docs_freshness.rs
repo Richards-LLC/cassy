@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
-use crate::integration;
 
 pub struct Measurement {
     pub root: PathBuf,

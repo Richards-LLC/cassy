@@ -1,7 +1,7 @@
 //! Ports for delivery and review evidence owned by the application.
 
 use cas_types::{Task, WorkTarget};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub use crate::host::Application;
 

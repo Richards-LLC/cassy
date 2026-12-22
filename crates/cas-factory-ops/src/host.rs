@@ -14,7 +14,7 @@ use cas_factory::{CapabilityEvidence, RouteIdentity};
 use cas_pty::{Harness, HarnessConformanceReceipt};
 use cas_runtime::bounded_process::Deadline;
 use cas_store::{AgentStore, ProductionCandidate, TaskStore};
-use cas_types::{Agent, Rule, Task, WorkTarget};
+use cas_types::{Agent, Rule, Task};
 
 use crate::factory_preflight::BinaryObservation;
 use crate::qa_registry::Safety;

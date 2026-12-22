@@ -1,6 +1,6 @@
 //! Application policies supplied to artifact and factory operations.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use cas_store::AgentStore;
 

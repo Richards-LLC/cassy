@@ -1,5 +1,5 @@
 //! Bind the factory app's callbacks to Cassy's production services.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use cas_mux::SupervisorCli;

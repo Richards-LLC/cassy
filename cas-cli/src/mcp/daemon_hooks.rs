@@ -11,7 +11,6 @@ use cas_store::{
 };
 use cas_types::{
     Agent, Task, TaskCloseRefusal, TaskType, Verification, VerificationDispatch, VerificationType,
-    WorkTarget,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;

@@ -1,6 +1,6 @@
 //! Explicit recovery of a dead worker's exact committed work. Publishing uses
 //! the authenticated successor's own ref and the normal private Git guard.
-use std::{any::Any, path::{Path, PathBuf}, time::Duration};
+use std::{any::Any, path::Path, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use cas_types::{Agent, AgentRole, AgentStatus, ClaimResult, TaskLease};

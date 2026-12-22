@@ -3,8 +3,8 @@
 //! and standalone spawn helpers that run without a FactoryApp instance use it.
 
 use cas_store::{AgentStore, TaskStore};
-use cas_types::{Agent, Task, TaskBlockedHold, WorkTarget};
-use std::path::{Path, PathBuf};
+use cas_types::{Agent, Task, TaskBlockedHold};
+use std::path::Path;
 use std::sync::OnceLock;
 
 static HOST: crate::host_slot::Slot<dyn Host> = OnceLock::new();

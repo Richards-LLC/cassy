@@ -455,6 +455,9 @@ esac
              '#[test] fn guard() { for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() { let _ = entry; } }\n'),
             ("fixture-paths-src", "crates/cas-core/tests/reads.rs",
              '#[test] fn reads() { let dir = env!("CARGO_MANIFEST_DIR"); let _ = std::fs::read_to_string(format!("{dir}/x")); }\n'),
+            # cas-e8d7: a concat!ed script path from a hosted archive, run on a shard.
+            ("fixture-paths-src", "crates/cas-core/src/script_tests.rs",
+             '#[test] fn runs() { let ci = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/x.sh"); let _ = ci; }\n'),
         ]
         for row, path, body in cases:
             with self.subTest(row=row):

@@ -43,7 +43,7 @@ fn extract_agent_id(output: &std::process::Output) -> Option<String> {
 
 /// Helper to extract task ID from command output
 fn extract_task_id(output: &str) -> Option<String> {
-    let re = regex::Regex::new(r"(cas-[a-f0-9]{4})").ok()?;
+    let re = regex::Regex::new(r"(cas-[a-f0-9]{4,16})").ok()?;
     re.captures(output)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string())

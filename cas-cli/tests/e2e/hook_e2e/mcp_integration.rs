@@ -95,7 +95,7 @@ fn test_mcp_stop_hook_blocks_incomplete_epic() {
 
 /// Helper to extract CAS task ID from text (cas-XXXX format)
 fn extract_cas_id(text: &str) -> Option<String> {
-    let re = regex::Regex::new(r"(cas-[a-f0-9]{4})").ok()?;
+    let re = regex::Regex::new(r"(cas-[a-f0-9]{4,16})").ok()?;
     re.captures(text)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string())

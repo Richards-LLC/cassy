@@ -196,7 +196,7 @@ fn result_text(response: &Value) -> String {
 fn extract_task_id(text: &str) -> String {
     text.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-'))
         .find(|word| {
-            word.len() == 8
+            (8..=20).contains(&word.len())
                 && word.starts_with("cas-")
                 && word[4..].chars().all(|ch| ch.is_ascii_hexdigit())
         })

@@ -473,7 +473,15 @@ impl CasCore {
         state: Option<&serde_json::Value>,
         include_criteria: bool,
     ) -> Result<TaskReadDetails, McpError> {
-        let mut fields = vec![("Branch", task_branch(task).into()), ("Target", target)];
+        let mut fields = Vec::new();
+        if let Ok(clashes) = crate::cloud::SyncQueue::open_read_only(&self.cas_root)
+            .and_then(|queue| queue.pull_id_collisions(Some(&task.id)))
+        {
+            fields.extend(clashes.into_iter().map(|(id, other)| {
+                ("ID CLASH", format!("links and messages naming {id} may mean another machine's task, {other:?}"))
+            }));
+        }
+        fields.extend([("Branch", task_branch(task).into()), ("Target", target)]);
         if let Some(lease) = self
             .open_agent_store()?
             .get_lease(&task.id)
@@ -588,7 +596,7 @@ impl CasCore {
             target,
             task_branch(&task),
         );
-        for label in ["Active lease", "Latest close refusal"] {
+        for label in ["ID CLASH", "Active lease", "Latest close refusal"] {
             if let Some(value) = details.value(label) {
                 output.push_str(&format!("{label}: {value}\n"));
             }
@@ -1541,6 +1549,27 @@ mod tests {
             .filter_map(|line| line.strip_prefix("- ["))
             .map(|line| line.split(']').next().unwrap().to_string())
             .collect()
+    }
+
+    /// cas-b885: showing an id that two tasks use names the other task.
+    #[tokio::test]
+    async fn show_names_the_other_task_parked_under_the_same_id() {
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        let task = cas_types::Task::new("cas-83ff".into(), "Local task".into());
+        core.open_task_store().unwrap().add(&task).unwrap();
+        let queue = crate::cloud::SyncQueue::open(&root).unwrap();
+        queue.init().unwrap();
+        let row = r#"{"row":{"title":"Peer task"}}"#;
+        queue
+            .record_conflict("task", &task.id, row, "local", crate::cloud::PULL_ID_COLLISION, None, None)
+            .unwrap();
+
+        let request = serde_json::from_value(serde_json::json!({ "id": task.id })).unwrap();
+        let text = list_text(core.cas_task_show(Parameters(request)).await.unwrap());
+        assert!(text.contains("Local task") && text.contains("Peer task"), "{text}");
     }
 
     #[tokio::test]

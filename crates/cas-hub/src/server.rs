@@ -1811,7 +1811,7 @@ pub async fn handle_client_message(
         let detail = Some(serde_json::json!({"client_ref": client_ref, "confirmed": confirmed}).to_string());
         // A refused unconfirmed command must leave a denied row, not a
         // dangling "requested" with no outcome.
-        if factory_host().needs_confirmation(*command) && !*confirmed {
+        if command.needs_confirmation() && !*confirmed {
             store.audit_operation(context, "denied", &action, scope, session, detail, now)?;
             anyhow::bail!("This command needs confirmation.");
         }
@@ -2125,7 +2125,7 @@ pub fn admit_correlated_daemon_frame(
         if context.device_id != receipt.device_id { return false; }
         if pending.get(&(session.to_owned(), receipt.client_ref.clone())) != Some(&PendingRefKind::SupervisorCommand) { return false; }
         let detail = serde_json::json!({"client_ref": receipt.client_ref, "command": receipt.command, "phase": receipt.phase}).to_string();
-        if store.audit_operation(context, factory_host().audit_outcome(&receipt.phase), "supervisor_command_receipt", Scope::PaneRead, session, Some(detail), chrono::Utc::now()).is_err() { return false; }
+        if store.audit_operation(context, receipt.phase.audit_outcome(), "supervisor_command_receipt", Scope::PaneRead, session, Some(detail), chrono::Utc::now()).is_err() { return false; }
     }
     match correlate_daemon_frame(pending, session, bytes) {
         Correlation::Refused => false,

@@ -8,15 +8,10 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
+use crate::factory_wire::protocol::{OperatorReplyPayload, OperatorTurnKind};
 use crate::host::Application;
 
 pub trait FastLaneWalkHooks {
-    fn operator_ask_payload(
-        &self,
-        message: String,
-        summary: String,
-        options: Vec<String>,
-    ) -> serde_json::Result<String>;
     fn delivery_repo_target(
         &self,
         root: &Path,
@@ -171,11 +166,20 @@ pub fn ask(
     let summary = format!("Failed hotfix QA walk: {}", task.id);
     let queue = crate::store::open_prompt_queue_store(root)?;
     let key = format!("fast-lane-walk:{}:{merge}", task.id);
-    let payload = Application.operator_ask_payload(
+    let payload = serde_json::to_string(&OperatorReplyPayload {
+        answered_ids: Vec::new(),
+        schema_version: 2,
+        reply_to: None,
         message,
-        summary.clone(),
-        vec!["Revert".into(), "Fix-forward".into()],
-    )?;
+        summary: summary.clone(),
+        device_id: "*".into(),
+        operator_label: None,
+        kind: OperatorTurnKind::Ask,
+        options: vec!["Revert".into(), "Fix-forward".into()],
+        attachments: Vec::new(),
+        reply_to_session: None,
+        task_id: None,
+    })?;
     let ask = queue
         .record_operator_turn(&cas_store::OperatorTurn {
             source: "supervisor",

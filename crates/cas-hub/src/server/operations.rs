@@ -104,7 +104,7 @@ pub(super) async fn end_session<R: SessionReadModel>(
         let result = (state.hooks.end_session)(&birth)?;
         // Check the original process even if shutdown already removed its metadata.
         anyhow::ensure!(
-            !host.daemon_identity_is_live(&birth),
+            !crate::hub::factory_wire::daemon_identity_is_live(&birth),
             "The session is still running."
         );
         Ok::<_, anyhow::Error>(result)

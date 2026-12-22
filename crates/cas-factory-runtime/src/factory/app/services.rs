@@ -3,8 +3,7 @@
 //! and standalone spawn helpers that run without a FactoryApp instance use it.
 
 use cas_store::{AgentStore, TaskStore};
-use cas_types::{Agent, Task, TaskBlockedHold, TaskStatus, WorkTarget};
-use chrono::{DateTime, Utc};
+use cas_types::{Agent, Task, TaskBlockedHold, WorkTarget};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -51,16 +50,6 @@ pub trait Host: Send + Sync {
     fn block_hold(&self, store: &dyn TaskStore, id: &str)
     -> Result<Option<TaskBlockedHold>, String>;
     fn answered_blocker(&self, root: &Path, worker: &str, recipient: &str) -> bool;
-    fn reset_note(
-        &self,
-        at: DateTime<Utc>,
-        status: TaskStatus,
-        assignee: Option<&str>,
-        forced: bool,
-        reason: &str,
-    ) -> String;
-
-    fn background_active(&self, pid: u32) -> bool;
     fn retire_dead_worker(
         &self,
         root: &Path,

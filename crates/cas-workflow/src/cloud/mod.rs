@@ -41,8 +41,6 @@ pub trait CloudWorkflowHooks {
 
     /// Peer mailbox: whether `message` carries a legacy premerge approval.
     fn peer_legacy_approval(&self, message: &peer_mailbox::ClaimedPeerMessage) -> bool;
-    /// Peer mailbox: whether a registered supervisor's process and heartbeat are live.
-    fn peer_supervisor_is_live(&self, agent: &cas_types::Agent, stale_secs: i64) -> bool;
     /// Peer mailbox: a queued peer send was committed under `reference`.
     fn peer_message_committed(&self, reference: &str);
     /// Peer mailbox: the transcript `agent` wrote in `session`, and its harness.

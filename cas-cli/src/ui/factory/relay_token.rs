@@ -4,9 +4,7 @@ pub use cas_factory_runtime::factory::relay_token::*;
 
 use std::path::{Path, PathBuf};
 
-use super::daemon::runtime::supervisor_commands::Birth;
 use super::model_catalog::{self, ModelList};
-use super::supervisor_commands::{SupervisorCommand, SupervisorCommandPhase};
 use super::{EndedSession, SessionInfo, SessionManager, SessionMetadata};
 use crate::hub::factory_hooks::HubFactoryHooks;
 use cas_mux::SupervisorCli;
@@ -52,28 +50,8 @@ impl HubFactoryHooks for HubFactoryHost {
         SessionManager::for_home_read_only(home).list_sessions_read_only()
     }
 
-    fn project_worker_names(&self, session: &SessionInfo) -> Vec<String> {
-        session.project_worker_names()
-    }
-
     fn recorded_birth(&self, session: &str) -> Option<SessionMetadata> {
         SessionManager::new().recorded_birth(session)
-    }
-
-    fn daemon_identity_is_live(&self, birth: &SessionMetadata) -> bool {
-        super::daemon_identity_is_live(birth)
-    }
-
-    fn command_matches_birth(&self, saved: &Birth, birth: &SessionMetadata) -> bool {
-        saved.matches(&Birth::of(birth))
-    }
-
-    fn needs_confirmation(&self, command: SupervisorCommand) -> bool {
-        command.needs_confirmation()
-    }
-
-    fn audit_outcome(&self, phase: &SupervisorCommandPhase) -> &'static str {
-        phase.audit_outcome()
     }
 
     fn relay_token(&self, root: &Path, session: &str) -> Option<String> {
@@ -90,14 +68,6 @@ impl HubFactoryHooks for HubFactoryHost {
 
     fn wake_daemon_after_enqueue(&self, root: &Path) {
         super::daemon::runtime::delivery::wake_daemon_after_enqueue(root);
-    }
-
-    fn secret_turn_kind(&self) -> &'static str {
-        super::OperatorTurnKind::Secret.as_str()
-    }
-
-    fn valid_secret_name(&self, name: &str) -> bool {
-        super::valid_secret_name(name)
     }
 
     fn model_list(&self, cli: SupervisorCli, dir: Option<&Path>, gateway_root: Option<&Path>) -> Option<ModelList> {

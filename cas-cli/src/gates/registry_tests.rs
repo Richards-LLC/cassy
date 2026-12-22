@@ -79,6 +79,20 @@ fn test_shape_gate_codes_match_generated_registry() {
     assert_eq!(actual, expected);
 }
 
+/// Splitting a file keeps its old path alive, so a path check cannot see a
+/// merge gate leave strict review. The gate's own registration can.
+#[test]
+fn every_merge_admission_gate_gets_strict_review() {
+    use crate::mcp::tools::core::task::lifecycle::review_tier::{VerificationTier, tier_for_paths};
+    let gates = REGISTRY.iter().filter(|row| row.stage == "merge-admission").collect::<Vec<_>>();
+    assert!(!gates.is_empty(), "no merge-admission gate registered");
+    for gate in gates {
+        let path = gate.source.rsplit_once(':').unwrap().0.to_owned();
+        let tier = tier_for_paths(&[path]).unwrap().0;
+        assert_eq!(tier, VerificationTier::Adversarial, "{} at {}: add the file to ENFORCEMENT_MODULES", gate.code, gate.source);
+    }
+}
+
 /// The registry is measured from code: every row comes from one declaration,
 /// and every refusing check (gates and guards declared in Rust) emits its
 /// code, so its refusals are recorded under that code and not as uncoded.

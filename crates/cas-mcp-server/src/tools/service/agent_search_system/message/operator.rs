@@ -1,5 +1,6 @@
 use super::{COMMANDER_REPLY_CONTRACT_POINTER, operator_turn_waiting_for_commander};
 use crate::tools::service::imports::*;
+use cas_delivery::factory_wire::protocol::{OperatorReplyPayload, OperatorTurnKind, valid_secret_name};
 
 /// Fixed sender namespace the Commander daemon path writes (cas-7f81). The
 /// label after it is what the client sent; identity comes from the stamp.
@@ -15,6 +16,29 @@ pub(crate) const COMMANDER_SOURCE_PREFIX: &str = "commander:";
 pub(crate) enum OperatorClass {
     Verified { operator: String, device: String },
     Unverified { label: String },
+}
+
+/// The wire kind of a message `kind` a supervisor may send. `Progress` is
+/// written by the daemon only, so it is not one of them.
+fn operator_turn_kind(kind: &str) -> Option<OperatorTurnKind> {
+    Some(match kind {
+        "answer" => OperatorTurnKind::Answer,
+        "status" => OperatorTurnKind::Status,
+        "receipt" => OperatorTurnKind::Receipt,
+        "ask" => OperatorTurnKind::Ask,
+        "blocker" => OperatorTurnKind::Blocker,
+        "secret" => OperatorTurnKind::Secret,
+        _ => return None,
+    })
+}
+
+/// cas-e06d: every operator kind the coordination schema publishes maps to a
+/// Commander wire kind.
+#[test]
+fn every_published_operator_kind_has_a_wire_kind() {
+    for kind in super::OPERATOR_MESSAGE_KINDS {
+        assert!(operator_turn_kind(kind).is_some(), "{kind}");
+    }
 }
 
 pub(crate) fn operator_class(message: &cas_store::QueuedPrompt) -> Option<OperatorClass> {
@@ -224,7 +248,7 @@ impl CasService {
         }
 
         let kind = req.kind.as_deref().unwrap_or("answer");
-        let wire_kind = (self.messages().operator_kind)(kind).ok_or_else(|| {
+        let wire_kind = operator_turn_kind(kind).ok_or_else(|| {
             Self::error(
                 ErrorCode::INVALID_PARAMS,
                 format!(
@@ -236,7 +260,7 @@ impl CasService {
         // cas-1996: a secret request names the credential in `summary`,
         // which becomes its file name. Commander saves the pasted value
         // on this machine and replies with the path only.
-        if kind == "secret" && !(self.messages().valid_secret_name)(summary.trim()) {
+        if kind == "secret" && !valid_secret_name(summary.trim()) {
             return Err(Self::error(
                 ErrorCode::INVALID_PARAMS,
                 "kind=secret needs summary=<NAME>: 1-64 letters, digits, '_', '.' or '-', not starting with '.' (it becomes the file name); put what it is for and how to create it in message",
@@ -422,7 +446,9 @@ impl CasService {
         };
         let reply_to = req.in_reply_to;
         let wire_device_id = device_id.clone().unwrap_or_else(|| "*".to_string());
-        let payload = (self.messages().encode_reply)(super::delivery::OperatorReply {
+        let payload = serde_json::to_string(&OperatorReplyPayload {
+            answered_ids: Vec::new(),
+            schema_version: 2,
             reply_to,
             message: message.clone(),
             summary: summary.clone(),

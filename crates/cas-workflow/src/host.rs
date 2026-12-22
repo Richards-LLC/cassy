@@ -31,7 +31,6 @@ pub trait WorkflowHost:
     + crate::factory_worker_check::WorkerCheckHooks
     + crate::finding_triage::FindingTriageHooks
     + crate::github_issue_attach::IssueAttachmentHooks
-    + crate::issue_reconcile::IssueReconcileHooks
     + crate::qa_batch::integration::DeliveryEvidence
     + crate::qa_batch::integration::ReviewEvidence
     + crate::qa_impact::io::ImpactHooks

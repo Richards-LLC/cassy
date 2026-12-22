@@ -27,6 +27,7 @@ class CrateArchitectureTests(unittest.TestCase):
         subprocess.run(["git", "init", "--quiet", self.fixture_root], check=True)
         if policy is None:
             policy = (ROOT / POLICY_PATH).read_text(encoding="utf-8")
+        policy = re.sub(r"(?ms)^\[review-paths\]\n.*?(?=^\[)", "", policy)
         self.write(POLICY_PATH, re.sub(r"(?m)^cas-cli-functions = \d+", "cas-cli-functions = 0", policy))
         self.write("Cargo.toml", '[workspace]\nmembers = ["cas-cli", "crates/*"]\n')
         self.write("cas-cli/Cargo.toml", '[package]\nname = "cas"\n')
@@ -205,6 +206,39 @@ fn clock() -> Clock { match () { _ => Clock { now: || 0, zone: String::new() } }
         policy = (self.fixture_root / POLICY_PATH).read_text(encoding="utf-8")
         self.write(POLICY_PATH, re.sub(r"(?m)^\[callbacks\]\ncas-cli-functions = 0\n", "", policy))
         self.require_violations([flat])
+
+    def test_rejects_a_review_path_that_no_longer_exists(self):
+        lists = [f'{{ file = "gates.rs", constant = "{name}", match = "{match}" }}'
+                 for name, match in (("MODULES", "module"), ("ROOTS", "prefix"), ("GONE", "module"))]
+        self.fixture((ROOT / POLICY_PATH).read_text(encoding="utf-8"))
+        policy = (self.fixture_root / POLICY_PATH).read_text(encoding="utf-8")
+        self.write(POLICY_PATH, f'{policy}\n[review-paths]\nlists = [{", ".join(lists)}]\nhistorical = ["src/old"]\n')
+        self.write("gates.rs", """\
+const MODULES: &[(&str, &str)] = &[("src/host.rs", "guard"), ("src/hooks/", "guard"), ("src/old", "guard")];
+const ROOTS: &[&str] = &["src/qa_"];
+""")
+        for path in ("src/host/mod.rs", "src/hooks.rs", "src/qa_pass.rs"):
+            self.write(path, "")
+        gone = "gates.rs: [review-paths] GONE is missing"
+        self.require_violations([gone])
+        source = self.fixture_root / "src"
+        (source / "host").rename(source / "hosting")
+        (source / "qa_pass.rs").rename(source / "pass.rs")
+        self.require_violations([
+            gone,
+            "gates.rs: [review-paths] MODULES names src/host.rs,",
+            "gates.rs: [review-paths] ROOTS names src/qa_,",
+        ])
+
+    def test_rejects_a_dropped_section_unless_the_head_predates_its_rule(self):
+        self.fixture()
+        self.assertEqual(self.check(self.fixture_root).returncode, 0)
+        self.write("scripts/check-crate-architecture.py", CHECKER.read_text(encoding="utf-8"))
+        lost = f"{POLICY_PATH}: [review-paths] has no lists"
+        self.require_violations([lost])
+        with (self.fixture_root / POLICY_PATH).open("a", encoding="utf-8") as policy:
+            policy.write("\n[review-paths]\nlists = []\n")
+        self.require_violations([lost])
 
     def set_callback_limit(self, limit):
         policy = (self.fixture_root / POLICY_PATH).read_text(encoding="utf-8")

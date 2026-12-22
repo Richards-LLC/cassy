@@ -46,7 +46,7 @@ Classify the failure before you retry. The same brief on the same cause fails th
 | Model tool errors | The worker keeps mis-calling or looping on a tool | Respawn the same brief on a different model. |
 | Wrong approach | Wrong problem solved, design rejected, brief misread | Rewrite the brief to name what was wrong; use a fresh worker. |
 | Environment or tooling | Missing binary, denied path, broken worktree, stale Cassy binary, CI infrastructure | Fix the environment first; no retry fixes it. |
-| Second live failure of the same fix | A retry fails the same way | One independent review of that flow before the next patch, run on the unchanged prompt from `verification action=review_prompt`. Unrelated work keeps moving; shelve non-critical work after the third rejection. |
+| Second live failure of the same fix | A retry fails the same way | One independent review of that flow before the next patch, run on the unchanged prompt from `verification action=review_prompt`, which carries the rule for what can reject. Record its verdict, then rule on the approach. Unrelated work keeps moving; shelve non-critical work after the third rejection. |
 
 After a second rejection of the same delivery, attack the premise before another patch: write one sentence naming the assumption both attempts shared, and a test that fails if that assumption is false (adapted from pstack by Lauren Tan, MIT).
 

@@ -29,9 +29,11 @@ runs it once while preparing a release.
 regenerated at release prep, and a lane describes its change in an overview
 fragment instead. Merge commits and the history they bring in are not the
 lane's own edits, so only its first-parent, non-merge commits count. A commit
-whose message matches `scripts/generated-docs-refresh.re` ("refresh CODEMAP",
-"regenerate PRODUCT_OVERVIEW") is the refresh task's own edit and passes; task
-start reads the same pattern to drop its "never edit" line (cas-cd84).
+whose message `scripts/generated-docs-refresh.re` recognises ("refresh CODEMAP",
+"PRODUCT_OVERVIEW refresh") is the refresh task's own edit and passes; task
+start reads the same file to drop its "never edit" line (cas-cd84). Its first
+line matches a refresh; its second matches a negated clause ("do not regenerate
+CODEMAP"), which is removed before the first is searched.
 
 Exit 0 when clean or compiled, 1 on problems, 2 on usage errors.
 """
@@ -282,7 +284,8 @@ def lane_guard(root: Path, base: str, branch: str) -> Problems:
     if not branch.startswith("factory/"):
         return problems
     # Read here, not at import: release prep runs this file from embedded source with no sibling files.
-    refresh = re.compile(Path(__file__).with_name("generated-docs-refresh.re").read_text().strip(), re.I)
+    rule = Path(__file__).with_name("generated-docs-refresh.re").read_text().splitlines()
+    refresh, negated = (re.compile(line, re.I) for line in rule)
 
     def git_lines(*args: str) -> list[str]:
         return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.split()
@@ -290,7 +293,7 @@ def lane_guard(root: Path, base: str, branch: str) -> Problems:
     for sha in git_lines("rev-list", "--first-parent", "--no-merges", f"{base}..HEAD"):
         message = subprocess.run(["git", "log", "-1", "--format=%B", sha], cwd=root, check=True,
                                  capture_output=True, text=True).stdout
-        if refresh.search(message):
+        if refresh.search(negated.sub("", message)):
             continue
         for path in git_lines("diff-tree", "--no-commit-id", "--name-only", "-r", sha):
             if path in GENERATED:

@@ -162,7 +162,7 @@ async fn queue_landed_premerge_candidate_closes_cas_192b0() {
         let mut dispatch = cas_store::create_verification_dispatch_bound(&root, &task.id, "supervisor-id", "supervisor-id", &VerificationProofBoundary::task_at(candidate.proof.clone()), chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
         let recorded = core.cas_verification_add(Parameters(crate::mcp::tools::VerificationAddRequest {
             task_id: task.id.clone(), status: "approved".into(), summary: "Reviewed premerge candidate before queue publication".into(), confidence: Some(1.0),
-            coverage: None, issues: None, files_reviewed: Some("delivery.rs,second.rs".into()), duration_ms: None, verification_type: None, verifier_capability: None, dispatch_id: Some(dispatch.id.clone()),
+            coverage: None, approach: None, issues: None, files_reviewed: Some("delivery.rs,second.rs".into()), duration_ms: None, verification_type: None, verifier_capability: None, dispatch_id: Some(dispatch.id.clone()),
         })).await;
         if row == "foreign-candidate" {
             let error = recorded.expect_err("another task's candidate cannot mint this task's verdict");
@@ -236,7 +236,7 @@ async fn queue_landed_premerge_candidate_closes_cas_192b0() {
             dispatch = cas_store::create_verification_dispatch_bound(&root, &task.id, "supervisor-id", "supervisor-id", &VerificationProofBoundary::task_at(proof), chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
             core.cas_verification_add(Parameters(crate::mcp::tools::VerificationAddRequest {
                 task_id: task.id.clone(), status: "approved".into(), summary: "Reviewed the landed target before later sibling work".into(), confidence: Some(1.0),
-                coverage: None, issues: None, files_reviewed: Some("delivery.rs".into()), duration_ms: None, verification_type: None, verifier_capability: None, dispatch_id: Some(dispatch.id.clone()),
+                coverage: None, approach: None, issues: None, files_reviewed: Some("delivery.rs".into()), duration_ms: None, verification_type: None, verifier_capability: None, dispatch_id: Some(dispatch.id.clone()),
             })).await.unwrap();
         }
         if row == "release-inventory-target" {
@@ -435,7 +435,7 @@ async fn approved_correction_must_land_after_rejected_anchor_cas_53bb() {
     };
     let verdict = |id: String, status: &str| crate::mcp::tools::VerificationAddRequest {
         task_id: task.id.clone(), status: status.into(), summary: "Reviewed exact delivery boundary".into(), confidence: Some(0.99),
-        coverage: Some(r#"{"task goal":"findings"}"#.into()), issues: None, files_reviewed: Some("fixed.txt".into()), duration_ms: None, verification_type: None, verifier_capability: None, dispatch_id: Some(id),
+        coverage: Some(r#"{"task goal":"findings"}"#.into()), approach: None, issues: None, files_reviewed: Some("fixed.txt".into()), duration_ms: None, verification_type: None, verifier_capability: None, dispatch_id: Some(id),
     };
     let first = dispatch(&a);
     supervisor.cas_verification_add(Parameters(verdict(first.id, "rejected"))).await.unwrap();

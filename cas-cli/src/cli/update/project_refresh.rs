@@ -1122,6 +1122,17 @@ pub(super) fn sync_project_cloud(
 }
 
 fn cloud_phase_from_summaries(summaries: &[SyncSummary]) -> ProjectPhase {
+    // A pulled row that was not saved fails the refresh, as it fails
+    // `cas cloud sync`. Unsent local rows stay queued, so they only warn.
+    for summary in summaries.iter().filter(|summary| summary.is_pull()) {
+        if let Err(error) = crate::cli::cloud::require_complete_pull(summary) {
+            let first = summary.errors.iter().chain(&summary.team_errors).next();
+            return ProjectPhase::Failed(format!(
+                "cloud sync: {error}; first: {}",
+                first.map_or("", String::as_str)
+            ));
+        }
+    }
     let failed = summaries.iter().any(|summary| {
         !summary.errors.is_empty()
             || summary.failed > 0

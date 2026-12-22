@@ -91,6 +91,8 @@ SCRIPT_INPUTS = {
     "scripts/test-check-crate-architecture.py": (
         "scripts/crate-architecture-policy.toml", "scripts/rust_test_source.py"),
     "scripts/test-ci-archive-measure.py": (".github/workflows/ci.yml",),
+    "scripts/test-doc-fragments.py": (
+        "scripts/generated-docs-refresh.re", "scripts/generated-docs-refresh.examples.tsv"),
 }
 POLICY_TEST = "scripts/ci_tiers/test-policy.py"
 TERMINAL_QA_TEST = "scripts/terminal-qa.test.mjs"

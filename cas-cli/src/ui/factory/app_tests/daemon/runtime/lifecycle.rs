@@ -6,6 +6,9 @@ pub use cas_factory_runtime::factory::daemon::runtime::lifecycle::*;
 #[path = "lifecycle/communication_summary_tests.rs"]
 pub mod communication_summary_tests;
 
+#[path = "lifecycle/merge_queue_return_tests.rs"]
+pub mod merge_queue_return_tests;
+
 #[path = "lifecycle/stall_nudge_routing_rework_tests.rs"]
 pub mod stall_nudge_routing_rework_tests;
 

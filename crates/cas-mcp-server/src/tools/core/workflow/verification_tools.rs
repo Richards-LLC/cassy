@@ -378,6 +378,24 @@ fn review_coverage(task: &Task, coverage: Option<&str>) -> Result<String, String
     Ok(checked.iter().map(|(area, result)| format!("{area}: {result}")).collect::<Vec<_>>().join("; "))
 }
 
+/// Opens every refusal of a repeat rejection that does not judge the approach.
+pub const VERDICT_APPROACH_REQUIRED: &str = "VERDICT_APPROACH_REQUIRED";
+
+/// Both answers a review owes from the second rejection on (cas-1182).
+fn review_approach(approach: Option<&str>) -> Result<String, String> {
+    let given: serde_json::Value = serde_json::from_str(approach.unwrap_or("{}")).unwrap_or_default();
+    let text = |key: &str| given[key].as_str().map(str::trim).filter(|text| !text.is_empty());
+    let (stands, why, simplest) = (given["stands"].as_bool(), text("why"), text("simplest"));
+    if let (Some(stands), Some(why), Some(simplest)) = (stands, why, simplest) {
+        return Ok(crate::tools::core::task::repeat_review::approach_answers(stands, why, simplest));
+    }
+    let missing: Vec<_> = [("stands (true or false: does the approach stand?)", stands.is_none()), ("why", why.is_none()),
+        ("simplest (the simplest version that meets the goal without the rejected risk)", simplest.is_none())]
+        .into_iter().filter_map(|(part, missing)| missing.then_some(part)).collect();
+    Err(format!("{VERDICT_APPROACH_REQUIRED}: this delivery was rejected before, so a rejection also judges the approach. \
+        Add approach, a JSON object with `stands`, `why` and `simplest`. Missing: [{}].", missing.join(", ")))
+}
+
 /// Validate and judge a submission. `dispatch` is the exact dispatch the
 /// verdict resolves; the repair scope is judged against it (cas-aa157).
 pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Option<&VerificationDispatch>)
@@ -414,11 +432,19 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
     let known_limits = authored_content.issues.iter().filter(|issue| review_issue_is_known_limit(issue)).count();
     authored_content.sanitize_verifier_authored_content();
     // The dispatch-less call only validates shape; the rejection is judged here.
-    if review_status == VerificationStatus::Rejected && dispatch.is_some() && !core.coverage_unasked {
+    if review_status == VerificationStatus::Rejected && let Some(dispatch) = dispatch {
         let task = core.open_task_store().map_err(|e| e.message.to_string())?
             .get(&req.task_id).map_err(|e| e.to_string())?;
-        let checked = review_coverage(&task, req.coverage.as_deref())?;
-        authored_content.summary = format!("Checked: {checked}\n{}", authored_content.summary);
+        let checked = if core.coverage_unasked { Ok("not asked".into()) } else { review_coverage(&task, req.coverage.as_deref()) };
+        let rejected_before = crate::tools::core::task::repeat_review::rejected_before(&core.cas_root, &task.id, &dispatch.id)
+            .map_err(|error| error.to_string())?;
+        let approach = if rejected_before { review_approach(req.approach.as_deref()) } else { Ok(String::new()) };
+        // A verifier gets one correction round, so one refusal names everything missing.
+        let (checked, approach) = match (checked, approach) {
+            (Ok(checked), Ok(approach)) => (checked, approach),
+            (checked, approach) => return Err([checked.err(), approach.err()].into_iter().flatten().collect::<Vec<_>>().join("\n")),
+        };
+        authored_content.summary = format!("Checked: {checked}\n{approach}{}", authored_content.summary);
     }
     if review_status != submitted {
         authored_content.summary = format!("{review_status} (finding impact policy).\n{}", authored_content.summary);
@@ -527,7 +553,7 @@ impl CasCore {
             .and_then(|()| std::fs::write(&path, &prompt))
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
         Ok(Self::success(format!(
-            "Independent review prompt for {id}: {}\nIt is the wording for a Claude reviewer; give it unchanged, e.g. `claude -p --allowedTools Read,Grep,Glob,Bash < {}`. It returns the verdict as JSON; record it with verification action=add, coverage included.",
+            "Independent review prompt for {id}: {}\nIt is the wording for a Claude reviewer; give it unchanged, e.g. `claude -p --allowedTools Read,Grep,Glob,Bash < {}`. It returns the verdict as JSON. Record a rejection with verification action=add, coverage and approach included, before request_changes.",
             path.display(), path.display()
         )))
     }

@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde::de::DeserializeOwned;
 
 /// Deserialize one raw pull entity while retaining its wire identifier in any
@@ -11,7 +13,7 @@ pub fn deserialize_pulled_entity<T: DeserializeOwned>(
     if entity_type == "task" {
         normalize_legacy_task_nulls(&mut raw);
     }
-    let id = pull_wire_id(&raw).to_owned();
+    let id = pull_wire_id(&raw).into_owned();
     serde_json::from_value(raw)
         .map_err(|error| format!("{entity_type} deserialize error (id={id}): {error}"))
 }
@@ -38,10 +40,15 @@ fn normalize_legacy_task_nulls(raw: &mut serde_json::Value) {
     }
 }
 
-pub fn pull_wire_id(raw: &serde_json::Value) -> &str {
+pub fn pull_wire_id(raw: &serde_json::Value) -> Cow<'_, str> {
     raw.get("id")
         .or_else(|| raw.get("entity_id"))
         .or_else(|| raw.get("commit_hash"))
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("<missing-id>")
+        .and_then(|id| match id {
+            serde_json::Value::String(id) => Some(Cow::Borrowed(id.as_str())),
+            // Events are numbered.
+            serde_json::Value::Number(id) => Some(Cow::Owned(id.to_string())),
+            _ => None,
+        })
+        .unwrap_or(Cow::Borrowed("<missing-id>"))
 }

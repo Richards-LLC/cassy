@@ -99,6 +99,7 @@ impl CasService {
             confidence: req.confidence,
             issues: req.issues,
             coverage: req.coverage,
+            approach: req.approach,
             files_reviewed: req.files,
             duration_ms: req.duration_ms,
             verification_type: req.verification_type,

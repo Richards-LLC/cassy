@@ -843,6 +843,21 @@ async fn an_epic_child_targeting_the_epic_base_merges_to_its_lane_gh_1689() {
     task.deliverables.parked_branch = Some(branch.clone());
     tasks.create_atomic(&task, &[], Some(&epic.id), None).unwrap();
 
+    // cas-eaaa: a failed origin read is reported as such, not as unpushed work.
+    // Only the first read fails; origin answers every later one.
+    let failed = root.join("first-read-failed");
+    git(path, &["config", "remote.origin.uploadpack", &format!(
+        "f() {{ test -e '{0}' || {{ touch '{0}'; exit 1; }}; git upload-pack \"$@\"; }}; f", failed.display(),
+    )]);
+    let refs = git(path, &["for-each-ref"]);
+    let unread = core.worktree_merge(&branch, false, Some("cas-ff46"), false, None, false, None).await
+        .expect_err("an unreadable origin cannot approve a merge");
+    assert!(failed.exists());
+    assert_eq!(unread.code, rmcp::model::ErrorCode::INTERNAL_ERROR, "{unread}");
+    assert!(crate::gates::codes_in(&unread.message).is_empty(), "{unread}");
+    assert_eq!(git(path, &["for-each-ref"]), refs);
+    assert_eq!(tasks.get("cas-ff46").unwrap().status, TaskStatus::AwaitingMerge);
+
     let merged = core.worktree_merge(&branch, false, Some("cas-ff46"), false, None, false, None).await;
     let refusal = merged.as_ref().err().map(|error| error.message.to_string());
     assert!(

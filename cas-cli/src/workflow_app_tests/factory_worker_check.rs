@@ -747,6 +747,7 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     git(&repo, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]).unwrap();
     std::fs::write(repo.join(source_path), format!("{peers}\n#[test] fn selected_changed() {{}}\n\
         #[cfg(unix)] #[rstest] #[case(1)] fn selected_cases(#[case] n: usize) {{ assert_eq!(n, 1); }}\n\
+        #[test] #[ignore = \"subprocess helper\"] fn selected_in_isolated_child() {{}}\n\
         #[test] fn independent() {{}}\n")).unwrap();
     let group = ["cas-hooks", "cas-project", "cas-hub"].into_iter().flat_map(|package|
         ["--and", "nextest", "run", "-p", package, "--lib", "-E", "test(selected)"]
@@ -850,7 +851,11 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
         let marker = repo.join("target").join(fault);
         std::fs::write(&marker, last.to_str().unwrap()).unwrap();
         std::fs::remove_file(repo.join("target/invocations")).unwrap();
-        assert!(execute_at(&root, &group, &repo, &fake).is_err(), "{fault}");
+        let error = format!("{:#}", execute_at(&root, &group, &repo, &fake).expect_err(fault));
+        if fault == "skipped" {
+            let unproven = format!("{source_path}::selected_changed");
+            assert!(error.contains("UNPROVEN_CHANGED_TEST") && error.contains(&unproven), "{error}");
+        }
         let calls = std::fs::read_to_string(repo.join("target/invocations")).unwrap();
         assert_eq!(calls.lines().count(), expected_calls, "{fault}: {calls}");
         check_close(false);

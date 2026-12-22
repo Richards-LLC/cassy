@@ -150,7 +150,7 @@ impl<'a> PassingTests<'a> {
                 .map(|log| passing_run_lines(&log)).unwrap_or_default();
             let valid = match package {
                 Some(package) => passing_run_proves((self.repo, tested_head), &passing_run, package, test.harness.as_deref(),
-                    &test.filter, test.count, test.stability.as_ref()),
+                    &test.filter, test.count, test.stability.as_ref()).is_ok(),
                 None => test.stability.as_ref().is_some_and(stability::valid) || test.widened.as_ref().is_some_and(widened::valid),
             };
             valid.then(|| cas_types::PortableTestReceipt {
@@ -213,7 +213,7 @@ impl<'a> PassingTests<'a> {
                     && passing_run_digest(&synced.filter, &synced.passing_run, synced.workspace.as_deref()) == synced.log_sha256
                     && if adapter { stability.is_some() || widened.is_some() } else {
                         passing_run_proves((self.repo, &synced.tested_head), &synced.passing_run, &synced.package,
-                            synced.harness.as_deref(), &synced.filter, synced.count, stability.as_ref())
+                            synced.harness.as_deref(), &synced.filter, synced.count, stability.as_ref()).is_ok()
                     };
                 let local = records.iter().any(|(_, package, test)| {
                     package.as_deref() == (!adapter).then_some(synced.package.as_str())

@@ -389,19 +389,24 @@ fn passing_run_digest(filter: &str, passing_run: &str, workspace: Option<&Path>)
 }
 
 fn passing_run_proves(tree: (&Path, &str), run: &str, package: &str, harness: Option<&str>, filter: &str, count: u64,
-    proof: Option<&stability::Proof>) -> bool {
-    let Some((name, _)) = package_selector(package) else { return false };
+    proof: Option<&stability::Proof>) -> Result<()> {
+    let (name, _) = package_selector(package).context("unreadable package selector")?;
     let binary = match harness {
         Some(harness) => format!("{name}::{harness}"),
         None => name.to_string(),
     };
     let line = regex::Regex::new(r"^ *PASS +\[[^\]]*\] +(?:\( *[0-9]+/ *[0-9]+\) +)?(\S+) +(\S+)$").expect("PASS line");
     let passes = run.lines().filter_map(|text| line.captures(text)).collect::<Vec<_>>();
-    passing_summary_count(run).ok() == Some(count)
-        && passes.len() as u64 == count
-        && passes.iter().all(|pass| pass[1] == binary && stability::rust::filter_matches(filter, &pass[2]))
-        && proof.is_none_or(|proof| stability::rust::proves_declarations(tree.0, tree.1, name,
-            harness, proof, &passes.iter().map(|pass| &pass[2]).collect::<Vec<_>>()))
+    let summary = passing_summary_count(run)?;
+    if summary != count || passes.len() as u64 != count {
+        bail!("counted {count} passing tests, but the log has {} PASS lines and a summary of {summary}", passes.len());
+    }
+    if let Some(pass) = passes.iter().find(|pass| pass[1] != binary || !stability::rust::filter_matches(filter, &pass[2])) {
+        bail!("{} {} passed outside the selection {binary} {filter}", &pass[1], &pass[2]);
+    }
+    let Some(proof) = proof else { return Ok(()) };
+    stability::rust::proves_declarations(tree.0, tree.1, name, harness, proof,
+        &passes.iter().map(|pass| &pass[2]).collect::<Vec<_>>())
 }
 
 /// cas-2517: the union terms of a selected filter that no PASS line matched.
@@ -1934,9 +1939,9 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             inactive: Vec::new(),
         });
         if (grouped || proof.is_some()) && run.widened.is_none()
-            && !passing_run_proves((&repo, &head), &passing_run_lines(&log), &test.package,
+            && let Err(cause) = passing_run_proves((&repo, &head), &passing_run_lines(&log), &test.package,
             test.harness.as_deref(), &test.filter, count, proof.as_ref()) {
-            bail!("Selected test evidence does not match {}", test.package);
+            bail!("Selected test evidence does not match {}: {cause:#} ({})", test.package, selected_log.display());
         }
         if run.widened.is_none() {
             let empty = unmatched_filter_terms(&test.filter, &log);

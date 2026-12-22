@@ -3242,7 +3242,7 @@ mod workflow_bindings {
 
     use anyhow::Result;
     use cas_store::AgentStore;
-    use cas_types::{Agent, Task, Verification, VerificationDispatch, WorkTarget};
+    use cas_types::Agent;
 
     use crate::factory_autostaff;
     use crate::factory_binary_skew::{BinarySkewHooks, ServingState};
@@ -3252,11 +3252,7 @@ mod workflow_bindings {
     };
     use crate::factory_session_scope::{self, SessionScopeHooks};
     use crate::factory_standby;
-    use crate::mcp::tools::core::task::{
-        self,
-        lifecycle::{close_ops, supervisor_push},
-        repo_context,
-    };
+    use crate::mcp::tools::core::task::lifecycle::supervisor_push;
     use crate::mcp::{CasCore, CasService};
     use crate::ops::workflow_host::Host;
     use crate::ui::factory::daemon::runtime::{ci_watch, teams};
@@ -3279,63 +3275,12 @@ mod workflow_bindings {
             supervisor_push::resolve_notice_recipient(agents, session).id
         }
 
-        fn default_branch(&self, project: &Path) -> Result<String, String> {
-            repo_context::resolve_default_branch(project)
-        }
-
-        fn effective_work_target(&self, task: &Task, epic: Option<&Task>) -> Option<WorkTarget> {
-            close_ops::effective_close_work_target(task, epic)
-        }
-
-        fn parent_branch(
-            &self,
-            worktree: Option<String>,
-            epic_branch: Option<String>,
-            epic_target: Option<String>,
-            project: &Path,
-        ) -> Result<String, String> {
-            close_ops::resolve_close_parent_branch(worktree, epic_branch, epic_target, project)
-        }
-
-        fn lead_only_merge_target(&self, root: &Path, task: &Task) -> Option<String> {
-            let tasks = crate::store::open_task_store(root).ok()?;
-            crate::mcp::tools::core::workflow::worktree_ops::merge_target::lead_only_merge_target(
-                root, tasks.as_ref(), task,
-            )
-        }
-
-        fn branch_matches(&self, branch: &str, assignee: &str, task_id: &str) -> bool {
-            crate::mcp::tools::core::workflow::task_delivery_branch_matches(
-                branch, assignee, task_id,
-            )
-        }
-
-        fn commit_claims_another_task(&self, project: &Path, sha: &str, task: &Task) -> bool {
-            let identity = close_ops::task_commit_identity(task, None);
-            close_ops::task_attribution::commit_claims_another_task(project, sha, &identity)
-        }
-
-        fn task_owned_by_project(
-            &self,
-            task: &Task,
-            root: &Path,
-            project_id: Option<&str>,
-        ) -> bool {
-            task::task_owned_by_project(task, root, project_id)
-        }
-
         fn normalize_target(&self, target: &str) -> String {
             ci_watch::normalize_external_target_branch(target).to_string()
         }
 
         fn local_workflow_defined(&self, project: &Path, selector: &str) -> bool {
             ci_watch::local_workflow_defined(project, selector)
-        }
-
-        fn tip_ci_state(&self, project: &Path, sha: &str) -> &'static str {
-            crate::mcp::tools::core::workflow::standing_ci_reads(|| {
-                crate::mcp::tools::core::workflow::delivery_tip_ci_conclusion(sha, project)
-            })
         }
 
         fn git_probe(&self, project: &Path, args: &[&str]) -> Option<GitProbe> {
@@ -3347,14 +3292,6 @@ mod workflow_bindings {
             })
         }
 
-        fn published_tip(&self, project: &Path, task: &Task) -> Option<(String, String)> {
-            close_ops::parked_push::published_tip(project, task)
-        }
-
-        fn pushed_continuation(&self, project: &Path, task: &Task) -> Option<(String, String)> {
-            close_ops::parked_push::pushed_continuation(project, task)
-        }
-
         fn stage_landing_candidates(
             &self,
             root: &Path,
@@ -3364,16 +3301,6 @@ mod workflow_bindings {
             tried: &[String],
         ) -> Result<Option<cas_workflow::landing_line::ProvenCandidate>, String> {
             crate::mcp::tools::core::workflow::stage_parked(root, project, target, parked, tried)
-        }
-
-        fn close_approved(
-            &self,
-            root: &Path,
-            dispatch: Option<&VerificationDispatch>,
-            legacy: Option<&Verification>,
-        ) -> cas_store::Result<bool> {
-            Ok(close_ops::close_cycle_verdict(root, dispatch, legacy)?
-                .is_some_and(|verdict| verdict.status == cas_types::VerificationStatus::Approved))
         }
 
         fn reconciler(&self, root: &Path, agent: &Agent) -> Result<Box<dyn DeliveryReconciler>> {

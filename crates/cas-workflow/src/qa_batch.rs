@@ -266,7 +266,7 @@ fn resolve_release_inventory_with<E: DeliveryEvidence + ReviewEvidence + ?Sized>
         }
         let code = match tasks.get(&id) {
             None => Some(ReleaseInventoryCode::MissingTask),
-            Some(t) if !evidence.owns_task(t, root, Some(&project)) => {
+            Some(t) if !cas_landing::project_ownership::task_owned_by_project(t, root, Some(&project)) => {
                 Some(ReleaseInventoryCode::ForeignScope)
             }
             Some(t) if t.task_type != TaskType::Epic => Some(ReleaseInventoryCode::NotEpic),
@@ -295,7 +295,7 @@ fn resolve_release_inventory_with<E: DeliveryEvidence + ReviewEvidence + ?Sized>
             .filter(|t| {
                 !t.is_terminal()
                     && t.task_type != TaskType::Epic
-                    && evidence.owns_task(t, root, Some(&project))
+                    && cas_landing::project_ownership::task_owned_by_project(t, root, Some(&project))
                     && (t.deliverables.factory_branch_anchor.is_some()
                         || !t.deliverables.historical_factory_branch_anchors.is_empty()
                         || t.deliverables.green_merge_commit.is_some()
@@ -329,7 +329,7 @@ fn resolve_release_inventory_with<E: DeliveryEvidence + ReviewEvidence + ?Sized>
                 Some((anchor.to_string(), ReleaseMembership::Ancestry))
             } else {
                 valid_base(anchor)
-                    .then(|| evidence.squash_match(repo, anchor, &scope.final_release_sha))
+                    .then(|| cas_landing::landed_commit::find_squash_tree_match(repo, anchor, &scope.final_release_sha))
                     .flatten()
                     .filter(|mapped| ancestor(repo, mapped, &scope.final_release_sha) == Some(true))
                     .map(|mapped| (mapped, ReleaseMembership::SquashTree))
@@ -348,7 +348,7 @@ fn resolve_release_inventory_with<E: DeliveryEvidence + ReviewEvidence + ?Sized>
         {
             continue;
         }
-        if !evidence.owns_task(t, root, Some(&project)) || t.task_type == TaskType::Epic {
+        if !cas_landing::project_ownership::task_owned_by_project(t, root, Some(&project)) || t.task_type == TaskType::Epic {
             issue(ReleaseInventoryCode::ForeignScope);
             continue;
         }
@@ -366,7 +366,7 @@ fn resolve_release_inventory_with<E: DeliveryEvidence + ReviewEvidence + ?Sized>
             .iter()
             .find(|d| d.from_id == id)
             .and_then(|d| tasks.get(&d.to_id));
-        if let Some(target) = evidence.work_target(t, parent) {
+        if let Some(target) = cas_landing::close_target::effective_close_work_target(t, parent) {
             if !cas_repo_facts::repo_context::repo_answers_to(repo, &target.repo_selector) {
                 issue(ReleaseInventoryCode::ForeignScope);
                 continue;
@@ -528,7 +528,7 @@ fn delivery_anchor_with<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path,
 /// GH #1641: a task merged through a GitHub PR has no recorded anchor. Resolve
 /// it as close's `commit_receipt` does: its recorded branch tip once integrated
 /// on `target`, else the commit on `target` whose tree equals that tip (squash).
-fn merged_branch_anchor<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path, task: &Task, target: &str) -> Option<String> {
+fn merged_branch_anchor(repo: &Path, task: &Task, target: &str) -> Option<String> {
     let d = &task.deliverables;
     let branches = d
         .parked_branch
@@ -544,7 +544,7 @@ fn merged_branch_anchor<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path,
             continue;
         };
         // A reused lane is not task identity: skip a tip that is another task's.
-        if !evidence.owns_tip(repo, task, branch, &tip) {
+        if !cas_landing::commit_identity::delivery_tip_belongs_to_task(repo, task, branch, &tip) {
             continue;
         }
         // A lane that moved on for other work still ends at someone else's tip:
@@ -558,14 +558,15 @@ fn merged_branch_anchor<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path,
                 .filter(|out| out.status.success())
                 .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
                 .unwrap_or_default();
-            if !evidence.owns_range_commit(repo, task, &range) {
+            let identity = cas_landing::commit_identity::task_commit_identity(task, None);
+            if !range.lines().any(|commit| cas_landing::commit_identity::commit_is_task_attributable(repo, commit, &identity)) {
                 continue;
             }
         }
-        if integration_state_with(evidence, repo, &tip, target) == Some(true) {
+        if integration_state_with(repo, &tip, target) == Some(true) {
             return Some(tip);
         }
-        if let Some(squash) = evidence.squash_match(repo, &tip, target) {
+        if let Some(squash) = cas_landing::landed_commit::find_squash_tree_match(repo, &tip, target) {
             return Some(squash);
         }
     }
@@ -584,7 +585,7 @@ pub fn resolved_delivery_anchor(repo: &Path, task: &Task, target: &str) -> Optio
 fn resolved_delivery_anchor_with<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path, task: &Task, target: &str) -> Option<String> {
     let d = &task.deliverables;
     if d.factory_branch_anchor.is_none() && d.historical_factory_branch_anchors.is_empty() {
-        let merged = merged_branch_anchor(evidence, repo, task, target);
+        let merged = merged_branch_anchor(repo, task, target);
         if merged.is_some() || d.factory_branch_start.is_some() {
             return merged;
         }
@@ -592,7 +593,7 @@ fn resolved_delivery_anchor_with<E: DeliveryEvidence + ?Sized>(evidence: &E, rep
     delivery_anchor_with(evidence, repo, task).or_else(|| {
         let d = &task.deliverables;
         (d.factory_branch_anchor.is_none() && d.historical_factory_branch_anchors.is_empty())
-            .then(|| merged_branch_anchor(evidence, repo, task, target).or_else(|| {
+            .then(|| merged_branch_anchor(repo, task, target).or_else(|| {
                 [&d.green_merge_commit, &d.delivery_pr_merge_commit, &d.merge_commit]
                     .into_iter().flatten()
                     .find_map(|sha| commit(repo, sha).filter(|resolved| resolved.eq_ignore_ascii_case(sha)))
@@ -617,13 +618,13 @@ pub fn ancestor(repo: &Path, from: &str, to: &str) -> Option<bool> {
 }
 
 pub fn integration_state(repo: &Path, head: &str, target: &str) -> Option<bool> {
-    integration_state_with(&*Application, repo, head, target)
+    integration_state_with(repo, head, target)
 }
 
-fn integration_state_with<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path, head: &str, target: &str) -> Option<bool> {
+fn integration_state_with(repo: &Path, head: &str, target: &str) -> Option<bool> {
     // Share the actual merge gate's local OR origin authority. A stale
     // remote-tracking ref cannot turn integrated code back into a deferral.
-    if evidence.is_integrated(repo, head, target) {
+    if cas_landing::landed_commit::commit_is_merged_into_parent(repo, head, target) {
         return Some(true);
     }
     let tips: Vec<_> = [target.to_string(), format!("origin/{target}")]
@@ -671,13 +672,13 @@ pub fn shipped_anchor(root: &Path, task: &Task) -> Option<String> {
 
 /// Use exactly close's target inheritance and repository resolver.
 pub fn task_context(root: &Path, task: &Task) -> Result<(PathBuf, String), String> {
-    task_context_with(&*Application, root, task)
+    task_context_with(root, task)
 }
 
-fn task_context_with<E: DeliveryEvidence + ?Sized>(evidence: &E, root: &Path, task: &Task) -> Result<(PathBuf, String), String> {
+fn task_context_with(root: &Path, task: &Task) -> Result<(PathBuf, String), String> {
     let store = crate::store::open_task_store(root).map_err(|e| e.to_string())?;
     let parent = store.get_parent_epic(&task.id).map_err(|e| e.to_string())?;
-    if let Some(target) = evidence.work_target(task, parent.as_ref()) {
+    if let Some(target) = cas_landing::close_target::effective_close_work_target(task, parent.as_ref()) {
         let context = cas_repo_facts::repo_context::resolve_repo_context(root, &target)?;
         let target = release_close::target(root, &task.id).unwrap_or(context.target_branch);
         return Ok((context.repo_root, target));
@@ -696,7 +697,7 @@ fn task_context_with<E: DeliveryEvidence + ?Sized>(evidence: &E, root: &Path, ta
                 .map_err(|e| e.to_string())
         })
         .transpose()?;
-    let target = evidence.parent_branch(
+    let target = cas_landing::close_target::resolve_close_parent_branch(
         worktree_parent,
         parent.as_ref().and_then(|epic| epic.branch.clone()),
         parent.as_ref().and_then(|epic| {
@@ -769,7 +770,7 @@ fn validate_published_ledger(
             problem: e.to_string(),
         })?;
     let project = crate::cloud::resolve_canonical_id(root);
-    if !Application.owns_task(&owner, root, project.as_deref()) {
+    if !cas_landing::project_ownership::task_owned_by_project(&owner, root, project.as_deref()) {
         return Err(invalid("ledger artifact owner belongs to another project".into()));
     }
     let paths = crate::config::resolved_factory_artifact_paths(
@@ -1129,12 +1130,12 @@ fn prepare_receipt_with<E: DeliveryEvidence + ReviewEvidence + ?Sized>(
     let mut template_observations = Vec::new();
     for id in task_ids {
         let task = tasks.get(id).map_err(|e| format!("task {id}: {e}"))?;
-        if !evidence.owns_task(&task, root, Some(&project)) {
+        if !cas_landing::project_ownership::task_owned_by_project(&task, root, Some(&project)) {
             return Err(format!(
                 "task {id} belongs to another project or has no project binding"
             ));
         }
-        let (repo, target) = task_context_with(evidence, root, &task)?;
+        let (repo, target) = task_context_with(root, &task)?;
         let actors = implementation_lineage(root, &task, &repo)?;
         if actors.is_empty() {
             return Err(format!("task {id} has no implementer"));
@@ -1229,7 +1230,7 @@ pub fn prepare_release_tag_receipt(
     let mut tag_sha = None;
     for id in task_ids {
         let task = tasks.get(id).map_err(|e| format!("task {id}: {e}"))?;
-        if !Application.owns_task(&task, root, Some(&project)) {
+        if !cas_landing::project_ownership::task_owned_by_project(&task, root, Some(&project)) {
             return Err(crate::gates::tag("G-117", format!("task {id} belongs to another project or has no project binding")));
         }
         let (repo, target) = task_context(root, &task)?;
@@ -1290,7 +1291,7 @@ fn release_delivery_effect_for_task<E: DeliveryEvidence + ReviewEvidence + ?Size
     }
     let source_effect = || {
         let base = base?;
-        let grants = evidence.approved_merge_parents(task);
+        let grants = cas_landing::commit_identity::task_commit_identity(task, None).approved_merge_parents;
         if grants.is_empty() || ancestor(repo, anchor, target) != Some(true) {
             return None;
         }
@@ -1313,7 +1314,7 @@ fn release_delivery_effect_for_task<E: DeliveryEvidence + ReviewEvidence + ?Size
             source.id != task.id && source.task_type != cas_types::TaskType::Epic
                 && !crate::qa_pass::is_no_code(source) && source.deliverables.evidence_only.is_none()
                 && source.deliverables.factory_branch_anchor.as_deref() == Some(*source_head)
-                && evidence.owns_task(source, root, Some(&project))
+                && cas_landing::project_ownership::task_owned_by_project(source, root, Some(&project))
         });
         let source = sources.next()?;
         let start = source.deliverables.factory_branch_start.as_ref()?;
@@ -1338,7 +1339,7 @@ fn release_delivery_effect_reviewed<E: DeliveryEvidence + ?Sized>(
     reviewed_drop: Option<&str>,
 ) -> Result<(), ReleaseInventoryCode> {
     // An explicitly empty delivery has no content that can be reverted.
-    let Some((base, shipped)) = release_effect_range(evidence, repo, base, anchor, target)? else { return Ok(()) };
+    let Some((base, shipped)) = release_effect_range(repo, base, anchor, target)? else { return Ok(()) };
     let shipped = shipped.as_str();
     match evidence.content(repo, target, &DeliveryRange { base, anchor, shipped, task_id }) {
         DeliveryContent::Present => Ok(()),
@@ -1346,7 +1347,7 @@ fn release_delivery_effect_reviewed<E: DeliveryEvidence + ?Sized>(
         // classify as evolution; only a real revert holds the member.
         DeliveryContent::Dropped(paths) if shipped == anchor && base.is_some_and(|base|
             !paths.iter().any(|path| evidence.path_reverted(repo, base, anchor, target, task_id, path))) => {
-                if paths.iter().all(|path| evidence.generated_output(repo, path))
+                if paths.iter().all(|path| cas_landing::generated_output::release_generated_output(repo, path))
                     && !base.is_some_and(|base| evidence.has_delivery_source(repo, base, anchor, task_id))
                 {
                     Err(ReleaseInventoryCode::UnprovenContent)
@@ -1361,14 +1362,13 @@ fn release_delivery_effect_reviewed<E: DeliveryEvidence + ?Sized>(
 
 /// The measured base and shipped commit of a release delivery, or `None` for
 /// an explicitly empty delivery.
-fn release_effect_range<'a, E: DeliveryEvidence + ?Sized>(
-    evidence: &E,
+fn release_effect_range<'a>(
     repo: &Path, base: Option<&'a str>, anchor: &str, target: &str,
 ) -> Result<Option<(Option<&'a str>, String)>, ReleaseInventoryCode> {
     // A squash has the reviewed source tree but different commit identity.
     // Continuity starts at its actual integration, then follows later edits.
     let mapped = if ancestor(repo, anchor, target) == Some(true) { None } else {
-        Some(evidence.squash_match(repo, anchor, target)
+        Some(cas_landing::landed_commit::find_squash_tree_match(repo, anchor, target)
             .filter(|mapped| ancestor(repo, mapped, target) == Some(true))
             .ok_or(ReleaseInventoryCode::UnprovenContent)?)
     };
@@ -1383,7 +1383,7 @@ fn prewalk_release_effects<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Pa
     let ranges: Vec<_> = members
         .iter()
         .filter_map(|(base, anchor, task_id)| {
-            let (base, shipped) = release_effect_range(evidence, repo, *base, anchor, target).ok()??;
+            let (base, shipped) = release_effect_range(repo, *base, anchor, target).ok()??;
             Some((base, *anchor, shipped, *task_id))
         })
         .collect();
@@ -1456,7 +1456,7 @@ fn walk_receipts(
     mut visit: impl FnMut(&QaBatchReceipt, Option<&'static str>) -> bool,
 ) -> Result<(), String> {
     let project = crate::cloud::resolve_canonical_id(root).ok_or("project identity unavailable")?;
-    if !Application.owns_task(task, root, Some(&project)) {
+    if !cas_landing::project_ownership::task_owned_by_project(task, root, Some(&project)) {
         return Ok(());
     }
     let Some(anchor) = resolved_delivery_anchor(repo, task, target) else {

@@ -81,7 +81,7 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
             dependency_held.insert(task.id.clone());
         }
         // An unreadable receipt is uncertainty, never proof of a stall.
-        match mcp().current_close_refusal(store.as_ref(), task) {
+        match cas_landing::close_refusal::current(store.as_ref(), task) {
             Ok(Some(refusal)) => { refusals.insert(task.id.clone(), refusal); }
             Ok(None) => {}
             Err(error) => {
@@ -221,7 +221,7 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
 
 fn report_close_held(cas_dir: &Path, held: CloseHeld) {
     for (id, refusal) in held {
-        let key = format!("close-gate-held:{id}:{}", mcp().close_refusal_key(&refusal));
+        let key = format!("close-gate-held:{id}:{}", cas_landing::close_refusal::key(&refusal));
         super::lifecycle::enqueue_worker_attention_relay_detail_with_key(
             cas_dir, "progress_close_refused", "supervisor", Some(&id), None,
             |prefix| format!(

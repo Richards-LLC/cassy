@@ -33,10 +33,8 @@ pub trait WorkflowHost:
     + crate::qa_batch::integration::DeliveryEvidence
     + crate::qa_batch::integration::ReviewEvidence
     + crate::qa_impact::io::ImpactHooks
-    + crate::qa_post_release::PostReleaseHooks
     + crate::qa_walk_progress::WalkHooks
     + crate::quality_ledger::QualityHooks
-    + crate::rapid_response::VerificationCycle
     + crate::release_reconcile::ReleaseHooks
     + crate::state_snapshot::host::SnapshotHooks
     + crate::supervisor_auto_clear::AutoClearHooks

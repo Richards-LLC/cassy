@@ -12,7 +12,7 @@ use rmcp::ErrorData as McpError;
 use crate::mcp::CasCore;
 use crate::mcp::tools::core::task::{
     lifecycle::{review_tier, supervisor_push},
-    repeat_review, task_owned_by_project,
+    repeat_review,
 };
 use crate::mcp::tools::service::factory_ops;
 use crate::ops::workflow_host::Host;
@@ -66,14 +66,6 @@ impl QueueHooks for Host {
 
     fn lease_claim_error(&self, cause: cas_store::StoreError) -> McpError {
         repeat_review::lease_claim_error(cause, |e| McpError::invalid_params(e.to_string(), None))
-    }
-
-    fn mismatch_brief(&self, artifact: &str) -> String {
-        repeat_review::mismatch_brief(artifact)
-    }
-
-    fn is_repair_hold(&self, cause: &McpError) -> bool {
-        repeat_review::is_repair_hold(cause)
     }
 }
 
@@ -133,10 +125,6 @@ impl AutoClearHooks for Host {
 }
 
 impl ContinuityHooks for Host {
-    fn owned_by_project(&self, task: &Task, root: &Path, project: &str) -> bool {
-        task_owned_by_project(task, root, Some(project))
-    }
-
     fn merge_guard(&self, root: &Path) -> Box<dyn Fn(&dyn TaskStore, &Task) -> bool> {
         let core = CasCore::with_daemon(root.to_path_buf(), None, None);
         Box::new(move |tasks: &dyn TaskStore, task: &Task| {

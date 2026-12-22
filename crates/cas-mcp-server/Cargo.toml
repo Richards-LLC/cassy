@@ -34,6 +34,7 @@ cas-project = { path = "../cas-project" }
 cas-cloud = { path = "../cas-cloud" }
 cas-repo-facts = { path = "../cas-repo-facts" }
 cas-factory-ops = { path = "../cas-factory-ops" }
+cas-landing = { path = "../cas-landing" }
 cas-workflow = { path = "../cas-workflow" }
 cas-delivery = { path = "../cas-delivery" }
 cas-notices = { path = "../cas-notices" }

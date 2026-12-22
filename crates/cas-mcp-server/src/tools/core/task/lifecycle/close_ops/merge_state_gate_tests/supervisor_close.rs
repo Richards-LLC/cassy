@@ -1278,16 +1278,6 @@ fn untransferred_task_keeps_measuring_own_branch_cas_e33f() {
     assert!(matches!(out, MergeStateGateOutcome::Reject(_)), "got {out:?}");
 }
 
-#[test]
-fn handoff_prior_holders_reads_transfer_audit_notes_cas_e33f() {
-    let notes = "[2026-09-24 14:00] Handoff from alpha to beta: first\n\n\
-                     free text mentioning Handoff from nobody\n\n\
-                     [2026-09-24 15:00] SUPERVISOR FORCE-TRANSFER by sup: released live lease \
-                     from 'beta', reassigned to 'gamma'\n\n\
-                     [2026-09-24 16:00] Handoff from gamma to sup";
-    assert_eq!(handoff_prior_holders(notes), vec!["gamma", "beta", "alpha"]);
-}
-
 // --- cas-73b8: a per-task branch while factory/<worker> is frozen -------
 
 /// `factory/worker` carries another task's parked delivery (frozen, one

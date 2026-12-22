@@ -235,8 +235,6 @@ pub(crate) fn rejected_premerge_review(task_id: &str, dispatch_id: &str, supervi
     )
 }
 
-pub const BATCH_CLOSE_RULE: &str = "In qa.mode=batch, QA receipts retry ordinary close using existing merge approvals. A QA receipt cannot replace a missing code approval; the worker does nothing.";
-
 /// cas-5597: a successful park answers the worker as done. It keeps the
 /// `MERGE REQUIRED` head that runtime detectors read, drops the merge/retry
 /// remediation meant for genuine refusals, and keeps any conflict finding.

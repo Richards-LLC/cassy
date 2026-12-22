@@ -200,10 +200,6 @@ impl Host for CliHost {
         close_ops::assembly_proof_line(notes)
     }
 
-    fn delivery_belongs(&self, repo: &Path, task: &Task, branch: &str, tip: &str) -> bool {
-        merge_close::delivery_tip_belongs_to_task(repo, task, branch, tip)
-    }
-
     fn pushed_delivery(
         &self,
         repo: &Path,
@@ -212,10 +208,6 @@ impl Host for CliHost {
         tip: &str,
     ) -> Result<(), String> {
         merge_close::pushed_delivery_tip(repo, task, branch, tip)
-    }
-
-    fn tip_ci(&self, tip: &str, repo: &Path) -> (&'static str, String) {
-        workflow::standing_ci_reads(|| workflow::delivery_tip_ci_reading(tip, repo))
     }
 
     fn ci_pending(&self, root: &Path, branch: &str, target: &str, repo: &Path) -> bool {

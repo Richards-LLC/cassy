@@ -12,7 +12,7 @@ use crate::cli::Cli;
 use crate::deterministic_red::{CiWorkflowHooks, ShellGitPush};
 use crate::hooks::handlers::handlers_events;
 use crate::mcp::socket::{self, DaemonEvent, DaemonResponse};
-use crate::mcp::tools::core::task::{self, lifecycle::close_ops, repo_context};
+use crate::mcp::tools::core::task::{self, repo_context};
 use crate::ops::workflow_host::Host;
 use crate::ui::factory::daemon::runtime::ci_watch;
 
@@ -54,20 +54,8 @@ impl AccountWorkflowHooks for Host {
 }
 
 impl TaskWorkflowHooks for Host {
-    fn message_references_task(&self, message: &str, task_id: &str) -> bool {
-        close_ops::message_references_task(message, task_id)
-    }
-
-    fn resolve_default_branch(&self, repo: &Path) -> Result<String, String> {
-        repo_context::resolve_default_branch(repo)
-    }
-
     fn integration_branch(&self, root: &Path) -> Option<String> {
         repo_context::integration_branch(root).map(|(_, branch)| branch)
-    }
-
-    fn freshest_target_ref(&self, repo: &Path, target: &str) -> String {
-        close_ops::freshest_target_ref(repo, target)
     }
 
     fn supervisor_decisions(&self, root: &Path, task_id: &str) -> Vec<String> {

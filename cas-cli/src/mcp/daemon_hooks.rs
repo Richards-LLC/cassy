@@ -11,14 +11,14 @@ use cas_store::{
     TaskStore,
 };
 use cas_types::{
-    Agent, Task, TaskCloseRefusal, TaskType, Verification, VerificationDispatch, VerificationType,
+    Agent, Task, TaskType, Verification, VerificationDispatch, VerificationType,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::tools::core::{
     task::{
-        self, block_hold, close_refusal,
+        self, block_hold,
         lifecycle::{close_ops, supervisor_push},
         repair_class, repeat_review,
     },
@@ -80,27 +80,6 @@ impl DaemonMcpHooks for McpHost {
         Box::pin(super::install_proxy_policy(engine, config))
     }
 
-    fn current_close_refusal(
-        &self,
-        store: &dyn TaskStore,
-        task: &Task,
-    ) -> anyhow::Result<Option<TaskCloseRefusal>> {
-        close_refusal::current(store, task)
-    }
-
-    fn close_refusal_key(&self, refusal: &TaskCloseRefusal) -> String {
-        close_refusal::key(refusal)
-    }
-
-    fn close_cycle_verdict(
-        &self,
-        root: &Path,
-        dispatch: Option<&VerificationDispatch>,
-        verification: Option<&Verification>,
-    ) -> cas_store::Result<Option<Verification>> {
-        close_ops::close_cycle_verdict(root, dispatch, verification)
-    }
-
     fn required_verification_type(&self, task_type: TaskType) -> VerificationType {
         close_ops::required_verification_type(task_type)
     }
@@ -142,14 +121,6 @@ impl DaemonMcpHooks for McpHost {
 
     fn record_failing_tests(&self, root: &Path, task_id: &str, tests: &[String]) {
         repair_class::record_failing_tests(root, task_id, tests)
-    }
-
-    fn is_repair_hold(&self, error: &rmcp::ErrorData) -> bool {
-        repeat_review::is_repair_hold(error)
-    }
-
-    fn mismatch_brief(&self, detail: &str) -> String {
-        repeat_review::mismatch_brief(detail)
     }
 
     fn repair_parked_delivery(

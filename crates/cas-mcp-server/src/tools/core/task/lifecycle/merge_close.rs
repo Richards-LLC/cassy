@@ -12,6 +12,7 @@ use cas_notices::holds::NO_DELIVERY_CLOSE_HELD;
 pub use cas_notices::holds::no_delivery_close_hold;
 
 use super::close_ops::{ALREADY_CLOSED_PREFIX, as_cassy_merge_close};
+pub use super::close_ops::commit_identity::delivery_tip_belongs_to_task;
 
 fn claim_in_close_lineage(
     agents: &dyn cas_store::AgentStore, holder: &str, requester: &str, assignee: Option<&str>,
@@ -65,34 +66,6 @@ pub(super) fn published_lane_tip(repo: &std::path::Path, branch: &str) -> Option
     PUBLISHED_LANE.try_with(|(source_repo, source_branch, tip)| {
         (source_repo == repo && source_branch == branch).then(|| tip.clone())
     }).ok().flatten()
-}
-
-/// A reused worker lane is not task identity. The recorded start excludes
-/// preceding work, including a prior task's tip at exactly that boundary.
-/// Legacy tasks need a durable task anchor or an explicitly named commit.
-pub fn delivery_tip_belongs_to_task(
-    repo: &std::path::Path,
-    task: &Task,
-    branch: &str,
-    tip: &str,
-) -> bool {
-    let branch = branch.strip_prefix("origin/").unwrap_or(branch);
-    // Older release paths retained the preceding holder's start. Like close
-    // attribution, ignore an unusable binding and require explicit task commit
-    // identity below; a stale record cannot veto the new holder's own work.
-    if let Some(start) = task.deliverables.factory_branch_start.as_ref().filter(|start| {
-        task.assignee.as_deref() == Some(start.assignee.as_str())
-            && task.deliverables.work_target.as_ref() == Some(&start.work_target)
-            && branch == start.branch
-    }) {
-        return tip != start.base_sha
-            && super::close_ops::git_commit_is_ancestor(repo, &start.base_sha, tip);
-    }
-    let identity = super::close_ops::task_commit_identity(task, None);
-    super::close_ops::commit_is_task_attributable(repo, tip, &identity)
-        || identity.known_commits.iter().any(|anchor| {
-            super::close_ops::git_commit_is_ancestor(repo, anchor, tip)
-        })
 }
 
 /// cas-46ea: the one definition of a pushed delivery tip, shared with

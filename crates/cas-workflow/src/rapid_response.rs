@@ -32,16 +32,6 @@ use cas_types::{Task, TaskType};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::factory_build_routing::Application;
-
-pub trait VerificationCycle {
-    fn current_cycle(
-        &self,
-        conn: &rusqlite::Connection,
-        task: &Task,
-        anchor: &str,
-    ) -> Result<Option<String>, String>;
-}
 
 /// State file, relative to the Cassy root (operator-written only).
 pub const STATE_FILE: &str = "operator/rapid-response.toml";
@@ -409,7 +399,7 @@ pub fn verification_was_exempted(root: &Path, repo: &Path, task: &Task) -> bool 
             .get_parent_epic(&task.id).ok()??;
         let conn = crate::qa_batch::release_close::read_connection(root).ok()?;
         let anchor = task.deliverables.factory_branch_anchor.as_deref()?;
-        let cycle = Application.current_cycle(&conn, task, anchor).ok()?;
+        let cycle = cas_landing::verification_cycle::current(&conn, task, anchor).ok()?;
         let since = match cycle {
             Some(cycle) => conn.query_row("SELECT created_at FROM delivery_cycles WHERE cycle_id=?", [cycle],
                 |row| row.get::<_, String>(0)).ok()?.parse::<DateTime<Utc>>().ok()?,

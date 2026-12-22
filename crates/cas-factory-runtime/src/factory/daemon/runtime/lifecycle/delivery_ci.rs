@@ -366,7 +366,7 @@ impl MergeQueueRepair {
                         let _ = crate::store::publish_direct_task_write(cas_dir, &task.id);
                         Some(MergeQueueRepairOutcome::Returned(brief))
                     }
-                    Err(error) if mcp().is_repair_hold(&error) => Some(MergeQueueRepairOutcome::Held(format!("\n{}", error.message))),
+                    Err(error) if cas_landing::repair_hold::is_repair_hold(&error) => Some(MergeQueueRepairOutcome::Held(format!("\n{}", error.message))),
                     Err(error) => {
                         tracing::warn!(task_id = %task.id, %error, "cas-25ce: ejected delivery not returned");
                         None
@@ -461,7 +461,7 @@ fn return_pr_lane_failure_to_worker(
                 let _ = crate::store::publish_direct_task_write(cas_dir, &task.id);
                 brief
             }
-            Err(error) if mcp().is_repair_hold(&error) => return PrLaneReturn::Left,
+            Err(error) if cas_landing::repair_hold::is_repair_hold(&error) => return PrLaneReturn::Left,
             Err(error) => {
                 tracing::warn!(task_id = %task.id, %error, "cas-1909: PR-lane failure did not return the delivery");
                 return PrLaneReturn::Left;
@@ -573,7 +573,7 @@ pub(super) fn enqueue_delivery_pr_merged_wake(
         } else {
             verifications.get_latest_for_task(task_id)
         }.map_err(|error| format!("could not read merged delivery verdict: {error}"))?;
-        let verdict = mcp().close_cycle_verdict(cas_dir, dispatch.as_ref(), legacy.as_ref())
+        let verdict = cas_landing::verification_cycle::close_cycle_verdict(cas_dir, dispatch.as_ref(), legacy.as_ref())
             .map_err(|error| format!("could not resolve merged delivery verdict: {error}"))?;
         let approved = verdict.is_some_and(|verdict| {
             verdict.verification_type == mcp().required_verification_type(task.task_type)

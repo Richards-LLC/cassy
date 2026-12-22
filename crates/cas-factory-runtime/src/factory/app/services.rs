@@ -44,10 +44,8 @@ pub trait Host: Send + Sync {
     fn require_review(&self, root: &Path, id: &str) -> Result<Option<String>, String>;
 
     fn assembly_proof_line(&self, notes: &str) -> Option<String>;
-    fn delivery_belongs(&self, repo: &Path, task: &Task, branch: &str, tip: &str) -> bool;
     fn pushed_delivery(&self, repo: &Path, task: &Task, branch: &str, tip: &str)
     -> Result<(), String>;
-    fn tip_ci(&self, tip: &str, repo: &Path) -> (&'static str, String);
     fn ci_pending(&self, root: &Path, branch: &str, target: &str, repo: &Path) -> bool;
     fn tag_ships_delivery(&self, repo: &Path, task: &Task, tag_sha: &str) -> bool;
     fn delivery_merged(&self, record: &Task, target: &str, repo: &Path) -> Option<bool>;

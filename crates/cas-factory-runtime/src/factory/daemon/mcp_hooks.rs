@@ -12,7 +12,7 @@ use cas_store::{
     TaskStore,
 };
 use cas_types::{
-    Agent, Task, TaskCloseRefusal, TaskType, Verification, VerificationDispatch, VerificationType,
+    Agent, Task, TaskType, Verification, VerificationDispatch, VerificationType,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -54,19 +54,6 @@ pub trait DaemonMcpHooks: Send + Sync {
         config: &'a cmcp_core::config::Config,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
 
-    fn current_close_refusal(
-        &self,
-        store: &dyn TaskStore,
-        task: &Task,
-    ) -> anyhow::Result<Option<TaskCloseRefusal>>;
-    fn close_refusal_key(&self, refusal: &TaskCloseRefusal) -> String;
-
-    fn close_cycle_verdict(
-        &self,
-        root: &Path,
-        dispatch: Option<&VerificationDispatch>,
-        verification: Option<&Verification>,
-    ) -> cas_store::Result<Option<Verification>>;
     fn required_verification_type(&self, task_type: TaskType) -> VerificationType;
 
     fn drain_lifecycle_outbox_with_agents(
@@ -86,8 +73,6 @@ pub trait DaemonMcpHooks: Send + Sync {
 
     fn record_failing_tests(&self, root: &Path, task_id: &str, tests: &[String]);
 
-    fn is_repair_hold(&self, error: &rmcp::ErrorData) -> bool;
-    fn mismatch_brief(&self, detail: &str) -> String;
     fn repair_parked_delivery(
         &self,
         root: &Path,

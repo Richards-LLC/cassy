@@ -19,10 +19,8 @@ pub trait DeliveryHost:
     + crate::factory_context_reset::TranscriptReader
     + crate::factory_permission_relay::PermissionRelayHooks
     + crate::factory_standby::StandbyResumer
-    + crate::fast_lane::FastLaneHooks
     + crate::fast_lane_walk::FastLaneWalkHooks
     + crate::pending_delivery::DeliveryHooks
-    + crate::pinned_lane::LaneRepository
     + crate::retrieval_eval::RetrievalHooks
     + crate::rule_refs::SpawnBrief
     + crate::sentry::SentryHooks

@@ -8,7 +8,7 @@ Recording files (`.rec`) capture PTY output with precise timestamps for exact re
 
 ### Structure
 
-```
+```text
 +------------------+
 | RecordingHeader  |  Magic bytes + metadata
 +------------------+
@@ -40,6 +40,7 @@ Recording files (`.rec`) capture PTY output with precise timestamps for exact re
 All events carry a `timestamp_ms` (milliseconds since recording start).
 
 #### Output
+
 Raw PTY bytes. Captures all terminal output including ANSI sequences.
 
 ```rust
@@ -47,6 +48,7 @@ Output { timestamp_ms: u64, data: Vec<u8> }
 ```
 
 #### Resize
+
 Terminal dimension change.
 
 ```rust
@@ -54,6 +56,7 @@ Resize { timestamp_ms: u64, cols: u16, rows: u16 }
 ```
 
 #### Keyframe
+
 Snapshot marker for fast seeking.
 
 ```rust
@@ -71,6 +74,7 @@ Located at end of file (offset in last 8 bytes). Enables O(log n) seeking.
 | total_events | `u64` | Event count |
 
 Each `KeyframeEntry`:
+
 - `timestamp_ms` - When the keyframe was taken
 - `event_offset` - File offset to Keyframe event
 - `snapshot_offset` - File offset to snapshot data
@@ -90,6 +94,7 @@ Target: <100ms seek time.
 ## Serialization
 
 All structures use [bincode](https://github.com/bincode-org/bincode) for serialization:
+
 - Compact binary encoding
 - Fast serialization/deserialization
 - Rust-native with serde support

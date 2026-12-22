@@ -905,6 +905,9 @@ fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_de
             r#"{"version":1,"branches":["main"],"workflow":"CI","required_jobs":["Validation"]}"#).unwrap();
     }
     commit_file(repo, "README.md", &train_readme("heading", "base"), "base");
+    if target.starts_with("epic/") {
+        run(repo, &["branch", "main"]);
+    }
     let lane = root.join("worktrees/worker");
     run(repo, &["worktree", "add", "-q", "-b", "factory/worker", lane.to_str().unwrap()]);
     if let Some(path) = also_delivered {
@@ -1516,6 +1519,35 @@ fn approved_default_branch_delivery_asks_the_crown_holder_cas_fc18() {
     assert_eq!(approval_receipt(&root, "handed-off", &dispatch).map(|receipt| receipt["handed_off_by"].clone()),
         Some(serde_json::json!("owner")));
     assert_eq!(approval_receipt(&root, "approved", &dispatch), None);
+}
+
+/// cas-7412: trunk `master`, origin/HEAD unset and a host whose git config says
+/// `init.defaultBranch=main`. The gates compared against that absent `main`, so
+/// a merge into `master` skipped both the lead-only and the PR requirement.
+#[test]
+fn merge_gates_protect_master_when_init_default_branch_names_an_absent_main_cas_7412() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    for gate in ["G-111", "lead-only"] {
+        let ApprovedTrainDelivery { _env: mut env, dir, root, core, task, source, dispatch, .. } =
+            train_delivery_with_origin("master", None, None, TrainOrigin::Lane);
+        let repo = dir.path();
+        run(repo, &["config", "init.defaultBranch", "main"]);
+        run(repo, &["config", "remote.origin.followRemoteHEAD", "never"]);
+        let gh = root.join("gh");
+        crate::test_paths::warm_stub(&gh, "#!/bin/sh\nexit 1\n");
+        env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
+        record_approval(&root, &dispatch, &dispatch.owner_agent_id);
+        if gate == "lead-only" {
+            crown_held_elsewhere(&root);
+        }
+        let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
+        assert!(!landed(repo, &source, "master"), "{gate}: {detail}");
+        if gate == "lead-only" {
+            assert_eq!(merge_asks(&root), [format!("merge-ready:{}:{}", task.id, dispatch.id)], "{detail}");
+        } else {
+            assert!(crate::gates::codes_in(&detail).contains(&"G-111"), "{detail}");
+        }
+    }
 }
 
 const CLOUD_PROJECT: &str = "[project]\ncanonical_id='fixture'\n";

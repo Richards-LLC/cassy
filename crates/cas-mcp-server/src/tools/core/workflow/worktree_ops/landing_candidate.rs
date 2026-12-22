@@ -405,10 +405,11 @@ pub(super) fn standing_in<'a>(root: &'a Path, repo: &'a Path, target: &'a str) -
     use crate::tools::core::task::repo_context;
     let tasks = crate::store::open_task_store(root).ok();
     let key = queue_repo(repo);
+    let git = GitOperations::new(repo.to_path_buf());
+    let trunk = crate::config::Config::configured_epic_base_branch(repo).or_else(|| git.default_branch().ok());
     move |member| {
         let tasks = tasks.as_ref()?;
-        let git = GitOperations::new(repo.to_path_buf());
-        let trunk = || crate::config::Config::configured_epic_base_branch(repo).unwrap_or_else(|| git.detect_default_branch());
+        let trunk = trunk.clone()?;
         let at_sha = || git.resolve_commit(&format!("refs/heads/{}", member.branch)).as_deref() == Some(member.sha.as_str());
         let task = match tasks.get(&member.task) {
             Ok(task) => Some(task),
@@ -460,14 +461,14 @@ pub(super) fn standing_in<'a>(root: &'a Path, repo: &'a Path, target: &'a str) -
             } else {
                 None
             };
-            match effective_task_merge_target(&task, parent.as_ref(), &member.branch, "landing queue", member.allow_trunk, trunk, fallback) {
+            match effective_task_merge_target(&task, parent.as_ref(), &member.branch, "landing queue", member.allow_trunk, || trunk, fallback) {
                 Ok(resolved) => resolved.branch,
                 Err(_) => return Some(false),
             }
         } else {
             match worktree_parent(None)? {
                 Some(branch) => branch,
-                None if member.allow_trunk => trunk(),
+                None if member.allow_trunk => trunk,
                 None => return Some(false),
             }
         };
@@ -811,7 +812,7 @@ impl Engine<'_> {
     fn stall_recipient(&self, affected: &[&Member]) -> Result<Option<crate::supervisor_notices::Recipient>, crate::error::CasError> {
         use crate::supervisor_notices::{Recipient, delivery_recovery_recipient, is_live};
         if let Some(crown) = crate::cloud::crown::snapshot(self.root)
-            && crown.holder.expires_at > chrono::Utc::now() && lead_only_branch(&self.git(), self.target)
+            && crown.holder.expires_at > chrono::Utc::now() && lead_only_branch(&self.git(), self.target).unwrap_or(false)
         {
             return Ok(crate::store::open_agent_store(self.root)?.list(None)?.iter()
                 .find(|agent| agent.id == crown.holder.agent_id && is_live(agent)).map(Recipient::agent));

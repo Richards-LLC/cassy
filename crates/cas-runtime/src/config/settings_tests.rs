@@ -298,7 +298,7 @@ fn configured_epic_base_branch_reads_persisted_toml_value() {
 }
 
 /// No `.cas/config.toml` at all (fresh repo) must resolve to `None`, not
-/// error — callers fall back to `detect_default_branch()`.
+/// error — callers fall back to `GitOperations::default_branch()`.
 #[test]
 fn configured_epic_base_branch_none_when_config_absent() {
     let temp = tempfile::TempDir::new().unwrap();

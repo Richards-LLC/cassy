@@ -432,7 +432,7 @@ fn check_worktree_staleness_with_fetch(
     let default_branch = GitOperations::detect_repo_root(path)
         .ok()
         .map(GitOperations::new)
-        .map(|git| git.detect_default_branch())
+        .and_then(|git| git.default_branch().ok())
         .unwrap_or_else(|| "main".to_string());
 
     let sync_ref = resolve_staleness_sync_ref(

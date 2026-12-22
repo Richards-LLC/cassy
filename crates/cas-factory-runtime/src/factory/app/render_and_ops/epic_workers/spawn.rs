@@ -246,7 +246,7 @@ impl WorkerSpawnContext {
                 // is the pre-assigned task's epic branch first, pinned epic
                 // focus second, trunk last.
                 let configured_trunk = Config::configured_epic_base_branch(&repo_root)
-                    .unwrap_or_else(|| spawn_git.detect_default_branch());
+                    .map_or_else(|| spawn_git.default_branch(), Ok)?;
                 // An epic's declared delivery target is authoritative for both
                 // a no-epic child fallback and stale-base comparison. Falling
                 // back to factory configuration keeps legacy/taskless spawns.
@@ -1010,7 +1010,7 @@ impl FactoryApp {
         // Check if worktree exists. If it has to be created, use the same base
         // selection as normal worker spawn.
         let cwd = if let Some(manager) = &mut self.worktree_manager {
-            let worker_base = worker_base_for_spawn(self.epic_branch.as_deref(), manager);
+            let worker_base = worker_base_for_spawn(self.epic_branch.as_deref(), manager)?;
             let worktree = match manager.ensure_worker_worktree_from(name, &worker_base) {
                 Ok(worktree) => worktree,
                 Err(e) => {

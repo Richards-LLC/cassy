@@ -62,7 +62,7 @@ pub(super) fn managed_file_drift_check(root: &Path) -> Check {
 
 pub(super) fn managed_commits_check(root: &Path) -> Option<Check> {
     let git = crate::worktree::GitOperations::new(root.to_path_buf());
-    let branch = git.detect_default_branch();
+    let branch = git.default_branch().ok()?;
     let mut command = crate::bounded_process::Command::new("git");
     command.current_dir(root).args([
         "for-each-ref", "--format=%(upstream)", &format!("refs/heads/{branch}"),

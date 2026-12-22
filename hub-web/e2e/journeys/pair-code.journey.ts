@@ -64,6 +64,14 @@ test("HUB-J1 first open and pair a machine with a code", async ({ page, journey 
     await expect(email).toBeFocused();
     await email.fill("");
     await expect(email).toHaveAttribute("aria-invalid", "false");
+    // cas-a103: the form is rebuilt on each open; what was typed, or cleared, survives it.
+    for (const typed of ["me@example.com", ""]) {
+      await email.fill(typed);
+      await activate(page, dialog.getByRole("button", { name: "Close", exact: true }));
+      await expect(dialog).toBeHidden();
+      await activate(page, page.getByRole("button", { name: "Pair a machine" }).filter({ visible: true }));
+      await expect(email).toHaveValue(typed);
+    }
     await activate(page, dialog.getByRole("button", { name: "Create pairing code" }));
     await expect(dialog.getByText("cas hub authorize KQ7M-4XTR")).toBeVisible();
     // cas-a56c: someone who does not run the machine can send the code on in

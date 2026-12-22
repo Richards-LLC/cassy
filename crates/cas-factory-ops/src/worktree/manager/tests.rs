@@ -320,6 +320,20 @@ fn test_worker_cwds() {
     assert!(cwds.contains_key("calm-owl"));
 }
 
+/// cas-7412: a fresh worktree recorded the literal `HEAD` as its parent when
+/// the checkout was detached, and a reused one recorded the trunk.
+#[test]
+fn fresh_and_reused_workers_record_the_trunk_as_parent_on_a_detached_checkout() {
+    let (_temp, repo_path) = create_test_repo();
+    let detached = Command::new("git").args(["checkout", "-q", "--detach"]).current_dir(&repo_path).status().unwrap();
+    assert!(detached.success());
+    for case in ["fresh", "reused"] {
+        let mut manager = WorktreeManager::new(&repo_path, WorktreeConfig::default()).unwrap();
+        let trunk = manager.git().default_branch().unwrap();
+        assert_eq!(manager.ensure_worker_worktree("swift-fox").unwrap().parent_branch, trunk, "{case}");
+    }
+}
+
 #[test]
 fn test_cleanup_workers() {
     let (_temp, repo_path) = create_test_repo();
@@ -1075,7 +1089,8 @@ fn test_create_epic_branch_honors_configured_epic_base_branch() {
     let detected_trunk = WorktreeManager::new(&repo_path, config)
         .unwrap()
         .git()
-        .detect_default_branch();
+        .default_branch()
+        .unwrap();
 
     // Create a "staging" branch one commit ahead of the detected default
     // branch, and point [factory] epic_base_branch at it.
@@ -1557,12 +1572,12 @@ fn cleanup_workers_external_symlink_blocks_even_with_force() {
 #[test]
 fn test_create_epic_branch_without_config_still_defaults_to_detected_trunk() {
     // No .cas/config.toml at all — epic_base_branch must default to None,
-    // falling back to detect_default_branch() exactly as before cas-b082.
+    // falling back to default_branch() exactly as before cas-b082.
     let (_temp, repo_path) = create_test_repo();
     let config = WorktreeConfig::default();
     let manager = WorktreeManager::new(&repo_path, config).unwrap();
 
-    let detected_trunk = manager.git().detect_default_branch();
+    let detected_trunk = manager.git().default_branch().unwrap();
     let trunk_sha = manager.git().ref_sha(&detected_trunk).unwrap();
     let branch = manager.create_epic_branch("Default Base").unwrap();
     let epic_sha = manager.git().ref_sha(&branch).unwrap();

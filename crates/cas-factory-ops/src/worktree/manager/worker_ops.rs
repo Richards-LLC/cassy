@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::config::Config;
 use crate::types::Worktree;
 use crate::worktree::external_symlinks::{
     ExternalSymlink, scan_external_symlinks_into, scan_project_node_modules_symlinks_into,
@@ -158,6 +159,16 @@ impl WorktreeManager {
         path.exists()
     }
 
+    /// The branch a worker's worktree is cut from and merges back into: the
+    /// checkout's branch, or the trunk when its HEAD is detached.
+    fn parent_branch_for_worker(&self) -> WorktreeResult<String> {
+        let branch = self.git.current_branch()?;
+        if branch != "HEAD" {
+            return Ok(branch);
+        }
+        Ok(Config::configured_epic_base_branch(&self.repo_root).map_or_else(|| self.git.default_branch(), Ok)?)
+    }
+
     /// Create a worktree for a factory worker
     pub fn create_for_worker(&mut self, worker_name: &str) -> WorktreeResult<Worktree> {
         if self.context.is_worktree {
@@ -166,7 +177,7 @@ impl WorktreeManager {
 
         let worktree_path = self.worktree_path_for_worker(worker_name);
         let branch_name = self.branch_name_for_worker(worker_name);
-        let parent_branch = self.git.current_branch()?;
+        let parent_branch = self.parent_branch_for_worker()?;
         let resolved = self
             .git
             .resolve_fresh_base(&parent_branch)
@@ -252,11 +263,7 @@ impl WorktreeManager {
             provision_worker_project_config(&self.repo_root, &worktree_path, worker_name);
 
             let branch_name = self.branch_name_for_worker(worker_name);
-            let parent_branch = self
-                .context
-                .branch
-                .clone()
-                .unwrap_or_else(|| self.git.detect_default_branch());
+            let parent_branch = self.parent_branch_for_worker()?;
 
             let worktree = Worktree::new(
                 Worktree::generate_id(),

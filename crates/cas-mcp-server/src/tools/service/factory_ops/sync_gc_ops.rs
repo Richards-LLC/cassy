@@ -231,7 +231,7 @@ impl CasService {
         let default_branch = crate::worktree::GitOperations::detect_repo_root(&self.inner.cas_root)
             .ok()
             .map(crate::worktree::GitOperations::new)
-            .map(|git| git.detect_default_branch())
+            .and_then(|git| git.default_branch().ok())
             .unwrap_or_else(|| "main".to_string());
 
         for worker in workers {

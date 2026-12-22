@@ -678,7 +678,7 @@ impl Config {
     ///
     /// Shared by epic-branch auto-creation and worker-spawn base resolution
     /// (cas-b082) so both paths agree on the configured trunk before
-    /// falling back to `GitOperations::detect_default_branch()`.
+    /// falling back to `GitOperations::default_branch()`.
     pub fn configured_epic_base_branch(repo_root: &std::path::Path) -> Option<String> {
         Self::load(&repo_root.join(".cas"))
             .ok()?

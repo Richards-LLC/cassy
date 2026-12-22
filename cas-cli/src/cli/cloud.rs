@@ -489,7 +489,7 @@ fn execute_pull(args: &CloudPullArgs, cli: &Cli, cas_root: &Path) -> anyhow::Res
 
 /// A pull that printed "Pull incomplete" must not exit 0: callers read the
 /// exit code as "caught up" (cas-581f).
-fn require_complete_pull(summary: &SyncSummary) -> anyhow::Result<()> {
+pub(super) fn require_complete_pull(summary: &SyncSummary) -> anyhow::Result<()> {
     let errors = summary.errors.len() + summary.team_errors.len();
     anyhow::ensure!(errors == 0, "Pull incomplete: {errors} error(s)");
     Ok(())

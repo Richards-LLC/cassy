@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::pull_rig::PullRig;
 use super::team_task_fixture;
 use crate::SyncQueue;
 use crate::syncer::*;
@@ -365,4 +366,196 @@ async fn personal_pull_reports_unsaved_rows_cas_4b3a2() {
 #[tokio::test]
 async fn team_pull_reports_unsaved_rows_cas_4b3a2() {
     unsaved_pulled_rows_are_reported(true).await;
+}
+
+/// Host proof hooks: `[PROOF]` in a pulled task's notes is a published proof.
+struct ProofHooks;
+impl pull::PullHooks for ProofHooks {
+    fn take_task_proofs(&self, task: &mut crate::types::Task) -> pull::TaskProofs {
+        let published = task.notes.contains("[PROOF]").then(|| "[PROOF]".to_string());
+        task.notes = task.notes.replace("[PROOF]", "");
+        pull::TaskProofs { published: published.into_iter().collect(), qa_receipts: Vec::new() }
+    }
+}
+
+const PULLED_AT: &str = "2026-12-01T01:00:00Z";
+
+/// Exactly one reported error names `id`.
+fn assert_named(result: &SyncResult, id: &str) {
+    let named = result.errors.iter().filter(|line| line.contains(id)).count();
+    assert_eq!(named, 1, "{id}: {:?}", result.errors);
+}
+
+/// cas-625f: a proof that could not be restored was reported without a way
+/// back. The error names the task, and the advised `--full` restores it.
+#[tokio::test]
+async fn a_failed_proof_restore_is_named_and_full_recovers_it() {
+    for team in [false, true] {
+        let rig = PullRig::new(team, &ProofHooks).await;
+        let mut task = team_task_fixture("cas-proof", TaskStatus::Open, PullRig::PROJECT, PullRig::PROJECT, chrono::Utc::now());
+        task["notes"] = serde_json::json!("[PROOF]");
+        rig.answer([serde_json::json!({"tasks": [task], "pulled_at": PULLED_AT})]);
+        rig.fail("UPDATE OF notes ON tasks");
+        let result = rig.pull();
+        assert_named(&result, "cas-proof");
+        assert!(result.errors[0].contains("cas cloud pull --full"), "{:?}", result.errors);
+        rig.sql("DROP TRIGGER \"UPDATE OF notes ON tasks\";");
+        rig.queue.delete_metadata(&rig.position_key()).unwrap();
+        assert_eq!(rig.pull().errors, Vec::<String>::new());
+        assert!(rig.tasks.get("cas-proof").unwrap().notes.contains("[PROOF]"), "team={team}");
+    }
+}
+
+/// cas-625f: a local task under the project's legacy bare name is the same
+/// owner as Cloud's remote spelling, but its proof was dropped in silence.
+#[tokio::test]
+async fn a_proof_survives_an_alias_spelling_of_the_project() {
+    for team in [false, true] {
+        let rig = PullRig::new(team, &ProofHooks).await;
+        let mut local = crate::types::Task::new("cas-proof".into(), "task cas-proof".into());
+        local.origin_project = Some(PullRig::PROJECT.into());
+        local.updated_at = chrono::Utc::now() + chrono::Duration::hours(1);
+        rig.tasks.add(&local).unwrap();
+        let alias = format!("github.com/org/{}", PullRig::PROJECT);
+        let mut task = team_task_fixture("cas-proof", TaskStatus::Open, PullRig::PROJECT, &alias, chrono::Utc::now());
+        task["notes"] = serde_json::json!("[PROOF]");
+        rig.answer([serde_json::json!({"tasks": [task], "pulled_at": PULLED_AT})]);
+        assert_eq!(rig.pull().errors, Vec::<String>::new());
+        assert!(rig.tasks.get("cas-proof").unwrap().notes.contains("[PROOF]"), "team={team}");
+    }
+}
+
+/// cas-625f: recovering a rejected team entry runs after the position is
+/// saved. Its failure replaced the whole result, so a lost row went unnamed.
+#[tokio::test]
+async fn a_late_team_failure_keeps_the_errors_already_collected() {
+    use crate::types::Entry;
+    use crate::{EntityType, SyncOperation};
+    let rig = PullRig::new(true, &()).await;
+    let stuck = serde_json::to_string(&Entry::new("mem-stuck".into(), "local".into())).unwrap();
+    rig.queue.enqueue_for_team(EntityType::Entry, "mem-stuck", SyncOperation::Upsert, Some(&stuck), PullRig::TEAM).unwrap();
+    rig.sql("UPDATE sync_queue SET last_reason = 'revision_conflict';");
+    rig.fail("INSERT ON entries");
+    rig.fail("UPDATE ON sync_queue");
+    let lost = PullRig::owned(Entry::new("mem-lost".into(), "cloud".into()));
+    rig.answer([
+        serde_json::json!({"entries": [lost], "pulled_at": PULLED_AT}),
+        serde_json::json!({"entries": []}),
+    ]);
+    let result = rig.pull();
+    assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
+    assert_named(&result, "mem-lost");
+    assert_eq!(result.errors.len(), 2, "the late failure is reported too: {:?}", result.errors);
+}
+
+/// cas-625f: a position that could not be saved was reported as success.
+#[tokio::test]
+async fn an_unsaved_pull_position_is_reported() {
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        let entry = PullRig::owned(crate::types::Entry::new("mem-1".into(), "cloud".into()));
+        rig.answer([serde_json::json!({"entries": [entry], "pulled_at": PULLED_AT})]);
+        let event = format!("INSERT ON sync_metadata WHEN NEW.key = '{}'", rig.position_key());
+        rig.fail(&event);
+        let result = rig.pull();
+        assert_eq!((result.pulled_entries, rig.position()), (1, None));
+        assert_eq!(result.errors.len(), 1, "team={team}: {:?}", result.errors);
+    }
+}
+
+/// cas-625f: an unreadable local revision counted as "none", so the clock let
+/// an older Cloud revision replace a newer local row without a word.
+#[tokio::test]
+async fn an_unreadable_revision_names_the_row_and_writes_nothing() {
+    use crate::EntityType;
+    use crate::types::{Entry, Skill, Task};
+    let old = chrono::Utc::now() - chrono::Duration::hours(2);
+    let rig = PullRig::new(false, &()).await;
+    let entries = crate::store::open_store_local(&rig.root).unwrap();
+    let skills = crate::store::open_skill_store_local(&rig.root).unwrap();
+    let mut skill = Skill::new("skill-1".into(), "local".into());
+    skill.updated_at = old;
+    skills.add(&skill).unwrap();
+    let mut task = Task::new("cas-1".into(), "local".into());
+    task.origin_project = Some(PullRig::PROJECT.into());
+    task.updated_at = old;
+    rig.tasks.add(&task).unwrap();
+    let mut entry = Entry::new("mem-1".into(), "local".into());
+    entry.created = old;
+    entries.add(&entry).unwrap();
+    for (kind, id) in [(EntityType::Skill, "skill-1"), (EntityType::Task, "cas-1"), (EntityType::Entry, "mem-1")] {
+        rig.queue.record_revision(kind, id, 9).unwrap();
+    }
+    rig.sql("UPDATE sync_revisions SET revision = 'unreadable';");
+
+    let newer = chrono::Utc::now() + chrono::Duration::hours(1);
+    (skill.name, skill.updated_at) = ("cloud".into(), newer);
+    (task.title, task.updated_at) = ("cloud".into(), newer);
+    entry.content = "cloud".into();
+    let cloud = |row: serde_json::Value| {
+        let mut row = PullRig::owned(row);
+        row["revision"] = serde_json::json!("8");
+        row["updated_at"] = serde_json::json!(newer.to_rfc3339());
+        row
+    };
+    rig.answer([serde_json::json!({
+        "skills": [cloud(serde_json::to_value(&skill).unwrap())],
+        "tasks": [cloud(serde_json::to_value(&task).unwrap())],
+        "entries": [cloud(serde_json::to_value(&entry).unwrap())],
+        "pulled_at": PULLED_AT,
+    })]);
+    let result = rig.pull();
+    for id in ["skill-1", "cas-1", "mem-1"] {
+        assert_named(&result, id);
+    }
+    assert_eq!(skills.get("skill-1").unwrap().name, "local");
+    assert_eq!(rig.tasks.get("cas-1").unwrap().title, "local");
+    assert_eq!(entries.get("mem-1").unwrap().content, "local");
+}
+
+/// cas-625f: a rule or skill was saved without its Cloud revision, silently.
+#[tokio::test]
+async fn an_unsaved_rule_or_skill_revision_is_reported() {
+    use crate::types::{Rule, Skill};
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        let mut rule = PullRig::owned(Rule::new("rule-901".into(), "cloud".into()));
+        let mut skill = PullRig::owned(Skill::new("skill-1".into(), "cloud".into()));
+        rule["revision"] = serde_json::json!("4");
+        skill["revision"] = serde_json::json!("4");
+        rig.answer([serde_json::json!({"rules": [rule], "skills": [skill], "pulled_at": PULLED_AT})]);
+        rig.fail("INSERT ON sync_revisions");
+        let result = rig.pull();
+        assert_eq!((result.pulled_rules, result.pulled_skills), (1, 1));
+        assert_named(&result, "rule-901");
+        assert_named(&result, "skill-1");
+    }
+}
+
+/// cas-625f: these five kinds reported a failed write without saying which row.
+#[tokio::test]
+async fn personal_only_kinds_name_the_row_that_was_not_saved() {
+    use crate::types::{ChangeType, CommitLink, FileChange, Prompt, Spec};
+    let rig = PullRig::new(false, &()).await;
+    for table in ["specs", "events", "prompts", "file_changes", "commit_links"] {
+        rig.fail(&format!("INSERT ON {table}"));
+    }
+    let event = serde_json::json!({
+        "id": 90210, "event_type": "task_created", "entity_type": "task", "entity_id": "cas-x",
+        "summary": "s", "metadata": null, "created_at": PULLED_AT, "session_id": null,
+    });
+    rig.answer([serde_json::json!({
+        "specs": [PullRig::owned(Spec::new("spec-lost".into(), "s".into()))],
+        "events": [PullRig::owned(event)],
+        "prompts": [PullRig::owned(Prompt::new("prompt-lost".into(), "s".into(), "a".into(), "p".into()))],
+        "file_changes": [PullRig::owned(FileChange::new("change-lost".into(), "s".into(), "a".into(),
+            "r".into(), "f".into(), ChangeType::Modified, "t".into(), "h".into()))],
+        "commit_links": [PullRig::owned(CommitLink::new("commit-lost".into(), "s".into(), "a".into(),
+            "b".into(), "m".into(), Vec::new(), Vec::new(), "x".into()))],
+        "pulled_at": PULLED_AT,
+    })]);
+    let result = rig.pull();
+    for id in ["spec-lost", "90210", "prompt-lost", "change-lost", "commit-lost"] {
+        assert_named(&result, id);
+    }
 }

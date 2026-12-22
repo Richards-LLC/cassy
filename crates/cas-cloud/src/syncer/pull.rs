@@ -126,11 +126,21 @@ fn record_parked_pull_row(
 
 /// The error for a pulled row whose upsert failed. The saved position still
 /// moves past the row, so this line is what tells the user which row it was.
-fn unsaved_row_error(kind: &str, id: &str, error: &CasError) -> String {
+fn unsaved_row_error(kind: &str, id: &str, error: &dyn std::fmt::Display) -> String {
     format!(
         "{kind} error: {id}: {error}\n      Cassy could not confirm that it was saved. \
          `cas cloud pull --full` asks for it again, but can replace local edits that Cloud \
          does not have. Copy those edits first."
+    )
+}
+
+/// The error for a pulled event that was not stored. Events have no identity
+/// the local store could match, so asking again also repeats the stored ones.
+fn unsaved_event_error(id: i64, error: &dyn std::fmt::Display) -> String {
+    format!(
+        "Event error: {id}: {error}\n      Cassy could not confirm that it was saved. \
+         `cas cloud pull --full` asks for it again, but imports the events already here a \
+         second time."
     )
 }
 
@@ -307,6 +317,24 @@ impl CloudSyncer {
         if let Err(error) = outcome {
             result.errors.push(format!(
                 "Could not record the authorship of pulled {} {entity_id}: {error}",
+                entity_type.as_str()
+            ));
+        }
+    }
+
+    /// Record the Cloud revision of an applied rule or skill.
+    fn record_pulled_revision(
+        &self,
+        entity_type: EntityType,
+        entity_id: &str,
+        revision: Option<i64>,
+        result: &mut SyncResult,
+    ) {
+        if let Some(revision) = revision
+            && let Err(error) = self.queue.record_revision(entity_type, entity_id, revision)
+        {
+            result.errors.push(format!(
+                "Pulled {} {entity_id} was saved, but not its Cloud revision {revision}: {error}",
                 entity_type.as_str()
             ));
         }
@@ -788,9 +816,12 @@ impl CloudSyncer {
                         task_proofs_restored = false;
                         // A rejected proof stays rejected without discarding other
                         // task rows in this authenticated incremental batch.
-                        result
-                            .errors
-                            .push(format!("task {} proof restore: {error}", remote_task.id));
+                        result.errors.push(format!(
+                            "task {} proof restore: {error}\n      The task was saved without \
+                             this proof. `cas cloud pull --full` asks for it again, but can \
+                             replace local edits that Cloud does not have. Copy those edits first.",
+                            remote_task.id
+                        ));
                     }
                 }
                 if matches!(task_outcome, Ok(UpsertResult::Created | UpsertResult::Updated))
@@ -882,11 +913,12 @@ impl CloudSyncer {
                         current_project_id,
                         &mut result,
                     );
-                    if let Some(revision) = rule_revision {
-                        let _ =
-                            self.queue
-                                .record_revision(EntityType::Rule, &remote_rule_id, revision);
-                    }
+                    self.record_pulled_revision(
+                        EntityType::Rule,
+                        &remote_rule_id,
+                        rule_revision,
+                        &mut result,
+                    );
                 }
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
@@ -926,13 +958,12 @@ impl CloudSyncer {
                         current_project_id,
                         &mut result,
                     );
-                    if let Some(revision) = skill_revision {
-                        let _ = self.queue.record_revision(
-                            EntityType::Skill,
-                            &remote_skill_id,
-                            revision,
-                        );
-                    }
+                    self.record_pulled_revision(
+                        EntityType::Skill,
+                        &remote_skill_id,
+                        skill_revision,
+                        &mut result,
+                    );
                 }
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
@@ -963,6 +994,7 @@ impl CloudSyncer {
                     continue;
                 }
             };
+            let remote_spec_id = remote_spec.id.clone();
             match self.upsert_spec(spec_store, remote_spec) {
                 Ok(UpsertResult::Created) | Ok(UpsertResult::Updated) => {
                     result.pulled_specs += 1;
@@ -971,7 +1003,7 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.errors.push(format!("Spec error: {e}"));
+                    result.errors.push(unsaved_row_error("Spec", &remote_spec_id, &e));
                 }
             }
         }
@@ -994,7 +1026,7 @@ impl CloudSyncer {
             };
             match event_store.record(&remote_event) {
                 Ok(_) => result.pulled_events += 1,
-                Err(e) => result.errors.push(format!("Event error: {e}")),
+                Err(e) => result.errors.push(unsaved_event_error(remote_event.id, &e)),
             }
         }
 
@@ -1019,9 +1051,9 @@ impl CloudSyncer {
                 }
                 Ok(None) => match prompt_store.add(&remote_prompt) {
                     Ok(_) => result.pulled_prompts += 1,
-                    Err(e) => result.errors.push(format!("Prompt error: {e}")),
+                    Err(e) => result.errors.push(unsaved_row_error("Prompt", &remote_prompt.id, &e)),
                 },
-                Err(e) => result.errors.push(format!("Prompt lookup error: {e}")),
+                Err(e) => result.errors.push(unsaved_row_error("Prompt lookup", &remote_prompt.id, &e)),
             }
         }
 
@@ -1043,9 +1075,9 @@ impl CloudSyncer {
                 }
                 Ok(None) => match file_change_store.add(&remote_fc) {
                     Ok(_) => result.pulled_file_changes += 1,
-                    Err(e) => result.errors.push(format!("FileChange error: {e}")),
+                    Err(e) => result.errors.push(unsaved_row_error("FileChange", &remote_fc.id, &e)),
                 },
-                Err(e) => result.errors.push(format!("FileChange lookup error: {e}")),
+                Err(e) => result.errors.push(unsaved_row_error("FileChange lookup", &remote_fc.id, &e)),
             }
         }
 
@@ -1067,9 +1099,9 @@ impl CloudSyncer {
                 }
                 Ok(None) => match commit_link_store.add(&remote_cl) {
                     Ok(_) => result.pulled_commit_links += 1,
-                    Err(e) => result.errors.push(format!("CommitLink error: {e}")),
+                    Err(e) => result.errors.push(unsaved_row_error("CommitLink", &remote_cl.commit_hash, &e)),
                 },
-                Err(e) => result.errors.push(format!("CommitLink lookup error: {e}")),
+                Err(e) => result.errors.push(unsaved_row_error("CommitLink lookup", &remote_cl.commit_hash, &e)),
             }
         }
 
@@ -1094,8 +1126,12 @@ impl CloudSyncer {
             || result.conflicts_resolved > 0
             || result.healed_task_dependencies_to_cloud > 0)
             && let Some(pulled_at) = body.pulled_at
+            && let Err(error) = self.queue.set_metadata("last_pull_at", &pulled_at)
         {
-            let _ = self.queue.set_metadata("last_pull_at", &pulled_at);
+            result.errors.push(format!(
+                "Could not save the pull position: {error}. The next pull asks for these rows \
+                 again and imports their events a second time."
+            ));
         }
 
         self.reassert_quarantine();
@@ -1146,7 +1182,7 @@ impl CloudSyncer {
                     &skill.id,
                     local.updated_at,
                     skill.updated_at,
-                ) {
+                )? {
                     self.journal_local_overwrite(
                         EntityType::Skill,
                         &skill.id,
@@ -1263,7 +1299,7 @@ impl CloudSyncer {
             local_time,
             remote_updated_at,
             ConflictResolution::KeepRecent,
-        );
+        )?;
 
         match action {
             ConflictAction::UseRemote => {
@@ -1314,7 +1350,7 @@ impl CloudSyncer {
                 let remote_time = rule.last_accessed.unwrap_or(rule.created);
 
                 let action =
-                    self.resolve_conflict("rule", &rule.id, local_time, remote_time, strategy);
+                    self.resolve_conflict("rule", &rule.id, local_time, remote_time, strategy)?;
 
                 match action {
                     ConflictAction::UseRemote => {
@@ -1386,7 +1422,7 @@ impl CloudSyncer {
                     local.updated_at,
                     skill.updated_at,
                     strategy,
-                );
+                )?;
 
                 match action {
                     ConflictAction::UseRemote => {
@@ -1881,9 +1917,12 @@ impl CloudSyncer {
                         task_proofs_restored = false;
                         // A rejected proof stays rejected without discarding other
                         // task rows in this authenticated incremental batch.
-                        result
-                            .errors
-                            .push(format!("task {} proof restore: {error}", remote_task.id));
+                        result.errors.push(format!(
+                            "task {} proof restore: {error}\n      The task was saved without \
+                             this proof. `cas cloud pull --full` asks for it again, but can \
+                             replace local edits that Cloud does not have. Copy those edits first.",
+                            remote_task.id
+                        ));
                     }
                 }
                 if matches!(task_outcome, Ok(UpsertResult::Created | UpsertResult::Updated))
@@ -1976,11 +2015,12 @@ impl CloudSyncer {
                         current_project_id,
                         &mut result,
                     );
-                    if let Some(revision) = rule_revision {
-                        let _ =
-                            self.queue
-                                .record_revision(EntityType::Rule, &remote_rule_id, revision);
-                    }
+                    self.record_pulled_revision(
+                        EntityType::Rule,
+                        &remote_rule_id,
+                        rule_revision,
+                        &mut result,
+                    );
                 }
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
@@ -2021,13 +2061,12 @@ impl CloudSyncer {
                         current_project_id,
                         &mut result,
                     );
-                    if let Some(revision) = skill_revision {
-                        let _ = self.queue.record_revision(
-                            EntityType::Skill,
-                            &remote_skill_id,
-                            revision,
-                        );
-                    }
+                    self.record_pulled_revision(
+                        EntityType::Skill,
+                        &remote_skill_id,
+                        skill_revision,
+                        &mut result,
+                    );
                 }
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
@@ -2047,19 +2086,40 @@ impl CloudSyncer {
         // Best-effort: a delete failure here cannot regress the pull
         // result, so we swallow the error.
         if let Some(pulled_at) = body.pulled_at {
-            let _ = self.queue.set_metadata(&since_key, &pulled_at);
-            if reconsider {
-                let _ = self.queue.set_metadata(&reconsidered_key, "1");
+            match self.queue.set_metadata(&since_key, &pulled_at) {
+                Ok(()) => {
+                    if reconsider {
+                        let _ = self.queue.set_metadata(&reconsidered_key, "1");
+                    }
+                    let legacy_key = format!("last_team_pull_at_{team_id}");
+                    let _ = self.queue.delete_metadata(&legacy_key);
+                }
+                Err(error) => result.errors.push(format!(
+                    "Could not save the team pull position: {error}. The next pull asks for \
+                     these rows again."
+                )),
             }
-            let legacy_key = format!("last_team_pull_at_{team_id}");
-            let _ = self.queue.delete_metadata(&legacy_key);
         }
 
-        self.recover_team_entry_conflicts(team_id, project_id, store, &mut result)?;
+        // The position has moved. An Err from here on would drop every error
+        // collected above, and a busy one would restart the pull past the rows
+        // they name.
+        if let Err(error) = self.recover_team_entry_conflicts(team_id, project_id, store, &mut result)
+        {
+            result.errors.push(format!(
+                "Rejected team entries were not all reconciled: {error}; inspect cas cloud queue --verbose"
+            ));
+        }
         for conflict in self.take_conflict_log() {
             result.record_conflict_detail(conflict);
         }
-        self.report_task_revision_conflicts(Some(team_id), project_id, &mut result)?;
+        if let Err(error) =
+            self.report_task_revision_conflicts(Some(team_id), project_id, &mut result)
+        {
+            result.errors.push(format!(
+                "Could not list the rejected task writes: {error}; inspect cas cloud queue --verbose"
+            ));
+        }
         if let Err(error) = self.report_guarded_peer_closes(task_store, &mut result) {
             result
                 .errors

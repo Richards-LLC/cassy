@@ -795,3 +795,63 @@ fn execute_pull_full_clears_team_pull_watermark_in_source() {
          backfill in addition to a full personal backfill.\nBody scanned:\n{body}",
     );
 }
+
+/// cas-625f: `cas cloud sync` exited 0 while a pulled row was not saved.
+#[tokio::test]
+async fn sync_fails_when_a_pulled_row_was_not_saved_cas_625f() {
+    for team in [false, true] {
+        let server = MockServer::start().await;
+        let lost = Entry { id: "mem-lost".into(), content: "cloud".into(), ..Default::default() };
+        let mut lost = serde_json::to_value(&lost).unwrap();
+        lost["project_id"] = serde_json::json!(FIXTURE_PROJECT_ID);
+        Mock::given(wiremock::matchers::any())
+            .respond_with(move |request: &wiremock::Request| {
+                let route = request.url.path();
+                let knowledge = request.url.query().is_some_and(|query| query.contains("types="));
+                let body = if route.ends_with("/projects") {
+                    serde_json::json!({"projects": [{"id": "project-1", "canonical_id": FIXTURE_PROJECT_ID,
+                        "name": "P", "contributor_count": 1, "memory_count": 0}]})
+                } else if route.ends_with("/sync/pull") && !knowledge {
+                    serde_json::json!({"entries": [lost], "pulled_at": "2026-12-01T01:00:00Z"})
+                } else if route.ends_with("/sync/memory") {
+                    return ResponseTemplate::new(404);
+                } else {
+                    serde_json::json!({})
+                };
+                ResponseTemplate::new(200).set_body_json(body)
+            })
+            .mount(&server)
+            .await;
+        let (_tmp, cas_root) = make_migrated_cas_root();
+        SyncQueue::open(&cas_root).unwrap().init().unwrap();
+        let mut config = make_cloud_config(server.uri());
+        if !team {
+            config = CloudConfig::default();
+            config.endpoint = server.uri();
+            config.token = Some("test-token".into());
+        }
+        config.save_to_cas_dir(&cas_root).unwrap();
+        let _env = CasRootGuard::set_with(
+            &cas_root,
+            &[("CAS_USER_CLOUD_JSON", "/nonexistent/cas-test-isolation/cloud.json")],
+        );
+        let database = rusqlite::Connection::open(cas_root.join("cas.db")).unwrap();
+        database.execute_batch(
+            "CREATE TRIGGER fault BEFORE INSERT ON entries BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        ).unwrap();
+
+        let sync = |full| {
+            let root = cas_root.clone();
+            tokio::task::spawn_blocking(move || {
+                let args = CloudSyncArgs { dry_run: false, rehome: false, full, background: false };
+                execute_sync(&args, &make_cli_json(), &root)
+            })
+        };
+        assert!(sync(false).await.unwrap().is_err(), "team={team}: a lost row must fail the sync");
+
+        // The advised recovery brings the row back and the sync succeeds.
+        database.execute_batch("DROP TRIGGER fault;").unwrap();
+        sync(true).await.unwrap().unwrap();
+        assert!(open_store(&cas_root).unwrap().get("mem-lost").is_ok(), "team={team}");
+    }
+}

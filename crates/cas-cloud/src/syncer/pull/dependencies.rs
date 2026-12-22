@@ -13,6 +13,7 @@ use crate::{
 };
 use crate::error::CasError;
 use crate::store::TaskStore;
+use cas_store::DependencyRemoval;
 use crate::types::{Dependency, DependencyType};
 
 #[derive(Debug, Deserialize)]
@@ -224,27 +225,24 @@ fn apply_dependency_tombstone(
     queue: &SyncQueue,
     result: &mut SyncResult,
 ) {
-    let existed = task_store
-        .get_dependencies(&dependency.from_id)
-        .map(|dependencies| {
-            dependencies.iter().any(|existing| {
-                existing.to_id == dependency.to_id && existing.dep_type == dependency.dep_type
-            })
-        })
-        .unwrap_or(false);
-    if let Err(error) = task_store.remove_dependency_of_type(
+    match task_store.remove_dependency_deleted_at(
         &dependency.from_id,
         &dependency.to_id,
         dependency.dep_type,
+        deleted_at,
     ) {
-        result.errors.push(format!(
-            "Task dependency delete error ({}:{}): {error}",
-            dependency.from_id, dependency.to_id
-        ));
-        return;
-    }
-    if existed {
-        result.deleted_task_dependencies += 1;
+        Ok(DependencyRemoval::Removed) => result.deleted_task_dependencies += 1,
+        Ok(DependencyRemoval::Absent) => {}
+        // Recreated here after the delete: newer state that must reach the
+        // cloud, so its queued upsert stays too.
+        Ok(DependencyRemoval::KeptNewer) => return,
+        Err(error) => {
+            result.errors.push(format!(
+                "Task dependency delete error ({}:{}): {error}",
+                dependency.from_id, dependency.to_id
+            ));
+            return;
+        }
     }
     if let Err(error) = queue.record_dependency_tombstone(
         dependency_id,
@@ -421,17 +419,20 @@ impl CloudSyncer {
                 .max();
             if let Some(tombstoned_at) = tombstoned_at {
                 if dependency.created_at <= tombstoned_at {
-                    skipped_by_tombstone += 1;
-                    if let Err(error) = task_store.remove_dependency_of_type(
+                    match task_store.remove_dependency_deleted_at(
                         &dependency.from_id,
                         &dependency.to_id,
                         dependency.dep_type,
+                        tombstoned_at,
                     ) {
-                        result.errors.push(format!(
+                        Ok(DependencyRemoval::KeptNewer) => continue,
+                        Ok(_) => {}
+                        Err(error) => result.errors.push(format!(
                             "Task dependency delete error ({}:{}): {error}",
                             dependency.from_id, dependency.to_id
-                        ));
+                        )),
                     }
+                    skipped_by_tombstone += 1;
                     let _ = self.queue.record_dependency_tombstone(
                         &entity_id,
                         &dependency.from_id,

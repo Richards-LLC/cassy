@@ -44,7 +44,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::cloud::sync_lease::SYNC_LEASE_BUSY_EXIT;
+use crate::cloud::sync_lease::{SYNC_INCOMPLETE_EXIT, SYNC_LEASE_BUSY_EXIT};
 
 /// File name of the sweep state inside the hub directory (`~/.cas/hub`).
 pub const STATE_FILE: &str = "idle-sync.json";
@@ -288,6 +288,9 @@ pub fn serve_is_live(_cas_root: &Path) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunResult {
     Synced,
+    /// The sync ran, but some pulled rows were not saved. Recorded as a
+    /// failure without a backoff, so the store's other rows stay current.
+    Incomplete(String),
     Failed(String),
     TimedOut,
     Busy,
@@ -470,7 +473,11 @@ impl StoreSyncRunner for ProcessSyncRunner {
                 let detail = log_tail(&mut log)
                     .map(|line| format!("{exit}: {line}"))
                     .unwrap_or(exit);
-                RunResult::Failed(detail)
+                if code == Some(SYNC_INCOMPLETE_EXIT) {
+                    RunResult::Incomplete(detail)
+                } else {
+                    RunResult::Failed(detail)
+                }
             }
         }
     }
@@ -562,9 +569,10 @@ pub fn run_sweep(
         let started = Instant::now();
         let result = runner.run(repo, &cas_root, config.store_timeout, cancel);
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let incomplete = matches!(result, RunResult::Incomplete(_));
         let (outcome, detail) = match result {
             RunResult::Synced => (SweepOutcome::Synced, None),
-            RunResult::Failed(detail) => (SweepOutcome::Failed, Some(truncate(&detail))),
+            RunResult::Failed(detail) | RunResult::Incomplete(detail) => (SweepOutcome::Failed, Some(truncate(&detail))),
             RunResult::TimedOut => (
                 SweepOutcome::TimedOut,
                 Some(format!(
@@ -582,15 +590,14 @@ pub fn run_sweep(
         let previous_failures = previous
             .as_ref()
             .map_or(0, |record| record.consecutive_failures);
-        let consecutive_failures = if outcome.is_failure() {
-            previous_failures.saturating_add(1)
-        } else if outcome == SweepOutcome::Synced {
+        let consecutive_failures = if incomplete || outcome == SweepOutcome::Synced {
             0
+        } else if outcome.is_failure() {
+            previous_failures.saturating_add(1)
         } else {
             previous_failures
         };
-        let next_attempt_after = outcome
-            .is_failure()
+        let next_attempt_after = (outcome.is_failure() && !incomplete)
             .then(|| chrono::Duration::from_std(config.backoff(consecutive_failures)).ok())
             .flatten()
             .map(|delay| now + delay);

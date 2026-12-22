@@ -290,6 +290,92 @@ fn refresh_cloud_phases_leave_unlinked_project_unlinked() {
     assert!(!cas_root.join("cloud.json").exists());
 }
 
+/// cas-625f: a refresh whose pull lost a row said "up to date" and exited 0.
+#[tokio::test]
+async fn a_row_the_pull_did_not_save_fails_the_refresh_cas_625f() {
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    for team in [None, Some("550e8400-e29b-41d4-a716-446655440000")] {
+        let guard = crate::test_env_guard::TestEnvGuard::temp_home();
+        let project = guard.home().join("project");
+        let cas_root = crate::store::init_cas_dir(&project).unwrap();
+        crate::cloud::set_canonical_id_in_config_toml(&cas_root, "lost-row").unwrap();
+        let server = MockServer::start().await;
+        let mut lost =
+            serde_json::to_value(crate::types::Entry::new("mem-lost".into(), "cloud".into()))
+                .unwrap();
+        lost["project_id"] = "lost-row".into();
+        Mock::given(wiremock::matchers::any())
+            .respond_with(move |request: &wiremock::Request| {
+                let route = request.url.path();
+                let rows = route.ends_with("/sync/pull")
+                    && !request.url.query().is_some_and(|query| query.contains("types="));
+                let body = if rows {
+                    serde_json::json!({"entries": [lost], "pulled_at": "2026-12-01T01:00:00Z"})
+                } else if route.ends_with("/projects") {
+                    serde_json::json!({"projects": [{"id": "project-1", "canonical_id": "lost-row",
+                        "name": "P", "contributor_count": 1, "memory_count": 0}]})
+                } else if route.ends_with("/sync/memory") {
+                    return ResponseTemplate::new(404);
+                } else {
+                    serde_json::json!({})
+                };
+                ResponseTemplate::new(200).set_body_json(body)
+            })
+            .mount(&server)
+            .await;
+        let mut cloud = crate::cloud::CloudConfig::default();
+        cloud.endpoint = server.uri();
+        cloud.token = Some("synthetic-token".into());
+        if let Some(team) = team {
+            cloud.set_team(team, "fixture-team");
+        }
+        cloud.save_to_cas_dir(&cas_root).unwrap();
+        rusqlite::Connection::open(cas_root.join("cas.db"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER fault BEFORE INSERT ON entries \
+                 BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+            )
+            .unwrap();
+
+        let refreshed = tokio::task::spawn_blocking(move || {
+            let cli = update_test_cli(true);
+            let (cloud, _) = sync_project_cloud(&cas_root, false, &cli);
+            let detail = cloud.detail().to_owned();
+            let ok = || ProjectPhase::Ok(String::new());
+            let results = RefreshResults {
+                receipts: vec![ProjectRefreshReceipt {
+                    project,
+                    unregistered: false,
+                    retired_toml: None,
+                    migration: ok(),
+                    search_index: ok(),
+                    skills: ok(),
+                    membership: ok(),
+                    cloud,
+                    details: String::new(),
+                    documents: Vec::new(),
+                    timings: Default::default(),
+                    phase_details: Vec::new(),
+                }],
+                user_level: ok(),
+                user_details: String::new(),
+                user_documents: Vec::new(),
+                user_retired_toml: Vec::new(),
+                skipped_unregistered: Vec::new(),
+                daemon_outcomes: Vec::new(),
+                sweep_timing: Default::default(),
+            };
+            let started = std::time::Instant::now();
+            let args = update_test_args();
+            (detail, finish_project_refresh(&args, &cli, results, None, None, None, started))
+        });
+        let (detail, refreshed) = refreshed.await.unwrap();
+        assert!(detail.contains("mem-lost"), "team={team:?}: {detail}");
+        assert!(refreshed.is_err(), "team={team:?}: a lost row must fail the refresh");
+    }
+}
+
 #[test]
 fn discovery_never_returns_the_user_level_store_as_a_project() {
     let guard = crate::test_env_guard::TestEnvGuard::temp_home();

@@ -1,0 +1,153 @@
+use std::sync::Arc;
+
+use crate::SyncQueue;
+use crate::store::TaskStore;
+use crate::syncer::SyncResult;
+
+/// Pulls through the real HTTP route of either scope into a temporary store.
+/// `bodies` answers the pulls in order; the last one repeats.
+pub struct PullRig {
+    _env: crate::test_env_guard::TestEnvGuard,
+    _temp: tempfile::TempDir,
+    _server: wiremock::MockServer,
+    pub root: std::path::PathBuf,
+    pub queue: Arc<SyncQueue>,
+    pub syncer: crate::syncer::CloudSyncer,
+    pub tasks: Arc<dyn TaskStore>,
+    pub bodies: Arc<std::sync::Mutex<std::collections::VecDeque<serde_json::Value>>>,
+    pub team: bool,
+}
+
+impl PullRig {
+    pub const PROJECT: &str = "pull-rig";
+    pub const TEAM: &str = "team-1";
+
+    pub async fn new(team: bool, hooks: &'static dyn crate::syncer::pull::PullHooks) -> Self {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        crate::set_canonical_id_in_config_toml(&root, Self::PROJECT).unwrap();
+        let queue = Arc::new(SyncQueue::open(&root).unwrap());
+        queue.init().unwrap();
+        let bodies: Arc<std::sync::Mutex<std::collections::VecDeque<serde_json::Value>>> =
+            Arc::default();
+        let answers = Arc::clone(&bodies);
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(move |request: &wiremock::Request| {
+                if !request.url.path().ends_with("/sync/pull") {
+                    return ResponseTemplate::new(404);
+                }
+                let mut answers = answers.lock().unwrap();
+                let body = if answers.len() > 1 {
+                    answers.pop_front()
+                } else {
+                    answers.front().cloned()
+                };
+                ResponseTemplate::new(200).set_body_json(body.expect("no pull was expected"))
+            })
+            .mount(&server)
+            .await;
+        let syncer = crate::syncer::CloudSyncer::new_with_pull_hooks(
+            Arc::clone(&queue),
+            crate::CloudConfig {
+                endpoint: server.uri(),
+                token: Some("test-token".into()),
+                ..Default::default()
+            },
+            crate::CloudSyncerConfig::default(),
+            Some((Self::PROJECT.into(), &root)),
+            hooks,
+        );
+        let tasks = crate::store::open_task_store_local(&root).unwrap();
+        // These tables exist only once their store has been opened.
+        crate::store::open_spec_store(&root).unwrap();
+        crate::store::open_event_store(&root).unwrap();
+        crate::store::open_prompt_store(&root).unwrap();
+        crate::store::open_file_change_store(&root).unwrap();
+        crate::store::open_commit_link_store(&root).unwrap();
+        Self {
+            _env,
+            _temp: temp,
+            _server: server,
+            root,
+            queue,
+            syncer,
+            tasks,
+            bodies,
+            team,
+        }
+    }
+
+    pub fn answer(&self, bodies: impl IntoIterator<Item = serde_json::Value>) {
+        *self.bodies.lock().unwrap() = bodies.into_iter().collect();
+    }
+
+    /// A row this project owns, as Cloud sends it.
+    pub fn owned(row: impl serde::Serialize) -> serde_json::Value {
+        let mut row = serde_json::to_value(row).unwrap();
+        row["project_id"] = serde_json::json!(Self::PROJECT);
+        row["origin_project"] = serde_json::json!(Self::PROJECT);
+        row
+    }
+
+    pub fn position_key(&self) -> String {
+        if self.team {
+            format!("last_team_pull_at_{}_{}", Self::TEAM, Self::PROJECT)
+        } else {
+            "last_pull_at".into()
+        }
+    }
+
+    pub fn position(&self) -> Option<String> {
+        self.queue.get_metadata(&self.position_key()).unwrap()
+    }
+
+    pub fn sql(&self, sql: &str) {
+        rusqlite::Connection::open(self.root.join("cas.db"))
+            .unwrap()
+            .execute_batch(sql)
+            .unwrap();
+    }
+
+    /// Make every write matching `event` (such as `INSERT ON rules`) fail.
+    pub fn fail(&self, event: &str) {
+        self.sql(&format!(
+            "CREATE TRIGGER \"{event}\" BEFORE {event} BEGIN SELECT RAISE(ABORT, 'injected'); END;"
+        ));
+    }
+
+    pub fn pull(&self) -> SyncResult {
+        use crate::store::*;
+        let root = &self.root;
+        let entries = open_store_local(root).unwrap();
+        let (rules, skills) = (
+            open_rule_store_local(root).unwrap(),
+            open_skill_store_local(root).unwrap(),
+        );
+        if self.team {
+            self.syncer.pull_team(
+                Self::TEAM,
+                Self::PROJECT,
+                &*entries,
+                &*self.tasks,
+                &*rules,
+                &*skills,
+            )
+        } else {
+            self.syncer.pull(
+                &*entries,
+                &*self.tasks,
+                &*rules,
+                &*skills,
+                &*open_spec_store(root).unwrap(),
+                &*open_event_store(root).unwrap(),
+                &*open_prompt_store(root).unwrap(),
+                &*open_file_change_store(root).unwrap(),
+                &*open_commit_link_store(root).unwrap(),
+            )
+        }
+        .unwrap()
+    }
+}

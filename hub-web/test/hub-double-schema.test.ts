@@ -74,7 +74,19 @@ it("emits catalog, receipt, lease and machine-event fixtures that match the Rust
   const changed = double.announceCatalog("fixture", { added: ["running"], removed: ["stale"] });
   await catalog();
   await changed;
-  const refreshed = double.announceCatalog("fixture");
+  // cas-a647: an answer drawn before the announcement carries the old sessions, so it does not settle the wait.
+  let deliver!: () => void;
+  const delivered = new Promise<void>(resolve => { deliver = resolve; });
+  const inFlight = handleHttp({
+    request: () => ({ url: () => `${origin}/v1/sessions`, method: () => "GET", postDataJSON: () => null, headers: () => ({}) }),
+    fulfill: () => delivered,
+  } as unknown as Route);
+  let settled = false;
+  const refreshed = double.announceCatalog("fixture").then(() => { settled = true; });
+  deliver();
+  await inFlight;
+  await new Promise(resolve => setImmediate(resolve));
+  expect(settled).toBe(false);
   await catalog();
   await refreshed;
   expect((await http("/v1/sessions/running/operations", "POST", {

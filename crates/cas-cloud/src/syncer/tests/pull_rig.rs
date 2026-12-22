@@ -163,6 +163,10 @@ impl PullRig {
     }
 
     pub fn pull(&self) -> SyncResult {
+        self.try_pull().unwrap()
+    }
+
+    pub fn try_pull(&self) -> Result<SyncResult, crate::error::CasError> {
         use crate::store::*;
         let root = &self.root;
         let entries = open_store_local(root).unwrap();
@@ -192,6 +196,5 @@ impl PullRig {
                 &*open_commit_link_store(root).unwrap(),
             )
         }
-        .unwrap()
     }
 }

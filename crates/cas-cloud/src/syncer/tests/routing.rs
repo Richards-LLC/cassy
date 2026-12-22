@@ -1114,6 +1114,12 @@ async fn a_busy_repeat_asks_for_what_the_first_pass_asked_for() {
         rig.queue.with_connection(|conn| super::pull_rig::busy_once(conn,
             "CREATE TEMP TRIGGER busy BEFORE INSERT ON sync_revisions WHEN NEW.entity_type = 'entry'
              BEGIN SELECT busy_once('revision'); END;"));
+        // These end their first pass before the position is cleared.
+        if !team || reason == "quarantine" {
+            rig.queue.with_connection(|conn| conn.execute_batch(
+                "CREATE TEMP TRIGGER busy_clear BEFORE DELETE ON sync_metadata
+                 WHEN OLD.key LIKE 'last_%pull_at%' BEGIN SELECT busy_once('clear'); END;").unwrap());
+        }
         let result = rig.pull();
         assert_eq!(result.errors, Vec::<String>::new(), "team={team} {reason}");
         assert_eq!(rig.queue.revision(crate::EntityType::Entry, "mem-busy").unwrap(), Some(8));
@@ -1126,6 +1132,31 @@ async fn a_busy_repeat_asks_for_what_the_first_pass_asked_for() {
             let last = rig.pull_queries().await.pop().unwrap();
             assert!(last.contains(PULLED_AT), "team={team} {reason}: asked for everything again: {last}");
         }
+    }
+}
+
+/// cas-0b93: a pull that asked for everything cleared the saved position before
+/// Cloud answered, so a failed request lost it.
+#[tokio::test]
+async fn a_failed_request_keeps_the_position() {
+    const STARTED_AT: &str = "2026-12-01T00:00:00Z";
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        let mut task = crate::types::Task::new("cas-park".into(), "parked".into());
+        task.origin_project = Some(PullRig::PROJECT.into());
+        task.status = TaskStatus::AwaitingMerge;
+        crate::store::TaskStore::add(
+            &crate::store::SyncingTaskStore::new(rig.tasks.clone(), rig.queue.clone())
+                .with_cloud_config(rig.cloud_config()),
+            &task,
+        )
+        .unwrap();
+        rig.sql("UPDATE sync_queue SET last_reason = 'revision_conflict';");
+        rig.queue.set_metadata(&rig.position_key(), STARTED_AT).unwrap();
+        rig.answer([serde_json::json!("not a pull answer")]);
+        assert!(rig.try_pull().is_err(), "team={team}");
+        assert!(!rig.pull_queries().await[0].contains("since="), "team={team}");
+        assert_eq!(rig.position().as_deref(), Some(STARTED_AT), "team={team}");
     }
 }
 

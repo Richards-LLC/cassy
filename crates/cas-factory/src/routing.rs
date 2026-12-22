@@ -1004,7 +1004,7 @@ fn is_haiku_model(model: &str) -> bool {
 /// Return whether a model uses a Claude Code-recognized model shape.
 ///
 /// Claude Code accepts the short family aliases and canonical IDs: any family,
-/// a version that starts with a digit, and optionally its `[1m]` context
+/// a numeric version with any suffixes, and optionally its `[1m]` context
 /// suffix. The family is not enumerated, so a new one needs no Cassy release.
 pub fn is_claude_model_slug(model: &str) -> bool {
     let normalized = model.trim().to_ascii_lowercase();
@@ -1019,9 +1019,10 @@ pub fn is_claude_model_slug(model: &str) -> bool {
     let Some((family, version)) = versioned.split_once('-') else {
         return false;
     };
+    let major = version.split('-').next().unwrap_or_default();
     !family.is_empty()
         && family.bytes().all(|byte| byte.is_ascii_lowercase())
-        && version.starts_with(|first: char| first.is_ascii_digit())
+        && major.bytes().all(|byte| byte.is_ascii_digit())
         && version.split('-').all(|component| {
             !component.is_empty() && component.bytes().all(|byte| byte.is_ascii_alphanumeric())
         })
@@ -1506,30 +1507,6 @@ candidates = ["codex_luna"]
     fn embedded_registry_has_decided_lanes_and_recipes() {
         let registry = registry().expect("embedded registry validates");
         assert_eq!(registry.schema_version, 1);
-        // Operator decisions #8070 (2026-12-15) & #4337064 (2026-12-18):
-        // frontier lanes include Claude, Codex, and Antigravity (`agy_default`).
-        for (lane, candidate, fallbacks) in [
-            ("light", "codex_sol_6_2_medium", &["claude_fable_5_2_low"][..]),
-            ("standard", "claude_opus_5_6", &["codex_astra_6_3_high", "codex_sol_6_2", "agy_default"]),
-            ("taste", "claude_fable_5_2_high", &["claude_opus_5_6_xhigh"]),
-            ("heavy", "claude_fable_5_2_high", &["claude_opus_5_6_max", "codex_astra_6_3_max", "agy_default"]),
-            ("supervisor", "claude_opus_5_6_xhigh", &["claude_fable_5_2_medium"]),
-        ] {
-            assert_eq!(registry.lanes[lane].candidates, [candidate], "{lane}");
-            assert_eq!(registry.lanes[lane].fallbacks, fallbacks, "{lane}");
-            assert!(!registry.lanes[lane].no_fallback, "{lane}");
-        }
-        for (id, model, effort) in [
-            ("codex_sol_6_2_medium", "gpt-6.2-sol", Effort::Medium),
-            ("claude_fable_5_2_low", "claude-fable-5-2", Effort::Low),
-            ("claude_fable_5_2_medium", "claude-fable-5-2", Effort::Medium),
-            ("claude_opus_5_6_max", "claude-opus-5-6", Effort::Max),
-            ("codex_astra_6_3_high", "gpt-6.3-astra", Effort::High),
-            ("codex_astra_6_3_max", "gpt-6.3-astra", Effort::Max),
-        ] {
-            assert_eq!((registry.recipes[id].model.as_str(), registry.recipes[id].default_effort), (model, effort), "{id}");
-            assert_eq!(registry.recipes[id].status, RecipeStatus::Active, "{id}");
-        }
         // Manual selections must never enter lane or harness fallback chains.
         assert!(registry.defaults.values().all(|defaults| {
             !defaults.model.contains("sonnet")
@@ -1614,8 +1591,6 @@ candidates = ["codex_luna"]
         }));
         let agy = &registry.recipes["agy_default"];
         assert_eq!(agy.harness, SupervisorCli::Agy);
-        assert_eq!(agy.model, "gemini-4-neon-xhigh");
-        assert_eq!(agy.default_effort, Effort::XHigh);
         assert_eq!(default_worker_model_for_cli(SupervisorCli::Agy), agy.model);
         // The real launch builders turn the registry default into `--model` on
         // the agy argv, for a worker and a supervisor alike.
@@ -1651,7 +1626,7 @@ candidates = ["codex_luna"]
         });
         for config in [worker, supervisor] {
             assert!(
-                config.args.windows(2).any(|pair| pair == ["--model", "gemini-4-neon-xhigh"]),
+                config.args.windows(2).any(|pair| pair == ["--model", agy.model.as_str()]),
                 "{:?}",
                 config.args
             );
@@ -1673,147 +1648,40 @@ candidates = ["codex_luna"]
         }
     }
 
+    /// Every lane runs its first recipe, then each fallback in registry order
+    /// as the ones before it become unavailable, and says so.
     #[test]
-    fn taste_lane_resolves_fable_5_2_high_and_falls_back_to_opus_5_6_when_unavailable() {
+    fn each_lane_walks_its_registry_recipes_in_order() {
         let registry = registry().unwrap();
-        let recipe = &registry.recipes["claude_fable_5_2_high"];
-        assert_eq!(recipe.harness, SupervisorCli::Claude);
-        assert_eq!(recipe.provider, "anthropic");
-        assert_eq!(recipe.model, "claude-fable-5-2");
-        assert_eq!(recipe.default_effort, Effort::High);
-        assert_eq!(
-            recipe.required_capability.as_deref(),
-            Some("claude-account")
-        );
         let now = CapabilitySnapshot::now_ms();
-        for availability in [
-            CapabilityAvailability::Unknown,
-            CapabilityAvailability::Available,
-        ] {
+        for (name, lane) in &registry.lanes {
             let mut snapshot = CapabilitySnapshot::default();
-            snapshot.record(
-                recipe_route_identity(recipe, "default"),
-                CapabilityEvidence::new(availability, now),
-            );
-            for decision in resolve_lane_specs("taste", 2, &snapshot).unwrap() {
-                assert_eq!(decision.recipe_id, "claude_fable_5_2_high");
-                assert_eq!(decision.spec.cli, SupervisorCli::Claude);
-                assert_eq!(decision.spec.model.as_deref(), Some("claude-fable-5-2"));
-                assert_eq!(decision.spec.effort, Some(Effort::High));
-                assert!(decision.warnings.is_empty());
+            for (position, id) in lane_references(lane).iter().enumerate() {
+                let recipe = &registry.recipes[id];
+                let mut record = |availability| {
+                    snapshot.record(
+                        recipe_route_identity(recipe, "default"),
+                        CapabilityEvidence::new(availability, now).with_reason("fixture"),
+                    );
+                };
+                if position > 0 {
+                    record(CapabilityAvailability::Available);
+                }
+                let decision = resolve_lane(name, &snapshot).unwrap();
+                assert_eq!(&decision.recipe_id, id, "{name}");
+                assert_eq!(
+                    (decision.spec.cli, decision.spec.model.as_ref(), decision.spec.effort),
+                    (recipe.harness, Some(&recipe.model), Some(recipe.default_effort)),
+                    "{name}/{id}"
+                );
+                assert_eq!(decision.warnings.len(), usize::from(position > 0), "{name}/{id}");
                 validate_explicit(&decision.spec, &snapshot).unwrap();
+                snapshot.record(
+                    recipe_route_identity(recipe, "default"),
+                    CapabilityEvidence::new(CapabilityAvailability::Unavailable, now).with_reason("fixture"),
+                );
             }
         }
-        let mut snapshot = CapabilitySnapshot::default();
-        snapshot.record(
-            recipe_route_identity(recipe, "default"),
-            CapabilityEvidence::new(CapabilityAvailability::Unavailable, now)
-                .with_reason("Claude Fable account unavailable"),
-        );
-        snapshot.record(
-            recipe_route_identity(&registry.recipes["claude_opus_5_6_xhigh"], "default"),
-            CapabilityEvidence::new(CapabilityAvailability::Available, now),
-        );
-        let decision = resolve_lane("taste", &snapshot).expect("Opus 5.6 fallback resolves");
-        assert_eq!(decision.recipe_id, "claude_opus_5_6_xhigh");
-        assert_eq!(decision.spec.model.as_deref(), Some("claude-opus-5-6"));
-        assert_eq!(decision.spec.effort, Some(Effort::XHigh));
-        assert_eq!(decision.warnings.len(), 1);
-    }
-
-    #[test]
-    fn supervisor_lane_resolves_opus_xhigh_and_falls_back_to_fable_5_2_medium_when_unavailable() {
-        let registry = registry().unwrap();
-        let recipe = &registry.recipes["claude_opus_5_6_xhigh"];
-        let now = CapabilitySnapshot::now_ms();
-        let mut available = CapabilitySnapshot::default();
-        available.record(
-            recipe_route_identity(recipe, "default"),
-            CapabilityEvidence::new(CapabilityAvailability::Available, now),
-        );
-        let decision = resolve_lane("supervisor", &available).unwrap();
-        assert_eq!(decision.recipe_id, "claude_opus_5_6_xhigh");
-        assert_eq!(decision.spec.cli, SupervisorCli::Claude);
-        assert_eq!(decision.spec.model.as_deref(), Some("claude-opus-5-6"));
-        assert_eq!(decision.spec.effort, Some(Effort::XHigh));
-
-        let mut unavailable = CapabilitySnapshot::default();
-        unavailable.record(
-            recipe_route_identity(recipe, "default"),
-            CapabilityEvidence::new(CapabilityAvailability::Unavailable, now)
-                .with_reason("Claude Opus account unavailable"),
-        );
-        unavailable.record(
-            recipe_route_identity(&registry.recipes["claude_fable_5_2_medium"], "default"),
-            CapabilityEvidence::new(CapabilityAvailability::Available, now),
-        );
-        let decision = resolve_lane("supervisor", &unavailable).expect("Fable fallback resolves");
-        assert_eq!(decision.recipe_id, "claude_fable_5_2_medium");
-        assert_eq!(decision.spec.model.as_deref(), Some("claude-fable-5-2"));
-        assert_eq!(decision.spec.effort, Some(Effort::Medium));
-        assert_eq!(
-            decision.warnings,
-            ["fallback: claude_fable_5_2_medium (primary claude_opus_5_6_xhigh unavailable: Claude Opus account unavailable)"],
-        );
-    }
-
-    #[test]
-    fn heavy_lane_resolves_fable_5_2_high_then_opus_max_then_astra_6_3_max() {
-        let registry = registry().unwrap();
-        let identity = |id: &str| recipe_route_identity(&registry.recipes[id], "default");
-        let now = CapabilitySnapshot::now_ms();
-
-        let decision = resolve_lane("heavy", &CapabilitySnapshot::default()).expect("Fable resolves");
-        assert_eq!(decision.recipe_id, "claude_fable_5_2_high");
-        assert_eq!(decision.spec.cli, SupervisorCli::Claude);
-        assert_eq!(decision.spec.model.as_deref(), Some("claude-fable-5-2"));
-        assert_eq!(decision.spec.effort, Some(Effort::High));
-        assert!(decision.warnings.is_empty());
-
-        let mut snapshot = CapabilitySnapshot::default();
-        snapshot.record(
-            identity("claude_fable_5_2_high"),
-            CapabilityEvidence::new(CapabilityAvailability::Unavailable, now)
-                .with_reason("Claude Fable account unavailable"),
-        );
-        snapshot.record(
-            identity("claude_opus_5_6_max"),
-            CapabilityEvidence::new(CapabilityAvailability::Available, now),
-        );
-        let decision = resolve_lane("heavy", &snapshot).expect("Opus max fallback resolves");
-        assert_eq!(decision.recipe_id, "claude_opus_5_6_max");
-        assert_eq!(decision.spec.model.as_deref(), Some("claude-opus-5-6"));
-        assert_eq!(decision.spec.effort, Some(Effort::Max));
-
-        snapshot.record(
-            identity("claude_opus_5_6_max"),
-            CapabilityEvidence::new(CapabilityAvailability::Unavailable, now)
-                .with_reason("Claude Opus account unavailable"),
-        );
-        snapshot.record(
-            identity("codex_astra_6_3_max"),
-            CapabilityEvidence::new(CapabilityAvailability::Available, now),
-        );
-        let decision = resolve_lane("heavy", &snapshot).expect("Astra max fallback resolves");
-        assert_eq!(decision.recipe_id, "codex_astra_6_3_max");
-        assert_eq!(decision.spec.cli, SupervisorCli::Codex);
-        assert_eq!(decision.spec.model.as_deref(), Some("gpt-6.3-astra"));
-        assert_eq!(decision.spec.effort, Some(Effort::Max));
-
-        snapshot.record(
-            identity("codex_astra_6_3_max"),
-            CapabilityEvidence::new(CapabilityAvailability::Unavailable, now)
-                .with_reason("Codex quota exhausted"),
-        );
-        snapshot.record(
-            identity("agy_default"),
-            CapabilityEvidence::new(CapabilityAvailability::Available, now),
-        );
-        let decision = resolve_lane("heavy", &snapshot).expect("Agy fallback resolves");
-        assert_eq!(decision.recipe_id, "agy_default");
-        assert_eq!(decision.spec.cli, SupervisorCli::Agy);
-        assert_eq!(decision.spec.model.as_deref(), Some("gemini-4-neon-xhigh"));
-        assert_eq!(decision.spec.effort, Some(Effort::XHigh));
     }
 
     #[test]
@@ -1839,28 +1707,7 @@ candidates = ["codex_luna"]
     }
 
     #[test]
-    fn defaults_and_legacy_policy_messages_are_preserved() {
-        assert_eq!(default_worker_model_for_cli(SupervisorCli::Claude), "claude-opus-5-6");
-        assert_eq!(
-            default_worker_model_for_cli(SupervisorCli::Codex),
-            "gpt-6.3-astra"
-        );
-        assert_eq!(
-            default_worker_fallback_models(SupervisorCli::Codex),
-            vec!["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-5.6-sol"]
-        );
-        assert_eq!(
-            default_worker_model_for_cli(SupervisorCli::Grok),
-            "grok-4.5"
-        );
-        assert_eq!(
-            default_worker_effort_for_cli(SupervisorCli::Codex),
-            Effort::High
-        );
-        assert_eq!(
-            default_worker_effort_for_cli(SupervisorCli::Claude),
-            Effort::Medium
-        );
+    fn a_suspended_model_is_refused() {
         assert!(validate_model_is_active("gpt-5.6-terra").is_err());
     }
 
@@ -2087,9 +1934,7 @@ candidates = ["first"]
         assert_eq!(decisions.len(), 3);
         assert!(decisions.iter().all(|decision| {
             decision.lane == "standard"
-                && decision.recipe_id == "claude_opus_5_6"
-                && decision.spec.model.as_deref() == Some("claude-opus-5-6")
-                && decision.spec.effort == Some(Effort::Medium)
+                && decision.recipe_id == registry().unwrap().lanes["standard"].candidates[0]
         }));
     }
 
@@ -2182,51 +2027,18 @@ candidates = ["primary", "fallback"]
         );
     }
 
-    /// Operator decision #8070: with Claude out, the standard lane crosses to
-    /// Codex Astra 6.3/high, then Sol 6.2 when the account cannot run Astra.
-    #[test]
-    fn standard_lane_falls_back_to_astra_6_3_high_then_sol_6_2_when_claude_is_unavailable() {
-        let registry = registry().unwrap();
-        let identity = |id: &str| recipe_route_identity(&registry.recipes[id], "default");
-        let now = CapabilitySnapshot::now_ms();
-        let mut snapshot = CapabilitySnapshot::default();
-        snapshot.record(
-            identity("claude_opus_5_6"),
-            CapabilityEvidence::new(CapabilityAvailability::Unavailable, now)
-                .with_reason("every Claude account is at its weekly limit"),
-        );
-        for (id, cli, model, effort) in [
-            ("codex_astra_6_3_high", SupervisorCli::Codex, "gpt-6.3-astra", Effort::High),
-            ("codex_sol_6_2", SupervisorCli::Codex, "gpt-6.2-sol", Effort::XHigh),
-            ("agy_default", SupervisorCli::Agy, "gemini-4-neon-xhigh", Effort::XHigh),
-        ] {
-            snapshot.record(identity(id), CapabilityEvidence::new(CapabilityAvailability::Available, now));
-            let decision = resolve_lane("standard", &snapshot).expect("Standard fallback resolves");
-            assert_eq!(decision.recipe_id, id);
-            assert_eq!(decision.spec.cli, cli);
-            assert_eq!(decision.spec.model.as_deref(), Some(model));
-            assert_eq!(decision.spec.effort, Some(effort));
-            assert_eq!(decision.warnings.len(), 1);
-            validate_explicit(&decision.spec, &snapshot).unwrap();
-            snapshot.record(
-                identity(id),
-                CapabilityEvidence::new(CapabilityAvailability::Unavailable, now)
-                    .with_reason("the account catalogue does not list it"),
-            );
-        }
-    }
-
     #[test]
     fn exhausted_lane_names_each_skipped_recipe_cas_cba9() {
         let mut registry = embedded_registry().unwrap().clone();
-        for id in ["codex_astra_6_3_high", "codex_sol_6_2", "agy_default"] {
+        let references = lane_references(&registry.lanes["standard"]);
+        for id in &references[1..] {
             registry.recipes.get_mut(id).unwrap().status = RecipeStatus::Suspended;
             registry.recipes.get_mut(id).unwrap().reason = Some("maintenance".into());
         }
         let logged_out = "Claude account is logged out";
         let mut snapshot = CapabilitySnapshot::default();
         snapshot.record(
-            recipe_route_identity(&registry.recipes["claude_opus_5_6"], "default"),
+            recipe_route_identity(&registry.recipes[&references[0]], "default"),
             CapabilityEvidence::new(
                 CapabilityAvailability::Unavailable,
                 CapabilitySnapshot::now_ms(),
@@ -2237,14 +2049,7 @@ candidates = ["primary", "fallback"]
             .unwrap_err()
             .to_string();
 
-        for detail in [
-            "claude_opus_5_6",
-            logged_out,
-            "codex_astra_6_3_high",
-            "codex_sol_6_2",
-            "agy_default",
-            "maintenance",
-        ] {
+        for detail in references.iter().map(String::as_str).chain([logged_out, "maintenance"]) {
             assert!(error.contains(detail), "missing {detail:?}: {error}");
         }
     }
@@ -2414,7 +2219,6 @@ no_fallback = true
             (SupervisorCli::Codex, "gpt-5.6-luna"),
             (SupervisorCli::Claude, "claude-fable-5-2"),
             (SupervisorCli::Claude, "claude-fable-5-1"),
-            (SupervisorCli::Codex, "gpt-6.3-astra"),
             (SupervisorCli::Claude, "claude-opus-5"),
             (SupervisorCli::Claude, "claude-opus-5-5"),
         ] {

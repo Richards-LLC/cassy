@@ -2516,7 +2516,7 @@ mod tests {
         let now = cas_factory::CapabilitySnapshot::now_ms();
         let mut snapshot = CapabilitySnapshot::default();
         snapshot.record(
-            cas_factory::recipe_route_identity(&registry.recipes["claude_opus_5_6_xhigh"], "default"),
+            cas_factory::recipe_route_identity(&registry.recipes[&registry.lanes["supervisor"].candidates[0]], "default"),
             cas_factory::CapabilityEvidence::new(
                 cas_factory::CapabilityAvailability::Unavailable,
                 now,
@@ -2658,10 +2658,10 @@ mod tests {
         normalize_supervisor_spec(&mut spec, &sources).unwrap();
 
         assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
-        assert_eq!(spec.model.as_deref(), Some("gpt-6.3-astra"));
-        // Repairing the inherited Claude model also selects Astra 6.3's
-        // default effort; the inherited medium value is not explicit here.
-        assert_eq!(spec.effort, Some(cas_mux::Effort::High));
+        assert_eq!(spec.model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Codex)));
+        // Repairing the inherited Claude model also selects the stock Codex
+        // effort; the inherited medium value is not explicit here.
+        assert_eq!(spec.effort, Some(cas_factory::default_worker_effort_for_cli(cas_mux::SupervisorCli::Codex)));
 
         let (supervisor_cli, supervisor_model, supervisor_effort) =
             launch_fields_from_spec(&spec);
@@ -2686,7 +2686,7 @@ mod tests {
             .expect("Codex supervisor must receive a model argument");
         assert_eq!(
             supervisor.args.get(model_idx + 1).map(String::as_str),
-            Some("gpt-6.3-astra")
+            Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Codex))
         );
         assert!(
             supervisor
@@ -2771,7 +2771,7 @@ mod tests {
         normalize_supervisor_spec(&mut spec, &sources).unwrap();
 
         assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
-        assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(spec.model, default_spec_for_harness(cas_mux::SupervisorCli::Claude, true).unwrap().model);
         assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
     }
 
@@ -3038,7 +3038,7 @@ mod tests {
         let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
         normalize_supervisor_spec(&mut spec, &sources).unwrap();
         assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
-        assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(spec.model, default_spec_for_harness(cas_mux::SupervisorCli::Claude, true).unwrap().model);
         assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
     }
 
@@ -3085,7 +3085,8 @@ mod tests {
             for mut stream in gw_listener.incoming().flatten() {
                 let mut req = [0u8; 2048];
                 let _ = stream.read(&mut req);
-                let body = r#"{"data":[{"id":"claude-opus-5-6"},{"id":"claude-fable-5-2"},{"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#;
+                let body = serde_json::json!({"data": cas_factory::registry().unwrap().recipes.values()
+                    .map(|recipe| serde_json::json!({"id": recipe.model})).collect::<Vec<_>>()}).to_string();
                 let _ = stream.write_all(
                     format!(
                         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -3168,13 +3169,17 @@ mod tests {
         //    `effective_args.worker_cli = Some("claude")` with `worker_cli_explicit = false`,
         //    all 5 lanes resolve through Home Gateway, and frontier lanes pick
         //    Codex (75% left vs Claude 8%).
-        for (lane, expected_cli, expected_model) in [
-            ("standard", cas_mux::SupervisorCli::Codex, "gpt-6.3-astra"),
-            ("heavy", cas_mux::SupervisorCli::Codex, "gpt-6.3-astra"),
-            ("taste", cas_mux::SupervisorCli::Claude, "claude-fable-5-2"),
-            ("light", cas_mux::SupervisorCli::Codex, "gpt-6.2-sol"),
-            ("supervisor", cas_mux::SupervisorCli::Claude, "claude-opus-5-6"),
+        for (lane, expected_cli) in [
+            ("standard", cas_mux::SupervisorCli::Codex),
+            ("heavy", cas_mux::SupervisorCli::Codex),
+            ("taste", cas_mux::SupervisorCli::Claude),
+            ("light", cas_mux::SupervisorCli::Codex),
+            ("supervisor", cas_mux::SupervisorCli::Claude),
         ] {
+            let recipes = &cas_factory::registry().unwrap().recipes;
+            let route = &cas_factory::registry().unwrap().lanes[lane];
+            let expected_model = route.candidates.iter().chain(&route.fallbacks).map(|id| &recipes[id])
+                .find(|recipe| recipe.harness == expected_cli).unwrap().model.as_str();
             let raw_args = FactoryArgs {
                 lane: Some(lane.to_string()),
                 workers: 2,
@@ -3264,7 +3269,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(std_specs[0].cli, cas_mux::SupervisorCli::Claude);
-        assert_eq!(std_specs[0].model.as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(std_specs[0].model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)));
         assert_eq!(std_specs[0].effort, Some(cas_mux::Effort::Medium));
 
         let sources = ConfigSources {

@@ -14,7 +14,7 @@ use crate::mcp::tools::service::factory_ops::process_cleanup::{
 use crate::mcp::tools::service::factory_ops::shutdown_safety::{
     ShutdownWorkerSnapshot, shutdown_worktree_cleanup_verdict,
 };
-use crate::mcp::tools::service::recovery::dead_workers::retire_dead_worker_for_shutdown;
+use cas_recovery::dead_workers::retire_dead_worker_for_shutdown;
 use crate::mcp::tools::service::factory_ops::test_fixtures::{spawn_build_check_case, valid_claude_config};
 use crate::mcp::tools::service::factory_ops::ui_hooks::Application;
 use cas_delivery::factory_wire::protocol::SessionMetadata;

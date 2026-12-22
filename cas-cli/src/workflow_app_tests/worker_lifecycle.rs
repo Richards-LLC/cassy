@@ -6,12 +6,12 @@ use crate::test_env_guard::TestEnvGuard;
 use std::fs::File;
 use std::path::Path;
 
+use cas_recovery::close_guards;
 use cas_types::{Agent, AgentRole, Task, TaskStatus};
 use rmcp::{ErrorData as McpError, handler::server::wrapper::Parameters, model::CallToolResult};
 use serde_json::Value;
 
 use crate::mcp::tools::core::task::lifecycle::supervisor_push;
-use crate::mcp::tools::service::recovery::close_guards;
 use crate::mcp::{CasCore, CasService, tools::IdRequest};
 
 type ToolResult = Result<CallToolResult, McpError>;

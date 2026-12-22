@@ -1914,11 +1914,6 @@ pub mod harness_observation;
 pub mod mutation_receipt;
 pub mod opencode_liveness;
 pub mod orphan_recovery;
-pub mod recovery {
-    pub mod close_guards;
-    pub mod dead_workers;
-    pub mod worker_deaths;
-}
 pub mod panic_catch;
 mod memory_versions;
 mod pattern_ops;

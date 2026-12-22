@@ -17,7 +17,7 @@ use crate::store::{AgentStore, open_prompt_queue_store, open_supervisor_queue_st
 /// allocation on the hot path.
 pub const WORKER_DEATH_COALESCE_SCAN_LIMIT: usize = 4_096;
 
-/// [`recover_worker_vanished`] for a worker stopped by a supervisor request
+/// `recover_worker_vanished` for a worker stopped by a supervisor request
 /// (cas-b06f): the same task parking, no per-worker death alarm.
 pub fn recover_worker_retired_on_request(
     cas_root: &Path,

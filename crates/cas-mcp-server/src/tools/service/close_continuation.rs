@@ -278,7 +278,7 @@ pub(super) fn worker_close_guard(service: &CasService) -> Result<Option<std::syn
     let agents = service.inner.open_agent_store().map_err(|e| e.to_string())?;
     let agent = agents.get(&id).map_err(|e| e.to_string())?;
     if agent.role != cas_types::AgentRole::Worker { return Ok(None); }
-    let lock = super::recovery::close_guards::worker_lock(&service.inner.cas_root, &id)?;
+    let lock = cas_recovery::close_guards::worker_lock(&service.inner.cas_root, &id)?;
     fs2::FileExt::try_lock_shared(&lock).map_err(|e| format!(
         "Worker shutdown owns this process; no close started. code=worker_shutdown_pending: {e}"))?;
     if agents.get(&id).map_err(|e| e.to_string())?.status == cas_types::AgentStatus::Shutdown {

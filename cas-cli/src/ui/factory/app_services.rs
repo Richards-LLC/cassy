@@ -240,7 +240,7 @@ impl Host for CliHost {
         name: &str,
         session: Option<&str>,
     ) -> crate::Result<Option<usize>> {
-        service::recovery::dead_workers::retire_dead_worker_for_shutdown(root, name, session)
+        cas_recovery::dead_workers::retire_dead_worker_for_shutdown(root, name, session)
     }
 
     fn shutdown_guards(
@@ -248,7 +248,7 @@ impl Host for CliHost {
         root: &Path,
         agents: &[&Agent],
     ) -> Result<Vec<std::fs::File>, String> {
-        service::recovery::close_guards::shutdown_guards(
+        cas_recovery::close_guards::shutdown_guards(
             root,
             agents.iter().map(|agent| agent.id.as_str()),
         )
@@ -262,7 +262,7 @@ impl Host for CliHost {
         held: &[String],
         reason: &str,
     ) -> Vec<String> {
-        service::recovery::worker_deaths::recover_worker_retired_on_request(
+        cas_recovery::worker_deaths::recover_worker_retired_on_request(
             root, store, agent, held, reason,
         )
         .recovered_task_ids

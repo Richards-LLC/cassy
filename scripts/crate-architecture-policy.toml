@@ -23,7 +23,7 @@ layers = [
         "cas-types", "code-mode-mcp", "ghostty_vt", "ghostty_vt_sys",
     ],
     ["cas-runtime", "cas-project", "cas-factory-ops", "cas-cloud"],
-    ["cas-workflow", "cas-delivery", "cas-observe", "cas-sessions", "cas-hooks"],
+    ["cas-workflow", "cas-delivery", "cas-observe", "cas-recovery", "cas-sessions", "cas-hooks"],
     ["cas-mcp-server", "cas-factory-runtime", "cas-hub"],
     ["cas"],
 ]
@@ -46,6 +46,7 @@ cas-factory-ops = ["cas-cloud", "cas-project", "cas-runtime"]
 cas-project = ["cas-runtime"]
 cas-delivery = ["cas-workflow"]
 cas-observe = ["cas-delivery", "cas-workflow"]
+cas-recovery = ["cas-observe", "cas-workflow"]
 cas-sessions = ["cas-delivery", "cas-workflow"]
 cas-hooks = ["cas-delivery", "cas-observe", "cas-sessions", "cas-workflow"]
 

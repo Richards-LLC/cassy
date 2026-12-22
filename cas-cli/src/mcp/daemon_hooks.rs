@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use cas_mux::SupervisorCli;
 use cas_observe::harness_observation::HarnessObservations;
 use cas_observe::orphan_recovery::{OrphanRecoverySummary, UnstampedWorkerDeath};
+use cas_recovery::worker_deaths;
 use cas_store::{
     AgentStore, PromptQueueStore, QueuedPrompt, RequestChangesOutcome, SupervisorQueueStore,
     TaskStore,
@@ -32,7 +33,6 @@ use super::tools::service::{
     agent_search_system::message,
     factory_ops,
     harness_observation,
-    recovery::worker_deaths,
 };
 use crate::prompt_revalidation::WorkerExitCause;
 use crate::ui::factory::daemon::mcp_hooks::{self as hooks, DaemonMcpHooks};
@@ -532,7 +532,7 @@ mod test_bindings {
             root: &Path,
             workers: [&str; 1],
         ) -> Result<Vec<std::fs::File>, String> {
-            service::recovery::close_guards::shutdown_guards(root, workers)
+            cas_recovery::close_guards::shutdown_guards(root, workers)
         }
 
         fn worker_context_usage(

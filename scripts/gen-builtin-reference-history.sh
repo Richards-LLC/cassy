@@ -102,22 +102,26 @@ PY
 # Include body history too: managed_by marks ownership, but cannot distinguish
 # dirty output from a user edit that retained the marker (cas-9815).
 #
-# Two history walks feed the ledger:
+# Two history reads feed the ledger:
 #   1. One `git log -m --no-renames` pass over builtins/ lists the post-image
 #      blob of every path in every commit, merges included (a version produced
 #      by a conflict resolution exists in no ordinary commit, yet it shipped)
 #      and deleted files included.
-#   2. A `--follow` pass per current file adds the content it had under earlier
-#      names, as the ledger always has. It skips merges: `--follow -m` costs
-#      about 4x the runtime (the release gate runs this script) and a copy under
-#      a file's old name is installed at the old path, which pass 1 covers.
+#   2. `--follow` adds the content a current file had under earlier names, as the
+#      ledger always has. It changes names only where the file was added, so only
+#      a file added by a rename or copy gets the full walk (cas-5cbc: walking
+#      every file took 150 s, and each landing candidate waits for this script).
+#      It skips merges: a copy under a file's old name is installed at the old
+#      path, which pass 1 covers.
 # Blobs are hashed through one `git cat-file --batch`.
 python3 - "$out" "$rev" "$only" <<'PY'
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = "cas-cli/src/builtins/"
 REV = [sys.argv[2]] if len(sys.argv) > 2 and sys.argv[2] else []
@@ -166,22 +170,36 @@ def sources(ledger_key):
 
 pathspecs = [path for ledger_key in sorted(ONLY) for path in sources(ledger_key)] if ONLY else [ROOT]
 pairs = set()
-for path, blob in post_image_blobs(
-    git("log", "-m", "--no-renames", "--raw", "--no-abbrev", "--format=", *REV, "--", *pathspecs)
-):
-    builtin_path = key(path)
-    if builtin_path:
-        pairs.add((builtin_path, blob))
+added = {}
+for entry in git(
+    "log", "-m", "--no-renames", "--raw", "--no-abbrev", "--format=%x00%H", *REV, "--", *pathspecs
+).split("\0")[1:]:
+    commit, _, raw = entry.partition("\n")
+    for line in raw.splitlines():
+        for path, blob in post_image_blobs(line):
+            if key(path):
+                pairs.add((key(path), blob))
+                if line.split("\t")[0].endswith(" A"):
+                    added.setdefault(path, []).append(commit)
 
 tracked = git("ls-tree", "-r", "--name-only", REV[0], "--", ROOT) if REV else git("ls-files", "--", ROOT)
-for source_path in tracked.splitlines():
-    builtin_path = key(source_path)
-    if not builtin_path or ONLY and builtin_path not in ONLY:
-        continue
-    for _, blob in post_image_blobs(
-        git("log", "--follow", "--raw", "--no-abbrev", "--format=", *REV, "--", source_path)
+current = [path for path in tracked.splitlines() if key(path) and (not ONLY or key(path) in ONLY)]
+
+
+def earlier_names(source_path):
+    """The post-images a --follow walk finds, if it leaves this path at all."""
+    follow = ("log", "--follow", "--raw", "--no-abbrev", "--format=")
+    if any(
+        re.search(r"^:.* [RC]\d+\t", git(*follow, "--no-walk", commit, "--", source_path), re.M)
+        for commit in added.get(source_path, [])
     ):
-        pairs.add((builtin_path, blob))
+        return [(key(source_path), blob) for _, blob in post_image_blobs(git(*follow, *REV, "--", source_path))]
+    return []
+
+
+with ThreadPoolExecutor(os.cpu_count()) as pool:
+    for found in pool.map(earlier_names, current):
+        pairs.update(found)
 
 # cas-3199: a body with cas-src markers installs as one of two renders (the
 # cas-src checkout's or everyone else's); both are versions Cassy shipped.

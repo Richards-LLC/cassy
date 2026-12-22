@@ -10,6 +10,7 @@ scripts/regenerate-generated-artifacts.sh reruns the real generator on the
 merged history. The fixture repository carries this checkout's scripts and
 .gitattributes, so the test exercises exactly what ships.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -222,6 +223,28 @@ class ReferenceHistoryMergeTests(unittest.TestCase):
         self.run_script("regenerate-generated-artifacts.sh", before, after)
         self.assertEqual(self.generator_runs(), 1, "committed builtin history needs one regeneration")
         self.assert_ledger_fresh()
+
+    def test_ledger_keeps_versions_from_an_earlier_name_and_a_discarded_side_branch(self):
+        skill = "cas-cli/src/builtins/skills/demo/"
+        body = "".join(f"line {n}\n" for n in range(40))
+        self.write(skill + "references/old.md", body)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "add under the old name")
+        self.write(skill + "references/old.md", body + "edited before the rename\n")
+        self.git("commit", "-q", "-am", "edit under the old name")
+        self.git("mv", skill + "references/old.md", skill + "references/new.md")
+        self.git("commit", "-q", "-m", "rename")
+        self.write(skill + "references/new.md", body + "edited after the rename\n")
+        self.git("commit", "-q", "-am", "edit under the new name")
+        self.git("checkout", "-q", "-b", "side")
+        self.write(skill + "SKILL.md", "only on the side branch\n")
+        self.git("commit", "-q", "-am", "side edit")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "-s", "ours", "--no-ff", "side", "-m", "discard the side edit")
+        self.run_script("gen-builtin-reference-history.sh")
+        ledger = json.loads((self.repo / LEDGER).read_text())["files"]
+        self.assertIn(hashlib.sha256(body.encode()).hexdigest(), ledger["skills/demo/references/new.md"])
+        self.assertIn(hashlib.sha256(b"only on the side branch\n").hexdigest(), ledger["skills/demo/SKILL.md"])
 
     def test_a_failed_hub_web_build_still_regenerates_the_ledger_and_is_reported(self):
         self.prepare_hub_web("echo vite exploded >&2; exit 3")

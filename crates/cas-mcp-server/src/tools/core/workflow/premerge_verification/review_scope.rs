@@ -112,13 +112,17 @@ pub(super) fn independent(core: &CasCore, task: &Task) -> Result<serde_json::Val
 
 /// Where a started delivery's own change begins, without a candidate to bound
 /// it. A lane that merged its target since the start begins after what that
-/// merge brought in (cas-7c9e); otherwise it begins at the start.
+/// merge brought in (cas-7c9e); otherwise it begins at the start. A lane tip
+/// that is itself a merge, landed by fast-forward, reads as an integration
+/// merge whose first parent is the worker's own work, so the start stands.
 fn own_base(repository: &Path, head: &str, start: &cas_types::FactoryBranchStart) -> String {
     crate::delivery_identity::DeliveryIdentity::measure(
         repository, head, &start.work_target.target_branch, Some(&start.base_sha),
     )
     .map(|identity| identity.base)
     .filter(|base| base != head && git(repository, &["merge-base", "--is-ancestor", &start.base_sha, base]).is_ok())
+    .filter(|base| git(repository, &["rev-parse", "--verify", "--quiet", &format!("{head}^2")]).is_err()
+        || git(repository, &["rev-parse", &format!("{head}^1")]).is_ok_and(|first| first != *base))
     .unwrap_or_else(|| start.base_sha.clone())
 }
 

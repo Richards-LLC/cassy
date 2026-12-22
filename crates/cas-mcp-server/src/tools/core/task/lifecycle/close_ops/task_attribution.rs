@@ -1109,8 +1109,9 @@ pub(super) fn paths_from_ranges<'a>(repo: &Path, ranges: impl IntoIterator<Item 
 }
 
 /// The files this delivery itself changed: the one answer park's evidence gate
-/// and the review inputs share. Files that only arrived with a merge are left
-/// out; a file whose merge the worker resolved or edited counts. An empty
+/// and the review inputs share. Files that arrived with the target or another
+/// task's work are left out; a merge of this task's own earlier branch, and a
+/// file whose merge the worker resolved or edited, count. An empty
 /// result is meaningful when the task only merged history or changed
 /// whitespace/deletions; `None` means Git could not attribute the delivery.
 pub fn delivery_own_paths(
@@ -1134,12 +1135,52 @@ pub fn delivery_own_paths(
     let mut paths = Vec::new();
     for range in selection.ranges {
         paths.extend(crate::qa_pass::delivery_content_paths(repo, &range.base, &range.tip).ok()?);
+        // A merge selected as delivery brought only this task's work (cas-2a80).
+        let bounds = format!("{}..{}", range.base, range.tip);
+        for merge in git_text(repo, &["rev-list", "--first-parent", "--merges", &bounds])?.lines() {
+            paths.extend(crate::qa_evidence::content_paths(repo, &format!("{merge}^1"), merge).ok()?);
+        }
     }
     for merge in selection.excluded_syncs {
         paths.extend(crate::qa_pass::merge_edit_paths(repo, &merge).ok()?);
+        paths.extend(own_paths_beside_foreign_work(repo, target, &merge, &window.identity)?);
     }
     paths.sort();
     paths.dedup();
+    Some(paths)
+}
+
+/// What an excluded merge still brought of this task's own: an earlier branch
+/// of the task that had itself merged the target. Commits on the target or the
+/// released trunk, and commits claiming another task, are not the task's.
+fn own_paths_beside_foreign_work(
+    repo: &Path,
+    target: &str,
+    merge: &str,
+    identity: &TaskCommitIdentity,
+) -> Option<Vec<String>> {
+    let mut args = vec![
+        "log".to_string(),
+        "--format=%H%x1f%P%x1f%B%x1e".into(),
+        format!("{merge}^@"),
+        format!("^{merge}^1"),
+        format!("^{}", preferred_diff_target_ref(repo, target)),
+    ];
+    args.extend(released_trunk_ref(repo, target).map(|trunk| format!("^{trunk}")));
+    let brought = git_text(repo, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
+    let mut paths = Vec::new();
+    for record in brought.split('\u{1e}') {
+        let fields: Vec<_> = record.trim().splitn(3, '\u{1f}').collect();
+        let [sha, parents, message] = fields[..] else { continue };
+        if claims_another_task(repo, sha, message, identity) {
+            continue;
+        }
+        paths.extend(match parents.split_whitespace().count() {
+            0 => continue,
+            1 => crate::qa_evidence::content_paths(repo, parents, sha).ok()?,
+            _ => crate::qa_pass::merge_edit_paths(repo, sha).ok()?,
+        });
+    }
     Some(paths)
 }
 

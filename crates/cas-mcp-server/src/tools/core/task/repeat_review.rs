@@ -52,6 +52,29 @@ fn supervisor_decisions(events: &[Event]) -> impl Iterator<Item = &str> {
         })
 }
 
+/// Whether this registration is an ordinary session: no factory and no parent.
+/// It reads the stored row, because a worker can lose its environment.
+fn outside_factory(agent: &cas_types::Agent) -> bool {
+    agent.role == cas_types::AgentRole::Standard && agent.agent_type != cas_types::AgentType::SubAgent
+        && agent.parent_id.is_none() && agent.factory_session.is_none()
+}
+
+/// Whether `caller` may rule on this task's approach itself: no factory, so no
+/// supervisor, and the task is its own.
+pub(crate) fn owner_may_rule(agents: &dyn AgentStore, task: &cas_types::Task, caller: &cas_types::Agent) -> bool {
+    std::env::var_os("CAS_FACTORY_MODE").is_none() && outside_factory(caller)
+        && super::task_assignee_matches_agent(agents, task.assignee.as_deref(), caller)
+}
+
+/// Whether the task is worked on without a factory. A session that ended takes
+/// its row with it; then only a factory start says otherwise.
+fn worked_outside_factory(root: &Path, task_id: &str) -> anyhow::Result<bool> {
+    let task = crate::store::open_task_store(root)?.get(task_id)?;
+    let agents = crate::store::open_agent_store(root)?;
+    let owner = task.assignee.as_deref().and_then(|assignee| super::resolve_agent_identity(agents.as_ref(), assignee));
+    Ok(owner.map_or(task.deliverables.factory_branch_start.is_none(), |owner| outside_factory(&owner)))
+}
+
 fn verified_review_artifact(
     root: &Path,
     task_id: &str,
@@ -256,7 +279,7 @@ fn operator_keeps(root: &Path, ruling: &str, since: Option<chrono::DateTime<chro
 /// builds a third version. The debt comes from the task's history: a pushed
 /// version replaces the latest dispatch, never the rejections. `returning` is the
 /// reason of the supervisor's own request_changes, itself a rejection when it
-/// cites a review nobody recorded. From the third rejection since an approval,
+/// cites a review nobody recorded. Without a factory the task's owner rules. From the third rejection since an approval,
 /// keeping the approach takes an operator message newer than that rejection.
 pub(crate) fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>) -> anyhow::Result<Option<McpError>> {
     let verdicts = SqliteVerificationStore::open(root)?.get_for_task(task_id)?;
@@ -284,9 +307,12 @@ pub(crate) fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option
     let rules = |text: &str| rules_on_approach(text, |ruling| rounds < 3 || operator_keeps(root, ruling, since));
     let ruled = settled || returning.is_some_and(rules)
         || task_events(root, task_id)?.iter().any(|event| Some(event.created_at) > since
-            && supervisor_decisions(std::slice::from_ref(event)).any(rules));
+            && (supervisor_decisions(std::slice::from_ref(event)).any(rules)
+                || event.metadata.as_ref().and_then(|data| data["owner_decision"].as_str()).is_some_and(rules)));
     let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
-    Ok((!ruled).then(|| repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), Some(count as u64), rounds < 3)))
+    if ruled { return Ok(None); }
+    let solo = worked_outside_factory(root, task_id)?;
+    Ok(Some(repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), Some(count as u64), rounds < 3, solo)))
 }
 
 /// Whether a version pushed to a parked delivery stays on its branch until the
@@ -326,9 +352,21 @@ pub(crate) fn supervisor_returns(root: &Path, task_id: &str) -> anyhow::Result<V
 
 // gate[G-172 repair]: Repeated rejections hold for the supervisor's ruling on the approach
 // gate-audit[keep]: selector Chooses which rulings the refusal names; approach_ruling_owed decides whether `keep` settles it.
-fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Option<u64>, keep: bool) -> McpError {
+// gate-audit[solo]: selector Chooses who the refusal addresses; owner_may_rule decides whose note settles it.
+fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Option<u64>, keep: bool, solo: bool) -> McpError {
     let rejections = count.map_or_else(|| "at least 2".into(), |count| count.to_string());
-    let choices = if keep {
+    let choices = if solo {
+        let task = format!("{}task action", crate::tools::core::guidance::caller_prefix());
+        let note = |ruling: &str| format!("`{task}=notes id={task_id} note_type=decision notes=\"approach: {ruling}\"`");
+        let keep = if keep {
+            format!("{} (build the same approach, with every finding fixed)", note("keep <why the simplest safe version is not enough>"))
+        } else {
+            String::from("`approach: keep` no longer counts")
+        };
+        format!("It isn't reviewed again until you decide on the approach. Re-read the source first; don't only patch the findings. \
+             Then record one decision from the session that owns the task (`{task}=start id={task_id}` takes it over) and close it again: \
+             {} (build the simplest safe version); {} (solve it another way); {keep}.", note("simplify"), note("drop"))
+    } else if keep {
         format!("No repair goes out and no new version parks until you rule on the approach. \
              Before writing repair directions, re-derive the design from the source yourself; do not only forward the findings. \
              Then put one line in the request_changes reason or in a decision note: `approach: keep <why the simplest safe version is not enough>`, \
@@ -342,7 +380,7 @@ fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Optio
     };
     McpError {
         code: ErrorCode::INVALID_PARAMS,
-        message: crate::gates::tag("G-172", format!("SUPERVISOR DECISION: {task_id} has {rejections} rejections. {choices}")).into(),
+        message: crate::gates::tag("G-172", format!("{}: {task_id} has {rejections} rejections. {choices}", if solo { "DECISION NEEDED" } else { "SUPERVISOR DECISION" })).into(),
         data: Some(serde_json::json!({"rule_id":REPEAT_REVIEW_RULE_ID, "task_id":task_id, "rejection_id":rejection_id, "count":count})),
     }
 }
@@ -354,7 +392,7 @@ pub fn is_repair_hold(error: &McpError) -> bool {
 pub fn lease_claim_error(error: StoreError, fallback: impl FnOnce(StoreError) -> McpError) -> McpError {
     match error {
         StoreError::RepeatReviewRequired { task_id, rejection_id, count, .. } =>
-            repeat_review_refusal(&task_id, Some(&rejection_id), Some(count), true),
+            repeat_review_refusal(&task_id, Some(&rejection_id), Some(count), true, false),
         other => fallback(other),
     }
 }
@@ -469,7 +507,7 @@ fn admitted_transition<T>(
 pub(crate) fn transition_error(root: &Path, task_id: &str, error: StoreError) -> McpError {
     if matches!(&error, StoreError::Parse(reason) if reason == REPEAT_REVIEW_REQUIRED) {
         let latest = latest_repeated_rejection(root, task_id).ok().flatten();
-        return repeat_review_refusal(task_id, latest.as_ref().map(|(id, _, _)| id.as_str()), latest.as_ref().map(|(_, _, count)| *count), true);
+        return repeat_review_refusal(task_id, latest.as_ref().map(|(id, _, _)| id.as_str()), latest.as_ref().map(|(_, _, count)| *count), true, false);
     }
     McpError::new(ErrorCode::INVALID_PARAMS, format!("request_changes rejected: {error}"), None)
 }

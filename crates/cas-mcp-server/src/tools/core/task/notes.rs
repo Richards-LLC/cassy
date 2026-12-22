@@ -393,6 +393,12 @@ impl CasCore {
             // reopens its unchanged tip only for a ruling made on criteria it did not judge.
             let criteria = crate::store::open_task_store(&self.cas_root)?.get(task_id)?.acceptance_criteria;
             metadata["acceptance"] = serde_json::json!(cas_types::acceptance_digest(&criteria));
+        } else if note_type.eq_ignore_ascii_case("decision") {
+            let agents = self.open_agent_store().map_err(|e| anyhow::anyhow!(e.message.to_string()))?;
+            let task = crate::store::open_task_store(&self.cas_root)?.get(task_id)?;
+            if agents.get(&agent_id).is_ok_and(|caller| super::repeat_review::owner_may_rule(agents.as_ref(), &task, &caller)) {
+                metadata["owner_decision"] = serde_json::json!(note);
+            }
         }
         let event = Event::new(
             EventType::TaskNoteAdded,

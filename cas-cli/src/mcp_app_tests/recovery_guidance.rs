@@ -450,6 +450,11 @@ async fn recover_dead_worker_branch_uses_successor_authority_cas_790e() {
     let history = agents.get_lease_history(&task.id, None).unwrap();
     assert!(history.iter().any(|entry| entry.agent_id == dead.id
         && entry.epoch == predecessor_lease.epoch && entry.event_type == "released"));
+    // cas-f739: the lease history is the durable record of who recovered what.
+    assert_eq!(
+        cas_store::branch_recovery(&service.inner.cas_root, &task.id).unwrap(),
+        Some(cas_store::BranchRecovery { agent_id: "recovery-caller".into(), head: tip.clone(), legacy: false })
+    );
     for expected in [source, &tip, "recovery-caller"] {
         assert!(after.notes.contains(expected), "missing audit {expected}");
         assert!(receipt.contains(expected), "missing receipt {expected}");

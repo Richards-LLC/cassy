@@ -281,8 +281,8 @@ pub fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
     // Same labels, device, session and text, but no authenticated principal.
     let mut claim = attribution.clone();
     claim.credential_id = None;
-    let send = |client_ref, sender| super::super::delivery::delivery_host()
-        .enqueue_commander_message_with_client_ref(
+    let send = |client_ref, sender|
+        cas_sessions::commander_message::enqueue_commander_message_with_client_ref(
             &cas_dir, "factory-1", "patient-pelican-9", "Fix in-train",
             Some("Cassy Cloud message"), false, Some(ask_id), Some(client_ref), sender,
         ).unwrap().id();

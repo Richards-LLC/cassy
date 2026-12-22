@@ -131,9 +131,3 @@ fn stop_refuses_to_signal_a_reused_pid() {
 fn stop_retires_an_exited_workload_by_its_recorded_scope_and_refuses_legacy() {
     real::stop_retires_an_exited_workload_by_its_recorded_scope_and_refuses_legacy();
 }
-
-#[cfg(target_os = "linux")]
-#[test]
-fn zombie_state_is_parsed_from_the_last_paren_not_the_first() {
-    real::zombie_state_is_parsed_from_the_last_paren_not_the_first();
-}

@@ -211,7 +211,7 @@ pub fn shutdown_worktree_cleanup_verdict(
         return format!("worktree {} kept (nonterminal tasks)", path.display());
     }
     if let Err(error) =
-        Application::ensure_worktree_unused_by_shared_servers(cas_root, path)
+        cas_sessions::server_registry::ensure_worktree_unused_by_shared_servers(cas_root, path)
     {
         return format!("worktree {} kept ({error})", path.display());
     }

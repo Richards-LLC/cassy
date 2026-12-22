@@ -17,7 +17,6 @@
 //! decision so it can no longer drift per call site.
 
 use crate::factory::daemon::mcp_hooks::mcp;
-use crate::factory::MessageAttribution;
 use cas_mux::{InjectOutcome, SupervisorCli};
 use cas_store::{PromptQueueStore, WakeAttempt};
 use std::path::Path;
@@ -908,6 +907,11 @@ pub(super) fn commander_control_from_message(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub(super) use cas_sessions::commander_message::enqueue_commander_message;
+pub(super) use cas_sessions::commander_message::operator_stamp;
+use cas_sessions::commander_message::ReplyQueuedAskUnconfirmed;
+
 static HOST: crate::host_slot::Slot<dyn DeliveryHost> = std::sync::OnceLock::new();
 
 pub fn install<H: DeliveryHost + 'static>(host: &'static H) {
@@ -919,22 +923,6 @@ pub fn delivery_host() -> &'static dyn DeliveryHost {
 }
 
 pub trait DeliveryHost: Send + Sync {
-    #[allow(clippy::too_many_arguments)]
-    fn enqueue_commander_message_with_client_ref(
-        &self,
-        cas_dir: &Path,
-        factory_session: &str,
-        target: &str,
-        text: &str,
-        summary: Option<&str>,
-        urgent: bool,
-        in_reply_to: Option<i64>,
-        client_ref: Option<&str>,
-        attribution: &MessageAttribution,
-    ) -> anyhow::Result<cas_store::EnqueueOutcome>;
-
-    fn operator_stamp(&self, attribution: &MessageAttribution) -> cas_store::OperatorStamp;
-
     /// Resume `session` from standby with operator authority. Only the
     /// Commander dispatch calls this, for the live send the hub relay just
     /// verified, so no stored row or notification id can authorize a resume.
@@ -943,20 +931,6 @@ pub trait DeliveryHost: Send + Sync {
         cas_dir: &Path,
         session: &str,
     ) -> crate::factory_standby::ResumeFuture<'static>;
-
-    /// Whether `error` carries the marker of a reply whose row is queued but
-    /// whose ask is unconfirmed.
-    fn is_reply_queued_ask_unconfirmed(&self, error: &anyhow::Error) -> bool;
-
-    /// `cause` with the reply-queued marker taken from `marked` as its context.
-    #[cfg(any(test, feature = "test-support"))]
-    fn with_reply_queued_marker(
-        &self,
-        _marked: anyhow::Error,
-        _cause: anyhow::Error,
-    ) -> Option<anyhow::Error> {
-        unreachable!("installed by the cas test build")
-    }
 
     #[cfg(any(test, feature = "test-support"))]
     fn build_bridge_status(
@@ -967,27 +941,6 @@ pub trait DeliveryHost: Send + Sync {
     ) -> anyhow::Result<serde_json::Value> {
         unreachable!("installed by the cas test build")
     }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn enqueue_commander_message(
-    cas_dir: &Path,
-    factory_session: &str,
-    target: &str,
-    text: &str,
-    summary: Option<&str>,
-    urgent: bool,
-    in_reply_to: Option<i64>,
-    attribution: &MessageAttribution,
-) -> anyhow::Result<cas_store::EnqueueOutcome> {
-    delivery_host().enqueue_commander_message_with_client_ref(
-        cas_dir, factory_session, target, text, summary, urgent, in_reply_to, None, attribution,
-    )
-}
-
-pub(super) fn operator_stamp(attribution: &MessageAttribution) -> cas_store::OperatorStamp {
-    delivery_host().operator_stamp(attribution)
 }
 
 /// cas-c73d (GH #177): which Claude config dir does this worker's harness run
@@ -1032,7 +985,7 @@ pub fn recipient_config_dir(spec: &cas_mux::WorkerSpec) -> Option<String> {
 /// Retrying it cannot queue it twice: nothing was written. A reply whose row
 /// is queued but whose ask is unconfirmed is not one.
 pub(super) fn lost_store_to_contention(error: &anyhow::Error) -> bool {
-    !delivery_host().is_reply_queued_ask_unconfirmed(error)
+    !error.is::<ReplyQueuedAskUnconfirmed>()
         && error.chain().any(|cause| {
             let sqlite = match cause.downcast_ref::<cas_store::StoreError>() {
                 Some(cas_store::StoreError::Database(sqlite)) => Some(sqlite),
@@ -1258,7 +1211,7 @@ impl FactoryDaemon {
         client_ref: Option<&str>,
         attribution: &crate::factory::protocol::MessageAttribution,
     ) -> anyhow::Result<cas_store::EnqueueOutcome> {
-        let outcome = delivery_host().enqueue_commander_message_with_client_ref(
+        let outcome = cas_sessions::commander_message::enqueue_commander_message_with_client_ref(
             self.app.cas_dir(),
             &self.session_name,
             target,
@@ -2232,7 +2185,7 @@ pub fn commander_reply_queued_before_ask_confirmation_failure_is_not_retried() {
         None,
         false,
         Some(ask_id),
-        &MessageAttribution {
+        &crate::factory::protocol::MessageAttribution {
             operator_verified: true,
             device_id: Some("desktop".into()),
             credential_id: Some("fixture".into()),
@@ -2246,7 +2199,7 @@ pub fn commander_reply_queued_before_ask_confirmation_failure_is_not_retried() {
         queue.queued_prompt(ask_id).unwrap().unwrap().acked_at.is_none()
     );
     assert!(queue.peek_operator_replies("factory-1", 10).unwrap().is_empty());
-    assert!(delivery_host().is_reply_queued_ask_unconfirmed(&error));
+    assert!(error.is::<ReplyQueuedAskUnconfirmed>());
 
     // Exercise the same retry predicate with contention both before and after
     // a durable enqueue. The marker must take precedence over a busy cause.
@@ -2255,6 +2208,6 @@ pub fn commander_reply_queued_before_ask_confirmation_failure_is_not_retried() {
         None,
     ));
     assert!(lost_store_to_contention(&busy));
-    let marked = delivery_host().with_reply_queued_marker(error, busy).unwrap();
+    let marked = busy.context(error.downcast::<ReplyQueuedAskUnconfirmed>().unwrap());
     assert!(!lost_store_to_contention(&marked));
 }

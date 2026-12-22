@@ -1067,11 +1067,13 @@ pub fn handle_session_end(
         .collect();
 
     let session_count = session_observations.len();
+    use cas_sessions::session_metadata::supervisor_progress_from_session_metadata_named;
     let supervisor_actionable_idle_minutes =
         if crate::harness_policy::is_supervisor_from_env() {
             std::env::var("CAS_FACTORY_SESSION")
                 .ok()
-                .and_then(|session| integration::supervisor_actionable_idle_minutes(&session))
+                .and_then(|session| supervisor_progress_from_session_metadata_named(&session))
+                .map(|(_, tracker)| tracker.actionable_idle_minutes_at(chrono::Utc::now()))
         } else {
             None
         };

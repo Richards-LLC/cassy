@@ -110,7 +110,7 @@ impl CasService {
         let provisioner_build = ctx
             .factory_session
             .as_ref()
-            .and_then(|_| Application::installed_provisioner_build_hash().ok());
+            .and_then(|_| cas_sessions::provisioner::installed_provisioner_build_hash().ok());
         self.factory_spawn_workers_in_with_provisioner_build(
             ctx,
             req,
@@ -504,7 +504,7 @@ impl CasService {
             .iter()
             .any(|worker| adopted_workers.contains(&worker.id))
         {
-            Application::process_groups(&self.inner.cas_root)
+            process_groups::list(&self.inner.cas_root)
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
         } else {
             Vec::new()
@@ -566,7 +566,7 @@ impl CasService {
                 .await
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-                if tree_stopped && Application::group_is_unverifiable(group) {
+                if tree_stopped && group_is_unverifiable(group) {
                     // macOS may withhold the fingerprint of the just-killed
                     // zombie leader until its parent reaps it. The verified
                     // tree is stopped; preserve the ambiguous group record
@@ -1262,8 +1262,8 @@ impl CasService {
                 format!("Failed to open reminder store: {error}"),
             )
         })?;
-        let path = Application::metadata_path(&factory_session);
-        Application::persist_worker_hold(&path, worker_name, held).map_err(|error| {
+        let path = cas_sessions::session::metadata_path(&factory_session);
+        cas_sessions::session_metadata::persist_session_metadata_worker_hold_at(&path, worker_name, held).map_err(|error| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
                 format!("Failed to update worker hold state: {error}"),
@@ -1277,7 +1277,7 @@ impl CasService {
         let reminder_count = match updated {
             Ok(count) => count,
             Err(error) => {
-                let rollback = Application::persist_worker_hold(&path, worker_name, !held)
+                let rollback = cas_sessions::session_metadata::persist_session_metadata_worker_hold_at(&path, worker_name, !held)
                     .err()
                     .map(|rollback| format!("; restoring the hold state also failed: {rollback}"))
                     .unwrap_or_default();

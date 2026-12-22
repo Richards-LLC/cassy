@@ -1,0 +1,45 @@
+[package]
+name = "cas-sessions"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Session records for Cassy: factory sessions, registered servers, worker process groups and what the host says about them"
+license = "MIT"
+
+[lints]
+workspace = true
+
+[features]
+# Fixtures and test seams (`cfg(any(test, feature = "test-support"))`) for
+# dependent crates' tests; enabled only through their dev-dependencies, never
+# in a release build.
+test-support = ["cas-runtime/test-support", "dep:tracing-subscriber"]
+
+[dependencies]
+cas-types = { path = "../cas-types" }
+cas-store = { path = "../cas-store" }
+cas-runtime = { path = "../cas-runtime" }
+cas-project = { path = "../cas-project" }
+cas-factory-ops = { path = "../cas-factory-ops" }
+cas-workflow = { path = "../cas-workflow" }
+cas-delivery = { path = "../cas-delivery" }
+
+anyhow.workspace = true
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6.0"
+fs2 = "0.4"
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10.9"
+tempfile = "3.14"
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
+tracing = "0.1.44"
+uuid = { version = "1.11", features = ["v4"] }
+# Used only by the macOS socket fixture under `test-support`.
+tracing-subscriber = { version = "0.3.22", features = ["env-filter"], optional = true }
+
+[dev-dependencies]
+cas-runtime = { path = "../cas-runtime", features = ["test-support"] }
+tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }

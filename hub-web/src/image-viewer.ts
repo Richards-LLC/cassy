@@ -39,9 +39,9 @@ export function openImageViewer(opener: HTMLElement, images: readonly GalleryIma
   const ready = () => dialog.dataset.state === "ready";
   const draw = () => {
     const bounds = canvas.getBoundingClientRect();
-    const fit = image.naturalWidth && image.naturalHeight ? Math.min(1, bounds.width / image.naturalWidth, bounds.height / image.naturalHeight) : 1;
-    const maxX = Math.max(0, ((image.naturalWidth || bounds.width) * fit * zoom - bounds.width) / 2);
-    const maxY = Math.max(0, ((image.naturalHeight || bounds.height) * fit * zoom - bounds.height) / 2);
+    // The size laid out at fit, not the natural one: an SVG without a pixel size is drawn at another size.
+    const maxX = Math.max(0, (image.clientWidth * zoom - bounds.width) / 2);
+    const maxY = Math.max(0, (image.clientHeight * zoom - bounds.height) / 2);
     x = Math.max(-maxX, Math.min(maxX, x)); y = Math.max(-maxY, Math.min(maxY, y));
     image.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
     output.textContent = zoom === 1 ? "Fit" : `${zoom.toFixed(1)}×`;

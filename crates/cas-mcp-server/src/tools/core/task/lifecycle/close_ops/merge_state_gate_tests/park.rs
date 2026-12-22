@@ -354,9 +354,9 @@ fn park_note_refresh_preserves_concurrent_task_corrections_cas_62e0f() {
         ("timeline rewrite", |task| task.notes = "Original timeline corrected".into()),
     ];
     for (field, edit) in edits {
-        // Without a baseline the save replaces the whole row.
+        // Without a baseline, naming the current row replaces all of it.
         original.baseline = Default::default();
-        tasks.update(&original).unwrap();
+        tasks.update_if_current(&original, &tasks.get(&original.id).unwrap()).unwrap();
         let snapshot = tasks.get(&original.id).unwrap();
         let mut corrected = snapshot.clone();
         corrected.notes.push_str("\n\nConcurrent audit");

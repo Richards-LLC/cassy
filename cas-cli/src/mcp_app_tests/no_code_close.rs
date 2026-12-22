@@ -1310,9 +1310,9 @@ async fn empty_helper_closes_without_qa_or_factory_branch_cas_255b() {
             "action": "close", "id": id, "reason": "Simulator released", "no_delivery": true,
         })).await;
         assert_ne!(f.task(id).status, TaskStatus::Closed, "{recorded}");
-        // Without a baseline the save replaces the whole row (cas-d209).
+        // Without a baseline, naming the current row replaces all of it (cas-d209).
         original.baseline = Default::default();
-        f.put(&original);
+        open_task_store(&f.cas_dir()).unwrap().update_if_current(&original, &f.task(id)).unwrap();
         let broken_ref = repo.join(".git/refs/heads").join(format!("{LANE}-{id}"));
         std::fs::create_dir_all(broken_ref.parent().unwrap()).unwrap();
         std::fs::write(&broken_ref, "unreadable-object\n").unwrap();
@@ -1839,13 +1839,17 @@ async fn close_names_the_field_someone_else_changed_cas_d209() {
     let mut env = TestEnvGuard::temp_home();
     let f = fixture(&mut env, "main");
     let id = "cas-d209-refused";
-    f.put(&assigned(id, TaskType::Task, "main"));
+    // Another task's lane records, which the final write retires.
+    let mut lane = assigned(id, TaskType::Task, "main");
+    lane.deliverables.parked_branch = Some(LANE.into());
+    lane.deliverables.factory_branch_anchor = Some(f.foreign_tip.clone());
+    f.put(&lane);
     claim(&f, id);
     let cas_dir = f.cas_dir();
     lifecycle_race_hook::before_terminal_write(id, move || {
         let store = open_task_store(&cas_dir).unwrap();
         let mut edited = store.get(id).unwrap();
-        edited.external_ref = Some("someone else's reference".into());
+        edited.deliverables.parked_branch = Some("factory/renamed".into());
         store.update(&edited).unwrap();
     });
     let response = call(&f.worker, serde_json::json!({
@@ -1853,9 +1857,9 @@ async fn close_names_the_field_someone_else_changed_cas_d209() {
         "execution_note": "no-code", "external_ref": PROOF,
     })).await;
     let task = f.task(id);
-    assert_ne!(task.status, TaskStatus::Closed, "{response}");
-    assert_eq!(task.external_ref.as_deref(), Some("someone else's reference"));
-    assert!(response.contains("CLOSE REFUSED") && response.contains("external_ref changed"), "{response}");
+    assert_eq!(task.status, TaskStatus::InProgress, "{response}");
+    assert_eq!(task.deliverables.parked_branch.as_deref(), Some("factory/renamed"));
+    assert!(response.contains("CLOSE REFUSED") && response.contains("deliverables.parked_branch changed"), "{response}");
 }
 
 async fn note_only_close_race(rewrite: bool, after_read: bool) {

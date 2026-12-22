@@ -4830,11 +4830,13 @@ async fn cas_4221_contained_tip_is_not_a_merge_and_recorded_rework_is_resolved()
     let round3 = git_stdout(&worker, &["rev-parse", "HEAD"]);
     run_git(&["merge", "--no-ff", &landed, "-m", "train landed round three"], &repo.root);
     run_git(&["push", "origin", "main", &landed], &repo.root);
+    // Reopening the merged task clears its anchor; the re-park records it again.
+    let mut task = tasks.get(&task.id).unwrap();
     task.status = TaskStatus::AwaitingMerge;
+    tasks.update(&task).unwrap();
+    let mut task = tasks.get(&task.id).unwrap();
     task.deliverables.factory_branch_anchor = Some(round3.clone());
     task.deliverables.parked_branch = Some(landed.clone());
-    // Reopening the merged task clears its anchor; the re-park records it again.
-    tasks.update(&task).unwrap();
     tasks.update(&task).unwrap();
     assert_eq!(tasks.get(&task.id).unwrap().deliverables.factory_branch_anchor, Some(round3));
     let mut rerun = request.clone();

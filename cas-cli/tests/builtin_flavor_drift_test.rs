@@ -995,5 +995,35 @@ fn release_report_fresh_builtin_sync_installs_runnable_bundle() {
         let error = String::from_utf8_lossy(&stopped.stderr);
         assert!(error.contains("result_selector"), "{error}");
         assert!(!fixture.path().join("video").exists());
+        // cas-6a01: a missing brand font file stops the run by name, before speech.
+        let project = fixture.path().join("no-font");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(
+            project.join("DESIGN.md"),
+            "---\nname: Ferry\nsource:\n  - brand.css\ninherits: none\nmaps:\n  bg: \"--sea\"\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            project.join("brand.css"),
+            ":root{--sea:#fff}\n@font-face{font-family:Ferry;src:url(\"./ferry.woff2\")}\n",
+        )
+        .unwrap();
+        let cas = PathBuf::from(env!("CARGO_BIN_EXE_cas"));
+        let path = std::env::join_paths(
+            std::iter::once(cas.parent().unwrap().to_path_buf())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let stopped = Command::new("python3")
+            .arg(video.join("scripts/render.py"))
+            .arg(&sample)
+            .args(["--root", ".", "--out", "video"])
+            .current_dir(&project)
+            .env("PATH", path)
+            .output()
+            .expect("run installed walkthrough renderer without its font");
+        let error = String::from_utf8_lossy(&stopped.stderr);
+        assert!(error.contains("brand font did not load"), "{error}");
+        assert!(error.contains("ferry.woff2"), "{error}");
     }
 }

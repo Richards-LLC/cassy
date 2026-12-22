@@ -627,7 +627,7 @@ fn worker_build_pending(data: &DirectorData, cas_dir: &Path, worker: &str) -> bo
             )
         }));
     // An unavailable tree is not positive evidence of background work.
-    pid.is_some_and(|pid| services().background_active(pid))
+    pid.is_some_and(|pid| cas_runtime::worker_process::background_processes_for(pid).is_active())
 }
 
 /// Read the current delivery, not the remembered event's task. Local build

@@ -190,7 +190,7 @@ fn reset_stale_preassign_holder(
     reset.status = cas_types::TaskStatus::Open;
     reset.assignee = None;
     let now = chrono::Utc::now();
-    let audit = services().reset_note(
+    let audit = cas_project::task_audit::reset_note(
         now, prior_status, Some(holder), lease_released, reason,
     );
     reset.notes = if reset.notes.is_empty() {

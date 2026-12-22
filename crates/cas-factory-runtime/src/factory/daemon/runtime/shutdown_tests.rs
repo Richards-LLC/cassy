@@ -739,7 +739,7 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
         task.status = cas_types::TaskStatus::Closed;
         tasks.update(&task).unwrap();
         tasks.update(&task).unwrap();
-        let close = test_hooks().shutdown_guards(
+        let close = cas_recovery::close_guards::shutdown_guards(
             &root, [worker.id.as_str()],
         ).unwrap();
         fs2::FileExt::lock_shared(&close[0]).unwrap();
@@ -1325,7 +1325,7 @@ pub async fn recycle_waits_silently_for_a_pending_close_cas_8a12() {
             ..cas_mux::WorkerSpec::builtin_default()
         };
         // The worker's close holds its lock shared until CLOSE_OUTCOME.
-        let close = test_hooks().shutdown_guards(
+        let close = cas_recovery::close_guards::shutdown_guards(
             &cas_dir, [old.id.as_str()],
         ).unwrap();
         fs2::FileExt::lock_shared(&close[0]).unwrap();

@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 
 use cas_mux::SupervisorCli;
 use cas_observe::harness_observation::HarnessObservations;
-use cas_observe::orphan_recovery::{OrphanRecoverySummary, UnstampedWorkerDeath};
-use cas_recovery::worker_deaths;
 use cas_store::{
     AgentStore, PromptQueueStore, QueuedPrompt, RequestChangesOutcome, SupervisorQueueStore,
     TaskStore,
@@ -34,7 +32,6 @@ use super::tools::service::{
     factory_ops,
     harness_observation,
 };
-use crate::prompt_revalidation::WorkerExitCause;
 use crate::ui::factory::daemon::mcp_hooks::{self as hooks, DaemonMcpHooks};
 
 struct McpHost;
@@ -78,10 +75,6 @@ impl DaemonMcpHooks for McpHost {
 
     fn spawn_boot_verification_window_secs(&self) -> i64 {
         factory_ops::SPAWN_BOOT_VERIFICATION_WINDOW_SECS
-    }
-
-    fn worker_death_coalesce_scan_limit(&self) -> usize {
-        worker_deaths::WORKER_DEATH_COALESCE_SCAN_LIMIT
     }
 
     #[cfg(feature = "mcp-proxy")]
@@ -324,40 +317,6 @@ impl DaemonMcpHooks for McpHost {
         harness_observation::turn_completion_after(path, cli, after)
     }
 
-    fn coalesce_pending_worker_deaths(
-        &self,
-        prompt_queue: &dyn PromptQueueStore,
-        supervisor_queue: Option<&dyn SupervisorQueueStore>,
-        rows: &[QueuedPrompt],
-    ) -> Result<hooks::WorkerDeathCoalesceReport, cas_store::StoreError> {
-        worker_deaths::coalesce_pending_worker_deaths(prompt_queue, supervisor_queue, rows).map(
-            |report| hooks::WorkerDeathCoalesceReport {
-                families: report.families,
-                duplicates: report.duplicates,
-            },
-        )
-    }
-
-    fn has_coalescible_worker_deaths(&self, rows: &[QueuedPrompt]) -> bool {
-        worker_deaths::has_coalescible_worker_deaths(rows)
-    }
-
-    fn inject_unstamped_worker_death(&self, root: &Path, death: &UnstampedWorkerDeath) -> bool {
-        worker_deaths::inject_unstamped_worker_death(root, death)
-    }
-
-    fn relay_worker_death(
-        &self,
-        root: &Path,
-        agents: &dyn AgentStore,
-        agent: &Agent,
-        summary: &OrphanRecoverySummary,
-        reason: &str,
-        exit: Option<&WorkerExitCause>,
-    ) {
-        worker_deaths::relay_worker_death(root, agents, agent, summary, reason, exit)
-    }
-
     fn potentially_mutating_call(&self, tool: &str, action: &str) -> bool {
         service::potentially_mutating_call(tool, action)
     }
@@ -525,14 +484,6 @@ mod test_bindings {
 
         fn peer_copy_text(&self, sender: &str, recipient: &str, text: &str) -> String {
             message::peer_copy_text(sender, recipient, text)
-        }
-
-        fn shutdown_guards(
-            &self,
-            root: &Path,
-            workers: [&str; 1],
-        ) -> Result<Vec<std::fs::File>, String> {
-            cas_recovery::close_guards::shutdown_guards(root, workers)
         }
 
         fn worker_context_usage(

@@ -394,10 +394,10 @@ pub fn run_queue_select(
     // duplicates takes the writer to collapse them.
     let coalesce_deaths = !targets.is_empty() && {
         let target_refs: Vec<&str> = targets.iter().map(String::as_str).collect();
-        mcp().has_coalescible_worker_deaths(&queue.peek_for_targets(
+        cas_recovery::worker_deaths::has_coalescible_worker_deaths(&queue.peek_for_targets(
             &target_refs,
             Some(session),
-            mcp().worker_death_coalesce_scan_limit(),
+            cas_recovery::worker_deaths::WORKER_DEATH_COALESCE_SCAN_LIMIT,
         )?)
     };
 
@@ -569,7 +569,7 @@ fn coalesce_worker_deaths(
     let death_candidates = queue.peek_for_targets(
         targets,
         Some(session),
-        mcp().worker_death_coalesce_scan_limit(),
+        cas_recovery::worker_deaths::WORKER_DEATH_COALESCE_SCAN_LIMIT,
     )?;
     let supervisor_queue = super::super::prompt_queue_jobs::job_thread_store(
         "supervisor_queue",
@@ -577,7 +577,7 @@ fn coalesce_worker_deaths(
         |dir| Ok(crate::store::open_supervisor_queue_store(dir)?),
     )
     .ok();
-    match mcp().coalesce_pending_worker_deaths(
+    match cas_recovery::worker_deaths::coalesce_pending_worker_deaths(
         queue,
         supervisor_queue.as_deref(),
         &death_candidates,

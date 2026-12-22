@@ -217,12 +217,12 @@ pub async fn restart_replays_deferred_cleanup_intent_cas_af63<W: EpicWorkerTestH
             let saved = root.join("worker-cleanups/saved");
             std::fs::rename(&incoming, &saved).unwrap();
             std::fs::write(&incoming, "not a directory").unwrap();
-            let failed = W::retire_dead_worker(&root, name);
+            let failed = cas_recovery::dead_workers::retire_dead_worker_for_shutdown(&root, name, None);
             std::fs::remove_file(&incoming).unwrap();
             std::fs::rename(saved, &incoming).unwrap();
             assert!(failed.is_err(), "an undurable snapshot must fail shutdown");
             assert_eq!(tasks.get(&task.id).unwrap().assignee, task.assignee, "failed staging retains WIP bindings");
-            W::retire_dead_worker(&root, name).unwrap();
+            cas_recovery::dead_workers::retire_dead_worker_for_shutdown(&root, name, None).unwrap();
             assert_eq!(std::fs::read_dir(&incoming).unwrap().count(), 2, "partial retry stages each registration once");
             let mut before: serde_json::Value = serde_json::from_slice(&captured).unwrap();
             let mut after: serde_json::Value = serde_json::from_slice(&std::fs::read(original).unwrap()).unwrap();
@@ -257,7 +257,7 @@ pub async fn restart_replays_deferred_cleanup_intent_cas_af63<W: EpicWorkerTestH
             std::fs::write(&proof, "preserve").unwrap();
             let mut app = FactoryApp::for_test_at(root.clone());
             if disposition == "staged" {
-                W::retire_dead_worker(&root, name).unwrap();
+                cas_recovery::dead_workers::retire_dead_worker_for_shutdown(&root, name, None).unwrap();
                 assert_eq!(std::fs::read_dir(root.join("worker-cleanups/incoming")).unwrap().count(), 1,
                     "registrations sharing one checkout must stage one cleanup with all owner facts");
                 let parked = crate::store::open_task_store_cached(&root).unwrap().get(&task.id).unwrap();

@@ -2,8 +2,8 @@
 //! The application installs its host when the library loads, so off-loop reads
 //! and standalone spawn helpers that run without a FactoryApp instance use it.
 
-use cas_store::{AgentStore, TaskStore};
-use cas_types::{Agent, Task, TaskBlockedHold, WorkTarget};
+use cas_store::TaskStore;
+use cas_types::{Task, TaskBlockedHold, WorkTarget};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -50,22 +50,6 @@ pub trait Host: Send + Sync {
     fn block_hold(&self, store: &dyn TaskStore, id: &str)
     -> Result<Option<TaskBlockedHold>, String>;
     fn answered_blocker(&self, root: &Path, worker: &str, recipient: &str) -> bool;
-    fn retire_dead_worker(
-        &self,
-        root: &Path,
-        name: &str,
-        session: Option<&str>,
-    ) -> crate::Result<Option<usize>>;
-    fn shutdown_guards(&self, root: &Path, agents: &[&Agent])
-    -> Result<Vec<std::fs::File>, String>;
-    fn recover_retired(
-        &self,
-        root: &Path,
-        store: &dyn AgentStore,
-        agent: &Agent,
-        held: &[String],
-        reason: &str,
-    ) -> Vec<String>;
 
     fn assembly_proof_line(&self, notes: &str) -> Option<String>;
     fn delivery_belongs(&self, repo: &Path, task: &Task, branch: &str, tip: &str) -> bool;

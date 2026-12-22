@@ -357,7 +357,7 @@ impl FactoryApp {
                 let queued = crate::factory::daemon::runtime::store_worker::submit_write(
                     "retire dead worker after shutdown",
                     move || {
-                        services().retire_dead_worker(
+                        cas_recovery::dead_workers::retire_dead_worker_for_shutdown(
                             &cas_dir,
                             &worker_name,
                             session.as_deref(),
@@ -398,7 +398,10 @@ impl FactoryApp {
             )
         })?;
 
-        let _close_guards = services().shutdown_guards(&cas_dir, &matching_agents)
+        let _close_guards = cas_recovery::close_guards::shutdown_guards(
+            &cas_dir,
+            matching_agents.iter().map(|agent| agent.id.as_str()),
+        )
             .map_err(|refusal| if refusal.contains("code=worker_close_pending") {
                 anyhow::Error::new(crate::factory_worker_runs::TransientOwner(refusal))
             } else {

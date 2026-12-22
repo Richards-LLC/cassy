@@ -1442,7 +1442,7 @@ impl GitOperations {
                 let remote_sha = self.resolve_commit(&remote_ref);
                 let outcome = classify_push_rejection(
                     branch,
-                    &self.detect_default_branch(),
+                    &self.default_branch().unwrap_or_default(),
                     local_sha,
                     remote_sha,
                     &stderr,

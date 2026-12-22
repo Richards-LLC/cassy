@@ -1,4 +1,3 @@
-import { PRESETS } from "./firework-pattern";
 import type { FireworkShows } from "./firework-show";
 import { isNewerRelease, stableReleaseVersion } from "./machine-version";
 
@@ -21,7 +20,7 @@ export class ReleaseFirework {
       const introducedKey = `${STORAGE_PREFIX}.introduced`;
       const versionKey = `${STORAGE_PREFIX}.version.${version}`;
       const baseline = !previous && this.read(introducedKey);
-      if (!baseline && !this.read(versionKey) && !shows.play(PRESETS.release!)) return;
+      if (!baseline && !this.read(versionKey) && !shows.play()) return;
       this.remember(machineKey, version);
       if (baseline) return;
       if (!previous) this.remember(introducedKey, "1");
@@ -51,7 +50,7 @@ export class ReleaseFirework {
 
   /** The release's own show, as the supervisor's shows are played: one preset of the same renderer. */
   async play(): Promise<void> {
-    try { (await this.loadShows()).play(PRESETS.release!); }
+    try { (await this.loadShows()).play(); }
     catch { /* The show is optional. */ }
   }
 }

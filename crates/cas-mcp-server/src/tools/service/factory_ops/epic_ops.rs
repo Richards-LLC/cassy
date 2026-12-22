@@ -147,11 +147,10 @@ impl CasService {
                 })
                 .map(|context| context.target_branch)
                 .or_else(|| crate::config::Config::configured_epic_base_branch(&close_project_root))
-                .unwrap_or_else(|| {
-                    GitOperations::new(close_project_root.to_path_buf()).detect_default_branch()
-                });
-            GitOperations::new(close_project_root.clone())
-                .unlanded_epic_ancestry(parent_branch, &trunk)
+                .or_else(|| GitOperations::new(close_project_root.to_path_buf()).default_branch().ok());
+            trunk.map_or_else(Vec::new, |trunk| {
+                GitOperations::new(close_project_root.clone()).unlanded_epic_ancestry(parent_branch, &trunk)
+            })
         };
         if let Ok(agent_store) = crate::store::open_agent_store(&self.inner.cas_root) {
             if let Ok(agents) = agent_store.list(None) {

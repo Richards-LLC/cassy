@@ -454,6 +454,11 @@ test("HUB-J3 find the conversation that needs me", async ({ page, journey }) => 
 
   await journey.stage("Jump to a supervisor by name", async () => {
     await page.getByRole("button", { name: "Appearance & commands" }).click();
+    // cas-a103: Tab reaches the list at once, before a live update or a filter refreshes it.
+    await filter.press("Tab");
+    await expect(paletteCommands(page).first()).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(filter).toBeFocused();
     // Commands are grouped; the debugging switches wait, collapsed, in Advanced.
     const palette = commandPalette(page);
     // Commands sit with what they act on: Paired machines with the

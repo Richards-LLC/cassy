@@ -716,6 +716,24 @@ fn epic_create_request(title: &str) -> TaskCreateRequest {
     }
 }
 
+/// cas-7412: with no default branch to cut from, the reply says that the epic
+/// has no branch and how to set one, instead of only "Created task".
+#[tokio::test]
+async fn epic_without_a_default_branch_reports_the_missing_branch() {
+    let mut test_env = TestEnvGuard::temp_home();
+    let (temp, service) = setup_cas(&mut test_env);
+    let repo = temp.path();
+    init_repo_with_commit(repo);
+    git_in(repo, &["branch", "-m", "production"]);
+    git_in(repo, &["config", "init.defaultBranch", ""]);
+    let unresolved = cas::worktree::GitOperations::new(repo.to_path_buf()).default_branch().unwrap_err().to_string();
+
+    let created = service.cas_task_create(Parameters(epic_create_request("Branchless Epic"))).await.unwrap();
+    let text = extract_text(created);
+    assert!(text.contains(&unresolved), "{text}");
+    assert_eq!(git_in(repo, &["branch", "--list", "epic/*"]), "");
+}
+
 #[tokio::test]
 async fn test_follow_on_epic_continues_active_epic_branch_and_says_so() {
     let mut test_env = TestEnvGuard::temp_home();

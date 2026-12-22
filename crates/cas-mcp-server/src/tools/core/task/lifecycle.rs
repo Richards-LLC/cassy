@@ -763,20 +763,17 @@ impl CasCore {
                     // the caller's incidental HEAD (cas-dc28).
                     let trunk = declared_context
                         .as_ref()
-                        .map(|context| context.target_branch.clone())
-                        .unwrap_or_else(|| git_ops.detect_default_branch());
+                        .map_or_else(|| git_ops.default_branch(), |context| Ok(context.target_branch.clone()));
                     // The supervisor checkout normally never checks out its
                     // delivery branch. Resolve the fetched tracking ref before
                     // cutting the epic so its stale local copy cannot backdate
                     // every worker that later inherits this branch.
-                    let resolved = match git_ops.resolve_fresh_base(&trunk) {
-                        Ok(resolved) => resolved,
+                    let base = trunk.and_then(|trunk| Ok((git_ops.resolve_fresh_base(&trunk)?, trunk)));
+                    let (resolved, trunk) = match base {
+                        Ok(base) => base,
                         Err(error) => {
-                            serve_stderr!(
-                                "Warning: Failed to resolve a fresh epic base '{trunk}': {error}"
-                            );
                             return Ok(Self::success(format!(
-                                "Created task: {} - {} (P{}){}{}{}{}",
+                                "Created task: {} - {} (P{}){}{}{}{}\n\n⚠️ No epic branch was created: {error}",
                                 id,
                                 task.title,
                                 task.priority.0,
@@ -926,9 +923,8 @@ impl CasCore {
                             ))
                         }
                         Err(e) => {
-                            // Log but continue - branch creation is optional enhancement
-                            serve_stderr!("Warning: Failed to create epic branch: {e}");
-                            None
+                            // The epic stands without a branch; say so.
+                            Some(format!("\n\n⚠️ No epic branch was created: {e}"))
                         }
                     }
                 } else {

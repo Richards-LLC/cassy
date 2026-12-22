@@ -24,7 +24,7 @@ impl FactoryApp {
         let branch_name = epic_branch_name(epic_title, epic_id);
         let git_ops = GitOperations::new(self.project_dir.clone());
         let trunk = Config::configured_epic_base_branch(&self.project_dir)
-            .unwrap_or_else(|| git_ops.detect_default_branch());
+            .map_or_else(|| git_ops.default_branch(), Ok)?;
         let resolved = git_ops.resolve_fresh_base(&trunk)?;
 
         // cas-a85e (GH #99): a checkout on the previous epic branch must not

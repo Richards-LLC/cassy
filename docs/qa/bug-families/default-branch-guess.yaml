@@ -1,0 +1,3 @@
+title: A merge into the trunk applies the lead-only and pull request gates when origin/HEAD is unset and init.defaultBranch names a branch that does not exist
+tasks: [cas-7412]
+journeys: [FACTORY-MERGE]

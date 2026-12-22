@@ -476,6 +476,25 @@ test("HUB-J17 a merge request stays on its machine and permissions explain refus
     await page.getByRole("complementary", { name: "Supervisor conversations" }).getByRole("button", { name: /^2 paired machines\b/ }).click();
     const paired = page.getByRole("dialog", { name: "Paired machines", exact: true });
     await expect(paired).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(paired).toBeHidden();
+  });
+
+  // cas-a103: a conversation opened on a phone draws no footer, so the link cannot lean on its button.
+  await journey.stage("On a phone, the permissions link opens Paired machines", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Conversations", exact: true }).click();
+    await conversationRow(page, "gabber-studio").click();
+    await clickConversationHeaderAction(page, "#conversation-fleet");
+    const permissions = statusRail(page).getByTestId("fleet-permissions");
+    const link = permissions.getByRole("link", { name: "Open Paired machines" });
+    if (!(await link.isVisible())) await permissions.getByTestId("fleet-permissions-summary").click();
+    await link.click();
+    const paired = page.getByRole("dialog", { name: "Paired machines", exact: true });
+    await expect(paired).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(paired).toBeHidden();
+    await expect(link).toBeFocused();
   });
 });
 

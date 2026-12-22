@@ -898,8 +898,8 @@ pub fn resolve_system_b_merge_target(
 
 /// cas-25ad: whether a merge into `branch` of the repository `git` operates on
 /// is lead-only (G-177): the repository's default branch.
-pub fn lead_only_branch(git: &crate::worktree::GitOperations, branch: &str) -> bool {
-    branch == git.detect_default_branch()
+pub fn lead_only_branch(git: &crate::worktree::GitOperations, branch: &str) -> Result<bool, crate::worktree::GitError> {
+    Ok(branch == git.default_branch()?)
 }
 
 /// cas-25ad: the branch `task`'s delivery merges into when that merge is
@@ -925,7 +925,8 @@ pub fn lead_only_merge_target(
     };
     let branch = declared_system_b_merge_target(task, epic.as_ref(), &task.id)
         .map(|target| target.branch)
-        .unwrap_or_else(|| crate::config::Config::configured_epic_base_branch(&repo).unwrap_or_else(|| git.detect_default_branch()));
+        .or_else(|| crate::config::Config::configured_epic_base_branch(&repo))
+        .or_else(|| git.default_branch().ok())?;
     let branch = repo_context::effective_epic_ref(cas_root, &branch);
-    lead_only_branch(&git, &branch).then_some(branch)
+    lead_only_branch(&git, &branch).ok()?.then_some(branch)
 }

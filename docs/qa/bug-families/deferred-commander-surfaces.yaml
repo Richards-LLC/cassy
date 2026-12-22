@@ -1,0 +1,3 @@
+title: Commander surfaces built only when opened still work on their first open and keep what was typed
+tasks: [cas-2435, cas-a103]
+journeys: [HUB-J1, HUB-J3, HUB-J17]

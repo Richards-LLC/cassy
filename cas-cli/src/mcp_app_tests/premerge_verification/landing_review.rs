@@ -277,7 +277,8 @@ async fn resumed_code_cannot_inherit_docs_review_cas_1cd6() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn files_merged_in_from_main_are_not_the_deliverys_own_cas_7c9e() {
     for (case, rendered) in [
-        ("backend", false), ("own_style", true), ("resolved", true), ("adopted", true), ("adopted_synced", true),
+        ("backend", false), ("own_style", true), ("resolved", true), ("adopted", true),
+        ("adopted_synced", true), ("adopted_backend", false),
     ] {
         let mut env = TestEnvGuard::temp_home();
         let (f, core) = landing_fixture(&mut env);
@@ -308,10 +309,11 @@ async fn files_merged_in_from_main_are_not_the_deliverys_own_cas_7c9e() {
                     .current_dir(lane).output().unwrap().status.success(), "the merge must conflict");
                 commit_file(lane, "site/app.css", "body { color: green; }\n", "Merge main");
             }
-            "adopted" | "adopted_synced" => {
+            "adopted" | "adopted_synced" | "adopted_backend" => {
                 run(lane, &["checkout", "-q", "-b", "factory/replaced", "main"]);
-                commit_file(lane, "site/own.css", "p { margin: 0; }\n", "style(cas-br01): own page");
-                if case == "adopted_synced" {
+                let own = if case == "adopted_backend" { "crates/widget/src/own.rs" } else { "site/own.css" };
+                commit_file(lane, own, "// own\n", "fix(cas-br01): own file");
+                if case != "adopted" {
                     merged = restyle("body {color: blue;}\n");
                     run(lane, &["merge", "-q", "--no-edit", "main"]);
                 }

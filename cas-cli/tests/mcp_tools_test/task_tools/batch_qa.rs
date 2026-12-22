@@ -236,6 +236,99 @@ async fn shared_checkout_handoff_names_the_recorder_only_with_delivery_commits_c
     assert!(receipts.iter().any(|receipt| receipt.task_heads.contains_key("cas-bq01")));
 }
 
+/// cas-43d0 as recorded: a worker wrote it, its session ended, and the
+/// supervisor recovered the branch at the same commit.
+#[tokio::test]
+async fn recovering_a_branch_is_not_implementing_it_cas_f739() {
+    let mut env = TestEnvGuard::temp_home();
+    let fx = fixture(&mut env);
+    let root = fx.repo.join(".cas");
+    let tasks = open_task_store(&root).unwrap();
+    let agents = open_agent_store(&root).unwrap();
+    let (worker, supervisor) = ("rapid-crane-83", "batch-supervisor");
+    let (source, parked) = ("factory/rapid-crane-83-cas-bq01", "factory/batch-supervisor-cas-bq01");
+    agents.register(&Agent::new_with_role("crane-session".into(), worker.into(), AgentRole::Worker)).unwrap();
+    let sql = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    let lease = |agent: &str, claim: &str, release: &str| {
+        agents.try_claim("cas-bq01", agent, 300, Some(claim)).unwrap();
+        agents.release_lease_for_task("cas-bq01", release).unwrap();
+    };
+    lease("crane-session", "Task started", "graceful_shutdown");
+    let mut task = tasks.get("cas-bq01").unwrap();
+    let head = task.deliverables.factory_branch_anchor.clone().unwrap();
+    let target = cas::types::WorkTarget { repo_selector: "project:batch-project".into(), target_branch: "main".into() };
+    task.assignee = Some(supervisor.into());
+    task.deliverables.work_target = Some(target.clone());
+    task.deliverables.factory_branch_start = Some(cas::types::FactoryBranchStart {
+        work_target: target,
+        assignee: worker.into(),
+        branch: source.into(),
+        base_sha: git(&fx.repo, &["rev-parse", &format!("{head}^")]),
+    });
+    task.deliverables.handoff_branches.push(source.into());
+    task.deliverables.parked_branch = Some(parked.into());
+    tasks.update(&task).unwrap();
+    git(&fx.repo, &["branch", source, &head]);
+    git(&fx.repo, &["checkout", "-qb", parked, &head]);
+
+    // The same rebinding with no recovery record is an ordinary assignment.
+    fx.reject(serde_json::json!({}), "no self-review").await;
+    lease(supervisor, "bounded supervisor branch recovery", "bounded supervisor branch recovery ended");
+
+    // A commit added after the recovery, even with the anchor still at the recovered head.
+    std::fs::write(fx.repo.join("added.css"), "a{}\n").unwrap();
+    git(&fx.repo, &["add", "added.css"]);
+    git(&fx.repo, &["commit", "-qm", "cas-bq01: supervisor fix"]);
+    fx.reject(serde_json::json!({}), "no self-review").await;
+    // It stays added work once it has shipped to the target.
+    let added = git(&fx.repo, &["rev-parse", "HEAD"]);
+    git(&fx.repo, &["branch", "-f", "main", &added]);
+    fx.reject(serde_json::json!({}), "no self-review").await;
+    git(&fx.repo, &["branch", "-f", "main", &fx.staging]);
+    git(&fx.repo, &["reset", "-q", "--hard", &head]);
+
+    // A resolved conflict with the target.
+    git(&fx.repo, &["checkout", "-q", "--detach", &format!("{head}^")]);
+    std::fs::write(fx.repo.join("cas-bq01.css"), "body{gap:4px}\n").unwrap();
+    git(&fx.repo, &["add", "cas-bq01.css"]);
+    git(&fx.repo, &["commit", "-qm", "conflicting target work"]);
+    let conflicting = git(&fx.repo, &["rev-parse", "HEAD"]);
+    git(&fx.repo, &["update-ref", "refs/remotes/origin/main", &conflicting]);
+    git(&fx.repo, &["checkout", "-q", parked]);
+    git(&fx.repo, &["merge", "-q", "-s", "ours", "-m", "Merge main", &conflicting]);
+    fx.reject(serde_json::json!({}), "no self-review").await;
+    git(&fx.repo, &["update-ref", "-d", "refs/remotes/origin/main"]);
+    git(&fx.repo, &["reset", "-q", "--hard", &head]);
+
+    // An edited merge of the target, then the same merge left alone.
+    git(&fx.repo, &["merge", "-q", "--no-ff", "-m", "Merge main", "main"]);
+    let clean = git(&fx.repo, &["rev-parse", "HEAD"]);
+    std::fs::write(fx.repo.join("added.css"), "a{}\n").unwrap();
+    git(&fx.repo, &["add", "added.css"]);
+    git(&fx.repo, &["commit", "-q", "--amend", "--no-edit"]);
+    fx.reject(serde_json::json!({}), "no self-review").await;
+    git(&fx.repo, &["reset", "-q", "--hard", &clean]);
+
+    // The worker who wrote the commits stays in the lineage.
+    fx.reject(serde_json::json!({"ledger_author": worker}), "is in cas-bq01's implementation lineage").await;
+
+    // Any other lease the supervisor held is a claim on the work itself.
+    lease(supervisor, "Task started", "graceful_shutdown");
+    fx.reject(serde_json::json!({}), "no self-review").await;
+    sql.execute("DELETE FROM task_lease_history WHERE id > (SELECT max(id) - 2 FROM task_lease_history)", []).unwrap();
+
+    // Recovered and nothing added: v5.16.0's record, then the current one.
+    let current = format!("{}{head}", cas_store::BRANCH_RECOVERY_COMPLETED);
+    for release in ["bounded supervisor branch recovery ended", &current] {
+        sql.execute("UPDATE task_lease_history SET reason = ?1 WHERE agent_id = ?2 AND event_type = 'released'", [release, supervisor]).unwrap();
+        fx.record().await;
+        let task = tasks.get("cas-bq01").unwrap();
+        for (author, independent) in [(supervisor, true), (worker, false)] {
+            assert_eq!(cas::qa_batch::author_is_independent(&root, &task, &fx.repo, author), Ok(independent), "{author}: {release}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn cas_d697_round2_stale_origin_preserves_advisory_after_integration() {
     let mut env = TestEnvGuard::temp_home();

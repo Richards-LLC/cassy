@@ -1,6 +1,7 @@
 //! Validation shared by batch recording and close. No process or polling work.
 pub mod release_close;
 pub mod production;
+mod recovery;
 mod templates;
 pub mod integration;
 pub mod frame_review;
@@ -849,15 +850,19 @@ pub fn author_override(root: &Path, task: &Task) -> Option<String> {
 
 /// Every identity that implemented `task` across assignments and deliveries:
 /// audit tables, the assignee, factory branch owners and exact Git actors of
-/// its delivery anchors. Ancestry alone never makes an integrator an implementer.
+/// its delivery anchors. Ancestry alone never makes an integrator an implementer,
+/// and neither does recovering a stranded branch without adding work to it.
 pub fn implementation_lineage(
     root: &Path,
     task: &Task,
     repo: &Path,
 ) -> Result<Vec<String>, String> {
     let id = &task.id;
-    let mut actors = cas_store::qa_task_implementation_actors(root, id).map_err(|e| e.to_string())?;
-    actors.extend(task.assignee.clone());
+    let recovery = recovery::unchanged(root, task, repo);
+    let mut actors = cas_store::qa_task_implementation_actors(root, id, recovery.as_ref().map(|r| r.agent_id.as_str()))
+        .map_err(|e| e.to_string())?;
+    // A recovery binds the assignee and the parked branch to the recovering agent.
+    actors.extend(task.assignee.clone().filter(|assignee| !recovery.as_ref().is_some_and(|r| r.names(assignee))));
     // cas-f497: the recorded start still names the implementer once the assignee is cleared.
     actors.extend(task.deliverables.factory_branch_start.as_ref().map(|start| start.assignee.clone()));
     let anchors: Vec<String> = task
@@ -867,9 +872,15 @@ pub fn implementation_lineage(
         .chain(task.deliverables.historical_factory_branch_anchors.iter())
         .chain(task.deliverables.declined_factory_branch_anchors.iter().flatten())
         .filter_map(|anchor| commit(repo, anchor))
+        // Past the recovered head there are only clean target merges.
+        .map(|anchor| match &recovery {
+            Some(r) if ancestor(repo, &anchor, &r.head) != Some(true) => r.head.clone(),
+            _ => anchor,
+        })
         .collect();
+    let parked = task.deliverables.parked_branch.iter().filter(|branch| recovery.as_ref().is_none_or(|r| r.branch != **branch));
     let handoffs = task.deliverables.handoff_branches.iter().map(|branch| (branch, true));
-    for (branch, handoff) in task.deliverables.parked_branch.iter().map(|branch| (branch, false)).chain(handoffs) {
+    for (branch, handoff) in parked.map(|branch| (branch, false)).chain(handoffs) {
         let branch = branch.strip_prefix("origin/").unwrap_or(branch);
         let Some(owner) = branch.strip_prefix("factory/") else { continue };
         if let Some(owner) = owner.strip_suffix(&format!("-{id}")) {

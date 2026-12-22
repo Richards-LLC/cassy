@@ -189,6 +189,7 @@ pub use external_verification_gate::{
     assessment_for_outcome, authorize_request, record_assessment,
 };
 pub use qa_batch_store::{
+    BRANCH_RECOVERY_COMPLETED, BRANCH_RECOVERY_INCOMPLETE, BranchRecovery, branch_recovery,
     ProductionCandidate, ProductionCarry, QA_BATCH_RECEIPT_SCHEMA, QA_BATCH_SCHEMA_STATEMENTS, QaBatchReceipt,
     RELEASE_TAG_VERDICT_SCHEMA, RELEASE_VERDICT_SCHEMA,
     defer_qa_batch_evidence, get_qa_batch_receipt,

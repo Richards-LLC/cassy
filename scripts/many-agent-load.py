@@ -539,7 +539,7 @@ class Agent(threading.Thread):
                     "priority": 3,
                 })
                 create_acknowledged = ok
-                match = re.search(r"\b(cas-[0-9a-f]{4,6})\b", text)
+                match = re.search(r"\b(cas-[0-9a-f]{4,16})\b", text)
                 if ok and match:
                     self.own_task = match.group(1)
                 if self.client.proc.poll() is not None:

@@ -330,7 +330,7 @@ mod mcp_app_tests {
     mod operator_delivery;
     mod panic_catch_guidance;
     mod park_added_comments;
-    mod park_added_sleeps;
+    mod park_added_test_smells;
     mod park_anchor_and_rule_gates;
     mod park_completion_wakes;
     mod park_dead_code;

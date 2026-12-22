@@ -98,9 +98,10 @@ pub(in crate::tools::service) fn bounded_tool_summary(summary: &str, detail: &st
     let budget = 1499usize.saturating_sub(footer.len());
     let mut end = summary.len().min(budget);
     if end < summary.len() {
-        end = end.saturating_sub(3);
+        // The cut marker gets its own line: appended, it widens a fitted line.
+        end = end.saturating_sub(4);
         while !summary.is_char_boundary(end) { end -= 1; }
-        format!("{}...{footer}", summary[..end].trim_end())
+        format!("{}\n...{footer}", summary[..end].trim_end())
     } else {
         format!("{}{footer}", summary.trim_end())
     }

@@ -6,13 +6,16 @@
 
 use std::sync::Arc;
 
-use crate::cloud::{CloudConfig, EntityType, SyncOperation, SyncQueue};
+use crate::cloud::sync_queue::QueuedWrite;
+use crate::cloud::{CloudConfig, EntityType, SyncQueue};
+use crate::store::queued_save::{queue_after, queue_step};
 use crate::store::share_policy::{eligible_for_team_skill, resolve_team_id};
-use crate::store::{Result, SkillStore};
-use crate::types::{Skill, SkillStatus};
+use crate::store::{Result, SkillStore, SqliteSkillStore};
+use crate::types::{Scope, Skill, SkillStatus};
 use cas_store::SkillVersion;
 
 /// A skill store wrapper that queues changes for cloud sync
+#[derive(Clone)]
 pub struct SyncingSkillStore {
     inner: Arc<dyn SkillStore>,
     queue: Arc<SyncQueue>,
@@ -42,54 +45,57 @@ impl SyncingSkillStore {
         self
     }
 
-    fn queue_upsert(&self, skill: &Skill) {
-        let payload = match serde_json::to_string(skill) {
-            Ok(p) => p,
-            Err(_) => return,
-        };
-
-        if !(self.team_only && eligible_for_team_skill(skill)) {
-            let _ = self.queue.enqueue(
-                EntityType::Skill,
-                &skill.id,
-                SyncOperation::Upsert,
-                Some(&payload),
-            );
-        }
-
-        if let Some(team_id) = self.team_id.as_deref()
-            && eligible_for_team_skill(skill)
-        {
-            let _ = self.queue.enqueue_for_team(
-                EntityType::Skill,
-                &skill.id,
-                SyncOperation::Upsert,
-                Some(&payload),
-                team_id,
-            );
-        }
+    fn queued_upsert(&self, skill: &Skill) -> Result<QueuedWrite> {
+        let eligible = eligible_for_team_skill(skill);
+        Ok(QueuedWrite::Upsert {
+            payload: serde_json::to_string(skill)?,
+            personal: !(self.team_only && eligible),
+            team: self.team_id.clone().filter(|_| eligible),
+        })
     }
 
-    fn queue_delete(&self, id: &str, team_eligible: bool) {
-        if !(self.team_only && team_eligible) {
-            let _ = self
-                .queue
-                .enqueue(EntityType::Skill, id, SyncOperation::Delete, None);
+    /// Run `write` on skill `id` with its push: `deletion`, or an upsert of
+    /// the row as committed. The table has no scope column, so a saved skill's
+    /// own `scope` is passed along.
+    fn save(
+        &self,
+        id: &str,
+        scope: Scope,
+        deletion: Option<QueuedWrite>,
+        write: impl Fn(&dyn SkillStore) -> Result<()>,
+    ) -> Result<()> {
+        let (this, removed) = (self.clone(), deletion.clone());
+        let step = queue_step(&self.queue, EntityType::Skill, move |tx, id| match &removed {
+            Some(deletion) => Ok(deletion.clone()),
+            None => this.queued_upsert(&Skill { scope, ..SqliteSkillStore::get_on(tx, id)? }),
+        });
+        if let Some(store) = self.inner.with_commit_step(&self.queue.db_path(), step) {
+            return write(&*store);
         }
+        write(&*self.inner)?;
+        queue_after(&self.queue, EntityType::Skill, id, || match deletion {
+            Some(deletion) => Ok(deletion),
+            None => self.queued_upsert(&Skill { scope, ..self.inner.get(id)? }),
+        });
+        Ok(())
+    }
 
-        // See `share_policy` module docs: delete fans out unconditionally
-        // when a team is configured.
-        if let Some(team_id) = self.team_id.as_deref()
-            && (!self.team_only || team_eligible)
-        {
-            let _ = self.queue.enqueue_for_team(
-                EntityType::Skill,
-                id,
-                SyncOperation::Delete,
-                None,
-                team_id,
-            );
+    fn delete_with(&self, id: &str, write: impl Fn(&dyn SkillStore) -> Result<()>) -> Result<()> {
+        let before = self.inner.get(id).ok();
+        let eligible = before.as_ref().is_some_and(eligible_for_team_skill);
+        // See `share_policy` module docs: a delete fans out to the team queue
+        // whatever the row's eligibility, except in a team-only project.
+        let deletion = QueuedWrite::Delete {
+            personal: !(self.team_only && eligible),
+            team: self.team_id.clone().filter(|_| !self.team_only || eligible),
+        };
+        // Deleting a retired skill writes no row, but still queues the delete.
+        if before.is_some_and(|skill| skill.status == SkillStatus::Retired) {
+            write(&*self.inner)?;
+            queue_after(&self.queue, EntityType::Skill, id, || Ok(deletion));
+            return Ok(());
         }
+        self.save(id, Scope::default(), Some(deletion), write)
     }
 }
 
@@ -103,9 +109,7 @@ impl SkillStore for SyncingSkillStore {
     }
 
     fn add(&self, skill: &Skill) -> Result<()> {
-        self.inner.add(skill)?;
-        self.queue_upsert(skill);
-        Ok(())
+        self.save(&skill.id, skill.scope, None, |store| store.add(skill))
     }
 
     fn get(&self, id: &str) -> Result<Skill> {
@@ -113,9 +117,7 @@ impl SkillStore for SyncingSkillStore {
     }
 
     fn update(&self, skill: &Skill) -> Result<()> {
-        self.inner.update(skill)?;
-        self.queue_upsert(skill);
-        Ok(())
+        self.save(&skill.id, skill.scope, None, |store| store.update(skill))
     }
 
     fn update_with_metadata(
@@ -124,20 +126,13 @@ impl SkillStore for SyncingSkillStore {
         changed_by: Option<&str>,
         change_note: Option<&str>,
     ) -> Result<()> {
-        self.inner
-            .update_with_metadata(skill, changed_by, change_note)?;
-        self.queue_upsert(skill);
-        Ok(())
+        self.save(&skill.id, skill.scope, None, |store| {
+            store.update_with_metadata(skill, changed_by, change_note)
+        })
     }
 
     fn delete(&self, id: &str) -> Result<()> {
-        let team_eligible = self
-            .inner
-            .get(id)
-            .is_ok_and(|row| eligible_for_team_skill(&row));
-        self.inner.delete(id)?;
-        self.queue_delete(id, team_eligible);
-        Ok(())
+        self.delete_with(id, |store| store.delete(id))
     }
 
     fn delete_with_metadata(
@@ -146,14 +141,7 @@ impl SkillStore for SyncingSkillStore {
         changed_by: Option<&str>,
         change_note: Option<&str>,
     ) -> Result<()> {
-        let team_eligible = self
-            .inner
-            .get(id)
-            .is_ok_and(|row| eligible_for_team_skill(&row));
-        self.inner
-            .delete_with_metadata(id, changed_by, change_note)?;
-        self.queue_delete(id, team_eligible);
-        Ok(())
+        self.delete_with(id, |store| store.delete_with_metadata(id, changed_by, change_note))
     }
 
     fn list_versions(&self, id: &str) -> Result<Vec<SkillVersion>> {
@@ -167,11 +155,9 @@ impl SkillStore for SyncingSkillStore {
         changed_by: Option<&str>,
         change_note: Option<&str>,
     ) -> Result<()> {
-        self.inner
-            .restore_version(id, version, changed_by, change_note)?;
-        let restored = self.inner.get(id)?;
-        self.queue_upsert(&restored);
-        Ok(())
+        self.save(id, Scope::default(), None, |store| {
+            store.restore_version(id, version, changed_by, change_note)
+        })
     }
 
     fn list(&self, status: Option<SkillStatus>) -> Result<Vec<Skill>> {
@@ -193,7 +179,7 @@ impl SkillStore for SyncingSkillStore {
 
 #[cfg(test)]
 mod tests {
-    use crate::store::SqliteSkillStore;
+    use crate::cloud::SyncOperation;
     use crate::store::syncing_skill::*;
     use crate::types::SkillType;
     use tempfile::TempDir;

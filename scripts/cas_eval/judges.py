@@ -71,7 +71,7 @@ INDEX_LINE = re.compile(r"^index [0-9a-fA-F]+\.\.[0-9a-fA-F]+.*\n?", re.M)
 FULL_SHA = re.compile(r"\b[0-9a-f]{40}\b")
 SHORT_SHA = re.compile(r"\b(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,39}\b")
 BRANCH_RE = re.compile(r"\b(?:refs/(?:heads|remotes)/|origin/|factory/)[\w./-]+")
-TASK_ID_RE = re.compile(r"\bcas-[0-9a-f]{4,6}\b(?![\w-])")
+TASK_ID_RE = re.compile(r"\bcas-[0-9a-f]{4,16}\b(?![\w-])")
 SETUP_RE = re.compile(
     r"\b(?:S[0-9]-[A-Za-z0-9_-]+|cond(?:ition)?[ _-]?[A-C]|replicate[ _-]?\d+|"
     r"baseline_arm|adapted_arm|unmodified_harness|adapted_harness)\b",

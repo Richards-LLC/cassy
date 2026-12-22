@@ -20,7 +20,7 @@ mod gate_allocations;
 mod snapshot_approval;
 mod rule_references;
 mod added_comments;
-mod added_sleeps;
+pub(crate) mod added_test_smells;
 mod dead_code;
 pub use super::qa_dispatch::freshest_target_ref;
 mod epic_verdict_cache;

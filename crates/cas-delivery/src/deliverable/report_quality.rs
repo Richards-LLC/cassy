@@ -100,7 +100,7 @@ re!(NETWORK, r#"(?i)(?:<(?:link|script|img|iframe|source|video|audio)\b[^>]*\b(?
 re!(VERDICT_OPEN, r#"(?i)<([a-z][a-z0-9]*)\b[^>]*\bdata-verdict\b[^>]*>"#);
 re!(SECTION_START, r"(?i)<(?:h2|table)\b");
 re!(FIRST_H2, r"(?i)<h2\b");
-re!(TASK_ID, r"\bcas-[0-9a-f]{4,5}\b");
+re!(TASK_ID, r"\bcas-[0-9a-f]{4,16}\b");
 re!(JARGON, r"(?i)\b(?:worker|supervisor|factory|epic|lane|nextest|cargo|merge queue|close gate|pull request|PR #\d+|commit [0-9a-f]{7,}|[\w./-]+\.(?:rs|ts|tsx|py|toml|ya?ml|json))\b");
 
 fn custom_property(name: &str) -> Regex {

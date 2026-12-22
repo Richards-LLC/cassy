@@ -70,6 +70,7 @@ CREATE INDEX IF NOT EXISTS idx_skills_name ON skills(name);
 /// SQLite-based skill store
 pub struct SqliteSkillStore {
     conn: Arc<Mutex<Connection>>,
+    commit_step: Option<crate::CommitStep>,
 }
 
 impl SqliteSkillStore {
@@ -115,7 +116,7 @@ impl SqliteSkillStore {
         let db_path = cas_dir.join("cas.db");
         let conn = crate::shared_db::shared_connection(&db_path)?;
 
-        Ok(Self { conn })
+        Ok(Self { conn, commit_step: None })
     }
 
     fn parse_datetime(s: &str) -> Option<DateTime<Utc>> {
@@ -213,6 +214,22 @@ impl SqliteSkillStore {
         })
     }
 
+    /// Read one skill on an already-locked connection or open transaction.
+    pub fn get_on(conn: &Connection, id: &str) -> Result<Skill> {
+        conn.query_row(
+            "SELECT id, name, description, skill_type, invocation, parameters_schema,
+             example, preconditions, postconditions, validation_script, status, tags, summary,
+             usage_count, created_at, updated_at, last_used, invokable, argument_hint,
+             context_mode, agent_type, allowed_tools, hooks, disable_model_invocation, team_id, share,
+             disallowed_tools, source_ids
+             FROM skills WHERE id = ?",
+            params![id],
+            Self::skill_from_row,
+        )
+        .optional()?
+        .ok_or_else(|| StoreError::NotFound(format!("skill not found: {id}")))
+    }
+
     fn update_recorded(
         &self,
         skill: &Skill,
@@ -290,6 +307,7 @@ impl SqliteSkillStore {
                 skill.id
             )));
         }
+        crate::shared_db::before_commit(&self.commit_step, &tx, &skill.id)?;
         tx.commit()?;
         Ok(())
     }
@@ -467,24 +485,27 @@ impl SkillStore for SqliteSkillStore {
             "create",
             "create",
         )?;
+        crate::shared_db::before_commit(&self.commit_step, &tx, &skill.id)?;
         tx.commit()?;
         Ok(())
     }
 
     fn get(&self, id: &str) -> Result<Skill> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
-        conn.query_row(
-            "SELECT id, name, description, skill_type, invocation, parameters_schema,
-             example, preconditions, postconditions, validation_script, status, tags, summary,
-             usage_count, created_at, updated_at, last_used, invokable, argument_hint,
-             context_mode, agent_type, allowed_tools, hooks, disable_model_invocation, team_id, share,
-             disallowed_tools, source_ids
-             FROM skills WHERE id = ?",
-            params![id],
-            Self::skill_from_row,
-        )
-        .optional()?
-        .ok_or_else(|| StoreError::NotFound(format!("skill not found: {id}")))
+        Self::get_on(&conn, id)
+    }
+
+    fn with_commit_step(
+        &self,
+        db: &std::path::Path,
+        step: crate::CommitStep,
+    ) -> Option<Box<dyn SkillStore>> {
+        crate::shared_db::is_open_on(&self.conn, db).then(|| {
+            Box::new(Self {
+                conn: Arc::clone(&self.conn),
+                commit_step: Some(step),
+            }) as Box<dyn SkillStore>
+        })
     }
 
     fn update(&self, skill: &Skill) -> Result<()> {

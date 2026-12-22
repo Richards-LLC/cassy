@@ -46,7 +46,7 @@ pub use dependency_tombstones::{
     TASK_DEPENDENCY_TOMBSTONE_RETENTION_DAYS, TASK_DEPENDENCY_TOMBSTONE_STATEMENTS,
 };
 pub use quarantine::{
-    PULL_ID_COLLISION, QUARANTINE_TASK, QUARANTINED_ROW_STATEMENTS, QuarantinedRow,
+    PULL_ID_COLLISION, QUARANTINE_TASK, QUARANTINED_ROW_STATEMENTS, QuarantinedRow, is_task_id_clash,
 };
 pub use revisions::{SYNC_REVISION_STATEMENTS, parse_wire_revision, wire_revision};
 pub use revisions::TaskRows;
@@ -56,6 +56,7 @@ pub use types::{
     EntityType, PendingByType, QueueHealth, QueueStats, QueuedSync, SyncConflictRecord,
     SyncOperation,
 };
+pub(crate) use types::QueuedWrite;
 pub use unauthored::UNAUTHORED_PULL_STATEMENTS;
 
 /// Persistent sync queue backed by SQLite

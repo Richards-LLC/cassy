@@ -40,6 +40,8 @@ Only these reject. Record each as an issue with `impact=correctness` or `impact=
 
 A reproduced narrow tail does not reject. Keep its `impact=correctness` or `impact=safety`, its `triage.repro` and `triage.reach`, and set `triage.likelihood` `needs_concurrency` (two actors at the same instant) or `needs_outage` (a dependency down or failing at that moment). Cassy records it as a known limit and the delivery merges.
 
+Use only these `triage` words: `severity` `money`, `data_loss`, `broken`, `awkward` or `cosmetic`; `reach` `main`, `secondary` or `theoretical`; `likelihood` `common_path`, `needs_concurrency` or `needs_outage`.
+
 ## What is advice
 
 Everything else is a warning (`severity=warning`, `impact=signal`, `user_experience` or `improvement`) and the verdict approves:

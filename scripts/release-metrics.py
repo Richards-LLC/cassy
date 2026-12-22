@@ -120,7 +120,7 @@ def stage_seconds(rows: list[tuple[int, str, str]]) -> list[tuple[str, int]]:
     return list(durations.items())
 
 
-TASK_ID = re.compile(r"\bcas-[0-9a-f]{4,5}\b")
+TASK_ID = re.compile(r"\bcas-[0-9a-f]{4,16}\b")
 
 
 def git(*args: str) -> str:

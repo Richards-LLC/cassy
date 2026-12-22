@@ -1889,8 +1889,13 @@ fn marker_in(line: &str) -> Option<&'static str> {
 }
 
 fn allow_reason(line: &str) -> Option<String> {
-    let index = line.find(ALLOW_SKIP)?;
-    let reason = line[index + ALLOW_SKIP.len()..]
+    reason_after(line, ALLOW_SKIP)
+}
+
+/// The non-empty reason that follows an opt-out marker on `line`.
+pub(crate) fn reason_after(line: &str, marker: &str) -> Option<String> {
+    let index = line.find(marker)?;
+    let reason = line[index + marker.len()..]
         .trim()
         .trim_end_matches("*/")
         .trim();

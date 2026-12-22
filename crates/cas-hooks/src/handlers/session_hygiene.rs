@@ -494,54 +494,16 @@ fn render_checkout_drift(drift: &MainCheckoutDrift) -> SessionStartBanner {
     }
 }
 
-/// Extract the first `cas-xxxx` task id from `text`, if any.
-///
-/// Task ids in commit messages follow the canonical 4-char hex form used
-/// throughout the codebase (e.g. `cas-4181`, `cas-a9ab`). Anything past 4
-/// lowercase hex chars is rejected so arbitrary strings like `cas-foo`
-/// are not falsely matched.
+/// Extract the first task id (`cas-` and 4 to 16 hex digits) from `text`, if
+/// any. A longer or non-hex word such as `cas-module` is not an id.
 pub(crate) fn extract_task_id(text: &str) -> Option<String> {
-    // Tiny hand-rolled scanner to avoid pulling in a regex dep just for one
-    // match. Finds `cas-` then up to 4 hex chars followed by a non-hex
-    // boundary (whitespace, punctuation, end-of-string).
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    let eq_ci = |a: u8, b: u8| a.eq_ignore_ascii_case(&b);
-    while i + 8 <= bytes.len() {
-        if eq_ci(bytes[i], b'c')
-            && eq_ci(bytes[i + 1], b'a')
-            && eq_ci(bytes[i + 2], b's')
-            && bytes[i + 3] == b'-'
-        {
-            let start = i + 4;
-            let mut end = start;
-            while end < bytes.len() && end - start < 4 {
-                let c = bytes[end];
-                let is_hex =
-                    c.is_ascii_digit() || (b'a'..=b'f').contains(&c) || (b'A'..=b'F').contains(&c);
-                if !is_hex {
-                    break;
-                }
-                end += 1;
-            }
-            if end - start == 4 {
-                // Boundary check: next byte must be a non-hex, non-alnum
-                // delimiter (or end of string).
-                let terminates = end == bytes.len() || {
-                    let c = bytes[end];
-                    !(c.is_ascii_digit()
-                        || (b'a'..=b'z').contains(&c)
-                        || (b'A'..=b'Z').contains(&c))
-                };
-                if terminates {
-                    let id = std::str::from_utf8(&bytes[i..end]).ok()?.to_ascii_lowercase();
-                    return Some(id);
-                }
-            }
-        }
-        i += 1;
-    }
-    None
+    let lower = text.to_ascii_lowercase();
+    lower.match_indices("cas-").find_map(|(at, _)| {
+        let rest = &lower[at + 4..];
+        let end = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
+        let id = &lower[at..at + 4 + end];
+        crate::task_ownership::is_task_id(id).then(|| id.to_string())
+    })
 }
 
 /// Ask git for the most recent commit that touched `file` and return the
@@ -1503,12 +1465,12 @@ mod tests {
         );
     }
 
-    /// extract_task_id must pick the first canonical `cas-xxxx` (4 hex) token
+    /// extract_task_id must pick the first task id of any issued length
     /// and reject non-hex / too-long / non-terminated variants so a commit
     /// subject like "refactor cas-module" does not falsely attribute.
     #[test]
     fn extract_task_id_accepts_canonical_and_rejects_garbage() {
-        // Happy path: first 4-hex token wins, case-insensitive, boundary aware.
+        // Happy path: the first id wins, case-insensitive, boundary aware.
         assert_eq!(
             extract_task_id("fix(foo): ship cas-a9ab and follow-up cas-4181"),
             Some("cas-a9ab".to_string())
@@ -1522,10 +1484,15 @@ mod tests {
             Some("cas-d0f9".to_string())
         );
 
-        // Non-hex characters in the 4-char window are rejected.
+        assert_eq!(
+            extract_task_id("fix(cas-a9ab04f1): eight digits"),
+            Some("cas-a9ab04f1".to_string())
+        );
+
+        // Non-hex characters are rejected.
         assert_eq!(extract_task_id("cas-zzzz is fake"), None);
-        // Too-long hex run (> 4 chars without a boundary) is rejected.
-        assert_eq!(extract_task_id("cas-a9abc is nope"), None);
+        // A hex run longer than any issued id is rejected.
+        assert_eq!(extract_task_id("cas-a9ab04f1a9ab04f1a is nope"), None);
         // Non-boundary alphanumeric (e.g. cas-module) is rejected.
         assert_eq!(extract_task_id("refactor cas-module"), None);
         assert_eq!(extract_task_id("nothing here"), None);

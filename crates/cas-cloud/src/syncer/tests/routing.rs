@@ -858,3 +858,249 @@ async fn a_busy_step_repeats_the_pull_before_its_position_moves() {
         assert_eq!(rules.get("rule-902").unwrap().content, "cloud", "team={team}");
     }
 }
+
+/// cas-575b: a pulled task was overwritten before its unpushed text was
+/// journaled, so a failed journal write left that text nowhere once Cloud
+/// refused the queued push.
+#[tokio::test]
+async fn a_pulled_task_is_replaced_only_after_its_old_text_is_journaled() {
+    use crate::store::TaskStore;
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        let mut local = crate::types::Task::new("cas-edit".into(), "base".into());
+        local.origin_project = Some(PullRig::PROJECT.into());
+        rig.tasks.add(&local).unwrap();
+        let writer = crate::store::SyncingTaskStore::new(rig.tasks.clone(), rig.queue.clone())
+            .with_cloud_config(rig.cloud_config());
+        local.title = "UNPUSHED".into();
+        writer.update(&local).unwrap();
+        let mut cloud = team_task_fixture("cas-edit", TaskStatus::Open, PullRig::PROJECT, PullRig::PROJECT,
+            chrono::Utc::now() + chrono::Duration::hours(1));
+        cloud["title"] = serde_json::json!("cloud");
+        rig.answer([serde_json::json!({"tasks": [cloud], "pulled_at": PULLED_AT})]);
+        let title = || rig.tasks.get("cas-edit").unwrap().title;
+        let journaled = || rig.queue.list_conflicts(10).unwrap().iter()
+            .filter(|row| row.discarded_row_json.contains("UNPUSHED")).count();
+
+        rig.fail("INSERT ON sync_conflicts");
+        assert_named(&rig.pull(), "cas-edit");
+        assert_eq!((title().as_str(), journaled()), ("UNPUSHED", 0), "team={team}");
+
+        // The second write fails: the text is still here, and copied once.
+        rig.sql("DROP TRIGGER \"INSERT ON sync_conflicts\";");
+        rig.fail("UPDATE ON tasks");
+        for _ in 0..2 {
+            rig.queue.delete_metadata(&rig.position_key()).unwrap();
+            assert_named(&rig.pull(), "cas-edit");
+        }
+        assert_eq!((title().as_str(), journaled()), ("UNPUSHED", 1), "team={team}");
+
+        rig.sql("DROP TRIGGER \"UPDATE ON tasks\";");
+        rig.queue.delete_metadata(&rig.position_key()).unwrap();
+        assert_eq!(rig.pull().errors, Vec::<String>::new());
+        assert_eq!((title().as_str(), journaled()), ("cloud", 1), "team={team}");
+    }
+}
+
+/// cas-575b: a row without an origin was saved before its not-authored-here
+/// marker, so a failed marker let a later edit be published as this project's.
+#[tokio::test]
+async fn a_row_without_an_origin_is_created_only_with_its_marker() {
+    use crate::types::{Entry, Rule, Skill};
+    const KINDS: [(&str, &str, &str); 3] =
+        [("entry", "mem-901", "entries"), ("rule", "rule-901", "rules"), ("skill", "skill-901", "skills")];
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        let unowned = |row: serde_json::Value| {
+            let mut row = PullRig::owned(row);
+            row.as_object_mut().unwrap().remove("origin_project");
+            row
+        };
+        rig.answer([serde_json::json!({
+            "entries": [unowned(serde_json::to_value(Entry::new("mem-901".into(), "foreign".into())).unwrap())],
+            "rules": [unowned(serde_json::to_value(Rule::new("rule-901".into(), "foreign".into())).unwrap())],
+            "skills": [unowned(serde_json::to_value(Skill::new("skill-901".into(), "foreign".into())).unwrap())],
+            "pulled_at": PULLED_AT,
+        })]);
+        let state = |kind: &str, id: &str, table: &str| {
+            let rows: i64 = rusqlite::Connection::open(rig.root.join("cas.db")).unwrap()
+                .query_row(&format!("SELECT COUNT(*) FROM {table} WHERE id = ?1"), [id], |row| row.get(0)).unwrap();
+            (rows, rig.queue.is_unauthored_pull(kind, id).unwrap())
+        };
+        // A queued delete of the same id must outlive a create that fails.
+        rig.queue.enqueue(crate::EntityType::Rule, "rule-901", crate::SyncOperation::Delete, None).unwrap();
+
+        rig.fail("INSERT ON unauthored_pulled_rows");
+        let result = rig.pull();
+        for (kind, id, table) in KINDS {
+            assert_named(&result, id);
+            assert_eq!(state(kind, id, table), (0, false), "team={team} {id}");
+        }
+        // The second write fails: no marker is left on an id that has no row.
+        rig.sql("DROP TRIGGER \"INSERT ON unauthored_pulled_rows\";");
+        for (_, _, table) in KINDS { rig.fail(&format!("INSERT ON {table}")); }
+        rig.queue.delete_metadata(&rig.position_key()).unwrap();
+        let result = rig.pull();
+        for (kind, id, table) in KINDS {
+            assert_named(&result, id);
+            assert_eq!(state(kind, id, table), (0, false), "team={team} {id}");
+            rig.sql(&format!("DROP TRIGGER \"INSERT ON {table}\";"));
+        }
+        assert_eq!(rig.queue.list_all(10).unwrap().len(), 1, "team={team}");
+
+        rig.queue.delete_metadata(&rig.position_key()).unwrap();
+        assert_eq!(rig.pull().errors, Vec::<String>::new());
+        for (kind, id, table) in KINDS {
+            assert_eq!(state(kind, id, table), (1, true), "team={team} {id}");
+        }
+        assert_eq!(rig.queue.drop_queued_pushes_for_unauthored_pulls().unwrap(), 1);
+
+        // Another pull creates the rows just after this one marks them, or takes
+        // its marker back just before this one creates them. Either way they
+        // end up marked.
+        for (_, _, table) in KINDS { rig.sql(&format!("CREATE TABLE other_{table} AS SELECT * FROM {table};")); }
+        let created_by_other = "CREATE TRIGGER other_pull AFTER INSERT ON unauthored_pulled_rows BEGIN
+             INSERT INTO entries SELECT * FROM other_entries WHERE id = NEW.entity_id;
+             INSERT INTO rules SELECT * FROM other_rules WHERE id = NEW.entity_id;
+             INSERT INTO skills SELECT * FROM other_skills WHERE id = NEW.entity_id; END;".to_string();
+        let taken_back_by_other = KINDS.map(|(_, _, table)| format!(
+            "CREATE TRIGGER other_pull_{table} BEFORE INSERT ON {table} BEGIN
+             DELETE FROM unauthored_pulled_rows WHERE entity_id = NEW.id; END;")).concat();
+        for (order, other_pull) in [created_by_other, taken_back_by_other].into_iter().enumerate() {
+            rig.sql("DELETE FROM entries; DELETE FROM rules; DELETE FROM skills;
+                 DELETE FROM rule_versions; DELETE FROM skill_versions; DELETE FROM unauthored_pulled_rows;");
+            rig.sql(&other_pull);
+            rig.queue.delete_metadata(&rig.position_key()).unwrap();
+            rig.pull();
+            for (kind, id, table) in KINDS {
+                assert_eq!(state(kind, id, table), (1, true), "team={team} order={order} {id}");
+            }
+            if order == 0 { rig.sql("DROP TRIGGER other_pull;"); }
+        }
+
+        // A pull that proves the rows are ours comes before the next push:
+        // clearing a marker drops what was queued under it.
+        for (kind, id) in [(crate::EntityType::Entry, "mem-901"), (crate::EntityType::Rule, "rule-901"),
+            (crate::EntityType::Skill, "skill-901")] {
+            rig.queue.enqueue(kind, id, crate::SyncOperation::Delete, None).unwrap();
+        }
+        rig.answer([serde_json::json!({
+            "entries": [PullRig::owned(Entry::new("mem-901".into(), "ours".into()))],
+            "rules": [PullRig::owned(Rule::new("rule-901".into(), "ours".into()))],
+            "skills": [PullRig::owned(Skill::new("skill-901".into(), "ours".into()))],
+            "pulled_at": PULLED_AT,
+        })]);
+        rig.queue.delete_metadata(&rig.position_key()).unwrap();
+        assert_eq!(rig.pull().errors, Vec::<String>::new());
+        for (kind, id, table) in KINDS {
+            assert_eq!(state(kind, id, table), (1, false), "team={team} {id}");
+        }
+        assert_eq!(rig.queue.list_all(10).unwrap().len(), 0, "team={team}");
+    }
+}
+
+/// cas-575b: a save whose push could not be queued succeeded with an empty
+/// queue, and the next full pull replaced the edit without a journal row. The
+/// push now commits with its row, so the save fails and changes nothing.
+#[tokio::test]
+async fn a_save_and_its_queued_push_commit_together() {
+    use crate::store::{open_rule_store_local, open_skill_store_local, open_store_local};
+    use crate::store::{RuleStore, SkillStore, Store, SyncingEntryStore, SyncingRuleStore, SyncingSkillStore};
+    use crate::types::{Entry, Rule, Skill};
+    type Write<'a> = (&'a str, Box<dyn Fn() -> cas_store::Result<()> + 'a>);
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        // Rows a pull writes go through the same stores and never queue.
+        rig.answer([serde_json::json!({
+            "entries": [PullRig::owned(Entry::new("mem-1".into(), "cloud".into())),
+                PullRig::owned(Entry::new("mem-2".into(), "cloud".into()))],
+            "rules": [PullRig::owned(Rule::new("rule-1".into(), "cloud".into()))],
+            "skills": [PullRig::owned(Skill::new("skill-1".into(), "cloud".into()))],
+            "pulled_at": PULLED_AT,
+        })]);
+        assert_eq!(rig.pull().errors, Vec::<String>::new());
+        assert_eq!(rig.queue.list_all(20).unwrap().len(), 0, "team={team}");
+
+        let entries = SyncingEntryStore::new(open_store_local(&rig.root).unwrap(), rig.queue.clone())
+            .with_cloud_config(rig.cloud_config());
+        let rules = SyncingRuleStore::with_cloud_queue(
+            open_rule_store_local(&rig.root).unwrap(), rig.root.join("rules-out"), 1, rig.queue.clone(),
+        ).with_cloud_config(rig.cloud_config());
+        let skills = SyncingSkillStore::new(open_skill_store_local(&rig.root).unwrap(), rig.queue.clone())
+            .with_cloud_config(rig.cloud_config());
+        let mut entry = entries.get("mem-1").unwrap();
+        entry.content = "LOCAL EDIT".into();
+        entry.pending_extraction = true;
+        let read_at = entries.recent_timestamp(&entries.get("mem-2").unwrap()).unwrap();
+        let mut merged = entries.get("mem-2").unwrap();
+        merged.content = "LOCAL EDIT".into();
+        let mut rule = rules.get("rule-1").unwrap();
+        rule.content = "LOCAL EDIT".into();
+        let mut skill = skills.get("skill-1").unwrap();
+        skill.description = "LOCAL EDIT".into();
+        let writes: Vec<Write> = vec![
+            ("mem-new", Box::new(|| entries.add(&Entry::new("mem-new".into(), "new".into())))),
+            ("mem-1", Box::new(|| entries.update(&entry))),
+            ("mem-2", Box::new(|| entries.update_if_unmodified(&merged, read_at).map(|saved| assert!(saved.is_some())))),
+            ("mem-1", Box::new(|| entries.mark_extracted("mem-1"))),
+            ("mem-1", Box::new(|| entries.mark_reviewed("mem-1"))),
+            ("mem-1", Box::new(|| entries.archive("mem-1"))),
+            ("mem-1", Box::new(|| entries.unarchive("mem-1"))),
+            ("mem-1", Box::new(|| entries.delete("mem-1"))),
+            ("rule-new", Box::new(|| rules.add(&Rule::new("rule-new".into(), "new".into())))),
+            ("rule-1", Box::new(|| rules.update(&rule))),
+            ("rule-1", Box::new(|| rules.delete("rule-1"))),
+            ("rule-1", Box::new(|| rules.restore_version("rule-1", None, None, None))),
+            ("skill-new", Box::new(|| skills.add(&Skill::new("skill-new".into(), "new".into())))),
+            ("skill-1", Box::new(|| skills.update(&skill))),
+            ("skill-1", Box::new(|| skills.delete("skill-1"))),
+            ("skill-1", Box::new(|| skills.restore_version("skill-1", None, None, None))),
+        ];
+        let rows = || {
+            let conn = rusqlite::Connection::open(rig.root.join("cas.db")).unwrap();
+            ["entries", "rules", "skills", "rule_versions", "skill_versions"].map(|table| {
+                let mut rows = conn.prepare(&format!("SELECT * FROM {table} ORDER BY id")).unwrap();
+                let columns = rows.column_count();
+                rows.query_map([], |row| (0..columns).map(|i| row.get::<_, rusqlite::types::Value>(i))
+                    .collect::<rusqlite::Result<Vec<_>>>()).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()
+            })
+        };
+        for (step, (id, write)) in writes.into_iter().enumerate() {
+            rig.queue.clear().unwrap();
+            let before = rows();
+            rig.fail("INSERT ON sync_queue");
+            let error = write().unwrap_err();
+            assert!(matches!(&error, cas_store::StoreError::PushNotQueued { entity_id, .. } if entity_id == id), "{error}");
+            assert_eq!(rows(), before, "team={team} step={step} {id}");
+            rig.sql("DROP TRIGGER \"INSERT ON sync_queue\";");
+
+            write().unwrap();
+            assert_ne!(rows(), before, "team={team} step={step} {id}");
+            let queued = rig.queue.list_all(20).unwrap();
+            assert_eq!(queued.iter().map(|row| row.entity_id.as_str()).collect::<Vec<_>>(), [id], "team={team} step={step}");
+        }
+
+        // A rule file that cannot be written is logged; the save and push stand.
+        std::fs::write(rig.root.join("rules-out"), "not a folder").unwrap();
+        let log = rig.root.join("warnings.log");
+        let writer = std::sync::Mutex::new(std::fs::File::create(&log).unwrap());
+        let mut proven = Rule::new("rule-proven".into(), "new".into());
+        proven.status = crate::types::RuleStatus::Proven;
+        proven.helpful_count = 1;
+        tracing::subscriber::with_default(tracing_subscriber::fmt().with_writer(writer).finish(),
+            || rules.add(&proven)).unwrap();
+        assert!(std::fs::read_to_string(&log).unwrap().contains("rule-proven"), "team={team}");
+        assert!(rig.queue.list_all(20).unwrap().iter().any(|row| row.entity_id == "rule-proven"));
+
+        // An entry that stays local drops its queued push, or is not saved.
+        merged.content = "EDITED AGAIN".into();
+        entries.update(&merged).unwrap();
+        merged.tags = vec!["user-prompt".into()];
+        rig.fail("DELETE ON sync_queue");
+        entries.update(&merged).unwrap_err();
+        assert!(entries.get("mem-2").unwrap().tags.is_empty(), "team={team}");
+        rig.sql("DROP TRIGGER \"DELETE ON sync_queue\";");
+        entries.update(&merged).unwrap();
+        assert!(rig.queue.list_all(20).unwrap().iter().all(|row| row.entity_id != "mem-2"), "team={team}");
+    }
+}

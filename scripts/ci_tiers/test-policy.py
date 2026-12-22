@@ -1840,20 +1840,21 @@ done
         missing = [name for name in sorted(selected) if 'timeout-minutes' not in jobs[name]]
         missing += [name for name, job in caller.items() if 'uses' not in job and 'timeout-minutes' not in job]
         self.assertEqual(missing, [])
-        # Leave room for pickup, a full slot timeout, one poll, the observed 1313s hosted build and its 302s cold check (cas-62bb).
+        # The adopt wait covers pickup, a full slot timeout and one poll; a fallback then keeps the direct build's whole budget.
         script = (self.root / 'scripts/heavy-suite-archive.sh').read_text()
         grace, poll = map(int, re.findall(r'^\w+_seconds="\$\{HEAVY_\w+_SECONDS:-(\d+)', script, re.M))
         self.assertTrue(60 <= grace <= 90)
         archive = jobs['fast-validation-suite-build']
         heavy = jobs['suite-archive-heavy']['timeout-minutes']
+        build = next(s for s in jobs['suite-archive-heavy']['steps'] if s.get('id') == 'build')['timeout-minutes']
         adopt = next(s for s in archive['steps'] if s.get('id') == 'heavy')['timeout-minutes']
-        self.assertEqual((heavy, adopt), (6, 8))
-        wait = grace + heavy * 60 + poll
-        self.assertGreaterEqual(adopt * 60, wait)
-        for attempt, mode, minutes in [('1', 'self-hosted', 36), ('1', 'hosted', 32), ('2', 'self-hosted', 32)]:
+        # The slowest measured build (342s) fits its step limit, and the slowest setup, packaging and upload (95s) fit after it (cas-1159).
+        self.assertGreater(build * 60, 342)
+        self.assertGreaterEqual((heavy - build) * 60, 95)
+        self.assertGreaterEqual(adopt * 60, grace + heavy * 60 + poll)
+        for attempt, mode, minutes in [('1', 'self-hosted', 32 + adopt), ('1', 'hosted', 32), ('2', 'self-hosted', 32)]:
             context = {'github.run_attempt': attempt, 'needs.ci-diff.outputs.archive-mode': mode}
             self.assertEqual(self.gh_value(archive['timeout-minutes'], context), minutes)
-        self.assertGreaterEqual(36 * 60 - wait, 1313 + 302)
 
     def mac_route(self, values):
         # Fake gh: the dispatch prints a run id (or fails), the jobs query

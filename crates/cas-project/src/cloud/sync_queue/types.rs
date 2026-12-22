@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 /// Type of entity being synced
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,4 +290,16 @@ impl PendingByType {
             + self.worktrees.len()
             + self.task_dependencies.len()
     }
+}
+
+/// What one local write leaves in the queue. `personal` and `team` name the
+/// queues it goes to.
+#[derive(Debug, Clone)]
+pub(crate) enum QueuedWrite {
+    /// Queues nothing and leaves what is queued.
+    Unchanged,
+    /// The row stays on this machine: its queued pushes are dropped.
+    LocalOnly,
+    Upsert { payload: String, personal: bool, team: Option<Arc<str>> },
+    Delete { personal: bool, team: Option<Arc<str>> },
 }

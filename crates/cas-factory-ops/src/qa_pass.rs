@@ -1026,6 +1026,12 @@ pub fn split_qa_issues(issues_json: Option<&str>) -> Result<(Vec<PreExistingIssu
                 problem = title.clone();
             }
             let mut triage: cas_types::FindingTriage = item.get("triage").cloned()
+                .map(|mut triage| {
+                    for replaced in cas_types::FindingTriage::replace_unknown_words(&mut triage, false) {
+                        tracing::warn!(%replaced, "Unknown triage word in a QA finding");
+                    }
+                    triage
+                })
                 .map(serde_json::from_value).transpose()
                 .map_err(|error| format!("invalid finding triage: {error}"))?.unwrap_or_default();
             if triage.repro.is_none() && !text("repro").is_empty() { triage.repro = Some(text("repro")); }
@@ -1614,7 +1620,7 @@ mod tests {
             r#"[
                 {"severity":"high","problem":"no focus ring on Send"},
                 {"severity":"normal","scope":"pre-existing","problem":"Footer contrast 3.1:1. Base too.","suggestion":"darken","file":"F02.png"},
-                {"severity":"note","scope":"Pre_Existing","problem":"old overflow"},
+                {"severity":"note","scope":"Pre_Existing","problem":"old overflow","triage":{"severity":"minor"}},
                 {"severity":"note","scope":"delivery","problem":"new clip"}
             ]"#,
         ))

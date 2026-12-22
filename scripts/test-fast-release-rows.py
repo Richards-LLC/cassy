@@ -161,6 +161,9 @@ class FastRows(unittest.TestCase):
         for args in (("init", "-q", "-b", "target"), ("config", "user.email", "test@example.invalid"),
                      ("config", "user.name", "Test")):
             self.assertEqual(command(self.repo, "git", *args).returncode, 0)
+        # Rows import Python helpers at any moment, so like the real repository
+        # the fixture ignores bytecode; here, no test's .gitignore can undo it.
+        self.write(".git/info/exclude", "__pycache__/\n")
         self.commit()
         self.base = command(self.repo, "git", "rev-parse", "HEAD").stdout.strip()
         self.write(".git/audit-bin/cas", f'''#!/bin/sh
@@ -382,7 +385,9 @@ esac
                 self.write("cas-cli/Makefile", "test-ci-tiers:\n\tcd .. && python3 scripts/test-example.py\n")
                 self.write("scripts/example.py", "pass\n")
                 self.write("scripts/test-example.py", "import subprocess\n"
-                           f"subprocess.run({['git', *mutation]!r}, check=True)\n")
+                           f"subprocess.run({['git', *mutation]!r}, check=True)\n"
+                           # Stands in for a parallel row that caches a helper after the drift.
+                           "import ci_download\n")
                 self.commit()
                 start_head, start_receipt = self.receipt()
                 drifted = self.fast_from("fixture-base")
@@ -450,6 +455,9 @@ esac
              '#[test] fn guard() { for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() { let _ = entry; } }\n'),
             ("fixture-paths-src", "crates/cas-core/tests/reads.rs",
              '#[test] fn reads() { let dir = env!("CARGO_MANIFEST_DIR"); let _ = std::fs::read_to_string(format!("{dir}/x")); }\n'),
+            # cas-e8d7: a concat!ed script path from a hosted archive, run on a shard.
+            ("fixture-paths-src", "crates/cas-core/src/script_tests.rs",
+             '#[test] fn runs() { let ci = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/x.sh"); let _ = ci; }\n'),
         ]
         for row, path, body in cases:
             with self.subTest(row=row):

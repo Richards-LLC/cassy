@@ -995,11 +995,12 @@ check_next_version_literals() {
 # and the workspace crates' src and tests (cas-ae01: the merge queue failed
 # on a cas-store src guard that read_dir'ed its own src at runtime).
 # Matched: a manifest-relative Path/PathBuf, `.join`/`.parent` on one, a
-# std::fs call or File::open on the env! value, a runtime `format!` of it, and
-# binding it to a variable. Compile-time `include_str!(concat!(env!(
+# std::fs call or File::open on the env! value, a runtime `format!` of it,
+# binding it to a variable, and a `concat!` of it outside an include (cas-e8d7).
+# Compile-time `include_str!(concat!(env!(
 # "CARGO_MANIFEST_DIR"), ...))` and `include_bytes!` are shard-safe and are
 # not matched.
-readonly src_runtime_manifest_dir_pattern='Path::new\(env!\("CARGO_MANIFEST_DIR"\)\)|PathBuf::from\(env!\("CARGO_MANIFEST_DIR"\)\)|env!\("CARGO_MANIFEST_DIR"\)\)\.(join|parent)\(|(fs::[a-z_]+|File::open)\(\s*&?\s*(concat!\(\s*)?env!\("CARGO_MANIFEST_DIR"\)|format!\([^;]*env!\("CARGO_MANIFEST_DIR"\)|=\s*env!\("CARGO_MANIFEST_DIR"\)\s*;'
+readonly src_runtime_manifest_dir_pattern='Path::new\(env!\("CARGO_MANIFEST_DIR"\)\)|PathBuf::from\(env!\("CARGO_MANIFEST_DIR"\)\)|env!\("CARGO_MANIFEST_DIR"\)\)\.(join|parent)\(|(fs::[a-z_]+|File::open)\(\s*&?\s*(concat!\(\s*)?env!\("CARGO_MANIFEST_DIR"\)|format!\([^;]*env!\("CARGO_MANIFEST_DIR"\)|=\s*env!\("CARGO_MANIFEST_DIR"\)\s*;|(^|[^(]|[^!]\()concat!\(\s*env!\("CARGO_MANIFEST_DIR"\)'
 readonly -a src_runtime_manifest_dir_roots=(cas-cli/src crates/*/src crates/*/tests)
 # cas::test_paths::workspace_root() is the one sanctioned runtime probe; its
 # callers guard it with an explicit SKIP when the checkout is absent. The two

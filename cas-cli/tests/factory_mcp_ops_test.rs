@@ -12789,6 +12789,7 @@ async fn test_supervisor_override_audits_a_stale_worker_assignment_cas_0a69() {
         (format!("factory/{worker}-{task_id}"), false),
     ] {
         git_stdout(&worker_path, &["checkout", "-B", &branch]);
+        let mut task = tasks.get(&task_id).unwrap();
         task.status = TaskStatus::Open;
         task.assignee = None;
         tasks.update(&task).unwrap();

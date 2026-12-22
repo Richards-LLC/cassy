@@ -1726,6 +1726,7 @@ async fn team_pull_status_only_resume_preserves_assigned_execution_cas_45e7() {
     ] {
         if reassign {
             // Restore assigned intent without a lease, then lose its owner.
+            local = tasks.get(&local.id).unwrap();
             local.status = TaskStatus::InProgress;
             local.updated_at = tasks.update(&local).unwrap();
             let mut departed = owner.clone();

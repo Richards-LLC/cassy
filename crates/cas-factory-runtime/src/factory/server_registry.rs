@@ -871,6 +871,6 @@ pub fn signal_target(record: &RegisteredServer) -> SignalTarget {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[path = "server_registry_tests.rs"]
 pub mod tests;

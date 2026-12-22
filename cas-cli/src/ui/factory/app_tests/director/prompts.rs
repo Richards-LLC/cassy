@@ -3,8 +3,5 @@
 
 pub use cas_factory_runtime::factory::director::prompts::*;
 
-#[path = "prompts/merge_alerts.rs"]
-pub mod merge_alerts;
-
 #[path = "prompts/tests.rs"]
 pub mod tests;

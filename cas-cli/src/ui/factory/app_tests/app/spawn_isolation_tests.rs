@@ -6,125 +6,12 @@ pub use cas_factory_runtime::factory::app::spawn_isolation_tests::*;
 use cas_factory_runtime::factory::app::spawn_isolation_tests as real;
 
 #[test]
-fn clean_kept_worktree_on_its_task_lane_is_reused_cas_d741() {
-    real::clean_kept_worktree_on_its_task_lane_is_reused_cas_d741();
-}
-
-#[test]
-fn dirty_kept_task_lane_refuses_with_a_remedy_cas_d741() {
-    real::dirty_kept_task_lane_refuses_with_a_remedy_cas_d741();
-}
-
-#[test]
-fn diverged_kept_task_lane_refuses_with_a_remedy_cas_d741() {
-    real::diverged_kept_task_lane_refuses_with_a_remedy_cas_d741();
-}
-
-#[cfg(unix)]
-#[test]
-fn new_worker_target_is_hardlinked_from_published_baseline() {
-    real::new_worker_target_is_hardlinked_from_published_baseline();
-}
-
-#[cfg(unix)]
-#[test]
-fn new_worker_worktree_leaves_gitignored_zig_in_main_checkout() {
-    real::new_worker_worktree_leaves_gitignored_zig_in_main_checkout();
-}
-
-#[test]
-fn new_worker_worktree_with_package_json_gets_branch_local_node_setup_guidance() {
-    real::new_worker_worktree_with_package_json_gets_branch_local_node_setup_guidance();
-}
-
-#[test]
-fn own_worktree_is_still_reused() {
-    real::own_worktree_is_still_reused();
-}
-
-#[test]
-fn post_spawn_assertion_fails_for_main_checkout() {
-    real::post_spawn_assertion_fails_for_main_checkout();
-}
-
-#[test]
-fn post_spawn_assertion_passes_for_correct_worktree() {
-    real::post_spawn_assertion_passes_for_correct_worktree();
-}
-
-#[test]
-fn reuse_branch_rejects_stale_non_worktree_directory() {
-    real::reuse_branch_rejects_stale_non_worktree_directory();
-}
-
-#[cfg(unix)]
-#[test]
-fn scratch_root_new_worker_target_is_hardlinked_on_scratch() {
-    real::scratch_root_new_worker_target_is_hardlinked_on_scratch();
-}
-
-#[cfg(unix)]
-#[test]
-fn scratch_root_spawn_disk_floor_measures_scratch_filesystem() {
-    real::scratch_root_spawn_disk_floor_measures_scratch_filesystem();
-}
-
-#[cfg(unix)]
-#[test]
-fn scratch_root_unset_spawn_disk_floor_names_worktree() {
-    real::scratch_root_unset_spawn_disk_floor_names_worktree();
-}
-
-#[test]
 fn serialized_spawn_snapshot_refreshes_focus_and_preserves_task_epic_precedence() {
     real::serialized_spawn_snapshot_refreshes_focus_and_preserves_task_epic_precedence();
-}
-
-#[test]
-fn sibling_owned_worktree_is_rejected_for_a_different_worker() {
-    real::sibling_owned_worktree_is_rejected_for_a_different_worker();
 }
 
 #[cfg(unix)]
 #[test]
 fn spawn_disk_floor_refuses_before_staging_and_spawn_reports_reason() {
     real::spawn_disk_floor_refuses_before_staging_and_spawn_reports_reason();
-}
-
-#[test]
-fn spawn_prep_cwd_is_worktree_for_four_workers() {
-    real::spawn_prep_cwd_is_worktree_for_four_workers();
-}
-
-#[test]
-fn stale_directory_resolving_to_shared_checkout_is_rejected() {
-    real::stale_directory_resolving_to_shared_checkout_is_rejected();
-}
-
-#[cfg(unix)]
-#[test]
-fn target_seed_keeps_fingerprints_private_cas_a7cf() {
-    real::target_seed_keeps_fingerprints_private_cas_a7cf();
-}
-
-#[test]
-fn target_seed_refuses_snapshot_from_unrelated_history() {
-    real::target_seed_refuses_snapshot_from_unrelated_history();
-}
-
-#[cfg(unix)]
-#[test]
-fn target_seed_skips_artifacts_for_crates_changed_since_snapshot() {
-    real::target_seed_skips_artifacts_for_crates_changed_since_snapshot();
-}
-
-#[cfg(unix)]
-#[test]
-fn target_seed_skips_cargo_lock_so_workers_hold_private_locks() {
-    real::target_seed_skips_cargo_lock_so_workers_hold_private_locks();
-}
-
-#[test]
-fn target_seed_staleness_warning_names_refresh_command() {
-    real::target_seed_staleness_warning_names_refresh_command();
 }

@@ -12,7 +12,7 @@ use std::time::Duration;
 /// recipient only. A worker still writing its transcript, holding a tool
 /// call open, or still booting is busy, and its message waits for its
 /// next turn instead of paging the supervisor.
-// app-test #[test]
+#[test]
 pub fn cas_d1659_only_a_silent_recipient_escalates_a_spent_wake_budget() {
     let busy = RecipientWakeEvidence {
         recently_active: true,
@@ -37,7 +37,7 @@ fn pane(silent_for: Duration) -> PaneWakeState {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn declined_wake_is_retried_when_the_recipients_turn_ends_cas_913c() {
     let written = Utc
         .with_ymd_and_hms(2026, 10, 2, 0, 15, 58)
@@ -162,7 +162,7 @@ pub fn declined_wake_is_retried_when_the_recipients_turn_ends_cas_913c() {
 /// visibly working through a long turn, or still booting its first
 /// session. A long silent turn and a worker past its boot grace still fall
 /// back to the cadence and its supervisor escalation.
-// app-test #[test]
+#[test]
 pub fn busy_or_booting_claude_recipient_keeps_its_wake_budget_cas_5129() {
     let declined = Utc
         .with_ymd_and_hms(2026, 10, 2, 22, 50, 0)
@@ -236,7 +236,7 @@ pub fn busy_or_booting_claude_recipient_keeps_its_wake_budget_cas_5129() {
 /// The mid-turn wait spends no budget however long the turn runs (up to
 /// the 15-minute bound), and the re-offer after the turn ends bypasses the
 /// cadence while still honouring the attempt budget and acknowledgement.
-// app-test #[test]
+#[test]
 pub fn turn_aware_retry_waits_mid_turn_and_reoffers_once_the_turn_ends_cas_913c() {
     let declined = Utc
         .with_ymd_and_hms(2026, 10, 2, 0, 15, 58)
@@ -287,7 +287,7 @@ pub fn turn_aware_retry_waits_mid_turn_and_reoffers_once_the_turn_ends_cas_913c(
 /// pane output while the wake was declined never consumes the row; only
 /// the nudge the wake gate later delivers does. The idle relay falls back
 /// to sustained pane silence.
-// app-test #[test]
+#[test]
 pub fn pane_output_after_a_declined_wake_never_consumes_without_a_transcript_cas_913c() {
     for elapsed_ms in [100, 860, 5_000, 14_900] {
         let phase = deferred_inbox_drain_phase(

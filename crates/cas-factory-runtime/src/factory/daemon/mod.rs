@@ -488,7 +488,7 @@ impl Drop for FactoryDaemon {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::PendingSpawn;
     use cas_mux::{Effort, SupervisorCli, WorkerSpec};
@@ -504,7 +504,7 @@ pub mod tests {
     ///
     /// build_add_worker_config is the PTY-free test proxy for add_worker; it builds
     /// the PtyConfig that add_worker would spawn without touching real processes.
-    // app-test #[test]
+    #[test]
     pub fn pending_spawn_codex_spec_routes_to_mux_add_worker() {
         let codex_spec = WorkerSpec {
             name: Some("alice".to_string()),
@@ -581,7 +581,7 @@ pub mod tests {
 
     /// A caller-selected spawn effort must survive the queued PendingSpawn
     /// handoff and override the daemon's config-derived default at the PTY.
-    // app-test #[test]
+    #[test]
     pub fn pending_spawn_claude_effort_override_reaches_pty_args() {
         // This test covers the daemon's routing contract, not live Claude CLI
         // feature detection. CI intentionally has no `claude` binary, so pin
@@ -642,7 +642,7 @@ pub mod tests {
     /// tuple routing chain as the WorkerSpec above, so `finish_worker_spawn`
     /// (which extracts it from the tuple, see queue_and_events.rs) actually
     /// receives it and can pre-assign the task once the worker is up.
-    // app-test #[test]
+    #[test]
     pub fn pending_spawn_task_id_survives_named_and_anonymous_variants() {
         let named = PendingSpawn::Named {
             request_id: Some(7),

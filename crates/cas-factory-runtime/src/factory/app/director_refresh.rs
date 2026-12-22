@@ -329,11 +329,11 @@ impl DeliveryInputs {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod qa_walk_tests {
     use super::*;
 
-    // app-test #[test]
+    #[test]
     pub fn qa_advisory_prompt_uses_fresh_progress_and_retracts_after_the_walk_moves_on() {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = FactoryApp::for_test();

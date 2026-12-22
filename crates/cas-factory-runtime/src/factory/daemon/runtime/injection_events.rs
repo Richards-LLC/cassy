@@ -106,11 +106,11 @@ pub fn should_record_injection(
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
 
-    // app-test #[test]
+    #[test]
     pub fn identical_retries_record_once_and_new_outcomes_record_cas_e193() {
         let here = Path::new("/project-a/.cas");
         let mut dedupe = InjectionEventDedupe::new(16);
@@ -130,7 +130,7 @@ pub mod tests {
         assert!(dedupe.first_occurrence(Path::new("/project-b/.cas"), 8, "worker-a", "ok", None));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn memory_is_bounded_and_evicts_oldest_first_cas_e193() {
         let here = Path::new("/project-a/.cas");
         let mut dedupe = InjectionEventDedupe::new(3);

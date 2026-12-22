@@ -139,7 +139,7 @@ impl FactoryDaemon {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
     use cas_mux::Mux;
@@ -252,7 +252,7 @@ pub mod tests {
         flush(terminals).await;
     }
 
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn delivered_keyframe_precedes_pending_bytes_and_reconstructs_terminal() {
         for alternate_screen in [false, true] {
             let (connection, mut client) = local_client().await;
@@ -353,7 +353,7 @@ pub mod tests {
         }
     }
 
-    // app-test #[tokio::test]
+    #[tokio::test]
     pub async fn missing_pane_or_disconnected_request_does_not_suppress_live_output() {
         let (connection, mut client) = local_client().await;
         let mut mux = Mux::new(4, 40);

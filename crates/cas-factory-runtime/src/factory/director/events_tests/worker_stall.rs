@@ -103,7 +103,7 @@ fn assigned_unstarted_data(
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn test_78bf_assigned_open_past_threshold_escalates_to_supervisor() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -129,7 +129,7 @@ pub fn test_78bf_assigned_open_past_threshold_escalates_to_supervisor() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn test_78bf_assigned_open_within_threshold_keeps_dbbb_grace_window() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -149,7 +149,7 @@ pub fn test_78bf_assigned_open_within_threshold_keeps_dbbb_grace_window() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn test_c14e4_stalled_in_progress_wins_over_assigned_open_escalation() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -202,7 +202,7 @@ pub fn test_c14e4_stalled_in_progress_wins_over_assigned_open_escalation() {
 /// (auto-nudge) on first detection, per the cas-9829 bug report: heartbeat
 /// alone said "healthy" while the worker had produced nothing for 10+
 /// minutes.
-// app-test #[test]
+#[test]
 pub fn test_9829_worker_stalled_fires_auto_nudge_on_first_detection() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -238,7 +238,7 @@ pub fn test_9829_worker_stalled_fires_auto_nudge_on_first_detection() {
 
 /// A worker still stalled after the auto-nudge must escalate to the
 /// supervisor on the next detection — the nudge fires once, not forever.
-// app-test #[test]
+#[test]
 pub fn test_9829_worker_stalled_escalates_after_nudge() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -294,7 +294,7 @@ pub fn test_9829_worker_stalled_escalates_after_nudge() {
 /// Once activity resumes (elapsed drops back under the threshold), the
 /// stall streak must clear so a future stall re-nudges from scratch instead
 /// of staying silently suppressed forever.
-// app-test #[test]
+#[test]
 pub fn test_9829_worker_stalled_streak_resets_when_activity_resumes() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -368,7 +368,7 @@ pub fn test_9829_worker_stalled_streak_resets_when_activity_resumes() {
 /// A genuine Open→InProgress transition must grant a grace period keyed to
 /// task-start, and that grace period must naturally elapse once the task
 /// has truly run past the threshold with zero activity since start.
-// app-test #[test]
+#[test]
 pub fn test_728b_worker_stalled_suppressed_within_grace_window_then_fires_once_elapsed() {
     let t0 = std::time::Instant::now();
     let base_utc = chrono::Utc::now();
@@ -497,7 +497,7 @@ pub fn test_728b_transcript_confirms_stall_for_path_freshness_decision() {
 /// A worker with a stale heartbeat (not just stale activity) is not "alive"
 /// by the fresh-heartbeat gate — that's the existing `[stale]`/`[DEAD]`
 /// liveness signal's territory, not a stall. WorkerStalled must not fire.
-// app-test #[test]
+#[test]
 pub fn test_9829_worker_stalled_requires_fresh_heartbeat() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -528,7 +528,7 @@ pub fn test_9829_worker_stalled_requires_fresh_heartbeat() {
 
 /// The stall threshold is configurable — a worker stalled past a
 /// tightened threshold fires even though it's well under the 300s default.
-// app-test #[test]
+#[test]
 pub fn test_9829_worker_stalled_threshold_is_configurable() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -1004,7 +1004,7 @@ pub fn test_de95_missing_transcript_does_not_auto_nudge() {
 /// an XHigh-effort worker (3x) must NOT fire at 310s elapsed — that's well
 /// under the effective 900s threshold — while the same elapsed time on a
 /// worker with no configured effort (1x, the pre-cas-09d0 default) DOES fire.
-// app-test #[test]
+#[test]
 pub fn test_09d0_xhigh_effort_worker_gets_longer_grace_before_stalling() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -1033,7 +1033,7 @@ pub fn test_09d0_xhigh_effort_worker_gets_longer_grace_before_stalling() {
 /// Same elapsed time (310s) with no configured effort must still fire at the
 /// unscaled base threshold — proves the scaling is additive, not a blanket
 /// suppression, and that `None` effort preserves pre-cas-09d0 behavior.
-// app-test #[test]
+#[test]
 pub fn test_09d0_no_effort_worker_uses_unscaled_threshold() {
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -1066,7 +1066,7 @@ pub fn test_09d0_no_effort_worker_uses_unscaled_threshold() {
 }
 
 /// Pure-function coverage for the effort → multiplier table.
-// app-test #[test]
+#[test]
 pub fn test_09d0_effective_stall_threshold_secs_scaling_table() {
     assert_eq!(effective_stall_threshold_secs(300, None), 300);
     assert_eq!(
@@ -1099,7 +1099,7 @@ pub fn test_09d0_effective_stall_threshold_secs_scaling_table() {
 /// The same production read gate also suppresses stall auto-nudges. A hold is
 /// a deliberate supervisor pause, so neither idle nor stale-activity signals
 /// should contact the worker until release.
-// app-test #[test]
+#[test]
 pub fn cas_6de2e_own_task_bound_reminder_is_a_declared_wait_not_a_stall() {
     // GH #1728: an in-progress worker set a 60-minute remind bound to its task
     // and ended its turn; worker_stalled still fired at 10 minutes.
@@ -1129,7 +1129,7 @@ pub fn cas_6de2e_own_task_bound_reminder_is_a_declared_wait_not_a_stall() {
     assert_eq!(stalls(detector.detect_changes_at(&data, None, std::time::Instant::now(), base_utc)), 1);
 }
 
-// app-test #[test]
+#[test]
 pub fn test_60dd_held_worker_never_flags_stalled() {
     let base_utc = chrono::Utc::now();
     let mut detector =
@@ -1158,7 +1158,7 @@ pub fn test_60dd_held_worker_never_flags_stalled() {
 /// cas-73b89: a released worker with an in-progress task that does nothing
 /// after release and has no pending reminder or message pages the
 /// supervisor once. A pending reminder is a wake, so it raises nothing.
-// app-test #[test]
+#[test]
 pub fn released_worker_with_no_pending_wake_raises_supervisor_attention() {
     let base_utc = chrono::Utc::now();
     let mut detector =
@@ -1202,7 +1202,7 @@ pub fn released_worker_with_no_pending_wake_raises_supervisor_attention() {
     assert!(stalls_at(&data, 900).is_empty(), "once per release");
 }
 
-// app-test #[test]
+#[test]
 pub fn ct2_p2_stall_episode_baseline_tracks_activity() {
     let now = chrono::Utc::now();
     let tick = std::time::Instant::now();
@@ -1304,7 +1304,7 @@ pub fn ct2_p2_sleep_poll_one_nudge_per_window() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn stall_cooldown_survives_checkpoint_streak_resets() {
     let base = chrono::Utc::now();
     let tick = std::time::Instant::now();
@@ -1362,7 +1362,7 @@ pub fn ct2_p2_transcript_activity_within_threshold() {
     assert!(!detector.detect_changes_at(&data, None, std::time::Instant::now(), base).iter().any(|e| matches!(e, DirectorEvent::WorkerStalled { .. })));
 }
 
-// app-test #[test]
+#[test]
 pub fn stall_confirmation_does_not_open_stores_below_threshold() {
     let root = tempfile::tempdir().unwrap();
     let now = chrono::Utc::now();
@@ -1482,7 +1482,7 @@ pub fn cold_stall_confirmation_backs_off_real_probes_between_ticks() {
 /// a second one while the first is still running, and the stall fires from
 /// the probe's verdict once it lands. Fake clock: one pass per second, each
 /// probe takes two passes.
-// app-test #[test]
+#[test]
 pub fn flv2_worker_health_probe_single_flight() {
     let root = tempfile::tempdir().unwrap();
     let now = chrono::Utc::now();
@@ -1548,7 +1548,7 @@ pub fn flv2_worker_health_probe_single_flight() {
 /// never stats a transcript on the loop. A cached verdict is invalidated by a
 /// write the snapshot job saw (its fingerprints), and a snapshot read older
 /// than the probe is not mistaken for a write.
-// app-test #[test]
+#[test]
 pub fn c3b16_deferred_stall_check_reads_no_transcript_on_the_loop() {
     let dir = tempfile::tempdir().unwrap();
     let transcript = dir.path().join("transcript.jsonl");

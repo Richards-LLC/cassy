@@ -152,18 +152,8 @@ fn cas_9021_mixed_legacy_batches_and_held_replays_never_ack_managed_channels() {
 }
 
 #[test]
-fn doctor_verdict_warns_on_failing_or_stalled_relay_cas_a897() {
-    real::doctor_verdict_warns_on_failing_or_stalled_relay_cas_a897();
-}
-
-#[test]
 fn doctor_warns_when_a_watch_stopped_on_read_errors_cas_2dfa() {
     real::doctor_warns_when_a_watch_stopped_on_read_errors_cas_2dfa();
-}
-
-#[test]
-fn envelope_parse_rejects_quotes_and_forgeries() {
-    real::envelope_parse_rejects_quotes_and_forgeries();
 }
 
 #[test]
@@ -192,11 +182,6 @@ fn mentions_of_only_people_mark_the_wake_addressed_human_cas_a897() {
 }
 
 #[test]
-fn read_slice_parses_messages_roots_and_cursor() {
-    real::read_slice_parses_messages_roots_and_cursor();
-}
-
-#[test]
 fn redelivery_after_restart_and_lost_ack_does_not_wake_twice() {
     real::redelivery_after_restart_and_lost_ack_does_not_wake_twice();
 }
@@ -217,11 +202,6 @@ fn slack_activity_wakes_only_when_daemon_stamped() {
 }
 
 #[test]
-fn slack_ts_round_trips_and_orders() {
-    real::slack_ts_round_trips_and_orders();
-}
-
-#[test]
 fn sweep_learns_the_violet_bot_from_its_thread_root() {
     real::sweep_learns_the_violet_bot_from_its_thread_root();
 }
@@ -234,11 +214,6 @@ fn three_read_failures_stop_the_watch() {
 #[test]
 fn unknown_kind_is_acknowledged_without_a_wake() {
     real::unknown_kind_is_acknowledged_without_a_wake();
-}
-
-#[test]
-fn wake_text_separates_notification_from_authority_to_answer() {
-    real::wake_text_separates_notification_from_authority_to_answer();
 }
 
 #[test]

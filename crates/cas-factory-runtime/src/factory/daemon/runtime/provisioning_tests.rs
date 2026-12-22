@@ -175,7 +175,7 @@ fn setup() -> (tempfile::TempDir, FactoryDaemon) {
 /// worker and branch registry before anything is bound or launched. A supplied
 /// name inside a registered worker's namespace is refused; a generated one is
 /// redrawn past registered workers and factory branches.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn dynamic_spawn_names_keep_clear_of_other_namespaces_cas_dc08() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (dir, mut daemon) = setup();
@@ -244,7 +244,7 @@ async fn drain_failure(daemon: &mut FactoryDaemon) {
     );
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn stalled_provisioner_keeps_loop_passes_and_reports_timeout() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, mut daemon) = setup();
@@ -267,7 +267,7 @@ pub async fn stalled_provisioner_keeps_loop_passes_and_reports_timeout() {
     );
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn restart_spawn_queue_cancels_stalled_provisioner_and_recovers() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, mut daemon) = setup();
@@ -319,7 +319,7 @@ pub async fn restart_spawn_queue_cancels_stalled_provisioner_and_recovers() {
     );
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn targeted_shutdown_kills_stalled_provisioner_without_retiring_other_names() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, mut daemon) = setup();
@@ -374,7 +374,7 @@ pub async fn targeted_shutdown_kills_stalled_provisioner_without_retiring_other_
     );
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn daemon_drop_cancels_stalled_provisioner() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, mut daemon) = setup();
@@ -391,7 +391,7 @@ pub async fn daemon_drop_cancels_stalled_provisioner() {
     assert!(error.to_string().contains("provision_cancelled"));
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn daemon_provisioning_deadline_retires_only_stalled_generation() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, mut daemon) = setup();

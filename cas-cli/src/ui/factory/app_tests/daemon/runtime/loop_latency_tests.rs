@@ -5,11 +5,6 @@ pub use cas_factory_runtime::factory::daemon::runtime::loop_latency_tests::*;
 
 use cas_factory_runtime::factory::daemon::runtime::loop_latency_tests as real;
 
-#[test]
-fn agent_and_event_reads_stay_in_budget_while_the_connection_is_held_cas_ee9ab() {
-    real::agent_and_event_reads_stay_in_budget_while_the_connection_is_held_cas_ee9ab();
-}
-
 #[tokio::test(flavor = "current_thread")]
 async fn commander_send_outlasting_its_store_grant_is_retried_not_refused_cas_bcf50() {
     real::commander_send_outlasting_its_store_grant_is_retried_not_refused_cas_bcf50().await;
@@ -20,32 +15,7 @@ async fn commander_send_queues_under_a_spent_pass_budget_and_brief_write_content
     real::commander_send_queues_under_a_spent_pass_budget_and_brief_write_contention_cas_cd73().await;
 }
 
-#[tokio::test]
-async fn flv2_external_reminders_never_on_lane() {
-    real::flv2_external_reminders_never_on_lane().await;
-}
-
-#[tokio::test]
-async fn flv2_input_and_pty_exchange_run_enforced() {
-    real::flv2_input_and_pty_exchange_run_enforced().await;
-}
-
 #[test]
 fn flv2_no_blocking_call_on_lanes() {
     real::flv2_no_blocking_call_on_lanes();
-}
-
-#[tokio::test]
-async fn input_forwarding_exchange_and_draw_touch_no_store() {
-    real::input_forwarding_exchange_and_draw_touch_no_store().await;
-}
-
-#[test]
-fn no_production_code_installs_sqlites_builtin_busy_timeout() {
-    real::no_production_code_installs_sqlites_builtin_busy_timeout();
-}
-
-#[test]
-fn without_a_budget_the_same_task_write_queues_behind_the_flock() {
-    real::without_a_budget_the_same_task_write_queues_behind_the_flock();
 }

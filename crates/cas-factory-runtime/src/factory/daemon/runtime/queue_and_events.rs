@@ -324,21 +324,21 @@ pub mod message_attention_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod commander_tests;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod spawn_startup_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod usage_limit_relay_tests;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod delivery_attention_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod delivery_receipt_tests;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod delivery_retry_tests;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod prompt_queue_tests;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -357,7 +357,7 @@ pub mod worker_exit_tests;
 
 /// cas-ac7e (GH #130): urgent interrupts must record their wake outcome
 /// truthfully, and a wake that did not grant a turn must not consume the row.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod urgent_wake_probe_tests;
 
 /// cas-f84d (GH #1023 finding 8): supervisor decisions to workers parked on
@@ -372,13 +372,13 @@ pub mod supervisor_decision_wake_tests;
 /// declined, Claude Code's file watcher drained the inbox copy, the busy pane
 /// kept printing, and the row was consumed 0.86s after the write. The worker
 /// then finished its turn and idled for 22 minutes without the message.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod declined_wake_retry_tests_cas_913c;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod wake_recipient_regressions_gh1101;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod stalled_recipient_episode_tests_gh1119;
 
 /// cas-ac97 (GH #1153): the delivered-unsurfaced watchdog end to end, over a
@@ -398,7 +398,7 @@ pub mod gh_1153_idle_pty_delivery_tests;
 /// (`nudge_not_attempted`) and `wake_gate_declines` stayed 0. So the cadence
 /// granted a re-offer every 30 s, each re-offer was an inbox-dedup no-op, and
 /// it was still recorded as `ok`.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod injection_storm_regressions_cas_366b;
 
 #[cfg(any(test, feature = "test-support"))]

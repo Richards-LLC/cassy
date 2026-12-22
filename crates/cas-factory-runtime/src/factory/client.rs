@@ -658,13 +658,13 @@ fn ctrl_char_to_byte(c: char) -> Option<u8> {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
     use crossterm::event::KeyEventKind;
     use crossterm::event::KeyEventState;
 
-    // app-test #[test]
+    #[test]
     pub fn ignored_client_signal_disposition_survives_handler_setup() {
         const CHILD: &str = "CAS_IGNORED_CLIENT_SIGNAL_TEST_CHILD";
         if std::env::var_os(CHILD).is_some() {
@@ -701,19 +701,19 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn detects_dropped_images_from_plain_path_and_file_uri() {
         assert!(contains_dropped_image_path(
             "/tmp/screenshot.png\nfile:///Users/test/Pictures/image%201.jpeg\n/tmp/not-image.txt"
         ));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn ignores_non_image_paste_content() {
         assert!(!contains_dropped_image_path("hello world\n/tmp/readme.md"));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn key_to_bytes_encodes_ctrl_bracket_as_group_separator() {
         let key = KeyEvent {
             code: KeyCode::Char(']'),
@@ -724,7 +724,7 @@ pub mod tests {
         assert_eq!(key_to_bytes(&key), vec![0x1d]);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn key_to_bytes_encodes_ctrl_digit_five_as_group_separator() {
         let key = KeyEvent {
             code: KeyCode::Char('5'),
@@ -735,7 +735,7 @@ pub mod tests {
         assert_eq!(key_to_bytes(&key), vec![0x1d]);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn key_to_bytes_encodes_ctrl_alpha() {
         let key = KeyEvent {
             code: KeyCode::Char('d'),
@@ -748,7 +748,7 @@ pub mod tests {
 
     // cas-1837: a nonblocking socket with SO_SNDBUF=4096 took 8,064 bytes of an 85,347-byte paste
     // frame and the rest was dropped, so OK typed next was read inside the frame.
-    // app-test #[test]
+    #[test]
     pub fn a_paste_cut_short_by_a_full_socket_finishes_before_the_next_key() {
         use std::os::fd::AsRawFd;
         let (mut client, mut daemon) = UnixStream::pair().unwrap();
@@ -785,7 +785,7 @@ pub mod tests {
     // the daemon can re-wrap it as a single bracketed paste. The wire bytes must
     // NOT contain a bare newline/carriage-return (which the inner CLI would treat
     // as Enter and submit the prompt mid-paste), and must round-trip exactly.
-    // app-test #[test]
+    #[test]
     pub fn encode_paste_control_frames_multiline_without_bare_newlines() {
         let text = "\nfirst line\nsecond line\r\nthird; with semicolon";
         let frame = encode_paste_control(text);

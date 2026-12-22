@@ -6,11 +6,6 @@ pub use cas_factory_runtime::factory::daemon::runtime::lifecycle::communication_
 use cas_factory_runtime::factory::daemon::runtime::lifecycle::communication_summary_tests as real;
 
 #[tokio::test]
-async fn cas_7e24_factory_session_end_persists_summary() {
-    real::cas_7e24_factory_session_end_persists_summary().await;
-}
-
-#[tokio::test]
 async fn factory_teardown_queues_the_supervisors_cloud_shutdown_cas_e14c() {
     real::factory_teardown_queues_the_supervisors_cloud_shutdown_cas_e14c().await;
 }
@@ -18,11 +13,6 @@ async fn factory_teardown_queues_the_supervisors_cloud_shutdown_cas_e14c() {
 #[tokio::test]
 async fn factory_teardown_reports_and_releases_unfinished_worker_cas_affc() {
     real::factory_teardown_reports_and_releases_unfinished_worker_cas_affc().await;
-}
-
-#[tokio::test]
-async fn held_cleanup_cannot_hold_daemon_exit_past_budget_cas_af63() {
-    real::held_cleanup_cannot_hold_daemon_exit_past_budget_cas_af63().await;
 }
 
 #[tokio::test]

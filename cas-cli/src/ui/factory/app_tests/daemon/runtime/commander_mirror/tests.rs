@@ -86,23 +86,8 @@ fn claude_only_mirrors_completed_final_text() {
 }
 
 #[test]
-fn claude_standalone_machine_turn_mirrors_as_status_without_stealing_input() {
-    real::claude_standalone_machine_turn_mirrors_as_status_without_stealing_input();
-}
-
-#[test]
-fn claude_thinking_only_end_turn_preserves_the_later_pane_answer() {
-    real::claude_thinking_only_end_turn_preserves_the_later_pane_answer();
-}
-
-#[test]
 fn codex_boot_mirror_waits_for_its_own_rollout_in_a_reused_project() {
     real::codex_boot_mirror_waits_for_its_own_rollout_in_a_reused_project();
-}
-
-#[test]
-fn codex_final_excludes_tool_output_and_keeps_markdown_and_reply_id() {
-    real::codex_final_excludes_tool_output_and_keeps_markdown_and_reply_id();
 }
 
 #[test]
@@ -116,28 +101,13 @@ fn codex_transcript_shell_rejects_process_exited_nonzero_and_captures_code_mode_
 }
 
 #[test]
-fn commander_envelopes_ignore_inline_and_quoted_markers() {
-    real::commander_envelopes_ignore_inline_and_quoted_markers();
-}
-
-#[test]
 fn completed_factory_turns_write_quality_events_without_commander_mirroring() {
     real::completed_factory_turns_write_quality_events_without_commander_mirroring();
 }
 
 #[test]
-fn concurrent_daemon_polls_create_one_reply() {
-    real::concurrent_daemon_polls_create_one_reply();
-}
-
-#[test]
 fn ct2_p3_operator_mirror_cursor_invalidates_on_source_and_file_changes() {
     real::ct2_p3_operator_mirror_cursor_invalidates_on_source_and_file_changes();
-}
-
-#[test]
-fn ct2_p3_operator_mirror_defaults_on_when_unset() {
-    real::ct2_p3_operator_mirror_defaults_on_when_unset();
 }
 
 #[test]
@@ -191,11 +161,6 @@ fn enrolled_terminal_conversation_reaches_history_and_cloud_once_cas_5c89() {
 }
 
 #[test]
-fn finalized_receipts_back_off_without_losing_later_delivery() {
-    real::finalized_receipts_back_off_without_losing_later_delivery();
-}
-
-#[test]
 fn grok_completed_factory_turn_uses_native_usage_and_queue_provenance() {
     real::grok_completed_factory_turn_uses_native_usage_and_queue_provenance();
 }
@@ -221,11 +186,6 @@ fn merges_subagents_and_code_mode_checks_are_turn_actions_cas_d511() {
 }
 
 #[test]
-fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply() {
-    real::mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply();
-}
-
-#[test]
 fn native_turn_reregistration_does_not_duplicate_usage() {
     real::native_turn_reregistration_does_not_duplicate_usage();
 }
@@ -233,11 +193,6 @@ fn native_turn_reregistration_does_not_duplicate_usage() {
 #[test]
 fn native_turn_scanner_records_wake_start_before_completion() {
     real::native_turn_scanner_records_wake_start_before_completion();
-}
-
-#[test]
-fn no_registered_supervisor_does_not_create_a_mirror_marker_or_reply() {
-    real::no_registered_supervisor_does_not_create_a_mirror_marker_or_reply();
 }
 
 #[test]

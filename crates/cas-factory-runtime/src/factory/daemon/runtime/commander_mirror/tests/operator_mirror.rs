@@ -169,7 +169,7 @@ pub fn ct2_p3_operator_mirror_excludes_workers_and_other_sessions() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn ct2_p3_operator_mirror_defaults_on_when_unset() {
     let config: crate::config::Config = toml::from_str("[factory]\n").unwrap();
     assert_eq!(

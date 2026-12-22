@@ -11,12 +11,6 @@ fn bind_and_cleanup_preserve_held_sockets_with_spaces_cas_c636() {
     real::bind_and_cleanup_preserve_held_sockets_with_spaces_cas_c636();
 }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn cleanup_refuses_symlinks_regular_files_and_bad_receipts_cas_c636() {
-    real::cleanup_refuses_symlinks_regular_files_and_bad_receipts_cas_c636();
-}
-
 #[test]
 fn create_metadata_preserves_only_same_session_roster_holds_cas_60dd() {
     real::create_metadata_preserves_only_same_session_roster_holds_cas_60dd();
@@ -57,12 +51,6 @@ fn live_pid_preserves_even_unheld_sockets_cas_c636() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn orphan_cleanup_preserves_live_listener_cas_c636() {
-    real::orphan_cleanup_preserves_live_listener_cas_c636();
-}
-
-#[cfg(target_os = "linux")]
-#[test]
 fn readonly_discovery_retains_stale_sockets_cas_c636() {
     real::readonly_discovery_retains_stale_sockets_cas_c636();
 }
@@ -85,11 +73,6 @@ fn stale_removal_retains_end_evidence() {
 #[test]
 fn test_create_metadata() {
     real::test_create_metadata();
-}
-
-#[test]
-fn test_session_paths() {
-    real::test_session_paths();
 }
 
 #[test]

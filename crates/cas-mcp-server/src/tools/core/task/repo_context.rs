@@ -1,13 +1,13 @@
 use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
 
-use cas_store::{KnownRepoBinding, KnownRepoStore};
+use cas_store::KnownRepoBinding;
 use cas_types::WorkTarget;
 
 pub use cas_repo_facts::repo_context::{
-    BoundedRepoError, BoundedRepoProbe, RepoContext, canonical_selector,
+    BoundedRepoProbe, RepoContext, canonical_selector,
     default_child_work_target_from_epic, effective_epic_branch, git_layout,
-    inherited_work_target_from_epic, repo_answers_to, resolve_path_context_bounded, resolve_repo_context,
+    inherited_work_target_from_epic, repo_answers_to, resolve_repo_context,
     resolve_repo_context_bounded, validate_target_branch,
 };
 use cas_repo_facts::repo_context::{
@@ -592,6 +592,7 @@ pub(crate) fn validate_worktree_binding(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cas_store::KnownRepoStore;
     use crate::test_env_guard::TestEnvGuard;
 
     fn git(repo: &Path, args: &[&str]) {

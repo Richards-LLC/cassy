@@ -316,6 +316,7 @@ mod tests {
             "crates/cas-delivery/src/epic_design_review.rs",
             "cas-cli/src/epic_design_review.rs",
             "crates/cas-factory-ops/build.rs",
+            "crates/cas-repo-facts/src/evidence_dir.rs",
             "crates/cas-factory-ops/src/gates/declarations.rs",
             "crates/cas-factory-ops/src/worktree/git/porcelain.rs",
             ".github/workflows/ci.yml",

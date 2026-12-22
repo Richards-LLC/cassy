@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use cas_types::{DependencyType, Task, TaskStatus, TaskType};
+use cas_types::{DependencyType, Task, TaskStatus};
 
 pub use cas_repo_facts::release_train::is_release_train;
 
@@ -185,7 +185,7 @@ pub fn retire(root: &Path, actor: &str) -> anyhow::Result<serde_json::Value> {
 mod tests {
     use super::*;
     use cas_repo_facts::release_train::RELEASE_TRAIN_LABEL;
-    use cas_types::WorkTarget;
+    use cas_types::{TaskType, WorkTarget};
 
     fn git(repo: &Path, args: &[&str]) -> String {
         let output = crate::bounded_process::Command::new("git")

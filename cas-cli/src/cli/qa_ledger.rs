@@ -359,7 +359,7 @@ mod batch_evidence {
         ReviewEvidence,
     };
     use cas_types::{Task, WorkTarget};
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     impl DeliveryEvidence for Host {
         fn owns_task(&self, task: &Task, root: &Path, project: Option<&str>) -> bool {

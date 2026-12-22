@@ -73,7 +73,7 @@ A `focus_epic` pin is a display filter, never merge authority.
 
 ### Required merge-review discipline
 
-Before landing a lane, check that lane CI on the exact delivered tip covers the affected scope; the full build and suite run once, at the Phase 4 final gate. For public surfaces, score distinctiveness, fit and hierarchy 1–5 with cas-codebase-design; the floor is 4/5. A script used on several platforms needs more than Linux proof unless a fixture covers the difference.
+Before landing a lane, check that the worker's test receipts on the exact delivered tip cover the affected scope; the full build and suite run first and once, at the Phase 4 final gate. For public surfaces, score distinctiveness, fit and hierarchy 1–5 with cas-codebase-design; the floor is 4/5. A script used on several platforms needs more than Linux proof unless a fixture covers the difference.
 
 - **Contract changes first.** If the diff changes a public contract (API shape, persisted field, CLI/MCP response, or behavior callers rely on), search for tests that still pin the old contract, for example `git grep -n '<old contract token>' -- '*test*'`, and update or reject the lane.
 

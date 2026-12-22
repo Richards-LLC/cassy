@@ -1738,6 +1738,28 @@ mod tests {
     }
 
     #[test]
+    fn missing_job_is_awaited_from_the_last_finished_check() {
+        let policy: Policy = serde_json::from_str(SHIPPED_POLICY).unwrap();
+        let now = chrono::Utc::now();
+        // Published 13 minutes ago, every check over, the last one `idle` ago.
+        let judged = |checks: &[(&str, Option<&str>)], idle: chrono::Duration| {
+            let mut runs = check_runs(checks);
+            for run in &mut runs {
+                run["completed_at"] = serde_json::json!((now - chrono::Duration::minutes(12)).to_rfc3339());
+            }
+            runs[0]["completed_at"] = serde_json::json!((now - idle).to_rfc3339());
+            proof(&policy, &runs, now - chrono::Duration::minutes(13))
+        };
+        let (seconds, past_grace) = (chrono::Duration::seconds(4), chrono::Duration::minutes(11));
+        // The fan-in job is listed last.
+        let mut absent = complete();
+        absent.pop();
+        assert!(matches!(judged(&absent, seconds), Proof::Running { .. }));
+        assert!(matches!(judged(&absent, past_grace), Proof::Red { job: None, .. }));
+        assert!(matches!(judged(&complete_except("Fast Validation", Some("skipped")), seconds), Proof::Red { job: None, .. }));
+    }
+
+    #[test]
     fn delivery_lands_only_on_its_candidate_receipt() {
         let fixture = Fixture::new();
         let a = fixture.delivery("a");

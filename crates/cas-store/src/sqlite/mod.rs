@@ -176,6 +176,7 @@ pub struct SqliteStore {
     conn: Arc<Mutex<Connection>>,
     cas_dir: PathBuf,
     origin_project: Option<String>,
+    commit_step: Option<crate::CommitStep>,
 }
 
 impl SqliteStore {
@@ -192,6 +193,7 @@ impl SqliteStore {
             conn,
             cas_dir: cas_dir.to_path_buf(),
             origin_project: origin_project.map(str::to_owned),
+            commit_step: None,
         })
     }
 
@@ -848,6 +850,7 @@ impl SqliteStore {
 pub struct SqliteRuleStore {
     conn: Arc<Mutex<Connection>>,
     origin_project: Option<String>,
+    commit_step: Option<crate::CommitStep>,
 }
 
 impl SqliteRuleStore {
@@ -872,6 +875,7 @@ impl SqliteRuleStore {
         Ok(Self {
             conn,
             origin_project: origin_project.map(str::to_owned),
+            commit_step: None,
         })
     }
 

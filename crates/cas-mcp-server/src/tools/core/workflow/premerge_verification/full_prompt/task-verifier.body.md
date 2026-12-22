@@ -75,6 +75,8 @@ reproduced narrow tail does not reject either. Keep its `impact=correctness` or
 `needs_outage` (a dependency down or failing at that moment). Cassy records it
 as a known limit and the delivery merges.
 
+Use only these `triage` words: `severity` `money`, `data_loss`, `broken`, `awkward` or `cosmetic`; `reach` `main`, `secondary` or `theoretical`; `likelihood` `common_path`, `needs_concurrency` or `needs_outage`.
+
 Everything else is a warning (`severity=warning`, `impact=signal`,
 `user_experience` or `improvement`) and the verdict approves: the shape of an
 existing test (seam vs end-to-end, negative control, fixture fidelity), criterion

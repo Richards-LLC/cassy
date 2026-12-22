@@ -26,7 +26,7 @@
 
 use std::collections::BTreeSet;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use rusqlite::params;
 
 use crate::cloud::sync_queue::SyncQueue;
@@ -46,6 +46,18 @@ pub const QUARANTINE_TASK: &str = "task";
 /// quarantine ledger, because that ledger is keyed by bare id and would hide
 /// the local task and drop its queued pushes.
 pub const PULL_ID_COLLISION: &str = "pull_id_collision";
+
+/// Whether two copies of one id in one project are different tasks
+/// (cas-b885): created more than a second apart **and** titled differently.
+///
+/// Never test `created_at` alone. Of 8,638 tasks compared with Cloud, 8,629
+/// matched to the nanosecond and 9 differed by 26 days or more. Three of the 9
+/// were clashes. The other 6 shared their title: an earlier pull had replaced
+/// the local content and kept the local `created_at`, so they are now one task
+/// and must keep updating. A changed title alone is an ordinary edit.
+pub fn is_task_id_clash(a: (&str, DateTime<Utc>), b: (&str, DateTime<Utc>)) -> bool {
+    a.0 != b.0 && (a.1 - b.1).abs() > chrono::Duration::seconds(1)
+}
 
 /// One quarantined row, for reporting and for release.
 #[derive(Debug, Clone, PartialEq, Eq)]

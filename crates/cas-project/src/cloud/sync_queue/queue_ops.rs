@@ -1,9 +1,8 @@
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::cloud::sync_queue::{EntityType, QueuedSync, SyncOperation, SyncQueue};
+use crate::cloud::sync_queue::{EntityType, QueuedSync, QueuedWrite, SyncOperation, SyncQueue};
 use crate::error::CasError;
-use crate::types::Entry;
 
 pub(super) fn upsert_queue_row(
     conn: &Connection,
@@ -403,48 +402,56 @@ impl SyncQueue {
         )
     }
 
-    /// Queue the stored entry while it still has `revision` and `archived`.
-    /// `route` picks its queues ("" is personal), or with `None` keeps it
-    /// local by dropping its queued pushes. The read, check and queue writes
-    /// share one write transaction, so whatever a later edit, archive, delete
-    /// or feedback write queued stands. Returns whether it was still current.
-    pub fn enqueue_entry_if_current<'q>(
-        &self,
+    /// The database file this queue is open on, named as SQLite reports it.
+    pub fn db_path(&self) -> std::path::PathBuf {
+        self.conn.lock().unwrap().path().map(Into::into).unwrap_or_default()
+    }
+
+    /// Queue one local write on `conn`, inside the transaction that writes its
+    /// row. `local` is this project's canonical id: resolving it reads files,
+    /// so the caller does that before taking the write lock.
+    pub(crate) fn queue_write_on(
+        conn: &Connection,
+        local: Option<&str>,
+        entity_type: EntityType,
         entity_id: &str,
-        revision: DateTime<Utc>,
-        archived: bool,
-        route: impl FnOnce(&Entry) -> Option<Vec<&'q str>>,
-    ) -> Result<bool, CasError> {
+        write: &QueuedWrite,
+    ) -> Result<(), CasError> {
+        let (operation, payload, personal, team) = match write {
+            QueuedWrite::Unchanged => return Ok(()),
+            QueuedWrite::LocalOnly => {
+                drop_queued_rows(conn, entity_type.as_str(), entity_id)?;
+                return Ok(());
+            }
+            QueuedWrite::Upsert { payload, personal, team } => {
+                (SyncOperation::Upsert, Some(payload.as_str()), *personal, team)
+            }
+            QueuedWrite::Delete { personal, team } => {
+                (SyncOperation::Delete, None, *personal, team)
+            }
+        };
+        for team_id in personal.then_some("").into_iter().chain(team.as_deref()) {
+            Self::enqueue_authored(
+                conn, local, entity_type, entity_id, operation, payload, team_id, None,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::queue_write_on`] in a transaction of its own, for a row that is
+    /// already saved in another database.
+    pub(crate) fn queue_write(
+        &self,
+        entity_type: EntityType,
+        entity_id: &str,
+        write: &QueuedWrite,
+    ) -> Result<(), CasError> {
         let local = crate::cloud::resolve_canonical_id(&self.cas_dir);
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let Some((_, entry)) = cas_store::SqliteStore::stored_entry(&tx, entity_id)?
-            .filter(|(stored, entry)| *stored == revision && entry.archived == archived)
-        else {
-            return Ok(false);
-        };
-        match route(&entry) {
-            None => {
-                drop_queued_rows(&tx, EntityType::Entry.as_str(), entity_id)?;
-            }
-            Some(team_ids) => {
-                let payload = serde_json::to_string(&entry)?;
-                for team_id in team_ids {
-                    Self::enqueue_authored(
-                        &tx,
-                        local.as_deref(),
-                        EntityType::Entry,
-                        entity_id,
-                        SyncOperation::Upsert,
-                        Some(&payload),
-                        team_id,
-                        None,
-                    )?;
-                }
-            }
-        }
+        Self::queue_write_on(&tx, local.as_deref(), entity_type, entity_id, write)?;
         tx.commit()?;
-        Ok(true)
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]

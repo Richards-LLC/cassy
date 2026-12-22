@@ -25,7 +25,10 @@ pub(crate) enum IdKind {
 /// Every candidate, including the longest fallback, must be unoccupied.
 pub(crate) fn generate_hash_id(conn: &Connection, kind: IdKind) -> Result<String> {
     let (table, prefix, lengths, offset): (&str, &str, &[usize], usize) = match kind {
-        IdKind::Task => ("tasks", "cas-", &[4, 5, 6, 8], 0),
+        // Only this machine's table is checked, and another machine may hold a
+        // task this one never pulled. Eight digits never equal an older short
+        // id, and two new ones practically never match (cas-b885).
+        IdKind::Task => ("tasks", "cas-", &[8], 0),
         IdKind::Skill => ("skills", "cas-sk", &[2, 3, 4, 6], 0),
         IdKind::Spec => ("specs", "spec-", &[4, 5, 6, 7, 8, 12], 0),
         // Code IDs historically use the low 32 bits of the hash.

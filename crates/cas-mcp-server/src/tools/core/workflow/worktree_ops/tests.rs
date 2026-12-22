@@ -1084,6 +1084,7 @@ fn merge_gate_and_ci_agree_on_documentation_cas_0f70() {
         run("git", &["add", path]);
         run("git", &["-c", "user.name=CI fixture", "-c", "user.email=ci@example.test", "commit", "-qm", path]);
     };
+    let ci = crate::test_paths::workspace_root().join("scripts/classify-ci-diff.sh");
     run("git", &["switch", "-q", "main"]);
     commit("crates/cas-delivery/src/review_body.rs", "const BODY: &str = include_str!(\"../../../docs/review/pr-body.md\");\n");
     for (path, class) in [
@@ -1094,8 +1095,7 @@ fn merge_gate_and_ci_agree_on_documentation_cas_0f70() {
         run("git", &["switch", "-qC", "factory/ci-fixture", "main"]);
         commit(path, "changed\n");
         let tip = run("git", &["rev-parse", "HEAD"]);
-        let ci = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/classify-ci-diff.sh");
-        assert_eq!(run("bash", &[ci, "main", &tip]), class, "{path}");
+        assert_eq!(run("bash", &[ci.to_str().unwrap(), "main", &tip]), class, "{path}");
         assert_eq!(
             super::delivery_ci_commit("factory/ci-fixture", "main", repo.path()).unwrap(),
             (tip.clone(), (class == "rust-touched").then_some(tip)),

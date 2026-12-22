@@ -610,6 +610,20 @@ fn open_configured(db_path: &Path) -> crate::Result<Connection> {
     Ok(conn)
 }
 
+/// Whether `shared` is open on the SQLite database `db`, named as SQLite reports it.
+pub(crate) fn is_open_on(shared: &Mutex<Connection>, db: &Path) -> bool {
+    lock_connection(shared).is_ok_and(|conn| conn.path().is_some_and(|path| Path::new(path) == db))
+}
+
+/// Run a store handle's [`crate::CommitStep`], if it has one, on its open write.
+pub(crate) fn before_commit(
+    step: &Option<crate::CommitStep>,
+    tx: &Connection,
+    id: &str,
+) -> crate::Result<()> {
+    step.as_ref().map_or(Ok(()), |step| step(tx, id))
+}
+
 /// Read a live SQLite snapshot without initializing the schema or changing journal mode.
 pub fn open_read_only(db_path: &Path) -> crate::Result<Connection> {
     let conn = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;

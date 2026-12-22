@@ -92,6 +92,15 @@ impl PullRig {
         row
     }
 
+    /// The configuration local edits are queued under in this scope.
+    pub fn cloud_config(&self) -> Arc<crate::CloudConfig> {
+        Arc::new(crate::CloudConfig {
+            team_id: self.team.then(|| Self::TEAM.into()),
+            team_only: self.team,
+            ..Default::default()
+        })
+    }
+
     pub fn position_key(&self) -> String {
         if self.team {
             format!("last_team_pull_at_{}_{}", Self::TEAM, Self::PROJECT)

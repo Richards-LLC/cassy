@@ -26,7 +26,7 @@ pub use embeddings::{
     VectorNamespace, drain_units, embed_pending_pages, history_commit_key, history_doc_key,
 };
 pub use sync_queue::{
-    DependencyEndpointState, EntityType, MEMORY_FOLD_CONFLICT, PULL_ID_COLLISION,
+    DependencyEndpointState, EntityType, MEMORY_FOLD_CONFLICT, PULL_ID_COLLISION, is_task_id_clash,
     QUARANTINE_TASK, QUARANTINED_ROW_STATEMENTS, QueueHealth, QueuedSync, QuarantinedRow,
     SYNC_REVISION_STATEMENTS, SyncOperation, SyncQueue, TASK_DEPENDENCY_TOMBSTONE_RETENTION_DAYS,
     TASK_DEPENDENCY_TOMBSTONE_STATEMENTS, TaskSyncFulfillMode, TaskSyncFulfillResult,

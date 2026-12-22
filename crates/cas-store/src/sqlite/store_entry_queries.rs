@@ -26,13 +26,16 @@ impl SqliteStore {
     }
     pub(crate) fn store_mark_extracted(&self, id: &str) -> Result<()> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
-        let rows = conn.execute(
+        let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+        let rows = tx.execute(
             "UPDATE entries SET pending_extraction = 0 WHERE id = ?",
             params![id],
         )?;
         if rows == 0 {
             return Err(StoreError::EntryNotFound(id.to_string()));
         }
+        crate::shared_db::before_commit(&self.commit_step, &tx, id)?;
+        tx.commit()?;
         Ok(())
     }
     pub(crate) fn store_list_pinned(&self) -> Result<Vec<Entry>> {
@@ -115,13 +118,16 @@ impl SqliteStore {
     pub(crate) fn store_mark_reviewed(&self, id: &str) -> Result<()> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
         let now = Utc::now().to_rfc3339();
-        let rows = conn.execute(
+        let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+        let rows = tx.execute(
             "UPDATE entries SET last_reviewed = ? WHERE id = ?",
             params![now, id],
         )?;
         if rows == 0 {
             return Err(StoreError::EntryNotFound(id.to_string()));
         }
+        crate::shared_db::before_commit(&self.commit_step, &tx, id)?;
+        tx.commit()?;
         Ok(())
     }
 }

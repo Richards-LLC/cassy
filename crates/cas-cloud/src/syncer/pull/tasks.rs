@@ -10,7 +10,7 @@ use super::scope::{
 };
 use super::{TaskProofs, record_parked_pull_row, revision_reconciliation_required};
 use crate::syncer::{CloudSyncer, ConflictAction, ConflictResolution, SyncResult, UpsertResult};
-use crate::{EntityType, PULL_ID_COLLISION};
+use crate::{EntityType, PULL_ID_COLLISION, is_task_id_clash};
 use crate::error::CasError;
 use cas_project::task_audit as audit;
 use crate::store::TaskStore;
@@ -702,7 +702,11 @@ impl CloudSyncer {
             return Err(CasError::Other("Cloud returned a different task or project".into()));
         }
         let rendered = render_task_proposal_provenance(&mut row);
+        let raw = row.clone();
         let mut task: Task = deserialize_pulled_entity(row, "task").map_err(CasError::Other)?;
+        if self.park_task_id_clash(store, &raw, &task, &project)? {
+            return Err(CasError::Other(format!("Cloud holds a different task under {task_id}")));
+        }
         if task.status != TaskStatus::AwaitingMerge {
             return Ok(Some(task.status));
         }
@@ -731,9 +735,11 @@ impl CloudSyncer {
     /// belongs to this project, quarantining it would hide that local task
     /// from the board and drop its queued pushes. So that row goes only to the
     /// conflict journal and the local task is left untouched: as
-    /// [`PULL_ID_COLLISION`] when the titles differ (a different task that
-    /// shares the id, which `cas doctor` reports), or under the original
-    /// strategy when they match (a stale legacy copy of the same task). Every
+    /// [`PULL_ID_COLLISION`] when it is a different task that shares the id,
+    /// which `cas doctor` reports, or under the original strategy when it is a
+    /// copy of the same task. A row of another project, or of none, is
+    /// different when its title is; a row of this project must also have been
+    /// created at another time ([`is_task_id_clash`]). Every
     /// other rejected row keeps the park-and-quarantine behaviour.
     pub(super) fn park_pulled_task_row(
         &self,
@@ -759,8 +765,21 @@ impl CloudSyncer {
                 reason,
             );
         };
-        let same_task =
-            raw.get("title").and_then(serde_json::Value::as_str) == Some(local.title.as_str());
+        let title = raw.get("title").and_then(serde_json::Value::as_str);
+        // A row of this project may be the same task retitled, so it needs the
+        // whole clash rule. An unreadable creation time proves nothing.
+        let this_project = task_wire_origin_project(raw)
+            .is_some_and(|origin| project_ids_match(origin, current_project_id));
+        let same_task = if this_project {
+            !raw.get("created_at")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+                .is_some_and(|at| {
+                    is_task_id_clash((&local.title, local.created_at), (title.unwrap_or_default(), at.to_utc()))
+                })
+        } else {
+            title == Some(local.title.as_str())
+        };
         let journal_strategy = if same_task {
             strategy
         } else {
@@ -794,6 +813,43 @@ impl CloudSyncer {
             None,
             crate::wire_revision(raw),
         )
+    }
+
+    /// Park a pulled row that is a different task of this project under a
+    /// local task's id (cas-b885). Two machines can each have issued the id
+    /// before syncing. Applying the row would replace the local task, or mix
+    /// its notes and Cloud revision with the other task's.
+    pub(super) fn park_task_id_clash(
+        &self,
+        task_store: &dyn TaskStore,
+        raw: &serde_json::Value,
+        remote: &Task,
+        current_project_id: &str,
+    ) -> Result<bool, CasError> {
+        let owned = |task: &Task| {
+            task.origin_project.as_deref().is_some_and(|origin| project_ids_match(origin, current_project_id))
+        };
+        let Some(local) = task_store.get(&remote.id).ok().filter(|local| owned(local) && owned(remote)) else {
+            return Ok(false);
+        };
+        if is_task_id_clash((&local.title, local.created_at), (&remote.title, remote.created_at)) {
+            let reason = format!(
+                "created {}, the local task {}", remote.created_at.to_rfc3339(), local.created_at.to_rfc3339(),
+            );
+            self.park_pulled_task_row(task_store, raw, PULL_ID_COLLISION, &reason, current_project_id)?;
+            return Ok(true);
+        }
+        // Retitled to match since it was parked: record that the pair agrees.
+        if local.created_at != remote.created_at
+            && !self.queue.pull_id_collisions(Some(&remote.id))?.is_empty()
+        {
+            let row = serde_json::json!({ "row": raw, "reason": "titles now match" }).to_string();
+            self.queue.record_conflict(
+                EntityType::Task.as_str(), &remote.id, &row, "local", PULL_ID_COLLISION, None,
+                crate::wire_revision(raw),
+            )?;
+        }
+        Ok(false)
     }
 
     /// Park a pulled task row that carries no `origin_project` (cas-7a63).
@@ -1127,16 +1183,14 @@ impl CloudSyncer {
             .and_then(|(actor, _)| actor.rsplit_once(" ("))
             .map(|(_, id)| id);
         if let Some(actor) = actor {
+            self.journal_local_overwrite(
+                EntityType::Task, &local.id, local, "merged", "parked_retarget",
+            )?;
             match cas_store::correct_parked_delivery_proof_scope(
                 self.queue.cas_dir(), &corrected, local.updated_at, actor,
                 "Apply the peer's target correction to the same parked delivery",
             ) {
-                Ok(_) => {
-                    self.journal_local_overwrite(
-                        EntityType::Task, &local.id, local, "merged", "parked_retarget",
-                    )?;
-                    return Ok(UpsertResult::Updated);
-                }
+                Ok(_) => return Ok(UpsertResult::Updated),
                 Err(error) => tracing::warn!(task_id = %local.id, %error, "Peer target correction could not be applied"),
             }
         }
@@ -1153,14 +1207,17 @@ impl CloudSyncer {
         winner_side: &str,
         strategy: &str,
     ) -> Result<UpsertResult, CasError> {
+        // Journal first (cas-575b): a refused or failed write leaves a spare
+        // copy, never an overwritten row without one. The store replaces only a
+        // row still on `expected`'s clock and status.
+        self.journal_local_overwrite(
+            EntityType::Task,
+            &remote.id,
+            expected,
+            winner_side,
+            strategy,
+        )?;
         if store.update_from_sync(remote, expected)?.is_some() {
-            self.journal_local_overwrite(
-                EntityType::Task,
-                &remote.id,
-                expected,
-                winner_side,
-                strategy,
-            )?;
             return Ok(UpsertResult::Updated);
         }
         // Local mutations, live execution leases and delivery transactions win

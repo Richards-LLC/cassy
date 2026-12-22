@@ -9,7 +9,7 @@ use cas_mcp_server::host::{HostFuture, McpAppHost};
 use cas_types::{DeliveryMode, Scope, Task};
 
 use cas_mcp_server::server::{ServerHooks, parent_watchdog::ParentState};
-use super::tools::core::workflow::premerge_verification::DispatchTiming;
+use super::tools::core::workflow::premerge_verification::automatic::{ANSWER_QUIET, DispatchTiming};
 #[cfg(unix)]
 use super::tools::core::workflow::premerge_verification::LaunchError;
 use super::tools::service::factory_remind::{ReminderHooks, WorkflowSelection};
@@ -133,6 +133,7 @@ impl McpAppHost for Host {
             ceiling: DISPATCH_CEILING,
             extension: DISPATCH_EXTENSION,
             extension_lead: DISPATCH_EXTENSION_LEAD,
+            answer_quiet: ANSWER_QUIET,
         }
     }
 

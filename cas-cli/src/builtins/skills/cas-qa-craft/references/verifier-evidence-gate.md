@@ -52,7 +52,7 @@ behavior is advice naming the posture. `test-first` needs no failing-first run.
 
 ## Verdict recording
 
-Categories describe the defect, not whether it blocks: `correctness`, `stub`,
+Categories describe the defect, not whether it blocks: a named failure class, or `correctness`, `stub`,
 `placeholder`, `temporal_shortcut`, `incomplete_close_reason`, `missing_validation`,
 `missing_edge_case`, `error_handling`, `security`, `resource_leak`. Every finding
 that rejects carries `impact=correctness|safety`, a concrete `triage.repro`,

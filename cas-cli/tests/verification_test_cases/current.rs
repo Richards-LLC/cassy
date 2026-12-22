@@ -188,7 +188,7 @@ async fn verification_add_and_reads_preserve_all_statuses_issues_and_metadata() 
         }
         let added = text(fixture.verification(json!({
             "action": "add", "task_id": task_id, "status": input_status,
-            "summary": "Thorough review", "confidence": 0.95,
+            "coverage":r#"{"task goal":"findings"}"#, "summary": "Thorough review", "confidence": 0.95,
             "duration_ms": 1500, "files": "src/main.rs,src/lib.rs",
             "issues": json!([
                 finding,
@@ -560,7 +560,7 @@ async fn supervisor_call_can_be_answered_on_the_same_dispatch() {
         };
         let answer = json!({
             "action":"add", "task_id":task_id, "dispatch_id":dispatch.id,
-            "status":final_status, "summary":"Scope decision recorded; final review completed.",
+            "status":final_status, "coverage":r#"{"task goal":"findings"}"#, "summary":"Scope decision recorded; final review completed.",
         });
         text(
             supervisor
@@ -623,7 +623,7 @@ async fn supervisor_call_can_be_answered_on_the_same_dispatch() {
                 .verification(json!({
                     "action":"add", "task_id":task_id, "dispatch_id":dispatch.id,
                     "status":if final_status == "approved" { "rejected" } else { "approved" },
-                    "summary":"conflicting replay",
+                    "summary":"conflicting replay", "coverage":r#"{"task goal":"findings"}"#,
                 }))
                 .await
                 .is_err(),
@@ -661,7 +661,7 @@ async fn supervisor_verdict_waits_for_a_running_verifier_and_the_late_rejection_
     assert!(open_task_store_local(&fixture.root).unwrap().get("cas-running").unwrap().pending_verification);
     text(fixture.as_agent("running-verifier").verification(json!({
         "action":"add", "task_id":"cas-running", "dispatch_id":dispatch.id,
-        "status":"rejected", "summary":"verifier rejects", "verifier_capability":issued.token,
+        "coverage":r#"{"task goal":"findings"}"#, "status":"rejected", "summary":"verifier rejects", "verifier_capability":issued.token,
         "issues":"[{\"file\":\"src/lib.rs\",\"category\":\"correctness\",\"impact\":\"correctness\",\"problem\":\"incomplete\",\"triage\":{\"reach\":\"secondary\",\"repro\":\"cargo test lib fails\"}}]",
     })).await.expect("the verifier's late verdict is recorded"));
     let latest = open_verification_store(&fixture.root).unwrap().get_latest_for_task("cas-running").unwrap().unwrap();
@@ -749,7 +749,7 @@ async fn infrastructure_error_keeps_exact_dispatch_recoverable_cas_343d() {
     ).unwrap();
     text(fixture.as_agent(supervisor_id).verification(json!({
         "action":"add", "task_id":task_id, "dispatch_id":dispatch.id,
-        "status":"rejected", "summary":"Code defect confirmed",
+        "coverage":r#"{"task goal":"findings"}"#, "status":"rejected", "summary":"Code defect confirmed",
     })).await.unwrap());
     let error = fixture.as_agent(supervisor_id).verification(json!({
         "action":"add", "task_id":task_id, "dispatch_id":dispatch.id,

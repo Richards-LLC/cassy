@@ -358,6 +358,26 @@ fn repair_may_block(core: &CasCore, req: &VerificationAddRequest, dispatch: Opti
     })
 }
 
+/// Opens every refusal of a rejection that does not say what it checked.
+pub const VERDICT_COVERAGE_REQUIRED: &str = "VERDICT_COVERAGE_REQUIRED";
+
+/// The checked areas of a rejection, one `area: result` each. Without them two
+/// findings read as a complete review (GH #2969).
+fn review_coverage(task: &Task, coverage: Option<&str>) -> Result<String, String> {
+    use crate::tools::core::workflow::premerge_verification::review_scope::review_areas;
+    let checked: std::collections::BTreeMap<String, String> = serde_json::from_str(coverage.unwrap_or("{}"))
+        .map_err(|_| format!("{VERDICT_COVERAGE_REQUIRED}: coverage must be a JSON object of area names to `clean` or `findings`"))?;
+    let missing: Vec<_> = review_areas(task).into_iter()
+        .filter(|(area, _)| !checked.contains_key(area)).map(|(area, _)| area).collect();
+    let unclear: Vec<_> = checked.iter().filter(|(_, result)| !matches!(result.as_str(), "clean" | "findings"))
+        .map(|(area, _)| area.as_str()).collect();
+    if !missing.is_empty() || !unclear.is_empty() {
+        return Err(format!("{VERDICT_COVERAGE_REQUIRED}: a rejection says what was checked. Add coverage, a JSON object giving each area `clean` or `findings`. Missing: [{}]. Neither value: [{}]. Check any area you skipped and report its findings too.",
+            missing.join(", "), unclear.join(", ")));
+    }
+    Ok(checked.iter().map(|(area, result)| format!("{area}: {result}")).collect::<Vec<_>>().join("; "))
+}
+
 /// Validate and judge a submission. `dispatch` is the exact dispatch the
 /// verdict resolves; the repair scope is judged against it (cas-aa157).
 pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Option<&VerificationDispatch>)
@@ -393,6 +413,13 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
     let review_status = apply_review_policy(submitted, &mut authored_content, &declared_main, &may_block);
     let known_limits = authored_content.issues.iter().filter(|issue| review_issue_is_known_limit(issue)).count();
     authored_content.sanitize_verifier_authored_content();
+    // The dispatch-less call only validates shape; the rejection is judged here.
+    if review_status == VerificationStatus::Rejected && dispatch.is_some() {
+        let task = core.open_task_store().map_err(|e| e.message.to_string())?
+            .get(&req.task_id).map_err(|e| e.to_string())?;
+        let checked = review_coverage(&task, req.coverage.as_deref())?;
+        authored_content.summary = format!("Checked: {checked}\n{}", authored_content.summary);
+    }
     if review_status != submitted {
         authored_content.summary = format!("{review_status} (finding impact policy).\n{}", authored_content.summary);
     }
@@ -400,7 +427,7 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
         authored_content.summary = format!("Known limits: {known_limits} finding(s) recorded without blocking \
             (a narrow tail, or outside the lines a repair changed).\n{}", authored_content.summary);
     }
-    if review_status != submitted || known_limits > 0 {
+    if review_status != submitted || known_limits > 0 || review_status == VerificationStatus::Rejected {
         authored_content.sanitize_verifier_authored_content();
     }
 
@@ -422,10 +449,20 @@ fn is_production_source(file: &str) -> bool {
         && !parts.any(|dir| test_word(dir) || matches!(dir, "e2e" | "docs" | "dist" | "node_modules"))
 }
 
+/// The evidence gate's style categories; an improvement under one is a nit.
+const NIT_CATEGORIES: [&str; 8] = ["todo_comment", "naming", "readability", "pattern_inconsistency",
+    "code_duplication", "unnecessary_complexity", "dead_code", "incomplete_close_reason"];
+
+/// `category` may name any failure class, so `impact` decides; without a filing
+/// impact only the fixed defect words file.
 fn files_followup(issue: &VerificationIssue) -> bool {
+    use cas_types::ReviewImpact::{Correctness, Improvement, Safety};
     let category = issue.category.trim().to_ascii_lowercase().replace('-', "_");
-    matches!(category.as_str(), "correctness" | "missing_edge_case" | "missing_validation")
-        && is_production_source(&issue.file)
+    is_production_source(&issue.file) && match issue.impact {
+        Some(Correctness | Safety) => true,
+        Some(Improvement) => !NIT_CATEGORIES.contains(&category.as_str()),
+        _ => matches!(category.as_str(), "correctness" | "missing_edge_case" | "missing_validation"),
+    }
 }
 
 impl CasCore {
@@ -477,6 +514,22 @@ impl CasCore {
             Err(error) => return Err(fail(error.to_string())),
         }
         Ok(())
+    }
+
+    /// The whole prompt an independent reviewer needs, saved for the caller to run.
+    pub fn verification_review_prompt(&self, task_id: Option<&str>) -> Result<CallToolResult, McpError> {
+        let refuse = |error: String| Self::error(ErrorCode::INVALID_PARAMS, error);
+        let id = task_id.ok_or_else(|| refuse("task_id required for review_prompt".into()))?;
+        let task = self.open_task_store()?.get(id).map_err(|error| refuse(error.to_string()))?;
+        let prompt = super::premerge_verification::automatic::independent_prompt(self, &task).map_err(refuse)?;
+        let path = self.cas_root.join("verification-runs").join(format!("independent-{id}")).join("prompt.txt");
+        std::fs::create_dir_all(path.parent().expect("prompt directory"))
+            .and_then(|()| std::fs::write(&path, &prompt))
+            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+        Ok(Self::success(format!(
+            "Independent review prompt for {id}: {}\nGive the reviewer this file unchanged, e.g. `codex exec - < {}`. It returns the verdict as JSON; record it with verification action=add, coverage included.",
+            path.display(), path.display()
+        )))
     }
 
     pub async fn cas_verification_add(
@@ -1656,7 +1709,7 @@ impl CasCore {
             self.continue_premerge_after_verdict(&proof_dispatch, verification.status).await.unwrap_or_else(|error| format!("\nVerdict recorded; merge continuation unavailable: {}. Retry this exact verdict or worktree_merge.", error.message))
         } else if verification.status == VerificationStatus::SupervisorCall {
             peer_guidance.clone().map(|guidance| format!("\n{guidance}")).unwrap_or_else(|| format!(
-                "\nSupervisor decision required. Answer on this dispatch: {}verification action=add task_id={} dispatch_id={} status=approved|rejected summary=\"<answer and final verdict>\". No re-dispatch is needed.",
+                "\nSupervisor decision required. Answer on this dispatch: {}verification action=add task_id={} dispatch_id={} status=approved|rejected summary=\"<answer and final verdict>\" (a rejection also needs coverage). No re-dispatch is needed.",
                 crate::tools::core::guidance::caller_prefix(),
                 req.task_id,
                 requested_dispatch_id,

@@ -1285,6 +1285,13 @@ pub struct VerificationAddRequest {
     #[serde(default)]
     pub issues: Option<String>,
 
+    /// What the review checked; a recorded rejection needs every review area.
+    #[schemars(
+        description = "JSON object naming each review area `clean` or `findings`, e.g. {\"criterion 1\":\"clean\",\"risk concurrency\":\"findings\"}. Required to reject."
+    )]
+    #[serde(default)]
+    pub coverage: Option<String>,
+
     /// Files that were reviewed
     #[schemars(description = "Comma-separated list of files that were reviewed")]
     #[serde(default)]

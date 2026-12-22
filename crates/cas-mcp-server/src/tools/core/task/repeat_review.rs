@@ -196,7 +196,7 @@ fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Optio
     McpError {
         code: ErrorCode::INVALID_PARAMS,
         message: crate::gates::tag("G-172", format!(
-            "WARNING: {task_id} has {count} verifier rejections. Before writing repair directions, re-derive the design from the source yourself; do not only forward the findings. Get one independent review of the whole affected flow, fix every finding in one repair, prepare other eligible work meanwhile and recheck only the affected evidence; a published whole-flow table is optional. Do not wait for another identical cycle. Required CI, verdict and QA still apply."
+            "WARNING: {task_id} has {count} verifier rejections. Before writing repair directions, re-derive the design from the source yourself; do not only forward the findings. Get one independent review of the whole affected flow with the prompt from verification action=review_prompt, fix every finding in one repair, prepare other eligible work meanwhile and recheck only the affected evidence; a published whole-flow table is optional. Do not wait for another identical cycle. Required CI, verdict and QA still apply."
         )).into(),
         data: Some(serde_json::json!({"rule_id":REPEAT_REVIEW_RULE_ID, "task_id":task_id, "rejection_id":rejection_id})),
     }

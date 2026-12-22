@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::bounded_process::Command;
 use crate::mcp::CasCore;
 use crate::mcp::tools::core::workflow::premerge_verification::automatic::{
+    independent_prompt,
     HarnessRun, LAUNCH_ATTEMPTS, LaunchError, PROVIDER_POLICY_CODE, PROVIDER_POLICY_REFUSAL, Retry,
     attention, codex_exec_args, codex_verifier_model, launch_with_preparation, launch_with_runner,
     notice, notify_retired, owns, prompt, request_with_retry, retry_for_code,
@@ -18,7 +19,7 @@ use crate::mcp::tools::core::workflow::premerge_verification::automatic::{
 use crate::mcp::tools::core::workflow::premerge_verification::{
     context_digest, materialize_parent_plan_artifacts,
 };
-use crate::mcp::tools::core::workflow::verification_tools::INVALID_VERIFICATION_ISSUES;
+use crate::mcp::tools::core::workflow::verification_tools::{INVALID_VERIFICATION_ISSUES, VERDICT_COVERAGE_REQUIRED};
 use crate::test_env_guard::TestEnvGuard;
 
 #[test]
@@ -30,6 +31,7 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         env.set("CAS_ROOT", &core.cas_root);
         env.set("CAS_AGENT_ROLE", "supervisor");
         let repo = dir.path();
+        std::fs::write(core.cas_root.join("config.toml"), "[project]\ncanonical_id = \"fixture\"\n").unwrap();
         let run = |args: &[&str]| crate::mcp_app_tests::premerge_verification::run(repo, args);
         run(&["init", "-q", "-b", "main"]);
         run(&["config", "user.name", "Test"]);
@@ -41,7 +43,9 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         let head = commit("src/review/policy.rs", "pub fn apply() -> bool { false }\n");
         let (mut task, mut dispatch) = rows.pop().unwrap();
         task.status = cas_types::TaskStatus::AwaitingMerge;
-        task.acceptance_criteria = "Apply review policy".into();
+        // cas-b8ab's criteria and risk: six rounds, five later findings visible in round one.
+        task.acceptance_criteria = "1. Confirm the catch-22 where a disconnected supervisor MCP refuses `Reload Cassy`. 2. Allow `admit_reload` to recover a supervisor whose live Cassy MCP is missing without falsely claiming \"Already current\".\n3. Keep the existing \"Already current\" short-circuit when exactly one live MCP server runs the installed build. 4. Add targeted regression tests and pass checks green.".into();
+        task.risk = vec![cas_types::TaskRisk::Concurrency];
         task.notes = "history that must not enter delta context".repeat(100);
         task.deliverables.factory_branch_anchor = Some(head.clone());
         task.deliverables.parked_branch = Some("main".into());
@@ -52,6 +56,8 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         let mut parent = Task::new("cas-8e19-parent".into(), "Review parent".into());
         parent.task_type = cas_types::TaskType::Epic;
         parent.acceptance_criteria = "Parent obligations".into();
+        parent.origin_project = Some("fixture".into());
+        task.origin_project = parent.origin_project.clone();
         let tasks = core.open_task_store().unwrap();
         tasks.add(&parent).unwrap();
         tasks.update(&task).unwrap();
@@ -66,6 +72,9 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         };
         let first = context(&task, &dispatch);
         assert_eq!(first["review"]["mode"], "full");
+        assert_eq!((first["review"]["base"].as_str(), first["review"]["head"].as_str()), (Some(base.as_str()), Some(head.as_str())));
+        let areas: Vec<_> = first["review_areas"].as_array().unwrap().iter().map(|area| area["area"].as_str().unwrap()).collect();
+        assert_eq!(areas, ["criterion 1", "criterion 2", "criterion 3", "criterion 4", "risk concurrency"]);
         assert_eq!(first["verification_tier"], 1);
         assert!(first.get("lane_ci_test_results").is_none(), "{change}");
         let mut rejected = Verification::new("ver-8e19".into(), task.id.clone());
@@ -107,9 +116,20 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
             chrono::Utc::now() + chrono::Duration::minutes(10), false,
         ).unwrap();
         let input = context(&task, &dispatch);
+        // GH #2969: a review outside the daemon gets the same areas over the whole
+        // delivery, with the earlier findings, from Cassy alone.
+        let independent = independent_prompt(&core, &task).unwrap().lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|value| value.get("review").is_some()).unwrap();
+        assert_eq!(independent["review_areas"], input["review_areas"], "{change}");
+        assert_eq!(independent["review"]["mode"], "full", "{change}");
+        assert_eq!(independent["review"]["head"], next, "{change}");
+        assert!(independent["review"]["base"].is_string(), "{change}");
+        assert_eq!(independent["review"]["earlier_reviews"][0]["findings"].as_array().unwrap().len(), 1, "{change}");
         assert_eq!(input["supervisor_decisions"], serde_json::json!([ruling]), "{change}");
         // Only a delivery that reaches guard code is Tier 2 (adversarial evidence owed).
         assert_eq!(input["verification_tier"], if change == "guard" { 2 } else { 1 }, "{change}");
+        assert_eq!(independent["verification_tier"], input["verification_tier"], "{change}");
         if matches!(change, "repair" | "merged_repair" | "same_module") {
             assert_eq!(input["review"]["mode"], "delta", "{change}");
             assert_eq!(input["review"]["prior_reviewed_sha"], head);
@@ -814,7 +834,7 @@ async fn rejected_landed_delivery_cas_88bd() {
         "problem":"Lost draft", "triage":{"severity":"data_loss", "reach":"secondary", "repro":"replayed on the delivery"}
     }]);
     let review = serde_json::json!({
-        "task_id":TASK, "dispatch_id":dispatch.id, "status":"rejected",
+        "task_id":TASK, "dispatch_id":dispatch.id, "coverage":r#"{"task goal":"findings"}"#, "status":"rejected",
         "summary":"Delivery needs correction", "issues":findings.to_string()
     });
     core.cas_verification_add(Parameters(serde_json::from_value(review).unwrap())).await.unwrap();
@@ -922,6 +942,76 @@ fn refused_issues_return_to_the_verifier_and_its_correction_records_cas_b1f1() {
     let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap();
     assert_eq!(verdict.issues.len(), 1);
     assert!(verdict.issues[0].file.is_empty());
+}
+
+/// GH #2969: a rejection that does not say what it checked reads as complete.
+/// Three planted defects and the clean areas are recorded in one verdict.
+#[test]
+fn a_rejection_records_only_with_every_review_area_gh_2969() {
+    let mut env = TestEnvGuard::temp_home();
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(dir.path()).unwrap();
+    env.set("CAS_ROOT", &root);
+    let daemon = crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
+        cas_root: root.clone(),
+        ..Default::default()
+    });
+    let core = CasCore::with_daemon(root.clone(), None, Some(std::sync::Arc::new(daemon)));
+    let owner = cas_types::Agent::new_with_role(
+        "owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
+    );
+    core.open_agent_store().unwrap().register(&owner).unwrap();
+    let finding = |line: u32| serde_json::json!({"file":"src/send.rs", "line":line, "category":"stale state",
+        "impact":"correctness", "problem":format!("Sends the old quote {line}"),
+        "triage":{"reach":"main", "repro":"edit the quote after queueing it"}});
+    let issues = serde_json::json!([finding(3), finding(9), finding(27)]).to_string();
+    let partial = serde_json::json!({"criterion 1":"findings"});
+    let whole = serde_json::json!({"criterion 1":"findings", "criterion 2":"clean", "risk concurrency":"findings"});
+    let answer = |status: &str, coverage: Option<&serde_json::Value>| serde_json::json!({"status":status,
+        "summary":"reviewed", "issues":if status == "rejected" { issues.as_str() } else { "[]" }, "coverage":coverage});
+    use VerificationStatus::{Approved, Rejected, SupervisorCall};
+    for (id, answers, expected) in [
+        ("cas-2969-absent", vec![answer("rejected", None), answer("rejected", Some(&whole))], Rejected),
+        ("cas-2969-partial", vec![answer("rejected", Some(&partial)), answer("rejected", Some(&whole))], Rejected),
+        ("cas-2969-approved", vec![answer("approved", None)], Approved),
+        ("cas-2969-statusless", vec![serde_json::json!({"summary":"reviewed"}), answer("approved", None)], Approved),
+        ("cas-2969-call", vec![answer("supervisor_call", None)], SupervisorCall),
+    ] {
+        let mut task = Task::new(id.into(), "Send the current quote".into());
+        task.acceptance_criteria = "1. The sent quote is current. 2. A cancelled quote is never sent.".into();
+        task.risk = vec![cas_types::TaskRisk::Concurrency];
+        core.open_task_store().unwrap().add(&task).unwrap();
+        let dispatch = cas_store::create_verification_dispatch_bound(
+            &root, &task.id, &owner.id, &owner.id,
+            &cas_types::VerificationProofBoundary::task(),
+            chrono::Utc::now() + chrono::Duration::minutes(10), false,
+        ).unwrap();
+        let directory = root.join("verification-runs").join(&dispatch.id);
+        std::fs::create_dir_all(&directory).unwrap();
+        let rounds = answers.len();
+        let mut answers = answers.into_iter();
+        let prompts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = prompts.clone();
+        launch_with_runner(&core, &task, &dispatch, directory.join("verdict.json"), move |_, input, _| {
+            seen.lock().unwrap().push(std::fs::read_to_string(input).map_err(|e| e.to_string())?);
+            let mut run = Command::new("true").output().map_err(|e| e.to_string())?;
+            run.stdout = answers.next().ok_or("the verifier was asked again")?.to_string().into_bytes();
+            Ok((HarnessRun::Exited(run), None))
+        }).unwrap().unwrap().join().unwrap();
+
+        let prompts = prompts.lock().unwrap();
+        assert_eq!(prompts.len(), rounds, "{id}");
+        let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap();
+        assert_eq!(verdict.status, expected, "{id}");
+        if expected == Rejected {
+            let refusal = prompts[1].strip_prefix(prompts[0].as_str()).unwrap();
+            assert!(refusal.contains(VERDICT_COVERAGE_REQUIRED), "{id}: {refusal}");
+            let named = ["criterion 2", "risk concurrency"].iter().filter(|area| refusal.contains(**area)).count();
+            assert_eq!(named, 2, "{id}: {refusal}");
+            assert_eq!(verdict.blocking_count(), 3, "{id}");
+            assert!(verdict.summary.contains("criterion 2: clean"), "{id}: {}", verdict.summary);
+        }
+    }
 }
 
 /// cas-3857 (2026-12-07): the verifier crashed with model_not_found on a

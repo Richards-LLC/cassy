@@ -441,7 +441,7 @@ async fn reject_repeat_review_gh2373(f: &Fixture, id: &str, finding: &str) -> se
         chrono::Utc::now() + chrono::Duration::minutes(10), false,
     ).unwrap();
     let request = serde_json::json!({
-        "action":"add", "task_id":id, "dispatch_id":dispatch.id, "status":"rejected", "summary":finding,
+        "action":"add", "task_id":id, "dispatch_id":dispatch.id, "coverage":r#"{"task goal":"findings"}"#, "status":"rejected", "summary":finding,
     });
     let response = f.supervisor.verification(Parameters(serde_json::from_value(request.clone()).unwrap())).await.unwrap();
     assert_ne!(response.is_error, Some(true), "{response:?}");
@@ -612,7 +612,7 @@ async fn same_file_repeat_rejection_requires_flow_md_at_repark_cas_60ea() {
                 "action": "add",
                 "task_id": id,
                 "dispatch_id": dispatch.id,
-                "status": "rejected",
+                "coverage":r#"{"task goal":"findings"}"#, "status": "rejected",
                 "summary": summary,
                 "issues": serde_json::to_string(&issues).unwrap(),
             });

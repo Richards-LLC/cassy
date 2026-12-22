@@ -465,17 +465,6 @@ fn worker_task_facts(
     Ok((start_at, trail))
 }
 
-/// A live lane can still be at its spawn base before any work is delivered.
-/// Its zero-ahead count is not a merge receipt for the new assignment.
-fn has_recorded_delivery(task: &cas_types::Task) -> bool {
-    let delivery = &task.deliverables;
-    delivery.factory_branch_anchor.is_some()
-        || delivery.parked_branch.is_some()
-        || delivery.merge_commit.is_some()
-        || delivery.delivery_pr_merge_commit.is_some()
-        || delivery.integration_batch.is_some()
-}
-
 /// How long a repository identity answer serves status refreshes.
 const STATUS_IDENTITY_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 
@@ -727,7 +716,7 @@ fn project_deliveries<T: Clone>(
         // the bounded proof budget measuring unrelated work on that lane.
         let deliveries: Vec<_> = children
             .iter()
-            .filter(|task| task.has_delivery_to_integrate() && has_recorded_delivery(task))
+            .filter(|task| task.has_delivery_to_integrate() && task.deliverables.has_recorded_delivery())
             .cloned()
             .collect();
         // An epic with no anchored delivery needs no repository read at all.
@@ -811,7 +800,7 @@ fn project_deliveries<T: Clone>(
         let Ok(record) = store.get(&task.id) else {
             continue;
         };
-        if !record.has_delivery_to_integrate() || !has_recorded_delivery(&record) {
+        if !record.has_delivery_to_integrate() || !record.deliverables.has_recorded_delivery() {
             continue;
         }
         let Some(context) = record.deliverables.work_target.as_ref().and_then(|target| {

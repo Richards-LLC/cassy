@@ -716,16 +716,7 @@ pub fn commit_landed(repo_path: &std::path::Path, tips: &RefTips, commit: &str, 
         if let Some(&known) = commit_facts().ancestor.get(&key) {
             return known;
         }
-        let answer = crate::bounded_process::Command::new("git")
-            .args(["merge-base", "--is-ancestor", commit, tip])
-            .current_dir(repo_path)
-            .measurement_status()
-            .ok()
-            .and_then(|status| match status.code() {
-                Some(0) => Some(true),
-                Some(1) => Some(false),
-                _ => None,
-            });
+        let answer = crate::git_evidence::probe_ancestry(repo_path, commit, tip);
         if let Some(answer) = answer {
             commit_facts().ancestor.insert(key, answer);
         }

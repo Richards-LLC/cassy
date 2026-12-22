@@ -2810,7 +2810,7 @@ async fn cas_e051_required_verification_precedes_publication_without_blocking_ex
             .service
             .verification(Parameters(verification_req(serde_json::json!({
                 "action": "add", "task_id": task.id, "dispatch_id": dispatch.id,
-                "status": verdict, "summary": "Candidate publication ordering control",
+                "status": verdict, "summary": "Candidate publication ordering control", "coverage": r#"{"criterion 1":"findings"}"#,
             }))))
             .await
             .unwrap();
@@ -7224,7 +7224,7 @@ async fn public_registration_cannot_mint_or_capture_supervisor_verification_auth
             status: "approved".to_string(),
             summary: "caller-controlled supervisor claim".to_string(),
             confidence: None,
-            issues: None,
+            coverage: None, issues: None,
             files_reviewed: None,
             duration_ms: None,
             verification_type: None,
@@ -7289,7 +7289,7 @@ async fn public_registration_cannot_mint_or_capture_supervisor_verification_auth
             status: "approved".to_string(),
             summary: "session_start supervisor spoof".to_string(),
             confidence: None,
-            issues: None,
+            coverage: None, issues: None,
             files_reviewed: None,
             duration_ms: None,
             verification_type: None,
@@ -7357,7 +7357,7 @@ async fn public_registration_cannot_mint_or_capture_supervisor_verification_auth
             status: "approved".to_string(),
             summary: "worker re-registration supervisor spoof".to_string(),
             confidence: None,
-            issues: None,
+            coverage: None, issues: None,
             files_reviewed: None,
             duration_ms: None,
             verification_type: None,

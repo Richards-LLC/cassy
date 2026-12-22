@@ -589,12 +589,11 @@ pub async fn cas_e37f_progress_watchdog_reads_without_the_store_writer() {
     supervisor.role = cas_types::AgentRole::Supervisor;
     supervisor.factory_session = Some("provision-test".into());
     crate::store::open_agent_store(&cas_dir).unwrap().register(&supervisor).unwrap();
-    let sha = "a".repeat(40);
     let mut held = cas_types::Task::new("cas-held".into(), "Held delivery".into());
     held.status = cas_types::TaskStatus::AwaitingMerge;
     held.assignee = Some("w-1".into());
     held.notes = "[2026-11-20 10:00] DECISION HOLD: ships on the next train".into();
-    held.deliverables.factory_branch_anchor = Some(sha.clone());
+    held.deliverables.factory_branch_anchor = Some("a".repeat(40));
     held.deliverables.work_target = Some(cas_types::WorkTarget {
         repo_selector: "project:relay".into(), target_branch: "main".into(),
     });
@@ -623,7 +622,7 @@ pub async fn cas_e37f_progress_watchdog_reads_without_the_store_writer() {
     }
     assert!(daemon.relay_jobs.writing("progress-watchdog"), "only its writes queue behind the writer");
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
-    assert!(calls.lines().any(|call| call.contains(&format!("merge-base --is-ancestor {sha} "))),
+    assert!(calls.lines().any(|call| call.contains("origin/main^{commit}")),
         "the held delivery's containment check ran before the writer was free: {calls:?}");
     release.send(()).unwrap();
     settle_relays(&mut daemon).await;
@@ -1890,7 +1889,7 @@ case "$1" in
         cat > "$CAS_5F88_PROMPT"
         printf '%s\n' "$$" >> "$CAS_5F88_STARTS"
         read -r finish < "$CAS_5F88_FINISH"
-        echo '{"status":"rejected","summary":"Controlled review completed","confidence":0.95,"files_reviewed":"README.md","issues":"[]"}'
+        echo '{"status":"rejected","summary":"Controlled review completed","confidence":0.95,"files_reviewed":"README.md","issues":"[]","coverage":{"task goal":"findings"}}'
         ;;
     *) exit 64 ;;
 esac

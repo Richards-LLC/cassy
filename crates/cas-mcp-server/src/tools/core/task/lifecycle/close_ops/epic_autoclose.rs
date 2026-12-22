@@ -232,7 +232,7 @@ pub(crate) fn children_prove_delivery(children: &[cas_types::Task]) -> bool {
         && children.iter().any(anchored)
         && children
             .iter()
-            .all(|child| !super::has_recorded_code_delivery(child) || anchored(child))
+            .all(|child| !child.deliverables.has_recorded_delivery() || anchored(child))
 }
 
 /// Select a published proof commit for an epic whose origin branch is gone.

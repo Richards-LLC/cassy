@@ -315,6 +315,9 @@ export class HubDouble {
    * the new catalog" by catalog fetches, not by wall-clock time.
    */
   readonly catalogFetches = new Map<string, number>();
+  /** Catalog bodies drawn, and the latest of them the page has, per machine. */
+  private readonly catalogDraws = new Map<string, number>();
+  private readonly catalogDrawsAnswered = new Map<string, number>();
   /** GET /v1/machine answered, per machine: heartbeats and dial probes (cas-9772). */
   readonly machineProbes = new Map<string, number>();
   /** Sockets that were open when their machine went down: half-open for good. */
@@ -424,11 +427,16 @@ export class HubDouble {
     return [...this.catalogFetches.values()].reduce((sum, count) => sum + count, 0);
   }
 
+  /**
+   * Resolves once the page has a catalog drawn after this call. An answer
+   * already on its way carries the old sessions, and the page may not ask
+   * again for a whole poll interval (cas-a647).
+   */
   async announceCatalog(machineId: string, change: { added?: string[]; removed?: string[] } = {}): Promise<void> {
-    const before = this.catalogFetchCount(machineId);
+    const drawn = this.catalogDraws.get(machineId) ?? 0;
     for (const session of change.added ?? []) if (session) await this.emitMachineEvent(machineId, "session_added", session);
     for (const session of change.removed ?? []) if (session) await this.emitMachineEvent(machineId, "session_removed", session);
-    await this.waitFor(() => this.catalogFetchCount(machineId) > before);
+    await this.waitFor(() => (this.catalogDrawsAnswered.get(machineId) ?? 0) > drawn);
   }
 
   emitMachineEvent(machineId: string, kind: "session_added" | "session_removed" | "fleet_changed" | "pane_added", session: string, paneId: string | null = null): Promise<number> {
@@ -1274,6 +1282,8 @@ export class HubDouble {
     }
     if (path === "/v1/sessions") {
       this.tickBooting(machineId);
+      const draw = (this.catalogDraws.get(machineId) ?? 0) + 1;
+      this.catalogDraws.set(machineId, draw);
       const catalog = this.sessionsFor(machineId).map((session, index) => ({
         ...session,
         epic_id: session.epic_id ?? null,
@@ -1290,6 +1300,7 @@ export class HubDouble {
       // Counted once the page has the answer, so a waiter that resumes on it
       // never races the response it is waiting for.
       this.catalogFetches.set(machineId, (this.catalogFetches.get(machineId) ?? 0) + 1);
+      this.catalogDrawsAnswered.set(machineId, Math.max(draw, this.catalogDrawsAnswered.get(machineId) ?? 0));
       this.observed();
       return;
     }

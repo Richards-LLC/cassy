@@ -1243,7 +1243,18 @@ async fn ops_only_epic_on_root_commit_closes_by_ordinary_path_gh2384() {
     assert!(refused.contains("G-41"), "a child code delivery keeps the hook: {refused}");
     assert_ne!(f.task(&epic.id).status, TaskStatus::Closed);
 
+    // cas-9b06: an integration batch alone is a recorded delivery too.
     child.deliverables.commit_hash = None;
+    child.deliverables.integration_batch = Some(cas_types::IntegrationBatchEvidence {
+        branch: "batch/ops".into(), tip: root.clone(), base: root.clone(), delivered_head: root.clone(),
+        supervisor_id: "nocode-supervisor-session".into(), recorded_at: chrono::Utc::now(),
+    });
+    f.put(&child);
+    let refused = call(&f.supervisor, close.clone()).await;
+    assert!(refused.contains("G-41"), "an integration batch keeps the hook: {refused}");
+    assert_ne!(f.task(&epic.id).status, TaskStatus::Closed);
+
+    child.deliverables.integration_batch = None;
     f.put(&child);
 
     // GH #2411: the repository is on GitHub with no merge queue and no
@@ -1310,6 +1321,40 @@ async fn pushed_identity_ignores_stale_anchors_and_receipts_at_park() {
         assert_eq!(state["qa_impact"]["head_sha"], tip);
         assert!(!commit_is_merged_into_parent(f.dir.path(), &tip, "main"));
     }
+}
+
+/// cas-9b06: a reassigned task keeps its first worker's `parked_branch`. Batch
+/// QA reads the tip close measures, the new worker's, not the stale lane's.
+#[test]
+fn batch_qa_reads_the_tip_close_measures_after_reassignment_cas_9b06() {
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture(&mut env, "main");
+    let id = "cas-9b06";
+    let (checkout, lane) = issue_delivery(&f, id, "main");
+    let deliver = |branch: &str, body: &str| {
+        std::fs::write(checkout.join("feature.rs"), body).unwrap();
+        git(&checkout, &["add", "feature.rs"]);
+        git(&checkout, &["commit", "-qm", &format!("feat({id}): {branch}")]);
+        git(&checkout, &["push", "-q", "origin", branch]);
+        git(&checkout, &["rev-parse", "HEAD"])
+    };
+    git(&checkout, &["checkout", "-q", "-b", "factory/first-worker"]);
+    deliver("factory/first-worker", "pub fn first() {}\n");
+    git(&checkout, &["checkout", "-q", &lane]);
+    let tip = deliver(&lane, "pub fn second() {}\n");
+    let mut task = f.task(id);
+    task.deliverables.parked_branch = Some("factory/first-worker".into());
+    task.deliverables.factory_branch_anchor = Some(tip.clone());
+    f.put(&task);
+
+    // Whether or not the first worker's start is still recorded, QA and close agree.
+    for start in [task.deliverables.factory_branch_start.take(), None] {
+        task.deliverables.factory_branch_start = start;
+        let measured = resolve_close_delivery_branch(f.dir.path(), &task, WORKER).unwrap();
+        assert_eq!(crate::qa_batch::delivery_anchor(f.dir.path(), &task),
+            Some(git(f.dir.path(), &["rev-parse", &format!("origin/{}", measured.trim_start_matches("origin/"))])));
+    }
+    assert_eq!(crate::qa_batch::delivery_anchor(f.dir.path(), &task), Some(tip));
 }
 
 #[tokio::test]

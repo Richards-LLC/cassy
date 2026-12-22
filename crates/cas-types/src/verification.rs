@@ -10,7 +10,8 @@ use std::str::FromStr;
 
 use crate::error::TypeError;
 
-const VERIFIER_SUMMARY_MAX_BYTES: usize = 4_096;
+/// Holds one line per criterion and failure case; a full review runs to about 6 KB.
+const VERIFIER_SUMMARY_MAX_BYTES: usize = 16_384;
 const VERIFIER_ISSUE_FILE_MAX_BYTES: usize = 512;
 const VERIFIER_ISSUE_CATEGORY_MAX_BYTES: usize = 128;
 const VERIFIER_ISSUE_TEXT_MAX_BYTES: usize = 4_096;

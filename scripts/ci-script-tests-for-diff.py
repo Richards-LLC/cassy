@@ -92,6 +92,7 @@ SCRIPT_INPUTS = {
         "scripts/crate-architecture-policy.toml", "scripts/rust_test_source.py"),
     "scripts/test-ci-archive-measure.py": (".github/workflows/ci.yml",),
 }
+POLICY_TEST = "scripts/ci_tiers/test-policy.py"
 TERMINAL_QA_TEST = "scripts/terminal-qa.test.mjs"
 TERMINAL_QA_BUILTIN = "cas-cli/src/builtins/skills/cas-cli-craft/scripts/terminal-qa.mjs"
 
@@ -257,6 +258,7 @@ def main() -> int:
     parser.add_argument("--scope-base", help="with --all, scope visual-QA tool fixtures to changed inputs; unknown bases retain all")
     parser.add_argument("--compare", action="store_true",
                         help="fail only for cases that don't already fail on the base commit")
+    parser.add_argument("--policy", action="store_true", help=f"also run {POLICY_TEST}")
     parser.add_argument("--repo", default=".")
     parser.add_argument("--only", help="restrict changed-input selection to one tier test path")
     parser.add_argument("--dry-run", action="store_true", help="print the selection only")
@@ -286,6 +288,8 @@ def main() -> int:
             selected = [(test, command) for test, command in selected if test in PROVISIONED_INPUTS]
         if args.only:
             selected = [(test, command) for test, command in selected if test == args.only]
+        if args.policy:
+            selected.append((POLICY_TEST, f"python3 {POLICY_TEST}"))
     except (OSError, ValueError) as error:
         print(f"ci-script-tests-changed: {error}", file=sys.stderr)
         return 2
@@ -331,11 +335,11 @@ def main() -> int:
 def compare_with_base(failed, repo, env, base, jobs) -> int:
     """0 when every failed case already fails on the base commit, else 1."""
     label = base[:10] if base else "commit"
+    deadline = time.monotonic() + COMPARE_SECONDS
     try:
-        with base_checkout(repo, base) as checkout, ThreadPoolExecutor(max_workers=jobs) as pool:
+        with base_checkout(repo, base, deadline) as checkout, ThreadPoolExecutor(max_workers=jobs) as pool:
             # The base's tests must not read this change's files.
             base_env = {key: value.replace(str(repo), str(checkout)) for key, value in env.items()}
-            deadline = time.monotonic() + COMPARE_SECONDS
             on_base = list(pool.map(lambda item: base_failures(item, checkout, base_env, deadline), failed))
     except (OSError, subprocess.SubprocessError) as error:
         detail = str(getattr(error, "stderr", None) or error).strip()
@@ -356,7 +360,8 @@ def compare_with_base(failed, repo, env, base, jobs) -> int:
 
 
 def report(level, text):
-    print(f"ci-script-tests-changed: {text}")
+    # release-gate.sh shows a passing row's NOTICE lines, so a lane names these too.
+    print(f"{'NOTICE' if level == 'warning' else 'ci-script-tests-changed'}: {text}")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
         print(f"::{level} title=Script test::{text}")
@@ -364,7 +369,7 @@ def report(level, text):
 
 
 @contextlib.contextmanager
-def base_checkout(repo, base):
+def base_checkout(repo, base, deadline):
     def git(*args):
         return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args],
                               check=True, capture_output=True, text=True).stdout.strip()
@@ -380,20 +385,20 @@ def base_checkout(repo, base):
         try:
             git("worktree", "add", "--quiet", "--detach", str(checkout), commit)
             for package in (".", "hub-web"):
-                install_modules(repo / package, checkout / package)
+                install_modules(repo / package, checkout / package, deadline)
             yield checkout
         finally:
             subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(checkout)],
                            capture_output=True)
 
 
-def install_modules(source, target):
+def install_modules(source, target, deadline):
     """Give the base this job's npm packages, or its own when its lockfile differs."""
     if not (source / "node_modules").is_dir() or not (target / "package-lock.json").is_file():
         return
     if (source / "package-lock.json").read_bytes() != (target / "package-lock.json").read_bytes():
         subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=target, check=True,
-                       capture_output=True, text=True, timeout=COMPARE_SECONDS)
+                       capture_output=True, text=True, timeout=max(0, deadline - time.monotonic()))
         return
     # A real directory of links: .gitignore's `node_modules/` skips no symlink.
     (target / "node_modules").mkdir()

@@ -2211,6 +2211,7 @@ check_ci_script_tests_changed() (
         printf 'ci-script-tests-changed: the full gate runs every entry in ci-script-tests\n'
         exit 0
     fi
+    policy=()
     if lane_touches .github scripts/ci_tiers docs/branch-protection \
         scripts/setup-cassy-actions-rust.sh scripts/install-cassy-actions-nextest.sh \
         scripts/check-cassy-actions-runner-isolation.sh \
@@ -2222,9 +2223,10 @@ check_ci_script_tests_changed() (
                 -r scripts/ci_tiers/requirements.txt || exit $?
             export PATH="$tmp_dir/ci-policy-venv/bin:$PATH"
         fi
-        release_test_child python3 scripts/ci_tiers/test-policy.py || exit $?
+        policy=(--policy)
     fi
-    release_test_child python3 scripts/ci-script-tests-for-diff.py --base "${fast_base:-HEAD^}" --compare
+    release_test_child python3 scripts/ci-script-tests-for-diff.py --base "${fast_base:-HEAD^}" --compare \
+        ${policy[@]+"${policy[@]}"}
 )
 
 check_ci_script_tests() (

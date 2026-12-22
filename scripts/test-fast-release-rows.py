@@ -646,11 +646,21 @@ esac
         failing = self.fast_from(base)
         self.assertEqual(failing.returncode, 1, failing.stdout + failing.stderr)
         self.assertIn("FAIL ci-script-tests-changed", failing.stdout)
+        # cas-5642: a failure the base already has passes the row, by name.
+        broken = command(self.repo, "git", "rev-parse", "HEAD").stdout.strip()
+        self.write("scripts/example.py", "# changed again\n")
+        self.commit()
+        known = self.fast_from(broken)
+        self.assertEqual(known.returncode, 0, known.stdout + known.stderr)
+        self.assertIn("NOTICE: scripts/test-example.py (whole suite) already fails on the base "
+                      f"{broken[:10]}", known.stdout)
 
     def test_ci_policy_fast_row_selects_inputs_and_propagates_failure(self):
         self.write("scripts/ci_tiers/test-policy.py",
                    "from pathlib import Path\nimport os\n"
-                   "Path('policy-called').touch()\nraise SystemExit(int(os.environ['POLICY_EXIT']))\n")
+                   "Path('policy-called').touch()\n"
+                   "changed = 'policy-change' in Path('.github/workflows/fixture.yml').read_text()\n"
+                   "raise SystemExit(int(os.environ['POLICY_EXIT']) if changed else 0)\n")
         self.write(".gitignore", (self.repo / ".gitignore").read_text() + "/policy-called\n")
         self.commit()
         base = command(self.repo, "git", "rev-parse", "HEAD").stdout.strip()

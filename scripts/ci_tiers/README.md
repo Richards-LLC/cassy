@@ -36,8 +36,10 @@ checks out the comparison base separately and reruns the failed cases there, wit
 that commit's own scripts and tests. A case that fails there too is named in a
 warning. A case that passes there or doesn't exist there fails the job, and so
 does a comparison that can't run or takes over 50 seconds. Slim lanes pass
-`--compare` in the `ci-script-tests-changed` fast row, so lanes, candidates and
-main name a failure in the same words. Suites that don't name their failed cases
+`--compare` in the `ci-script-tests-changed` fast row, and the shared
+script-suite action always does, so lanes, candidates and main name a failure in
+the same words. The lane row runs `test-policy.py` through the same comparison.
+Suites that don't name their failed cases
 are compared whole.
 
 The shared `.github/actions/run-script-suite-tests` action also provisions the

@@ -1906,6 +1906,9 @@ pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     reparked.status = TaskStatus::AwaitingMerge;
     stores.task_store.update(&reparked).unwrap();
     assert_eq!(refresh(&mut app), merge, "a ready merge still wakes during measurement");
+    // Reopening retired the anchor, so the second close records it again.
+    let mut reparked = stores.task_store.get(&parked.id).unwrap();
+    reparked.deliverables.factory_branch_anchor = Some(skipped.clone());
     reparked.status = TaskStatus::Closed;
     reparked.closed_at = Some(shipped - chrono::Duration::minutes(5));
     stores.task_store.update(&reparked).unwrap();

@@ -11,15 +11,13 @@
 //!
 //! # Implementations
 //!
-//! - `DeferredExtractor` - Marks observations for later processing (default)
 //! - `AIExtractor` - Builds and parses AI-powered extraction prompts
-//! - `EntityExtractor` - Extracts entities and relationships for knowledge graph
 //! - `PatternEntityExtractor` - Simple pattern-based entity extraction (no AI)
 //!
 //! # Usage
 //!
 //! ```rust,ignore
-//! use cas_core::extraction::{Extractor, AIExtractor, AIExtractorConfig};
+//! use cas_core::extraction::{AIExtractor, AIExtractorConfig};
 //!
 //! // Create AI extractor
 //! let config = AIExtractorConfig::default();
@@ -35,19 +33,9 @@ pub mod entities;
 // Entity summary generation (Hindsight observation network)
 pub mod summary;
 
-// Task knowledge extraction - extracts learnings from task close_reason and notes
-pub mod tasks;
-
 // Re-export commonly used types
-pub use entities::{
-    EntityExtractionResult, EntityExtractor, EntityExtractorConfig, ExtractedEntity,
-    ExtractedRelationship, PatternEntityExtractor,
-};
+pub use entities::{EntityExtractionResult, ExtractedEntity, PatternEntityExtractor};
 pub use summary::{ExtractedFact, SummaryConfig, SummaryGenerator, update_entity_summaries};
-pub use tasks::{
-    ExtractedDecision, ExtractedLearning, SuggestedRule, TaskExtractionResult,
-    build_task_extraction_prompt, extract_from_task, learnings_to_entries,
-};
 
 use crate::error::CoreError;
 use cas_types::Entry;
@@ -63,9 +51,6 @@ pub struct ExtractionResult {
 
     /// Suggested rules (patterns to promote)
     pub rules: Vec<ExtractedItem>,
-
-    /// Whether extraction was deferred for later processing
-    pub deferred: bool,
 }
 
 /// A single extracted item
@@ -91,49 +76,6 @@ pub struct ExtractedItem {
 
     /// Glob pattern for rule paths (if should_be_rule is true)
     pub rule_paths: Option<String>,
-}
-
-/// Trait for extraction implementations
-pub trait Extractor: Send + Sync {
-    /// Extract structured information from an observation (sync, may defer)
-    fn extract(&self, observation: &Entry) -> Result<ExtractionResult, CoreError>;
-
-    /// Process multiple observations in batch (default: process individually)
-    fn extract_batch(&self, observations: &[Entry]) -> Result<Vec<ExtractionResult>, CoreError> {
-        observations.iter().map(|o| self.extract(o)).collect()
-    }
-
-    /// Extract from multiple observations with shared context (batched for quality)
-    /// This is the preferred method - provides context across observations
-    fn extract_batched(&self, observations: &[Entry]) -> Result<ExtractionResult, CoreError> {
-        // Default: just combine individual extractions
-        let mut combined = ExtractionResult::default();
-        for obs in observations {
-            let result = self.extract(obs)?;
-            combined.learnings.extend(result.learnings);
-            combined.preferences.extend(result.preferences);
-            combined.rules.extend(result.rules);
-        }
-        Ok(combined)
-    }
-}
-
-/// Placeholder extractor that marks entries for later processing
-///
-/// This is the default extractor when no AI extraction is available.
-/// It simply marks observations as pending and returns empty results.
-pub struct DeferredExtractor;
-
-impl Extractor for DeferredExtractor {
-    fn extract(&self, _observation: &Entry) -> Result<ExtractionResult, CoreError> {
-        // Mark for later - actual extraction will happen via AIExtractor
-        Ok(ExtractionResult {
-            learnings: vec![],
-            preferences: vec![],
-            rules: vec![],
-            deferred: true,
-        })
-    }
 }
 
 /// Configuration for AI-powered extraction
@@ -417,29 +359,6 @@ Respond with JSON only, no markdown code fences.
             rule_paths,
         })
     }
-}
-
-impl Extractor for AIExtractor {
-    fn extract(&self, _observation: &Entry) -> Result<ExtractionResult, CoreError> {
-        // Sync extraction defers to async
-        // Use extract_async() in application layer for actual AI extraction
-        Ok(ExtractionResult {
-            learnings: vec![],
-            preferences: vec![],
-            rules: vec![],
-            deferred: true,
-        })
-    }
-}
-
-/// Get the default extractor
-pub fn default_extractor() -> Box<dyn Extractor> {
-    Box::new(DeferredExtractor)
-}
-
-/// Get an AI extractor with default config
-pub fn ai_extractor() -> AIExtractor {
-    AIExtractor::new(AIExtractorConfig::default())
 }
 
 #[cfg(test)]

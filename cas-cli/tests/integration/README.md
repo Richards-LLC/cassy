@@ -12,9 +12,9 @@ fixtures and `#[path]` modules keep the same source-relative locations.
 | `integration_cloud` | Cloud/team sync, storage, retrieval and search |
 | `integration_factory` | Factory operations, worktrees and verification |
 
-Six existing roots remain standalone: `builtin_archive_portability_test`,
-`builtin_flavor_drift_test`, `component_output_test`, `e2e_test`,
-`mcp_tools_test`, and `proptest_test`. These preserve scoped release-gate
+Five existing roots remain standalone: `builtin_archive_portability_test`,
+`builtin_flavor_drift_test`, `component_output_test`, `e2e_test`, and
+`mcp_tools_test`. These preserve scoped release-gate
 selectors, snapshot filenames, or fixture modules addressed from the crate root.
 
 Run grouped suites with nextest, which launches each test in its own process

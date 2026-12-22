@@ -169,27 +169,6 @@ fn test_sync_skill_with_all_frontmatter_fields() {
 }
 
 #[test]
-fn test_create_cas_skill() {
-    let temp = TempDir::new().unwrap();
-    create_cas_skill(temp.path()).unwrap();
-
-    let skill_file = temp.path().join(".claude/skills/cas/SKILL.md");
-    assert!(skill_file.exists());
-
-    let content = fs::read_to_string(skill_file).unwrap();
-    assert!(content.contains("name: cas"));
-    // MCP mode content
-    assert!(
-        content.contains("mcp__cas__memory"),
-        "Should contain memory tool reference"
-    );
-    assert!(
-        content.contains("mcp__cas__task"),
-        "Should contain task tool reference"
-    );
-}
-
-#[test]
 fn test_sync_skill_with_hooks() {
     use cas_types::{SkillHookConfig, SkillHookEntry, SkillHooks};
 

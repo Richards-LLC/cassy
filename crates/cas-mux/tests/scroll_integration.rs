@@ -65,51 +65,6 @@ fn test_scrollback_info_after_scroll() {
 }
 
 // =============================================================================
-// Cache Hit/Miss Tests
-// =============================================================================
-
-#[test]
-fn test_cache_rows_empty_when_no_cache_requested() {
-    let mut pane = Pane::director("test", 10, 80).unwrap();
-
-    // Generate some content
-    for i in 0..30 {
-        pane.feed(format!("Line {i}\r\n").as_bytes()).unwrap();
-    }
-
-    // Request snapshot with cache_window=0
-    let (snapshot, cache_rows, cache_start) = pane.create_snapshot_with_cache(0).unwrap();
-
-    assert_eq!(snapshot.rows, 10);
-    assert!(
-        cache_rows.is_empty(),
-        "Should have no cache rows when cache_window=0"
-    );
-    assert!(
-        cache_start.is_none(),
-        "Should have no cache_start when cache_window=0"
-    );
-}
-
-
-#[test]
-fn test_cache_rows_content_matches_screen_position() {
-    let mut pane = Pane::director("test", 5, 80).unwrap();
-    let input: Vec<_> = (0..50).map(|i| format!("LINE-{i:03}-END")).collect();
-    for line in &input {
-        pane.feed(format!("{line}\r\n").as_bytes()).unwrap();
-    }
-    pane.scroll(-20).unwrap();
-    let (snapshot, cache_rows, cache_start) = pane.create_snapshot_with_cache(10).unwrap();
-    assert_eq!(snapshot.rows, 5);
-    assert!(cache_start.is_some());
-    assert!(!cache_rows.is_empty());
-    for row in &cache_rows {
-        assert_eq!(row.text.trim_end(), input[row.screen_row as usize]);
-    }
-}
-
-// =============================================================================
 // Scroll Operations Tests
 // =============================================================================
 
@@ -197,10 +152,6 @@ fn test_resize_during_scroll() {
     // Should still be able to get scrollback info and snapshots
     let info_after = pane.scrollback_info();
     assert_eq!(info_after.viewport_rows, 48, "Should reflect new row count");
-
-    // Snapshot should work after resize
-    let result = pane.create_snapshot_with_cache(10);
-    assert!(result.is_ok(), "Snapshot should succeed after resize");
 }
 
 #[test]
@@ -211,10 +162,6 @@ fn test_empty_terminal_scrollback() {
     let info = pane.scrollback_info();
     assert_eq!(info.viewport_rows, 24);
     assert_eq!(info.viewport_offset, 0);
-
-    // Snapshot of empty terminal should work
-    let result = pane.create_snapshot_with_cache(10);
-    assert!(result.is_ok());
 }
 
 #[test]
@@ -240,79 +187,11 @@ fn test_large_scrollback_buffer() {
     // Scroll up (amount clamped to available scrollback)
     let scroll_amount = (info.total_scrollback / 2) as i32;
     pane.scroll(-scroll_amount).unwrap();
-
-    // Snapshot should still work
-    let result = pane.create_snapshot_with_cache(50);
-
-    assert!(result.is_ok());
 }
 
 // =============================================================================
 // Mux Integration Tests
 // =============================================================================
-
-#[test]
-fn test_mux_scroll_with_cache() {
-    use cas_mux::Mux;
-
-    let mut mux = Mux::new(24, 80);
-    let pane = Pane::director("test-pane", 24, 80).unwrap();
-    mux.add_pane(pane);
-
-    // Get mutable pane reference and feed content
-    if let Some(pane) = mux.get_mut("test-pane") {
-        for i in 0..100 {
-            pane.feed(format!("Line {i}\r\n").as_bytes()).unwrap();
-        }
-    }
-
-    // Test scroll_pane_with_cache
-    let result = mux.scroll_pane_with_cache("test-pane", -30, 20);
-    assert!(result.is_ok());
-
-    let (snapshot, cache_rows, cache_start, scroll_offset, scrollback_lines) = result.unwrap();
-
-    // Verify returned data
-    assert_eq!(snapshot.rows, 24);
-    assert!(
-        scroll_offset > 0,
-        "Should have scroll offset after scrolling up"
-    );
-    assert!(scrollback_lines > 24, "Should have scrollback lines");
-
-    // With cache_window=20, should have some cache rows
-    // (unless we're at the very bottom)
-    println!(
-        "Cache rows: {}, cache_start: {:?}, offset: {}, total: {}",
-        cache_rows.len(),
-        cache_start,
-        scroll_offset,
-        scrollback_lines
-    );
-}
-
-#[test]
-fn test_mux_scroll_with_cache_zero_window() {
-    use cas_mux::Mux;
-
-    let mut mux = Mux::new(24, 80);
-    let pane = Pane::director("test-pane", 24, 80).unwrap();
-    mux.add_pane(pane);
-
-    if let Some(pane) = mux.get_mut("test-pane") {
-        for i in 0..50 {
-            pane.feed(format!("Line {i}\r\n").as_bytes()).unwrap();
-        }
-    }
-
-    // Zero cache window should return empty cache
-    let result = mux.scroll_pane_with_cache("test-pane", -10, 0);
-    assert!(result.is_ok());
-
-    let (_, cache_rows, cache_start, _, _) = result.unwrap();
-    assert!(cache_rows.is_empty());
-    assert!(cache_start.is_none());
-}
 
 #[test]
 fn test_feed_while_scrolled_preserves_viewport() {

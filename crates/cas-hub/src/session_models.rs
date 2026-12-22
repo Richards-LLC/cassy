@@ -2,6 +2,7 @@
 //! supervisor's own harness and account, read from that harness's own list.
 //! Reading only; sending the pick stays behind `pane:input` and the input lease.
 use super::*;
+use crate::hub::factory_hooks::factory_host;
 use crate::hub::factory_wire::ModelOption;
 
 #[derive(Serialize)]

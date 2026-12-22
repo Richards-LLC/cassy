@@ -30,8 +30,6 @@ impl From<AccountUsage> for UsageReading {
 
 #[derive(Clone, Copy)]
 pub struct HubRuntimeHooks {
-    #[cfg(unix)]
-    pub socket_path: fn(&Path) -> std::path::PathBuf,
     pub authoritative_agents: fn(Vec<Agent>) -> Vec<Agent>,
     pub worker_stale_secs: i64,
     pub quality_reports: fn(&Path, usize) -> Result<serde_json::Value>,

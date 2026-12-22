@@ -116,7 +116,7 @@ async fn owner_and_worker_host_send_directly_and_lifecycle_notices_survive_park_
             (Transition::Closed,crate::types::TaskStatus::InProgress,crate::types::TaskStatus::Closed,"closed"),
             (Transition::Blocked,crate::types::TaskStatus::InProgress,crate::types::TaskStatus::Blocked,"blocked"),
         ] {
-            let mut current = lifecycle_task.clone(); current.status = new; tasks.update(&current).unwrap();
+            let mut current = tasks.get(&lifecycle_task.id).unwrap(); current.status = new; tasks.update(&current).unwrap();
             let first = core.push_task_lifecycle(&current.id,&current.title,old,new,"worker",Some("fixture lifecycle"),kind,occurrence).unwrap();
             assert!(matches!(first,LifecyclePushResult::Enqueued { .. }));
             assert_eq!(core.push_task_lifecycle(&current.id,&current.title,old,new,"worker",Some("fixture lifecycle"),kind,occurrence).unwrap(),first);
@@ -267,7 +267,8 @@ async fn remote_park_admission_binds_identity_evidence_and_g91_cas_b674() {
     let sent: PeerSend = serde_json::from_str(&payload).unwrap();
     assert_eq!((sent.sender_agent_id.as_str(),sent.recipient_agent_id.as_str()),("worker","owner"));
     task.notes = sealed.notes;
-    crate::store::open_task_store_local(&owner.cas).unwrap().update(&task).unwrap();
+    let owner_tasks = crate::store::open_task_store_local(&owner.cas).unwrap();
+    owner_tasks.update_if_current(&task, &owner_tasks.get(&task.id).unwrap()).unwrap();
     let send = |id: &str, park: &Park| {
         let mut mail = message(id, "owner", REPO, &format!("{}{}", train_parks::TAG,
             serde_json::to_string(&TrainMail::Ready { park:park.clone() }).unwrap()));
@@ -353,7 +354,7 @@ async fn remote_park_admission_binds_identity_evidence_and_g91_cas_b674() {
     task.deliverables.delivery_cycle += 1;
     tasks.update(&task).unwrap();
     assert!(!train_parks::admitted(&owner.cas, &task, "factory/w", &tip));
-    let mut closed = delivered_task.clone(); closed.status = crate::types::TaskStatus::Closed;
+    let mut closed = delivered_task; closed.status = crate::types::TaskStatus::Closed;
     let (root,notice,merge_tip) = (owner.cas.clone(),closed.clone(),tip.clone());
     let notification = tokio::task::spawn_blocking(move || crate::mcp::tools::core::task::lifecycle::supervisor_push::queue_cassy_merge_close_notice(&root,&notice,&merge_tip)).await.unwrap().unwrap().unwrap();
     let connection = rusqlite::Connection::open(owner.cas.join("cas.db")).unwrap();
@@ -379,7 +380,7 @@ async fn remote_park_admission_binds_identity_evidence_and_g91_cas_b674() {
     let (result,_) = receive(result_mail.clone()).await.unwrap(); assert_eq!(result.delivered,1);
     let mut duplicate = result_mail.clone(); duplicate.id = "same-result-new-cloud-id".into();
     let (duplicate,_) = receive(duplicate).await.unwrap(); assert_eq!(duplicate.duplicates,1);
-    let mut changes = delivered_task; changes.status = crate::types::TaskStatus::Open;
+    let mut changes = closed; changes.status = crate::types::TaskStatus::Open;
     changes.deliverables.historical_factory_branch_anchors.push(delivered_park.tip.clone());
     changes.deliverables.factory_branch_anchor = None; changes.deliverables.parked_branch = None;
     host_tasks.update(&changes).unwrap();

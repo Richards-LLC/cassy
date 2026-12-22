@@ -4748,7 +4748,7 @@ async fn cas_4221_contained_tip_is_not_a_merge_and_recorded_rework_is_resolved()
     for parked_count in [0, 2] {
         task.status = if parked_count == 0 { TaskStatus::InProgress } else { TaskStatus::AwaitingMerge };
         tasks.update(&task).unwrap();
-        let mut sibling = task.clone();
+        let mut sibling = tasks.get("cas-e718-other").unwrap_or_else(|_| task.clone());
         sibling.id = "cas-e718-other".into();
         sibling.status = if parked_count == 2 { TaskStatus::AwaitingMerge } else { TaskStatus::Closed };
         if parked_count == 0 { tasks.add(&sibling).unwrap(); } else { tasks.update(&sibling).unwrap(); }
@@ -4830,11 +4830,11 @@ async fn cas_4221_contained_tip_is_not_a_merge_and_recorded_rework_is_resolved()
     let round3 = git_stdout(&worker, &["rev-parse", "HEAD"]);
     run_git(&["merge", "--no-ff", &landed, "-m", "train landed round three"], &repo.root);
     run_git(&["push", "origin", "main", &landed], &repo.root);
-    task.status = TaskStatus::AwaitingMerge;
+    // Reopening the merged task clears its anchor; the re-park records it again.
+    let mut task = Task { status: TaskStatus::AwaitingMerge, ..tasks.get(&task.id).unwrap() };
+    tasks.update(&task).unwrap();
     task.deliverables.factory_branch_anchor = Some(round3.clone());
     task.deliverables.parked_branch = Some(landed.clone());
-    // Reopening the merged task clears its anchor; the re-park records it again.
-    tasks.update(&task).unwrap();
     tasks.update(&task).unwrap();
     assert_eq!(tasks.get(&task.id).unwrap().deliverables.factory_branch_anchor, Some(round3));
     let mut rerun = request.clone();

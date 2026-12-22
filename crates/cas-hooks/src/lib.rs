@@ -1,7 +1,7 @@
 //! Cassy hook handling: the harness hook events (session lifecycle, tool
 //! guards, prompt capture and factory inbox surfacing) behind `cas hook`.
 //!
-//! Workflow (layer 3). Workspace dependencies are limited to layers 1–2, `cas-delivery` and
+//! Workflow (layer 3). Workspace dependencies are limited to layers 1–2, `cas-delivery`, `cas-sessions` and
 //! `cas-workflow`. Only `cas` may depend on this crate.
 //!
 //! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-hooks --lib -E 'test(=scorer::tests::test_context_query_with_task)'`.
@@ -129,7 +129,7 @@ pub use scorer::HybridContextScorer;
 // Re-export transcript functions from cas-core
 pub use cas_core::hooks::transcript::{
     ContentBlock, TranscriptEntry, TranscriptMessage, check_promise_in_transcript,
-    get_last_assistant_text, get_recent_assistant_messages,
+    get_last_assistant_text,
 };
 
 pub use context::build_context_with_scope;

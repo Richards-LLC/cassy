@@ -23,7 +23,7 @@ layers = [
         "cas-types", "code-mode-mcp", "ghostty_vt", "ghostty_vt_sys",
     ],
     ["cas-runtime", "cas-project", "cas-factory-ops", "cas-cloud"],
-    ["cas-workflow", "cas-delivery", "cas-hooks"],
+    ["cas-workflow", "cas-delivery", "cas-sessions", "cas-hooks"],
     ["cas-mcp-server", "cas-factory-runtime", "cas-hub"],
     ["cas"],
 ]
@@ -32,7 +32,7 @@ transports = ["cas-mcp-server", "cas-factory-runtime", "cas-hub"]
 [dependency-direction.same-layer]
 cas-code = ["cas-types"]
 cas-core = ["cas-store", "cas-types"]
-cas-factory = ["cas-factory-protocol", "cas-mux", "cas-pty", "cas-recording", "cas-store", "cas-types"]
+cas-factory = ["cas-factory-protocol", "cas-mux", "cas-pty", "cas-store", "cas-types"]
 cas-mcp = ["cas-core", "cas-store", "cas-types"]
 cas-mux = ["cas-factory-protocol", "cas-pty", "cas-recording", "cas-types", "ghostty_vt"]
 cas-pty = ["cas-types"]
@@ -45,7 +45,8 @@ cas-cloud = ["cas-project", "cas-runtime"]
 cas-factory-ops = ["cas-cloud", "cas-project", "cas-runtime"]
 cas-project = ["cas-runtime"]
 cas-delivery = ["cas-workflow"]
-cas-hooks = ["cas-delivery", "cas-workflow"]
+cas-sessions = ["cas-delivery", "cas-workflow"]
+cas-hooks = ["cas-delivery", "cas-sessions", "cas-workflow"]
 
 # A crate whose installed host makes the application's authority decisions
 # (operator classification, process ownership, agent registration) may be a
@@ -60,7 +61,7 @@ cas-mcp-server = ["cas"]
 # Not counted, so moving wiring there is no real fall: a bare fn or closure passed as an argument, a field typed by a fn alias, an impl made by a macro.
 # List them: python3 scripts/check-crate-architecture.py --callbacks
 [callbacks]
-cas-cli-functions = 467
+cas-cli-functions = 416
 
 # Lists that decide review strictness by source path. A move that forgets one lowers
 # the bar silently, so every path in them must exist. A "module" entry is name.rs or
@@ -94,8 +95,6 @@ version-packages = ["cas", "cas-types"]
 # One legacy invocation per path. Remove each exception when its caller migrates.
 [rust-source.legacy-version-sites]
 "crates/cas-recording/src/export.rs" = { max_occurrences = 1 }
-"crates/cas-tui-test/src/artifact/collector.rs" = { max_occurrences = 1 }
-"crates/cas-tui-test/src/artifact/store.rs" = { max_occurrences = 1 }
 
 [rust-source.legacy-line-ceilings]
 "cas-cli/src/cli/factory/mod.rs" = 3652

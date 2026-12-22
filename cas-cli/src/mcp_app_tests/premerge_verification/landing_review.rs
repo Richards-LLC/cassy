@@ -210,7 +210,8 @@ async fn review_before_integration_cas_1cd6() {
             tasks.update(&stale).unwrap();
             stage(peer);
             assert_eq!(publications(), built, "the approved verdict no longer covers the review context");
-            tasks.update(&task).unwrap();
+            stale.title = task.title.clone();
+            tasks.update(&stale).unwrap();
             stage(peer);
             let repaired = publications();
             assert_eq!(repaired.len(), 2);
@@ -419,7 +420,22 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
             // One named test in the crate is not the crate's suite.
             passed("widget", "test(gear::other)");
             passed("cas", "test(gates::registry_tests::)");
-            waits(&["widget --lib"]);
+            // cas-cd3f2570: the commit never changes, so only a hold tells a new
+            // ready from a repeat, also when it names the same suites again.
+            let tip = run(lane, &["rev-parse", "HEAD"]);
+            for repeat in [false, true, false, true] {
+                if !repeat { waits(&["widget --lib"]); }
+                env.set("CAS_AGENT_ROLE", "worker");
+                f.worker.message_send(serde_json::from_value(serde_json::json!({
+                    "action":"message", "target":"supervisor", "kind":"ready", "task_id":ID,
+                    "summary":"suites pass", "message":format!("tip: {tip}\nneed: retry the merge"),
+                })).unwrap()).await.unwrap();
+                env.set("CAS_AGENT_ROLE", "supervisor");
+                let kind: String = rusqlite::Connection::open(root.join("cas.db")).unwrap()
+                    .query_row("SELECT kind FROM prompt_queue ORDER BY id DESC LIMIT 1", [], |row| row.get(0)).unwrap();
+                assert_eq!(kind == "state:merge_ready_duplicate", repeat, "{case}: {kind}");
+                assert!(repeat || kind.starts_with("merge_ready:"), "{case}: {kind}");
+            }
         }
         match case {
             "carried" => passed("widget", "test(gear::)"),

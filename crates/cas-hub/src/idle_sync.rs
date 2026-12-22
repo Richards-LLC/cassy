@@ -276,7 +276,7 @@ pub fn eligibility(cas_root: &Path) -> Eligibility {
 /// survivor rebinds within the election interval after an owner dies.
 #[cfg(unix)]
 pub fn serve_is_live(cas_root: &Path) -> bool {
-    std::os::unix::net::UnixStream::connect((super::HubRuntimeHooks::default().socket_path)(cas_root)).is_ok()
+    std::os::unix::net::UnixStream::connect(cas_sessions::daemon_socket::socket_path(cas_root)).is_ok()
 }
 
 #[cfg(not(unix))]

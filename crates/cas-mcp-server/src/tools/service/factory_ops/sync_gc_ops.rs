@@ -480,7 +480,7 @@ impl CasService {
             host_registry_pids.len(),
             orphan_processes.processes.len(),
             orphan_processes.servers.len(),
-            Application::reapable_count(&orphan_processes),
+            orphan_processes.reapable_count(),
         ));
         // cas-c634: reminders whose issuer and recipient are both gone; no
         // live agent would otherwise see them held or expiring.
@@ -521,7 +521,7 @@ impl CasService {
         // after the store-backed inventories, they can no longer shift the
         // line offsets of those inventories' rows from one page to the next.
         let mut host = String::new();
-        host.push_str(&Application::render_orphans(&orphan_processes));
+        host.push_str(&orphan_processes.render());
         host.push_str(&crate::factory_target_cache::scratch::render_until(&self.inner.cas_root, false, Some(report_deadline)));
         // cas-baa8: caches factory.scratch_root moved off the checkout.
         host.push_str(&crate::factory_scratch::render_relocated_until(
@@ -606,7 +606,7 @@ impl CasService {
                     record.worker_name,
                     record.factory_session,
                     record.pgid,
-                    Application::group_age(record).as_secs(),
+                    process_groups::age(record).as_secs(),
                 ));
             }
             out.push_str(
@@ -783,9 +783,9 @@ impl CasService {
 
         // Dead/recycled records are safe to discard. Live groups are reaped
         // only through gc_cleanup's existing explicit force gate.
-        for record in Application::process_groups(&self.inner.cas_root).unwrap_or_default() {
-            if Application::group_is_stale(&record)
-                && Application::untrack_group(&self.inner.cas_root, record.pgid).is_ok()
+        for record in process_groups::list(&self.inner.cas_root).unwrap_or_default() {
+            if group_is_stale(&record)
+                && process_groups::untrack(&self.inner.cas_root, record.pgid).is_ok()
             {
                 stale_process_group_records_removed += 1;
             }
@@ -1050,9 +1050,9 @@ impl CasService {
         // Always show WHY a candidate was left alone — a silently filtered
         // orphan is indistinguishable from one Cassy never saw, and that is the
         // difference between "the port is free" and a wasted morning.
-        if !Application::orphans_empty(&orphan_processes) {
+        if !(orphan_processes.processes.is_empty() && orphan_processes.servers.is_empty()) {
             output.push('\n');
-            output.push_str(&Application::render_orphans(&orphan_processes));
+            output.push_str(&orphan_processes.render());
         }
         if !req.force.unwrap_or(false) && !orphan_process_groups.is_empty() {
             output.push_str(&format!(

@@ -1,7 +1,7 @@
 //! Component system for Cassy CLI output
 //!
 //! Two-tier architecture:
-//! - **Renderable**: Static output (tables, lists, status displays)
+//! - **Renderable**: Static output (tables, status displays)
 //! - **Component**: Interactive Elm Architecture (select menus, wizards)
 //!
 //! The **Formatter** handles all styled output, auto-detecting TTY/piped/NO_COLOR
@@ -12,11 +12,7 @@
 pub mod formatter;
 pub mod header;
 pub mod key_value;
-pub mod layout;
-pub mod list;
-pub mod panel;
 pub mod program;
-pub mod progress;
 #[cfg(test)]
 mod snapshot_tests;
 pub mod spinner;
@@ -25,7 +21,6 @@ pub mod table;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_helpers;
 pub mod traits;
-pub mod tree;
 
 pub use formatter::{
     Formatter, OutputMode, Verdict, ascii_fallback, locale_is_utf8, terminal_width,
@@ -33,13 +28,8 @@ pub use formatter::{
 };
 pub use header::{Header, Level};
 pub use key_value::KeyValue;
-pub use layout::{Column, Divider, DividerStyle, Row};
-pub use list::{BulletStyle, List, ListItem};
-pub use panel::Panel;
 pub use program::{ProgramConfig, clear_inline, render_inline_view, rerender_inline, run};
-pub use progress::{ProgressBar, ProgressBarMsg};
 pub use spinner::{Spinner, SpinnerMsg, SpinnerStyle};
-pub use status_line::{Status, StatusGroup, StatusLine};
+pub use status_line::{Status, StatusLine};
 pub use table::{Align, Border, Table, Width};
 pub use traits::{Action, Component, Renderable};
-pub use tree::Tree;

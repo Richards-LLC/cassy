@@ -10,12 +10,6 @@ fn concurrent_suites_need_distinct_scopes_to_reap_only_their_own_leader() {
     real::concurrent_suites_need_distinct_scopes_to_reap_only_their_own_leader();
 }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn parses_linux_process_group_from_stat_with_spaces_in_comm() {
-    real::parses_linux_process_group_from_stat_with_spaces_in_comm();
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn reap_kills_a_synthetic_long_lived_process_group() {

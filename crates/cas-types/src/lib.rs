@@ -77,6 +77,7 @@ mod skill;
 mod sort;
 mod spec;
 mod task;
+mod task_baseline;
 mod theme_config;
 mod verification;
 mod worktree;
@@ -86,7 +87,7 @@ pub use agent::{
     Agent, AgentCapability, AgentRole, AgentStatus, AgentType, DEFAULT_HEARTBEAT_INTERVAL_SECS,
     DEFAULT_HEARTBEAT_TIMEOUT_SECS, DEFAULT_LEASE_DURATION_SECS, DEFAULT_MAX_CONCURRENT_TASKS,
 };
-pub use artifact::{ARTIFACT_MAX_BYTES, ArtifactRef, ArtifactStatus};
+pub use artifact::{ARTIFACT_MAX_BYTES, ArtifactRef};
 pub use commit_link::{CommitLink, LINK_METHOD_HOOK_OBSERVED};
 pub use delivery::{
     WorkerCompletionReceipt, WorkerCompletionReceiptInput, WorkerDeliveryEvent,
@@ -113,7 +114,7 @@ pub use public_identifier::{
 };
 pub use qa_pass::{QA_PASS_WITHDRAWN_PREFIX, QaPass, QaPassState, QaVerdict};
 pub use recording::{
-    Recording, RecordingAgent, RecordingEvent, RecordingEventType, RecordingQuery,
+    Recording, RecordingAgent, RecordingEvent, RecordingEventType,
 };
 pub use rule::{
     OperatorRuleAuthority, Rule, RuleApprovalReceipt, RuleCategory, RuleStatus, StakeholderAttribution,
@@ -126,7 +127,7 @@ pub use search_manifest::{
 pub use session::{Session, SessionOutcome};
 pub use skill::{Skill, SkillHookConfig, SkillHookEntry, SkillHooks, SkillStatus, SkillType};
 pub use sort::{
-    EntrySortField, EntrySortOptions, SearchSortField, SearchSortOptions, SortOrder, TaskSortField,
+    EntrySortField, EntrySortOptions, SortOrder, TaskSortField,
     TaskSortOptions,
 };
 pub use spec::{Spec, SpecStatus, SpecType};
@@ -138,6 +139,7 @@ pub use task::{
     normalize_proof_targets, parse_proof_targets, proof_targets_to_string,
     validate_task_execution_state,
 };
+pub use task_baseline::TaskBaseline;
 pub use theme_config::{ThemeConfig, ThemeMode, ThemeVariant};
 pub use verification::{
     FindingLikelihood, FindingReach, FindingSeverity, FindingTriage, IssueSeverity, ReviewImpact, PeerPremergeAttestation, PeerPremergeReceipt, RepositoryProofBoundary, Verification, VerificationDispatch,

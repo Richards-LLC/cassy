@@ -55,7 +55,6 @@ cas-mux = { path = "../crates/cas-mux" }
 cas-recording = { path = "../crates/cas-recording" }
 
 # Factory protocol (WebSocket message types)
-cas-factory-protocol = { path = "../crates/cas-factory-protocol" }
 
 # Factory orchestration
 cas-factory = { path = "../crates/cas-factory" }
@@ -80,6 +79,7 @@ cas-cloud = { path = "../crates/cas-cloud" }
 cas-factory-ops = { path = "../crates/cas-factory-ops" }
 cas-workflow = { path = "../crates/cas-workflow" }
 cas-delivery = { path = "../crates/cas-delivery" }
+cas-sessions = { path = "../crates/cas-sessions" }
 cas-factory-runtime = { path = "../crates/cas-factory-runtime" }
 cas-hooks = { path = "../crates/cas-hooks" }
 # MCP server: `cas serve`, tool dispatch and the embedded maintenance daemon.
@@ -273,6 +273,7 @@ cas-cloud = { path = "../crates/cas-cloud", features = ["test-support"] }
 cas-factory-ops = { path = "../crates/cas-factory-ops", features = ["test-support"] }
 cas-workflow = { path = "../crates/cas-workflow", features = ["test-support"] }
 cas-delivery = { path = "../crates/cas-delivery", features = ["test-support"] }
+cas-sessions = { path = "../crates/cas-sessions", features = ["test-support"] }
 cas-factory-runtime = { path = "../crates/cas-factory-runtime", features = ["test-support"] }
 cas-hooks = { path = "../crates/cas-hooks", features = ["test-support"] }
 cas-mcp-server = { path = "../crates/cas-mcp-server", features = ["test-support"] }
@@ -290,9 +291,6 @@ chrono = { version = "0.4", features = ["serde"] }
 # Parametrized tests and fixtures
 rstest = "0.24"
 tower = { version = "0.5", features = ["util"] }
-
-# Property-based testing
-proptest = "1.5"
 
 # Benchmarking
 criterion = { version = "0.5", features = ["html_reports"] }
@@ -343,7 +341,3 @@ path = "tests/e2e_test.rs"
 [[test]]
 name = "mcp_tools_test"
 path = "tests/mcp_tools_test.rs"
-
-[[test]]
-name = "proptest_test"
-path = "tests/proptest_test.rs"

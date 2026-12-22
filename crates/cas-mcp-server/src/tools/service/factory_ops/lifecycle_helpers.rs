@@ -530,12 +530,12 @@ pub(super) fn factory_provision_build_compatibility(
     provisioner_build: Option<&str>,
 ) -> FactoryProvisionBuildCheck {
     let session_arg = shell_words::quote(session);
-    let metadata_path = Application::metadata_path(session);
+    let metadata_path = cas_sessions::session::metadata_path(session);
     let raw = match std::fs::read_to_string(&metadata_path) {
         Ok(raw) => raw,
         Err(_) => return FactoryProvisionBuildCheck::Skipped("session build metadata unavailable"),
     };
-    let metadata = match Application::decode_session_metadata(&raw) {
+    let metadata = match serde_json::from_str::<SessionMetadata>(&raw) {
         Ok(metadata) => metadata,
         Err(_) => return FactoryProvisionBuildCheck::Skipped("session build metadata invalid"),
     };
@@ -547,8 +547,8 @@ pub(super) fn factory_provision_build_compatibility(
     // Judge the file that will actually run; an unreadable pin falls back to
     // the installed probe below. On Linux the pin links the daemon's process
     // image, so it is only probed while that exact daemon is alive.
-    if Application::daemon_identity_is_live(&metadata)
-        && let Some(Ok(pinned)) = Application::pinned_provisioner_build_hash(session)
+    if cas_delivery::factory_wire::session::daemon_identity_is_live(&metadata)
+        && let Some(Ok(pinned)) = cas_sessions::provisioner::pinned_provisioner_build_hash(session)
     {
         return if known_factory_build_id(Some(&pinned)) == Some(daemon_build) {
             FactoryProvisionBuildCheck::Compatible

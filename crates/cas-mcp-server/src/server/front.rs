@@ -1074,13 +1074,11 @@ pub(super) fn release_front_session(
 }
 
 #[cfg(unix)]
-pub(super) async fn run(
-    classify_parent: fn(u32) -> super::parent_watchdog::ParentState,
-) -> Result<()> {
+pub(super) async fn run() -> Result<()> {
     let root = super::runtime::resolve_mcp_serve_root()?;
     let harness_pid = crate::agent_id::mcp_front_harness(std::os::unix::process::parent_id());
     let harness_starttime = crate::daemon::read_pid_starttime(harness_pid);
-    let watchdog = super::parent_watchdog::spawn(classify_parent);
+    let watchdog = super::parent_watchdog::spawn();
     let input = super::pre_initialize_guard::spawn(tokio::io::stdin(), tokio::io::stdout());
     let program = std::env::args_os().next().map(std::path::PathBuf::from)
         .filter(|path| path.is_absolute()).unwrap_or(std::env::current_exe()?);

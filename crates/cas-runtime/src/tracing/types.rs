@@ -251,24 +251,3 @@ pub struct BufferedObservation {
     pub is_error: bool,
     pub timestamp: DateTime<Utc>,
 }
-
-/// Aggregated trace statistics
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TraceStats {
-    pub event_type: TraceEventType,
-    pub count: u64,
-    pub avg_duration_ms: f64,
-    pub success_count: u64,
-    pub failure_count: u64,
-}
-
-impl TraceStats {
-    /// Calculate success rate
-    pub fn success_rate(&self) -> f64 {
-        if self.count == 0 {
-            0.0
-        } else {
-            self.success_count as f64 / self.count as f64
-        }
-    }
-}

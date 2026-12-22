@@ -678,7 +678,7 @@ fn launch_session_blocking(
     };
     // The lock covers both the live-session check and process spawn. A pending
     // name bridges the period before the daemon writes its metadata.
-    let sessions = match factory_host().list_sessions() {
+    let sessions = match cas_sessions::session::SessionManager::new().list_sessions() {
         Ok(sessions) => sessions,
         Err(error) => {
             return launch_error(
@@ -708,7 +708,7 @@ fn launch_session_blocking(
     if let Some((name, started, profile)) = pending.get(&root) {
         // A start that already ended (a refused supervisor leaves a receipt) no longer holds the project.
         let ended = !sessions.iter().any(|session| &session.name == name && session.is_running)
-            && factory_host().recorded_birth(name).is_some();
+            && cas_sessions::session::SessionManager::new().recorded_birth(name).is_some();
         if started.elapsed() < Duration::from_secs(90) && !ended {
             return (
                 StatusCode::ACCEPTED,
@@ -751,9 +751,9 @@ fn launch_session_blocking(
     }
     let name = request
         .name
-        .unwrap_or_else(|| factory_host().generate_session_name());
+        .unwrap_or_else(|| cas_sessions::session::generate_session_name(None));
     if sessions.iter().any(|session| session.name == name)
-        || factory_host().metadata_exists(&name)
+        || cas_sessions::session::metadata_path(&name).exists()
     {
         return launch_error(
             StatusCode::CONFLICT,
@@ -800,7 +800,7 @@ fn launch_session_blocking(
             );
         }
     };
-    let log_path = factory_host().daemon_log_path(&name);
+    let log_path = cas_sessions::session::daemon_log_path(&name);
     if let Some(parent) = log_path.parent() {
         if let Err(error) = std::fs::create_dir_all(parent) {
             return launch_error(
@@ -1024,18 +1024,18 @@ fn spawn_factory_daemon(
         });
         if !stopped {
             let _ = child.kill(); let _ = child.wait();
-            factory_host().remove_scope(&scope);
+            cas_sessions::cgroup::remove_scope(&scope);
             anyhow::bail!("factory launch barrier did not stop before exec");
         }
         if let Err(error) = factory_host().add_pid(&scope, pid) {
             let _ = child.kill(); let _ = child.wait();
-            factory_host().remove_scope(&scope);
+            cas_sessions::cgroup::remove_scope(&scope);
             return Err(error.into());
         }
         if unsafe { libc::kill(pid as i32, libc::SIGCONT) } != 0 {
             let error = std::io::Error::last_os_error();
             let _ = child.kill(); let _ = child.wait();
-            factory_host().remove_scope(&scope);
+            cas_sessions::cgroup::remove_scope(&scope);
             return Err(error.into());
         }
         if let Some(store) = crate::hub::DaemonExitEvidenceStore::default_for_user() {

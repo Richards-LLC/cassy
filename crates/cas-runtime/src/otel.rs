@@ -124,85 +124,11 @@ impl OtelContext {
         Ok(())
     }
 
-    /// Convert to OTEL_RESOURCE_ATTRIBUTES format
-    ///
-    /// Returns a string in the format: key1=value1,key2=value2,...
-    pub fn to_resource_attributes(&self) -> String {
-        let mut attrs = Vec::new();
-
-        // Standard service attributes
-        attrs.push(("service.name".to_string(), "claude-code".to_string()));
-
-        if let Some(ref version) = self.cas_version {
-            attrs.push(("service.version".to_string(), version.clone()));
-        }
-
-        // Cassy-specific attributes
-        if let Some(ref session_id) = self.session_id {
-            attrs.push(("cas.session_id".to_string(), session_id.clone()));
-        }
-
-        if let Some(ref agent_id) = self.agent_id {
-            attrs.push(("cas.agent_id".to_string(), agent_id.clone()));
-        }
-
-        if let Some(ref task_id) = self.task_id {
-            attrs.push(("cas.task_id".to_string(), task_id.clone()));
-        }
-
-        if let Some(ref project_id) = self.project_id {
-            attrs.push(("cas.project_id".to_string(), project_id.clone()));
-        }
-
-        if let Some(ref project_path) = self.project_path {
-            attrs.push(("cas.project_path".to_string(), project_path.clone()));
-        }
-
-        if let Some(ref mode) = self.permission_mode {
-            attrs.push(("cas.permission_mode".to_string(), mode.clone()));
-        }
-
-        // Custom attributes
-        for (key, value) in &self.custom_attributes {
-            attrs.push((format!("cas.{key}"), value.clone()));
-        }
-
-        // Format as key=value pairs, escaping special characters
-        attrs
-            .into_iter()
-            .map(|(k, v)| format!("{}={}", k, escape_attribute_value(&v)))
-            .collect::<Vec<_>>()
-            .join(",")
-    }
-
     /// Update the current task ID in the context file
     pub fn update_task_id(cas_root: &Path, task_id: Option<&str>) -> std::io::Result<()> {
         let mut ctx = Self::read(cas_root).unwrap_or_default();
         ctx.task_id = task_id.map(String::from);
         ctx.write(cas_root)
-    }
-}
-
-/// Escape special characters in OTEL attribute values
-fn escape_attribute_value(value: &str) -> String {
-    // OTEL attribute values in the environment variable format need escaping
-    // for commas and equals signs
-    value
-        .replace('\\', "\\\\")
-        .replace(',', "\\,")
-        .replace('=', "\\=")
-}
-
-/// Get the current OTEL context from the .cas directory
-pub fn get_otel_context(cas_root: &Path) -> Option<OtelContext> {
-    OtelContext::read(cas_root).ok()
-}
-
-/// Generate OTEL_RESOURCE_ATTRIBUTES value for the current context
-pub fn get_resource_attributes(cas_root: &Path) -> String {
-    match OtelContext::read(cas_root) {
-        Ok(ctx) => ctx.to_resource_attributes(),
-        Err(_) => "service.name=claude-code".to_string(),
     }
 }
 
@@ -221,30 +147,6 @@ mod tests {
         assert_eq!(ctx.session_id, Some("session-123".to_string()));
         assert_eq!(ctx.agent_id, Some("agent-abc".to_string()));
         assert_eq!(ctx.task_id, Some("cas-1234".to_string()));
-    }
-
-    #[test]
-    fn test_to_resource_attributes() {
-        let ctx = OtelContext::new("sess-123".to_string())
-            .with_agent_id(Some("agent-abc".to_string()))
-            .with_task_id(Some("cas-5678".to_string()));
-
-        let attrs = ctx.to_resource_attributes();
-
-        assert!(attrs.contains("service.name=claude-code"));
-        assert!(attrs.contains("cas.session_id=sess-123"));
-        assert!(attrs.contains("cas.agent_id=agent-abc"));
-        assert!(attrs.contains("cas.task_id=cas-5678"));
-    }
-
-    #[test]
-    fn test_escape_special_characters() {
-        let ctx = OtelContext::new("session".to_string())
-            .with_project_path(Some("/path/with,comma".to_string()));
-
-        let attrs = ctx.to_resource_attributes();
-
-        assert!(attrs.contains("cas.project_path=/path/with\\,comma"));
     }
 
     #[test]

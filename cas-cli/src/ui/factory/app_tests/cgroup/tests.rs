@@ -21,26 +21,6 @@ fn killing_a_missing_scope_is_a_no_op() {
 }
 
 #[test]
-fn listening_ports_are_read_from_proc_net_tcp() {
-    real::listening_ports_are_read_from_proc_net_tcp();
-}
-
-#[test]
-fn own_cgroup_path_reads_the_v2_line_only() {
-    real::own_cgroup_path_reads_the_v2_line_only();
-}
-
-#[test]
-fn private_server_scope_remains_owned_when_nested_under_plain_caller() {
-    real::private_server_scope_remains_owned_when_nested_under_plain_caller();
-}
-
-#[test]
-fn private_server_scope_remains_owned_when_nested_under_worker() {
-    real::private_server_scope_remains_owned_when_nested_under_worker();
-}
-
-#[test]
 fn procs_parsing_tolerates_blank_and_partial_reads() {
     real::procs_parsing_tolerates_blank_and_partial_reads();
 }
@@ -53,14 +33,4 @@ fn reap_summary_names_pids_comms_and_ports() {
 #[test]
 fn scope_names_cannot_escape_the_parent_directory() {
     real::scope_names_cannot_escape_the_parent_directory();
-}
-
-#[test]
-fn shared_scope_root_ascends_out_of_cassy_worker_and_server_scopes() {
-    real::shared_scope_root_ascends_out_of_cassy_worker_and_server_scopes();
-}
-
-#[test]
-fn socket_inode_is_extracted_from_the_fd_link() {
-    real::socket_inode_is_extracted_from_the_fd_link();
 }

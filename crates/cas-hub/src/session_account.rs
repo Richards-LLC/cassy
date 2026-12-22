@@ -226,8 +226,6 @@ mod tests {
 
     fn test_hooks() -> HubRuntimeHooks {
         HubRuntimeHooks {
-            #[cfg(unix)]
-            socket_path: |p| p.to_path_buf(),
             authoritative_agents: |agents| agents,
             worker_stale_secs: 30,
             quality_reports: |_, _| Ok(serde_json::Value::Null),

@@ -20,7 +20,6 @@ zstd = "0.13"
 tar = "0.4"
 dirs = "6"
 tracing = "0.1"
-memmap2 = "0.9"
 tempfile = "3"
 
 [dev-dependencies]

@@ -2,7 +2,7 @@ use chrono::{Duration, Utc};
 use std::sync::Arc;
 
 use crate::daemon::decay::apply_memory_decay;
-use crate::daemon::{CodeIndexResult, DaemonConfig, DaemonStatus, WatchEvent};
+use crate::daemon::{DaemonConfig, DaemonStatus, WatchEvent};
 use crate::store::Store;
 use crate::store::mock::MockStore;
 use crate::types::{Entry, EntryType, MemoryTier};
@@ -384,17 +384,6 @@ fn test_observation_in_cold_stays_cold() {
 
     let updated = store.get("obs-001").unwrap();
     assert_eq!(updated.memory_tier, MemoryTier::Cold);
-}
-
-#[test]
-fn test_code_index_result_tracks_deletions() {
-    let result = CodeIndexResult {
-        files_deleted: 5,
-        files_indexed: 10,
-        ..Default::default()
-    };
-    assert_eq!(result.files_deleted, 5);
-    assert_eq!(result.files_indexed, 10);
 }
 
 /// cas-f207: one retention run trims aged prompt transcripts, deletes aged

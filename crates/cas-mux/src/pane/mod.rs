@@ -485,12 +485,6 @@ pub struct Pane {
     /// Optional recording writer for session capture
     recorder: Option<Arc<Mutex<RecordingWriter>>>,
     handoff_recording_path: Option<PathBuf>,
-    /// Whether to force all rows dirty on next take (for new client sync)
-    force_all_dirty: bool,
-    /// Last known total scrollback lines (for scroll detection)
-    pub(crate) last_total_scrollback: u32,
-    /// Sequence counter for incremental updates (pane-scoped)
-    pub(crate) seq_counter: u64,
     /// Whether the user has scrolled up from the bottom
     user_scrolled: bool,
     /// Number of new output lines received while user was scrolled up
@@ -606,7 +600,6 @@ impl Pane {
         let id = id.into();
         let mut terminal = Terminal::new(rows, cols).map_err(|e| Error::terminal(e.to_string()))?;
         terminal.set_default_colors(Rgb { r: 0, g: 0, b: 0 }, Rgb { r: 0, g: 0, b: 0 });
-        let info = terminal.scrollback_info();
         Ok(Self {
             title: title.into(),
             id,
@@ -622,9 +615,6 @@ impl Pane {
             cols,
             recorder: None,
             handoff_recording_path: None,
-            force_all_dirty: true,
-            last_total_scrollback: info.total_scrollback,
-            seq_counter: 0,
             user_scrolled: false,
             new_lines_below: 0,
             drain_buf: Vec::with_capacity(65536),
@@ -1024,14 +1014,6 @@ impl Pane {
 
     pub fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
-    }
-
-    pub fn mark_all_dirty(&mut self) {
-        self.force_all_dirty = true;
-    }
-
-    pub(crate) fn take_force_all_dirty(&mut self) -> bool {
-        std::mem::take(&mut self.force_all_dirty)
     }
 
     pub fn has_exited(&self) -> bool {

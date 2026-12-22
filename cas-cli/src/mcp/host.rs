@@ -8,7 +8,7 @@ use cas_core::hooks::{HookInput, HookOutput};
 use cas_mcp_server::host::{HostFuture, McpAppHost};
 use cas_types::{DeliveryMode, Scope, Task};
 
-use cas_mcp_server::server::{ServerHooks, parent_watchdog::ParentState};
+use cas_mcp_server::server::ServerHooks;
 use super::tools::core::workflow::premerge_verification::automatic::{ANSWER_QUIET, DispatchTiming};
 #[cfg(unix)]
 use super::tools::core::workflow::premerge_verification::LaunchError;
@@ -20,7 +20,7 @@ use crate::ops::fleet::{self, FocusEpic, OperationError};
 use crate::ui::factory::daemon::runtime::lifecycle::{
     DISPATCH_CEILING, DISPATCH_EXTENSION, DISPATCH_EXTENSION_LEAD,
 };
-use crate::ui::factory::{SessionManager, daemon::runtime::ci_watch, orphan_gc, process_groups};
+use crate::ui::factory::{SessionManager, daemon::runtime::ci_watch, process_groups};
 use crate::worktree::GitOperations;
 use crate::worktree::git::PorcelainEntry;
 
@@ -207,11 +207,6 @@ async fn reap_worker_groups(
 }
 
 pub(super) const SERVER_HOOKS: ServerHooks = ServerHooks {
-    classify_parent: |pid| match orphan_gc::parent_state(pid) {
-        orphan_gc::ParentState::Alive => ParentState::Alive,
-        orphan_gc::ParentState::Reaped => ParentState::Reaped,
-        orphan_gc::ParentState::Gone => ParentState::Gone,
-    },
     #[cfg(unix)]
     format_error: crate::cli::human_error_message,
     #[cfg(feature = "mcp-proxy")]

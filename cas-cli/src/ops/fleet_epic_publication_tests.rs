@@ -315,7 +315,10 @@ fn cas_bfa1_round3_focus_refuses_deleted_local_and_remote_lane() {
                 format!("peer-{host}")
             });
             tasks
-                .update(&serde_json::from_value(wire).unwrap())
+                .update_if_current(
+                    &serde_json::from_value(wire).unwrap(),
+                    &tasks.get(&epic.id).unwrap(),
+                )
                 .unwrap();
             let receipt = focus(root);
             // pin: source identity chooses restore advice, while peers must publish.

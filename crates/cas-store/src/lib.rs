@@ -74,7 +74,6 @@ mod hash_id;
 mod history_provenance;
 mod history_store;
 mod knowledge_store;
-pub mod layered;
 mod loop_store;
 pub mod markdown;
 mod prompt_queue_store;
@@ -402,7 +401,6 @@ pub use commit_link_store::{
 };
 
 // Core stores
-pub use layered::{LayeredEntryStore, LayeredRuleStore, LayeredSkillStore};
 pub use markdown::{MarkdownRuleStore, MarkdownStore};
 pub use skill_store::{SKILL_SCHEMA, SqliteSkillStore};
 pub use spec_store::{SpecStore, SqliteSpecStore};
@@ -880,6 +878,14 @@ pub trait TaskStore: Send + Sync {
     /// blocks and append missing incoming blocks. Read the current row before
     /// intentionally replacing notes; guarded and replicated writes use their
     /// existing compare-and-swap contract.
+    ///
+    /// Every other field is saved only if it differs from the row `task` was
+    /// read from (cas-d209), so an edit made meanwhile stays. A field both
+    /// sides changed to different values refuses the save and is named, and so
+    /// is moving a task to in progress after its assignee changed. Saving an
+    /// unmodified older copy therefore does not restore it. A task that
+    /// was not read from the store is refused if it differs from the row;
+    /// `update_if_current` takes one. Replicated writes still replace the row.
     ///
     /// cas-ec74: deriving a lifecycle-notification occurrence from
     /// `task.updated_at` after calling `update()` compares two different clock

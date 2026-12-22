@@ -116,39 +116,6 @@ impl Renderable for StatusLine {
     }
 }
 
-/// Render multiple status lines as a batch.
-pub struct StatusGroup {
-    lines: Vec<StatusLine>,
-}
-
-impl StatusGroup {
-    /// Create a new empty status group.
-    pub fn new() -> Self {
-        Self { lines: Vec::new() }
-    }
-
-    /// Append a status line to the group.
-    pub fn push(mut self, line: StatusLine) -> Self {
-        self.lines.push(line);
-        self
-    }
-}
-
-impl Default for StatusGroup {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Renderable for StatusGroup {
-    fn render(&self, fmt: &mut Formatter) -> io::Result<()> {
-        for line in &self.lines {
-            line.render(fmt)?;
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,51 +203,6 @@ mod tests {
         let output = String::from_utf8(buf).unwrap();
         assert!(output.contains("\x1b["));
         assert!(output.contains("bad"));
-    }
-
-    #[test]
-    fn test_status_group_plain() {
-        let mut buf = Vec::new();
-        {
-            let mut fmt = Formatter::plain(&mut buf);
-            StatusGroup::new()
-                .push(StatusLine::success("step 1"))
-                .push(StatusLine::success("step 2"))
-                .push(StatusLine::error("step 3"))
-                .render(&mut fmt)
-                .unwrap();
-        }
-        let output = String::from_utf8(buf).unwrap();
-        assert_eq!(output, "[OK] step 1\n[OK] step 2\n[ERROR] step 3\n");
-    }
-
-    #[test]
-    fn test_status_group_styled() {
-        let theme = ActiveTheme::default_dark();
-        let mut buf = Vec::new();
-        {
-            let mut fmt = Formatter::styled(&mut buf, theme);
-            StatusGroup::new()
-                .push(StatusLine::info("a"))
-                .push(StatusLine::warning("b"))
-                .render(&mut fmt)
-                .unwrap();
-        }
-        let output = String::from_utf8(buf).unwrap();
-        assert!(output.contains("a"));
-        assert!(output.contains("b"));
-        assert!(output.contains("\x1b["));
-    }
-
-    #[test]
-    fn test_status_group_empty() {
-        let mut buf = Vec::new();
-        {
-            let mut fmt = Formatter::plain(&mut buf);
-            StatusGroup::new().render(&mut fmt).unwrap();
-        }
-        let output = String::from_utf8(buf).unwrap();
-        assert!(output.is_empty());
     }
 
     #[test]

@@ -5,7 +5,8 @@ pub use cas_factory_runtime::factory::relay_token::*;
 use std::path::{Path, PathBuf};
 
 use super::model_catalog::{self, ModelList};
-use super::{EndedSession, SessionInfo, SessionManager, SessionMetadata};
+#[cfg(test)]
+use super::{SessionInfo, SessionManager, SessionMetadata};
 use crate::hub::factory_hooks::HubFactoryHooks;
 use cas_mux::SupervisorCli;
 use std::io;
@@ -37,57 +38,12 @@ mod hub_host_load_time_install {
 }
 
 impl HubFactoryHooks for HubFactoryHost {
-    fn list_sessions(&self) -> io::Result<Vec<SessionInfo>> {
-        SessionManager::new().list_sessions()
-    }
-
-    fn sessions_with_ends(&self) -> io::Result<(Vec<SessionInfo>, Vec<EndedSession>)> {
-        let manager = SessionManager::new();
-        Ok((manager.list_sessions()?, manager.ended_sessions()?))
-    }
-
-    fn list_sessions_read_only(&self, home: &Path) -> io::Result<Vec<SessionInfo>> {
-        SessionManager::for_home_read_only(home).list_sessions_read_only()
-    }
-
-    fn recorded_birth(&self, session: &str) -> Option<SessionMetadata> {
-        SessionManager::new().recorded_birth(session)
-    }
-
-    fn relay_token(&self, root: &Path, session: &str) -> Option<String> {
-        read(root, session)
-    }
-
-    fn upstream_request(
-        &self,
-        port: u16,
-        token: Option<&str>,
-    ) -> anyhow::Result<HandshakeRequest> {
-        upstream_request(port, token)
-    }
-
     fn wake_daemon_after_enqueue(&self, root: &Path) {
         super::daemon::runtime::delivery::wake_daemon_after_enqueue(root);
     }
 
     fn model_list(&self, cli: SupervisorCli, dir: Option<&Path>, gateway_root: Option<&Path>) -> Option<ModelList> {
         model_catalog::session_model_list(cli, dir, gateway_root, std::time::Duration::from_secs(15))
-    }
-
-    fn valid_session_name(&self, name: &str) -> bool {
-        super::valid_session_name(name)
-    }
-
-    fn generate_session_name(&self) -> String {
-        super::generate_session_name(None)
-    }
-
-    fn metadata_exists(&self, name: &str) -> bool {
-        super::metadata_path(name).exists()
-    }
-
-    fn daemon_log_path(&self, name: &str) -> PathBuf {
-        super::daemon_log_path(name)
     }
 
     #[cfg(target_os = "linux")]
@@ -106,11 +62,6 @@ impl HubFactoryHooks for HubFactoryHost {
     #[cfg(target_os = "linux")]
     fn add_pid(&self, scope: &Path, pid: u32) -> io::Result<()> {
         super::cgroup::add_pid(scope, pid)
-    }
-
-    #[cfg(target_os = "linux")]
-    fn remove_scope(&self, scope: &Path) {
-        super::cgroup::remove_scope(scope);
     }
 }
 

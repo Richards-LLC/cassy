@@ -12287,6 +12287,14 @@ async fn test_clean_idle_worker_behind_target_assigns_and_starts_cas_c54f() {
         let task_b = child_task_of_epic(&env, "cas-3b7c", "work needing fresh base");
         let store = env.task_store();
         let mut targeted = store.get(&task_b).unwrap();
+        // Puts a chosen state back over whatever the store holds now.
+        let restore = |row: &Task| {
+            let mut now = store.get(&row.id).unwrap();
+            now.status = row.status;
+            now.assignee = row.assignee.clone();
+            now.deliverables = row.deliverables.clone();
+            store.update(&now).unwrap();
+        };
         targeted.deliverables.work_target = Some(WorkTarget {
             repo_selector: "project:c54f-fixture".to_string(),
             target_branch: "epic/foreign".to_string(),
@@ -12332,7 +12340,7 @@ async fn test_clean_idle_worker_behind_target_assigns_and_starts_cas_c54f() {
             "the assignment check excludes untracked files and cannot claim a clean worktree: {beside}");
         assert!(worker_path.join("untracked-draft.txt").exists());
         std::fs::remove_file(worker_path.join("untracked-draft.txt")).unwrap();
-        store.update(&targeted).unwrap();
+        restore(&targeted);
         git_stdout(&worker_path, &["reset", "--hard", &clean_tip]);
 
         let blocked_assignment: cas_mcp::TaskRequest = serde_json::from_value(serde_json::json!({
@@ -12366,13 +12374,13 @@ async fn test_clean_idle_worker_behind_target_assigns_and_starts_cas_c54f() {
             } else {
                 Vec::new()
             };
-            store.update(&candidate).unwrap();
+            restore(&candidate);
             let refused = assign(&env, &task_b, assignee).await.expect_err(label);
             assert!(refused.contains("commits behind"), "{label}: {refused}");
             assert!(store.get(&task_b).unwrap().assignee.is_none());
             assert_eq!(git_stdout(&worker_path, &["rev-parse", "HEAD"]), head);
         }
-        store.update(&targeted).unwrap();
+        restore(&targeted);
 
         // A valid checkout for a different project must be refused before reset.
         let foreign = FactoryTestEnv::new();
@@ -12752,6 +12760,7 @@ async fn test_supervisor_override_audits_a_stale_worker_assignment_cas_0a69() {
     );
 
     // A worker cannot use the same escape hatch, even with a reason.
+    let mut task = tasks.get(&task_id).unwrap();
     task.assignee = None;
     tasks.update(&task).unwrap();
     let worker_core = CasCore::with_daemon(env.cas_root.clone(), None, None);
@@ -12780,6 +12789,7 @@ async fn test_supervisor_override_audits_a_stale_worker_assignment_cas_0a69() {
         (format!("factory/{worker}-{task_id}"), false),
     ] {
         git_stdout(&worker_path, &["checkout", "-B", &branch]);
+        let mut task = tasks.get(&task_id).unwrap();
         task.status = TaskStatus::Open;
         task.assignee = None;
         tasks.update(&task).unwrap();
@@ -12915,7 +12925,10 @@ async fn test_review_hold_resume_preserves_own_commits_refuses_foreign_cas_5eb1a
     ] {
         git_stdout(&worker_path, &["reset", "--hard", &base]);
         git_stdout(env.cas_root.parent().unwrap(), &["reset", "--hard", &base]);
-        env.task_store().update(&task).unwrap();
+        let mut reset = env.task_store().get(&task.id).unwrap();
+        reset.status = task.status;
+        reset.deliverables = task.deliverables.clone();
+        env.task_store().update(&reset).unwrap();
         if after == "unattributed-local-pin" {
             std::fs::create_dir_all(worker_path.join(".cas")).unwrap();
             std::fs::write(

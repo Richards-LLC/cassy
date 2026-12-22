@@ -17,13 +17,6 @@ const MINION_WORKERS: &[&str] = &[
 
 const MINION_SUPERVISORS: &[&str] = &["gru", "dru", "nefario"];
 
-/// Generate a single minion worker name (e.g., "kevin", "stuart")
-pub fn generate_minion() -> String {
-    let mut rng = rand::rng();
-    let name = MINION_WORKERS.choose(&mut rng).unwrap_or(&"bob");
-    (*name).to_string()
-}
-
 /// Generate a minion supervisor name
 pub fn generate_minion_supervisor() -> String {
     let mut rng = rand::rng();
@@ -182,15 +175,6 @@ mod tests {
         // Should not panic even with large count
         let names = generate_unique(100, &|_| false);
         assert_eq!(names.len(), 100);
-    }
-
-    #[test]
-    fn test_generate_minion_returns_valid_name() {
-        let name = generate_minion();
-        assert!(
-            MINION_WORKERS.contains(&name.as_str()),
-            "Minion name should be valid: {name}"
-        );
     }
 
     #[test]

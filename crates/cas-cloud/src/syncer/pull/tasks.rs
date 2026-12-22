@@ -1080,7 +1080,7 @@ impl CloudSyncer {
                     team_id.as_deref(), self.cloud_config.team_only && team_id.is_some(),
                 )?.payload)
             }, result,
-        );
+        )?;
         Ok(applied)
     }
 

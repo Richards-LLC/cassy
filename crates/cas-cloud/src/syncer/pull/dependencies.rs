@@ -154,9 +154,8 @@ fn apply_task_dependencies(
                     "pull_deserialize",
                     &reason,
                 ) {
-                    result.errors.push(format!(
-                        "{reason}; could not persist parked row: {parking_error}"
-                    ));
+                    result.retry_row("task_dependency", raw, false,
+                        format!("{reason}; could not persist parked row: {parking_error}"));
                 } else {
                     result.errors.push(reason);
                 }
@@ -168,14 +167,20 @@ fn apply_task_dependencies(
         let dependency = record.dependency();
         let dependency_id = dependency_entity_id(&dependency);
         if is_delete {
-            apply_dependency_tombstone(
+            if let Err(error) = apply_dependency_tombstone(
                 &dependency,
                 &dependency_id,
                 deleted_at,
                 task_store,
                 queue,
                 result,
-            );
+            ) {
+                // An undated delete means "now"; a retry must keep this "now".
+                let mut dated = raw.clone();
+                dated["deleted_at"] = serde_json::json!(deleted_at);
+                result.retry_row("task_dependency", &dated, false,
+                    format!("Task dependency delete error ({dependency_id}): {error}"));
+            }
             continue;
         }
 
@@ -186,9 +191,26 @@ fn apply_task_dependencies(
             continue;
         }
 
-        let from_exists = task_store.get(&dependency.from_id).is_ok();
-        let to_exists = task_store.get(&dependency.to_id).is_ok();
-        if !from_exists || !to_exists {
+        let mut missing = false;
+        let mut waiting = None;
+        for id in [&dependency.from_id, &dependency.to_id] {
+            match task_store.get(id) {
+                Ok(_) => {}
+                Err(cas_store::StoreError::TaskNotFound(_)) => {
+                    missing = true;
+                    if result.failed_rows.iter().any(|failed| failed.entity == "task" && pull_wire_id(&failed.row) == id.as_str()) {
+                        waiting = Some(format!("task {id} is not applied yet"));
+                    }
+                }
+                Err(error) => waiting = Some(error.to_string()),
+            }
+        }
+        if let Some(reason) = waiting {
+            result.retry_row("task_dependency", raw, false,
+                format!("Task dependency upsert error ({dependency_id}): {reason}"));
+            continue;
+        }
+        if missing {
             tracing::warn!(
                 from_id = %dependency.from_id,
                 to_id = %dependency.to_id,
@@ -199,7 +221,7 @@ fn apply_task_dependencies(
         }
 
         if let Err(error) = task_store.add_dependency(&dependency) {
-            result.errors.push(format!(
+            result.retry_row("task_dependency", raw, false, format!(
                 "Task dependency upsert error ({}:{}): {error}",
                 dependency.from_id, dependency.to_id
             ));
@@ -223,43 +245,34 @@ fn apply_dependency_tombstone(
     task_store: &dyn TaskStore,
     queue: &SyncQueue,
     result: &mut SyncResult,
-) {
-    let existed = task_store
-        .get_dependencies(&dependency.from_id)
-        .map(|dependencies| {
-            dependencies.iter().any(|existing| {
-                existing.to_id == dependency.to_id && existing.dep_type == dependency.dep_type
-            })
-        })
-        .unwrap_or(false);
-    if let Err(error) = task_store.remove_dependency_of_type(
+) -> Result<(), CasError> {
+    let existing = task_store
+        .get_dependencies(&dependency.from_id)?
+        .into_iter()
+        .find(|existing| existing.to_id == dependency.to_id && existing.dep_type == dependency.dep_type);
+    // The user recreated the edge after this delete; the newer edge wins.
+    if existing.as_ref().is_some_and(|existing| existing.created_at > deleted_at) {
+        return Ok(());
+    }
+    task_store.remove_dependency_of_type(
         &dependency.from_id,
         &dependency.to_id,
         dependency.dep_type,
-    ) {
-        result.errors.push(format!(
-            "Task dependency delete error ({}:{}): {error}",
-            dependency.from_id, dependency.to_id
-        ));
-        return;
-    }
-    if existed {
+    )?;
+    if existing.is_some() {
         result.deleted_task_dependencies += 1;
     }
-    if let Err(error) = queue.record_dependency_tombstone(
+    queue.record_dependency_tombstone(
         dependency_id,
         &dependency.from_id,
         &dependency.to_id,
         &dependency.dep_type.to_string(),
         deleted_at,
-    ) {
-        result.errors.push(format!(
-            "Task dependency tombstone error ({dependency_id}): {error}"
-        ));
-    }
+    )?;
     // The server refuses a stale resurrection anyway; dropping the queued row
     // stops every future push from retrying a request that cannot succeed.
     let _ = queue.drop_queued_dependency_upsert(dependency_id);
+    Ok(())
 }
 
 #[derive(Debug, Default)]

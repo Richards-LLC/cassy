@@ -2164,6 +2164,20 @@ pub async fn review_outliving_its_daemon_image_is_recorded_once_cas_0e5bcabf() {
             (1, cas_types::VerificationStatus::Rejected, cas_types::VerificationProvenance::TaskVerifier));
         assert_eq!(std::fs::read_to_string(&review.starts).unwrap().lines().count(), 1, "the review ran once");
     }
+
+    // A server that is still waiting submits its own review: no sweep takes it
+    // in the moment between the reviewer's exit and the wait noticing it.
+    let mut review = review_fixture("cas-0e5b-healthy");
+    let (cas_dir, id) = (review.cas_dir.clone(), review.dispatch.id.clone());
+    let wait = mcp().launch_factory_verifier(&cas_dir, SESSION, &id).unwrap().expect("the review starts");
+    until("the reviewer starts", || review.starts.exists()).await;
+    std::io::Write::write_all(&mut review.finish.0, b"finish\n").unwrap();
+    until("the waiting server submits the verdict", || {
+        assert!(mcp().record_ended_reviews(&cas_dir, SESSION).unwrap().is_empty(), "a sweep took a waited-on review");
+        wait.is_finished()
+    }).await;
+    let verdict = cas_store::get_verification_for_dispatch(&cas_dir, &id).unwrap().unwrap();
+    assert_eq!(verdict.status, cas_types::VerificationStatus::Rejected);
 }
 
 /// cas-1be6: every refresh tick queued a reconcile, about 48 ms warm on the

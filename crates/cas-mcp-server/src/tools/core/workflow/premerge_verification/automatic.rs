@@ -996,7 +996,10 @@ pub fn launch_with_runner(
         // Account/login probes, review context and notices may block. The
         // exact dispatch is already claimed, so the merge can return its hold
         // while startup continues; retries cannot launch another verifier.
+        // Held until this thread ends, so a sweep never takes its result.
+        let waiting = own_result(&worker.cas_root, &child.id);
         let result = (|| {
+            waiting.as_ref().map_err(Clone::clone)?;
             let mut prompt = ReviewPrompt::new(&worker, &task, &live)?;
             // Kept even when no reviewer starts; each launch rewrites its own.
             prompt.write_for(cas_mux::SupervisorCli::Claude, &output)?;
@@ -1604,11 +1607,21 @@ fn record_harness(root: &Path, dispatch: &VerificationDispatch, harness: Option<
     }
 }
 
+/// The right to submit one verifier's result. The operating system drops the
+/// lock when its holder's process ends or re-executes itself, so holding it
+/// proves no other thread anywhere still waits on that reviewer.
+fn own_result(root: &Path, verifier: &str) -> Result<std::fs::File, String> {
+    let directory = root.join("locks/verifier-results");
+    std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+    let lock = std::fs::File::create(directory.join(format!("{verifier}.lock"))).map_err(|e| e.to_string())?;
+    fs2::FileExt::try_lock_exclusive(&lock).map_err(|e| format!("verifier result is owned elsewhere: {e}"))?;
+    Ok(lock)
+}
+
 /// cas-0e5bcabf: a server that restarts mid-review loses the thread waiting on
 /// the reviewer, while the reviewer runs on and writes its verdict. Submit
 /// what each of this session's ended reviewers left, as a normal exit would.
-/// The verdict consumes the verifier's one handoff, so concurrent sweeps
-/// record it once; output that holds no verdict leaves the claim to expiry.
+/// Output that holds no verdict leaves the claim to expiry.
 /// A reviewer still running is waited for, and stopped at its deadline.
 /// Returns the threads submitting verdicts.
 #[cfg(unix)]
@@ -1631,11 +1644,13 @@ pub fn record_ended_reviews(root: &Path, session: &str) -> Result<Vec<std::threa
             }
             continue;
         }
+        let Ok(waiting) = own_result(root, &child.id) else { continue };
         let output = harness.output;
         let core = super::factory_launch::owner_core(root, &dispatch.owner_agent_id)?;
         let agents = agents.clone();
         // An approval continues its merge here; keep that off the sweep.
         submitting.push(std::thread::Builder::new().name(format!("verifier-{}", dispatch.task_id)).spawn(move || {
+            let _waiting = waiting;
             let recorded = (|| {
                 // A restarted server's own row goes stale; its verdict still counts.
                 if !child.is_alive() { agents.revive(&child.id).map_err(|e| store_refusal(&e))?; }

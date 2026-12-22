@@ -802,6 +802,9 @@ pub(super) fn has_delivery_commits(
 struct DeliverySelection {
     ranges: Vec<DeliveryRange>,
     excluded_syncs: Vec<String>,
+    /// Merges nothing ties to this task by themselves. A landed merge of the
+    /// task's earlier branch is one when its subject names only branches.
+    unclaimed_merges: Vec<String>,
 }
 
 fn task_delivery_selection(
@@ -901,6 +904,7 @@ fn task_delivery_selection(
         .timestamp()
         .saturating_sub(COMMIT_RECEIPT_CLOCK_SKEW_SECS);
     let mut excluded_syncs = Vec::new();
+    let mut unclaimed_merges = Vec::new();
     let mut selected: Vec<bool> = commits
         .iter()
         .map(|c| {
@@ -908,6 +912,9 @@ fn task_delivery_selection(
                 && !c.foreign
                 && (c.owned || (include_unowned_unmerged && unmerged.contains(&c.sha)))
                 && (in_work_window(window, c.epoch, c.owned) || (historical_receipt && c.owned));
+            if c.merge && !candidate && !c.foreign && c.epoch >= floor {
+                unclaimed_merges.push(c.sha.clone());
+            }
             // cas-2664 (7): a merge whose every non-first parent is already
             // on the target only brings the target into the lane; its tree
             // effect is other tasks' delivered content. Deselecting it also
@@ -977,6 +984,7 @@ fn task_delivery_selection(
     Some(DeliverySelection {
         ranges,
         excluded_syncs,
+        unclaimed_merges,
     })
 }
 
@@ -1143,22 +1151,27 @@ pub fn delivery_own_paths(
     }
     for merge in selection.excluded_syncs {
         paths.extend(crate::qa_pass::merge_edit_paths(repo, &merge).ok()?);
-        paths.extend(own_paths_beside_foreign_work(repo, target, &merge, &window.identity)?);
+        paths.extend(own_paths_brought(repo, target, &merge, &window.identity, true)?);
+    }
+    for merge in selection.unclaimed_merges {
+        paths.extend(own_paths_brought(repo, target, &merge, &window.identity, false)?);
     }
     paths.sort();
     paths.dedup();
     Some(paths)
 }
 
-/// What an excluded merge still brought of this task's own: an earlier branch
-/// of the task that had itself merged the target, or that has since landed.
-/// Commits claiming another task are not the task's, nor are unnamed ones on
-/// the target or the released trunk.
-fn own_paths_beside_foreign_work(
+/// What a merge outside the delivery ranges still brought of this task's own:
+/// an earlier branch of the task that had itself merged the target, or that
+/// has since landed. Commits naming or recorded for the task count. With
+/// `unnamed`, so do commits that claim no task and are on neither the target
+/// nor the released trunk.
+fn own_paths_brought(
     repo: &Path,
     target: &str,
     merge: &str,
     identity: &TaskCommitIdentity,
+    unnamed: bool,
 ) -> Option<Vec<String>> {
     let (parents, first) = (format!("{merge}^@"), format!("^{merge}^1"));
     let brought = git_text(repo, &["log", "--format=%H%x1f%P%x1f%B%x1e", &parents, &first])?;
@@ -1176,7 +1189,7 @@ fn own_paths_beside_foreign_work(
         let [sha, parents, message] = fields[..] else { continue };
         let named = identity.matches_known_commit(sha)
             || identity.task_id.as_deref().is_some_and(|id| message_references_task(message, id));
-        if claims_another_task(repo, sha, message, identity) || !(named || off_target.contains(sha)) {
+        if claims_another_task(repo, sha, message, identity) || !(named || (unnamed && off_target.contains(sha))) {
             continue;
         }
         paths.extend(match parents.split_whitespace().count() {

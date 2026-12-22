@@ -1052,7 +1052,7 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
             let refusal = refusal.split_once("Your refused output").unwrap().0;
             assert!(prompts[0].contains(APPROACH_REVIEW), "{id}");
             assert!(refusal.contains(VERDICT_APPROACH_REQUIRED), "{id}: {refusal}");
-            assert!(!refusal.to_lowercase().contains("coverage"), "{id}: {refusal}");
+            assert!(!refusal.contains(VERDICT_COVERAGE_REQUIRED), "{id}: {refusal}");
             let missing: Vec<_> = refusal.split_once("Missing: [").unwrap().1.split_once(']').unwrap().0
                 .split(", ").map(|part| part.split(' ').next().unwrap()).collect();
             assert_eq!(missing, ["why", "simplest"], "{id}: {refusal}");

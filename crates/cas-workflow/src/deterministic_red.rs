@@ -68,9 +68,12 @@ const ERROR_CAP: usize = 300;
 /// What a failed run failed on: the failing test files (jest/vitest `FAIL
 /// <file>`) or Rust test names, and the first error line. The default, with no
 /// files, stands for a red whose log names no failing test; it matches nothing.
+/// `panicked_in` holds the repository files the failing Rust tests panicked in.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signature {
     pub files: Vec<String>,
+    #[serde(default)]
+    pub panicked_in: Vec<String>,
     pub first_error: Option<String>,
 }
 
@@ -91,7 +94,29 @@ impl Signature {
         if files.is_empty() {
             return None;
         }
-        Some(Self { files: files.into_iter().collect(), first_error: first_error(&lines) })
+        let panics: Vec<&str> = lines.iter().filter_map(|line| test_panic(line, &files)).collect();
+        let panicked_in: BTreeSet<String> = panics.iter()
+            .filter_map(|location| location.rsplitn(3, ':').nth(2))
+            // An absolute path is the toolchain's or a dependency's.
+            .filter(|path| !path.starts_with('/'))
+            .map(str::to_string)
+            .collect();
+        let first_error = first_error(&lines, panics.first().copied());
+        Some(Self { files: files.into_iter().collect(), panicked_in: panicked_in.into_iter().collect(), first_error })
+    }
+
+    /// Whether `path` is a failing test file, a file a failing test panicked
+    /// in, or the source file of a failing Rust test's module.
+    fn covers(&self, path: &str) -> bool {
+        let is = |path: &str, file: &str| path.strip_suffix(file).is_some_and(|dir| dir.is_empty() || dir.ends_with('/'));
+        let source = path.strip_suffix(".rs").map(|path| path.strip_suffix("/mod").unwrap_or(path));
+        self.files.iter().chain(&self.panicked_in).any(|file| is(path, file))
+            || source.is_some_and(|source| self.files.iter().any(|test| {
+                let Some((module, _)) = test.rsplit_once("::") else { return false };
+                // An inline `mod tests` lives in its parent's file.
+                let parent = module.strip_suffix("::tests").unwrap_or(module);
+                module != "tests" && [module, parent].iter().any(|module| is(source, &module.replace("::", "/")))
+            }))
     }
 
     fn describe(&self) -> String {
@@ -104,10 +129,18 @@ impl Signature {
     }
 }
 
+/// The `path:line:column` of a `thread '<test>' (<id>) panicked at` line of one
+/// of `tests`. The thread id is left out: it differs on every run.
+fn test_panic<'a>(line: &'a str, tests: &BTreeSet<String>) -> Option<&'a str> {
+    let (test, rest) = line.trim().strip_prefix("thread '")?.split_once('\'')?;
+    let (_, location) = rest.split_once("panicked at ")?;
+    tests.contains(test).then(|| location.trim_end_matches(':'))
+}
+
 /// The first line under the first non-console jest `●` block, else the first
-/// error or panic line; GitHub's closing `##[error]Process completed` names no
-/// cause and is skipped.
-fn first_error(lines: &[String]) -> Option<String> {
+/// failing test's `panic` location, else the first error or panic line;
+/// GitHub's closing `##[error]Process completed` names no cause and is skipped.
+fn first_error(lines: &[String], panic: Option<&str>) -> Option<String> {
     let after_block = lines
         .iter()
         .position(|line| line.trim().starts_with('●') && line.trim() != "● Console")
@@ -118,7 +151,9 @@ fn first_error(lines: &[String]) -> Option<String> {
                 && (line.contains("error:") || line.contains("Error:") || line.contains("error[") || line.contains("panicked at"))
         })
     };
-    after_block.or_else(marker).map(|line| line.chars().take(ERROR_CAP).collect())
+    let panic = panic.map(|location| format!("panicked at {location}"));
+    after_block.map(str::to_string).or(panic).or_else(|| marker().map(str::to_string))
+        .map(|line| line.chars().take(ERROR_CAP).collect())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -309,8 +344,11 @@ fn open_diagnose_task(cas_dir: &Path, hold: &Hold, previous: &FailedRun, current
     use cas_types::{Priority, Task, TaskType};
     let store = crate::store::open_task_store(cas_dir).ok()?;
     let id = store.generate_id().ok()?;
-    let error = hold.signature.first_error.as_deref().unwrap_or("same failing tests");
-    let mut task = Task::new(id, format!("Diagnose deterministic CI failure on {}: {}", hold.branch, error.chars().take(120).collect::<String>()));
+    let failing = match hold.signature.files.as_slice() {
+        [first, rest @ ..] if !rest.is_empty() => format!("{first} and {} more", rest.len()),
+        files => files.concat(),
+    };
+    let mut task = Task::new(id, format!("Diagnose deterministic CI failure on {}: {failing}", hold.branch));
     task.task_type = TaskType::Bug;
     task.priority = Priority::HIGH;
     task.origin_project = store.project_id().map(str::to_owned);
@@ -398,9 +436,7 @@ pub fn merge_admission(
 ) -> Result<Option<String>, String> {
     let Some(hold) = active_hold(cas_dir, target) else { return Ok(None) };
     let changed = git_output(repo, &["diff", "--name-only", &format!("{target}...{source}")]).unwrap_or_default();
-    let touches = changed.lines().any(|path| {
-        hold.signature.files.iter().any(|file| path == file || path.ends_with(&format!("/{file}")))
-    });
+    let touches = changed.lines().any(|path| hold.signature.covers(path));
     if touches || task_id.is_some_and(|id| !hold.diagnose_task.is_empty() && id == hold.diagnose_task) {
         let Some(sha) = git_output(repo, &["rev-parse", "--verify", "--quiet", &format!("{source}^{{commit}}")]) else {
             return Ok(None);

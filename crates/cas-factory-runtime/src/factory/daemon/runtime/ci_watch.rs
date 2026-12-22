@@ -1372,21 +1372,6 @@ pub struct GithubPoll {
     pub completed_runs: Vec<CiRun>,
 }
 
-/// Read the listing first. A completed run fences the shared pending checks
-/// before an armed retry classifies it and before either failure relay runs.
-/// A listing error must not prevent independent merge intents from progressing.
-pub(super) async fn poll_and_retry(
-    root: &Path,
-    session: &str,
-    poll: impl FnOnce() -> Result<GithubPoll, CiWatchError>,
-) -> Result<GithubPoll, CiWatchError> {
-    let result = poll();
-    if let Err(error) = crate::factory_ci_retry::retry_pending(root, session).await {
-        tracing::warn!(%error, "CI merge retry scan failed");
-    }
-    result
-}
-
 /// cas-c24e: the daemon's poll and `cas factory ci-watch-dry-run` share this
 /// read, so the dry run spends exactly what one daemon poll spends.
 pub fn read_github(

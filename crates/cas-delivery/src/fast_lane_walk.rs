@@ -132,9 +132,7 @@ pub fn ask(
     let owner = match agent.role {
         AgentRole::Supervisor => agent.id,
         AgentRole::Worker
-            if task.assignee.as_deref().is_some_and(|assignee| {
-                assignee == agent.id || assignee.eq_ignore_ascii_case(&agent.name)
-            }) =>
+            if cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name) =>
         {
             // A worker records the production walk. This is Cassy's automatic
             // receipt decision, bound to that worker's own factory supervisor;

@@ -36,23 +36,34 @@ fn landing_fixture(env: &mut TestEnvGuard) -> (Fixture, CasCore) {
     crate::test_paths::warm_stub(&gh, r#"#!/bin/sh
 case "$1 $2" in
   'repo view') echo '{"nameWithOwner":"org/landing"}'; exit 0 ;;
+  'run view') printf 'Validation\tTests\ttest turns_gear ... FAILED\n'; exit 0 ;;
   'api graphql') echo '{"data":{"repository":{"mergeQueue":null}}}'; exit 0 ;;
 esac
 case "$4" in
   */commits/*/check-runs)
     head=${4%/check-runs}
-    if test -f "$CAS_ROOT/${head##*/}.green"; then
+    if test -f "$CAS_ROOT/${head##*/}.red"; then
+      echo '{"check_runs":[{"name":"Archive","status":"completed","conclusion":"success"},{"name":"Validation","status":"completed","conclusion":"failure","html_url":"https://github.com/org/landing/actions/runs/7/job/9"}]}'
+    elif test -f "$CAS_ROOT/${head##*/}.green"; then
       echo '{"check_runs":[{"name":"Archive","status":"completed","conclusion":"success"},{"name":"Validation","status":"completed","conclusion":"success"}]}'
     else
       echo '{"check_runs":[{"name":"Archive","status":"completed","conclusion":"success"},{"name":"Validation","status":"in_progress"}]}'
     fi ;;
+  */candidate.yml/runs*)
+    head=${4#*head_sha=}; head=${head%%&*}
+    repo='{"full_name":"org/landing"}'
+    echo '{"total_count":1,"workflow_runs":[{"id":7,"path":".github/workflows/candidate.yml","event":"push","status":"in_progress","conclusion":null,"head_sha":"'$head'","head_branch":"'${4#*branch=}'","repository":'$repo',"head_repository":'$repo'}]}' ;;
+  */runs/7/cancel) echo cancelled >> "$CAS_ROOT/cancelled" ;;
   *) exit 1 ;;
 esac
 "#);
     env.set(crate::github_issue_attach::GH_BIN_ENV, gh);
     crate::test_paths::warm_stub(&f._origin.path().join("hooks/post-receive"), r#"#!/bin/sh
 while read old new ref; do
-  case "$ref" in refs/heads/factory/candidate/*) test "$new" != 0000000000000000000000000000000000000000 && echo "$new" >> publications ;; esac
+  case "$ref" in
+    refs/heads/factory/candidate/*) test "$new" != 0000000000000000000000000000000000000000 && echo "$new" >> publications ;;
+    refs/heads/main) test -f rebuilds && cp rebuilds rebuilds-at-landing; while test -f hold-closeout; do sleep 0.1; done ;;
+  esac
 done
 "#);
     core.open_worktree_store().unwrap().add(&Worktree::new(
@@ -105,7 +116,7 @@ async fn review_before_integration_cas_1cd6() {
         let result = call(&f.worker, serde_json::json!({"action":"close","id":ID,"reason":"gear turns"})).await;
         assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{result}");
         env.set("CAS_AGENT_ROLE", "supervisor");
-        stage_parked(&root, repo, "main", &parked).unwrap();
+        stage_parked(&root, repo, "main", &parked, &[]).unwrap();
         let first = publications();
         let good = &parked[0];
         if ahead {
@@ -146,7 +157,7 @@ async fn review_before_integration_cas_1cd6() {
             eprintln!("{:?} peer rejected, pushes={:?}", start.elapsed(), publications());
             task.status = TaskStatus::InProgress;
             tasks.update(&task).unwrap();
-            stage_parked(&root, repo, "main", &parked[..1]).unwrap();
+            stage_parked(&root, repo, "main", &parked[..1], &[]).unwrap();
             assert!(publications().is_empty());
         }
         record_approval(&root, &review, &review.owner_agent_id);
@@ -176,7 +187,7 @@ async fn review_before_integration_cas_1cd6() {
             // publish it or start a replacement review on its own.
             task.status = TaskStatus::AwaitingMerge;
             tasks.update(&task).unwrap();
-            let stage = |peer: &Parked| stage_parked(&root, repo, "main", std::slice::from_ref(peer)).unwrap();
+            let stage = |peer: &Parked| stage_parked(&root, repo, "main", std::slice::from_ref(peer), &[]).unwrap();
             stage(peer);
             assert_eq!(publications(), built);
             assert_eq!(latest(&peer.task).id, old.id);
@@ -191,6 +202,9 @@ async fn review_before_integration_cas_1cd6() {
             stage(peer);
             assert_eq!(publications(), built);
             record_approval(&root, &fresh, &fresh.owner_agent_id);
+            stage(peer);
+            assert_eq!(publications(), built, "nobody asked to merge the peer");
+            arm_merge(&core, repo, &peer.task, &peer.branch);
             let mut stale = task.clone();
             stale.title.push_str(" with changed scope");
             tasks.update(&stale).unwrap();
@@ -263,9 +277,369 @@ async fn resumed_code_cannot_inherit_docs_review_cas_1cd6() {
     let parked = call(&f.worker, serde_json::json!({"action":"close","id":ID,"reason":"gear turns"})).await;
     assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{parked}");
     env.set("CAS_AGENT_ROLE", "supervisor");
-    stage_parked(&root, repo, "main", &[Parked { task: ID.into(), branch: LANE.into(), sha: code }]).unwrap();
+    stage_parked(&root, repo, "main", &[Parked { task: ID.into(), branch: LANE.into(), sha: code }], &[]).unwrap();
     let held = core.worktree_merge(LANE, false, Some(ID), true, Some(false), false, None).await.unwrap_err();
     let dispatch = cas_store::get_latest_verification_dispatch(&root, ID).unwrap().unwrap();
     assert_eq!(held.data.as_ref().unwrap()["dispatch_id"], dispatch.id, "{held}");
     assert!(!pushes.exists(), "{held}");
+}
+
+/// cas-7c9e (cas-41d9): a stylesheet that reached the lane by merging main made
+/// a backend delivery owe screenshots. Only what the task changed counts,
+/// including a merge conflict its worker resolved and an earlier branch of the
+/// task merged into a replacement lane (cas-a348).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn files_merged_in_from_main_are_not_the_deliverys_own_cas_7c9e() {
+    for (case, rendered) in [
+        ("backend", false), ("own_style", true), ("resolved", true), ("adopted", true),
+        ("adopted_synced", true), ("adopted_backend", false),
+    ] {
+        let mut env = TestEnvGuard::temp_home();
+        let (f, core) = landing_fixture(&mut env);
+        let (repo, root, lane) = (f.dir.path(), f.cas_dir(), &f.worker_path);
+        let config = fs::read_to_string(root.join("config.toml")).unwrap();
+        fs::write(root.join("config.toml"), format!("{config}[qa]\nmode='batch'\nvisual_gate='delivery'\n")).unwrap();
+        let mut task = f.task();
+        let start = run(repo, &["merge-base", "main", LANE]);
+        task.deliverables.factory_branch_start = Some(cas_types::FactoryBranchStart {
+            work_target: task.deliverables.work_target.clone().unwrap(), branch: LANE.into(),
+            assignee: task.assignee.clone().unwrap(), base_sha: start.clone(),
+        });
+        core.open_task_store().unwrap().update(&task).unwrap();
+        let restyle = |style: &str| {
+            let sha = commit_file(repo, "site/app.css", style, "restyle");
+            run(repo, &["push", "-q", "origin", "main"]);
+            sha
+        };
+        let mut merged = restyle("body {color: red;}\n");
+        run(lane, &["merge", "-q", "--no-edit", "main"]);
+        match case {
+            "own_style" => { commit_file(lane, "site/own.css", "p { margin: 0; }\n", "style(cas-br01): own page"); }
+            "resolved" => {
+                // Formatting alone is no visual change, so only the resolution makes this file the delivery's.
+                commit_file(lane, "site/app.css", "body { color: red; }\n", "style(cas-br01): format");
+                merged = restyle("body {color: blue;}\n");
+                assert!(!crate::bounded_process::Command::new("git").args(["merge", "-q", "main"])
+                    .current_dir(lane).output().unwrap().status.success(), "the merge must conflict");
+                commit_file(lane, "site/app.css", "body { color: green; }\n", "Merge main");
+            }
+            "adopted" | "adopted_synced" | "adopted_backend" => {
+                run(lane, &["checkout", "-q", "-b", "factory/replaced", "main"]);
+                let own = if case == "adopted_backend" { "crates/widget/src/own.rs" } else { "site/own.css" };
+                commit_file(lane, own, "// own\n", "fix(cas-br01): own file");
+                if case != "adopted" {
+                    merged = restyle("body {color: blue;}\n");
+                    run(lane, &["merge", "-q", "--no-edit", "main"]);
+                }
+                run(lane, &["checkout", "-q", LANE]);
+                run(lane, &["merge", "-q", "--no-ff", "--no-edit", "factory/replaced"]);
+                commit_file(lane, "crates/widget/src/gear.rs", "pub fn turn() { let _ = 2; }\n", "fix(cas-br01): turn on");
+            }
+            _ => {}
+        }
+        run(lane, &["push", "-q", "origin", LANE]);
+        let head = run(lane, &["rev-parse", "HEAD"]);
+        env.set("CAS_AGENT_ROLE", "worker");
+        crate::factory_worker_check::record_passing_test_for_tests(&root, lane, &head, "widget", "test(gear)");
+        let parked = call(&f.worker, serde_json::json!({"action":"close","id":ID,"reason":"gear turns"})).await;
+        assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{case}: {parked}");
+        env.set("CAS_AGENT_ROLE", "supervisor");
+        core.prepare_premerge_verification(&f.task(), repo, LANE, "main").unwrap_err();
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, ID).unwrap().unwrap();
+        let inputs = |prompt: String| prompt.lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|value| value.get("qa").is_some()).unwrap();
+        let input = inputs(automatic::prompt(&core, &f.task(), &dispatch).unwrap());
+        assert_eq!(input["qa"]["rendered_surface"], rendered, "{case}");
+        assert_eq!(input["review"]["base"], merged, "{case}");
+
+        // A review after the landing measures the same delivery. The backend lane's tip is its
+        // own merge of main; landed by fast-forward, only the start still bounds it.
+        let (landing, base) = if case == "backend" { ("--ff-only", &start) } else { ("--no-ff", &merged) };
+        run(repo, &["merge", "-q", landing, "--no-edit", LANE]);
+        run(repo, &["push", "-q", "origin", "main"]);
+        let landed = inputs(automatic::independent_prompt(&core, &f.task()).unwrap());
+        assert_eq!(landed["review"]["base"], *base, "{case}");
+        assert_eq!(crate::qa_batch::production::is_rendered_delivery(&root, repo, &f.task(), "main"), rendered,
+            "{case}: the release walk reads the landed delivery's files");
+    }
+}
+
+/// A pushed peer delivery `id`, parked on `factory/{name}`.
+fn park_peer(f: &Fixture, core: &CasCore, id: &str, name: &str) {
+    let (repo, root) = (f.dir.path(), f.cas_dir());
+    let (branch, lane) = (format!("factory/{name}"), root.join("worktrees").join(name));
+    run(repo, &["worktree", "add", "-q", "-b", &branch, lane.to_str().unwrap(), "main"]);
+    core.open_worktree_store().unwrap().add(&Worktree::new(branch.clone(), branch.clone(), "main".into(), lane.clone())).unwrap();
+    let sha = commit_file(&lane, &format!("{name}.rs"), "fn peer() {}\n", &format!("feat({id}): {name}"));
+    run(&lane, &["push", "-q", "origin", &branch]);
+    let mut task = Task::new(id.into(), name.into());
+    task.status = TaskStatus::AwaitingMerge;
+    task.deliverables.work_target = f.task().deliverables.work_target;
+    task.deliverables.factory_branch_anchor = Some(sha);
+    task.deliverables.parked_branch = Some(branch);
+    core.open_task_store().unwrap().add(&task).unwrap();
+}
+
+/// The supervisor asked to merge `id`; its armed request waits for CI.
+fn arm_merge(core: &CasCore, repo: &std::path::Path, id: &str, branch: &str) {
+    let task = core.open_task_store().unwrap().get(id).unwrap();
+    let (branch, sha) = (branch.to_string(), task.deliverables.factory_branch_anchor.unwrap());
+    crate::factory_ci_retry::arm(&core.cas_root, &crate::factory_ci_retry::Retry {
+        task: id.into(), worktree: branch.clone(), branch, sha: sha.clone(), ci_sha: sha, target: "main".into(),
+        repo: repo.to_path_buf(), supervisor: "br-supervisor-session".into(), session: SESSION.into(),
+        force: false, allow_trunk: false, cleanup: Some(false), armed_at: Some(chrono::Utc::now()), delivery: None,
+        ci_rerun: Vec::new(), fast_lane: false, gate_hold: None, unparked: None,
+    }).unwrap();
+}
+
+/// Replays the gaps of Dec 21, 2026 with the daemon's own passes: approved
+/// deliveries wait while a run ends returned, red and green. One staging pass
+/// publishes the next candidate each time, also while a landing's closeout is
+/// still at work. The red delivery ends the same way whether the closeouts
+/// pass visits it before or after main moves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_pass_after_a_finished_run_publishes_the_next_candidate_cas_01b4() {
+    use cas_factory_runtime::factory::daemon::runtime::merge_line::MergeLine;
+
+    for visited_before_main_moves in [true, false] {
+        let mut env = TestEnvGuard::temp_home();
+        let (f, core) = landing_fixture(&mut env);
+        let (repo, root) = (f.dir.path(), f.cas_dir());
+        let tasks = core.open_task_store().unwrap();
+        env.set("CAS_AGENT_ROLE", "worker");
+        let lane_sha = run(repo, &["rev-parse", LANE]);
+        crate::factory_worker_check::record_passing_test_for_tests(&root, &f.worker_path, &lane_sha, "widget", "test(gear)");
+        call(&f.worker, serde_json::json!({"action":"close","id":ID,"reason":"gear turns"})).await;
+        env.set("CAS_AGENT_ROLE", "supervisor");
+        let peers = [("cas-br02", "red"), ("cas-br03", "green"), ("cas-br04", "last")];
+        for (id, name) in peers {
+            park_peer(&f, &core, id, name);
+        }
+        let approve = |id: &str| {
+            let task = tasks.get(id).unwrap();
+            core.prepare_premerge_verification(&task, repo, task.deliverables.parked_branch.as_deref().unwrap(), "main").unwrap_err();
+            let dispatch = cas_store::get_latest_verification_dispatch(&root, id).unwrap().unwrap();
+            record_approval(&root, &dispatch, &dispatch.owner_agent_id);
+        };
+        let pushes = f._origin.path().join("publications");
+        let publications = || fs::read_to_string(&pushes).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+        let main = || run(repo, &["ls-remote", "origin", "refs/heads/main"]).split_whitespace().next().unwrap().to_string();
+        let armed = |id: &str| crate::factory_ci_retry::is_armed(&root, id);
+        // The members of the candidate one staging pass published as number `count`.
+        let next = async |line: &mut MergeLine, count: usize| {
+            line.stage(&root, SESSION);
+            line.staged().await;
+            let built = publications();
+            assert_eq!(built.len(), count, "one staging pass publishes candidate {count}");
+            let head = built[count - 1].clone();
+            let log = run(repo, &["log", "--format=%s", &format!("origin/main..{head}")]);
+            let members = [ID].into_iter().chain(peers.map(|(id, _)| id))
+                .filter(|id| log.contains(&format!("({id})"))).collect::<Vec<_>>();
+            (head, members)
+        };
+        let mut line = MergeLine::default();
+
+        approve(ID);
+        approve("cas-br02");
+        arm_merge(&core, repo, ID, LANE);
+        arm_merge(&core, repo, "cas-br02", "factory/red");
+        let (_, batch) = next(&mut line, 1).await;
+        assert_eq!(batch, [ID, "cas-br02"]);
+        core.worktree_merge("factory/green", false, Some("cas-br03"), false, Some(false), false, None).await.unwrap_err();
+        let review = cas_store::get_latest_verification_dispatch(&root, "cas-br03").unwrap().unwrap();
+        assert!(record_queued_merge(&root, &review.id));
+        record_approval(&root, &review, &review.owner_agent_id);
+        core.continue_premerge_after_verdict(&review, VerificationStatus::Approved).await.unwrap();
+
+        let returned = call(&f.supervisor, serde_json::json!({"action":"request_changes","id":ID,"reason":"turn it back"})).await;
+        assert_eq!(f.task().status, TaskStatus::Open, "{returned}");
+        assert_eq!(fs::read_to_string(root.join("cancelled")).unwrap(), "cancelled\n", "the call itself cancels the run");
+        let (alone, members) = next(&mut line, 2).await;
+        assert_eq!(members, ["cas-br02"]);
+
+        fs::write(root.join(format!("{alone}.red")), "").unwrap();
+        let (green, members) = next(&mut line, 3).await;
+        assert_eq!(members, ["cas-br03"]);
+        approve("cas-br04");
+        arm_merge(&core, repo, "cas-br04", "factory/last");
+        assert!(armed("cas-br02"), "its request ends in the closeouts pass");
+        if visited_before_main_moves {
+            line.close_out(&root, SESSION);
+            line.closed_out().await;
+            assert!(!armed("cas-br02"));
+        }
+
+        // main has the delivery and its merge call has yet to finish or close it.
+        let hold = f._origin.path().join("hold-closeout");
+        fs::write(&hold, "").unwrap();
+        fs::write(root.join(format!("{green}.green")), "").unwrap();
+        line.stage(&root, SESSION);
+        line.staged().await;
+        line.close_out(&root, SESSION);
+        while main() != green {
+            assert!(line.closing_out(), "the closeouts pass ended without landing {green}");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let (_, members) = next(&mut line, 4).await;
+        assert!(line.closing_out() && armed("cas-br03"), "the closeout is still running");
+        assert_eq!(tasks.get("cas-br03").unwrap().status, TaskStatus::AwaitingMerge);
+        assert_eq!(armed("cas-br02"), !visited_before_main_moves);
+        assert_eq!(members, ["cas-br04"], "neither the landed delivery nor the red one is proven again");
+        fs::remove_file(&hold).unwrap();
+        line.closed_out().await;
+
+        // A restarted daemon builds nothing twice and loses nothing.
+        line = MergeLine::default();
+        for _ in 0..2 {
+            line.stage(&root, SESSION);
+            line.staged().await;
+            line.close_out(&root, SESSION);
+            line.closed_out().await;
+        }
+        assert_eq!(publications().len(), 4);
+        assert_eq!(main(), green);
+        assert_eq!(tasks.get("cas-br03").unwrap().deliverables.green_merge_commit, Some(green));
+        assert_eq!([ID, "cas-br02", "cas-br03", "cas-br04"].map(armed), [false, false, false, true]);
+        let told = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap().into_iter()
+            .filter(|row| row.source.starts_with("lifecycle-wake:merge-ci-retry:cas-br02:") || row.source.starts_with("lifecycle-wake:ci-red-run:"))
+            .map(|row| row.prompt).collect::<Vec<_>>();
+        assert!(told.len() == 1 && told[0].contains("turns_gear"), "{told:?}");
+    }
+}
+
+/// Replays 1:24 AM on Dec 22, 2026: a run passed for deliveries approved on an
+/// older main, whose merges take long to regenerate, while another waited. Ten
+/// minutes later main had not moved, because each landing check regenerated
+/// the same merge again. One closeouts pass now signs in all three members
+/// and lands them, before it regenerates anything for the one that waits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_passed_run_lands_before_other_merge_work_cas_01b4() {
+    use cas_factory_runtime::factory::daemon::runtime::merge_line::MergeLine;
+
+    let mut env = TestEnvGuard::temp_home();
+    let (f, core) = landing_fixture(&mut env);
+    let (repo, root) = (f.dir.path(), f.cas_dir());
+    let tasks = core.open_task_store().unwrap();
+    let rebuilds = f._origin.path().join("rebuilds");
+    commit_file(repo, crate::worktree::git::REGENERATE_ARTIFACTS_SCRIPT, &format!(
+        "set -e\necho \"$(git rev-parse $2^1) $(git rev-parse $2^2)\" >> {}\nmkdir -p cas-cli/src/builtins\n\
+         git ls-files '*.rs' > cas-cli/src/builtins/reference-history.json\ngit add cas-cli\n\
+         git diff --cached --quiet || git commit -qm regenerate\n", rebuilds.display()), "generator");
+    run(repo, &["push", "-q", "origin", "main"]);
+    env.set("CAS_AGENT_ROLE", "worker");
+    let lane_sha = run(repo, &["rev-parse", LANE]);
+    crate::factory_worker_check::record_passing_test_for_tests(&root, &f.worker_path, &lane_sha, "widget", "test(gear)");
+    call(&f.worker, serde_json::json!({"action":"close","id":ID,"reason":"gear turns"})).await;
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    for (id, name) in [("cas-br02", "second"), ("cas-br03", "waiting"), ("cas-br04", "unasked"), ("cas-br05", "third")] {
+        park_peer(&f, &core, id, name);
+    }
+    // Docs only, so exempt from review, and nobody asked to merge it.
+    let docs = root.join("worktrees/unasked");
+    run(&docs, &["reset", "-q", "--hard", "HEAD^"]);
+    let sha = commit_file(&docs, "docs/unasked.md", "Guide\n", "docs(cas-br04): unasked");
+    run(&docs, &["push", "-q", "-f", "origin", "factory/unasked"]);
+    let mut task = tasks.get("cas-br04").unwrap();
+    task.deliverables.factory_branch_anchor = Some(sha);
+    tasks.update(&task).unwrap();
+    assert!(core.prepare_premerge_verification(&task, repo, "factory/unasked", "main").unwrap().is_none(), "exempt");
+    let members = [(ID, LANE), ("cas-br02", "factory/second"), ("cas-br05", "factory/third")];
+    for id in members.map(|(id, _)| id).into_iter().chain(["cas-br03"]) {
+        let task = tasks.get(id).unwrap();
+        // A generator that takes long moves the preparation to the background.
+        while cas_store::get_latest_verification_dispatch(&root, id).unwrap().is_none() {
+            core.prepare_premerge_verification(&task, repo, task.deliverables.parked_branch.as_deref().unwrap(), "main").unwrap_err();
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+    let approve = |id: &str| {
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, id).unwrap().unwrap();
+        record_approval(&root, &dispatch, &dispatch.owner_agent_id);
+    };
+    for (id, branch) in members {
+        approve(id);
+        arm_merge(&core, repo, id, branch);
+    }
+    commit_file(repo, "docs/elsewhere.md", "main moved on\n", "docs: elsewhere");
+    run(repo, &["push", "-q", "origin", "main"]);
+
+    let mut line = MergeLine::default();
+    line.stage(&root, SESSION);
+    line.staged().await;
+    let head = fs::read_to_string(f._origin.path().join("publications")).unwrap().trim().to_string();
+    let merges = run(repo, &["log", "--first-parent", "--format=%s", &format!("origin/main..{head}")]);
+    assert!(members.iter().all(|(id, _)| merges.contains(&format!("({id})"))) && merges.lines().count() == 3, "{merges}");
+    approve("cas-br03");
+    arm_merge(&core, repo, "cas-br03", "factory/waiting");
+    fs::write(root.join(format!("{head}.green")), "").unwrap();
+    let before = fs::read_to_string(&rebuilds).unwrap();
+    line.stage(&root, SESSION);
+    line.staged().await;
+    assert_eq!(fs::read_to_string(&rebuilds).unwrap(), before, "a proven candidate waits for no other build");
+    line.close_out(&root, SESSION);
+    line.closed_out().await;
+    assert_eq!(run(repo, &["ls-remote", "origin", "refs/heads/main"]).split_whitespace().next(), Some(head.as_str()),
+        "one closeouts pass signs in every member and lands the run");
+    let landing = fs::read_to_string(f._origin.path().join("rebuilds-at-landing")).unwrap();
+    let waiting = tasks.get("cas-br03").unwrap().deliverables.factory_branch_anchor.unwrap();
+    assert!(!landing.strip_prefix(&before).unwrap().contains(&waiting), "the waiting delivery's merge came first: {landing}");
+    let built = fs::read_to_string(&rebuilds).unwrap();
+    let mut pairs = std::collections::BTreeMap::<&str, usize>::new();
+    built.lines().for_each(|pair| *pairs.entry(pair).or_default() += 1);
+    assert!(pairs.values().all(|runs| *runs == 1), "the same merge was regenerated again: {pairs:#?}");
+    let kept = run(repo, &["for-each-ref", "--format=%(refname)", "refs/cas/rebuilt-merges"]);
+    assert_eq!(kept.lines().count(), pairs.len(), "each successful rebuild is kept once");
+}
+
+/// The deliveries of a proven candidate go first, a candidate proven during
+/// the pass ends it, and one that cannot land holds nothing back.
+#[tokio::test]
+async fn proven_deliveries_merge_first_without_starving_the_rest_cas_01b4() {
+    use crate::factory_ci_retry::{Retry, arm, is_armed, retry_pending_after};
+    use cas_workflow::landing_line::{LandingLine, ProvenCandidate};
+
+    let _env = TestEnvGuard::temp_home();
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    let mut supervisor = cas_types::Agent::new_with_role("owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
+    supervisor.factory_session = Some("line".into());
+    crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
+    // Each request has expired, so one attempt ends it.
+    // Several others, so directory order alone does not put the proven one first.
+    let others = (0..8).map(|n| format!("cas-other{n}")).collect::<Vec<_>>();
+    for task in others.iter().map(String::as_str).chain(["cas-proven"]) {
+        let mut parked = cas_types::Task::new(task.into(), task.into());
+        parked.status = cas_types::TaskStatus::AwaitingMerge;
+        parked.deliverables.factory_branch_anchor = Some("a".repeat(40));
+        crate::store::open_task_store_local(&root).unwrap().add(&parked).unwrap();
+        arm(&root, &Retry { task: task.into(), worktree: "worker".into(), branch: "factory/worker".into(),
+            sha: "a".repeat(40), ci_sha: "a".repeat(40), target: "main".into(), repo: temp.path().into(),
+            supervisor: supervisor.id.clone(), session: "line".into(), force: false, allow_trunk: false,
+            cleanup: None, armed_at: None, delivery: None, ci_rerun: Vec::new(), fast_lane: false,
+            gate_hold: None, unparked: None }).unwrap();
+    }
+    let candidate = |head: &str, tasks: &[&str]| ProvenCandidate {
+        head: head.repeat(40), repo: temp.path().into(), target: "main".into(),
+        tasks: tasks.iter().map(|task| task.to_string()).collect(),
+    };
+    let first = candidate("b", &["cas-proven", "cas-unasked"]);
+    let line = LandingLine::default();
+    line.set_proven(vec![first.clone(), candidate("c", &["cas-later"])]);
+    retry_pending_after(&root, "line", &line, std::slice::from_ref(&first)).await.unwrap();
+    assert!(!is_armed(&root, "cas-proven"), "the proven delivery had its turn");
+    assert!(others.iter().all(|task| is_armed(&root, task)), "the newly proven candidate goes before other work");
+
+    // It did not land. The next pass still reaches every other request.
+    assert!(!line.has_newer(&line.proven()) && line.tried_heads() == [first.head.clone()]);
+    let unlanded = || crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap().into_iter()
+        .filter(|row| row.prompt.contains("passed CI but did not land")).map(|row| row.prompt).collect::<Vec<_>>();
+    assert!(unlanded().is_empty(), "one failed try is only logged");
+    for _ in 0..2 {
+        retry_pending_after(&root, "line", &line, &line.proven()).await.unwrap();
+    }
+    assert!(!others.iter().any(|task| is_armed(&root, task)));
+    let told = unlanded();
+    let about = told.iter().filter(|prompt| prompt.contains(&"b".repeat(12))).collect::<Vec<_>>();
+    assert!(about.len() == 1 && about[0].contains("cas-unasked: no automatic merge is armed for it"), "{told:?}");
 }

@@ -806,7 +806,7 @@ impl FactoryApp {
             &self.director_data,
             self.current_epic_id.as_deref(),
         );
-        scoped.visible_row_count(self.agent_filter.as_deref(), &self.collapsed_epics)
+        scoped.visible_row_count(&self.director_data, self.agent_filter.as_deref(), &self.collapsed_epics)
     }
 
     /// Get the ID of the selected task (if any).
@@ -828,7 +828,7 @@ impl FactoryApp {
             let filtered_subtasks: Vec<_> = group
                 .subtasks
                 .iter()
-                .filter(|t| task_matches_agent_filter(t, agent_filter))
+                .filter(|t| task_matches_agent_filter(t, &self.director_data, agent_filter))
                 .collect();
 
             if agent_filter.is_some() && filtered_subtasks.is_empty() {
@@ -853,7 +853,7 @@ impl FactoryApp {
         let filtered_standalone: Vec<_> = scoped
             .standalone
             .iter()
-            .filter(|t| task_matches_agent_filter(t, agent_filter))
+            .filter(|t| task_matches_agent_filter(t, &self.director_data, agent_filter))
             .collect();
 
         if idx > 0 && !filtered_standalone.is_empty() {
@@ -890,7 +890,7 @@ impl FactoryApp {
                 .subtasks
                 .iter()
                 .enumerate()
-                .filter(|(_, t)| task_matches_agent_filter(t, agent_filter))
+                .filter(|(_, t)| task_matches_agent_filter(t, &self.director_data, agent_filter))
                 .map(|(i, _)| i)
                 .collect();
 
@@ -922,7 +922,7 @@ impl FactoryApp {
         let filtered_standalone: Vec<_> = scoped
             .standalone
             .iter()
-            .filter(|t| task_matches_agent_filter(t, agent_filter))
+            .filter(|t| task_matches_agent_filter(t, &self.director_data, agent_filter))
             .collect();
 
         if idx > 0 && !filtered_standalone.is_empty() {

@@ -280,8 +280,8 @@ impl CasCore {
         let worker = self.open_agent_store().ok()?
             .get(&self.get_registered_agent_id_read_only().ok()?).ok()?;
         if worker.role != AgentRole::Worker
-            || task.assignee.as_deref() != Some(worker.name.as_str())
-            || start.assignee == worker.name
+            || !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
+            || cas_types::task_assignee_matches(Some(&start.assignee), &worker.id, &worker.name)
         {
             return None;
         }

@@ -641,7 +641,7 @@ pub fn worker_has_open_tasks_true_when_assigned_and_not_closed() {
         .add(&task_with("t-open", Some("agent-a"), TaskStatus::Open))
         .unwrap();
 
-    assert!(worker_has_open_tasks(&cas_dir, "agent-a"));
+    assert!(worker_has_open_tasks(&cas_dir, "agent-a", &[]));
 }
 
 // app-test #[test]
@@ -656,7 +656,7 @@ pub fn worker_has_open_tasks_true_for_in_progress() {
         ))
         .unwrap();
 
-    assert!(worker_has_open_tasks(&cas_dir, "agent-b"));
+    assert!(worker_has_open_tasks(&cas_dir, "agent-b", &[]));
 }
 
 // app-test #[test]
@@ -667,7 +667,7 @@ pub fn worker_has_open_tasks_false_when_only_closed_tasks() {
         .add(&task_with("t-done", Some("agent-c"), TaskStatus::Closed))
         .unwrap();
 
-    assert!(!worker_has_open_tasks(&cas_dir, "agent-c"));
+    assert!(!worker_has_open_tasks(&cas_dir, "agent-c", &[]));
 }
 
 // app-test #[test]
@@ -678,7 +678,7 @@ pub fn worker_has_open_tasks_false_when_open_task_belongs_to_other_agent() {
         .add(&task_with("t-other", Some("agent-other"), TaskStatus::Open))
         .unwrap();
 
-    assert!(!worker_has_open_tasks(&cas_dir, "agent-d"));
+    assert!(!worker_has_open_tasks(&cas_dir, "agent-d", &[]));
 }
 
 fn claimed_qa_fixture(cas_dir: &std::path::Path) -> cas_types::QaPass {
@@ -790,7 +790,7 @@ pub fn qa_claim_tracks_shutdown_and_aborted_preassignment_cas_3172() {
         let (_temp, cas_dir) = seeded_cas_dir();
         let before = claimed_qa_fixture(&cas_dir);
         if aborted { release_preassign_if_bound(&cas_dir, "cas-qa3172", "dead-reviewer"); }
-        else { assert_eq!(release_worker_task_bindings(&cas_dir, "dead-reviewer"), 1); }
+        else { assert_eq!(release_worker_task_bindings(&cas_dir, "dead-reviewer", &[]), 1); }
         assert_pending_qa(&cas_dir, &before);
         assert_eq!(open_task_store_cached(&cas_dir).unwrap().get("cas-qa3172").unwrap().assignee, None);
     }
@@ -1261,7 +1261,7 @@ pub fn failed_qa_release_keeps_binding_for_retry_cas_3172() {
                 assign_task_to_new_worker(&cas_dir, "cas-qa3172", "replacement");
             }
             "shutdown" => {
-                release_worker_task_bindings(&cas_dir, "dead-reviewer");
+                release_worker_task_bindings(&cas_dir, "dead-reviewer", &[]);
             }
             _ => release_preassign_if_bound(&cas_dir, "cas-qa3172", "dead-reviewer"),
         };
@@ -1916,7 +1916,7 @@ pub fn release_worker_task_bindings_clears_open_preassign() {
         ))
         .unwrap();
 
-    let n = release_worker_task_bindings(&cas_dir, "recipes-fixer");
+    let n = release_worker_task_bindings(&cas_dir, "recipes-fixer", &[]);
     assert_eq!(n, 1, "should clear the Open pre-assign");
 
     let updated = store.get("cas-7f61").unwrap();
@@ -1938,7 +1938,7 @@ pub fn release_worker_task_bindings_resets_in_progress_ghost() {
         ))
         .unwrap();
 
-    let n = release_worker_task_bindings(&cas_dir, "sow-auditor");
+    let n = release_worker_task_bindings(&cas_dir, "sow-auditor", &[]);
     assert_eq!(n, 1);
 
     let updated = store.get("cas-3d23").unwrap();
@@ -1999,6 +1999,28 @@ pub fn preassign_refuses_live_display_name_holder() {
     let unchanged = store.get("cas-live-holder").unwrap();
     assert_eq!(unchanged.assignee.as_deref(), Some(holder));
     assert_eq!(unchanged.status, TaskStatus::InProgress);
+
+    // cas-7f48: a stored id is held by a live respawn in its own session, but
+    // not by a live worker that shares the name in another session.
+    for (task_id, dead_id, live_session, restaffed) in [
+        ("cas-other-session", "x1", "session-b", true),
+        ("cas-respawned", "x2", "session-a", false),
+    ] {
+        let name = format!("worker-{dead_id}");
+        let mut dead = cas_types::Agent::new(dead_id.into(), name.clone());
+        dead.role = cas_types::AgentRole::Worker;
+        dead.factory_session = Some("session-a".into());
+        agents.register(&dead).unwrap();
+        dead.status = cas_types::AgentStatus::Shutdown;
+        dead.last_heartbeat = chrono::Utc::now() - chrono::Duration::hours(1);
+        agents.update(&dead).unwrap();
+        let mut live = cas_types::Agent::new(format!("live-{dead_id}"), name);
+        live.role = cas_types::AgentRole::Worker;
+        live.factory_session = Some(live_session.into());
+        agents.register(&live).unwrap();
+        store.add(&task_with(task_id, Some(dead_id), TaskStatus::InProgress)).unwrap();
+        assert_eq!(assign_task_to_new_worker(&cas_dir, task_id, "replacement-worker"), restaffed, "{task_id}");
+    }
 }
 
 /// A worker's block belongs to that worker. Retiring it and pre-assigning a
@@ -2055,7 +2077,7 @@ pub fn release_worker_task_bindings_skips_closed() {
         ))
         .unwrap();
 
-    assert_eq!(release_worker_task_bindings(&cas_dir, "dead-worker"), 0);
+    assert_eq!(release_worker_task_bindings(&cas_dir, "dead-worker", &[]), 0);
     let t = store.get("cas-done").unwrap();
     assert_eq!(t.assignee.as_deref(), Some("dead-worker"));
     assert_eq!(t.status, TaskStatus::Closed);

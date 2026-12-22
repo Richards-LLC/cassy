@@ -298,13 +298,7 @@ pub fn generate_prompt_at(
                         .iter()
                         .filter(|t| t.status == TaskStatus::Open),
                 )
-                .any(|t| {
-                    t.assignee.as_deref() == Some(worker.as_str())
-                        || unfiltered_data
-                            .agent_id_to_name
-                            .iter()
-                            .any(|(id, name)| name == worker && t.assignee.as_deref() == Some(id))
-                });
+                .any(|t| task_assigned_to_worker(unfiltered_data, t, worker));
             if worker_is_busy && active_task.is_none() {
                 return None;
             }
@@ -584,10 +578,7 @@ pub fn generate_prompt_at(
                         .iter()
                         .filter(|t| t.status == TaskStatus::Open),
                 )
-                .any(|t| {
-                    t.assignee.as_deref() == Some(agent_id.as_str())
-                        || t.assignee.as_deref() == Some(agent_name.as_str())
-                });
+                .any(|t| cas_types::task_assignee_matches(t.assignee.as_deref(), agent_id, agent_name));
             if worker_already_busy {
                 return None;
             }

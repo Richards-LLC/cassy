@@ -208,7 +208,7 @@ fn recover_worker_inner(
     if let Ok(tasks) = task_store.list(None) {
         for t in tasks {
             if !matches!(t.status, TaskStatus::Closed | TaskStatus::Cancelled)
-                && task_assigned_to_agent(&t.assignee, agent)
+                && cas_types::task_assignee_matches(t.assignee.as_deref(), &agent.id, &agent.name)
             {
                 candidate_ids.push(t.id);
             }
@@ -314,8 +314,8 @@ fn rehome_leases_to_live_successor(
             continue;
         };
         if matches!(task.status, TaskStatus::Closed | TaskStatus::Cancelled)
-            || !(task_assigned_to_agent(&task.assignee, dead)
-                || task_assigned_to_agent(&task.assignee, live))
+            || !(cas_types::task_assignee_matches(task.assignee.as_deref(), &dead.id, &dead.name)
+                || cas_types::task_assignee_matches(task.assignee.as_deref(), &live.id, &live.name))
         {
             continue;
         }
@@ -377,7 +377,7 @@ fn keep_live_worker_leases(
             continue;
         };
         if !matches!(task.status, TaskStatus::InProgress | TaskStatus::Blocked)
-            || !task_assigned_to_agent(&task.assignee, agent)
+            || !cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name)
         {
             continue;
         }
@@ -404,13 +404,6 @@ fn keep_live_worker_leases(
     }
 }
 
-fn task_assigned_to_agent(assignee: &Option<String>, agent: &Agent) -> bool {
-    match assignee {
-        Some(a) => a == &agent.name || a == &agent.id,
-        None => false,
-    }
-}
-
 /// Returns true if the task was parked to Open.
 fn park_orphaned_task(
     cas_root: &Path,
@@ -428,7 +421,7 @@ fn park_orphaned_task(
     }
     // A held-task snapshot can outlive its old binding. Never clear another
     // worker's assignment or QA claim while recovering this death incident.
-    if task.assignee.is_some() && !task_assigned_to_agent(&task.assignee, agent) {
+    if task.assignee.is_some() && !cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name) {
         return false;
     }
     if let Err(error) = cas_store::release_qa_claim_for_reviewer(cas_root, task_id, &agent.name) {
@@ -1171,7 +1164,7 @@ pub fn format_recently_died_while_leased(
                 let mut held = Vec::new();
                 if let Ok(tasks) = task_store.list(Some(TaskStatus::InProgress)) {
                     for t in tasks {
-                        if task_assigned_to_agent(&t.assignee, &agent) {
+                        if cas_types::task_assignee_matches(t.assignee.as_deref(), &agent.id, &agent.name) {
                             held.push(t.id);
                         }
                     }

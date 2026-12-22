@@ -144,9 +144,10 @@ pub(super) fn record_shutdown_outcome(
     notify_supervisor_or_defer(cas_dir, supervisor_name, factory_session, summary, body, false);
 }
 
-/// Open, in-progress and blocked tasks still assigned to `worker`: the
-/// bindings a shutdown releases (cas-7a94). AwaitingMerge stays bound.
-pub(super) fn releasable_task_ids(cas_dir: &std::path::Path, worker: &str) -> Vec<String> {
+/// Open, in-progress and blocked tasks still assigned to `worker`, by name or
+/// by one of its `agent_ids`: the bindings a shutdown releases (cas-7a94).
+/// AwaitingMerge stays bound.
+pub(super) fn releasable_task_ids(cas_dir: &std::path::Path, worker: &str, agent_ids: &[String]) -> Vec<String> {
     let Ok(store) = crate::store::open_task_store_cached(cas_dir) else {
         return Vec::new();
     };
@@ -155,7 +156,7 @@ pub(super) fn releasable_task_ids(cas_dir: &std::path::Path, worker: &str) -> Ve
         .unwrap_or_default()
         .into_iter()
         .filter(|task| {
-            task.assignee.as_deref() == Some(worker)
+            crate::factory::app::render_and_ops::epic_workers::held_by_worker(task, worker, agent_ids)
                 && matches!(
                     task.status,
                     cas_types::TaskStatus::Open

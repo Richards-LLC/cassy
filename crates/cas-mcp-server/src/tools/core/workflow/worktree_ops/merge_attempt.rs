@@ -121,7 +121,13 @@ impl CasCore {
                     tasks
                         .get(task_ref)
                         .ok()
-                        .filter(|task| task.assignee.as_deref() == Some(worker))
+                        .filter(|task| {
+                            let assignee = task.assignee.as_deref();
+                            cas_types::task_assignee_matches(assignee, "", worker)
+                                || assignee.zip(self.open_agent_store().ok())
+                                    .and_then(|(id, agents)| cas_store::resolve_agent_identity(agents.as_ref(), id))
+                                    .is_some_and(|agent| agent.name == worker)
+                        })
                         .map(|_| task_ref.to_string())
                 })
             })

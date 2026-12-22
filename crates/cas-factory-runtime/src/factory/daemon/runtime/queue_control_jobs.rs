@@ -840,17 +840,19 @@ fn read_wake_inputs(
             && agent.role == cas_types::AgentRole::Supervisor
             && agent.name.eq_ignore_ascii_case(supervisor)
     });
-    let blocked: HashSet<String> = if need_worker_wait {
+    let blocked: Vec<String> = if need_worker_wait {
         crate::store::open_task_store_cached(cas_dir)
             .ok()
             .and_then(|tasks| tasks.list(Some(cas_types::TaskStatus::Blocked)).ok())
             .unwrap_or_default()
             .into_iter()
             .filter_map(|task| task.assignee)
-            .map(|name| name.to_ascii_lowercase())
             .collect()
     } else {
-        HashSet::new()
+        Vec::new()
+    };
+    let task_blocked = |id: &str, name: &str| {
+        blocked.iter().any(|assignee| cas_types::task_assignee_matches(Some(assignee), id, name))
     };
     let mut observations = HashMap::new();
     for name in recipients {
@@ -866,7 +868,7 @@ fn read_wake_inputs(
                     unknown_observed_at: Some(now),
                     wait: WorkerWaitState {
                         harness_waiting_for_input: false,
-                        task_blocked: blocked.contains(&name.to_ascii_lowercase()),
+                        task_blocked: task_blocked("", name),
                     },
                 },
             );
@@ -934,7 +936,7 @@ fn read_wake_inputs(
                 unknown_observed_at: None,
                 wait: WorkerWaitState {
                     harness_waiting_for_input,
-                    task_blocked: blocked.contains(&name.to_ascii_lowercase()),
+                    task_blocked: task_blocked(&agent.id, name),
                 },
             },
         );

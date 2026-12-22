@@ -76,11 +76,15 @@ const GENERIC_BRANCH_TERMS: &[&str] = &[
 /// work it was not doing. Project-wide titles remain the fallback when the
 /// reader owns nothing in progress — a supervisor or an operator session
 /// should still get task-shaped context rather than none.
-pub fn select_task_titles(tasks: &[Task], agent_id: Option<&str>) -> Vec<String> {
+pub fn select_task_titles(
+    tasks: &[Task],
+    agent_id: Option<&str>,
+    agent_name: Option<&str>,
+) -> Vec<String> {
     if let Some(agent_id) = agent_id.filter(|id| !id.is_empty()) {
         let own: Vec<String> = tasks
             .iter()
-            .filter(|task| task.assignee.as_deref() == Some(agent_id))
+            .filter(|task| cas_types::task_assignee_matches(task.assignee.as_deref(), agent_id, agent_name.unwrap_or_default()))
             .map(|task| task.title.clone())
             .collect();
         if !own.is_empty() {

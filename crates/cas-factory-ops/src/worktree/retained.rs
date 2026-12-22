@@ -289,9 +289,9 @@ pub fn scan_until(cas_root: &Path, deadline: Instant) -> RetainedInventory {
                 tasks
                     .iter()
                     .filter(|task| {
-                        task.assignee.as_deref().is_some_and(|a| {
-                            a == worker || owners.iter().any(|owner| owner.id == a)
-                        })
+                        let assignee = task.assignee.as_deref();
+                        cas_types::task_assignee_matches(assignee, "", &worker)
+                            || owners.iter().any(|owner| cas_types::task_assignee_matches(assignee, &owner.id, ""))
                     })
                     .max_by_key(|task| task.updated_at)
             });

@@ -202,8 +202,8 @@ pub fn foreign_owner(
     self_id: &str,
 ) -> Option<String> {
     let viewer = crate::cloud::peers::viewer_user_id(agents, Some(self_id), || None)?;
-    let agent = agents.iter().find(|agent| agent.id.eq_ignore_ascii_case(assignee))
-        .or_else(|| agents.iter().find(|agent| agent.name.eq_ignore_ascii_case(assignee)))?;
+    let agent = agents.iter().find(|agent| cas_types::task_assignee_matches(Some(assignee), &agent.id, ""))
+        .or_else(|| agents.iter().find(|agent| cas_types::task_assignee_matches(Some(assignee), "", &agent.name)))?;
     let user = agent.user_id.as_deref().filter(|user| *user != viewer)?;
     Some(agent.metadata.get(crate::cloud::peers::META_OWNER).cloned()
         .unwrap_or_else(|| format!("user {}", user.chars().take(8).collect::<String>())))

@@ -430,8 +430,13 @@ fn admitted_transition<T>(
 ) -> Result<(T, String), McpError> {
     let admission = admit_repair(root, task_id)?;
     let brief = format!("{}{}", reason.trim(), admission.brief());
-    transition(&brief, admission.reviewed())
-        .map(|outcome| (outcome, brief))
+    let outcome = transition(&brief, admission.reviewed())?;
+    let withdrawn = crate::factory_delivery_wake::task_context(root, task_id).map_err(|error| error.to_string())
+        .and_then(|(repo, target)| crate::tools::core::workflow::withdraw(root, &repo, &target, task_id));
+    if let Err(error) = withdrawn {
+        tracing::warn!(%task_id, %error, "landing candidate of a returned delivery is dissolved by the next pass");
+    }
+    Ok((outcome, brief))
 }
 
 pub(crate) fn transition_error(root: &Path, task_id: &str, error: StoreError) -> McpError {

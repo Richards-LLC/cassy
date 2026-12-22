@@ -935,7 +935,7 @@ impl CasService {
                 &self.inner.cas_root, config.factory().artifacts_root.as_deref(),
             );
             for task in tasks.iter().filter(|task| {
-                task.assignee.as_deref().is_some_and(|name| name == worker.name || name == worker.id)
+                cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
                     && matches!(task.status, cas_types::TaskStatus::InProgress | cas_types::TaskStatus::Blocked)
             }) {
                 let dir = artifacts.project_root.join(&task.id);
@@ -1039,7 +1039,7 @@ impl CasService {
                 let ids: Vec<String> = tasks
                     .iter()
                     .filter(|task| {
-                        task.assignee.as_deref().is_some_and(|who| who == worker.name || who == worker.id)
+                        cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
                             && matches!(task.status, TaskStatus::InProgress | TaskStatus::Open | TaskStatus::Blocked)
                     })
                     .map(|task| task.id.clone())

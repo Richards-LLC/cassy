@@ -160,7 +160,7 @@ pub fn crash_cleanup_io(cleanup: &CrashCleanup) -> CrashCleanupOutcome {
         return CrashCleanupOutcome { worktree: None };
     };
     let agent_id = agent.id.clone();
-    if worker_has_open_tasks(&cleanup.cas_dir, &agent_id) || worker_has_open_tasks(&cleanup.cas_dir, name) {
+    if worker_has_open_tasks(&cleanup.cas_dir, name, std::slice::from_ref(&agent_id)) {
         return CrashCleanupOutcome { worktree: None };
     }
     // Never orphan relocated output by deleting its checkout/provenance first.
@@ -210,18 +210,22 @@ fn flag_agent_dirty_on_shutdown(
     Ok(())
 }
 
-/// Does this agent have any non-Closed task assigned? Used to decide whether
+/// Does this worker hold any non-Closed task, by name or by registered id? Used to decide whether
 /// graceful shutdown can reclaim the worktree. On lookup failure we err on the
 /// side of caution and treat the worker as still-busy so we never destroy work.
-pub(super) fn worker_has_open_tasks(cas_dir: &std::path::Path, agent_id: &str) -> bool {
+pub(super) fn worker_has_open_tasks(
+    cas_dir: &std::path::Path,
+    worker_name: &str,
+    agent_ids: &[String],
+) -> bool {
     match open_task_store_cached(cas_dir) {
         Ok(store) => match store.list(None) {
             Ok(tasks) => tasks
                 .iter()
-                .any(|t| t.assignee.as_deref() == Some(agent_id) && !t.is_terminal()),
+                .any(|t| held_by_worker(t, worker_name, agent_ids) && !t.is_terminal()),
             Err(e) => {
                 tracing::warn!(
-                    "worker_has_open_tasks: task list failed for agent '{agent_id}': {e} — assuming busy"
+                    "worker_has_open_tasks: task list failed for worker '{worker_name}': {e} — assuming busy"
                 );
                 true
             }
@@ -441,8 +445,7 @@ impl FactoryApp {
         // Open/InProgress/Blocked bindings. Remaining non-Closed work (e.g.
         // AwaitingMerge) still blocks worktree reclaim.
         let agent_id = agent.id.clone();
-        let has_open_tasks =
-            worker_has_open_tasks(&cas_dir, name) || worker_has_open_tasks(&cas_dir, &agent_id);
+        let has_open_tasks = worker_has_open_tasks(&cas_dir, name, &matching_agent_ids);
 
         // Kill the worker's PTY process tree and remove from mux (cas-8c5a).
         // kill_worker signals the entire process group (SIGKILL when force=true,

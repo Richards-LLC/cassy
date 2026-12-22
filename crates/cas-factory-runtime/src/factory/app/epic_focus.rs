@@ -56,10 +56,8 @@ pub fn task_belongs_to_current_session(
 ) -> bool {
     task.epic.as_deref() == Some(epic_id)
         || (task.epic.is_none()
-            && task
-                .assignee
-                .as_ref()
-                .is_some_and(|a| allowed_names.contains(a) || allowed_session_ids.contains(a)))
+            && (allowed_names.iter().any(|name| cas_types::task_assignee_matches(task.assignee.as_deref(), "", name))
+                || allowed_session_ids.iter().any(|id| cas_types::task_assignee_matches(task.assignee.as_deref(), id, ""))))
 }
 
 impl FactoryApp {

@@ -280,7 +280,7 @@ impl MergeQueueRepair {
         let Some(run) = run else { return MergeQueueRepairOutcome::Unchanged };
         let marker = Self::marker(run, head);
         for note in task.notes.rsplit("\n\n").filter(|note| note.contains(&marker)) {
-            if task.status == TaskStatus::Open && task.assignee.as_deref() == Some(worker)
+            if task.status == TaskStatus::Open && cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker)
                 && let Some((_, brief)) = note.split_once(cas_store::REQUEST_CHANGES_AUDIT_PREFIX)
                 && brief.starts_with("merge_queue_ejected: ")
             {
@@ -326,7 +326,7 @@ impl MergeQueueRepair {
         };
         let parked = !worker.is_empty()
             && task.status == cas_types::TaskStatus::AwaitingMerge
-            && task.assignee.as_deref() == Some(worker);
+            && cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker);
         let current_tip = !exit.head_sha.is_empty()
             && task.deliverables.factory_branch_anchor.as_deref().is_none_or(|anchor| {
                 anchor.starts_with(exit.head_sha) || exit.head_sha.starts_with(anchor)
@@ -438,7 +438,7 @@ fn return_pr_lane_failure_to_worker(
     ) else {
         return PrLaneReturn::Left;
     };
-    if task.assignee.as_deref() != Some(failure.worker.as_str()) {
+    if !cas_types::task_assignee_matches(task.assignee.as_deref(), "", &failure.worker) {
         return PrLaneReturn::Left;
     }
     let head = &failure.head_sha;

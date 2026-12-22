@@ -97,12 +97,17 @@ fn live_worker_session_id(data: &DirectorData, worker_name: &str) -> Option<Stri
         })
 }
 
-fn task_assigned_to_worker(data: &DirectorData, task: &TaskSummary, worker: &str) -> bool {
-    task.assignee.as_deref() == Some(worker)
+pub fn task_assigned_to_worker(data: &DirectorData, task: &TaskSummary, worker: &str) -> bool {
+    assignee_is_worker(data, task.assignee.as_deref(), worker)
+}
+
+/// Whether a stored assignee means this session's worker, by name or by id.
+pub(crate) fn assignee_is_worker(data: &DirectorData, assignee: Option<&str>, worker: &str) -> bool {
+    cas_types::task_assignee_matches(assignee, "", worker)
         || data
             .agent_id_to_name
             .iter()
-            .any(|(id, name)| name == worker && task.assignee.as_deref() == Some(id.as_str()))
+            .any(|(id, name)| name == worker && cas_types::task_assignee_matches(assignee, id, ""))
 }
 
 /// cas-ed6c: `pub` re-export of the same lease-independent
@@ -306,13 +311,11 @@ pub fn epic_completion_context(
         .iter()
         .chain(data.in_progress_tasks.iter())
         .filter(|t| t.epic.as_deref() == Some(epic_id))
-        .filter_map(|t| t.assignee.as_deref())
-        .any(|assignee| session_agent_keys.contains(assignee));
+        .any(|t| session_agent_keys.iter().any(|key| cas_types::task_assignee_matches(t.assignee.as_deref(), key, "")));
 
     let owner_live_in_this_session = owner
         .as_deref()
-        .map(|o| session_agent_keys.contains(o))
-        .unwrap_or(false);
+        .is_some_and(|o| session_agent_keys.iter().any(|key| cas_types::task_assignee_matches(Some(o), key, "")));
 
     let supervisor_id = data
         .agents

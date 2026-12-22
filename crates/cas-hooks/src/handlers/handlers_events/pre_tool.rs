@@ -162,9 +162,7 @@ fn worker_file_lease_notes(input: &HookInput, cas_root: &Path, codex: bool) -> V
         .unwrap_or_default()
         .into_iter()
         .find(|task| {
-            task.assignee
-                .as_deref()
-                .is_some_and(|assignee| assignee == agent_id || assignee == agent_name)
+            cas_types::task_assignee_matches(task.assignee.as_deref(), &agent_id, &agent_name)
         })
     else {
         return Vec::new();
@@ -1361,10 +1359,8 @@ fn handle_pre_tool_use_checked(
                     .iter()
                     .filter(|t| {
                         agent_task_ids.contains(&t.id)
-                            || t.assignee
-                                .as_ref()
-                                .map(|a| a == &current_agent_id)
-                                .unwrap_or(false)
+                            // cas-7f48: by id only; a name match would jail more agents.
+                            || cas_types::task_assignee_matches(t.assignee.as_deref(), &current_agent_id, "")
                     })
                     .collect();
 

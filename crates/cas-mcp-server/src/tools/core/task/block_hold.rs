@@ -10,7 +10,7 @@ pub fn record_blocker_ask(
     let tasks = crate::store::open_task_store_local(cas_dir).map_err(|e| e.to_string())?;
     let task = tasks.get(task_id).map_err(|e| e.to_string())?;
     if worker.role != cas_types::AgentRole::Worker
-        || ![Some(worker.name.as_str()), Some(worker.id.as_str())].contains(&task.assignee.as_deref())
+        || !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
     { return Ok(()); }
     use sha2::{Digest, Sha256};
     let fingerprint = format!("{:x}", Sha256::digest(ask.as_bytes()));
@@ -63,7 +63,7 @@ fn record_supervisor_answer_evidence(
     let blocked = tasks.list(Some(cas_types::TaskStatus::Blocked)).map_err(|e| e.to_string())?;
     let candidates: Vec<_> = blocked.iter().filter(|task| {
         task_id.is_none_or(|id| task.id == id)
-            && [Some(worker.name.as_str()), Some(worker.id.as_str())].contains(&task.assignee.as_deref())
+            && cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
     }).collect();
     let [task] = candidates.as_slice() else { return Ok(()); };
     let Some(hold) = read(tasks.as_ref(), &task.id)? else { return Ok(()); };
@@ -112,7 +112,7 @@ pub(crate) fn answered_blocker_wait(
     if supervisor.role != cas_types::AgentRole::Supervisor || worker.role != cas_types::AgentRole::Worker
         || ![supervisor.name.as_str(), supervisor.id.as_str(), "supervisor"].contains(&recipient)
         || supervisor.factory_session != worker.factory_session
-        || ![Some(worker.name.as_str()), Some(worker.id.as_str())].contains(&task.assignee.as_deref())
+        || !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
         || hold.reason != receipt.reason
         || state.get("blocker_ask").and_then(serde_json::Value::as_str) != receipt.ask.as_deref()
     { return None; }

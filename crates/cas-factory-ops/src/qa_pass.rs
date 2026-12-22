@@ -623,15 +623,16 @@ pub fn changed_paths_for_delivery(
     delivery_content_paths(repo, &base, branch)
 }
 
-/// Paths changed by first-parent content commits in a delivery. Merge commits
-/// carry incoming history, not this task's own edits; `-w` and the diff filter
-/// exclude formatting-only changes and deleted surfaces (GH #1027/#1037).
+/// Paths changed by first-parent content commits in a delivery. A merge commit
+/// carries incoming history, so only what its author wrote into it counts
+/// ([`merge_edit_paths`]); `-w` and the diff filter exclude formatting-only
+/// changes and deleted surfaces (GH #1027/#1037).
 pub fn delivery_content_paths(repo: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
     let commits = Command::new("git")
         .args([
             "rev-list",
             "--first-parent",
-            "--no-merges",
+            "--parents",
             "--reverse",
             &format!("{base}..{head}"),
         ])
@@ -645,12 +646,39 @@ pub fn delivery_content_paths(repo: &Path, base: &str, head: &str) -> Result<Vec
         ));
     }
     let mut paths = Vec::new();
-    for commit in String::from_utf8_lossy(&commits.stdout).lines() {
-        paths.extend(crate::qa_evidence::content_paths(repo, &format!("{commit}^"), commit)?);
+    for line in String::from_utf8_lossy(&commits.stdout).lines() {
+        let mut shas = line.split_whitespace();
+        let Some(commit) = shas.next() else { continue };
+        paths.extend(if shas.count() > 1 {
+            merge_edit_paths(repo, commit)?
+        } else {
+            crate::qa_evidence::content_paths(repo, &format!("{commit}^"), commit)?
+        });
     }
     paths.sort();
     paths.dedup();
     Ok(paths)
+}
+
+/// Paths where `merge` differs from what Git merges by itself: resolved
+/// conflicts and edits made inside the merge. A clean merge has none.
+pub fn merge_edit_paths(repo: &Path, merge: &str) -> Result<Vec<String>, String> {
+    let output = Command::new("git")
+        .args(["show", "--remerge-diff", "--diff-filter=ACMRT", "--format=", "--name-only", "-z", merge, "--"])
+        .current_dir(repo)
+        .output()
+        .map_err(|error| format!("git show failed to start: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "git show --remerge-diff {merge} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect())
 }
 
 /// `epic_status` section listing each child's latest independent QA round

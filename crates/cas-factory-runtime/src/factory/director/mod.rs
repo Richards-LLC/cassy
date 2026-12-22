@@ -17,7 +17,7 @@ pub mod mission_workers;
 pub mod panel;
 pub mod prompts;
 pub use prompts::{
-    fresh_merge_alert_tip_evidence, merge_pipeline_action_guidance, pr_publication_guidance,
+    task_assigned_to_worker, fresh_merge_alert_tip_evidence, merge_pipeline_action_guidance, pr_publication_guidance,
     refresh_ci_merge_signal, resolve_merge_target_for_task, target_is_protected_default,
 };
 pub mod reminders;
@@ -257,7 +257,7 @@ pub fn render_with_state(
     // previously tasks::render_with_focus rebuilt the identical clone-heavy
     // view a second time (data.tasks_by_epic() clones every task/epic).
     let scoped_task_view = tasks::ScopedTaskView::new(data, focused_epic_id);
-    let visible_task_rows = scoped_task_view.visible_row_count(agent_filter, collapsed_epics);
+    let visible_task_rows = scoped_task_view.visible_row_count(data, agent_filter, collapsed_epics);
     // cas-eb7f: `visible_row_count()` counts only `epic_groups`/`standalone`,
     // which are empty by construction whenever unfocused (ScopedTaskView::new
     // clears epic_groups to Vec::new() when focused_epic_id is None). Without

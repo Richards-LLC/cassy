@@ -1054,7 +1054,7 @@ impl CasCore {
                 .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?
                 .into_iter().filter(|task| task.id != req.id
                     && !matches!(task.task_type, TaskType::Epic | TaskType::Gate)
-                    && task.assignee.as_deref().is_some_and(|a| a == worker.name || a == worker.id))
+                    && cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name))
                 .map(|task| task.id).collect::<Vec<_>>();
             active.extend(crate::worker_task_queue::unfinished_worker_leases(task_store.as_ref(), agents.as_ref(), worker)
                 .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?
@@ -1286,8 +1286,10 @@ impl CasCore {
 
         if let Some(snapshot) = queued_start_snapshot.as_ref() {
             let fresh = task_store.get(&req.id).map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
-            if snapshot.status != TaskStatus::Open || snapshot.assignee.as_deref()
-                != worker.as_ref().map(|a| a.name.as_str())
+            if snapshot.status != TaskStatus::Open || worker.as_ref().map_or(
+                snapshot.assignee.is_some(),
+                |worker| !cas_types::task_assignee_matches(snapshot.assignee.as_deref(), &worker.id, &worker.name),
+            )
                 || serde_json::to_value(snapshot).ok() != serde_json::to_value(&fresh).ok() {
                 return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-09", "Queued task changed before start; no Git or lease mutation was applied")));
             }
@@ -1463,9 +1465,9 @@ impl CasCore {
                     // a fresh queued successor still gets its own target lane.
                     let inherited_reassignment = queued_start
                         && task.status == TaskStatus::Open
-                        && task.assignee.as_deref() == Some(worker.name.as_str())
+                        && cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
                         && task.deliverables.factory_branch_start.as_ref().is_some_and(|start| {
-                            start.assignee != worker.name && start.branch != worker_branch
+                            !cas_types::task_assignee_matches(Some(&start.assignee), &worker.id, &worker.name) && start.branch != worker_branch
                                 && Some(&start.work_target) == task.deliverables.work_target.as_ref()
                         })
                         && super::rebind::reassigned_branch_start(
@@ -1484,7 +1486,7 @@ impl CasCore {
                     } else if task.status == TaskStatus::Open {
                         crate::tools::worktree_head(worker_checkout)
                             .and_then(|tip| crate::tools::parked_delivery_at_tip(
-                                task_store.as_ref(), &worker.name, &tip,
+                                task_store.as_ref(), &worker, &tip,
                             ))
                             .filter(|parked| parked.task_id != task.id
                                 && crate::factory_isolation::branch_at(worker_checkout).as_deref()
@@ -1612,7 +1614,7 @@ impl CasCore {
                             |tip| {
                                 crate::tools::parked_delivery_at_tip(
                                     task_store.as_ref(),
-                                    &worker.name,
+                                    &worker,
                                     tip,
                                 )
                                 .filter(|parked| parked.task_id != task.id)
@@ -1682,9 +1684,9 @@ impl CasCore {
                     // untouched successor can also adopt its fresh target;
                     // inspect before the guarded start write and shared audit.
                     let reassigned = task.deliverables.factory_branch_start.as_ref().is_some_and(|start| {
-                            start.assignee != worker.name && start.branch != worker_branch
+                            !cas_types::task_assignee_matches(Some(&start.assignee), &worker.id, &worker.name) && start.branch != worker_branch
                         })
-                        && task.assignee.as_deref().is_none_or(|assignee| assignee == worker.name);
+                        && (task.assignee.is_none() || cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name));
                     if crate::factory_isolation::branch_at(worker_checkout).as_deref()
                         == Some(worker_branch.as_str())
                     {
@@ -1881,7 +1883,7 @@ impl CasCore {
         let elsewhere_note = match task.assignee.as_deref() {
             Some(assignee) if task.status == TaskStatus::InProgress => {
                 let local = agent_store.list(None).map(|agents| {
-                    agents.iter().any(|agent| agent.name == assignee || agent.id == assignee)
+                    agents.iter().any(|agent| cas_types::task_assignee_matches(Some(assignee), &agent.id, &agent.name))
                 });
                 if matches!(local, Ok(false)) {
                     format!(
@@ -1921,8 +1923,7 @@ impl CasCore {
                         .list(None)
                         .map(|agents| {
                             agents.iter().any(|agent| {
-                                agent.id.eq_ignore_ascii_case(assignee)
-                                    || agent.name.eq_ignore_ascii_case(assignee)
+                                cas_types::task_assignee_matches(Some(assignee), &agent.id, &agent.name)
                             })
                         })
                         // An unreadable agent registry must not manufacture a

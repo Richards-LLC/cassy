@@ -63,7 +63,7 @@ impl Park {
             && crate::cloud::resolve_canonical_id(root).as_deref() == Some(self.project.as_str())
             && self.owned(&train)?
             && tasks.get_parent_epic(&task.id).map_err(|e| e.to_string())?.is_some_and(|parent| parent.id == self.train)
-            && task.assignee.as_deref().is_some_and(|id| id == self.name || id == self.worker)
+            && cas_types::task_assignee_matches(task.assignee.as_deref(), &self.worker, &self.name)
             && task.deliverables.work_target.as_ref().is_some_and(|work| work.target_branch == self.target))
     }
 
@@ -169,7 +169,7 @@ pub fn host_worker(root: &Path, task: &Task) -> Option<Agent> {
     let agents = crate::store::open_agent_store(root).ok()?;
     let assignee = task.assignee.as_deref()?;
     agents.get(assignee).ok().or_else(|| agents.list(None).ok()?.into_iter()
-        .filter(|agent| agent.name.eq_ignore_ascii_case(assignee)).max_by_key(|agent| agent.registered_at))
+        .filter(|agent| cas_types::task_assignee_matches(Some(assignee), "", &agent.name)).max_by_key(|agent| agent.registered_at))
         .filter(|agent| agent.role == AgentRole::Worker && agent.metadata.contains_key("train_owner"))
 }
 
@@ -212,8 +212,8 @@ fn redelivered_here(root: &Path, task: &Task, park: &Park) -> bool {
         && task.assignee.as_deref().zip(worker).is_some_and(|(assignee, worker)| worker.role == AgentRole::Worker
             && !worker.metadata.contains_key("train_owner")
             && worker.machine_id.as_deref() == Some(Agent::get_or_generate_machine_id().as_str())
-            && (assignee == worker.id || assignee.eq_ignore_ascii_case(&worker.name))
-            && !assignee.eq_ignore_ascii_case(&park.worker) && !assignee.eq_ignore_ascii_case(&park.name))
+            && cas_types::task_assignee_matches(Some(assignee), &worker.id, &worker.name)
+            && !cas_types::task_assignee_matches(Some(assignee), &park.worker, &park.name))
 }
 
 pub fn publish_ready(root: &Path, task: &Task, worker: &Agent) -> Result<Option<i64>, String> {

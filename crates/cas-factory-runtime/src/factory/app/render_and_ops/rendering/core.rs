@@ -956,14 +956,9 @@ impl FactoryApp {
     /// Get a status icon for a worker based on their Cassy task state
     pub fn get_worker_status_icon(&self, worker_name: &str) -> &'static str {
         // Check if worker has an in-progress task
-        for task in &self.director_data.in_progress_tasks {
-            if let Some(assignee) = &task.assignee {
-                if assignee == worker_name {
-                    return " ●"; // Working indicator
-                }
-            }
-        }
-        "" // No status indicator
+        let working = self.director_data.in_progress_tasks.iter()
+            .any(|task| crate::factory::director::task_assigned_to_worker(&self.director_data, task, worker_name));
+        if working { " ●" } else { "" }
     }
 
     /// Render a booting pane placeholder for a pending worker

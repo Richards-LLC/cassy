@@ -100,7 +100,7 @@ pub(super) fn is_web_close_tombstone(raw: &serde_json::Value) -> bool {
 }
 
 /// cas-fc52: apply a teammate's web-initiated close as the authoritative local
-/// close (cloud contract §4). Unlike the timestamp-gated [`upsert_task`], this
+/// close (cloud contract §4). Unlike the timestamp-gated [`upsert_task_with_strategy`], this
 /// forces the closed status even when the local row looks newer — a web close
 /// is an explicit instruction, not a data-merge race.
 ///
@@ -1167,12 +1167,9 @@ impl CloudSyncer {
                 // Preserve the existing terminal guard's conflict strategy and
                 // audit shape for an active row attempting to reopen a close.
                 if local.is_terminal() && !task.is_terminal() {
-                    return match strategy {
-                        Some(strategy) => {
-                            self.upsert_task_with_strategy(store, task, strategy, sync_id, source)
-                        }
-                        None => self.upsert_task(store, task, sync_id, source),
-                    };
+                    return self.upsert_task_with_strategy(
+                        store, task, strategy.unwrap_or_default(), sync_id, source,
+                    );
                 }
                 let discarded = serde_json::to_value(&task).map_err(|error| {
                     CasError::Other(format!("Could not serialize owner sync conflict: {error}"))
@@ -1182,12 +1179,7 @@ impl CloudSyncer {
             }
         }
 
-        match strategy {
-            Some(strategy) => {
-                self.upsert_task_with_strategy(store, task, strategy, sync_id, source)
-            }
-            None => self.upsert_task(store, task, sync_id, source),
-        }
+        self.upsert_task_with_strategy(store, task, strategy.unwrap_or_default(), sync_id, source)
     }
 
     /// Returns `Updated` when settlement wrote the local row, so the pull
@@ -1204,7 +1196,7 @@ impl CloudSyncer {
         source: &str,
         result: &mut SyncResult,
     ) -> Result<Option<UpsertResult>, CasError> {
-        if revision.is_none() { return Ok(None) }
+        if revision.is_none() && !matches!(outcome, Ok(UpsertResult::Updated)) { return Ok(None) }
         let local = store.get(&remote.id)?;
         // GH #2318: a delivery regression is a settled local-wins decision,
         // like a lifecycle timestamp. Without it a parked or closed local row
@@ -1224,6 +1216,10 @@ impl CloudSyncer {
                 && self.queue.task_has_revision_conflict(&remote.id)?;
             let adopts_remote = replay_park
                 && !matches!(remote.status, TaskStatus::Open | TaskStatus::InProgress);
+            // The one exception to the conflict rule: when Cloud refused a park,
+            // Cloud's text wins and the replaced local copy goes to `cas cloud
+            // conflicts`. A park moves the task's clock like a text edit, so the
+            // two cannot be told apart, and a lead's edit must survive the park.
             let mut merged = if replay_park { remote.clone() } else { local.clone() };
             if replay_park && !adopts_remote {
                 merged.status = local.status;
@@ -1582,61 +1578,6 @@ impl CloudSyncer {
         }
     }
 
-    fn upsert_task(
-        &self,
-        store: &dyn TaskStore,
-        task: Task,
-        sync_id: &str,
-        source: &str,
-    ) -> Result<UpsertResult, CasError> {
-        match store.get(&task.id) {
-            Ok(local) => {
-                if rejects_delivery_regression(&local, &task) {
-                    self.record_delivery_regression_conflict(&local, &task)?;
-                    return Ok(UpsertResult::Skipped("delivery_lifecycle_event"));
-                }
-                if !local.lifecycle_matches(&task) && task.updated_at <= local.updated_at {
-                    self.record_task_lifecycle_conflict(&local, &task, "lifecycle_timestamp")?;
-                    return Ok(UpsertResult::Skipped("lifecycle_timestamp"));
-                }
-                if self.remote_supersedes_local(
-                    EntityType::Task,
-                    &task.id,
-                    local.updated_at,
-                    task.updated_at,
-                )? {
-                    let notes_differ = local.notes != task.notes;
-                    let mut merged = task;
-                    if notes_differ {
-                        merged.notes = merge_task_notes(&local.notes, &merged.notes);
-                    }
-                    append_sync_status_provenance(&mut merged, &local, sync_id, source);
-                    self.apply_task_from_sync(
-                        store,
-                        &merged,
-                        &local,
-                        if notes_differ { "merged" } else { "remote" },
-                        if notes_differ {
-                            "notes_union"
-                        } else {
-                            "timestamp_lww"
-                        },
-                    )
-                } else {
-                    Ok(UpsertResult::Skipped("local_conflict"))
-                }
-            }
-            Err(cas_store::StoreError::TaskNotFound(_)) => {
-                let mut task = task;
-                append_imported_park_provenance(&mut task, sync_id, source);
-                store.add(&task)?;
-                Ok(UpsertResult::Created)
-            }
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    /// Upsert task with configurable conflict resolution for team sync
     fn upsert_task_with_strategy(
         &self,
         store: &dyn TaskStore,
@@ -1656,10 +1597,12 @@ impl CloudSyncer {
                     return Ok(UpsertResult::Skipped("lifecycle_timestamp"));
                 }
                 let action = self.resolve_conflict(
-                    "task",
+                    EntityType::Task,
                     &task.id,
                     local.updated_at,
                     task.updated_at,
+                    &task,
+                    false,
                     strategy,
                 )?;
 

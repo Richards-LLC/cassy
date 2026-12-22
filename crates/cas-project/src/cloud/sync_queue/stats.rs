@@ -227,6 +227,39 @@ impl SyncQueue {
         )?)
     }
 
+    /// When the newest local edit of this row that the pulled scope (`team`, or
+    /// personal) has not received was made; `None` when nothing waits. Counts
+    /// uploads that failed, back off or were given up: those edits exist nowhere
+    /// else. Not counted in a team pull: a personal upload whose edit the team
+    /// received (its `team_delivery` receipt has the same queue time). It stays
+    /// queued for when the project leaves its team. A pull that replaces an
+    /// entry, rule or skill drops its uploads. A task's stays, for the notes
+    /// it may still hold; the task then has Cloud's time, not an edit's.
+    pub fn waiting_since(
+        &self,
+        entity_type: EntityType,
+        entity_id: &str,
+        team: Option<&str>,
+    ) -> Result<Option<chrono::DateTime<Utc>>, CasError> {
+        let conn = self.conn.lock().unwrap();
+        let at: Option<String> = conn.query_row(
+            "SELECT MAX(created_at) FROM sync_queue
+             WHERE entity_type = ?1 AND entity_id = ?2 AND operation = 'upsert'
+               AND NOT (team_id = '' AND EXISTS (SELECT 1 FROM sync_metadata
+                   WHERE key = 'team_delivery_ack:' || sync_queue.id
+                     AND json_extract(value, '$.team_id') = ?3
+                     AND replace(json_extract(value, '$.created_at'), 'Z', '+00:00') = sync_queue.created_at))",
+            params![entity_type.as_str(), entity_id, team],
+            |row| row.get(0),
+        )?;
+        at.map(|at| {
+            chrono::DateTime::parse_from_rfc3339(&at).map(|at| at.with_timezone(&Utc)).map_err(|error| {
+                CasError::Other(format!("unreadable upload time {at:?} of {entity_id}: {error}"))
+            })
+        })
+        .transpose()
+    }
+
     pub fn list_conflicts(&self, limit: usize) -> Result<Vec<SyncConflictRecord>, CasError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
@@ -378,7 +411,7 @@ impl SyncQueue {
                       'entry_id_collision_rekey', 'local_wins', 'notes_union', 'owner_wins',
                       'parked_retarget_accept_peer', 'receipted_terminal', 'remote_wins',
                       'revision_settlement', 'terminal_status_guard', 'timestamp_lww',
-                      'unattributed_rule_keeps_local'
+                      'unattributed_rule_keeps_local', 'unsent_edit_kept'
                   ) OR (candidate.entity_type = 'task' AND candidate.strategy = 'task_lifecycle_guard'
                     AND EXISTS (
                         SELECT 1 FROM sync_conflicts AS newer

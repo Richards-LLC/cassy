@@ -195,7 +195,8 @@ fn unrecorded_rejections(root: &Path, task_id: &str) -> anyhow::Result<usize> {
 /// for review" cites none.
 fn cites_review(reason: &str) -> bool {
     let reason = reason.to_ascii_lowercase().replace("for review", "").replace("and review", "");
-    !reason.contains("merge_source=") && (reason.contains("review") || reason.contains("ver-") || rules_on_approach(&reason))
+    !reason.contains("merge_source=") && (reason.contains("review") || rules_on_approach(&reason)
+        || reason.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|word| word.starts_with("ver-")))
 }
 
 /// The newest rejected verdict, once this task has been rejected twice.

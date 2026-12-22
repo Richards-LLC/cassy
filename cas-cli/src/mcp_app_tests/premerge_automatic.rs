@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::bounded_process::Command;
 use crate::mcp::CasCore;
 use crate::mcp::tools::core::workflow::premerge_verification::automatic::{
-    independent_prompt,
+    APPROACH_REVIEW, independent_prompt,
     HarnessRun, LAUNCH_ATTEMPTS, LaunchError, PROVIDER_POLICY_CODE, PROVIDER_POLICY_REFUSAL, Retry,
     attention, codex_exec_args, codex_verifier_model, launch_with_preparation, launch_with_runner,
     notice, notify_retired, owns, prompt, request_with_retry, retry_for_code,

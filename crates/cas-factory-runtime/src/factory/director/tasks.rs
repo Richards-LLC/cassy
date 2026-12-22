@@ -652,8 +652,10 @@ pub mod tests {
         );
         assert_eq!(
             scoped.visible_row_count(&data, Some("worker-one"), &HashSet::new()),
-            4
+            6,
+            "tasks stored under the worker's id are its tasks too (cas-7f48)"
         );
+        assert_eq!(scoped.visible_row_count(&data, Some("someone-else"), &HashSet::new()), 0);
     }
 
     /// cas-6945: with no focus pinned and no session-owned standalone tasks,

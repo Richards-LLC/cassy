@@ -64,7 +64,7 @@ fn parked_assignment_note(
 ) -> Option<String> {
     let clone_path = worker.metadata.get("clone_path")?;
     let head = crate::tools::worktree_head(std::path::Path::new(clone_path))?;
-    let parked = crate::tools::parked_delivery_at_tip(task_store, &worker.name, &head)?;
+    let parked = crate::tools::parked_delivery_at_tip(task_store, &worker, &head)?;
     if let Some(branch) = crate::factory_isolation::branch_at(std::path::Path::new(clone_path))
         .filter(|branch| {
             crate::factory_isolation::own_task_branch_task_id(&worker.name, branch).is_some()

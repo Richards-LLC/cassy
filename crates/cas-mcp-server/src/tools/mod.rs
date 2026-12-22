@@ -591,11 +591,11 @@ pub(crate) struct ParkedDelivery {
 
 pub(crate) fn parked_delivery_at_tip(
     task_store: &dyn cas_store::TaskStore,
-    worker: &str,
+    worker: &cas_types::Agent,
     tip: &str,
 ) -> Option<ParkedDelivery> {
     let tip = tip.trim();
-    if tip.len() < 7 || worker.trim().is_empty() {
+    if tip.len() < 7 || worker.name.trim().is_empty() {
         return None;
     }
     let same = |anchor: &str| {
@@ -607,7 +607,7 @@ pub(crate) fn parked_delivery_at_tip(
         .ok()?
         .into_iter()
         .find(|task| {
-            cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker)
+            cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
                 && task
                     .deliverables
                     .factory_branch_anchor

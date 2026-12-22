@@ -1486,7 +1486,7 @@ impl CasCore {
                     } else if task.status == TaskStatus::Open {
                         crate::tools::worktree_head(worker_checkout)
                             .and_then(|tip| crate::tools::parked_delivery_at_tip(
-                                task_store.as_ref(), &worker.name, &tip,
+                                task_store.as_ref(), &worker, &tip,
                             ))
                             .filter(|parked| parked.task_id != task.id
                                 && crate::factory_isolation::branch_at(worker_checkout).as_deref()
@@ -1614,7 +1614,7 @@ impl CasCore {
                             |tip| {
                                 crate::tools::parked_delivery_at_tip(
                                     task_store.as_ref(),
-                                    &worker.name,
+                                    &worker,
                                     tip,
                                 )
                                 .filter(|parked| parked.task_id != task.id)

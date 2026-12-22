@@ -147,14 +147,18 @@ fn reset_stale_preassign_holder(
 ) -> Result<(), String> {
     let agents = open_agent_store(cas_dir)
         .map_err(|e| format!("could not inspect current assignee '{holder}': {e}"))?;
-    // Task assignees are display names, not registry IDs. Inspect every
+    // The holder can be stored as a name or an id (cas-7f48). Inspect every
     // same-name row so an older stale registration cannot mask a fresh live
     // respawn. Listing failure means ownership is uncertain and must refuse
     // the destructive reset (cas-2327).
     let registered_agents = agents
         .list(None)
         .map_err(|e| format!("could not list current assignee '{holder}': {e}"))?;
-    if cas_runtime::agent_liveness::has_live_agent_named(&registered_agents, holder) {
+    let holder_name = registered_agents
+        .iter()
+        .find(|agent| cas_types::task_assignee_matches(Some(holder), &agent.id, ""))
+        .map_or(holder, |agent| agent.name.as_str());
+    if cas_runtime::agent_liveness::has_live_agent_named(&registered_agents, holder_name) {
         return Err(format!("task is still held by live worker '{holder}'"));
     }
     let tasks = open_task_store_cached(cas_dir)
@@ -207,7 +211,7 @@ fn reset_stale_preassign_holder(
     // Reset settles only the retired identities captured above. A replacement
     // that wins between persistence and this cloud call must keep its claim.
     let retired_ids: std::collections::HashSet<_> = registered_agents.iter()
-        .filter(|agent| agent.name == holder).map(|agent| agent.id.clone()).collect();
+        .filter(|agent| agent.name == holder_name).map(|agent| agent.id.clone()).collect();
     {
         let cas_dir = cas_dir.to_path_buf();
         let task_id = task.id.clone();
@@ -321,9 +325,10 @@ pub fn recycle_resume_brief(
 ) -> Option<String> {
     let task_store = open_task_store_cached(cas_dir).ok()?;
     let all_tasks = task_store.list(None).ok()?;
+    let agent_ids = registered_worker_ids(cas_dir, worker_name, Some(factory_session));
     let mut held: Vec<cas_types::Task> = all_tasks
         .iter()
-        .filter(|task| cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker_name) && !task.is_terminal())
+        .filter(|task| held_by_worker(task, worker_name, &agent_ids) && !task.is_terminal())
         .cloned()
         .collect();
     if held.is_empty() {
@@ -595,6 +600,23 @@ pub fn release_worker_task_bindings(
     agent_ids: &[String],
 ) -> usize {
     settle_worker_task_bindings(cas_dir, worker_name, agent_ids, None).released
+}
+
+/// Registered ids of this session's worker called `worker_name`, newest last.
+/// Read them before a stop, which may delete the registration.
+pub fn registered_worker_ids(
+    cas_dir: &std::path::Path,
+    worker_name: &str,
+    factory_session: Option<&str>,
+) -> Vec<String> {
+    let agents = open_agent_store(cas_dir)
+        .ok()
+        .and_then(|store| store.list(None).ok())
+        .unwrap_or_default();
+    super::shutdown::worker_registry_rows_for_shutdown(&agents, worker_name, factory_session)
+        .into_iter()
+        .map(|agent| agent.id.clone())
+        .collect()
 }
 
 /// Whether `task` is held by the worker called `worker_name` or registered

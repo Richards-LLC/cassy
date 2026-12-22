@@ -231,7 +231,7 @@ impl StallEvidenceRequest {
             return HashMap::new();
         };
         let machine = cas_types::Agent::get_or_generate_machine_id();
-        let local_workers: HashSet<&str> = agents
+        let local_workers: Vec<_> = agents
             .iter()
             .filter(|agent| {
                 agent.role == cas_types::AgentRole::Worker

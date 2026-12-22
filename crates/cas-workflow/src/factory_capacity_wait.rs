@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::store::{open_agent_store, open_task_store};
 use cas_store::AgentStore;
-use cas_types::{Agent, AgentRole, TaskStatus};
+use cas_types::{AgentRole, TaskStatus};
 
 pub use crate::host::Application;
 

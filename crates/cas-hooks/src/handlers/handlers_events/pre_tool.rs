@@ -1359,6 +1359,7 @@ fn handle_pre_tool_use_checked(
                     .iter()
                     .filter(|t| {
                         agent_task_ids.contains(&t.id)
+                            // cas-7f48: by id only; a name match would jail more agents.
                             || cas_types::task_assignee_matches(t.assignee.as_deref(), &current_agent_id, "")
                     })
                     .collect();

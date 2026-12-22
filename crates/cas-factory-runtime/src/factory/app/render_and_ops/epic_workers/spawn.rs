@@ -873,7 +873,7 @@ impl FactoryApp {
             let review = review.as_ref().ok()?;
             let store = open_task_store_cached(self.cas_dir()).ok()?;
             let task = store.get(id).ok()?;
-            if queued_spawn && ((task.assignee.is_some() && !cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker_name))
+            if queued_spawn && ((task.assignee.is_some() && !cas_types::task_assignee_matches(task.assignee.as_deref(), "", &worker_name))
                 || (task.status == cas_types::TaskStatus::Open
                     && !store.list_ready().ok()?.iter().any(|ready| ready.id == id))) {
                 return None;

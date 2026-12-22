@@ -209,6 +209,7 @@ impl FactoryDaemon {
             crate::factory::app::render_and_ops::epic_workers::release_worker_task_bindings(
                 self.app.cas_dir(),
                 &pending_name,
+                &[],
             );
             self.app.spawning_count = self.app.spawning_count.saturating_sub(1);
             // The pending boot pane left the layout: resize the remaining PTYs to
@@ -630,6 +631,7 @@ impl FactoryDaemon {
             crate::factory::app::render_and_ops::epic_workers::release_worker_task_bindings(
                 self.app.cas_dir(),
                 &pending_name,
+                &[],
             );
             append_spawn_audit(
                 self.app.cas_dir(),
@@ -755,6 +757,7 @@ impl FactoryDaemon {
                     crate::factory::app::render_and_ops::epic_workers::release_worker_task_bindings(
                         self.app.cas_dir(),
                         &pending_name,
+                        &[],
                     );
                     if let Err(e) = enqueue_spawn_cancelled_notice(
                         self.app.cas_dir(),
@@ -960,7 +963,7 @@ impl FactoryDaemon {
                             self.app.cas_dir(), task_id, &pending_name,
                         );
                     }
-                    crate::factory::app::render_and_ops::epic_workers::release_worker_task_bindings(self.app.cas_dir(), &pending_name);
+                    crate::factory::app::render_and_ops::epic_workers::release_worker_task_bindings(self.app.cas_dir(), &pending_name, &[]);
                     append_spawn_audit(
                         self.app.cas_dir(),
                         &self.session_name,
@@ -1365,6 +1368,7 @@ impl FactoryDaemon {
                                 crate::factory::app::render_and_ops::epic_workers::release_worker_task_bindings(
                                     self.app.cas_dir(),
                                     &name,
+                                    &[],
                                 );
                                 self.app.spawning_count = self.app.spawning_count.saturating_sub(1);
                                 tracing::info!(
@@ -1422,16 +1426,13 @@ impl FactoryDaemon {
                 // so the receipt can name every task this shutdown freed.
                 // cas-7f48: a task can name its worker by id, and the stop may
                 // delete the registration, so the ids are read first.
-                let registered = open_agent_store(self.app.cas_dir())
-                    .and_then(|store| store.list(None).map_err(Into::into))
-                    .unwrap_or_default();
                 let agent_ids: std::collections::HashMap<String, Vec<String>> = workers_to_stop
                     .iter()
                     .map(|name| {
-                        let rows = crate::factory::app::render_and_ops::epic_workers::worker_registry_rows_for_shutdown(
-                            &registered, name, self.app.factory_session(),
+                        let ids = crate::factory::app::render_and_ops::epic_workers::registered_worker_ids(
+                            self.app.cas_dir(), name, self.app.factory_session(),
                         );
-                        (name.clone(), rows.into_iter().map(|agent| agent.id.clone()).collect())
+                        (name.clone(), ids)
                     })
                     .collect();
                 let held_before: std::collections::HashMap<String, Vec<String>> = workers_to_stop
@@ -1586,6 +1587,9 @@ impl FactoryDaemon {
                 if let Some(ref tc) = teams_config {
                     crate::theme::register_agent_color(&tc.agent_name, &tc.agent_color);
                 }
+                let agent_ids = crate::factory::app::render_and_ops::epic_workers::registered_worker_ids(
+                    self.app.cas_dir(), &name, self.app.factory_session(),
+                );
                 let result = async {
                     self.app.refuse_expired_cleanup_hold(&name)?;
                     let spec = spec.ok_or_else(|| {
@@ -1761,6 +1765,7 @@ impl FactoryDaemon {
                             crate::factory::app::render_and_ops::epic_workers::release_worker_task_bindings(
                                 self.app.cas_dir(),
                                 &name,
+                                &agent_ids,
                             );
                         }
                         self.app.set_error(detail.clone());

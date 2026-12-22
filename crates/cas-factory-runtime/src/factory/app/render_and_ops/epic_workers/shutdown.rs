@@ -1,7 +1,7 @@
 use super::task_assignments::retire_worker_identities;
 use super::*;
 
-pub fn worker_registry_rows_for_shutdown<'a>(
+pub(super) fn worker_registry_rows_for_shutdown<'a>(
     agents: &'a [cas_types::Agent],
     name: &str,
     factory_session: Option<&str>,

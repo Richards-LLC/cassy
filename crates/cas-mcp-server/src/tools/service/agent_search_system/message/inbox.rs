@@ -357,7 +357,9 @@ impl CasService {
                     .ok()
                     .map(|task| {
                         task.status != cas_types::TaskStatus::Open
-                            && cas_types::task_assignee_matches(task.assignee.as_deref(), "", &recipient)
+                            && cas_types::task_assignee_matches(
+                                task.assignee.as_deref(), agent_id.as_deref().unwrap_or_default(), &recipient,
+                            )
                     })
                     .unwrap_or(false),
                 _ => false,

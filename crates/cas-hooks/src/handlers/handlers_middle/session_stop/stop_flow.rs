@@ -821,13 +821,23 @@ fn supervisor_turn_leaves_messaged_workers_uncovered(
                 && reminder.trigger_type == cas_store::ReminderTriggerType::Event
         })
         .collect();
+    let agents = crate::store::open_agent_store(cas_root)
+        .ok()
+        .and_then(|store| store.list(None).ok())
+        .unwrap_or_default();
     let uncovered: Vec<String> = workers
         .into_iter()
         .filter_map(|worker| {
+            let ids: Vec<&str> = agents
+                .iter()
+                .filter(|agent| agent.name == worker && agent.factory_session.as_deref() == Some(session.as_str()))
+                .map(|agent| agent.id.as_str())
+                .collect();
             let held: Vec<&str> = tasks
                 .iter()
                 .filter(|task| {
-                    cas_types::task_assignee_matches(task.assignee.as_deref(), "", &worker)
+                    (cas_types::task_assignee_matches(task.assignee.as_deref(), "", &worker)
+                        || ids.iter().any(|id| cas_types::task_assignee_matches(task.assignee.as_deref(), id, "")))
                         && matches!(
                             task.status,
                             crate::types::TaskStatus::InProgress

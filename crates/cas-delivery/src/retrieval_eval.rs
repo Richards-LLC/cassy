@@ -1327,7 +1327,7 @@ pub fn probe_production_scorer_state(
         .ok()
         .and_then(|ts| ts.list(Some(TaskStatus::InProgress)).ok())
         .map(|tasks| {
-            cas_core::hooks::context::select_task_titles(&tasks, session.agent_id.as_deref())
+            cas_core::hooks::context::select_task_titles(&tasks, session.agent_id.as_deref(), None)
         })
         .unwrap_or_default();
     let task_titles_present = !task_titles.is_empty();

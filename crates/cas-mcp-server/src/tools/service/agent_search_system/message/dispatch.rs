@@ -880,7 +880,7 @@ impl CasService {
                     .and_then(|store| {
                         let tasks = store
                             .ids_by_assignees_and_statuses(
-                                &[&display_name],
+                                &[&source, &display_name],
                                 &[
                                     cas_types::TaskStatus::Open,
                                     cas_types::TaskStatus::InProgress,
@@ -897,12 +897,13 @@ impl CasService {
                             .iter()
                             .find(|task| {
                                 task.status == cas_types::TaskStatus::InProgress
-                                    && cas_types::task_assignee_matches(task.assignee.as_deref(), "", &display_name)
+                                    && cas_types::task_assignee_matches(task.assignee.as_deref(), &source, &display_name)
                             })
                             .map(|task| task.id.clone());
                         Some((
                             select_merge_request_task(
                                 &tasks,
+                                &source,
                                 &display_name,
                                 req.task_id.as_deref(),
                             )

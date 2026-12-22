@@ -87,6 +87,7 @@ prompt and the guides it cites.
 
 ## One pass, then repairs
 
+- First review, before opening the diff: from the criteria, the task and each risk area alone, write at least eight concrete failure cases, each an actor, a starting state and an order of events that would break the outcome. After reading the code, decide `holds` or `fails` for each and cite the `file:line` that decides it; add the sibling of every case that fails. List every case, its result and its deciding line in `summary`. An area is `clean` only when all its cases hold.
 - First review: check every entry of `review_areas`, tracing the changed behavior through its callers, sibling branches and error paths, and report every blocker in this one verdict. There is no length limit, and finding one never ends the review. Give each its `file:line`, the failure scenario, a fix in `suggestion`, and a `category` that names the failure class (such as `queue-time state trusted at delivery`) so the repair can fix its siblings.
 - A rejection carries `coverage`, a JSON object giving each `review_areas` name `clean` or `findings`. Cassy refuses one without it and names what is missing.
 - Repair review (`review.mode=delta`, or an earlier verdict on this task

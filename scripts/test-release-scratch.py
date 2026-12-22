@@ -551,7 +551,10 @@ while not pathlib.Path(sys.argv[5]).exists(): time.sleep(.01)
         path.mkdir()
         sibling.mkdir()
         spelled = str(self.parent) + '//./base.live/inner/'
-        self.spawn([sys.executable, '-c', 'import time; time.sleep(30)', f'--out={spelled}'])
+        child = self.spawn([sys.executable, '-c', 'import time; print(flush=True); time.sleep(30)',
+                            f'--out={spelled}'], stdout=subprocess.PIPE)
+        # cas-5642: Popen returns before the kernel fills /proc/<pid>/cmdline.
+        child.stdout.readline()
         self.assertTrue(scratch.process_uses(path))
         self.assertFalse(scratch.process_uses(sibling))
 

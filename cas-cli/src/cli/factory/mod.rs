@@ -2722,8 +2722,8 @@ mod tests {
         normalize_supervisor_spec(&mut spec, &sources).unwrap();
 
         assert_eq!(spec.cli, cas_mux::SupervisorCli::Agy);
-        assert_eq!(spec.model.as_deref(), Some("gemini-4-neon-xhigh"));
-        assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
+        let stock = default_spec_for_harness(cas_mux::SupervisorCli::Agy, true).unwrap();
+        assert_eq!((spec.model, spec.effort), (stock.model, stock.effort));
 
         // Agy serves other providers' models, so an explicit one is kept.
         let project = tempfile::NamedTempFile::new().unwrap();

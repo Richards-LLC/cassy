@@ -12,6 +12,7 @@ use crate::test_env_guard::TestEnvGuard;
 #[cfg(unix)]
 fn stock(listing: &str) -> String {
     listing.replace("STOCK_CLAUDE", cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude))
+        .replace("STOCK_AGY", cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Agy))
         .replace("STOCK_CODEX", cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Codex))
 }
 
@@ -350,7 +351,7 @@ async fn gateway_enabled_spawn_skips_local_oauth_and_fails_closed_cas_2940() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
-        let body = r#"{"data":[{"id":"claude-opus-5-5"},{"id":"claude-fable-5-2"},{"id":"gpt-6.2-sol"},{"id":"gpt-6.1-sol"},{"id":"gemini-4-neon-xhigh"}]}"#;
+        let body = stock(r#"{"data":[{"id":"claude-opus-5-5"},{"id":"claude-fable-5-2"},{"id":"gpt-6.2-sol"},{"id":"gpt-6.1-sol"},{"id":"STOCK_AGY"}]}"#);
         for mut stream in listener.incoming().flatten() {
             let mut req = [0u8; 2048];
             let n = stream.read(&mut req).unwrap_or(0);
@@ -383,7 +384,7 @@ async fn gateway_enabled_spawn_skips_local_oauth_and_fails_closed_cas_2940() {
     for (label, req) in [
         ("claude-zero", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-claude","cli":"claude","model":"claude-opus-5-5"})),
         ("codex-zero", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-codex","cli":"codex","model":"gpt-6.1-sol"})),
-        ("agy-gemini-inferred", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-agy","model":"gemini-4-neon-xhigh"})),
+        ("agy-gemini-inferred", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-agy","model":cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Agy)})),
         ("lane-light", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-light","lane":"light"})),
         ("lane-taste", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-taste","lane":"taste"})),
     ] {
@@ -397,7 +398,7 @@ async fn gateway_enabled_spawn_skips_local_oauth_and_fails_closed_cas_2940() {
         let spec: cas_mux::WorkerSpec = serde_json::from_str(rows.last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
         if label == "agy-gemini-inferred" {
             assert_eq!(spec.cli, cas_mux::SupervisorCli::Agy);
-            assert_eq!(spec.model.as_deref(), Some("gemini-4-neon-xhigh"));
+            assert_eq!(spec.model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Agy)));
         }
     }
 
@@ -436,7 +437,7 @@ async fn gateway_enabled_spawn_skips_local_oauth_and_fails_closed_cas_2940() {
     for (label, req) in [
         ("down-claude", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-down-c","cli":"claude","model":"claude-opus-5-5"})),
         ("down-codex", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-down-x","cli":"codex","model":"gpt-6.1-sol"})),
-        ("down-agy", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-down-a","model":"gemini-4-neon-xhigh"})),
+        ("down-agy", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-down-a","model":cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Agy)})),
         ("down-lane", serde_json::json!({"action":"spawn_workers","count":1,"isolate":true,"worker_names":"gw-down-l","lane":"light"})),
     ] {
         let err = service
@@ -560,7 +561,7 @@ exit 1
     // Mock gateway /v1/models serving Claude, Codex, and Antigravity frontier models
     // (mutable so we can also verify bare unpinned fallback when gemini-4-neon is unserved).
     let gw_body = Arc::new(Mutex::new(
-        stock(r#"{"data":[{"id":"STOCK_CLAUDE"},{"id":"claude-fable-5-2"},{"id":"STOCK_CODEX"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#),
+        stock(r#"{"data":[{"id":"STOCK_CLAUDE"},{"id":"claude-fable-5-2"},{"id":"STOCK_CODEX"},{"id":"gpt-6.2-sol"},{"id":"STOCK_AGY"}]}"#),
     ));
     let gw_body_srv = gw_body.clone();
     let gw_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -659,7 +660,7 @@ exit 1
         let spec: cas_mux::WorkerSpec = serde_json::from_str(rows.last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
         if name == "qb-hvy-agy" {
             assert_eq!(spec.cli, cas_mux::SupervisorCli::Agy);
-            assert_eq!(spec.model.as_deref(), Some("gemini-4-neon-xhigh"));
+            assert_eq!(spec.model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Agy)));
         } else {
             assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude, "{name}");
             assert_eq!(spec.model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)), "{name}");
@@ -729,7 +730,7 @@ exit 1
 
     // 4b. Bare unpinned spawn falls through to Codex when Claude is exhausted and hub lists active Agy
     //     (80% left via agy usage) whose /v1/models only serves gemini-2.5-pro
-    //     (missing gemini-4-neon-xhigh/gemini-4-neon).
+    //     (missing the stock Agy model).
     *gw_body.lock().unwrap() =
         stock(r#"{"data":[{"id":"STOCK_CLAUDE"},{"id":"STOCK_CODEX"},{"id":"gemini-2.5-pro"}]}"#);
     *dash_body.lock().unwrap() = serde_json::json!({"files": [
@@ -756,9 +757,9 @@ exit 1
     assert_eq!(spec.model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Codex)));
 
     // 4b-ii. When `factory.gateway.clients` excludes `agy` (even if the hub
-    //        serves gemini-4-neon-xhigh), bare unpinned spawn falls through to Codex.
+    //        serves the stock Agy model), bare unpinned spawn falls through to Codex.
     *gw_body.lock().unwrap() =
-        stock(r#"{"data":[{"id":"STOCK_CLAUDE"},{"id":"STOCK_CODEX"},{"id":"gemini-4-neon-xhigh"}]}"#);
+        stock(r#"{"data":[{"id":"STOCK_CLAUDE"},{"id":"STOCK_CODEX"},{"id":"STOCK_AGY"}]}"#);
     std::fs::write(
         root.join("config.toml"),
         format!(
@@ -826,7 +827,7 @@ exit 1
     //     - claude-fable-5-2 cooled down -> intra-harness fallback to the stock model
     //     - when the stock model is also unlisted on /v1/models -> cross-harness fallback to Codex
     *gw_body.lock().unwrap() =
-        stock(r#"{"data":[{"id":"STOCK_CLAUDE"},{"id":"claude-fable-5-2"},{"id":"STOCK_CODEX"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#);
+        stock(r#"{"data":[{"id":"STOCK_CLAUDE"},{"id":"claude-fable-5-2"},{"id":"STOCK_CODEX"},{"id":"gpt-6.2-sol"},{"id":"STOCK_AGY"}]}"#);
     *dash_body.lock().unwrap() = serde_json::json!({"files": [
         {"provider": "claude", "email": "c@example.com",
          "cooldowns": [{"scope": "model", "model_key": "claude-fable-5-2", "retry_at": cooldown}],
@@ -854,7 +855,7 @@ exit 1
     assert_eq!(spec.effort, Some(cas_mux::Effort::Max));
 
     *gw_body.lock().unwrap() =
-        stock(r#"{"data":[{"id":"claude-sonnet-5-6"},{"id":"claude-fable-5-2"},{"id":"STOCK_CODEX"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#);
+        stock(r#"{"data":[{"id":"claude-sonnet-5-6"},{"id":"claude-fable-5-2"},{"id":"STOCK_CODEX"},{"id":"gpt-6.2-sol"},{"id":"STOCK_AGY"}]}"#);
     service
         .factory_spawn_workers_in_with_name_source(
             &ctx,
@@ -872,7 +873,7 @@ exit 1
     //     - Opus unlisted and the stock model cooled down -> intra-harness fallback to gpt-6.2-sol
     //     - when Opus returns and gpt-6.2-sol is unlisted -> cross-harness fallback to Claude
     *gw_body.lock().unwrap() =
-        stock(r#"{"data":[{"id":"STOCK_CODEX"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#);
+        stock(r#"{"data":[{"id":"STOCK_CODEX"},{"id":"gpt-6.2-sol"},{"id":"STOCK_AGY"}]}"#);
     *dash_body.lock().unwrap() = serde_json::json!({"files": [
         {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
             "Anthropic-Ratelimit-Unified-7d-Utilization": "0.70", "Anthropic-Ratelimit-Unified-7d-Reset": reset
@@ -899,7 +900,7 @@ exit 1
     assert_eq!(spec.model.as_deref(), Some("gpt-6.2-sol"));
 
     *gw_body.lock().unwrap() =
-        stock(r#"{"data":[{"id":"STOCK_CLAUDE"},{"id":"STOCK_CODEX"},{"id":"gemini-4-neon-xhigh"}]}"#);
+        stock(r#"{"data":[{"id":"STOCK_CLAUDE"},{"id":"STOCK_CODEX"},{"id":"STOCK_AGY"}]}"#);
     service
         .factory_spawn_workers_in_with_name_source(
             &ctx,
@@ -948,7 +949,7 @@ exit 1
 
     write_project_gw(&endpoint);
     *gw_body.lock().unwrap() =
-        stock(r#"{"data":[{"id":"STOCK_CLAUDE"},{"id":"claude-fable-5-2"},{"id":"STOCK_CODEX"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#);
+        stock(r#"{"data":[{"id":"STOCK_CLAUDE"},{"id":"claude-fable-5-2"},{"id":"STOCK_CODEX"},{"id":"gpt-6.2-sol"},{"id":"STOCK_AGY"}]}"#);
     *dash_body.lock().unwrap() = serde_json::json!({"files": [
         {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
             "Anthropic-Ratelimit-Unified-7d-Utilization": "0.85", "Anthropic-Ratelimit-Unified-7d-Reset": reset
@@ -961,7 +962,7 @@ exit 1
     .to_string();
     for (lane, expected_cli, expected_model) in [
         ("standard", cas_mux::SupervisorCli::Claude, cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)),
-        ("heavy", cas_mux::SupervisorCli::Agy, "gemini-4-neon-xhigh"),
+        ("heavy", cas_mux::SupervisorCli::Agy, cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Agy)),
         ("taste", cas_mux::SupervisorCli::Claude, "claude-fable-5-2"),
         ("light", cas_mux::SupervisorCli::Codex, "gpt-6.2-sol"),
         ("supervisor", cas_mux::SupervisorCli::Claude, cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)),

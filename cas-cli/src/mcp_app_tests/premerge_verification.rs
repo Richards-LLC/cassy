@@ -2395,7 +2395,7 @@ for arg in "$@"; do
         -p=) echo "empty -p" >&2; exit 2 ;;
         -p=*) has_prompt=1 ;;
     esac
-    [ "$prev" = --model ] && [ "$arg" = gemini-4-neon-xhigh ] && has_model=1
+    [ "$prev" = --model ] && [ "$arg" = STOCK_AGY ] && has_model=1
     [ "$prev" = --add-dir ] && [ -n "$arg" ] && has_add_dir=1
     prev="$arg"
 done
@@ -2411,10 +2411,10 @@ if [ "$CAS_TEST_AGY_MODE" = auth ]; then
     echo 'Error: Please sign in to Antigravity' >&2
     exit 1
 fi
-printf '%s\n' '{"event":"init","conversation_id":"c1","init":{"model":"gemini-4-neon-xhigh"}}'
+printf '%s\n' '{"event":"init","conversation_id":"c1","init":{"model":"STOCK_AGY"}}'
 printf '%s\n' '{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE"}}'
 printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"Reviewed.\n```json\n{\"status\":\"approved\",\"summary\":\"Agy verdict recorded\",\"confidence\":0.95,\"files_reviewed\":\"automatic.rs\",\"issues\":\"[]\"}\n```\n"}}'
-"#,
+"#.replace("STOCK_AGY", cas_factory::reviewer_recipe_for_cli(cas_mux::SupervisorCli::Agy).unwrap().model.as_str()),
     )
     .unwrap();
     std::fs::set_permissions(&agy_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2607,7 +2607,7 @@ printf 'agy\n' >> "$CAS_TEST_GW_LOG"
     exit 2
 }
 case "$AGY_LLM_GATEWAY_MODELS" in
-    *gemini-4-neon-xhigh*) ;;
+    *STOCK_AGY*) ;;
     *) echo "missing model in AGY_LLM_GATEWAY_MODELS=$AGY_LLM_GATEWAY_MODELS" >&2; exit 2 ;;
 esac
 for arg in "$@"; do
@@ -2616,7 +2616,7 @@ for arg in "$@"; do
     esac
 done
 printf '%s\n' '{"event":"result","result":{"conversation_id":"gw1","status":"SUCCESS","response":"{\"status\":\"approved\",\"summary\":\"Gateway Agy verdict\",\"confidence\":0.95,\"files_reviewed\":\"automatic.rs\",\"issues\":\"[]\"}\n"}}'
-"#,
+"#.replace("STOCK_AGY", cas_factory::reviewer_recipe_for_cli(cas_mux::SupervisorCli::Agy).unwrap().model.as_str()),
     )
     .unwrap();
     std::fs::set_permissions(bin.join("agy"), std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2648,7 +2648,8 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"gw1","status":"SUC
     let stop_flag = stop.clone();
     listener.set_nonblocking(true).unwrap();
     let server = std::thread::spawn(move || {
-        let body = r#"{"data":[{"id":"claude-opus-5-6"},{"id":"gpt-6.3-astra"},{"id":"gemini-4-neon"},{"id":"gemini-4-neon-xhigh"}]}"#;
+        let body = serde_json::json!({"data": [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Agy]
+            .map(|cli| serde_json::json!({"id": cas_factory::reviewer_recipe_for_cli(cli).unwrap().model}))}).to_string();
         while !stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
             match listener.accept() {
                 Ok((mut stream, _)) => {

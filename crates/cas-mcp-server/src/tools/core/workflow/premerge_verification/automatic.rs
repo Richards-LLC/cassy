@@ -2332,7 +2332,7 @@ mod tests {
         assert_eq!(verifier_order(OpenCode), [Claude, Codex, Agy]);
 
         let recipe = verifier_recipe(&LlmRoleConfig::default(), Agy).expect("agy_default recipe");
-        assert_eq!(recipe.model, "gemini-4-neon-xhigh");
+        assert_eq!(recipe, *cas_factory::reviewer_recipe_for_cli(Agy).unwrap());
 
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join(".cas");
@@ -2376,7 +2376,7 @@ mod tests {
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
-        assert!(args.windows(2).any(|pair| pair == ["--model", "gemini-4-neon-xhigh"]), "{args:?}");
+        assert!(args.windows(2).any(|pair| pair == ["--model", recipe.model.as_str()]), "{args:?}");
         assert!(!args.iter().any(|arg| arg == "--effort" || arg.starts_with("--effort=")), "{args:?}");
         assert!(!args.windows(2).any(|pair| pair == ["--mode", "plan"]), "{args:?}");
         assert!(args.iter().any(|arg| arg == "--sandbox"), "{args:?}");

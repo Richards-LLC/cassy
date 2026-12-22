@@ -617,10 +617,21 @@ fn supervisor_slot_configured(
 ///
 /// Same error kinds as [`resolve_specs`].
 pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, SpecResolverError> {
+    resolve_supervisor(sources).map(|(spec, _)| spec)
+}
+
+/// The supervisor harness the settings name, directly or through a model, or
+/// `None` when nothing is configured and a caller may recommend one.
+pub fn configured_supervisor_cli(sources: ConfigSources) -> Result<Option<SupervisorCli>, SpecResolverError> {
+    resolve_supervisor(sources).map(|(spec, configured)| configured.then_some(spec.cli))
+}
+
+fn resolve_supervisor(sources: ConfigSources) -> Result<(WorkerSpec, bool), SpecResolverError> {
     // ── Layer 1: built-in defaults ────────────────────────────────────────
     let mut spec = resolve_lane("supervisor", &CapabilitySnapshot::default())
         .map_err(|error| SpecResolverError::InvalidSupervisorLane(error.to_string()))?
         .spec;
+    let stock_model = spec.model.take();
 
     let mut cli_chosen = sources.cli_flag.is_some();
     let mut apply_file = |spec: &mut WorkerSpec, path: &std::path::Path| -> Result<(), SpecResolverError> {
@@ -686,8 +697,10 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
     if !cli_chosen && let Some(cli) = spec.model.as_deref().and_then(crate::routing::model_harness) {
         spec.cli = cli;
     }
+    let configured = cli_chosen || spec.model.is_some();
+    spec.model = spec.model.or(stock_model);
 
-    Ok(spec)
+    Ok((spec, configured))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

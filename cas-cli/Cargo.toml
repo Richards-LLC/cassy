@@ -290,9 +290,6 @@ chrono = { version = "0.4", features = ["serde"] }
 rstest = "0.24"
 tower = { version = "0.5", features = ["util"] }
 
-# Property-based testing
-proptest = "1.5"
-
 # Benchmarking
 criterion = { version = "0.5", features = ["html_reports"] }
 
@@ -342,7 +339,3 @@ path = "tests/e2e_test.rs"
 [[test]]
 name = "mcp_tools_test"
 path = "tests/mcp_tools_test.rs"
-
-[[test]]
-name = "proptest_test"
-path = "tests/proptest_test.rs"

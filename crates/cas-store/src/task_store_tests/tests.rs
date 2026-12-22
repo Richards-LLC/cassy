@@ -411,6 +411,13 @@ fn a_task_that_was_not_read_from_the_store_cannot_replace_a_row_cas_d209() {
     decoded.priority = Priority::HIGH;
     store.update_if_current(&decoded, &current).unwrap();
     assert_eq!(store.get(&task.id).unwrap().priority, Priority::HIGH);
+
+    // Notes count too: with the stored clock, nothing would merge them back.
+    store.append_note(&task.id, "Their note").unwrap();
+    let mut decoded: Task = serde_json::from_value(json!(store.get(&task.id).unwrap())).unwrap();
+    decoded.notes = String::new();
+    assert!(store.update(&decoded).is_err());
+    assert_eq!(store.get(&task.id).unwrap().notes, "Their note");
 }
 
 /// cas-d209: a claim or start reads an unassigned or own task, and the task

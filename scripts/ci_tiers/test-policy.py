@@ -1454,7 +1454,8 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
                         '-c', 'commit.gpgsign=false', 'commit', '-qam', 'later PR')
                     known = self.run_body(run['run'], env)
                     self.assertEqual(known.returncode, 0, known.stdout + known.stderr)
-                    self.assertRegex(known.stdout, r'(?m)^NOTICE: scripts/test-journey-bundles\.py ')
+                    named = [line.split()[1] for line in known.stdout.splitlines() if line.startswith('NOTICE: ')]
+                    self.assertEqual(named, ['scripts/test-journey-bundles.py'])
                     git('reset', '--hard', 'HEAD~2')
                 git('reset', '--hard', 'HEAD^')
                 output.unlink()

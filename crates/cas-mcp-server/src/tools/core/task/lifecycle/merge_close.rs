@@ -198,6 +198,16 @@ impl From<CassyMergeClose> for cas_workflow::qa_batch::integration::MemberClose 
     }
 }
 
+/// Precedes the gate's text in the receipt of a close the supervisor must resolve.
+const CLOSE_HELD: &str = "is waiting on a gate:";
+
+/// The gate an automatic landing reports to the supervisor, read from the
+/// close receipt. A pending fast-lane receipt retries its own close.
+pub fn held_gate(receipt: &str) -> Option<&str> {
+    receipt.split_once(CLOSE_HELD).map(|(_, gate)| gate.trim())
+        .filter(|gate| !gate.contains("FAST LANE RECEIPT PENDING"))
+}
+
 impl CassyMergeClose {
     /// One receipt line for the caller's response.
     /// cas-3fc8: what the post-commit note says this close concluded.
@@ -221,7 +231,7 @@ impl CassyMergeClose {
                 "\nCassy close of {task_id} is waiting on its verification dispatch. Run the verifier on it; \
                  a PASS closes {task_id} and a FAIL returns it to the worker. Do not message the worker.\n{text}"
             ),
-            Self::Held(text) => format!("\nCassy close of {task_id} is waiting on a gate:\n{text}"),
+            Self::Held(text) => format!("\nCassy close of {task_id} {CLOSE_HELD}\n{text}"),
         }
     }
 }
@@ -371,7 +381,7 @@ impl CasCore {
                 task.deliverables.factory_branch_anchor.as_deref(),
                 task.deliverables.green_merge_commit.as_deref(),
             ) else { return Ok(None) };
-            if task.status != TaskStatus::AwaitingMerge
+            if !matches!(task.status, TaskStatus::AwaitingMerge | TaskStatus::Blocked)
                 || !super::close_ops::commit_is_merged_into_parent(repo, anchor, target)
                 || !super::close_ops::commit_is_merged_into_parent(repo, merge, target)
             {

@@ -345,6 +345,24 @@ async fn park_delivery(
     std::fs::write(worker_path.join(file), "worker change\n").unwrap();
     run_git(&["add", file], &worker_path);
     run_git(&["commit", "-m", "worker delivery commit"], &worker_path);
+    // cas-ffa990b8: a file only the lane's own history holds. The task moves
+    // it (split-move), or the lane's sync merge loses it (lane-loss).
+    let lane_loss = worker.ends_with("lane-loss");
+    if lane_loss || worker.ends_with("split-move") {
+        std::fs::write(worker_path.join("split.txt"), "split out body\n").unwrap();
+        run_git(&["add", "split.txt"], &worker_path);
+        run_git(&["commit", "-m", "split the body out"], &worker_path);
+        if !lane_loss {
+            run_git(&["rm", "split.txt"], &worker_path);
+            std::fs::write(worker_path.join("moved.txt"), "pub(crate) fn moved() {}\n").unwrap();
+            run_git(&["add", "moved.txt"], &worker_path);
+            run_git(&["commit", "-m", "move the split file"], &worker_path);
+        }
+        run_git(&["commit", "--allow-empty", "-m", "target advances"], &repo.root);
+        run_git(&["merge", "--no-ff", "--no-commit", target], &worker_path);
+        if lane_loss { run_git(&["rm", "-f", "split.txt"], &worker_path); }
+        run_git(&["commit", "-m", "sync the target"], &worker_path);
+    }
 
     let task_store = open_task_store(&cas_root).expect("task store");
     let mut task = Task::new(
@@ -1904,7 +1922,7 @@ async fn retry_pending_on_fresh_ci(home: &std::path::Path, root: &std::path::Pat
 /// Drive real admission, persistence and daemon retry with a Git/SQLite fixture.
 #[tokio::test]
 async fn pending_ci_merge_retry_is_bound_to_parked_sha() {
-    for outcome in ["green", "red", "infra", "docker", "dockerstop", "ambiguous", "ambiguousworkflow", "incomplete", "basic", "bearer", "token", "moved", "no-checks", "expired", "green-held", "cancelled", "green-after-cancelled-rerun", "green-after-gh-failure", "green-bad-neighbor", "missing-supervisor", "green-after-supervisor-restart", "green-after-supervisor-handoff", "unknown", "unvalidated", "missing-commit", "fast-lane-green", "source-unreachable-on-green"] {
+    for outcome in ["green", "red", "infra", "docker", "dockerstop", "ambiguous", "ambiguousworkflow", "incomplete", "basic", "bearer", "token", "moved", "no-checks", "expired", "green-held", "cancelled", "green-after-cancelled-rerun", "green-after-gh-failure", "green-bad-neighbor", "green-split-move", "green-lane-loss", "missing-supervisor", "green-after-supervisor-restart", "green-after-supervisor-handoff", "unknown", "unvalidated", "missing-commit", "fast-lane-green", "source-unreachable-on-green"] {
         let home = TempDir::new().unwrap();
         let fake_bin = TempDir::new().unwrap();
         let gh = fake_bin.path().join("gh");
@@ -2347,6 +2365,22 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             assert!(cas_git_is_ancestor(&fixture.repo.root, &fixture.receipt.commit_sha, "refs/remotes/origin/main"),
                 "{outcome}: the armed tip must be published");
             assert!(notices.is_empty(), "green retries must not wake a model: {notices:?}");
+            // cas-ffa990b8: a split-then-moved delivery closes itself; a close
+            // the content gate refuses reaches the supervisor once, with its reason.
+            if matches!(outcome, "green-split-move" | "green-lane-loss") {
+                let held: Vec<_> = cas::store::open_prompt_queue_store(&fixture.cas_root).unwrap().peek_all(100).unwrap()
+                    .into_iter().filter(|row| row.prompt.contains("post_merge_close_recovery")).collect();
+                if outcome == "green-split-move" {
+                    let task = open_task_store(&fixture.cas_root).unwrap().get(&fixture.task_id).unwrap();
+                    assert_eq!(task.status, TaskStatus::Closed, "{held:?}\n{}", task.notes);
+                    assert!(held.is_empty(), "{held:?}");
+                } else {
+                    assert_eq!(delivery_state(&fixture), TaskStatus::AwaitingMerge);
+                    assert_eq!(held.len(), 1, "{held:?}");
+                    assert_eq!(held[0].target, supervisor_name);
+                    assert!(held[0].prompt.contains("Dropped path(s): split.txt"), "{held:?}");
+                }
+            }
             // cas-5d8d8: landing is delivered quietly to its owning supervisor,
             // including a replay after merge committed but before intent cleanup.
             let landed = git_stdout(&fixture.repo.root, &["rev-parse", "main"]);

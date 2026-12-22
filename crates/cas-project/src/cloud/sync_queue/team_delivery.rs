@@ -137,7 +137,17 @@ impl SyncQueue {
     ) -> Result<(), CasError> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        let transmitted_digest = delivery_digest(transmitted)
+        // A queued skill has no origin; the push stamps this project's, which is
+        // checked below. That stamp is not a change of the row's content.
+        let queued = item.payload.as_deref()
+            .and_then(|payload| serde_json::from_str::<serde_json::Value>(payload).ok());
+        let mut content = transmitted.clone();
+        if let Some(content) = content.as_object_mut()
+            && queued.is_some_and(|queued| queued.get("origin_project").is_none())
+        {
+            content.remove("origin_project");
+        }
+        let transmitted_digest = delivery_digest(&content)
             .ok_or_else(|| CasError::Other("could not digest the transmitted row".into()))?;
         let equivalent = item.operation == SyncOperation::Upsert
             && item.team_id.as_deref() == Some(team_id)

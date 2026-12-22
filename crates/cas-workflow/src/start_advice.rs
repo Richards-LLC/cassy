@@ -96,21 +96,51 @@ fn link_has_reason(from: &Task, to: &str) -> bool {
 /// The files a task's text names.
 #[derive(Debug, Default)]
 pub struct Named {
-    /// Tracked files by their repository path, and the names not placed as
-    /// the task writes them.
-    files: BTreeSet<String>,
-    /// How many of `files` fit no tracked file, or more than one.
-    unplaced: usize,
+    /// Tracked files, by repository path.
+    placed: BTreeSet<String>,
+    /// Names that fit no tracked file or several, as the task writes them.
+    unplaced: BTreeSet<String>,
+}
+
+/// Whether `path` is `name` or ends with it, component for component:
+/// `ask.rs` is no ending of `task.rs`.
+fn ends(path: &str, name: &str) -> bool {
+    path.strip_suffix(name).is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
 }
 
 impl Named {
+    fn is_empty(&self) -> bool {
+        self.placed.is_empty() && self.unplaced.is_empty()
+    }
+
     /// What an offer says of the names that were compared as written.
     fn unplaced_note(&self) -> Option<String> {
-        match self.unplaced {
+        match self.unplaced.len() {
             0 => None,
             1 => Some("1 file name not placed".to_owned()),
             count => Some(format!("{count} file names not placed")),
         }
+    }
+
+    /// The first file both name. A name not placed is the same file as a
+    /// path it ends or that ends it: `new.rs` and `crates/x/src/new.rs`.
+    fn shared<'a>(&'a self, other: &'a Named) -> Option<&'a str> {
+        let same = |a: &str, b: &str| ends(a, b) || ends(b, a);
+        let placed = self.placed.intersection(&other.placed).next();
+        let own = || {
+            self.unplaced
+                .iter()
+                .find(|name| other.placed.iter().chain(&other.unplaced).any(|path| same(path, name)))
+        };
+        let theirs = || other.unplaced.iter().find(|name| self.placed.iter().any(|path| ends(path, name)));
+        placed.or_else(own).or_else(theirs).map(String::as_str)
+    }
+
+    /// The named files among `changed`, a branch's changed paths.
+    fn among<'a>(&'a self, changed: &BTreeSet<String>) -> Vec<&'a str> {
+        let placed = self.placed.iter().filter(|path| changed.contains(*path));
+        let unplaced = self.unplaced.iter().filter(|name| changed.iter().any(|path| ends(path, name)));
+        placed.chain(unplaced).map(String::as_str).collect()
     }
 }
 
@@ -154,32 +184,18 @@ impl Tracked {
             {
                 continue;
             }
-            // Whole path components: `ask.rs` is no ending of `task.rs`.
-            let ending = format!("/{word}");
-            let fits: Vec<&String> = self
-                .by_name
-                .get(file_name(word))
-                .into_iter()
-                .flatten()
-                .filter(|path| path.as_str() == word || path.ends_with(&ending))
-                .collect();
+            let fits: Vec<&String> =
+                self.by_name.get(file_name(word)).into_iter().flatten().filter(|path| ends(path, word)).collect();
             let exact = fits.iter().find(|path| path.as_str() == word);
             if let Some(path) = exact.or(if fits.len() == 1 { fits.first() } else { None }) {
-                named.files.insert(path.to_string());
-            } else if extension(word).is_some_and(|extension| self.extensions.contains(extension))
-                && named.files.insert(word.to_owned())
-            {
+                named.placed.insert(path.to_string());
+            } else if extension(word).is_some_and(|extension| self.extensions.contains(extension)) {
                 // A file not made yet, or a name several files have.
-                named.unplaced += 1;
+                named.unplaced.insert(word.to_owned());
             }
         }
         named
     }
-}
-
-/// The files of `left` that `right` holds too.
-fn shared<'a>(left: &'a BTreeSet<String>, right: &BTreeSet<String>) -> Vec<&'a str> {
-    left.iter().filter(|path| right.contains(*path)).map(String::as_str).collect()
 }
 
 fn live(task: &Task) -> bool {
@@ -226,8 +242,8 @@ fn branch_files<'a>(
 
 /// `their` branch's overlap with the files `own` names, as a note: the first
 /// file by its name, since three offers share one line.
-fn branch_overlap(own: &BTreeSet<String>, their: &str, changed: &BTreeSet<String>) -> Option<String> {
-    let both = shared(own, changed);
+fn branch_overlap(own: &Named, their: &str, changed: &BTreeSet<String>) -> Option<String> {
+    let both = own.among(changed);
     let more = match both.len() {
         0 => return None,
         1 => String::new(),
@@ -332,21 +348,19 @@ pub fn advise(
             .collect();
         let own = named(task.id.as_str());
         let names_too = |other: &&str| {
-            shared(&own.files, &named(*other).files)
-                .first()
-                .map(|path| ((*other).to_owned(), format!("both name {path}")))
+            own.shared(named(*other)).map(|path| ((*other).to_owned(), format!("both name {path}")))
         };
         let wait = if let Some(need) = needs.get(&task.id) {
             need.clone().map(|on| (on, "needs its result".to_owned()))
         } else if let Some(on) = after.iter().find(|on| link_has_reason(task, on)) {
             Some(((*on).to_owned(), "the start link gives a reason".to_owned()))
-        } else if own.files.is_empty() {
+        } else if own.is_empty() {
             after.first().and_then(|on| stands(on, "files unknown"))
         } else {
             after
                 .iter()
                 .find_map(|on| {
-                    if named(*on).files.is_empty() { stands(on, "its files are unknown") } else { names_too(on) }
+                    if named(*on).is_empty() { stands(on, "its files are unknown") } else { names_too(on) }
                 })
                 .or_else(|| running.iter().find_map(names_too))
                 .or_else(|| offered.iter().find_map(names_too))
@@ -355,7 +369,7 @@ pub fn advise(
                     running
                         .iter()
                         .find(|other| {
-                            !after.is_empty() && named(**other).files.is_empty() && !changed().contains_key(**other)
+                            !after.is_empty() && named(**other).is_empty() && !changed().contains_key(**other)
                         })
                         .and_then(|other| stands(other, "it runs with files unknown"))
                 })
@@ -365,11 +379,11 @@ pub fn advise(
             None if needs.contains_key(&task.id) || offered.len() >= room => {}
             None => {
                 let mut notes = Vec::new();
-                if own.files.is_empty() {
+                if own.is_empty() {
                     notes.push("files unknown".to_owned());
                 } else {
                     notes.extend(own.unplaced_note());
-                    notes.extend(changed().iter().find_map(|(other, changed)| branch_overlap(&own.files, other, changed)));
+                    notes.extend(changed().iter().find_map(|(other, changed)| branch_overlap(own, other, changed)));
                 }
                 // `task start` refuses it until the link is removed.
                 notes.extend(after.first().map(|on| format!("start link to {on} still set")));
@@ -389,10 +403,10 @@ pub fn link_answer(cas_root: &Path, from: &Task, to: &Task) -> String {
     let repo = cas_root.parent().unwrap_or(cas_root);
     let tracked = Tracked::read(repo);
     let (own, theirs) = (tracked.named(from), tracked.named(to));
-    if own.files.is_empty() || theirs.files.is_empty() {
+    if own.is_empty() || theirs.is_empty() {
         return "Files unknown for one or both tasks, so they were not compared.".to_owned();
     }
-    if !shared(&own.files, &theirs.files).is_empty() {
+    if own.shared(&theirs).is_some() {
         return String::new();
     }
     let mut answer = format!("{} and {}: {COMPARED}; they can run side by side.", from.id, to.id);
@@ -403,7 +417,7 @@ pub fn link_answer(cas_root: &Path, from: &Task, to: &Task) -> String {
     }
     if let Some(overlap) = branch_files(repo, std::iter::once(to))
         .get(to.id.as_str())
-        .and_then(|changed| branch_overlap(&own.files, &to.id, changed))
+        .and_then(|changed| branch_overlap(&own, &to.id, changed))
     {
         answer.push_str(&format!(" {overlap}."));
     }

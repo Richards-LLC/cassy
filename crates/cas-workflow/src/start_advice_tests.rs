@@ -65,7 +65,10 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
     for file in &branch_3 {
         std::fs::write(repo.join(file), "split\n").unwrap();
     }
-    git(repo, &["commit", "-q", "-am", "split the session files"]);
+    // A file only the branch has: main cannot place its name.
+    std::fs::write(repo.join("crates/cas-sessions/src/roster.rs"), "new\n").unwrap();
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-q", "-m", "split the session files"]);
     git(repo, &["checkout", "-q", "main"]);
 
     let cas = repo.join(".cas");
@@ -110,8 +113,12 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
     // Names a directory and no file, so its start link is never passed over.
     store.add(&Task::new("cas-audit".into(), "Audit the tests in cas-cli.".into())).unwrap();
     link("cas-audit", "cas-delivery-3", DependencyType::RequiresStart);
-    // Both name a file that is nowhere in the repository: compared as written.
-    for (id, title) in [("cas-store-a", "Fix the query in verification_store.rs"), ("cas-store-b", "Index `verification_store.rs`")] {
+    // Both name a file that is not in the repository, one by a longer path:
+    // compared as written, ending against ending.
+    for (id, title) in [
+        ("cas-store-a", "Fix the query in verification_store.rs, for roster.rs"),
+        ("cas-store-b", "Index `crates/cas-store/src/verification_store.rs`"),
+    ] {
         let mut task = Task::new(id.into(), title.into());
         task.priority = Priority(0);
         store.add(&task).unwrap();
@@ -159,9 +166,13 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
     assert_eq!(
         unfocused.names(),
         "cas-other (cas-delivery-3's branch also changed hub.rs and 1 more), \
-         cas-store-a (1 file name not placed), cas-delivery-4 (start link to cas-delivery-3 still set)"
+         cas-store-a (2 file names not placed; cas-delivery-3's branch also changed roster.rs), \
+         cas-delivery-4 (start link to cas-delivery-3 still set)"
     );
-    assert_eq!(waits(&unfocused, "cas-store-b"), "cas-store-a: both name verification_store.rs");
+    assert_eq!(
+        waits(&unfocused, "cas-store-b"),
+        "cas-store-a: both name crates/cas-store/src/verification_store.rs"
+    );
     assert_eq!(advise(Some("cas-epic"), 2).names(), [linked(4), linked(5)].join(", "));
     // The turn state's read stops at its last offer: the same offer, and no
     // wait past it.

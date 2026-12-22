@@ -1648,11 +1648,13 @@ fn approved_merge_runs_as_the_respawned_supervisor_cas_89f0() {
         let payload = approval_receipt(&root, "approved", &dispatch).unwrap();
         assert_eq!((&payload["requested_by"], &payload["executed_by"]),
             (&serde_json::json!("owner"), &serde_json::json!("owner-respawned")), "{case}: {payload}");
-        let notices: Vec<String> = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap()
-            .into_iter().map(|row| row.prompt).filter(|prompt| prompt.contains("landed automatically")).collect();
-        assert!(matches!(&notices[..], [notice] if notice.contains("Its close is held")
-            == crate::gates::codes_in(notice).contains(&"G-31") && notice.contains("Its close is held") != unregister),
-            "{case}: {notices:?}");
+        let landings: Vec<serde_json::Value> = crate::store::open_supervisor_queue_store(&root).unwrap()
+            .poll("owner-respawned", 20).unwrap().iter()
+            .map(|row| serde_json::from_str::<serde_json::Value>(&row.payload).unwrap())
+            .filter(|notice| notice["kind"] == "merge_outcome").collect();
+        assert_eq!(landings.len(), 1, "{case}: {landings:?}");
+        let codes = crate::gates::codes_in(landings[0]["detail"].as_str().unwrap());
+        assert_eq!(codes.contains(&"G-31"), !unregister, "{case}: {landings:?}");
     }
 }
 

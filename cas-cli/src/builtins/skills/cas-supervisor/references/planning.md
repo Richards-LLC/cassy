@@ -60,7 +60,7 @@ You have rejection authority. Every rejection names the gate that failed, the co
 
 ## EPIC Sizing
 
-5–12 subtasks per EPIC. Fewer usually means tasks are too coarse; more means split into phases, each its own EPIC with a clear handoff. Run 3–4 parallel workers for most EPICs, matched to independent file groups; beyond 4, coordination costs outweigh throughput.
+5–12 subtasks per EPIC. Fewer usually means tasks are too coarse; more means split into phases, each its own EPIC with a clear handoff. Run parallel workers matched to independent file groups.
 
 ## Task Breakdown
 

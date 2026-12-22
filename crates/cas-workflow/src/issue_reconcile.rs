@@ -593,14 +593,8 @@ pub enum IssueAction {
     Skipped,
 }
 
-pub use crate::host::Application;
-
 /// Cassy's own close of one release member, as the release close recorded it.
 pub type DeliveryClose = crate::qa_batch::integration::MemberClose;
-
-pub trait IssueReconcileHooks {
-    fn blocks_issue_close(&self, close: &DeliveryClose) -> bool;
-}
 
 /// Called after release task closes. Re-read status and membership before any
 /// GitHub write; close results alone never prove shipping or current task state.
@@ -745,7 +739,7 @@ fn reconcile_owned_issues(
             t.status != TaskStatus::Closed || !shipped.contains(t.id.as_str())
                 || quarantined.contains(t.id.as_str())
                 || close_results.get(&t.id)
-                    .is_some_and(|close| Application.blocks_issue_close(close))
+                    .is_some_and(|close| matches!(close, DeliveryClose::Held(_) | DeliveryClose::NotEligible))
         }).map(|t| t.id.as_str()).collect();
         if !remaining.is_empty() {
             outcome.action = IssueAction::Partial;

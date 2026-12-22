@@ -10,7 +10,6 @@ pub(super) fn application_hooks() -> HubRuntimeHooks {
         #[cfg(unix)]
         socket_path: crate::mcp::socket::socket_path,
         authoritative_agents: |agents| factory_ops::dedupe_authoritative_agents(agents).0,
-        supervisor_live: agent_liveness::supervisor_card_live,
         worker_stale_secs: agent_liveness::WORKER_STALE_SECS,
         quality_reports: ledger::quality_reports,
         end_session: |birth| {

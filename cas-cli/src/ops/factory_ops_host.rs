@@ -338,10 +338,6 @@ impl FactoryOpsHost for CasCliFactoryOpsHost {
         Ok((journeys, impact.safety))
     }
 
-    fn resolve_agent_identity(&self, agents: &dyn AgentStore, assignee: &str) -> Option<Agent> {
-        crate::mcp::tools::core::task::resolve_agent_identity(agents, assignee)
-    }
-
     fn repo_root(&self, cas_root: &Path, target: &WorkTarget) -> Result<PathBuf, String> {
         repo_context::resolve_repo_context(cas_root, target).map(|context| context.repo_root)
     }

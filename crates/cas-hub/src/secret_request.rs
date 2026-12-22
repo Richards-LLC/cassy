@@ -10,6 +10,7 @@ use super::*;
 use std::io::Write;
 use std::path::{Path as FsPath, PathBuf};
 use crate::hub::factory_hooks::ops_host;
+use crate::hub::factory_wire::{OperatorTurnKind, valid_secret_name};
 use crate::hub::secret_auto_delete::{self, AutoDelete};
 
 /// One pasted credential, with JSON overhead. Bounded before parsing.
@@ -219,13 +220,13 @@ fn save(
         .filter(|row| {
             row.source == "supervisor"
                 && row.target.eq_ignore_ascii_case("operator")
-                && row.kind.as_deref() == Some(factory_host().secret_turn_kind())
+                && row.kind.as_deref() == Some(OperatorTurnKind::Secret.as_str())
                 && row.factory_session.as_deref() == Some(session)
                 && row.acked_at.is_none()
         })
         .ok_or(Refusal::NotOpen)?;
     let name = request.summary.as_deref().map(str::trim).unwrap_or_default().to_owned();
-    if !factory_host().valid_secret_name(&name) {
+    if !valid_secret_name(&name) {
         return Err(Refusal::NotOpen);
     }
     let (outcome, text, summary) = match value {

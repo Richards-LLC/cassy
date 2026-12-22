@@ -17,7 +17,7 @@ use chrono::{DateTime, Duration, Local, NaiveDate, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::config::AutostaffConfig;
-
+use crate::factory_wire::protocol::{OperatorReplyPayload, OperatorTurnKind};
 use crate::host::Application;
 
 pub trait AutostaffHooks {
@@ -25,7 +25,6 @@ pub trait AutostaffHooks {
     /// operator authority. Only [`staff_pass`] holds a [`PolicyPass`], after
     /// the operator's policy chose the tasks and found free slots.
     fn spawner(&self, pass: &PolicyPass, root: &Path, session: &str) -> Box<dyn WorkerSpawner>;
-    fn morning_reply(&self, message: String) -> serde_json::Result<String>;
 }
 
 /// Proof that [`staff_pass`] applied the autostaff policy and capacity
@@ -397,7 +396,21 @@ pub(crate) fn morning_report(
         closed_issues: github.closed_issues(since),
         auto_spawns: state.staffed.values().filter(|at| **at >= since).count(),
     };
-    let payload = Application.morning_reply(report.to_string()).ok()?;
+    let payload = serde_json::to_string(&OperatorReplyPayload {
+        answered_ids: Vec::new(),
+        schema_version: 2,
+        reply_to: None,
+        message: report.to_string(),
+        summary: "Autostaff morning report".to_string(),
+        device_id: "*".to_string(),
+        operator_label: None,
+        kind: OperatorTurnKind::Status,
+        options: Vec::new(),
+        attachments: Vec::new(),
+        reply_to_session: None,
+        task_id: None,
+    })
+    .ok()?;
     let dedupe = format!("autostaff-morning:{session}:{}", local.date_naive());
     if let Err(error) = queue.record_operator_turn(&cas_store::OperatorTurn {
         source: "autostaff",

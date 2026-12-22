@@ -33,7 +33,6 @@ pub struct HubRuntimeHooks {
     #[cfg(unix)]
     pub socket_path: fn(&Path) -> std::path::PathBuf,
     pub authoritative_agents: fn(Vec<Agent>) -> Vec<Agent>,
-    pub supervisor_live: fn(&Agent) -> bool,
     pub worker_stale_secs: i64,
     pub quality_reports: fn(&Path, usize) -> Result<serde_json::Value>,
     pub end_session: fn(&super::factory_wire::SessionMetadata) -> Result<Option<super::EndSessionReceiptOutcome>>,

@@ -3,8 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cas_store::AgentStore;
-use cas_types::{Agent, Task, WorkTarget};
+use cas_types::{Task, WorkTarget};
 
 use crate::host::{HeredocBody, host};
 
@@ -34,8 +33,4 @@ pub(super) fn default_child_work_target_from_epic(child: &Task, epic: &Task) -> 
 
 pub(super) fn repo_root(cas_root: &Path, target: &WorkTarget) -> Result<PathBuf, String> {
     host().repo_root(cas_root, target)
-}
-
-pub(super) fn resolve_agent_identity(agents: &dyn AgentStore, assignee: &str) -> Option<Agent> {
-    host().resolve_agent_identity(agents, assignee)
 }

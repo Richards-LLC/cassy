@@ -3,7 +3,7 @@
 //! reads the row it left in the project store and never writes.
 use super::*;
 use crate::hub::factory_wire::{
-    SavedRecord, SessionMetadata, SupervisorCommandPhase as Phase, SupervisorCommandReceipt as Receipt,
+    Birth, SavedRecord, SessionMetadata, daemon_identity_is_live, SupervisorCommandPhase as Phase, SupervisorCommandReceipt as Receipt,
 };
 
 enum Retained {
@@ -32,8 +32,8 @@ fn classify(saved: SavedRecord, birth: &SessionMetadata) -> Retained {
     // A reader cannot step a chooser, so no retained receipt is interactive.
     receipt.interactive = false;
     if !matches!(receipt.phase, Phase::Queued | Phase::Submitted) { return Retained::Found(receipt); }
-    if factory_host().daemon_identity_is_live(birth) { return Retained::Live; }
-    if receipt.phase == Phase::Queued && factory_host().command_matches_birth(&saved.birth, birth) {
+    if daemon_identity_is_live(birth) { return Retained::Live; }
+    if receipt.phase == Phase::Queued && saved.birth.matches(&Birth::of(birth)) {
         receipt.phase = Phase::Refused;
         receipt.detail = "Command not sent: its factory session ended before it could be typed.".into();
     } else if receipt.phase == Phase::Queued {
@@ -80,7 +80,7 @@ pub(super) async fn read<R: SessionReadModel>(
     let outcome = tokio::task::spawn_blocking(move || retained(&name, &device, &reference)).await;
     let response = match outcome {
         Ok(Ok(Retained::Found(receipt))) => {
-            let outcome = factory_host().audit_outcome(&receipt.phase);
+            let outcome = receipt.phase.audit_outcome();
             let detail = serde_json::json!({"client_ref": receipt.client_ref, "command": receipt.command, "phase": receipt.phase, "source": "retained"}).to_string();
             if let Err(error) = auth.audit_operation(&context, outcome, "supervisor_command_receipt", Scope::PaneRead, &session, Some(detail), chrono::Utc::now()) {
                 return with_cors(internal_error(error), &headers);

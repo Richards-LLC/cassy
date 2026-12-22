@@ -16,12 +16,6 @@ use std::path::Path;
 
 use crate::cloud::peer_mailbox::OpenPeerAsk;
 
-use crate::host::Application;
-
-pub trait PeerAskHooks {
-    fn is_local_agent(&self, store: &dyn cas_store::AgentStore, token: &str) -> bool;
-}
-
 /// Asks older than this no longer hold a merge.
 const ASK_WINDOW_SECS: i64 = 3 * 24 * 60 * 60;
 pub const OVERRIDE_MARKER: &str = "PEER ASK OVERRIDE";
@@ -211,7 +205,7 @@ pub fn foreign_owner(
 
 fn live_foreign_owner(cas_root: &Path, self_id: &str, assignee: &str) -> Option<String> {
     let local = crate::store::open_agent_store(cas_root).ok()?;
-    if Application.is_local_agent(local.as_ref(), assignee) {
+    if cas_store::resolve_agent_identity(local.as_ref(), assignee).is_some() {
         return None;
     }
     let config = crate::cloud::CloudConfig::load_from_cas_dir(cas_root).ok()?;

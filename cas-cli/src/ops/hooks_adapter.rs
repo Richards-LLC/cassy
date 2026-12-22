@@ -208,4 +208,3 @@ impl HooksHost for Host {
         mcp::read_proxy_catalog_cache(root)
     }
 }
-

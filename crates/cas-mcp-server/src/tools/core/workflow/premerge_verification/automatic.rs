@@ -10,7 +10,8 @@ use super::super::verification_tools::{INVALID_VERIFICATION_ISSUES, VERDICT_APPR
 
 mod prompt;
 mod rejection;
-pub use prompt::{APPROACH_REVIEW, independent_prompt, prompt};
+pub use prompt::{independent_prompt, prompt};
+pub use prompt::APPROACH_REVIEW;
 
 pub const OWNER_KEY: &str = cas_store::AUTOMATIC_PREMERGE_OWNER_KEY;
 const PROOF_DRIFT_CODE: &str = "verifier_dispatch_proof_drift";

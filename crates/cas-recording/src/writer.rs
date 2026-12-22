@@ -1,7 +1,7 @@
 //! Recording writer for CAS Factory terminal sessions.
 //!
 //! The [`RecordingWriter`] captures PTY output with timestamps and writes
-//! to compressed recording files with automatic keyframe generation.
+//! to compressed recording files.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use tracing::debug;
 
 use crate::format::{
-    DEFAULT_KEYFRAME_INTERVAL_MS, FormatError, KeyframeEntry, KeyframeIndex, RecordingEvent,
+    FormatError, KeyframeEntry, KeyframeIndex, RecordingEvent,
     RecordingHeader,
 };
 
@@ -21,8 +21,6 @@ use crate::format::{
 pub struct WriterConfig {
     /// Base directory for recordings (default: ~/.cas/recordings)
     pub recordings_dir: PathBuf,
-    /// Interval between keyframes in milliseconds
-    pub keyframe_interval_ms: u64,
     /// zstd compression level (1-22, default: 3)
     pub compression_level: i32,
     /// Channel buffer size for async writes
@@ -38,7 +36,6 @@ impl Default for WriterConfig {
 
         Self {
             recordings_dir,
-            keyframe_interval_ms: DEFAULT_KEYFRAME_INTERVAL_MS,
             compression_level: 3,
             buffer_size: 1024,
         }
@@ -78,10 +75,6 @@ pub struct RecordingWriter {
     /// Recording start time for computing timestamps
     start_time: Instant,
     timestamp_offset_ms: u64,
-    /// Last keyframe timestamp for auto-keyframe generation
-    last_keyframe_ms: u64,
-    /// Keyframe interval configuration
-    keyframe_interval_ms: u64,
     /// Path to the recording file
     file_path: PathBuf,
 }
@@ -144,8 +137,6 @@ impl RecordingWriter {
             writer_handle,
             start_time: Instant::now(),
             timestamp_offset_ms: 0,
-            last_keyframe_ms: 0,
-            keyframe_interval_ms: config.keyframe_interval_ms,
             file_path,
         })
     }
@@ -163,7 +154,6 @@ impl RecordingWriter {
         let writer_handle = tokio::spawn(background_writer(file_path.clone(), header, rx,
             config.compression_level, Some((prefix, index))));
         Ok(Self { command_tx, writer_handle, start_time: Instant::now(), timestamp_offset_ms,
-            last_keyframe_ms: timestamp_offset_ms, keyframe_interval_ms: config.keyframe_interval_ms,
             file_path })
     }
 
@@ -220,7 +210,6 @@ impl RecordingWriter {
     /// (e.g., every 30 seconds) with a serialized terminal state snapshot.
     pub async fn write_keyframe(&mut self, snapshot_data: Vec<u8>) -> Result<(), FormatError> {
         let timestamp_ms = self.current_timestamp_ms();
-        self.last_keyframe_ms = timestamp_ms;
 
         self.command_tx
             .send(WriteCommand::Keyframe {
@@ -236,14 +225,6 @@ impl RecordingWriter {
             })?;
 
         Ok(())
-    }
-
-    /// Check if a keyframe should be generated based on elapsed time.
-    ///
-    /// Returns true if `keyframe_interval_ms` has passed since the last keyframe.
-    pub fn should_generate_keyframe(&self) -> bool {
-        let current_ms = self.current_timestamp_ms();
-        current_ms - self.last_keyframe_ms >= self.keyframe_interval_ms
     }
 
     /// Close the recording and finalize the file.
@@ -396,7 +377,6 @@ mod tests {
     fn test_config(dir: &TempDir) -> WriterConfig {
         WriterConfig {
             recordings_dir: dir.path().to_path_buf(),
-            keyframe_interval_ms: 1000, // 1 second for testing
             compression_level: 1,
             buffer_size: 16,
         }
@@ -456,27 +436,6 @@ mod tests {
 
         assert_eq!(stats.total_events, 3); // 2 outputs + 1 keyframe
         assert_eq!(stats.keyframe_count, 1);
-    }
-
-    #[tokio::test]
-    async fn test_should_generate_keyframe() {
-        let dir = TempDir::new().unwrap();
-        let mut config = test_config(&dir);
-        config.keyframe_interval_ms = 10;
-        let mut writer = RecordingWriter::new(80, 24, "agent-1", "session-123", "worker", config)
-            .await
-            .unwrap();
-
-        // A future origin holds std::Instant::elapsed at zero; the offset is
-        // the controlled recording clock, independent of scheduling.
-        writer.start_time = Instant::now() + std::time::Duration::from_secs(3600);
-        assert!(!writer.should_generate_keyframe());
-        writer.timestamp_offset_ms = 9;
-        assert!(!writer.should_generate_keyframe());
-        writer.timestamp_offset_ms = 10;
-        assert!(writer.should_generate_keyframe());
-
-        writer.close().await.unwrap();
     }
 
     #[tokio::test]

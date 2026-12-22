@@ -44,7 +44,6 @@ mod opencode;
 mod pane;
 mod pty;
 pub mod readiness;
-mod render;
 mod spec;
 pub mod submit_gate;
 pub mod worker_resources;
@@ -76,7 +75,6 @@ pub use pty::{
     claude_worker_contract, rendered_contract_surface,
 };
 pub use pty::{Pty, PtyConfig, PtyEvent, TeamsSpawnConfig};
-pub use render::{LayoutDirection, Renderer};
 pub use spec::{Effort, WorkerSpec};
 
 #[cfg(test)]

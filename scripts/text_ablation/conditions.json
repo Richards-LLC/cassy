@@ -40,7 +40,6 @@
       ".claude/CODEMAP.md",
       "cas-cli/docs/ARCHITECTURE.md",
       "cas-cli/docs/CONTRIBUTING.md",
-      "cas-cli/docs/CLIENT_CAPABILITIES.md",
       "cas-cli/docs/MIGRATIONS.md",
       "hub-web/DESIGN.md"
     ],

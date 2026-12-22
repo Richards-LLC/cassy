@@ -60,7 +60,6 @@ pub mod cache;
 pub mod code;
 
 // Entity/temporal/graph search modules (Cassy-specific)
-pub mod entity_search;
 pub mod graph;
 pub use cas_core::search::temporal;
 
@@ -72,7 +71,6 @@ pub use cas_search::{
 
 pub use cache::{CacheStats, SearchCache, SearchCacheStats};
 pub use code::{CasCodeSearch, code_search_available, open_code_search, open_code_search_fast};
-pub use entity_search::{EntityQuery, EntitySearch, EntitySearchResult};
 
 pub mod hybrid;
 pub mod scorer;

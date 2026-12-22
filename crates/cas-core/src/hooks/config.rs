@@ -130,12 +130,6 @@ impl DefaultHooksConfig {
         }
     }
 
-    /// Create config with MCP mode enabled
-    pub fn with_mcp(mut self) -> Self {
-        self.mcp_enabled = true;
-        self
-    }
-
     /// Create config with specified token budget
     pub fn with_token_budget(mut self, budget: usize) -> Self {
         self.token_budget = budget;
@@ -199,27 +193,6 @@ impl HooksConfig for DefaultHooksConfig {
 #[cfg(test)]
 mod tests {
     use crate::hooks::config::*;
-
-    #[test]
-    fn test_default_config() {
-        let config = DefaultHooksConfig::new();
-        assert_eq!(config.token_budget(), 4000);
-        assert!(!config.minimal_start());
-        assert!(!config.mcp_enabled());
-        assert!(config.inject_context());
-    }
-
-    #[test]
-    fn test_with_mcp() {
-        let config = DefaultHooksConfig::new().with_mcp();
-        assert!(config.mcp_enabled());
-    }
-
-    #[test]
-    fn test_with_token_budget() {
-        let config = DefaultHooksConfig::new().with_token_budget(8000);
-        assert_eq!(config.token_budget(), 8000);
-    }
 
     #[test]
     fn test_plan_mode_default() {

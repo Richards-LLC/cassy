@@ -1,58 +1,5 @@
 use crate::*;
 
-#[test]
-fn test_layered_store_with_sqlite() {
-    use cas_store::layered::LayeredEntryStore;
-
-    let global_temp = setup_temp_dir();
-    let project_temp = setup_temp_dir();
-
-    let global_store = Arc::new(SqliteStore::open(global_temp.path()).unwrap());
-    let project_store = Arc::new(SqliteStore::open(project_temp.path()).unwrap());
-
-    global_store.init().unwrap();
-    project_store.init().unwrap();
-
-    let layered = LayeredEntryStore::new(global_store, Some(project_store));
-
-    // Add global entry
-    let mut g_entry = Entry::new("g-001".to_string(), "Global entry".to_string());
-    g_entry.scope = Scope::Global;
-    layered.add(&g_entry).unwrap();
-
-    // Add project entry
-    let mut p_entry = Entry::new("p-001".to_string(), "Project entry".to_string());
-    p_entry.scope = Scope::Project;
-    layered.add(&p_entry).unwrap();
-
-    // List all
-    let all = layered.list(ScopeFilter::All).unwrap();
-    assert_eq!(all.len(), 2);
-
-    // List global only (note: scope field isn't persisted by SqliteStore,
-    // but layered store correctly routes to the right underlying store)
-    let global_only = layered.list(ScopeFilter::Global).unwrap();
-    assert_eq!(global_only.len(), 1);
-    assert_eq!(global_only[0].id, "g-001");
-
-    // List project only
-    let project_only = layered.list(ScopeFilter::Project).unwrap();
-    assert_eq!(project_only.len(), 1);
-    assert_eq!(project_only[0].id, "p-001");
-
-    // Get by ID works across both
-    assert!(layered.get("g-001").is_ok());
-    assert!(layered.get("p-001").is_ok());
-
-    // recent(All) merges both tiers on their ranking time, not creation.
-    let mut edited = layered.get("g-001").unwrap();
-    edited.content.push_str(" edited");
-    layered.update(&edited).unwrap();
-    let recent = layered.recent(2, ScopeFilter::All).unwrap();
-    let ids: Vec<_> = recent.iter().map(|entry| entry.id.as_str()).collect();
-    assert_eq!(ids, vec!["g-001", "p-001"]);
-}
-
 // =============================================================================
 // SqliteSpecStore Integration Tests
 // =============================================================================

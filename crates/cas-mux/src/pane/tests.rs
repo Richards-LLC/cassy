@@ -123,44 +123,6 @@ mod cases {
     }
 
     #[test]
-    fn test_create_snapshot_no_cache() {
-        let mut pane = Pane::director("test", 5, 10).expect("create pane");
-        for i in 0..5 {
-            pane.feed(format!("Row {i}\r\n").as_bytes())
-                .expect("feed row");
-        }
-
-        let (snapshot, cache_rows, cache_start) = pane
-            .create_snapshot_with_cache(0)
-            .expect("snapshot with cache");
-        assert_eq!(snapshot.rows, 5);
-        assert!(cache_rows.is_empty());
-        assert!(cache_start.is_none());
-    }
-
-    #[test]
-    fn test_create_snapshot_with_cache() {
-        let mut pane = Pane::director("test", 5, 80).expect("create pane");
-
-        for i in 0..30 {
-            pane.feed(format!("Line {i}\r\n").as_bytes())
-                .expect("feed line");
-        }
-
-        pane.scroll(-10).expect("scroll up");
-
-        let (snapshot, cache_rows, cache_start) = pane
-            .create_snapshot_with_cache(20)
-            .expect("snapshot with cache");
-        assert_eq!(snapshot.rows, 5);
-        assert!(cache_start.is_some());
-
-        for row in &cache_rows {
-            assert!(row.screen_row < pane.scrollback_lines());
-        }
-    }
-
-    #[test]
     fn scrollback_page_is_absolute_and_bounded_without_moving_viewport() {
         let mut pane = Pane::director("test", 5, 80).expect("create pane");
         for i in 0..40 {

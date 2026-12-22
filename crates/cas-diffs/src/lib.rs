@@ -1,17 +1,16 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
-//! Diff parsing, rendering, and syntax highlighting for CAS.
+//! Diff rendering and syntax highlighting for CAS.
 //!
 //! Foundation (layer 1). No workspace dependencies are allowed.
 //!
-//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-diffs --lib -E 'test(=parser::tests::parse_new_file)'`.
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-diffs --lib -E 'test(=tests::change_type_variants)'`.
 //!
-//! This crate provides core data types and a parser for representing
-//! unified diffs, ported from the `@pierre/diffs` TypeScript library.
-//! Types model parsed patch files at the file, hunk, and line level.
+//! This crate provides core data types for representing unified diffs,
+//! ported from the `@pierre/diffs` TypeScript library. Types model a diff
+//! at the file, hunk, and line level.
 
 pub mod highlight;
 pub mod iter;
-pub mod parser;
 
 pub mod diff_files;
 pub mod inline_diff;
@@ -36,22 +35,6 @@ pub enum ChangeType {
     New,
     /// An existing file was removed.
     Deleted,
-}
-
-/// Line types parsed from a patch file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HunkLineType {
-    /// Unchanged context line (prefixed with space).
-    Context,
-    /// Expanded context line (loaded on demand).
-    Expanded,
-    /// Added line (prefixed with `+`).
-    Addition,
-    /// Removed line (prefixed with `-`).
-    Deletion,
-    /// Metadata line (e.g. `\ No newline at end of file`).
-    Metadata,
 }
 
 /// Intra-line diff algorithm to use for highlighting changes within a line.
@@ -202,18 +185,6 @@ pub struct FileDiffMetadata {
     pub addition_lines: Vec<String>,
 }
 
-/// A parsed patch file, typically corresponding to a single commit.
-///
-/// Returned when parsing raw patch/diff strings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ParsedPatch {
-    /// Optional raw introductory text before the file diffs (e.g. commit
-    /// message, author, date).
-    pub patch_metadata: Option<String>,
-    /// File changes contained in the patch.
-    pub files: Vec<FileDiffMetadata>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,18 +205,6 @@ mod tests {
                 variant
             );
         }
-    }
-
-    #[test]
-    fn hunk_line_type_serde() {
-        assert_eq!(
-            serde_json::to_string(&HunkLineType::Context).unwrap(),
-            "\"context\""
-        );
-        assert_eq!(
-            serde_json::to_string(&HunkLineType::Addition).unwrap(),
-            "\"addition\""
-        );
     }
 
     #[test]
@@ -279,6 +238,5 @@ mod tests {
         let json = serde_json::to_string(&change).unwrap();
         assert!(json.contains("\"type\":\"change\""));
     }
-
 
 }

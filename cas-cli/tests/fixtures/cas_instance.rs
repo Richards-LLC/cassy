@@ -122,18 +122,6 @@ impl CasInstance {
         .expect("Failed to start task");
     }
 
-    /// Add a note to a task
-    pub fn add_task_note(&self, task_id: &str, note: &str, _note_type: &str) {
-        let conn = self.open_db();
-        let now = Self::now();
-        // Append note to existing notes field
-        conn.execute(
-            "UPDATE tasks SET notes = CASE WHEN notes = '' THEN ?1 ELSE notes || '\n' || ?1 END, updated_at = ?2 WHERE id = ?3",
-            params![note, now, task_id],
-        )
-        .expect("Failed to add task note");
-    }
-
     /// Close a task
     pub fn close_task(&self, task_id: &str) {
         let conn = self.open_db();
@@ -156,90 +144,6 @@ impl CasInstance {
         )
         .expect("Failed to insert rule");
         id
-    }
-
-    /// Mark a rule as helpful
-    pub fn mark_rule_helpful(&self, rule_id: &str) {
-        let conn = self.open_db();
-        conn.execute(
-            "UPDATE rules SET helpful_count = helpful_count + 1, status = 'proven' WHERE id = ?1",
-            params![rule_id],
-        )
-        .expect("Failed to mark rule helpful");
-    }
-
-    /// Mark a memory as helpful
-    pub fn mark_helpful(&self, entry_id: &str) {
-        let conn = self.open_db();
-        conn.execute(
-            "UPDATE entries SET helpful_count = helpful_count + 1 WHERE id = ?1",
-            params![entry_id],
-        )
-        .expect("Failed to mark entry helpful");
-    }
-
-    /// Mark a memory as harmful
-    pub fn mark_harmful(&self, entry_id: &str) {
-        let conn = self.open_db();
-        conn.execute(
-            "UPDATE entries SET harmful_count = harmful_count + 1 WHERE id = ?1",
-            params![entry_id],
-        )
-        .expect("Failed to mark entry harmful");
-    }
-
-    /// Archive an entry
-    pub fn archive(&self, entry_id: &str) {
-        let conn = self.open_db();
-        conn.execute(
-            "UPDATE entries SET archived = 1 WHERE id = ?1",
-            params![entry_id],
-        )
-        .expect("Failed to archive entry");
-    }
-
-    /// Sync rules to .claude/rules/ (still uses CLI — this command works)
-    pub fn sync_rules(&self) {
-        // Rules sync is part of the MCP server, not a standalone CLI command.
-        // For tests, we can skip this or use the serve command.
-        // Most hook tests don't need this functionality.
-    }
-
-    /// Search for entries (returns IDs)
-    pub fn search(&self, query: &str) -> Vec<String> {
-        let conn = self.open_db();
-        let mut stmt = conn
-            .prepare("SELECT id FROM entries WHERE content LIKE ?1 AND archived = 0")
-            .expect("Failed to prepare search query");
-        let pattern = format!("%{query}%");
-        let ids: Vec<String> = stmt
-            .query_map(params![pattern], |row| row.get(0))
-            .expect("Failed to search entries")
-            .filter_map(|r| r.ok())
-            .collect();
-        ids
-    }
-
-    /// Get task as JSON
-    pub fn get_task_json(&self, task_id: &str) -> serde_json::Value {
-        let conn = self.open_db();
-        let mut stmt = conn
-            .prepare("SELECT id, title, description, status, priority, task_type, assignee, created_at, updated_at FROM tasks WHERE id = ?1")
-            .expect("Failed to prepare task query");
-        stmt.query_row(params![task_id], |row| {
-            Ok(serde_json::json!({
-                "id": row.get::<_, String>(0)?,
-                "title": row.get::<_, String>(1)?,
-                "description": row.get::<_, String>(2)?,
-                "status": row.get::<_, String>(3)?,
-                "priority": row.get::<_, i32>(4)?,
-                "task_type": row.get::<_, String>(5)?,
-                "assignee": row.get::<_, Option<String>>(6)?,
-                "created_at": row.get::<_, String>(7)?,
-                "updated_at": row.get::<_, String>(8)?,
-            }))
-        })
-        .expect("Failed to get task JSON")
     }
 }
 
@@ -279,23 +183,6 @@ fn configure_isolated_home(cmd: &mut Command, root: &std::path::Path) {
         cmd.env("CAS_TEST_PROTECTED_HOME", host_home);
     }
     cmd.env("HOME", home).env("XDG_CONFIG_HOME", xdg).env_remove("CODEX_HOME");
-}
-
-/// Create a CAS instance with sample data preloaded
-pub fn new_cas_with_data() -> CasInstance {
-    let cas = new_cas_instance();
-
-    // Add some sample memories
-    cas.add_memory("Sample learning about Rust ownership");
-    cas.add_memory_with_type("User prefers dark mode", "preference");
-
-    // Add a sample task
-    cas.create_task("Sample task for testing");
-
-    // Add a sample rule
-    cas.create_rule("Always write tests for new features");
-
-    cas
 }
 
 // Helper functions to extract IDs from command output

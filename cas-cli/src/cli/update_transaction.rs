@@ -82,30 +82,6 @@ impl FileChange {
         }
     }
 
-    /// Generate unified diff output
-    pub fn unified_diff(&self) -> String {
-        let old = self.old_content.as_deref().unwrap_or("");
-        let new = self.new_content.as_deref().unwrap_or("");
-
-        let diff = TextDiff::from_lines(old, new);
-        let mut output = String::new();
-
-        for change in diff.iter_all_changes() {
-            let sign = match change.tag() {
-                ChangeTag::Delete => "-",
-                ChangeTag::Insert => "+",
-                ChangeTag::Equal => " ",
-            };
-            output.push_str(sign);
-            output.push_str(change.value());
-            if !change.value().ends_with('\n') {
-                output.push('\n');
-            }
-        }
-
-        output
-    }
-
     /// Print colored diff to the given formatter
     pub fn print_diff(&self, fmt: &mut Formatter) -> io::Result<()> {
         let path_display = self.path.display();
@@ -615,20 +591,6 @@ mod tests {
 
         let delete = FileChange::delete(PathBuf::from("test.txt"), "content".to_string(), "test");
         assert!(delete.has_changes());
-    }
-
-    #[test]
-    fn test_unified_diff() {
-        let change = FileChange::modify(
-            PathBuf::from("test.txt"),
-            "line1\nline2\nline3\n".to_string(),
-            "line1\nmodified\nline3\n".to_string(),
-            "test",
-        );
-
-        let diff = change.unified_diff();
-        assert!(diff.contains("-line2"));
-        assert!(diff.contains("+modified"));
     }
 
     #[test]

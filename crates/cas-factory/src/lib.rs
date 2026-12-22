@@ -2,40 +2,18 @@
 //! Factory orchestration for CAS multi-agent coordination.
 //!
 //! Foundation (layer 1). Workspace dependencies are limited to `cas-factory-protocol`,
-//! `cas-mux`, `cas-pty`, `cas-recording`, `cas-store` and `cas-types`.
+//! `cas-mux`, `cas-pty`, `cas-store` and `cas-types`.
 //!
 //! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-factory --lib -E 'test(=routing::tests::resolve_lane_specs_expands_one_registry_decision_per_slot)'`.
 //!
-//! Resolves agent specifications and orchestrates supervisor and worker panes.
-//!
-//! # Example
-//!
-//! ```ignore
-//! use cas_factory::{FactoryCore, FactoryConfig};
-//!
-//! let config = FactoryConfig::default();
-//! let mut factory = FactoryCore::new(config)?;
-//!
-//! // Spawn supervisor first
-//! factory.spawn_supervisor(Some("my-supervisor"))?;
-//!
-//! // Then spawn workers
-//! factory.spawn_worker("worker-1", None)?;
-//! factory.spawn_worker("worker-2", None)?;
-//!
-//! // Poll for events
-//! for event in factory.poll_events() {
-//!     println!("Event: {:?}", event);
-//! }
-//! ```
+//! Resolves agent specifications and holds factory configuration, routing and
+//! director state.
 
 pub mod changes;
 pub mod config;
-pub mod core;
 pub mod director;
 pub mod notify;
 pub mod probe;
-pub mod recording;
 pub mod routing;
 pub mod session;
 pub mod spec_resolver;
@@ -45,13 +23,11 @@ pub use config::{
     DEFAULT_SUPERVISOR_STALL_AFTER_SECS, EpicState, FactoryConfig,
     NotifyBackend, NotifyConfig, agent_stall_threshold_secs, effective_stall_threshold_secs,
 };
-pub use core::{FactoryCore, FactoryError, FactoryEvent, PaneId, PaneInfo, Result};
 pub use director::{
     ActiveLeaseSummary, AgentSummary, DirectorData, DirectorStores, EpicGroup, MergePipelineState,
     TaskSummary, task_id_merge_in_flight, task_merge_in_flight,
 };
 pub use notify::{DaemonNotifier, notify_daemon, notify_socket_path};
-pub use recording::RecordingManager;
 pub use routing::{
     CAPABILITY_AVAILABLE_TTL_MS, CAPABILITY_UNAVAILABLE_TTL_MS, CAPABILITY_UNKNOWN_TTL_MS,
     CapabilityAvailability, CapabilityEvidence, CapabilitySnapshot, CapabilityStatus, Lane,

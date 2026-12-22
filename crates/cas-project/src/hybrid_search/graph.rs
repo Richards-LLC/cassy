@@ -16,7 +16,7 @@ const MAX_NEIGHBORS_PER_ENTITY: usize = 100;
 
 use crate::error::Result;
 use crate::store::EntityStore;
-use crate::types::{Entity, EntityType, RelationType};
+use crate::types::{Entity, RelationType};
 
 /// Configuration for spreading activation
 #[derive(Debug, Clone)]
@@ -393,22 +393,6 @@ impl GraphRetriever {
     }
 }
 
-/// Parse entity type hints from queries
-///
-/// Supports patterns like:
-/// - "person:Alice" -> (Person, "Alice")
-/// - "project:Cassy" -> (Project, "Cassy")
-/// - "tool:Rust" -> (Tool, "Rust")
-pub fn parse_typed_entity(query: &str) -> Option<(EntityType, String)> {
-    let parts: Vec<&str> = query.splitn(2, ':').collect();
-    if parts.len() != 2 {
-        return None;
-    }
-
-    let entity_type = parts[0].parse::<EntityType>().ok()?;
-    Some((entity_type, parts[1].to_string()))
-}
-
 #[cfg(test)]
 mod tests {
     use crate::hybrid_search::graph::*;
@@ -462,70 +446,9 @@ mod tests {
         assert!(config.relation_weights.contains_key(&RelationType::WorksOn));
     }
 
-    #[test]
-    fn test_parse_typed_entity() {
-        let result = parse_typed_entity("person:Alice");
-        assert!(result.is_some());
-        let (etype, name) = result.unwrap();
-        assert_eq!(etype, EntityType::Person);
-        assert_eq!(name, "Alice");
-
-        let result = parse_typed_entity("project:Cassy");
-        assert!(result.is_some());
-        let (etype, name) = result.unwrap();
-        assert_eq!(etype, EntityType::Project);
-        assert_eq!(name, "Cassy");
-
-        // Invalid format
-        let result = parse_typed_entity("no colon here");
-        assert!(result.is_none());
-
-        // Invalid type
-        let result = parse_typed_entity("invalid:test");
-        assert!(result.is_none());
-    }
-
     // =========================================================================
     // Additional tests for improved coverage
     // =========================================================================
-
-    #[test]
-    fn test_parse_typed_entity_all_types() {
-        // Test all valid entity types
-        assert_eq!(
-            parse_typed_entity("tool:Rust").map(|(t, _)| t),
-            Some(EntityType::Tool)
-        );
-        assert_eq!(
-            parse_typed_entity("file:main.rs").map(|(t, _)| t),
-            Some(EntityType::File)
-        );
-        assert_eq!(
-            parse_typed_entity("concept:async").map(|(t, _)| t),
-            Some(EntityType::Concept)
-        );
-        assert_eq!(
-            parse_typed_entity("organization:Anthropic").map(|(t, _)| t),
-            Some(EntityType::Organization)
-        );
-    }
-
-    #[test]
-    fn test_parse_typed_entity_empty_name() {
-        let result = parse_typed_entity("person:");
-        assert!(result.is_some());
-        let (etype, name) = result.unwrap();
-        assert_eq!(etype, EntityType::Person);
-        assert_eq!(name, "");
-    }
-
-    #[test]
-    fn test_parse_typed_entity_multiple_colons() {
-        let result = parse_typed_entity("project:CAS:v2");
-        assert!(result.is_some());
-        let (_, name) = result.unwrap();
-        assert_eq!(name, "CAS:v2"); // Everything after first colon
-    }
 
     #[test]
     fn test_spreading_activation_config_relation_weights() {
@@ -574,6 +497,5 @@ mod tests {
             Some(&0.85)
         );
     }
-
 
 }

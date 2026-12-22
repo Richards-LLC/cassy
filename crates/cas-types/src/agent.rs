@@ -346,14 +346,6 @@ impl Agent {
         }
     }
 
-    /// Check if the agent's heartbeat has expired
-    pub fn is_heartbeat_expired(&self, timeout_secs: i64) -> bool {
-        let elapsed = Utc::now()
-            .signed_duration_since(self.last_heartbeat)
-            .num_seconds();
-        elapsed > timeout_secs
-    }
-
     /// Mark the agent as stale (heartbeat expired, can be revived)
     pub fn mark_stale(&mut self) {
         self.status = AgentStatus::Stale;
@@ -561,15 +553,6 @@ mod tests {
         let old_heartbeat = agent.last_heartbeat;
         agent.heartbeat();
         assert!(agent.last_heartbeat > old_heartbeat);
-    }
-
-    #[test]
-    fn test_heartbeat_expiry() {
-        let mut agent = Agent::new("test".to_string(), "Test".to_string());
-        // Set heartbeat to 10 seconds ago
-        agent.last_heartbeat = Utc::now() - chrono::Duration::seconds(10);
-        assert!(agent.is_heartbeat_expired(5));
-        assert!(!agent.is_heartbeat_expired(15));
     }
 
     #[test]

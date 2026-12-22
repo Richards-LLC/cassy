@@ -737,8 +737,8 @@ impl CasCore {
             )));
         }
 
-        let (outcome, reason) = super::super::super::repeat_review::repair_transition(
-            &self.cas_root, &task.id, &req.reason, |reason, reviewed| {
+        let (outcome, reason) = super::super::super::repeat_review::supervisor_transition(
+            &self.cas_root, &task, &supervisor_id, &req.reason, |reason, reviewed| {
                 let effective_class = crate::tools::core::task::repair_class::require_class(task_store.as_ref(), &task.id, class_audit)
                     .unwrap_or_else(|warning| {
                         tracing::warn!(task_id = %task.id, %warning);
@@ -754,9 +754,6 @@ impl CasCore {
                 ).map_err(|error| super::super::super::repeat_review::transition_error(&self.cas_root, &task.id, error))
             },
         )?;
-        if let Err(error) = super::super::super::repeat_review::record_return(&self.cas_root, &task, &supervisor_id, req.reason.trim()) {
-            tracing::warn!(task_id = %task.id, %error, "returned delivery not counted as a rejection");
-        }
         let sync = crate::store::publish_direct_task_write(&self.cas_root, &task.id)
             .err()
             .map(|error| format!(" Cloud sync of this verdict failed ({error}); peer machines will not see it until the task's next write."))

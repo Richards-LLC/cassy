@@ -53,7 +53,7 @@ fn criteria(text: &str) -> Vec<&str> {
 }
 
 /// Every earlier review round, oldest first: each verdict with its findings, and
-/// each delivery a supervisor returned with no recorded verdict. `repair` is what
+/// each unrecorded rejection a supervisor passed on. `repair` is what
 /// the delivery then changed, up to the next round or this `review`.
 pub(super) fn earlier_reviews(core: &CasCore, task: &Task, dispatch: &str, review: &serde_json::Value)
     -> Result<Vec<serde_json::Value>, String>
@@ -67,9 +67,8 @@ pub(super) fn earlier_reviews(core: &CasCore, task: &Task, dispatch: &str, revie
             "verdict":verdict.id, "status":verdict.status, "summary":verdict.summary, "findings":findings}))
     }).collect();
     for (at, returned) in crate::tools::core::task::repeat_review::supervisor_returns(&core.cas_root, &task.id).map_err(|e| e.to_string())? {
-        let head = returned["head"].as_str().map(str::to_owned);
-        if head.is_some() && rounds.iter().any(|(_, reviewed, _)| *reviewed == head) { continue; }
-        rounds.push((at, head, serde_json::json!({"status":"returned by the supervisor", "summary":returned["reason"]})));
+        if returned["rejection"] != true { continue; }
+        rounds.push((at, returned["head"].as_str().map(str::to_owned), serde_json::json!({"status":"returned by the supervisor", "summary":returned["reason"]})));
     }
     rounds.sort_by_key(|(at, ..)| *at);
     let text = |key: &str| review[key].as_str().map(str::to_owned);

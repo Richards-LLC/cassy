@@ -393,7 +393,7 @@ async fn replay_premerge_rejection(transactional: bool) {
         } else {
             core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(crate::mcp::tools::VerificationAddRequest {
                 task_id: task.id.clone(), status: "rejected".into(), summary: "Review findings".into(),
-                confidence: Some(1.0), coverage: Some(r#"{"task goal":"findings"}"#.into()), issues: Some(serde_json::to_string(&issues).unwrap()),
+                confidence: Some(1.0), coverage: Some(r#"{"task goal":"findings"}"#.into()), approach: None, issues: Some(serde_json::to_string(&issues).unwrap()),
                 files_reviewed: Some("work.txt".into()), duration_ms: None,
                 verification_type: None, verifier_capability: None, dispatch_id: Some(dispatch.id.clone()),
             })).await.unwrap();

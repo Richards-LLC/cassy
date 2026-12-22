@@ -186,8 +186,78 @@ fn whole_flow_review_predicate_gh2373() {
     }
 }
 
+fn unrecorded_rejections(root: &Path, task_id: &str) -> anyhow::Result<usize> {
+    Ok(supervisor_returns(root, task_id)?.iter().filter(|(_, returned)| returned["rejection"] == true).count())
+}
+
+/// Whether a return's reason passes on a review's rejection. Red CI, a merge
+/// conflict or a source grant sends work back without judging it, and "re-park
+/// for review" cites none.
+fn cites_review(reason: &str) -> bool {
+    let reason = reason.to_ascii_lowercase().replace("for review", "").replace("and review", "");
+    !reason.contains("merge_source=") && (reason.contains("review") || reason.contains("ver-") || rules_on_approach(&reason))
+}
+
+/// The newest rejected verdict, once this task has been rejected twice.
 fn latest_repeated_rejection(root: &Path, task_id: &str) -> anyhow::Result<Option<(String, chrono::DateTime<chrono::Utc>, u64)>> {
-    Ok(SqliteVerificationStore::open(root)?.latest_repeated_rejection(task_id)?)
+    let rejected = rejected_verdicts(root, task_id)?;
+    let count = rejected.len() + unrecorded_rejections(root, task_id)?;
+    Ok(rejected.into_iter().max_by_key(|verdict| verdict.created_at).filter(|_| count >= 2)
+        .map(|verdict| (verdict.id, verdict.created_at, count as u64)))
+}
+
+fn rejected_verdicts(root: &Path, task_id: &str) -> anyhow::Result<Vec<cas_types::Verification>> {
+    let mut verdicts = SqliteVerificationStore::open(root)?.get_for_task(task_id)?;
+    verdicts.retain(|verdict| verdict.is_rejected());
+    Ok(verdicts)
+}
+
+/// The recorded rejection of the delivery parked now, if it has one.
+fn parked_rejection(root: &Path, task_id: &str) -> anyhow::Result<Option<String>> {
+    let Some(dispatch) = cas_store::get_latest_verification_dispatch(root, task_id)?
+        .filter(|dispatch| dispatch.state != cas_types::VerificationDispatchState::Invalidated) else { return Ok(None) };
+    Ok(cas_store::get_verification_for_dispatch(root, &dispatch.id)?.filter(|verdict| verdict.is_rejected()).map(|verdict| verdict.id))
+}
+
+const APPROACH_ANSWERS: [&str; 3] = ["Approach stands: ", "Approach doesn't stand: ", "Simplest safe version: "];
+
+/// The review's answers as the verdict summary keeps them, one line each.
+pub(crate) fn approach_answers(stands: bool, why: &str, simplest: &str) -> String {
+    let line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("{}{}\n{}{}\n", APPROACH_ANSWERS[usize::from(!stands)], line(why), APPROACH_ANSWERS[2], line(simplest))
+}
+
+/// A supervisor's ruling on the approach: a line `approach: keep <why>`,
+/// `approach: simplify` or `approach: drop`. Keeping it needs the reason.
+fn rules_on_approach(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim().to_ascii_lowercase();
+        let Some(ruling) = line.strip_prefix("approach:") else { return false };
+        let ruling = ruling.trim_start();
+        let (word, rest) = ruling.split_at(ruling.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(ruling.len()));
+        matches!(word, "simplify" | "drop") || word == "keep" && rest.chars().any(char::is_alphanumeric)
+    })
+}
+
+/// From the second rejection the supervisor rules on the approach before anyone
+/// builds a third version. `returning` is the reason of the supervisor's own
+/// request_changes, itself a rejection when it cites a review nobody recorded.
+pub(crate) fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>) -> anyhow::Result<Option<McpError>> {
+    let rejected = rejected_verdicts(root, task_id)?;
+    let returns = supervisor_returns(root, task_id)?;
+    let ruled_now = returning.is_some_and(rules_on_approach);
+    let returning = returning.is_some_and(cites_review);
+    let count = rejected.len() + unrecorded_rejections(root, task_id)?
+        + usize::from(returning && parked_rejection(root, task_id)?.is_none());
+    if count < 2 || ruled_now { return Ok(None); }
+    let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
+    let returned = returns.iter().map(|(at, _)| *at).max();
+    // Without a review's rejection to pass on, only a verdict nobody has answered holds.
+    if !returning && verdict.is_none_or(|verdict| returned.is_some_and(|at| at >= verdict.created_at)) { return Ok(None); }
+    let since = verdict.map(|verdict| verdict.created_at).max(returned);
+    let ruled = task_events(root, task_id)?.iter().any(|event| Some(event.created_at) >= since
+        && supervisor_decisions(std::slice::from_ref(event)).any(rules_on_approach));
+    Ok((!ruled).then(|| repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), Some(count as u64))))
 }
 
 /// Whether an earlier round than `dispatch` already rejected this task: a
@@ -195,16 +265,17 @@ fn latest_repeated_rejection(root: &Path, task_id: &str) -> anyhow::Result<Optio
 pub(crate) fn rejected_before(root: &Path, task_id: &str, dispatch: &str) -> anyhow::Result<bool> {
     Ok(SqliteVerificationStore::open(root)?.get_for_task(task_id)?.iter()
         .any(|verdict| verdict.is_rejected() && verdict.dispatch_id.as_deref() != Some(dispatch))
-        || !supervisor_returns(root, task_id)?.is_empty())
+        || unrecorded_rejections(root, task_id)? > 0)
 }
 
 /// Record a supervisor's own `request_changes`. Outside reviews reject this way
-/// without a verdict, and cas-4b3a2 took seven that nothing counted.
-pub(crate) fn record_return(root: &Path, task: &cas_types::Task, supervisor_id: &str, reason: &str) -> anyhow::Result<()> {
+/// without a verdict, and cas-4b3a2 took seven that nothing counted. `rejection`
+/// marks one of those; a recorded verdict already counts itself.
+fn record_return(root: &Path, task: &cas_types::Task, supervisor_id: &str, reason: &str, rejection: bool) -> anyhow::Result<()> {
     crate::store::open_event_store(root)?.record(&Event::new(
         EventType::TaskNoteAdded, EventEntityType::Task, &task.id, format!("Delivery returned by the supervisor: {}", task.id),
     ).with_session(supervisor_id).with_metadata(serde_json::json!({
-        "supervisor_return":{"reason":reason, "head":task.deliverables.factory_branch_anchor}})))?;
+        "supervisor_return":{"reason":reason, "head":task.deliverables.factory_branch_anchor, "rejection":rejection}})))?;
     Ok(())
 }
 
@@ -213,13 +284,17 @@ pub(crate) fn supervisor_returns(root: &Path, task_id: &str) -> anyhow::Result<V
         .filter_map(|event| Some((event.created_at, event.metadata?.get("supervisor_return")?.clone()))).collect())
 }
 
-// gate[G-172 repair]: Advisory whole-flow review after repeated verifier rejections
+// gate[G-172 repair]: Repeated rejections hold for the supervisor's ruling on the approach
 fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Option<u64>) -> McpError {
     let count = count.map_or_else(|| "at least 2".into(), |count| count.to_string());
     McpError {
         code: ErrorCode::INVALID_PARAMS,
         message: crate::gates::tag("G-172", format!(
-            "WARNING: {task_id} has {count} verifier rejections. Before writing repair directions, re-derive the design from the source yourself; do not only forward the findings. Get one independent review of the whole affected flow with the prompt from verification action=review_prompt, fix every finding in one repair, prepare other eligible work meanwhile and recheck only the affected evidence; a published whole-flow table is optional. Do not wait for another identical cycle. Required CI, verdict and QA still apply."
+            "SUPERVISOR DECISION: {task_id} has {count} rejections. No repair goes out and no new version parks until you rule on the approach. \
+             Before writing repair directions, re-derive the design from the source yourself; do not only forward the findings. \
+             Then put one line in the request_changes reason or in a decision note: `approach: keep <why the simplest safe version is not enough>`, \
+             `approach: simplify` (build the simplest safe version) or `approach: drop`. If you keep it, fix every finding in one repair. \
+             No review named a simplest version? Run verification action=review_prompt task_id={task_id}."
         )).into(),
         data: Some(serde_json::json!({"rule_id":REPEAT_REVIEW_RULE_ID, "task_id":task_id, "rejection_id":rejection_id})),
     }
@@ -302,7 +377,34 @@ pub async fn publish_test_review(root: &Path, task_id: &str, supervisor_id: &str
     artifact.id
 }
 
+/// A supervisor's own return: it rules on the approach when one is owed, and
+/// it is recorded so that the next review and the next return count it.
+pub(crate) fn supervisor_transition<T>(
+    root: &Path, task: &cas_types::Task, supervisor_id: &str, reason: &str,
+    transition: impl FnOnce(&str, Option<&str>) -> Result<T, McpError>,
+) -> Result<(T, String), McpError> {
+    let unreadable = |error: anyhow::Error| McpError::new(ErrorCode::INTERNAL_ERROR, format!("Could not read the rejections of {}: {error}", task.id), None);
+    if let Some(owed) = approach_ruling_owed(root, &task.id, Some(reason)).map_err(unreadable)? { return Err(owed); }
+    let rejection = cites_review(reason) && parked_rejection(root, &task.id).map_err(unreadable)?.is_none();
+    let returned = admitted_transition(root, &task.id, reason, transition)?;
+    if let Err(error) = record_return(root, task, supervisor_id, reason.trim(), rejection) {
+        tracing::warn!(task_id = %task.id, %error, "returned delivery not counted as a rejection");
+    }
+    Ok(returned)
+}
+
+/// A return Cassy makes on its own, which never outruns an owed ruling.
 pub(crate) fn repair_transition<T>(
+    root: &Path, task_id: &str, reason: &str,
+    transition: impl FnOnce(&str, Option<&str>) -> Result<T, McpError>,
+) -> Result<(T, String), McpError> {
+    if let Some(owed) = approach_ruling_owed(root, task_id, None)
+        .map_err(|error| McpError::new(ErrorCode::INTERNAL_ERROR, format!("Could not read the rejections of {task_id}: {error}"), None))?
+    { return Err(owed); }
+    admitted_transition(root, task_id, reason, transition)
+}
+
+fn admitted_transition<T>(
     root: &Path, task_id: &str, reason: &str,
     transition: impl FnOnce(&str, Option<&str>) -> Result<T, McpError>,
 ) -> Result<(T, String), McpError> {
@@ -338,15 +440,14 @@ fn transition_key(task_id: &str, rejection: &str) -> String {
 }
 
 pub fn settle(root: &Path, task_id: &str) -> anyhow::Result<Option<RepeatHold>> {
-    let verifications = SqliteVerificationStore::open(root)?;
-    let Some((rejection, _, count)) = verifications.latest_repeated_rejection(task_id)? else {
+    let Some((rejection, _, count)) = latest_repeated_rejection(root, task_id)? else {
         return Ok(None);
     };
     let store = crate::store::open_task_store(root)?;
     if store.get(task_id)?.is_terminal() {
         return Ok(None);
     }
-    let verdict = verifications.get(&rejection)?;
+    let verdict = SqliteVerificationStore::open(root)?.get(&rejection)?;
     let owner = verdict.dispatch_id.as_deref()
         .map(|dispatch| cas_store::get_verification_dispatch(root, dispatch)).transpose()?
         .map(|dispatch| dispatch.owner_agent_id);
@@ -380,8 +481,11 @@ fn enqueue_hold(
         owner,
         None,
     );
+    let answers: String = SqliteVerificationStore::open(root)?.get(verdict)?.summary.lines()
+        .filter(|line| APPROACH_ANSWERS.iter().any(|answer| line.starts_with(answer)))
+        .map(|line| format!("\n{line}")).collect();
     let detail = format!(
-        "{task_id} held after repeated verifier rejections.{} {}",
+        "{task_id} held after repeated verifier rejections.{}{answers}\n{}",
         common_failure(root, task_id)?,
         repeat_review_refusal(task_id, Some(verdict), Some(count)).message
     );
@@ -451,6 +555,9 @@ pub(crate) fn recurring_blocking_files(
 /// populated outcomes × required result × code line table (cas-60ea).
 // gate[G-184 park as-of]: Repeated same-file rejection requires FLOW.md before re-park
 pub(crate) fn flow_park_refusal(cas_root: &Path, task: &cas_types::Task) -> Result<(), String> {
+    if let Some(owed) = approach_ruling_owed(cas_root, &task.id, None)
+        .map_err(|error| format!("could not read the rejections of {}: {error}", task.id))?
+    { return Err(owed.message.into_owned()); }
     let recurring = recurring_blocking_files(cas_root, &task.id).map_err(|error| {
         crate::gates::tag(
             "G-184",

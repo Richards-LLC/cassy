@@ -402,6 +402,7 @@ pub use automatic::{LaunchError, Retry, retry_for_code};
 pub use automatic::{direct_verdict, waiting_on_exhausted_accounts};
 pub mod review_scope;
 mod test_receipts;
+pub(crate) use test_receipts::lane_command;
 #[cfg(any(test, feature = "test-support"))]
 pub use automatic::{launch_with_preparation as launch_verifier_with, prompt as verifier_prompt};
 #[cfg(unix)]

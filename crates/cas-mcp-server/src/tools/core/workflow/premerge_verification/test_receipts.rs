@@ -12,6 +12,13 @@ const LANE_SCRIPT: &str = "scripts/ci-test-impact.py";
 const LANE_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 const RECORD: &str = "tests.json";
 
+/// The command that prints the set `require` holds a review for, or `None` in
+/// a repository without the script, where no review is held.
+pub(crate) fn lane_command(repo: &Path, commit: &str, target: &str) -> Option<String> {
+    git(repo, &["cat-file", "-e", &format!("{commit}:{LANE_SCRIPT}")]).ok()
+        .map(|_| format!("python3 {LANE_SCRIPT} lane --base-sha origin/{target}"))
+}
+
 /// The set the lane script prints at one commit.
 #[derive(Clone, Deserialize)]
 struct Lane {
@@ -81,8 +88,7 @@ fn waived(core: &CasCore, task: &Task) -> HashMap<String, String> {
 /// What the reviewer is told about this delivery's tests, or the suites that
 /// still have no passing run.
 fn judge(core: &CasCore, task: &Task, repo: &Path, branch: &str, source: &str, target: &str, base: &str) -> Result<Result<serde_json::Value, Vec<Suite>>, String> {
-    git(repo, &["cat-file", "-e", &format!("{source}:{LANE_SCRIPT}")])
-        .map_err(|_| format!("this repository has no {LANE_SCRIPT}"))?;
+    lane_command(repo, source, target).ok_or_else(|| format!("this repository has no {LANE_SCRIPT}"))?;
     let deadline = Deadline::after(LANE_BUDGET);
     let waived = waived(core, task);
     // A run on an earlier commit counts only from the checkout that made it.

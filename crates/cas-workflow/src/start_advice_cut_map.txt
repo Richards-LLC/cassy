@@ -1,0 +1,130 @@
+Cut map for the crate split (cas-4f683209, cut-map.md, fourth version), Appendix A:
+the files each delivery takes parts of. Headings and file rows only, as written.
+
+## 3. cas-sessions
+| `cas-factory-runtime/src/factory/orphan_gc.rs` | 543 | 645 |
+| `cas-factory-runtime/src/factory/session.rs` | 452 | 674 |
+| `cas-factory-runtime/src/factory/server_registry.rs` | 409 | 1,159 |
+| `cas-factory-runtime/src/factory/session/socket_cleanup.rs` | 331 | 352 |
+| `cas-factory-runtime/src/factory/process_groups.rs` | 220 | 425 |
+| `cas-factory-runtime/src/factory/cgroup.rs` | 207 | 550 |
+| `cas-factory-runtime/src/factory/app/session_metadata.rs` | 182 | 395 |
+| `cas-cli/src/ops/fleet.rs` | 140 | 688 |
+| `cas-cli/src/ui/server_ops_adapter.rs` | 126 | 219 |
+| `cas-factory-runtime/src/factory/server_registry/docker.rs` | 88 | 159 |
+| `cas-cli/src/ui/message_delivery.rs` | 69 | 349 |
+| `cas-factory-runtime/src/factory/app/provisioning.rs` | 68 | 641 |
+| `cas-mcp-server/src/tools/service/factory_ops/ui_hooks.rs` | 55 | 369 |
+| `cas-mcp-server/src/tools/service/server_ops.rs` | 49 | 759 |
+| `cas-factory-runtime/src/factory/app/epic_focus.rs` | 46 | 338 |
+| `cas-factory-runtime/src/factory/relay_token.rs` | 25 | 176 |
+| `cas-factory-runtime/src/factory/mod.rs` | 17 | 43 |
+| `cas-mcp-server/src/socket.rs` | 17 | 450 |
+| `cas-mcp-server/src/tools/mod.rs` | 12 | 584 |
+| `cas-mcp-server/src/server/parent_watchdog.rs` | 6 | 159 |
+## 4. Two existing owners
+| `cas-cli/src/cli/account_picker.rs` | 105 | 742 | `cas-workflow` |
+| `cas-hub/src/gateway_accounts.rs` | 83 | 952 | `cas-workflow` |
+| `cas-cli/src/cli/limits/antigravity.rs` | 75 | 189 | `cas-workflow` |
+| `cas-cli/src/cli/accounts.rs` | 12 | 720 | `cas-workflow` |
+| `cas-factory-runtime/src/factory/model_catalog.rs` | 3 | 232 | `cas-workflow` |
+| `cas-mcp-server/src/tools/core/task/block_hold.rs` | 88 | 401 | `cas-factory-ops` |
+| `cas-mcp-server/src/tools/core/guidance.rs` | 22 | 78 | `cas-factory-ops` |
+| `cas-mcp-server/src/tools/service/factory_ops/worker_spec.rs` | 15 | 462 | `cas-factory-ops` |
+| `cas-mcp-server/src/tools/core/task/source_claim.rs` | 9 | 270 | `cas-factory-ops` |
+## 5. cas-observe
+| `cas-mcp-server/src/tools/service/factory_ops/transcripts.rs` | 885 | 1,167 |
+| `cas-mcp-server/src/tools/service/orphan_recovery.rs` | 671 | 1,114 |
+| `cas-mcp-server/src/tools/service/harness_observation.rs` | 463 | 778 |
+| `cas-mcp-server/src/tools/service/factory_ops/usage_limits.rs` | 144 | whole |
+| `cas-mcp-server/src/tools/service/worker_liveness.rs` | 130 | 909 |
+| `cas-cli/src/cli/factory/wedged.rs` | 113 | 865 |
+| `cas-mcp-server/src/tools/service/factory_ops/context_tracking.rs` | 95 | 339 |
+| `cas-mcp-server/src/tools/service/factory_ops/liveness_rows.rs` | 73 | 439 |
+| `cas-mcp-server/src/tools/service/factory_ops/worker_sync.rs` | 68 | 888 |
+| `cas-factory-runtime/src/factory/daemon/mcp_hooks.rs` | 65 | 337 |
+| `cas-mcp-server/src/tools/service/opencode_liveness.rs` | 41 | 156 |
+| `cas-cli/src/mcp/daemon_hooks.rs` | 35 | 522 |
+| `cas-mcp-server/src/tools/service/factory_ops/transcript_evidence.rs` | 32 | 411 |
+| `cas-mcp-server/src/tools/service/factory_ops/worker_git.rs` | 10 | 536 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/supervisor_push.rs` | 8 | 2,057 |
+| `cas-factory-runtime/src/factory/director/integration.rs` | 4 | 90 |
+## 6. cas-recovery
+| `cas-mcp-server/src/tools/service/orphan_recovery.rs` | 222 | 1,114 |
+| `cas-mcp-server/src/tools/service/factory_ops/process_cleanup.rs` | 59 | 412 |
+| `cas-mcp-server/src/tools/service/close_continuation.rs` | 26 | 289 |
+| `cas-factory-runtime/src/factory/daemon/mcp_hooks.rs` | 6 | 337 |
+## 7. cas-notices
+| `cas-factory-runtime/src/factory/daemon/runtime/teams.rs` | 274 | 1,650 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/supervisor_push.rs` | 193 | 2,057 |
+| `cas-mcp-server/src/tools/core/task/block_hold.rs` | 144 | 401 |
+| `cas-mcp-server/src/tools/service/agent_search_system/message/formatting.rs` | 114 | 343 |
+| `cas-factory-runtime/src/factory/daemon/runtime/external_wake.rs` | 79 | 389 |
+| `cas-mcp-server/src/tools/service/agent_search_system/message/operator.rs` | 65 | 494 |
+| `cas-factory-runtime/src/factory/director/prompts.rs` | 59 | 847 |
+| `cas-factory-runtime/src/factory/daemon/runtime/ci_watch.rs` | 55 | 1,778 |
+| `cas-factory-runtime/src/factory/daemon/runtime/delivery.rs` | 42 | 2,050 |
+| `cas-mcp-server/src/tools/service/factory_ops/worker_spec.rs` | 36 | 462 |
+| `cas-factory-runtime/src/factory/daemon/runtime/ci_watch/git_wake.rs` | 31 | 352 |
+| `cas-factory-runtime/src/factory/daemon/runtime/ci_watch/delivery_wake.rs` | 28 | 282 |
+| `cas-factory-runtime/src/factory/director/prompts/merge_alerts.rs` | 23 | 896 |
+| `cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/delivery_attention.rs` | 15 | 812 |
+| `cas-mcp-server/src/tools/service/agent_search_system/message.rs` | 13 | 146 |
+| `cas-mcp-server/src/tools/core/task/notes.rs` | 12 | 398 |
+| `cas-factory-runtime/src/factory/daemon/runtime/lifecycle/verification_dispatches.rs` | 11 | 204 |
+| `cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/delivery_wakes.rs` | 9 | 1,640 |
+| `cas-mcp-server/src/tools/core/workflow/premerge_verification/automatic.rs` | 9 | 2,134 |
+| `cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/spawn_verification.rs` | 6 | 1,374 |
+| `cas-mcp-server/src/tools/service/agent_search_system/message/delivery.rs` | 6 | 25 |
+| `cas-cli/src/ui/message_delivery.rs` | 5 | 349 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/merge_close.rs` | 5 | 1,210 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/gate_text.rs` | 1 | 396 |
+## 8. cas-repo-facts
+| `cas-mcp-server/src/tools/core/task/repo_context.rs` | 835 | 1,387 |
+| `cas-mcp-server/src/tools/core/task/repo_context/candidate_probe.rs` | 140 | whole |
+| `cas-mcp-server/src/preflight_hooks.rs` | 69 | whole |
+| `cas-factory-ops/src/qa_evidence.rs` | 54 | 2,348 |
+| `cas-mcp-server/src/tools/core/task.rs` | 41 | 329 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/qa_evidence_gate.rs` | 31 | 941 |
+| `cas-factory-ops/src/factory_preflight.rs` | 14 | 1,920 |
+| `cas-mcp-server/src/tools/core/task/retired_trains.rs` | 8 | 183 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/review_loop.rs` | 5 | 153 |
+| `cas-mcp-server/src/tools/core/task/repeat_review.rs` | 1 | 693 |
+## 9. cas-landing
+| `cas-mcp-server/src/tools/core/workflow/worktree_ops/branch_ci.rs` | 691 | 1,438 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/close_merge_target.rs` | 169 | 762 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/commit_identity.rs` | 163 | 941 |
+| `cas-mcp-server/src/tools/core/workflow/worktree_ops/merge_target.rs` | 137 | 904 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/review_tier.rs` | 110 | 197 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/delivery_branch_resolution.rs` | 82 | 1,075 |
+| `cas-mcp-server/src/tools/core/workflow/premerge_verification/cycle.rs` | 77 | 404 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/task_attribution.rs` | 71 | 2,649 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/commit_receipt_gate.rs` | 59 | 1,311 |
+| `cas-mcp-server/src/tools/core/task/repo_context.rs` | 50 | 1,387 |
+| `cas-mcp-server/src/tools/core/task/close_refusal.rs` | 46 | 114 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/delivery_git.rs` | 35 | 112 |
+| `cas-mcp-server/src/tools/core/task/repeat_review.rs` | 33 | 693 |
+| `cas-mcp-server/src/tools/core/task.rs` | 27 | 329 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/merge_close.rs` | 27 | 1,210 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/qa_dispatch.rs` | 26 | 335 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/parked_push.rs` | 26 | 92 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/close_context.rs` | 20 | 563 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/regenerated_artifacts.rs` | 20 | 727 |
+| `cas-mcp-server/src/tools/core/workflow/worktree_ops.rs` | 19 | 1,145 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/content_presence.rs` | 7 | 786 |
+| `cas-mcp-server/src/tools/core/workflow/premerge_verification.rs` | 1 | 2,533 |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/gate_text.rs` | 1 | 396 |
+## 10. cas-review-facts
+| `cas-mcp-server/src/tools/core/task/repeat_review.rs` | 374 | 693 | `cas-review-facts` |
+| `cas-mcp-server/src/tools/core/task/lifecycle/merge_close.rs` | 45 | 1,210 | `cas-review-facts` |
+| `cas-mcp-server/src/tools/core/task/repair_class.rs` | 32 | 84 | `cas-review-facts` |
+| `cas-mcp-server/src/tools/mod.rs` | 26 | 584 | `cas-review-facts` |
+| `cas-mcp-server/src/tools/core/workflow/premerge_verification/automatic.rs` | 18 | 2,134 | `cas-review-facts` |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/close_proofs.rs` | 16 | 967 | `cas-review-facts` |
+| `cas-cli/src/cli/hook.rs` | 13 | 1,021 | `cas-review-facts` |
+| `cas-mcp-server/src/tools/core/workflow/worktree_ops/branch_ci.rs` | 12 | 1,438 | `cas-review-facts` |
+| `cas-mcp-server/src/tools/core/rules.rs` | 9 | 1,525 | `cas-review-facts` |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/close_context.rs` | 8 | 563 | `cas-review-facts` |
+| `cas-mcp-server/src/tools/core/task/lifecycle/close_ops/scoped_proof.rs` | 7 | 1,052 | `cas-review-facts` |
+| `cas-mcp-server/src/tools/core/workflow/premerge_verification.rs` | 1 | 2,533 | `cas-review-facts` |
+| `cas-cli/src/ops/hooks_adapter.rs` | 4 | 261 | `cas-sessions` |

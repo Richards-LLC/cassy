@@ -10,6 +10,25 @@ fn worker_slot_free(cas_dir: &std::path::Path) -> bool {
         .map_or(true, |live| live.remaining(&config) > 0)
 }
 
+/// cas-244b8b12: the tasks that can start now, named by the two wakes that
+/// used to leave them out. Idle with ready work said "read the ready list";
+/// a finished focused epic said "assemble it" while other work could start
+/// (2026-12-22, three times). Either keeps its own text when nothing can.
+fn startable_now(
+    cas_dir: &std::path::Path,
+    next_step: &crate::factory::director::SupervisorActionableState,
+) -> Option<String> {
+    use crate::factory::director::SupervisorActionableState::{AssembleGatePipeline, IdleFactoryReadyWork};
+    let idle = match next_step {
+        IdleFactoryReadyWork { crown_holder: None, .. } => "no workers are running. ",
+        AssembleGatePipeline { .. } => "",
+        _ => return None,
+    };
+    let session = std::env::var("CAS_FACTORY_SESSION").ok();
+    let advice = cas_workflow::start_advice::current(cas_dir, session.as_deref());
+    (!advice.start.is_empty()).then(|| format!("Drive to the exit: {idle}{}", advice.sentence()))
+}
+
 /// cas-979c: whether the relay below would drop an idle-factory wake now, for
 /// a held project or a full machine. The delivery read asks first, so a wake
 /// that cannot land is dropped before its ready-set key is spent.
@@ -108,7 +127,7 @@ pub(super) fn enqueue_worker_attention_relay_for_episode(
         let detail = format!(
             "Supervisor actionable-idle for {}m. {}",
             actionable_idle_secs / 60,
-            next_step.next_step_text()
+            startable_now(cas_dir, next_step).unwrap_or_else(|| next_step.next_step_text())
         );
         return enqueue_worker_attention_relay_detail(
             cas_dir,

@@ -552,6 +552,7 @@ CRATE_SUITES = {
     "crates/cas-workflow/": "integration_factory",
     "crates/cas-notices/": "integration_factory",
     "crates/cas-observe/": "integration_factory",
+    "crates/cas-recovery/": "integration_factory",
     "crates/cas-repo-facts/": "integration_factory",
     "crates/cas-sessions/": "integration_factory",
 }

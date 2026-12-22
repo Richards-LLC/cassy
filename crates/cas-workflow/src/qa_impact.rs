@@ -498,13 +498,7 @@ fn cached_prediction(
     compute: impl FnOnce(&str, &[&str]) -> Result<Impact>,
 ) -> Result<Impact> {
     use cas_types::fs_stamp::settled;
-    let scope = format!(
-        "{}\n{}\n{}\n{}",
-        task.title,
-        task.description,
-        task.design,
-        task.proof_targets.join("\n")
-    );
+    let scope = scope_text(task);
     // Stamp before computing, so an input written during the compute misses next time.
     let key = io::prediction_inputs(repo, &qa.registry.path)
         .and_then(|inputs| {
@@ -563,8 +557,21 @@ fn cached_prediction(
     Ok(impact)
 }
 
-fn predict_uncached(repo: &Path, qa: &QaConfig, scope: &str, tracked: &[&str]) -> Result<Impact> {
-    let named: std::collections::BTreeSet<&str> = scope
+/// The text a task's paths are read from: title, description, design and
+/// proof targets.
+pub fn scope_text(task: &cas_types::Task) -> String {
+    format!(
+        "{}\n{}\n{}\n{}",
+        task.title,
+        task.description,
+        task.design,
+        task.proof_targets.join("\n")
+    )
+}
+
+/// The words of `scope` written like a path, without quoting or a `:line`.
+pub fn named_paths(scope: &str) -> std::collections::BTreeSet<&str> {
+    scope
         .split_whitespace()
         .map(|word| {
             let path =
@@ -575,7 +582,11 @@ fn predict_uncached(repo: &Path, qa: &QaConfig, scope: &str, tracked: &[&str]) -
                 .trim_start_matches("./")
         })
         .filter(|path| path.contains('/') || path.contains('.'))
-        .collect();
+        .collect()
+}
+
+fn predict_uncached(repo: &Path, qa: &QaConfig, scope: &str, tracked: &[&str]) -> Result<Impact> {
+    let named = named_paths(scope);
     let mut paths = std::collections::BTreeSet::new();
     for path in named {
         // Compile each named filter once, not once per tracked file.

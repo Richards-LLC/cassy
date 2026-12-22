@@ -4867,6 +4867,7 @@ journeys:
   - cas-cli/src/mcp/daemon_hooks.rs
   - crates/cas-notices/src/**
   - crates/cas-observe/src/**
+  - crates/cas-recovery/src/**
   - cas-cli/src/ops/delivery_provenance.rs
   - crates/cas-hooks/src/delivery_provenance.rs
   - cas-cli/src/ops/factory_ops_host.rs
@@ -5057,6 +5058,7 @@ journeys:
   - crates/cas-mcp-server/src/tools/service/factory_ops/**
   - crates/cas-notices/src/**
   - crates/cas-observe/src/**
+  - crates/cas-recovery/src/**
   - crates/cas-delivery/src/factory_auth_health.rs
   - crates/cas-workflow/src/finding_triage.rs
   - crates/cas-mcp-server/src/tools/core/task/lifecycle/epic_lane.rs

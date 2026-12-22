@@ -3,7 +3,6 @@ use std::path::Path;
 use std::time::Duration;
 
 use cas_mux::SupervisorCli;
-use cas_store::AgentStore;
 use cas_types::{Agent, Task};
 use chrono::{DateTime, Utc};
 
@@ -195,40 +194,6 @@ impl Host for CliHost {
 
     fn require_review(&self, root: &Path, id: &str) -> Result<Option<String>, String> {
         task::repeat_review::require_review(root, id).map_err(|error| error.message.into_owned())
-    }
-
-    fn retire_dead_worker(
-        &self,
-        root: &Path,
-        name: &str,
-        session: Option<&str>,
-    ) -> crate::Result<Option<usize>> {
-        service::factory_ops::retire_dead_worker_for_shutdown(root, name, session)
-    }
-
-    fn shutdown_guards(
-        &self,
-        root: &Path,
-        agents: &[&Agent],
-    ) -> Result<Vec<std::fs::File>, String> {
-        service::close_continuation::shutdown_guards(
-            root,
-            agents.iter().map(|agent| agent.id.as_str()),
-        )
-    }
-
-    fn recover_retired(
-        &self,
-        root: &Path,
-        store: &dyn AgentStore,
-        agent: &Agent,
-        held: &[String],
-        reason: &str,
-    ) -> Vec<String> {
-        service::orphan_recovery::recover_worker_retired_on_request(
-            root, store, agent, held, reason,
-        )
-        .recovered_task_ids
     }
 
     fn assembly_proof_line(&self, notes: &str) -> Option<String> {

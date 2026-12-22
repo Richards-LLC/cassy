@@ -445,7 +445,7 @@ impl CasService {
             .collect();
         // Hold through adopted-worker teardown; queued workers acquire again
         // in the daemon immediately before their actual PTY teardown.
-        let _close_guards = super::super::close_continuation::shutdown_guards(
+        let _close_guards = cas_recovery::close_guards::shutdown_guards(
             &self.inner.cas_root, selected.iter().map(|worker| worker.id.as_str()),
         ).map_err(|error| Self::error(ErrorCode::INVALID_REQUEST, error))?;
         let force = req.force.unwrap_or(false);
@@ -586,7 +586,7 @@ impl CasService {
             let held = agent_store
                 .graceful_shutdown(&worker.id)
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-            super::super::orphan_recovery::recover_worker_retired_on_request(
+            cas_recovery::worker_deaths::recover_worker_retired_on_request(
                 &self.inner.cas_root,
                 agent_store.as_ref(),
                 worker,
@@ -598,7 +598,7 @@ impl CasService {
                     &self.inner.cas_root, vec![(worker.id.clone(), held)],
                 ).await;
             }
-            retire_dead_worker_for_shutdown(
+            cas_recovery::dead_workers::retire_dead_worker_for_shutdown(
                 &self.inner.cas_root,
                 &worker.name,
                 worker.factory_session.as_deref(),
@@ -656,7 +656,7 @@ impl CasService {
                 self.inner.cas_root.clone(), worker.name.clone(), factory_session.clone(),
             );
             tokio::task::spawn_blocking(move || {
-                retire_dead_worker_for_shutdown(&root, &name, session.as_deref())
+                cas_recovery::dead_workers::retire_dead_worker_for_shutdown(&root, &name, session.as_deref())
             })
             .await
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?

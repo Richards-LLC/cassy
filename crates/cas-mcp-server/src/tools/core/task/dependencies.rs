@@ -28,6 +28,15 @@ impl CasCore {
         &self,
         Parameters(req): Parameters<DependencyRequest>,
     ) -> Result<CallToolResult, McpError> {
+        self.dep_add(req, None).await
+    }
+
+    /// `reason` is why a start link is needed (cas-244b8b12).
+    pub async fn dep_add(
+        &self,
+        req: DependencyRequest,
+        reason: Option<String>,
+    ) -> Result<CallToolResult, McpError> {
         let task_store = self.open_task_store()?;
 
         // Verify both tasks exist
@@ -175,6 +184,15 @@ impl CasCore {
             None
         };
         let mut response = format!("Added dependency: {}", describe_dependency(&dep));
+        if dep_type == DependencyType::RequiresStart {
+            response.push_str(&start_link_answer(
+                &self.cas_root,
+                task_store.as_ref(),
+                &from_task,
+                &to_task,
+                reason.as_deref(),
+            ));
+        }
         append_split_claim_cleanup(&mut response, split_cleanup);
         Ok(Self::success(response))
     }
@@ -288,6 +306,28 @@ impl CasCore {
         }));
         Ok(result)
     }
+}
+
+/// cas-244b8b12: what a new start link is told; the link is added either way.
+/// A stated reason is noted on the waiting task and the link is taken as
+/// given. Without one, Cassy says what comparing the two tasks' files shows.
+fn start_link_answer(
+    cas_root: &std::path::Path,
+    task_store: &dyn cas_store::TaskStore,
+    from: &Task,
+    to: &Task,
+    reason: Option<&str>,
+) -> String {
+    use cas_workflow::start_advice;
+    let answer = match reason.map(str::trim).filter(|reason| !reason.is_empty()) {
+        Some(reason) => task_store
+            .append_note(&from.id, &start_advice::link_reason_note(&to.id, reason))
+            .err()
+            .map(|error| format!("The reason was not recorded: {error}"))
+            .unwrap_or_default(),
+        None => start_advice::link_answer(cas_root, from, to),
+    };
+    if answer.is_empty() { answer } else { format!("\n{answer}") }
 }
 
 fn append_split_claim_cleanup(response: &mut String, result: Option<Result<usize, String>>) {

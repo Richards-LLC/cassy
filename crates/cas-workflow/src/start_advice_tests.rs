@@ -31,6 +31,11 @@ fn git(repo: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
+/// What delivery 3's branch really changed: its 20 listed files and 89 more.
+fn branch_3() -> Vec<String> {
+    include_str!("start_advice_branch_3.txt").lines().skip(3).map(str::to_owned).collect()
+}
+
 /// 2026-12-22, 2 PM: the supervisor had put the breakup deliveries in a row,
 /// "one moving delivery at a time". Delivery 3 was running on its branch and
 /// two workers of eight were busy, with the file lists known.
@@ -40,7 +45,9 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
     let repo = project.path();
     let deliveries = cut_map();
     assert_eq!(deliveries.keys().copied().collect::<Vec<_>>(), (3..=10).collect::<Vec<_>>());
-    for file in deliveries.values().flatten().chain([&"docs/scorecard.md".to_owned()]) {
+    let branch_3 = branch_3();
+    assert_eq!(branch_3.len(), 109);
+    for file in deliveries.values().flatten().chain(&branch_3) {
         std::fs::create_dir_all(repo.join(file).parent().unwrap()).unwrap();
         std::fs::write(repo.join(file), "before\n").unwrap();
     }
@@ -49,7 +56,7 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
     git(repo, &["commit", "-q", "-m", "main"]);
     let base = git(repo, &["rev-parse", "HEAD"]);
     git(repo, &["checkout", "-q", "-b", "factory/subtle-jay-42"]);
-    for file in &deliveries[&3] {
+    for file in &branch_3 {
         std::fs::write(repo.join(file), "split\n").unwrap();
     }
     git(repo, &["commit", "-q", "-am", "split the session files"]);
@@ -69,8 +76,8 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
         let id = format!("cas-delivery-{delivery}");
         let mut task = Task::new(id.clone(), format!("Cut map delivery {delivery}"));
         task.priority = Priority(if matches!(delivery, 6 | 7) { 2 } else { 1 });
+        task.description = format!("**Files:** `{}`", files.join("`, `"));
         if *delivery == 3 {
-            // Running: its files are what its branch changed.
             task.status = TaskStatus::InProgress;
             task.assignee = Some("subtle-jay-42".into());
             let work_target = WorkTarget { repo_selector: "project:cas-src".into(), target_branch: "main".into() };
@@ -80,8 +87,6 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
                 branch: "factory/subtle-jay-42".into(),
                 base_sha: base.clone(),
             });
-        } else {
-            task.description = format!("**Files:** `{}`", files.join("`, `"));
         }
         store.add(&task).unwrap();
         link(&id, "cas-epic", DependencyType::ParentChild);
@@ -89,8 +94,9 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
             link(&id, &format!("cas-delivery-{}", delivery - 1), DependencyType::RequiresStart);
         }
     }
-    // Outside the focused epic and more urgent: still offered after it.
-    let mut other = Task::new("cas-other".into(), "Update `docs/scorecard.md`".into());
+    // Outside the focused epic and more urgent: still offered after it. It
+    // names two files no list has and delivery 3's branch changed anyway.
+    let mut other = Task::new("cas-other".into(), "Rework `cas-cli/src/cli/hub.rs` and `cas-cli/src/mcp/host.rs`".into());
     other.priority = Priority(0);
     store.add(&other).unwrap();
     // Names no file, so its start link is never passed over.
@@ -98,28 +104,37 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
     link("cas-audit", "cas-delivery-3", DependencyType::RequiresStart);
 
     let tasks = store.list(None).unwrap();
-    let advise = |slots| advise(repo, &store, &tasks, Some("cas-epic"), slots, &|_: &Task, _: Option<&Task>| false).unwrap();
-    let advice = advise(6);
+    let advise = |focus, slots| {
+        advise(repo, &store, &tasks, focus, slots, &|_: &Task, _: Option<&Task>| false).unwrap()
+    };
+    let advice = advise(Some("cas-epic"), 6);
 
     assert_eq!(advice.names(), "cas-delivery-4, cas-delivery-5, cas-delivery-8");
     let waits = |task: &str| {
         let (_, on, why) = advice.waits.iter().find(|(waiting, _, _)| waiting == task).unwrap();
         format!("{on}: {why}")
     };
-    // 9 and 8 both name a file, so they are never both offered.
-    assert_eq!(waits("cas-delivery-9"), "cas-delivery-8: both touch cas-mcp-server/src/tools/core/task.rs");
-    // 7 shares a file with the running branch, which its text never named.
-    assert_eq!(waits("cas-delivery-7"), "cas-delivery-3: both touch cas-cli/src/ui/message_delivery.rs");
+    // 9 and 8 name the same file, so they are never both offered.
+    assert_eq!(waits("cas-delivery-9"), "cas-delivery-8: both name cas-mcp-server/src/tools/core/task.rs");
+    assert_eq!(waits("cas-delivery-7"), "cas-delivery-3: both name cas-cli/src/ui/message_delivery.rs");
     assert_eq!(waits("cas-audit"), "cas-delivery-3: files unknown, so the start link stands");
     assert!(
         advice.sentence().starts_with(
-            "Can start now, side by side: cas-delivery-4, cas-delivery-5, cas-delivery-8. \
-             cas-delivery-9 waits for cas-delivery-8: both touch"
+            "Can start now, side by side (no common file in their task text): \
+             cas-delivery-4, cas-delivery-5, cas-delivery-8. \
+             cas-delivery-9 waits for cas-delivery-8: both name"
         ),
         "{}",
         advice.sentence()
     );
 
-    assert_eq!(advise(2).names(), "cas-delivery-4, cas-delivery-5");
-    assert_eq!(advise(0), Advice::default());
+    // The lists are not the real overlap. A file only the running branch
+    // shows is named beside the task, which is still offered.
+    assert_eq!(
+        advise(None, 6).names(),
+        "cas-other (cas-delivery-3's branch also changed cas-cli/src/cli/hub.rs and 1 more), \
+         cas-delivery-4, cas-delivery-5"
+    );
+    assert_eq!(advise(Some("cas-epic"), 2).names(), "cas-delivery-4, cas-delivery-5");
+    assert_eq!(advise(Some("cas-epic"), 0), Advice::default());
 }

@@ -1,35 +1,37 @@
 //! cas-244b8b12: which open tasks can start now beside the running ones.
 //!
 //! On 2026-12-22 seven deliveries stood in a row behind "one moving delivery
-//! at a time". Three of them shared no file with the running one or with each
-//! other, and nobody compared the lists. This compares them, for the turn
-//! state, the idle wake and the answer to a new start link.
+//! at a time". Three of them listed no file in common with the running one or
+//! with each other, and nobody compared the lists. This compares them, for
+//! the turn state, the idle wake and the answer to a new start link.
 //!
-//! It only advises: it never spawns, refuses or removes a link.
+//! It only informs: it never spawns, refuses or removes a link.
 //!
-//! A task's files are the paths its title, description, design and proof
-//! targets name that exist in the repository; running and parked work adds
-//! what its branch changed. A task with none is "files unknown": it is never
-//! said to share no file with another, so its start links stand.
+//! What is compared is the task text: the paths a title, description, design
+//! and proof targets name that exist in the repository. A task that names
+//! none is "files unknown", and its start links stand. The lists are not the
+//! real overlap: that day the three branches went on to change 17 or 18 files
+//! in common per pair. So where running or parked work has commits, the files
+//! its branch changed are compared too. An overlap found there is named
+//! beside the task and hides nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::account_registry::RootAccountHost;
-use crate::backlog_hygiene::TaskWorkflowHooks;
 use crate::types::{DependencyType, Task, TaskStatus, TaskType};
 
 /// The most tasks, and the most waits, one answer names.
 pub const NAMED: usize = 3;
 
-/// What `dep_add` answers when the two tasks of a new start link name no
-/// common file.
-pub const NO_SHARED_FILES: &str = "these share no files and can run side by side";
+/// What was compared, said wherever two tasks are called startable together.
+pub const COMPARED: &str = "no common file in their task text";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Advice {
-    /// Tasks that can start now, best first. `false`: files unknown.
-    pub start: Vec<(String, bool)>,
+    /// Tasks that can start now, best first, each with what qualifies it:
+    /// "files unknown", or the overlap with a live branch.
+    pub start: Vec<(String, Option<String>)>,
     /// `(task, the task it waits for, why)`.
     pub waits: Vec<(String, String, String)>,
 }
@@ -39,7 +41,10 @@ impl Advice {
     pub fn names(&self) -> String {
         self.start
             .iter()
-            .map(|(id, known)| if *known { id.clone() } else { format!("{id} (files unknown)") })
+            .map(|(id, note)| match note {
+                Some(note) => format!("{id} ({note})"),
+                None => id.clone(),
+            })
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -55,7 +60,7 @@ impl Advice {
             .take(NAMED)
             .map(|(task, on, why)| format!(" {task} waits for {on}: {why}."))
             .collect();
-        format!("Can start now, side by side: {}.{waits}", self.names())
+        format!("Can start now, side by side ({COMPARED}): {}.{waits}", self.names())
     }
 }
 
@@ -70,7 +75,7 @@ pub fn awaits_decision(task: &Task, container: Option<&Task>) -> bool {
 }
 
 /// The note that records why `to` must finish before the noted task starts.
-/// A start link with one is never questioned.
+/// A start link with one is taken as given.
 pub fn link_reason_note(to: &str, reason: &str) -> String {
     format!(
         "[{}] 🔗 START AFTER {to}: {}",
@@ -98,44 +103,52 @@ pub fn named_files(repo: &Path, task: &Task) -> BTreeSet<String> {
         .collect()
 }
 
-/// A path both sets hold, or a directory in one that holds a path in the other.
-fn shared<'a>(left: &'a BTreeSet<String>, right: &BTreeSet<String>) -> Option<&'a str> {
+/// The paths of `left` that `right` holds too; a directory holds what is in it.
+fn shared<'a>(left: &'a BTreeSet<String>, right: &BTreeSet<String>) -> Vec<&'a str> {
     let inside = |path: &str, directory: &str| {
         path.strip_prefix(directory).is_some_and(|rest| rest.starts_with('/'))
     };
     left.iter()
-        .find(|a| right.iter().any(|b| a == &b || inside(a, b) || inside(b, a)))
+        .filter(|a| right.iter().any(|b| *a == b || inside(a, b) || inside(b, a)))
         .map(String::as_str)
+        .collect()
 }
 
-/// What each live branch changed since it left its target, in one git read.
-/// A branch git cannot read contributes nothing.
-fn branch_files(repo: &Path, live: &[&Task]) -> BTreeMap<String, BTreeSet<String>> {
-    let mut branches = BTreeSet::new();
+fn live(task: &Task) -> bool {
+    task.assignee.is_some() || matches!(task.status, TaskStatus::InProgress | TaskStatus::AwaitingMerge)
+}
+
+/// What each live task's branch changed since it left its target, in one git
+/// read, keyed by task id. A branch git cannot read contributes nothing.
+fn branch_files<'a>(
+    repo: &Path,
+    tasks: impl Iterator<Item = &'a Task>,
+) -> BTreeMap<&'a str, BTreeSet<String>> {
+    let mut branches: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut bases = BTreeSet::new();
-    for task in live {
+    for task in tasks.filter(|task| live(task)) {
         let Some(start) = task.deliverables.factory_branch_start.as_ref() else { continue };
-        branches.insert(start.branch.clone());
+        branches.entry(start.branch.as_str()).or_default().push(task.id.as_str());
         bases.insert(start.base_sha.clone());
         bases.insert(start.work_target.target_branch.clone());
         bases.insert(format!("origin/{}", start.work_target.target_branch));
     }
-    let mut files: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut files: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     if branches.is_empty() {
         return files;
     }
     let mut args = vec!["log", "--ignore-missing", "--source", "--no-merges", "--name-only", "--format=%x01%S"];
-    args.extend(branches.iter().map(String::as_str));
+    args.extend(branches.keys().copied());
     args.push("--not");
     args.extend(bases.iter().map(String::as_str));
     let Ok(log) = crate::qa_impact::io::git(repo, &args) else { return files };
-    let mut branch = None;
+    let mut owners: &[&str] = &[];
     for line in log.lines().filter(|line| !line.is_empty()) {
         match line.strip_prefix('\u{1}') {
-            Some(source) => branch = Some(source.to_owned()),
+            Some(branch) => owners = branches.get(branch).map(Vec::as_slice).unwrap_or_default(),
             None => {
-                if let Some(branch) = &branch {
-                    files.entry(branch.clone()).or_default().insert(line.to_owned());
+                for owner in owners {
+                    files.entry(*owner).or_default().insert(line.to_owned());
                 }
             }
         }
@@ -143,14 +156,26 @@ fn branch_files(repo: &Path, live: &[&Task]) -> BTreeMap<String, BTreeSet<String
     files
 }
 
+/// `their` branch's overlap with the files `own` names, as a note.
+fn branch_overlap(own: &BTreeSet<String>, their: &str, changed: &BTreeSet<String>) -> Option<String> {
+    let both = shared(own, changed);
+    let more = match both.len() {
+        0 => return None,
+        1 => String::new(),
+        count => format!(" and {} more", count - 1),
+    };
+    Some(format!("{their}'s branch also changed {}{more}", both[0]))
+}
+
 /// Decide which of `tasks` can start now. `tasks` holds every unfinished
 /// task; `slots` is the free worker slots; `held` leaves out a task that waits
 /// on a decision, given its epic.
 ///
 /// A task is offered when it is open and unassigned, needs no open task's
-/// result, and shares no file with running or parked work or with a task
-/// offered before it. A start link with no stated reason does not keep it
-/// back when both ends' files are known and none is shared.
+/// result, and its text names no file that the text of running or parked
+/// work, or of a task offered before it, names too. A start link with no
+/// stated reason does not keep it back when both ends name files and none in
+/// common. An overlap with what a live branch changed is noted, not hidden.
 pub fn advise(
     repo: &Path,
     store: &dyn cas_store::TaskStore,
@@ -165,19 +190,18 @@ pub fn advise(
     let unfinished: BTreeMap<&str, &Task> =
         tasks.iter().filter(|task| !task.is_terminal()).map(|task| (task.id.as_str(), task)).collect();
     let work = |task: &&Task| !matches!(task.task_type, TaskType::Epic | TaskType::Gate);
-    let is_live = |task: &Task| {
-        task.assignee.is_some() || matches!(task.status, TaskStatus::InProgress | TaskStatus::AwaitingMerge)
-    };
-    let live: Vec<&Task> = unfinished.values().copied().filter(work).filter(|task| is_live(task)).collect();
     let mut waiting = Vec::new();
     for task in unfinished.values().copied().filter(work).filter(|task| {
         task.status == TaskStatus::Open
-            && !is_live(task)
+            && !live(task)
             && !task.labels.iter().any(|label| label == cas_store::FIXY_DRAFT_HOLD)
     }) {
         let links = store.get_dependencies(&task.id)?;
-        let epic = links.iter().find(|link| link.dep_type == DependencyType::ParentChild).map(|link| link.to_id.as_str());
-        if held(task, epic.and_then(|id| unfinished.get(id).copied())) {
+        let epic = links
+            .iter()
+            .find(|link| link.dep_type == DependencyType::ParentChild)
+            .and_then(|link| unfinished.get_key_value(link.to_id.as_str()));
+        if held(task, epic.map(|(_, epic)| *epic)) {
             continue;
         }
         let after: Vec<&str> = links
@@ -185,7 +209,8 @@ pub fn advise(
             .filter(|link| link.dep_type == DependencyType::RequiresStart)
             .filter_map(|link| unfinished.get_key_value(link.to_id.as_str()).map(|(id, _)| *id))
             .collect();
-        waiting.push((epic != focus || focus.is_none(), task, after));
+        let focused = focus.is_some() && epic.map(|(id, _)| *id) == focus;
+        waiting.push((!focused, task, after));
     }
     if waiting.is_empty() {
         return Ok(Advice::default());
@@ -201,75 +226,77 @@ pub fn advise(
         .map(|(task, blockers)| (task.id, blockers.into_iter().next().map(|blocker| blocker.id)))
         .collect();
 
-    let changed = branch_files(repo, &live);
-    let mut known: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-    let mut files = |task: &Task| -> BTreeSet<String> {
-        known
-            .entry(unfinished.get_key_value(task.id.as_str()).map_or("", |(id, _)| *id))
-            .or_insert_with(|| {
-                let mut files = named_files(repo, task);
-                if let Some(start) = task.deliverables.factory_branch_start.as_ref().filter(|_| is_live(task)) {
-                    files.extend(changed.get(&start.branch).into_iter().flatten().cloned());
-                }
-                files
-            })
-            .clone()
-    };
-    let live: Vec<(&str, BTreeSet<String>)> = live.iter().map(|task| (task.id.as_str(), files(task))).collect();
+    let named: BTreeMap<&str, BTreeSet<String>> =
+        unfinished.iter().map(|(id, task)| (*id, named_files(repo, task))).collect();
+    let changed = branch_files(repo, unfinished.values().copied());
+    let running: Vec<&str> =
+        unfinished.values().copied().filter(work).filter(|task| live(task)).map(|task| task.id.as_str()).collect();
+    let stands = |on: &str, why: &str| Some((on.to_owned(), format!("{why}, so the start link stands")));
 
     let mut advice = Advice::default();
-    let mut offered: Vec<(&str, BTreeSet<String>)> = Vec::new();
+    let mut offered: Vec<&str> = Vec::new();
     let room = slots.min(NAMED);
     for (_, task, after) in &waiting {
-        let own = files(task);
+        let own = &named[task.id.as_str()];
+        let names_too = |other: &&str| {
+            shared(own, &named[*other]).first().map(|path| ((*other).to_owned(), format!("both name {path}")))
+        };
         let wait = if let Some(need) = needs.get(&task.id) {
             need.clone().map(|on| (on, "needs its result".to_owned()))
         } else if let Some(on) = after.iter().find(|on| link_has_reason(task, on)) {
             Some(((*on).to_owned(), "the start link gives a reason".to_owned()))
         } else if own.is_empty() {
-            after.first().map(|on| ((*on).to_owned(), "files unknown, so the start link stands".to_owned()))
+            after.first().and_then(|on| stands(on, "files unknown"))
         } else {
-            let touches = |(other, theirs): (&str, &BTreeSet<String>)| {
-                shared(&own, theirs).map(|path| (other.to_owned(), format!("both touch {path}")))
-            };
             after
                 .iter()
-                .find_map(|on| {
-                    let theirs = files(unfinished[*on]);
-                    if theirs.is_empty() {
-                        return Some(((*on).to_owned(), "its files are unknown, so the start link stands".to_owned()));
-                    }
-                    touches((*on, &theirs))
-                })
-                .or_else(|| live.iter().find_map(|(other, theirs)| touches((*other, theirs))))
-                .or_else(|| offered.iter().find_map(|(other, theirs)| touches((*other, theirs))))
-                // Passing over a start link needs every running file known.
+                .find_map(|on| if named[*on].is_empty() { stands(on, "its files are unknown") } else { names_too(on) })
+                .or_else(|| running.iter().find_map(names_too))
+                .or_else(|| offered.iter().find_map(names_too))
+                // Passing over a start link needs every running task's files.
                 .or_else(|| {
-                    live.iter()
-                        .find(|(_, theirs)| !after.is_empty() && theirs.is_empty())
-                        .map(|(other, _)| ((*other).to_owned(), "it runs with files unknown, so the start link stands".to_owned()))
+                    running
+                        .iter()
+                        .find(|other| !after.is_empty() && named[**other].is_empty() && !changed.contains_key(**other))
+                        .and_then(|other| stands(other, "it runs with files unknown"))
                 })
         };
         match wait {
             Some((on, why)) => advice.waits.push((task.id.clone(), on, why)),
-            None if needs.contains_key(&task.id) => {}
-            None if offered.len() < room => {
-                advice.start.push((task.id.clone(), !own.is_empty()));
-                offered.push((task.id.as_str(), own));
+            None if needs.contains_key(&task.id) || offered.len() >= room => {}
+            None => {
+                let note = if own.is_empty() {
+                    Some("files unknown".to_owned())
+                } else {
+                    changed.iter().find_map(|(other, changed)| branch_overlap(own, other, changed))
+                };
+                advice.start.push((task.id.clone(), note));
+                offered.push(task.id.as_str());
             }
-            None => {}
         }
     }
     Ok(advice)
 }
 
-/// The two ends of a new start link: `Some(true)` when both name files and
-/// share none, `Some(false)` when they share one, `None` when either end's
-/// files are unknown.
-pub fn share_no_files(cas_root: &Path, from: &Task, to: &Task) -> Option<bool> {
+/// What a new start link from `from` to `to` is told beside "added". Nothing
+/// when their text names a common file; what was compared when it names
+/// none; and what `to`'s branch changed among `from`'s files, when it has
+/// commits.
+pub fn link_answer(cas_root: &Path, from: &Task, to: &Task) -> String {
     let repo = cas_root.parent().unwrap_or(cas_root);
-    let (from, to) = (named_files(repo, from), named_files(repo, to));
-    (!from.is_empty() && !to.is_empty()).then(|| shared(&from, &to).is_none())
+    let (own, theirs) = (named_files(repo, from), named_files(repo, to));
+    if own.is_empty() || theirs.is_empty() {
+        return "Files unknown for one or both tasks, so they were not compared.".to_owned();
+    }
+    if !shared(&own, &theirs).is_empty() {
+        return String::new();
+    }
+    let branch = branch_files(repo, std::iter::once(to))
+        .get(to.id.as_str())
+        .and_then(|changed| branch_overlap(&own, &to.id, changed))
+        .map(|overlap| format!(" {overlap}."))
+        .unwrap_or_default();
+    format!("{} and {}: {COMPARED}; they can run side by side.{branch}", from.id, to.id)
 }
 
 /// The advice for this project now, as the supervisor of `session` would act

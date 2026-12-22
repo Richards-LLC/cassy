@@ -207,6 +207,28 @@ fn claude_snapshot_is_bounded_shared_and_reset_after_start_compaction_clear() {
             .unwrap()
             .contains(&format!("msg {red}"))
     );
+    // cas-244b8b12: open work that can start is named in one line, three ids
+    // at most. Until now nothing could start, so there was no such line.
+    assert!(!resolved.contains("can start now"));
+    for n in 0..4 {
+        tasks
+            .add(&crate::types::Task::new(format!("cas-snapshot-open-{n}"), "open fixture".into()))
+            .unwrap();
+    }
+    let offered = surface(&root, &tool).unwrap();
+    assert_eq!(
+        offered.lines().filter(|line| line.starts_with("can start now")).collect::<Vec<_>>(),
+        ["can start now (no common file in their task text): cas-snapshot-open-0 (files unknown), \
+          cas-snapshot-open-1 (files unknown), cas-snapshot-open-2 (files unknown)"]
+    );
+    // No free worker slot: the line is gone.
+    let mut busy = crate::types::Agent::new_with_role("busy-id".into(), "busy-worker".into(), AgentRole::Worker);
+    busy.pid = Some(std::process::id());
+    crate::store::open_agent_store(&root).unwrap().register(&busy).unwrap();
+    let mut config = crate::config::Config::load(&root).unwrap();
+    config.factory.get_or_insert_with(Default::default).max_workers = Some(1);
+    config.save(&root).unwrap();
+    assert!(!surface(&root, &tool).unwrap().contains("can start now"));
 }
 
 #[test]

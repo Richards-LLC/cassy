@@ -1626,7 +1626,8 @@ fn reuse_owner_id(root: &Path, session: &str) -> cas_types::Agent {
 /// AC4: the owner respawns between dispatch and approval. The merge runs as
 /// the live supervisor of the factory session recorded on the dispatch, even
 /// when the owner's ID is live again in another factory session. A close that a
-/// gate holds after the landing names that gate in the one landing notice.
+/// gate holds after the landing names that gate in the one landing notice, even
+/// when a failed merge of the same tip already sent its own.
 #[test]
 fn approved_merge_runs_as_the_respawned_supervisor_cas_89f0() {
     for (unregister, reused) in [(true, false), (false, false), (true, true)] {
@@ -1639,6 +1640,12 @@ fn approved_merge_runs_as_the_respawned_supervisor_cas_89f0() {
         if reused {
             reuse_owner_id(&root, "other-factory");
         }
+        if !unregister {
+            let parked = core.open_task_store().unwrap().get(&dispatch.task_id).unwrap();
+            crate::supervisor_notices::publish_merge_outcome(&root, Some(&live.id), "the merge failed",
+                &crate::supervisor_notices::merge_outcome_occurrence(&parked).unwrap(),
+                serde_json::json!({"task_id": parked.id})).unwrap();
+        }
         record_approval(&root, &dispatch, &live.id);
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
@@ -1646,11 +1653,12 @@ fn approved_merge_runs_as_the_respawned_supervisor_cas_89f0() {
         let payload = approval_receipt(&root, "approved", &dispatch).unwrap();
         assert_eq!((&payload["requested_by"], &payload["executed_by"]),
             (&serde_json::json!("owner"), &serde_json::json!("owner-respawned")), "{case}: {payload}");
-        let landings: Vec<serde_json::Value> = crate::store::open_supervisor_queue_store(&root).unwrap()
+        let outcomes: Vec<serde_json::Value> = crate::store::open_supervisor_queue_store(&root).unwrap()
             .poll("owner-respawned", 20).unwrap().iter()
             .map(|row| serde_json::from_str::<serde_json::Value>(&row.payload).unwrap())
             .filter(|notice| notice["kind"] == "merge_outcome").collect();
-        assert_eq!(landings.len(), 1, "{case}: {landings:?}");
+        let landings: Vec<_> = outcomes.iter().filter(|notice| notice["context"]["landed"] == true).collect();
+        assert_eq!((outcomes.len(), landings.len()), (1 + usize::from(!unregister), 1), "{case}: {outcomes:?}");
         let codes = crate::gates::codes_in(landings[0]["detail"].as_str().unwrap());
         assert_eq!(codes.contains(&"G-31"), !unregister, "{case}: {landings:?}");
     }

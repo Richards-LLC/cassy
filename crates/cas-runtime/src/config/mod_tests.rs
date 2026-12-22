@@ -1955,3 +1955,99 @@ fn user_gateway_inherits_into_new_repos_and_local_override_wins_cas_1d28() {
     assert_eq!(saved_on["factory"]["gateway"].get("enabled"), Some(&toml::Value::Boolean(true)));
     assert!(Config::load(&project).unwrap().factory().gateway.enabled);
 }
+
+#[test]
+fn known_config_dirs_defaults_to_home_claude() {
+    let home = std::path::PathBuf::from("/fake/home");
+    let dirs = known_claude_config_dirs_from(Some(&home), None);
+    assert_eq!(dirs, vec![home.join(".claude")]);
+}
+
+#[test]
+fn known_config_dirs_adds_env_dir_and_expands_tilde() {
+    let home = std::path::PathBuf::from("/fake/home");
+
+    let dirs = known_claude_config_dirs_from(Some(&home), Some("~/.claude-alt"));
+    assert_eq!(
+        dirs,
+        vec![home.join(".claude"), home.join(".claude-alt")],
+        "CLAUDE_CONFIG_DIR must be expanded against home and added"
+    );
+
+    let absolute = known_claude_config_dirs_from(Some(&home), Some("/elsewhere/claude"));
+    assert_eq!(
+        absolute,
+        vec![home.join(".claude"), std::path::PathBuf::from("/elsewhere/claude")]
+    );
+}
+
+#[test]
+fn known_config_dirs_dedupes_and_ignores_blank_env() {
+    let home = std::path::PathBuf::from("/fake/home");
+
+    // Env pointing at the default dir must not duplicate it.
+    let dirs = known_claude_config_dirs_from(Some(&home), Some("~/.claude"));
+    assert_eq!(dirs, vec![home.join(".claude")]);
+
+    // Empty / whitespace env is treated as unset.
+    assert_eq!(
+        known_claude_config_dirs_from(Some(&home), Some("   ")),
+        vec![home.join(".claude")]
+    );
+}
+
+/// Different valid TOML spellings must retire the same ignored values without
+/// treating a '#' inside a secret as a comment to preserve.
+#[test]
+fn cas_4585_retirement_preserves_dotted_inline_and_multiline_config() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    assert_eq!(
+        crate::config::retire_config(directory.path(), false).status,
+        "missing"
+    );
+    std::fs::write(&path, "[factory]\nstrict_cli = false\n").unwrap();
+    assert_eq!(
+        crate::config::retire_config(directory.path(), false).status,
+        "unchanged"
+    );
+    assert_eq!(
+        std::fs::read_dir(directory.path()).unwrap().count(),
+        1,
+        "a current config must not create locks or backups"
+    );
+    for raw in [
+        "factory.merge_sweep = [\n 'fixture#secret', # keep array comment\n]\nfactory.merge_sweep_timeout_secs = 17\nfactory.strict_cli = false # keep active comment\ncode_review.owner = 'worker'\ncode_review.future_owner = '#keep'\nnotifications.enabled = false\nnotifications.tasks.endpoint = 'fixture#secret'\n",
+        "factory = { strict_cli = false, merge_sweep = true, future_policy = 'keep', merge_sweep_env = { TOKEN = 'fixture#secret' }, merge_sweep_timeout_secs = 17 } # keep active comment\ncode_review = { owner = 'worker', future_owner = '#keep' }\nnotifications = { enabled = false, tasks = { endpoint = 'fixture#secret' } } # keep retired comment\n",
+    ] {
+        std::fs::write(&path, raw).unwrap();
+        let before: crate::config::Config = toml::from_str(raw).unwrap();
+        let plan = crate::config::retire_config(directory.path(), true);
+        assert_eq!(plan.status, "planned", "{plan:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+        let receipt = crate::config::retire_config(directory.path(), false);
+        assert_eq!(receipt.status, "repaired", "{receipt:?}");
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !after.contains("fixture#secret"),
+            "retired string leaked into preserved comments"
+        );
+        for comment in raw
+            .lines()
+            .filter_map(|line| line.find("# keep").map(|at| &line[at..]))
+        {
+            assert!(after.contains(comment), "lost {comment}");
+        }
+        let current: crate::config::Config = toml::from_str(&after).unwrap();
+        assert_eq!(
+            serde_json::to_value(before).unwrap(),
+            serde_json::to_value(current).unwrap()
+        );
+        let doc: toml::Value = toml::from_str(&after).unwrap();
+        assert_eq!(doc["code_review"]["future_owner"].as_str(), Some("#keep"));
+        assert_eq!(
+            crate::config::retire_config(directory.path(), false).status,
+            "unchanged"
+        );
+    }
+}

@@ -253,7 +253,6 @@ mod delivery_app_tests {
     mod peer_ask_gate;
     pub(crate) mod project_hold;
     mod qa_seed;
-    mod qa_traffic;
     mod theme;
 }
 
@@ -278,7 +277,6 @@ mod hooks_app_tests {
     mod post_tool;
     mod process_signal_guard;
     mod publication_gate;
-    mod session_hygiene;
     mod session_stop;
     mod supervisor_foreground_guard;
     mod turn_context;
@@ -292,7 +290,6 @@ mod hooks_app_tests {
 #[cfg(test)]
 mod mcp_app_tests {
     mod agent_session_shared_child;
-    mod amendment_reassignment;
     mod artifact_revoke;
     mod awaiting_merge_anchor_content;
     mod backend_switchable;
@@ -357,7 +354,6 @@ mod mcp_app_tests {
     mod review_tier_delivery;
     mod rule_encode_authority;
     mod server_handler;
-    mod server_list_caps;
     mod spawn_account_selection;
     mod spawn_workers_admission;
     mod status_transition;
@@ -366,8 +362,6 @@ mod mcp_app_tests {
     mod system_dispatch_panic;
     mod system_preflight_mcp_evidence;
     mod task_attribution_line_ownership;
-    mod task_dependencies;
-    mod task_proposals;
     mod tool_output_size_receipt;
     mod verification_tools;
     mod verified_delivery_batch_receipt;
@@ -444,26 +438,8 @@ pub(crate) mod test_support {
     #[cfg(unix)]
     pub(crate) use crate::test_env_guard::fake_cas_on_path;
     pub(crate) use crate::test_paths::private_hub_tempdir;
+    pub(crate) use cas_hooks::test_fixtures::app::{pretool_blocked, pretool_warned};
     use std::path::Path;
-
-    /// The guard codes a pre-tool answer warned about while the call proceeded.
-    pub(crate) fn pretool_warned(output: &cas_core::hooks::types::HookOutput) -> Vec<&'static str> {
-        serde_json::to_value(output)
-            .unwrap()
-            .pointer("/hookSpecificOutput/additionalContext")
-            .and_then(|context| context.as_str())
-            .map(crate::gates::codes_in)
-            .unwrap_or_default()
-    }
-
-    /// Whether a pre-tool answer blocks the call.
-    pub(crate) fn pretool_blocked(output: &cas_core::hooks::types::HookOutput) -> bool {
-        serde_json::to_value(output)
-            .unwrap()
-            .pointer("/hookSpecificOutput/permissionDecision")
-            .and_then(|decision| decision.as_str())
-            == Some("deny")
-    }
 
     /// Pin real styled bytes independently of crossterm's memoized NO_COLOR.
     /// Declare after `TestEnvGuard` and keep both alive through rendering, so

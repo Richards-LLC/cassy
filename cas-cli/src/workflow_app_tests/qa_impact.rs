@@ -1,11 +1,11 @@
 //! `qa_impact` through the `cas` application: CODEMAP freshness, the impact
 //! note and the `cas qa` CLI come from the application.
 
-use crate::bounded_process::Command;
 use crate::config::QaConfig;
 use crate::hooks::handlers::handlers_events::{codemap, docs_freshness::Measurement};
 use crate::qa_impact::*;
 use std::path::Path;
+pub(super) use crate::mcp::test_fixtures::qa_impact::*;
 
 /// The CODEMAP freshness `cas codemap status` and `cas qa journeys --status`
 /// report for `repo`.
@@ -28,11 +28,6 @@ fn codemap_counts(repo: &Path, store: &Path) -> (Option<usize>, Option<usize>) {
     (status, journeys)
 }
 
-/// The task note an impact report renders to.
-fn render_impact(report: &serde_json::Value) -> String {
-    crate::mcp::tools::core::task::lifecycle::qa_impact::render(report)
-}
-
 /// Whether `args` parse as a `cas qa` command, and whether `--json` was set.
 fn parse_qa(args: &[&str]) -> (bool, bool) {
     use clap::Parser;
@@ -41,45 +36,6 @@ fn parse_qa(args: &[&str]) -> (bool, bool) {
         matches!(cli.command, Some(crate::cli::Commands::Qa(_))),
         cli.json,
     )
-}
-
-fn git(repo: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(repo)
-        .env("GIT_AUTHOR_NAME", "impact fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@example.test")
-        .env("GIT_COMMITTER_NAME", "impact fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.test")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
-
-fn write(repo: &Path, path: &str, body: &str) {
-    let path = repo.join(path);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, body).unwrap();
-}
-
-fn repo() -> tempfile::TempDir {
-    let repo = tempfile::tempdir().unwrap();
-    git(repo.path(), &["init", "-q", "-b", "main"]);
-    repo
-}
-
-fn commit(repo: &Path) -> String {
-    git(repo, &["add", "."]);
-    git(
-        repo,
-        &["-c", "commit.gpgsign=false", "commit", "-qm", "fixture"],
-    );
-    git(repo, &["rev-parse", "HEAD"])
 }
 
 #[test]
@@ -170,43 +126,6 @@ fn qa_impact_orders_status_share_id_and_ignores_paths() {
     let json = serde_json::to_value(&report).unwrap();
     assert_eq!(json["version"], 1);
     assert_eq!(json["journeys"][0]["invariants"][0]["check"], "Read state");
-}
-
-#[test]
-fn qa_impact_fixture_only_safety_never_sends_qa_to_staging() {
-    let temp = repo();
-    let repo = temp.path();
-    write(repo, "src/deals.ts", "deals");
-    write(
-        repo,
-        crate::qa_registry::DEFAULT_PATH,
-        "version: 1\nupdated: '2026-10-22'\nsafety: {mode: fixture-only, forbidden_hosts: [quickbooks.api.intuit.com], protected_credentials: [QBO_REFRESH_TOKEN]}\ninvariants:\n  INV: {statement: Saved, check: Read state}\njourneys:\n  - id: deals\n    status: live\n    entry: {url: /deals, trigger: Open}\n    steps: [Arrive]\n    owners: ['src/**']\n    invariants: [INV]\n    traffic: {share_pct: null, basis: New accounts}\n",
-    );
-    let head = commit(repo);
-    let report = analyze(
-        repo,
-        &QaConfig::default(),
-        &[Change::modified("src/deals.ts")],
-        None,
-        Some(&head),
-    )
-    .unwrap();
-    assert!(report.registry.valid, "{:?}", report.warnings);
-    let note = render_impact(
-        &serde_json::to_value(&report).unwrap(),
-    );
-    assert!(
-        note.contains("walk /deals against stubs; prove zero non-loopback requests"),
-        "{note}"
-    );
-    assert!(
-        note.contains("quickbooks.api.intuit.com") && note.contains("QBO_REFRESH_TOKEN"),
-        "{note}"
-    );
-    assert!(
-        !note.contains("staging") && !note.contains("system of record"),
-        "{note}"
-    );
 }
 
 #[test]

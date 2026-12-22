@@ -147,3 +147,11 @@ pub async fn run_server(hooks: ServerHooks) -> anyhow::Result<()> {
 pub async fn run_backend(fd: i32, standby: bool, hooks: ServerHooks) -> anyhow::Result<()> {
     server::run_backend(fd, standby, hooks).await
 }
+
+/// Tests that need nothing from the `cas` application.
+#[cfg(test)]
+mod mcp_tests;
+
+/// Fixtures `cas` shares with these tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_fixtures;

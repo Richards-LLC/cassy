@@ -1,69 +1,10 @@
 //! Hook tests from `crates/cas-hooks/src/operation_lessons.rs` that need the `cas` application.
 
-use crate::hooks::HookInput;
 use crate::hooks::operation_lessons::*;
 use crate::types::Entry;
-use std::path::Path;
 use crate::store::{SqliteStore, Store};
 use tempfile::TempDir;
-
-fn input(tool: &str, tool_input: serde_json::Value) -> HookInput {
-    serde_json::from_value(serde_json::json!({
-        "session_id": "session-operation-lessons",
-        "transcript_path": "/tmp/operation-lessons.jsonl",
-        "cwd": "/tmp",
-        "hook_event_name": "PostToolUse",
-        "tool_name": tool,
-        "tool_input": tool_input,
-    }))
-    .unwrap()
-}
-
-fn lesson(store: &SqliteStore, title: &str, tags: &[&str], importance: f32) -> String {
-    let entry = Entry {
-        id: store.generate_id().unwrap(),
-        title: Some(title.to_string()),
-        content: format!("{title}. Body detail."),
-        tags: tags.iter().map(|tag| tag.to_string()).collect(),
-        importance,
-        ..Default::default()
-    };
-    store.add(&entry).unwrap();
-    entry.id
-}
-
-fn surfaced(root: &Path, hook: &HookInput) -> String {
-    let output = crate::hooks::handle_post_tool_use(hook, Some(root)).unwrap();
-    match output.hook_specific_output {
-        Some(crate::hooks::HookSpecificOutput::PostToolUse {
-            additional_context: Some(context),
-            ..
-        }) => context,
-        _ => String::new(),
-    }
-}
-
-#[test]
-fn spawn_lessons_match_harness_and_surface_once_per_session() {
-    let _env = super::fixtures::home_env();
-    let temp = TempDir::new().unwrap();
-    let store = SqliteStore::open(temp.path()).unwrap();
-    store.init().unwrap();
-    let codex = lesson(&store, "Codex spawn policy", &["operation:spawn", "codex"], 0.9);
-    let general = lesson(&store, "Keep workers scoped", &["operation:spawn"], 0.8);
-    let spawn = |cli: &str| input(&format!("{}factory", crate::harness_policy::own_tool_prefix()),
-        serde_json::json!({"action": "spawn_workers", "cli": cli, "count": 1}));
-    let claude = surfaced(temp.path(), &spawn("claude"));
-    assert!(!claude.contains(&codex), "Claude spawn received Codex lesson: {claude}");
-    assert!(claude.contains(&general), "{claude}");
-    let first = surfaced(temp.path(), &spawn("codex"));
-    assert!(first.contains(&codex) && !first.contains(&general), "{first}");
-    let repeated = surfaced(temp.path(), &spawn("codex"));
-    assert!(!repeated.contains(&codex) && !repeated.contains(&general), "{repeated}");
-    let mut next = spawn("codex");
-    next.session_id = "another-session".into();
-    assert!(surfaced(temp.path(), &next).contains(&codex));
-}
+pub(super) use crate::hooks::test_fixtures::operation_lessons::*;
 
 /// AC2: starting a release cut surfaces the lessons tagged for it through
 /// the real PostToolUse hook; same-topic untagged memories do not ride along.

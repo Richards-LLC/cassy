@@ -44,7 +44,6 @@ use anyhow::{Context, Result, anyhow, bail};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub(crate) use crate::agent_id::process_commandline;
 use crate::mcp::tools::service::factory_ops::worktree_recent_edit_age;
 use crate::mcp::tools::service::opencode_liveness;
 
@@ -52,7 +51,7 @@ mod recovery;
 
 pub(crate) use cas_observe::workers::*;
 
-pub(crate) use cas_runtime::agent_liveness::{ProcessTable, RealProcessTable, find_worker_pid};
+pub(crate) use cas_runtime::agent_liveness::{RealProcessTable, find_worker_pid};
 pub(crate) use cas_runtime::worker_process::*;
 pub(crate) use recovery::*;
 pub(crate) use crate::mcp::tools::service::factory_ops::transcript_evidence::*;
@@ -1198,39 +1197,6 @@ mod tests {
     }
 
     #[test]
-    fn pending_permission_requires_live_worker_and_empty_process_tree() {
-        let pending = PendingPermission {
-            request_id: Some("perm".to_string()),
-            tool_name: "Bash".to_string(),
-            command_excerpt: "rm -rf $B/$h/$sk".to_string(),
-            age_secs: LEADER_APPROVAL_PENDING_THRESHOLD_SECS,
-        };
-        assert!(is_leader_approval_hang(
-            true,
-            Some(&pending),
-            &BackgroundProcessState::Available(vec![])
-        ));
-        assert!(!is_leader_approval_hang(
-            false,
-            Some(&pending),
-            &BackgroundProcessState::Available(vec![])
-        ));
-        assert!(!is_leader_approval_hang(
-            true,
-            Some(&pending),
-            &BackgroundProcessState::Available(vec![BackgroundProcess {
-                command: "python3".to_string(),
-                age_secs: 1,
-            }])
-        ));
-        assert!(!is_leader_approval_hang(
-            true,
-            Some(&pending),
-            &BackgroundProcessState::Unavailable
-        ));
-    }
-
-    #[test]
     fn classification_surfaces_pending_permission_without_transcript_tool_use() {
         let pending = PendingPermission {
             request_id: Some("perm".to_string()),
@@ -1312,31 +1278,6 @@ mod tests {
         assert_eq!(state, WorkerLivenessState::ApprovalHang);
         #[cfg(not(target_os = "linux"))]
         let _ = state;
-    }
-
-    #[test]
-    fn worktree_recent_edit_age_detects_dirty_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let repo = tmp.path();
-        let status = crate::bounded_process::Command::new("git")
-            .arg("init")
-            .arg("-q")
-            .current_dir(repo)
-            .status()
-            .expect("git init should run");
-        assert!(status.success());
-        std::fs::write(repo.join("touched.txt"), "hello").unwrap();
-        let age = worktree_recent_edit_age(repo).expect("dirty file should be detected");
-        assert!(
-            age < Duration::from_secs(5),
-            "expected fresh edit age, got {age:?}"
-        );
-    }
-
-    #[test]
-    fn worktree_recent_edit_age_none_when_not_a_git_repo() {
-        let tmp = tempfile::tempdir().unwrap();
-        assert!(worktree_recent_edit_age(tmp.path()).is_none());
     }
 
     /// End-to-end through the full `classify_worker` orchestrator (not just

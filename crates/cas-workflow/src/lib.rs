@@ -26,7 +26,9 @@ use cas_types as types;
 pub use error::{CasError, Result};
 
 #[cfg(test)]
-use cas_runtime::{test_env_guard, test_paths};
+use cas_runtime::test_paths;
+#[cfg(any(test, feature = "test-support"))]
+use cas_runtime::test_env_guard;
 
 #[cfg(test)]
 #[path = "../../cas-core/src/test_child.rs"]
@@ -106,3 +108,11 @@ pub mod qa_author_override;
 pub mod qa_impact;
 pub mod qa_ledger;
 pub mod task_ownership;
+
+/// Tests that need nothing from the `cas` application.
+#[cfg(test)]
+mod workflow_tests;
+
+/// Fixtures `cas` shares with these tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_fixtures;

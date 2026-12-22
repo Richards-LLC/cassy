@@ -283,7 +283,7 @@ pub const FEATURES: &[Feature] = &[
                     "native_claude_snapshot_reaches_limits_without_authentication",
                 ),
             ),
-            (Codex, by_test(LIMITS, "finds_nested_codex_rate_limits")),
+            (Codex, by_test("crates/cas-workflow/src/account_registry/usage.rs", "finds_nested_codex_rate_limits")),
             (Grok, Cell::Gap("cas-3c50")),
             (
                 Agy,

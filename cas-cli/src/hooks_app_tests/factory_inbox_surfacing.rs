@@ -20,38 +20,13 @@ use tempfile::TempDir;
 use crate::hooks::handlers::handle_user_prompt_submit;
 use crate::test_env_guard::TestEnvGuard;
 use crate::types::{Task, TaskStatus};
-
-const SESSION: &str = "cas-src-happy-jay-91";
-const WORKER: &str = "ready-cheetah-71";
-
-fn worker_env(env: &mut TestEnvGuard) {
-    env.set("CAS_AGENT_ROLE", "worker");
-    env.set("CAS_AGENT_NAME", WORKER);
-    env.set("CAS_FACTORY_SESSION", SESSION);
-}
+pub(super) use crate::hooks::test_fixtures::factory_inbox_surfacing::*;
 
 fn supervisor_env(env: &mut TestEnvGuard) {
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.set("CAS_AGENT_NAME", "loyal-bear-96");
     env.set("CAS_FACTORY_SESSION", SESSION);
     env.set("CAS_FACTORY_SUPERVISOR_CLI", "claude");
-}
-
-fn input(role: &str) -> HookInput {
-    HookInput {
-        session_id: "hook-test-session".to_string(),
-        cwd: "/test".to_string(),
-        hook_event_name: "UserPromptSubmit".to_string(),
-        user_prompt: Some("continuing my work".to_string()),
-        agent_role: Some(role.to_string()),
-        ..HookInput::default()
-    }
-}
-
-fn store_at(dir: &TempDir) -> SqlitePromptQueueStore {
-    let store = SqlitePromptQueueStore::open(dir.path()).unwrap();
-    store.init().unwrap();
-    store
 }
 
 fn cas_7af8_assert_hook_expiry(kind: &str) {
@@ -560,52 +535,6 @@ fn factory_worker_keeps_operator_and_machine_prompts_in_attribution_only() {
     assert!(entries.is_empty());
 }
 
-/// Session isolation must hold on the surfacing path exactly as it does on the
-/// drain: another factory session's mail is not this worker's mail.
-#[test]
-fn another_sessions_message_is_not_surfaced() {
-    let mut env = TestEnvGuard::temp_home();
-    worker_env(&mut env);
-    let temp = TempDir::new().unwrap();
-    let store = store_at(&temp);
-    store
-        .enqueue_with_session(
-            "supervisor",
-            WORKER,
-            "other lane work",
-            "a-different-session",
-        )
-        .unwrap();
-
-    let output = handle_user_prompt_submit(&input("worker"), Some(temp.path())).unwrap();
-    let surfaced = output
-        .user_prompt_context()
-        .is_some_and(|c| c.contains("other lane work"));
-    assert!(!surfaced, "cross-session leakage on the surfacing path");
-}
-
-/// A non-factory session must be untouched: no identity, no queue read, no
-/// injected context. This handler also runs for every solo Claude session.
-#[test]
-fn a_non_factory_session_surfaces_nothing() {
-    let mut env = TestEnvGuard::temp_home();
-    worker_env(&mut env);
-    env.remove("CAS_AGENT_ROLE");
-    let temp = TempDir::new().unwrap();
-    let store = store_at(&temp);
-    store
-        .enqueue_with_session("supervisor", WORKER, "factory-only traffic", SESSION)
-        .unwrap();
-
-    let mut solo = input("worker");
-    solo.agent_role = None;
-    let output = handle_user_prompt_submit(&solo, Some(temp.path())).unwrap();
-    let surfaced = output
-        .user_prompt_context()
-        .is_some_and(|c| c.contains("factory-only traffic"));
-    assert!(!surfaced, "a solo session must not drain factory queues");
-}
-
 /// cas-b8f6: read-first turns recover mail even when UserPromptSubmit is absent.
 #[test]
 fn post_tool_read_recovers_mail_once_without_prompt_hook() {
@@ -922,12 +851,6 @@ fn pin_inbox_signal_to_cursor(cas_root: &std::path::Path, hook: &HookInput) {
     .unwrap();
 }
 
-fn store_at_root(cas_root: &std::path::Path) -> SqlitePromptQueueStore {
-    let store = SqlitePromptQueueStore::open(cas_root).unwrap();
-    store.init().unwrap();
-    store
-}
-
 #[test]
 fn cas_27ad_subagent_post_tool_does_not_consume_parent_mail() {
     let mut env = TestEnvGuard::temp_home();
@@ -969,151 +892,6 @@ fn cas_27ad_first_hook_claim_ignores_queue_processing_timestamp() {
     let rendered = context_of(&output);
 
     assert!(store.poll_unseen_for_recipient(WORKER, Some(SESSION), 10).unwrap().is_empty());
-}
-
-/// cas-ad92: a Claude-harness worker double. The daemon's Claude+teams
-/// delivery writes a copy to the teams inbox file and types a pointer wake
-/// into the idle pane; Claude Code queues the teams copy and shows it only at
-/// the next turn boundary, so the wake turn comes first. Each method returns
-/// everything the model sees in that turn: the submitted prompt plus the
-/// hooks' additional context.
-///
-/// cas-1f0c (review item 4): the double drives the real hooks the way a
-/// Claude Agent Teams member fires them. Every payload carries the member's
-/// own `<name>@<team>` agent_id (cas-7bfa). A typed turn fires
-/// UserPromptSubmit and then one tool call; a teammate-message turn fires no
-/// UserPromptSubmit, only PostToolUse at its tool call, read against the
-/// transcript's newest user entry.
-struct ClaudeTeamsWorkerDouble<'a> {
-    cas_root: &'a std::path::Path,
-    teams_inbox: std::collections::VecDeque<String>,
-    turns: usize,
-    /// How far ahead of the wall clock turns start; see `start_later_turns`.
-    turn_clock_ahead: chrono::Duration,
-}
-
-impl<'a> ClaudeTeamsWorkerDouble<'a> {
-    fn new(cas_root: &'a std::path::Path) -> Self {
-        Self {
-            cas_root,
-            teams_inbox: Default::default(),
-            turns: 0,
-            turn_clock_ahead: chrono::Duration::zero(),
-        }
-    }
-
-    /// Later turns start a second further ahead, so the next turn begins
-    /// after every row stamped so far (the store compares milliseconds).
-    fn start_later_turns(&mut self) {
-        self.turn_clock_ahead += chrono::Duration::seconds(1);
-    }
-
-    fn transcript(&self) -> std::path::PathBuf {
-        self.cas_root.join("teams-member-session.jsonl")
-    }
-
-    fn hook_input(&self, event: &str) -> HookInput {
-        let mut hook = input("worker");
-        hook.hook_event_name = event.to_string();
-        hook.cwd = self.cas_root.parent().unwrap_or(self.cas_root).to_string_lossy().into_owned();
-        hook.transcript_path = Some(self.transcript().to_string_lossy().into_owned());
-        hook.agent_id = Some(format!("{WORKER}@{SESSION}"));
-        hook.agent_type = Some("general-purpose".into());
-        hook
-    }
-
-    /// Append the turn's user entry to the transcript; returns its key.
-    fn begin_turn(&mut self, prompt: &str) -> String {
-        use std::io::Write as _;
-        self.turns += 1;
-        let key = format!("turn-{}", self.turns);
-        let line = serde_json::json!({
-            "type": "user",
-            "sessionId": "hook-test-session",
-            "promptId": key,
-            "timestamp": (chrono::Utc::now() + self.turn_clock_ahead).to_rfc3339(),
-            "message": {"content": prompt},
-        });
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.transcript())
-            .unwrap();
-        writeln!(file, "{line}").unwrap();
-        key
-    }
-
-    /// A turn typed into the pane (a pointer wake or the operator):
-    /// UserPromptSubmit, then one tool call.
-    fn take_turn(&mut self, prompt: &str) -> String {
-        let mut seen = self.start_turn(prompt);
-        seen.push_str(&self.tool_call());
-        seen
-    }
-
-    /// Only the start of a typed turn: the prompt and UserPromptSubmit.
-    fn start_turn(&mut self, prompt: &str) -> String {
-        let turn = self.prompt_hook_input(prompt);
-        let output = handle_user_prompt_submit(&turn, Some(self.cas_root)).unwrap();
-        // What `hooks::dispatch` does after a successful prompt hook.
-        crate::hooks::turn_context::record_prompt_hook(self.cas_root, &turn);
-        format!("{prompt}\n{}", output.user_prompt_context().unwrap_or_default())
-    }
-
-    /// A typed turn whose prompt hook ran but surfaced nothing (its drain
-    /// failed): the turn counts as served.
-    fn start_turn_with_failed_surfacing(&mut self, prompt: &str) -> String {
-        let turn = self.prompt_hook_input(prompt);
-        crate::hooks::turn_context::record_prompt_hook(self.cas_root, &turn);
-        format!("{prompt}\n")
-    }
-
-    fn prompt_hook_input(&mut self, prompt: &str) -> HookInput {
-        let key = self.begin_turn(prompt);
-        let mut turn = self.hook_input("UserPromptSubmit");
-        turn.user_prompt = Some(prompt.to_string());
-        turn.prompt_id = Some(key);
-        turn
-    }
-
-    /// A turn whose UserPromptSubmit hook never ran: a teammate-message turn,
-    /// or a typed turn whose hook failed or is not installed.
-    fn take_turn_without_prompt_hook(&mut self, prompt: &str) -> String {
-        self.begin_turn(prompt);
-        format!("{prompt}\n{}", self.tool_call())
-    }
-
-    /// A teammate-message turn that ends without a tool call: no hook runs.
-    fn next_teammate_turn_without_tool_call(&mut self) -> Option<String> {
-        let copy = self.teams_inbox.pop_front()?;
-        let prompt =
-            format!("<teammate-message teammate_id=\"supervisor\">\n{copy}\n</teammate-message>");
-        self.begin_turn(&prompt);
-        Some(format!("{prompt}\n"))
-    }
-
-    /// The turn boundary after the wake: Claude renders the queued copy.
-    fn next_teammate_turn(&mut self) -> Option<String> {
-        let copy = self.teams_inbox.pop_front()?;
-        Some(self.take_turn_without_prompt_hook(&format!(
-            "<teammate-message teammate_id=\"supervisor\">\n{copy}\n</teammate-message>"
-        )))
-    }
-
-    /// One more tool call in the current turn: the PostToolUse context.
-    fn tool_call(&mut self) -> String {
-        let mut hook = self.hook_input("PostToolUse");
-        hook.tool_name = Some("Read".into());
-        match crate::hooks::handle_post_tool_use(&hook, Some(self.cas_root))
-            .unwrap()
-            .hook_specific_output
-        {
-            Some(HookSpecificOutput::PostToolUse { additional_context: Some(context), .. }) => {
-                format!("{context}\n")
-            }
-            _ => String::new(),
-        }
-    }
 }
 
 /// The daemon's claim and Teams write for row `id`. cas-1f0c: the inbox gets
@@ -1272,14 +1050,6 @@ fn ct2_p1_wake_text_truthful() {
     assert!(teammate_turn.contains(&format!("CAS wake: message {id}")), "{teammate_turn}");
     assert!(!teammate_turn.contains(body), "{teammate_turn}");
     assert!(teammate_turn.contains(&format!("[already shown] Message #{id}")), "{teammate_turn}");
-}
-
-/// Fresh Claude Teams member fixture: an initialised CAS root, its queue and
-/// the double.
-fn teams_member_root() -> (TempDir, std::path::PathBuf) {
-    let temp = TempDir::new().unwrap();
-    let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
-    (temp, cas_root)
 }
 
 /// Claude Code keeps hook context whole only up to about this many
@@ -1691,155 +1461,6 @@ fn a_blocker_parked_behind_a_busy_supervisor_surfaces_at_its_next_tool_boundary_
     assert!(!serde_json::to_string(&again).unwrap().contains(blocker), "surfaced once");
 }
 
-/// cas-7ce4: after cas-b5ad a busy Claude worker sees a claimed message at a
-/// tool boundary, and Claude Code then renders the teams copy it held as the
-/// next turn's teammate message. That turn must say the message was already
-/// shown, by its `[cas #N …]` id, so the worker does not treat it as new; a
-/// teams copy of a message never shown gets no such note.
-#[test]
-fn a_teams_copy_of_a_message_already_surfaced_mid_turn_is_marked_as_already_shown_cas_7ce4() {
-    let mut env = TestEnvGuard::temp_home();
-    worker_env(&mut env);
-    let temp = TempDir::new().unwrap();
-    let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
-    let store = store_at_root(&cas_root);
-    let mut worker = ClaudeTeamsWorkerDouble::new(&cas_root);
-
-    let shown = store
-        .enqueue_with_session("supervisor", WORKER, "Take (B), but keep the flag operator-only.", SESSION)
-        .unwrap();
-    assert!(store.claim_recipient_transport(shown, WORKER).unwrap());
-    store.record_deferred_inbox(shown, 0).unwrap();
-    // The tool boundary surfaced it mid-turn (cas-b5ad).
-    let surfaced = store
-        .surface_unseen_for_recipient_delivered_after(
-            WORKER,
-            Some(SESSION),
-            10,
-            chrono::Utc::now() - chrono::Duration::minutes(1),
-        )
-        .unwrap();
-    assert_eq!(surfaced.len(), 1);
-
-    worker.teams_inbox.push_back(format!(
-        "[cas #{shown} supervisor-authored 40s first]\n\nTake (B), but keep the flag operator-only."
-    ));
-    let repeat = worker.next_teammate_turn().unwrap();
-    assert!(repeat.contains(&format!("#{shown}")), "{repeat}");
-    assert!(repeat.contains("already shown"), "{repeat}");
-    assert_eq!(repeat.matches("Take (B), but keep the flag operator-only.").count(), 1, "{repeat}");
-
-    // Claimed for the teams transport and never surfaced by a hook. It is
-    // claimed after the last tool call: since cas-a1ed a tool call would
-    // surface a held claim, and its copy would then rightly read as shown.
-    let unseen = store
-        .enqueue_with_session("supervisor", WORKER, "Also rebase onto the new tip.", SESSION)
-        .unwrap();
-    assert!(store.claim_recipient_transport(unseen, WORKER).unwrap());
-    store.record_deferred_inbox(unseen, 0).unwrap();
-
-    worker.teams_inbox.push_back(format!(
-        "[cas #{unseen} supervisor-authored 5s first]\n\nAlso rebase onto the new tip."
-    ));
-    let fresh = worker.next_teammate_turn().unwrap();
-    assert!(!fresh.contains("already shown"), "{fresh}");
-}
-
-/// cas-a1ed: one Claude transcript line that starts a turn.
-fn transcript_turn(session: &str, prompt_id: &str, at: chrono::DateTime<chrono::Utc>, prompt: &str) -> String {
-    format!(
-        "{}\n",
-        serde_json::json!({
-            "type": "user",
-            "sessionId": session,
-            "promptId": prompt_id,
-            "uuid": format!("uuid-{prompt_id}"),
-            "timestamp": at.to_rfc3339(),
-            "message": {"content": prompt},
-        })
-    )
-}
-
-/// cas-a1ed: `bytes` of tool results, the bulk of a long working turn.
-fn transcript_tool_results(session: &str, bytes: usize) -> String {
-    let line = format!(
-        "{}\n",
-        serde_json::json!({
-            "type": "user",
-            "sessionId": session,
-            "uuid": "tool",
-            "timestamp": chrono::Utc::now().to_rfc3339(),
-            "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "x".repeat(8 * 1024)}]},
-        })
-    );
-    line.repeat(bytes.div_ceil(line.len()))
-}
-
-fn append(path: &std::path::Path, text: &str) {
-    use std::io::Write;
-    std::fs::OpenOptions::new().append(true).open(path).unwrap().write_all(text.as_bytes()).unwrap();
-}
-
-fn post_tool_context(hook: &HookInput, cas_root: &std::path::Path) -> Option<String> {
-    match crate::hooks::handle_post_tool_use(hook, Some(cas_root)).unwrap().hook_specific_output {
-        Some(HookSpecificOutput::PostToolUse { additional_context, .. }) => additional_context,
-        _ => None,
-    }
-}
-
-/// A busy Claude worker, in its real store and transcript layout.
-struct BusyClaudeWorker {
-    _project: TempDir,
-    cas_root: std::path::PathBuf,
-    transcript: std::path::PathBuf,
-    hook: HookInput,
-    store: SqlitePromptQueueStore,
-}
-
-impl BusyClaudeWorker {
-    fn new() -> Self {
-        let project = TempDir::new().unwrap();
-        let cas_root = crate::store::init_cas_dir(project.path()).unwrap();
-        let store = store_at_root(&cas_root);
-        let transcript = project.path().join("session.jsonl");
-        std::fs::write(&transcript, "").unwrap();
-        let mut hook = input("worker");
-        hook.cwd = project.path().to_string_lossy().into_owned();
-        hook.transcript_path = Some(transcript.to_string_lossy().into_owned());
-        Self { _project: project, cas_root, transcript, hook, store }
-    }
-
-    /// A turn starts, served by UserPromptSubmit.
-    fn start_turn(&mut self, prompt_id: &str, at: chrono::DateTime<chrono::Utc>, prompt: &str) {
-        append(&self.transcript, &transcript_turn(&self.hook.session_id, prompt_id, at, prompt));
-        self.hook.prompt_id = Some(prompt_id.to_string());
-        self.hook.hook_event_name = "UserPromptSubmit".into();
-        crate::hooks::turn_context::record_prompt_hook(&self.cas_root, &self.hook);
-        self.hook.hook_event_name = "PostToolUse".into();
-        self.hook.tool_name = Some("Bash".into());
-    }
-
-    /// The worker keeps working: `bytes` more tool output, then a tool boundary.
-    fn call_tool(&self, bytes: usize) -> Option<String> {
-        append(&self.transcript, &transcript_tool_results(&self.hook.session_id, bytes));
-        post_tool_context(&self.hook, &self.cas_root)
-    }
-
-    /// The daemon's busy-recipient pass: claim the row for the Teams
-    /// transport, write the copy, and decline the wake on pane silence.
-    fn supervisor_decides(&self, body: &str) -> i64 {
-        let id = self.store.enqueue_with_session("supervisor", WORKER, body, SESSION).unwrap();
-        assert!(self.store.claim_recipient_transport(id, WORKER).unwrap());
-        self.store.record_wake_gate_decline(id, "pane has not been silent long enough").unwrap();
-        self.store.record_deferred_inbox(id, 0).unwrap();
-        id
-    }
-
-    fn receipt(&self, id: i64) -> Option<cas_store::SurfacingSource> {
-        self.store.message_delivery_report(id).unwrap().unwrap().recipient_receipt
-    }
-}
-
 /// cas-a1ed reproduction of message 4189912 (2026-10-15 22:08:30Z): the
 /// worker's turn began long before the decision, and by then more than 256 KiB
 /// of tool output followed the turn's first line. The tool-boundary check read
@@ -1897,66 +1518,6 @@ fn a_decision_claimed_before_the_current_turn_began_still_surfaces_cas_a1ed() {
     assert_eq!(worker.receipt(review), Some(cas_store::SurfacingSource::HookSurfaced));
     assert_eq!(worker.receipt(ci), Some(cas_store::SurfacingSource::HookSurfaced));
     assert!(worker.call_tool(1024).is_none(), "each message is shown once");
-}
-
-/// cas-a1ed: a held Teams copy that Claude Code did render as a turn (message
-/// 4189912 at 22:16:37Z, a UserPromptSubmit-served teammate turn) is recorded
-/// as surfaced by that turn. It stays out of later turns' tool boundaries, and
-/// the row stops looking undelivered.
-#[test]
-fn a_teams_copy_rendered_as_a_turn_is_recorded_and_not_shown_again_cas_a1ed() {
-    let mut env = TestEnvGuard::temp_home();
-    worker_env(&mut env);
-    let mut worker = BusyClaudeWorker::new();
-    worker.start_turn("turn-1", chrono::Utc::now() - chrono::Duration::minutes(10), "resume cas-223f");
-    let body = "Decision: drop FactoryJobs and use submit_external.";
-    let id = worker.supervisor_decides(body);
-
-    let teammate_turn = format!(
-        "<teammate-message teammate_id=\"supervisor\" summary=\"Decision\">\n[cas #{id} supervisor-authored 0s first]\n\n{body}\n</teammate-message>"
-    );
-    let mut turn = worker.hook.clone();
-    turn.hook_event_name = "UserPromptSubmit".into();
-    turn.user_prompt = Some(teammate_turn.clone());
-    let output = handle_user_prompt_submit(&turn, Some(&worker.cas_root)).unwrap();
-    let rendered = output.user_prompt_context().unwrap_or_default();
-    assert!(!rendered.contains(body), "the turn already carries the body: {rendered}");
-    assert_eq!(
-        worker.receipt(id),
-        Some(cas_store::SurfacingSource::HookSurfaced),
-        "a body rendered into a turn is surfaced, not merely claimed"
-    );
-
-    worker.start_turn("turn-3", chrono::Utc::now(), "continue");
-    let later = worker.call_tool(1024).unwrap_or_default();
-    assert!(!later.contains(body), "a rendered copy is not shown a second time: {later}");
-}
-
-/// cas-a1ed review H1: a row whose body the daemon is typing into the pane
-/// (claimed, not yet stamped Delivered) is not a held Teams copy. A tool call
-/// deep in a long turn, where the hook cannot place the turn, must not show it
-/// a second time.
-#[test]
-fn a_tool_call_does_not_replay_a_body_being_typed_into_the_pane_cas_a1ed() {
-    let mut env = TestEnvGuard::temp_home();
-    worker_env(&mut env);
-    let mut worker = BusyClaudeWorker::new();
-    worker.start_turn("turn-1", chrono::Utc::now() - chrono::Duration::minutes(25), "resume cas-d757");
-    assert!(worker.call_tool(512 * 1024).is_none());
-
-    let body = "Urgent: stop and rebase now.";
-    let id = worker
-        .store
-        .enqueue_urgent("supervisor", WORKER, body, Some(SESSION), None, None, true)
-        .unwrap();
-    assert!(worker.store.claim_recipient_transport(id, WORKER).unwrap());
-    let plain = worker.store.enqueue_with_session("supervisor", WORKER, "typed via PTY", SESSION).unwrap();
-    assert!(worker.store.claim_recipient_transport(plain, WORKER).unwrap());
-
-    let shown = worker.call_tool(16 * 1024).unwrap_or_default();
-    assert!(!shown.contains(body) && !shown.contains("typed via PTY"), "{shown}");
-    assert_eq!(worker.receipt(id), Some(cas_store::SurfacingSource::TransportClaimed));
-    assert_eq!(worker.receipt(plain), Some(cas_store::SurfacingSource::TransportClaimed));
 }
 
 /// cas-6ccb (GH #1215 §3.4): `inbox_poll` marks rows seen before its response
@@ -2069,32 +1630,6 @@ fn cas_6ccb_the_repeat_runs_once_per_turn_without_new_mail() {
     assert!(turn.contains("one-time repeat"), "{turn}");
     assert!(!worker.tool_call().contains(kept));
     assert!(!worker.take_turn("continuing my work").contains(kept));
-}
-
-/// cas-6ccb review: an acknowledgement in any form ends the repeat:
-/// message_ack, a reply with in_reply_to (which acks the row), or a later
-/// message to the sender that implies a reply (`assumed_seen`).
-#[test]
-fn cas_6ccb_a_reply_to_the_sender_ends_the_repeat() {
-    let mut env = TestEnvGuard::temp_home();
-    worker_env(&mut env);
-    let (_temp, cas_root) = teams_member_root();
-    let store = store_at_root(&cas_root);
-    let mut worker = ClaudeTeamsWorkerDouble::new(&cas_root);
-
-    worker.start_turn("working through cas-x");
-    let answered = "Which epic should this target?";
-    store.enqueue_with_session("supervisor", WORKER, answered, SESSION).unwrap();
-    assert_eq!(store.poll_unseen_for_recipient(WORKER, Some(SESSION), 10).unwrap().len(), 1);
-    // The worker answers the supervisor (reply inference, cas-dcf2).
-    let reply_at = chrono::Utc::now();
-    store
-        .ack_delivered_for_recipient(&[WORKER], &["supervisor"], Some(SESSION), reply_at)
-        .unwrap();
-
-    worker.start_later_turns();
-    let next_turn = worker.take_turn("continuing my work");
-    assert!(!next_turn.contains(answered), "{next_turn}");
 }
 
 /// cas-6ccb review: a polled row that this turn's pointer also names gets one

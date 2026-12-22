@@ -1,15 +1,14 @@
-//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/proposals.rs` that need the `cas` application.
+//! `task_proposals` tests that need nothing from the `cas` application.
 
 use cas_store::ExternalTaskDependencyStore;
 use rmcp::handler::server::wrapper::Parameters;
-
 use crate::cloud::task_proposals::{CreateTaskProposalRequest, TaskProposal, TaskProposalClient};
-use crate::mcp::CasCore;
-use crate::mcp::tools::core::task::proposals::materialize_accepted_proposal;
-use crate::mcp::tools::core::task::proposals::tests::{
+use crate::CasCore;
+use crate::tools::core::task::proposals::materialize_accepted_proposal;
+use crate::tools::core::task::proposals::tests::{
     core_with_foreign_task, core_with_role, pin_project, start,
 };
-use crate::mcp::tools::types::IdRequest;
+use crate::tools::types::IdRequest;
 
 /// cas-8a252 (GH #1275): an accepted proposal's task starts in its
 /// attested target project with the proposer kept as origin_project and
@@ -87,7 +86,7 @@ async fn accepted_proposal_starts_in_its_target_and_foreign_rows_stay_fenced_cas
             assert_eq!(text.text.contains(&task.id), starts, "{view} in {project}: {}", text.text);
         }
         assert_eq!(
-            crate::mcp::tools::core::task::task_owned_by_project(task, &cas_root, Some(project)),
+            crate::tools::core::task::task_owned_by_project(task, &cas_root, Some(project)),
             starts,
             "QA batch ownership in {project}"
         );

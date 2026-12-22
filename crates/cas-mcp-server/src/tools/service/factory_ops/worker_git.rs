@@ -555,3 +555,33 @@ pub(super) fn format_task_delivery_git(gs: &WorkerGitStatus, delivery: &TaskDeli
         ),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worktree_recent_edit_age_detects_dirty_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        let status = crate::bounded_process::Command::new("git")
+            .arg("init")
+            .arg("-q")
+            .current_dir(repo)
+            .status()
+            .expect("git init should run");
+        assert!(status.success());
+        std::fs::write(repo.join("touched.txt"), "hello").unwrap();
+        let age = worktree_recent_edit_age(repo).expect("dirty file should be detected");
+        assert!(
+            age < Duration::from_secs(5),
+            "expected fresh edit age, got {age:?}"
+        );
+    }
+
+    #[test]
+    fn worktree_recent_edit_age_none_when_not_a_git_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(worktree_recent_edit_age(tmp.path()).is_none());
+    }
+}

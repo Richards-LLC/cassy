@@ -835,7 +835,7 @@ fn idle_minute_of_catalog_and_status_reads_spawns_no_git() {
 #[test]
 fn supervisor_mcp_versions_stay_bound_to_the_live_session_cas_8125() {
     use crate::factory_binary_skew::{ServerVersion, Snapshot};
-    use crate::store::{AgentStore, init_cas_dir};
+    use crate::store::init_cas_dir;
     use cas_types::{Agent, AgentRole};
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let project = tempfile::tempdir().unwrap();

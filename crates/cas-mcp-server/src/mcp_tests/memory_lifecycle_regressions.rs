@@ -1,0 +1,696 @@
+//! `memory_lifecycle_regressions` tests that need nothing from the `cas` application.
+
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::ErrorCode;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use crate::CasService;
+use crate::config::Config;
+use crate::hybrid_search::DocType;
+use crate::CasCore;
+use crate::types::{BeliefType, Entry, MemoryTier};
+use crate::test_fixtures::memory_lifecycle_regressions::*;
+
+#[tokio::test]
+async fn memory_update_persists_titles_through_dispatch_cas_13b1() {
+    for markdown in [false, true] {
+        let (_dir, service, store, _queue) = service(markdown);
+        let mut entry = Entry::new("title-update".into(), "Original body".into());
+        entry.title = Some("Original title".into());
+        entry.tags = vec!["audit".into()];
+        entry.importance = 0.75;
+        entry.domain = Some("memory".into());
+        entry.source_ids = vec!["source-observation".into()];
+        entry.helpful_count = 3;
+        store.add(&entry).unwrap();
+
+        for (patch, fields) in [
+            (json!({"title": "Historical policy"}), json!(["title"])),
+            (
+                json!({"title": "Corrected policy", "content": "Corrected body"}),
+                json!(["title", "content"]),
+            ),
+            (json!({"content": "Content-only correction"}), json!(["content"])),
+        ] {
+            let mut expected = store.get(&entry.id).unwrap();
+            if let Some(title) = patch["title"].as_str() {
+                expected.title = Some(title.into());
+            }
+            if let Some(content) = patch["content"].as_str() {
+                expected.content = content.into();
+            }
+            let mut request = json!({"action": "update", "id": entry.id});
+            request.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+            let result = service
+                .memory(Parameters(serde_json::from_value(request).unwrap()))
+                .await
+                .unwrap();
+            assert_eq!(result.is_error, Some(false));
+            // Compare the entire persisted record: omitted fields and metadata
+            // must survive the same public dispatch as the supplied edits.
+            assert_eq!(
+                serde_json::to_value(store.get(&entry.id).unwrap()).unwrap(),
+                serde_json::to_value(expected).unwrap()
+            );
+            assert_eq!(
+                result.structured_content,
+                Some(json!({"id": entry.id, "changes": fields}))
+            );
+        }
+    }
+}
+
+async fn archive_lifecycle(markdown: bool) {
+    let (_dir, service, store, queue) = service(markdown);
+    let entry = Entry::new("archive-lifecycle".into(), "Lifecycle fixture".into());
+    store.add(&entry).unwrap();
+    queue.clear().unwrap();
+    let search = service.inner.open_search_index().unwrap();
+    search.index_entry(&entry).unwrap();
+
+    memory(&service, json!({"action": "get", "id": entry.id})).await;
+    memory(&service, json!({"action": "archive", "id": entry.id})).await;
+    assert!(store.get_archived(&entry.id).unwrap().archived);
+    assert!(store.list().unwrap().is_empty());
+    assert_eq!(search.count_documents(DocType::Entry).unwrap(), 0);
+    let pending = queue.pending(10, 5).unwrap();
+    assert_eq!(pending.len(), 1);
+    let payload: Entry = serde_json::from_str(pending[0].payload.as_ref().unwrap()).unwrap();
+    assert!(payload.archived);
+    queue.clear().unwrap();
+
+    // Simulate the stale index left by the old post-write failure. Retrying
+    // archive must repair it while accurately reporting the existing state.
+    search.index_entry(&entry).unwrap();
+    assert_eq!(search.count_documents(DocType::Entry).unwrap(), 1);
+
+    memory(&service, json!({"action": "archive", "id": entry.id})).await;
+    assert!(queue.pending(10, 5).unwrap().is_empty());
+    assert_eq!(search.count_documents(DocType::Entry).unwrap(), 0);
+    memory(&service, json!({"action": "get", "id": entry.id})).await;
+    assert!(
+        store.get(&entry.id).is_err(),
+        "get must not silently restore the entry"
+    );
+
+    memory(&service, json!({"action": "unarchive", "id": entry.id})).await;
+    assert!(!store.get(&entry.id).unwrap().archived);
+    assert_eq!(search.count_documents(DocType::Entry).unwrap(), 1);
+    memory(&service, json!({"action": "unarchive", "id": entry.id})).await;
+}
+
+#[tokio::test]
+async fn memory_archive_lifecycle_resolves_archived_ids_sqlite() {
+    archive_lifecycle(false).await;
+}
+
+#[tokio::test]
+async fn memory_archive_lifecycle_resolves_archived_ids_markdown() {
+    archive_lifecycle(true).await;
+}
+
+#[tokio::test]
+async fn memory_id_mutations_resolve_archived_entries_without_restoring_them() {
+    let (_dir, service, store, queue) = service(false);
+    let mut entry = Entry::new("archived-mutations".into(), "Archived fixture".into());
+    entry.belief_type = BeliefType::Opinion;
+    entry.confidence = 0.5;
+    store.add(&entry).unwrap();
+    store.archive(&entry.id).unwrap();
+
+    memory(
+        &service,
+        json!({"action": "set_tier", "id": entry.id, "tier": "archive"}),
+    )
+    .await;
+    assert_eq!(
+        store.get_archived(&entry.id).unwrap().memory_tier,
+        MemoryTier::Archive
+    );
+    queue.clear().unwrap();
+    memory(&service, json!({"action": "get", "id": entry.id})).await;
+    assert_eq!(
+        store.get_archived(&entry.id).unwrap().memory_tier,
+        MemoryTier::Archive
+    );
+    assert!(
+        queue.pending(10, 5).unwrap().is_empty(),
+        "get only updates local access metadata"
+    );
+    for action in [
+        "helpful",
+        "harmful",
+        "mark_reviewed",
+        "update",
+        "opinion_reinforce",
+        "opinion_weaken",
+        "opinion_contradict",
+    ] {
+        memory(
+            &service,
+            json!({"action": action, "id": entry.id,
+                               "content": "Edited archived fixture"}),
+        )
+        .await;
+        assert!(store.get_archived(&entry.id).unwrap().archived, "{action}");
+    }
+    let persisted = store.get_archived(&entry.id).unwrap();
+    assert_eq!(persisted.content, "Edited archived fixture");
+    assert_eq!(persisted.helpful_count, 2);
+    assert_eq!(persisted.harmful_count, 4);
+    assert!(persisted.last_reviewed.is_some());
+    assert!((persisted.confidence - 0.4).abs() < 0.001);
+    memory(&service, json!({"action": "delete", "id": entry.id})).await;
+    assert!(store.get_archived(&entry.id).is_err());
+}
+
+#[tokio::test]
+async fn memory_contradiction_archives_live_opinion_without_false_failure() {
+    let (_dir, service, store, queue) = service(false);
+    let mut entry = Entry::new("weak-opinion".into(), "Low-confidence opinion".into());
+    entry.belief_type = BeliefType::Opinion;
+    entry.confidence = 0.15;
+    store.add(&entry).unwrap();
+    queue.clear().unwrap();
+    memory(
+            &service,
+            json!({"action": "opinion_contradict", "id": entry.id,
+                                   "content": "Contradicting evidence"})
+        ).await;
+    assert!(store.get_archived(&entry.id).unwrap().archived);
+    let pending = queue.pending(10, 5).unwrap();
+    assert_eq!(pending.len(), 1);
+    let payload: Entry = serde_json::from_str(pending[0].payload.as_ref().unwrap()).unwrap();
+    assert!(payload.archived);
+}
+
+#[tokio::test]
+async fn memory_missing_id_remains_a_lookup_error() {
+    let (_dir, service, _store, _queue) = service(false);
+    for action in [
+        "get",
+        "archive",
+        "unarchive",
+        "set_tier",
+        "update",
+        "delete",
+        "helpful",
+        "harmful",
+        "mark_reviewed",
+        "opinion_reinforce",
+        "opinion_weaken",
+        "opinion_contradict",
+    ] {
+        let error = service
+            .memory(Parameters(
+                serde_json::from_value(json!({
+                    "action": action, "id": "missing", "tier": "cold", "content": "Evidence",
+                }))
+                .unwrap(),
+            ))
+            .await
+            .expect_err("unknown IDs must remain errors");
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS, "{action}");
+    }
+}
+
+#[tokio::test]
+async fn cas_e29c_search_provenance_never_exposes_unknown_birth_as_a_date() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (_dir, service, store, _queue) = service(false);
+    let entry: Entry = serde_json::from_value(json!({
+        "id":"unknown-fold0123456789ab", "content":"unique sentinel probe"
+    }))
+    .unwrap();
+    store.add(&entry).unwrap();
+    service
+        .inner
+        .open_search_index()
+        .unwrap()
+        .index_entry(&entry)
+        .unwrap();
+    let result = service.search(Parameters(serde_json::from_value(json!({
+        "action":"search", "query":"sentinel probe", "doc_type":"entry", "provenance_version":1
+    })).unwrap())).await.unwrap();
+    let text = result
+        .content
+        .iter()
+        .filter_map(|c| c.as_text().map(|t| t.text.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let payload: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(payload["hits"][0]["id"], entry.id);
+    assert!(
+        payload["hits"][0]["provenance"]["freshness"]["created_at"].is_null(),
+        "{text}"
+    );
+    assert!(!text.contains("0001-01-01"), "{text}");
+}
+
+fn policy_service() -> (TempDir, CasService) {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join(".cas");
+    std::fs::create_dir(&root).unwrap();
+    let core = CasCore::with_daemon(root, None, None);
+    assert!(core.cached_config.set(Config::default()).is_ok());
+    core.open_rule_store().unwrap().init().unwrap();
+    #[cfg(feature = "mcp-proxy")]
+    let service = CasService::new(core, None);
+    #[cfg(not(feature = "mcp-proxy"))]
+    let service = CasService::new(core);
+    (dir, service)
+}
+
+fn register_policy_supervisor(service: &CasService) {
+    let core = &service.inner;
+    let mut agent = crate::types::Agent::new("policy-supervisor".into(), "supervisor".into());
+    agent.role = crate::types::AgentRole::Supervisor;
+    core.open_agent_store().unwrap().register(&agent).unwrap();
+    core.bind_agent_identity(
+        agent.id,
+        crate::server::AgentIdentitySource::ServerInternal,
+    )
+    .unwrap();
+}
+
+async fn rule_request(
+    service: &CasService,
+    value: Value,
+) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+    service
+        .rule(Parameters(serde_json::from_value(value).unwrap()))
+        .await
+}
+
+#[tokio::test]
+async fn tracked_rule_deletions_wait_for_keep_or_retire() {
+    use cas_types::{Rule, RuleStatus};
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (dir, service) = policy_service();
+    register_policy_supervisor(&service);
+    let git = |args: &[&str]| {
+        let result = crate::bounded_process::Command::new("git")
+            .current_dir(dir.path())
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    std::fs::write(
+        dir.path().join(".cas/config.toml"),
+        "[project]\ncanonical_id='policy-fixture'\n",
+    )
+    .unwrap();
+    let store = service.inner.open_rule_store().unwrap();
+    for id in ["rule-keep", "rule-retire", "rule-generated"] {
+        let mut rule = Rule::new(id.into(), "Current policy".into());
+        rule.status = RuleStatus::Proven;
+        rule.helpful_count = 3;
+        store.add(&rule).unwrap();
+    }
+    rule_request(&service, json!({"action": "sync"}))
+        .await
+        .unwrap();
+    let keep = ".claude/rules/cas/rule-keep.md";
+    let retire = ".claude/rules/cas/rule-retire.md";
+    let generated = dir.path().join(".claude/rules/cas/rule-generated.md");
+    git(&["add", "-f", "--", keep, retire]);
+    git(&["commit", "-qm", "Track rule projections"]);
+    let before_deletion = git(&["rev-parse", "HEAD"]);
+    git(&["rm", "-q", "--", keep]);
+    std::fs::remove_file(dir.path().join(retire)).unwrap();
+    std::fs::remove_file(&generated).unwrap();
+
+    let drift = rule_request(&service, json!({"action": "drift"}))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let deletions = &drift["pending_deletions"];
+    assert_eq!(deletions["rule-keep"]["path"], keep);
+    assert_eq!(deletions["rule-keep"]["revision"], before_deletion);
+    assert_eq!(deletions["rule-keep"]["location"], "index");
+    assert_eq!(deletions["rule-retire"]["location"], "worktree");
+    assert!(deletions.get("rule-generated").is_none());
+    assert!(!generated.exists());
+    let store_rows = drift["snapshot"]["rules"].as_array().unwrap();
+    assert!(store_rows.iter().all(|row| row["status"] == "proven"));
+    git(&["commit", "-qm", "Remove tracked retirement projection", "--", retire]);
+    let retirement_revision = git(&["rev-parse", "HEAD"]);
+    rule_request(&service, json!({"action": "sync"}))
+        .await
+        .unwrap();
+    assert!(generated.is_file());
+    assert!(!dir.path().join(keep).exists());
+    assert!(!dir.path().join(retire).exists());
+    assert_eq!(store.get("rule-keep").unwrap().status, RuleStatus::Proven);
+    assert_eq!(store.get("rule-retire").unwrap().status, RuleStatus::Proven);
+
+    let decision = |id, decision, approval| {
+        json!({
+            "action": "reconcile", "id": id, "decision": decision, "approval_notification_id": approval,
+        })
+    };
+    assert_eq!(
+        rule_request(&service, decision("rule-retire", "retire", None))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::INVALID_PARAMS
+    );
+    let keep_approval = policy_operator_message(dir.path(), &format!("keep rule-keep {before_deletion}"));
+    rule_request(&service, decision("rule-keep", "keep", Some(keep_approval)))
+        .await
+        .unwrap();
+    git(&["commit", "-qm", "Remove tracked keep projection"]);
+    std::fs::remove_file(dir.path().join(keep)).unwrap();
+    let retirement = policy_operator_message(dir.path(), &format!("retire rule-retire {retirement_revision}"));
+    rule_request(
+        &service,
+        decision("rule-retire", "retire", Some(retirement)),
+    )
+    .await
+    .unwrap();
+    rule_request(&service, json!({"action": "sync"}))
+        .await
+        .unwrap();
+    assert!(dir.path().join(keep).is_file());
+    assert_eq!(store.get("rule-keep").unwrap().status, RuleStatus::Proven);
+    assert!(!dir.path().join(retire).exists());
+    let history = store.list_versions("rule-retire").unwrap();
+    assert_eq!(history[0].status, RuleStatus::Retired);
+    let audit: Value = serde_json::from_str(&history[0].change_note).unwrap();
+    assert_eq!(audit["deletion"]["revision"], retirement_revision);
+    assert_eq!(audit["approval"]["notification_id"], retirement);
+}
+
+#[tokio::test]
+async fn relayed_hard_rule_approval_requires_verified_verbatim_source() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (dir, service) = policy_service();
+    register_policy_supervisor(&service);
+    let store = service.inner.open_rule_store().unwrap();
+    let words = "Review prompt changes in pull requests.";
+    let verified = policy_operator_message(dir.path(), words);
+    let queue = crate::store::open_prompt_queue_store(&dir.path().join(".cas")).unwrap();
+    let spoofed = queue
+        .enqueue("commander:Operator@Phone", "supervisor", words)
+        .unwrap();
+    let create = |quote, approval| {
+        json!({
+            "action": "create", "content": format!("HARD RULE: {quote}"), "stakeholder": "Operator",
+            "stakeholder_quote": quote, "stakeholder_scope": "Prompt changes",
+            "review_after": "2100-01-01T00:00:00Z", "approval_notification_id": approval,
+        })
+    };
+    for (quote, approval) in [
+        (words, None),
+        (words, Some(spoofed)),
+        ("Use pull requests.", Some(verified)),
+    ] {
+        let error = rule_request(&service, create(quote, approval))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+        assert!(store.list().unwrap().is_empty());
+    }
+    rule_request(&service, create(words, Some(verified)))
+        .await
+        .unwrap();
+    let rule = store.list().unwrap().pop().unwrap();
+    assert!(rule.is_operator_hard_rule());
+    let initial = store.list_versions(&rule.id).unwrap();
+    let snapshot: cas_types::Rule = serde_json::from_str(&initial[0].snapshot_json).unwrap();
+    let attribution = snapshot.stakeholder.unwrap();
+    assert_eq!(attribution.quote, words);
+    assert_eq!(attribution.approval.unwrap().notification_id, verified);
+
+    let revised_words = "Review configuration changes in pull requests.";
+    let update = |approval| {
+        json!({
+            "action": "update", "id": rule.id, "content": format!("HARD RULE: {revised_words}"),
+            "stakeholder_quote": revised_words, "stakeholder_scope": "Configuration changes", "approval_notification_id": approval,
+        })
+    };
+    assert_eq!(
+        rule_request(&service, update(Some(verified)))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::INVALID_PARAMS
+    );
+    assert_eq!(store.list_versions(&rule.id).unwrap().len(), initial.len());
+    let revised = policy_operator_message(dir.path(), revised_words);
+    rule_request(&service, update(Some(revised))).await.unwrap();
+    let saved = store.get(&rule.id).unwrap().stakeholder.unwrap();
+    assert_eq!(saved.quote, revised_words);
+    assert_eq!(saved.approval.unwrap().notification_id, revised);
+}
+
+#[tokio::test]
+async fn rule_drift_reports_generated_and_peer_status_without_mutating_policy() {
+    use cas_types::{Rule, RuleStatus};
+    let (dir, service) = policy_service();
+    let rules = service.inner.open_rule_store().unwrap();
+    for id in ["rule-177", "rule-183", "rule-192"] {
+        let mut rule = Rule::new(id.into(), "Current stakeholder instruction".into());
+        rule.status = RuleStatus::Proven;
+        rule.helpful_count = 3;
+        rules.add(&rule).unwrap();
+    }
+    service.inner.sync_rules().unwrap();
+    let generated = dir.path().join(".claude/rules/cas/rule-177.md");
+    std::fs::write(&generated, "Stale broad gate").unwrap();
+    let peer = json!({
+        "machine": "soundwave", "project": "policy-fixture", "captured_at": "2026-11-03T12:00:00Z",
+        "cloud": {"auto_sync": true, "pull_on_start": true, "interval_secs": 60},
+        "rules": rules.list().unwrap().into_iter().map(|mut r| {
+            if r.id != "rule-177" { r.status = RuleStatus::Retired; }
+            r
+        }).collect::<Vec<_>>()
+    });
+    // Bind fixture project identity for cross-machine snapshots.
+    std::fs::write(
+        dir.path().join(".cas/config.toml"),
+        "[project]\ncanonical_id='policy-fixture'\n",
+    )
+    .unwrap();
+    let result = service
+        .rule(Parameters(
+            serde_json::from_value(json!({
+                "action": "drift", "peer_snapshot": peer.to_string()
+            }))
+            .unwrap(),
+        ))
+        .await
+        .expect("report-only drift action must be available");
+    assert_eq!(result.is_error, Some(false));
+    let report = result
+        .content
+        .iter()
+        .filter_map(|c| c.as_text())
+        .map(|c| c.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for finding in [
+        "rule-177",
+        "generated",
+        "rule-183",
+        "rule-192",
+        "proven",
+        "retired",
+        "cloud",
+        "soundwave",
+    ] {
+        assert!(report.contains(finding), "missing {finding}: {report}");
+    }
+    // pin: A report-only check must preserve the stale generated file byte for byte.
+    assert_eq!(
+        std::fs::read_to_string(&generated).unwrap(),
+        "Stale broad gate"
+    );
+    assert!(
+        rules
+            .list()
+            .unwrap()
+            .iter()
+            .all(|r| r.status == RuleStatus::Proven)
+    );
+    assert!(
+        result.structured_content.is_some(),
+        "the local snapshot must be exportable for a peer check"
+    );
+    let snapshot = &result.structured_content.as_ref().unwrap()["snapshot"];
+    assert!(
+        snapshot["cloud"].is_null(),
+        "missing [cloud] must stay visible in the export"
+    );
+    let mut wrong_project = peer;
+    wrong_project["project"] = json!("another-project");
+    let rejected = service
+        .rule(Parameters(
+            serde_json::from_value(
+                json!({"action": "drift", "peer_snapshot": wrong_project.to_string()}),
+            )
+            .unwrap(),
+        ))
+        .await;
+    assert!(
+        rejected.is_err(),
+        "a different project's policy must not be compared as a peer"
+    );
+    std::fs::write(dir.path().join(".cas/config.toml"), "[project]\ncanonical_id='policy-fixture'\n[cloud]\nauto_sync=true\npull_on_start=true\ninterval_secs=60\n").unwrap();
+    let fresh = service
+        .rule(Parameters(
+            serde_json::from_value(json!({"action": "drift"})).unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        fresh.structured_content.unwrap()["snapshot"]["cloud"]["auto_sync"],
+        true,
+        "the check must read current source config even when the MCP server cached older settings"
+    );
+}
+
+#[tokio::test]
+async fn stakeholder_rule_requires_and_preserves_verbatim_scope_and_review_date() {
+    let (_dir, service) = policy_service();
+    let words = "  Review PROMPT changes via PR.\nDon't ask me to approve wording in Slack.  ";
+    let scope = "Prompt changes in this project; staging delivery remains immediate.";
+    for extra in [
+        json!({}),
+        json!({"stakeholder_quote": words}),
+        json!({"stakeholder_quote": words, "stakeholder_scope": scope}),
+    ] {
+        let mut request = json!({"action": "create", "content": "HARD RULE: Prompt changes via PR", "stakeholder": "Ben"});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let result = service
+            .rule(Parameters(serde_json::from_value(request).unwrap()))
+            .await;
+        assert!(
+            result.is_err() || result.as_ref().is_ok_and(|r| r.is_error == Some(true)),
+            "incomplete attribution was accepted"
+        );
+    }
+    assert!(
+        service
+            .inner
+            .open_rule_store()
+            .unwrap()
+            .list()
+            .unwrap()
+            .is_empty()
+    );
+    let result = service.rule(Parameters(serde_json::from_value(json!({
+        "action": "create", "content": "HARD RULE: Prompt changes via PR", "stakeholder": "Ben", "tags": "stakeholder:Ben,testing",
+        "stakeholder_quote": words, "stakeholder_scope": scope, "review_after": "2100-01-01T00:00:00Z"
+    })).unwrap())).await.unwrap();
+    assert_ne!(result.is_error, Some(true));
+    let rule = service
+        .inner
+        .open_rule_store()
+        .unwrap()
+        .list()
+        .unwrap()
+        .pop()
+        .unwrap();
+    let saved = serde_json::to_value(&rule).unwrap();
+    assert_eq!(saved["stakeholder"]["name"], "Ben");
+    assert_eq!(
+        saved["stakeholder"]["quote"], words,
+        "never paraphrase or trim the quote"
+    );
+    assert_eq!(saved["stakeholder"]["scope"], scope);
+    assert!(rule.review_after.is_some());
+    let shown = service
+        .rule(Parameters(
+            serde_json::from_value(json!({"action": "show", "id": rule.id})).unwrap(),
+        ))
+        .await
+        .unwrap();
+    let text = shown
+        .content
+        .iter()
+        .filter_map(|c| c.as_text())
+        .map(|c| c.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains(words) && text.contains(scope), "{text}");
+    let changed_quote = "Keep shipping to staging; review prompts via PR.";
+    let updated = service
+        .rule(Parameters(
+            serde_json::from_value(
+                json!({"action": "update", "id": rule.id, "stakeholder_quote": changed_quote}),
+            )
+            .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_ne!(updated.is_error, Some(true));
+    let updated = service
+        .inner
+        .open_rule_store()
+        .unwrap()
+        .get(&rule.id)
+        .unwrap();
+    assert_eq!(updated.stakeholder.as_ref().unwrap().quote, changed_quote);
+    assert_eq!(updated.stakeholder.as_ref().unwrap().scope, scope);
+    let cleared = service.rule(Parameters(serde_json::from_value(json!({
+        "action": "update", "id": rule.id, "stakeholder": "", "change_note": "Explicitly clear attribution"
+    })).unwrap())).await.expect("explicit empty stakeholder must clear attribution");
+    assert_ne!(cleared.is_error, Some(true));
+    let store = service.inner.open_rule_store().unwrap();
+    let cleared_rule = store.get(&rule.id).unwrap();
+    assert!(cleared_rule.stakeholder.is_none());
+    // pin: Clearing attribution removes its tags while preserving unrelated tags verbatim.
+    assert_eq!(cleared_rule.tags, vec!["testing"]);
+    let latest: cas_types::Rule =
+        serde_json::from_str(&store.list_versions(&rule.id).unwrap()[0].snapshot_json).unwrap();
+    assert!(
+        latest.stakeholder.is_none(),
+        "clear and resulting history must commit together"
+    );
+}
+
+#[tokio::test]
+async fn stakeholder_constraint_memories_require_an_explicit_expiry() {
+    let (_dir, service, store, _queue) = service(false);
+    let mut request = json!({"action": "remember", "content": "Freeze SMS edits for this review", "tags": "stakeholder:Ben,constraint", "bypass_overlap": true, "personal": true});
+    let result = service
+        .memory(Parameters(serde_json::from_value(request.clone()).unwrap()))
+        .await;
+    assert!(
+        result.is_err() || result.as_ref().is_ok_and(|r| r.is_error == Some(true)),
+        "stakeholder constraints must not become permanent memories"
+    );
+    assert!(store.list().unwrap().is_empty());
+    request["valid_until"] = json!("2100-01-01T00:00:00Z");
+    memory(&service, request).await;
+    let entry = store.list().unwrap().pop().unwrap();
+    assert!(entry.valid_until.is_some());
+    memory(
+        &service,
+        json!({"action": "update", "id": entry.id, "valid_until": "2101-01-01T00:00:00Z"}),
+    )
+    .await;
+    memory(&service, json!({"action": "update", "id": entry.id, "tags": "stakeholder:Ben,constraint,superseded-by:new-policy"})).await;
+    assert!(store.get(&entry.id).unwrap().is_expired());
+}

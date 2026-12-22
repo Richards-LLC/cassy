@@ -1174,4 +1174,37 @@ mod tests {
              descendant was scanned first"
         );
     }
+
+    #[test]
+    fn pending_permission_requires_live_worker_and_empty_process_tree() {
+        let pending = PendingPermission {
+            request_id: Some("perm".to_string()),
+            tool_name: "Bash".to_string(),
+            command_excerpt: "rm -rf $B/$h/$sk".to_string(),
+            age_secs: LEADER_APPROVAL_PENDING_THRESHOLD_SECS,
+        };
+        assert!(is_leader_approval_hang(
+            true,
+            Some(&pending),
+            &BackgroundProcessState::Available(vec![])
+        ));
+        assert!(!is_leader_approval_hang(
+            false,
+            Some(&pending),
+            &BackgroundProcessState::Available(vec![])
+        ));
+        assert!(!is_leader_approval_hang(
+            true,
+            Some(&pending),
+            &BackgroundProcessState::Available(vec![BackgroundProcess {
+                command: "python3".to_string(),
+                age_secs: 1,
+            }])
+        ));
+        assert!(!is_leader_approval_hang(
+            true,
+            Some(&pending),
+            &BackgroundProcessState::Unavailable
+        ));
+    }
 }

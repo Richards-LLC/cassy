@@ -1,4 +1,4 @@
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use crate::bounded_process::Command;
 use std::sync::Arc;
 
@@ -13,8 +13,15 @@ use tower::ServiceExt;
 use super::*;
 use super::factory_hooks::{bridge_host, factory_test_host};
 use super::factory_wire::{
-    ClientMessage, DaemonMessage, SessionEndOutcome, SessionInfo, PROTOCOL_VERSION, PaneBootstrap, PaneInfo, PaneKind,
-    SessionState, WORK_EVENT_SCHEMA_VERSION, WorkEvent,
+    ClientMessage,
+    DaemonMessage,
+    SessionEndOutcome,
+    SessionInfo,
+    PROTOCOL_VERSION,
+    PaneBootstrap,
+    PaneInfo,
+    PaneKind,
+    SessionState,
 };
 
 mod content;

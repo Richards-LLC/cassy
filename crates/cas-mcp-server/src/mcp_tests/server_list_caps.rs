@@ -1,22 +1,22 @@
-//! MCP tests from `crates/cas-mcp-server/src/tools/service/server_ops_tests.rs` that need the `cas` application.
+//! `server_list_caps` tests that need nothing from the `cas` application.
 
-use crate::mcp::tools::service::server_ops::tests::record;
+use crate::tools::service::server_ops::tests::record;
 #[cfg(target_os = "linux")]
-use crate::mcp::tools::service::server_ops::{ServerLiveness, render_server_line};
+use crate::tools::service::server_ops::{ServerLiveness, render_server_line};
 use rmcp::model::CallToolResult;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn cas_ced2_server_list_caps_running_and_excludes_unverified() {
-    use crate::mcp::{CasCore, CasService};
+    use crate::{CasCore, CasService};
     use rmcp::model::ContentBlock;
 
     let temp = tempfile::TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
-    let service = CasService::new(CasCore::with_daemon(root.clone(), None, None), None);
+    let service = CasService::new(CasCore::with_daemon(root.clone(), None, None), #[cfg(feature = "mcp-proxy")] None);
     let pid = std::process::id();
     let starttime =
-        crate::mcp::daemon::read_pid_starttime(pid).expect("current process fingerprint");
+        crate::daemon::read_pid_starttime(pid).expect("current process fingerprint");
     for i in 0..25 {
         let mut server = record(&format!("live-{i}"), true);
         server.pid = pid;

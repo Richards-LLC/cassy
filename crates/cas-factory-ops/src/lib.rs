@@ -74,3 +74,7 @@ pub mod worker_cli;
 #[cfg(test)]
 mod worker_cli_tests;
 pub mod worktree;
+
+/// Tests that need nothing from the `cas` application.
+#[cfg(test)]
+mod factory_ops_tests;

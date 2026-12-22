@@ -355,4 +355,106 @@ mod tests {
             "a writer that loses create_new must not delete the winner's tempfile"
         );
     }
+
+    // --- atomic_write --------------------------------------------------------
+
+    #[test]
+    fn atomic_write_creates_new_file() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let p = tmp.path().join("out.txt");
+        atomic_write(&p, "hi").unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "hi");
+    }
+
+    #[test]
+    fn atomic_write_replaces_existing_file() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let p = tmp.path().join("out.txt");
+        fs::write(&p, "old").unwrap();
+        atomic_write(&p, "new").unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_preserves_private_config_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = tmp.path().join("config.toml");
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        atomic_write(&path, "new").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn atomic_write_does_not_leave_tempfile_on_success() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let p = tmp.path().join("out.txt");
+        atomic_write(&p, "x").unwrap();
+        let stragglers: Vec<_> = fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".cas-integrate."))
+            .collect();
+        assert!(stragglers.is_empty(), "leftover tempfiles: {stragglers:?}");
+    }
+
+    #[test]
+    fn atomic_write_refuses_to_follow_symlink_target() {
+        #[cfg(not(unix))]
+        return;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let real = tmp.path().join("real.txt");
+        fs::write(&real, "original").unwrap();
+        let link = tmp.path().join("link.txt");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let err = atomic_write(&link, "evil").unwrap_err().to_string();
+
+        // Critical: real target must be untouched.
+        assert_eq!(fs::read_to_string(&real).unwrap(), "original");
+    }
+
+    #[test]
+    fn atomic_write_under_concurrent_writers_never_tears() {
+        // Spawn N threads each writing a distinct, deterministic content.
+        // After the join, the file must equal exactly one of the candidates
+        // (last-rename-wins) and never be partial / mixed.
+        use std::thread;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let p = tmp.path().join("concurrent.txt");
+        let candidates: Vec<String> = (0..16).map(|i| format!("payload-{i:03}")).collect();
+        let handles: Vec<_> = candidates
+            .iter()
+            .map(|c| {
+                let p = p.clone();
+                let c = c.clone();
+                thread::spawn(move || {
+                    for _ in 0..8 {
+                        atomic_write(&p, &c).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let final_contents = fs::read_to_string(&p).unwrap();
+        assert!(
+            candidates.contains(&final_contents),
+            "post-race contents must be one of the candidates verbatim; got {final_contents:?}"
+        );
+        // No straggler tempfiles.
+        let stragglers: Vec<_> = fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".cas-integrate."))
+            .collect();
+        assert!(stragglers.is_empty(), "leftover: {stragglers:?}");
+    }
 }

@@ -316,8 +316,8 @@ pub use handlers_events::{
 
 #[cfg(test)]
 mod handlers_tests;
-#[cfg(test)]
-mod pre_tool_test_helpers;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod pre_tool_test_helpers;
 
 #[cfg(test)]
 use handlers_events::*;

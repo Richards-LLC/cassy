@@ -4876,7 +4876,8 @@ async fn cas_4221_contained_tip_is_not_a_merge_and_recorded_rework_is_resolved()
         tasks.update(&task).unwrap();
         let refused = service.factory(Parameters(recovery.clone())).await
             .expect_err("a push delivery still requires its recorded live origin");
-        assert_eq!(refused.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+        // cas-eaaa: an unreadable origin is a failed lookup, not an unpushed branch.
+        assert_eq!(refused.code.0, if configured_origin { -32603 } else { -32602 });
         task.delivery_mode = cas::types::DeliveryMode::LocalMerge;
         tasks.update(&task).unwrap();
     }

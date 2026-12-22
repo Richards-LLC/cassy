@@ -230,8 +230,10 @@ impl CasCore {
         }
         let Some(assignee) = assignee else { return Ok(None); };
         authorize_explicit_task_for_system_b_worker(task, &assignee, agents.as_ref())?;
+        // A failed origin read is unknown, not a missing tip (G-59 would misreport it).
         let anchor = task.deliverables.parked_branch.as_deref()
-            .and_then(|branch| requested_merge_source_tip(repo, branch, task.delivery_mode != cas_types::DeliveryMode::LocalMerge).ok().flatten());
+            .map(|branch| requested_merge_source_tip(repo, branch, task.delivery_mode != cas_types::DeliveryMode::LocalMerge))
+            .transpose()?.flatten();
         let anchor = anchor.as_deref().unwrap_or_default();
         if requested != anchor && !identity_belongs_to_worker(requested, &assignee, agents.as_ref())
             && !task_delivery_branch_matches(requested, &assignee, &task.id)

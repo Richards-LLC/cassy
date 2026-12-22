@@ -49,6 +49,7 @@ fn cas_5c2c_review_orphan_resume_and_same_name_successor() {
     successor.registered_at = ending.registered_at + chrono::Duration::seconds(1);
     successor.factory_session = Some("successor-session".into());
     agents.register(&successor).unwrap();
+    let mut epic = tasks.get(&epic.id).unwrap();
     epic.epic_verification_owner = Some(ending.name.clone());
     tasks.update(&epic).unwrap();
     orphan_epics(&root, &ending).unwrap();

@@ -12,7 +12,6 @@
 //! - Embedded daemon in the MCP server (automatic, idle-based)
 //! - `cas daemon run` for one-off maintenance runs
 
-pub mod queue;
 pub mod watcher;
 
 pub mod canonical_code_index;
@@ -39,10 +38,6 @@ pub use maintenance::{
     heartbeat_stale_agent_should_be_reaped, newest_agent_for_identity, run_event_telemetry_retention, run_prompt_table_retention,
 };
 pub use maintenance::{run_maintenance, run_once};
-pub use queue::{
-    MaintenanceTask, TaskQueue, TaskType, global_queue, queue_embedding_task,
-    queue_observation_task, queue_scheduled_maintenance,
-};
 pub use types::{
     CodeIndexResult, DaemonConfig, DaemonRunResult, DaemonStatus, EmbeddingResult,
     MemoryDecayStatus,

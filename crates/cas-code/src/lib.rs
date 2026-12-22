@@ -32,13 +32,11 @@
 //! }
 //! ```
 
-pub mod analyzer;
 pub mod error;
 pub mod parser;
 pub mod types;
 
 // Re-export main types
-pub use analyzer::{ChunkConfig, ChunkType, CodeChunk, CodeChunker};
 pub use error::{CodeError, Result};
 pub use parser::{LanguageParser, MultiLanguageParser, RustParser};
 pub use types::{

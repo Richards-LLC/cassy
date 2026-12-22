@@ -1061,29 +1061,4 @@ mod tests {
         assert_eq!(lease.status, LeaseStatus::Active);
         assert_eq!(lease.renewal_count, 2);
     }
-
-    #[test]
-    fn test_agent_info_conversion() {
-        let info = AgentInfo {
-            id: "agent-123".to_string(),
-            name: "Test Agent".to_string(),
-            agent_type: "worker".to_string(),
-            status: "active".to_string(),
-            pid: Some(12345),
-            session_id: None,
-            machine_id: Some("machine-1".to_string()),
-            last_heartbeat: "2026-01-04T21:55:00Z".to_string(),
-            active_tasks: 3,
-            metadata: Default::default(),
-            user_id: None,
-            team_id: None,
-            project_id: None,
-        };
-
-        let agent = agent_info_to_agent(info);
-        assert_eq!(agent.id, "agent-123");
-        assert_eq!(agent.agent_type, AgentType::Worker);
-        assert_eq!(agent.status, AgentStatus::Active);
-        assert_eq!(agent.pid, Some(12345));
-    }
 }

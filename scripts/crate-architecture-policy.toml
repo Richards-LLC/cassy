@@ -32,7 +32,7 @@ transports = ["cas-mcp-server", "cas-factory-runtime", "cas-hub"]
 [dependency-direction.same-layer]
 cas-code = ["cas-types"]
 cas-core = ["cas-store", "cas-types"]
-cas-factory = ["cas-factory-protocol", "cas-mux", "cas-pty", "cas-recording", "cas-store", "cas-types"]
+cas-factory = ["cas-factory-protocol", "cas-mux", "cas-pty", "cas-store", "cas-types"]
 cas-mcp = ["cas-core", "cas-store", "cas-types"]
 cas-mux = ["cas-factory-protocol", "cas-pty", "cas-recording", "cas-types", "ghostty_vt"]
 cas-pty = ["cas-types"]
@@ -94,8 +94,6 @@ version-packages = ["cas", "cas-types"]
 # One legacy invocation per path. Remove each exception when its caller migrates.
 [rust-source.legacy-version-sites]
 "crates/cas-recording/src/export.rs" = { max_occurrences = 1 }
-"crates/cas-tui-test/src/artifact/collector.rs" = { max_occurrences = 1 }
-"crates/cas-tui-test/src/artifact/store.rs" = { max_occurrences = 1 }
 
 [rust-source.legacy-line-ceilings]
 "cas-cli/src/cli/factory/mod.rs" = 3652

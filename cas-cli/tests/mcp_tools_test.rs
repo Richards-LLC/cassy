@@ -11,8 +11,6 @@ pub(crate) mod support;
 mod edge_cases;
 #[path = "mcp_tools_test/entity_handler_tests/mod.rs"]
 mod entity_handler_tests;
-#[path = "mcp_tools_test/field_coverage_tests.rs"]
-mod field_coverage_tests;
 #[path = "mcp_tools_test/knowledge_tools.rs"]
 mod knowledge_tools;
 #[path = "mcp_tools_test/memory_tools.rs"]

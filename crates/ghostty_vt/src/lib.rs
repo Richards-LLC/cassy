@@ -397,35 +397,6 @@ impl Terminal {
         Ok(result)
     }
 
-    /// Get rows that have changed since last call
-    ///
-    /// Returns the indices of dirty rows and clears the dirty flags.
-    pub fn take_dirty_rows(&mut self, total_rows: u16) -> Vec<u16> {
-        let bytes = unsafe {
-            sys::ghostty_vt_terminal_take_dirty_viewport_rows(self.ptr.as_ptr(), total_rows)
-        };
-
-        if bytes.is_null() {
-            return Vec::new();
-        }
-
-        // Rows are packed as u16 little-endian
-        let count = bytes.len / 2;
-        let mut result = Vec::with_capacity(count);
-
-        let data = unsafe { std::slice::from_raw_parts(bytes.ptr, bytes.len) };
-        for i in 0..count {
-            let row = u16::from_le_bytes([data[i * 2], data[i * 2 + 1]]);
-            result.push(row);
-        }
-
-        unsafe {
-            sys::ghostty_vt_bytes_free(bytes);
-        }
-
-        result
-    }
-
     /// Scroll the viewport by delta lines
     ///
     /// Positive delta scrolls down, negative scrolls up.

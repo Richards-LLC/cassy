@@ -1134,16 +1134,21 @@ pub(super) mod tests {
             assert!(matches!(preview.members_by_id.get(&assembly.id), Some(CassyMergeClose::Held(gate))
                 if *gate == code.close_gate()), "{:?}", preview.members_by_id);
         };
+        let restore = |row: &Task| {
+            let mut now = tasks.get(&row.id).unwrap();
+            now.deliverables = row.deliverables.clone();
+            tasks.update(&now).unwrap();
+        };
         let mut no_grant = assembly.clone();
         no_grant.deliverables.authorized_merge_sources.clear();
         tasks.update(&no_grant).unwrap();
         expect_hold(preview.scope.clone(), ReleaseInventoryCode::UnprovenContent);
-        tasks.update(&assembly).unwrap();
+        restore(&assembly);
         let mut stale_review = source.clone();
         stale_review.deliverables.premerge_approval.as_mut().unwrap().delivery_cycle += 1;
         tasks.update(&stale_review).unwrap();
         expect_hold(preview.scope.clone(), ReleaseInventoryCode::UnprovenContent);
-        tasks.update(&source).unwrap();
+        restore(&source);
         git(&["restore", "--source", &source_base, "--", product]);
         git(&["commit", "-qam", "restore pre-delivery source"]);
         let mut dropped = preview.scope;
@@ -1426,7 +1431,8 @@ else:
         child.deliverables.work_target = train.deliverables.work_target.clone();
         store.create_atomic(&child, &[], Some(&train.id), None).unwrap();
         for gate in ["own-review", "ci-override", "request-changes"] {
-            let mut held = child.clone();
+            let mut held = store.get(&child.id).unwrap();
+            held.deliverables.merge_ci_admission = None;
             if gate == "ci-override" {
                 held.deliverables.merge_ci_admission = Some(cas_types::MergeCiAdmission::Override);
             } else if gate == "request-changes" {

@@ -321,7 +321,7 @@ One binary crate (`cas-cli`) plus 18 libraries under `crates/`:
 | Crate | Purpose |
 |-------|---------|
 | `cas-cli` | CLI, MCP server, factory TUI, daemon, bridge |
-| `cas-factory` / `cas-factory-protocol` | Spawn pipeline, spec resolution, supervisor↔worker wire types |
+| `cas-factory` / `cas-factory-protocol` | Spawn pipeline, spec resolution, rendered pane row types |
 | `cas-mux` / `cas-pty` | Terminal multiplexer and PTY management for agent panes |
 | `cas-claude` | Headless Claude Code CLI client |
 | `cas-core` | Business logic, hooks, session-start context assembly |
@@ -330,7 +330,7 @@ One binary crate (`cas-cli`) plus 18 libraries under `crates/`:
 | `cas-code` | Code indexing and symbol search (tree-sitter) |
 | `cas-mcp` / `cas-mcp-proxy` | MCP protocol types/handlers and upstream proxy engine |
 | `cas-types` | Shared data types |
-| `cas-diffs` | Diff parsing, rendering, syntax highlighting |
+| `cas-diffs` | Diff rendering, syntax highlighting |
 | `cas-recording` | Terminal session recording and playback |
 | `cas-operator-crypto` | HPKE envelopes for the Commander operator inbox |
 | `cas-tui-test` | PTY-based TUI test framework |

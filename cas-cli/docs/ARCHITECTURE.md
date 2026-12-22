@@ -27,7 +27,7 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 | `main.rs` / `lib.rs` | Entry point, module declarations |
 | `cli/` | Clap command definitions and handlers. `mod.rs` has the `Commands` enum — add new subcommands here. |
 | `mcp/` | MCP server: `server/` (CasCore with cached OnceLock stores), `tools/` — 13 action-dispatched meta-tools (`memory`, `task`, `rule`, `skill`, `coordination`, `search`, `system`, `verification`, `knowledge`, `team`, `pattern`, `spec`, `artifact`; plus `mcp_search`/`mcp_execute` when a proxy is configured), each fanning out to handlers in `core/` and `service/` — `daemon.rs` (embedded background maintenance), `socket.rs` (notification socket) |
-| `store/` | Re-exports from `cas-store` + wrappers: `notifying_*.rs` (emit change notifications), `syncing_*.rs` (sync to `.claude/` filesystem), `layered.rs` (project + global store composition), `detect.rs` (find `.cas/` root) |
+| `store/` | Re-exports from `cas-store` + wrappers: `notifying_*.rs` (emit change notifications), `syncing_*.rs` (sync to `.claude/` filesystem), `detect.rs` (find `.cas/` root) |
 | `hooks` | Re-exports `cas-hooks` (`pub use cas_hooks::*`), so `crate::hooks` and `cas::hooks` paths resolve unchanged, except the `#[doc(hidden)]` host seam `integration`, which only `cas-cli/src/ops/hooks_adapter.rs` names as `cas_hooks::integration`; `hooks::delivery_provenance::register` is the crate-private writer in `cas-cli/src/ops/delivery_provenance.rs` |
 | `migration/` | Forward-only schema migrations. `migrations/` has individual migration files (m001–m218). `detector.rs` introspects existing schema. |
 | `knowledge/` | LLM distillation pipeline for the project wiki: `sources.rs` (what is distillable), `chunk.rs`, `prompt.rs` (role-isolation armor), `llm.rs` (provider-CLI runner + `ScriptedLlm` mock), `merge.rs` (cost-tiered merge), `pipeline.rs` (`run_distillation`) |
@@ -60,13 +60,13 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 | `cas-hooks` | Harness hook handling above the workflow and delivery crates: hook event dispatch (SessionStart, Stop, PreToolUse, PostToolUse, UserPromptSubmit and the rest), the tool guards in `handlers/handlers_events/` (`pre_tool`, `publication_gate`, `worker_denied_tools`, the workspace contract), the Stop flow, prompt capture, session context and its `scorer.rs` ranking, turn context and factory inbox surfacing. Calls into the application go through `integration::HooksHost`, which `cas` installs. Unit tests that need the application live in `cas-cli/src/hooks_app_tests/`. |
 | `cas-runtime` | Runtime foundation below the composition root: configuration (`.cas/config.toml` is the only format written; a legacy `.cas/config.yaml` is migrated once and renamed to `config.yaml.bak`), the builtin catalogs (assets stay in `cas-cli/src/builtins/`), bounded processes, git and GitHub primitives, logging, tracing and telemetry |
 | `cas-mcp` | MCP protocol types and request/response models |
-| `cas-factory` | Factory session lifecycle: `FactoryCore`, config, director, recording, notifications |
-| `cas-factory-protocol` | WebSocket message protocol between supervisor and worker agents |
+| `cas-factory` | Factory config, director, routing, notifications |
+| `cas-factory-protocol` | Row, snapshot and style types for rendered panes |
 | `cas-mux` | Terminal multiplexer layout and rendering (side-by-side/tabbed agent views) |
 | `cas-pty` | PTY management for agent terminal sessions |
 | `cas-recording` | Terminal session recording and playback |
 | `cas-code` | Code analysis via tree-sitter |
-| `cas-diffs` | Diff parsing, rendering, syntax highlighting |
+| `cas-diffs` | Diff rendering, syntax highlighting |
 | `cas-tui-test` | TUI testing framework |
 | `ghostty_vt` / `ghostty_vt_sys` | Virtual terminal parser (based on Ghostty) |
 

@@ -998,11 +998,11 @@ async fn batch_qa_receipt_rejects_invalid_bindings_cas_d697() {
     .await;
     let tasks = open_task_store(&fx.repo.join(".cas")).unwrap();
     let mut task = tasks.get("cas-bq02").unwrap();
-    let original = task.clone();
-    task.origin_project = Some("another-project".into());
+    let project = task.origin_project.replace("another-project".into());
     tasks.update(&task).unwrap();
     fx.reject(serde_json::json!({}), "another project").await;
-    tasks.update(&original).unwrap();
+    task.origin_project = project;
+    tasks.update(&task).unwrap();
     let anchor = tasks
         .get("cas-bq01")
         .unwrap()

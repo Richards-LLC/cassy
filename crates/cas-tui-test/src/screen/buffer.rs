@@ -4,11 +4,10 @@
 //! including the grid of cells, cursor position, and terminal modes.
 
 use crate::screen::cell::{Cell, CellAttrs, Color};
-use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
 /// Terminal size in columns and rows
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TermSize {
     pub cols: u16,
     pub rows: u16,
@@ -27,7 +26,7 @@ impl Default for TermSize {
 }
 
 /// Cursor position (0-indexed)
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct CursorPos {
     pub row: u16,
     pub col: u16,

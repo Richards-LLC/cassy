@@ -12,7 +12,6 @@ use crate::harness::SupervisorCli;
 use crate::pane::{Pane, PaneId, PaneKind, push_factory_lane_env, push_factory_session_env};
 use crate::pty::{PtyConfig, PtyEvent, TeamsSpawnConfig};
 use crate::spec::WorkerSpec;
-use cas_factory_protocol::ServerMessage;
 use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -1996,14 +1995,6 @@ impl Mux {
         }
     }
 
-    /// Inject a prompt into the focused pane
-    pub async fn inject_focused(&self, prompt: &str) -> Result<()> {
-        let pane = self
-            .focused()
-            .ok_or_else(|| Error::pty("No focused pane"))?;
-        pane.inject_prompt(prompt).await
-    }
-
     /// Inject a prompt into all workers
     pub async fn inject_all_workers(&self, prompt: &str) -> Result<()> {
         for pane in self.workers() {
@@ -2210,38 +2201,6 @@ impl Mux {
         (total_bytes, events)
     }
 
-    /// Get incremental terminal updates for all panes with changes.
-    ///
-    /// Returns a list of (pane_id, ServerMessage::PaneRowsUpdate) for each pane
-    /// that has dirty rows since the last call. This is the tmux-style approach
-    /// where the server renders terminals and sends pre-rendered cells to clients.
-    ///
-    /// Call this after `poll_batch()` to get rendered updates instead of raw bytes.
-    pub fn get_incremental_updates(&mut self) -> Vec<ServerMessage> {
-        let mut updates = Vec::new();
-
-        for (id, pane) in self.panes.iter_mut() {
-            match pane.get_incremental_update() {
-                Ok(Some((rows, cursor, seq))) => {
-                    updates.push(ServerMessage::PaneRowsUpdate {
-                        pane_id: id.clone(),
-                        rows,
-                        cursor,
-                        seq,
-                    });
-                }
-                Ok(None) => {
-                    // No updates for this pane
-                }
-                Err(e) => {
-                    tracing::warn!("Pane {}: get_incremental_update failed: {}", id, e);
-                }
-            }
-        }
-
-        updates
-    }
-
     /// Get full terminal snapshot for a specific pane.
     ///
     /// Used for initial sync when a client connects or when scrollback is requested.
@@ -2347,44 +2306,6 @@ impl Mux {
             .get_mut(pane_id)
             .ok_or_else(|| Error::pane_not_found(pane_id))?;
         pane.scroll(delta)
-    }
-
-    /// Scroll a specific pane and return snapshot with cache rows for smooth scrolling.
-    ///
-    /// This is the main entry point for handling Scroll messages with cache_window.
-    /// Returns (snapshot, cache_rows, cache_start_row, scroll_offset, scrollback_lines).
-    #[allow(clippy::type_complexity)]
-    pub fn scroll_pane_with_cache(
-        &mut self,
-        pane_id: &str,
-        delta: i32,
-        cache_window: u32,
-    ) -> Result<(
-        cas_factory_protocol::TerminalSnapshot,
-        Vec<cas_factory_protocol::CacheRow>,
-        Option<u32>,
-        u32,
-        u32,
-    )> {
-        let pane = self
-            .get_mut(pane_id)
-            .ok_or_else(|| Error::pane_not_found(pane_id))?;
-
-        // Apply scroll
-        pane.scroll(delta)?;
-
-        // Get snapshot with cache rows
-        let (snapshot, cache_rows, cache_start) = pane.create_snapshot_with_cache(cache_window)?;
-        let scroll_offset = pane.scroll_offset();
-        let scrollback_lines = pane.scrollback_lines();
-
-        Ok((
-            snapshot,
-            cache_rows,
-            cache_start,
-            scroll_offset,
-            scrollback_lines,
-        ))
     }
 
     /// Scroll a specific pane and return RowData snapshot with cache rows.

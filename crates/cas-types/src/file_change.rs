@@ -163,12 +163,6 @@ impl FileChange {
             scope: Scope::Project,
         }
     }
-
-    /// Associate this change with a git commit
-    pub fn link_commit(&mut self, commit_hash: String) {
-        self.commit_hash = Some(commit_hash);
-        self.committed_at = Some(Utc::now());
-    }
 }
 
 #[cfg(test)]
@@ -197,27 +191,5 @@ mod tests {
             "DELETED".parse::<ChangeType>().unwrap(),
             ChangeType::Deleted
         );
-    }
-
-    #[test]
-    fn test_link_commit() {
-        let mut fc = FileChange::new(
-            "fc-test".to_string(),
-            "session-1".to_string(),
-            "agent-1".to_string(),
-            "repo".to_string(),
-            "file.rs".to_string(),
-            ChangeType::Created,
-            "Write".to_string(),
-            "hash123".to_string(),
-        );
-
-        assert!(fc.commit_hash.is_none());
-        assert!(fc.committed_at.is_none());
-
-        fc.link_commit("abc123def".to_string());
-
-        assert_eq!(fc.commit_hash, Some("abc123def".to_string()));
-        assert!(fc.committed_at.is_some());
     }
 }

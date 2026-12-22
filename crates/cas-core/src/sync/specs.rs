@@ -228,15 +228,6 @@ impl SpecSyncer {
         Ok(report)
     }
 
-    /// Remove a specific spec file
-    pub fn remove_spec(&self, spec_id: &str) -> Result<(), CoreError> {
-        let filepath = self.target_dir.join(format!("{spec_id}.md"));
-        if filepath.exists() {
-            fs::remove_file(filepath)?;
-        }
-        Ok(())
-    }
-
     /// Get the target directory path
     pub fn target_dir(&self) -> &Path {
         &self.target_dir
@@ -395,21 +386,6 @@ mod tests {
 
         assert_eq!(report.removed, 1);
         assert!(!target.join("spec-stale.md").exists());
-    }
-
-    #[test]
-    fn test_remove_spec() {
-        let temp = TempDir::new().unwrap();
-        let target = temp.path().join("specs");
-        let syncer = SpecSyncer::new(target.clone());
-
-        // Create a spec file
-        fs::create_dir_all(&target).unwrap();
-        fs::write(target.join("spec-001.md"), "content").unwrap();
-
-        // Remove it
-        syncer.remove_spec("spec-001").unwrap();
-        assert!(!target.join("spec-001.md").exists());
     }
 
     #[test]

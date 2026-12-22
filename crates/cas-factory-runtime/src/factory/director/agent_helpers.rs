@@ -11,9 +11,6 @@ use ratatui::prelude::Color;
 use super::data::DirectorData;
 use crate::theme::{Icons, MinionsIcons, Palette};
 
-/// Agents with no heartbeat for this many seconds are considered disconnected.
-pub const HEARTBEAT_TIMEOUT_SECS: i64 = 300;
-
 /// Returns the number of seconds since the agent's last heartbeat,
 /// or `i64::MAX` if no heartbeat has been recorded.
 pub fn heartbeat_age_secs(agent: &cas_factory::AgentSummary) -> i64 {
@@ -25,7 +22,7 @@ pub fn heartbeat_age_secs(agent: &cas_factory::AgentSummary) -> i64 {
 
 /// Whether the agent should be treated as disconnected.
 pub fn is_disconnected(agent: &cas_factory::AgentSummary) -> bool {
-    heartbeat_age_secs(agent) > HEARTBEAT_TIMEOUT_SECS
+    heartbeat_age_secs(agent) > cas_runtime::agent_liveness::RECLAIM_STALE_SECS
 }
 
 /// Resolve the status icon string and color for an agent.

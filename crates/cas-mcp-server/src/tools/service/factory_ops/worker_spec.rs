@@ -2,23 +2,6 @@
 
 use super::*;
 
-/// Heartbeat age at which a worker is escalated to **dead** in the
-/// supervisor-facing render: hard `[DEAD]` label + transcript-path
-/// surfacing so the supervisor can salvage the last in-flight tool call.
-///
-/// Two-band model (cas-8240): `WORKER_STALE_SECS` (30s) drives the
-/// opportunistic prune and a lighter-weight `[stale]` indicator on any
-/// worker that slipped past the prune (e.g. `mark_stale` hit a DB lock).
-/// `WORKER_DEAD_SECS` (75s) gates the more expensive `[DEAD]` + transcript
-/// emission so tokio scheduler jitter or a missed 30s daemon tick cannot
-/// produce false-positive DEAD labels that train supervisors to distrust
-/// the signal. Picked at 2.5× the stale threshold: gives the daemon one
-/// full heartbeat interval of grace past the prune window before the
-/// render escalates, which in practice means a worker has to have
-/// missed at least two consecutive heartbeats before we surface it as
-/// dead.
-pub(crate) const WORKER_DEAD_SECS: i64 = 75;
-
 /// Shared event-store freshness window for the supervisor's worker views.
 ///
 /// `worker_status` and `worker_activity` both answer whether a worker has

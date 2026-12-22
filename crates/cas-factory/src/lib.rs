@@ -43,7 +43,7 @@ pub use changes::{FileChangeInfo, GitFileStatus, SourceChangesInfo};
 pub use config::{
     AiEnrichmentConfig, AutoPromptConfig, DEFAULT_STALL_THRESHOLD_SECS,
     DEFAULT_SUPERVISOR_STALL_AFTER_SECS, EpicState, FactoryConfig,
-    NotifyBackend, NotifyConfig,
+    NotifyBackend, NotifyConfig, agent_stall_threshold_secs, effective_stall_threshold_secs,
 };
 pub use core::{FactoryCore, FactoryError, FactoryEvent, PaneId, PaneInfo, Result};
 pub use director::{

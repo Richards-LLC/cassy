@@ -41,7 +41,8 @@ impl CasService {
                 .filter(|agent| agent.id == id || agent.name == id)
                 .max_by_key(|agent| (agent.id == id, agent.last_heartbeat, agent.registered_at))
                 .ok_or_else(|| Self::error(ErrorCode::INVALID_PARAMS, format!("No worker {id:?} in scope")))?;
-            let liveness = worker_liveness_for_agent(&self.inner.cas_root, &agent, now, stall_secs);
+            let liveness = worker_liveness_for_agent(&self.inner.cas_root, &agent, now,
+                cas_factory::agent_stall_threshold_secs(&agent, stall_secs));
             let row = if req.summary == Some(true) && req.full != Some(true) {
                 liveness.summary(&agent.name)
             } else {
@@ -216,13 +217,7 @@ impl CasService {
         // observable activity past the threshold — the same signal the
         // director uses for the `WorkerStalled` auto-nudge/escalation, now
         // surfaced for a supervisor manually polling `worker_status`.
-        let stall_threshold_secs: i64 = {
-            use crate::config::Config;
-            Config::load(&self.inner.cas_root)
-                .unwrap_or_default()
-                .factory()
-                .stall_threshold_secs as i64
-        };
+        // Each row scales it to that worker's effort, as the director does.
         let context_recycle_threshold_percent: u8 = {
             use crate::config::Config;
             Config::load(&self.inner.cas_root)
@@ -235,8 +230,13 @@ impl CasService {
         // activity" line in worker_status. A worker in the investigation phase
         // emits checkpoint events but no edits; showing "last activity: 45s ago
         // (checkpoint)" is the signal that tells the supervisor NOT to reset.
-        let activity_cutoff =
-            chrono::Utc::now() - chrono::Duration::seconds(WORKER_ACTIVITY_WINDOW_SECS);
+        // The window covers the longest stall window in scope: activity a
+        // high-effort worker is still allowed must not read as none at all.
+        let activity_window = scoped_workers
+            .iter()
+            .map(|agent| cas_factory::agent_stall_threshold_secs(agent, stall_secs))
+            .fold(WORKER_ACTIVITY_WINDOW_SECS, i64::max);
+        let activity_cutoff = chrono::Utc::now() - chrono::Duration::seconds(activity_window);
         let activity_events: Vec<cas_types::Event> = {
             use cas_store::{EventStore, SqliteEventStore};
             SqliteEventStore::open(&self.inner.cas_root)
@@ -1123,7 +1123,10 @@ impl CasService {
                             },
                         )
                     }
-                } else if elapsed >= WORKER_DEAD_SECS {
+                } else if elapsed >= WORKER_DEAD_SECS
+                    && !process_alive_suppressed.contains(&agent.id)
+                    && !active_io_suppressed.contains(&agent.id)
+                {
                     hard_dead_worker_transcript_block(
                         transcript_resolution_for_worker.as_ref(),
                         clone_path.as_deref(),
@@ -1334,10 +1337,8 @@ impl CasService {
                         && !has_active_work
                         && !approval_hang,
                 );
-                let effective_stall_threshold = Application::effective_stall_threshold_secs(
-                    stall_threshold_secs as u64,
-                    worker_effort_from_agent(agent),
-                ) as i64;
+                let effective_stall_threshold =
+                    cas_factory::agent_stall_threshold_secs(agent, stall_secs);
                 let assigned_unstarted_elapsed = assigned_open_task.and_then(|task| {
                     assigned_unstarted_elapsed_secs(
                         task.updated_at,
@@ -1347,13 +1348,20 @@ impl CasService {
                         chrono::Utc::now(),
                     )
                 });
-                let stalled = !approval_hang
+                let mut stalled = !approval_hang
                     && is_worker_stalled(
                         has_in_progress_task,
                         last_activity.map(|(secs, _)| secs),
-                        stall_threshold_secs,
+                        effective_stall_threshold,
                         has_active_work,
                     );
+                // The liveness row owns the verdict: a provider error stays stalled.
+                let waiting = liveness_rows.iter().any(|(name, row)| name == &agent.name
+                    && row.state == super::super::worker_liveness::Liveness::WaitingForInput);
+                let own_tip_wait = (stalled && waiting)
+                    .then(|| own_tip_wait(&self.inner.cas_root, agent, clone_path.as_deref()?.as_ref()))
+                    .flatten();
+                stalled &= own_tip_wait.is_none();
                 // cas-e728 (GH #105): inbox depth is rendered on EVERY row, not
                 // only on a row that already tripped the stall path. The most
                 // common "handed work and did not wake" shape is a worker with
@@ -1380,7 +1388,7 @@ impl CasService {
                 let priority_alert = format_priority_worker_status_alert(
                     stalled,
                     last_activity,
-                    stall_threshold_secs,
+                    effective_stall_threshold,
                     assigned_open_task
                         .zip(assigned_unstarted_elapsed)
                         .map(|(task, elapsed)| {
@@ -1405,6 +1413,8 @@ impl CasService {
                 });
                 let activity_info = if let Some(approval) = approval_info {
                     approval
+                } else if let Some(wait) = own_tip_wait {
+                    format!("\n    {wait}")
                 } else if let Some(alert) = priority_alert {
                     alert
                 } else if !has_in_progress_task {

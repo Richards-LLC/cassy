@@ -106,6 +106,18 @@ fn supervisor_write_permission_request_is_auto_approved_with_cas_root() {
 // Negatives: bypass must stay scoped to factory agents and allowlisted tools.
 // ============================================================================
 
+/// The approval follows the shared role rule: a blank or unknown role is not a
+/// factory agent, and letter case does not matter (cas-9f8e).
+#[test]
+fn only_a_known_role_is_auto_approved_whatever_its_case() {
+    let mut env = TestEnvGuard::new();
+    for (role, approved) in [("", false), ("  ", false), ("reviewer", false), ("Worker", true)] {
+        super::set_role_env(&mut env, Some(role));
+        let out = handle_permission_request(&input_for("Bash", None), None).expect("handler ok");
+        assert_eq!(allow_reason(&out).is_some(), approved, "role {role:?}: {out:?}");
+    }
+}
+
 #[test]
 fn solo_user_permission_request_is_not_auto_approved() {
     // CAS_AGENT_ROLE unset — the handler must fall through. With no

@@ -162,6 +162,43 @@ fn default_true() -> bool {
 /// `events.rs` already tolerates gaps up to 120s for the idle gate).
 pub const DEFAULT_STALL_THRESHOLD_SECS: u64 = 300;
 
+/// The one stall window for a worker (cas-9f8e): every reader that compares
+/// `[factory] stall_threshold_secs` with a worker's silence scales it here.
+///
+/// Scale the base stall threshold by a worker's configured reasoning effort
+/// (cas-09d0). A high/xhigh-effort worker's read-and-think phase routinely
+/// runs longer before producing a checkpoint-class event (file edit, commit,
+/// subagent spawn) than a low/minimal-effort worker's — using one flat
+/// threshold for every worker means the workers most likely to have a long,
+/// legitimate silent-reasoning phase are also the ones most likely to trip a
+/// false stall. `None` (effort unknown/unset) scales as 1.0x, the pre-cas-09d0
+/// behavior.
+pub fn effective_stall_threshold_secs(
+    base_secs: u64,
+    effort: Option<cas_mux::Effort>,
+) -> u64 {
+    let multiplier = match effort {
+        None | Some(cas_mux::Effort::Minimal) | Some(cas_mux::Effort::Low) => 1.0,
+        Some(cas_mux::Effort::Medium) => 1.5,
+        Some(cas_mux::Effort::High) => 2.0,
+        Some(cas_mux::Effort::XHigh) => 3.0,
+        // cas-556a: max has no token ceiling, so a quiet pane is even less
+        // evidence of a stall than at xhigh.
+        Some(cas_mux::Effort::Max) => 4.0,
+    };
+    ((base_secs as f64) * multiplier).round() as u64
+}
+
+/// [`effective_stall_threshold_secs`] for a registered agent, using the effort
+/// recorded at spawn.
+pub fn agent_stall_threshold_secs(agent: &cas_types::Agent, base_secs: i64) -> i64 {
+    let effort = agent
+        .metadata
+        .get("worker_effort")
+        .and_then(|effort| effort.parse().ok());
+    effective_stall_threshold_secs(base_secs.max(0) as u64, effort) as i64
+}
+
 /// Default supervisor-silence window before actionable epic state wakes the
 /// supervisor. This is intentionally distinct from worker stall detection.
 pub const DEFAULT_SUPERVISOR_STALL_AFTER_SECS: u64 = 10 * 60;

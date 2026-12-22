@@ -282,9 +282,6 @@ pub fn recover_expired_leases_for_dead_holders(
     out
 }
 
-/// Heartbeat age within which a same-name row counts as the live worker.
-const LIVE_SUCCESSOR_STALE_SECS: i64 = 600;
-
 /// A different, heartbeating registry row for the same worker: same name
 /// (case-insensitive) and role. A superseded row must never speak for it.
 fn live_successor(agent_store: &dyn AgentStore, agent: &Agent) -> Option<Agent> {
@@ -296,7 +293,7 @@ fn live_successor(agent_store: &dyn AgentStore, agent: &Agent) -> Option<Agent> 
             candidate.id != agent.id
                 && candidate.role == agent.role
                 && candidate.name.eq_ignore_ascii_case(&agent.name)
-                && holder_is_alive(candidate, LIVE_SUCCESSOR_STALE_SECS)
+                && holder_is_alive(candidate, cas_runtime::agent_liveness::LIVE_SUCCESSOR_STALE_SECS)
         })
         .max_by_key(|candidate| (candidate.last_heartbeat, candidate.registered_at))
 }
@@ -330,7 +327,7 @@ fn rehome_leases_to_live_successor(
         let claimed = agent_store.try_claim(
             task_id,
             &live.id,
-            LIVE_SUCCESSOR_STALE_SECS,
+            cas_runtime::agent_liveness::LIVE_SUCCESSOR_STALE_SECS,
             Some("lease moved from a superseded registry row to the live worker (GH #924)"),
         );
         if claimed.is_ok_and(|result| result.is_success()) {
@@ -354,10 +351,9 @@ fn rehome_leases_to_live_successor(
 }
 
 fn holder_is_alive(agent: &Agent, stale_threshold_secs: i64) -> bool {
-    let fresh_heartbeat = matches!(agent.status, AgentStatus::Active | AgentStatus::Idle)
-        && (Utc::now() - agent.last_heartbeat).num_seconds() <= stale_threshold_secs;
-    fresh_heartbeat
-        || (agent.role == AgentRole::Worker && super::agent_liveness::agent_process_is_alive(agent))
+    use super::agent_liveness::{agent_process_is_alive, evaluate_supervision_liveness_with};
+    let process_alive = agent.role == AgentRole::Worker && agent_process_is_alive(agent);
+    evaluate_supervision_liveness_with(agent, process_alive, stale_threshold_secs).is_live()
 }
 
 /// Restore an expired/revoked lease only while its working task is still

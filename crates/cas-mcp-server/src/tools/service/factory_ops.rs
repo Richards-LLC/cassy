@@ -55,7 +55,7 @@ pub use worker_git::*;
 /// Re-exported from [`cas_runtime::agent_liveness`] (cas-e98e single source of
 /// truth). Callers/tests that assert the 30s pin continue to use this
 /// name.
-pub(crate) use cas_runtime::agent_liveness::WORKER_STALE_SECS;
+pub(crate) use cas_runtime::agent_liveness::{WORKER_DEAD_SECS, WORKER_STALE_SECS};
 
 // Process-alive probes live in `agent_liveness` (cas-e98e). Re-export so
 // existing call sites and tests keep compiling.

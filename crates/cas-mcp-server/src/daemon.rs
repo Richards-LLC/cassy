@@ -1896,7 +1896,7 @@ impl EmbeddedDaemon {
                 .get(PPID_STARTTIME_KEY)
                 .and_then(|start| start.parse::<u64>().ok())
                 .map_or_else(
-                    || pid_alive(pid) && !pid_is_zombie(pid),
+                    || pid_alive(pid),
                     |start| pid_matches_fingerprint(pid, start),
                 )
         };

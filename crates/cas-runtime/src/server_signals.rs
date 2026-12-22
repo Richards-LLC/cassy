@@ -50,21 +50,25 @@ pub fn ignore_sigpipe_for_server() {
 /// shared `cas serve` daemon stops faking fresh heartbeats for a Claude Code
 /// client that has already died.
 ///
+/// This is the one answer to "is this PID alive?" (cas-9f8e). PID 0 and values
+/// above `i32::MAX` are never alive: `kill` would read them as a process group.
+/// A Linux process that exited and awaits reaping is dead too.
+///
 /// On Unix, sends signal 0 via `libc::kill` — returns false on ESRCH (no such
 /// process). On non-Unix, falls back to `true` (best-effort; liveness gating
 /// is only observed to matter on Linux factory hosts today).
 #[cfg(unix)]
 pub fn pid_alive(pid: u32) -> bool {
+    let Some(raw_pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0) else {
+        return false;
+    };
     // kill(pid, 0) performs the permission/existence check without delivering
     // a signal. errno == ESRCH (3) means the process is gone. EPERM means it
     // exists but we can't signal it — still alive, so return true.
     // Safety: `libc::kill` with signal 0 has no side effects on the target.
-    let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    if rc == 0 {
-        return true;
-    }
-    let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-    errno != libc::ESRCH
+    let exists = unsafe { libc::kill(raw_pid, 0) } == 0
+        || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
+    exists && !pid_is_zombie(pid)
 }
 
 #[cfg(not(unix))]
@@ -363,6 +367,24 @@ mod tests {
             assert_eq!(stat_state_is_dead(&raw), dead, "{raw}");
             assert_eq!(parse_starttime_from_stat(&raw), Some(4242), "{raw}");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pid_zero_out_of_range_and_unreaped_pids_are_not_alive_cas_9f8e() {
+        assert!(pid_alive(std::process::id()));
+        assert!(!pid_alive(0), "kill(0, 0) probes the caller's own process group");
+        assert!(!pid_alive(u32::MAX), "kill(-1, 0) probes every process");
+        let mut child = crate::bounded_process::Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !pid_is_zombie(pid) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let (zombie, alive) = (pid_is_zombie(pid), pid_alive(pid));
+        child.wait().unwrap();
+        assert!(zombie, "the unreaped child is a zombie");
+        assert!(!alive, "an exited process awaiting its parent is dead");
     }
 
     /// How the forked child wrote to its gone peer.

@@ -61,7 +61,7 @@ pub fn orphan_cleanup_requires_owner_dead_pid_and_old_tree() {
     let root = home.path().join(".claude/teams");
     let live = owned_team_in(home.path(), "live", std::process::id());
     let dead_pid = i32::MAX as u32;
-    assert!(!daemon_pid_alive(dead_pid));
+    assert!(!cas_runtime::process_liveness::pid_alive(dead_pid));
     let dead = owned_team_in(home.path(), "dead", dead_pid);
     let socket = owned_team_in(home.path(), "socket", dead_pid);
     std::fs::create_dir_all(home.path().join(".cas")).unwrap();

@@ -42,24 +42,6 @@ pub fn record_worker_activity(
     Ok(())
 }
 
-/// cas-e98e: lightweight PID liveness for FACTORY pane reconciliation.
-/// Linux: `/proc/<pid>` exists. Other platforms: conservatively false
-/// (no false "live" without a real probe).
-fn agent_pid_looks_alive(pid: Option<u32>) -> bool {
-    let Some(pid) = pid else {
-        return false;
-    };
-    #[cfg(target_os = "linux")]
-    {
-        std::path::Path::new(&format!("/proc/{pid}")).exists()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = pid;
-        false
-    }
-}
-
 /// Cached store handles to avoid re-opening on every refresh cycle.
 ///
 /// Each `open()` call does path canonicalization + global hashmap lookup.
@@ -726,7 +708,7 @@ impl DirectorData {
                 }
                 match a.status {
                     AgentStatus::Active | AgentStatus::Idle => true,
-                    AgentStatus::Stale => agent_pid_looks_alive(a.pid),
+                    AgentStatus::Stale => a.pid.is_some_and(recorded_pid_alive),
                     _ => false,
                 }
             })
@@ -793,7 +775,7 @@ impl DirectorData {
                 // Surface process-alive Stale rows as Active so icons/counts
                 // match worker_status dual-signal (cas-e98e).
                 let display_status =
-                    if a.status == AgentStatus::Stale && agent_pid_looks_alive(a.pid) {
+                    if a.status == AgentStatus::Stale && a.pid.is_some_and(recorded_pid_alive) {
                         AgentStatus::Active
                     } else {
                         a.status
@@ -1230,10 +1212,12 @@ fn load_merge_pipelines(cas_dir: &Path, tasks: &[Task]) -> MergePipelines {
     MergePipelines { states, stalled }
 }
 
-/// Cross-platform liveness probe for the `process_id` recorded in an in-flight
-/// merge receipt. Excludes zombies on Linux and rejects non-positive PIDs so
+/// Cross-platform liveness probe for a recorded PID: an in-flight merge
+/// receipt's `process_id` or an agent row's `pid`. Follows the rule of
+/// `cas_runtime::process_liveness::pid_alive`, which this lower layer cannot
+/// call. Excludes zombies on Linux and rejects non-positive PIDs so
 /// `kill(0, 0)` / `kill(-1, 0)` can never execute.
-fn receipt_pid_alive(pid: u32) -> bool {
+fn recorded_pid_alive(pid: u32) -> bool {
     let Ok(pid) = i32::try_from(pid) else {
         return false;
     };
@@ -1455,7 +1439,7 @@ fn load_in_flight_merge_receipts(
         // authoritatively owns verification_dispatches + verification-queued-merges).
         // For `held`, ignore holds owned by Steps 1/3 and non-automatic holds
         // (G-92, G-172, G-104, bare ci_pending).
-        let live_process = || receipt.process_id.is_some_and(receipt_pid_alive)
+        let live_process = || receipt.process_id.is_some_and(recorded_pid_alive)
             && receipt_is_fresh_in_memory(receipt_at, task.updated_at, now);
         let is_live = match (receipt.state.as_str(), receipt.reason.as_deref()) {
             ("held", Some("delivery_pr_merge_queued")) => {

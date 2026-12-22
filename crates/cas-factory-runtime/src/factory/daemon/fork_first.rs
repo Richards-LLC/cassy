@@ -337,7 +337,7 @@ impl DaemonInitPhase {
                     {
                         // Check if the Claude Code process is still running
                         if let Some(ppid) = agent.ppid {
-                            if !is_process_running(ppid) {
+                            if !cas_runtime::process_liveness::pid_alive(ppid) {
                                 // Process dead - clean up this stale agent
                                 if let Err(e) = agent_store.graceful_shutdown(&agent.id) {
                                     tracing::warn!(
@@ -673,23 +673,4 @@ impl DaemonInitPhase {
         }
         Ok(())
     }
-}
-
-/// Check if a process is running by PID
-#[cfg(unix)]
-fn is_process_running(pid: u32) -> bool {
-    // Use kill -0 to check if process exists (sends no signal, just checks)
-    Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
-#[cfg(not(unix))]
-fn is_process_running(_pid: u32) -> bool {
-    // On non-Unix, assume running if we have the PID
-    true
 }

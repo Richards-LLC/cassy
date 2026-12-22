@@ -513,13 +513,9 @@ pub fn delivery_anchor(repo: &Path, task: &Task) -> Option<String> {
 
 fn delivery_anchor_with<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path, task: &Task) -> Option<String> {
     if !matches!(task.status, cas_types::TaskStatus::Closed | cas_types::TaskStatus::Cancelled)
-        && let Some(branch) = task.deliverables.parked_branch.clone()
-            .or_else(|| task.deliverables.factory_branch_start.as_ref().map(|start| start.branch.clone()))
-            .or_else(|| evidence.delivery_branch(repo, task))
+        && let Some(tip) = evidence.delivery_tip(repo, task)
     {
-        if let Some(tip) = evidence.delivery_tip(repo, task, &branch) {
-            return Some(tip);
-        }
+        return Some(tip);
     }
     task.deliverables
         .factory_branch_anchor

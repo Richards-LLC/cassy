@@ -627,7 +627,8 @@ fn render_snapshot(
                 continue;
             }
         };
-        let held = state.get("merge_hold").filter(|hold| !hold.is_null());
+        let held = cas_types::TaskMergeHold::recorded(&state)
+            .filter(|hold| hold.covers(task, chrono::Utc::now()));
         let held_automatically = has_notices
             && task.status == TaskStatus::AwaitingMerge
             && merge_held_automatically(&db, has_dispatches, root, &task.id)?;
@@ -636,13 +637,7 @@ fn render_snapshot(
         } else if repair_active {
             Some("changes requested")
         } else {
-            held.filter(|hold| {
-                hold["until"]
-                    .as_str()
-                    .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-                    .is_none_or(|at| at > chrono::Utc::now())
-            })
-            .and_then(|hold| hold["reason"].as_str())
+            held.as_ref().map(|hold| hold.reason.as_str())
             .or_else(|| held_automatically.then_some("held, continues automatically"))
         };
         if let Some(reason) = reason {

@@ -279,7 +279,7 @@ pub(super) fn run_factory_branch_merge_gate_inner(
         && task_changed_hands(task)
         && branch_ref.is_none()
         && task.deliverables.factory_branch_anchor.is_none()
-        && (assignee.is_some() || !has_recorded_code_delivery(task))
+        && (assignee.is_some() || !task.deliverables.has_recorded_delivery())
         && task.execution_note.as_deref() != Some("no-code")
         && attribution.receipt.is_none()
     {
@@ -1376,6 +1376,15 @@ pub(crate) fn parked_delivery_head(
         return Ok(delivery_branch_tip(repo_path, task, &branch));
     }
     Ok(None)
+}
+
+/// The live tip of the branch close measures for `task`: its delivery tip.
+pub fn delivery_tip(repo: &std::path::Path, task: &Task) -> Option<String> {
+    let branch = match task.assignee.as_deref() {
+        Some(assignee) => close_measured_factory_branch(repo, task, assignee),
+        None => task_delivery_branch(repo, task)?,
+    };
+    delivery_branch_tip(repo, task, &branch)
 }
 
 pub fn delivery_branch_tip(repo: &std::path::Path, task: &Task, branch: &str) -> Option<String> {

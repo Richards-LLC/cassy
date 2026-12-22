@@ -41,13 +41,7 @@ pub fn delivered_head(
     {
         return Some(receipt);
     }
-    let branch = task
-        .assignee
-        .as_deref()
-        .map(|assignee| super::close_ops::close_measured_factory_branch(repo, task, assignee))
-        .or_else(|| super::close_ops::task_delivery_branch(repo, task));
-    if let Some(tip) = branch.as_deref()
-        .and_then(|branch| super::close_ops::delivery_branch_tip(repo, task, branch))
+    if let Some(tip) = super::close_ops::delivery_tip(repo, task)
     {
         return Some(tip);
     }

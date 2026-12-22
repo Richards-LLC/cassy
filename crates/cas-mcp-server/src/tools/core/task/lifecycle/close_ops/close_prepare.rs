@@ -1515,7 +1515,7 @@ impl CasCore {
             && task.execution_note.as_deref() != Some("no-code")
             // A legacy worktree alone locates a checkout; it does not bind
             // a factory delivery or declare an integration target.
-            && (has_recorded_code_delivery(&task)
+            && (task.deliverables.has_recorded_delivery()
                 || task.deliverables.work_target.is_some()
                 || req.commit_receipt.is_some())
             && has_delivery_to_measure(&task)

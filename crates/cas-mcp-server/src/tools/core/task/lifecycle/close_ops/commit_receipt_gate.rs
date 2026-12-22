@@ -100,20 +100,7 @@ pub fn commit_is_merged_into_parent(
     commit_ish: &str,
     parent_branch: &str,
 ) -> bool {
-    if commit_ish.is_empty() || !is_safe_git_refname(parent_branch) {
-        return false;
-    }
-    // Reject option-injection on the commit-ish too (full SHAs are fine;
-    // leading `-` is not a valid commit ref for our purposes).
-    if commit_ish.starts_with('-') {
-        return false;
-    }
-    if git_commit_is_ancestor(repo_path, commit_ish, parent_branch) {
-        return true;
-    }
-    let origin_parent = format!("origin/{parent_branch}");
-    git_ref_exists(repo_path, &origin_parent)
-        && git_commit_is_ancestor(repo_path, commit_ish, &origin_parent)
+    crate::git_evidence::landed(repo_path, commit_ish, parent_branch).is_some()
 }
 
 /// Observe a plain supervisor Git merge on the declared target, including

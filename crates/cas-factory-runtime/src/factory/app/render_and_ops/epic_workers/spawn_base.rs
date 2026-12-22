@@ -1107,15 +1107,8 @@ pub(super) fn epic_has_no_task_deliveries(
                 });
         let d = &task.deliverables;
         belongs
-            && (!d.files_changed.is_empty()
-                || d.commit_hash.is_some()
-                || d.merge_commit.is_some()
-                || d.factory_branch_anchor.is_some()
-                || !d.historical_factory_branch_anchors.is_empty()
+            && (d.has_recorded_delivery()
                 || d.delivery_pr_number.is_some()
-                || d.delivery_pr_merge_commit.is_some()
-                || d.parked_branch.is_some()
-                || d.integration_batch.is_some()
                 || !d.handoff_branches.is_empty()
                 || d.green_merge_commit.is_some())
     }))

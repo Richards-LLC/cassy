@@ -43,7 +43,7 @@ impl CasCore {
             && task.execution_note.as_deref() == Some("no-code")
             && task.deliverables.work_target.is_none()
             && task.deliverables.work_target_cleared
-            && lifecycle::close_ops::has_recorded_code_delivery(&task);
+            && task.deliverables.has_recorded_delivery();
         let original_updated_at = task.updated_at;
         let reason = proof_scope_fix_reason.map(str::trim).unwrap_or_default();
         if reason.is_empty() {
@@ -335,7 +335,7 @@ impl CasCore {
         // A missing lane with no recorded delivery needs only the target
         // clear; it has no source boundary to resolve or retire.
         let artifact_scope_audit = if target_repo.is_some_and(|repo| repo.trim().is_empty())
-            && lifecycle::close_ops::has_recorded_code_delivery(&task)
+            && task.deliverables.has_recorded_delivery()
         {
             let context = task.deliverables.work_target.as_ref()
                 .or_else(|| task.deliverables.factory_branch_start.as_ref().map(|start| &start.work_target))

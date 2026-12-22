@@ -1111,6 +1111,20 @@ pub struct TaskMergeHold {
     pub anchor: String,
 }
 
+impl TaskMergeHold {
+    /// The hold recorded in a task's execution `state`, if it is readable.
+    pub fn recorded(state: &serde_json::Value) -> Option<Self> {
+        serde_json::from_value(state.get("merge_hold")?.clone()).ok()
+    }
+
+    /// Whether this hold still covers `task`'s parked delivery at `now`. A
+    /// lapse, or a re-park at another anchor, makes it actionable again.
+    pub fn covers(&self, task: &Task, now: DateTime<Utc>) -> bool {
+        self.until > now
+            && task.deliverables.factory_branch_anchor.as_deref() == Some(self.anchor.as_str())
+    }
+}
+
 /// Supervisor ownership of an unchanged worker blocker. The ask is a bounded
 /// fingerprint, not a second copy of the conversation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1527,6 +1541,19 @@ impl TaskDeliverables {
         self.declined_factory_branch_anchors
             .as_deref()
             .unwrap_or(&self.historical_factory_branch_anchors)
+    }
+
+    /// Whether a delivery is recorded: code, a commit, a merge, a parked
+    /// branch or an integration batch. It survives a deleted lane.
+    pub fn has_recorded_delivery(&self) -> bool {
+        !self.files_changed.is_empty()
+            || self.commit_hash.is_some()
+            || self.merge_commit.is_some()
+            || self.delivery_pr_merge_commit.is_some()
+            || self.factory_branch_anchor.is_some()
+            || !self.historical_factory_branch_anchors.is_empty()
+            || self.parked_branch.is_some()
+            || self.integration_batch.is_some()
     }
 
     /// Missing admission predates the distinction and retains green semantics.

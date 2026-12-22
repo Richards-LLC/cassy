@@ -389,12 +389,8 @@ mod batch_evidence {
             repo_context::resolve_default_branch(repo)
         }
 
-        fn delivery_branch(&self, repo: &Path, task: &Task) -> Option<String> {
-            close_ops::task_delivery_branch(repo, task)
-        }
-
-        fn delivery_tip(&self, repo: &Path, task: &Task, branch: &str) -> Option<String> {
-            close_ops::delivery_branch_tip(repo, task, branch)
+        fn delivery_tip(&self, repo: &Path, task: &Task) -> Option<String> {
+            close_ops::delivery_tip(repo, task)
         }
 
         fn owns_tip(&self, repo: &Path, task: &Task, branch: &str, tip: &str) -> bool {

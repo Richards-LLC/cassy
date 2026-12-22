@@ -1544,7 +1544,7 @@ impl CasCore {
                     data: None,
                 })?;
                 for child in &children {
-                    epic_has_recorded_delivery |= has_recorded_code_delivery(child);
+                    epic_has_recorded_delivery |= child.deliverables.has_recorded_delivery();
                     let receipt = cas_store::get_latest_worker_delivery(&self.cas_root, &child.id)
                         .map_err(|error| McpError {
                             code: ErrorCode::INTERNAL_ERROR,
@@ -1610,7 +1610,7 @@ impl CasCore {
                     // or explicitly supplied delivery on the ordinary path.
                     if task.execution_note.as_deref() == Some("no-code")
                         && !tip_is_task_delivery
-                        && !has_recorded_code_delivery(&task)
+                        && !task.deliverables.has_recorded_delivery()
                     {
                         return task_attribution::identified_paths(
                             proof_repo,
@@ -1844,7 +1844,7 @@ impl CasCore {
             let required_platform = if no_code_without_own_commits
                 && !effective_has_reviewable
                 && changed_paths.is_empty()
-                && !has_recorded_code_delivery(&task)
+                && !task.deliverables.has_recorded_delivery()
                 && task.labels.iter().any(|label| label == "proof-platform:linux")
             {
                 "Linux"

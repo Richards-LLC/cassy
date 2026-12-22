@@ -14,7 +14,7 @@ use crate::{
 };
 use crate::error::CasError;
 use crate::store::TaskStore;
-use cas_store::DependencyRemoval;
+use cas_store::{DependencyRemoval, wait_budget};
 use crate::types::{Dependency, DependencyType};
 
 #[derive(Debug, Deserialize)]
@@ -367,13 +367,18 @@ impl CloudSyncer {
         // envelope itself when no watermark was sent, otherwise one extra
         // `types=task_dependencies` request, taken on an interval.
         let snapshot = if incremental {
-            match self.due_dependency_reconcile(team_id, current_project_id)?
+            let due = self.due_dependency_reconcile(team_id, current_project_id)?
                 || pending_operations
                     .values()
                     .any(|row| row.last_reason.as_deref() == Some("orphan_dependency")
                         || (row.retry_count < self.config.max_retries
-                            && row.last_reason.as_deref().is_some_and(crate::sync_queue::dependency_repair_reason)))
-            {
+                            && row.last_reason.as_deref().is_some_and(crate::sync_queue::dependency_repair_reason)));
+            if due {
+                // This pass may settle what made the comparison due. Without the
+                // time of the last one, it stays due until a pass finishes.
+                self.queue.delete_metadata(&dependency_reconcile_key(team_id, current_project_id))?;
+            }
+            match due {
                 false => None,
                 true => match self.fetch_dependency_snapshot(team_id, current_project_id) {
                     Ok(raw_snapshot) => {
@@ -589,10 +594,13 @@ impl CloudSyncer {
             }
         }
 
-        self.queue.set_metadata(
-            &dependency_reconcile_key(team_id, current_project_id),
-            &Utc::now().to_rfc3339(),
-        )?;
+        // A pass that met a busy database is repeated, and compares again.
+        if !wait_budget::gave_up_busy() {
+            self.queue.set_metadata(
+                &dependency_reconcile_key(team_id, current_project_id),
+                &Utc::now().to_rfc3339(),
+            )?;
+        }
         // Follow the cloud's 90-day tombstone horizon so the ledger cannot
         // outlive the server's own memory of the delete.
         let _ = self.queue.prune_dependency_tombstones(Utc::now());

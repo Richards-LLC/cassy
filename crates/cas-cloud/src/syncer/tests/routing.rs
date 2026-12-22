@@ -1069,6 +1069,95 @@ async fn a_refused_queue_write_is_named_and_the_pull_goes_on() {
     assert_eq!(rules.get("rule-later").unwrap().content, "cloud");
 }
 
+/// cas-0b93: the first pass used up its reason to ask for everything, so the
+/// repeat asked only for newer rows and moved the position past the others. A
+/// team pull that starts incremental must not ask for everything on a repeat:
+/// it would put old Cloud rows over newer local ones.
+#[tokio::test]
+async fn a_busy_repeat_asks_for_what_the_first_pass_asked_for() {
+    use crate::store::TaskStore;
+    use crate::types::{Entry, Task};
+    const STARTED_AT: &str = "2026-12-01T00:00:00Z";
+    for (team, reason) in [(false, "conflict"), (true, "conflict"), (true, "quarantine"), (true, "")] {
+        let rig = PullRig::new(team, &()).await;
+        let mut task = Task::new("cas-park".into(), "parked".into());
+        task.origin_project = Some(PullRig::PROJECT.into());
+        task.status = TaskStatus::AwaitingMerge;
+        let mut body = serde_json::json!({"pulled_at": PULLED_AT});
+        match reason {
+            "conflict" => {
+                crate::store::SyncingTaskStore::new(rig.tasks.clone(), rig.queue.clone())
+                    .with_cloud_config(rig.cloud_config())
+                    .add(&task)
+                    .unwrap();
+                rig.sql("UPDATE sync_queue SET last_reason = 'revision_conflict';");
+                let mut wire = PullRig::owned(&task);
+                wire["revision"] = serde_json::json!("8");
+                body["tasks"] = serde_json::json!([wire]);
+            }
+            "quarantine" => {
+                rig.queue.quarantine_row("task", "cas-hidden", "test").unwrap();
+            }
+            // This pull itself quarantines a row, which is a reason for the next one.
+            _ => {
+                let mut foreign = PullRig::owned(&task);
+                foreign["origin_project"] = serde_json::json!("elsewhere");
+                foreign["project_id"] = serde_json::json!("elsewhere");
+                body["tasks"] = serde_json::json!([foreign]);
+            }
+        }
+        let mut entry = PullRig::owned(Entry::new("mem-busy".into(), "cloud".into()));
+        entry["revision"] = serde_json::json!("8");
+        body["entries"] = serde_json::json!([entry]);
+        rig.answer([body]);
+        rig.queue.set_metadata(&rig.position_key(), STARTED_AT).unwrap();
+        rig.queue.with_connection(|conn| super::pull_rig::busy_once(conn,
+            "CREATE TEMP TRIGGER busy BEFORE INSERT ON sync_revisions WHEN NEW.entity_type = 'entry'
+             BEGIN SELECT busy_once('revision'); END;"));
+        let result = rig.pull();
+        assert_eq!(result.errors, Vec::<String>::new(), "team={team} {reason}");
+        assert_eq!(rig.queue.revision(crate::EntityType::Entry, "mem-busy").unwrap(), Some(8));
+        assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
+        let asked: Vec<bool> =
+            rig.pull_queries().await.iter().map(|query| query.contains("since=")).collect();
+        assert_eq!(asked, [reason.is_empty(); 2], "team={team} {reason}");
+        if !reason.is_empty() {
+            rig.pull();
+            let last = rig.pull_queries().await.pop().unwrap();
+            assert!(last.contains(PULLED_AT), "team={team} {reason}: asked for everything again: {last}");
+        }
+    }
+}
+
+/// cas-0b93: a comparison that met a busy database counted as done, so the
+/// repeat skipped it and the dependency stayed missing for six hours.
+#[tokio::test]
+async fn a_busy_dependency_comparison_runs_again() {
+    use crate::types::{Dependency, DependencyType, Task};
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        for id in ["cas-a", "cas-b"] {
+            let mut task = Task::new(id.into(), id.into());
+            task.origin_project = Some(PullRig::PROJECT.into());
+            rig.tasks.add(&task).unwrap();
+        }
+        let edge = Dependency::new("cas-a".into(), "cas-b".into(), DependencyType::Blocks);
+        let nothing_newer = serde_json::json!({"task_dependencies": [], "pulled_at": PULLED_AT});
+        let snapshot = serde_json::json!({"task_dependencies": [PullRig::owned(edge)]});
+        rig.answer([nothing_newer.clone(), snapshot.clone(), nothing_newer, snapshot]);
+        rig.queue.set_metadata(&rig.position_key(), "2026-12-01T00:00:00Z").unwrap();
+        let shared = cas_store::shared_db::shared_connection(&rig.root.join("cas.db")).unwrap();
+        super::pull_rig::busy_once(&shared.lock().unwrap(),
+            "CREATE TEMP VIEW tasks AS SELECT * FROM main.tasks
+             WHERE id != 'cas-b' OR NOT busy_once('endpoint');");
+        let result = rig.pull();
+        shared.lock().unwrap().execute_batch("DROP VIEW temp.tasks;").unwrap();
+        assert_eq!(result.errors, Vec::<String>::new(), "team={team}");
+        assert_eq!(rig.tasks.list_dependencies(None).unwrap().len(), 1, "team={team}");
+        assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
+    }
+}
+
 /// cas-575b: a pulled task was overwritten before its unpushed text was
 /// journaled, so a failed journal write left that text nowhere once Cloud
 /// refused the queued push.

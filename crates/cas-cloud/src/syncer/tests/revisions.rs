@@ -703,6 +703,9 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
             open_skill_store_local(&root).unwrap().as_ref()).unwrap()
     };
     let row = |id: &str| queue.list_all(10).unwrap().into_iter().find(|row| row.entity_id == id).unwrap();
+    // cas-0b93: this write came after the busy check, so the row was parked.
+    queue.with_connection(|conn| super::pull_rig::busy_once(conn,
+        "CREATE TEMP TRIGGER busy BEFORE INSERT ON sync_revisions BEGIN SELECT busy_once('recovery'); END;"));
 
     // The reported state: both pushes refused, the pull finds nothing newer.
     assert_eq!(push().pushed_entries, 0);
@@ -738,5 +741,6 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
             && !request.url.query_pairs().any(|(key, _)| key == "since"))
         .map(|request| request.url.query().unwrap_or_default().to_string())
         .collect();
-    assert_eq!(scoped, [format!("project_id={PROJECT}&types=entries")], "one scoped read per rejection");
+    let read = format!("project_id={PROJECT}&types=entries");
+    assert_eq!(scoped, [read.clone(), read], "one scoped read per rejection, and one for the busy repeat");
 }

@@ -544,6 +544,13 @@ def harnesses(root, member, manifest):
 
 # Text and snapshot tests that any delivery can break (cas-7834).
 TEXT_HARNESSES = ("integration_contracts", "builtin_archive_portability_test")
+# cas integration suites that test code living in another crate (cas-ca385c0e).
+CRATE_SUITES = {
+    "crates/cas-cloud/": "integration_cloud",
+    "crates/cas-project/src/cloud/": "integration_cloud",
+    "crates/cas-mcp-server/": "integration_factory",
+    "crates/cas-workflow/": "integration_factory",
+}
 # cas-7834: these cost 4 to 10 minutes per delivery and more machine time than
 # they save, so a worker runs them only when their own module changed.
 LANDING_ONLY = re.compile(r"(?:ui|\w+_app_tests)::")
@@ -556,7 +563,8 @@ def lane_split(root, selection):
     `lane` is what the main suite runs: `own` (changed modules, edited suites
     and changed crates) and everything else a scoped plan selected. `worker`
     is the set a worker runs once before hand-in: the unit suite of every
-    directly changed crate, edited suites, and the text and snapshot tests.
+    directly changed crate, the cas suites that test it (CRATE_SUITES), edited
+    suites, and the text and snapshot tests.
     """
     paths = selection["paths"]
     if selection["mode"] != "scoped":
@@ -635,7 +643,8 @@ def lane_split(root, selection):
     if "cas" in crates:
         prove("cas", None, "cli::tests::")
         roots = harnesses(root, *crates["cas"])
-        for target in TEXT_HARNESSES:
+        suites = {suite for prefix, suite in CRATE_SUITES.items() if any(path.startswith(prefix) for path in paths)}
+        for target in (*TEXT_HARNESSES, *sorted(suites)):
             if target in roots:
                 prove("cas", target, *suite_of("cas", roots[target]))
             else:
@@ -935,7 +944,7 @@ def lane(root, args):
         print(f"Not run: {row}")
     for command in split["local"]:
         print(f"Runs them outside the factory: {command}")
-    print("Lane CI runs no Rust tests. The landing run is the first full suite, and the first to run app tests and other crates' tests.")
+    print("Lane CI runs no Rust tests. The landing run is the first full suite, and the first to run app tests and the tests of crates that only use the changed ones.")
     print("Subprocess suites: " + ", ".join(selection.get("subprocess_stems", [])))
     return 0
 

@@ -1,7 +1,10 @@
 pub mod usage_limits;
 mod spawn_names;
 pub mod ui_hooks;
-use ui_hooks::{Application, OrphanReport, SessionMetadata, TrackedProcessGroup};
+use cas_delivery::factory_wire::protocol::SessionMetadata;
+use cas_sessions::orphan_gc::OrphanReport;
+use cas_sessions::process_groups::{self, TrackedProcessGroup};
+use ui_hooks::Application;
 use crate::factory_target_cache::missing_gitdir_checkouts;
 use crate::factory_auth_health::{codex_home_path, installed_codex_version};
 #[cfg(test)]
@@ -64,8 +67,8 @@ pub(crate) use cas_runtime::agent_liveness::agent_process_is_alive;
 use crate::factory_context_reset::claude_project_slug as escaped_project_slug;
 
 fn read_session_metadata(session: &str) -> Option<SessionMetadata> {
-    let raw = std::fs::read_to_string(Application::metadata_path(session)).ok()?;
-    Application::decode_session_metadata(&raw).ok()
+    let raw = std::fs::read_to_string(cas_sessions::session::metadata_path(session)).ok()?;
+    serde_json::from_str::<SessionMetadata>(&raw).ok()
 }
 
 /// Resolve the ref used by `sync_all_workers` without touching worker clones.
@@ -145,13 +148,13 @@ fn resolve_sync_all_workers_target(
     }
 
     if let Some(factory_session) = current_factory_session() {
-        let path = Application::metadata_path(&factory_session);
+        let path = cas_sessions::session::metadata_path(&factory_session);
         let data = std::fs::read_to_string(&path).map_err(|e| {
             format!(
                 "sync_all_workers: cannot validate factory session {factory_session} metadata: {e}"
             )
         })?;
-        let metadata: SessionMetadata = Application::decode_session_metadata(&data).map_err(|e| {
+        let metadata: SessionMetadata = serde_json::from_str::<SessionMetadata>(&data).map_err(|e| {
             format!("sync_all_workers: invalid factory session {factory_session} metadata: {e}")
         })?;
 
@@ -644,7 +647,7 @@ impl CasService {
             && let Ok(repo) = crate::worktree::GitOperations::detect_repo_root(&self.inner.cas_root)
         {
             let focused_branch = ctx.factory_session.as_deref()
-                .and_then(Application::preferred_epic_id)
+                .and_then(cas_sessions::epic_focus::preferred_epic_id_from_session_metadata_named)
                 .and_then(|id| task_store.get(&id).ok())
                 .and_then(|epic| epic.branch);
             retarget_notice = Application::preflight_spawn_base(
@@ -1286,7 +1289,7 @@ impl CasService {
                     "delivery_mode requires an active factory session (CAS_FACTORY_SESSION is not set)",
                 )
             })?;
-            Application::persist_delivery_mode(&Application::metadata_path(session), delivery_mode)
+            cas_sessions::session_metadata::persist_session_metadata_delivery_mode_at(&cas_sessions::session::metadata_path(session), delivery_mode)
                 .map_err(|error| {
                     Self::error(
                         ErrorCode::INTERNAL_ERROR,
@@ -1443,7 +1446,7 @@ impl CasService {
         let release_subject = req.task_id.as_deref()
             .and_then(|id| task_store.get(id).ok())
             .or_else(|| ctx.factory_session.as_deref()
-                .and_then(Application::preferred_epic_id)
+                .and_then(cas_sessions::epic_focus::preferred_epic_id_from_session_metadata_named)
                 .and_then(|id| task_store.get(&id).ok()));
         let release_notice = release_subject.as_ref().map(|subject| {
             crate::tools::core::task::lifecycle::epic_lane::published_release_note(
@@ -2204,7 +2207,7 @@ pub mod test_fixtures {
         tasks.add(&epic).expect("add active epic");
 
         if let Some(daemon_build_hash) = daemon_build_hash {
-            Application::ensure_sessions_dir().expect("create session directory");
+            cas_sessions::session::SessionManager::new().ensure_dir().expect("create session directory");
             let mut metadata = Application::create_metadata(
                 session,
                 std::process::id(),
@@ -2214,7 +2217,7 @@ pub mod test_fixtures {
             );
             metadata.daemon_build_hash = Some(daemon_build_hash.to_string());
             std::fs::write(
-                Application::metadata_path(session),
+                cas_sessions::session::metadata_path(session),
                 serde_json::to_vec(&metadata).expect("encode session metadata"),
             )
             .expect("write session metadata");
@@ -2223,7 +2226,7 @@ pub mod test_fixtures {
         #[cfg(unix)]
         if let Some(pinned_build) = pinned_build {
             use std::os::unix::fs::PermissionsExt;
-            let pin = Application::provisioner_pin_path(session);
+            let pin = cas_sessions::session::provisioner_pin_path(session);
             std::fs::create_dir_all(pin.parent().unwrap()).unwrap();
             std::fs::write(&pin, format!("#!/bin/sh\necho {pinned_build}\n")).unwrap();
             std::fs::set_permissions(&pin, std::fs::Permissions::from_mode(0o755)).unwrap();

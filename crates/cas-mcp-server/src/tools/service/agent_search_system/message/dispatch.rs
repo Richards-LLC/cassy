@@ -465,7 +465,7 @@ impl CasService {
                     return Ok(false);
                 }
 
-                let target_vec = (self.messages().session_targets)(&agent_name)
+                let target_vec = super::delivery::session_targets(&agent_name)
                     .map_err(|_| rusqlite::Error::InvalidQuery)?;
                 if target_vec.is_empty() {
                     return Ok(false);

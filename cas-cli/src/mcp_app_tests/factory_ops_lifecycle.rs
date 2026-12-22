@@ -16,7 +16,9 @@ use crate::mcp::tools::service::factory_ops::shutdown_safety::{
 };
 use crate::mcp::tools::service::factory_ops::process_cleanup::retire_dead_worker_for_shutdown;
 use crate::mcp::tools::service::factory_ops::test_fixtures::{spawn_build_check_case, valid_claude_config};
-use crate::mcp::tools::service::factory_ops::ui_hooks::{Application, SessionMetadata};
+use crate::mcp::tools::service::factory_ops::ui_hooks::Application;
+use cas_delivery::factory_wire::protocol::SessionMetadata;
+use cas_sessions::orphan_gc;
 use crate::mcp::{CasCore, CasService};
 
 fn worker_named(name: &str, id: &str) -> cas_types::Agent {
@@ -83,9 +85,9 @@ fn adopted_fleet_gh1362(
         env.home().to_str(),
     );
     metadata.daemon_pid_starttime = Some(1);
-    Application::ensure_sessions_dir().unwrap();
+    cas_sessions::session::SessionManager::new().ensure_dir().unwrap();
     std::fs::write(
-        Application::metadata_path("dead-session"),
+        cas_sessions::session::metadata_path("dead-session"),
         serde_json::to_vec(&metadata).unwrap(),
     )
     .unwrap();
@@ -223,11 +225,11 @@ async fn older_factory_daemon_build_is_reported_before_spawn_is_queued_gh_1174()
     let mut metadata = serde_json::to_value(metadata).expect("serialize metadata");
     assert!(metadata["daemon_build_hash"].is_string());
     metadata["daemon_build_hash"] = serde_json::json!("older-daemon-build");
-    let provisioner_build = Application::installed_provisioner_build_hash()
+    let provisioner_build = cas_sessions::provisioner::installed_provisioner_build_hash()
         .expect("read the provisioner build id");
-    Application::ensure_sessions_dir().expect("create session directory");
+    cas_sessions::session::SessionManager::new().ensure_dir().expect("create session directory");
     std::fs::write(
-        Application::metadata_path(session),
+        cas_sessions::session::metadata_path(session),
         serde_json::to_vec(&metadata).expect("encode metadata"),
     )
     .expect("write old daemon identity");
@@ -319,7 +321,7 @@ async fn adopted_worker_routes_and_replies_to_current_supervisor_gh1362() {
 async fn adopter_can_reset_only_after_original_daemon_dies_gh1362() {
     let (_env, service, _) = adopted_fleet_gh1362("adopter");
     let other_project = tempfile::tempdir().unwrap();
-    let path = Application::metadata_path("dead-session");
+    let path = cas_sessions::session::metadata_path("dead-session");
     let mut metadata: SessionMetadata =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     metadata.daemon_pid = std::process::id();
@@ -506,7 +508,7 @@ async fn adopter_shutdown_stops_original_worker_process_gh1362() {
         cas_types::AgentStatus::Shutdown
     );
     // Model GC dropping the stopped parent's record after its handle is reaped.
-    Application::untrack_group(&service.inner.cas_root, pid).unwrap();
+    cas_sessions::process_groups::untrack(&service.inner.cas_root, pid).unwrap();
     agents.graceful_shutdown(&unrecorded.id).unwrap();
     let mut own = worker_named("local-worker", "local-id");
     own.factory_session = Some("adopter-session".into());
@@ -689,7 +691,7 @@ fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
         if !process_liveness::pid_alive(orphan_pid) {
             break;
         }
-        let parent_alive = Application::parent_alive(
+        let parent_alive = orphan_gc::parent_state(
             std::fs::read_to_string(format!("/proc/{orphan_pid}/stat"))
                 .ok()
                 .and_then(|stat| {
@@ -701,7 +703,7 @@ fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
                         .ok()
                 })
                 .unwrap_or(1),
-        );
+        ) == orphan_gc::ParentState::Alive;
         if !parent_alive {
             break;
         }
@@ -729,7 +731,7 @@ fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
         .find(|p| p.pid == orphan_pid)
         .expect("planted orphan must be reported");
     assert!(
-        Application::is_reapable(orphan),
+        orphan.disposition.is_reapable(),
         "planted orphan should be reapable, was {:?}",
         orphan.disposition
     );
@@ -738,7 +740,7 @@ fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
     // spared (reported as owned, never reapable).
     let live_entry = report.processes.iter().find(|p| p.pid == live_pgid);
     assert!(
-        live_entry.is_none_or(|p| !Application::is_reapable(p)),
+        live_entry.is_none_or(|p| !p.disposition.is_reapable()),
         "a tracked live worker process must never be reapable: {live_entry:?}"
     );
 

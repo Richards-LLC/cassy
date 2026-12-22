@@ -1755,26 +1755,6 @@ impl HubOpsHooks for HubApplicationHost {
         })
     }
 
-    fn enqueue_supervisor_receipt(
-        &self,
-        cas_dir: &Path,
-        session: &str,
-        text: &str,
-        summary: &str,
-        in_reply_to: Option<i64>,
-        attribution: &MessageAttribution,
-    ) -> Result<cas_store::EnqueueOutcome> {
-        fleet::enqueue_commander_message(
-            cas_dir,
-            session,
-            "supervisor",
-            text,
-            Some(summary),
-            false,
-            in_reply_to,
-            attribution,
-        )
-    }
 }
 
 impl HubBridgeHooks for HubApplicationHost {

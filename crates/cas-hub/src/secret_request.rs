@@ -9,7 +9,7 @@
 use super::*;
 use std::io::Write;
 use std::path::{Path as FsPath, PathBuf};
-use crate::hub::factory_hooks::ops_host;
+use crate::hub::factory_hooks::factory_host;
 use crate::hub::factory_wire::{OperatorTurnKind, valid_secret_name};
 use crate::hub::secret_auto_delete::{self, AutoDelete};
 
@@ -279,8 +279,15 @@ fn save(
         .filter(|row| row.id != notification_id && key.is_some() && cas_store::secret_request_key(row) == key)
         .map(|row| row.id)
         .collect();
-    let reply = ops_host().enqueue_supervisor_receipt(
-        &cas_dir, session, &text, &summary, Some(notification_id), attribution,
+    let reply = cas_sessions::commander_message::enqueue_commander_message(
+        &cas_dir,
+        session,
+        "supervisor",
+        &text,
+        Some(&summary),
+        false,
+        Some(notification_id),
+        attribution,
     )
     .map_err(Refusal::Storage)?;
     for repeat in repeats {

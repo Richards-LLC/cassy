@@ -92,8 +92,7 @@ pub(super) async fn end_session<R: SessionReadModel>(
     }
     let name = session.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        let host = factory_host();
-        let Some(birth) = host.recorded_birth(&name) else {
+        let Some(birth) = cas_sessions::session::SessionManager::new().recorded_birth(&name) else {
             return Ok(None);
         };
         anyhow::ensure!(birth.worker_host.is_none(), "This machine only hosts remote workers.");
@@ -552,11 +551,13 @@ pub(super) async fn session_write_grant<R: SessionReadModel>(
         };
         // The receipt row in the conversation: a verified operator turn.
         let summary = format!("Write access {} for {}", if grant { "granted" } else { "revoked" }, request.task);
-        if let Ok(outcome) = ops_host().enqueue_supervisor_receipt(
+        if let Ok(outcome) = cas_sessions::commander_message::enqueue_commander_message(
             &cas_dir,
             &blocking_session,
+            "supervisor",
             &receipt,
-            &summary,
+            Some(&summary),
+            false,
             None,
             &attribution,
         ) && matches!(outcome, cas_store::EnqueueOutcome::Created(_))

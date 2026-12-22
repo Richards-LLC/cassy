@@ -14,7 +14,7 @@ use super::{
     DaemonExitEvidenceStore, DaemonIdentity, MachineEventBus, ProxyFrame, ProxyFrameKind,
     SessionMultiplexer, ViewerReceiver,
 };
-use crate::hub::factory_hooks::factory_host;
+use cas_sessions::relay_token;
 use crate::hub::factory_wire::{
     COMMANDER_REPLAY_BYTES_PER_PANE, ClientMessage, DaemonMessage, PaneKind, ProtocolCapability,
 };
@@ -253,12 +253,12 @@ type UpstreamSocket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::Mayb
 pub async fn connect_upstream(session: &str, port: u16, hub_root: Option<&std::path::Path>) -> Result<UpstreamSocket> {
     // cas-ca22: present the daemon's relay token, so this connection alone
     // may carry the operator_verified attribution the hub sets.
-    let mut token = hub_root.and_then(|root| factory_host().relay_token(root, session));
+    let mut token = hub_root.and_then(|root| relay_token::read(root, session));
     if token.is_none() {
         tracing::warn!(session, "cas-ca22: no relay token for this daemon; its Commander messages will be stored unverified");
     }
     for retry in [false, true] {
-        let request = factory_host().upstream_request(port, token.as_deref())?;
+        let request = relay_token::upstream_request(port, token.as_deref())?;
         let config = WebSocketConfig {
             max_message_size: Some(COMMANDER_LEGACY_UPSTREAM_MAX_MESSAGE_BYTES),
             max_frame_size: Some(COMMANDER_LEGACY_UPSTREAM_MAX_MESSAGE_BYTES),
@@ -268,7 +268,7 @@ pub async fn connect_upstream(session: &str, port: u16, hub_root: Option<&std::p
             Ok((socket, _)) => return Ok(socket),
             Err(error) => {
                 if !retry && matches!(&error, tokio_tungstenite::tungstenite::Error::Http(response) if response.status() == 401) {
-                    let current = hub_root.and_then(|root| factory_host().relay_token(root, session));
+                    let current = hub_root.and_then(|root| relay_token::read(root, session));
                     if current.is_some() && current != token {
                         // Reexec can rotate between our read and its accept.
                         // Keep this upstream's queued controls while retrying.

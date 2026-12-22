@@ -26,6 +26,7 @@ cas-factory = { path = "../cas-factory" }
 cas-factory-ops = { path = "../cas-factory-ops" }
 cas-workflow = { path = "../cas-workflow" }
 cas-delivery = { path = "../cas-delivery" }
+cas-sessions = { path = "../cas-sessions" }
 anyhow.workspace = true
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"

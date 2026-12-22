@@ -48,7 +48,7 @@ fn classify(saved: SavedRecord, birth: &SessionMetadata) -> Retained {
 
 fn retained(session: &str, device_id: &str, client_ref: &str) -> anyhow::Result<Retained> {
     // One birth owns the name; an older birth's rows are never consulted.
-    let Some(birth) = factory_host().recorded_birth(session) else { return Ok(Retained::Missing) };
+    let Some(birth) = cas_sessions::session::SessionManager::new().recorded_birth(session) else { return Ok(Retained::Missing) };
     let Some(root) = cas_root(&birth) else { return Ok(Retained::Missing) };
     let Some(row) = crate::store::supervisor_commands::read(&root, session, &birth.supervisor.name, device_id, client_ref)? else { return Ok(Retained::Missing) };
     // The daemon skips an unreadable row; so does its reader.

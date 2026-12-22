@@ -24,6 +24,7 @@ members = [
     "crates/cas-factory-ops",
     "crates/cas-workflow",
     "crates/cas-delivery",
+    "crates/cas-sessions",
     "crates/cas-factory-runtime",
     "crates/cas-hooks",
     "crates/cas-mcp-server",

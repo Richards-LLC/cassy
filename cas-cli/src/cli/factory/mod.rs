@@ -2800,16 +2800,6 @@ mod tests {
         assert!(args.start_new);
     }
 
-    #[test]
-    fn test_session_manager_no_sessions() {
-        // Characterization: find_session_for_project returns None when no sessions exist
-        let manager = crate::ui::factory::SessionManager::new();
-        let result = manager
-            .find_session_for_project(None, "/nonexistent/project/path")
-            .unwrap();
-        assert!(result.is_none());
-    }
-
     // ------------------------------------------------------------------
     // cas-c614: single-thread precondition guard tests
     // ------------------------------------------------------------------

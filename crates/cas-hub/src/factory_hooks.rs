@@ -9,11 +9,10 @@ use std::sync::OnceLock;
 use cas_mux::SupervisorCli;
 use serde::Deserialize;
 use serde_json::Value;
-use tokio_tungstenite::tungstenite::handshake::client::Request;
 
-use super::factory_wire::{
-    EndedSession, MessageAttribution, ModelList, SessionInfo, SessionMetadata,
-};
+use super::factory_wire::{MessageAttribution, ModelList};
+#[cfg(feature = "test-support")]
+use super::factory_wire::{SessionInfo, SessionMetadata};
 
 /// A host future that crosses the `dyn` boundary.
 pub type HostFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -69,27 +68,14 @@ pub fn factory_test_host() -> &'static dyn HubFactoryTestHooks {
 }
 
 pub trait HubFactoryHooks: Send + Sync {
-    fn list_sessions(&self) -> io::Result<Vec<SessionInfo>>;
-    fn sessions_with_ends(&self) -> io::Result<(Vec<SessionInfo>, Vec<EndedSession>)>;
-    fn list_sessions_read_only(&self, home: &Path) -> io::Result<Vec<SessionInfo>>;
-    fn recorded_birth(&self, session: &str) -> Option<SessionMetadata>;
-
-    fn relay_token(&self, root: &Path, session: &str) -> Option<String>;
-    fn upstream_request(&self, port: u16, token: Option<&str>) -> anyhow::Result<Request>;
     fn wake_daemon_after_enqueue(&self, root: &Path);
     fn model_list(&self, cli: SupervisorCli, dir: Option<&Path>, gateway_root: Option<&Path>) -> Option<ModelList>;
     fn pick_is_session_only(&self, cli: SupervisorCli) -> bool;
 
-    fn valid_session_name(&self, name: &str) -> bool;
-    fn generate_session_name(&self) -> String;
-    fn metadata_exists(&self, name: &str) -> bool;
-    fn daemon_log_path(&self, name: &str) -> PathBuf;
     #[cfg(target_os = "linux")]
     fn create_daemon_scope(&self, name: &str) -> anyhow::Result<PathBuf>;
     #[cfg(target_os = "linux")]
     fn add_pid(&self, scope: &Path, pid: u32) -> io::Result<()>;
-    #[cfg(target_os = "linux")]
-    fn remove_scope(&self, scope: &Path);
 }
 
 #[cfg(feature = "test-support")]
@@ -154,16 +140,6 @@ pub trait HubOpsHooks: Send + Sync {
         expected: Value,
         attribution: MessageAttribution,
     ) -> HostFuture<'static, Result<Value, FleetOperationError>>;
-
-    fn enqueue_supervisor_receipt(
-        &self,
-        cas_dir: &Path,
-        session: &str,
-        text: &str,
-        summary: &str,
-        in_reply_to: Option<i64>,
-        attribution: &MessageAttribution,
-    ) -> anyhow::Result<cas_store::EnqueueOutcome>;
 }
 
 pub trait HubBridgeHooks: Send + Sync {

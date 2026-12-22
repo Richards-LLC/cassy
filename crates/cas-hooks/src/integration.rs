@@ -115,31 +115,6 @@ pub struct WorkerGitStatus {
     pub pr_url: String,
 }
 
-pub struct OrphanReport {
-    pub processes: Vec<OrphanProcess>,
-    pub servers: Vec<OrphanServer>,
-    pub squatted_ports: Vec<u16>,
-}
-
-impl OrphanReport {
-    pub(super) fn is_empty(&self) -> bool {
-        self.processes.is_empty() && self.servers.is_empty()
-    }
-}
-
-pub struct OrphanProcess {
-    pub pid: u32,
-    pub command: String,
-    pub disposition: &'static str,
-}
-
-pub struct OrphanServer {
-    pub name: String,
-    pub pid: u32,
-    pub session: Option<String>,
-    pub disposition: &'static str,
-}
-
 pub trait HooksHost: Any + Send + Sync {
     fn director_agent_name(&self) -> &'static str;
     fn supervisor_startup_source(&self) -> &'static str;
@@ -192,11 +167,7 @@ pub trait HooksHost: Any + Send + Sync {
     fn claude_config_dir_from(&self, home: &Path, env_config_dir: Option<&str>) -> PathBuf;
     fn reap_stranded_native_inbox_copies(&self, session: &str, own_inbox_names: &[String])
     -> usize;
-    fn scan_factory_orphans(&self, root: &Path) -> OrphanReport;
     fn session_delivery_mode(&self, session: &str) -> Option<cas_types::DeliveryMode>;
-    fn preferred_epic_id_from_session_metadata(&self) -> Option<String>;
-    fn record_supervisor_mcp_call(&self);
-    fn supervisor_actionable_idle_minutes(&self, session: &str) -> Option<u64>;
 
     #[cfg(feature = "mcp-proxy")]
     fn cli_caller(&self, root: Option<&Path>) -> ProxyCaller;
@@ -317,18 +288,6 @@ pub(super) fn reap_stranded_native_inbox_copies(
     own_inbox_names: &[String],
 ) -> usize {
     host().reap_stranded_native_inbox_copies(session, own_inbox_names)
-}
-
-pub(super) fn preferred_epic_id_from_session_metadata() -> Option<String> {
-    host().preferred_epic_id_from_session_metadata()
-}
-
-pub(super) fn record_supervisor_mcp_call() {
-    host().record_supervisor_mcp_call()
-}
-
-pub(super) fn supervisor_actionable_idle_minutes(session: &str) -> Option<u64> {
-    host().supervisor_actionable_idle_minutes(session)
 }
 
 #[cfg(feature = "mcp-proxy")]

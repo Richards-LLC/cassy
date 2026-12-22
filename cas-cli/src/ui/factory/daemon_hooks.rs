@@ -6,7 +6,6 @@ use cas_store::{QueuedPrompt, Reminder};
 use cas_types::Agent;
 use chrono::{DateTime, Local};
 
-use super::MessageAttribution;
 use super::daemon::runtime::{
     delivery::{self, DeliveryHost},
     lifecycle::{self, DaemonLifecycleHooks},
@@ -166,28 +165,6 @@ impl Host for CliHost {
 }
 
 impl DeliveryHost for CliHost {
-    fn enqueue_commander_message_with_client_ref(
-        &self,
-        cas_dir: &Path,
-        factory_session: &str,
-        target: &str,
-        text: &str,
-        summary: Option<&str>,
-        urgent: bool,
-        in_reply_to: Option<i64>,
-        client_ref: Option<&str>,
-        attribution: &MessageAttribution,
-    ) -> anyhow::Result<cas_store::EnqueueOutcome> {
-        fleet::enqueue_commander_message_with_client_ref(
-            cas_dir, factory_session, target, text, summary, urgent, in_reply_to, client_ref,
-            attribution,
-        )
-    }
-
-    fn operator_stamp(&self, attribution: &MessageAttribution) -> cas_store::OperatorStamp {
-        fleet::operator_stamp(attribution)
-    }
-
     fn resume_standby_as_operator(
         &self,
         cas_dir: &Path,
@@ -205,22 +182,6 @@ impl DeliveryHost for CliHost {
             .standby_resume(&ctx, &session, None)
             .await
         })
-    }
-
-    fn is_reply_queued_ask_unconfirmed(&self, error: &anyhow::Error) -> bool {
-        error
-            .downcast_ref::<fleet::ReplyQueuedAskUnconfirmed>()
-            .is_some()
-    }
-
-    #[cfg(test)]
-    fn with_reply_queued_marker(
-        &self,
-        marked: anyhow::Error,
-        cause: anyhow::Error,
-    ) -> Option<anyhow::Error> {
-        let marker = marked.downcast::<fleet::ReplyQueuedAskUnconfirmed>().ok()?;
-        Some(cause.context(marker))
     }
 
     #[cfg(test)]

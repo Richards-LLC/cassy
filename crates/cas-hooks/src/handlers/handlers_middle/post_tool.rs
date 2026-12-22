@@ -69,7 +69,7 @@ fn handle_post_tool_use_with_guardrail(
     // A supervisor's PostToolUse hook is forward-motion evidence even when
     // the tool did not call Cassy MCP. Record it before the read-like hot path
     // returns so Bash/Read review activity resets actionable-idle detection.
-    integration::record_supervisor_mcp_call();
+    cas_sessions::session_metadata::record_supervisor_mcp_call();
 
     // If Agent/Task returned without a successful SubagentStart bind, remove
     // only its exact still-unbound sealed handoff. Bound/consumed audit rows

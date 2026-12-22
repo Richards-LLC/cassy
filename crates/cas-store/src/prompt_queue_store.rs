@@ -6260,14 +6260,22 @@ fn supervisor_delivery_kind(
     let cycle_key = if cycle > 1 { cycle } else { 0 };
     if cycle > 1 { key.push(serde_json::json!(cycle)); }
     let episode = format!("merge_ready:{}", serde_json::Value::Array(key));
+    // cas-cd3f2570: a merge held for tests that never ran leaves the commit
+    // unchanged, so only a worker's ready sent before that hold is repeated.
+    let held_at: String = if !daemon && delivery_classification::table_exists(conn, "delivery_reasons")? {
+        conn.query_row(
+            "SELECT COALESCE(MAX(at), '') FROM delivery_reasons WHERE task_id=?1 AND reason='held:tests_not_run'",
+            [&task], |row| row.get(0),
+        )?
+    } else { String::new() };
     let exists: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM prompt_queue WHERE factory_session IS ?1
-           AND kind GLOB 'merge_ready:*'
+           AND kind GLOB 'merge_ready:*' AND created_at > ?5
            AND json_extract(CASE WHEN json_valid(substr(kind,13)) THEN substr(kind,13) ELSE '[]' END, '$[1]')=?2
            AND json_extract(CASE WHEN json_valid(substr(kind,13)) THEN substr(kind,13) ELSE '[]' END, '$[2]')=?3
            AND COALESCE(json_extract(CASE WHEN json_valid(substr(kind,13)) THEN substr(kind,13) ELSE '[]' END, '$[3]'), 0)=?4
            AND COALESCE(highest_stage,'enqueued') NOT IN ('dropped','suppressed','abandoned'))",
-        params![session, task, head, cycle_key],
+        params![session, task, head, cycle_key, held_at],
         |row| row.get(0),
     )?;
     Ok(Some(if exists {

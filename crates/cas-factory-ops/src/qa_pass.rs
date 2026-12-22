@@ -1183,7 +1183,7 @@ pub fn follow_up_task(
     task.labels = vec![
         "qa-follow-up".to_string(),
         "pre-existing".to_string(),
-        integration::finding_label().to_string(),
+        integration::FINDING_LABEL.to_string(),
     ];
     integration::finding_labels(&mut task.labels, &issue.triage);
     task.external_ref = Some(ledger_path.to_string());

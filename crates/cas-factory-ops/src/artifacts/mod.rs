@@ -50,11 +50,12 @@ pub struct Application;
 impl ArtifactPolicy for Application {
     /// Snapshot accepted project proposals once for the entire metadata search.
     fn visible_tasks(&self, root: &Path) -> impl Fn(&cas_types::Task) -> bool {
-        crate::host::host().visible_tasks(root)
+        let scope = cas_repo_facts::project_scope::ProjectScope::current(root);
+        move |task| scope.shows(task)
     }
 
     fn evidence_dir(&self, root: &Path, task: &cas_types::Task) -> anyhow::Result<PathBuf> {
-        crate::host::host().evidence_dir(root, task)
+        cas_repo_facts::evidence_dir::task_evidence_dir(root, task).map_err(anyhow::Error::msg)
     }
 
     /// Unknown sandbox state must also suppress automatic host cleanup.

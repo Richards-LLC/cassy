@@ -1,9 +1,8 @@
 //! Application policies supplied to artifact and factory operations.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use cas_store::AgentStore;
-use cas_types::WorkTarget;
 
 use crate::ops::workflow_host::Host;
 use crate::{factory_capacity_wait, factory_review_scratch, factory_worker_check};
@@ -17,12 +16,6 @@ impl factory_capacity_wait::FactoryCapacityHooks for Host {
 }
 
 impl factory_review_scratch::ReviewScratchHooks for Host {
-    fn repo_root(&self, cas: &Path, target: &WorkTarget) -> anyhow::Result<PathBuf> {
-        crate::mcp::tools::core::task::repo_context::resolve_repo_context(cas, target)
-            .map(|context| context.repo_root)
-            .map_err(anyhow::Error::msg)
-    }
-
     fn seed_review_target_from_worker(
         &self,
         cas: &Path,

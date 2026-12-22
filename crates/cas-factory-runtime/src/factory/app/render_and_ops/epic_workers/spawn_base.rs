@@ -292,7 +292,7 @@ fn spawn_target_repo(
     session_repo_root: &std::path::Path,
     target: Option<&SpawnWorkTarget>,
 ) -> anyhow::Result<(std::path::PathBuf, bool)> {
-    let Some(target) = target.filter(|target| !services().repo_answers_to(session_repo_root, &target.repo_selector))
+    let Some(target) = target.filter(|target| !cas_repo_facts::repo_context::repo_answers_to(session_repo_root, &target.repo_selector))
     else {
         return Ok((session_repo_root.to_path_buf(), false));
     };
@@ -300,9 +300,9 @@ fn spawn_target_repo(
         repo_selector: target.repo_selector.clone(),
         target_branch: target.target_branch.clone(),
     };
-    let repo_root = services().resolve_repo_root(cas_dir, &work_target).map_err(|reason| {
+    let repo_root = cas_repo_facts::repo_context::resolve_repo_context(cas_dir, &work_target).map_err(|reason| {
         anyhow::anyhow!("cross-repo spawn: target_repo {} — {}", target.repo_selector, reason)
-    })?;
+    })?.repo_root;
     Ok((repo_root, true))
 }
 
@@ -448,7 +448,7 @@ pub fn task_epic_base(
     // is implicit epic scope, not an explicit task lane; let the live epic
     // branch win while preserving distinct task targets below.
     let child_target_is_epic_default = !task_is_epic
-        && services().default_child_target(&task, &epic).is_some();
+        && cas_repo_facts::repo_context::default_child_work_target_from_epic(&task, &epic).is_some();
 
     TaskBase::Epic(TaskEpicBase {
         task_id: task_id.to_string(),

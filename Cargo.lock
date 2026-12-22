@@ -856,6 +856,7 @@ dependencies = [
  "cas-mux",
  "cas-project",
  "cas-pty",
+ "cas-repo-facts",
  "cas-runtime",
  "cas-store",
  "cas-types",
@@ -944,6 +945,7 @@ dependencies = [
  "cas-mux",
  "cas-project",
  "cas-pty",
+ "cas-repo-facts",
  "cas-runtime",
  "cas-search",
  "cas-store",
@@ -1017,6 +1019,7 @@ dependencies = [
  "cas-project",
  "cas-pty",
  "cas-recording",
+ "cas-repo-facts",
  "cas-runtime",
  "cas-sessions",
  "cas-store",
@@ -1077,6 +1080,7 @@ dependencies = [
  "cas-observe",
  "cas-project",
  "cas-pty",
+ "cas-repo-facts",
  "cas-runtime",
  "cas-sessions",
  "cas-store",
@@ -1194,6 +1198,7 @@ dependencies = [
  "cas-observe",
  "cas-project",
  "cas-pty",
+ "cas-repo-facts",
  "cas-runtime",
  "cas-search",
  "cas-sessions",
@@ -1396,6 +1401,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "cas-repo-facts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cas-project",
+ "cas-runtime",
+ "cas-store",
+ "cas-types",
+ "chrono",
+ "dirs",
+ "rusqlite",
+ "tempfile",
+]
+
+[[package]]
 name = "cas-runtime"
 version = "0.1.0"
 dependencies = [
@@ -1549,6 +1569,7 @@ dependencies = [
  "cas-mux",
  "cas-project",
  "cas-pty",
+ "cas-repo-facts",
  "cas-runtime",
  "cas-store",
  "cas-types",

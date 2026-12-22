@@ -517,7 +517,7 @@ pub struct IntegrationBatchEvidence {
 
 /// One supervisor decision authorizing one registered worker to start a peer's child.
 /// Removed by the successful start, or invalidated by a new assignment.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SplitTakeoverAuthorization {
     pub split_id: String,
     pub worker_id: String,
@@ -545,7 +545,7 @@ pub struct AuthorizedMergeSource {
 
 /// Host where a recorded epic lane was bound to its task. Diagnostic provenance
 /// only: current publication is always observed from Git, never from this row.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EpicBranchOrigin {
     pub branch: String,
     pub host: String,
@@ -631,7 +631,7 @@ impl FromStr for QaWalkCadence {
 }
 
 /// Deliverables and durable lifecycle data for a task.
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
 pub struct TaskDeliverables {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qa_walk_cadence: Option<QaWalkCadence>,
@@ -1562,33 +1562,7 @@ impl TaskDeliverables {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.qa_walk_cadence.is_none()
-            && self.epic_branch_origin.is_none()
-            && self.split_takeover.is_none()
-            && self.work_target.is_none()
-            && !self.work_target_pinned
-            && self.pre_close_hook.is_none()
-            && self.negative_result.is_none()
-            && self.evidence_only.is_none()
-            && self.files_changed.is_empty()
-            && self.commit_hash.is_none()
-            && self.merge_commit.is_none()
-            && self.delivery_pr_number.is_none()
-            && self.delivery_pr_merge_commit.is_none()
-            && self.delivery_pr_merged_at.is_none()
-            && self.review_envelope.is_none()
-            && self.factory_branch_anchor.is_none()
-            && self.factory_branch_start.is_none()
-            && self.authorized_merge_sources.is_empty()
-            && self.historical_factory_branch_anchors.is_empty()
-            && self.declined_factory_branch_anchors.is_none()
-            && self.premerge_repair.is_none()
-            && self.parked_branch.is_none()
-            && !self.merge_conflicted
-            && self.green_merge_commit.is_none()
-            && self.merge_ci_admission.is_none()
-            && self.test_receipts.is_empty()
-            && self.platform_proofs.is_empty()
+        *self == Self::default()
     }
 }
 
@@ -2257,6 +2231,21 @@ mod tests {
             assert_eq!(serde_json::to_value(task).unwrap()["deliverables"]["epic_branch_origin"], origin);
         }
         }
+    }
+
+    #[test]
+    fn a_close_intent_alone_survives_serialization() {
+        let mut task = Task::new("cas-intent".to_string(), "Close intent only".to_string());
+        assert!(serde_json::to_value(&task).unwrap().get("deliverables").is_none());
+        let intent = NoDeliveryCloseIntent {
+            dispatch_id: "close-1".into(),
+            reason: "answered in notes".into(),
+            assignee: None,
+            no_code_proof: None,
+        };
+        task.deliverables.no_delivery_close_intent = Some(intent.clone());
+        let decoded: Task = serde_json::from_value(serde_json::to_value(&task).unwrap()).unwrap();
+        assert_eq!(decoded.deliverables.no_delivery_close_intent, Some(intent));
     }
 
     #[test]

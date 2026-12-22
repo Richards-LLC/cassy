@@ -66,7 +66,7 @@ A green push alone is not ready: a test-first checkpoint can be green and incomp
 
 1. Inspect pushed lanes, `READY TO MERGE`, `awaiting_merge` and delivered corrections. Merge every reviewed lane whose QA gates hold and plan target is met; one lane's proof never delays another ready merge.
 2. Give each held delivery a named blocker, next owner and event or reminder: missing candidate, review, QA, red CI or merge conflict. Staff those gaps before new noncritical work; for a correction, use [correction proof](correction-proof.md).
-3. If every delivery waits on an external event, dispatch only already-authorized independent work. An idle worker is valid; keeping one busy is no reason to expand scope.
+3. Start what can run now without widening scope.
 
 Report the oldest held delivery and its next action, not utilization. The default merge keeps the worker checkout; `cleanup=true` belongs at end of lane. A merge into an `epic/` branch runs no local suite.
 A `focus_epic` pin is a display filter, never merge authority.

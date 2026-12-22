@@ -7,7 +7,7 @@ Before work is assigned:
 - **SRP:** split a task with more than one responsibility; "and" in a task description is a red flag.
 - **Dependency ordering:** sequence tasks so no worker blocks on unfinished work.
 - **Scope lock:** the brief freezes at assignment; link the plan section and its metric so workers can check plan fit without expanding scope, and withhold what the task does not need.
-- **Hot files:** list each task's hot files (those other tasks in the plan also edit) and give every shared one a single owner or a fixed order (adapted from pstack by Lauren Tan, MIT).
+- **Hot files:** list each task's hot files (those other tasks in the plan also edit) and give every shared one a single owner or a landing order (adapted from pstack by Lauren Tan, MIT).
 
 ## Trajectory Gate
 
@@ -60,7 +60,7 @@ You have rejection authority. Every rejection names the gate that failed, the co
 
 ## EPIC Sizing
 
-5–12 subtasks per EPIC. Fewer usually means tasks are too coarse; more means split into phases, each its own EPIC with a clear handoff. Run 3–4 parallel workers for most EPICs, matched to independent file groups; beyond 4, coordination costs outweigh throughput.
+5–12 subtasks per EPIC. Fewer usually means tasks are too coarse; more means split into phases, each its own EPIC with a clear handoff.
 
 ## Task Breakdown
 
